@@ -3,8 +3,9 @@ import { wordCover } from './desktop-words.mjs';
 import { icon } from './desktop-icons.mjs';
 import { stamp, spaceCover, glyph } from './desktop-spaces.mjs';
 import { escapeHTML as esc } from './api.mjs';
+import { activeTranslator, documentLanguage } from './interface-language.mjs';
 
-const date = value => new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
+const date = value => new Date(value).toLocaleString(documentLanguage(),{dateStyle:'medium',timeStyle:'short'});
 const button = (action,label,extra='') => `<button type="button" data-page="${action}" ${extra}>${label}</button>`;
 const allowed = new Set('style main header footer section article aside nav div span p h1 h2 h3 h4 h5 h6 a em strong b i u small time mark br hr code pre blockquote q cite details summary figure figcaption ul ol li dl dt dd table thead tbody tr th td img sup sub'.split(' '));
 
@@ -62,6 +63,7 @@ export function chatSpacePreview(page){
 }
 
 export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sections='',newSpace=false,onView=()=>{},onChange=()=>{}}) {
+  const t=(key,args)=>activeTranslator()(key,args);
   const container=document.createElement('div');
   container.className='library-content pg';
   root.replaceChildren(container);
@@ -138,13 +140,13 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
     busy=true;
     container.setAttribute('aria-busy','true');
     try{await work();}
-    catch(e){if(valid())get('[role=status]').textContent=e.message||'Could not load Spaces.';}
+    catch(e){if(valid())get('[role=status]').textContent=e.message||t('library.spacesLoadError');}
     finally{busy=false;container.removeAttribute('aria-busy');}
   }
-  const pager=(start,next)=>`<div class="pg-actions">${start?button('prev','Previous'):''}${next!=null?button('next','Next'):''}</div>`;
-  const menu=body=>`<details class="space-menu"><summary aria-label="More options" title="More options">${icon('more',19)}</summary><div>${body}</div></details>`;
-  const pin=row=>button('pin',icon('pin',18),`class="space-icon" aria-pressed="${row.pinned}" title="${row.pinned?'Unpin from sidebar':'Pin to sidebar'}" aria-label="${row.pinned?'Unpin from sidebar':'Pin to sidebar'}"`);
-  const version=row=>`v${row.revision} · ${date(row.updated_at)} · ${row.format==='blocks'?'Blocks':row.reviewed?'Reviewed interactive HTML':'Static HTML · scripts off'}`;
+  const pager=(start,next)=>`<div class="pg-actions">${start?button('prev',esc(t('library.previous'))):''}${next!=null?button('next',esc(t('library.next'))):''}</div>`;
+  const menu=body=>`<details class="space-menu"><summary aria-label="${esc(t('library.moreOptions'))}" title="${esc(t('library.moreOptions'))}">${icon('more',19)}</summary><div>${body}</div></details>`;
+  const pin=row=>{const label=esc(row.pinned?t('library.unpinSidebar'):t('library.pinSidebar'));return button('pin',icon('pin',18),`class="space-icon" aria-pressed="${row.pinned}" title="${label}" aria-label="${label}"`);};
+  const version=row=>`v${row.revision} · ${esc(date(row.updated_at))} · ${esc(row.format==='blocks'?t('library.formatBlocks'):row.reviewed?t('library.formatReviewed'):t('library.formatStatic'))}`;
   document.addEventListener('click',e=>{
     const actions=get('.space-menu[open]');
     if(actions&&!actions.contains(e.target))actions.open=false;
@@ -157,12 +159,12 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
     else if(!e.isComposing&&get('form[data-search]:not([hidden])')){e.preventDefault();e.stopPropagation();void run(toggleSearch);}
   },{signal});
   let agentGrants=[];
-  const accessRows=(current,agents)=>[{id:'tormie',name:'Tormie Agent',mode:current},...agents].map(agent=>{
-    const name=agent.name+(agent.host_name?' · '+agent.host_name:'');
-    return `<label class="pg-access"><span>${esc(name)} access</span>
-      <select aria-label="${esc(name)} access" data-agent-id="${esc(agent.id)}" data-mode="${esc(agent.mode||'off')}">
-       ${[['off','Off'],['create','Create only'],['read','Read only'],['write','Read, create and edit'],['edit','Read, edit and move to Trash']]
-         .map(([key,label])=>`<option value="${key}" ${key===agent.mode?'selected':''}>${label}</option>`).join('')}
+  const accessRows=(current,agents)=>[{id:'tormie',name:t('library.tormieAgent'),mode:current},...agents].map(agent=>{
+    const name=agent.name+(agent.host_name?' · '+agent.host_name:''),label=esc(t('library.agentAccessLabel',{name}));
+    return `<label class="pg-access"><span>${label}</span>
+      <select aria-label="${label}" data-agent-id="${esc(agent.id)}" data-mode="${esc(agent.mode||'off')}">
+       ${[['off','library.accessOff'],['create','library.accessCreate'],['read','library.accessRead'],['write','library.accessWrite'],['edit','library.accessEdit']]
+         .map(([key,id])=>`<option value="${key}" ${key===agent.mode?'selected':''}>${esc(t(id))}</option>`).join('')}
       </select></label>`;
   }).join('');
   function loadGrants(access){
@@ -186,26 +188,26 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
     mode=accessMode;
     if(!result.items.length && offset){offset=0;return list();}
     onView('',!trash&&!query&&!offset&&result.next_offset==null?result.items:undefined);
-    const builtIn=onWords && !trash && !offset && 'words'.includes(query.toLowerCase()) ? wordCover : '';
+    const builtIn=onWords && !trash && !offset && 'words'.includes(query.toLowerCase()) ? wordCover() : '';
     const cards=builtIn+result.items.map(row=>{
-      const pinLabel=row.pinned?'Unpin from sidebar':'Pin to sidebar';
+      const pinLabel=t(row.pinned?'library.unpinSidebar':'library.pinSidebar');
       const displayDate=date(row.viewed_at||row.created_at||row.updated_at);
       return `<div class="space-card">${button('open',`<span class="space-art">${spaceCover(row)}</span>
-        <span class="space-caption">${stamp(row)}<span><strong>${esc(row.title)}</strong><small>${row.viewed_at?'Viewed':row.created_at?'Created':'Space'} · ${displayDate}</small></span></span>`,`data-id="${esc(row.id)}" title="${esc(row.title)}"`)}
+        <span class="space-caption">${stamp(row)}<span><strong>${esc(row.title)}</strong><small>${esc(t(row.viewed_at?'library.viewed':row.created_at?'library.created':'library.space'))} · ${esc(displayDate)}</small></span></span>`,`data-id="${esc(row.id)}" title="${esc(row.title)}"`)}
         ${trash?'':button('shortcut',icon('pin',16),`data-id="${esc(row.id)}" data-revision="${row.revision}" aria-pressed="${row.pinned}" aria-label="${pinLabel} · ${esc(row.title)}" title="${pinLabel}"`)}</div>`;
     }).join('');
-    const options=menu(button('access',icon('settings',16)+'Agent access')+(!trash?button('trash',icon('trash',16)+'Trash'):''));
+    const options=menu(button('access',icon('settings',16)+esc(t('library.agentAccess')))+(!trash?button('trash',icon('trash',16)+esc(t('nav.trash'))):''));
     paint(`${libraryHeader({section:'spaces',sections,query,options,trash})}
       <section class="space-permissions" hidden>
         <div data-space-agents>${accessRows(mode,agentGrants)}</div>
-        <small>Create only lets an Agent save a new private document without reading other Spaces. Read access includes history and Trash. Words uses separate Notes permissions.</small>
+        <small>${esc(t('library.accessNote'))}</small>
       </section>
-      <div class="pg-rows space-grid" aria-label="${trash?'Trash':'Spaces by recent views'}">${cards||`<div class="library-empty"><span>${glyph('spaces',24)}</span><h2>${query?'No matching spaces':trash?'Trash is empty':'Create your first space'}</h2>
-        ${!trash&&!query?'<p>Start with a note, a checklist or a saved webpage.</p>'+button('new','Create a space'):''}</div>`}</div>
+      <div class="pg-rows space-grid" aria-label="${esc(trash?t('nav.trash'):t('library.spacesByRecent'))}">${cards||`<div class="library-empty"><span>${glyph('spaces',24)}</span><h2>${esc(query?t('library.noMatchingSpaces'):trash?t('library.trashEmpty'):t('library.createSpace'))}</h2>
+        ${!trash&&!query?'<p>'+esc(t('library.spacesEmptyHint'))+'</p>'+button('new',esc(t('library.createSpace'))):''}</div>`}</div>
       ${pager(offset,result.next_offset)}`);
     if(!trash)showPreviews(result.items);
   }
-  const back=()=>button('list',icon('left',17)+(trash?'Trash':'Library'),'class="library-back"');
+  const back=()=>button('list',icon('left',17)+esc(trash?t('nav.trash'):t('nav.library')),'class="library-back"');
   async function open(id,track=true){
     const slot='preview:'+id;
     const cached=cache.get(slot);
@@ -232,9 +234,9 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
     onView(id);
     snapshot=null;
     paint(`<div class="library-title space-toolbar">${back()}<h1 tabindex="-1">${stamp(page)}<span>${esc(page.title)}</span></h1>
-      <div class="pg-actions">${onWords&&!page.deleted?button('words','Words','class="space-words" title="Words from your notes"'):''}${page.deleted?button('restore','Restore'):pin(page)}
-      ${menu((page.deleted?'':button('edit',icon('edit',16)+'Edit'))+button('history',icon('history',16)+'Version history')+
-        (page.deleted?'':button('delete',icon('trash',16)+'Move to Trash'))+'<small class="space-version">'+version(page)+'</small>')}</div></div>
+      <div class="pg-actions">${onWords&&!page.deleted?button('words',esc(t('library.words')),`class="space-words" title="${esc(t('library.wordsFromNotes'))}"`):''}${page.deleted?button('restore',esc(t('library.restore'))):pin(page)}
+      ${menu((page.deleted?'':button('edit',icon('edit',16)+esc(t('library.edit'))))+button('history',icon('history',16)+esc(t('library.versionHistory')))+
+        (page.deleted?'':button('delete',icon('trash',16)+esc(t('library.moveToTrash'))))+'<small class="space-version">'+version(page)+'</small>')}</div></div>
       ${page.format==='html'?'<iframe referrerpolicy="no-referrer"></iframe>':`<article>${blockHTML(page.content)}</article>`}`,page.format==='html');
     const frame=get(':scope > iframe');
     if(frame){
@@ -261,25 +263,25 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
       page={...before,state_json,state_revision:receipt.state_revision};
       sendState(frame);
     }catch{
-      if(valid()&&frame===get(':scope > iframe'))get('[role=status]').textContent='Data not saved. Reopen the page to load the latest version.';
+      if(valid()&&frame===get(':scope > iframe'))get('[role=status]').textContent=t('library.pageNotSaved');
     }
   },{signal});
   function updateFormat(){
     const area=get('textarea'),format=get('select').value;
-    area.placeholder={text:'Start writing…',check:'Write one task per line…',html:'Paste HTML or import a file…',blocks:'Paste a JSON array of blocks…'}[format];
+    area.placeholder={text:t('library.placeholderText'),check:t('library.placeholderCheck'),html:t('library.placeholderHtml'),blocks:t('library.placeholderBlocks')}[format];
     area.spellcheck=['text','check'].includes(format);
     get('.pg-editor-note').hidden=format!=='html';
   }
   function edit(){
     if(!page)onView('');
     draftKey=crypto.randomUUID();
-    paint(`<div class="library-title space-edit-header">${button('cancel',icon('left',16)+'Cancel','class="library-back"')}<h1 tabindex="-1">${page?'Edit space':'New space'}</h1>
-      ${button('save',page?'Save':'Create','class="pg-primary"')}</div>
-      <input class="space-name" name="title" aria-label="Space title" placeholder="Untitled space" maxlength="160" value="${esc(page?.title||'')}">
-      <div class="pg-editor"><select aria-label="Content format"><option value="text">Text</option><option value="check">Checklist</option><option value="html">HTML</option><option value="blocks">Blocks · JSON</option></select>
-      <label>${icon('folder',16)}Import file<input type="file" accept=".json,.html,.htm,.txt"></label></div>
-      <textarea aria-label="Space content"></textarea>
-      <small class="pg-editor-note">Scripts stay off unless the exact HTML file has been reviewed.</small>`);
+    paint(`<div class="library-title space-edit-header">${button('cancel',icon('left',16)+esc(t('library.cancel')),'class="library-back"')}<h1 tabindex="-1">${esc(page?t('library.editSpace'):t('library.newSpace'))}</h1>
+      ${button('save',esc(page?t('library.save'):t('library.create')),'class="pg-primary"')}</div>
+      <input class="space-name" name="title" aria-label="${esc(t('library.spaceTitle'))}" placeholder="${esc(t('library.untitledSpace'))}" maxlength="160" value="${esc(page?.title||'')}">
+      <div class="pg-editor"><select aria-label="${esc(t('library.contentFormat'))}"><option value="text">${esc(t('library.formatText'))}</option><option value="check">${esc(t('library.formatCheck'))}</option><option value="html">${esc(t('library.formatHtml'))}</option><option value="blocks">${esc(t('library.formatBlocksJson'))}</option></select>
+      <label>${icon('folder',16)}${esc(t('library.importFile'))}<input type="file" accept=".json,.html,.htm,.txt"></label></div>
+      <textarea aria-label="${esc(t('library.spaceContent'))}"></textarea>
+      <small class="pg-editor-note">${esc(t('library.scriptsOff'))}</small>`);
     let format=page?.format||'text',content=page?.content||'';
     if(format==='blocks'){
       const blocks=JSON.parse(content);
@@ -296,13 +298,13 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
   }
   const draft=()=>JSON.stringify([get('[name=title]').value,get('select').value,get('textarea').value]);
   const dirty=()=>valid()&&!!get('textarea')&&draft()!==originalDraft;
-  const canLeave=()=>!dirty()||window.confirm('Discard unsaved changes to this space?');
+  const canLeave=()=>!dirty()||window.confirm(t('library.discardChanges'));
   window.addEventListener('beforeunload',event=>{
     if(dirty()){event.preventDefault();event.returnValue=true;}
   },{signal});
   function editedContent(){
     const title=get('[name=title]').value.trim(),format=get('select').value,content=get('textarea').value;
-    if(!title||!content.trim())throw new Error('Add a title and some content to save this space.');
+    if(!title||!content.trim())throw new Error(t('library.spaceRequired'));
     if(!['check','text'].includes(format))return {title,format,content};
     const previous=page?.format==='blocks'?JSON.parse(page.content):[];
     const lines=format==='text'?[content]:content.split('\n').map(t=>t.trim()).filter(Boolean);
@@ -315,7 +317,7 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
   }
   async function history(){
     const data=await request('history',{id:page.id,offset:historyOffset});
-    paint(`${button('cancel','‹ Back to page','class="library-back"')}<h1 tabindex="-1">Version history</h1>
+    paint(`${button('cancel',esc(t('library.backToPage')),'class="library-back"')}<h1 tabindex="-1">${esc(t('library.versionHistory'))}</h1>
       <div class="pg-rows">${data.items.map(item=>`<button data-page="version" data-version="${item.revision}"><span>v${item.revision} · ${esc(item.title)}</span><small>${item.actor} · ${date(item.updated_at)}</small></button>`).join('')}</div>${pager(historyOffset,data.next_offset)}`);
   }
   const target=()=>({id:page.id,expected_revision:page.revision});
@@ -405,10 +407,10 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
         case 'version':{
           const old=await request('read?full=1',{id:page.id,revision:Number(version)});
           if(!valid())return;
-          paint(`${button('history','‹ History','class="library-back"')}<div class="library-title" data-version-preview>
+          paint(`${button('history',esc(t('library.backHistory')),'class="library-back"')}<div class="library-title" data-version-preview>
             <h1 tabindex="-1">v${old.revision} · ${esc(old.title)}</h1>
-            ${!page.deleted && old.revision!==page.revision?button('rollback','Restore as new version','data-version="'+old.revision+'"'):''}</div>
-            <small>Version preview · changes here are not saved</small>
+            ${!page.deleted && old.revision!==page.revision?button('rollback',esc(t('library.restoreAsNew')),'data-version="'+old.revision+'"'):''}</div>
+            <small>${esc(t('library.versionPreviewNote'))}</small>
             ${old.format==='blocks'?'<article>'+blockHTML(old.content)+'</article>':'<iframe referrerpolicy="no-referrer"></iframe>'}`,old.format==='html');
           const frame=get(':scope > iframe');
           if(frame){
@@ -444,11 +446,11 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
       drawList(result,access.mode);root.scrollTop=scroll;
     }).catch(error=>{
       if(!valid()||busy||rows!==get('.space-grid'))return;
-      if([401,403,404].includes(error.status)){cache.delete('gallery');paint('<h1>Library</h1>');}
+      if([401,403,404].includes(error.status)){cache.delete('gallery');paint('<h1>'+esc(t('nav.library'))+'</h1>');}
       get('[role=status]').textContent=error.message;
     });
   }else{
-    paint(`<header class="library-title library-heading"><h1 tabindex="-1">Library</h1></header>${!newSpace&&!pageID?sections:''}`);
+    paint(`<header class="library-title library-heading"><h1 tabindex="-1">${esc(t('nav.library'))}</h1></header>${!newSpace&&!pageID?sections:''}`);
     void run(()=>newSpace?edit():pageID?open(pageID):list());
   }
   // Poll only the visible view, never a draft. Let readers choose when to
@@ -477,12 +479,14 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
           container.querySelectorAll('details').forEach((d,i)=>{d.open=!!expanded[i];});
           root.scrollTop=scroll;
         }else if(!get('[data-page=reload]')){
-          get('.pg-actions')?.insertAdjacentHTML('afterbegin',button('reload','Open latest version','class="pg-primary"'));
+          get('.pg-actions')?.insertAdjacentHTML('afterbegin',button('reload',esc(t('library.openLatest')),'class="pg-primary"'));
         }
       }
     }catch{ /* Keep the current version visible during a temporary disconnect. */ }
     finally{checking=false;}
   }
+  const relabel=()=>{if(!valid()||busy||get('textarea'))return;if(get('.space-menu[open],.space-permissions:not([hidden]),form:not([hidden])'))return;if(page)void run(()=>open(page.id,false));else if(get('.space-grid'))void run(list);};
+  window.addEventListener('tormie-interface-change',relabel,{signal});
   const poll=setInterval(refresh,4000);
   function moved(row){
     if(!valid())return;

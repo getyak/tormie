@@ -51,6 +51,15 @@ export function translator(lang){
  };
 }
 
+export function documentLanguage(doc=globalThis.document){
+ const lang=doc?.documentElement?.lang;
+ return codes.includes(lang)?lang:'en';
+}
+
+export function activeTranslator(doc=globalThis.document){
+ return translator(documentLanguage(doc));
+}
+
 export function saveLanguage(identity,choice){
  const key=languageKey(identity);
  if(!key||!(choice==='system'||codes.includes(choice)))throw Error('Invalid language preference');

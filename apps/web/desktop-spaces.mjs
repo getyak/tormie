@@ -1,5 +1,6 @@
 import {escapeHTML as esc} from './api.mjs';
 import {icon} from './desktop-icons.mjs';
+import {activeTranslator} from './interface-language.mjs';
 
 const symbols={
   spaces:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M14 17.5h7m-3.5-3.5v7"/>',
@@ -11,9 +12,10 @@ export const stamp=row=>`<i class="space-stamp" aria-hidden="true">${({cafe:'☕
 
 // A shortcut is a reference to a Library item. Only pins belong below the divider.
 export function spaceDirectory({nav,call,signal,current,visit,available,onSelection}){
+  const t=(key,args)=>activeTranslator()(key,args);
   const group=document.createElement('section');
   group.className='space-directory';
-  group.setAttribute('aria-label','Pinned spaces');
+  group.setAttribute('aria-label',t('library.pinnedSpaces'));
   group.hidden=true;
   let active=false,selected='',serial=0,loading=false,rows=[],last='',moving=false;
   const isSelected=()=>active&&rows.some(row=>row.id===selected);
@@ -30,10 +32,7 @@ export function spaceDirectory({nav,call,signal,current,visit,available,onSelect
     last=key;
     rows=data;
     const focused=document.activeElement?.closest('.space-link')?.querySelector('[data-space-id]')?.dataset.spaceId;
-    group.innerHTML=rows.map(row=>`<div class="space-link">
-      <button type="button" data-space-id="${esc(row.id)}" title="${esc(row.title)}" aria-label="${esc(row.title)}">${stamp(row)}<span>${esc(row.title)}</span></button>
-      <button type="button" data-space-pin="${esc(row.id)}" aria-label="Unpin ${esc(row.title)} from sidebar" title="Unpin from sidebar">${icon('pin',15)}</button>
-    </div>`).join('');
+    renderRows();
     highlight();
     if(focused){
       const target=group.querySelector('[data-space-id="'+CSS.escape(focused)+'"]') ||
@@ -43,6 +42,14 @@ export function spaceDirectory({nav,call,signal,current,visit,available,onSelect
     }
     if(wasSelected!==isSelected())onSelection();
   }
+  function renderRows(){
+    const unpinLabel=t('library.unpinSidebar');
+    group.innerHTML=rows.map(row=>`<div class="space-link">
+      <button type="button" data-space-id="${esc(row.id)}" title="${esc(row.title)}" aria-label="${esc(row.title)}">${stamp(row)}<span>${esc(row.title)}</span></button>
+      <button type="button" data-space-pin="${esc(row.id)}" aria-label="${esc(t('library.unpinSpaceAria',{title:row.title}))}" title="${esc(unpinLabel)}">${icon('pin',15)}</button>
+    </div>`).join('');
+  }
+  window.addEventListener('tormie-interface-change',()=>{group.setAttribute('aria-label',t('library.pinnedSpaces'));if(rows.length)renderRows();},{signal});
   async function refresh(force=false){
     if(!current()||!available()||signal.aborted||(!force&&(loading||document.hidden)))return;
     const token=++serial;

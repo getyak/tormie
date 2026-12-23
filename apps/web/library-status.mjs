@@ -1,11 +1,13 @@
+import {activeTranslator} from './interface-language.mjs';
 export function organizationLabel(organization) {
-  if (organization?.excluded) return 'Agent access stopped.';
+  const t=activeTranslator();
+  if (organization?.excluded) return t('library.orgStopped');
   switch (organization?.status) {
-    case 'queued': return 'Library organization queued.';
-    case 'processing': return 'Organizing for your Library.';
-    case 'ready': return (organization.entry_count ?? organization.entries?.length) === 0 ? 'No Library entries found.' : 'Organized in your Library.';
-    case 'needs_review': return 'Library organization needs review.';
-    case 'failed': return 'Library organization could not finish.';
+    case 'queued': return t('library.orgQueued');
+    case 'processing': return t('library.orgProcessing');
+    case 'ready': return (organization.entry_count ?? organization.entries?.length) === 0 ? t('library.orgReadyEmpty') : t('library.orgReady');
+    case 'needs_review': return t('library.orgNeedsReview');
+    case 'failed': return t('library.orgFailed');
     default: return '';
   }
 }

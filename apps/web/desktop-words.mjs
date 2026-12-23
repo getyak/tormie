@@ -1,10 +1,13 @@
 import { escapeHTML as esc } from './api.mjs';
 import { icon } from './desktop-icons.mjs';
+import { activeTranslator, documentLanguage } from './interface-language.mjs';
 
 // The gallery does not fetch private vocabulary for a thumbnail.
-export const wordCover = `<button type="button" data-page="words" class="words-cover">
+export function wordCover(t = activeTranslator()) {
+  return `<button type="button" data-page="words" class="words-cover">
   <span class="space-art" aria-hidden="true"><span>Aa</span><span>言</span><span>Ω</span></span>
-  <span class="space-caption">${icon('library',24)}<span><strong>Words</strong><small>From your notes</small></span></span></button>`;
+  <span class="space-caption">${icon('library',24)}<span><strong>${esc(t('library.words'))}</strong><small>${esc(t('library.wordsFromNotes'))}</small></span></span></button>`;
+}
 
 const calendar = (months,end) => {
   const date=new Date(end+'T12:00:00Z');
@@ -16,8 +19,8 @@ const calendar = (months,end) => {
   }
   return labels;
 };
-const label = key => new Date(key+'-01T12:00:00Z').toLocaleDateString(undefined,{month:'short',year:'numeric',timeZone:'UTC'});
-const count = (n,unit) => n.toLocaleString()+' '+unit+(n===1?'':'s');
+const label = key => new Intl.DateTimeFormat(documentLanguage(),{month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(key+'-01T12:00:00Z'));
+const count=(n,unit)=>{const value=Number(n).toLocaleString(documentLanguage());return activeTranslator()('library.'+unit+(n===1?'One':'Other'),{count:value});};
 function highlighted(text,term){
   const escaped=term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   const pattern=/^\p{Script=Han}/u.test(term)?'('+escaped+')':
@@ -29,10 +32,11 @@ function plot(t,months){
   const peak=Math.max(1,...months.map(month=>t.months[month]||0));
   return `<span class="word-plot">${months.map(m=>{
     const n=t.months[m]||0;
-    return `<i title="${esc(label(m))} · ${count(n,'note')}" class="height-${Math.ceil(5*n/peak)}"></i>`;
+    return `<i title="${esc(label(m))} · ${esc(count(n,'wordsNote'))}" class="height-${Math.ceil(5*n/peak)}"></i>`;
   }).join('')}</span>`;
 }
-export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,backLabel='Library'}) {
+export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,backLabel}) {
+  const tr=(key,args)=>activeTranslator()(key,args);
   const ctrl=new AbortController(), {signal}=ctrl;
   const valid=()=>!signal.aborted && current();
   const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -41,31 +45,31 @@ export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,
   root.replaceChildren(container);
   const get=s=>container.querySelector(s);
   let sort='recurring', term='', order='newest', page, entries=[], serial=0, token;
-  const heading=()=>`<button type="button" class="library-back" data-back>${icon('left',16)}${term?'Words':esc(backLabel)}</button>
-    <div class="library-title"><h1 tabindex="-1">${esc(term||'Words')}</h1><button class="word-refresh" type="button" data-refresh>Refresh</button></div>`;
+  const heading=()=>`<button type="button" class="library-back" data-back>${icon('left',16)}${term?esc(tr('library.words')):esc(backLabel||tr('nav.library'))}</button>
+    <div class="library-title"><h1 tabindex="-1">${esc(term||tr('library.words'))}</h1><button class="word-refresh" type="button" data-refresh>${esc(tr('library.refresh'))}</button></div>`;
   function paint(){
     const {coverage,stats}=page;
     const days=page.as_of && new Intl.DateTimeFormat('sv-SE',{timeZone:zone,dateStyle:'short'}).format(new Date(page.as_of));
     const months=calendar(12,days);
     let html=heading();
     if(term){
-      html+=`<p>${count(stats.hits,'mention')} in ${count(stats.notes,'note')} · ${count(stats.days,'day')} · ${count(stats.active_months,'month')}</p>
-        ${stats.notes?`<div class="word-history">${Object.keys(stats.months).sort().map(m=>`<span>${esc(label(m))} · <b>${count(stats.months[m],'note')}</b></span>`).join('')}</div>
-        <div class="word-controls"><strong>Notes</strong><button type="button" data-order>${order==='newest'?'Newest first':'Oldest first'} ⇅</button></div>
-        ${entries.map((item,i)=>`<button type="button" class="word-note" data-source="${i}"><small>${esc(new Date(item.captured_at).toLocaleDateString())} · ${count(item.hits,'mention')}${item.ref.coordinate==='derived_transcript'?' · Transcript':''}</small>
-          <span>${item.range_codepoints[0]?'…':''}${highlighted(item.preview,term)}${item.text_truncated?'…':''}</span></button>`).join('')}`:'<p>No notes with this spelling. Try another word.</p>'}`;
+      html+=`<p>${esc(tr('library.wordsStats',{mentions:count(stats.hits,'wordsMention'),notes:count(stats.notes,'wordsNote'),days:count(stats.days,'wordsDay'),months:count(stats.active_months,'wordsMonth')}))}</p>
+        ${stats.notes?`<div class="word-history">${Object.keys(stats.months).sort().map(m=>`<span>${esc(label(m))} · <b>${esc(count(stats.months[m],'wordsNote'))}</b></span>`).join('')}</div>
+        <div class="word-controls"><strong>${esc(tr('library.notes'))}</strong><button type="button" data-order>${esc(order==='newest'?tr('library.newestFirst'):tr('library.oldestFirst'))} ⇅</button></div>
+        ${entries.map((item,i)=>`<button type="button" class="word-note" data-source="${i}"><small>${esc(new Date(item.captured_at).toLocaleDateString(documentLanguage()))} · ${esc(count(item.hits,'wordsMention'))}${item.ref.coordinate==='derived_transcript'?' · '+esc(tr('library.transcript')):''}</small>
+          <span>${item.range_codepoints[0]?'…':''}${highlighted(item.preview,term)}${item.text_truncated?'…':''}</span></button>`).join('')}`:'<p>'+esc(tr('library.wordsNoNotes'))+'</p>'}`;
     } else {
-      const hints={recurring:'Sorted by months mentioned.',frequent:'Sorted by notes mentioning each word.',rising:'Share of notes in the last 30 days compared with the previous 90 days.'};
-      html+=`<p>${count(coverage.analyzed,'note')} with text · ${count(coverage.transcripts,'transcript')} included</p>
-        <form class="library-search">${icon('search',17)}<input type="search" required maxlength="100" aria-label="Look up a word" placeholder="Word or Chinese phrase"><button type="submit">Look up</button></form>
-        <div class="word-controls">${['recurring','frequent','rising'].map(key=>`<button type="button" data-sort="${key}" aria-pressed="${sort===key}">${key[0].toUpperCase()+key.slice(1)}</button>`).join('')}</div>
-        <small>${hints[sort]} The bars show the last 12 months for each word.</small>
-        ${entries.length?`<div class="word-row word-key"><span>Word</span><span><span>${esc(label(months[0]))}</span><span>${esc(label(months.at(-1)))}</span></span><span>Months</span><span>Notes</span><span>${sort==='rising'?'Change':'Hits'}</span></div>
+      const hints={recurring:tr('library.wordsHintRecurring'),frequent:tr('library.wordsHintFrequent'),rising:tr('library.wordsHintRising')};
+      html+=`<p>${esc(tr('library.wordsCoverage',{notes:count(coverage.analyzed,'wordsNote'),transcripts:count(coverage.transcripts,'wordsTranscript')}))}</p>
+        <form class="library-search">${icon('search',17)}<input type="search" required maxlength="100" aria-label="${esc(tr('library.wordsLookup'))}" placeholder="${esc(tr('library.wordsPlaceholder'))}"><button type="submit">${esc(tr('library.wordsLookupButton'))}</button></form>
+        <div class="word-controls">${['recurring','frequent','rising'].map(key=>`<button type="button" data-sort="${key}" aria-pressed="${sort===key}">${esc(tr('library.words'+key[0].toUpperCase()+key.slice(1)))}</button>`).join('')}</div>
+        <small>${esc(hints[sort])} ${esc(tr('library.wordsBars'))}</small>
+        ${entries.length?`<div class="word-row word-key"><span>${esc(tr('library.wordsWord'))}</span><span><span>${esc(label(months[0]))}</span><span>${esc(label(months.at(-1)))}</span></span><span>${esc(tr('library.wordsMonths'))}</span><span>${esc(tr('library.notes'))}</span><span>${esc(sort==='rising'?tr('library.wordsChange'):tr('library.wordsHits'))}</span></div>
         ${entries.map((t,i)=>`<button type="button" class="word-row" data-term="${i}"><strong>${esc(t.term)}</strong>${plot(t,months)}<span>${t.active_months}</span><span>${t.notes}</span><span>${sort==='rising'?'+'+(100*t.change).toFixed(1)+' pp':t.hits}</span></button>`).join('')}`:
-        `<p>${sort==='rising'?'No increases to show yet. Both periods need notes.':'Repeated words appear here as you add notes. You can look up a single mention above.'}</p>`}
-        <details><summary>How Words works</summary><p>Words counts one text per note, using an existing transcript when there is no written text. The lists show repeated terms. Look up a spelling to include rare words. Names may refer to different people. Words updates after saves and checks for new phrases daily when notes change. No AI request is needed.</p></details>`;
+        '<p>'+esc(sort==='rising'?tr('library.wordsRisingEmpty'):tr('library.wordsEmpty'))+'</p>'}`
+        + `<details><summary>${esc(tr('library.wordsHowTitle'))}</summary><p>${esc(tr('library.wordsHowBody'))}</p></details>`;
     }
-    container.innerHTML=html+(page.next_offset!=null?'<button type="button" class="library-more" data-more>Show more</button>':'')+'<p role="status"></p>';
+    container.innerHTML=html+(page.next_offset!=null?'<button type="button" class="library-more" data-more>'+esc(tr('library.wordsShowMore'))+'</button>':'')+'<p role="status"></p>';
   }
   async function load(more=false,quiet=false) {
     const serialNow=++serial;
@@ -76,7 +80,7 @@ export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,
     }else if(!more && !quiet){
       entries=[];
       page=undefined;
-      container.innerHTML=heading()+'<p role="status">Checking your notes…</p>';
+      container.innerHTML=heading()+'<p role="status">'+esc(tr('library.wordsChecking'))+'</p>';
       root.scrollTop=0;
     }
     const scroll=root.scrollTop;
@@ -115,14 +119,14 @@ export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,
         container.innerHTML=heading()+'<p role="status"></p>';
       }
       if((more||quiet) && error.status===409){cache.delete(key);return load();}
-      get('[role=status]').textContent=error.message||'Could not load Words. Refresh to retry.';
+      get('[role=status]').textContent=error.message||tr('library.wordsLoadError');
     }
   }
   container.addEventListener('submit',event=>{
     event.preventDefault();
     const value=get('input').value.trim().normalize('NFKC').toLowerCase();
     if(!/^(?:\p{Script=Han}+|\p{Script=Latin}[\p{Script=Latin}\p{M}\d]*)$/u.test(value)){
-      get('[role=status]').textContent='Enter one word or a Chinese phrase.';
+      get('[role=status]').textContent=tr('library.wordsInvalidTerm');
       return;
     }
     term=value; order='newest';void load();
@@ -153,6 +157,8 @@ export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,
     }catch{ /* Leave the last view available during transient connection loss. */ }
     finally{checking=false;}
   },5000);
+  const relabel=()=>{if(!valid()||!page)return;if(get('input')?.value||get('details')?.open)return;const focus=document.activeElement;const key=focus?.dataset&&('sort' in focus.dataset?focus.dataset.sort:'order' in focus.dataset?'order':null);paint();get('details')&&(get('details').open=false);if(key)get(key==='order'?'[data-order]':'[data-sort][aria-pressed=true]')?.focus({preventScroll:true});};
+  if(typeof window!=='undefined')window.addEventListener('tormie-interface-change',relabel,{signal});
   void load();
   return {dispose(){ctrl.abort();clearInterval(timer);container.remove();},canLeave:()=>true,moved(){}};
 }
