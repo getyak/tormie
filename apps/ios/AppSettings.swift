@@ -244,38 +244,38 @@ struct DevicesSyncSettings: View {
     Form {
       Section {
         NavigationLink { DeviceSettings(store: store) } label: {
-          SettingsRow("Signed-in devices", detail: "Account sessions and recent sign-ins", symbol: "laptopcomputer.and.iphone")
+          SettingsRow(language.text(.iosSignedInDevices), detail: language.text(.iosAccountSessionsAndRecent), symbol: "laptopcomputer.and.iphone")
         }.accessibilityIdentifier("settings-device-sessions")
-      } footer: { Text("Signing out another device affects that session. This iPhone stays signed in.") }
+      } footer: { Text(language.text(.iosSigningOutAnotherDevice)) }
       Section {
         if !store.pending.isEmpty {
-          LabeledContent("Notes waiting", value: store.pending.count.formatted())
+          LabeledContent(language.text(.iosNotesWaiting), value: store.pending.count.formatted())
         }
         if !store.pendingMessages.isEmpty {
-          LabeledContent("Messages waiting", value: store.pendingMessages.count.formatted())
+          LabeledContent(language.text(.iosMessagesWaiting), value: store.pendingMessages.count.formatted())
         }
         Button {
           Task { await store.refresh() }
         } label: {
           HStack(spacing: 10) {
             if store.refreshing { ProgressView() } else { Image(systemName: "arrow.triangle.2.circlepath") }
-            Text(store.refreshing ? "Syncing…" : "Sync now")
+            Text(store.refreshing ? language.text(.iosSyncing) : language.text(.iosSyncNow))
           }
         }.disabled(store.refreshing || store.session == nil).accessibilityIdentifier("settings-sync")
         if let issue = store.syncIssue {
-          Label("Sync will retry", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary)
-          DisclosureGroup("Sync details") {
+          Label(language.text(.iosSyncWillRetry), systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary)
+          DisclosureGroup(language.text(.iosSyncDetails)) {
             Text(issue).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
           }
         } else if let date = store.lastSuccessfulSync {
-          LabeledContent("Last checked") {
+          LabeledContent(language.text(.iosLastChecked)) {
             // The system relative style renders 0 secs, which reads like a debug value.
             TimelineView(.periodic(from: date, by: 30)) { timeline in
-              Text(timeline.date.timeIntervalSince(date) < 60 ? "Just now" : date.formatted(.relative(presentation: .numeric)))
+              Text(timeline.date.timeIntervalSince(date) < 60 ? language.text(.iosJustNow) : date.formatted(.relative(presentation: .numeric)))
             }
           }
         }
-      } header: { Text("Sync · This iPhone") }
+      } header: { Text(language.text(.iosSyncThisIphone)) }
 
       WatchSettings(store: store)
     }.navigationTitle(language.text(.iosDevices)).navigationBarTitleDisplayMode(.inline).settingsDone(isRoot: isRoot)

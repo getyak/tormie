@@ -34,6 +34,30 @@ enum WatchPhoneConnectionState: Equatable, Sendable {
     case .needsAttention: "Your originals are kept. Try the connection again."
     }
   }
+  func localizedTitle(language: InterfaceLanguage) -> String {
+    switch self {
+    case .unsupported: language.text(.iosWatchUnavailable)
+    case .checking: language.text(.iosWatchChecking)
+    case .unpaired: language.text(.iosWatchUnpaired)
+    case .notInstalled: language.text(.iosWatchNotInstalled)
+    case .signedOut: language.text(.iosWatchSignIn)
+    case .ready: language.text(.iosWatchReady)
+    case .offline: language.text(.iosWatchWaiting)
+    case .needsAttention: language.text(.iosWatchAttention)
+    }
+  }
+  func localizedGuidance(language: InterfaceLanguage) -> String {
+    switch self {
+    case .unsupported: language.text(.iosWatchUnsupportedGuidance)
+    case .checking: language.text(.iosWatchCheckingGuidance)
+    case .unpaired: language.text(.iosWatchUnpairedGuidance)
+    case .notInstalled: language.text(.iosWatchNotInstalledGuidance)
+    case .signedOut: language.text(.iosWatchSignedOutGuidance)
+    case .ready: language.text(.iosWatchReadyGuidance)
+    case .offline: language.text(.iosWatchOfflineGuidance)
+    case .needsAttention: language.text(.iosWatchAttentionGuidance)
+    }
+  }
 }
 
 struct WatchPhoneOriginal: Codable, Identifiable, Equatable, Sendable {
