@@ -538,6 +538,8 @@ struct LiveVoiceSheet: View {
         recorder
       }
     }.task(id: store.voiceCaptionContextKey) { capture.bind(identity: store.identity, client: store.client, liveCaptionsAvailable: store.canUseLiveCaptions) }
+      .onAppear { capture.language = language }
+      .onChange(of: language) { _, next in capture.language = next }
       .onDisappear { recordingTask?.cancel(); capture.stop() }
       .interactiveDismissDisabled(saving)
       .alert(language.text(.iosRecConfirm), isPresented: $confirmDiscard) {

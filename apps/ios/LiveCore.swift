@@ -70,6 +70,21 @@ enum WorkspaceError: LocalizedError {
     }
   }
 }
+extension WorkspaceError {
+  func localizedMessage(_ language: InterfaceLanguage) -> String {
+    switch self {
+    case .invalidSyncCursor: return language.text(.iosErrSyncCursor)
+    case .invalidServer: return language.text(.iosErrServer)
+    case .invalidResponse: return language.text(.iosErrResponse)
+    case .notAuthenticated: return language.text(.iosErrSession)
+    case .server(let message): return message
+    case .storage: return language.text(.iosErrStorage)
+    case .secureStorage(let status):
+      return language.text(.iosErrSecureStorage).replacingOccurrences(of: "{status}", with: String(status))
+    case .providerUnavailable: return language.text(.iosErrProvider)
+    }
+  }
+}
 struct SourceReference: Codable, Equatable, Sendable {
   var recordID: String
   var version: Int

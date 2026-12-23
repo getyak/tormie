@@ -19,6 +19,7 @@ import Observation
   var visiblePreview: String { LiveCaptionWindow.continued(prefix: liveTranscript, stream: devicePreview.text) }
   var duration = 0.0
   var speechNotice: String?
+  var language: InterfaceLanguage = .english
   var liveCaptions = UserDefaults.standard.object(forKey: "tormie.voice.live-captions.doubao") as? Bool ?? true
   var liveCaptionsAvailable = false
   @ObservationIgnored private var captionClient: ServiceClient?
@@ -74,7 +75,7 @@ import Observation
       drafts = try storage.recoverable(identity: identity)
       if !drafts.contains(where: { $0.id == selectedID }) { selectedID = drafts.first?.id }
     } catch {
-      self.error = "Saved recordings could not be listed. Their files remain on this device."
+      self.error = language.text(.iosRecListFailed)
     }
   }
   func select(_ id: UUID) {
@@ -90,13 +91,13 @@ import Observation
     liveTranscript = ""; speechNotice = nil
     duration = 0
     guard let owner = identity else {
-      error = "Sign in before recording so the original stays with your account."
+      error = language.text(.iosRecSignInRequired)
       return
     }
     let attempt = startAttempt.begin(ownerKey: owner.storageKey)
     guard CaptureMicrophoneGate.acquire(attempt) else {
       startAttempt.invalidate()
-      error = "A recording is already active. Finish it before starting another."
+      error = language.text(.iosRecAlreadyActive)
       return
     }
     microphoneLease = attempt
@@ -111,7 +112,7 @@ import Observation
     guard startAttempt.accepts(attempt, ownerKey: owner.storageKey), identity == owner,
       !Task.isCancelled, authorized() else { return }
     guard permitted else {
-      error = "Microphone access is off. Enable it in Settings, or write a record."
+      error = language.text(.iosRecMicOff)
       return
     }
     do {
@@ -137,7 +138,7 @@ import Observation
       if liveCaptions, liveCaptionsAvailable { startLiveCaptions(atBeginning: true) }
     } catch {
       try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-      self.error = "Recording did not start. Existing originals remain available below."
+      self.error = language.text(.iosRecStartFailed)
       reload()
     }
   }
@@ -162,11 +163,10 @@ import Observation
     do {
       try storage.finish(identity: owner, id: id)
       if !liveTranscript.isEmpty { try storage.keepTranscript(identity: owner, id: id, text: liveTranscript) }
-      if writeFailed { error = "Recording was interrupted. The audio captured so far remains on this device." }
+      if writeFailed { error = language.text(.iosRecInterrupted) }
       reload()
     } catch {
-      self.error =
-        "Recording stopped, but its recovery state could not be updated. Existing audio has not been removed."
+      self.error = language.text(.iosRecStoppedStateFailed)
       reload()
     }
   }
@@ -199,7 +199,7 @@ import Observation
       try storage.cancel(identity: owner, id: id)
       reload()
     } catch {
-      self.error = "Cancel didn’t finish. Your original is still available in saved recordings."
+      self.error = language.text(.iosRecCancelFailed)
     }
   }
   func discardDraft(_ draft: AudioDraft) throws {
@@ -218,7 +218,7 @@ import Observation
       try storage.cancel(identity: draft.identity, id: draft.id)
       reload()
     } catch {
-      self.error = "The empty recording couldn’t be cleared. It remains on this device."
+      self.error = language.text(.iosRecEmptyClearFailed)
     }
   }
   func setDevicePreview(_ enabled: Bool) {
@@ -268,7 +268,7 @@ import Observation
     captionSequence += 1
     captionAttempt = attempt; speechNotice = nil
     guard sink.setCaptions(buffer, format: engine.inputNode.outputFormat(forBus: 0)) else {
-      speechNotice = "Live captions are unavailable. Audio is still recording."; return
+      speechNotice = language.text(.iosRecCaptionsUnavailable); return
     }
     do {
       let session = LiveCaptionSession(socket: try client.liveCaptionSocket(owner: owner, clientID: captionClientID, attempt: captionSequence), buffer: buffer)
@@ -288,17 +288,17 @@ import Observation
           guard let self, !Task.isCancelled, self.captionAttempt == attempt,
             self.identity == owner, self.selectedID == recordingID, self.recording else { return }
           if self.sink?.failed == true {
-            self.error = "Recording couldn’t be saved fully. Stop to review the audio kept on this device."
+            self.error = language.text(.iosRecSaveIncomplete)
             self.speechNotice = self.error
           } else {
-            self.speechNotice = "Doubao paused. Audio is still recording."
+            self.speechNotice = language.text(.iosRecDoubaoPaused)
             self.resumeDevicePreviewIfNeeded()
           }
           self.sink?.endCaptions(); session.cancel()
         }
       }
     } catch {
-      sink.endCaptions(); speechNotice = "Live captions are unavailable. Audio is still recording."
+      sink.endCaptions(); speechNotice = language.text(.iosRecCaptionsUnavailable)
     }
   }
   func keepPending(_ capture: QueuedCapture, for draft: AudioDraft) throws {

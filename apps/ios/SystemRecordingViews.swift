@@ -90,10 +90,12 @@ struct SystemRecordingView: View {
         }
       }
       .task {
+        recording.language = language
         recording.reloadDrafts()
         if sessionID == nil { sessionID = recording.state.id ?? (recording.result?.isSaved == false ? recording.result?.id : nil) }
         startIfRequested()
       }
+      .onChange(of: language) { _, next in recording.language = next }
       .onChange(of: scenePhase) { _, phase in
         if phase == .active { startIfRequested() }
         else if phase == .background { cancelPendingStart() }
@@ -226,7 +228,7 @@ struct SystemRecordingView: View {
             do {
               try withAnimation(reduceMotion ? nil : .smooth(duration: 0.24)) { try recording.togglePause() }
             }
-            catch { recording.error = error.localizedDescription }
+            catch { recording.error = recording.localizedError(error) }
           } label: {
             Image(systemName: paused ? "play.fill" : "pause.fill")
               .font(.body.weight(.semibold)).foregroundStyle(liveInk)
@@ -313,7 +315,7 @@ struct SystemRecordingView: View {
         sessionID = try await recording.start(allowPermissionRequest: true, requestID: id,
           destination: destination, delivery: delivery, captionStore: store)
       } catch is CancellationError {}
-      catch { if !Task.isCancelled { recording.error = error.localizedDescription } }
+      catch { if !Task.isCancelled { recording.error = recording.localizedError(error) } }
     }
   }
   private func cancelPendingStart() {
@@ -325,7 +327,7 @@ struct SystemRecordingView: View {
     finishedHere = id
     Task {
       do { try await recording.finish(id: id, forReview: true) }
-      catch { if recording.error == nil { recording.error = error.localizedDescription } }
+      catch { if recording.error == nil { recording.error = recording.localizedError(error) } }
     }
   }
 }

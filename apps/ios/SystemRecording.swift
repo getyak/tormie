@@ -42,7 +42,21 @@ struct SystemRecordingResult: Identifiable {
   private(set) var drafts: [SystemRecordingDraft] = []
   var error: String?
   var notice: String?
+  var language: InterfaceLanguage = .english
   private(set) var savingDraft = false
+  func localizedError(_ error: Error) -> String {
+    if let recordingError = error as? SystemRecordingError {
+      switch recordingError {
+      case .microphone: return language.text(.iosSysRecMicrophone)
+      case .activity: return language.text(.iosSysRecActivity)
+      case .busy: return language.text(.iosSysRecBusy)
+      case .inactive: return language.text(.iosSysRecInactive)
+      case .failed: return language.text(.iosSysRecFailed)
+      }
+    }
+    if let workspaceError = error as? WorkspaceError { return workspaceError.localizedMessage(language) }
+    return error.localizedDescription
+  }
   var isActive: Bool { state.phase != .idle }
   var isRecording: Bool { state.phase == .recording }
   private let devicePreview = DeviceCaptionPreview()
@@ -79,14 +93,14 @@ struct SystemRecordingResult: Identifiable {
     super.init()
     observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] event in
       guard (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
-      Task { @MainActor in self?.interrupt("Recording stopped by an audio interruption. Your original is kept on this device.") }
+      Task { @MainActor in guard let self else { return }; self.interrupt(self.language.text(.iosSysRecInterruptedAudio)) }
     })
     observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] event in
       guard (event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
-      Task { @MainActor in self?.interrupt("The microphone disconnected. Your original is kept on this device.") }
+      Task { @MainActor in guard let self else { return }; self.interrupt(self.language.text(.iosSysRecMicDisconnected)) }
     })
     observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
-      Task { @MainActor in self?.interrupt("Audio was reset. Your original is kept on this device.") }
+      Task { @MainActor in guard let self else { return }; self.interrupt(self.language.text(.iosSysRecAudioReset)) }
     })
     observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
       Task { @MainActor in
@@ -152,7 +166,7 @@ struct SystemRecordingResult: Identifiable {
       guard state.id == draft.id, try journal.currentContext() == expected else { throw SystemRecordingError.inactive }
       return draft.id
     } catch {
-      if state.id == draft.id { interrupt(error.localizedDescription) }
+      if state.id == draft.id { interrupt(localizedError(error)) }
       CaptureMicrophoneGate.release(draft.id)
       throw error
     }
@@ -240,11 +254,11 @@ struct SystemRecordingResult: Identifiable {
           captionSource = .off
         }
         if sink?.failed != false || recorder?.isRunning != true {
-          interrupt("Recording stopped. The audio captured so far is on this device.")
+          interrupt(language.text(.iosSysRecStopped))
           return
         }
         if elapsedSeconds >= SystemRecordingState.maximumDuration {
-          interrupt("Recording reached its one-hour limit. The original is kept on this device.")
+          interrupt(language.text(.iosSysRecOneHour))
           return
         }
       }
@@ -278,7 +292,7 @@ struct SystemRecordingResult: Identifiable {
       for await status in observed.activityStateUpdates {
         guard !Task.isCancelled, state.id == id, activity?.id == observed.id else { return }
         if status == .dismissed || status == .ended {
-          if state.phase != .finishing { interrupt("Recording stopped because its Live Activity ended. The original is kept on this device.") }
+          if state.phase != .finishing { interrupt(language.text(.iosSysRecActivityEnded)) }
           return
         }
       }
@@ -288,7 +302,7 @@ struct SystemRecordingResult: Identifiable {
       while !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(60)) } catch { return }
         guard state.id == id, isRecording || isPaused else { return }
-        guard let context, (try? SystemCaptureJournal.live().generationIsActive(context)) == true else { interrupt("Open Tormie to continue under your current account. The original is kept on this device."); return }
+        guard let context, (try? SystemCaptureJournal.live().generationIsActive(context)) == true else { interrupt(language.text(.iosSysRecAccount)); return }
         await publishActivity()
       }
     }
@@ -350,7 +364,7 @@ struct SystemRecordingResult: Identifiable {
         if empty { try storage.discard(draft) }
         if state.completeFinish(id: id, account: expected.account) {
           activeDraft = nil; context = nil; delivery = nil
-          notice = empty ? FinishedVoiceRecording.discardedNotice : FinishedVoiceRecording.reviewNotice
+          notice = empty ? language.text(.iosRecSkipped) : language.text(.iosRecCheckFailed)
           endActivity(phase: empty ? "discarded" : "draft"); reloadDrafts()
         }
         return
@@ -370,14 +384,14 @@ struct SystemRecordingResult: Identifiable {
       if state.completeFinish(id: id, account: expected.account) {
         result = SystemRecordingResult(draft: draft, duration: duration, destination: destination, transcript: text)
         activeDraft = nil; context = nil; delivery = nil; error = nil
-        notice = destination == .notes ? "Saved on this device." : "Attached to your draft."
+        notice = destination == .notes ? language.text(.captureLocal) : language.text(.iosSysRecAttached)
         endActivity(phase: "saved"); reloadDrafts()
       }
       NotificationCenter.default.post(name: .tormieSystemCapture, object: nil)
     } catch {
       if state.completeFinish(id: id, account: expected.account) {
         activeDraft = nil; context = nil; delivery = nil
-        self.error = "The original is kept on this device. Open saved recordings to retry."
+        self.error = language.text(.iosSysRecKept)
         endActivity(phase: "draft"); reloadDrafts()
       }
       throw error
@@ -426,7 +440,7 @@ struct SystemRecordingResult: Identifiable {
       reloadDrafts()
       NotificationCenter.default.post(name: .tormieSystemCapture, object: nil)
     } catch {
-      if result?.id == id { self.error = "The recording is still on this device. Try saving again." }
+      if result?.id == id { self.error = language.text(.iosSysRecStillHere) }
     }
   }
   func discard(id: UUID) -> Bool {
@@ -444,11 +458,11 @@ struct SystemRecordingResult: Identifiable {
     do {
       try storage.discard(draft)
       if review != nil { result = nil; reviewContext = nil; reviewDelivery = nil }
-      error = nil; notice = "Recording discarded."
+      error = nil; notice = language.text(.iosSysRecDiscarded)
       reloadDrafts()
       return true
     } catch {
-      self.error = "The recording couldn’t be discarded. Try again from Saved recordings."
+      self.error = language.text(.iosSysRecDiscardFailed)
       reloadDrafts()
       return false
     }
@@ -472,7 +486,7 @@ struct SystemRecordingResult: Identifiable {
   func reloadDrafts() {
     guard let current = try? SystemCaptureJournal.live().currentContext() else { drafts = []; return }
     do { drafts = try storage.recover(account: current.account).filter { $0.id != state.id } }
-    catch { self.error = "Saved recordings could not be listed. Their originals have not been removed." }
+    catch { self.error = language.text(.iosSysRecListFailed) }
   }
   func accountWillChange() {
     interrupt(nil)
