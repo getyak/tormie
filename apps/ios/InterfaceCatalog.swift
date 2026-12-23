@@ -1957,6 +1957,129 @@ enum InterfaceMessage: CaseIterable {
   case chatSchedulePaused
   case chatScheduleEnded
   case chatScheduleTask
+  case shareChoosePage
+  case shareRenderUnavailableBrowser
+  case shareRenderUnavailable
+  case sharePhotoLoadFailed
+  case sharePhotoTooLarge
+  case sharePhotoDecodeFailed
+  case sharePhotoDeviceDecodeFailed
+  case shareImageSaveFailed
+  case sharePhotoPlaceholder
+  case shareTitle
+  case shareClose
+  case shareDone
+  case shareCardPreview
+  case shareCardPreviewImage
+  case shareSelectedWordsPreview
+  case shareContinueWithoutPhotos
+  case shareCardText
+  case shareCardTextPlaceholder
+  case shareFitCard
+  case shareReadingWidth
+  case shareResetText
+  case shareEditText
+  case shareDoneEditing
+  case sharePrevious
+  case sharePreviousPage
+  case shareNext
+  case shareNextPage
+  case shareDesign
+  case shareTheme
+  case shareTagsOnCard
+  case shareCustomize
+  case shareFont
+  case shareFontTheme
+  case shareFontSerif
+  case shareFontSans
+  case shareFontMono
+  case shareFontCursive
+  case shareAlignment
+  case shareAlignLeft
+  case shareAlignCenter
+  case shareAlignRight
+  case shareFormat
+  case shareAutoTextSize
+  case shareTextSize
+  case shareIncludePhotos
+  case shareInformation
+  case shareRecordDate
+  case shareRecordTime
+  case shareIncludeLocation
+  case shareSelectionCount
+  case shareTormieSignature
+  case shareTotalNotes
+  case shareDaysOfNotes
+  case shareCalendarDaysHint
+  case shareRetryStats
+  case shareShowName
+  case shareDisplayName
+  case shareOnlyEnabledInfo
+  case shareReadOriginal
+  case shareReadSelected
+  case shareRetryPreview
+  case shareMoreWays
+  case shareSaveImage
+  case shareSaveAllPages
+  case shareCopyText
+  case sharePublicLinksUnavailable
+  case shareCopyImage
+  case shareShareImage
+  case shareDownloadImage
+  case shareRetry
+  case shareRetryPhoto
+  case shareRemoveFromCard
+  case shareRemovePhoto
+  case sharePhotoFailed
+  case sharePhotoPreparing
+  case sharePreparingPhotos
+  case shareReviewFailedPhotos
+  case shareScrollableCard
+  case shareLoadingStats
+  case shareStatsUnavailable
+  case shareStatsUnavailableHint
+  case sharePreparingTemplate
+  case shareTemplateFontFailed
+  case shareAddTextOrPhotos
+  case shareSaveAllPagesCount
+  case shareTryAnotherStyle
+  case shareSavingImage
+  case shareCopied
+  case shareImageCopied
+  case shareImageSaved
+  case shareDownloadPreparedNoShare
+  case shareDownloadPrepared
+  case shareImagesSaved
+  case shareImagesDownloadPrepared
+  case shareCopyFailed
+  case shareShareFailed
+  case shareCopiedSelectedText
+  case shareCopyManualCard
+  case shareCopyManualSelected
+  case shareNoContent
+  case shareEditedTranscript
+  case shareStyleAria
+  case shareStylePaper
+  case shareStyleBook
+  case shareStyleMarker
+  case shareStyleNight
+  case shareStyleLetter
+  case shareStyleFieldNotes
+  case shareStyleMargin
+  case shareStyleTypewriter
+  case shareFormatFit
+  case shareFormatPortrait
+  case shareFormatSquare
+  case shareFormatStory
+  case desktopShareCard
+  case desktopDiscussWithAI
+  case desktopNoteTools
+  case desktopNoteFrom
+  case desktopSavedAttachments
+  case desktopWorkspaceSidebar
+  case desktopMainNavigation
+  case desktopSavedNote
+  case desktopFilterByTag
 
   var values: [String] {
     switch self {
@@ -3917,6 +4040,129 @@ enum InterfaceMessage: CaseIterable {
     case .chatSchedulePaused: return ["Paused","已暂停","已暫停","一時停止中"]
     case .chatScheduleEnded: return ["Ended","已结束","已結束","終了"]
     case .chatScheduleTask: return ["Scheduled task","定时任务","排程任務","スケジュール済みタスク"]
+    case .shareChoosePage: return ["Choose a card page to export.","请选择要导出的卡片页面。","請選擇要匯出的卡片頁面。","エクスポートするカードページを選んでください。"]
+    case .shareRenderUnavailableBrowser: return ["Image rendering is unavailable in this browser.","此浏览器无法渲染图片。","此瀏覽器無法渲染圖片。","このブラウザでは画像をレンダリングできません。"]
+    case .shareRenderUnavailable: return ["Image rendering is unavailable.","无法渲染图片。","無法渲染圖片。","画像をレンダリングできません。"]
+    case .sharePhotoLoadFailed: return ["The photo couldn’t load.","照片未能加载。","照片未能載入。","写真を読み込めませんでした。"]
+    case .sharePhotoTooLarge: return ["The photo is too large to prepare.","照片太大，无法处理。","照片太大，無法處理。","写真が大きすぎて準備できません。"]
+    case .sharePhotoDecodeFailed: return ["The photo couldn’t be decoded.","照片无法解码。","照片無法解碼。","写真をデコードできませんでした。"]
+    case .sharePhotoDeviceDecodeFailed: return ["This device couldn’t decode the photo.","此设备无法解码这张照片。","此裝置無法解碼這張照片。","このデバイスでは写真をデコードできませんでした。"]
+    case .shareImageSaveFailed: return ["The image could not be saved. Try again.","图片未能保存，请重试。","圖片未能儲存，請重試。","画像を保存できませんでした。再試行してください。"]
+    case .sharePhotoPlaceholder: return ["Photo {number}","照片 {number}","照片 {number}","写真 {number}"]
+    case .shareTitle: return ["Share","分享","分享","共有"]
+    case .shareClose: return ["Close sharing","关闭分享","關閉分享","共有を閉じる"]
+    case .shareDone: return ["Done","完成","完成","完了"]
+    case .shareCardPreview: return ["Card preview","卡片预览","卡片預覽","カードプレビュー"]
+    case .shareCardPreviewImage: return ["Share card preview","分享卡片预览","分享卡片預覽","共有カードのプレビュー"]
+    case .shareSelectedWordsPreview: return ["Selected words as a share card","所选文字的分享卡片","所選文字的分享卡片","選択した文章の共有カード"]
+    case .shareContinueWithoutPhotos: return ["Continue without photos","不带照片继续","不帶照片繼續","写真なしで続行"]
+    case .shareCardText: return ["Card text","卡片文字","卡片文字","カードのテキスト"]
+    case .shareCardTextPlaceholder: return ["Write something for this card…","为这张卡片写点什么…","為這張卡片寫點什麼…","このカードに何か書いてみましょう…"]
+    case .shareFitCard: return ["Fit card","适应卡片","適應卡片","カードに合わせる"]
+    case .shareReadingWidth: return ["Reading width","阅读宽度","閱讀寬度","読み幅"]
+    case .shareResetText: return ["Reset text","重置文字","重設文字","テキストをリセット"]
+    case .shareEditText: return ["Edit text","编辑文字","編輯文字","テキストを編集"]
+    case .shareDoneEditing: return ["Done editing","完成编辑","完成編輯","編集を完了"]
+    case .sharePrevious: return ["Previous","上一页","上一頁","前へ"]
+    case .sharePreviousPage: return ["Previous card page","上一张卡片","上一張卡片","前のカードページ"]
+    case .shareNext: return ["Next","下一页","下一頁","次へ"]
+    case .shareNextPage: return ["Next card page","下一张卡片","下一張卡片","次のカードページ"]
+    case .shareDesign: return ["Share design","分享样式","分享樣式","共有デザイン"]
+    case .shareTheme: return ["Theme","主题","主題","テーマ"]
+    case .shareTagsOnCard: return ["Tags on card","卡片上的标签","卡片上的標籤","カードのタグ"]
+    case .shareCustomize: return ["Customize","自定义","自訂","カスタマイズ"]
+    case .shareFont: return ["Font","字体","字體","フォント"]
+    case .shareFontTheme: return ["Theme default","主题默认","主題預設","テーマ標準"]
+    case .shareFontSerif: return ["Serif","衬线","襯線","セリフ"]
+    case .shareFontSans: return ["Sans serif","无衬线","無襯線","サンセリフ"]
+    case .shareFontMono: return ["Mono","等宽","等寬","等幅"]
+    case .shareFontCursive: return ["Cursive","手写体","手寫體","筆記体"]
+    case .shareAlignment: return ["Alignment","对齐","對齊","配置"]
+    case .shareAlignLeft: return ["Left","左","左","左"]
+    case .shareAlignCenter: return ["Center","居中","置中","中央"]
+    case .shareAlignRight: return ["Right","右","右","右"]
+    case .shareFormat: return ["Format","格式","格式","フォーマット"]
+    case .shareAutoTextSize: return ["Automatic text size","自动文字大小","自動文字大小","テキストサイズ自動"]
+    case .shareTextSize: return ["Text size","文字大小","文字大小","テキストサイズ"]
+    case .shareIncludePhotos: return ["Include photos","包含照片","包含照片","写真を含める"]
+    case .shareInformation: return ["Information","信息","資訊","情報"]
+    case .shareRecordDate: return ["Record date","记录日期","記錄日期","記録日"]
+    case .shareRecordTime: return ["Record time","记录时间","記錄時間","記録時刻"]
+    case .shareIncludeLocation: return ["Include location","包含位置","包含位置","場所を含める"]
+    case .shareSelectionCount: return ["Selection count","所选数量","所選數量","選択数"]
+    case .shareTormieSignature: return ["Tormie signature","Tormie 签名","Tormie 簽名","Tormie の署名"]
+    case .shareTotalNotes: return ["Total notes","笔记总数","筆記總數","ノート合計"]
+    case .shareDaysOfNotes: return ["Days of notes","记录天数","記錄天數","記録日数"]
+    case .shareCalendarDaysHint: return ["Calendar days since your earliest note, including the first day.","从最早一篇笔记算起的日历天数，包含第一天。","從最早一篇筆記算起的日曆天數，包含第一天。","最初のノートからのカレンダー日数（初日を含む）。"]
+    case .shareRetryStats: return ["Retry statistics","重试统计","重試統計","統計を再試行"]
+    case .shareShowName: return ["Show name","显示名字","顯示名字","名前を表示"]
+    case .shareDisplayName: return ["Display name","显示名称","顯示名稱","表示名"]
+    case .shareOnlyEnabledInfo: return ["Only the information enabled above is included.","只包含上面已启用的信息。","只包含上面已啟用的資訊。","上で有効にした情報のみ含まれます。"]
+    case .shareReadOriginal: return ["Read original text","阅读原文字","閱讀原文","元のテキストを読む"]
+    case .shareReadSelected: return ["Read selected text","阅读所选文字","閱讀所選文字","選択したテキストを読む"]
+    case .shareRetryPreview: return ["Retry preview","重试预览","重試預覽","プレビューを再試行"]
+    case .shareMoreWays: return ["More ways","更多方式","更多方式","その他の方法"]
+    case .shareSaveImage: return ["Save image","保存图片","儲存圖片","画像を保存"]
+    case .shareSaveAllPages: return ["Save all pages","保存所有页面","儲存所有頁面","すべてのページを保存"]
+    case .shareCopyText: return ["Copy text","复制文字","複製文字","テキストをコピー"]
+    case .sharePublicLinksUnavailable: return ["Public links unavailable","暂不支持公开链接","暫不支援公開連結","公開リンクは利用できません"]
+    case .shareCopyImage: return ["Copy image","复制图片","複製圖片","画像をコピー"]
+    case .shareShareImage: return ["Share image","分享图片","分享圖片","画像を共有"]
+    case .shareDownloadImage: return ["Download image","下载图片","下載圖片","画像をダウンロード"]
+    case .shareRetry: return ["Retry","重试","重試","再試行"]
+    case .shareRetryPhoto: return ["Retry photo {number}","重试照片 {number}","重試照片 {number}","写真 {number} を再試行"]
+    case .shareRemoveFromCard: return ["Remove from card","从卡片移除","從卡片移除","カードから削除"]
+    case .shareRemovePhoto: return ["Remove photo {number} from card","从卡片移除照片 {number}","從卡片移除照片 {number}","写真 {number} をカードから削除"]
+    case .sharePhotoFailed: return ["Photo {number} of {total} couldn’t load.","第 {number}/{total} 张照片未能加载。","第 {number}/{total} 張照片未能載入。","写真 {number}/{total} を読み込めませんでした。"]
+    case .sharePhotoPreparing: return ["Photo {number} of {total} is preparing…","正在准备第 {number}/{total} 张照片…","正在準備第 {number}/{total} 張照片…","写真 {number}/{total} を準備中…"]
+    case .sharePreparingPhotos: return ["Preparing photos…","正在准备照片…","正在準備照片…","写真を準備中…"]
+    case .shareReviewFailedPhotos: return ["Review the photos that couldn’t load before sharing.","分享前请检查未能加载的照片。","分享前請檢查未能載入的照片。","共有する前に読み込めなかった写真を確認してください。"]
+    case .shareScrollableCard: return ["Scrollable share card","可滚动的分享卡片","可捲動的分享卡片","スクロール可能な共有カード"]
+    case .shareLoadingStats: return ["Loading statistics…","正在加载统计…","正在載入統計…","統計を読み込み中…"]
+    case .shareStatsUnavailable: return ["Statistics unavailable","统计不可用","統計無法使用","統計を利用できません"]
+    case .shareStatsUnavailableHint: return ["Statistics unavailable. You can still share this card.","统计不可用，你仍可分享这张卡片。","統計無法使用，你仍可分享這張卡片。","統計を利用できません。このカードは引き続き共有できます。"]
+    case .sharePreparingTemplate: return ["Preparing template…","正在准备模板…","正在準備範本…","テンプレートを準備中…"]
+    case .shareTemplateFontFailed: return ["Template font didn’t load. Choose another template or select this one to retry.","模板字体未能加载，请选择其他模板或再次选择此模板重试。","範本字體未能載入，請選擇其他範本或再次選擇此範本重試。","テンプレートのフォントを読み込めませんでした。別のテンプレートを選ぶか、このテンプレートを選び直して再試行してください。"]
+    case .shareAddTextOrPhotos: return ["Add text or include photos to make a share card.","请添加文字或包含照片以生成分享卡片。","請加入文字或包含照片以產生分享卡片。","共有カードを作るにはテキストを入力するか写真を含めてください。"]
+    case .shareSaveAllPagesCount: return ["Save all {count} pages","保存全部 {count} 页","儲存全部 {count} 頁","全 {count} ページを保存"]
+    case .shareTryAnotherStyle: return [" Change a style or format to try again."," 请更换样式或格式后重试。"," 請更換樣式或格式後重試。"," スタイルまたはフォーマットを変えて再試行してください。"]
+    case .shareSavingImage: return ["Saving image {page} of {total}…","正在保存第 {page}/{total} 张图片…","正在儲存第 {page}/{total} 張圖片…","画像 {page}/{total} を保存中…"]
+    case .shareCopied: return ["Copied","已复制","已複製","コピー済み"]
+    case .shareImageCopied: return ["Image copied.","图片已复制。","圖片已複製。","画像をコピーしました。"]
+    case .shareImageSaved: return ["Image saved.","图片已保存。","圖片已儲存。","画像を保存しました。"]
+    case .shareDownloadPreparedNoShare: return ["Image prepared for download. File sharing isn’t available in this browser.","图片已准备好下载，此浏览器不支持文件分享。","圖片已準備好下載，此瀏覽器不支援檔案分享。","画像をダウンロードできるようにしました。このブラウザではファイル共有を利用できません。"]
+    case .shareDownloadPrepared: return ["Image prepared for download.","图片已准备好下载。","圖片已準備好下載。","画像をダウンロードできるようにしました。"]
+    case .shareImagesSaved: return ["Images saved.","图片已保存。","圖片已儲存。","画像を保存しました。"]
+    case .shareImagesDownloadPrepared: return ["Images prepared for download. Allow multiple downloads if your browser asks.","图片已准备好下载。如果浏览器询问，请允许多次下载。","圖片已準備好下載。如果瀏覽器詢問，請允許多重下載。","画像をダウンロードできるようにしました。ブラウザから確認された場合は複数のダウンロードを許可してください。"]
+    case .shareCopyFailed: return ["Copy didn’t finish. Try again or choose Save image.","复制未完成，请重试或选择“保存图片”。","複製未完成，請重試或選擇「儲存圖片」。","コピーが完了しませんでした。再試行するか「画像を保存」を選んでください。"]
+    case .shareShareFailed: return ["Sharing didn’t finish. Try again or choose Save image.","分享未完成，请重试或选择“保存图片”。","分享未完成，請重試或選擇「儲存圖片」。","共有が完了しませんでした。再試行するか「画像を保存」を選んでください。"]
+    case .shareCopiedSelectedText: return ["Copied selected text.","已复制所选文字。","已複製所選文字。","選択したテキストをコピーしました。"]
+    case .shareCopyManualCard: return ["Copy didn’t finish. Select and copy the card text directly.","复制未完成，请直接选择并复制卡片文字。","複製未完成，請直接選取並複製卡片文字。","コピーが完了しませんでした。カードのテキストを直接選択してコピーしてください。"]
+    case .shareCopyManualSelected: return ["Copy didn’t finish. Open Read selected text to copy your words.","复制未完成，请打开“阅读所选文字”复制你的内容。","複製未完成，請開啟「閱讀所選文字」複製你的內容。","コピーが完了しませんでした。「選択したテキストを読む」を開いてコピーしてください。"]
+    case .shareNoContent: return ["This selection has no text to turn into a card. Add text or create a transcript first. Original media can be exported from its original and versions view.","所选内容没有文字，无法制作卡片。请先添加文字或创建转写；原始媒体可在其原始文件与版本视图中导出。","所選內容沒有文字，無法製作卡片。請先加入文字或建立轉寫；原始媒體可在其原始檔案與版本檢視中匯出。","この選択にはカードにできるテキストがありません。先にテキストを追加するか文字起こしを作成してください。元のメディアは元ファイルとバージョンの表示からエクスポートできます。"]
+    case .shareEditedTranscript: return ["Edited transcript","编辑后的转写","編輯後的轉寫","編集済みの文字起こし"]
+    case .shareStyleAria: return ["{style} style","{style}样式","{style} 樣式","{style} スタイル"]
+    case .shareStylePaper: return ["Paper","纸张","紙張","ペーパー"]
+    case .shareStyleBook: return ["Book","书籍","書籍","ブック"]
+    case .shareStyleMarker: return ["Marker","记号笔","記號筆","マーカー"]
+    case .shareStyleNight: return ["Night","夜色","夜色","ナイト"]
+    case .shareStyleLetter: return ["Letter","信笺","信箋","レター"]
+    case .shareStyleFieldNotes: return ["Field notes","田野笔记","田野筆記","フィールドノート"]
+    case .shareStyleMargin: return ["Margin","页边","頁邊","マージン"]
+    case .shareStyleTypewriter: return ["Typewriter","打字机","打字機","タイプライター"]
+    case .shareFormatFit: return ["Fit content","适应内容","適應內容","内容に合わせる"]
+    case .shareFormatPortrait: return ["Portrait · 4:5","竖版 · 4:5","直式 · 4:5","縦長 · 4:5"]
+    case .shareFormatSquare: return ["Square · 1:1","方形 · 1:1","方形 · 1:1","正方形 · 1:1"]
+    case .shareFormatStory: return ["Story · 9:16","故事 · 9:16","限時動態 · 9:16","ストーリー · 9:16"]
+    case .desktopShareCard: return ["Share card","分享卡片","分享卡片","カードを共有"]
+    case .desktopDiscussWithAI: return ["Discuss with AI","与 AI 讨论","與 AI 討論","AI と話し合う"]
+    case .desktopNoteTools: return ["Note tools","笔记工具","筆記工具","ノートツール"]
+    case .desktopNoteFrom: return ["Note from {stamp}","{stamp} 的笔记","{stamp} 的筆記","{stamp} のノート"]
+    case .desktopSavedAttachments: return ["Saved attachments","已保存的附件","已儲存的附件","保存済みの添付ファイル"]
+    case .desktopWorkspaceSidebar: return ["Workspace sidebar","工作空间侧栏","工作區側邊欄","ワークスペースのサイドバー"]
+    case .desktopMainNavigation: return ["Main navigation","主导航","主導覽","メインナビゲーション"]
+    case .desktopSavedNote: return ["Saved note","已保存的笔记","已儲存的筆記","保存済みのノート"]
+    case .desktopFilterByTag: return ["Filter by {tag}","按 {tag} 筛选","依 {tag} 篩選","{tag} で絞り込む"]
     }
   }
 }
