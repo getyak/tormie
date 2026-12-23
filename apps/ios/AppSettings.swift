@@ -173,30 +173,30 @@ struct AISettings: View {
   @Bindable var store: WorkspaceStore
   var body: some View {
     Form {
-      SettingsScope(title: "Choose how Tormie helps", detail: "Review data processing and Agent access. Set up automatic replies in Automations.")
+      SettingsScope(title: language.text(.iosAiChooseHow), detail: language.text(.iosAiChooseDetail))
       if store.config?.capabilities.unifiedCapabilities == true {
         Section {
           NavigationLink { ConnectAgentPicker(store: store) } label: {
-            SettingsRow("Agent access", detail: "Choose an Agent, then review its notes, tools and Skills", symbol: "person.crop.circle.badge.checkmark")
+            SettingsRow(language.text(.iosCapabilityAgentAccess), detail: language.text(.iosAiAgentAccessDetail), symbol: "person.crop.circle.badge.checkmark")
           }.accessibilityIdentifier("settings-agent-access")
           NavigationLink { CapabilitySettingsView(store: store) } label: {
-            SettingsRow("Shared setup", detail: "Defaults for Agents that choose to use them", symbol: "square.stack")
+            SettingsRow(language.text(.iosCapabilitySharedSetup), detail: language.text(.iosAiSharedSetupDetail), symbol: "square.stack")
           }.accessibilityIdentifier("settings-capabilities")
-        } header: { Text("Tools, notes & Skills") } footer: {
-          Text("Connecting an app does not grant Agent access. Selecting a Skill does not grant its required tools. Review automatic calls separately for each tool.")
+        } header: { Text(language.text(.iosAiToolsNotesSkills)) } footer: {
+          Text(language.text(.iosAiToolsFooter))
         }
       } else {
         Section {
           NavigationLink { AgentNoteAccessView(store: store, agentID: "tormie") } label: {
-            SettingsRow("Tormie’s note access", detail: "Review this Agent’s note scope and read tools", symbol: "doc.text.magnifyingglass")
+            SettingsRow(language.text(.iosAiTormieNoteAccess), detail: language.text(.iosAiTormieNoteAccessDetail), symbol: "doc.text.magnifyingglass")
           }
-        } footer: { Text("These choices belong to this Agent. They do not change account processing consent.") }
+        } footer: { Text(language.text(.iosAiNoteAccessFooter)) }
       }
       Section {
         NavigationLink { PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false) } label: {
-          SettingsRow("Providers & processing", detail: "Review providers and account-wide consent", symbol: "hand.raised")
+          SettingsRow(language.text(.iosProvidersProcessing), detail: language.text(.iosAiProvidersDetail), symbol: "hand.raised")
         }.accessibilityIdentifier("settings-processing")
-      } footer: { Text("Turning processing on permits the disclosed provider to process data. It does not grant access to your whole note library or enable external tools.") }
+      } footer: { Text(language.text(.iosAiProvidersFooter)) }
     }.navigationTitle(language.text(.iosAi)).navigationBarTitleDisplayMode(.inline).settingsDone()
   }
 }
