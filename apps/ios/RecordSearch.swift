@@ -5,6 +5,13 @@ struct RecordSearchFilter: Equatable, Hashable, Sendable {
   enum Age: String, CaseIterable, Identifiable, Sendable {
     case all = "Any time", week = "Past 7 days", month = "Past 30 days"
     var id: Self { self }
+    func title(_ language: InterfaceLanguage) -> String {
+      switch self {
+      case .all: language.text(.iosAgeAny)
+      case .week: language.text(.iosAgeWeek)
+      case .month: language.text(.iosAgeMonth)
+      }
+    }
     var days: Int? {
       switch self { case .all: nil; case .week: 7; case .month: 30 }
     }
