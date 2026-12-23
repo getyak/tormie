@@ -4994,6 +4994,47 @@ enum InterfaceMessage: CaseIterable {
   case deliveryStorageUnavailable
   case deliveryRejectedUnchanged
   case deliveryDidNotFinish
+  case mentionChangeRecipient
+  case mentionRemoveRecipient
+  case mentionBasedOnCard
+  case mentionAskSeparately
+  case mentionRecipients
+  case mentionChooseWithAt
+  case mentionTormieDescription
+  case mentionMacAgentDescription
+  case mentionCurrentRecipient
+  case mentionOnMyMac
+  case mentionChooseAnAgent
+  case mentionReplyWith
+  case mentionContactOne
+  case mentionContactMany
+  case mentionNoMatches
+  case mentionTryAnotherName
+  case mentionNavigate
+  case mentionPressChoose
+  case mentionInvalidMessage
+  case mentionInvalidRecipients
+  case mentionRecipientUnavailable
+  case mentionAskSeparatelyRequired
+  case mentionInvalidSelection
+  case mentionMessageMismatch
+  case mentionProtectedText
+  case mentionOverlap
+  case mentionTypeAt
+  case mentionChooseAvailable
+  case mentionReopenChoices
+  case mentionDraftMismatch
+  case reminderAccountChanged
+  case reminderExactVersion
+  case reminderTitle
+  case reminderBody
+  case reminderStateUnconfirmed
+  case reminderIntentsUnverified
+  case reminderFutureTime
+  case reminderNotificationsUnavailable
+  case reminderPermissionDenied
+  case reminderTooMany
+  case reminderRestoreFailed
 
   var values: [String] {
     switch self {
@@ -9991,6 +10032,47 @@ enum InterfaceMessage: CaseIterable {
     case .deliveryStorageUnavailable: return ["Saved on this device. Tormie storage is full. Retry after space becomes available.","已保存在此设备上。Tormie 存储已满。请在腾出空间后重试。","已儲存在此裝置上。Tormie 儲存空間已滿。請在釋出空間後重試。","このデバイスに保存しました。Tormie のストレージがいっぱいです。空き容量ができてから再試行してください。"]
     case .deliveryRejectedUnchanged: return ["The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.","服务拒绝了此未更改的项目。其文字和原始内容保留在此设备上。停止重试可保留本地副本并继续处理之后的讯息。","服務拒絕了此未變更的項目。其文字與原始內容保留在此裝置上。停止重試可保留本機副本並繼續處理之後的訊息。","サービスがこの未変更の項目を拒否しました。テキストと元データはこのデバイスに残っています。再試行を停止するとローカルコピーが保持され、以降のメッセージを続けられます。"]
     case .deliveryDidNotFinish: return ["Saved on this device. Account delivery did not finish. Retry uses the same original.","已保存在此设备上。账号投递未完成。重试会使用同一原始内容。","已儲存在此裝置上。帳號傳送未完成。重試會使用同一原始內容。","このデバイスに保存しました。アカウントへの送信が完了しませんでした。再試行すると同じ元データを使用します。"]
+    case .mentionChangeRecipient: return ["Change recipient: {name}","更换收件人：{name}","更換收件人：{name}","受信者を変更: {name}"]
+    case .mentionRemoveRecipient: return ["Remove {name} recipient","移除收件人 {name}","移除收件人 {name}","受信者 {name} を削除"]
+    case .mentionBasedOnCard: return ["Based on this card v{version}","基于此卡片 v{version}","基於此卡片 v{version}","このカード v{version} に基づく"]
+    case .mentionAskSeparately: return ["Ask separately","分别询问","分別詢問","個別に質問"]
+    case .mentionRecipients: return ["Message recipients","消息收件人","訊息收件人","メッセージの受信者"]
+    case .mentionChooseWithAt: return ["Choose an Agent with @","使用 @ 选择 Agent","使用 @ 選擇 Agent","@ で Agent を選択"]
+    case .mentionTormieDescription: return ["A thinking companion for your notes.","为你笔记思考的伙伴。","為你筆記思考的夥伴。","ノートのための考える相棒。"]
+    case .mentionMacAgentDescription: return ["A personal Agent connected to this Mac.","连接到此 Mac 的个人 Agent。","連接到此 Mac 的個人 Agent。","この Mac に接続された個人用 Agent。"]
+    case .mentionCurrentRecipient: return ["Current recipient","当前收件人","目前收件人","現在の受信者"]
+    case .mentionOnMyMac: return ["On My Mac","在我的 Mac 上","在我的 Mac 上","この Mac 上"]
+    case .mentionChooseAnAgent: return ["Choose an Agent","选择 Agent","選擇 Agent","Agent を選択"]
+    case .mentionReplyWith: return ["Reply with","回复给","回覆給","返信先"]
+    case .mentionContactOne: return ["{count} contact","{count} 位联系人","{count} 位聯絡人","{count} 人の連絡先"]
+    case .mentionContactMany: return ["{count} contacts","{count} 位联系人","{count} 位聯絡人","{count} 人の連絡先"]
+    case .mentionNoMatches: return ["No matching Agents","没有匹配的 Agent","沒有符合的 Agent","一致する Agent がありません"]
+    case .mentionTryAnotherName: return ["Try another name.","试试其他名称。","試試其他名稱。","別の名前を試してください。"]
+    case .mentionNavigate: return ["Navigate","导航","導覽","移動"]
+    case .mentionPressChoose: return ["Choose","选择","選擇","選択"]
+    case .mentionInvalidMessage: return ["Invalid authored message.","消息内容无效。","訊息內容無效。","作成されたメッセージが無効です。"]
+    case .mentionInvalidRecipients: return ["Choose valid Agent recipients.","请选择有效的 Agent 收件人。","請選擇有效的 Agent 收件人。","有効な Agent の受信者を選択してください。"]
+    case .mentionRecipientUnavailable: return ["An Agent recipient is unavailable in this workspace.","此工作区中有 Agent 收件人不可用。","此工作區中有 Agent 收件人無法使用。","このワークスペースでは Agent の受信者を利用できません。"]
+    case .mentionAskSeparatelyRequired: return ["Choose Ask separately for multiple Agents.","多个 Agent 时请选择分别询问。","多個 Agent 時請選擇分別詢問。","複数の Agent には「個別に質問」を選択してください。"]
+    case .mentionInvalidSelection: return ["Invalid selected Agent mention.","所选 Agent 提及无效。","所選 Agent 提及無效。","選択した Agent のメンションが無効です。"]
+    case .mentionMessageMismatch: return ["The selected mention no longer matches the message.","所选提及已不再匹配消息。","所選提及已不再符合訊息。","選択したメンションはメッセージと一致しなくなりました。"]
+    case .mentionProtectedText: return ["The selected mention must be authored text outside code and quotes.","所选提及必须是代码和引用之外的正文文字。","所選提及必須是程式碼與引用之外的正文文字。","選択したメンションはコードと引用の外にある本文テキストである必要があります。"]
+    case .mentionOverlap: return ["Selected mentions cannot overlap.","所选提及不能重叠。","所選提及不能重疊。","選択したメンションは重複できません。"]
+    case .mentionTypeAt: return ["Type @ to choose an Agent here.","在此输入 @ 选择 Agent。","在此輸入 @ 選擇 Agent。","ここで @ を入力して Agent を選択してください。"]
+    case .mentionChooseAvailable: return ["Choose an available Agent.","请选择可用的 Agent。","請選擇可用的 Agent。","利用可能な Agent を選択してください。"]
+    case .mentionReopenChoices: return ["Reopen recipient choices before changing this draft.","更改此草稿前请重新打开收件人选择。","變更此草稿前請重新開啟收件人選擇。","この下書きを変更する前に受信者の選択を開き直してください。"]
+    case .mentionDraftMismatch: return ["The selected mention no longer matches the draft.","所选提及已不再匹配草稿。","所選提及已不再符合草稿。","選択したメンションは下書きと一致しなくなりました。"]
+    case .reminderAccountChanged: return ["The account changed. Reopen reminders in their original account.","账号已更改。请在原账号中重新打开提醒。","帳號已變更。請在原帳號中重新開啟提醒。","アカウントが変更されました。元のアカウントでリマインダーを開き直してください。"]
+    case .reminderExactVersion: return ["Choose an exact saved original version.","请选择确切的已保存原始版本。","請選擇確切的已儲存原始版本。","保存済みの元のバージョンを正確に選択してください。"]
+    case .reminderTitle: return ["Tormie reminder","Tormie 提醒","Tormie 提醒","Tormie のリマインダー"]
+    case .reminderBody: return ["You have a saved reminder.","你有一个已保存的提醒。","你有一個已儲存的提醒。","保存されたリマインダーがあります。"]
+    case .reminderStateUnconfirmed: return ["Reminder delivery state could not be kept on this device.","无法在此设备上保留提醒投递状态。","無法在此裝置上保留提醒傳送狀態。","リマインダーの配信状態をこのデバイスに保持できませんでした。"]
+    case .reminderIntentsUnverified: return ["Local reminder intents could not be verified.","无法验证本地提醒意向。","無法驗證本機提醒意向。","ローカルのリマインダー情報を確認できませんでした。"]
+    case .reminderFutureTime: return ["Choose a future reminder time.","请选择未来的提醒时间。","請選擇未來的提醒時間。","未来のリマインダー時刻を選択してください。"]
+    case .reminderNotificationsUnavailable: return ["Notifications are unavailable here. Keep this tab open to see due reminders.","此处无法使用通知。请保持此标签页打开以查看到期提醒。","此處無法使用通知。請保持此分頁開啟以查看到期提醒。","ここでは通知を利用できません。このタブを開いたままにして、期限が来たリマインダーを確認してください。"]
+    case .reminderPermissionDenied: return ["Notification permission was not granted. No reminder was scheduled.","未授予通知权限。未安排提醒。","未授予通知權限。未安排提醒。","通知の権限が許可されませんでした。リマインダーは設定されていません。"]
+    case .reminderTooMany: return ["Keep at most 256 reminders on this device.","此设备上最多保留 256 个提醒。","此裝置上最多保留 256 個提醒。","このデバイスには最大 256 個のリマインダーを保持できます。"]
+    case .reminderRestoreFailed: return ["Reminders could not be restored for this account.","无法为此账号恢复提醒。","無法為此帳號復原提醒。","このアカウントのリマインダーを復元できませんでした。"]
     }
   }
 }
