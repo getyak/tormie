@@ -1322,6 +1322,88 @@ enum InterfaceMessage: CaseIterable {
   case iosReplyWorking
   case iosReplyReady
   case iosReplyAttention
+  case iosPlacesRoleCaptured
+  case iosPlacesRoleMentioned
+  case iosPlacesRoleCapturedDetail
+  case iosPlacesRoleMentionedDetail
+  case iosPlacesLoadError
+  case iosPlacesLoading
+  case iosPlacesMapStyle
+  case iosPlacesStyleStandard
+  case iosPlacesStyleTerrain
+  case iosPlacesStyleSatellite
+  case iosPlacesSearching
+  case iosPlacesSearchError
+  case iosPlacesShowAll
+  case iosPlacesOpenErrorTitle
+  case iosPlacesNoteTitle
+  case iosPlacesOpeningNote
+  case iosPlacesDeletedNote
+  case iosPlacesConnectionError
+  case iosPlacesUnavailable
+  case iosPlacesEditorLoadError
+  case iosPlacesEditorLoading
+  case iosPlacesRoleInNote
+  case iosPlacesRemove
+  case iosPlacesSearchField
+  case iosPlacesDiscover
+  case iosPlacesDiscoverFooter
+  case iosPlacesFinding
+  case iosPlacesRetrySearch
+  case iosPlacesDiscoveryUnavailable
+  case iosPlacesEnterName
+  case iosPlacesNoMatches
+  case iosPlacesSelected
+  case iosPlacesSuggestions
+  case iosPlacesMatches
+  case iosPlacesSearchFailed
+  case iosPlacesSaving
+  case iosPlacesChoiceExpired
+  case iosPlacesNoteGone
+  case iosPlacesSaveFailed
+  case iosTrashUnavailable
+  case iosTrashRetry
+  case iosTrashLoading
+  case iosTrashExpiryUnavailable
+  case iosTrashLoadMore
+  case iosTrashDeletedNotice
+  case iosTrashDeletedAnnouncement
+  case iosTrashDismissError
+  case iosTrashUndo
+  case iosTrashOriginalAudio
+  case iosTrashOriginalAttachment
+  case iosPlacesManage
+  case iosSearchFilterBy
+  case iosSearchClearHistory
+  case iosSearchEmptyHint
+  case iosSearchOnDevice
+  case iosSearchMatches
+  case iosSearchSearchingMore
+  case iosSearchRetry
+  case iosSearchAll
+  case iosSearchMore
+  case iosSearchNoMatches
+  case iosSearchTryDifferent
+  case iosSearchTryShorter
+  case iosSearchClearFilters
+  case iosSearchSelectNote
+  case iosSearchOpenNote
+  case iosSearchNoteUnavailable
+  case iosSearchCopyNote
+  case iosSearchReferenceNote
+  case iosFilterRemoveTag
+  case iosFilterClearDate
+  case iosFilterType
+  case iosFilterCaptured
+  case iosFilterAnyTag
+  case iosFilterTag
+  case iosFilterReset
+  case iosFilterActive
+  case iosAgeAny
+  case iosAgeWeek
+  case iosAgeMonth
+  case iosPlacesExpanded
+  case iosPlacesCollapsed
 
   var values: [String] {
     switch self {
@@ -2647,6 +2729,88 @@ enum InterfaceMessage: CaseIterable {
     case .iosReplyWorking: return ["Tormie is replying","Tormie 正在回复","Tormie 正在回覆","Tormie が返信しています"]
     case .iosReplyReady: return ["Reply ready","回复已就绪","回覆已就緒","返信の準備ができました"]
     case .iosReplyAttention: return ["Reply needs attention","回复需要处理","回覆需要處理","返信の確認が必要です"]
+    case .iosPlacesRoleCaptured: return ["Captured here","在此记录","在此記錄","ここで記録"]
+    case .iosPlacesRoleMentioned: return ["Mentioned","提及","提及","言及"]
+    case .iosPlacesRoleCapturedDetail: return ["Where you captured this note.","这条笔记的记录地点。","這則筆記的記錄地點。","このノートを記録した場所です。"]
+    case .iosPlacesRoleMentionedDetail: return ["A place mentioned in this note.","笔记中提到的地点。","筆記中提到的地點。","このノートで言及された場所です。"]
+    case .iosPlacesLoadError: return ["Couldn’t load Places","无法加载地点","無法載入地點","場所を読み込めませんでした"]
+    case .iosPlacesLoading: return ["Loading Places…","正在加载地点…","正在載入地點…","場所を読み込み中…"]
+    case .iosPlacesMapStyle: return ["Map style","地图样式","地圖樣式","地図のスタイル"]
+    case .iosPlacesStyleStandard: return ["Standard","标准","標準","標準"]
+    case .iosPlacesStyleTerrain: return ["Terrain","地形","地形","地形"]
+    case .iosPlacesStyleSatellite: return ["Satellite","卫星","衛星","衛星"]
+    case .iosPlacesSearching: return ["Searching saved places…","正在搜索已保存的地点…","正在搜尋已儲存的地點…","保存した場所を検索中…"]
+    case .iosPlacesSearchError: return ["Couldn’t search saved places","无法搜索已保存的地点","無法搜尋已儲存的地點","保存した場所を検索できませんでした"]
+    case .iosPlacesShowAll: return ["Show all places","显示全部地点","顯示全部地點","すべての場所を表示"]
+    case .iosPlacesOpenErrorTitle: return ["Couldn’t open this note","无法打开这条笔记","無法開啟這則筆記","このノートを開けませんでした"]
+    case .iosPlacesNoteTitle: return ["Note","笔记","筆記","ノート"]
+    case .iosPlacesOpeningNote: return ["Opening the original…","正在打开原文…","正在開啟原文…","元の内容を開いています…"]
+    case .iosPlacesDeletedNote: return ["This note may have been deleted. Return to Places to refresh the map.","这条笔记可能已被删除，请返回地点页刷新。","這則筆記可能已被刪除，請返回地點頁重新整理。","このノートは削除された可能性があります。場所に戻って更新してください。"]
+    case .iosPlacesConnectionError: return ["Check your connection to Tormie and try again.","请检查与 Tormie 的连接后重试。","請檢查與 Tormie 的連線後重試。","Tormie との接続を確認して再試行してください。"]
+    case .iosPlacesUnavailable: return ["Places isn’t available on this Tormie service.","当前 Tormie 服务未启用地点功能。","目前 Tormie 服務未啟用位置功能。","この Tormie サービスでは場所を利用できません。"]
+    case .iosPlacesEditorLoadError: return ["Couldn’t load places for this note","无法加载这条笔记的地点","無法載入這則筆記的地點","このノートの場所を読み込めませんでした"]
+    case .iosPlacesEditorLoading: return ["Loading places for this note…","正在加载这条笔记的地点…","正在載入這則筆記的地點…","このノートの場所を読み込み中…"]
+    case .iosPlacesRoleInNote: return ["Place in this note","此笔记中的地点","這則筆記中的地點","このノートでの場所"]
+    case .iosPlacesRemove: return ["Remove place","移除地点","移除地點","場所を削除"]
+    case .iosPlacesSearchField: return ["Search by place name","按地点名称搜索","依地點名稱搜尋","場所名で検索"]
+    case .iosPlacesDiscover: return ["Find New Places","查找新地点","尋找新地點","新しい場所を検索"]
+    case .iosPlacesDiscoverFooter: return ["Find New Places sends the text in this field to public map sources.","“查找新地点”会把这个输入框里的文字发送到公开地图来源。","「尋找新地點」會把這個輸入框的文字傳送到公開地圖來源。","「新しい場所を検索」はこの欄の文字を公開地図データに送信します。"]
+    case .iosPlacesFinding: return ["Finding places…","正在查找地点…","正在尋找地點…","場所を検索中…"]
+    case .iosPlacesRetrySearch: return ["Retry place search","重试地点搜索","重試地點搜尋","場所の検索を再試行"]
+    case .iosPlacesDiscoveryUnavailable: return ["New place search is temporarily unavailable. Saved matches are shown here.","新地点搜索暂时不可用，这里显示已保存的匹配项。","新地點搜尋暫時無法使用，這裡顯示已儲存的符合項目。","新しい場所の検索は一時的に利用できません。保存済みの一致を表示しています。"]
+    case .iosPlacesEnterName: return ["Enter a place name to search saved places.","输入地点名称以搜索已保存的地点。","輸入地點名稱以搜尋已儲存的地點。","保存した場所を検索するには場所名を入力してください。"]
+    case .iosPlacesNoMatches: return ["No matching places.","没有匹配的地点。","沒有符合的地點。","一致する場所はありません。"]
+    case .iosPlacesSelected: return ["Selected","已选择","已選擇","選択済み"]
+    case .iosPlacesSuggestions: return ["Suggestions","建议","建議","候補"]
+    case .iosPlacesMatches: return ["Matches","匹配项","符合項目","一致"]
+    case .iosPlacesSearchFailed: return ["Couldn’t search places. Check your connection and try again.","无法搜索地点，请检查连接后重试。","無法搜尋地點，請檢查連線後重試。","場所を検索できませんでした。接続を確認して再試行してください。"]
+    case .iosPlacesSaving: return ["Saving place…","正在保存地点…","正在儲存地點…","場所を保存中…"]
+    case .iosPlacesChoiceExpired: return ["This place choice may have expired. Search for it and choose it again.","这个地点选择可能已过期，请重新搜索并选择。","這個地點選擇可能已過期，請重新搜尋並選擇。","この場所の選択は期限切れの可能性があります。検索して選び直してください。"]
+    case .iosPlacesNoteGone: return ["This note is no longer available.","这条笔记已不可用。","這則筆記已無法使用。","このノートは利用できません。"]
+    case .iosPlacesSaveFailed: return ["Couldn’t confirm the place change. Try again when you’re connected.","无法确认地点修改，请在联网后重试。","無法確認地點變更，請在連線後重試。","場所の変更を確認できませんでした。接続後に再試行してください。"]
+    case .iosTrashUnavailable: return ["Trash is unavailable on this service.","当前服务未启用回收站。","目前服務未啟用垃圾桶。","このサービスではゴミ箱を利用できません。"]
+    case .iosTrashRetry: return ["Retry loading Trash","重新加载回收站","重新載入垃圾桶","ゴミ箱を再読み込み"]
+    case .iosTrashLoading: return ["Loading Trash…","正在加载回收站…","正在載入垃圾桶…","ゴミ箱を読み込み中…"]
+    case .iosTrashExpiryUnavailable: return ["Expiry unavailable","无法确定恢复期限","無法確定復原期限","復元期限を取得できません"]
+    case .iosTrashLoadMore: return ["Load more deleted notes","加载更多已删除的笔记","載入更多已刪除的筆記","削除したノートをさらに読み込む"]
+    case .iosTrashDeletedNotice: return ["Deleted. Recover from Trash within 7 days.","已删除，可在 7 天内从回收站恢复。","已刪除，可在 7 天內從垃圾桶復原。","削除しました。7 日以内にゴミ箱から復元できます。"]
+    case .iosTrashDeletedAnnouncement: return ["Deleted. Recover from Trash within 7 days. Undo available.","已删除，可在 7 天内从回收站恢复，也可以撤销。","已刪除，可在 7 天內從垃圾桶復原，也可以復原。","削除しました。7 日以内にゴミ箱から復元できます。取り消しも可能です。"]
+    case .iosTrashDismissError: return ["Dismiss Trash error","关闭回收站错误提示","關閉垃圾桶錯誤提示","ゴミ箱のエラーを閉じる"]
+    case .iosTrashUndo: return ["Undo","撤销","復原","取り消す"]
+    case .iosTrashOriginalAudio: return ["Original audio","原始录音","原始錄音","元の音声"]
+    case .iosTrashOriginalAttachment: return ["Original attachment","原始附件","原始附件","元の添付ファイル"]
+    case .iosPlacesManage: return ["Manage Places","管理地点","管理地點","場所を管理"]
+    case .iosSearchFilterBy: return ["Filter by {tag}","按 {tag} 筛选","依 {tag} 篩選","{tag} で絞り込む"]
+    case .iosSearchClearHistory: return ["Clear search history","清除搜索历史","清除搜尋紀錄","検索履歴を消去"]
+    case .iosSearchEmptyHint: return ["Search words, tags, or transcripts","搜索文字、标签或转写","搜尋文字、標籤或轉錄","文字・タグ・文字起こしを検索"]
+    case .iosSearchOnDevice: return ["On this iPhone","仅此 iPhone","僅此 iPhone","この iPhone 内"]
+    case .iosSearchMatches: return ["Matches","匹配项","符合項目","一致"]
+    case .iosSearchSearchingMore: return ["Searching more notes","正在搜索更多笔记","正在搜尋更多筆記","ノートをさらに検索中"]
+    case .iosSearchRetry: return ["Retry search","重试搜索","重試搜尋","検索を再試行"]
+    case .iosSearchAll: return ["Search all notes","搜索全部笔记","搜尋全部筆記","すべてのノートを検索"]
+    case .iosSearchMore: return ["More matches","更多匹配项","更多符合項目","さらに一致を表示"]
+    case .iosSearchNoMatches: return ["No matching notes","没有匹配的笔记","沒有符合的筆記","一致するノートはありません"]
+    case .iosSearchTryDifferent: return ["Try a different search or clear the filters.","换个关键词，或清空筛选条件。","換個關鍵詞，或清除篩選條件。","別の検索語を試すか、絞り込みを解除してください。"]
+    case .iosSearchTryShorter: return ["Try a shorter phrase or a tag.","试试更短的短语或标签。","試試更短的字詞或標籤。","短い語句やタグを試してください。"]
+    case .iosSearchClearFilters: return ["Clear filters","清空筛选","清除篩選","絞り込みを解除"]
+    case .iosSearchSelectNote: return ["Selects this note","选择这条笔记","選擇這則筆記","このノートを選択"]
+    case .iosSearchOpenNote: return ["Opens this note","打开这条笔记","開啟這則筆記","このノートを開く"]
+    case .iosSearchNoteUnavailable: return ["Note unavailable","笔记不可用","筆記無法使用","ノートを表示できません"]
+    case .iosSearchCopyNote: return ["Copy note","复制笔记","複製筆記","ノートをコピー"]
+    case .iosSearchReferenceNote: return ["Reference in conversation","引用到对话","引用到對話","会話で参照"]
+    case .iosFilterRemoveTag: return ["Remove tag filter","移除标签筛选","移除標籤篩選","タグ絞り込みを解除"]
+    case .iosFilterClearDate: return ["Clear date","清除日期","清除日期","日付をクリア"]
+    case .iosFilterType: return ["Type","类型","類型","種類"]
+    case .iosFilterCaptured: return ["Captured","记录时间","記錄時間","記録日時"]
+    case .iosFilterAnyTag: return ["Any tag","任意标签","任意標籤","タグを問わない"]
+    case .iosFilterTag: return ["Tag","标签","標籤","タグ"]
+    case .iosFilterReset: return ["Reset filters","重置筛选","重設篩選","絞り込みをリセット"]
+    case .iosFilterActive: return ["{count} active","已选 {count} 项","已選 {count} 項","{count} 件適用中"]
+    case .iosAgeAny: return ["Any time","不限时间","不限時間","すべての期間"]
+    case .iosAgeWeek: return ["Past 7 days","近 7 天","近 7 天","過去 7 日間"]
+    case .iosAgeMonth: return ["Past 30 days","近 30 天","近 30 天","過去 30 日間"]
+    case .iosPlacesExpanded: return ["Expanded","已展开","已展開","展開済み"]
+    case .iosPlacesCollapsed: return ["Collapsed","已折叠","已收起","折りたたみ済み"]
     }
   }
 }

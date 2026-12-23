@@ -6,16 +6,17 @@ import UIKit
 struct RecordTrashFeedback: View {
   @Bindable var store: WorkspaceStore
   var onOpenTrash: () -> Void
+  @Environment(\.interfaceLanguage) private var language
   var body: some View {
     VStack(spacing: 8) {
       if let error = store.recordTrashError {
         HStack(alignment: .top, spacing: 8) {
           Text(error).font(.subheadline).fixedSize(horizontal: false, vertical: true)
           Spacer(minLength: 0)
-          Button(action: onOpenTrash) { Text("Trash").frame(minHeight: 44).contentShape(Rectangle()) }
+          Button(action: onOpenTrash) { Text(language.text(.navTrash)).frame(minHeight: 44).contentShape(Rectangle()) }
           Button { store.dismissRecordTrashError() } label: {
             Image(systemName: "xmark").frame(width: 44, height: 44)
-          }.accessibilityLabel("Dismiss Trash error")
+          }.accessibilityLabel(language.text(.iosTrashDismissError))
         }.padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
           .accessibilityIdentifier("record-trash-error")
       }
@@ -35,7 +36,7 @@ struct RecordTrashFeedback: View {
       .onChange(of: store.recordTrashNotice?.id) { _, next in
         if next != nil {
           UIAccessibility.post(notification: .announcement,
-            argument: "Deleted. Recover from Trash within 7 days. Undo available.")
+            argument: language.text(.iosTrashDeletedAnnouncement))
         }
       }
       .task(id: store.recordTrashNotice?.id) {
@@ -46,12 +47,12 @@ struct RecordTrashFeedback: View {
       }
   }
   private var notificationText: some View {
-    Text("Deleted. Recover from Trash within 7 days.")
+    Text(language.text(.iosTrashDeletedNotice))
       .font(.subheadline).fixedSize(horizontal: false, vertical: true)
   }
   private func undo(_ notice: RecordTrashNotice) -> some View {
     Button { Task { await store.restoreRecord(notice.receipt, owner: notice.owner) } } label: {
-      Text("Undo").font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+      Text(language.text(.iosTrashUndo)).font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
     }
       .disabled(store.recordTrashBusy.contains(notice.receipt.recordID))
       .accessibilityIdentifier("record-delete-undo")
@@ -63,22 +64,24 @@ struct RecordTrashSheet: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.timeZone) private var timeZone
+  @Environment(\.calendar) private var calendar
   @State private var owner: WorkspaceIdentity?
   var body: some View {
     NavigationStack {
       List {
         if !store.supportsRecordTrash {
-          Text("Trash is unavailable on this service.").foregroundStyle(.secondary)
+          Text(language.text(.iosTrashUnavailable)).foregroundStyle(.secondary)
         } else {
           if let error = store.recordTrashError {
             VStack(alignment: .leading, spacing: 8) {
               Text(error).font(.subheadline)
-              Button("Retry loading Trash") { Task { await store.loadRecordTrash() } }
+              Button(language.text(.iosTrashRetry)) { Task { await store.loadRecordTrash() } }
                 .frame(minHeight: 44)
             }.accessibilityIdentifier("trash-loading-error")
           }
           if store.loadingRecordTrash && store.trashRecords.isEmpty {
-            ProgressView("Loading Trash…").frame(maxWidth: .infinity, minHeight: 88)
+            ProgressView(language.text(.iosTrashLoading)).frame(maxWidth: .infinity, minHeight: 88)
           } else if store.hasLoadedRecordTrash && store.trashRecords.isEmpty && store.recordTrashError == nil {
             ContentUnavailableView(language.text(.iosTrashEmpty), systemImage: "trash",
               description: Text(language.text(.iosTrashHint)))
@@ -88,7 +91,7 @@ struct RecordTrashSheet: View {
           ForEach(store.trashRecords) { item in
             Section {
               VStack(alignment: .leading, spacing: 10) {
-                Text(item.record.text.isEmpty ? originalLabel(item.record) : item.record.text)
+                Text(item.record.text.isEmpty ? originalLabel(item.record) : ChatMarkdown.previewText(item.record.text))
                   .font(.body).lineLimit(typeSize.isAccessibilitySize ? nil : 4).textSelection(.enabled)
                 let layout = typeSize.isAccessibilitySize
                   ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
@@ -97,8 +100,9 @@ struct RecordTrashSheet: View {
                   Group {
                     if let date = RecordTimestamp.date(item.expiresAt) {
                       Text(language.text(.iosTrashUntil).replacingOccurrences(of: "{date}",
-                        with: date.formatted(date: .abbreviated, time: .shortened)))
-                    } else { Text("Expiry unavailable") }
+                        with: date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened,
+                          locale: Locale(identifier: language.rawValue), calendar: calendar, timeZone: timeZone))))
+                    } else { Text(language.text(.iosTrashExpiryUnavailable)) }
                   }.font(.footnote).foregroundStyle(liveReadingAnnotation)
                     .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -121,7 +125,7 @@ struct RecordTrashSheet: View {
             }
           }
           if store.nextTrashCursor != nil {
-            Button("Load more deleted notes") { Task { await store.loadRecordTrash(more: true) } }
+            Button(language.text(.iosTrashLoadMore)) { Task { await store.loadRecordTrash(more: true) } }
               .disabled(store.loadingRecordTrash).frame(minHeight: 44)
           }
         }
@@ -134,6 +138,6 @@ struct RecordTrashSheet: View {
     }
   }
   private func originalLabel(_ record: ServiceRecord) -> String {
-    record.assets?.first?.filename ?? (record.kind == "audio" ? "Original audio" : "Original attachment")
+    record.assets?.first?.filename ?? language.text(record.kind == "audio" ? .iosTrashOriginalAudio : .iosTrashOriginalAttachment)
   }
 }

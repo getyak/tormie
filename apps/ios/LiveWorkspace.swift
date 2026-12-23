@@ -109,6 +109,7 @@ struct TormieSearchField: View {
   let identifier: String
   let focused: FocusState<Bool>.Binding
   var clearIdentifier: String? = nil
+  @Environment(\.interfaceLanguage) private var language
   private var shape: RoundedRectangle { .init(cornerRadius: 16, style: .continuous) }
 
   var body: some View {
@@ -128,7 +129,7 @@ struct TormieSearchField: View {
           Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain)
-          .accessibilityLabel("Clear search")
+          .accessibilityLabel(language.text(.notesClear))
           .accessibilityIdentifier(clearIdentifier ?? identifier + "-clear")
       }
     }

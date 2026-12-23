@@ -4,17 +4,11 @@ import SwiftUI
 typealias NotePlacesAccess = WorkspaceSessionAccess
 
 private extension NotePlaceRole {
-  var title: String {
-    switch self {
-    case .captured: "Captured here"
-    case .mentioned: "Mentioned"
-    }
+  func title(_ language: InterfaceLanguage) -> String {
+    language.text(self == .captured ? .iosPlacesRoleCaptured : .iosPlacesRoleMentioned)
   }
-  var explanation: String {
-    switch self {
-    case .captured: "Where you captured this note."
-    case .mentioned: "A place mentioned in this note."
-    }
+  func explanation(_ language: InterfaceLanguage) -> String {
+    language.text(self == .captured ? .iosPlacesRoleCapturedDetail : .iosPlacesRoleMentionedDetail)
   }
 }
 
@@ -38,6 +32,13 @@ private enum NotesMapStyle: String, CaseIterable, Identifiable {
   case satellite = "Satellite"
 
   var id: Self { self }
+  func title(_ language: InterfaceLanguage) -> String {
+    switch self {
+    case .standard: language.text(.iosPlacesStyleStandard)
+    case .terrain: language.text(.iosPlacesStyleTerrain)
+    case .satellite: language.text(.iosPlacesStyleSatellite)
+    }
+  }
   var mapStyle: MapStyle {
     switch self {
     case .standard: .standard(emphasis: .muted, pointsOfInterest: .excludingAll)
@@ -86,13 +87,13 @@ struct NotePlacesSheet: View {
           ScrollViewReader { reader in
             List {
               if let issue {
-                WorkspaceStateView(kind: .error, title: "Couldn’t load Places", message: issue, compact: true,
-                  actionTitle: "Try again", action: { Task { await load() } })
+                WorkspaceStateView(kind: .error, title: language.text(.iosPlacesLoadError), message: issue, compact: true,
+                  actionTitle: language.text(.prefsTryAgain), action: { Task { await load() } })
               }
               if let page {
                 places(page)
               } else if issue == nil {
-                ProgressView("Loading Places…").frame(maxWidth: .infinity, minHeight: 88)
+                ProgressView(language.text(.iosPlacesLoading)).frame(maxWidth: .infinity, minHeight: 88)
               }
             }.workspaceList()
               .onChange(of: markerSelection) { _, id in
@@ -111,11 +112,11 @@ struct NotePlacesSheet: View {
         if page?.places.contains(where: { $0.place.coordinate != nil }) == true {
           ToolbarItem(placement: .topBarTrailing) {
             Menu {
-              Picker("Map style", selection: $style) {
-                ForEach(NotesMapStyle.allCases) { style in Text(style.rawValue).tag(style) }
+              Picker(language.text(.iosPlacesMapStyle), selection: $style) {
+                ForEach(NotesMapStyle.allCases) { style in Text(style.title(language)).tag(style) }
               }.pickerStyle(.inline)
             } label: {
-              Label("Map style", systemImage: "map").labelStyle(.iconOnly)
+              Label(language.text(.iosPlacesMapStyle), systemImage: "map").labelStyle(.iconOnly)
             }.accessibilityIdentifier("places-map-style")
           }
         }
@@ -137,10 +138,10 @@ struct NotePlacesSheet: View {
     let filtering = !query.text.isEmpty
     let groups = filtering ? page.places.filter { searchMatchIDs.contains($0.id) } : page.places
     if filtering && searchedQuery != query.text {
-      ProgressView("Searching saved places…").frame(maxWidth: .infinity, minHeight: 70)
+      ProgressView(language.text(.iosPlacesSearching)).frame(maxWidth: .infinity, minHeight: 70)
     } else if filtering && searchIssue {
-      WorkspaceStateView(kind: .error, title: "Couldn’t search saved places", compact: true,
-        actionTitle: "Try again", action: { searchRetry += 1 })
+      WorkspaceStateView(kind: .error, title: language.text(.iosPlacesSearchError), compact: true,
+        actionTitle: language.text(.prefsTryAgain), action: { searchRetry += 1 })
     } else if filtering && groups.isEmpty {
       ContentUnavailableView.search(text: query.text).listRowBackground(Color.clear)
     } else if groups.isEmpty {
@@ -165,6 +166,9 @@ struct NotePlacesSheet: View {
         ForEach(groups) { entry in
           let expanded = selectedPlaceID == entry.id
           let count = Set(entry.notes.map(\.id)).count
+          let countLabel = language.text(count == 1 ? .prefsCountNote : .prefsCountNotes)
+            .replacingOccurrences(of: "{count}", with: count.formatted())
+          let stateLabel = language.text(expanded ? .iosPlacesExpanded : .iosPlacesCollapsed)
           Button {
             if expanded {
               selectedPlaceID = nil
@@ -177,12 +181,12 @@ struct NotePlacesSheet: View {
               PlaceName(place: entry.place)
               Spacer(minLength: 0)
               Text(count.formatted()).font(.subheadline.monospacedDigit()).foregroundStyle(liveReadingAnnotation)
-                .accessibilityLabel(count == 1 ? "1 note" : "\(count) notes")
+                .accessibilityLabel(countLabel)
               Image(systemName: expanded ? "chevron.up" : "chevron.down")
                 .font(.caption.weight(.semibold)).foregroundStyle(liveGreen).accessibilityHidden(true)
             }.frame(minHeight: noteRowHeight).contentShape(Rectangle())
           }.buttonStyle(.plain)
-            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .accessibilityValue(stateLabel)
             .accessibilityAddTraits(expanded ? .isSelected : [])
             .accessibilityIdentifier("places-saved-" + entry.id)
             .id(entry.id)
@@ -244,7 +248,7 @@ struct NotePlacesSheet: View {
         Image(systemName: "viewfinder").font(.body.weight(.semibold))
           .frame(width: 44, height: 44).background(.regularMaterial, in: .circle)
       }.buttonStyle(.plain).foregroundStyle(.primary).padding(10)
-        .accessibilityLabel("Show all places")
+        .accessibilityLabel(language.text(.iosPlacesShowAll))
     }
     .accessibilityIdentifier("notes-places-map")
   }
@@ -252,9 +256,9 @@ struct NotePlacesSheet: View {
   private func noteLink(_ note: NotePlaceReference, showsRole: Bool) -> some View {
     NavigationLink(value: note) {
       VStack(alignment: .leading, spacing: 4) {
-        Text(note.title).font(.body).lineLimit(3)
+        Text(ChatMarkdown.previewText(note.title)).font(.body).lineLimit(3)
         let timestamp = RecordTimestamp.date(note.capturedAt).map { RecordTimestamp.cardLabel($0, timeZone: timeZone) }
-        let metadata = [timestamp, showsRole ? note.role?.title : nil].compactMap { $0 }.joined(separator: " · ")
+        let metadata = [timestamp, showsRole ? note.role?.title(language) : nil].compactMap { $0 }.joined(separator: " · ")
         if !metadata.isEmpty { Text(metadata).font(.caption).foregroundStyle(.secondary) }
       }.frame(minHeight: noteRowHeight, alignment: .leading)
     }.accessibilityIdentifier("place-note-" + note.id)
@@ -302,7 +306,7 @@ struct NotePlacesSheet: View {
       replacePage(result)
     } catch {
       if access.isCurrent && !Task.isCancelled && pageRevision == revision {
-        issue = placeLoadMessage(error)
+        issue = placeLoadMessage(error, language: language)
       }
     }
   }
@@ -361,6 +365,7 @@ private struct PlaceOriginalReader: View {
   let note: NotePlaceReference
   let onReference: (ServiceRecord) -> Void
   let onPlacesChanged: (NotePlacesPage) -> Void
+  @Environment(\.interfaceLanguage) private var language
   @State private var record: ServiceRecord?
   @State private var issue: String?
   @State private var reload = 0
@@ -373,10 +378,10 @@ private struct PlaceOriginalReader: View {
           RecordSearchReader(store: access.store, epoch: access.epoch, snapshot: record, onReference: onReference,
             onManagePlaces: { editingPlaces = true })
         } else if let issue {
-          WorkspaceStateView(kind: .error, title: "Couldn’t open this note", message: issue,
-            actionTitle: "Try again", action: { reload += 1 }).navigationTitle("Note")
+          WorkspaceStateView(kind: .error, title: language.text(.iosPlacesOpenErrorTitle), message: issue,
+            actionTitle: language.text(.prefsTryAgain), action: { reload += 1 }).navigationTitle(language.text(.iosPlacesNoteTitle))
         } else {
-          WorkspaceStateView(kind: .loading, title: "Opening the original…").navigationTitle("Note")
+          WorkspaceStateView(kind: .loading, title: language.text(.iosPlacesOpeningNote)).navigationTitle(language.text(.iosPlacesNoteTitle))
         }
       }
     }.navigationBarTitleDisplayMode(.inline)
@@ -398,9 +403,9 @@ private struct PlaceOriginalReader: View {
     } catch {
       if access.isCurrent && !Task.isCancelled {
         if (error as? ServiceRequestError)?.status == 404 {
-          issue = "This note may have been deleted. Return to Places to refresh the map."
+          issue = language.text(.iosPlacesDeletedNote)
         } else {
-          issue = "Check your connection to Tormie and try again."
+          issue = language.text(.iosPlacesConnectionError)
         }
       }
     }
@@ -418,6 +423,7 @@ struct NotePlaceEditor: View {
   let recordID: String
   var onSaved: (NotePlacesPage) -> Void = { _ in }
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   @State private var page: NotePlacesPage?
   @State private var pageIssue: String?
   @State private var loadRevision = 0
@@ -471,19 +477,19 @@ struct NotePlaceEditor: View {
             if page != nil {
               fields
             } else if let pageIssue {
-              WorkspaceStateView(kind: .error, title: "Couldn’t load places for this note", message: pageIssue,
-                compact: true, actionTitle: "Try again", action: { loadRevision += 1 })
+              WorkspaceStateView(kind: .error, title: language.text(.iosPlacesEditorLoadError), message: pageIssue,
+                compact: true, actionTitle: language.text(.prefsTryAgain), action: { loadRevision += 1 })
             } else {
-              ProgressView("Loading places for this note…").frame(maxWidth: .infinity, minHeight: 88)
+              ProgressView(language.text(.iosPlacesEditorLoading)).frame(maxWidth: .infinity, minHeight: 88)
             }
           }.listStyle(.insetGrouped).scrollDismissesKeyboard(.interactively)
         }
       }
-      .navigationTitle("Manage Places").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(language.text(.iosPlacesManage)).navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
+        ToolbarItem(placement: .cancellationAction) { Button(language.text(.prefsCancel)) { dismiss() }.disabled(saving) }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save") {
+          Button(language.text(.profileSave)) {
             guard let token = selectedPlace?.selectionToken else { return }
             let chosenRole = role
             Task { await save(token: token, role: chosenRole) }
@@ -498,22 +504,22 @@ struct NotePlaceEditor: View {
 
   @ViewBuilder private var fields: some View {
     Section {
-      Picker("Place in this note", selection: $role) {
-        ForEach(NotePlaceRole.allCases) { role in Text(role.title).tag(role) }
+      Picker(language.text(.iosPlacesRoleInNote), selection: $role) {
+        ForEach(NotePlaceRole.allCases) { role in Text(role.title(language)).tag(role) }
       }
       if let currentPlace {
         PlaceName(place: currentPlace)
-        Button("Remove place", systemImage: "minus.circle", role: .destructive) {
+        Button(language.text(.iosPlacesRemove), systemImage: "minus.circle", role: .destructive) {
           let chosenRole = role
           Task { await save(token: nil, role: chosenRole) }
         }.frame(minHeight: 44).accessibilityIdentifier("note-place-remove")
       }
     } footer: {
-      Text(role.explanation)
+      Text(role.explanation(language))
     }.disabled(saving)
 
     Section {
-      TextField("Search by place name", text: queryInput)
+      TextField(language.text(.iosPlacesSearchField), text: queryInput)
         .textContentType(.location).submitLabel(.search)
         .accessibilityIdentifier("note-place-query")
       if canDiscover {
@@ -522,30 +528,30 @@ struct NotePlaceEditor: View {
           searchRevision += 1
           searchIssue = nil
         } label: {
-          Label("Find New Places", systemImage: "magnifyingglass")
+          Label(language.text(.iosPlacesDiscover), systemImage: "magnifyingglass")
             .frame(minHeight: 44)
         }.disabled(discover && searchIsPending)
           .accessibilityIdentifier("note-place-discover")
       }
     } footer: {
       if canDiscover {
-        Text("Find New Places sends the text in this field to public map sources.")
+        Text(language.text(.iosPlacesDiscoverFooter))
       }
     }.disabled(saving)
 
     Section {
-      if searchIsPending { ProgressView("Finding places…") }
+      if searchIsPending { ProgressView(language.text(.iosPlacesFinding)) }
       if let searchIssue {
         Text(searchIssue).font(.footnote).foregroundStyle(.secondary)
-        Button("Retry place search") { searchRevision += 1 }.frame(minHeight: 44)
+        Button(language.text(.iosPlacesRetrySearch)) { searchRevision += 1 }.frame(minHeight: 44)
       }
       if searchResult?.discoveryUnavailable == true {
-        Text("New place search is temporarily unavailable. Saved matches are shown here.")
+        Text(language.text(.iosPlacesDiscoveryUnavailable))
           .font(.footnote).foregroundStyle(.secondary)
       }
       if let searchResult {
         if searchResult.places.isEmpty && !searchIsPending && searchIssue == nil {
-          Text(searchRequest.query.isEmpty ? "Enter a place name to search saved places." : "No matching places.")
+          Text(language.text(searchRequest.query.isEmpty ? .iosPlacesEnterName : .iosPlacesNoMatches))
             .foregroundStyle(.secondary)
         }
         ForEach(searchResult.places) { place in
@@ -561,12 +567,12 @@ struct NotePlaceEditor: View {
               }
             }.frame(minHeight: 44)
           }.disabled(place.selectionToken == nil)
-            .accessibilityValue(selectedPlace?.id == place.id ? "Selected" : "")
+            .accessibilityValue(selectedPlace?.id == place.id ? language.text(.iosPlacesSelected) : "")
             .accessibilityIdentifier("note-place-candidate-" + place.id)
         }
       }
     } header: {
-      Text(searchRequest.query.isEmpty ? "Suggestions" : "Matches")
+      Text(language.text(searchRequest.query.isEmpty ? .iosPlacesSuggestions : .iosPlacesMatches))
     }.disabled(saving)
 
     if let saveIssue {
@@ -574,7 +580,7 @@ struct NotePlaceEditor: View {
         Text(saveIssue).font(.footnote).foregroundStyle(.secondary)
       }
     }
-    if saving { ProgressView("Saving place…") }
+    if saving { ProgressView(language.text(.iosPlacesSaving)) }
   }
 
   private func load() async {
@@ -587,7 +593,7 @@ struct NotePlaceEditor: View {
       if roles.contains(.captured) && !roles.contains(.mentioned) { role = .captured }
       page = snapshot
     } catch {
-      if access.isCurrent && !Task.isCancelled { pageIssue = placeLoadMessage(error) }
+      if access.isCurrent && !Task.isCancelled { pageIssue = placeLoadMessage(error, language: language) }
     }
   }
 
@@ -607,7 +613,7 @@ struct NotePlaceEditor: View {
       completedSearch = request
     } catch {
       if access.isCurrent && !Task.isCancelled && searchRequest == request {
-        searchIssue = "Couldn’t search places. Check your connection and try again."
+        searchIssue = language.text(.iosPlacesSearchFailed)
         completedSearch = request
       }
     }
@@ -629,19 +635,19 @@ struct NotePlaceEditor: View {
         selectedPlace = nil
         discover = false
         searchRevision += 1
-        saveIssue = "This place choice may have expired. Search for it and choose it again."
+        saveIssue = language.text(.iosPlacesChoiceExpired)
       } else if (error as? ServiceRequestError)?.status == 404 {
-        saveIssue = "This note is no longer available."
+        saveIssue = language.text(.iosPlacesNoteGone)
       } else {
-        saveIssue = "Couldn’t confirm the place change. Try again when you’re connected."
+        saveIssue = language.text(.iosPlacesSaveFailed)
       }
     }
   }
 }
 
-private func placeLoadMessage(_ error: Error) -> String {
+private func placeLoadMessage(_ error: Error, language: InterfaceLanguage) -> String {
   if let response = error as? ServiceRequestError, [404, 405, 501].contains(response.status) {
-    return "Places isn’t available on this Tormie service."
+    return language.text(.iosPlacesUnavailable)
   }
-  return "Check your connection to Tormie and try again."
+  return language.text(.iosPlacesConnectionError)
 }
