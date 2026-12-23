@@ -97,7 +97,7 @@ struct CapabilityReferenceLink:Codable,Identifiable,Equatable,Sendable {
   return Self(id:UUID().uuidString.lowercased(),label:name,url:url)
  }
 }
-struct CapabilityAgent:Codable,Identifiable,Equatable,Sendable{var id:String;var name:String;var location:String?}
+struct CapabilityAgent:Codable,Identifiable,Equatable,Sendable{var id:String;var name:String;var location:String?;var mode:CapabilityMode?=nil}
 struct CapabilityLibrary:Decodable,Equatable,Sendable {
  var connections:[CapabilityConnection]=[]
  var skills:[CapabilitySkill]=[]
