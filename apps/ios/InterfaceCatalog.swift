@@ -3677,6 +3677,54 @@ enum InterfaceMessage: CaseIterable {
   case iosResearchNew
   case iosResearchRetrySend
   case iosResearchAskHint
+  case iosShareAnyApp
+  case iosShareWeChat
+  case iosSharePreparing
+  case iosShareOpenDraft
+  case iosShareWaitingPhotos
+  case iosShareSaveTextOnly
+  case iosShareSaveAvailable
+  case iosShareSaveCount
+  case iosShareSaveToPhotos
+  case iosShareAvailablePages
+  case iosShareCountImages
+  case iosShareTextOnlyPages
+  case iosShareTextOnlyCard
+  case iosShareAvailablePhotos
+  case iosShareAllPages
+  case iosShareLoadingPhotos
+  case iosSharePhotosFailed
+  case iosShareRetryPhotos
+  case iosShareDoneCustomizing
+  case iosShareCardTextSize
+  case iosShareNoContent
+  case iosShareNoContentHint
+  case iosShareDestination
+  case iosShareCopyAsQuote
+  case iosShareCopyTextTitle
+  case iosShareShareImages
+  case iosShareShareThisPage
+  case iosShareAboutWeChatQuotes
+  case iosShareWeChatQuotesHint
+  case iosShareQuoteCopied
+  case iosShareCopiedJike
+  case iosShareCopiedXhs
+  case iosShareCopied
+  case iosShareThreadsOpenFailed
+  case iosSharePhotoCard
+  case iosShareImagePreviewHint
+  case iosSharePreviewFailed
+  case iosSharePhotoAccessShare
+  case iosSharePhotoAccessSave
+  case iosShareSavedToPhotos
+  case iosShareSavedXhs
+  case iosShareSavedJike
+  case iosShareImagesSaveFailed
+  case iosShareImagesPrepareFailed
+  case iosShareActivityFailed
+  case iosShareRecommended
+  case iosShareTypefaceFailed
+  case iosShareImageFailed
 
   var values: [String] {
     switch self {
@@ -7357,6 +7405,54 @@ enum InterfaceMessage: CaseIterable {
     case .iosResearchNew: return ["Start a new research session","开始新的调研","開始新的調研","新しい調査を始める"]
     case .iosResearchRetrySend: return ["Retry send","重试发送","重試傳送","送信を再試行"]
     case .iosResearchAskHint: return ["Tormie searches your notes for relevant sources and replies in Chat.","Tormie 会在你的笔记中查找相关来源，并在对话中回复。","Tormie 會在你的筆記中尋找相關來源，並在對話中回覆。","Tormie はノートから関連する出典を探し、チャットで返信します。"]
+    case .iosShareAnyApp: return ["Any App","任意应用","任意應用","任意のアプリ"]
+    case .iosShareWeChat: return ["WeChat","微信","微信","WeChat"]
+    case .iosSharePreparing: return ["Preparing images…","正在准备图片…","正在準備圖片…","画像を準備中…"]
+    case .iosShareOpenDraft: return ["Open text draft","打开文字草稿","開啟文字草稿","テキストの下書きを開く"]
+    case .iosShareWaitingPhotos: return ["Waiting for photos…","正在等待照片…","正在等待照片…","写真を待っています…"]
+    case .iosShareSaveTextOnly: return ["Save text-only card","保存纯文字卡片","儲存純文字卡片","テキストのみのカードを保存"]
+    case .iosShareSaveAvailable: return ["Save available images","保存可用图片","儲存可用圖片","利用可能な画像を保存"]
+    case .iosShareSaveCount: return ["Save {count} to Photos","保存 {count} 张到相册","儲存 {count} 張到相簿","{count} 枚を写真に保存"]
+    case .iosShareSaveToPhotos: return ["Save to Photos","保存到相册","儲存到相簿","写真に保存"]
+    case .iosShareAvailablePages: return ["Share available pages","分享可用页面","分享可用頁面","利用可能なページを共有"]
+    case .iosShareCountImages: return ["Share {count} images","分享 {count} 张图片","分享 {count} 張圖片","{count} 枚の画像を共有"]
+    case .iosShareTextOnlyPages: return ["Share text-only pages","分享纯文字页面","分享純文字頁面","テキストのみのページを共有"]
+    case .iosShareTextOnlyCard: return ["Share text-only card","分享纯文字卡片","分享純文字卡片","テキストのみのカードを共有"]
+    case .iosShareAvailablePhotos: return ["Share available photos","分享可用照片","分享可用照片","利用可能な写真を共有"]
+    case .iosShareAllPages: return ["Share all {count} pages","分享全部 {count} 页","分享全部 {count} 頁","全 {count} ページを共有"]
+    case .iosShareLoadingPhotos: return ["Loading photos…","正在加载照片…","正在載入照片…","写真を読み込み中…"]
+    case .iosSharePhotosFailed: return ["Some photos couldn’t load.","部分照片未能加载。","部分照片未能載入。","一部の写真を読み込めませんでした。"]
+    case .iosShareRetryPhotos: return ["Retry photos","重试加载照片","重試載入照片","写真を再読み込み"]
+    case .iosShareDoneCustomizing: return ["Done customizing","完成自定义","完成自訂","カスタマイズを完了"]
+    case .iosShareCardTextSize: return ["Card text size","卡片文字大小","卡片文字大小","カードの文字サイズ"]
+    case .iosShareNoContent: return ["No content to turn into a card","没有可制作卡片的内容","沒有可製作卡片的內容","カードにできる内容がありません"]
+    case .iosShareNoContentHint: return ["Add text or a photo first. You can export original media from its original and versions view.","请先添加文字或照片。原始媒体可在其原始文件与版本视图中导出。","請先加入文字或照片。原始媒體可在其原始檔案與版本檢視中匯出。","先にテキストまたは写真を追加してください。元のメディアは元ファイルとバージョンの表示から書き出せます。"]
+    case .iosShareDestination: return ["Share destination","分享目标","分享目的地","共有先"]
+    case .iosShareCopyAsQuote: return ["Copy as Quote","复制为引用","複製為引用","引用としてコピー"]
+    case .iosShareCopyTextTitle: return ["Copy Text","复制文字","複製文字","テキストをコピー"]
+    case .iosShareShareImages: return ["Share Images","分享图片","分享圖片","画像を共有"]
+    case .iosShareShareThisPage: return ["Share this page","分享这一页","分享這一頁","このページを共有"]
+    case .iosShareAboutWeChatQuotes: return ["About WeChat Quotes","关于微信引用","關於微信引用","WeChat 引用について"]
+    case .iosShareWeChatQuotesHint: return ["For a WeChat reply, touch and hold the original message in the chat, then choose Quote.","要在微信里回复引用，请在聊天中长按原消息，然后选择“引用”。","要在微信裡回覆引用，請在聊天中長按原訊息，然後選擇「引用」。","WeChat で返信を引用するには、チャットで元のメッセージを長押しして「引用」を選びます。"]
+    case .iosShareQuoteCopied: return ["Quote copied. Paste it into your WeChat chat.","引用已复制，请粘贴到微信聊天中。","引用已複製，請貼到微信聊天中。","引用をコピーしました。WeChat のチャットに貼り付けてください。"]
+    case .iosShareCopiedJike: return ["Text copied. Paste it into a new post in 即刻.","文字已复制，请粘贴到即刻的新帖中。","文字已複製，請貼到即刻的新貼文中。","テキストをコピーしました。即刻の新規投稿に貼り付けてください。"]
+    case .iosShareCopiedXhs: return ["Text copied. Paste it into your 小红书 post.","文字已复制，请粘贴到小红书笔记中。","文字已複製，請貼到小紅書筆記中。","テキストをコピーしました。小红书の投稿に貼り付けてください。"]
+    case .iosShareCopied: return ["Text copied.","文字已复制。","文字已複製。","テキストをコピーしました。"]
+    case .iosShareThreadsOpenFailed: return ["Threads couldn’t open. You can still copy the text.","无法打开 Threads，你仍可复制文字。","無法開啟 Threads，你仍可複製文字。","Threads を開けませんでした。テキストはコピーできます。"]
+    case .iosSharePhotoCard: return ["Photo card","照片卡片","照片卡片","写真カード"]
+    case .iosShareImagePreviewHint: return ["Image preview. Page {page} of {count}","图片预览，第 {page} 页，共 {count} 页","圖片預覽，第 {page} 頁，共 {count} 頁","画像プレビュー。{count} ページ中 {page} ページ"]
+    case .iosSharePreviewFailed: return ["The preview couldn’t be prepared. Try again.","预览未能生成，请重试。","預覽未能產生，請重試。","プレビューを準備できませんでした。もう一度お試しください。"]
+    case .iosSharePhotoAccessShare: return ["Allow Add Photos access in Settings, or share with the button below.","请在系统设置中允许添加照片，或用下方按钮分享。","請在系統設定中允許加入照片，或用下方按鈕分享。","設定で写真の追加を許可するか、下のボタンから共有してください。"]
+    case .iosSharePhotoAccessSave: return ["Allow Add Photos access in Settings, or use Share Images.","请在系统设置中允许添加照片，或使用“分享图片”。","請在系統設定中允許加入照片，或使用「分享圖片」。","設定で写真の追加を許可するか、「画像を共有」を使ってください。"]
+    case .iosShareSavedToPhotos: return ["Saved to Photos.","已保存到相册。","已儲存到相簿。","写真に保存しました。"]
+    case .iosShareSavedXhs: return ["Saved to Photos. Select the images in your 小红书 post.","已保存到相册，请在小红书笔记中选择这些图片。","已儲存到相簿，請在小紅書筆記中選擇這些圖片。","写真に保存しました。小红书の投稿で画像を選んでください。"]
+    case .iosShareSavedJike: return ["Saved to Photos. Select the images in your 即刻 post.","已保存到相册，请在即刻新帖中选择这些图片。","已儲存到相簿，請在即刻新貼文中選擇這些圖片。","写真に保存しました。即刻の投稿で画像を選んでください。"]
+    case .iosShareImagesSaveFailed: return ["The images couldn’t be saved. Try again.","图片未能保存，请重试。","圖片未能儲存，請重試。","画像を保存できませんでした。もう一度お試しください。"]
+    case .iosShareImagesPrepareFailed: return ["The images couldn’t be prepared. Try sharing again.","图片未能准备好，请重新分享。","圖片未能準備好，請重新分享。","画像を準備できませんでした。もう一度共有してください。"]
+    case .iosShareActivityFailed: return ["Sharing didn’t finish. Your preview is here; try again.","分享未完成，预览仍然保留，请重试。","分享未完成，預覽仍然保留，請重試。","共有が完了しませんでした。プレビューは残っています。もう一度お試しください。"]
+    case .iosShareRecommended: return ["Recommended · 4:5","推荐 · 4:5","推薦 · 4:5","おすすめ · 4:5"]
+    case .iosShareTypefaceFailed: return ["This template’s typeface couldn’t be loaded. Choose another template.","无法加载此模板的字体，请选择其他模板。","無法載入此模板的字型，請選擇其他模板。","このテンプレートの書体を読み込めませんでした。別のテンプレートを選んでください。"]
+    case .iosShareImageFailed: return ["The image couldn’t be prepared. Try a smaller text size or a different format.","图片未能生成，请尝试更小的文字大小或其他格式。","圖片未能產生，請嘗試更小的文字大小或其他格式。","画像を準備できませんでした。文字サイズを小さくするか、別の形式をお試しください。"]
     }
   }
 }
