@@ -1,5 +1,6 @@
 import {escapeHTML as esc} from './api.mjs';
-import {presentation} from './interface-language.mjs';
+import {presentation,activeTranslator} from './interface-language.mjs';
+const say=(key,args)=>activeTranslator()(key,args);
 import {identityKey,workspaceIdentity} from './workspace-drafts.mjs';
 
 const local=value=>{
@@ -8,7 +9,7 @@ const local=value=>{
 };
 const iso=value=>{
  const date=new Date(value);
- if(!Number.isFinite(+date)||local(date)!==value)throw Error('Choose a valid time in this time zone.');
+ if(!Number.isFinite(+date)||local(date)!==value)throw Error(say('agenda.invalidTime'));
  return date.toISOString();
 };
 const format=at=>new Date(at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
@@ -40,7 +41,7 @@ export async function openAgenda({request,getIdentity,openCalendar,record}){
  dialog.className='tm-agenda';dialog.setAttribute('aria-label',t('agenda.title'));
  const current=()=>dialog.isConnected&&stamp===identityKey(workspaceIdentity(getIdentity()));
  const opts={identity:owner,expectedUserID:owner.userId,expectedOrigin:owner.origin,expectedGeneration:owner.generation};
- dialog.innerHTML='<header><h2>'+esc(t('agenda.title'))+'</h2><button type="button" aria-label="Close" data-close>×</button></header><main></main><p role="status"></p>';
+ dialog.innerHTML='<header><h2>'+esc(t('agenda.title'))+'</h2><button type="button" aria-label="'+esc(t('notes.close'))+'" data-close>×</button></header><main></main><p role="status"></p>';
  const root=dialog.querySelector('main'),status=dialog.querySelector('[role=status]');
  document.body.append(dialog);
  const timer=setInterval(()=>{if(!current())dialog.close()},300);
@@ -83,10 +84,10 @@ export async function openAgenda({request,getIdentity,openCalendar,record}){
   field('event').onchange();
   const draft=()=>{
    const title=field('title').value.trim(),start=iso(field('start').value),end=iso(field('end').value);
-   if(!title||end<=start)throw Error('Enter a title and an end after the start.');
+   if(!title||end<=start)throw Error(say('agenda.invalidRange'));
    return {title,start,end};
   };
-  button(openCalendar?t('agenda.add'):'Download calendar event (.ics)',async b=>{
+  button(openCalendar?t('agenda.add'):say('agenda.downloadIcs'),async b=>{
    const event=draft();
    if(openCalendar)await openCalendar({...event,identity:owner,isCurrent:current});
    else{
@@ -94,7 +95,7 @@ export async function openAgenda({request,getIdentity,openCalendar,record}){
     a.href=URL.createObjectURL(new Blob([calendarFile(event)],{type:'text/calendar'}));
     a.download='Tormie.ics';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
    }
-   if(current())status.textContent=openCalendar?'Confirm the import in Calendar.':'Open the file in your calendar to confirm.';
+   if(current())status.textContent=openCalendar?say('agenda.confirmImport'):say('agenda.openFile');
   },field('export'));
   if(plan.enrolled){
    const box=field('checks');
@@ -103,7 +104,7 @@ export async function openAgenda({request,getIdentity,openCalendar,record}){
     const div=document.createElement('div');div.className='tm-check';
     const input=document.createElement('input');input.type='datetime-local';input.value=local(at);input.dataset.original=at;
     input.setAttribute('aria-label',t('agenda.follow'));div.append(input);
-    button('−',()=>div.remove(),div).setAttribute('aria-label','Remove follow-up');
+    button('−',()=>div.remove(),div).setAttribute('aria-label',say('agenda.removeFollowUp'));
     field('times').append(div);
    }
    plan.checks.forEach(add);
@@ -115,7 +116,7 @@ export async function openAgenda({request,getIdentity,openCalendar,record}){
     if(current()){if(record)dialog.close();else await list();}
    }).className='tm-save';
   }
-  if(!record)button('Back',list);
+  if(!record)button(say('library.back'),list);
  }
  async function list(){
   status.textContent='…';
@@ -132,5 +133,5 @@ export async function openAgenda({request,getIdentity,openCalendar,record}){
    b.append(details);
   }
  }
- try{await list();}catch(e){error(e);button('Retry',list);}
+ try{await list();}catch(e){error(e);button(say('chat.retry'),list);}
 }
