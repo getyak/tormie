@@ -88,4 +88,12 @@ public sealed class InterfaceCopy
     public string WindowsBusy => new string[] { "Working","处理中","處理中","処理中" }[column];
     public string WindowsNavigation => new string[] { "Workspace navigation","工作空间导航","工作區導覽","ワークスペースのナビゲーション" }[column];
     public string NavLocalWaiting => new string[] { "Data on this device · {count} waiting","此设备上的数据 · {count} 项等待中","此裝置上的資料 · {count} 項等待中","この端末のデータ · {count} 件待機中" }[column];
+    public string AuthMacAppSignIn => new string[] { "Apple and Google sign-in open in the Mac app.","Apple 和 Google 登录请在 Mac 应用中进行。","Apple 與 Google 登入請在 Mac App 中進行。","Apple と Google のサインインは Mac アプリで行います。" }[column];
+    public string AuthWorkspaceChanged => new string[] { "Your workspace changed","工作空间已变更","工作空間已變更","ワークスペースが変更されました" }[column];
+    public string AuthOpenCurrentWorkspace => new string[] { "Open the current workspace to continue.","请打开当前工作空间以继续。","請開啟目前的工作空間以繼續。","続けるには現在のワークスペースを開いてください。" }[column];
+    public string AuthContinueAs => new string[] { "Continue as {email}","继续为 {email}","繼續為 {email}","{email} として続ける" }[column];
+    public string AuthOpeningWorkspace => new string[] { "Opening your workspace…","正在打开你的工作空间…","正在開啟你的工作空間…","ワークスペースを開いています…" }[column];
+    public string AuthGettingReady => new string[] { "Getting ready…","正在准备…","正在準備…","準備しています…" }[column];
+    public string AuthRetrySaved => new string[] { "Retry saved account","重试已保存的账号","重試已儲存的帳號","保存済みのアカウントを再試行" }[column];
+    public string AuthOpeningLocalWorkspace => new string[] { "Opening your local workspace…","正在打开本地工作区…","正在開啟本機工作區…","ローカルワークスペースを開いています…" }[column];
 }

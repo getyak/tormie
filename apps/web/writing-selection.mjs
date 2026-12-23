@@ -1,4 +1,5 @@
 import {icon} from './desktop-icons.mjs';
+import {activeTranslator} from './interface-language.mjs';
 
 // The floating bar only offers Markdown-native formatting. Raw HTML such as
 // <u> would force a saved note back into source mode, so it stays out.
@@ -325,12 +326,15 @@ export function createWritingSelection({host, input: getInput, source: isSource,
   const supported = !!(globalThis.CSS?.highlights && globalThis.Highlight);
   let mirror, mirrorValue, frame = 0, ranges = [], disposed = false, positioned = false, own = null;
 
+  const tr = activeTranslator();
+  const labelKeys = {Bold:'capture.bold', Italic:'desktop.italic', Strikethrough:'desktop.strikethrough', 'Bulleted list':'desktop.bulletedList', 'Numbered list':'desktop.numberedList', Quote:'capture.quote', 'Add a tag':'desktop.addTag'};
   const bar = doc.createElement('div');
   bar.className = 'writing-format-bar';
   bar.setAttribute('role', 'toolbar');
-  bar.setAttribute('aria-label', 'Format the selected text');
+  bar.setAttribute('aria-label', tr('desktop.formatSelection'));
   bar.hidden = true;
-  const buttons = tools.map(([label, symbol, kind]) => {
+  const buttons = tools.map(([raw, symbol, kind]) => {
+    const label = labelKeys[raw] ? tr(labelKeys[raw]) : raw;
     const button = doc.createElement('button');
     button.type = 'button';
     button.dataset.writingFormat = kind;

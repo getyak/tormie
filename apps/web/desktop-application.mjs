@@ -65,6 +65,7 @@ export function createDesktopApplication(options){
 /** One signed-in shell owns navigation, including the Mac local conversation pane. */
 function mountDesktopApplication({root,host,sidebarPreferences}){
  const previousClass=root.className,owner=identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,page='notes',workspacePage=null,navigationSerial=0,workspace,agents=[],readSerial=0,tagComposing=false,tagMarkup='',contactMarkup='',hostTimer,shortcutCompositionTarget=null;const events=new AbortController(),recentConversation={};
+ const initialPresentation=presentation(host.getIdentity());document.documentElement.lang=initialPresentation.lang;let shellT=initialPresentation.t;
  const eventOptions={signal:events.signal};
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
  let statusTimer;
@@ -92,16 +93,16 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  const email=host.user?.email,name=email?.split('@')[0]||'Your account';
  const browserHost = host.source === 'web';
  const supportControl = host.source === 'web'
-  ? `<button type="button" class="web-support-trigger" data-web-support aria-haspopup="dialog" aria-label="Help & support" title="Help & support">${icon('conversation',17)}<span>Help &amp; support</span></button>`
+  ? `<button type="button" class="web-support-trigger" data-web-support aria-haspopup="dialog" aria-label="${esc(shellT('nav.support'))}" title="${esc(shellT('nav.support'))}">${icon('conversation',17)}<span>${esc(shellT('nav.support'))}</span></button>`
   : '';
  const initialAccountLabel=presentation(host.getIdentity()).t('prefs.signedIn');
  root.className='common-desktop-root';root.dataset.desktopApplication='';
- root.innerHTML=`<header class="topbar desktop-app-titlebar">${browserHost?'<span class="sidebar-wordmark">Tormie</span>':'<span class="native-window-space" aria-hidden="true"></span>'}<button type="button" class="icon-button" id="sidebar-toggle" data-desktop-route="sidebar" aria-label="Toggle sidebar" aria-controls="workspace-sidebar">${icon('sidebar',18)}</button><span class="titlebar-drag"></span></header><main class="shell desktop-surface" data-capture-position="pinned">${desktopSidebar({navigation:'<div data-desktop-navigation></div>',contacts:'<div data-desktop-contacts></div>',footer:`${supportControl}<button type="button" id="accountButton" class="account-row" data-desktop-route="settings"${browserHost?'':' aria-label="Open Settings"'} title="${esc(email||name)}">${desktopAccountContents({email,name,status:mac?"":initialAccountLabel,statusKey:mac?undefined:'prefs.signedIn',chevron:"right"})}${browserHost?'<span class="sr-only">Open Settings</span>':''}</button>`})}<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize role="separator" aria-label="Resize sidebar" aria-orientation="vertical" tabindex="0"></div><button id="sidebar-scrim" class="sidebar-scrim" type="button" aria-label="Close navigation"></button><div class="workspace card-main-frame"><section class="records-pane" aria-label="Notes" data-mac-notes>
+ root.innerHTML=`<header class="topbar desktop-app-titlebar">${browserHost?'<span class="sidebar-wordmark">Tormie</span>':'<span class="native-window-space" aria-hidden="true"></span>'}<button type="button" class="icon-button" id="sidebar-toggle" data-desktop-route="sidebar" data-interface-label="desktop.toggleSidebar" aria-label="${esc(shellT('desktop.toggleSidebar'))}" aria-controls="workspace-sidebar">${icon('sidebar',18)}</button><span class="titlebar-drag"></span></header><main class="shell desktop-surface" data-capture-position="pinned">${desktopSidebar({navigation:'<div data-desktop-navigation></div>',contacts:'<div data-desktop-contacts></div>',footer:`${supportControl}<button type="button" id="accountButton" class="account-row" data-desktop-route="settings"${browserHost?'':' data-interface-label="nav.open" aria-label="'+esc(shellT('nav.open'))+'"'} title="${esc(email||name)}">${desktopAccountContents({email,name,status:mac?"":initialAccountLabel,statusKey:mac?undefined:'prefs.signedIn',chevron:"right"})}${browserHost?'<span class="sr-only">'+esc(shellT('nav.open'))+'</span>':''}</button>`})}<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize data-interface-label="desktop.resizeSidebar" role="separator" aria-label="${esc(shellT('desktop.resizeSidebar'))}" aria-orientation="vertical" tabindex="0"></div><button id="sidebar-scrim" class="sidebar-scrim" type="button" data-interface-label="desktop.closeNavigation" aria-label="${esc(shellT('desktop.closeNavigation'))}"></button><div class="workspace card-main-frame"><section class="records-pane" data-interface-label="nav.notes" aria-label="${esc(shellT('nav.notes'))}" data-mac-notes>
   <header class="pane-header feed-heading">
    <div data-desktop-note-heading></div>
    <div class="desktop-notes-tools">
-    <div class="desktop-notes-search" role="search" aria-label="Notes"></div>
-    <button type="button" class="icon-button desktop-writing-ai" data-writing-ai hidden aria-label="Ask Tormie" title="Ask Tormie" aria-expanded="false" aria-controls="notes-companion-slot">${icon(mac?'conversation':'insight',17)}<span>Ask Tormie</span></button>
+    <div class="desktop-notes-search" role="search" data-interface-label="nav.notes" aria-label="${esc(shellT('nav.notes'))}"></div>
+    <button type="button" class="icon-button desktop-writing-ai" data-writing-ai data-interface-label="notes.ask" hidden aria-label="${esc(shellT('notes.ask'))}" title="${esc(shellT('notes.ask'))}" aria-expanded="false" aria-controls="notes-companion-slot">${icon(mac?'conversation':'insight',17)}<span>${esc(shellT('notes.ask'))}</span></button>
     <div data-desktop-drafts></div>
     ${host.onLocalNoteScope?'<div data-local-notes-actions hidden><button type="button" class="text-button" data-use-local-notes>Use notes in chat</button><button type="button" class="text-button" data-review-duplicates>Review duplicates</button></div>':''}
    </div>
@@ -110,12 +111,12 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   <div class="capture-dock" data-mac-notes-capture>
   <div id="mac-note-search-slot"></div>
   <div class="mac-capture-rest">
-   <button type="button" data-capture-rest aria-label="Write a note" aria-expanded="false" aria-controls="mac-note-composer"><span data-capture-rest-label>Write a note…</span></button>
-   <button type="button" data-capture-voice aria-label="Record voice" title="Record voice">${icon('mic',17)}</button>
-  </div><section id="mac-note-composer" class="mac-note-composer" aria-label="New note" inert>
+   <button type="button" data-capture-rest aria-label="${esc(shellT('nav.capture'))}" aria-expanded="false" aria-controls="mac-note-composer"><span data-capture-rest-label>${esc(shellT('capture.write'))}</span></button>
+   <button type="button" data-capture-voice data-interface-label="capture.recordVoice" aria-label="${esc(shellT('capture.recordVoice'))}" title="${esc(shellT('capture.recordVoice'))}">${icon('mic',17)}</button>
+  </div><section id="mac-note-composer" class="mac-note-composer" data-interface-label="notes.new" aria-label="${esc(shellT('notes.new'))}" inert>
    ${mac?`<button type="button" class="mac-draft-chat icon-button" data-draft-chat hidden aria-expanded="false" aria-controls="notes-companion-slot">${icon('insight',17)}</button>`:''}
-   ${mac&&host.onFloatWriter?`<button type="button" class="mac-composer-float icon-button" aria-label="Float this draft" title="Float this draft above other windows">${icon('floating',17)}</button>`:''}
-   <button type="button" class="mac-composer-close icon-button" aria-label="Close editor" title="Close editor">${icon('close',14)}</button>
+   ${mac&&host.onFloatWriter?`<button type="button" class="mac-composer-float icon-button" data-interface-label="desktop.floatDraft" data-interface-title="desktop.floatDraftHint" aria-label="${esc(shellT('desktop.floatDraft'))}" title="${esc(shellT('desktop.floatDraftHint'))}">${icon('floating',17)}</button>`:''}
+   <button type="button" class="mac-composer-close icon-button" data-interface-label="desktop.closeEditor" aria-label="${esc(shellT('desktop.closeEditor'))}" title="${esc(shellT('desktop.closeEditor'))}">${icon('close',14)}</button>
    <div data-desktop-capture></div>${writingReferencesEntry}
   </section><div data-mac-outbox></div>
  </div>
@@ -227,13 +228,13 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  });
  const restButton=notesPane.querySelector('[data-capture-rest]');
  const restLabel=notesPane.querySelector('[data-capture-rest-label]');
- let writeHint='Write a note…';
+ let writeHint=shellT('capture.write');
  function showRestDraft(){
   const {text,attachmentCount,hasLocation,pending}=capture.draftSummary();
   const hasDraft=!!(text||attachmentCount||hasLocation||pending);
-  restButton.setAttribute('aria-label',hasDraft?'Resume note draft':'Write a note');
+  restButton.setAttribute('aria-label',hasDraft?shellT('desktop.resumeDraft'):shellT('nav.capture'));
   restButton.toggleAttribute('data-has-draft',hasDraft);
-  restLabel.textContent=text.split('\n')[0]||(attachmentCount?(attachmentCount===1?'1 attachment':attachmentCount+' attachments'):pending?'Pending save':hasLocation?'Location draft':writeHint);
+  restLabel.textContent=text.split('\n')[0]||(attachmentCount?(attachmentCount===1?shellT('desktop.oneAttachment'):shellT('desktop.nAttachment',{count:attachmentCount})):pending?shellT('desktop.pendingSave'):hasLocation?shellT('desktop.locationDraft'):writeHint);
  }
  function setComposerOpen(open){
   if(!open)showRestDraft();
@@ -959,7 +960,21 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  const poll=setInterval(()=>{if(current()&&!document.hidden){if(!notesPane.hidden)void notes.refresh({background:true,maxAge:pollAge()});resumeDelivery();}},1500);const agentPoll=setInterval(()=>{if(current()&&!document.hidden&&Date.now()-lastAgentsAt>=pollAge()){lastAgentsAt=Date.now();void refreshAgents();if(mac)library.refresh();}},15000);
  renderWritingAvailability();
  renderNavigation();
- mountLanguage(root,host,current,events.signal,t=>{writeHint=t('capture.write');showRestDraft();capture.setLanguage(t);notes.setLanguage(t);month.paint();calendar.setLanguage();});
+ function applyShellLanguage(t){
+  shellT=t;
+  const labeled=(selector,key)=>{const node=root.querySelector(selector);if(!node)return;node.setAttribute('aria-label',t(key));if(node.hasAttribute('title'))node.title=node.getAttribute('data-interface-title')?t(node.getAttribute('data-interface-title')):t(key);};
+  labeled('#sidebar-toggle','desktop.toggleSidebar');labeled('#sidebar-resize','desktop.resizeSidebar');labeled('#sidebar-scrim','desktop.closeNavigation');
+  labeled('.records-pane','nav.notes');labeled('.desktop-notes-search','nav.notes');labeled('[data-writing-ai]','notes.ask');
+  labeled('[data-capture-voice]','capture.recordVoice');labeled('.mac-note-composer','notes.new');labeled('.mac-composer-close','desktop.closeEditor');
+  labeled('.mac-composer-float','desktop.floatDraft');
+  const float=root.querySelector('.mac-composer-float');if(float)float.title=t('desktop.floatDraftHint');
+  if(!browserHost){const account=root.querySelector('#accountButton');account?.setAttribute('aria-label',t('nav.open'));}
+  const sidebar=root.querySelector('#workspace-sidebar');if(sidebar)sidebar.setAttribute('aria-label',t('desktop.workspaceSidebar'));
+  const navScroll=root.querySelector('#sidebar-navigation');if(navScroll)navScroll.setAttribute('aria-label',t('windows.navigation'));
+  const navList=root.querySelector('.nav');if(navList)navList.setAttribute('aria-label',t('desktop.mainNavigation'));
+  showRestDraft();
+ }
+ mountLanguage(root,host,current,events.signal,t=>{writeHint=t('capture.write');applyShellLanguage(t);capture.setLanguage(t);notes.setLanguage(t);month.paint();calendar.setLanguage();notesRefresh.relabel?.();});
  const ready=Promise.all([notes.ready,capture.ready,refreshAgents()]);
  const params=new URLSearchParams(location.search),recordID=params.get('record'),version=Number(params.get('version'));
  const libraryLink=libraryRoute(location.search);

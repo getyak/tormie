@@ -29,3 +29,18 @@ test('Local Notes shares card width, shows Tags and offers a direct sign-in',asy
   assert.match(login,/lang="zh-Hans"/);
   assert.deepEqual(errors,[]);
 });
+
+test('Mac account sync status follows the selected interface language',async t=>{
+  const {page}=await fixture(t,webkit,{native:true});
+  const labels=await page.evaluate(async()=>{
+    const {syncLabel}=await import('/account-ui.mjs');
+    return [
+      syncLabel({syncStatus:'loading',loaded:1234,total:9999},'zh-Hans'),
+      syncLabel({syncStatus:'offline'},'en'),
+      syncLabel({needsReview:1},'zh-Hans'),
+      syncLabel({pendingUploads:2},'zh-Hans'),
+      syncLabel({syncStatus:'synced'},'ja'),
+    ];
+  });
+  assert.deepEqual(labels,['正在加载笔记，已加载 1,234 / 9,999 条','Showing saved records','1 条记录待检查','2 条记录等待同步','最新の状態です']);
+});

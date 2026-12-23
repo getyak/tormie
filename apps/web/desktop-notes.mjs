@@ -641,7 +641,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
     ${remaining?`<span class="desktop-photo-more" aria-hidden="true">+${remaining}</span>`:''}
    </button>`;
   }).join('');
-  return `<div class="desktop-note-photos" data-photo-columns="${columns}" ${portrait?'data-photo-portrait':''} role="group" aria-label="${photos.length===1?'Note photo':photos.length+' note photos'}">${tiles}</div>`+
+  return `<div class="desktop-note-photos" data-photo-columns="${columns}" ${portrait?'data-photo-portrait':''} role="group" aria-label="${esc(photos.length===1?t('notes.notePhoto'):t('notes.notePhotoCount',{count:photos.length}))}">${tiles}</div>`+
    mediaMarkup({...note,assets:note.assets.filter(asset=>!String(asset.mime_type||'').startsWith('image/'))});
  }
  list.addEventListener('error',event=>{

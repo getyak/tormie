@@ -2815,6 +2815,123 @@ enum InterfaceMessage: CaseIterable {
   case agentMdOpCreate
   case agentMdOpReplace
   case agentMdOpDelete
+  case authMacAppSignIn
+  case authWorkspaceChanged
+  case authOpenCurrentWorkspace
+  case authContinueAs
+  case authOpeningWorkspace
+  case authGettingReady
+  case authRetrySaved
+  case authOpeningLocalWorkspace
+  case desktopOfflineSavedNotes
+  case desktopRecordNeedsReview
+  case desktopRecordsNeedReview
+  case desktopRecordWaitingToSync
+  case desktopRecordsWaitingToSync
+  case desktopToggleSidebar
+  case desktopResizeSidebar
+  case desktopCloseNavigation
+  case desktopResumeDraft
+  case desktopOneAttachment
+  case desktopNAttachment
+  case desktopPendingSave
+  case desktopLocationDraft
+  case desktopFloatDraft
+  case desktopFloatDraftHint
+  case desktopCloseEditor
+  case desktopCaptureNote
+  case desktopMedia
+  case desktopAddTag
+  case desktopBulletedList
+  case desktopNumberedList
+  case desktopCodeBlock
+  case desktopAddLocation
+  case desktopChangeLocation
+  case desktopRemoveLocation
+  case desktopMoreTools
+  case desktopBackToMoreTools
+  case desktopItalic
+  case desktopStrikethrough
+  case desktopFormatSelection
+  case desktopChoosePlace
+  case desktopPlaceNameAddress
+  case desktopAddAsText
+  case desktopAddPlace
+  case desktopUpdatePlace
+  case desktopSuggestedPlaces
+  case desktopUseCurrentLocation
+  case desktopLookUpInMaps
+  case desktopPlaceCredit
+  case desktopSearchingPlaces
+  case desktopNoMatchingPlaces
+  case desktopOnlineSearchUnavailable
+  case desktopFindingLocation
+  case desktopLocationUnavailable
+  case desktopMapsCouldNotOpen
+  case desktopPlayOriginalAudio
+  case desktopPauseOriginalAudio
+  case desktopAudioPosition
+  case desktopRetryWaveform
+  case desktopDurationUnavailable
+  case desktopOriginalRecordingNamed
+  case desktopTranscript
+  case desktopAnotherTranscribing
+  case desktopTranscriptionQueued
+  case desktopTranscribing
+  case desktopTranscriptionIncomplete
+  case desktopTranscriptReview
+  case desktopRetryTranscription
+  case desktopTranscribeAgain
+  case desktopTranscribe
+  case desktopViewTranscription
+  case desktopReviewInTormie
+  case desktopEditTranscript
+  case desktopProposedTranscript
+  case notesNotePhoto
+  case notesNotePhotoCount
+  case desktopSyncNotes
+  case desktopPullToSync
+  case desktopReleaseToSync
+  case desktopSyncingNotes
+  case desktopShowingCachedNotes
+  case desktopRefreshNotesFailed
+  case desktopAccountSyncIncomplete
+  case desktopSavesPending
+  case desktopSavesNeedReview
+  case desktopRefreshAgentsFailed
+  case desktopCheckPendingSavesFailed
+  case desktopRetrySync
+  case desktopNotesRefreshed
+  case desktopAudioProgress
+  case desktopPreparingWaveform
+  case desktopWaveformPending
+  case desktopWaveformUnavailable
+  case desktopAudioDidNotPlay
+  case desktopAudioCouldNotPlay
+  case desktopTranscriptionUnconfirmed
+  case desktopTranscriptionConflict
+  case desktopTranscriptionDidNotFinish
+  case desktopTranscriptDraft
+  case desktopTranscriptText
+  case desktopSaveTranscript
+  case desktopReviewLatest
+  case desktopDiscardTranscript
+  case desktopCancel
+  case desktopLatestTranscript
+  case desktopLatestCaption
+  case desktopNoAttachedTranscript
+  case desktopSaveDraftNewVersion
+  case desktopTranscriptDraftUnconfirmed
+  case desktopRetainedDraftRemoveFailed
+  case desktopSavedVersionChanged
+  case desktopTranscriptSaveUnconfirmed
+  case desktopDraftUnchangedReview
+  case desktopLatestLoadFailed
+  case desktopRetainedDraftNeedsReview
+  case desktopTranscriptDraftOpenFailed
+  case desktopTranscriptDraftUnverified
+  case desktopTranscriptCorrectionUnconfirmed
+  case desktopLatestUnconfirmed
 
   var values: [String] {
     switch self {
@@ -5633,6 +5750,123 @@ enum InterfaceMessage: CaseIterable {
     case .agentMdOpCreate: return ["Create","创建","建立","作成"]
     case .agentMdOpReplace: return ["Replace","替换","取代","置換"]
     case .agentMdOpDelete: return ["Delete","删除","刪除","削除"]
+    case .authMacAppSignIn: return ["Apple and Google sign-in open in the Mac app.","Apple 和 Google 登录请在 Mac 应用中进行。","Apple 與 Google 登入請在 Mac App 中進行。","Apple と Google のサインインは Mac アプリで行います。"]
+    case .authWorkspaceChanged: return ["Your workspace changed","工作空间已变更","工作空間已變更","ワークスペースが変更されました"]
+    case .authOpenCurrentWorkspace: return ["Open the current workspace to continue.","请打开当前工作空间以继续。","請開啟目前的工作空間以繼續。","続けるには現在のワークスペースを開いてください。"]
+    case .authContinueAs: return ["Continue as {email}","继续为 {email}","繼續為 {email}","{email} として続ける"]
+    case .authOpeningWorkspace: return ["Opening your workspace…","正在打开你的工作空间…","正在開啟你的工作空間…","ワークスペースを開いています…"]
+    case .authGettingReady: return ["Getting ready…","正在准备…","正在準備…","準備しています…"]
+    case .authRetrySaved: return ["Retry saved account","重试已保存的账号","重試已儲存的帳號","保存済みのアカウントを再試行"]
+    case .authOpeningLocalWorkspace: return ["Opening your local workspace…","正在打开本地工作区…","正在開啟本機工作區…","ローカルワークスペースを開いています…"]
+    case .desktopOfflineSavedNotes: return ["Offline · saved notes","离线 · 已保存的笔记","離線 · 已儲存的筆記","オフライン · 保存済みのノート"]
+    case .desktopRecordNeedsReview: return ["1 record needs review","1 条记录待检查","1 則記錄待檢查","1 件の記録を確認してください"]
+    case .desktopRecordsNeedReview: return ["{count} records need review","{count} 条记录待检查","{count} 則記錄待檢查","{count} 件の記録を確認してください"]
+    case .desktopRecordWaitingToSync: return ["1 record waiting to sync","1 条记录等待同步","1 則記錄等待同步","1 件の記録が同期待ちです"]
+    case .desktopRecordsWaitingToSync: return ["{count} records waiting to sync","{count} 条记录等待同步","{count} 則記錄等待同步","{count} 件の記録が同期待ちです"]
+    case .desktopToggleSidebar: return ["Toggle sidebar","显示或隐藏侧栏","顯示或隱藏側欄","サイドバーを切り替え"]
+    case .desktopResizeSidebar: return ["Resize sidebar","调整侧栏宽度","調整側欄寬度","サイドバーの幅を変更"]
+    case .desktopCloseNavigation: return ["Close navigation","关闭导航","關閉導覽","ナビゲーションを閉じる"]
+    case .desktopResumeDraft: return ["Resume note draft","继续笔记草稿","繼續筆記草稿","ノートの下書きを再開"]
+    case .desktopOneAttachment: return ["1 attachment","1 个附件","1 個附件","添付ファイル 1 件"]
+    case .desktopNAttachment: return ["{count} attachments","{count} 个附件","{count} 個附件","添付ファイル {count} 件"]
+    case .desktopPendingSave: return ["Pending save","等待保存","等待儲存","保存待ち"]
+    case .desktopLocationDraft: return ["Location draft","位置草稿","位置草稿","位置の下書き"]
+    case .desktopFloatDraft: return ["Float this draft","浮动这份草稿","浮動這份草稿","この下書きをフロート表示"]
+    case .desktopFloatDraftHint: return ["Float this draft above other windows","在其他窗口上方浮动这份草稿","在其他視窗上方浮動這份草稿","この下書きを他のウインドウの上にフロート表示"]
+    case .desktopCloseEditor: return ["Close editor","关闭编辑器","關閉編輯器","エディターを閉じる"]
+    case .desktopCaptureNote: return ["Capture a note","记下笔记","記下筆記","ノートを記録"]
+    case .desktopMedia: return ["Media","媒体","媒體","メディア"]
+    case .desktopAddTag: return ["Add a tag","添加标签","加入標籤","タグを追加"]
+    case .desktopBulletedList: return ["Bulleted list","项目符号列表","項目符號清單","箇条書きリスト"]
+    case .desktopNumberedList: return ["Numbered list","编号列表","編號清單","番号付きリスト"]
+    case .desktopCodeBlock: return ["Code block","代码块","程式碼區塊","コードブロック"]
+    case .desktopAddLocation: return ["Add location","添加位置","加入位置","場所を追加"]
+    case .desktopChangeLocation: return ["Change location","更改位置","變更位置","場所を変更"]
+    case .desktopRemoveLocation: return ["Remove location","移除位置","移除位置","場所を削除"]
+    case .desktopMoreTools: return ["More tools","更多工具","更多工具","その他のツール"]
+    case .desktopBackToMoreTools: return ["Back to more tools","返回更多工具","返回更多工具","その他のツールに戻る"]
+    case .desktopItalic: return ["Italic","斜体","斜體","斜体"]
+    case .desktopStrikethrough: return ["Strikethrough","删除线","刪除線","取り消し線"]
+    case .desktopFormatSelection: return ["Format the selected text","设置所选文本的格式","設定所選文字的格式","選択したテキストの書式を設定"]
+    case .desktopChoosePlace: return ["Choose a place","选择地点","選擇地點","場所を選択"]
+    case .desktopPlaceNameAddress: return ["Place name or address","地点名称或地址","地點名稱或地址","場所名または住所"]
+    case .desktopAddAsText: return ["Add as text","作为文本添加","以文字加入","テキストとして追加"]
+    case .desktopAddPlace: return ["Add","添加","加入","追加"]
+    case .desktopUpdatePlace: return ["Update","更新","更新","更新"]
+    case .desktopSuggestedPlaces: return ["Suggested places","建议地点","建議地點","候補の場所"]
+    case .desktopUseCurrentLocation: return ["Use current location","使用当前位置","使用目前位置","現在地を使う"]
+    case .desktopLookUpInMaps: return ["Look up in Maps","在地图中查找","在地圖中尋找","マップで調べる"]
+    case .desktopPlaceCredit: return ["Place data from © OpenStreetMap and Wikidata.","地点数据来自 © OpenStreetMap 与 Wikidata。","地點資料來自 © OpenStreetMap 與 Wikidata。","場所データ: © OpenStreetMap と Wikidata。"]
+    case .desktopSearchingPlaces: return ["Searching places…","正在搜索地点…","正在搜尋地點…","場所を検索中…"]
+    case .desktopNoMatchingPlaces: return ["No matching places.","没有匹配的地点。","沒有符合的地點。","一致する場所はありません。"]
+    case .desktopOnlineSearchUnavailable: return ["Online search unavailable. Add as text instead.","在线搜索不可用，请改用文本添加。","線上搜尋無法使用，請改用文字加入。","オンライン検索を利用できません。テキストとして追加してください。"]
+    case .desktopFindingLocation: return ["Finding your location…","正在定位…","正在定位…","現在地を取得中…"]
+    case .desktopLocationUnavailable: return ["Current location unavailable. Enter a place above.","无法获取当前位置，请在上方输入地点。","無法取得目前位置，請在上方輸入地點。","現在地を取得できません。上に場所を入力してください。"]
+    case .desktopMapsCouldNotOpen: return ["Maps couldn’t open.","无法打开地图。","無法開啟地圖。","マップを開けませんでした。"]
+    case .desktopPlayOriginalAudio: return ["Play original audio","播放原始录音","播放原始錄音","元の録音を再生"]
+    case .desktopPauseOriginalAudio: return ["Pause original audio","暂停原始录音","暫停原始錄音","元の録音を一時停止"]
+    case .desktopAudioPosition: return ["Audio position","音频位置","音訊位置","音声の位置"]
+    case .desktopRetryWaveform: return ["Retry waveform","重试波形","重試波形","波形を再試行"]
+    case .desktopDurationUnavailable: return ["Duration unavailable","无法获取时长","無法取得長度","長さを取得できません"]
+    case .desktopOriginalRecordingNamed: return ["Original recording: {name}","原始录音：{name}","原始錄音：{name}","元の録音: {name}"]
+    case .desktopTranscript: return ["Transcript","转写","轉寫","文字起こし"]
+    case .desktopAnotherTranscribing: return ["Another original is being transcribed.","另一个原始文件正在转写。","另一個原始檔案正在轉寫。","別の元ファイルを文字起こし中です。"]
+    case .desktopTranscriptionQueued: return ["Transcription queued","转写已排队","轉寫已排隊","文字起こしを待機中"]
+    case .desktopTranscribing: return ["Transcribing…","正在转写…","正在轉寫…","文字起こし中…"]
+    case .desktopTranscriptionIncomplete: return ["Transcription did not finish.","转写未完成。","轉寫未完成。","文字起こしが完了しませんでした。"]
+    case .desktopTranscriptReview: return ["Transcript needs review. Saved words retained.","转写稿待检查，已保留的文字未丢失。","轉寫稿待檢查，已保留的文字未遺失。","文字起こしを確認してください。保存済みの文字は残っています。"]
+    case .desktopRetryTranscription: return ["Retry transcription","重试转写","重試轉寫","文字起こしを再試行"]
+    case .desktopTranscribeAgain: return ["Transcribe again","重新转写","重新轉寫","もう一度文字起こし"]
+    case .desktopTranscribe: return ["Transcribe","转写","轉寫","文字起こし"]
+    case .desktopViewTranscription: return ["View transcription","查看转写","檢視轉寫","文字起こしを表示"]
+    case .desktopReviewInTormie: return ["Review in Tormie","在 Tormie 中检查","在 Tormie 中檢查","Tormie で確認"]
+    case .desktopEditTranscript: return ["Edit transcript","编辑转写","編輯轉寫","文字起こしを編集"]
+    case .desktopProposedTranscript: return ["Proposed transcript for selected originals","所选原始文件的建议转写稿","所選原始檔案的建議轉寫稿","選択した元ファイルの文字起こし案"]
+    case .notesNotePhoto: return ["Note photo","笔记照片","筆記照片","ノートの写真"]
+    case .notesNotePhotoCount: return ["{count} note photos","{count} 张笔记照片","{count} 張筆記照片","ノートの写真 {count} 枚"]
+    case .desktopSyncNotes: return ["Sync notes","同步笔记","同步筆記","ノートを同期"]
+    case .desktopPullToSync: return ["Pull to sync","下拉同步","下拉同步","引っ張って同期"]
+    case .desktopReleaseToSync: return ["Release to sync","松开同步","放開同步","離して同期"]
+    case .desktopSyncingNotes: return ["Syncing notes…","正在同步笔记…","正在同步筆記…","ノートを同期中…"]
+    case .desktopShowingCachedNotes: return ["Showing cached notes","正在显示缓存的笔记","正在顯示快取的筆記","キャッシュ済みのノートを表示中"]
+    case .desktopRefreshNotesFailed: return ["Couldn’t refresh notes","无法刷新笔记","無法重新整理筆記","ノートを更新できませんでした"]
+    case .desktopAccountSyncIncomplete: return ["Account sync incomplete","账号同步未完成","帳號同步未完成","アカウントの同期が完了していません"]
+    case .desktopSavesPending: return ["Saves pending","有保存等待完成","有儲存等待完成","保存待ちがあります"]
+    case .desktopSavesNeedReview: return ["Saves need review","有保存待检查","有儲存待檢查","確認が必要な保存があります"]
+    case .desktopRefreshAgentsFailed: return ["Couldn’t refresh Agents","无法刷新智能体","無法重新整理代理程式","エージェントを更新できませんでした"]
+    case .desktopCheckPendingSavesFailed: return ["Couldn’t check pending saves","无法检查待保存内容","無法檢查待儲存內容","保存待ちを確認できませんでした"]
+    case .desktopRetrySync: return ["Retry sync","重试同步","重試同步","同期を再試行"]
+    case .desktopNotesRefreshed: return ["Notes refreshed","笔记已刷新","筆記已重新整理","ノートを更新しました"]
+    case .desktopAudioProgress: return ["{current} of {total}","{current}，共 {total}","{current}，共 {total}","{current} / {total}"]
+    case .desktopPreparingWaveform: return ["Preparing waveform…","正在准备波形…","正在準備波形…","波形を準備中…"]
+    case .desktopWaveformPending: return ["Waveform is still pending. Check again when ready.","波形仍在生成，请稍后再查看。","波形仍在產生，請稍後再查看。","波形はまだ準備中です。準備ができたら再確認してください。"]
+    case .desktopWaveformUnavailable: return ["Waveform unavailable. Original audio is still playable.","波形不可用，仍可播放原始录音。","波形無法使用，仍可播放原始錄音。","波形を表示できません。元の録音は再生できます。"]
+    case .desktopAudioDidNotPlay: return ["Audio did not play. Try again.","音频未能播放，请重试。","音訊未能播放，請重試。","音声を再生できませんでした。再試行してください。"]
+    case .desktopAudioCouldNotPlay: return ["Original audio could not play in this browser.","原始录音无法在此浏览器中播放。","原始錄音無法在此瀏覽器中播放。","このブラウザーでは元の録音を再生できません。"]
+    case .desktopTranscriptionUnconfirmed: return ["Transcription request was not confirmed.","未能确认转写请求。","未能確認轉寫請求。","文字起こしの依頼を確認できませんでした。"]
+    case .desktopTranscriptionConflict: return ["Saved words changed. Inspect the latest version before transcribing.","已保存的文字已变更，请查看最新版本后再转写。","已儲存的文字已變更，請檢視最新版本後再轉寫。","保存済みの文字が変更されました。最新版を確認してから文字起こししてください。"]
+    case .desktopTranscriptionDidNotFinish: return ["Transcription request did not finish. Retry uses the same request.","转写请求未完成，重试将继续同一请求。","轉寫請求未完成，重試將繼續同一請求。","文字起こしの依頼が完了しませんでした。再試行は同じ依頼を使います。"]
+    case .desktopTranscriptDraft: return ["Your transcript draft","你的转写草稿","你的轉寫草稿","文字起こしの下書き"]
+    case .desktopTranscriptText: return ["Transcript text","转写文本","轉寫文字","文字起こしテキスト"]
+    case .desktopSaveTranscript: return ["Save transcript","保存转写","儲存轉寫","文字起こしを保存"]
+    case .desktopReviewLatest: return ["Review latest version","查看最新版本","檢視最新版本","最新版を確認"]
+    case .desktopDiscardTranscript: return ["Discard transcript draft","放弃转写草稿","放棄轉寫草稿","文字起こしの下書きを破棄"]
+    case .desktopCancel: return ["Cancel","取消","取消","キャンセル"]
+    case .desktopLatestTranscript: return ["Latest saved transcript · version {n}","最新保存的转写 · 版本 {n}","最新儲存的轉寫 · 版本 {n}","最新の保存済み文字起こし · バージョン {n}"]
+    case .desktopLatestCaption: return ["Latest caption","最新说明","最新說明","最新のキャプション"]
+    case .desktopNoAttachedTranscript: return ["No attached transcript remains.","没有随附的转写稿。","沒有隨附的轉寫稿。","添付された文字起こしはありません。"]
+    case .desktopSaveDraftNewVersion: return ["Save my draft as a new version","将草稿另存为新版本","將草稿另存為新版本","下書きを新しいバージョンとして保存"]
+    case .desktopTranscriptDraftUnconfirmed: return ["Device storage did not confirm this transcript draft. Keep the editor open.","设备存储未确认保存这份转写草稿，请保持编辑器打开。","裝置儲存未確認儲存這份轉寫草稿，請保持編輯器開啟。","この文字起こしの下書きを端末に保存できたことを確認できません。エディターを開いたままにしてください。"]
+    case .desktopRetainedDraftRemoveFailed: return ["The retained draft could not be removed. Try again.","无法移除保留的草稿，请重试。","無法移除保留的草稿，請重試。","保持されていた下書きを削除できませんでした。再試行してください。"]
+    case .desktopSavedVersionChanged: return ["The saved version changed. Your draft is kept. Review the latest version before saving again.","已保存的版本已变更。草稿已保留，请先查看最新版本再保存。","已儲存的版本已變更。草稿已保留，請先檢視最新版本再儲存。","保存済みのバージョンが変更されました。下書きは保持されています。最新版を確認してから再度保存してください。"]
+    case .desktopTranscriptSaveUnconfirmed: return ["Transcript save was not confirmed. Your draft is kept; retry uses the same request.","未能确认转写保存结果。草稿已保留，重试将使用同一请求。","未能確認轉寫儲存結果。草稿已保留，重試將使用同一請求。","文字起こしの保存を確認できませんでした。下書きは保持されています。再試行は同じ依頼を使います。"]
+    case .desktopDraftUnchangedReview: return ["Your draft is unchanged. Review the latest saved words before applying it.","草稿未改动，请先查看最新保存的文字再应用。","草稿未變動，請先檢視最新儲存的文字再套用。","下書きは変更されていません。適用する前に最新の保存済み文字を確認してください。"]
+    case .desktopLatestLoadFailed: return ["The latest version did not load. Your draft is kept. Try again.","最新版本未能加载。草稿已保留，请重试。","最新版本未能載入。草稿已保留，請重試。","最新版を読み込めませんでした。下書きは保持されています。再試行してください。"]
+    case .desktopRetainedDraftNeedsReview: return ["Your retained draft needs review against the latest saved version.","保留的草稿需要对照最新保存的版本检查。","保留的草稿需要對照最新儲存的版本檢查。","保持されている下書きは、最新の保存済みバージョンと照らし合わせて確認してください。"]
+    case .desktopTranscriptDraftOpenFailed: return ["This transcript draft could not be opened. Try again.","无法打开这份转写草稿，请重试。","無法開啟這份轉寫草稿，請重試。","この文字起こしの下書きを開けませんでした。再試行してください。"]
+    case .desktopTranscriptDraftUnverified: return ["This retained transcript draft could not be verified.","无法验证保留的转写草稿。","無法驗證保留的轉寫草稿。","保持されている文字起こしの下書きを確認できませんでした。"]
+    case .desktopTranscriptCorrectionUnconfirmed: return ["Transcript correction was not confirmed.","未能确认转写修改结果。","未能確認轉寫修改結果。","文字起こしの修正を確認できませんでした。"]
+    case .desktopLatestUnconfirmed: return ["Latest version was not confirmed.","未能确认最新版本。","未能確認最新版本。","最新版を確認できませんでした。"]
     }
   }
 }
