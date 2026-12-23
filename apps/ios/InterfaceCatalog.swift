@@ -1191,6 +1191,137 @@ enum InterfaceMessage: CaseIterable {
   case cardTooltipCopyLink
   case cardTooltipPin
   case navLocalWaiting
+  case iosCardTitle
+  case iosCardClose
+  case iosCardMore
+  case iosCardShare
+  case iosCardCopy
+  case iosCardCopied
+  case iosCardTranscribeAgain
+  case iosCardTranscribing
+  case iosCardOriginal
+  case iosCardManagePlaces
+  case iosCardDelete
+  case iosEarlierTools
+  case iosToolReadNote
+  case iosToolDetails
+  case iosToolArguments
+  case iosToolResultFrom
+  case iosToolApprovalPrompt
+  case iosToolCompleted
+  case iosExpanded
+  case iosCollapsed
+  case iosAttachOriginal
+  case iosAddEmoji
+  case iosSendMessage
+  case iosSavingMessage
+  case iosCloseMessageActions
+  case iosMessageActions
+  case iosSendWithoutNotesHint
+  case iosSendWaitReplyHint
+  case iosAgentSpaceButton
+  case iosLoadingCitedVersion
+  case iosLoadCitedVersionFailed
+  case iosCurrentOriginalVersion
+  case iosDraftNoteUpdate
+  case iosSpaceUnavailable
+  case iosSpaceKeepHere
+  case iosSpaceOpensExisting
+  case iosSpaceEditProfile
+  case iosSpaceNewAgent
+  case iosSpaceSection
+  case iosSpaceOpening
+  case iosSpaceEditsLocal
+  case iosSpaceSharedVersion
+  case iosSpaceLastAcknowledged
+  case iosSpaceOnDevice
+  case iosSpaceNotConnected
+  case iosSpaceUnsynced
+  case iosSpaceSaving
+  case iosSpaceSaveAgain
+  case iosSpaceReviewNewer
+  case iosSpaceNewerService
+  case iosSpaceInspecting
+  case iosSpaceInspectHint
+  case iosAutoReviewOne
+  case iosAutoReviewMany
+  case iosAutoOneTask
+  case iosAutoManyTasks
+  case iosAutoPaused
+  case iosAutoNext
+  case iosAutoNothingScheduled
+  case iosCardEditRecord
+  case iosCardSharePlain
+  case iosCardRetrySync
+  case iosCardShowActions
+  case iosCardCopyOriginal
+  case iosCardReview
+  case iosCardRetry
+  case iosCardRetrySpeech
+  case iosCardCollapse
+  case iosCardTimeUnavailable
+  case iosAttachOriginalFile
+  case iosAttachOriginalAudio
+  case iosAttachOriginalPhoto
+  case iosAttachOriginalVideo
+  case iosAttachOriginalOther
+  case iosAttachCount
+  case iosChatReplying
+  case iosChatRemoveReplyQuote
+  case iosChatDraftTooLong
+  case iosChatPreparingOriginal
+  case iosChatExpandDraft
+  case iosChatCompleteDraft
+  case iosChatMessageDraft
+  case iosChatVoiceMessage
+  case iosChatVoiceHint
+  case iosVoiceDraftHint
+  case iosCaptureFinish
+  case iosCaptureSavedHint
+  case iosCaptureVoiceHint
+  case iosCaptureShortcutHint
+  case iosCaptureRecordingValue
+  case iosCaptureStartingValue
+  case iosCaptureReadyValue
+  case iosCaptureShortcutWrite
+  case iosCaptureShortcutVoice
+  case iosCaptureShortcutAdd
+  case iosCaptureShortcutVideo
+  case iosCaptureShortcutConversation
+  case iosCaptureShortcutSearch
+  case iosCaptureStopReview
+  case iosCaptureSendRecording
+  case iosCaptureStopReviewDetail
+  case iosCaptureSendDetail
+  case iosRecDraftDetail
+  case iosAudioPlay
+  case iosAudioPause
+  case iosAudioCancelLoading
+  case iosAudioTimeRemaining
+  case iosAudioTimePreview
+  case iosAudioLoading
+  case iosAudioWaveformUnavailable
+  case iosAudioWaveformUnavailableShort
+  case iosCaptureSideLeft
+  case iosCaptureSideMiddle
+  case iosCaptureSideRight
+  case iosCaptureSlotLabel
+  case iosCaptureChooseAction
+  case iosCaptureShortcuts
+  case iosCaptureShortcutsFooter
+  case iosCaptureRestore
+  case iosVoiceOptions
+  case iosVoiceOptionsStream
+  case iosVoiceOptionsChoose
+  case iosVoiceHandsFree
+  case iosOriginalRecording
+  case iosReplyOpenHint
+  case iosReplyRead
+  case iosReplyUnread
+  case iosReplyQueued
+  case iosReplyWorking
+  case iosReplyReady
+  case iosReplyAttention
 
   var values: [String] {
     switch self {
@@ -2385,6 +2516,137 @@ enum InterfaceMessage: CaseIterable {
     case .cardTooltipCopyLink: return ["Opens this version for your account. Does not grant access.","在账号中打开此版本，不会授予访问权限。","在帳號中開啟此版本，不會授予存取權限。","このバージョンをアカウントで開きます。アクセス権は付与されません。"]
     case .cardTooltipPin: return ["Keep this card at the top on this device","将此卡片固定在这台设备的顶部","將此卡片固定在這台裝置的頂部","このカードをこの端末の上部に固定します"]
     case .navLocalWaiting: return ["Data on this device · {count} waiting","此设备上的数据 · {count} 项等待中","此裝置上的資料 · {count} 項等待中","この端末のデータ · {count} 件待機中"]
+    case .iosCardTitle: return ["Record","笔记","筆記","記録"]
+    case .iosCardClose: return ["Close record actions","关闭笔记操作","關閉筆記操作","記録の操作を閉じる"]
+    case .iosCardMore: return ["More record actions","更多笔记操作","更多筆記操作","記録のその他の操作"]
+    case .iosCardShare: return ["Share card","分享卡片","分享卡片","カードを共有"]
+    case .iosCardCopy: return ["Copy","复制","複製","コピー"]
+    case .iosCardCopied: return ["Copied","已复制","已複製","コピーしました"]
+    case .iosCardTranscribeAgain: return ["Transcribe again","重新转写","重新轉寫","もう一度文字起こし"]
+    case .iosCardTranscribing: return ["Transcribing…","正在转写…","正在轉寫…","文字起こし中…"]
+    case .iosCardOriginal: return ["View original and versions","查看原文和版本","查看原文與版本","原文とバージョンを見る"]
+    case .iosCardManagePlaces: return ["Manage Places","管理地点","管理地點","場所を管理"]
+    case .iosCardDelete: return ["Delete","删除","刪除","削除"]
+    case .iosEarlierTools: return ["Earlier tool activity","更早的工具活动","更早的工具活動","以前のツールアクティビティ"]
+    case .iosToolReadNote: return ["Read a note","阅读笔记","閱讀筆記","ノートを読む"]
+    case .iosToolDetails: return ["Details","详情","詳情","詳細"]
+    case .iosToolArguments: return ["Arguments","参数","參數","引数"]
+    case .iosToolResultFrom: return ["Result from {service}","来自 {service} 的结果","來自 {service} 的結果","{service} の結果"]
+    case .iosToolApprovalPrompt: return ["Send these exact arguments to {service} and run this tool once.","将这些参数原样发送给 {service}，并运行一次此工具。","將這些參數原樣傳送給 {service}，並執行一次此工具。","この引数をそのまま {service} に送信し、このツールを一度実行します。"]
+    case .iosToolCompleted: return ["Completed","已完成","已完成","完了"]
+    case .iosExpanded: return ["Expanded","已展开","已展開","展開済み"]
+    case .iosCollapsed: return ["Collapsed","已折叠","已收合","折りたたみ済み"]
+    case .iosAttachOriginal: return ["Attach an original","添加原始内容","加入原始內容","元の内容を添付"]
+    case .iosAddEmoji: return ["Add emoji","添加表情","加入表情符號","絵文字を追加"]
+    case .iosSendMessage: return ["Send message","发送消息","傳送訊息","メッセージを送信"]
+    case .iosSavingMessage: return ["Saving message","正在保存消息","正在儲存訊息","メッセージを保存中"]
+    case .iosCloseMessageActions: return ["Close message actions","关闭消息操作","關閉訊息操作","メッセージ操作を閉じる"]
+    case .iosMessageActions: return ["Message actions","消息操作","訊息操作","メッセージ操作"]
+    case .iosSendWithoutNotesHint: return ["Includes Send without Notes.","包含“不使用笔记发送”。","包含「不使用筆記傳送」。","「ノートを使わずに送信」を含みます。"]
+    case .iosSendWaitReplyHint: return ["Available after the current reply.","当前回复完成后可用。","目前回覆完成後可用。","現在の返信が完了すると利用できます。"]
+    case .iosAgentSpaceButton: return ["{name}, open Agent space","{name}，打开智能体空间","{name}，開啟智慧體空間","{name}、エージェント設定を開く"]
+    case .iosLoadingCitedVersion: return ["Loading cited version","正在加载引用版本","正在載入引用版本","引用バージョンを読み込み中"]
+    case .iosLoadCitedVersionFailed: return ["Couldn’t load the cited version","无法加载引用版本","無法載入引用版本","引用バージョンを読み込めませんでした"]
+    case .iosCurrentOriginalVersion: return ["Current original · version {version}","当前原文 · 第 {version} 版","目前原文 · 第 {version} 版","現在の原文 · バージョン {version}"]
+    case .iosDraftNoteUpdate: return ["Draft note update","起草笔记修改","草擬筆記修改","ノートの更新を下書き"]
+    case .iosSpaceUnavailable: return ["This Agent is unavailable.","此智能体当前不可用。","此智慧體目前無法使用。","このエージェントは現在利用できません。"]
+    case .iosSpaceKeepHere: return ["Your conversation, draft and notes stay here.","对话、草稿和笔记都会留在这里。","對話、草稿和筆記都會留在這裡。","会話、下書き、ノートはここに残ります。"]
+    case .iosSpaceOpensExisting: return ["Opens this Agent’s existing conversation.","打开此智能体已有的对话。","開啟此智慧體已有的對話。","このエージェントの既存の会話を開きます。"]
+    case .iosSpaceEditProfile: return ["Edit agent profile","编辑智能体资料","編輯智慧體資料","エージェントのプロフィールを編集"]
+    case .iosSpaceNewAgent: return ["New Agent","新建智能体","新增智慧體","新しいエージェント"]
+    case .iosSpaceSection: return ["Space section","智能体空间分区","智慧體空間分區","エージェント設定のセクション"]
+    case .iosSpaceOpening: return ["Opening space…","正在打开空间…","正在開啟空間…","設定を開いています…"]
+    case .iosSpaceEditsLocal: return ["Edits on this device","此设备上有未同步的修改","此裝置上有未同步的修改","この端末に未同期の変更があります"]
+    case .iosSpaceSharedVersion: return ["Shared space · v{version}","共享空间 · v{version}","共用空間 · v{version}","共有スペース · v{version}"]
+    case .iosSpaceLastAcknowledged: return ["Last acknowledged · v{version}","上次确认 · v{version}","上次確認 · v{version}","最後に確認済み · v{version}"]
+    case .iosSpaceOnDevice: return ["On this device","仅在此设备","僅在此裝置","この端末のみ"]
+    case .iosSpaceNotConnected: return ["Not connected","未连接","未連線","未接続"]
+    case .iosSpaceUnsynced: return ["Unsynced edits","未同步的修改","未同步的修改","未同期の変更"]
+    case .iosSpaceSaving: return ["Saving…","正在保存…","正在儲存…","保存中…"]
+    case .iosSpaceSaveAgain: return ["Save again","重新保存","重新儲存","もう一度保存"]
+    case .iosSpaceReviewNewer: return ["Review newer version","查看较新版本","檢視較新版本","新しいバージョンを確認"]
+    case .iosSpaceNewerService: return ["The service has v{version}. Your draft is still here.","服务端已有 v{version}，你的草稿仍然保留。","服務端已有 v{version}，你的草稿仍然保留。","サービス側は v{version} です。下書きはまだ残っています。"]
+    case .iosSpaceInspecting: return ["Inspecting","正在查看","正在檢視","表示中"]
+    case .iosSpaceInspectHint: return ["Inspect Agent settings. Continue changes who replies next.","查看智能体设置。“继续对话”会切换下一位回复者。","檢視智慧體設定。「繼續對話」會切換下一位回覆者。","エージェント設定を確認します。「続ける」で次に返信するエージェントを変更します。"]
+    case .iosAutoReviewOne: return ["1 task needs review","1 个任务待确认","1 個任務待確認","1 件のタスクを確認"]
+    case .iosAutoReviewMany: return ["{count} tasks need review","{count} 个任务待确认","{count} 個任務待確認","{count} 件のタスクを確認"]
+    case .iosAutoOneTask: return ["1 task","1 个任务","1 個任務","1 件のタスク"]
+    case .iosAutoManyTasks: return ["{count} tasks","{count} 个任务","{count} 個任務","{count} 件のタスク"]
+    case .iosAutoPaused: return ["Automatic runs paused","自动运行已暂停","自動執行已暫停","自動実行は一時停止中"]
+    case .iosAutoNext: return ["Next {date}","下次 {date}","下次 {date}","次回 {date}"]
+    case .iosAutoNothingScheduled: return ["Nothing scheduled","没有已安排的任务","沒有已安排的任務","予定されたタスクはありません"]
+    case .iosCardEditRecord: return ["Edit record","编辑笔记","編輯筆記","記録を編集"]
+    case .iosCardSharePlain: return ["Share","分享","分享","共有"]
+    case .iosCardRetrySync: return ["Retry syncing this original","重新同步这条原文","重新同步這條原文","この元データを再同期"]
+    case .iosCardShowActions: return ["Show record actions","显示笔记操作","顯示筆記操作","記録の操作を表示"]
+    case .iosCardCopyOriginal: return ["Copy original","复制原文","複製原文","元の内容をコピー"]
+    case .iosCardReview: return ["Review","预览","預覽","確認"]
+    case .iosCardRetry: return ["Retry","重试","重試","再試行"]
+    case .iosCardRetrySpeech: return ["Retry speech to text with Doubao","用豆包重试语音转文字","用豆包重試語音轉文字","Doubao で音声文字起こしを再試行"]
+    case .iosCardCollapse: return ["Collapse record","收起笔记","收合筆記","記録を折りたたむ"]
+    case .iosCardTimeUnavailable: return ["Time unavailable","时间不可用","時間不可用","時刻を取得できません"]
+    case .iosAttachOriginalFile: return ["Original attachment","原始附件","原始附件","元の添付ファイル"]
+    case .iosAttachOriginalAudio: return ["Original audio","原始录音","原始錄音","元の音声"]
+    case .iosAttachOriginalPhoto: return ["Original photo","原始照片","原始照片","元の写真"]
+    case .iosAttachOriginalVideo: return ["Original video","原始视频","原始影片","元の動画"]
+    case .iosAttachOriginalOther: return ["Original file","原始文件","原始檔案","元のファイル"]
+    case .iosAttachCount: return ["{name} · {count} attachments","{name} · {count} 个附件","{name} · {count} 個附件","{name} · 添付 {count} 件"]
+    case .iosChatReplying: return ["Replying to {name}","回复 {name}","回覆 {name}","{name} に返信"]
+    case .iosChatRemoveReplyQuote: return ["Remove reply quote","移除引用","移除引用","引用を削除"]
+    case .iosChatDraftTooLong: return ["This draft is too long for one message. Split it into smaller messages.","草稿太长，无法作为一条消息发送，请拆分后再发。","草稿太長，無法當作一則訊息傳送，請拆分後再傳。","下書きが長すぎます。分割して送信してください。"]
+    case .iosChatPreparingOriginal: return ["Preparing original…","正在准备原文…","正在準備原文…","元データを準備中…"]
+    case .iosChatExpandDraft: return ["Expand draft","展开草稿","展開草稿","下書きを展開"]
+    case .iosChatCompleteDraft: return ["Complete message draft","完整消息草稿","完整訊息草稿","メッセージ下書き全体"]
+    case .iosChatMessageDraft: return ["Message draft","消息草稿","訊息草稿","メッセージ下書き"]
+    case .iosChatVoiceMessage: return ["Record a voice message","录一条语音消息","錄一則語音訊息","音声メッセージを録音"]
+    case .iosChatVoiceHint: return ["Tap to record an attachment. Hold and release to send. Slide up to lock or left to cancel.","轻点录制附件；按住松开即发送，上滑锁定，左滑取消。","輕點錄製附件；按住放開即傳送，上滑鎖定，左滑取消。","タップで添付を録音。長押しして離すと送信、上スライドで固定、左スライドでキャンセル。"]
+    case .iosVoiceDraftHint: return ["Record and transcribe into this note’s draft. Review before sending.","录音并转写到此笔记的草稿，发送前可先确认。","錄音並轉寫到此筆記的草稿，傳送前可先確認。","録音してこのノートの下書きに文字起こし。送信前に確認できます。"]
+    case .iosCaptureFinish: return ["Finish recording","结束录音","結束錄音","録音を終了"]
+    case .iosCaptureSavedHint: return ["Saves the original to Notes on this device.","将原文保存到本机笔记。","將原文儲存到本機筆記。","元データをこの端末のノートに保存します。"]
+    case .iosCaptureVoiceHint: return ["Tap to record hands-free. Hold and release to save. Slide up to lock or left to cancel.","轻点免手持录音；按住松开即保存，上滑锁定，左滑取消。","輕點免持錄音；按住放開即儲存，上滑鎖定，左滑取消。","タップでハンズフリー録音。長押しして離すと保存、上スライドで固定、左スライドでキャンセル。"]
+    case .iosCaptureShortcutHint: return ["Tap for this shortcut. Hold to record audio; slide up to lock or left to cancel.","轻点使用此快捷操作；按住开始录音，上滑锁定，左滑取消。","輕點使用此捷徑操作；按住開始錄音，上滑鎖定，左滑取消。","タップでこのショートカット。長押しで録音、上スライドで固定、左スライドでキャンセル。"]
+    case .iosCaptureRecordingValue: return ["Recording","正在录音","正在錄音","録音中"]
+    case .iosCaptureStartingValue: return ["Starting","正在开始","正在開始","開始中"]
+    case .iosCaptureReadyValue: return ["Ready","就绪","就緒","準備完了"]
+    case .iosCaptureShortcutWrite: return ["Write a record","写一条笔记","寫一則筆記","記録を書く"]
+    case .iosCaptureShortcutVoice: return ["Voice recording","语音录音","語音錄音","音声録音"]
+    case .iosCaptureShortcutAdd: return ["Add attachment","添加附件","加入附件","添付を追加"]
+    case .iosCaptureShortcutVideo: return ["Video diary","视频日记","影片日記","動画日記"]
+    case .iosCaptureShortcutConversation: return ["Conversation","对话","對話","会話"]
+    case .iosCaptureShortcutSearch: return ["Search records","搜索笔记","搜尋筆記","記録を検索"]
+    case .iosCaptureStopReview: return ["Stop and review","停止并预览","停止並預覽","停止して確認"]
+    case .iosCaptureSendRecording: return ["Send recording","发送录音","傳送錄音","録音を送信"]
+    case .iosCaptureStopReviewDetail: return ["Review before saving to Notes.","保存到笔记前先预览。","儲存到筆記前先預覽。","ノートに保存する前に確認します。"]
+    case .iosCaptureSendDetail: return ["Saves on this device first, then sends to this chat.","先保存在本机，再发送到这段对话。","先儲存在本機，再傳送到這段對話。","この端末に保存してからこの会話に送信します。"]
+    case .iosRecDraftDetail: return ["Transcribe into this note’s chat draft for review.","转写到这条笔记的对话草稿，供确认。","轉寫到這則筆記的對話草稿，供確認。","このノートのチャット下書きに文字起こしして確認します。"]
+    case .iosAudioPlay: return ["Play {title}","播放{title}","播放{title}","{title} を再生"]
+    case .iosAudioPause: return ["Pause {title}","暂停{title}","暫停{title}","{title} を一時停止"]
+    case .iosAudioCancelLoading: return ["Cancel loading recording","取消加载录音","取消載入錄音","録音の読み込みをキャンセル"]
+    case .iosAudioTimeRemaining: return ["Time remaining","剩余时间","剩餘時間","残り時間"]
+    case .iosAudioTimePreview: return ["Preview time","预览时间","預覽時間","プレビュー位置"]
+    case .iosAudioLoading: return ["Loading…","正在加载…","正在載入…","読み込み中…"]
+    case .iosAudioWaveformUnavailable: return ["Waveform unavailable. You can still play and seek.","波形不可用，仍可播放并定位。","波形不可用，仍可播放並定位。","波形を表示できません。再生とシークは可能です。"]
+    case .iosAudioWaveformUnavailableShort: return ["Waveform unavailable.","波形不可用。","波形不可用。","波形を表示できません。"]
+    case .iosCaptureSideLeft: return ["Left","左","左","左"]
+    case .iosCaptureSideMiddle: return ["Middle","中","中","中央"]
+    case .iosCaptureSideRight: return ["Right","右","右","右"]
+    case .iosCaptureSlotLabel: return ["{side} capture button, {action}","{side}快捷按钮，{action}","{side}快捷按鈕，{action}","{side}ショートカット、{action}"]
+    case .iosCaptureChooseAction: return ["Choose a different action","选择其他操作","選擇其他操作","別の操作を選ぶ"]
+    case .iosCaptureShortcuts: return ["Capture shortcuts","采集快捷操作","採集快捷操作","キャプチャのショートカット"]
+    case .iosCaptureShortcutsFooter: return ["The middle shortcut stays visible while reading. All three actions are also available in the menu.","阅读时中间快捷按钮保持可见，三个操作也都在菜单中。","閱讀時中間快捷按鈕保持可見，三個操作也都在選單中。","閲覧中も中央のショートカットは表示されます。3つの操作はメニューからも使えます。"]
+    case .iosCaptureRestore: return ["Restore default shortcuts","恢复默认快捷操作","恢復預設快捷操作","デフォルトのショートカットに戻す"]
+    case .iosVoiceOptions: return ["Transcription options","转写选项","轉寫選項","文字起こしオプション"]
+    case .iosVoiceOptionsStream: return ["Live text streams to Doubao after five seconds.","实时文字会在五秒后发送给豆包。","即時文字會在五秒後傳送給豆包。","ライブテキストは5秒後に Doubao へ送信されます。"]
+    case .iosVoiceOptionsChoose: return ["Choose how live text is shown.","选择实时文字的显示方式。","選擇即時文字的顯示方式。","ライブテキストの表示方法を選択。"]
+    case .iosVoiceHandsFree: return ["Hands-free","免手持","免持","ハンズフリー"]
+    case .iosOriginalRecording: return ["Original recording","原始录音","原始錄音","元の録音"]
+    case .iosReplyOpenHint: return ["Opens this note in Chat without sending","在对话中打开这条笔记，不会发送消息","在對話中開啟這則筆記，不會傳送訊息","このノートを会話で開きます。送信はしません"]
+    case .iosReplyRead: return ["Read","已读","已讀","既読"]
+    case .iosReplyUnread: return ["Unread","未读","未讀","未読"]
+    case .iosReplyQueued: return ["Reply waiting to sync","回复等待同步","回覆等待同步","返信の同期待ち"]
+    case .iosReplyWorking: return ["Tormie is replying","Tormie 正在回复","Tormie 正在回覆","Tormie が返信しています"]
+    case .iosReplyReady: return ["Reply ready","回复已就绪","回覆已就緒","返信の準備ができました"]
+    case .iosReplyAttention: return ["Reply needs attention","回复需要处理","回覆需要處理","返信の確認が必要です"]
     }
   }
 }

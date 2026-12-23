@@ -73,7 +73,7 @@ private struct AgentSpaceWorkspace:View {
    }.background(notesCanvas).navigationTitle(language.text(.iosAgent)).navigationBarTitleDisplayMode(.inline)
     .toolbar {
      ToolbarItem(placement:.topBarLeading){WorkspaceCloseButton { dismiss() }.disabled(model.busy)}
-     ToolbarItem(placement:.topBarTrailing){Button("New Agent",systemImage:"plus"){editor = .newAgent}.labelStyle(.iconOnly).disabled(model.busy)}
+     ToolbarItem(placement:.topBarTrailing){Button(language.text(.iosSpaceNewAgent),systemImage:"plus"){editor = .newAgent}.labelStyle(.iconOnly).disabled(model.busy)}
     }
     .sheet(item:$editor){target in
      AgentSpaceEditorSheet(target:target,model:model,store:store,onCreated:{agentID=$0}).environment(\.dynamicTypeSize,typeSize)
@@ -113,7 +113,7 @@ private struct AgentSpaceWorkspace:View {
    .onDisappear{model.deactivate()}
  }
  private var sections: some View {
-  Picker("Space section", selection: $section) {
+  Picker(language.text(.iosSpaceSection), selection: $section) {
    ForEach(AgentSpaceSection.allCases, id: \.self) { Text(language.text($0.title)).tag($0) }
   }.accessibilityIdentifier("agent-space-sections")
  }
@@ -155,11 +155,11 @@ private struct AgentSpaceWorkspace:View {
     .disabled(!inspectedAvailability.canSend || !store.canSwitchConversationAgent || model.busy || model.loading)
     .accessibilityIdentifier("agent-space-continue")
    if !inspectedAvailability.canSend {
-    Text(inspectedAvailability.reason ?? "This Agent is unavailable.")
+    Text(inspectedAvailability.reason ?? language.text(.iosSpaceUnavailable))
      .font(.footnote).foregroundStyle(liveReadingAnnotation).multilineTextAlignment(.center)
    } else if store.conversationAgents.count > 1 {
-    Text(store.config?.capabilities.sharedAgentConversation == true
-      ? "Your conversation, draft and notes stay here." : "Opens this Agent’s existing conversation.")
+    Text(language.text(store.config?.capabilities.sharedAgentConversation == true
+      ? .iosSpaceKeepHere : .iosSpaceOpensExisting))
      .font(.caption).foregroundStyle(liveReadingAnnotation).multilineTextAlignment(.center)
    }
    if let error=store.conversationAgentError {Text(error).font(.footnote).foregroundStyle(.secondary)}
@@ -207,24 +207,27 @@ private struct AgentSpaceWorkspace:View {
     Image(systemName:"pencil").font(.body.weight(.medium))
      .frame(width:36,height:36).background(livePaper,in:Circle())
      .frame(width:44,height:44).contentShape(Rectangle())
-   }.accessibilityLabel("Edit agent profile")
+   }.accessibilityLabel(language.text(.iosSpaceEditProfile))
   }
  }
  private var statusText:String {
-  if model.loading{return "Opening space…"}
-  if model.dirty{return "Edits on this device"}
-  if model.serviceAvailable{return (model.isRemote ? "Last acknowledged · v":"Shared space · v")+String(model.baseline.version)}
-  return model.hasLocalCopy ? "On this device":"Not connected"
+  if model.loading{return language.text(.iosSpaceOpening)}
+  if model.dirty{return language.text(.iosSpaceEditsLocal)}
+  if model.serviceAvailable{
+   let key: InterfaceMessage = model.isRemote ? .iosSpaceLastAcknowledged : .iosSpaceSharedVersion
+   return language.text(key).replacingOccurrences(of: "{version}", with: String(model.baseline.version))
+  }
+  return language.text(model.hasLocalCopy ? .iosSpaceOnDevice : .iosSpaceNotConnected)
  }
  @ViewBuilder private var status:some View {
   if let pending=model.pendingStatus {Text(pending).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)}
   if let incoming=model.incoming {
-   NavigationLink{AgentSpaceConflict(model:model)}label:{SpaceRowLabel(symbol:"arrow.triangle.2.circlepath",title:"Review newer version",detail:"The service has v\(incoming.version). Your draft is still here.")}.buttonStyle(.plain)
+   NavigationLink{AgentSpaceConflict(model:model)}label:{SpaceRowLabel(symbol:"arrow.triangle.2.circlepath",title:language.text(.iosSpaceReviewNewer),detail:language.text(.iosSpaceNewerService).replacingOccurrences(of:"{version}", with:String(incoming.version)))}.buttonStyle(.plain)
   } else if model.dirty && model.pendingUpdate?.awaitingAcknowledgement != true {
-   VStack(alignment:.leading,spacing:8){Text("Unsynced edits").font(.subheadline.weight(.medium));Button(model.busy ? "Saving…":"Save again"){Task{_=await model.save()}}.disabled(model.busy)}
+   VStack(alignment:.leading,spacing:8){Text(language.text(.iosSpaceUnsynced)).font(.subheadline.weight(.medium));Button(language.text(model.busy ? .iosSpaceSaving : .iosSpaceSaveAgain)){Task{_=await model.save()}}.disabled(model.busy)}
     .frame(maxWidth:.infinity,alignment:.leading).padding(14).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:14))
   }
-  if let error=model.error {VStack(alignment:.leading,spacing:8){Text(error).font(.footnote).foregroundStyle(.secondary);Button("Try again"){Task{await model.reload()}}.font(.footnote.weight(.medium))}.frame(maxWidth:.infinity,alignment:.leading)}
+  if let error=model.error {VStack(alignment:.leading,spacing:8){Text(error).font(.footnote).foregroundStyle(.secondary);Button(language.text(.prefsTryAgain)){Task{await model.reload()}}.font(.footnote.weight(.medium))}.frame(maxWidth:.infinity,alignment:.leading)}
  }
  private var overview:some View {
   VStack(spacing:16) {
@@ -239,7 +242,7 @@ private struct AgentSpaceWorkspace:View {
     AutomationSettings(store: store, agentID: agentID)
    } label: {
     SpaceRowLabel(symbol:"clock.arrow.circlepath",title:language.text(.settingsCapture),
-                  detail:isRemoteSpace ? language.text(.autoMac) : model.scheduleSummary)
+                  detail:isRemoteSpace ? language.text(.autoMac) : model.scheduleSummary(language))
    }.buttonStyle(.plain).background(livePaper,in:RoundedRectangle(cornerRadius:20))
     .accessibilityIdentifier("agent-automations")
    if isTormie && store.config?.capabilities.onboarding == true {
@@ -499,12 +502,20 @@ private struct AgentSpaceRosterItem:View {
  let availability:ConversationAgentAvailability
  let selected:Bool
  let inspect:()->Void
+ @Environment(\.interfaceLanguage) private var language
+ private var availabilityText:String {
+  switch availability {
+  case .online: language.text(.prefsOnline)
+  case .offline: language.text(.prefsOffline)
+  default: availability.label
+  }
+ }
  private var rosterLabel: some View {
    HStack(spacing:10) {
     ConversationAgentMark(agentID:agent.id,name:agent.name,kind:agent.kind,size:36,muted:agent.isMac && !availability.canSend)
     VStack(alignment:.leading,spacing:3) {
     Text(agent.name).font(.subheadline.weight(selected ? .semibold:.medium)).foregroundStyle(liveInk).lineLimit(2).fixedSize(horizontal:false,vertical:true)
-    Text(availability.label).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+    Text(availabilityText).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
     }.frame(maxWidth:160,alignment:.leading)
    }.frame(minHeight:44).padding(.horizontal,12).padding(.vertical,8)
     .background(selected ? liveSurface:Color.clear,in:RoundedRectangle(cornerRadius:18))
@@ -514,10 +525,10 @@ private struct AgentSpaceRosterItem:View {
  var body:some View {
   Button(action:inspect) { rosterLabel }
    .buttonStyle(.plain)
-   .accessibilityLabel(agent.name+", "+availability.label)
-   .accessibilityValue(selected ? "Inspecting":"")
+   .accessibilityLabel(agent.name+", "+availabilityText)
+   .accessibilityValue(selected ? language.text(.iosSpaceInspecting):"")
    .accessibilityAddTraits(selected ? .isSelected:[])
-   .accessibilityHint("Inspect Agent settings. Continue changes who replies next.")
+   .accessibilityHint(language.text(.iosSpaceInspectHint))
    .accessibilityIdentifier("agent-space-roster-"+agent.id)
  }
 }

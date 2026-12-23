@@ -102,14 +102,17 @@ struct LiveRecordRow: View {
   private var audioAsset: ServiceAsset? { record.assets?.first { $0.mimeType?.lowercased().hasPrefix("audio/") == true } }
   private var attachmentName: String {
     if let assets = record.assets, let first = assets.first {
-      let name = first.filename ?? "Original attachment"
-      return assets.count > 1 ? name + " · \(assets.count) attachments" : name
+      let name = first.filename ?? language.text(.iosAttachOriginalFile)
+      return assets.count > 1
+        ? language.text(.iosAttachCount).replacingOccurrences(of: "{name}", with: name)
+          .replacingOccurrences(of: "{count}", with: String(assets.count))
+        : name
     }
     switch record.kind {
-    case "audio": return "Original audio"
-    case "image", "photo": return "Original photo"
-    case "video": return "Original video"
-    default: return "Original file"
+    case "audio": return language.text(.iosAttachOriginalAudio)
+    case "image", "photo": return language.text(.iosAttachOriginalPhoto)
+    case "video": return language.text(.iosAttachOriginalVideo)
+    default: return language.text(.iosAttachOriginalOther)
     }
   }
   private var attachmentSymbol: String {
@@ -127,9 +130,9 @@ struct LiveRecordRow: View {
           if let date = item.capturedDate {
             Text(RecordTimestamp.cardLabel(date, timeZone: timeZone))
               .monospacedDigit().fixedSize(horizontal: false, vertical: true)
-              .accessibilityLabel(Text(date, format: Date.FormatStyle(date: .long, time: .shortened, locale: locale,
-                calendar: calendar, timeZone: timeZone)))
-          } else { Text("Time unavailable") }
+              .accessibilityLabel(Text(date.formatted(Date.FormatStyle(date: .long, time: .shortened,
+                locale: Locale(identifier: language.rawValue), calendar: calendar, timeZone: timeZone))))
+          } else { Text(language.text(.iosCardTimeUnavailable)) }
         }.accessibilityIdentifier("record-timestamp-" + record.id)
         Spacer(minLength: 0)
         if showReplies, !showsFullText, let state = replyState ?? (onReplies != nil || replySummary != nil ? .ready : nil) {
@@ -139,17 +142,17 @@ struct LiveRecordRow: View {
           if let localActions {
             if localActions.share != nil || localActions.retry != nil || localActions.edit != nil {
               Menu {
-                if let edit = localActions.edit { Button("Edit record", systemImage: "pencil", action: edit) }
-                if let share = localActions.share { Button("Share", systemImage: "square.and.arrow.up", action: share) }
-                if let retry = localActions.retry { Button("Retry syncing this original", systemImage: "arrow.clockwise", action: retry) }
+                if let edit = localActions.edit { Button(language.text(.iosCardEditRecord), systemImage: "pencil", action: edit) }
+                if let share = localActions.share { Button(language.text(.iosCardSharePlain), systemImage: "square.and.arrow.up", action: share) }
+                if let retry = localActions.retry { Button(language.text(.iosCardRetrySync), systemImage: "arrow.clockwise", action: retry) }
               } label: { moreLabel }
               .buttonStyle(.borderless).tint(liveInk).padding(.trailing, -10)
-              .accessibilityLabel("More record actions").accessibilityIdentifier("record-more-" + record.id)
+              .accessibilityLabel(language.text(.iosCardMore)).accessibilityIdentifier("record-more-" + record.id)
             }
           } else {
             Button(action: focus) { moreLabel }
               .buttonStyle(.borderless).tint(liveInk).padding(.trailing, -10)
-              .accessibilityLabel("More record actions").accessibilityIdentifier("record-more-" + record.id)
+              .accessibilityLabel(language.text(.iosCardMore)).accessibilityIdentifier("record-more-" + record.id)
           }
         }
       }.font(.caption).foregroundStyle(recordMetadataInk)
@@ -175,20 +178,20 @@ struct LiveRecordRow: View {
       .accessibilityIdentifier((showsFullText ? "focused-record-card-" : localActions == nil ? "record-card-" : "pending-record-") + record.id)
       .accessibilityActions {
         if showsDisclosure {
-          Button(expanded ? "Collapse record" : "Expand record") { setExpansion(!expanded) }
+          Button(expanded ? language.text(.iosCardCollapse) : language.text(.iosNotesMore)) { setExpansion(!expanded) }
         }
         if let localActions {
-          if let edit = localActions.edit { Button("Edit record", action: edit) }
-          if let share = localActions.share { Button("Share", action: share) }
-          if let retry = localActions.retry { Button("Retry syncing this original", action: retry) }
+          if let edit = localActions.edit { Button(language.text(.iosCardEditRecord), action: edit) }
+          if let share = localActions.share { Button(language.text(.iosCardSharePlain), action: share) }
+          if let retry = localActions.retry { Button(language.text(.iosCardRetrySync), action: retry) }
         } else {
-          if !showsFullText { Button("Show record actions", action: focus) }
-          Button("Edit record", action: onEdit)
-          Button("View original and versions", action: onOpen)
+          if !showsFullText { Button(language.text(.iosCardShowActions), action: focus) }
+          Button(language.text(.iosCardEditRecord), action: onEdit)
+          Button(language.text(.iosCardOriginal), action: onOpen)
           Button(language.text(.iosDiscussNote), action: onReference)
         }
         if !record.text.isEmpty {
-          Button("Copy original") { UIPasteboard.general.string = record.text }
+          Button(language.text(.iosCardCopyOriginal)) { UIPasteboard.general.string = record.text }
         }
       }
       .onChange(of: record.version) { previous, next in
@@ -306,15 +309,15 @@ struct LiveRecordRow: View {
         Spacer(minLength: 0)
         if transcriptionState == .inProgress { ProgressView().controlSize(.small) }
         else if transcriptionState == .needsReview {
-          Button("Review", action: onOpen).frame(minHeight: 44)
+          Button(language.text(.iosCardReview), action: onOpen).frame(minHeight: 44)
         } else {
-          Button("Retry", systemImage: "arrow.clockwise") {
+          Button(language.text(.iosCardRetry), systemImage: "arrow.clockwise") {
             guard let onRetryTranscription else { onOpen(); return }
             Task { @MainActor in
               _ = await onRetryTranscription(UUID())
             }
           }.labelStyle(.iconOnly).frame(width: 44, height: 44)
-            .accessibilityLabel("Retry speech to text with Doubao")
+            .accessibilityLabel(language.text(.iosCardRetrySpeech))
             .accessibilityIdentifier("record-retry-transcription")
         }
       }.font(.caption).frame(minHeight: 44)
@@ -373,14 +376,14 @@ struct FocusedRecordView: View {
           .ignoresSafeArea().onTapGesture(perform: onClose).accessibilityHidden(true)
         VStack(spacing: 12) {
           HStack {
-            Text("Record").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+            Text(language.text(.iosCardTitle)).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
             Spacer()
             Button(action: onClose) {
               Image(systemName: "xmark").font(.body.weight(.medium))
                 .frame(width: 44, height: 44).contentShape(Rectangle())
             }
               .buttonStyle(.plain).frame(width: 44, height: 44)
-              .accessibilityLabel("Close record actions")
+              .accessibilityLabel(language.text(.iosCardClose))
               .accessibilityIdentifier("record-focus-close").accessibilityFocused($closeFocused)
           }
           ScrollView {
@@ -418,13 +421,13 @@ struct FocusedRecordView: View {
     VStack(spacing: 0) {
       HStack(spacing: 4) {
         Button(action: prepareShare) {
-          actionLabel("Share card", symbol: "square.and.arrow.up", stacked: true)
+          actionLabel(language.text(.iosCardShare), symbol: "square.and.arrow.up", stacked: true)
         }.accessibilityIdentifier("record-focus-share")
         Button {
           UIPasteboard.general.string = item.record.text; copied = true
-        } label: { actionLabel(copied ? "Copied" : "Copy", symbol: copied ? "checkmark" : "doc.on.doc", stacked: true) }
+        } label: { actionLabel(language.text(copied ? .iosCardCopied : .iosCardCopy), symbol: copied ? "checkmark" : "doc.on.doc", stacked: true) }
           .disabled(item.record.text.isEmpty).accessibilityIdentifier("record-focus-copy")
-        Button(action: onEdit) { actionLabel("Edit", symbol: "square.and.pencil", stacked: true) }
+        Button(action: onEdit) { actionLabel(language.text(.iosRecEdit), symbol: "square.and.pencil", stacked: true) }
           .accessibilityIdentifier("record-focus-edit")
       }.padding(.bottom, 4)
       Divider().padding(.horizontal, 12)
@@ -433,8 +436,8 @@ struct FocusedRecordView: View {
           Task { @MainActor in _ = await onRetryTranscription(UUID()) }
         } label: {
           HStack(spacing: 0) {
-            actionLabel(transcriptionState == .inProgress ? "Transcribing…"
-              : (item.record.text.isEmpty ? "Transcribe" : "Transcribe again"), symbol: "text.bubble")
+            actionLabel(language.text(transcriptionState == .inProgress ? .iosCardTranscribing
+              : (item.record.text.isEmpty ? .iosRecTranscribe : .iosCardTranscribeAgain)), symbol: "text.bubble")
             if transcriptionState == .inProgress { ProgressView().controlSize(.small).padding(.trailing, 16) }
           }
         }.disabled(transcriptionState == .inProgress)
@@ -442,16 +445,16 @@ struct FocusedRecordView: View {
       }
       Button(action: onReference) { actionLabel(language.text(.iosDiscussNote), symbol: "bubble.left") }
         .accessibilityIdentifier("record-focus-reference")
-      Button(action: onOpen) { actionLabel("View original and versions", symbol: "doc.text") }
+      Button(action: onOpen) { actionLabel(language.text(.iosCardOriginal), symbol: "doc.text") }
         .accessibilityIdentifier("record-focus-original")
       if let onManagePlaces {
-        Button(action: onManagePlaces) { actionLabel("Manage Places", symbol: "mappin.and.ellipse") }
+        Button(action: onManagePlaces) { actionLabel(language.text(.iosCardManagePlaces), symbol: "mappin.and.ellipse") }
           .accessibilityIdentifier("record-focus-places")
       }
       if let onDelete {
         // The custom press style drops the red a destructive role would otherwise give it,
         // so the one irreversible action in this sheet is tinted by hand.
-        Button(role: .destructive, action: onDelete) { actionLabel("Delete", symbol: "trash").foregroundStyle(.red) }
+        Button(role: .destructive, action: onDelete) { actionLabel(language.text(.iosCardDelete), symbol: "trash").foregroundStyle(.red) }
           .disabled(deletionBusy).accessibilityIdentifier("record-focus-delete")
       }
     }.buttonStyle(TormiePressStyle())

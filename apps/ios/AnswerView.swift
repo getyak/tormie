@@ -107,7 +107,7 @@ struct AnswerView: View {
           }
           VStack(alignment:.leading,spacing: 7) {
             HStack(spacing: 7) {
-              if let time = date(key) { Text(time, format: .dateTime.year().month(.abbreviated).day()) }
+              if let time = date(key) { Text(time, format: .dateTime.year().month(.abbreviated).day().locale(Locale(identifier: language.rawValue))) }
               if ref.coordinate == "derived_transcript" {
                 Label(language.text(.viewTranscript),systemImage:"waveform")
               }

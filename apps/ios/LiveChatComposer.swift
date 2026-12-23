@@ -166,9 +166,9 @@ struct LiveMessageComposer: View {
     VStack(alignment: .leading, spacing: 6) {
       if let quote = ChatReplyText.split(store.messageDraft) {
         HStack(alignment: .top, spacing: 8) {
-          ChatReplyPreview(quote: quote.quote, caption: "Replying to " + quote.author)
+          ChatReplyPreview(quote: quote.quote, caption: language.text(.iosChatReplying).replacingOccurrences(of: "{name}", with: quote.author))
           Button { store.messageDraft = quote.body } label: { icon("xmark", size: 44) }
-            .buttonStyle(.plain).accessibilityLabel("Remove reply quote")
+            .buttonStyle(.plain).accessibilityLabel(language.text(.iosChatRemoveReplyQuote))
             .accessibilityIdentifier("chat-remove-quote")
         }.padding(10).background(liveSurface, in: RoundedRectangle(cornerRadius: 16))
       }
@@ -198,10 +198,10 @@ struct LiveMessageComposer: View {
       }
 
       if store.messageDraft.utf8.count > 256_000 {
-        Text("This draft is too long for one message. Split it into smaller messages.").font(.footnote).foregroundStyle(.red)
+        Text(language.text(.iosChatDraftTooLong)).font(.footnote).foregroundStyle(.red)
       }
       if busy, importing || store.preparingChatMedia {
-        HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Preparing original…").font(.footnote).foregroundStyle(.secondary) }
+        HStack(spacing: 8) { ProgressView().controlSize(.small); Text(language.text(.iosChatPreparingOriginal)).font(.footnote).foregroundStyle(.secondary) }
       }
       if let error = store.composerError {
         Text(error).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
@@ -500,27 +500,28 @@ struct LiveMessageComposer: View {
 private struct ChatFullDraftEditor: View {
   @Bindable var store: WorkspaceStore
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   @FocusState private var focused: Bool
   var body: some View {
     NavigationStack {
       VStack(spacing: 12) {
         if let quote = ChatReplyText.split(store.messageDraft) {
           HStack(alignment: .top) {
-            ChatReplyPreview(quote: quote.quote, caption: "Replying to " + quote.author)
+            ChatReplyPreview(quote: quote.quote, caption: language.text(.iosChatReplying).replacingOccurrences(of: "{name}", with: quote.author))
             Button { store.messageDraft = quote.body } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
-              .accessibilityLabel("Remove reply quote")
+              .accessibilityLabel(language.text(.iosChatRemoveReplyQuote))
           }.padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 16)).padding(.horizontal, 16)
         }
         TextEditor(text: Binding(get: { ChatReplyText.split(store.messageDraft)?.body ?? store.messageDraft },
           set: { store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody($0) ?? $0 }))
           .font(.body).lineSpacing(4).padding(.horizontal, 16).focused($focused)
       }
-        .accessibilityLabel("Complete message draft").scrollDismissesKeyboard(.interactively)
-        .navigationTitle("Message draft").navigationBarTitleDisplayMode(.inline)
+        .accessibilityLabel(language.text(.iosChatCompleteDraft)).scrollDismissesKeyboard(.interactively)
+        .navigationTitle(language.text(.iosChatMessageDraft)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("Done") { store.scheduleChatDraftSave(immediate: true); dismiss() } }
+          ToolbarItem(placement: .cancellationAction) { Button(language.text(.iosDone)) { store.scheduleChatDraftSave(immediate: true); dismiss() } }
           ToolbarItem(placement: .confirmationAction) {
-            Button("Send") { Task { await store.sendMessage(); if !store.canSendChat { dismiss() } } }
+            Button(language.text(.chatSend)) { Task { await store.sendMessage(); if !store.canSendChat { dismiss() } } }
               .disabled(store.savingMessage || store.preparingChatMedia || !store.canSendChat)
           }
         }.task { focused = true }.onChange(of: store.messageDraft) { _, _ in store.scheduleChatDraftSave() }
@@ -555,7 +556,7 @@ struct ChatInputBar: View {
   let maximumVoiceHeight: CGFloat
   var reviewingVoice = false
   var voiceDestination: VoiceRecordingModule.Destination = .chat
-  var voiceHint = "Tap to record an attachment. Hold and release to send. Slide up to lock or left to cancel."
+  var voiceHint: String? = nil
   let openActions: () -> Void
   let openEmoji: () -> Void
   let openEditor: () -> Void
@@ -602,7 +603,7 @@ struct ChatInputBar: View {
           attachmentMenu
           emojiButton
           Button(action: openEditor) { icon("arrow.up.left.and.arrow.down.right", size: 44) }
-            .buttonStyle(.plain).accessibilityLabel("Expand draft")
+            .buttonStyle(.plain).accessibilityLabel(language.text(.iosChatExpandDraft))
             .accessibilityIdentifier("chat-expand-draft")
           Spacer(minLength: 0)
           primaryButton
@@ -616,7 +617,7 @@ struct ChatInputBar: View {
         VStack(spacing: 0) {
           if draftBody.utf8.count > 240 || draftBody.contains("\n") {
             Button(action: openEditor) { icon("arrow.up.left.and.arrow.down.right", size: 44) }
-              .buttonStyle(.plain).accessibilityLabel("Expand draft")
+              .buttonStyle(.plain).accessibilityLabel(language.text(.iosChatExpandDraft))
               .accessibilityIdentifier("chat-expand-draft")
           }
           primaryButton
@@ -681,7 +682,7 @@ struct ChatInputBar: View {
   private var emojiButton: some View {
     Button(action: openEmoji) { icon("face.smiling", size: 44) }
       .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active || !isActive || !canEmoji)
-      .accessibilityLabel("Add emoji").accessibilityIdentifier("chat-emoji")
+      .accessibilityLabel(language.text(.iosAddEmoji)).accessibilityIdentifier("chat-emoji")
   }
   @ViewBuilder private var attachmentMenu: some View {
     if showsActions {
@@ -695,8 +696,8 @@ struct ChatInputBar: View {
           .frame(width: 44, height: 44).contentShape(Circle())
       }
         .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active)
-        .accessibilityLabel(attachments ? "Close message actions" : (canAttach ? "Attach an original" : "Message actions"))
-        .accessibilityHint(canSendMessageOnly ? "Includes Send without Notes." : "")
+        .accessibilityLabel(language.text(attachments ? .iosCloseMessageActions : (canAttach ? .iosAttachOriginal : .iosMessageActions)))
+        .accessibilityHint(canSendMessageOnly ? language.text(.iosSendWithoutNotesHint) : "")
         .accessibilityIdentifier("chat-attach")
     }
   }
@@ -707,8 +708,8 @@ struct ChatInputBar: View {
         holding: { chatVoice.holding = $0 }, progress: { chatVoice.progress = $0 },
         tap: { prepareVoiceLanguage(); focused = false; openRecorder() }, activation: .hold,
         interrupted: { chatVoice.interrupt() }, symbolTint: chatVoice.active ? UIColor(conversationCanvas) : UIColor(liveInk),
-        label: chatVoice.active ? voiceDestination.accessibilityTitle : "Record a voice message",
-        hint: voiceHint, identifier: "chat-voice")
+        label: chatVoice.active ? voiceDestination.accessibilityTitle(language) : language.text(.iosChatVoiceMessage),
+        hint: voiceHint ?? language.text(.iosChatVoiceHint), identifier: "chat-voice")
         .frame(width: 44, height: 44)
         .background { if chatVoice.active { Circle().fill(liveGreen).frame(width: 34, height: 34) } }
         .disabled(busy || !isActive || (!chatVoice.active && !canRecord))
@@ -722,8 +723,8 @@ struct ChatInputBar: View {
       }.frame(width: 34, height: 34).background(liveGreen, in: Circle()).foregroundStyle(conversationCanvas)
         .frame(width: 44, height: 44).contentShape(Circle())
     }.buttonStyle(TormiePressStyle()).disabled(busy || !canSend)
-      .accessibilityLabel(saving ? "Saving message" : "Send message")
-      .accessibilityHint(waiting ? "Available after the current reply." : "")
+      .accessibilityLabel(language.text(saving ? .iosSavingMessage : .iosSendMessage))
+      .accessibilityHint(waiting ? language.text(.iosSendWaitReplyHint) : "")
       .accessibilityIdentifier("message-send")
   }
   private func icon(_ name: String, size: CGFloat) -> some View {

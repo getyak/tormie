@@ -21,6 +21,7 @@ struct DirectVoiceControl: UIViewRepresentable {
   var showsSymbol = true
   var highlightsOnPress = false
   var acceptsNewTouches = true
+  @Environment(\.interfaceLanguage) private var language
   func makeUIView(context: Context) -> VoiceTrackingButton { VoiceTrackingButton() }
   func updateUIView(_ view: VoiceTrackingButton, context: Context) {
     view.shortcut = shortcut; view.active = active; view.action = action
@@ -43,11 +44,11 @@ struct DirectVoiceControl: UIViewRepresentable {
       view.accessibilityIdentifier = nil
       return
     }
-    view.accessibilityLabel = label ?? (active ? "Finish recording" : shortcut.title)
-    view.accessibilityHint = hint ?? (active ? "Saves the original to Notes on this device."
-      : (shortcut == .voice ? "Tap to record hands-free. Hold and release to save. Slide up to lock or left to cancel."
-        : "Tap for this shortcut. Hold to record audio; slide up to lock or left to cancel."))
-    view.accessibilityValue = recording ? "Recording" : (active ? "Starting" : "Ready")
+    view.accessibilityLabel = label ?? (active ? language.text(.iosCaptureFinish) : shortcut.title(language))
+    view.accessibilityHint = hint ?? (active ? language.text(.iosCaptureSavedHint)
+      : language.text(shortcut == .voice ? .iosCaptureVoiceHint : .iosCaptureShortcutHint))
+    view.accessibilityValue = language.text(recording ? .iosCaptureRecordingValue
+      : (active ? .iosCaptureStartingValue : .iosCaptureReadyValue))
     view.accessibilityIdentifier = identifier ?? (shortcut == .voice ? "capture-direct-voice" : "capture-shortcut-" + shortcut.rawValue)
   }
   static func dismantleUIView(_ view: VoiceTrackingButton, coordinator: ()) { view.interrupt() }
@@ -58,12 +59,18 @@ struct VoiceRecordingModule: View {
     case notes, chat, draft
 
     var actionTitle: InterfaceMessage { self == .draft ? .iosRecTranscribe : self == .notes ? .iosRecPreview : .chatSend }
-    var accessibilityTitle: String { self == .draft ? "Transcribe to draft" : self == .notes ? "Stop and review" : "Send recording" }
-    var detail: String {
+    func accessibilityTitle(_ language: InterfaceLanguage) -> String {
       switch self {
-      case .draft: "Transcribe into this note’s chat draft for review."
-      case .notes: "Review before saving to Notes."
-      case .chat: "Saves on this device first, then sends to this chat."
+      case .draft: language.text(.iosRecTranscribe)
+      case .notes: language.text(.iosCaptureStopReview)
+      case .chat: language.text(.iosCaptureSendRecording)
+      }
+    }
+    func detail(_ language: InterfaceLanguage) -> String {
+      switch self {
+      case .draft: language.text(.iosRecDraftDetail)
+      case .notes: language.text(.iosCaptureStopReviewDetail)
+      case .chat: language.text(.iosCaptureSendDetail)
       }
     }
   }
@@ -158,7 +165,7 @@ struct VoiceRecordingModule: View {
           Image(systemName: "arrow.clockwise").font(.subheadline.weight(.medium))
             .foregroundStyle(liveVoiceTint).frame(width: 44, height: 44)
         }.buttonStyle(TormiePressStyle())
-          .accessibilityLabel("Retry live text").accessibilityIdentifier("voice-live-retry")
+          .accessibilityLabel(language.text(.watchRetry)).accessibilityIdentifier("voice-live-retry")
       }
     }
   }
@@ -185,7 +192,7 @@ struct VoiceRecordingModule: View {
         .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("voice-recording-state")
       if locked && capture.recording && !cancelArmed {
         Image(systemName: "lock.fill").font(.caption2).foregroundStyle(liveReadingAnnotation)
-          .accessibilityLabel("Hands-free").accessibilityIdentifier("voice-hands-free")
+          .accessibilityLabel(language.text(.iosVoiceHandsFree)).accessibilityIdentifier("voice-hands-free")
       }
     }
   }
@@ -235,9 +242,9 @@ struct VoiceRecordingModule: View {
         .font(.footnote.weight(.medium)).foregroundStyle(liveTextOn || showingOptions ? liveVoiceTint : liveReadingAnnotation)
         .frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(.rect)
     }.buttonStyle(TormiePressStyle())
-      .accessibilityLabel("Transcription options")
-      .accessibilityValue(showingOptions ? "Expanded" : "Collapsed")
-      .accessibilityHint(cloudOn ? "Live text streams to Doubao after five seconds." : "Choose how live text is shown.")
+      .accessibilityLabel(language.text(.iosVoiceOptions))
+      .accessibilityValue(language.text(showingOptions ? .iosExpanded : .iosCollapsed))
+      .accessibilityHint(language.text(cloudOn ? .iosVoiceOptionsStream : .iosVoiceOptionsChoose))
       .accessibilityIdentifier("voice-transcription-options")
   }
 
@@ -256,7 +263,7 @@ struct VoiceRecordingModule: View {
     }.buttonStyle(TormiePressStyle())
       .foregroundStyle(Color(.systemBackground)).background(liveVoiceTint, in: .capsule)
       .disabled(!capture.recording || finishing).opacity(capture.recording && !finishing ? 1 : 0.5)
-      .accessibilityLabel(destination.accessibilityTitle).accessibilityHint(destination.detail)
+      .accessibilityLabel(destination.accessibilityTitle(language)).accessibilityHint(destination.detail(language))
       .accessibilityIdentifier("capture-voice-finish")
   }
 }
@@ -310,8 +317,12 @@ struct VoiceCaptionViewport: View {
 }
 
 struct CaptureShortcutSettings: View {
+  @Environment(\.interfaceLanguage) private var language
   @AppStorage(CaptureShortcuts.key) private var stored = ""
   private var shortcuts: [CaptureShortcut] { CaptureShortcuts.decode(stored) }
+  private func sideTitle(_ slot: Int) -> String {
+    language.text([.iosCaptureSideLeft, .iosCaptureSideMiddle, .iosCaptureSideRight][slot])
+  }
   private func shortcut(at slot: Int) -> Binding<CaptureShortcut> {
     Binding(get: { shortcuts[slot] }, set: { next in
       stored = CaptureShortcuts.encode(CaptureShortcuts.replacing(slot, with: next, in: shortcuts))
@@ -322,9 +333,9 @@ struct CaptureShortcutSettings: View {
       HStack(spacing: 4) {
         ForEach(Array(shortcuts.enumerated()), id: \.offset) { slot, action in
           Menu {
-            Picker(action.title, selection: shortcut(at: slot)) {
+            Picker(action.title(language), selection: shortcut(at: slot)) {
               ForEach(CaptureShortcut.allCases) { next in
-                Label(next.title, systemImage: next.symbol).tag(next)
+                Label(next.title(language), systemImage: next.symbol).tag(next)
                   .accessibilityIdentifier("capture-choice-\(slot)-\(next.rawValue)")
               }
             }.pickerStyle(.inline)
@@ -333,24 +344,26 @@ struct CaptureShortcutSettings: View {
               .foregroundStyle(slot == 1 ? liveGreen : liveInk)
               .frame(width: 52, height: 52)
               .background(slot == 1 ? liveGreen.opacity(0.08) : .clear, in: Circle())
-          }.accessibilityLabel("\(["Left", "Middle", "Right"][slot]) capture button, \(action.title)")
-            .accessibilityHint("Choose a different action")
+          }.accessibilityLabel(language.text(.iosCaptureSlotLabel)
+            .replacingOccurrences(of: "{side}", with: sideTitle(slot))
+            .replacingOccurrences(of: "{action}", with: action.title(language)))
+            .accessibilityHint(language.text(.iosCaptureChooseAction))
             .accessibilityIdentifier("capture-preview-\(slot)")
         }
       }.padding(4).background(liveSurface, in: Capsule())
         .frame(maxWidth: .infinity).padding(.vertical, 8)
       ForEach(0..<3) { slot in
-        Picker(["Left", "Middle", "Right"][slot], selection: shortcut(at: slot)) {
+        Picker(sideTitle(slot), selection: shortcut(at: slot)) {
           ForEach(CaptureShortcut.allCases) { action in
-            Label(action.title, systemImage: action.symbol).tag(action)
+            Label(action.title(language), systemImage: action.symbol).tag(action)
           }
         }.accessibilityIdentifier("capture-shortcut-\(slot)")
       }
-      Button("Restore default shortcuts") { stored = CaptureShortcuts.encode(CaptureShortcuts.defaults) }
+      Button(language.text(.iosCaptureRestore)) { stored = CaptureShortcuts.encode(CaptureShortcuts.defaults) }
     } header: {
-      Text("Capture shortcuts")
+      Text(language.text(.iosCaptureShortcuts))
     } footer: {
-      Text("The middle shortcut stays visible while reading. All three actions are also available in the menu.")
+      Text(language.text(.iosCaptureShortcutsFooter))
     }
   }
 }

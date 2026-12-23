@@ -4,16 +4,23 @@ extension AgentSpaceModel {
  var sortedTasks:[AgentSpaceTask] {
   tasks.sorted { ($0.nextRunAt ?? $0.scheduledAt ?? "~") < ($1.nextRunAt ?? $1.scheduledAt ?? "~") }
  }
- var scheduleSummary:String {
-  guard tasksReady else{return error==nil ? "Loading…":"Try again"}
+ func scheduleSummary(_ language: InterfaceLanguage) -> String {
+  guard tasksReady else{return language.text(error==nil ? .autoLoading : .prefsTryAgain)}
   let review=tasks.filter{$0.pendingReview==true}.count
-  if review>0{return review==1 ? "1 task needs review":"\(review) tasks need review"}
-  let count=tasks.count==1 ? "1 task":"\(tasks.count) tasks"
-  if tasksPaused{return "Automatic runs paused"}
-  if let next=sortedTasks.first(where:{$0.enabled})?.nextRunAt,let date=RecordTimestamp.date(next){
-   return count+" · Next "+date.formatted(date:.abbreviated,time:.shortened)
+  if review>0{
+   return language.text(review==1 ? .iosAutoReviewOne : .iosAutoReviewMany)
+    .replacingOccurrences(of: "{count}", with: String(review))
   }
-  return tasks.isEmpty ? "Nothing scheduled":count
+  let count=language.text(tasks.count==1 ? .iosAutoOneTask : .iosAutoManyTasks)
+   .replacingOccurrences(of: "{count}", with: String(tasks.count))
+  if tasksPaused{return language.text(.iosAutoPaused)}
+  if let next=sortedTasks.first(where:{$0.enabled})?.nextRunAt,let date=RecordTimestamp.date(next){
+   let formatted=date.formatted(Date.FormatStyle(date:.abbreviated,time:.shortened)
+    .locale(Locale(identifier: language.rawValue)))
+   let nextText=language.text(.iosAutoNext).replacingOccurrences(of: "{date}", with: formatted)
+   return count+" · "+nextText
+  }
+  return tasks.isEmpty ? language.text(.iosAutoNothingScheduled) : count
  }
 }
 

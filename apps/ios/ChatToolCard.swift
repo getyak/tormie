@@ -7,6 +7,7 @@ struct ToolActivityGroup<Label: View, Content: View>: View {
  let label: Label
  let content: Content
  @State private var expanded = false
+ @Environment(\.interfaceLanguage) private var language
  @Environment(\.accessibilityReduceMotion) private var reduceMotion
  init(@ViewBuilder label: () -> Label, @ViewBuilder content: () -> Content) {
   self.label = label(); self.content = content()
@@ -28,7 +29,7 @@ struct ToolActivityGroup<Label: View, Content: View>: View {
    .contentShape(Rectangle())
   }
   .buttonStyle(.plain)
-  .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+  .accessibilityValue(language.text(expanded ? .iosExpanded : .iosCollapsed))
   if expanded { content }
  }
 }
@@ -36,6 +37,7 @@ struct ToolActivityGroup<Label: View, Content: View>: View {
 struct ChatRunToolCards: View {
  let activity: ChatRunActivity
  let store: WorkspaceStore
+ @Environment(\.interfaceLanguage) private var language
 
  var body: some View {
   let reading = activity.requests.filter { $0.noteReadingTitle != nil && !$0.needsApproval }
@@ -46,7 +48,7 @@ struct ChatRunToolCards: View {
   }
   if !receipts.isEmpty {
    ToolActivityGroup {
-    Label("Tools used (\(receipts.count))", systemImage: "wrench.and.screwdriver")
+    Label("\(language.text(.writingTools)) (\(receipts.count))", systemImage: "wrench.and.screwdriver")
       .font(.caption).foregroundStyle(.secondary)
    } content: {
     ForEach(receipts) { request in
@@ -56,7 +58,7 @@ struct ChatRunToolCards: View {
   }
   if !reading.isEmpty {
    ToolActivityGroup {
-    Label("Notes research (\(reading.count))", systemImage: "magnifyingglass").font(.caption).foregroundStyle(.secondary)
+    Label("\(language.text(.notesInquiry)) (\(reading.count))", systemImage: "magnifyingglass").font(.caption).foregroundStyle(.secondary)
    } content: {
     ForEach(reading) { request in
      ChatToolCard(runID: activity.id, request: request, store: store)
@@ -71,9 +73,10 @@ struct ChatRunToolCards: View {
 struct EarlierToolActivity: View {
  let history: [ChatRunActivity]
  let store: WorkspaceStore
+ @Environment(\.interfaceLanguage) private var language
  var body: some View {
   ToolActivityGroup {
-   Text("Earlier tool activity")
+   Text(language.text(.iosEarlierTools))
   } content: {
    ForEach(history) { entry in
     ChatRunToolCards(activity: entry, store: store)
@@ -86,7 +89,15 @@ struct ChatToolCard:View {
  let runID:String
  let request:ChatToolRequest
  let store:WorkspaceStore
+ @Environment(\.interfaceLanguage) private var language
  @State private var detailsExpanded: Bool?
+ private func localizedTitle(_ raw: String) -> String {
+  switch raw {
+  case "Search notes": return language.text(.iosSearch)
+  case "Read a note": return language.text(.iosToolReadNote)
+  default: return raw
+  }
+ }
  private var identity:String{runID+":"+request.id}
  /// Several research cards in one run can share a title, so the searched words tell them apart.
  private var searchedWords:String?{
@@ -97,9 +108,9 @@ struct ChatToolCard:View {
   return nil
  }
  @ViewBuilder private var decisionButtons: some View {
-  Button{Task{await store.decideTool(runID:runID,requestID:request.id,approved:true)}}label:{Text("Allow once").inverseFilledLabel()}
+  Button{Task{await store.decideTool(runID:runID,requestID:request.id,approved:true)}}label:{Text(language.text(.approvalOnce)).inverseFilledLabel()}
    .buttonStyle(.borderedProminent).tint(liveGreen).accessibilityIdentifier("chat-tool-allow")
-  Button("Decline"){Task{await store.decideTool(runID:runID,requestID:request.id,approved:false)}}
+  Button(language.text(.approvalDecline)){Task{await store.decideTool(runID:runID,requestID:request.id,approved:false)}}
    .buttonStyle(.bordered).accessibilityIdentifier("chat-tool-decline")
  }
  var body:some View {
@@ -112,12 +123,12 @@ struct ChatToolCard:View {
  }
  private var standardTool: some View {
   VStack(alignment:.leading,spacing:12) {
-    Text(request.noteReadingTitle ?? request.tool).font(.subheadline.weight(.semibold)).textSelection(.enabled)
+    Text(request.noteReadingTitle.map(localizedTitle) ?? request.tool).font(.subheadline.weight(.semibold)).textSelection(.enabled)
     if let searchedWords{
      Text(searchedWords).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
       .accessibilityIdentifier("chat-tool-keywords")
     }
-    let status = request.noteReadingTitle != nil && request.status == "complete" ? "Completed" : request.statusLabel
+    let status = request.noteReadingTitle != nil && request.status == "complete" ? language.text(.iosToolCompleted) : request.statusLabel
     Label("\(request.service) · \(status)", systemImage: request.noteReadingTitle == nil ? "link" : "magnifyingglass")
      .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
      .accessibilityIdentifier("chat-tool-status")
@@ -126,13 +137,13 @@ struct ChatToolCard:View {
       set: { detailsExpanded = $0 }
     )) {
      VStack(alignment:.leading,spacing:8) {
-      Text("Arguments").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+      Text(language.text(.iosToolArguments)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
       ScrollView {
        Text(request.arguments.pretty).font(.footnote.monospaced())
         .frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)
       }.frame(maxHeight:220)
       if let result=request.result {
-       Text("Result from \(request.service)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+       Text(language.text(.iosToolResultFrom).replacingOccurrences(of: "{service}", with: request.service)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
        // Unbounded, one research result grew the row to thousands of points and buried the conversation.
        ScrollView {
         Text(result.pretty).font(.footnote.monospaced())
@@ -145,10 +156,10 @@ struct ChatToolCard:View {
      }.padding(.top,8)
     } label: {
      // A one-line label is a 19pt target; the row is the control, so it gets the full 44pt.
-     Text("Details").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+     Text(language.text(.iosToolDetails)).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }.font(.subheadline).accessibilityIdentifier("chat-tool-details")
     if request.needsApproval {
-     Text("Send these exact arguments to \(request.service) and run this tool once.")
+     Text(language.text(.iosToolApprovalPrompt).replacingOccurrences(of: "{service}", with: request.service))
       .font(.footnote).foregroundStyle(.secondary)
      ViewThatFits(in:.horizontal) {
       HStack { decisionButtons }.fixedSize(horizontal:true,vertical:false)
