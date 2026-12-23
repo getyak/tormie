@@ -46,6 +46,7 @@ struct RecordWritingToolbar<ExtraTools: View>: View {
 private struct RecordAttachmentRail<Content: View>: View {
   var height: CGFloat = 60
   @ViewBuilder let content: () -> Content
+  @Environment(\.interfaceLanguage) private var language
 
   var body: some View {
     ScrollView(.horizontal) {
@@ -56,7 +57,7 @@ private struct RecordAttachmentRail<Content: View>: View {
     .frame(height: height)
     .padding(.vertical, 6)
     .accessibilityElement(children: .contain)
-    .accessibilityLabel("Attachments")
+    .accessibilityLabel(language.text(.chatAttachments))
   }
 }
 
@@ -107,6 +108,7 @@ struct NoteWritingEntry: View {
   let store: WorkspaceStore
   let entry: Entry
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   @State private var ready = false
   @State private var choosing = false
   @State private var busy = false
@@ -136,21 +138,21 @@ struct NoteWritingEntry: View {
         NavigationStack {
           VStack(alignment: .leading, spacing: 18) {
             if failed {
-              Text("Couldn’t open this draft. Your saved drafts are still available.").foregroundStyle(.secondary)
+              Text(language.text(.iosDraftOpenFailed)).foregroundStyle(.secondary)
             } else {
-              Text("You have an unfinished note.").font(.title3.weight(.semibold))
-              Text(store.recordDraft.isEmpty ? (store.recordContext.savedLocationLabel ?? "Note with attachments") : store.recordDraft)
+              Text(language.text(.iosUnfinishedNote)).font(.title3.weight(.semibold))
+              Text(store.recordDraft.isEmpty ? (store.recordContext.savedLocationLabel ?? language.text(.iosNoteWithAttachments)) : store.recordDraft)
                 .lineLimit(3).foregroundStyle(.secondary)
               if canContinue {
-                Button("Add to Draft") { Task { await open(continuing: true) } }
+                Button(language.text(.iosAddToDraft)) { Task { await open(continuing: true) } }
                   .accessibilityIdentifier("writing-continue")
               }
-              Button("Start New Note") { Task { await open(continuing: false) } }
+              Button(language.text(.iosStartNewNote)) { Task { await open(continuing: false) } }
                 .accessibilityIdentifier("writing-new")
-              Text("Your other note will stay in Unsent captures.").font(.footnote).foregroundStyle(.secondary)
+              Text(language.text(.iosOtherNoteStays)).font(.footnote).foregroundStyle(.secondary)
             }
           }.padding(24).buttonStyle(.bordered).controlSize(.large)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(language.text(.notesClose)) { dismiss() } } }
         }.disabled(busy)
       } else { ProgressView() }
     }
@@ -190,6 +192,7 @@ struct LiveCaptureSheet: View {
   var focusOnOpen = true
   @Environment(\.verticalSizeClass) private var verticalSize
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.interfaceLanguage) private var language
   @State private var started = false
   @State private var choosePhoto = false
   @State private var pickedPhotos: [PhotosPickerItem] = []
@@ -221,9 +224,9 @@ struct LiveCaptureSheet: View {
       } toolbar: {
         writingToolbar
       }
-      .navigationTitle("New Record").navigationBarTitleDisplayMode(.inline).toolbar {
+      .navigationTitle(language.text(.iosNewRecord)).navigationBarTitleDisplayMode(.inline).toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Button("Close", systemImage: "xmark") {
+          Button(language.text(.notesClose), systemImage: "xmark") {
             cancelImport(); location.cancel()
             guard writingIsCurrent else { dismiss(); return }
             Task {
@@ -254,7 +257,7 @@ struct LiveCaptureSheet: View {
             }
           } label: {
             // The dark appearance lightens the accent, so its label inverts with the background.
-            if saving { ProgressView().tint(Color(.systemBackground)) } else { Text("Save").inverseFilledLabel() }
+            if saving { ProgressView().tint(Color(.systemBackground)) } else { Text(language.text(.iosSave)).inverseFilledLabel() }
           }.disabled(saving || importing || removingAttachment || location.requesting || (stagedAttachment == nil && OriginalText.validate(store.recordDraft) == nil))
             .buttonStyle(.borderedProminent).tint(liveGreen)
             .accessibilityIdentifier("record-save")
@@ -320,7 +323,7 @@ struct LiveCaptureSheet: View {
     if location.requesting || store.recordContext.savedLocationLabel != nil {
       HStack(spacing: 0) {
         if location.requesting {
-          ProgressView("Finding location…").controlSize(.small).font(.footnote)
+          ProgressView(language.text(.iosFindingLocation)).controlSize(.small).font(.footnote)
         } else if let label = store.recordContext.savedLocationLabel {
           Button { choosingPlace = true } label: { RecordPlaceLabel(label: label) }
             .accessibilityIdentifier("record-draft-place")
@@ -333,7 +336,7 @@ struct LiveCaptureSheet: View {
             .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(saving)
-        .accessibilityLabel(location.requesting ? "Cancel location lookup" : "Remove location")
+        .accessibilityLabel(language.text(location.requesting ? .iosCancelLocationLookup : .desktopRemoveLocation))
         .accessibilityIdentifier("record-clear-location")
       }
       .foregroundStyle(.secondary).padding(.leading, 10)
@@ -345,7 +348,7 @@ struct LiveCaptureSheet: View {
       .padding(.horizontal, 4)
       .overlay(alignment: .topLeading) {
         if store.recordDraft.isEmpty {
-          Text("What would you like to keep?").font(.body).foregroundStyle(.tertiary)
+          Text(language.text(.iosWhatKeep)).font(.body).foregroundStyle(.tertiary)
             .padding(.horizontal, 9).padding(.top, 8)
             .allowsHitTesting(false).accessibilityHidden(true)
         }
@@ -374,14 +377,14 @@ struct LiveCaptureSheet: View {
       Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("record-attachment-error")
         .padding(.horizontal, 20).padding(.top, 6)
     }
-    if importing { ProgressView("Preparing attachments…").font(.footnote).padding(.horizontal, 20).padding(.top, 6) }
+    if importing { ProgressView(language.text(.iosPreparingAttachments)).font(.footnote).padding(.horizontal, 20).padding(.top, 6) }
     placeRow.padding(.horizontal, 20)
     RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
-      RecordAttachmentTool(symbol: "photo", label: "Insert image", identifier: "record-insert-image") {
+      RecordAttachmentTool(symbol: "photo", label: language.text(.iosInsertImage), identifier: "record-insert-image") {
         focused = false; choosePhoto = true
       }.disabled(!canChoosePhotos)
-        .accessibilityHint(remainingPhotos == 0 ? "Photo limit reached" : "Select one or more photos")
-      RecordAttachmentTool(symbol: "paperclip", label: "Insert file", identifier: "record-attach") {
+        .accessibilityHint(language.text(remainingPhotos == 0 ? .iosPhotoLimitReached : .iosSelectPhotos))
+      RecordAttachmentTool(symbol: "paperclip", label: language.text(.iosInsertFile), identifier: "record-attach") {
         focused = false; chooseFile = true
       }.disabled(stagedAttachment != nil)
       Button {
@@ -389,7 +392,7 @@ struct LiveCaptureSheet: View {
       } label: {
         Image(systemName: "location").font(.system(size: 17, weight: .medium))
           .frame(width: 44, height: 44).contentShape(Rectangle())
-      }.disabled(location.requesting).accessibilityLabel("Add location")
+      }.disabled(location.requesting).accessibilityLabel(language.text(.desktopAddLocation))
         .accessibilityIdentifier("record-insert-location")
     }.disabled(saving || importing || removingAttachment)
     if let error = location.error {
@@ -405,20 +408,20 @@ struct LiveCaptureSheet: View {
           opensViewer: !importing && !saving && !removingAttachment,
           noteWidthLimit: originals.count == 1 && !focused ? 300 : 152)
           .contextMenu {
-            if index > 0 { Button("Move earlier", systemImage: "arrow.left") { movePhoto(media.id, by: -1) } }
-            if index + 1 < originals.count { Button("Move later", systemImage: "arrow.right") { movePhoto(media.id, by: 1) } }
+            if index > 0 { Button(language.text(.iosMoveEarlier), systemImage: "arrow.left") { movePhoto(media.id, by: -1) } }
+            if index + 1 < originals.count { Button(language.text(.iosMoveLater), systemImage: "arrow.right") { movePhoto(media.id, by: 1) } }
           }
           .accessibilityIdentifier(index == 0 ? "record-attached-photo" : "record-attached-photo-\(index + 1)")
       } else {
         RecordAttachmentName(filename: media.filename, kind: media.kind)
       }
     }.overlay(alignment: .topTrailing) {
-      RecordAttachmentRemove(label: media.kind == "image" ? "Remove photo \(index + 1)" : "Remove attachment") {
+      RecordAttachmentRemove(label: media.kind == "image" ? language.text(.iosRemovePhotoNumber).replacingOccurrences(of: "{number}", with: String(index + 1)) : language.text(.iosRemoveAttachment)) {
         guard let owner = pickerOwner, let session = writingSession, writingIsCurrent else { return }
         removingAttachment = true; localError = nil
         Task {
           if !(await store.removeWritingAttachment(media.id, owner: owner, session: session)), writingIsCurrent {
-            localError = store.error ?? "The attachment couldn’t be removed. Try again."
+            localError = store.error ?? language.text(.iosAttachmentRemoveFailed)
           }
           removingAttachment = false
         }
@@ -433,7 +436,7 @@ struct LiveCaptureSheet: View {
     Task {
       defer { removingAttachment = false }
       if !(await store.moveWritingPhoto(id, by: offset, session: session)), writingIsCurrent {
-        localError = "The photo order couldn’t be saved. Try again."
+        localError = language.text(.iosPhotoOrderFailed)
       }
     }
   }
@@ -455,7 +458,7 @@ struct LiveCaptureSheet: View {
         // A record can include a group of photos or a single video. Import
         // photos in their selected order and explicitly report skipped videos.
         if items.count > 1, !item.supportedContentTypes.contains(where: { $0.conforms(to: .image) }) {
-          failures += 1; singleFailure = "Attach a video on its own."
+          failures += 1; singleFailure = language.text(.iosAttachVideoAlone)
           continue
         }
         do {
@@ -464,13 +467,13 @@ struct LiveCaptureSheet: View {
           guard !Task.isCancelled, importSession.accepts(attempt), writingIsCurrent else { return }
           if !(await stageAttachment(imported.url)) { failures += 1; singleFailure = store.error }
         } catch {
-          failures += 1; singleFailure = "That original couldn’t be opened. Please try again."
+          failures += 1; singleFailure = language.text(.iosOriginalOpenFailed)
         }
       }
       guard !Task.isCancelled, importSession.accepts(attempt), writingIsCurrent, failures > 0 else { return }
-      if items.count == 1 { localError = singleFailure ?? "The original couldn’t be attached. Try again." }
+      if items.count == 1 { localError = singleFailure ?? language.text(.iosOriginalAttachFailed) }
       else {
-        let summary = failures == 1 ? "1 item couldn’t be attached." : "\(failures) items couldn’t be attached."
+        let summary = failures == 1 ? language.text(.iosAttachFailedOne) : language.text(.iosAttachFailedMany).replacingOccurrences(of: "{count}", with: String(failures))
         localError = [summary, singleFailure].compactMap { $0 }.joined(separator: " ")
       }
     }
@@ -482,7 +485,7 @@ struct LiveCaptureSheet: View {
     importing = true; localError = nil; focused = false
     defer { if importSession.accepts(attempt) { importing = false; focused = resumeTyping } }
     if !(await stageAttachment(url)), !Task.isCancelled, importSession.accepts(attempt), writingIsCurrent {
-      localError = store.error ?? "The original couldn’t be attached. Try again."
+      localError = store.error ?? language.text(.iosOriginalAttachFailed)
     }
   }
   private func stageAttachment(_ url: URL) async -> Bool {
@@ -512,6 +515,7 @@ struct LiveVoiceSheet: View {
   @State private var error: String?
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.interfaceLanguage) private var language
   private var showingReview: Bool { (compactReview || finishedInSheet) && !showAllRecordings }
 
   init(store: WorkspaceStore, capture: VoiceCapture? = nil, compactReview: Bool = false) {
@@ -536,15 +540,15 @@ struct LiveVoiceSheet: View {
     }.task(id: store.voiceCaptionContextKey) { capture.bind(identity: store.identity, client: store.client, liveCaptionsAvailable: store.canUseLiveCaptions) }
       .onDisappear { recordingTask?.cancel(); capture.stop() }
       .interactiveDismissDisabled(saving)
-      .alert("Discard this recording?", isPresented: $confirmDiscard) {
-        Button("Discard recording", role: .destructive) {
+      .alert(language.text(.iosRecConfirm), isPresented: $confirmDiscard) {
+        Button(language.text(.iosRecDiscard), role: .destructive) {
           guard let draft = capture.selected else { return }
           do { try capture.discardDraft(draft); dismiss() }
-          catch { self.error = "The recording couldn’t be discarded. Try again." }
+          catch { self.error = language.text(.iosRecordingDiscardFailed) }
         }
-        Button("Keep recording", role: .cancel) {}
+        Button(language.text(.iosKeepRecording), role: .cancel) {}
       } message: {
-        Text("This removes the audio and any transcript for this draft from this device.")
+        Text(language.text(.iosRecRemove))
       }
       .presentationDetents(typeSize.isAccessibilitySize || showingReview ? [.large] : [.medium, .large])
       .presentationDragIndicator(.visible)
@@ -565,19 +569,19 @@ struct LiveVoiceSheet: View {
           } else {
             TormieCompanion(state: .idle, size: 44, animated: false)
               .frame(maxWidth: .infinity).padding(.top, 24)
-            Text("A voice record").font(.title2.weight(.medium))
-            Text("Your original stays on this device.").font(.body).foregroundStyle(.secondary)
+            Text(language.text(.iosVoiceRecordTitle)).font(.title2.weight(.medium))
+            Text(language.text(.iosOriginalStaysHere)).font(.body).foregroundStyle(.secondary)
             Button {
               recordingTask?.cancel(); recordingTask = Task { await capture.start() }
             } label: {
-              Label("Start recording", systemImage: "mic.fill").frame(maxWidth: .infinity, minHeight: 52)
+              Label(language.text(.watchStart), systemImage: "mic.fill").frame(maxWidth: .infinity, minHeight: 52)
             }.buttonStyle(.borderedProminent).disabled(saving)
             LiveCaptionPreview(capture: capture)
             VoiceTranscriptionChoice(store: store, allowAuthorizedOffline: true)
           }
           if !capture.recording, !capture.drafts.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-              Text("Recordings on this device").font(.headline)
+              Text(language.text(.iosRecordingsOnDevice)).font(.headline)
               ForEach(capture.drafts) { draft in
                 Button {
                   error = nil
@@ -587,14 +591,14 @@ struct LiveVoiceSheet: View {
                     VStack(alignment: .leading, spacing: 5) {
                       Text(
                         draft.phase == "recording"
-                          ? "Interrupted recording"
-                          : (draft.pendingCapture == nil ? "Original recording" : "Pending save"))
+                          ? language.text(.iosInterruptedRecording)
+                          : language.text(draft.pendingCapture == nil ? .iosOriginalRecording : .desktopPendingSave))
                       Text(draft.createdAt).font(.caption.monospacedDigit()).foregroundStyle(
                         .secondary)
                     }
                     Spacer()
                     if capture.selectedID == draft.id {
-                      Image(systemName: "checkmark").accessibilityLabel("Selected")
+                      Image(systemName: "checkmark").accessibilityLabel(language.text(.iosPlacesSelected))
                     }
                   }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(
                     .vertical, 5)
@@ -604,11 +608,11 @@ struct LiveVoiceSheet: View {
           }
           if let url = capture.savedURL, let draft = capture.selected, !capture.recording {
             ShareLink(item: url) {
-              Label("Share original recording", systemImage: "square.and.arrow.up").frame(
+              Label(language.text(.iosShareOriginalRecording), systemImage: "square.and.arrow.up").frame(
                 minHeight: 44)
             }
             if draft.pendingCapture != nil {
-              Text("A save is waiting. Retry keeps the same recording and saved text.").font(
+              Text(language.text(.iosSaveWaiting)).font(
                 .footnote
               ).foregroundStyle(.secondary)
             }
@@ -616,44 +620,44 @@ struct LiveVoiceSheet: View {
               Button {
                 Task { await transcribe(draft, url: url) }
               } label: {
-                Label("Save audio and transcribe", systemImage: "text.bubble").frame(
+                Label(language.text(.iosSaveAudioTranscribe), systemImage: "text.bubble").frame(
                   maxWidth: .infinity, minHeight: 48)
               }.buttonStyle(.borderedProminent).disabled(saving)
             } else if !store.canTranscribeVoice {
-              Text("Transcription is unavailable. You can still save or share the original audio.")
+              Text(language.text(.iosTranscriptionUnavailable))
                 .font(.footnote).foregroundStyle(.secondary)
             }
-            Button("Review recording") { showAllRecordings = false; finishedInSheet = true }
+            Button(language.text(.iosRecCheck)) { showAllRecordings = false; finishedInSheet = true }
               .buttonStyle(.borderedProminent).disabled(saving).frame(minHeight: 44)
             Text(
-              "Your recording stays here until it’s saved. If saving doesn’t finish, you can try again."
+              language.text(.iosRecordingStays)
             ).font(.caption).foregroundStyle(.secondary)
           }
           if saving {
-            WorkspaceStateView(kind: .loading, title: "Saving recording…", compact: true)
+            WorkspaceStateView(kind: .loading, title: language.text(.iosSavingRecording), compact: true)
           }
           if let error = error ?? capture.error {
             WorkspaceStateView(
-              kind: .error, title: "Recording needs your attention", message: error, compact: true)
+              kind: .error, title: language.text(.iosRecordingAttention), message: error, compact: true)
           }
         }.padding(24)
         }
       }.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { recordingViewport = $0 }
-        .navigationTitle(showingReview ? "Recording ready" : "Voice").navigationBarTitleDisplayMode(.inline).toolbar {
+        .navigationTitle(language.text(showingReview ? .iosRecordingReady : .notesTypeAudio)).navigationBarTitleDisplayMode(.inline).toolbar {
         if showingReview {
           ToolbarItem(placement: .topBarLeading) {
             Menu {
-              Button("Recordings on this device", systemImage: "tray", action: openSavedRecordings)
+              Button(language.text(.iosRecordingsOnDevice), systemImage: "tray", action: openSavedRecordings)
               if let url = capture.savedURL {
-                ShareLink(item: url) { Label("Share original", systemImage: "square.and.arrow.up") }
+                ShareLink(item: url) { Label(language.text(.iosRecShare), systemImage: "square.and.arrow.up") }
               }
             } label: {
               Image(systemName: "ellipsis").frame(width: 44, height: 44)
-            }.disabled(saving).accessibilityLabel("Recording options")
+            }.disabled(saving).accessibilityLabel(language.text(.captureRecordingOptions))
           }
         }
         ToolbarItem(placement: .topBarTrailing) {
-          Button("Close") {
+          Button(language.text(.notesClose)) {
             recordingTask?.cancel(); capture.stop()
             dismiss()
           }.disabled(saving)
@@ -681,7 +685,7 @@ struct LiveVoiceSheet: View {
   private var completedRecording: some View {
     VStack(alignment: .leading, spacing: 16) {
       if let url = capture.savedURL, let draft = capture.selected {
-        ChatAudioPlayer(localURL: url, title: "Original recording",
+        ChatAudioPlayer(localURL: url, title: language.text(.iosOriginalRecording),
           durationHint: capture.duration > 0 ? capture.duration : nil, showLocalWaveform: true)
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, 8).padding(.vertical, 6)
@@ -691,15 +695,15 @@ struct LiveVoiceSheet: View {
         } label: {
           HStack(spacing: 8) {
             if saving { ProgressView().tint(Color(.systemBackground)) }
-            Text(saving ? "Saving…" : "Retry save")
+            Text(language.text(saving ? .notesSaving : .iosRetrySave))
               .inverseFilledLabel()
           }.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 50)
         }.buttonStyle(.borderedProminent).tint(liveGreen).disabled(saving)
           .accessibilityIdentifier("voice-review-save")
       } else {
-        WorkspaceStateView(kind: .error, title: "Recording couldn’t be opened",
-          message: "Check the recordings saved on this device.", compact: true,
-          actionTitle: "Saved recordings", action: openSavedRecordings)
+        WorkspaceStateView(kind: .error, title: language.text(.iosRecordingOpenFailed),
+          message: language.text(.iosCheckSavedRecordings), compact: true,
+          actionTitle: language.text(.iosRecordings), action: openSavedRecordings)
       }
       if let error = error ?? capture.error {
         Text(error).font(.footnote).foregroundStyle(.red)
@@ -717,7 +721,7 @@ struct LiveVoiceSheet: View {
       transcriptProvider: draft.reviewedTranscript.map { _ in draft.manuallyEdited == true ? "user-edited" : draft.streamFinal == true ? "doubao" : FinishedVoiceRecording.transcriptProvider },
       recordingID: draft.id, transcribe: draft.reviewedTranscript == nil ? transcribe : false, duration: capture.duration,
       recoveredCapture: draft.pendingCapture) { dismiss() }
-    else { error = "The original is still here. Try saving it again." }
+    else { error = language.text(.iosOriginalStillHere) }
   }
   private func transcribe(_ draft: AudioDraft, url _: URL) async {
     guard capture.selected?.id == draft.id else { return }
@@ -735,6 +739,8 @@ struct LiveVoiceSheet: View {
 }
 struct LiveRecordDetail: View {
   @Environment(\.interfaceLanguage) private var agendaLanguage
+  @Environment(\.timeZone) private var deviceTimeZone
+  private var language: InterfaceLanguage { agendaLanguage }
   @Bindable var store: WorkspaceStore
   let record: ServiceRecord
   @Environment(\.dismiss) private var dismiss
@@ -766,30 +772,26 @@ struct LiveRecordDetail: View {
   /// The wire timestamp is provenance, not the headline a reader wants.
   private var capturedAtLabel: String {
     guard let date = RecordTimestamp.date(current.capturedAt) else { return current.capturedAt }
-    var style = Date.FormatStyle(date: .long, time: .shortened)
-    style.timeZone = current.meta?.timezone.flatMap { TimeZone(identifier: $0) } ?? .current
+    var style = Date.FormatStyle(date: .long, time: .shortened, locale: Locale(identifier: language.rawValue))
+    style.timeZone = deviceTimeZone
     return date.formatted(style)
   }
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text(capturedAtLabel).font(.subheadline).foregroundStyle(.secondary)
-            Text(current.capturedAt).font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
-              .textSelection(.enabled)
-          }
+          Text(capturedAtLabel).font(.subheadline).foregroundStyle(.secondary)
           if let location = current.meta?.captureContext?.savedLocationLabel { RecordPlaceLabel(label: location) }
           RecordTaggedText(text: current.text, catalog: current.tags ?? []).textSelection(.enabled)
           if let words = current.attachedTranscriptText {
             VStack(alignment: .leading, spacing: 8) {
-              Text(current.meta?.transcript?.edited == true ? "Corrected from audio" : "From audio").font(.caption).foregroundStyle(.secondary)
+              Text(language.text(current.meta?.transcript?.edited == true ? .iosCorrectedFromAudio : .iosFromAudio)).font(.caption).foregroundStyle(.secondary)
               if editingTranscript {
                 TextEditor(text: $transcriptDraft).font(.body).frame(minHeight: 180)
                 HStack {
-                  Button("Cancel") { editingTranscript = false }.disabled(saving)
+                  Button(language.text(.iosCancel)) { editingTranscript = false }.disabled(saving)
                   Spacer()
-                  Button("Save corrected text") {
+                  Button(language.text(.iosSaveCorrectedText)) {
                     saving = true
                     Task {
                       if await store.editTranscript(record: transcriptBasis ?? current, text: transcriptDraft) { editingTranscript = false }
@@ -799,23 +801,23 @@ struct LiveRecordDetail: View {
                 }.frame(minHeight: 44)
               } else {
                 Text(words).font(.body).lineSpacing(5).textSelection(.enabled)
-                Button("Correct recognized text") { transcriptDraft = words; transcriptBasis = current; editingTranscript = true }.frame(minHeight: 44).disabled(saving)
+                Button(language.text(.iosCorrectRecognizedText)) { transcriptDraft = words; transcriptBasis = current; editingTranscript = true }.frame(minHeight: 44).disabled(saving)
               }
             }
           }
           if current.voiceProcessing?.status == "needs_review", let words = current.voiceProcessing?.resultText {
             VStack(alignment: .leading, spacing: 8) {
-              Text("Recognized text to review").font(.headline)
-              Text("The record changed while transcription was running. Your saved words are kept.").font(.caption).foregroundStyle(.secondary)
+              Text(language.text(.iosRecognizedTextReview)).font(.headline)
+              Text(language.text(.iosTranscriptionChanged)).font(.caption).foregroundStyle(.secondary)
               Text(words).font(.body).textSelection(.enabled)
-              Button("Copy recognized text") { UIPasteboard.general.string = words }.frame(minHeight: 44)
+              Button(language.text(.iosCopyRecognizedText)) { UIPasteboard.general.string = words }.frame(minHeight: 44)
             }
           }
           let photos = ShareCardDocument.record(current).images
           if !photos.isEmpty {
             RecordPhotoGroup(client: store.client, identity: detailOwner, assets: photos,
               recordID: current.id, maximumHeight: 400)
-            DisclosureGroup("Original photo files", isExpanded: $showsOriginalPhotos) {
+            DisclosureGroup(language.text(.iosOriginalPhotoFiles), isExpanded: $showsOriginalPhotos) {
               if showsOriginalPhotos {
                 ForEach(photos) { asset in
                   LiveAssetView(client: store.client, asset: asset, identity: detailOwner, showsImagePreview: false)
@@ -827,7 +829,7 @@ struct LiveRecordDetail: View {
             LiveAssetView(client: store.client, asset: asset, identity: detailOwner)
           }
           if (store.config?.capabilities.voiceJobs == true ? current.hasOriginalAudio : current.canTranscribeOriginalAudio), store.canTranscribeVoice, store.config?.voice?.recordTranscript == true {
-            Button(transcribing ? "Transcribing…" : "Transcribe with Doubao", systemImage: "text.bubble") {
+            Button(language.text(transcribing ? .iosCardTranscribing : .iosTranscribeDoubao), systemImage: "text.bubble") {
               let original = current
               transcribing = true
               Task {
@@ -840,78 +842,78 @@ struct LiveRecordDetail: View {
           }
           if let meta = current.meta {
             VStack(alignment: .leading, spacing: 8) {
-              Text("Source").font(.headline)
+              Text(language.text(.librarySource)).font(.headline)
               if current.bodyIsDerivedTranscript, let provider = meta.transcript?.provider {
-                Text("Speech to text · " + provider).font(.caption).foregroundStyle(.secondary)
+                Text(language.text(.iosSpeechToText) + " · " + provider).font(.caption).foregroundStyle(.secondary)
               }
               if let capture = meta.systemCapture {
-                Text(capture.channel == "share" ? "Shared original" : "Quick capture")
+                Text(language.text(capture.channel == "share" ? .iosSharedOriginal : .iosQuickCapture))
                 ForEach(capture.sourceURLs, id: \.self) { raw in
                   if let url = URL(string: raw), ["https", "http"].contains(url.scheme ?? "") {
                     Link(raw, destination: url).font(.footnote)
                   }
                 }
                 if let supplied = capture.suppliedText, supplied != current.text {
-                  DisclosureGroup("Originally supplied text") { Text(supplied).textSelection(.enabled) }
+                  DisclosureGroup(language.text(.iosOriginallySuppliedText)) { Text(supplied).textSelection(.enabled) }
                 }
               }
-              Text(meta.source ?? "Unknown source")
+              Text(meta.source ?? language.text(.iosUnknownSource))
               if let id = meta.sourceID { unbrokenIdentifier(id) }
               if let hash = meta.sourceHash {
-                DisclosureGroup("Source fingerprint") { unbrokenIdentifier(hash, monospaced: true) }
+                DisclosureGroup(language.text(.iosSourceFingerprint)) { unbrokenIdentifier(hash, monospaced: true) }
               }
               if let timezone = meta.timezone {
-                Text("Time zone · " + timezone).font(.caption).foregroundStyle(.secondary)
+                Text(language.text(.iosTimeZone) + " · " + timezone).font(.caption).foregroundStyle(.secondary)
               }
               if let html = meta.originalHTML {
-                DisclosureGroup("Original imported HTML") {
+                DisclosureGroup(language.text(.iosOriginalImportedHTML)) {
                   Text(html).font(.footnote.monospaced()).textSelection(.enabled)
                 }
               }
             }
           }
-          Text("Version \(current.version)").font(.footnote).foregroundStyle(.secondary)
+          Text(language.text(.iosVersionNumber).replacingOccurrences(of: "{version}", with: String(current.version))).font(.footnote).foregroundStyle(.secondary)
           if store.voiceFeedbackNeedsReview(for: current) {
-            Text("The record changed before your requested AI feedback. Review it and ask again when ready.")
+            Text(language.text(.iosFeedbackRecordChanged))
               .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           }
           let versions = (store.inspectedRecord?.versions ?? []).filter { $0.version < current.version }
           if !versions.isEmpty {
             Divider()
-            Text("Previous versions").font(.headline)
+            Text(language.text(.iosPreviousVersions)).font(.headline)
             ForEach(versions) { version in
               VStack(alignment: .leading, spacing: 7) {
-                Text("Version \(version.version)").font(.caption.weight(.semibold))
+                Text(language.text(.iosVersionNumber).replacingOccurrences(of: "{version}", with: String(version.version))).font(.caption.weight(.semibold))
                 Text(version.text).font(.body).textSelection(.enabled)
                 if version.meta?.bodyIsDerived(kind: version.kind ?? current.kind, text: version.text) != true, let words = version.meta?.transcript?.text {
-                  Text(version.meta?.transcript?.edited == true ? "Corrected from audio" : "From audio").font(.caption).foregroundStyle(.secondary)
+                  Text(language.text(version.meta?.transcript?.edited == true ? .iosCorrectedFromAudio : .iosFromAudio)).font(.caption).foregroundStyle(.secondary)
                   Text(words).font(.body).textSelection(.enabled)
                 }
               }
             }
           }
           if store.detailLoading {
-            ProgressView().accessibilityLabel("Loading previous versions")
+            ProgressView().accessibilityLabel(language.text(.iosLoadingPreviousVersions))
           } else if store.detailError != nil {
-            WorkspaceRetryControl(title: "Retry version history") { Task { await store.open(record) } }
+            WorkspaceRetryControl(title: language.text(.iosRetryVersionHistory)) { Task { await store.open(record) } }
           }
           if let error = store.error {
             WorkspaceStateView(
-              kind: .error, title: "This action didn’t finish", message: error, compact: true)
+              kind: .error, title: language.text(.iosActionIncomplete), message: error, compact: true)
           }
           if saving {
-            WorkspaceStateView(kind: .loading, title: "Saving this version…", compact: true)
+            WorkspaceStateView(kind: .loading, title: language.text(.iosSavingVersion), compact: true)
           }
           if current.version > 0, store.config?.capabilities.notePlaces == true,
             let detailSession, detailSession == store.connectionOwnerEpoch {
-            Button("Manage Places", systemImage: "mappin.and.ellipse") { editingPlaces = true }
+            Button(language.text(.iosPlacesManage), systemImage: "mappin.and.ellipse") { editingPlaces = true }
               .frame(minHeight: 44).accessibilityIdentifier("record-detail-places")
           }
           if store.config?.capabilities.sharedLibrary == true, detailOwner == store.identity,
             let epoch = store.connectionOwnerEpoch {
             NavigationLink {
               LibraryOrganizationDetail(access: LibraryAccess(store: store, epoch: epoch), record: current)
-            } label: { Label("Library organization", systemImage: "books.vertical") }
+            } label: { Label(language.text(.iosLibraryOrganization), systemImage: "books.vertical") }
               .frame(minHeight: 44).accessibilityIdentifier("record-library-organization")
           }
           if let owner = detailOwner, owner == store.identity {
@@ -920,23 +922,23 @@ struct LiveRecordDetail: View {
                 Label(agendaLanguage.text(.agendaTitle), systemImage: "calendar.badge.plus")
               }.frame(minHeight: 44).accessibilityIdentifier("record-agenda")
             }
-            Button("Remind me", systemImage: "bell") {
+            Button(language.text(.cardRemindMe), systemImage: "bell") {
               if let account = try? SystemCaptureAccount(origin: owner.origin, userID: owner.userID) {
                 reminderTarget = ReminderEditorTarget(account: account, recordID: current.id, version: current.version)
               }
             }.frame(minHeight: 44).accessibilityIdentifier("record-remind-me")
           }
-          Button("Reference in main chat") {
+          Button(language.text(.iosReferenceInMainChat)) {
             store.referenceRecord(current)
             dismiss()
           }.frame(minHeight: 44)
           if store.config?.capabilities.ai == true {
-            Button("Ask Tormie about this record") {
+            Button(language.text(.iosAskAboutRecord)) {
               Task { await store.requestFeedback(current) }
             }.frame(minHeight: 44)
           }
         }.padding(24)
-      }.navigationTitle("Original record").navigationBarTitleDisplayMode(.inline)
+      }.navigationTitle(language.text(.iosOriginalRecord)).navigationBarTitleDisplayMode(.inline)
         .task { detailOwner = store.identity; detailSession = store.writingSessionID }
         .onAppear { isReadingDetail = true }
         .onDisappear { isReadingDetail = false }
@@ -959,12 +961,12 @@ struct LiveRecordDetail: View {
           session: store.writingSessionID, surface: current.id, bottomInset: 16,
           records: { [current] }, share: presentShare))
         .toolbar {
-        ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() }.disabled(saving) }
+        ToolbarItem(placement: .topBarLeading) { Button(language.text(.iosDone)) { dismiss() }.disabled(saving) }
         ToolbarItem(placement: .topBarTrailing) {
-          Button("Edit") { editingBasis = current }.disabled(saving || editingTranscript)
+          Button(language.text(.iosRecEdit)) { editingBasis = current }.disabled(saving || editingTranscript)
         }
         ToolbarItem(placement: .topBarTrailing) {
-          Button("Share card", systemImage: "square.and.arrow.up") { presentShare(.record(current)) }
+          Button(language.text(.iosCardShare), systemImage: "square.and.arrow.up") { presentShare(.record(current)) }
             .labelStyle(.iconOnly).disabled(!canShareCard).accessibilityIdentifier("record-detail-share")
         }
       }
@@ -1175,7 +1177,7 @@ struct LiveSourceSheet: View {
             Button(language.text(.iosNoteClose)) { dismiss() }
               .accessibilityIdentifier("source-return-to-chat")
           } else {
-            Button("Done", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+            Button(language.text(.iosDone), systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
           }
         }
       }
@@ -1202,11 +1204,11 @@ struct LiveSourceSheet: View {
           assets: record.assets, meta: record.meta, kind: record.kind)
       } else {
         citedVersion = result.versions?.first { $0.version == source.version }
-        if citedVersion == nil { error = "The saved quote is still available." }
+        if citedVersion == nil { error = language.text(.iosSavedQuoteAvailable) }
       }
     } catch {
       if !Task.isCancelled, store.identity == owner {
-        self.error = "The quoted version remains here. Check your connection and try again."
+        self.error = language.text(.iosQuotedVersionStays)
       }
     }
   }
@@ -1226,6 +1228,7 @@ struct LiveNoteEditReview: View {
   @State private var error: String?
   @State private var loading = true
   @State private var saving = false
+  @Environment(\.interfaceLanguage) private var language
 
   var body: some View {
     NavigationStack {
@@ -1233,24 +1236,24 @@ struct LiveNoteEditReview: View {
         VStack(alignment: .leading, spacing: 20) {
           if store.connectionOwnerEpoch == presentation.epoch {
             if let version = savedVersion ?? proposal?.appliedVersion {
-              Label("Saved as note version \(version).", systemImage: "checkmark.circle")
+              Label(language.text(.iosSavedAsVersion).replacingOccurrences(of: "{version}", with: String(version)), systemImage: "checkmark.circle")
                 .accessibilityIdentifier("note-update-saved")
             } else if let proposal {
-              comparison("Current original · version \(proposal.currentVersion)", words: proposal.currentText)
-              comparison("Suggested wording", words: proposal.text)
+              comparison(language.text(.iosCurrentOriginalVersionLabel).replacingOccurrences(of: "{version}", with: String(proposal.currentVersion)), words: proposal.currentText)
+              comparison(language.text(.iosSuggestedWording), words: proposal.text)
               reviewActions(proposal)
             } else if loading {
-              ProgressView().accessibilityLabel("Loading note update")
+              ProgressView().accessibilityLabel(language.text(.iosLoadingNoteUpdate))
             } else {
-              WorkspaceStateView(kind: .error, title: "Couldn’t load the note update", message: error,
-                compact: true, actionTitle: "Try again", action: { Task { await load() } })
+              WorkspaceStateView(kind: .error, title: language.text(.iosLoadNoteUpdateFailed), message: error,
+                compact: true, actionTitle: language.text(.prefsTryAgain), action: { Task { await load() } })
             }
             if proposal != nil, let error { Text(error).font(.footnote).foregroundStyle(.red) }
           }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
-      }.navigationTitle("Review note update").navigationBarTitleDisplayMode(.inline)
+      }.navigationTitle(language.text(.notesReview)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.disabled(saving) }
+          ToolbarItem(placement: .cancellationAction) { Button(language.text(.iosDone)) { dismiss() }.disabled(saving) }
         }
     }.task { await load() }
       .onChange(of: store.connectionOwnerEpoch) { _, epoch in
@@ -1262,17 +1265,17 @@ struct LiveNoteEditReview: View {
   private func comparison(_ title: String, words: String) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(title).font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
-      Text(words.isEmpty ? "No written text" : words).textSelection(.enabled)
+      Text(words.isEmpty ? language.text(.iosNoWrittenText) : words).textSelection(.enabled)
     }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
       .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
   }
 
   @ViewBuilder private func reviewActions(_ proposal: NoteEditProposal) -> some View {
     if proposal.currentVersion != proposal.baseVersion {
-      Text("This suggestion was drafted for version \(proposal.baseVersion). Request an update for the current version.")
+      Text(language.text(.iosSuggestionDraftedFor).replacingOccurrences(of: "{version}", with: String(proposal.baseVersion)))
         .font(.footnote).foregroundStyle(.secondary)
       if store.noteEditDraftAvailable, !proposal.currentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        Button("Draft update for current version") {
+        Button(language.text(.iosDraftUpdateCurrent)) {
           let source = SourceReference(recordID: proposal.recordId, version: proposal.currentVersion,
             quote: proposal.currentText, purpose: "reference", coordinate: "original_text")
           do {
@@ -1286,11 +1289,11 @@ struct LiveNoteEditReview: View {
         saving = true
         Task { await save(proposal) }
       } label: {
-        Text(saving ? "Saving…" : "Save note version").inverseFilledLabel()
+        Text(language.text(saving ? .notesSaving : .notesSaveVersion)).inverseFilledLabel()
       }.buttonStyle(.borderedProminent).tint(liveGreen).controlSize(.large).disabled(saving)
         .accessibilityIdentifier("save-note-update-version")
     } else {
-      Text("The current version already has these words.").font(.footnote).foregroundStyle(.secondary)
+      Text(language.text(.iosVersionAlreadyHasWords)).font(.footnote).foregroundStyle(.secondary)
     }
   }
 
@@ -1329,6 +1332,7 @@ struct LiveAssetView: View {
   @Environment(\.recordPhotoLoader) private var recordPhotoLoader
   @State private var previewFailed = false
   @State private var reloadToken = 0
+  @Environment(\.interfaceLanguage) private var language
   @State private var url: URL?
   @State private var player: AVPlayer?
   @State private var error: String?
@@ -1340,13 +1344,13 @@ struct LiveAssetView: View {
   private var readyPlayer: AVPlayer? { activeRequest == requestKey ? player : nil }
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      Label(asset.filename ?? "Original attachment", systemImage: "paperclip")
+      Label(asset.filename ?? language.text(.iosAttachOriginalFile), systemImage: "paperclip")
         .font(.subheadline).lineLimit(2)
       if showsImagePreview, asset.mimeType?.lowercased().hasPrefix("image/") == true {
         LiveImagePreview(client: client, identity: identity, asset: asset, height: 440, adaptive: true, opensViewer: true,
           reloadToken: reloadToken, onFailure: { previewFailed = true })
         if previewFailed {
-          WorkspaceRetryControl(title: "Reload image") { previewFailed = false; reloadToken += 1 }
+          WorkspaceRetryControl(title: language.text(.iosReloadImage)) { previewFailed = false; reloadToken += 1 }
         }
       } else if asset.mimeType?.hasPrefix("video/") == true {
         ZStack {
@@ -1354,7 +1358,7 @@ struct LiveAssetView: View {
           if let player = readyPlayer {
             VideoPlayer(player: player).transition(.opacity)
           } else {
-            Label("Original video", systemImage: "play.rectangle").foregroundStyle(.secondary)
+            Label(language.text(.iosAttachOriginalVideo), systemImage: "play.rectangle").foregroundStyle(.secondary)
           }
         }.frame(height: 220).clipShape(RoundedRectangle(cornerRadius: 12))
           .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: readyPlayer != nil)
@@ -1363,15 +1367,15 @@ struct LiveAssetView: View {
       }
       if let url = readyURL {
         ShareLink(item: url) {
-          Label("Open or export original", systemImage: "square.and.arrow.up").frame(minHeight: 44)
+          Label(language.text(.iosOpenExportOriginal), systemImage: "square.and.arrow.up").frame(minHeight: 44)
         }
       } else if activeRequest == requestKey, loading {
-        ProgressView().frame(minHeight: 44).accessibilityLabel("Preparing original")
+        ProgressView().frame(minHeight: 44).accessibilityLabel(language.text(.iosPreparingOriginal))
       } else if activeRequest == requestKey, error != nil {
-        WorkspaceRetryControl(title: "Reload attachment", action: startLoad)
+        WorkspaceRetryControl(title: language.text(.iosReloadAttachment), action: startLoad)
       } else {
         Button(action: startLoad) {
-          Label("Load original", systemImage: "arrow.down.circle").frame(minHeight: 44)
+          Label(language.text(.iosLoadOriginal), systemImage: "arrow.down.circle").frame(minHeight: 44)
         }
       }
     }
@@ -1434,7 +1438,7 @@ struct LiveAssetView: View {
       }
     } catch {
       if !Task.isCancelled, activeRequest == requested {
-        self.error = "Your original is unchanged. Check your connection and try again."
+        self.error = language.text(.iosOriginalUnchanged)
       }
     }
   }
@@ -1468,6 +1472,7 @@ struct LiveRecordEditor: View {
   @State private var sourceMode = false
   @State private var editorControl = WritingEditorControl()
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   init(store: WorkspaceStore, record: ServiceRecord) {
     self.store = store; self.record = record
     _owner = State(initialValue: store.identity)
@@ -1492,7 +1497,7 @@ struct LiveRecordEditor: View {
           LocalVoicePlayer(store: store, media: media).padding(.horizontal, 20)
         } else {
           ChatAudioPlayer(client: store.client, asset: audio, owner: owner,
-            durationHint: base.meta?.audioDurationSeconds, style: .note).padding(.horizontal, 20)
+            durationHint: base.meta?.audioDurationSeconds, style: .note).frame(height: 58).padding(.horizontal, 20)
         }
       }
       if attachments.count > 1 || !base.hasOriginalAudio || !addedMedia.isEmpty {
@@ -1503,12 +1508,12 @@ struct LiveRecordEditor: View {
             .frame(width: 78, height: 60)
             .accessibilityIdentifier("record-edit-photo-" + photo.id)
             .overlay(alignment: .topTrailing) {
-              RecordAttachmentRemove(label: "Remove photo \(index + 1)") { removedPhotos.insert(photo.id) }
+              RecordAttachmentRemove(label: language.text(.iosRemovePhotoNumber).replacingOccurrences(of: "{number}", with: String(index + 1))) { removedPhotos.insert(photo.id) }
                 .disabled(saving || importing)
             }
         }
         ForEach(attachments.filter { !$0.isImage && $0.id != attachments.first(where: { $0.mimeType?.hasPrefix("audio/") == true })?.id }) { asset in
-          RecordAttachmentName(filename: asset.filename ?? "Original attachment",
+          RecordAttachmentName(filename: asset.filename ?? language.text(.iosAttachOriginalFile),
             kind: asset.mimeType?.hasPrefix("video/") == true ? "video" : "file")
         }
         ForEach(addedMedia) { media in
@@ -1520,7 +1525,7 @@ struct LiveRecordEditor: View {
               RecordAttachmentName(filename: media.filename, kind: media.kind)
             }
           }.overlay(alignment: .topTrailing) {
-            RecordAttachmentRemove(label: "Remove \(media.filename)") {
+            RecordAttachmentRemove(label: language.text(.iosRemoveNamed).replacingOccurrences(of: "{name}", with: media.filename)) {
               addedMedia.removeAll { $0.id == media.id }
               Task { await store.releaseEditAttachments([media], owner: owner) }
             }.disabled(saving || importing)
@@ -1533,7 +1538,7 @@ struct LiveRecordEditor: View {
 
   private func writingContent(height: CGFloat) -> some View {
     MarkdownEditor(text: $draft, focused: $focused, sourceMode: sourceMode, control: editorControl, tagTint: liveVoiceTint,
-      accessibilityName: "Edit original record", accessibilityID: "record-edit-draft")
+      accessibilityName: language.text(.iosEditOriginalRecord), accessibilityID: "record-edit-draft")
       .padding(.horizontal, 4)
       .frame(height: max(88, height - 16))
       .padding(.horizontal, 20).padding(.vertical, 8)
@@ -1547,7 +1552,7 @@ struct LiveRecordEditor: View {
       let failed = await load()
       guard !Task.isCancelled, isCurrent else { return }
       importing = false; focused = true
-      if failed > 0 { importError = failed == 1 ? "An attachment couldn’t be added." : "\(failed) attachments couldn’t be added." }
+      if failed > 0 { importError = failed == 1 ? language.text(.iosAttachmentAddFailedOne) : language.text(.iosAttachmentAddFailedMany).replacingOccurrences(of: "{count}", with: String(failed)) }
     }
   }
 
@@ -1582,7 +1587,7 @@ struct LiveRecordEditor: View {
           .accessibilityIdentifier("record-edit-error")
       }
       if failure != nil {
-        Button(loadingLatest ? "Loading latest version…" : "Compare latest version") {
+        Button(language.text(loadingLatest ? .iosLoadingLatestVersion : .iosCompareLatestVersion)) {
           guard isCurrent, let client = store.client else { return }
           loadingLatest = true
           Task {
@@ -1592,7 +1597,7 @@ struct LiveRecordEditor: View {
               guard isCurrent else { return }
               latest = loaded; comparing = true
             } catch {
-              if isCurrent { failure = "The latest version couldn’t load. Your draft is still here." }
+              if isCurrent { failure = language.text(.iosLatestLoadFailed) }
             }
           }
         }.font(.footnote).frame(minHeight: 44).disabled(loadingLatest || saving || importing)
@@ -1606,26 +1611,26 @@ struct LiveRecordEditor: View {
         writingContent(height: height)
       } toolbar: {
         attachmentRail
-        if importing { ProgressView("Preparing attachments…").font(.footnote).padding(.horizontal, 20).padding(.top, 6) }
+        if importing { ProgressView(language.text(.iosPreparingAttachments)).font(.footnote).padding(.horizontal, 20).padding(.top, 6) }
         if let importError { Text(importError).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.top, 6) }
         editStatus
         RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
-          RecordAttachmentTool(symbol: "photo", label: "Insert image", identifier: "record-insert-image") {
+          RecordAttachmentTool(symbol: "photo", label: language.text(.iosInsertImage), identifier: "record-insert-image") {
             focused = false; choosePhoto = true
           }.disabled(!canAppend || remainingPhotos == 0)
-          RecordAttachmentTool(symbol: "paperclip", label: "Insert file", identifier: "record-attach") {
+          RecordAttachmentTool(symbol: "paperclip", label: language.text(.iosInsertFile), identifier: "record-attach") {
             focused = false; chooseFile = true
           }.disabled(!canAppend || remainingAttachments == 0)
           if base.version == 0 {
-            Text("On this device").font(.caption).foregroundStyle(.secondary).padding(.leading, 8)
-              .accessibilityHint("More attachments can be added after this record syncs.")
+            Text(language.text(.notesOnThisDevice)).font(.caption).foregroundStyle(.secondary).padding(.leading, 8)
+              .accessibilityHint(language.text(.iosMoreAttachmentsAfterSync))
           }
         }.disabled(saving || importing)
       }
-      .navigationTitle("Edit record").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(language.text(.iosCardEditRecord)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel") { if changed || importing { confirmDiscard = true } else { closeEditor() } }
+            Button(language.text(.iosCancel)) { if changed || importing { confirmDiscard = true } else { closeEditor() } }
               .disabled(saving)
           }
           ToolbarItem(placement: .confirmationAction) {
@@ -1634,34 +1639,34 @@ struct LiveRecordEditor: View {
               Task {
                 if await store.edit(record: base, text: draft, removingImages: removedPhotos,
                   addingMedia: addedMedia, requestID: requestID, sessionID: editorSession) { closeEditor() }
-                else { failure = store.error ?? "This version wasn’t saved. Your draft is still here." }
+                else { failure = store.error ?? language.text(.iosVersionSaveFailed) }
                 saving = false
               }
             } label: {
-              if saving { ProgressView().tint(Color(.systemBackground)) } else { Text("Save").inverseFilledLabel() }
+              if saving { ProgressView().tint(Color(.systemBackground)) } else { Text(language.text(.iosSave)).inverseFilledLabel() }
             }.disabled(!isCurrent || saving || importing || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty || !addedMedia.isEmpty))
               .buttonStyle(.borderedProminent).tint(liveGreen)
               .accessibilityIdentifier("record-edit-save")
           }
-        }.alert("Discard your changes?", isPresented: $confirmDiscard) {
-          Button("Discard changes", role: .destructive, action: closeEditor)
-          Button("Keep editing", role: .cancel) {}
+        }.alert(language.text(.iosDiscardChangesTitle), isPresented: $confirmDiscard) {
+          Button(language.text(.iosDiscardChanges), role: .destructive, action: closeEditor)
+          Button(language.text(.iosKeepEditing), role: .cancel) {}
         } message: {
-          Text("Your edits to this record will not be saved.")
+          Text(language.text(.iosEditsNotSaved))
         }.sheet(isPresented: $comparing) {
           if let latest {
             NavigationStack {
               ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                  Text("Latest · version \(latest.version)").font(.headline)
+                  Text(language.text(.iosLatestVersion).replacingOccurrences(of: "{version}", with: String(latest.version))).font(.headline)
                   Text(latest.text).textSelection(.enabled)
                   RecordPhotoGroup(client: store.client, identity: owner, assets: (latest.assets ?? []).filter(\.isImage),
                     recordID: latest.id)
                   Divider()
-                  Text("Your draft").font(.headline)
+                  Text(language.text(.agentYourDraft)).font(.headline)
                   Text(draft).textSelection(.enabled)
                   if store.pendingTextEditNeedsComparison(base) {
-                    Button("Sync my edits after this version") {
+                    Button(language.text(.iosSyncEditsAfter)) {
                       saving = true
                       Task {
                         let saved = await store.rebasePendingText(base, after: latest, text: draft,
@@ -1669,11 +1674,11 @@ struct LiveRecordEditor: View {
                         saving = false
                         comparing = false
                         if saved { dismiss() }
-                        else { failure = store.error ?? "Your changes couldn’t be saved." }
+                        else { failure = store.error ?? language.text(.iosChangesNotSaved) }
                       }
                     }.buttonStyle(.borderedProminent).disabled(saving || !isCurrent)
                   } else {
-                    Button("Use my draft for the next version") {
+                    Button(language.text(.iosUseDraftNextVersion)) {
                       let selected = (base.assets ?? []).filter { removedPhotos.contains($0.id) }
                       removedPhotos = Set((latest.assets ?? []).filter { photo in
                         photo.isImage && selected.contains { $0.id == photo.id || (base.version == 0 && $0.representsSameUpload(as: photo)) }
@@ -1681,11 +1686,11 @@ struct LiveRecordEditor: View {
                       base = latest; failure = nil; comparing = false
                     }.buttonStyle(.borderedProminent)
                   }
-                  Text("Review the latest version before saving. It will stay in your history.")
+                  Text(language.text(.iosReviewLatestBeforeSaving))
                     .font(.footnote).foregroundStyle(.secondary)
                 }.padding(20)
-              }.navigationTitle("Compare versions").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Back") { comparing = false } } }
+              }.navigationTitle(language.text(.iosCompareVersions)).navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(language.text(.libraryBack)) { comparing = false } } }
             }
           }
         }
@@ -1732,7 +1737,7 @@ struct LiveRecordEditor: View {
         .interactiveDismissDisabled(changed || saving || importing)
         .task {
           if store.pendingTextEditNeedsComparison(base) {
-            failure = "This note changed on another device. Compare the latest version before syncing your edits."
+            failure = language.text(.iosNoteChangedElsewhere)
           }
           // Focus requested while the sheet is still being presented is dropped,
           // because the editor is not in a window yet.
@@ -1748,6 +1753,7 @@ private struct CapturePlaceSheet: View {
   let choose: (SelectedCapturePlace?, String?, CapturePlace?) -> Void
   let locate: () -> Void
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   @State private var query = ""
   @State private var remote: [SelectedCapturePlace] = []
   @State private var completed = ""
@@ -1765,14 +1771,14 @@ private struct CapturePlaceSheet: View {
     NavigationStack {
       List {
         Section {
-          TextField("Place name or address", text: $query)
+          TextField(language.text(.desktopPlaceNameAddress), text: $query)
             .focused($focused).autocorrectionDisabled().textContentType(.location)
           if term.isEmpty {
-            Button { dismiss(); locate() } label: { Label("Use current location", systemImage: "location") }
+            Button { dismiss(); locate() } label: { Label(language.text(.desktopUseCurrentLocation), systemImage: "location") }
           }
         }
         if !local.isEmpty {
-          Section("Recent places") {
+          Section(language.text(.iosRecentPlaces)) {
             ForEach(local, id: \.recentPlaceID) { context in
               Button {
                 choose(context.selectedPlace, context.placeText, context.place)
@@ -1782,7 +1788,7 @@ private struct CapturePlaceSheet: View {
           }
         }
         if !additional.isEmpty {
-          Section("Places") {
+          Section(language.text(.navPlaces)) {
             ForEach(additional.prefix(6)) { place in
               Button { choose(place, nil, nil); dismiss() } label: { placeLabel(place.label, place.detail) }
             }
@@ -1790,20 +1796,20 @@ private struct CapturePlaceSheet: View {
         }
         if !term.isEmpty {
           Section {
-            if canSearch && searching { ProgressView("Searching places…") }
+            if canSearch && searching { ProgressView(language.text(.desktopSearchingPlaces)) }
             else if canSearch && completed == term && additional.isEmpty && local.isEmpty {
-              Text(unavailable ? "Online search unavailable." : "No matching places.").foregroundStyle(.secondary)
+              Text(language.text(unavailable ? .iosOnlineSearchUnavailable : .iosPlacesNoMatches)).foregroundStyle(.secondary)
             }
-            Button("Add as text") { choose(nil, term, nil); dismiss() }.disabled(term.utf16.count > 180)
+            Button(language.text(.desktopAddAsText)) { choose(nil, term, nil); dismiss() }.disabled(term.utf16.count > 180)
           } footer: {
             if store.config?.capabilities.notePlaces == true {
-              Text("Place search uses OpenStreetMap and Wikidata.")
+              Text(language.text(.iosPlaceSearchCredit))
             }
           }
         }
       }
-      .navigationTitle("Add location").navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+      .navigationTitle(language.text(.desktopAddLocation)).navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .cancellationAction) { Button(language.text(.iosCancel)) { dismiss() } } }
       .onAppear { focused = true }
       .task(id: term) { await lookup(term) }
     }

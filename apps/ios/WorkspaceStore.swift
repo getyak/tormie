@@ -394,8 +394,9 @@ private struct SavedVoiceTextKey: Hashable {
           run.kind == "conversation", let time = run.updatedAt else { return }
     let key = thread + "/" + agent
     if let existing = contextLabels[key], existing.time > time { return }
-    if let label = run.metrics?.label(status: run.status) { contextLabels[key] = (time, label) }
-    else if run.status == "complete" { contextLabels[key] = (time, "Context usage unavailable") }
+    let language = InterfaceLanguage.resolve(UserDefaults.standard.string(forKey: "tormie.interface.v1." + (identity?.storageKey ?? "")) ?? "system")
+    if let label = run.metrics?.label(status: run.status, language: language) { contextLabels[key] = (time, label) }
+    else if run.status == "complete" { contextLabels[key] = (time, language.text(.iosContextUnavailable)) }
   }
   var conversationActiveRuns: Set<String> { activeRuns.filter { runBelongsToSelection($0) } }
   var conversationReplyOrder: [String] { replyOrder.filter { runBelongsToSelection($0) } }

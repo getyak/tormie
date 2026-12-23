@@ -305,7 +305,7 @@ struct LiveMessageComposer: View {
     }
   }
   private var attachmentPanel: some View {
-    NativeAttachmentPanel(title: canSendMessageOnly ? "Message actions" : "Add to message", textTitle: "Message",
+    NativeAttachmentPanel(title: language.text(canSendMessageOnly ? .iosMessageActions : .iosAddToMessage), textTitle: language.text(.iosAttachMessage),
       disabled: busy || store.chatMedia.count >= ChatMediaStore.maximumItems,
       photos: { attachmentDestination = .photos; attachments = false },
       files: { attachmentDestination = .files; attachments = false },

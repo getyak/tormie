@@ -23,6 +23,7 @@ struct ChatAttachmentPicker: View {
   @State private var work: Task<Void, Never>?
   @State private var activeRequest: UUID?
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.interfaceLanguage) private var language
   private var allowed: Bool { authorization == .authorized || authorization == .limited }
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -30,29 +31,29 @@ struct ChatAttachmentPicker: View {
       if let voice {
         Grid(horizontalSpacing: 8, verticalSpacing: 8) {
           GridRow {
-            action("Photos", symbol: "photo", perform: photos)
-            action("Files", symbol: "folder", perform: files)
+            action(language.text(.iosAttachPhotos), symbol: "photo", perform: photos)
+            action(language.text(.iosAttachFiles), symbol: "folder", perform: files)
           }
           GridRow {
             action(textTitle, symbol: "text.cursor", perform: text)
-            action("Voice", symbol: "mic", label: "Record a voice message", identifier: "chat-voice-fallback", perform: voice)
+            action(language.text(.iosAttachVoice), symbol: "mic", label: language.text(.iosChatVoiceMessage), identifier: "chat-voice-fallback", perform: voice)
           }
         }
       } else {
         HStack(spacing: 8) {
-          action("Photos", symbol: "photo", perform: photos)
-          action("Files", symbol: "folder", perform: files)
+          action(language.text(.iosAttachPhotos), symbol: "photo", perform: photos)
+          action(language.text(.iosAttachFiles), symbol: "folder", perform: files)
           action(textTitle, symbol: "text.cursor", perform: text)
         }
       }
       if allowed, !recent.isEmpty {
-        Text("Recent photos").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+        Text(language.text(.iosRecentPhotos)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
         ScrollView(.horizontal) {
           HStack(spacing: 8) {
             ForEach(recent, id: \.localIdentifier) { asset in
               Button { work = Task { await choose(asset) } } label: { RecentPhotoThumbnail(asset: asset) }
                 .buttonStyle(TormiePressStyle()).disabled(disabled || loading)
-                .accessibilityLabel("Attach recent photo" + (asset.creationDate.map { ", " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "")).accessibilityHint(isNote ? "Adds this original to a note" : "Adds this original to your unsent message")
+                .accessibilityLabel(language.text(.iosAttachRecentPhoto) + (asset.creationDate.map { ", " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "")).accessibilityHint(language.text(isNote ? .iosRecentPhotoNoteHint : .iosRecentPhotoMessageHint))
             }
           }
         }.scrollIndicators(.hidden).frame(height: 76).accessibilityIdentifier("chat-recent-photos")
@@ -60,28 +61,28 @@ struct ChatAttachmentPicker: View {
         if authorization == .notDetermined, !requestsPhotoAccessOnOpen {
           Button {
             Task { authorization = await PHPhotoLibrary.requestAuthorization(for: .readWrite); refresh() }
-          } label: { Label("Show recent photos", systemImage: "photo.on.rectangle").font(.footnote).frame(minHeight: 44) }
+          } label: { Label(language.text(.iosShowRecentPhotos), systemImage: "photo.on.rectangle").font(.footnote).frame(minHeight: 44) }
             .disabled(disabled || loading).accessibilityIdentifier("chat-enable-recent-photos")
         } else if authorization == .denied || authorization == .restricted {
           // A refused user needs the way out, not a hint that repeats what they just declined.
-          Text("Recent photos are off. Turn on Photos access in Settings to see them here.")
+          Text(language.text(.iosRecentPhotosOff))
             .font(.caption).foregroundStyle(.secondary)
           Button {
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-          } label: { Label("Open Settings", systemImage: "gearshape").font(.footnote).frame(minHeight: 44) }
+          } label: { Label(language.text(.navOpen), systemImage: "gearshape").font(.footnote).frame(minHeight: 44) }
             .disabled(disabled || loading).accessibilityIdentifier("chat-open-photo-settings")
         } else if authorization != .notDetermined {
-          Text("Use Photos to choose from your library.").font(.caption).foregroundStyle(.secondary)
+          Text(language.text(.iosUsePhotosLibrary)).font(.caption).foregroundStyle(.secondary)
         }
       } else {
-        Text(authorization == .limited ? "Your shared photos will appear here." : "No recent photos yet.")
+        Text(language.text(authorization == .limited ? .iosSharedPhotosHere : .iosNoRecentPhotos))
           .font(.caption).foregroundStyle(.secondary)
       }
       if loading {
         HStack {
-          ProgressView("Preparing photo…").font(.caption)
+          ProgressView(language.text(.iosPreparingPhoto)).font(.caption)
           Spacer()
-          Button("Cancel") { activeRequest = nil; work?.cancel(); loading = false; onPreparing(false) }
+          Button(language.text(.iosCancel)) { activeRequest = nil; work?.cancel(); loading = false; onPreparing(false) }
             .font(.footnote).frame(minHeight: 44)
         }
       }
@@ -138,7 +139,7 @@ struct ChatAttachmentPicker: View {
       await selectRecent(file, UTType(resource.uniformTypeIdentifier)?.preferredMIMEType ?? "image/jpeg")
     } catch {
       if activeRequest == attempt, !Task.isCancelled {
-        failure = "This photo couldn’t be opened. Try Photos, or choose an original smaller than 30 MB."
+        failure = language.text(.iosPhotoOpenFailed)
       }
     }
   }
@@ -197,11 +198,11 @@ struct NativeAttachmentPanel: View {
             }.accessibilityIdentifier("chat-saved-recording")
           }
           if let sendMessageOnly {
-            Button(action: sendMessageOnly) { Label("Send without Notes", systemImage: "bubble.left")
+            Button(action: sendMessageOnly) { Label(language.text(.chatOnly), systemImage: "bubble.left")
               .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
               .background(.background.opacity(0.85), in: RoundedRectangle(cornerRadius: 14)) }
               .buttonStyle(TormiePressStyle()).disabled(disabled)
-              .accessibilityHint("Uses only this message for this reply.")
+              .accessibilityHint(language.text(.iosMessageOnlyHint))
               .accessibilityIdentifier("chat-send-message-only")
           }
           // No headline: it only repeated the buttons directly beneath it.
@@ -216,7 +217,7 @@ struct NativeAttachmentPanel: View {
           }
         }.padding(20)
       }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button(language.text(.iosDone)) { dismiss() } } }
     }.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(voice == nil ? 310 : 340), .large])
       .presentationDragIndicator(.visible)
       .presentationBackground(canvas)

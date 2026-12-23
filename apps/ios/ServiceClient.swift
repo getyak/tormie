@@ -750,21 +750,21 @@ struct ChatContextMetrics: Decodable, Sendable {
   var retainedTurns: Int?
   var pagedReadResults: Int?
 
-  func label(status: String) -> String? {
-    if contextRecoveryFailed == true && status == "failed" { return "History compression interrupted" }
-    if contextCompacting == true && status == "running" { return "Condensing history…" }
+  func label(status: String, language: InterfaceLanguage = .english) -> String? {
+    if contextRecoveryFailed == true && status == "failed" { return language.text(.iosContextCompressionInterrupted) }
+    if contextCompacting == true && status == "running" { return language.text(.iosContextCondensing) }
     var parts: [String] = []
     if let used = lastInputTokens, used > 0, let limit = contextInputLimit, limit > 0 {
       let percent = min(100, Int((100 * Double(used) / Double(limit)).rounded()))
-      parts.append("Last input " + (percent == 0 ? "<1" : String(percent)) + "%")
-      if Double(used) >= Double(limit) * 0.9 { parts.append("Near input limit") }
+      parts.append(language.text(.chatLastInput).replacingOccurrences(of: "{percent}", with: percent == 0 ? "<1" : String(percent)))
+      if Double(used) >= Double(limit) * 0.9 { parts.append(language.text(.iosContextNearLimit)) }
     }
     if historyCompacted == true || (contextReductions ?? 0) > 0 || (summarizedMessages ?? 0) > 0 {
-      parts.append("History condensed")
+      parts.append(language.text(.iosContextHistoryCondensed))
     }
-    if let omitted = historyOmitted, omitted > 0 { parts.append("\(omitted) omitted") }
-    if (pagedReadResults ?? 0) > 0 { parts.append("Earlier results paged out") }
-    if parts.isEmpty, let retainedTurns, retainedTurns > 0 { return "Context usage unavailable" }
+    if let omitted = historyOmitted, omitted > 0 { parts.append(language.text(.iosContextOmitted).replacingOccurrences(of: "{count}", with: String(omitted))) }
+    if (pagedReadResults ?? 0) > 0 { parts.append(language.text(.iosContextPagedOut)) }
+    if parts.isEmpty, let retainedTurns, retainedTurns > 0 { return language.text(.iosContextUnavailable) }
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
   }
 }
