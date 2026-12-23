@@ -4686,6 +4686,18 @@ enum InterfaceMessage: CaseIterable {
   case workspaceFindRecoveredOriginal
   case workspaceAudioStaysInTab
   case workspaceTrySendingAgain
+  case transcriptLoadingSuggestion
+  case transcriptCheckingEdits
+  case transcriptUpdated
+  case transcriptKept
+  case transcriptChangedOrCheckFailed
+  case transcriptCheckLatestEdits
+  case transcriptAlreadyMatches
+  case transcriptAccept
+  case transcriptKeepCurrent
+  case transcriptEnded
+  case transcriptAiConsent
+  case transcriptUnconfirmed
 
   var values: [String] {
     switch self {
@@ -9375,6 +9387,18 @@ enum InterfaceMessage: CaseIterable {
     case .workspaceFindRecoveredOriginal: return ["Find this original later in Account → Recover unsaved uploads, or save it as a note now.","之后可在「账号 → 恢复未保存的上传」中找到此原文，或现在就将其保存为笔记。","之後可在「帳號 → 復原未儲存的上傳」中找到此原文，或立即將其儲存為筆記。","この元データは後で「アカウント → 未保存のアップロードを復元」から見つけられます。または今すぐノートとして保存してください。"]
     case .workspaceAudioStaysInTab: return ["Original audio stays in this tab.","原始音频保留在此标签页。","原始音訊保留在此分頁。","元の音声はこのタブに残っています。"]
     case .workspaceTrySendingAgain: return ["Try sending again","重试发送","重試傳送","再送信"]
+    case .transcriptLoadingSuggestion: return ["Loading suggestion…","正在加载建议…","正在載入建議…","提案を読み込み中…"]
+    case .transcriptCheckingEdits: return ["Checking your latest edits…","正在检查最新修改…","正在檢查最新修改…","最新の編集を確認中…"]
+    case .transcriptUpdated: return ["Transcript updated.","转写已更新。","轉錄已更新。","文字起こしを更新しました。"]
+    case .transcriptKept: return ["Saved transcript kept.","已保留原转写。","已保留原轉錄。","保存済みの文字起こしを維持しました。"]
+    case .transcriptChangedOrCheckFailed: return ["The saved text changed or the check didn’t finish.","已保存的文字有变化，或检查未完成。","已儲存的文字有變更，或檢查未完成。","保存済みのテキストが変わったか、確認が終わりませんでした。"]
+    case .transcriptCheckLatestEdits: return ["Check latest edits","检查最新修改","檢查最新修改","最新の編集を確認"]
+    case .transcriptAlreadyMatches: return ["Your saved transcript already matches.","已保存的转写与当前内容一致。","已儲存的轉錄與目前內容一致。","保存済みの文字起こしと一致しています。"]
+    case .transcriptAccept: return ["Accept","采纳","採用","採用"]
+    case .transcriptKeepCurrent: return ["Keep current","保留当前","保留目前","現在の内容を維持"]
+    case .transcriptEnded: return ["This review has ended.","此审阅已结束。","此審閱已結束。","この確認は終了しました。"]
+    case .transcriptAiConsent: return ["Enable AI processing in Settings to check your edits.","请在设置中启用 AI 处理，以检查修改。","請在設定中啟用 AI 處理，以檢查修改。","編集を確認するには設定で AI 処理を有効にしてください。"]
+    case .transcriptUnconfirmed: return ["Couldn’t confirm the result. Your recording is safe.","无法确认结果。你的录音是安全的。","無法確認結果。你的錄音是安全的。","結果を確認できませんでした。録音は安全に残っています。"]
     }
   }
 }
