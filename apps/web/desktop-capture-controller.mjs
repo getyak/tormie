@@ -1,4 +1,4 @@
-import {translator} from './interface-language.mjs';
+import {translator,activeTranslator,updateInterfaceLabels} from './interface-language.mjs';
 import {createCapturePreferences} from './capture-preferences.mjs';
 import {extractTags, normalizeTag, tagCompletion, rankTagCompletions} from './record-tags.mjs';
 import {loadEditor} from './capture-workspace.mjs';
@@ -55,7 +55,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  const inputID=importedDraft?'capture-'+importedDraft.id:host.shortcutCapture?'quick-'+host.composerID:'desktop-capture';
  const formID=importedDraft?inputID+'-form':'captureForm';
  root.inert=true;
- root.innerHTML='<section id="'+formID+'" class="capture" aria-label="Capture a note"><div data-capture-editor></div><div data-capture-link></div><div data-capture-place hidden></div><div data-capture-media></div><div class="capture-footer"><div class="capture-tools" role="group" aria-label="Note tools"></div><div class="desktop-capture-submit"><button type="button" class="capture-save" data-capture-save disabled>Save</button></div></div><div class="capture-live-words" aria-label="Live transcript" role="region" tabindex="0" data-capture-live-words hidden></div><p data-capture-status role="status"></p><p data-capture-reply-status role="status"></p></section>';
+ root.innerHTML='<section id="'+formID+'" class="capture" data-interface-label="desktop.captureNote" aria-label="'+activeTranslator()('desktop.captureNote')+'"><div data-capture-editor></div><div data-capture-link></div><div data-capture-place hidden></div><div data-capture-media></div><div class="capture-footer"><div class="capture-tools" role="group" data-interface-label="desktop.noteTools" aria-label="'+activeTranslator()('desktop.noteTools')+'"></div><div class="desktop-capture-submit"><button type="button" class="capture-save" data-capture-save disabled>Save</button></div></div><div class="capture-live-words" data-interface-label="chat.liveTranscript" aria-label="'+activeTranslator()('chat.liveTranscript')+'" role="region" tabindex="0" data-capture-live-words hidden></div><p data-capture-status role="status"></p><p data-capture-reply-status role="status"></p></section>';
  if(docked){
   const documentBody=document.createElement('div');
   documentBody.className='capture-document';
@@ -573,6 +573,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  }
  return {setLanguage(translate){
    t=translate;
+   updateInterfaceLabels(root,translate);
    if(!importedDraft)editor.setInterfaceCopy(t('capture.input'),t('capture.write'));
    updateLabel();
    if(receiptKey)status.textContent=t(receiptKey);

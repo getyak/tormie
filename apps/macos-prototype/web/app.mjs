@@ -1404,7 +1404,7 @@ function render() {
 
   reinstallPanel.observe();
   if (composing || document.querySelector('.shell')?.dataset?.sidebarDragging==='true' || document.querySelector('.workspace')?.dataset?.discussionDragging==='true') { deferredRender = true; return; }
-  if (!app.state) { $('#app').innerHTML = '<div class="loading">Opening your local workspace…</div>'; return; }
+  if (!app.state) { $('#app').innerHTML = '<div class="loading">' + localCopy().t('auth.openingLocalWorkspace') + '</div>'; return; }
   if (workspaceGate || !['local_archive', 'signed_in'].includes(app.state.account?.status)) {
     cardCitations.reset();
     const password = document.querySelector('#auth-password')?.value || '';
@@ -1415,6 +1415,7 @@ function render() {
     const panelScroll = previousLogin?.querySelector('.login-panel').scrollTop;
     const disclosure = previousLogin?.querySelector('.auth-email-disclosure');
     if (disclosure) auth.showEmail = disclosure.open;
+    document.documentElement.lang = localCopy(app.state?.localLanguage).lang;
     $('#app').innerHTML = topbar(false) + loginView(app.state.account, auth, native, workspaceGate);
     const login = $('.journal-login');
     if (login && !previousLogin) login.classList.add('arriving');
@@ -2320,9 +2321,9 @@ function resetWorkspace(account) {
 // looks finished while thousands of notes are still arriving.
 function accountStatusLabel(account) {
   if (!account || account.status !== 'signed_in') return null;
-  const loaded = Number(account.loaded || 0), total = Number(account.total || 0);
-  if (account.syncStatus === 'loading' && total > 0) return 'Loading ' + loaded.toLocaleString() + ' of ' + total.toLocaleString() + ' notes';
-  if (account.syncStatus === 'offline') return 'Offline · saved notes';
+  const {t}=localText(), loaded = Number(account.loaded || 0), total = Number(account.total || 0);
+  if (account.syncStatus === 'loading' && total > 0) return t('prefs.loadingLoadedOfTotalNotes',{loaded:loaded.toLocaleString(),total:total.toLocaleString()});
+  if (account.syncStatus === 'offline') return t('desktop.offlineSavedNotes');
   return '';
 }
 function applyAccountStatus() {

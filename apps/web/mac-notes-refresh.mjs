@@ -1,12 +1,13 @@
 import {icon} from './desktop-icons.mjs';
+import {activeTranslator} from './interface-language.mjs';
 
 const releaseDistance=72;
 const directionDistance=8;
 const problems=new Set(['cached','failed','incomplete','review','agents','delivery']);
 const labels={
- idle:'Sync notes',pulling:'Pull to sync',armed:'Release to sync',syncing:'Syncing notes…',
- cached:'Showing cached notes',failed:'Couldn’t refresh notes',incomplete:'Account sync incomplete',
- pending:'Saves pending',review:'Saves need review',agents:'Couldn’t refresh Agents',delivery:'Couldn’t check pending saves',
+ idle:'desktop.syncNotes',pulling:'desktop.pullToSync',armed:'desktop.releaseToSync',syncing:'desktop.syncingNotes',
+ cached:'desktop.showingCachedNotes',failed:'desktop.refreshNotesFailed',incomplete:'desktop.accountSyncIncomplete',
+ pending:'desktop.savesPending',review:'desktop.savesNeedReview',agents:'desktop.refreshAgentsFailed',delivery:'desktop.checkPendingSavesFailed',
 };
 
 function accountStage(account){
@@ -42,19 +43,20 @@ export function mountNotesRefresh({button,scroller,gestureRegion=scroller,indica
    (states.includes('syncing')?'syncing':states.includes('pending')?'pending':'idle');
   if(button.dataset.stage===stage)return;
   const busy=stage==='syncing',problem=problems.has(stage);
-  const label=labels[stage]+(problem?' · Retry sync':stage==='pending'?' · Sync notes':'');
+  const tr=activeTranslator();
+  const label=tr(labels[stage])+(problem?' · '+tr('desktop.retrySync'):stage==='pending'?' · '+tr('desktop.syncNotes'):'');
   button.dataset.stage=stage;
   button.toggleAttribute('data-problem',problem);
   button.setAttribute('aria-label',label);
   button.setAttribute('aria-busy',String(busy));
   button.title=label;
   button.innerHTML=icon(problem?'syncError':stage==='pending'?'clock':'refresh',16);
-  live.textContent=problem?labels[stage]:'';
+  live.textContent=problem?tr(labels[stage]):'';
  }
  function show(stage,progress=1){
   indicator.dataset.stage=stage;
   indicator.style.setProperty('--pull-progress',progress);
-  indicator.lastChild.textContent=labels[stage]||'';
+  indicator.lastChild.textContent=stage?activeTranslator()(labels[stage]):'';
  }
  function cancelPull(){
   pull=null;
@@ -80,7 +82,7 @@ export function mountNotesRefresh({button,scroller,gestureRegion=scroller,indica
    }
    if(!active())return;
    const result=await refresh();
-   if(active()&&result==='fresh')live.textContent='Notes refreshed';
+   if(active()&&result==='fresh')live.textContent=activeTranslator()('desktop.notesRefreshed');
   }catch{
    if(active())readStage='failed';
   }finally{
@@ -136,7 +138,7 @@ export function mountNotesRefresh({button,scroller,gestureRegion=scroller,indica
   window.addEventListener('blur',cancelPull,{signal});
  }
  return {
-  updateVisibility,paint,
+  updateVisibility,paint,relabel(){button.dataset.stage='';paint();},
   read(result){readStage=result==='fresh'?'idle':result;paint();},
   pending(records){queueStage=records.some(record=>record.pendingFailure)?'review':records.length?'pending':'idle';paint();},
   background(key,failed){if(failed)background.add(key);else background.delete(key);paint();},

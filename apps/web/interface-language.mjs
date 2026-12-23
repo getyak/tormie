@@ -68,6 +68,16 @@ export function saveLanguage(identity,choice){
  window.dispatchEvent(new Event('tormie-interface-change'));
 }
 
+// Update icon buttons and sections whose accessible label is a catalog key.
+export function updateInterfaceLabels(root,t){
+ for(const element of root.querySelectorAll('[data-interface-label]')){
+  const key=element.getAttribute('data-interface-label');
+  if(!key||!catalog[key])continue;
+  const text=t(key);
+  element.setAttribute('aria-label',text);
+  if(element.hasAttribute('title'))element.title=element.getAttribute('data-interface-title')?t(element.getAttribute('data-interface-title')):text;
+ }
+}
 // Bind only known product controls. Never scan text, editor descendants or note content.
 export function mountLanguage(root,host,current,signal,refreshCapture){
  const identity=host.getIdentity(),key=languageKey(identity);
@@ -117,6 +127,7 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
    element.textContent=text;
    if(element.hasAttribute('title'))element.title=text;
   }
+  updateInterfaceLabels(root,t);
   control('[data-writing-ai]','notes.ask','span');
   const search=root.querySelector('.desktop-notes-search input');
   if(search){

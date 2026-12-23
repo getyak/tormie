@@ -2,8 +2,10 @@ import {featuredPlaces} from './featured-places.mjs';
 import {icon} from './desktop-icons.mjs';
 import {capturePlaceContext,capturePlaceSelection,noteLocation,PLACE_TEXT_LIMIT,placeSearchURL} from './note-location.mjs';
 import {recentPlaces,createPlaceSearch,placeNode} from './place-search.mjs';
+import {activeTranslator} from './interface-language.mjs';
 
 export function createCapturePlace({tools,row,id,platform,openExternal,placeRecords=()=>[],searchPlaces,request,canChange,onChange}) {
+ const tr=(key,args)=>activeTranslator()(key,args);
  const button=document.createElement('button');
  button.type='button';
  button.className='icon-button capture-location-tool';
@@ -13,7 +15,7 @@ export function createCapturePlace({tools,row,id,platform,openExternal,placeReco
  tools.append(button);
 
  row.innerHTML=`<button type="button" data-place-edit>${icon('location',14)}<span></span></button>
-  <button type="button" class="icon-button" data-place-remove aria-label="Remove location" title="Remove location">${icon('close',13)}</button>`;
+  <button type="button" class="icon-button" data-place-remove data-interface-label="desktop.removeLocation" aria-label="${tr('desktop.removeLocation')}" title="${tr('desktop.removeLocation')}">${icon('close',13)}</button>`;
  const edit=row.querySelector('[data-place-edit]');
  const label=edit.querySelector('span');
  const panel=document.createElement('section');
@@ -21,18 +23,18 @@ export function createCapturePlace({tools,row,id,platform,openExternal,placeReco
  panel.className='capture-place-picker';
  panel.popover='manual';
  panel.setAttribute('role','dialog');
- panel.setAttribute('aria-label','Choose a place');
+ panel.setAttribute('aria-label',tr('desktop.choosePlace'));
  panel.innerHTML=`<form class="capture-place-input">
-  ${icon('location',16)}<input aria-label="Place name or address" placeholder="Place name or address" maxlength="${PLACE_TEXT_LIMIT}" autocomplete="off" dir="auto" autofocus>
-  <button type="submit" disabled>Add</button></form>
-  <div id="${id}-results" class="capture-place-results" role="listbox" aria-label="Suggested places" hidden></div>
+  ${icon('location',16)}<input aria-label="${tr('desktop.placeNameAddress')}" placeholder="${tr('desktop.placeNameAddress')}" maxlength="${PLACE_TEXT_LIMIT}" autocomplete="off" dir="auto" autofocus>
+  <button type="submit" disabled>${tr('desktop.addPlace')}</button></form>
+  <div id="${id}-results" class="capture-place-results" role="listbox" aria-label="${tr('desktop.suggestedPlaces')}" hidden></div>
   <p role="status" data-place-search-status hidden></p>
   <div class="capture-place-options">
-   <button type="button" data-use-current>${icon('currentLocation',15)}<span>Use current location</span></button>
-   <button type="button" data-place-map hidden>Look up in Maps ${icon('open',14)}</button>
+   <button type="button" data-use-current>${icon('currentLocation',15)}<span>${tr('desktop.useCurrentLocation')}</span></button>
+   <button type="button" data-place-map hidden>${tr('desktop.lookUpInMaps')} ${icon('open',14)}</button>
   </div>
   <p role="status" data-place-feedback hidden></p>
-  <p data-place-search-credit hidden>Place data from © OpenStreetMap and Wikidata.</p>`;
+  <p data-place-search-credit hidden>${tr('desktop.placeCredit')}</p>`;
  tools.after(panel);
  const form=panel.querySelector('form');
  const input=form.querySelector('input');
@@ -65,10 +67,10 @@ export function createCapturePlace({tools,row,id,platform,openExternal,placeReco
    drawResults(result.places||[]);
    if(highlighted)highlight(candidates.findIndex(place=>place.id===highlighted));
    searchMessage(result.discovery_unavailable||result.discovery_available===false
-    ? candidates.length?'':'Online search unavailable. Add as text instead.'
-    : candidates.length?'':'No matching places.');
+    ? candidates.length?'':tr('desktop.onlineSearchUnavailable')
+    : candidates.length?'':tr('desktop.noMatchingPlaces'));
   },
-  onFailure() { searchMessage(candidates.length?'':'Online search unavailable. Add as text instead.'); },
+  onFailure() { searchMessage(candidates.length?'':tr('desktop.onlineSearchUnavailable')); },
  });
 
  function set(value) {
@@ -77,8 +79,8 @@ export function createCapturePlace({tools,row,id,platform,openExternal,placeReco
   row.hidden=!location;
   label.textContent=location?.label||'';
   edit.title=[location?.label,location?.detail].filter(Boolean).join(' · ');
-  edit.setAttribute('aria-label',location?'Change location, '+location.label:'Change location');
-  button.title=location?'Change location':'Add location';
+  edit.setAttribute('aria-label',location?tr('desktop.changeLocation')+', '+location.label:tr('desktop.changeLocation'));
+  button.title=location?tr('desktop.changeLocation'):tr('desktop.addLocation');
   button.setAttribute('aria-label',button.title);
   button.toggleAttribute('data-place-selected',!!location);
  }
@@ -170,13 +172,13 @@ export function createCapturePlace({tools,row,id,platform,openExternal,placeReco
   const length=[...q].length;
   if(!lookup||!searchPlaces()||composing||!placeSearchURL(q)||length<2||length>120)return;
   if(recent.some(place=>place.rank===0))return;
-  if(!local.length)searchMessage('Searching places…');
+  if(!local.length)searchMessage(tr('desktop.searchingPlaces'));
   search.run(new URLSearchParams({q,discover:'1'}));
  }
  function retire() {
   fixRequest=null;
   locate.removeAttribute('aria-busy');
-  locate.querySelector('span').textContent='Use current location';
+  locate.querySelector('span').textContent=tr('desktop.useCurrentLocation');
  }
  function close(restoreFocus=false) {
   if (!isOpen()) return;
@@ -198,7 +200,7 @@ export function createCapturePlace({tools,row,id,platform,openExternal,placeReco
    else input.removeAttribute(key);
   }
   searchCredit.hidden=!onlineSearch;
-  add.textContent=onlineSearch?'Add as text':selection?'Update':'Add';
+  add.textContent=onlineSearch?tr('desktop.addAsText'):selection?tr('desktop.updatePlace'):tr('desktop.addPlace');
   notify();
   panel.showPopover();
   queueSearch({lookup:false});
@@ -264,7 +266,7 @@ export function createCapturePlace({tools,row,id,platform,openExternal,placeReco
   const url=placeSearchURL(input.value);
   if(!url)return;
   try { await openExternal(url); }
-  catch {if(isOpen()){notify('Maps couldn’t open.');position();}}
+  catch {if(isOpen()){notify(tr('desktop.mapsCouldNotOpen'));position();}}
  };
  locate.hidden=!platform?.getLocation;
  locate.onclick=async()=>{
@@ -273,7 +275,7 @@ export function createCapturePlace({tools,row,id,platform,openExternal,placeReco
   fixRequest=pending;
   const isCurrent=()=>fixRequest===pending&&isOpen()&&canChange();
   locate.setAttribute('aria-busy','true');
-  locate.querySelector('span').textContent='Finding your location…';
+  locate.querySelector('span').textContent=tr('desktop.findingLocation');
   notify();
   try {
    const result=await platform.getLocation({isCurrent,resolvePlace:true});
@@ -287,7 +289,7 @@ export function createCapturePlace({tools,row,id,platform,openExternal,placeReco
    apply(value);
   } catch {
    if(!isCurrent())return;
-   notify('Current location unavailable. Enter a place above.');
+   notify(tr('desktop.locationUnavailable'));
    position();
   } finally {
    if(fixRequest===pending)retire();

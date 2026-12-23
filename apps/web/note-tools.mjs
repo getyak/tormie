@@ -1,4 +1,5 @@
 import {icon} from './desktop-icons.mjs';
+import {activeTranslator} from './interface-language.mjs';
 import {createCapturePlace} from './desktop-capture-place.mjs';
 import {noteFormattingTools} from './writing-editor.mjs';
 
@@ -53,7 +54,8 @@ function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionToo
    if(more.open)more.open=false;
    if(inMenu)summary.focus({preventScroll:true});
    more.toggleAttribute('data-overflow',folded);
-   summary.title=folded?'More tools':'Recording options';
+   summary.dataset.interfaceLabel=folded?'desktop.moreTools':'capture.recordingOptions';
+   summary.title=activeTranslator()(summary.dataset.interfaceLabel);
    summary.setAttribute('aria-label',summary.title);
    summary.innerHTML=folded?icon('more',18):icon('down',14);
   }
@@ -98,7 +100,8 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
  const mediaTools=document.createElement('div');
  mediaTools.className='capture-media-tools';
  mediaTools.setAttribute('role','group');
- mediaTools.setAttribute('aria-label','Media');
+ mediaTools.dataset.interfaceLabel='desktop.media';
+ mediaTools.setAttribute('aria-label',activeTranslator()('desktop.media'));
  const compactMac=host.source==='macos'&&host.shortcutCapture;
  const recordingOptions=!compactMac;
  const more=document.createElement('details');
@@ -110,7 +113,8 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
  let moreObserver,placePicker;
  formatting.className='capture-format-tools';
  formatting.setAttribute('role','group');
- formatting.setAttribute('aria-label','Formatting');
+ formatting.dataset.interfaceLabel='capture.formattingLabel';
+ formatting.setAttribute('aria-label',activeTranslator()('capture.formattingLabel'));
  if(!compactMac)tools.append(formatting,mediaTools);
  tools.addEventListener('keydown',event=>{
   if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
@@ -126,8 +130,8 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
  more.toggleAttribute('data-recording-options',recordingOptions);
  more.toggleAttribute('data-overflow',compactMac);
  more.innerHTML=recordingOptions
-  ? '<summary aria-label="Recording options" title="Recording options">'+icon('down',14)+'</summary>'
-  : '<summary aria-label="More tools" title="More tools">'+icon('more',18)+'</summary>';
+  ? '<summary data-interface-label="capture.recordingOptions" aria-label="'+activeTranslator()('capture.recordingOptions')+'" title="'+activeTranslator()('capture.recordingOptions')+'">'+icon('down',14)+'</summary>'
+  : '<summary data-interface-label="desktop.moreTools" aria-label="'+activeTranslator()('desktop.moreTools')+'" title="'+activeTranslator()('desktop.moreTools')+'">'+icon('more',18)+'</summary>';
  const panel=document.createElement('div');
  panel.className='capture-more-panel';
  panel.popover='manual';
@@ -142,10 +146,10 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
  const modes=document.createElement('button'),back=document.createElement('button');
  modes.type=back.type='button';
  modes.className='capture-options-next';
- modes.innerHTML=icon('sliders',18)+'Recording options'+icon('right',14);
+ modes.innerHTML=icon('sliders',18)+activeTranslator()('capture.recordingOptions')+icon('right',14);
  back.className='capture-options-back';
- back.innerHTML=icon('left',16)+'Recording options';
- back.setAttribute('aria-label','Back to more tools');
+ back.innerHTML=icon('left',16)+activeTranslator()('capture.recordingOptions');
+ back.setAttribute('aria-label',activeTranslator()('desktop.backToMoreTools'));
  panel.append(modes,back,captionTools);
  more.append(panel);
  if(recordingOptions)tools.append(more);
@@ -250,12 +254,16 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
  };
 }
 
+const formatLabelKeys={'Add a tag':'desktop.addTag','Bold':'capture.bold','Bulleted list':'desktop.bulletedList','Numbered list':'desktop.numberedList','Code block':'desktop.codeBlock','Markdown source':'notes.markdown'};
 export function mountNoteFormatting(formatting,getEditor,{inline=false,iconButton=false,sourceToggle=false}={}){
  const tools=sourceToggle?[...noteFormattingTools,['Markdown source','markdown','source']]:noteFormattingTools;
- for(const [label,symbol,kind] of tools){
+ const tr=activeTranslator();
+ for(const [raw,symbol,kind] of tools){
+  const key=formatLabelKeys[raw],label=key?tr(key):raw;
   const button=document.createElement('button');
   button.type='button';
   if(iconButton)button.className='icon-button';
+  if(key)button.dataset.interfaceLabel=key;
   button.setAttribute('aria-label',label);
   button.title=label;
   button.innerHTML=icon(symbol,18);
