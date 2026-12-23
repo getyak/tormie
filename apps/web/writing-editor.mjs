@@ -1,6 +1,12 @@
 import {tagSpans} from './record-tags.mjs';
 
 const capturePlaceholder = 'What’s on your mind?';
+export const noteFormattingTools = [
+  ['Add a tag', 'hash', 'tag'],
+  ['Bold', 'type', 'bold'],
+  ['Add a list', 'records', 'list'],
+  ['Markdown source', 'code', 'source']
+];
 
 function hasListContent(node) {
   return node.textContent.replace(/[\u200b\ufeff]/g, '').trim() ||
@@ -58,14 +64,45 @@ function returnAtListEnd(root, vditor, event) {
 }
 
 // One editor per account epoch. Application renders move this node, not its document.
-export function createCaptureEditor({ owner, change, save, modeChanged, authored = () => {}, inputID = 'capture', accessibilityName = 'New record', highlightTags = false }) {
+export function createCaptureEditor({
+  owner, change, save, modeChanged, authored = () => {}, inputID = 'capture',
+  accessibilityName = 'New record', sourceAccessibilityName = accessibilityName + ' Markdown source',
+  placeholder = capturePlaceholder, highlightTags = false, startInSource = false, canRenderLive = () => true, losslessSource = false, loadRuntime
+}) {
   let session, tagCatalog = [];
   const owned = current => session === current && current.key === owner()?.key && current.generation === owner()?.generation;
   const editable = current => current?.live?.vditor?.ir?.element;
+  const input = () => session?.source ? session.raw : editable(session);
+
+  // Both DOM editors can normalize a loaded document before the user types.
+  // Keep the exact source for an untouched projection, including after undo.
   function read() {
     if (!session) return null;
-    if (session.ready && !session.source) return session.live.getValue();
-    return session.raw.value;
+    const source = session.source;
+    const visible = source ? session.raw.value : session.live.getValue();
+    const projection = source ? session.rawProjection : session.liveProjection;
+    if (visible === projection?.visible) return projection.original;
+    if (!source && losslessSource && projection?.addedTerminator && visible.endsWith('\n')) {
+      return visible.slice(0, -1);
+    }
+    return visible;
+  }
+  function projectRaw(current, value) {
+    current.raw.value = value;
+    current.rawProjection = {visible:current.raw.value, original:value};
+  }
+  function projectLive(current, value, clearUndo) {
+    current.live.setValue(value, clearUndo);
+    syncEmptyLine(current);
+    const visible = current.live.getValue();
+    const addedTerminator = !value.endsWith('\n') && visible === value + '\n';
+    current.liveProjection = {visible, original:value, addedTerminator};
+    return !losslessSource || visible === value || addedTerminator;
+  }
+  function reportMode(current) {
+    const value = read();
+    const canSwitch = current.ready && (!current.source || (canRenderLive(value) && current.inexactSource !== value));
+    modeChanged(current.source, current.ready, canSwitch);
   }
   function syncEmptyLine(current) {
     const input = editable(current);
@@ -131,6 +168,7 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     syncEmptyLine(current);
     paintTags(current);
     const value = read(); current.value = value; change(value);
+    if (current.source) reportMode(current);
   }
   function selectionInfo() {
     const current=session;if(!current||!owned(current))return null;
@@ -157,46 +195,104 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     authored({...selection,inputType:current.pasted?'insertFromPaste':event?.inputType||current.inputType||'',isComposing:!!(current.composing||event?.isComposing),collapsed:selection?.collapsed??false});
     current.pasted=false;
   }
-  function activateLive(current) {
-    if (!owned(current) || current.composing || !current.initialized) return;
+  function showSource(current, source, value, clearUndo = false) {
     current.updating = true;
-    current.live.setValue(current.raw.value, true);
-    current.ready = true; current.source = false;
+    current.source = source;
+    // Rich editing of an inexact projection could rewrite untouched parts of
+    // an old note. Keep its Markdown editable in source mode in that case.
+    if (!source && !projectLive(current, value, clearUndo)) {
+      current.inexactSource = value;
+      current.source = true;
+    }
+    if (current.source) projectRaw(current, value);
+    current.raw.hidden = !current.source;
+    current.surface.hidden = current.source;
+    current.updating = false;
+    current.value = value;
+    paintTags(current);
+    reportMode(current);
+  }
+  function activateLive(current) {
+    if (!owned(current) || current.ready || current.composing || !current.initialized) return;
+    current.ready = true;
     const hadFocus = document.activeElement === current.raw;
-    current.raw.hidden = true; current.surface.hidden = false;
-    const input = editable(current); input.setAttribute('aria-label', accessibilityName); input.setAttribute('role', 'textbox'); input.setAttribute('aria-multiline', 'true');
-    input.setAttribute('aria-placeholder', capturePlaceholder);
-    syncEmptyLine(current);
+    const input = editable(current);
+    input.setAttribute('aria-label', accessibilityName);
+    input.setAttribute('role', 'textbox');
+    input.setAttribute('aria-multiline', 'true');
+    if (placeholder) input.setAttribute('aria-placeholder', placeholder);
     // Vditor can clear the editor root after its input callback on last-character
-    // deletion. Observe direct children to catch that transition without watching
-    // every glyph edit in the document.
+    // deletion. Observe direct children to catch that transition.
     current.lineObserver = new MutationObserver(() => {
       if (owned(current) && input.isConnected) syncEmptyLine(current);
     });
     current.lineObserver.observe(input, { childList: true });
-    current.updating = false; current.value = current.live.getValue(); paintTags(current); change(current.value); modeChanged(false, true);
-    if (hadFocus) input.focus({ preventScroll: true });
+    const value = read();
+    if (!startInSource && !current.keepRawInput && canRenderLive(value)) {
+      showSource(current, false, value, true);
+      change(value);
+      if (hadFocus) focus();
+    } else reportMode(current);
   }
   function dispose() {
     const previous = session; session = undefined;
     if (!previous) return;
     previous.lineObserver?.disconnect();
     if (highlightTags) globalThis.CSS?.highlights?.delete('tormie-capture-tags');
+    const liveInput = editable(previous);
+    previous.raw.value = '';
+    previous.value = '';
+    previous.rawProjection = previous.liveProjection = undefined;
     try { previous.live?.destroy(); } catch { /* Redaction must survive a third-party teardown failure. */ }
+    liveInput?.replaceChildren();
     previous.host.replaceChildren(); previous.host.remove();
+  }
+  function initializeLive(current) {
+    if (!owned(current) || current.live || typeof window.Vditor !== 'function' || !window.Lute || !window.VditorI18n) return;
+    try {
+      current.live = new window.Vditor(current.surface, {
+        mode: 'ir', value: '', lang: 'en_US', i18n: window.VditorI18n, cdn: '/vendor/vditor',
+        icon: '', toolbar: ['bold'], cache: { enable: false }, counter: { enable: false },
+        placeholder: '', height: 'auto', minHeight: 96,
+        hint: { parse: false, emoji: {}, extend: [] }, link: { isOpen: false }, image: { isPreview: false },
+        preview: { delay: 120, actions: [], hljs: { enable: false }, theme: { current: '', path: '' },
+          markdown: { autoSpace: false, fixTermTypo: false, sanitize: true, codeBlockPreview: false, mathBlockPreview: false },
+          render: { media: { enable: false } } },
+        input: () => notify(current),
+        after: () => {
+          if (!owned(current)) return;
+          // A delayed undo snapshot keeps its caret marker, but must not
+          // focus a blurred editor after the user moved to another field.
+          const undo = current.live.vditor?.undo, addCaret = undo?.addCaret;
+          if (typeof addCaret === 'function') undo.addCaret = function(editor, restoreSelection = false) {
+            return addCaret.call(this, editor, restoreSelection && editable(current)?.contains(current.host.ownerDocument.activeElement));
+          };
+          // Keep the source authoritative until its IME candidate is committed.
+          current.initialized = true; activateLive(current);
+        }
+      });
+    } catch { reportMode(current); }
   }
   function mount(slot, identity, value) {
     if (!slot) return;
     if (session && (session.key !== identity.key || session.generation !== identity.generation)) dispose();
     if (!session) {
       const host = document.createElement('div'); host.className = 'capture-editor';
-      const raw = document.createElement('textarea'); raw.id = inputID; raw.setAttribute('aria-label', accessibilityName + ' Markdown source');
-      raw.placeholder = capturePlaceholder; raw.spellcheck = true; raw.value = value;
-      const surface = document.createElement('div'); surface.className = 'capture-live';
+      const raw = document.createElement('textarea'); raw.id = inputID; raw.setAttribute('aria-label', sourceAccessibilityName);
+      raw.placeholder = placeholder; raw.spellcheck = true;
+      const surface = document.createElement('div'); surface.className = 'capture-live'; surface.hidden = true;
       host.append(raw, surface);
       const current = session = { ...identity, host, raw, surface, value, source: true, ready: false, updating: false };
+      projectRaw(current, value);
       raw.addEventListener('input', event => {notify(current);authoredInput(current,event);});
-      raw.addEventListener('compositionstart', () => { current.composing = true; });
+      if (loadRuntime) {
+        const keepRawInput = () => { if (!current.ready) current.keepRawInput = true; };
+        raw.addEventListener('beforeinput', keepRawInput);
+      }
+      raw.addEventListener('compositionstart', () => {
+        current.composing = true;
+        if (loadRuntime && !current.ready) current.keepRawInput = true;
+      });
       raw.addEventListener('compositionend', () => { current.composing = false; if (!current.ready) activateLive(current); });
       host.addEventListener('beforeinput',event=>{current.inputType=event.inputType;},true);
       host.addEventListener('paste',()=>{current.pasted=true;authored({inputType:'insertFromPaste'});},true);
@@ -230,82 +326,63 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
         }
       }, true);
       slot.replaceWith(host);
-      if (typeof window.Vditor === 'function' && window.Lute && window.VditorI18n) {
-        try {
-          current.live = new window.Vditor(surface, {
-            mode: 'ir', value, lang: 'en_US', i18n: window.VditorI18n, cdn: '/vendor/vditor',
-            icon: '', toolbar: ['bold'], cache: { enable: false }, counter: { enable: false },
-            placeholder: '', height: 'auto', minHeight: 96,
-            hint: { parse: false, emoji: {}, extend: [] }, link: { isOpen: false }, image: { isPreview: false },
-            preview: { delay: 120, actions: [], hljs: { enable: false }, theme: { current: '', path: '' },
-              markdown: { autoSpace: false, fixTermTypo: false, sanitize: true, codeBlockPreview: false, mathBlockPreview: false },
-              render: { media: { enable: false } } },
-            input: () => notify(current),
-            after: () => {
-              if (!owned(current)) return;
-              // A delayed undo snapshot keeps its caret marker, but must not
-              // focus a blurred editor after the user moved to another field.
-              const undo = current.live.vditor?.undo, addCaret = undo?.addCaret;
-              if (typeof addCaret === 'function') undo.addCaret = function(editor, restoreSelection = false) {
-                return addCaret.call(this, editor, restoreSelection && editable(current)?.contains(current.host.ownerDocument.activeElement));
-              };
-              // Keep the source authoritative until its IME candidate is committed.
-              current.initialized = true; activateLive(current);
-            }
-          });
-        } catch { surface.hidden = true; modeChanged(true, false); }
-      } else { surface.hidden = true; modeChanged(true, false); }
-    } else {
-      const current = session;
-      slot.replaceWith(current.host);
-      if (value !== current.value) {
-        current.updating = true; current.raw.value = value;
-        if (current.ready) {
-          current.live.setValue(value, value === '');
-          syncEmptyLine(current);
-        }
-        current.value = current.ready && !current.source ? current.live.getValue() : value; current.updating = false;
+      initializeLive(current);
+      if (!current.live && loadRuntime) {
+        void loadRuntime().then(() => initializeLive(current));
       }
-      const selection = current.selection;
-      if (current.hadFocus && selection?.anchor?.isConnected && selection.focus?.isConnected) {
-        if (current.hadFocus) editable(current)?.focus({ preventScroll: true });
+
+    } else {
+      slot.replaceWith(session.host);
+      setValue(value);
+      restoreFocus();
+    }
+    reportMode(session);
+  }
+  function setValue(value, clearUndo = value === '') {
+    const current = session;
+    if (!current || value === read()) return;
+    showSource(current, current.source || !canRenderLive(value), value, clearUndo);
+  }
+  function restoreFocus() {
+    const current = session;
+    if (!current) return;
+    const selection = current.selection;
+    if (current.hadFocus) {
+      focus();
+      if (current.source && current.rawSelection) {
+        const {start, end, direction} = current.rawSelection;
+        current.raw.setSelectionRange(start, end, direction);
+      } else if (!current.source && selection?.anchor?.isConnected && selection.focus?.isConnected) {
         const offset = (node, value) => Math.min(value, node.nodeType === 3 ? node.length : node.childNodes.length);
         // WebKit may retarget a range while the editor clears or reparses a block.
-        try { window.getSelection()?.setBaseAndExtent(selection.anchor, offset(selection.anchor, selection.anchorOffset), selection.focus, offset(selection.focus, selection.focusOffset)); } catch { /* Keep focus if a pending library render retired this range. */ }
-      } else if (current.hadFocus) focus();
-      if (current.scroll !== undefined && editable(current)) editable(current).parentElement.scrollTop = current.scroll;
+        try { window.getSelection()?.setBaseAndExtent(selection.anchor, offset(selection.anchor, selection.anchorOffset), selection.focus, offset(selection.focus, selection.focusOffset)); } catch { /* Keep the editor focused. */ }
+      }
     }
-    modeChanged(session.source, session.ready);
+    if (current.scroll !== undefined && editable(current)) editable(current).parentElement.scrollTop = current.scroll;
   }
   function beforeRender() {
     if (!session || !owned(session)) return;
     session.value = read(); change(session.value);
-    const input = editable(session); const selection = window.getSelection();
+    const live = editable(session); const selection = window.getSelection();
     session.hadFocus = session.host.contains(document.activeElement);
+    session.rawSelection = document.activeElement === session.raw ? {
+      start:session.raw.selectionStart, end:session.raw.selectionEnd, direction:session.raw.selectionDirection
+    } : null;
     session.selection = selection?.anchorNode && session.host.contains(selection.anchorNode) ? {
       anchor: selection.anchorNode, anchorOffset: selection.anchorOffset, focus: selection.focusNode, focusOffset: selection.focusOffset
     } : null;
-    session.scroll = input?.parentElement.scrollTop;
+    session.scroll = live?.parentElement.scrollTop;
   }
-  function focus() { if (session) (session.source ? session.raw : editable(session))?.focus({ preventScroll: true }); }
+  function focus() { input()?.focus({ preventScroll: true }); }
   function toggleSource() {
-    const current = session; if (!current?.ready || !owned(current)) return;
-    const value = read(); current.updating = true;
-    if (current.source) current.live.setValue(value);
-    else current.raw.value = value;
-    current.source = !current.source; current.raw.hidden = !current.source; current.surface.hidden = current.source;
-    syncEmptyLine(current);
-    current.updating = false; current.value = read(); paintTags(current); change(current.value); modeChanged(current.source, true); focus();
+    const current = session;
+    if (!current?.ready || !owned(current) || current.composing) return;
+    const value = read();
+    if (current.source && !canRenderLive(value)) return;
+    showSource(current, !current.source, value);
+    focus();
   }
-  function clear() {
-    if (!session) return;
-    session.updating = true; session.raw.value = '';
-    if (session.ready) {
-      session.live.setValue('', true);
-      syncEmptyLine(session);
-    }
-    session.value = ''; session.updating = false; paintTags(session);
-  }
+  function clear() { setValue('', true); }
   function replaceMention(query, token, trigger = '@') {
     const current=session,info=selectionInfo();
     if(!current||!owned(current)||current.composing)return null;
@@ -363,7 +440,7 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     notify(current); authoredInput(current,{inputType:'insertText'}); return read();
   }
   function insert(kind) {
-    const current = session; if (!current || !owned(current)) return;
+    const current = session; if (!current || !owned(current) || current.composing) return;
     focus();
     const selection = current.source ? current.raw.value.slice(current.raw.selectionStart, current.raw.selectionEnd) : current.live.getSelection();
     if (kind === 'bold' && !current.source) {
@@ -379,5 +456,5 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     else current.live.insertMD(text);
     notify(current); authoredInput(current,{inputType:'format'+kind});
   }
-  return { mount, beforeRender, read, focus, toggleSource, insert, insertText, clear, dispose, selectionInfo, setTagCatalog, replaceMention, replaceTag: (query, token) => replaceMention(query, token, '#'), contains: node => !!session?.host.contains(node) };
+  return { mount, beforeRender, restoreFocus, setValue, read, input, focus, toggleSource, insert, insertText, clear, dispose, selectionInfo, setTagCatalog, replaceMention, replaceTag: (query, token) => replaceMention(query, token, '#'), contains: node => !!session?.host.contains(node) };
 }
