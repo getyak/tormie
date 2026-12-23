@@ -17,6 +17,7 @@ struct ConnectAppsView:View {
  @State private var createdConnection:String?
  @State private var connectedApps=false
  @State private var managedPresetID:String?
+ @Environment(\.interfaceLanguage) private var language
  @Environment(\.openURL) private var openURL
  @Environment(\.dismiss) private var dismiss
  private var bound:Bool{model.isBound(owner:store.identity)}
@@ -33,7 +34,7 @@ struct ConnectAppsView:View {
       directoryHeader
       ScrollView(.horizontal){
        HStack(spacing:8){ForEach(ConnectAppCategory.allCases){item in
-        Button{category=item}label:{Text(item.label).font(.subheadline).padding(.horizontal,14).padding(.vertical,8)
+        Button{category=item}label:{Text(item.localizedLabel(language:language)).font(.subheadline).padding(.horizontal,14).padding(.vertical,8)
          .background(category == item ? liveGreen : livePaper,in:Capsule())
          .foregroundStyle(category == item ? Color(uiColor:.systemBackground) : liveInk).frame(minHeight:44).contentShape(Rectangle())}
          .buttonStyle(.plain)
@@ -45,13 +46,13 @@ struct ConnectAppsView:View {
     }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
     if let error=model.error{ConnectAppsError(message:error){Task{await model.reload()}}}
     if !query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && !matchingConnections.isEmpty {
-     Section("Your connections"){ForEach(matchingConnections){connection in
+     Section(language.text(.iosAppsYourConnections)){ForEach(matchingConnections){connection in
       NavigationLink{ConnectedAppDetail(store:store,model:model,connectionID:connection.id)}label:{ConnectedAppLabel(connection:connection)}
      }}
     }
     if let error=model.presetsError{ConnectAppsError(message:error){Task{await model.reload()}}}
     if model.loading && model.presets.isEmpty {
-     Section{ProgressView("Loading apps…")}
+     Section{ProgressView(language.text(.iosAppsLoading))}
     }else if !presets.isEmpty {
      ForEach(ConnectAppGroup.allCases){group in
       let entries=presets.filter{ConnectAppGroup(preset:$0)==group}
@@ -63,28 +64,28 @@ struct ConnectAppsView:View {
           select(preset,group:group,existing:existing)
          }.listRowInsets(EdgeInsets(top:8,leading:16,bottom:8,trailing:16))
         }
-       } header: { Text(group.label) }
+       } header: { Text(group.localizedLabel(language:language)) }
       }
      }
     }else if model.presetsError==nil && !model.loading {
-     Section{ContentUnavailableView("No matching apps",systemImage:"magnifyingglass",description:Text("Try another search or category, or add a custom connector."))}
+     Section{ContentUnavailableView(language.text(.iosAppsNoMatching),systemImage:"magnifyingglass",description:Text(language.text(.iosAppsNoMatchingHint)))}
     }
     if store.config?.capabilities.unifiedCapabilities==true {
-     Section("In Tormie") {
+     Section(language.text(.iosAppsInTormie)) {
       NavigationLink{CapabilitySettingsView(store:store,agentID:store.selectedConversationAgentID,appPresets:model.connections.compactMapPresets)}label:{
-       HStack(spacing:12){ConnectAppMark(name:"Tormie notes",presetID:"tormie-notes");VStack(alignment:.leading,spacing:4){Text("Tormie notes");Text("Choose exactly which sources an Agent can use.").font(.caption).foregroundStyle(.secondary)};Spacer();Text("Use").font(.subheadline).foregroundStyle(settingsTint)}
+       HStack(spacing:12){ConnectAppMark(name:"Tormie notes",presetID:"tormie-notes");VStack(alignment:.leading,spacing:4){Text(language.text(.iosAppsTormieNotes));Text(language.text(.iosAppsTormieNotesDetail)).font(.caption).foregroundStyle(.secondary)};Spacer();Text(language.text(.iosAppsUse)).font(.subheadline).foregroundStyle(settingsTint)}
       }.accessibilityIdentifier("connect-use-notes")
-      NavigationLink{CapabilitySettingsView(store:store,agentID:store.selectedConversationAgentID,appPresets:model.connections.compactMapPresets)}label:{HStack(spacing:12){ConnectAppMark(name:"Skills and Mac abilities",presetID:"skills");VStack(alignment:.leading,spacing:4){Text("Skills & Mac abilities");Text("Review instructions and local access separately.").font(.caption).foregroundStyle(.secondary)}}}
+      NavigationLink{CapabilitySettingsView(store:store,agentID:store.selectedConversationAgentID,appPresets:model.connections.compactMapPresets)}label:{HStack(spacing:12){ConnectAppMark(name:"Skills and Mac abilities",presetID:"skills");VStack(alignment:.leading,spacing:4){Text(language.text(.iosAppsSkillsMac));Text(language.text(.iosAppsSkillsMacDetail)).font(.caption).foregroundStyle(.secondary)}}}
      }
     }
     Section {
-     Button{if let owner=model.boundOwnerKey{sheet = .custom(owner:owner)}}label:{Label("Add custom MCP",systemImage:"plus")}.disabled(model.busy)
+     Button{if let owner=model.boundOwnerKey{sheet = .custom(owner:owner)}}label:{Label(language.text(.iosAppsAddCustomMCP),systemImage:"plus")}.disabled(model.busy)
       .accessibilityIdentifier("mcp-add")
-    }footer:{Text("Review what each app shares before connecting. You can change access for each Agent.")}
-   }else{Section{ProgressView("Checking account…")}}
+    }footer:{Text(language.text(.iosAppsFooter))}
+   }else{Section{ProgressView(language.text(.iosAppsCheckingAccount))}}
   }
-   .tint(settingsTint).navigationTitle("Connect Apps").navigationBarTitleDisplayMode(.inline).settingsDone()
-   .safeAreaInset(edge:.bottom){TormieSearchBar(prompt:"Search apps and services",query:$query,identifier:"connect-apps-search",background:notesCanvas)}
+   .tint(settingsTint).navigationTitle(language.text(.iosAppsConnectTitle)).navigationBarTitleDisplayMode(.inline).settingsDone()
+   .safeAreaInset(edge:.bottom){TormieSearchBar(prompt:language.text(.iosAppsSearch),query:$query,identifier:"connect-apps-search",background:notesCanvas)}
    .refreshable{await model.reload()}
    .navigationDestination(isPresented:$connectedApps){ConnectedAppsView(store:store,model:model,presetID:managedPresetID)}
    .navigationDestination(item:$destination){route in ConnectedAppDetail(store:store,model:model,connectionID:route.id)}
@@ -124,13 +125,13 @@ struct ConnectAppsView:View {
  }
  private var setupButton:some View {
   Button{store.requestedConnectionSetup=true;dismiss()}label:{
-   HStack(spacing:6){Text("Set up with Tormie").fixedSize(horizontal:false,vertical:true);Image(systemName:"arrow.up.right").font(.caption)}.font(.subheadline).frame(minHeight:44,alignment:.leading)
+   HStack(spacing:6){Text(language.text(.iosSetup)).fixedSize(horizontal:false,vertical:true);Image(systemName:"arrow.up.right").font(.caption)}.font(.subheadline).frame(minHeight:44,alignment:.leading)
   }.buttonStyle(.plain).foregroundStyle(settingsTint).accessibilityIdentifier("connect-setup-assistant")
  }
  private var connectedButton:some View {
   Button{managedPresetID=nil;connectedApps=true}label:{
    let count = ConnectAppsCatalog.connectedCount(model.connections)
-   Text(model.hasConnectionSnapshot && count > 0 ? "\(count) connected" : "Connections")
+   Text(model.hasConnectionSnapshot && count > 0 ? language.text(.iosAppsConnectedCount).replacingOccurrences(of:"{count}",with:String(count)) : language.text(.agentConnections))
     .font(.subheadline).monospacedDigit().padding(.horizontal, 12).padding(.vertical, 8)
     .background(liveGreen.opacity(0.09), in: Capsule())
     .frame(minHeight:44).contentShape(Rectangle())
@@ -145,7 +146,10 @@ private struct ConnectAppDirectoryRow:View {
  let busy:Bool
  var action:()->Void
  @Environment(\.dynamicTypeSize) private var textSize
- private var actionLabel:String{!existing.isEmpty ? "Manage":group == .publicSources ? "Add":"Connect"}
+ @Environment(\.interfaceLanguage) private var language
+ private var unavailable:Bool{!preset.available && existing.isEmpty}
+ private var actionLabel:String{!existing.isEmpty ? language.text(.iosAppsManage):group == .publicSources ? language.text(.iosCapabilityAdd):language.text(.iosAppsConnect)}
+ private var buttonTitle:String{unavailable ? language.text(.iosAppsUnavailable):actionLabel}
  var body:some View {
   VStack(alignment:.leading,spacing:8){
    HStack(alignment:.top,spacing:12){
@@ -158,16 +162,16 @@ private struct ConnectAppDirectoryRow:View {
     if !textSize.isAccessibilitySize{Spacer(minLength:0);actionButton}
    }
    if textSize.isAccessibilitySize{actionButton.padding(.leading,52)}
-   if !preset.available && existing.isEmpty{Text(preset.reason ?? "This service isn’t available yet.").font(.caption).foregroundStyle(.secondary).padding(.leading,52)}
+   if unavailable{Text(preset.reason ?? language.text(.iosAppsUnavailableYet)).font(.caption).foregroundStyle(.secondary).padding(.leading,52)}
   }.padding(.vertical,6).accessibilityElement(children:.contain)
  }
  private var actionButton:some View {
-  Button(action:action){Text(!preset.available && existing.isEmpty ? "Unavailable":actionLabel).font(.subheadline).fixedSize(horizontal:!textSize.isAccessibilitySize,vertical:true)
+  Button(action:action){Text(buttonTitle).font(.subheadline).fixedSize(horizontal:!textSize.isAccessibilitySize,vertical:true)
    .padding(.horizontal,12).padding(.vertical,8).background(liveGreen.opacity(0.1),in:Capsule())
    .frame(minWidth:44,minHeight:44).contentShape(Rectangle())}
    .buttonStyle(.plain).foregroundStyle(settingsTint)
-   .disabled(busy || (!preset.available && existing.isEmpty))
-   .accessibilityLabel((!preset.available && existing.isEmpty ? "Unavailable":actionLabel)+" "+preset.name)
+   .disabled(busy || unavailable)
+   .accessibilityLabel(buttonTitle+" "+preset.name)
    .accessibilityIdentifier("connect-app-"+preset.id)
  }
 }
@@ -209,14 +213,15 @@ struct ConnectAppMark:View {
 
 private struct ConnectedAppLabel:View {
  let connection:MCPConnection
+ @Environment(\.interfaceLanguage) private var language
  var body:some View {
   HStack(spacing:12){
    ConnectAppMark(name:connection.name,presetID:connection.presetId)
    VStack(alignment:.leading,spacing:4){
     Text(connection.name)
     if let email=connection.account?.email{Text(email).font(.caption).foregroundStyle(.secondary)}
-    Text(connection.statusLabel).font(.caption).foregroundStyle(connection.isConnected ? settingsTint:Color.secondary)
-    if let access=connection.accessCaption{Text(access).font(.caption).foregroundStyle(.secondary)}
+    Text(connection.localizedStatusLabel(language:language)).font(.caption).foregroundStyle(connection.isConnected ? settingsTint:Color.secondary)
+    if let access=connection.localizedAccessCaption(language:language){Text(access).font(.caption).foregroundStyle(.secondary)}
    }
   }.padding(.vertical,4)
  }
@@ -227,6 +232,7 @@ private struct ConnectedAppsView:View {
  var model:AgentConnectionsModel
  var presetID:String?
  @State private var query=""
+ @Environment(\.interfaceLanguage) private var language
  private var bound:Bool{model.isBound(owner:store.identity)}
  private var matches:[MCPConnection] {
   ConnectAppsCatalog.connections(model.connections.filter{presetID==nil || $0.presetId==presetID},query:query)
@@ -236,20 +242,20 @@ private struct ConnectedAppsView:View {
    if bound {
     if let error=model.error{ConnectAppsError(message:error){Task{await model.reload()}}}
     if matches.isEmpty {
-     if model.loading{ProgressView("Checking connections…")}
-     else if model.hasConnectionSnapshot && model.error==nil{ContentUnavailableView(query.isEmpty ? "No connected apps":"No matching connections",systemImage:"link",description:Text(query.isEmpty ? "Choose an app from Connect Apps to get started.":"Try another app name or service address."))}
+     if model.loading{ProgressView(language.text(.iosAppsCheckingConnections))}
+     else if model.hasConnectionSnapshot && model.error==nil{ContentUnavailableView(query.isEmpty ? language.text(.iosAppsNoConnected):language.text(.iosAppsNoMatchingConnections),systemImage:"link",description:Text(query.isEmpty ? language.text(.iosAppsNoConnectedHint):language.text(.iosAppsNoMatchingConnectionsHint)))}
     }
     Section {ForEach(matches.filter{$0.status != "disconnected"}){connection in
      NavigationLink{ConnectedAppDetail(store:store,model:model,connectionID:connection.id)}label:{ConnectedAppLabel(connection:connection)}
     }}
     if matches.contains(where:{$0.status=="disconnected"}){
-     Section("Disconnected"){ForEach(matches.filter{$0.status=="disconnected"}){connection in
+     Section(language.text(.iosAppsDisconnected)){ForEach(matches.filter{$0.status=="disconnected"}){connection in
       NavigationLink{ConnectedAppDetail(store:store,model:model,connectionID:connection.id)}label:{ConnectedAppLabel(connection:connection)}
      }}
     }
-   }else{ProgressView("Checking account…")}
-  }.navigationTitle("Connected apps").navigationBarTitleDisplayMode(.inline).settingsDone()
-   .safeAreaInset(edge:.bottom){TormieSearchBar(prompt:"Search your connections",query:$query,identifier:"connect-connections-search")}
+   }else{ProgressView(language.text(.iosAppsCheckingAccount))}
+  }.navigationTitle(language.text(.iosAppsConnectedTitle)).navigationBarTitleDisplayMode(.inline).settingsDone()
+   .safeAreaInset(edge:.bottom){TormieSearchBar(prompt:language.text(.iosAppsSearchConnections),query:$query,identifier:"connect-connections-search")}
    .refreshable{await model.reload()}.task{if bound{await model.reload()}}
    .modifier(ConnectAuthorizationRefresh(store:store,model:model))
  }
@@ -261,25 +267,27 @@ private struct ConnectedAppDetail:View {
  let connectionID:String
  @State private var disconnecting=false
  @State private var additionalConnection:ConnectAppRoute?
+ @Environment(\.interfaceLanguage) private var language
  @Environment(\.openURL) private var openURL
  private var bound:Bool{model.isBound(owner:store.identity)}
  private var connection:MCPConnection?{bound ? model.connections.first{$0.id==connectionID}:nil}
+ private var disconnectTitle:String{language.text(.iosAppsDisconnectNamed).replacingOccurrences(of:"{name}",with:connection?.name ?? language.text(.iosAppsThisService))}
  var body:some View {
   List {
    if let connection {
     Section{ConnectedAppLabel(connection:connection)
      Text(connection.url).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-     if connection.isConnected{Text("\(connection.tools.count) tools available.").font(.subheadline).foregroundStyle(.secondary)}
-     if case .string(let reason)? = connection.error{Text(reason).font(.subheadline).foregroundStyle(.secondary)}
-     else if connection.status=="authorization_required"{Text("Finish sign-in in your browser, then return here. Your connection status will refresh.").font(.subheadline).foregroundStyle(.secondary)}
+     if connection.isConnected{Text(language.text(.iosAppsToolsAvailable).replacingOccurrences(of:"{count}",with:String(connection.tools.count))).font(.subheadline).foregroundStyle(.secondary)}
+     if case .string(let reason)? = connection.error{Text(language.connectionErrorText(reason)).font(.subheadline).foregroundStyle(.secondary)}
+     else if connection.status=="authorization_required"{Text(language.text(.iosAppsFinishSignIn)).font(.subheadline).foregroundStyle(.secondary)}
     }
     if let error=model.error{ConnectAppsError(message:error){Task{await model.reload()}}}
     if connection.isConnected {
      Section {
-      NavigationLink{ConnectAgentPicker(store:store,appPresets:model.connections.compactMapPresets)}label:{Label("Choose Agent access",systemImage:"person.crop.circle.badge.checkmark")}
+      NavigationLink{ConnectAgentPicker(store:store,appPresets:model.connections.compactMapPresets)}label:{Label(language.text(.iosAppsChooseAgentAccess),systemImage:"person.crop.circle.badge.checkmark")}
        .accessibilityIdentifier("connect-choose-agent")
-     }footer:{Text("Review which tools each Agent can use and when it must ask.")}
-     Section("Available tools") {
+     }footer:{Text(language.text(.iosAppsChooseAgentFooter))}
+     Section(language.text(.iosNoteAccessAvailableTools)) {
       ForEach(connection.tools){tool in
        VStack(alignment:.leading,spacing:4) {
         Text(tool.name).font(.subheadline.weight(.medium))
@@ -290,11 +298,11 @@ private struct ConnectedAppDetail:View {
     }
     if connection.status != "disconnected" {
      Section {
-      Button(connection.status=="authorization_required" ? "Continue authorization":"Refresh connection"){
+      Button(connection.status=="authorization_required" ? language.text(.iosAppsContinueAuth):language.text(.iosAppsRefreshConnection)){
        Task{if bound,let response=await model.retry(connection){ConnectBrowserAuthorization.open(response,model:model,owner:store.identity,openURL:openURL)}}
       }.disabled(model.busy).accessibilityIdentifier("connect-reauthorize")
       if connection.isConnected,let preset=model.presets.first(where:{$0.id==connection.presetId && $0.available}),ConnectAppGroup(preset:preset) == .accounts {
-       Button("Add another account"){
+       Button(language.text(.iosAppsAddAnotherAccount)){
         let epoch=store.connectionOwnerEpoch
         Task {
          guard bound,store.connectionOwnerEpoch==epoch,
@@ -304,19 +312,19 @@ private struct ConnectedAppDetail:View {
         }
        }.disabled(model.busy)
       }
-      Button("Disconnect",role:.destructive){disconnecting=true}.disabled(model.busy).accessibilityIdentifier("connect-disconnect")
+      Button(language.text(.iosAppsDisconnect),role:.destructive){disconnecting=true}.disabled(model.busy).accessibilityIdentifier("connect-disconnect")
      }
-    }else{Section{Text("This connection no longer provides tools to any Agent. Add a new connector to connect again.").font(.subheadline).foregroundStyle(.secondary)}}
-   }else if model.loading || !bound{ProgressView("Checking connection…")}
-   else{ContentUnavailableView("Connection unavailable",systemImage:"link",description:Text("Refresh your connected apps to check its current state."))}
-  }.navigationTitle(connection?.name ?? "Connection").navigationBarTitleDisplayMode(.inline).settingsDone()
+    }else{Section{Text(language.text(.iosAppsDisconnectedNote)).font(.subheadline).foregroundStyle(.secondary)}}
+   }else if model.loading || !bound{ProgressView(language.text(.iosAppsCheckingConnection))}
+   else{ContentUnavailableView(language.text(.iosAppsConnectionUnavailable),systemImage:"link",description:Text(language.text(.iosAppsConnectionUnavailableHint)))}
+  }.navigationTitle(connection?.name ?? language.text(.iosAppsConnectionFallback)).navigationBarTitleDisplayMode(.inline).settingsDone()
    .navigationDestination(item:$additionalConnection){route in ConnectedAppDetail(store:store,model:model,connectionID:route.id)}
    .refreshable{await model.reload()}.task{if bound{await model.reload()}}
    .modifier(ConnectAuthorizationRefresh(store:store,model:model))
-   .confirmationDialog("Disconnect \(connection?.name ?? "this service")?",isPresented:$disconnecting,titleVisibility:.visible){
-    Button("Disconnect",role:.destructive){if let connection{Task{await model.disconnect(connection)}}}
-    Button("Cancel",role:.cancel){}
-   }message:{Text("This removes this connection’s tool access for all Agents in your account.")}
+   .confirmationDialog(disconnectTitle,isPresented:$disconnecting,titleVisibility:.visible){
+    Button(language.text(.iosAppsDisconnect),role:.destructive){if let connection{Task{await model.disconnect(connection)}}}
+    Button(language.text(.iosCancel),role:.cancel){}
+   }message:{Text(language.text(.iosAppsDisconnectNote))}
  }
 }
 
@@ -361,7 +369,8 @@ private struct ConnectAppForm:View {
 private struct ConnectAppsError:View {
  let message:String
  var retry:()->Void
- var body:some View{Section{Text(message).font(.footnote).foregroundStyle(.secondary);Button("Retry",action:retry)}}
+ @Environment(\.interfaceLanguage) private var language
+ var body:some View{Section{Text(language.connectionErrorText(message)).font(.footnote).foregroundStyle(.secondary);Button(language.text(.iosCardRetry),action:retry)}}
 }
 
 @MainActor private enum ConnectBrowserAuthorization {
