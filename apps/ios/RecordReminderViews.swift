@@ -1,5 +1,32 @@
 import SwiftUI
 
+extension InterfaceLanguage {
+ func reminderMessageText(_ message:String)->String {
+  switch message {
+  case "This reminder belongs to another signed-in account.": return text(.iosReminderErrorOtherAccount)
+  case "This saved version is unavailable. Your other originals remain in Records.": return text(.iosReminderErrorVersionUnavailable)
+  case "This original is unavailable right now. Check your connection or return to Records.": return text(.iosReminderErrorOriginalUnavailable)
+  case "Reminders could not be read. Original records are unchanged.": return text(.iosReminderErrorRead)
+  case "Reminder status could not be refreshed. Original records are unchanged.": return text(.iosReminderErrorRefresh)
+  case "The record was removed, but reminder cleanup needs another try.": return text(.iosReminderErrorCleanup)
+  case "Reminder set. Its notification hides the original text.": return text(.iosReminderNoticeSet)
+  case "Reminder completed.": return text(.iosReminderNoticeCompleted)
+  case "This original version is unavailable for a reminder.": return text(.iosReminderErrorInvalidTarget)
+  case "Choose a reminder time in the future.": return text(.iosReminderErrorInvalidDate)
+  case "Notifications are off for Tormie. You can enable them in system Settings.": return text(.iosReminderErrorDenied)
+  case "This reminder is no longer active in your current account.": return text(.iosReminderErrorStale)
+  case "You have 50 pending reminders. Complete or cancel one before adding another.": return text(.iosReminderErrorLimit)
+  default: return captureMessageText(message)
+  }
+ }
+ func agendaMessageText(_ message:String)->String {
+  switch message {
+  case "Sign in to see your plans.": return text(.iosAgendaSignIn)
+  default: return message
+  }
+ }
+}
+
 struct ReminderEditorTarget: Identifiable {
   var id = UUID()
   let account: SystemCaptureAccount
@@ -16,6 +43,7 @@ struct RecordReminderEditor: View {
   @State private var saving = false
   @State private var error: String?
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   init(target: ReminderEditorTarget) {
     self.target = target; _date = State(initialValue: target.fireAt); _sound = State(initialValue: target.sound)
   }
@@ -23,17 +51,17 @@ struct RecordReminderEditor: View {
     NavigationStack {
       Form {
         Section {
-          DatePicker("Remind me", selection: $date, in: Date()..., displayedComponents: [.date, .hourAndMinute])
-          Toggle("Play sound", isOn: $sound)
-          Text("Tormie will remind you about this version. The notification hides your original text.")
+          DatePicker(language.text(.cardRemindMe), selection: $date, in: Date()..., displayedComponents: [.date, .hourAndMinute])
+          Toggle(language.text(.iosReminderPlaySound), isOn: $sound)
+          Text(language.text(.iosReminderEditorNote))
             .font(.footnote).foregroundStyle(.secondary)
         }
-        if let error { Section { Text(error).foregroundStyle(.red) } }
-      }.navigationTitle("Reminder").navigationBarTitleDisplayMode(.inline)
+        if let error { Section { Text(language.reminderMessageText(error)).foregroundStyle(.red) } }
+      }.navigationTitle(language.text(.iosReminderTitle)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
+          ToolbarItem(placement: .cancellationAction) { Button(language.text(.iosCancel)) { dismiss() }.disabled(saving) }
           ToolbarItem(placement: .confirmationAction) {
-            Button("Set reminder") {
+            Button(language.text(.iosReminderSet)) {
               saving = true; error = nil
               Task {
                 defer { saving = false }
@@ -51,43 +79,44 @@ struct RecordReminderEditor: View {
 
 struct RecordReminderSettings: View {
   @Bindable var store: WorkspaceStore
+  @Environment(\.interfaceLanguage) private var language
   @State private var reminders = RecordReminders.shared
   @State private var editing: ReminderEditorTarget?
   var body: some View {
-    Section("Notifications") {
+    Section(language.text(.iosReminderNotifications)) {
       NavigationLink {
         List {
           Section {
-            LabeledContent("System permission", value: reminders.authorization)
-            Text("Choose Remind me on a record. Saving, syncing and ordinary AI replies never send a notification.")
+            LabeledContent(language.text(.iosReminderSystemPermission), value: reminders.localizedAuthorization(language: language))
+            Text(language.text(.iosReminderSettingsNote))
               .font(.footnote).foregroundStyle(.secondary)
-            Link("Open System Settings", destination: URL(string: UIApplication.openSettingsURLString)!)
+            Link(language.text(.iosReminderOpenSettings), destination: URL(string: UIApplication.openSettingsURLString)!)
           }
           if !reminders.reminders.isEmpty {
-            Section("Your reminders") {
+            Section(language.text(.iosReminderYourReminders)) {
               ForEach(reminders.reminders.filter { $0.phase != .completed }.sorted { $0.fireAt < $1.fireAt }) { reminder in
                 VStack(alignment: .leading, spacing: 8) {
                   Text(reminder.fireAt, format: .dateTime.year().month().day().hour().minute())
-                  Text("Version \(reminder.version) · " + (reminder.phase == .scheduled ? "Scheduled" : "Not scheduled"))
+                  Text(language.text(.iosReminderVersionState).replacingOccurrences(of: "{version}", with: String(reminder.version)).replacingOccurrences(of: "{state}", with: reminder.phase == .scheduled ? language.text(.iosReminderScheduled) : language.text(.iosReminderNotScheduled)))
                     .font(.caption).foregroundStyle(.secondary)
-                  if reminder.phase == .scheduled { Button("View record") { reminders.open(reminder) } }
-                  Button("Change time") {
+                  if reminder.phase == .scheduled { Button(language.text(.iosReminderViewRecord)) { reminders.open(reminder) } }
+                  Button(language.text(.iosReminderChangeTime)) {
                     editing = ReminderEditorTarget(id: reminder.id, account: reminder.account, recordID: reminder.recordID,
                       version: reminder.version, fireAt: max(Date().addingTimeInterval(3600), reminder.fireAt), sound: reminder.sound)
                   }
-                  Button("Cancel reminder", role: .destructive) {
+                  Button(language.text(.iosReminderCancel), role: .destructive) {
                     do { try reminders.complete(reminder) } catch { reminders.error = error.localizedDescription }
                   }
                 }.padding(.vertical, 6)
               }
             }
           }
-          if let notice = reminders.notice { Section { Text(notice).foregroundStyle(.secondary) } }
-          if let error = reminders.error { Section { Text(error).foregroundStyle(.red) } }
-        }.navigationTitle("Record reminders").settingsDone()
+          if let notice = reminders.notice { Section { Text(language.reminderMessageText(notice)).foregroundStyle(.secondary) } }
+          if let error = reminders.error { Section { Text(language.reminderMessageText(error)).foregroundStyle(.red) } }
+        }.navigationTitle(language.text(.iosReminderPageTitle)).settingsDone()
           .sheet(item: $editing) { RecordReminderEditor(target: $0) }
           .task { await reminders.bind(SystemCaptureBridge.shared.context?.account) }
-      } label: { Label("Record reminders", systemImage: "bell") }
+      } label: { Label(language.text(.iosReminderPageTitle), systemImage: "bell") }
     }
   }
 }
@@ -97,6 +126,7 @@ struct ReminderOriginalView<AssetContent: View>: View {
   let reminder: RecordReminder
   @ViewBuilder var assetContent: (ServiceAsset) -> AssetContent
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   @State private var original: ServiceRecord?
   @State private var text: String?
   @State private var assets: [ServiceAsset] = []
@@ -107,22 +137,22 @@ struct ReminderOriginalView<AssetContent: View>: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
-          if loading { ProgressView("Opening original…") }
+          if loading { ProgressView(language.text(.iosReminderOpeningOriginal)) }
           if let text, store.identity?.storageKey == reminder.account.key {
-            Text("Version \(visibleVersion ?? reminder.version)").font(.caption).foregroundStyle(.secondary)
+            Text(language.text(.iosReminderVersion).replacingOccurrences(of: "{version}", with: String(visibleVersion ?? reminder.version))).font(.caption).foregroundStyle(.secondary)
             Text(text).font(.body).lineSpacing(5).textSelection(.enabled)
             ForEach(assets) { assetContent($0) }
             if let original, original.version != visibleVersion {
-              Button("View current version (\(original.version))") { self.text = original.text; assets = original.assets ?? []; visibleVersion = original.version }
+              Button(language.text(.iosReminderViewCurrent).replacingOccurrences(of: "{version}", with: String(original.version))) { self.text = original.text; assets = original.assets ?? []; visibleVersion = original.version }
             }
-            Button("Mark reviewed") {
+            Button(language.text(.iosReminderMarkReviewed)) {
               do { try RecordReminders.shared.complete(reminder); dismiss() } catch { self.error = error.localizedDescription }
             }.frame(minHeight: 44)
           }
-          if let error { Text(error).foregroundStyle(.secondary); Button("Try again") { Task { await load() } } }
+          if let error { Text(language.reminderMessageText(error)).foregroundStyle(.secondary); Button(language.text(.authRetry)) { Task { await load() } } }
         }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
-      }.navigationTitle("Reminded record").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+      }.navigationTitle(language.text(.iosReminderTitleRecord)).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button(language.text(.iosDone)) { dismiss() } } }
         .task(id: store.identity?.storageKey) { await load() }
     }
   }
@@ -184,10 +214,10 @@ struct TormieAgenda: View {
   var body: some View {
     List {
       if let error {
-        Text(error).foregroundStyle(.secondary)
-        Button("Retry") { Task { await load() } }
+        Text(language.agendaMessageText(error)).foregroundStyle(.secondary)
+        Button(language.text(.iosCardRetry)) { Task { await load() } }
       } else if let result {
-        if result.paused == true { Text("Automatic follow-ups are paused.").foregroundStyle(.secondary) }
+        if result.paused == true { Text(language.text(.iosAgendaPaused)).foregroundStyle(.secondary) }
         if let plan = result.plan {
           PlanEditor(store: store, plan: plan, owner: owner, onSave: { dismiss() }).id(plan.stamp)
         } else if let plans = result.plans, !plans.isEmpty {
@@ -286,7 +316,7 @@ private struct PlanEditor: View {
               set: { if checks.indices.contains(index) { checks[index] = $0 } })).labelsHidden()
             Spacer()
             Button(role: .destructive) { checks.remove(at: index) } label: {
-              Image(systemName: "minus.circle").accessibilityLabel("Remove")
+              Image(systemName: "minus.circle").accessibilityLabel(language.text(.iosAgendaRemoveAction))
             }.buttonStyle(.borderless)
           }
         }
@@ -296,7 +326,7 @@ private struct PlanEditor: View {
       }
       Button(language.text(.agendaSave)) { Task { await save() } }
         .disabled(saving || (hasEvent && !validEvent))
-      if let error { Text(error).foregroundStyle(.red) }
+      if let error { Text(language.agendaMessageText(error)).foregroundStyle(.red) }
     }
   }
   private var validEvent: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && end > start }

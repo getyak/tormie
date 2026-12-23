@@ -3501,6 +3501,103 @@ enum InterfaceMessage: CaseIterable {
   case iosAppsErrorReconnectGoogle
   case iosAppsErrorWaitingService
   case iosAppsErrorRequestInterrupted
+  case iosCaptureScopeTitle
+  case iosCaptureScopeDetail
+  case iosCaptureTranscribeNew
+  case iosCaptureTranscribeNote
+  case iosCaptureNewVoiceHeader
+  case iosCaptureTranscribeFooter
+  case iosCaptureAudioTranscription
+  case iosCaptureAudioTranscriptionDetail
+  case iosCaptureSeparateFooter
+  case iosHelpOpeningGuide
+  case iosHelpOpenGuide
+  case iosHelpLoadingGuide
+  case iosHelpRetryGuide
+  case iosHelpGettingStarted
+  case iosHelpGuideFooter
+  case iosHelpSection
+  case iosHelpAbout
+  case iosHelpVersion
+  case iosHelpService
+  case iosHelpNotAvailable
+  case iosSystemQuickCapture
+  case iosSystemShortcuts
+  case iosSystemStartWhere
+  case iosSystemAddControl
+  case iosSystemActionButton
+  case iosSystemShortcutBehavior
+  case iosSystemOpenShortcuts
+  case iosSystemOriginalsFirst
+  case iosSystemOriginalsFirstDetail
+  case iosSystemWaitingToSync
+  case iosSystemNewRecordAccessibility
+  case iosSystemOriginalsSelected
+  case iosSystemChooseOriginals
+  case iosSystemSaveNote
+  case iosSystemPreparing
+  case iosSystemDiscardTitle
+  case iosSystemKeepEditing
+  case iosReminderPlaySound
+  case iosReminderEditorNote
+  case iosReminderTitle
+  case iosReminderSet
+  case iosReminderNotifications
+  case iosReminderSystemPermission
+  case iosReminderSettingsNote
+  case iosReminderOpenSettings
+  case iosReminderYourReminders
+  case iosReminderVersionState
+  case iosReminderScheduled
+  case iosReminderNotScheduled
+  case iosReminderViewRecord
+  case iosReminderChangeTime
+  case iosReminderCancel
+  case iosReminderPageTitle
+  case iosReminderOpeningOriginal
+  case iosReminderVersion
+  case iosReminderViewCurrent
+  case iosReminderMarkReviewed
+  case iosReminderTitleRecord
+  case iosReminderErrorOtherAccount
+  case iosReminderErrorVersionUnavailable
+  case iosReminderErrorOriginalUnavailable
+  case iosReminderAuthAllowed
+  case iosReminderAuthOff
+  case iosReminderAuthQuiet
+  case iosReminderAuthNotRequested
+  case iosReminderNoticeSet
+  case iosReminderNoticeCompleted
+  case iosReminderErrorRead
+  case iosReminderErrorRefresh
+  case iosReminderErrorCleanup
+  case iosReminderErrorInvalidTarget
+  case iosReminderErrorInvalidDate
+  case iosReminderErrorDenied
+  case iosReminderErrorStale
+  case iosReminderErrorLimit
+  case iosSystemErrorUnavailable
+  case iosSystemErrorSignIn
+  case iosSystemErrorBusy
+  case iosSystemErrorEmpty
+  case iosSystemErrorTooLarge
+  case iosSystemErrorUnsupported
+  case iosSystemErrorConflict
+  case iosSystemErrorDamaged
+  case iosSystemErrorClose
+  case iosSystemErrorRemainPrefix
+  case iosSystemErrorSyncPrefix
+  case iosSystemNoticeWaiting
+  case iosSystemNoticeSynced
+  case iosCaptureReviewProcessing
+  case iosCaptureReplyPausedOn
+  case iosCaptureReplyUnchecked
+  case iosCaptureReplyAllowFirst
+  case iosCaptureAfterSaveHeader
+  case iosCaptureAfterSaveFooter
+  case iosAgendaPaused
+  case iosAgendaSignIn
+  case iosAgendaRemoveAction
 
   var values: [String] {
     switch self {
@@ -7005,6 +7102,103 @@ enum InterfaceMessage: CaseIterable {
     case .iosAppsErrorReconnectGoogle: return ["Reconnect this Google account to continue.","请重新连接此 Google 账号以继续。","請重新連線此 Google 帳號以繼續。","続行するにはこの Google アカウントを再接続してください。"]
     case .iosAppsErrorWaitingService: return ["Waiting for the service. Retrying automatically.","正在等待服务，系统会自动重试。","正在等待服務，系統會自動重試。","サービスを待機しています。自動的に再試行します。"]
     case .iosAppsErrorRequestInterrupted: return ["The last request was interrupted. The next request will check the service again.","上一次请求被中断。下一次请求会再次检查服务。","上一次請求被中斷。下一次請求會再次檢查服務。","前回のリクエストは中断されました。次回のリクエストでサービスを再確認します。"]
+    case .iosCaptureScopeTitle: return ["Capture on this iPhone","这台 iPhone 上的记录","這台 iPhone 上的記錄","この iPhone での記録"]
+    case .iosCaptureScopeDetail: return ["Arrange your recording shortcuts here. AI replies and account processing permissions are managed separately.","在这里设置录制快捷操作。AI 回复和账号处理权限单独管理。","在這裡設定錄製快捷操作。AI 回覆和帳號處理權限分開管理。","ここで録音ショートカットを設定します。AI の返信とアカウントの処理権限は別に管理されます。"]
+    case .iosCaptureTranscribeNew: return ["Transcribe new voice recordings","转写新的语音记录","轉寫新的語音記錄","新しい音声記録を文字起こし"]
+    case .iosCaptureTranscribeNote: return ["Transcription requires account consent and a supported voice provider. Original audio can still be saved.","转写需要账号授权并支持语音服务提供方。原始音频仍可保存。","轉寫需要帳號授權並支援語音服務提供者。原始音訊仍可儲存。","文字起こしにはアカウントの同意と対応する音声プロバイダーが必要です。元の音声はそのまま保存できます。"]
+    case .iosCaptureNewVoiceHeader: return ["New voice recordings · This iPhone","新语音记录 · 这台 iPhone","新語音記錄 · 這台 iPhone","新しい音声記録 · この iPhone"]
+    case .iosCaptureTranscribeFooter: return ["Uses the existing transcription choice for new recordings and chat voice sends. Saved or queued originals keep their own choice. Watch recording behavior is shown in Devices & sync.","新录音和对话语音发送会沿用现有的转写选择。已保存或排队的原文件保留各自的选择。Watch 的录音行为在“设备与同步”中显示。","新錄音和對話語音傳送會沿用現有的轉寫選擇。已儲存或排隊的原檔保留各自的選擇。Watch 的錄音行為在「裝置與同步」中顯示。","新しい録音とチャットの音声送信には既存の文字起こし設定が使われます。保存済みまたは待機中の元ファイルはそれぞれの設定を保ちます。Watch の録音動作は「デバイスと同期」に表示されます。"]
+    case .iosCaptureAudioTranscription: return ["Audio transcription","音频转写","音訊轉寫","音声の文字起こし"]
+    case .iosCaptureAudioTranscriptionDetail: return ["Provider and account-wide processing consent","服务提供方与整个账号的处理授权","服務提供者與整個帳號的處理授權","プロバイダーとアカウント全体の処理同意"]
+    case .iosCaptureSeparateFooter: return ["Original audio, transcripts and AI replies remain separate. Opening settings does not request transcription or AI work.","原始音频、转写稿和 AI 回复彼此独立。打开设置不会请求转写或 AI 处理。","原始音訊、轉寫稿和 AI 回覆彼此獨立。開啟設定不會要求轉寫或 AI 處理。","元の音声、文字起こし、AI の返信は別々に扱われます。設定を開いても文字起こしや AI 処理は開始されません。"]
+    case .iosHelpOpeningGuide: return ["Opening guide…","正在打开指南…","正在開啟指南…","ガイドを開いています…"]
+    case .iosHelpOpenGuide: return ["Open Tormie’s guide","打开 Tormie 指南","開啟 Tormie 指南","Tormie のガイドを開く"]
+    case .iosHelpLoadingGuide: return ["Loading guide…","正在加载指南…","正在載入指南…","ガイドを読み込み中…"]
+    case .iosHelpRetryGuide: return ["Retry guide","重试指南","重試指南","ガイドを再試行"]
+    case .iosHelpGettingStarted: return ["Getting started","新手引导","新手引導","はじめに"]
+    case .iosHelpGuideFooter: return ["Return to the conversation guide. Your records and connections stay in place.","返回对话指南。你的记录和连接保持不变。","返回對話指南。你的記錄和連線保持不變。","会話ガイドに戻ります。記録と接続はそのまま保持されます。"]
+    case .iosHelpSection: return ["Help","帮助","說明","ヘルプ"]
+    case .iosHelpAbout: return ["About Tormie","关于 Tormie","關於 Tormie","Tormie について"]
+    case .iosHelpVersion: return ["Version","版本","版本","バージョン"]
+    case .iosHelpService: return ["Service","服务","服務","サービス"]
+    case .iosHelpNotAvailable: return ["Not available","不可用","無法使用","利用不可"]
+    case .iosSystemQuickCapture: return ["Quick Capture","快速记录","快速記錄","クイック記録"]
+    case .iosSystemShortcuts: return ["System Shortcuts","系统快捷指令","系統捷徑","システムショートカット"]
+    case .iosSystemStartWhere: return ["Start where you are","随时开始","隨時開始","今いる場所から始める"]
+    case .iosSystemAddControl: return ["Add Tormie to Control Center or your Lock Screen. Choose Write a Record or Record Voice.","将 Tormie 添加到控制中心或锁定屏幕。选择“写一条记录”或“录制语音”。","將 Tormie 加入控制中心或鎖定畫面。選擇「寫一則記錄」或「錄製語音」。","Tormie をコントロールセンターまたはロック画面に追加します。「記録を書く」または「音声を録音」を選択します。"]
+    case .iosSystemActionButton: return ["On supported iPhones, choose a Tormie shortcut in Settings → Action Button → Shortcut.","在支持的 iPhone 上，可在“设置 → 操作按钮 → 快捷指令”中选择 Tormie 快捷指令。","在支援的 iPhone 上，可在「設定 → 動作按鈕 → 捷徑」中選擇 Tormie 捷徑。","対応する iPhone では「設定 → アクションボタン → ショートカット」で Tormie のショートカットを選べます。"]
+    case .iosSystemShortcutBehavior: return ["Record Voice starts recording directly. The first use may ask for microphone access. Write a Record opens the text editor.","“录制语音”会直接开始录音，首次使用可能会请求麦克风权限。“写一条记录”会打开文本编辑器。","「錄製語音」會直接開始錄音，首次使用可能會要求麥克風權限。「寫一則記錄」會開啟文字編輯器。","「音声を録音」はすぐに録音を開始します。初回はマイクへのアクセス許可を求められる場合があります。「記録を書く」はテキストエディタを開きます。"]
+    case .iosSystemOpenShortcuts: return ["Open Shortcuts","打开快捷指令","開啟捷徑","ショートカットを開く"]
+    case .iosSystemOriginalsFirst: return ["Originals first","原文件优先","原檔優先","元ファイル優先"]
+    case .iosSystemOriginalsFirstDetail: return ["System capture saves originals on this device first. New voice recordings follow your transcription settings.","系统捕获会先把原文件保存在这台设备上。新语音录音会遵循你的转写设置。","系統擷取會先把原檔儲存在這台裝置上。新語音錄音會遵循你的轉寫設定。","システムキャプチャは元ファイルをこのデバイスに先に保存します。新しい音声録音は文字起こし設定に従います。"]
+    case .iosSystemWaitingToSync: return ["Waiting to sync","等待同步","等待同步","同期待ち"]
+    case .iosSystemNewRecordAccessibility: return ["New original record","新建原文件记录","新增原檔記錄","新しい元ファイルの記録"]
+    case .iosSystemOriginalsSelected: return ["{count} originals selected","已选择 {count} 个原文件","已選擇 {count} 個原檔","{count} 個の元ファイルを選択"]
+    case .iosSystemChooseOriginals: return ["Choose Originals","选择原文件","選擇原檔","元ファイルを選択"]
+    case .iosSystemSaveNote: return ["Saves an original record. No AI or transcription request.","保存一条原文件记录。不会请求 AI 或转写。","儲存一則原檔記錄。不會要求 AI 或轉寫。","元ファイルの記録を保存します。AI や文字起こしは要求しません。"]
+    case .iosSystemPreparing: return ["Preparing originals…","正在准备原文件…","正在準備原檔…","元ファイルを準備中…"]
+    case .iosSystemDiscardTitle: return ["Discard Unsaved Capture?","放弃未保存的记录？","放棄未儲存的記錄？","未保存の記録を破棄しますか？"]
+    case .iosSystemKeepEditing: return ["Keep Editing","继续编辑","繼續編輯","編集を続ける"]
+    case .iosReminderPlaySound: return ["Play sound","播放声音","播放聲音","サウンドを鳴らす"]
+    case .iosReminderEditorNote: return ["Tormie will remind you about this version. The notification hides your original text.","Tormie 会提醒你查看这一版本。通知中不会显示你的原文。","Tormie 會提醒你查看這一版本。通知中不會顯示你的原文。","Tormie がこのバージョンについて通知します。通知には元のテキストは表示されません。"]
+    case .iosReminderTitle: return ["Reminder","提醒","提醒","リマインダー"]
+    case .iosReminderSet: return ["Set reminder","设置提醒","設定提醒","リマインダーを設定"]
+    case .iosReminderNotifications: return ["Notifications","通知","通知","通知"]
+    case .iosReminderSystemPermission: return ["System permission","系统权限","系統權限","システムの許可"]
+    case .iosReminderSettingsNote: return ["Choose Remind me on a record. Saving, syncing and ordinary AI replies never send a notification.","在记录上选择“提醒我”。保存、同步和普通 AI 回复都不会发送通知。","在記錄上選擇「提醒我」。儲存、同步和一般 AI 回覆都不會傳送通知。","記録で「リマインド」を選びます。保存、同期、通常の AI 返信では通知は送られません。"]
+    case .iosReminderOpenSettings: return ["Open System Settings","打开系统设置","開啟系統設定","システム設定を開く"]
+    case .iosReminderYourReminders: return ["Your reminders","你的提醒","你的提醒","あなたのリマインダー"]
+    case .iosReminderVersionState: return ["Version {version} · {state}","版本 {version} · {state}","版本 {version} · {state}","バージョン {version} · {state}"]
+    case .iosReminderScheduled: return ["Scheduled","已安排","已安排","設定済み"]
+    case .iosReminderNotScheduled: return ["Not scheduled","未安排","未安排","未設定"]
+    case .iosReminderViewRecord: return ["View record","查看记录","檢視記錄","記録を表示"]
+    case .iosReminderChangeTime: return ["Change time","更改时间","變更時間","時間を変更"]
+    case .iosReminderCancel: return ["Cancel reminder","取消提醒","取消提醒","リマインダーをキャンセル"]
+    case .iosReminderPageTitle: return ["Record reminders","记录提醒","記錄提醒","記録のリマインダー"]
+    case .iosReminderOpeningOriginal: return ["Opening original…","正在打开原文件…","正在開啟原檔…","元ファイルを開いています…"]
+    case .iosReminderVersion: return ["Version {version}","版本 {version}","版本 {version}","バージョン {version}"]
+    case .iosReminderViewCurrent: return ["View current version ({version})","查看当前版本（{version}）","檢視目前版本（{version}）","現在のバージョンを表示（{version}）"]
+    case .iosReminderMarkReviewed: return ["Mark reviewed","标记为已查看","標記為已檢視","確認済みにする"]
+    case .iosReminderTitleRecord: return ["Reminded record","提醒的记录","提醒的記錄","リマインドされた記録"]
+    case .iosReminderErrorOtherAccount: return ["This reminder belongs to another signed-in account.","此提醒属于另一个已登录的账号。","此提醒屬於另一個已登入的帳號。","このリマインダーは別のサインイン中のアカウントに属します。"]
+    case .iosReminderErrorVersionUnavailable: return ["This saved version is unavailable. Your other originals remain in Records.","无法获取此已保存版本。你的其他原文件仍保留在“记录”中。","無法取得此已儲存版本。你的其他原檔仍保留在「記錄」中。","この保存済みバージョンは利用できません。他の元ファイルは記録に残っています。"]
+    case .iosReminderErrorOriginalUnavailable: return ["This original is unavailable right now. Check your connection or return to Records.","此原文件目前不可用。请检查网络连接或返回“记录”。","此原檔目前無法使用。請檢查網路連線或返回「記錄」。","この元ファイルは現在利用できません。接続を確認するか記録に戻ってください。"]
+    case .iosReminderAuthAllowed: return ["Allowed","已允许","已允許","許可済み"]
+    case .iosReminderAuthOff: return ["Off in system Settings","已在系统设置中关闭","已在系統設定中關閉","システム設定でオフ"]
+    case .iosReminderAuthQuiet: return ["Quiet delivery","静默送达","靜默送達","静かに配信"]
+    case .iosReminderAuthNotRequested: return ["Not requested","尚未请求","尚未要求","未リクエスト"]
+    case .iosReminderNoticeSet: return ["Reminder set. Its notification hides the original text.","已设置提醒。通知中会隐藏原文。","已設定提醒。通知中會隱藏原文。","リマインダーを設定しました。通知には元のテキストが表示されません。"]
+    case .iosReminderNoticeCompleted: return ["Reminder completed.","提醒已完成。","提醒已完成。","リマインダーを完了しました。"]
+    case .iosReminderErrorRead: return ["Reminders could not be read. Original records are unchanged.","无法读取提醒。原文件记录未受影响。","無法讀取提醒。原檔記錄未受影響。","リマインダーを読み込めませんでした。元の記録は変更されていません。"]
+    case .iosReminderErrorRefresh: return ["Reminder status could not be refreshed. Original records are unchanged.","无法刷新提醒状态。原文件记录未受影响。","無法重新整理提醒狀態。原檔記錄未受影響。","リマインダーの状態を更新できませんでした。元の記録は変更されていません。"]
+    case .iosReminderErrorCleanup: return ["The record was removed, but reminder cleanup needs another try.","记录已移除，但清理提醒需要再试一次。","記錄已移除，但清理提醒需要再試一次。","記録は削除されましたが、リマインダーの後片付けは再試行が必要です。"]
+    case .iosReminderErrorInvalidTarget: return ["This original version is unavailable for a reminder.","此原文件版本无法设置提醒。","此原檔版本無法設定提醒。","この元ファイルのバージョンはリマインダーに使用できません。"]
+    case .iosReminderErrorInvalidDate: return ["Choose a reminder time in the future.","请选择将来的提醒时间。","請選擇將來的提醒時間。","未来のリマインダー時刻を選択してください。"]
+    case .iosReminderErrorDenied: return ["Notifications are off for Tormie. You can enable them in system Settings.","Tormie 的通知已关闭。你可以在系统设置中开启。","Tormie 的通知已關閉。你可以在系統設定中開啟。","Tormie の通知がオフになっています。システム設定で有効にできます。"]
+    case .iosReminderErrorStale: return ["This reminder is no longer active in your current account.","此提醒在当前账号中已不再有效。","此提醒在目前帳號中已不再有效。","このリマインダーは現在のアカウントでは有効ではありません。"]
+    case .iosReminderErrorLimit: return ["You have 50 pending reminders. Complete or cancel one before adding another.","你已有 50 个待处理提醒。请先完成或取消一个，再添加新的提醒。","你已有 50 個待處理提醒。請先完成或取消一個，再新增提醒。","保留中のリマインダーが 50 件あります。新しく追加する前に 1 件を完了またはキャンセルしてください。"]
+    case .iosSystemErrorUnavailable: return ["Quick capture is unavailable in this build. Open Tormie to record.","此版本无法使用快速记录。请打开 Tormie 进行记录。","此版本無法使用快速記錄。請開啟 Tormie 進行記錄。","このビルドではクイック記録を利用できません。記録するには Tormie を開いてください。"]
+    case .iosSystemErrorSignIn: return ["Open Tormie and sign in before using quick capture. Your existing originals remain saved.","请先打开 Tormie 并登录后再使用快速记录。你现有的原文件仍会保留。","請先開啟 Tormie 並登入後再使用快速記錄。你現有的原檔仍會保留。","クイック記録を使う前に Tormie を開いてサインインしてください。既存の元ファイルは保存されたままです。"]
+    case .iosSystemErrorBusy: return ["Another capture is being saved. Try again in a moment.","另一条记录正在保存。请稍后重试。","另一筆記錄正在儲存。請稍後再試一次。","別のキャプチャを保存中です。しばらくしてから再試行してください。"]
+    case .iosSystemErrorEmpty: return ["Write something or choose an original before saving.","保存前请先写点内容或选择原文件。","儲存前請先寫點內容或選擇原檔。","保存する前に何か書くか元ファイルを選択してください。"]
+    case .iosSystemErrorTooLarge: return ["Choose up to 20 items, 25 MB in total, and text shorter than 256 KB.","最多选择 20 个项目、总大小 25 MB，且文本不超过 256 KB。","最多選擇 20 個項目、總大小 25 MB，且文字不超過 256 KB。","最大 20 件、合計 25 MB、テキストは 256 KB 未満にしてください。"]
+    case .iosSystemErrorUnsupported: return ["This original cannot be opened. Keep it in the source app and try another format.","无法打开此原文件。请将其保留在来源应用中，或尝试其他格式。","無法開啟此原檔。請將其保留在來源應用程式中，或嘗試其他格式。","この元ファイルは開けません。元のアプリに残すか、別の形式をお試しください。"]
+    case .iosSystemErrorConflict: return ["This capture already has a saved original. Start a new capture for your changes.","此记录已有保存的原文件。请新建一条记录来保存你的更改。","此記錄已有儲存的原檔。請新增一筆記錄來儲存你的變更。","このキャプチャには保存済みの元ファイルがあります。変更内容は新しいキャプチャとして始めてください。"]
+    case .iosSystemErrorDamaged: return ["A saved capture could not be read. Its original files have not been removed.","无法读取一条已保存的记录。其原文件未被移除。","無法讀取一筆已儲存的記錄。其原檔未被移除。","保存済みのキャプチャを読み込めませんでした。元のファイルは削除されていません。"]
+    case .iosSystemErrorClose: return ["Quick capture could not be closed. Open Tormie again before using system capture.","无法关闭快速记录。请重新打开 Tormie 后再使用系统捕获。","無法關閉快速記錄。請重新開啟 Tormie 後再使用系統擷取。","クイック記録を閉じられませんでした。システムキャプチャを使う前に Tormie を開き直してください。"]
+    case .iosSystemErrorRemainPrefix: return ["Saved captures remain on this device. {reason}","已保存的记录仍保留在这台设备上。{reason}","已儲存的記錄仍保留在這台裝置上。{reason}","保存済みのキャプチャはこのデバイスに残っています。{reason}"]
+    case .iosSystemErrorSyncPrefix: return ["Saved here. Sync didn’t finish. {reason}","已保存在本机，同步未完成。{reason}","已儲存在本機，同步未完成。{reason}","ここに保存しました。同期は完了しませんでした。{reason}"]
+    case .iosSystemNoticeWaiting: return ["Saved on this device. Waiting to sync.","已保存在这台设备上，等待同步。","已儲存在這台裝置上，等待同步。","このデバイスに保存しました。同期を待っています。"]
+    case .iosSystemNoticeSynced: return ["Saved and synced.","已保存并同步。","已儲存並同步。","保存して同期しました。"]
+    case .iosCaptureReviewProcessing: return ["Review AI processing","查看 AI 处理权限","檢視 AI 處理權限","AI 処理を確認"]
+    case .iosCaptureReplyPausedOn: return ["Your reply preference is on, but replies are paused until AI processing is allowed. You can turn this preference off here.","你的回复偏好已开启，但在允许 AI 处理之前回复会暂停。你可以在这里关闭此偏好。","你的回覆偏好已開啟，但在允許 AI 處理之前回覆會暫停。你可以在這裡關閉此偏好。","返信の設定はオンですが、AI 処理が許可されるまで返信は停止されます。この設定はここでオフにできます。"]
+    case .iosCaptureReplyUnchecked: return ["Processing permission has not been checked. Review it before enabling replies.","尚未检查处理权限。请在启用回复前查看。","尚未檢查處理權限。請在啟用回覆前檢視。","処理の許可が確認されていません。返信を有効にする前に確認してください。"]
+    case .iosCaptureReplyAllowFirst: return ["Allow AI processing before enabling replies.","请先允许 AI 处理，再启用回复。","請先允許 AI 處理，再啟用回覆。","返信を有効にする前に AI 処理を許可してください。"]
+    case .iosCaptureAfterSaveHeader: return ["After you save · This iPhone","保存后 · 这台 iPhone","儲存後 · 這台 iPhone","保存後 · この iPhone"]
+    case .iosCaptureAfterSaveFooter: return ["Applies to new captures on this device. Your original is saved first. Queued captures keep their saved choice; imports never request a reply automatically.","适用于这台设备上的新记录。你的原文件会先保存。排队中的记录保留保存时的选择；导入不会自动请求回复。","適用於這台裝置上的新記錄。你的原檔會先儲存。排隊中的記錄保留儲存時的選擇；匯入不會自動要求回覆。","このデバイスでの新しい記録に適用されます。元ファイルは先に保存されます。待機中の記録は保存時の設定を保ちます。インポートでは自動的に返信を要求しません。"]
+    case .iosAgendaPaused: return ["Automatic follow-ups are paused.","自动跟进已暂停。","自動跟進已暫停。","自動フォローアップは停止されています。"]
+    case .iosAgendaSignIn: return ["Sign in to see your plans.","请登录后查看你的计划。","請登入後檢視你的計畫。","計画を見るにはサインインしてください。"]
+    case .iosAgendaRemoveAction: return ["Remove","移除","移除","削除"]
     }
   }
 }
