@@ -1,6 +1,6 @@
 import { createPlaceSearch, placeButton, placeContext, placeNode } from './place-search.mjs';
-
-const roles = { captured: 'Captured at', mentioned: 'Mentioned in the note' };
+import {activeTranslator} from './interface-language.mjs';
+const say=(key,args)=>activeTranslator()(key,args);
 const recordedAt = (places, id, role) => places.find(place => place.notes.some(note => note.id === id && note.role === role));
 
 export function openPlaceEditor({ root, inline=false, note, opener, request, isCurrent, onSaved, onClose }) {
@@ -9,33 +9,33 @@ export function openPlaceEditor({ root, inline=false, note, opener, request, isC
   dialog.setAttribute('aria-labelledby', 'place-editor-heading');
   dialog.innerHTML = `
     <header class="places-editor-heading">
-      <h2 id="place-editor-heading">Edit places</h2>
-      <button type="button" class="places-control" data-place-close>Close</button>
+      <h2 id="place-editor-heading">${say('card.editPlaces')}</h2>
+      <button type="button" class="places-control" data-place-close>${say('notes.close')}</button>
     </header>
     <fieldset class="places-editor-role">
-      <legend>Place relationship</legend>
-      <label><input type="radio" name="place-role" value="captured">Captured at</label>
-      <label><input type="radio" name="place-role" value="mentioned">Mentioned in the note</label>
+      <legend>${say('places.relationship')}</legend>
+      <label><input type="radio" name="place-role" value="captured">${say('places.capturedAt')}</label>
+      <label><input type="radio" name="place-role" value="mentioned">${say('places.mentionedInNote')}</label>
     </fieldset>
     <div class="places-editor-current">
       <div><strong data-place-current></strong><small data-place-current-detail></small></div>
-      <button type="button" class="places-control" data-place-remove hidden>Remove</button>
+      <button type="button" class="places-control" data-place-remove hidden>${say('capture.remove')}</button>
     </div>
-    <div class="places-scope" aria-label="Search scope" role="group">
-      <button type="button" class="places-control" data-scope="saved" aria-pressed="true">Known places</button>
-      <button type="button" class="places-control" data-scope="discover" aria-pressed="false" hidden>Find new places</button>
+    <div class="places-scope" aria-label="${say('places.searchScope')}" role="group">
+      <button type="button" class="places-control" data-scope="saved" aria-pressed="true">${say('places.knownPlaces')}</button>
+      <button type="button" class="places-control" data-scope="discover" aria-pressed="false" hidden>${say('places.findNew')}</button>
     </div>
-    <label class="places-query"><span class="sr-only">Search for a place</span><input type="search" maxlength="120" placeholder="Search known places" autocomplete="off" spellcheck="false" data-editor-query></label>
-    <p class="places-muted" data-place-privacy hidden>New-place searches send the place name you type to public map sources.</p>
+    <label class="places-query"><span class="sr-only">${say('places.searchForPlace')}</span><input type="search" maxlength="120" placeholder="${say('places.searchKnown')}" autocomplete="off" spellcheck="false" data-editor-query></label>
+    <p class="places-muted" data-place-privacy hidden>${say('places.privacyNote')}</p>
     <p class="places-muted" data-editor-status role="status"></p>
-    <ul class="places-rows places-candidates" aria-label="Place candidates"></ul>
+    <ul class="places-rows places-candidates" aria-label="${say('places.candidates')}"></ul>
     <footer class="places-editor-footer">
-      <button type="button" class="places-control" data-place-retry hidden>Try again</button>
-      <button type="button" class="places-control places-primary" data-place-save disabled>Save place</button>
+      <button type="button" class="places-control" data-place-retry hidden>${say('prefs.tryAgain')}</button>
+      <button type="button" class="places-control places-primary" data-place-save disabled>${say('places.savePlace')}</button>
     </footer>`;
   const find = selector => dialog.querySelector(selector);
   if(inline){
-    find('[data-place-close]').textContent='Cancel';
+    find('[data-place-close]').textContent=say('auth.cancel');
   }else if(document.documentElement.hasAttribute('data-native-workspace-toolbar')&&note.text){
     const excerpt=document.createElement('blockquote');
     excerpt.textContent=note.text.slice(0,180);
@@ -61,10 +61,10 @@ export function openPlaceEditor({ root, inline=false, note, opener, request, isC
 
   function actions() {
     const place = recordedAt(places, note.id, role);
-    find('[data-place-current]').textContent = place?.label || (ready ? 'No saved place' : 'Loading saved place…');
+    find('[data-place-current]').textContent = place?.label || (ready ? say('places.noSavedPlace') : say('places.loadingSaved'));
     find('[data-place-current-detail]').textContent = place ? placeContext(place) : '';
     remove.hidden = !place;
-    remove.setAttribute('aria-label', 'Remove ' + roles[role].toLowerCase() + ' place');
+    remove.setAttribute('aria-label', role==='captured' ? say('places.removeCaptured') : say('places.removeMentioned'));
     remove.disabled = saving;
     save.disabled = saving || !ready || !chosen || chosen.id === place?.id;
     input.disabled = saving;
@@ -98,14 +98,14 @@ export function openPlaceEditor({ root, inline=false, note, opener, request, isC
       discoverButton.hidden = !discovery && scope === 'saved';
       if (scope === 'saved' && !input.value.trim()) suggestion = result.places;
       drawCandidates(result.places);
-      if (result.discovery_unavailable) status('Public place search is unavailable. You can still search known places.');
+      if (result.discovery_unavailable) status(say('places.publicUnavailable'));
       else if (!candidates.children.length && input.value.trim())
-        status(scope === 'saved' ? 'No known places match this name.' : 'No public places match this name.');
-      else status(!input.value.trim() && candidates.children.length ? 'Suggested places' : '');
+        status(scope === 'saved' ? say('places.noKnownMatch') : say('places.noPublicMatch'));
+      else status(!input.value.trim() && candidates.children.length ? say('desktop.suggestedPlaces') : '');
     },
     onFailure() {
       drawCandidates([]);
-      status('Place search could not finish. Try again.');
+      status(say('places.searchFailedRetry'));
       retry.dataset.action = 'search';
       retry.hidden = false;
     },
@@ -121,13 +121,13 @@ export function openPlaceEditor({ root, inline=false, note, opener, request, isC
       if (scope === 'discover') return;
       if (suggestion) {
         drawCandidates(suggestion);
-        if (candidates.children.length) status('Suggested places');
+        if (candidates.children.length) status(say('desktop.suggestedPlaces'));
         return;
       }
       search.run(params, { immediate: true });
       return;
     }
-    status('Searching places…');
+    status(say('desktop.searchingPlaces'));
     const query = new URLSearchParams({ q: value });
     if (scope === 'discover') query.set('discover', '1');
     search.run(query);
@@ -148,8 +148,8 @@ export function openPlaceEditor({ root, inline=false, note, opener, request, isC
       queueSearch();
     } catch {
       if (!current()) return;
-      find('[data-place-current]').textContent = 'Saved place could not load.';
-      status('Open the saved place to make changes.');
+      find('[data-place-current]').textContent = say('places.savedLoadFailed');
+      status(say('places.openToChange'));
       retry.dataset.action = 'load';
       retry.hidden = false;
     }
@@ -160,7 +160,7 @@ export function openPlaceEditor({ root, inline=false, note, opener, request, isC
     saving = true;
     search.cancel();
     retry.hidden = true;
-    status('Saving place…');
+    status(say('ios.placesSaving'));
     actions();
     try {
       const result = await request('/records/' + encodeURIComponent(note.id) + '/places', {
@@ -168,17 +168,17 @@ export function openPlaceEditor({ root, inline=false, note, opener, request, isC
       });
       if (!current()) return;
       close();
-      onSaved(result, selectionToken === null ? 'Place removed.' : 'Place saved.');
+      onSaved(result, selectionToken === null ? say('places.removed') : say('places.saved'));
     } catch (error) {
       if (!current()) return;
       if (error.code === 'invalid_place_selection' || error.status === 410) {
         suggestion = null;
         drawCandidates([]);
-        status('This place selection expired. Search for it again.');
+        status(say('places.selectionExpired'));
         retry.dataset.action = 'search';
         retry.hidden = false;
       } else {
-        status('The place could not be saved. Try again.');
+        status(say('places.saveFailed'));
       }
     } finally {
       saving = false;
@@ -204,7 +204,7 @@ export function openPlaceEditor({ root, inline=false, note, opener, request, isC
     buttons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
     const publicSearch = scope === 'discover';
     find('[data-place-privacy]').hidden = !publicSearch;
-    input.placeholder = publicSearch ? 'Search for a new place' : 'Search known places';
+    input.placeholder = publicSearch ? say('places.searchNew') : say('places.searchKnown');
     input.value = '';
     queueSearch();
     input.focus();

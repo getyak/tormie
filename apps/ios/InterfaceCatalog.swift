@@ -5287,6 +5287,87 @@ enum InterfaceMessage: CaseIterable {
   case convFinishDraftUseQuestion
   case convFinishDraftAskSearch
   case convSourceLoadFailed
+  case placesFile
+  case placesNoteOne
+  case placesNoteMany
+  case placesPlaceOne
+  case placesPlaceMany
+  case placesLatestSixty
+  case placesMapAria
+  case placesMapZoom
+  case placesZoomIn
+  case placesZoomOut
+  case placesRetryMap
+  case placesMapAttribution
+  case placesPanelAria
+  case placesAreaLastNote
+  case placesUntitledNote
+  case placesUntitledNoteLower
+  case placesEditPlacesFor
+  case placesMatching
+  case placesNoSavedMatch
+  case placesAddFromNote
+  case placesOpenNotes
+  case placesWithoutPlace
+  case placesAtPlace
+  case placesShowMoreNotes
+  case placesSearchFailed
+  case placesLoading
+  case placesLoadFailed
+  case placesCapturedAt
+  case placesMentionedInNote
+  case placesRemoveCaptured
+  case placesRemoveMentioned
+  case placesRelationship
+  case placesSearchScope
+  case placesKnownPlaces
+  case placesFindNew
+  case placesSearchForPlace
+  case placesSearchKnown
+  case placesPrivacyNote
+  case placesCandidates
+  case placesSavePlace
+  case placesNoSavedPlace
+  case placesLoadingSaved
+  case placesPublicUnavailable
+  case placesNoKnownMatch
+  case placesNoPublicMatch
+  case placesSearchFailedRetry
+  case placesSavedLoadFailed
+  case placesOpenToChange
+  case placesRemoved
+  case placesSaved
+  case placesSelectionExpired
+  case placesSaveFailed
+  case placesSearchNew
+  case placesCityLevelRecord
+  case placesRecordedArea
+  case placesAreaSuffix
+  case citeCloseSources
+  case citeAttachmentRecord
+  case citeOpenTranscript
+  case citeAriaLabel
+  case citeCitedCard
+  case citeLoadingCard
+  case citeOpenCitedVersion
+  case citeVersionUnverified
+  case citeNoText
+  case citeExcerpt
+  case citeUnavailable
+  case composerSizeUnknown
+  case composerBytesOne
+  case composerBytesMany
+  case composerSendHint
+  case composerBriefReply
+  case composerTypedOnly
+  case composerAiUnavailable
+  case composerCancelMic
+  case composerStopRecording
+  case convSpaceQuote
+  case convAgentFallback
+  case convConnectedActivity
+  case convPlanProgress
+  case convMessageBackInComposer
 
   var values: [String] {
     switch self {
@@ -10577,6 +10658,87 @@ enum InterfaceMessage: CaseIterable {
     case .convFinishDraftUseQuestion: return ["Finish your current draft before using this question.","使用此问题前，请先完成当前草稿。","使用此問題前，請先完成目前草稿。","この質問を使う前に、現在の下書きを終えてください。"]
     case .convFinishDraftAskSearch: return ["Finish your current draft before asking about this search.","就此搜索提问前，请先完成当前草稿。","就此搜尋提問前，請先完成目前草稿。","この検索について質問する前に、現在の下書きを終えてください。"]
     case .convSourceLoadFailed: return ["Couldn’t load this source.","无法加载此来源。","無法載入此來源。","この参照元を読み込めませんでした。"]
+    case .placesFile: return ["File","文件","檔案","ファイル"]
+    case .placesNoteOne: return ["{count} note","{count} 条笔记","{count} 則筆記","{count} 件のノート"]
+    case .placesNoteMany: return ["{count} notes","{count} 条笔记","{count} 則筆記","{count} 件のノート"]
+    case .placesPlaceOne: return ["{count} place","{count} 个地点","{count} 個地點","{count} 件の場所"]
+    case .placesPlaceMany: return ["{count} places","{count} 个地点","{count} 個地點","{count} 件の場所"]
+    case .placesLatestSixty: return ["Latest 60 notes","最近 60 条笔记","最近 60 則筆記","最新 60 件のノート"]
+    case .placesMapAria: return ["Map of saved places","已保存地点的地图","已儲存地點的地圖","保存済みの場所の地図"]
+    case .placesMapZoom: return ["Map zoom","地图缩放","地圖縮放","地図のズーム"]
+    case .placesZoomIn: return ["Zoom in","放大","放大","拡大"]
+    case .placesZoomOut: return ["Zoom out","缩小","縮小","縮小"]
+    case .placesRetryMap: return ["Retry map","重试地图","重試地圖","地図を再試行"]
+    case .placesMapAttribution: return ["Map attribution","地图署名","地圖署名","地図の帰属表示"]
+    case .placesPanelAria: return ["Saved places and notes","已保存的地点和笔记","已儲存的地點和筆記","保存済みの場所とノート"]
+    case .placesAreaLastNote: return ["Area · Last note {date}","区域 · 最近笔记 {date}","區域 · 最近筆記 {date}","エリア · 最新のノート {date}"]
+    case .placesUntitledNote: return ["Untitled note","无标题笔记","無標題筆記","無題のノート"]
+    case .placesUntitledNoteLower: return ["untitled note","无标题笔记","無標題筆記","無題のノート"]
+    case .placesEditPlacesFor: return ["Edit places for {name}","编辑 {name} 的地点","編輯 {name} 的地點","{name} の場所を編集"]
+    case .placesMatching: return ["Matching places","匹配的地点","相符的地點","一致する場所"]
+    case .placesNoSavedMatch: return ["No saved places match this name.","没有名称匹配的已保存地点。","沒有名稱相符的已儲存地點。","この名前の保存済みの場所はありません。"]
+    case .placesAddFromNote: return ["Add a place from a note’s actions.","可在笔记的操作中添加地点。","可在筆記的操作中新增地點。","ノートの操作から場所を追加できます。"]
+    case .placesOpenNotes: return ["Open Notes","打开笔记","開啟筆記","ノートを開く"]
+    case .placesWithoutPlace: return ["Notes without a place","没有地点的笔记","沒有地點的筆記","場所のないノート"]
+    case .placesAtPlace: return ["Notes at this place","此地点下的笔记","此地點下的筆記","この場所のノート"]
+    case .placesShowMoreNotes: return ["Show more notes","显示更多笔记","顯示更多筆記","さらにノートを表示"]
+    case .placesSearchFailed: return ["Place search could not finish.","地点搜索未完成。","地點搜尋未完成。","場所の検索を完了できませんでした。"]
+    case .placesLoading: return ["Loading saved places…","正在加载已保存的地点…","正在載入已儲存的地點…","保存済みの場所を読み込み中…"]
+    case .placesLoadFailed: return ["Saved places could not load.","无法加载已保存的地点。","無法載入已儲存的地點。","保存済みの場所を読み込めませんでした。"]
+    case .placesCapturedAt: return ["Captured at","到过","到過","訪問した"]
+    case .placesMentionedInNote: return ["Mentioned in the note","笔记中提到","筆記中提到","ノートで言及"]
+    case .placesRemoveCaptured: return ["Remove captured at place","移除「到过」地点","移除「到過」地點","訪問済みの場所を削除"]
+    case .placesRemoveMentioned: return ["Remove mentioned in the note place","移除「笔记中提到」地点","移除「筆記中提到」地點","ノートで言及された場所を削除"]
+    case .placesRelationship: return ["Place relationship","地点关系","地點關係","場所との関係"]
+    case .placesSearchScope: return ["Search scope","搜索范围","搜尋範圍","検索範囲"]
+    case .placesKnownPlaces: return ["Known places","已知地点","已知地點","既知の場所"]
+    case .placesFindNew: return ["Find new places","查找新地点","尋找新地點","新しい場所を探す"]
+    case .placesSearchForPlace: return ["Search for a place","搜索地点","搜尋地點","場所を検索"]
+    case .placesSearchKnown: return ["Search known places","搜索已知地点","搜尋已知地點","既知の場所を検索"]
+    case .placesPrivacyNote: return ["New-place searches send the place name you type to public map sources.","新地点搜索会将你输入的地点名称发送给公共地图来源。","新地點搜尋會將你輸入的地點名稱傳送給公共地圖來源。","新しい場所の検索では、入力した場所名が公開地図ソースに送信されます。"]
+    case .placesCandidates: return ["Place candidates","候选地点","候選地點","場所の候補"]
+    case .placesSavePlace: return ["Save place","保存地点","儲存地點","場所を保存"]
+    case .placesNoSavedPlace: return ["No saved place","没有已保存的地点","沒有已儲存的地點","保存済みの場所なし"]
+    case .placesLoadingSaved: return ["Loading saved place…","正在加载已保存的地点…","正在載入已儲存的地點…","保存済みの場所を読み込み中…"]
+    case .placesPublicUnavailable: return ["Public place search is unavailable. You can still search known places.","公共地点搜索不可用，你仍可搜索已知地点。","公共地點搜尋無法使用，你仍可搜尋已知地點。","公開の場所検索は利用できません。既知の場所は引き続き検索できます。"]
+    case .placesNoKnownMatch: return ["No known places match this name.","没有名称匹配的已知地点。","沒有名稱相符的已知地點。","この名前の既知の場所はありません。"]
+    case .placesNoPublicMatch: return ["No public places match this name.","没有名称匹配的公共地点。","沒有名稱相符的公共地點。","この名前の公開された場所はありません。"]
+    case .placesSearchFailedRetry: return ["Place search could not finish. Try again.","地点搜索未完成，请重试。","地點搜尋未完成，請重試。","場所の検索を完了できませんでした。再試行してください。"]
+    case .placesSavedLoadFailed: return ["Saved place could not load.","无法加载已保存的地点。","無法載入已儲存的地點。","保存済みの場所を読み込めませんでした。"]
+    case .placesOpenToChange: return ["Open the saved place to make changes.","请打开已保存的地点进行更改。","請開啟已儲存的地點進行變更。","変更するには保存済みの場所を開いてください。"]
+    case .placesRemoved: return ["Place removed.","地点已移除。","地點已移除。","場所を削除しました。"]
+    case .placesSaved: return ["Place saved.","地点已保存。","地點已儲存。","場所を保存しました。"]
+    case .placesSelectionExpired: return ["This place selection expired. Search for it again.","此地点选择已过期，请重新搜索。","此地點選擇已過期，請重新搜尋。","この場所の選択は期限切れです。もう一度検索してください。"]
+    case .placesSaveFailed: return ["The place could not be saved. Try again.","无法保存此地点，请重试。","無法儲存此地點，請重試。","場所を保存できませんでした。再試行してください。"]
+    case .placesSearchNew: return ["Search for a new place","搜索新地点","搜尋新地點","新しい場所を検索"]
+    case .placesCityLevelRecord: return ["City-level record","城市级记录","城市級記錄","都市レベルの記録"]
+    case .placesRecordedArea: return ["Recorded area","记录区域","記錄區域","記録されたエリア"]
+    case .placesAreaSuffix: return ["{category} area","{category}区域","{category}區域","{category} エリア"]
+    case .citeCloseSources: return ["Close sources","关闭来源","關閉來源","参照元を閉じる"]
+    case .citeAttachmentRecord: return ["Attachment record","附件记录","附件記錄","添付ファイルの記録"]
+    case .citeOpenTranscript: return ["Open transcript","打开转写稿","開啟轉寫稿","文字起こしを開く"]
+    case .citeAriaLabel: return ["{name} · version {version}","{name} · 版本 {version}","{name} · 版本 {version}","{name} · バージョン {version}"]
+    case .citeCitedCard: return ["Cited card","引用的卡片","引用的卡片","引用されたカード"]
+    case .citeLoadingCard: return ["Loading this card…","正在加载此卡片…","正在載入此卡片…","このカードを読み込み中…"]
+    case .citeOpenCitedVersion: return ["Open cited version","打开引用的版本","開啟引用的版本","引用されたバージョンを開く"]
+    case .citeVersionUnverified: return ["This cited version could not be verified.","无法验证这个引用的版本。","無法驗證這個引用的版本。","この引用されたバージョンを確認できませんでした。"]
+    case .citeNoText: return ["This source has no text.","此来源没有文字。","此來源沒有文字。","この参照元にはテキストがありません。"]
+    case .citeExcerpt: return ["Excerpt","摘录","摘錄","抜粋"]
+    case .citeUnavailable: return ["This cited card is unavailable. Open the source to check its saved version.","此引用的卡片不可用，请打开来源检查其保存的版本。","此引用的卡片無法使用，請開啟來源檢查其儲存的版本。","この引用されたカードは利用できません。参照元を開いて保存済みバージョンを確認してください。"]
+    case .composerSizeUnknown: return ["Size unknown","大小未知","大小不明","サイズ不明"]
+    case .composerBytesOne: return ["{count} byte","{count} 字节","{count} 位元組","{count} バイト"]
+    case .composerBytesMany: return ["{count} bytes","{count} 字节","{count} 位元組","{count} バイト"]
+    case .composerSendHint: return ["Enter to send. Shift+Enter for a new line.","按 Enter 发送，按 Shift+Enter 换行。","按 Enter 傳送，按 Shift+Enter 換行。","Enter で送信、Shift+Enter で改行。"]
+    case .composerBriefReply: return ["Brief AI response to text","对文字给出简短 AI 回复","對文字給出簡短 AI 回覆","テキストに短い AI 返信を付ける"]
+    case .composerTypedOnly: return ["Uses only typed text, after saving.","保存后仅使用输入的文字。","儲存後僅使用輸入的文字。","保存後は入力したテキストのみを使います。"]
+    case .composerAiUnavailable: return ["AI unavailable. Your original still saves.","AI 不可用，原始内容仍会保存。","AI 無法使用，原始內容仍會儲存。","AI は利用できません。元の内容は保存されます。"]
+    case .composerCancelMic: return ["Cancel microphone request","取消麦克风请求","取消麥克風要求","マイクのリクエストをキャンセル"]
+    case .composerStopRecording: return ["Stop recording","停止录音","停止錄音","録音を停止"]
+    case .convSpaceQuote: return ["Space · {title}","空间 · {title}","空間 · {title}","スペース · {title}"]
+    case .convAgentFallback: return ["Agent {n}","智能体 {n}","智慧體 {n}","エージェント {n}"]
+    case .convConnectedActivity: return ["Connected service activity","已连接服务的活动","已連接服務的活動","接続済みサービスのアクティビティ"]
+    case .convPlanProgress: return ["Plan · {done} of {total} complete","计划 · 已完成 {done}/{total}","計畫 · 已完成 {done}/{total}","プラン · {total} 件中 {done} 件完了"]
+    case .convMessageBackInComposer: return ["Your message is back in the composer. Send again when the reply finishes.","消息已回到输入框，回复结束后可再次发送。","訊息已回到輸入框，回覆結束後可再次傳送。","メッセージは入力欄に戻りました。返信が完了したらもう一度送信してください。"]
     }
   }
 }
