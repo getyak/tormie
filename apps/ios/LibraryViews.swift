@@ -28,7 +28,7 @@ private enum LibraryObjectFilter: String, CaseIterable, Identifiable {
     case "film": language.text(.iosLibraryFilm)
     case "person": language.text(.iosLibraryPerson)
     case "book": language.text(.iosLibraryBook)
-    default: "Object"
+    default: language.text(.iosLibraryObject)
     }
   }
 }
@@ -39,7 +39,7 @@ private extension LibraryEntry {
     case "film.watch": language.text(.iosLibraryWatch)
     case "person.observation": language.text(.iosLibraryObservation)
     case "book.reading": language.text(.iosLibraryRead)
-    default: "Library entry"
+    default: language.text(.libraryEntry)
     }
   }
   var relinkTypes: [String] {
@@ -156,16 +156,16 @@ private struct LibraryFeed: View {
           emptyResults.listRowBackground(Color.clear).padding(.vertical, 32)
         }
         if result.nextCursor != nil {
-          if let moreError { Text(moreError).font(.footnote).foregroundStyle(.secondary) }
-          if loadingMore { ProgressView("Loading more…") }
-          else if cursorExpired { Button("Refresh results") { reload += 1 } }
-          else { Button(moreError == nil ? "Load more" : "Retry loading more") { Task { await loadMore() } } }
+          if let moreError { Text(language.libraryMessage(moreError)).font(.footnote).foregroundStyle(.secondary) }
+          if loadingMore { ProgressView(language.text(.iosLibraryLoadingMore)) }
+          else if cursorExpired { Button(language.text(.iosLibraryRefreshResults)) { reload += 1 } }
+          else { Button(language.text(moreError == nil ? .libraryLoadMore : .iosLibraryRetryMore)) { Task { await loadMore() } } }
         }
       } else if let error, presentedScope == scope {
-        WorkspaceStateView(kind: .error, title: "Couldn’t open the Library", message: error,
-          compact: true, actionTitle: "Try again", action: { reload += 1 })
+        WorkspaceStateView(kind: .error, title: language.text(.iosLibraryOpenError), message: language.libraryMessage(error),
+          compact: true, actionTitle: language.text(.libraryTryAgain), action: { reload += 1 })
       } else {
-        ProgressView("Loading Library…")
+        ProgressView(language.text(.iosLibraryLoading))
       }
     }
     .workspaceList()
@@ -187,7 +187,7 @@ private struct LibraryFeed: View {
 
   @ViewBuilder private var emptyResults: some View {
     if entity != nil {
-      ContentUnavailableView("No entries for this object", systemImage: "books.vertical")
+      ContentUnavailableView(language.text(.iosLibraryObjectEmpty), systemImage: "books.vertical")
     } else if scope.query.isEmpty && filter == .all {
       ContentUnavailableView(language.text(.iosLibraryEmpty), systemImage: "books.vertical",
         description: Text(language.text(.iosLibraryEmptyHint)))
@@ -316,7 +316,7 @@ private struct LibraryEntryDetail: View {
             Text(entry.summary).font(.title3.weight(.medium)).textSelection(.enabled)
             LibraryEntryDate(entry: entry)
           }.padding(.vertical, 6)
-        } header: { Text("Interpretation") }
+        } header: { Text(language.text(.iosLibraryInterpretation)) }
         if !entry.entities.isEmpty {
           Section(language.text(.iosLibraryObjects)) {
             ForEach(entry.entities) { object in
@@ -324,10 +324,10 @@ private struct LibraryEntryDetail: View {
             }
           }
         }
-        Section("Source") {
+        Section(language.text(.librarySource)) {
           NavigationLink { LibrarySourceDetail(access: access, source: entry.source) } label: {
             VStack(alignment: .leading, spacing: 6) {
-              Text("Original · version \(entry.source.version)")
+              Text(language.text(.iosLibraryOriginalVersion).replacingOccurrences(of: "{version}", with: "\(entry.source.version)"))
               if !entry.source.quote.isEmpty {
                 Text(entry.source.quote).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
               }
@@ -336,16 +336,16 @@ private struct LibraryEntryDetail: View {
         }
       }
       .workspaceList()
-      .navigationTitle("Library entry")
+      .navigationTitle(language.text(.libraryEntry))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItemGroup(placement: .topBarTrailing) {
-          Button("Share this entry", systemImage: "square.and.arrow.up") { share = .libraryEntry(entry) }
+          Button(language.text(.iosLibraryShareEntry), systemImage: "square.and.arrow.up") { share = .libraryEntry(entry) }
             .labelStyle(.iconOnly).accessibilityIdentifier("library-entry-share")
           Menu {
-            Button("Correct interpretation", systemImage: "pencil") { change = .correct }
-            if !entry.relinkTypes.isEmpty { Button("Change linked object", systemImage: "link") { change = .relink } }
-          } label: { Label("Entry actions", systemImage: "ellipsis.circle") }
+            Button(language.text(.viewCorrect), systemImage: "pencil") { change = .correct }
+            if !entry.relinkTypes.isEmpty { Button(language.text(.iosLibraryChangeObject), systemImage: "link") { change = .relink } }
+          } label: { Label(language.text(.iosLibraryEntryActions), systemImage: "ellipsis.circle") }
         }
       }
       .sheet(item: $share) { document in
@@ -360,6 +360,7 @@ private struct LibraryEntryDetail: View {
 }
 
 private struct LibrarySourceDetail: View {
+  @Environment(\.interfaceLanguage) private var language
   let access: LibraryAccess
   let source: LibrarySource
   @State private var snapshot: LibrarySourceSnapshot?
@@ -370,20 +371,20 @@ private struct LibrarySourceDetail: View {
     if access.isCurrent {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
-          Text("Version \(source.version)").font(.headline)
+          Text(language.text(.iosVersionNumber).replacingOccurrences(of: "{version}", with: "\(source.version)")).font(.headline)
           if let snapshot {
             Text(snapshot.text).font(.body).lineSpacing(5).textSelection(.enabled)
             ForEach(snapshot.assets) { asset in
               LiveAssetView(client: access.client, asset: asset, identity: access.store.identity)
             }
           } else if failed {
-            WorkspaceStateView(kind: .error, title: "Couldn’t open this version", compact: true,
-              actionTitle: "Try again", action: { reload += 1 })
+            WorkspaceStateView(kind: .error, title: language.text(.iosLibraryOpenVersionError), compact: true,
+              actionTitle: language.text(.libraryTryAgain), action: { reload += 1 })
           } else {
-            ProgressView("Loading source…")
+            ProgressView(language.text(.iosLibraryLoadingSource))
           }
         }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
-      }.navigationTitle(source.coordinate == "derived_transcript" ? "Transcript" : "Original")
+      }.navigationTitle(language.text(source.coordinate == "derived_transcript" ? .libraryTranscript : .agentOriginal))
       .navigationBarTitleDisplayMode(.inline)
       .task(id: reload) {
         guard let client = access.client else { return }
@@ -414,6 +415,7 @@ struct LibraryOrganizationDetail: View {
   }
   let access: LibraryAccess
   let record: ServiceRecord
+  @Environment(\.interfaceLanguage) private var language
   @Environment(\.scenePhase) private var phase
   @State private var organization: LibraryRecordOrganization?
   @State private var error: String?
@@ -423,15 +425,16 @@ struct LibraryOrganizationDetail: View {
 
   private var status: String? { organization?.organization.status }
   private var statusTitle: String {
-    if organization?.organization.excluded == true { return "Hidden from Agents" }
+    if organization?.organization.excluded == true { return language.text(.iosLibraryHiddenFromAgents) }
     return switch status {
-    case "queued": "Waiting to organize"
-    case "processing": "Organizing this note…"
-    case "ready": organization?.organization.entries.isEmpty == true ? "No Library entries for this note" : "Organized"
-    case "needs_review": "Needs review"
-    case "failed": "Couldn’t organize this note"
-    case "not_requested": "No organization requested"
-    default: "Checking organization…"
+    case "queued": language.text(.iosLibraryWaitingOrganize)
+    case "processing": language.text(.iosLibraryOrganizing)
+    case "ready": organization?.organization.entries.isEmpty == true
+      ? language.text(.iosLibraryNoEntriesForNote) : language.text(.iosLibraryOrganized)
+    case "needs_review": language.text(.iosLibraryNeedsReview)
+    case "failed": language.text(.iosLibraryOrganizeFailed)
+    case "not_requested": language.text(.iosLibraryNotRequested)
+    default: language.text(.iosLibraryCheckingOrganization)
     }
   }
 
@@ -440,17 +443,17 @@ struct LibraryOrganizationDetail: View {
       List {
         Section {
           if let error {
-            WorkspaceStateView(kind: .error, title: "Couldn’t check organization", message: error,
-              compact: true, actionTitle: "Try again", action: { retry += 1 })
+            WorkspaceStateView(kind: .error, title: language.text(.iosLibraryCheckOrganizationError), message: language.libraryMessage(error),
+              compact: true, actionTitle: language.text(.libraryTryAgain), action: { retry += 1 })
           } else if status == nil || status == "processing" || status == "queued" {
             ProgressView(statusTitle)
           } else {
             Text(statusTitle)
           }
-          if let resultNotice { Text(resultNotice).font(.footnote).foregroundStyle(.secondary) }
+          if let resultNotice { Text(language.libraryMessage(resultNotice)).font(.footnote).foregroundStyle(.secondary) }
         }
         if let entries = organization?.organization.entries, !entries.isEmpty {
-          Section("Entries") { LibraryEntryLinks(access: access, entries: entries, onChange: { retry += 1 }) }
+          Section(language.text(.iosLibraryEntries)) { LibraryEntryLinks(access: access, entries: entries, onChange: { retry += 1 }) }
         }
         if let organization {
           ForEach(Array((organization.organization.review ?? []).enumerated()), id: \.offset) { item in
@@ -460,18 +463,20 @@ struct LibraryOrganizationDetail: View {
                 ForEach(item.element.candidates) { entity in
                   Button { review = .association(entry, entity) } label: { LibraryObjectRow(entity: entity) }
                 }
-              } header: { Text("Which object matches \(item.element.name)?") }
+              } header: {
+                Text(language.text(.iosLibraryWhichObject).replacingOccurrences(of: "{name}", with: item.element.name))
+              }
             }
           }
           if organization.organization.excluded != true && resultNotice == nil {
             Section {
-              Button("Hide this note from Agents", systemImage: "eye.slash") { review = .exclude(organization.version) }
-            } footer: { Text("The original remains in your Notes.") }
+              Button(language.text(.iosLibraryHideNote), systemImage: "eye.slash") { review = .exclude(organization.version) }
+            } footer: { Text(language.text(.iosLibraryOriginalStays)) }
           }
         }
       }
       .workspaceList()
-      .navigationTitle("Library organization")
+      .navigationTitle(language.text(.iosLibraryOrganization))
       .navigationBarTitleDisplayMode(.inline)
       .task(id: "\(phase)-\(record.version)-\(retry)") {
         guard phase == .active else { return }
@@ -537,7 +542,7 @@ struct LibraryOrganizationSection: View {
           if let settings {
             Toggle(isOn: Binding(get: { settings.enabled }, set: { value in Task { await save(.organization, enabled: value) } })) {
               VStack(alignment: .leading, spacing: 4) {
-                Text(settings.organization == nil ? "Organize new notes" : language.text(.prefsOrganizeNewTextNotesWithTormie))
+                Text(language.text(settings.organization == nil ? .iosLibraryOrganizeNewNotes : .prefsOrganizeNewTextNotesWithTormie))
                 if let organization = settings.organization {
                   Text(organizationDetail(organization))
                     .font(.footnote)
@@ -554,10 +559,10 @@ struct LibraryOrganizationSection: View {
             ProgressView(language.text(.prefsReadingLibrarySettings))
           }
           if let error {
-            WorkspaceStateView(kind: .error, title: "Couldn’t update Library settings", message: error,
-              compact: true, actionTitle: "Reload settings", action: { reload += 1 })
+            WorkspaceStateView(kind: .error, title: language.text(.iosLibrarySettingsError), message: language.libraryMessage(error),
+              compact: true, actionTitle: language.text(.iosLibraryReloadSettings), action: { reload += 1 })
           }
-        } footer: { Text("These settings apply across devices signed into this account.") }
+        } footer: { Text(language.text(.iosLibrarySettingsFooter)) }
       .task(id: reload) {
         guard let client = access.client else { return }
         error = nil
@@ -636,9 +641,9 @@ private struct LibraryChangeReview: View {
   }
   private var title: String {
     switch operation {
-    case .correct: "Correct interpretation"
-    case .relink: "Change linked object"
-    case .excludeSource: "Hide note from Agents"
+    case .correct: language.text(.viewCorrect)
+    case .relink: language.text(.iosLibraryChangeObject)
+    case .excludeSource: language.text(.iosLibraryHideNote)
     }
   }
 
@@ -647,44 +652,48 @@ private struct LibraryChangeReview: View {
       if access.isCurrent {
         Form {
           if reviewStarted {
-            Section("Review change") {
+            Section(language.text(.iosLibraryReviewChange)) {
               if let frozenSummary { Text(frozenSummary).textSelection(.enabled) }
               if let frozenEntity { LibraryObjectRow(entity: frozenEntity) }
               if operation == .excludeSource {
-                Text("Agents will no longer use this note. The original stays in your Notes.")
-                Text("Note version \(revision)").font(.footnote).foregroundStyle(.secondary)
+                Text(language.text(.iosLibraryExcludeReviewBody))
+                Text(language.text(.libraryNoteVersion).replacingOccurrences(of: "{version}", with: "\(revision)"))
+                  .font(.footnote).foregroundStyle(.secondary)
               }
             }
           } else {
             switch operation {
             case .correct:
-              Section("Interpretation") {
-                TextEditor(text: $summary).frame(minHeight: 160).accessibilityLabel("Corrected interpretation")
+              Section(language.text(.iosLibraryInterpretation)) {
+                TextEditor(text: $summary).frame(minHeight: 160)
+                  .accessibilityLabel(language.text(.iosLibraryCorrectedInterpretation))
               }
             case .relink:
-              Section("Linked object") {
+              Section(language.text(.iosLibraryLinkedObject)) {
                 if let initialEntity {
                   LibraryObjectRow(entity: initialEntity)
                 } else {
                   if let types = entry?.relinkTypes, types.count > 1 {
-                    Picker("Replace", selection: $relinkType) {
+                    Picker(language.text(.iosLibraryReplace), selection: $relinkType) {
                       ForEach(types, id: \.self) { Text(LibraryObjectFilter.name(for: $0, language: language)).tag(Optional($0)) }
                     }
                   }
-                  TextField("Search objects", text: $query)
+                  TextField(language.text(.iosLibrarySearchObjects), text: $query)
                   if let searchError, searched == objectLookup {
-                    Text(searchError).font(.footnote).foregroundStyle(.secondary)
+                    Text(language.libraryMessage(searchError)).font(.footnote).foregroundStyle(.secondary)
                   } else if searched != objectLookup {
-                    ProgressView("Looking up objects…")
+                    ProgressView(language.text(.iosLibraryLookingUpObjects))
                   } else if suggestions.isEmpty {
-                    Text("No matching objects").foregroundStyle(.secondary)
+                    Text(language.text(.iosLibraryNoMatchingObjects)).foregroundStyle(.secondary)
                   } else {
                     ForEach(suggestions) { item in
                       Button { entity = item } label: {
                         HStack {
                           LibraryObjectRow(entity: item)
                           Spacer()
-                          if entity?.id == item.id { Image(systemName: "checkmark").accessibilityLabel("Selected") }
+                          if entity?.id == item.id {
+                            Image(systemName: "checkmark").accessibilityLabel(language.text(.iosPlacesSelected))
+                          }
                         }
                       }.buttonStyle(.plain)
                     }
@@ -692,15 +701,15 @@ private struct LibraryChangeReview: View {
                 }
               }
             case .excludeSource:
-              Section { Text("Hide this note from future Agent recall. You can still read it in Notes.") }
+              Section { Text(language.text(.iosLibraryExcludeHint)) }
             }
           }
-          if let error { Section { Text(error).font(.footnote).foregroundStyle(.secondary) } }
+          if let error { Section { Text(language.libraryMessage(error)).font(.footnote).foregroundStyle(.secondary) } }
           Section {
             if let proposal {
-              Button("Confirm change") { Task { await confirm(proposal) } }.disabled(busy)
+              Button(language.text(.libraryConfirmChange)) { Task { await confirm(proposal) } }.disabled(busy)
             } else {
-              Button(reviewStarted ? "Retry review" : "Review change") { Task { await propose() } }
+              Button(language.text(reviewStarted ? .iosLibraryRetryReview : .iosLibraryReviewChange)) { Task { await propose() } }
                 .disabled(busy || (!reviewStarted && !canReview))
             }
             if busy { ProgressView() }
@@ -708,7 +717,7 @@ private struct LibraryChangeReview: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) } }
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button(language.text(.libraryCancel)) { dismiss() }.disabled(busy) } }
         .task { summary = entry?.summary ?? ""; relinkType = entry?.relinkTypes.first }
         .task(id: objectLookup) { if operation == .relink && initialEntity == nil { await lookup(objectLookup) } }
       }
@@ -770,6 +779,23 @@ private struct LibraryChangeReview: View {
       error = service.message
     } else {
       error = "The service didn’t confirm this change. Try again."
+    }
+  }
+}
+
+extension InterfaceLanguage {
+  func libraryMessage(_ message: String) -> String {
+    switch message {
+    case "Check your connection and try again.": return text(.iosLibraryConnectionHint)
+    case "The Library changed.": return text(.iosLibraryChanged)
+    case "Couldn’t load more entries.": return text(.iosLibraryLoadMoreError)
+    case "Hidden from Agents.": return text(.iosLibraryHiddenNotice)
+    case "Check your connection to see the latest status.": return text(.iosLibraryStatusConnection)
+    case "Try again to see your account setting.": return text(.iosLibrarySettingLoadError)
+    case "The service didn’t confirm the new setting.": return text(.iosLibrarySettingConfirmError)
+    case "Couldn’t find objects. Change the search to try again.": return text(.iosLibraryLookupError)
+    case "The service didn’t confirm this change. Try again.": return text(.iosLibraryChangeConfirmError)
+    default: return message
     }
   }
 }
