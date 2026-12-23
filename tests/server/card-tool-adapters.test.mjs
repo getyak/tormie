@@ -10,7 +10,7 @@ import { Store, sha } from '../../server/store.mjs';
 import { AgentModule } from '../../server/agents.mjs';
 import { CardToolRoutes } from '../../server/card-tool-routes.mjs';
 import { RunService } from '../../server/runs.mjs';
-import { RunTools } from '../../server/run-tools.mjs';
+import { RunTools, publicToolRequests } from '../../server/run-tools.mjs';
 import { createApplication } from '../../server/http.mjs';
 import { configuration } from '../../server/config.mjs';
 import { createTormieMcp } from '../../packages/mcp/index.mjs';
@@ -363,6 +363,55 @@ test('cloud search can follow its cursor after persisting a tool turn without a 
   const second = runtime.state.requests[1].result;
   assert.notEqual(first.items[0].ref.record_id, second.items[0].ref.record_id);
   assert.equal(second.next_cursor, null);
+});
+
+test('card search pages give the model short handles and resolve them inside the run', async t => {
+  const f = fixture(t); grant(f, { scope: { kind: 'library' } });
+  const session = f.store.issueSession(f.user.id), service = new RunService({ store: f.store, agents: f.agents, connections: { searchTools: async () => [] }, cardTools: f.cards, config: { ai: { enabled: false, input_budget: 96000 } } });
+  const message = f.store.createMessage(f.user.id, { text: 'Read synthetic pages.' }, 'paging-handles');
+  const run = service.insert(f.user.id, { kind: 'conversation', message_id: message.id, tools_authorized: true, tool_session_hash: sha(session.token) });
+  f.store.db.prepare("UPDATE runs SET status='running',lease='paging-handles-lease' WHERE id=?").run(run.id);
+  const row = service.owned(f.user.id, run.id), runtime = new RunTools(service, row, JSON.parse(row.input));
+  const call = (name, args) => [{ id: randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } }];
+  runtime.checkBudget({ messages: [{ role: 'user', content: 'Read synthetic pages.' }] });
+  await runtime.accept(call('search_tools', { query: 'notes search' }), '', new AbortController().signal);
+  await runtime.accept(call('tormie_notes_search', { query: 'Synthetic', limit: 1 }), '', new AbortController().signal);
+  const first = runtime.state.requests[0].result;
+  assert.equal(first.next_cursor, 'page_1');
+  const raw = runtime.state.card_cursors.handles.page_1;
+  assert.ok(raw.length > 200);
+  const turns = JSON.stringify(runtime.state.turns);
+  assert.equal(turns.includes(raw), false);
+  const toolTurn = runtime.state.turns.findLast(turn => turn.role === 'tool');
+  assert.equal(JSON.parse(toolTurn.content).result.next_cursor, 'page_1');
+  assert.equal(JSON.stringify(publicToolRequests(runtime.input)).includes(raw), false);
+  await runtime.accept(call('tormie_notes_search', { query: 'Synthetic', limit: 1, cursor: first.next_cursor }), '', new AbortController().signal);
+  const second = runtime.state.requests[1];
+  assert.equal(second.status, 'complete');
+  assert.equal(second.arguments.cursor, raw);
+  assert.equal(second.result.next_cursor, null);
+  assert.notEqual(first.items[0].ref.record_id, second.result.items[0].ref.record_id);
+});
+
+test('stale card cursors return corrective guidance to the model', async t => {
+  const f = fixture(t); grant(f, { scope: { kind: 'library' } });
+  const session = f.store.issueSession(f.user.id), service = new RunService({ store: f.store, agents: f.agents, connections: { searchTools: async () => [] }, cardTools: f.cards, config: { ai: { enabled: false, input_budget: 96000 } } });
+  const message = f.store.createMessage(f.user.id, { text: 'Read synthetic pages.' }, 'paging-stale');
+  const run = service.insert(f.user.id, { kind: 'conversation', message_id: message.id, tools_authorized: true, tool_session_hash: sha(session.token) });
+  f.store.db.prepare("UPDATE runs SET status='running',lease='paging-stale-lease' WHERE id=?").run(run.id);
+  const row = service.owned(f.user.id, run.id), runtime = new RunTools(service, row, JSON.parse(row.input));
+  const call = (name, args) => [{ id: randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } }];
+  runtime.checkBudget({ messages: [{ role: 'user', content: 'Read synthetic pages.' }] });
+  await runtime.accept(call('search_tools', { query: 'notes search' }), '', new AbortController().signal);
+  await runtime.accept(call('tormie_notes_search', { query: 'Synthetic', limit: 1 }), '', new AbortController().signal);
+  const handle = runtime.state.requests[0].result.next_cursor;
+  assert.equal(handle, 'page_1');
+  await runtime.accept(call('tormie_notes_search', { query: 'Agent', limit: 1, cursor: handle }), '', new AbortController().signal);
+  const stale = runtime.state.requests[1];
+  assert.equal(stale.status, 'failed');
+  assert.equal(stale.result.error.code, 'invalid_card_cursor');
+  assert.match(stale.result.error.message, /Start the search again/);
+  assert.match(runtime.state.turns.at(-1).content, /Start the search again/);
 });
 
 test('Agent word tools discover independent intents, preserve selected scope and fail closed on revocation',async t=>{
