@@ -3,17 +3,19 @@ import Foundation
 enum ConnectAppCategory:String,CaseIterable,Identifiable {
  case forYou,all,productivity,development,other
  var id:String{rawValue}
- var label:String{switch self{case .forYou:"For You";case .all:"All";case .productivity:"Productivity";case .development:"Developer tools";case .other:"Other"}}
+ var label:String{localizedLabel(language:.english)}
+ func localizedLabel(language:InterfaceLanguage)->String{switch self{case .forYou:language.text(.iosAppsCatForYou);case .all:language.text(.iosAppsCatAll);case .productivity:language.text(.iosAppsCatProductivity);case .development:language.text(.iosAppsCatDevelopment);case .other:language.text(.iosAppsCatOther)}}
 }
 
 enum ConnectAppGroup:CaseIterable,Identifiable {
  case publicSources,accounts,advanced
  var id:Self{self}
- var label:String {
+ var label:String { localizedLabel(language:.english) }
+ func localizedLabel(language:InterfaceLanguage)->String {
   switch self {
-  case .accounts:"Connect an account"
-  case .publicSources:"Public sources"
-  case .advanced:"Advanced setup"
+  case .accounts:language.text(.iosAppsGroupAccounts)
+  case .publicSources:language.text(.iosAppsGroupPublicSources)
+  case .advanced:language.text(.iosAppsGroupAdvanced)
   }
  }
  init(preset:MCPConnectionPreset){

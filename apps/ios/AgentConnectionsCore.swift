@@ -14,12 +14,13 @@ struct MCPConnection:Decodable,Identifiable,Equatable,Sendable {
   var autoApprovedTools:[String]?
  }
  var grants:[Grant]?=nil
- var accessCaption:String? {
+ var accessCaption:String? { localizedAccessCaption(language:.english) }
+ func localizedAccessCaption(language:InterfaceLanguage)->String? {
   guard isConnected,let grants else{return nil}
-  if !grants.contains(where:{$0.enabled && !$0.tools.isEmpty}){return "No Agent access"}
+  if !grants.contains(where:{$0.enabled && !$0.tools.isEmpty}){return language.text(.iosAppsNoAgentAccess)}
   guard let main=grants.first(where:{$0.agentId=="tormie" && $0.enabled && !$0.tools.isEmpty}) else{return nil}
   let count=main.autoApprovedTools?.count ?? 0
-  return count>0 ? "Tormie · \(count) of \(main.tools.count) tools can run without asking":"Tormie · Approval required"
+  return count>0 ? language.text(.iosAppsToolsAutoRun).replacingOccurrences(of:"{count}",with:String(count)).replacingOccurrences(of:"{total}",with:String(main.tools.count)):language.text(.iosAppsApprovalRequired)
  }
  struct Account:Decodable,Equatable,Sendable{var email:String?}
  var id:String
@@ -37,8 +38,9 @@ struct MCPConnection:Decodable,Identifiable,Equatable,Sendable {
  var error:MCPJSON?
  var retrying:Bool?=nil
  var isConnected:Bool{status=="connected"}
- var statusLabel:String {
-  switch status{case "connected":"Connected";case "connecting":"Connecting";case "authorization_required":"Authorization needed";case "disconnected":"Disconnected";default:"Unavailable"}
+ var statusLabel:String { localizedStatusLabel(language:.english) }
+ func localizedStatusLabel(language:InterfaceLanguage)->String {
+  switch status{case "connected":language.text(.iosAppsStatusConnected);case "connecting":language.text(.iosAppsStatusConnecting);case "authorization_required":language.text(.iosAppsStatusAuthorizationNeeded);case "disconnected":language.text(.iosAppsDisconnected);default:language.text(.iosAppsUnavailable)}
  }
 }
 struct MCPConnectionResponse:Decodable,Sendable{var connection:MCPConnection;var authorizationUrl:String?}
@@ -86,6 +88,33 @@ enum MCPConnectionWire {
   let allowed=CharacterSet(charactersIn:"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
   guard !agentID.isEmpty,agentID.unicodeScalars.allSatisfy({allowed.contains($0)}) else{throw WorkspaceError.invalidResponse}
   return "agents/"+agentID+"/connections"+suffix
+ }
+}
+extension InterfaceLanguage {
+ func connectionErrorText(_ message:String)->String {
+  switch message {
+  case "Authorization is required. Reconnect this service.": return text(.iosAppsErrorAuthorizationRequired)
+  case "The service could not provide usable tools. Check its availability and reconnect.": return text(.iosAppsErrorServiceUnavailable)
+  case "This service is disconnected.": return text(.iosAppsErrorServiceDisconnected)
+  case "Reconnect this Google account to continue.": return text(.iosAppsErrorReconnectGoogle)
+  case "Waiting for the service. Retrying automatically.": return text(.iosAppsErrorWaitingService)
+  case "The last request was interrupted. The next request will check the service again.": return text(.iosAppsErrorRequestInterrupted)
+  case "Connections couldn’t be refreshed. Check the service and try again.": return text(.iosAppsErrorRefreshConnections)
+  case "The app directory couldn’t be refreshed. Try again.": return text(.iosAppsErrorRefreshDirectory)
+  case "The connection wasn’t completed. Check the HTTPS URL and authentication, then try again.": return text(.iosAppsErrorConnectFailed)
+  case "The service wasn’t connected. Check its availability and authentication, then try again.": return text(.iosAppsErrorServiceFailed)
+  case "Permissions weren’t confirmed. Refresh to check their current state.": return text(.iosAppsErrorPermissionsUnconfirmed)
+  case "The server couldn’t be connected. You can retry or disconnect it.": return text(.iosAppsErrorServerRetry)
+  case "Disconnection wasn’t confirmed. Refresh and try again.": return text(.iosAppsErrorDisconnectUnconfirmed)
+  case "The tool result is unconfirmed. Check the external service before making a different call. Retrying these same arguments will not submit the action twice.": return text(.iosAppsErrorCallUnconfirmed)
+  case "Enter the service access token.": return text(.iosAppsErrorTokenRequired)
+  case "Enter a name and a remote HTTPS server URL without credentials.": return text(.iosAppsErrorNameUrlInvalid)
+  case "Enter the bearer token in this secure field.": return text(.iosAppsErrorBearerRequired)
+  case "Enter a JSON object of up to 32 KB.": return text(.iosAppsErrorJsonArgs)
+  case "The sign-in link couldn’t be verified. Refresh this connection and try again.": return text(.iosAppsErrorSignInLink)
+  case "The sign-in page couldn’t be opened. Try continuing authorization again.": return text(.iosAppsErrorSignInPage)
+  default: return message
+  }
  }
 }
 extension ServiceClient {

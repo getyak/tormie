@@ -3370,6 +3370,137 @@ enum InterfaceMessage: CaseIterable {
   case iosCapabilityStatusAuthorizationRequired
   case iosCapabilityStatusConnecting
   case iosCapabilityStatusError
+  case iosAppsYourConnections
+  case iosAppsLoading
+  case iosAppsNoMatching
+  case iosAppsNoMatchingHint
+  case iosAppsInTormie
+  case iosAppsTormieNotes
+  case iosAppsTormieNotesDetail
+  case iosAppsUse
+  case iosAppsSkillsMac
+  case iosAppsSkillsMacDetail
+  case iosAppsAddCustomMCP
+  case iosAppsFooter
+  case iosAppsCheckingAccount
+  case iosAppsConnectTitle
+  case iosAppsSearch
+  case iosAppsConnectedCount
+  case iosAppsManage
+  case iosAppsConnect
+  case iosAppsUnavailableYet
+  case iosAppsUnavailable
+  case iosAppsCatForYou
+  case iosAppsCatAll
+  case iosAppsCatProductivity
+  case iosAppsCatDevelopment
+  case iosAppsCatOther
+  case iosAppsGroupAccounts
+  case iosAppsGroupPublicSources
+  case iosAppsGroupAdvanced
+  case iosAppsCheckingConnections
+  case iosAppsNoConnected
+  case iosAppsNoMatchingConnections
+  case iosAppsNoConnectedHint
+  case iosAppsNoMatchingConnectionsHint
+  case iosAppsDisconnected
+  case iosAppsConnectedTitle
+  case iosAppsSearchConnections
+  case iosAppsToolsAvailable
+  case iosAppsFinishSignIn
+  case iosAppsChooseAgentAccess
+  case iosAppsChooseAgentFooter
+  case iosAppsContinueAuth
+  case iosAppsRefreshConnection
+  case iosAppsAddAnotherAccount
+  case iosAppsDisconnect
+  case iosAppsDisconnectedNote
+  case iosAppsCheckingConnection
+  case iosAppsConnectionUnavailable
+  case iosAppsConnectionUnavailableHint
+  case iosAppsConnectionFallback
+  case iosAppsDisconnectNamed
+  case iosAppsThisService
+  case iosAppsDisconnectNote
+  case iosAppsNoAgentAccess
+  case iosAppsToolsAutoRun
+  case iosAppsApprovalRequired
+  case iosAppsStatusConnected
+  case iosAppsStatusConnecting
+  case iosAppsStatusAuthorizationNeeded
+  case iosAppsErrorConnectFailed
+  case iosAppsErrorServiceFailed
+  case iosAppsErrorPermissionsUnconfirmed
+  case iosAppsErrorServerRetry
+  case iosAppsErrorDisconnectUnconfirmed
+  case iosAppsErrorCallUnconfirmed
+  case iosAppsErrorTokenRequired
+  case iosAppsErrorNameUrlInvalid
+  case iosAppsErrorBearerRequired
+  case iosAppsErrorJsonArgs
+  case iosAppsErrorSignInLink
+  case iosAppsErrorSignInPage
+  case iosAppsLegacyAccountIntro
+  case iosAppsLegacyAgentIntro
+  case iosAppsAddRemoteMcp
+  case iosAppsCommonServices
+  case iosAppsConnectNamed
+  case iosAppsServiceUnavailable
+  case iosAppsDisabledInChat
+  case iosAppsNoToolsGrant
+  case iosAppsAdvancedToolsPermissions
+  case iosAppsChatPermissions
+  case iosAppsFinishAuthRefresh
+  case iosAppsAccessUnverified
+  case iosAppsAddNewConnection
+  case iosAppsAuthorize
+  case iosAppsReconnect
+  case iosAppsNoRemoteServices
+  case iosAppsAccountConnections
+  case iosAppsRemoteServices
+  case iosAppsServer
+  case iosAppsRemoteUrlLabel
+  case iosAppsAuthentication
+  case iosAppsMethod
+  case iosAppsAuthNone
+  case iosAppsBearerToken
+  case iosAppsOAuthBrowser
+  case iosAppsTokensNote
+  case iosAppsSharedServiceNote
+  case iosAppsMcpConnection
+  case iosAppsConnecting
+  case iosAppsExternalTool
+  case iosAppsToolDescriptionNote
+  case iosAppsInputSchema
+  case iosAppsArgumentsJson
+  case iosAppsArgumentsNote
+  case iosAppsRunning
+  case iosAppsReviewAndRun
+  case iosAppsToolResult
+  case iosAppsToolResultNote
+  case iosAppsReviewTool
+  case iosAppsRunToolQuestion
+  case iosAppsRunTool
+  case iosAppsRunToolNote
+  case iosAppsToolArguments
+  case iosAppsServiceAccessToken
+  case iosAppsConnectPresetNote
+  case iosAppsConnectService
+  case iosAppsEnableInChat
+  case iosAppsEnableInChatNote
+  case iosAppsAllowWithoutAsking
+  case iosAppsAllowWithoutAskingNote
+  case iosAppsServiceDescriptionsNote
+  case iosAppsSavePermissions
+  case iosAppsPermissionsSaved
+  case iosAppsErrorRefreshConnections
+  case iosAppsErrorRefreshDirectory
+  case iosAppsErrorAuthorizationRequired
+  case iosAppsErrorServiceUnavailable
+  case iosAppsErrorServiceDisconnected
+  case iosAppsErrorReconnectGoogle
+  case iosAppsErrorWaitingService
+  case iosAppsErrorRequestInterrupted
 
   var values: [String] {
     switch self {
@@ -6743,6 +6874,137 @@ enum InterfaceMessage: CaseIterable {
     case .iosCapabilityStatusAuthorizationRequired: return ["authorization required","需要授权","需要授權","認証が必要"]
     case .iosCapabilityStatusConnecting: return ["connecting","正在连接","正在連線","接続中"]
     case .iosCapabilityStatusError: return ["error","出错","發生錯誤","エラー"]
+    case .iosAppsYourConnections: return ["Your connections","你的连接","你的連線","あなたの接続"]
+    case .iosAppsLoading: return ["Loading apps…","正在加载应用…","正在載入應用程式…","アプリを読み込み中…"]
+    case .iosAppsNoMatching: return ["No matching apps","没有匹配的应用","沒有符合的應用程式","一致するアプリがありません"]
+    case .iosAppsNoMatchingHint: return ["Try another search or category, or add a custom connector.","请尝试其他搜索词或分类，或添加自定义连接器。","請嘗試其他搜尋字詞或分類，或新增自訂連接器。","別の検索語やカテゴリを試すか、カスタムコネクタを追加してください。"]
+    case .iosAppsInTormie: return ["In Tormie","Tormie 内置","Tormie 內建","Tormie 内"]
+    case .iosAppsTormieNotes: return ["Tormie notes","Tormie 笔记","Tormie 筆記","Tormie ノート"]
+    case .iosAppsTormieNotesDetail: return ["Choose exactly which sources an Agent can use.","精确选择 Agent 可以使用的来源。","精確選擇 Agent 可以使用的來源。","Agent が使用できるソースを正確に選択します。"]
+    case .iosAppsUse: return ["Use","使用","使用","使用"]
+    case .iosAppsSkillsMac: return ["Skills & Mac abilities","技能与 Mac 能力","技能與 Mac 能力","Skill と Mac の機能"]
+    case .iosAppsSkillsMacDetail: return ["Review instructions and local access separately.","分别查看指令和本地访问权限。","分別檢視指令和本機存取權限。","手順とローカルアクセスを別々に確認します。"]
+    case .iosAppsAddCustomMCP: return ["Add custom MCP","添加自定义 MCP","新增自訂 MCP","カスタム MCP を追加"]
+    case .iosAppsFooter: return ["Review what each app shares before connecting. You can change access for each Agent.","连接前请查看每个应用共享的内容。你可以为每个 Agent 更改访问权限。","連線前請檢視每個應用程式共用的內容。你可以為每個 Agent 變更存取權限。","接続する前に各アプリが共有する内容を確認してください。Agent ごとにアクセスを変更できます。"]
+    case .iosAppsCheckingAccount: return ["Checking account…","正在检查账号…","正在檢查帳號…","アカウントを確認中…"]
+    case .iosAppsConnectTitle: return ["Connect Apps","连接应用","連線應用程式","アプリを接続"]
+    case .iosAppsSearch: return ["Search apps and services","搜索应用和服务","搜尋應用程式和服務","アプリとサービスを検索"]
+    case .iosAppsConnectedCount: return ["{count} connected","已连接 {count} 个","已連線 {count} 個","{count} 個接続済み"]
+    case .iosAppsManage: return ["Manage","管理","管理","管理"]
+    case .iosAppsConnect: return ["Connect","连接","連線","接続"]
+    case .iosAppsUnavailableYet: return ["This service isn’t available yet.","此服务尚不可用。","此服務尚無法使用。","このサービスはまだ利用できません。"]
+    case .iosAppsUnavailable: return ["Unavailable","不可用","無法使用","利用不可"]
+    case .iosAppsCatForYou: return ["For You","为你推荐","為你推薦","おすすめ"]
+    case .iosAppsCatAll: return ["All","全部","全部","すべて"]
+    case .iosAppsCatProductivity: return ["Productivity","效率","生產力","生産性"]
+    case .iosAppsCatDevelopment: return ["Developer tools","开发者工具","開發者工具","開発者ツール"]
+    case .iosAppsCatOther: return ["Other","其他","其他","その他"]
+    case .iosAppsGroupAccounts: return ["Connect an account","连接账号","連線帳號","アカウントを接続"]
+    case .iosAppsGroupPublicSources: return ["Public sources","公开来源","公開來源","公開ソース"]
+    case .iosAppsGroupAdvanced: return ["Advanced setup","高级设置","進階設定","詳細設定"]
+    case .iosAppsCheckingConnections: return ["Checking connections…","正在检查连接…","正在檢查連線…","接続を確認中…"]
+    case .iosAppsNoConnected: return ["No connected apps","没有已连接的应用","沒有已連線的應用程式","接続済みのアプリはありません"]
+    case .iosAppsNoMatchingConnections: return ["No matching connections","没有匹配的连接","沒有符合的連線","一致する接続がありません"]
+    case .iosAppsNoConnectedHint: return ["Choose an app from Connect Apps to get started.","从“连接应用”中选择一个应用开始。","從「連線應用程式」中選擇一個應用程式開始。","「アプリを接続」からアプリを選んで始めてください。"]
+    case .iosAppsNoMatchingConnectionsHint: return ["Try another app name or service address.","请尝试其他应用名称或服务地址。","請嘗試其他應用程式名稱或服務位址。","別のアプリ名またはサービスアドレスを試してください。"]
+    case .iosAppsDisconnected: return ["Disconnected","已断开","已中斷連線","切断済み"]
+    case .iosAppsConnectedTitle: return ["Connected apps","已连接的应用","已連線的應用程式","接続済みのアプリ"]
+    case .iosAppsSearchConnections: return ["Search your connections","搜索你的连接","搜尋你的連線","接続を検索"]
+    case .iosAppsToolsAvailable: return ["{count} tools available.","有 {count} 个可用工具。","有 {count} 個可用工具。","利用可能なツール {count} 個。"]
+    case .iosAppsFinishSignIn: return ["Finish sign-in in your browser, then return here. Your connection status will refresh.","请在浏览器中完成登录，然后返回这里。连接状态会自动刷新。","請在瀏覽器中完成登入，然後返回這裡。連線狀態會自動重新整理。","ブラウザーでサインインを完了してここに戻ってください。接続状態が更新されます。"]
+    case .iosAppsChooseAgentAccess: return ["Choose Agent access","选择 Agent 访问权限","選擇 Agent 存取權限","Agent のアクセスを選択"]
+    case .iosAppsChooseAgentFooter: return ["Review which tools each Agent can use and when it must ask.","查看每个 Agent 可以使用哪些工具，以及何时必须询问。","檢視每個 Agent 可以使用哪些工具，以及何時必須詢問。","各 Agent が使用できるツールと、確認が必要なタイミングを確認します。"]
+    case .iosAppsContinueAuth: return ["Continue authorization","继续授权","繼續授權","認証を続ける"]
+    case .iosAppsRefreshConnection: return ["Refresh connection","刷新连接","重新整理連線","接続を更新"]
+    case .iosAppsAddAnotherAccount: return ["Add another account","添加其他账号","新增其他帳號","別のアカウントを追加"]
+    case .iosAppsDisconnect: return ["Disconnect","断开连接","中斷連線","接続を解除"]
+    case .iosAppsDisconnectedNote: return ["This connection no longer provides tools to any Agent. Add a new connector to connect again.","此连接不再向任何 Agent 提供工具。请添加新的连接器重新连接。","此連線不再向任何 Agent 提供工具。請新增新的連接器重新連線。","この接続はどの Agent にもツールを提供しません。再接続するには新しいコネクタを追加してください。"]
+    case .iosAppsCheckingConnection: return ["Checking connection…","正在检查连接…","正在檢查連線…","接続を確認中…"]
+    case .iosAppsConnectionUnavailable: return ["Connection unavailable","连接不可用","連線無法使用","接続を利用できません"]
+    case .iosAppsConnectionUnavailableHint: return ["Refresh your connected apps to check its current state.","请刷新已连接的应用以检查当前状态。","請重新整理已連線的應用程式以檢查目前狀態。","接続済みのアプリを更新して現在の状態を確認してください。"]
+    case .iosAppsConnectionFallback: return ["Connection","连接","連線","接続"]
+    case .iosAppsDisconnectNamed: return ["Disconnect {name}?","断开 {name} 的连接？","中斷 {name} 的連線？","{name} の接続を解除しますか？"]
+    case .iosAppsThisService: return ["this service","此服务","此服務","このサービス"]
+    case .iosAppsDisconnectNote: return ["This removes this connection’s tool access for all Agents in your account.","这会移除账号中所有 Agent 对此连接的工具访问权限。","這會移除帳號中所有 Agent 對此連線的工具存取權限。","アカウント内のすべての Agent からこの接続のツールアクセスが削除されます。"]
+    case .iosAppsNoAgentAccess: return ["No Agent access","无 Agent 访问权限","無 Agent 存取權限","Agent のアクセスなし"]
+    case .iosAppsToolsAutoRun: return ["Tormie · {count} of {total} tools can run without asking","Tormie · {total} 个工具中有 {count} 个可自动运行","Tormie · {total} 個工具中有 {count} 個可自動執行","Tormie · {total} 個中 {count} 個のツールを確認なしで実行可能"]
+    case .iosAppsApprovalRequired: return ["Tormie · Approval required","Tormie · 需要批准","Tormie · 需要核准","Tormie · 承認が必要"]
+    case .iosAppsStatusConnected: return ["Connected","已连接","已連線","接続済み"]
+    case .iosAppsStatusConnecting: return ["Connecting","正在连接","正在連線","接続中"]
+    case .iosAppsStatusAuthorizationNeeded: return ["Authorization needed","需要授权","需要授權","認証が必要"]
+    case .iosAppsErrorConnectFailed: return ["The connection wasn’t completed. Check the HTTPS URL and authentication, then try again.","连接未完成。请检查 HTTPS 地址和认证信息后重试。","連線未完成。請檢查 HTTPS 網址和認證資訊後再試一次。","接続を完了できませんでした。HTTPS URL と認証を確認して再試行してください。"]
+    case .iosAppsErrorServiceFailed: return ["The service wasn’t connected. Check its availability and authentication, then try again.","服务未连接。请检查其可用性和认证信息后重试。","服務未連線。請檢查其可用性和認證資訊後再試一次。","サービスに接続できませんでした。可用性と認証を確認して再試行してください。"]
+    case .iosAppsErrorPermissionsUnconfirmed: return ["Permissions weren’t confirmed. Refresh to check their current state.","无法确认权限。请刷新以检查当前状态。","無法確認權限。請重新整理以檢查目前狀態。","権限を確認できませんでした。更新して現在の状態を確認してください。"]
+    case .iosAppsErrorServerRetry: return ["The server couldn’t be connected. You can retry or disconnect it.","无法连接服务器。你可以重试或断开连接。","無法連線伺服器。你可以重試或中斷連線。","サーバーに接続できませんでした。再試行するか接続を解除できます。"]
+    case .iosAppsErrorDisconnectUnconfirmed: return ["Disconnection wasn’t confirmed. Refresh and try again.","无法确认已断开连接。请刷新后重试。","無法確認已中斷連線。請重新整理後再試一次。","切断を確認できませんでした。更新して再試行してください。"]
+    case .iosAppsErrorCallUnconfirmed: return ["The tool result is unconfirmed. Check the external service before making a different call. Retrying these same arguments will not submit the action twice.","工具结果未确认。在进行其他调用前请检查外部服务。使用相同参数重试不会重复提交操作。","工具結果未確認。在進行其他呼叫前請檢查外部服務。使用相同參數重試不會重複提交操作。","ツールの結果を確認できませんでした。別の呼び出しを行う前に外部サービスを確認してください。同じ引数で再試行しても操作が二重に送信されることはありません。"]
+    case .iosAppsErrorTokenRequired: return ["Enter the service access token.","请输入服务访问令牌。","請輸入服務存取權杖。","サービスのアクセストークンを入力してください。"]
+    case .iosAppsErrorNameUrlInvalid: return ["Enter a name and a remote HTTPS server URL without credentials.","请输入名称和不含凭据的远程 HTTPS 服务器地址。","請輸入名稱和不含憑證的遠端 HTTPS 伺服器網址。","認証情報を含まない名前とリモート HTTPS サーバー URL を入力してください。"]
+    case .iosAppsErrorBearerRequired: return ["Enter the bearer token in this secure field.","请在此安全输入框中输入 Bearer 令牌。","請在此安全輸入框中輸入 Bearer 權杖。","この安全な入力欄にベアラートークンを入力してください。"]
+    case .iosAppsErrorJsonArgs: return ["Enter a JSON object of up to 32 KB.","请输入不超过 32 KB 的 JSON 对象。","請輸入不超過 32 KB 的 JSON 物件。","32 KB 以内の JSON オブジェクトを入力してください。"]
+    case .iosAppsErrorSignInLink: return ["The sign-in link couldn’t be verified. Refresh this connection and try again.","无法验证登录链接。请刷新此连接后重试。","無法驗證登入連結。請重新整理此連線後再試一次。","サインインリンクを検証できませんでした。この接続を更新して再試行してください。"]
+    case .iosAppsErrorSignInPage: return ["The sign-in page couldn’t be opened. Try continuing authorization again.","无法打开登录页面。请重试继续授权。","無法開啟登入頁面。請重試繼續授權。","サインインページを開けませんでした。認証の続行を再試行してください。"]
+    case .iosAppsLegacyAccountIntro: return ["Connect once to your account, then choose exact tools in Connections & Skills. Connecting discovers tools; it does not enable Agent access or run tools.","连接一次到你的账号，然后在“连接与技能”中选择具体工具。连接只会发现工具，不会启用 Agent 访问权限或运行工具。","連線一次到你的帳號，然後在「連線與技能」中選擇具體工具。連線只會探索工具，不會啟用 Agent 存取權限或執行工具。","アカウントに一度接続し、「接続と Skill」で具体的なツールを選択します。接続はツールを検出するだけで、Agent のアクセスを有効にしたりツールを実行したりしません。"]
+    case .iosAppsLegacyAgentIntro: return ["Connect a remote service to this agent. Connecting discovers tools; it does not read your history or run them.","为此 Agent 连接远程服务。连接只会发现工具，不会读取你的历史或运行工具。","為此 Agent 連線遠端服務。連線只會探索工具，不會讀取你的歷史或執行工具。","この Agent にリモートサービスを接続します。接続はツールを検出するだけで、履歴を読んだり実行したりしません。"]
+    case .iosAppsAddRemoteMcp: return ["Add remote MCP server","添加远程 MCP 服务器","新增遠端 MCP 伺服器","リモート MCP サーバーを追加"]
+    case .iosAppsCommonServices: return ["Common services","常用服务","常用服務","一般的なサービス"]
+    case .iosAppsConnectNamed: return ["Connect {name}","连接 {name}","連線 {name}","{name} を接続"]
+    case .iosAppsServiceUnavailable: return ["This service is not available yet.","此服务尚不可用。","此服務尚無法使用。","このサービスはまだ利用できません。"]
+    case .iosAppsDisabledInChat: return ["Disabled in Chat","已在对话中禁用","已在對話中停用","チャットで無効"]
+    case .iosAppsNoToolsGrant: return ["No tools are available through this grant.","此授权没有可用工具。","此授權沒有可用工具。","この許可で利用できるツールはありません。"]
+    case .iosAppsAdvancedToolsPermissions: return ["Advanced tools and permissions","高级工具和权限","進階工具和權限","高度なツールと権限"]
+    case .iosAppsChatPermissions: return ["Chat permissions","对话权限","對話權限","チャットの権限"]
+    case .iosAppsFinishAuthRefresh: return ["Finish authorization in your browser, then refresh here. Canceling leaves this step available to retry.","请在浏览器中完成授权，然后在此刷新。取消后仍可重试此步骤。","請在瀏覽器中完成授權，然後在此重新整理。取消後仍可重試此步驟。","ブラウザーで認証を完了してからここで更新してください。キャンセルしても再試行できます。"]
+    case .iosAppsAccessUnverified: return ["Access has not been verified. Retry to check this server’s available capabilities.","尚未验证访问权限。请重试以检查此服务器的可用能力。","尚未驗證存取權限。請重試以檢查此伺服器的可用能力。","アクセスは確認されていません。再試行してこのサーバーの利用可能な機能を確認してください。"]
+    case .iosAppsAddNewConnection: return ["Add a new connection","添加新连接","新增連線","新しい接続を追加"]
+    case .iosAppsAuthorize: return ["Authorize","授权","授權","認証"]
+    case .iosAppsReconnect: return ["Reconnect","重新连接","重新連線","再接続"]
+    case .iosAppsNoRemoteServices: return ["No remote services connected. You can use Tormie without adding one.","没有已连接的远程服务。你可以不添加服务直接使用 Tormie。","沒有已連線的遠端服務。你可以不新增服務直接使用 Tormie。","接続されたリモートサービスはありません。追加せずに Tormie を使えます。"]
+    case .iosAppsAccountConnections: return ["Account connections","账号连接","帳號連線","アカウントの接続"]
+    case .iosAppsRemoteServices: return ["Remote services","远程服务","遠端服務","リモートサービス"]
+    case .iosAppsServer: return ["Server","服务器","伺服器","サーバー"]
+    case .iosAppsRemoteUrlLabel: return ["Remote HTTPS server URL","远程 HTTPS 服务器地址","遠端 HTTPS 伺服器網址","リモート HTTPS サーバー URL"]
+    case .iosAppsAuthentication: return ["Authentication","认证","認證","認証"]
+    case .iosAppsMethod: return ["Method","方式","方式","方式"]
+    case .iosAppsAuthNone: return ["None","无","無","なし"]
+    case .iosAppsBearerToken: return ["Bearer token","Bearer 令牌","Bearer 權杖","ベアラートークン"]
+    case .iosAppsOAuthBrowser: return ["OAuth in browser","在浏览器中 OAuth","在瀏覽器中 OAuth","ブラウザーで OAuth"]
+    case .iosAppsTokensNote: return ["Tokens go directly to Tormie’s shared service for this connection. They are kept out of chat, model requests and local drafts. OAuth opens the service’s authorization page in your browser.","令牌会直接发送到 Tormie 用于此连接的共享服务，不会进入对话、模型请求和本地草稿。OAuth 会在浏览器中打开服务的授权页面。","權杖會直接傳送到 Tormie 用於此連線的共用服務，不會進入對話、模型請求和本機草稿。OAuth 會在瀏覽器中開啟服務的授權頁面。","トークンはこの接続用に Tormie の共有サービスへ直接送られます。チャット、モデルリクエスト、ローカル下書きには含まれません。OAuth はブラウザーでサービスの認証ページを開きます。"]
+    case .iosAppsSharedServiceNote: return ["The shared service will contact this server and list its available tools. Review a tool and its arguments before running it. A tool may read or change data on the connected service.","共享服务会联系此服务器并列出可用工具。运行工具前请查看工具及其参数。工具可能会读取或更改已连接服务上的数据。","共用服務會聯絡此伺服器並列出可用工具。執行工具前請檢視工具及其參數。工具可能會讀取或變更已連線服務上的資料。","共有サービスがこのサーバーに接続し、利用可能なツールを一覧表示します。実行前にツールと引数を確認してください。ツールは接続先サービスのデータを読み取ったり変更したりする場合があります。"]
+    case .iosAppsMcpConnection: return ["MCP connection","MCP 连接","MCP 連線","MCP 接続"]
+    case .iosAppsConnecting: return ["Connecting…","正在连接…","正在連線…","接続中…"]
+    case .iosAppsExternalTool: return ["External tool","外部工具","外部工具","外部ツール"]
+    case .iosAppsToolDescriptionNote: return ["The server supplies this description. Review the arguments and the service’s permissions before running it.","此描述由服务器提供。运行前请查看参数和服务的权限。","此描述由伺服器提供。執行前請檢視參數和服務的權限。","この説明はサーバーが提供しています。実行前に引数とサービスの権限を確認してください。"]
+    case .iosAppsInputSchema: return ["Input schema","输入定义","輸入定義","入力スキーマ"]
+    case .iosAppsArgumentsJson: return ["Arguments · JSON object","参数 · JSON 对象","參數 · JSON 物件","引数 · JSON オブジェクト"]
+    case .iosAppsArgumentsNote: return ["Only these arguments go to this tool. Your Tormie records and conversation are not added. The tool may read or change external data.","只会将此参数发送给此工具。你的 Tormie 记录和对话不会被添加。工具可能会读取或更改外部数据。","只會將此參數傳送給此工具。你的 Tormie 記錄和對話不會被加入。工具可能會讀取或變更外部資料。","これらの引数のみがこのツールに送られます。Tormie の記録や会話は追加されません。ツールは外部データを読み取ったり変更したりする場合があります。"]
+    case .iosAppsRunning: return ["Running…","正在运行…","正在執行…","実行中…"]
+    case .iosAppsReviewAndRun: return ["Review and run","查看并运行","檢視並執行","確認して実行"]
+    case .iosAppsToolResult: return ["Tool result · from connected server","工具结果 · 来自已连接服务器","工具結果 · 來自已連線伺服器","ツールの結果 · 接続済みサーバーから"]
+    case .iosAppsToolResultNote: return ["This result is separate from your records and has not been sent to a model.","此结果与你的记录相互独立，且尚未发送给模型。","此結果與你的記錄相互獨立，且尚未傳送給模型。","この結果は記録とは別で、モデルには送信されていません。"]
+    case .iosAppsReviewTool: return ["Review tool","查看工具","檢視工具","ツールを確認"]
+    case .iosAppsRunToolQuestion: return ["Run {tool} on {connection}?","在 {connection} 上运行 {tool}？","在 {connection} 上執行 {tool}？","{connection} で {tool} を実行しますか？"]
+    case .iosAppsRunTool: return ["Run tool","运行工具","執行工具","ツールを実行"]
+    case .iosAppsRunToolNote: return ["Send the reviewed arguments to this external server. Depending on the tool, it can read or change data under this connection’s grant.","将已查看的参数发送到此外部服务器。取决于工具，它可能会在此连接的授权范围内读取或更改数据。","將已檢視的參數傳送至此外部伺服器。取決於工具，它可能會在此連線的授權範圍內讀取或變更資料。","確認した引数をこの外部サーバーに送信します。ツールによっては、この接続の許可の範囲でデータを読み取ったり変更したりできます。"]
+    case .iosAppsToolArguments: return ["Tool arguments","工具参数","工具參數","ツールの引数"]
+    case .iosAppsServiceAccessToken: return ["Service access token","服务访问令牌","服務存取權杖","サービスのアクセストークン"]
+    case .iosAppsConnectPresetNote: return ["Connecting discovers available tools. Chat asks before running a tool unless you explicitly allow it in this connection’s permissions. Credentials stay outside Chat.","连接会发现可用工具。除非你在此连接的权限中明确允许，否则对话会在运行工具前询问。凭据不会进入对话。","連線會探索可用工具。除非你在此連線的權限中明確允許，否則對話會在執行工具前詢問。憑證不會進入對話。","接続すると利用可能なツールが検出されます。この接続の権限で明示的に許可しない限り、チャットはツールを実行する前に確認します。認証情報はチャットには含まれません。"]
+    case .iosAppsConnectService: return ["Connect service","连接服务","連線服務","サービスを接続"]
+    case .iosAppsEnableInChat: return ["Enable in Chat","在对话中启用","在對話中啟用","チャットで有効にする"]
+    case .iosAppsEnableInChatNote: return ["Disabling removes this service from Chat discovery and prevents pending tool calls.","禁用后，此服务会从对话的发现范围中移除，并阻止待处理的工具调用。","停用後，此服務會從對話的探索範圍中移除，並阻止待處理的工具呼叫。","無効にすると、このサービスはチャットの検出対象から外れ、保留中のツール呼び出しも防止されます。"]
+    case .iosAppsAllowWithoutAsking: return ["Allow without asking","允许无需询问","允許無需詢問","確認なしで許可"]
+    case .iosAppsAllowWithoutAskingNote: return ["Chat normally asks before every call. Select only tools you want to run automatically. These calls send the arguments chosen during Chat to this service and may read or change external data.","对话通常会在每次调用前询问。请只选择你希望自动运行的工具。这些调用会将对话中选择的参数发送到此服务，并可能读取或更改外部数据。","對話通常會在每次呼叫前詢問。請只選擇你希望自動執行的工具。這些呼叫會將對話中選擇的參數傳送至此服務，並可能讀取或變更外部資料。","チャットは通常、呼び出しごとに確認します。自動実行したいツールのみを選択してください。これらの呼び出しはチャットで選んだ引数をこのサービスに送り、外部データを読み取ったり変更したりする場合があります。"]
+    case .iosAppsServiceDescriptionsNote: return ["Service descriptions and annotations do not grant permission.","服务的描述和标注不构成授权。","服務的描述和標註不構成授權。","サービスの説明や注釈は許可を与えません。"]
+    case .iosAppsSavePermissions: return ["Save permissions","保存权限","儲存權限","権限を保存"]
+    case .iosAppsPermissionsSaved: return ["Connection permissions saved.","连接权限已保存。","連線權限已儲存。","接続の権限を保存しました。"]
+    case .iosAppsErrorRefreshConnections: return ["Connections couldn’t be refreshed. Check the service and try again.","无法刷新连接。请检查服务后重试。","無法重新整理連線。請檢查服務後再試一次。","接続を更新できませんでした。サービスを確認して再試行してください。"]
+    case .iosAppsErrorRefreshDirectory: return ["The app directory couldn’t be refreshed. Try again.","无法刷新应用目录，请重试。","無法重新整理應用程式目錄，請再試一次。","アプリディレクトリを更新できませんでした。もう一度お試しください。"]
+    case .iosAppsErrorAuthorizationRequired: return ["Authorization is required. Reconnect this service.","需要授权。请重新连接此服务。","需要授權。請重新連線此服務。","認証が必要です。このサービスを再接続してください。"]
+    case .iosAppsErrorServiceUnavailable: return ["The service could not provide usable tools. Check its availability and reconnect.","此服务无法提供可用工具。请检查其可用性并重新连接。","此服務無法提供可用工具。請檢查其可用性並重新連線。","このサービスは利用可能なツールを提供できませんでした。可用性を確認して再接続してください。"]
+    case .iosAppsErrorServiceDisconnected: return ["This service is disconnected.","此服务已断开连接。","此服務已中斷連線。","このサービスは切断されています。"]
+    case .iosAppsErrorReconnectGoogle: return ["Reconnect this Google account to continue.","请重新连接此 Google 账号以继续。","請重新連線此 Google 帳號以繼續。","続行するにはこの Google アカウントを再接続してください。"]
+    case .iosAppsErrorWaitingService: return ["Waiting for the service. Retrying automatically.","正在等待服务，系统会自动重试。","正在等待服務，系統會自動重試。","サービスを待機しています。自動的に再試行します。"]
+    case .iosAppsErrorRequestInterrupted: return ["The last request was interrupted. The next request will check the service again.","上一次请求被中断。下一次请求会再次检查服务。","上一次請求被中斷。下一次請求會再次檢查服務。","前回のリクエストは中断されました。次回のリクエストでサービスを再確認します。"]
     }
   }
 }

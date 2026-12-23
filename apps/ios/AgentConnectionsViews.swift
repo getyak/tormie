@@ -5,8 +5,9 @@ struct AgentConnectionsSheet:View {
  let store:WorkspaceStore
  var agentID="tormie"
  @Environment(\.dismiss) private var dismiss
+ @Environment(\.interfaceLanguage) private var language
  var body:some View {
-  NavigationStack {Group{if store.config?.capabilities.unifiedCapabilities==true{AccountConnectionsLibraryView(store:store)}else{AgentConnectionsView(store:store,agentID:agentID)}}.toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}}
+  NavigationStack {Group{if store.config?.capabilities.unifiedCapabilities==true{AccountConnectionsLibraryView(store:store)}else{AgentConnectionsView(store:store,agentID:agentID)}}.toolbar{ToolbarItem(placement:.confirmationAction){Button(language.text(.iosDone)){dismiss()}}}}
  }
 }
 struct AgentConnectionsView:View {
@@ -27,57 +28,58 @@ struct LegacyAgentConnectionsView:View {
  @State private var model=AgentConnectionsModel()
  @State private var adding=false
  @State private var selectedPreset:MCPConnectionPreset?
+ @Environment(\.interfaceLanguage) private var language
  @Environment(\.openURL) private var openURL
  @Environment(\.scenePhase) private var phase
  var body:some View {
   List {
    Section {
-    Text(accountLibrary ? "Connect once to your account, then choose exact tools in Connections & Skills. Connecting discovers tools; it does not enable Agent access or run tools.":"Connect a remote service to this agent. Connecting discovers tools; it does not read your history or run them.").font(.subheadline).foregroundStyle(.secondary)
-    Button("Add remote MCP server",systemImage:"plus"){adding=true}.accessibilityIdentifier("mcp-add")
+    Text(accountLibrary ? language.text(.iosAppsLegacyAccountIntro):language.text(.iosAppsLegacyAgentIntro)).font(.subheadline).foregroundStyle(.secondary)
+    Button(language.text(.iosAppsAddRemoteMcp),systemImage:"plus"){adding=true}.accessibilityIdentifier("mcp-add")
    }
    if !model.presets.isEmpty {
-    Section("Common services") {
+    Section(language.text(.iosAppsCommonServices)) {
      ForEach(model.presets){preset in
       VStack(alignment:.leading,spacing:8){
        HStack(spacing:12){ConnectAppMark(name:preset.name,presetID:preset.id);Text(preset.name).font(.headline)}
        Text(preset.description).font(.subheadline).foregroundStyle(.secondary)
-       if preset.available{Button("Connect \(preset.name)"){selectedPreset=preset}}
-       else{Text(preset.reason ?? "This service is not available yet.").font(.footnote).foregroundStyle(.secondary)}
+       if preset.available{Button(language.text(.iosAppsConnectNamed).replacingOccurrences(of:"{name}",with:preset.name)){selectedPreset=preset}}
+       else{Text(preset.reason ?? language.text(.iosAppsServiceUnavailable)).font(.footnote).foregroundStyle(.secondary)}
       }.padding(.vertical,4)
      }
     }
    }
-   if model.loading && model.connections.isEmpty {Section{ProgressView("Checking connections…")}}
-   if let error=model.error {Section{Text(error).font(.footnote).foregroundStyle(.secondary);Button("Refresh"){Task{await model.reload()}}}}
+   if model.loading && model.connections.isEmpty {Section{ProgressView(language.text(.iosAppsCheckingConnections))}}
+   if let error=model.error {Section{Text(language.connectionErrorText(error)).font(.footnote).foregroundStyle(.secondary);Button(language.text(.iosAgentPickerRefresh)){Task{await model.reload()}}}}
    ForEach(model.connections){connection in
     Section {
-     VStack(alignment:.leading,spacing:6){HStack(spacing:12){ConnectAppMark(name:connection.name,presetID:connection.presetId);Text(connection.name).font(.headline)};Text(connection.url).font(.caption).foregroundStyle(.secondary).textSelection(.enabled);Label(connection.isEnabled ? connection.statusLabel:"Disabled in Chat",systemImage:connection.isConnected ? "checkmark.circle":"exclamationmark.circle").font(.subheadline).foregroundStyle(connection.isConnected ? liveGreen:Color.secondary)}
+     VStack(alignment:.leading,spacing:6){HStack(spacing:12){ConnectAppMark(name:connection.name,presetID:connection.presetId);Text(connection.name).font(.headline)};Text(connection.url).font(.caption).foregroundStyle(.secondary).textSelection(.enabled);Label(connection.isEnabled ? connection.localizedStatusLabel(language:language):language.text(.iosAppsDisabledInChat),systemImage:connection.isConnected ? "checkmark.circle":"exclamationmark.circle").font(.subheadline).foregroundStyle(connection.isConnected ? liveGreen:Color.secondary)}
      if connection.isConnected && !accountLibrary {
-      if connection.tools.isEmpty{Text("No tools are available through this grant.").font(.footnote).foregroundStyle(.secondary)}
-      DisclosureGroup("Advanced tools and permissions") {
-       if connection.enabled != nil{NavigationLink("Chat permissions"){MCPConnectionPermissions(model:model,connection:connection)}}
+      if connection.tools.isEmpty{Text(language.text(.iosAppsNoToolsGrant)).font(.footnote).foregroundStyle(.secondary)}
+      DisclosureGroup(language.text(.iosAppsAdvancedToolsPermissions)) {
+       if connection.enabled != nil{NavigationLink(language.text(.iosAppsChatPermissions)){MCPConnectionPermissions(model:model,connection:connection)}}
        ForEach(connection.tools){tool in
         NavigationLink{MCPToolReview(model:model,connection:connection,tool:tool)}label:{VStack(alignment:.leading,spacing:4){Text(tool.name).font(.subheadline.weight(.medium));if let description=tool.description{Text(description).font(.caption).foregroundStyle(.secondary).lineLimit(3)}}}.disabled(!connection.isEnabled)
        }
       }
      } else if connection.status != "disconnected" {
-      Text(connection.status=="authorization_required" ? "Finish authorization in your browser, then refresh here. Canceling leaves this step available to retry.":"Access has not been verified. Retry to check this server’s available capabilities.").font(.footnote).foregroundStyle(.secondary)
+      Text(connection.status=="authorization_required" ? language.text(.iosAppsFinishAuthRefresh):language.text(.iosAppsAccessUnverified)).font(.footnote).foregroundStyle(.secondary)
      }
      HStack {
-      if connection.status=="disconnected" {Button("Add a new connection"){adding=true}}
+      if connection.status=="disconnected" {Button(language.text(.iosAppsAddNewConnection)){adding=true}}
       else {
-       Button(connection.status=="authorization_required" ? "Authorize":"Reconnect"){Task{if let response=await model.retry(connection){authorize(response)}}}
+       Button(connection.status=="authorization_required" ? language.text(.iosAppsAuthorize):language.text(.iosAppsReconnect)){Task{if let response=await model.retry(connection){authorize(response)}}}
        Spacer()
-       Button("Disconnect",role:.destructive){Task{await model.disconnect(connection)}}
+       Button(language.text(.iosAppsDisconnect),role:.destructive){Task{await model.disconnect(connection)}}
       }
      }
     }
    }
-   if !model.loading && model.connections.isEmpty && model.error==nil {Section{Text("No remote services connected. You can use Tormie without adding one.").foregroundStyle(.secondary)}}
-  }.navigationTitle(accountLibrary ? "Account connections":"Remote services").navigationBarTitleDisplayMode(.inline).settingsDone()
+   if !model.loading && model.connections.isEmpty && model.error==nil {Section{Text(language.text(.iosAppsNoRemoteServices)).foregroundStyle(.secondary)}}
+  }.navigationTitle(accountLibrary ? language.text(.iosAppsAccountConnections):language.text(.iosAppsRemoteServices)).navigationBarTitleDisplayMode(.inline).settingsDone()
    .disabled(model.busy)
    .refreshable{await model.reload()}
-   .toolbar{ToolbarItem(placement:.primaryAction){Button("Refresh",systemImage:"arrow.clockwise"){Task{await model.reload()}}.disabled(model.loading||model.busy)}}
+   .toolbar{ToolbarItem(placement:.primaryAction){Button(language.text(.iosAgentPickerRefresh),systemImage:"arrow.clockwise"){Task{await model.reload()}}.disabled(model.loading||model.busy)}}
    .sheet(isPresented:$adding){MCPConnectionForm(model:model,onAuthorization:authorize)}
    .sheet(item:$selectedPreset){preset in MCPPresetForm(model:model,preset:preset,onAuthorization:authorize)}
    .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await model.activate(owner:store.identity,client:store.client,agentID:agentID,accountLibrary:accountLibrary)}
@@ -96,27 +98,28 @@ struct MCPConnectionForm:View {
  @State private var address=""
  @State private var authType="none"
  @State private var token=""
+ @Environment(\.interfaceLanguage) private var language
  @Environment(\.dismiss) private var dismiss
  var body:some View {
   NavigationStack {
    Form {
-    Section("Server") {
-     TextField("Name",text:$name).textContentType(.none).accessibilityIdentifier("mcp-name")
-     TextField("https://server.example/mcp",text:$address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("Remote HTTPS server URL").accessibilityIdentifier("mcp-url")
+    Section(language.text(.iosAppsServer)) {
+     TextField(language.text(.agentName),text:$name).textContentType(.none).accessibilityIdentifier("mcp-name")
+     TextField("https://server.example/mcp",text:$address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel(language.text(.iosAppsRemoteUrlLabel)).accessibilityIdentifier("mcp-url")
     }
-    Section("Authentication") {
-     Picker("Method",selection:$authType){Text("None").tag("none");Text("Bearer token").tag("bearer");Text("OAuth in browser").tag("oauth")}
-     if authType=="bearer"{SecureField("Bearer token",text:$token).textContentType(.none).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive().accessibilityIdentifier("mcp-token")}
-     Text("Tokens go directly to Tormie’s shared service for this connection. They are kept out of chat, model requests and local drafts. OAuth opens the service’s authorization page in your browser.").font(.footnote).foregroundStyle(.secondary)
+    Section(language.text(.iosAppsAuthentication)) {
+     Picker(language.text(.iosAppsMethod),selection:$authType){Text(language.text(.iosAppsAuthNone)).tag("none");Text(language.text(.iosAppsBearerToken)).tag("bearer");Text(language.text(.iosAppsOAuthBrowser)).tag("oauth")}
+     if authType=="bearer"{SecureField(language.text(.iosAppsBearerToken),text:$token).textContentType(.none).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive().accessibilityIdentifier("mcp-token")}
+     Text(language.text(.iosAppsTokensNote)).font(.footnote).foregroundStyle(.secondary)
     }
     Section {
-     Text("The shared service will contact this server and list its available tools. Review a tool and its arguments before running it. A tool may read or change data on the connected service.").font(.footnote).foregroundStyle(.secondary)
-     if let error=model.error{Text(error).font(.footnote).foregroundStyle(.secondary)}
+     Text(language.text(.iosAppsSharedServiceNote)).font(.footnote).foregroundStyle(.secondary)
+     if let error=model.error{Text(language.connectionErrorText(error)).font(.footnote).foregroundStyle(.secondary)}
     }
-   }.navigationTitle("MCP connection").navigationBarTitleDisplayMode(.inline)
+   }.navigationTitle(language.text(.iosAppsMcpConnection)).navigationBarTitleDisplayMode(.inline)
     .toolbar {
-     ToolbarItem(placement:.cancellationAction){Button("Cancel"){token="";dismiss()}.disabled(model.busy)}
-     ToolbarItem(placement:.confirmationAction){Button(model.busy ? "Connecting…":"Connect"){
+     ToolbarItem(placement:.cancellationAction){Button(language.text(.iosCancel)){token="";dismiss()}.disabled(model.busy)}
+     ToolbarItem(placement:.confirmationAction){Button(model.busy ? language.text(.iosAppsConnecting):language.text(.iosAppsConnect)){
       let credential=token;token=""
       Task{guard expectedOwner==nil || model.boundOwnerKey==expectedOwner else{return};if let response=await model.add(name:name,url:address,authType:authType,token:credential){onAuthorization(response);dismiss()}}
      }.disabled(model.busy || name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || address.isEmpty || (authType=="bearer" && token.isEmpty)).accessibilityIdentifier("mcp-connect")}
@@ -132,31 +135,33 @@ private struct MCPToolReview:View {
  @State private var arguments="{}"
  @State private var result:MCPJSON?
  @State private var confirming=false
+ @Environment(\.interfaceLanguage) private var language
  var body:some View {
   Form {
-   Section("External tool") {
-    LabeledContent("Server",value:connection.name)
+   Section(language.text(.iosAppsExternalTool)) {
+    LabeledContent(language.text(.iosAppsServer),value:connection.name)
     Text(connection.url).font(.caption).foregroundStyle(.secondary)
     Text(tool.name).font(.headline)
     if let description=tool.description{Text(description).font(.subheadline).foregroundStyle(.secondary)}
-    Text("The server supplies this description. Review the arguments and the service’s permissions before running it.").font(.footnote).foregroundStyle(.secondary)
-    DisclosureGroup("Input schema"){Text(tool.inputSchema.pretty).font(.caption.monospaced()).textSelection(.enabled)}
+    Text(language.text(.iosAppsToolDescriptionNote)).font(.footnote).foregroundStyle(.secondary)
+    DisclosureGroup(language.text(.iosAppsInputSchema)){Text(tool.inputSchema.pretty).font(.caption.monospaced()).textSelection(.enabled)}
    }
-   Section("Arguments · JSON object") {
-    MCPArgumentsEditor(text:$arguments).frame(minHeight:140)
-    Text("Only these arguments go to this tool. Your Tormie records and conversation are not added. The tool may read or change external data.").font(.footnote).foregroundStyle(.secondary)
-    Button(model.busy ? "Running…":"Review and run"){confirming=true}.disabled(model.busy || (try? MCPConnectionWire.arguments(arguments))==nil)
+   Section(language.text(.iosAppsArgumentsJson)) {
+    MCPArgumentsEditor(text:$arguments,label:language.text(.iosAppsToolArguments)).frame(minHeight:140)
+    Text(language.text(.iosAppsArgumentsNote)).font(.footnote).foregroundStyle(.secondary)
+    Button(model.busy ? language.text(.iosAppsRunning):language.text(.iosAppsReviewAndRun)){confirming=true}.disabled(model.busy || (try? MCPConnectionWire.arguments(arguments))==nil)
    }
-   if let error=model.error{Section{Text(error).font(.footnote).foregroundStyle(.secondary)}}
-   if let result {Section("Tool result · from connected server"){Text(result.pretty).font(.body.monospaced()).textSelection(.enabled);Text("This result is separate from your records and has not been sent to a model.").font(.footnote).foregroundStyle(.secondary)}}
-  }.navigationTitle("Review tool").navigationBarTitleDisplayMode(.inline)
-   .confirmationDialog("Run \(tool.name) on \(connection.name)?",isPresented:$confirming,titleVisibility:.visible){Button("Run tool"){Task{result=await model.call(connectionID:connection.id,tool:tool,arguments:arguments)}};Button("Cancel",role:.cancel){}}message:{Text("Send the reviewed arguments to this external server. Depending on the tool, it can read or change data under this connection’s grant.")}
+   if let error=model.error{Section{Text(language.connectionErrorText(error)).font(.footnote).foregroundStyle(.secondary)}}
+   if let result {Section(language.text(.iosAppsToolResult)){Text(result.pretty).font(.body.monospaced()).textSelection(.enabled);Text(language.text(.iosAppsToolResultNote)).font(.footnote).foregroundStyle(.secondary)}}
+  }.navigationTitle(language.text(.iosAppsReviewTool)).navigationBarTitleDisplayMode(.inline)
+   .confirmationDialog(language.text(.iosAppsRunToolQuestion).replacingOccurrences(of:"{tool}",with:tool.name).replacingOccurrences(of:"{connection}",with:connection.name),isPresented:$confirming,titleVisibility:.visible){Button(language.text(.iosAppsRunTool)){Task{result=await model.call(connectionID:connection.id,tool:tool,arguments:arguments)}};Button(language.text(.iosCancel),role:.cancel){}}message:{Text(language.text(.iosAppsRunToolNote))}
  }
 }
 
 // JSON must retain literal quotes and dashes while typing on a real keyboard.
 private struct MCPArgumentsEditor:UIViewRepresentable {
  @Binding var text:String
+ var label="Tool arguments"
  func makeCoordinator()->Coordinator{Coordinator(self)}
  func makeUIView(context:Context)->UITextView {
   let view=UITextView()
@@ -167,7 +172,7 @@ private struct MCPArgumentsEditor:UIViewRepresentable {
   view.smartQuotesType = .no;view.smartDashesType = .no
   view.autocorrectionType = .no;view.autocapitalizationType = .none
   view.keyboardType = .asciiCapable
-  view.accessibilityLabel="Tool arguments"
+  view.accessibilityLabel=label
   view.isScrollEnabled=true
   return view
  }
@@ -185,18 +190,19 @@ struct MCPPresetForm:View {
  let preset:MCPConnectionPreset
  let onAuthorization:(MCPConnectionResponse)->Void
  @State private var token=""
+ @Environment(\.interfaceLanguage) private var language
  @Environment(\.dismiss) private var dismiss
  var body:some View {
   NavigationStack {
    Form {
     Section{HStack(spacing:12){ConnectAppMark(name:preset.name,presetID:preset.id);Text(preset.name).font(.headline)};Text(preset.description).foregroundStyle(.secondary)}
-    if preset.authType=="bearer"{Section("Authentication"){SecureField("Service access token",text:$token).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()}}
-    Section{Text("Connecting discovers available tools. Chat asks before running a tool unless you explicitly allow it in this connection’s permissions. Credentials stay outside Chat.").font(.footnote).foregroundStyle(.secondary)}
-    if let error=model.error{Section{Text(error).font(.footnote).foregroundStyle(.secondary)}}
-   }.navigationTitle("Connect service").navigationBarTitleDisplayMode(.inline)
+    if preset.authType=="bearer"{Section(language.text(.iosAppsAuthentication)){SecureField(language.text(.iosAppsServiceAccessToken),text:$token).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()}}
+    Section{Text(language.text(.iosAppsConnectPresetNote)).font(.footnote).foregroundStyle(.secondary)}
+    if let error=model.error{Section{Text(language.connectionErrorText(error)).font(.footnote).foregroundStyle(.secondary)}}
+   }.navigationTitle(language.text(.iosAppsConnectService)).navigationBarTitleDisplayMode(.inline)
     .toolbar{
-     ToolbarItem(placement:.cancellationAction){Button("Cancel"){token="";dismiss()}.disabled(model.busy)}
-     ToolbarItem(placement:.confirmationAction){Button(model.busy ? "Connecting…":"Connect"){
+     ToolbarItem(placement:.cancellationAction){Button(language.text(.iosCancel)){token="";dismiss()}.disabled(model.busy)}
+     ToolbarItem(placement:.confirmationAction){Button(model.busy ? language.text(.iosAppsConnecting):language.text(.iosAppsConnect)){
       let credential=token;token=""
       Task{guard expectedOwner==nil || model.boundOwnerKey==expectedOwner else{return};if let response=await model.add(preset:preset,token:credential){onAuthorization(response);dismiss()}}
      }.disabled(model.busy || (preset.authType=="bearer" && token.isEmpty))}
@@ -210,16 +216,17 @@ private struct MCPConnectionPermissions:View {
  @State private var enabled:Bool
  @State private var grants:Set<String>
  @State private var saved=false
+ @Environment(\.interfaceLanguage) private var language
  init(model:AgentConnectionsModel,connection:MCPConnection){self.model=model;self.connection=connection;_enabled=State(initialValue:connection.isEnabled);_grants=State(initialValue:Set(connection.autoApprovedTools ?? []))}
  var body:some View {
   Form {
-   Section{Toggle("Enable in Chat",isOn:$enabled);Text("Disabling removes this service from Chat discovery and prevents pending tool calls.").font(.footnote).foregroundStyle(.secondary)}
-   Section("Allow without asking") {
-    Text("Chat normally asks before every call. Select only tools you want to run automatically. These calls send the arguments chosen during Chat to this service and may read or change external data.").font(.footnote).foregroundStyle(.secondary)
+   Section{Toggle(language.text(.iosAppsEnableInChat),isOn:$enabled);Text(language.text(.iosAppsEnableInChatNote)).font(.footnote).foregroundStyle(.secondary)}
+   Section(language.text(.iosAppsAllowWithoutAsking)) {
+    Text(language.text(.iosAppsAllowWithoutAskingNote)).font(.footnote).foregroundStyle(.secondary)
     ForEach(connection.tools){tool in Toggle(tool.name,isOn:Binding(get:{grants.contains(tool.name)},set:{if $0{grants.insert(tool.name)}else{grants.remove(tool.name)};saved=false}))}
-    Text("Service descriptions and annotations do not grant permission.").font(.footnote).foregroundStyle(.secondary)
+    Text(language.text(.iosAppsServiceDescriptionsNote)).font(.footnote).foregroundStyle(.secondary)
    }
-   Section{Button("Save permissions"){Task{saved=await model.policy(connection,enabled:enabled,tools:grants.sorted())}}.disabled(model.busy);if saved{Text("Connection permissions saved.").font(.footnote).foregroundStyle(.secondary)};if let error=model.error{Text(error).font(.footnote).foregroundStyle(.secondary)}}
+   Section{Button(language.text(.iosAppsSavePermissions)){Task{saved=await model.policy(connection,enabled:enabled,tools:grants.sorted())}}.disabled(model.busy);if saved{Text(language.text(.iosAppsPermissionsSaved)).font(.footnote).foregroundStyle(.secondary)};if let error=model.error{Text(language.connectionErrorText(error)).font(.footnote).foregroundStyle(.secondary)}}
   }.navigationTitle(connection.name).navigationBarTitleDisplayMode(.inline)
  }
 }
