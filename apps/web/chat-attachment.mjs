@@ -1,4 +1,6 @@
 import { icon } from './desktop-icons.mjs';
+import { activeTranslator } from './interface-language.mjs';
+const say = (key, args) => activeTranslator()(key, args);
 import { formatFileSize } from './workspace-composer.mjs';
 
 // A local view of one unsent original. The owning draft manages the object URL.
@@ -23,10 +25,10 @@ export function chatAttachment(item, url, { remove, download, transcribe, deferr
   }
   const row = node('li', 'chat-attachment');
   row.dataset.chatFile = id;
-  const open = action('chat-attachment-open', 'Preview ' + filename, preview);
+  const open = action('chat-attachment-open', say('ios.attPreviewName', { name: filename }), preview);
   open.dataset.focusKey = id + '-preview';
   open.setAttribute('aria-haspopup', 'dialog');
-  const discard = action('chat-attachment-remove', 'Remove ' + filename, () => remove(id));
+  const discard = action('chat-attachment-remove', say('capture.removeName', { name: filename }), () => remove(id));
   discard.dataset.focusKey = id + '-remove';
   discard.innerHTML = icon('close', 12);
   row.append(open, discard);
@@ -60,9 +62,9 @@ export function chatAttachment(item, url, { remove, download, transcribe, deferr
   function preview() {
     if (dialog || !row.isConnected) return;
     dialog = node('dialog', 'chat-attachment-preview');
-    dialog.setAttribute('aria-label', 'Preview ' + filename);
+    dialog.setAttribute('aria-label', say('ios.attPreviewName', { name: filename }));
     const header = node('div', 'chat-attachment-header');
-    const done = action('chat-attachment-close', 'Close preview', close);
+    const done = action('chat-attachment-close', say('attachment.closePreview'), close);
     done.innerHTML = icon('close', 18);
     header.append(node('bdi', 'chat-attachment-title', filename), done);
     dialog.append(header);
@@ -70,22 +72,22 @@ export function chatAttachment(item, url, { remove, download, transcribe, deferr
       const media = node(type === 'image' ? 'img' : type, 'chat-attachment-media');
       if (type === 'image') media.alt = filename;
       else { media.controls = true; media.preload = 'metadata'; media.playsInline = true; }
-      media.onerror = () => media.replaceWith(node('p', '', 'Preview unavailable. The original is still attached.'));
+      media.onerror = () => media.replaceWith(node('p', '', say('attachment.previewUnavailable')));
       media.src = url;
       dialog.append(media);
     }
     const footer = node('div', 'chat-attachment-footer');
-    const save = download?.() || Object.assign(node('a', '', 'Download original'), { href: url, download: filename });
+    const save = download?.() || Object.assign(node('a', '', say('capture.downloadOriginal')), { href: url, download: filename });
     footer.append(node('span', '', size), save);
     dialog.append(footer);
     if (transcribe && (type === 'video' || type === 'audio')) {
-      const label = deferred ? 'Transcribe after sending' : item.transcript ? 'Transcribe again' : 'Create transcript';
-      if (item.transcript) dialog.append(node('p', '', 'Derived transcript · ' + item.transcript.text));
-      if (item.transcriptionRequested) dialog.append(node('p', '', 'Transcription selected for Send'));
+      const label = deferred ? say('capture.transcribeAfterSending') : item.transcript ? say('ios.cardTranscribeAgain') : say('capture.createTranscript');
+      if (item.transcript) dialog.append(node('p', '', say('capture.derivedTranscript') + ' · ' + item.transcript.text));
+      if (item.transcriptionRequested) dialog.append(node('p', '', say('capture.transcriptionForSend')));
       else {
         const request = action('chat-attachment-transcribe', label, () => { close(); transcribe(); });
         request.textContent = label;
-        dialog.append(request, node('p', '', deferred ? 'Transcription starts after you send this message.' : 'Transcription sends this original for processing.'));
+        dialog.append(request, node('p', '', deferred ? say('attachment.transcriptionStarts') : say('capture.transcriptionSends')));
       }
     }
     dialog.onclose = close;
