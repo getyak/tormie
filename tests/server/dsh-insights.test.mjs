@@ -1009,10 +1009,16 @@ test('Sol gateway uses account selection, native checkpoints and isolated creden
     assert.fail('No response');
   }
   await send('Synthetic first');
+  assert.equal(requests[0].body.reasoning.effort,'low');
+  const depth=await request('/privacy',{thinking_only:true,chat_thinking:'high',previous_chat_thinking:privacy.chat_thinking,
+   disclosure_version:privacy.disclosure.version,ai_processing:privacy.ai_processing,voice_transcription:privacy.voice_transcription},'PUT');
+  assert.equal(depth.status,200);
+  assert.equal(depth.chat_thinking,'high');
   await send('Synthetic followup');
   assert.equal(requests[0].url,'https://api.openai.com/v1/responses');
   assert.equal(requests[0].headers.Authorization,'Bearer synthetic-sol');
   assert.equal(requests[0].body.model,'gpt-6.2-sol');
+  assert.equal(requests[1].body.reasoning.effort,'high');
   assert.match(JSON.stringify(requests[1].body.input),/Synthetic first/);
   const body={ai_processing:true,voice_transcription:true,disclosure_version:privacy.disclosure.version,previous_chat_model:privacy.chat_model};
   assert.equal((await request('/privacy',{...body,chat_model:'unknown'},'PUT')).status,409);
@@ -1020,6 +1026,8 @@ test('Sol gateway uses account selection, native checkpoints and isolated creden
   assert.equal(app.store.privacy.read(peer).chat_model,'gpt-6.2-sol');
   await send('Synthetic switch');
   assert.match(requests.at(-1).url,/api.deepseek.com/);
+  assert.deepEqual(requests.at(-1).body.thinking,{type:'enabled'});
+  assert.equal(requests.at(-1).body.output_config.effort,'max');
 });
 
 test('explicit people question scans every authorized text range and recovers after restart',{skip:!ready},async t=>{

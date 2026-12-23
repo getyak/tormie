@@ -1,11 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openAIRequest,openAIStream} from '../../server/openai-dsh.mjs';
-import {chatModels} from '../../server/chat-models.mjs';
+import {chatModels,chatThinking,applyAnthropicThinking} from '../../server/chat-models.mjs';
 
 const route=chatModels({TORMIE_CHAT_SOL:'1',TORMIE_OPENAI_API_KEY:'synthetic'}, {dsh:{},model:'deepseek-flash'}).models[0];
 const body={model:route.model,system:[{type:'text',text:'Synthetic'}],messages:[{role:'user',content:'x'.repeat(210000)}],
   tools:[{name:'lookup',input_schema:{type:'object'}}]};
+test('chat thinking depths map to each provider and override Sol reasoning effort',()=>{
+  const {models}=chatModels({TORMIE_CHAT_SOL:'1',TORMIE_OPENAI_API_KEY:'synthetic'}, {dsh:{},model:'deepseek-flash'});
+  assert.deepEqual(models[0].thinking.levels,{low:'low',medium:'medium',high:'high'});
+  assert.deepEqual(models[1].thinking.levels,{low:'low',medium:'high',high:'max'});
+  assert.deepEqual(chatThinking(models[0]),{depth:'low',effort:'low'});
+  assert.deepEqual(chatThinking(models[0],'high'),{depth:'high',effort:'high'});
+  assert.deepEqual(chatThinking(models[1]),{depth:'medium',effort:'high'});
+  assert.deepEqual(chatThinking(models[1],'high'),{depth:'high',effort:'max'});
+  assert.deepEqual(chatThinking(models[1],'unknown'),{depth:'medium',effort:'high'});
+  const outbound={thinking:{type:'disabled'}};
+  applyAnthropicThinking(outbound,chatThinking(models[1],'low'));
+  assert.deepEqual(outbound,{thinking:{type:'enabled'},output_config:{effort:'low'}});
+  assert.equal(openAIRequest({...body,messages:[{role:'user',content:'x'}]},{...route,reasoningEffort:'high'}).reasoning.effort,'high');
+});
+
 test('Sol retains long context, images and paired tool receipts without hidden thinking',()=>{
   const result=openAIRequest({...body,messages:[...body.messages,
     {role:'assistant',content:[{type:'thinking',thinking:'internal'},{type:'tool_use',id:'call_1',name:'lookup',input:{id:2}}]},

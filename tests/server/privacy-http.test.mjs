@@ -146,6 +146,40 @@ test('chat consent survives model upgrades but does not change voice or authoriz
  assert.equal(privacy.read(user.id).ai_processing,false);
 });
 
+test('thinking depth saves independently of model switches and cannot overwrite concurrent settings',async t=>{
+ const {app,request,user,peer}=await fixture(t);
+ app.config.chat={preferred:'sol',models:[
+  {id:'sol',label:'OpenAI',model:'sol',thinking:{default:'low',levels:{low:'low',medium:'medium',high:'high'}}},
+  {id:'deepseek',label:'DeepSeek',model:'flash',thinking:{default:'medium',levels:{low:'low',medium:'high',high:'max'}}}
+ ]};
+ const before=(await request('/privacy')).data;
+ assert.equal(before.chat_thinking,'low');
+ assert.deepEqual(before.chat_thinking_options,['low','medium','high']);
+ const body={thinking_only:true,chat_thinking:'high',previous_chat_thinking:'low',
+  disclosure_version:before.disclosure.version,ai_processing:false,voice_transcription:false};
+ const put=patch=>request('/privacy',{method:'PUT',body:{...body,...patch}});
+ assert.equal((await put({previous_chat_thinking:'medium'})).status,409);
+ assert.equal((await put({voice_transcription:true})).status,409);
+ assert.equal((await put({disclosure_version:'old'})).status,409);
+ assert.equal((await put({chat_thinking:'extreme'})).status,409);
+ assert.equal((await put({chat_model:'deepseek'})).status,409);
+ assert.equal(app.store.privacy.chatThinking(user.id),'low');
+ const result=await put({});
+ assert.equal(result.status,200);
+ assert.equal(result.data.chat_thinking,'high');
+ assert.equal(result.data.chat_model,'sol');
+ assert.equal(result.data.disclosure.version,before.disclosure.version);
+ assert.equal(app.store.privacy.chatThinking(user.id),'high');
+ assert.equal(app.store.privacy.chatThinking(peer.id),'low');
+ assert.equal((await request('/privacy')).data.chat_thinking,'high');
+ assert.equal((await put({})).status,409);
+ const switched=await request('/privacy',{method:'PUT',body:{model_only:true,chat_model:'deepseek',previous_chat_model:'sol',
+  disclosure_version:before.disclosure.version,ai_processing:false,voice_transcription:false}});
+ assert.equal(switched.status,200);
+ assert.equal(switched.data.chat_model,'deepseek');
+ assert.equal(switched.data.chat_thinking,'high');
+});
+
 test('model-only switches cannot overwrite consent or a concurrent model choice',async t=>{
  const {app,request,user}=await fixture(t);
  app.config.chat={preferred:'sol',models:[{id:'sol',label:'OpenAI',model:'sol'},{id:'deepseek',label:'DeepSeek',model:'flash'}]};
