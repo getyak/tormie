@@ -10,6 +10,10 @@ const resources = new Set(['volc.seedasr.sauc.duration', 'volc.seedasr.sauc.conc
 // provider envelope separate from the much smaller text-only client frame.
 const maximumProviderResponse = 4 * 1024 * 1024;
 const maximumResponse = 64 * 1024;
+// The client may hold this many 200 ms PCM frames while a slow or proxied
+// connection starts. Advertised through the workspace configuration so a
+// client talking to an older service keeps its smaller startup queue.
+export const LIVE_LEAD_FRAMES = 45;
 const fault = () => new Error('Live captions could not be verified.');
 const credential = value => typeof value === 'string' && value.length > 0 && value.length <= 4096 && !/[\r\n\0]/.test(value);
 
@@ -132,9 +136,10 @@ export function createVoiceBridge({ voice, authenticate, acquire, Provider = Web
         }
         if (bytes.length < 2 || bytes.length > 12800 || bytes.length % 2) throw fault();
         activity = performance.now(); total += bytes.length;
-        // At most three seconds of startup/jitter credit; never buffer a slow
-        // network indefinitely or let a client upload a historical long file.
-        if (total > 32000 * ((activity - started) / 1000 + 3) || total > 32000 * 600 || upstream.bufferedAmount > 96000) throw fault();
+        // A client may keep up to 9 s of opening speech while a slow or
+        // proxied connection starts. Credit that bounded lead-in plus jitter,
+        // never an unbounded upload of historical audio.
+        if (total > 32000 * ((activity - started) / 1000 + 15) || total > 32000 * 600 || upstream.bufferedAmount > 512000) throw fault();
         upstream.send(audioPacket(bytes));
       } catch { end('Live captions paused. Your recording is safe.'); }
     });

@@ -860,7 +860,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
           session.history = session.history.filter((_, i) => i % 2 === 0).map((n, i) => Math.max(n, session.history[i*2 + 1] || 0));
           session.bucket *= 2;
         }
-      }, session.wantsLive);
+      }, session.wantsLive, provider(session.device)?.leadFrames);
     } catch { /* Recording remains available without Web Audio. */ }
     session.clock = setInterval(() => updateRecordingFeedback(session), 60);
   }
@@ -1409,31 +1409,49 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   return api;
 }
 
-// Tap the same microphone as MediaRecorder. A short, memory-only lead-in
-// covers privacy lookup and socket setup. Only an approved, ready connection
-// may consume samples. This tap never owns or changes the original recording.
-function microphoneFeed(stream, onLevel = () => {}, bufferSpeech = true) {
+// Tap the same microphone as MediaRecorder. A memory-only lead-in covers
+// privacy lookup, socket setup and a slow or proxied connection. Only an
+// approved, ready connection may consume samples. This tap never owns or
+// changes the original recording.
+function microphoneFeed(stream, onLevel = () => {}, bufferSpeech = true, leadFrames = 8) {
   const audio = new AudioContext();
+  // One 200 ms frame of 16 kHz mono PCM is 6.4 KB. A service advertising a
+  // larger lead permits up to 9 s (45 frames, 288 KB) while a live connection
+  // starts; older services keep the 1.6 s queue. Overflow marks the take
+  // incomplete so a provider final cannot stand in for audio it never received.
+  const maximumLeadFrames = Number.isInteger(leadFrames) ? Math.max(1, Math.min(45, leadFrames)) : 8;
   const pending = [];
-  let source, processor, silent, sink, closed = false, paused = false, complete = true;
+  let source, processor, silent, sink, closed = false, paused = false, complete = true, pumpTimer = null;
   let frame = new Int16Array(3200), length = 0, phase = 0;
+  const stopPump = () => { if (pumpTimer) { clearTimeout(pumpTimer); pumpTimer = null; } };
   const release = () => {
     if (closed) return;
     closed = true;
+    stopPump();
     if (processor) { processor.onaudioprocess = null; processor.disconnect(); }
     source?.disconnect(); silent?.disconnect();
     pending.length = 0; sink = null;
     if (audio.state !== 'closed') void audio.close().catch(() => {});
   };
+  function pump() {
+    if (pumpTimer || closed || !sink || !pending.length) return;
+    // A backlog drains one frame every 10 ms so a slow remote socket is not
+    // flooded, while live frames keep their order behind the lead-in.
+    const bytes = pending.shift();
+    if (sink(bytes) === false) {
+      pending.unshift(bytes);
+      pumpTimer = setTimeout(() => { pumpTimer = null; pump(); }, 10);
+      return;
+    }
+    if (pending.length) pumpTimer = setTimeout(() => { pumpTimer = null; pump(); }, 10);
+  }
   function deliver() {
     if (!length) return;
     const bytes = frame.buffer.slice(0, length * 2);
     length = 0;
-    if (sink) sink(bytes);
+    if (sink) { pending.push(bytes); pump(); }
     else if (bufferSpeech) {
-      // 1.6 s fits both the transport's 64 KB ceiling and the service's
-      // three-second startup allowance, even on a slow connection.
-      if (pending.length === 8) { pending.shift(); complete = false; }
+      if (pending.length === maximumLeadFrames) { pending.shift(); complete = false; }
       pending.push(bytes);
     }
   }
@@ -1468,19 +1486,24 @@ function microphoneFeed(stream, onLevel = () => {}, bufferSpeech = true) {
     attach(send) {
       if (closed) return;
       sink = send;
-      while (pending.length && sink) sink(pending.shift());
+      pump();
     },
     detach(send, flush) {
-      if (sink !== send) return;
-      if (flush) deliver();
+      if (sink !== send) return null;
+      stopPump();
+      if (flush && length) {
+        pending.push(frame.buffer.slice(0, length * 2));
+        length = 0;
+      } else if (flush) length = 0;
       sink = null;
+      return pending.splice(0);
     },
     pause(value) {
-      paused = value; complete = false;
+      paused = value; complete = false; stopPump();
       pending.length = length = phase = 0;
       if (!value && !closed) void audio.resume().catch(() => {});
     },
-    discard() { complete = false; bufferSpeech = false; pending.length = length = phase = 0; },
+    discard() { complete = false; bufferSpeech = false; stopPump(); pending.length = length = phase = 0; },
     release,
   };
 }
@@ -1492,7 +1515,7 @@ export function createLiveCaptionBridge({ connect } = {}) {
   return {
     enabled: true,
     async start({ stream, feed, identity, signal, onReady = () => {}, onCaption = () => {}, onError = () => {} }) {
-      let closed = false, ready = false, finishing = false, channel, timeout;
+      let closed = false, ready = false, finishing = false, channel, timeout, flushTimer;
       const owned = !feed;
       let settleFinal;
       const finalized = new Promise(resolve => { settleFinal = resolve; });
@@ -1500,7 +1523,7 @@ export function createLiveCaptionBridge({ connect } = {}) {
         if (closed) return;
         closed = true;
         settleFinal(null);
-        clearTimeout(timeout);
+        clearTimeout(timeout); clearTimeout(flushTimer);
         signal?.removeEventListener('abort', cancel);
         feed?.detach(send, false);
         if (owned) feed?.release();
@@ -1512,8 +1535,9 @@ export function createLiveCaptionBridge({ connect } = {}) {
         cleanup();
       };
       const send = bytes => {
-        if (closed || signal?.aborted) return;
-        try { channel.sendPCM(bytes); } catch { fail(); }
+        if (closed || signal?.aborted) return true;
+        if (typeof channel?.bufferedAmount === 'function' && channel.bufferedAmount() > 32000) return false;
+        try { channel.sendPCM(bytes); return true; } catch { fail(); return true; }
       };
       const startSending = () => {
         if (!ready || !channel || closed) return;
@@ -1527,11 +1551,31 @@ export function createLiveCaptionBridge({ connect } = {}) {
         if (!ready) return cleanup();
         // The real transport accepts a partial packet at the end. Retain
         // late final words briefly, without delaying local audio retention.
-        feed.detach(send, channel.drainsFinal === true);
+        // Frames still queued behind a slow connection must reach the
+        // provider before its finish marker, in their original order.
+        const remaining = feed.detach(send, channel.drainsFinal === true) || [];
         if (owned) feed.release();
-        try { channel.finish(); } catch { return cleanup(); }
-        if (channel.drainsFinal && !closed) timeout = setTimeout(cleanup, 4000);
-        else cleanup();
+        const finishChannel = () => {
+          if (closed) return;
+          try { channel.finish(); } catch { return cleanup(); }
+          if (channel.drainsFinal && !closed) timeout = setTimeout(cleanup, 4000);
+          else cleanup();
+        };
+        let index = 0;
+        const deadline = performance.now() + 2000;
+        const drain = () => {
+          flushTimer = null;
+          if (closed) return;
+          if (index >= remaining.length) return finishChannel();
+          if (send(remaining[index]) === false) {
+            if (performance.now() >= deadline) { feed.discard?.(); return finishChannel(); }
+            flushTimer = setTimeout(drain, 10); return;
+          }
+          index++;
+          if (index >= remaining.length) return finishChannel();
+          flushTimer = setTimeout(drain, 10);
+        };
+        drain();
       }
       try {
         if (signal?.aborted) throw problem('caption_cancelled', 'Live text was cancelled.');

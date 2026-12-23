@@ -296,10 +296,10 @@ test('one completed stream opens as editable voice text in version one, without 
   assert.ok(!writes.some(path=>/\/(feedback|transcription|messages)$/.test(path)));
 });
 
-test('a final packet after startup audio overflow stays a preview until corrected',async t=>{
+test('slow live captions deliver the opening audio and accept the complete final revision',async t=>{
   let release;
   const beforeReady=new Promise(resolve=>{release=resolve;});
-  const {page,origin}=await fixture(t,{beforeReady});
+  const {page,origin,calls}=await fixture(t,{beforeReady});
   await page.addInitScript(()=>{
     window.processed=0;
     const create=AudioContext.prototype.createScriptProcessor;
@@ -313,18 +313,23 @@ test('a final packet after startup audio overflow stays a preview until correcte
   await page.locator('[data-capture-rest]').click();
   await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
   await page.getByRole('button',{name:'Record voice',exact:true}).click();
-  // The 1.6 s startup queue must already have dropped the first PCM frame.
-  try { await page.waitForFunction(()=>window.processed>2); } finally { release(); }
-  await page.locator('[data-capture-live-words]:visible').filter({hasText:words}).waitFor();
+  // Hold the provider open beyond the old 1.6 s queue, within its 5 s
+  // startup timeout, so the opening speech must wait in memory.
+  try { await page.waitForFunction(()=>window.processed>3); } finally { release(); }
+  const live=page.locator('[data-capture-live-words]:visible');
+  await live.filter({hasText:words}).waitFor();
+  const processed=await page.evaluate(()=>window.processed);
   await page.locator('.capture-speech-words:visible').focus();
   await page.keyboard.press('Escape');
   const row=page.locator('.capture-audio-draft:visible');
   const draft=row.locator('[contenteditable="plaintext-only"]');
   await draft.filter({hasText:finalWords}).waitFor();
-  assert.equal(await row.getAttribute('data-transcription-requested'),'');
+  assert.equal(await row.getAttribute('data-transcription-requested'),null);
+  const received=calls[0].frames.length*0.2;
+  assert.ok(received>=processed-0.8,'Expected the opening speech, got '+received.toFixed(1)+' s of '+processed.toFixed(1)+' s');
+  assert.equal(await row.locator('audio').count(),1);
   await draft.fill('Synthetic complete correction.');
   assert.equal(await row.getAttribute('data-transcription-requested'),null);
-  assert.equal(await row.locator('audio').count(),1);
 });
 
 test('queued voice correction survives a restart, keeps the same recording and cancels automatic file ASR',async t=>{

@@ -38,7 +38,7 @@ import { AudioWaveformService } from './audio-waveform.mjs';
 import { sendAsset } from './asset-stream.mjs';
 import { ImagePreviewService, sendImagePreview } from './image-previews.mjs';
 import { MAX_VISION_IMAGES } from './vision.mjs';
-import { createVoiceBridge } from './voice-stream.mjs';
+import { createVoiceBridge, LIVE_LEAD_FRAMES } from './voice-stream.mjs';
 import { acquireInstance } from './instance.mjs';
 import { sharedSignIn } from './shared-sign-in.mjs';
 import { OnboardingStore } from './onboarding.mjs';
@@ -383,7 +383,7 @@ function assembleApplication({
   }
   function workspaceConfiguration() {
     return {
-      voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled },
+      voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled, live_lead_frames: voiceBridge.enabled ? LIVE_LEAD_FRAMES : 0 },
       // Older status clients retain the first 64 capability flags. Append new flags.
       capabilities: {
         shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true,

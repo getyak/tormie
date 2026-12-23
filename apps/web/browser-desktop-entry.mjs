@@ -46,7 +46,7 @@ export async function mountBrowserDesktop({root,getIdentity,request,readLocalNot
   exportFile({blob,filename,isCurrent=()=>true}){if(!current()||!isCurrent())return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);},
   openExternal:url=>window.open(url,'_blank','noopener,noreferrer'),
   linkProvider(provider){if(!current()||!['apple','google'].includes(provider))return;const url=new URL('/api/v1/auth/'+provider+'/start',location.origin);url.searchParams.set('link','true');url.searchParams.set('owner',getIdentity().userId);location.assign(url);},
-  liveCaptions:()=>getConfig().voice?.live_captions===true?captionBridge:null,
+  liveCaptions:()=>getConfig().voice?.live_captions===true?{...captionBridge,enabled:true,leadFrames:getConfig().voice?.live_lead_frames}:null,
  }});
  return {...app,dispose(){const retained=app.prepareClose().catch(()=>{});studio?.dispose();app.dispose();lease.release();void retained.finally(()=>drafts.close());}};
 }

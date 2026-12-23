@@ -188,6 +188,7 @@ test('application upgrade enforces owner, scopes and origin before exposing live
   }
   const discovery = await (await fetch(origin + '/api/v1/config')).json();
   assert.equal(discovery.voice.live_captions, true);
+  assert.equal(discovery.voice.live_lead_frames, 45);
   assert.equal(await rejected({ Authorization: 'Bearer ' + limited.token }), 403);
   assert.equal(await rejected({ 'X-Tormie-User-ID': 'another-owner' }), 409);
   assert.equal(await rejected({ Origin: 'https://cross-origin.invalid' }), 403);
@@ -213,4 +214,19 @@ test('application upgrade enforces owner, scopes and origin before exposing live
   const browser=await browserOutcome();
   assert.equal(browser.status,101,'Same-origin browser cookies and an explicit owner can start live text without a bearer in the URL');
   app.store.revoke(browserAuth.token);await once(browser.ws,'close');
+});
+
+test('a bounded slow-start backlog streams in order within the startup credit', { timeout: 3000 }, async t => {
+  const f = await fixture(t);
+  const client = f.connect();
+  const [ready] = await once(client, 'message');
+  assert.equal(JSON.parse(ready).type, 'ready');
+  const frames = Array.from({ length: 45 }, (_, index) => Buffer.alloc(6400, index));
+  for (const frame of frames) client.send(frame);
+  const audio = () => f.calls[0].socket.sent.filter(bytes => (bytes[1] >> 4) === 2);
+  for (let tries = 0; tries < 100 && audio().length < frames.length; tries++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(audio().length, frames.length);
+  assert.deepEqual(audio().map(packet => packet[8]), frames.map((_, index) => index));
+  assert.equal(client.readyState, WebSocket.OPEN);
+  assert.equal(f.occupied, true);
 });
