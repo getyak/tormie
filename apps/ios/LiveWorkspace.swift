@@ -240,7 +240,7 @@ struct LiveWorkspace: View {
         WorkspaceStateView(kind: .loading, title: language.text(.iosLiveOpening))
       } else if store.storageRecoveryRequired {
         VStack {
-          WorkspaceStateView(kind: .error, title: language.text(.iosLiveLocalData), message: store.error,
+          WorkspaceStateView(kind: .error, title: language.text(.iosLiveLocalData), message: store.error.map(language.workspaceMessageText),
             actionTitle: language.text(.authRetry), action: { Task { await store.configure() } })
             .accessibilityIdentifier("workspace-recovery")
           Button(language.text(.prefsSignOut)) { Task { await store.logout(revoke: false) } }
@@ -371,7 +371,7 @@ struct AccountSignIn: View {
                 }
               }
               if let notice = store.notice {
-                WorkspaceStateView(kind: .notice, title: notice, compact: true)
+                WorkspaceStateView(kind: .notice, title: language.workspaceMessageText(notice), compact: true)
               }
               NavigationLink {
                 PhoneConnectionView(store: store)
@@ -456,7 +456,7 @@ struct AccountSignIn: View {
     if error.contains("http") || error.contains("JSON") || error.contains("server address") {
       return language.text(.iosLiveSignInIncomplete)
     }
-    return error
+    return language.workspaceMessageText(error)
   }
 }
 // Keep gesture accumulation outside SwiftUI observation to avoid rebuilding
@@ -1462,7 +1462,7 @@ struct WorkspaceStatus: View {
       if let error = store.workspaceActionError, !store.replyErrors.values.contains(error) {
         HStack(spacing: 8) {
           Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
-          Text(error).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+          Text(language.workspaceMessageText(error)).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
           Button { store.error = nil } label: {
             Image(systemName: "xmark").font(.caption.weight(.semibold)).frame(width: 44, height: 44)
           }.buttonStyle(.plain).accessibilityLabel(language.text(.iosLiveDismissMessage))
@@ -1471,7 +1471,7 @@ struct WorkspaceStatus: View {
         !["Saved and synced.", "Saved on this device. Waiting to sync."].contains(notice),
         store.workspaceActionError == nil,
         !notice.hasPrefix("Pending items remain on this device.") {
-        Label(notice, systemImage: "checkmark.circle").font(.footnote)
+        Label(language.workspaceMessageText(notice), systemImage: "checkmark.circle").font(.footnote)
           .foregroundStyle(.secondary).padding(.horizontal, 12)
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -1876,9 +1876,9 @@ private struct PendingRecordSection: View {
               .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("capture-delivery-status")
             if capture.syncBlocked == true {
               if let failure = store.deliveryFailures[capture.id] {
-                Text(failure).font(.caption).foregroundStyle(.secondary)
+                Text(language.workspaceMessageText(failure)).font(.caption).foregroundStyle(.secondary)
               }
-              Button("Retry syncing this original") { Task { await store.retryCapture(capture.id) } }
+              Button(language.text(.iosCardRetrySync)) { Task { await store.retryCapture(capture.id) } }
                 .font(.footnote).frame(minHeight: 44).disabled(store.syncing)
                 .accessibilityIdentifier("pending-capture-retry")
             }
@@ -2755,7 +2755,7 @@ struct LiveAssistantBubble: View {
         if text.isEmpty { ChatTypingDots(author: author, active: isActive) }
       } else {
         if let error = failure {
-          Text(error).font(.footnote).foregroundStyle(.red)
+          Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.red)
             .fixedSize(horizontal: false, vertical: true)
           if store.failedReplyMessage(runID) != nil {
             // The list's .buttonStyle(.plain) leaves this as a caption, so the tint carries it.
@@ -2880,4 +2880,151 @@ private struct PersonalReplySetup: View {
       }
     }
   }
+}
+
+
+extension InterfaceLanguage {
+ func workspaceMessageText(_ message:String)->String {
+  switch message {
+  case "Saved and synced.": return text(.iosSystemNoticeSynced)
+  case "Saved on this device. Waiting to sync.": return text(.iosSystemNoticeWaiting)
+  case "This device could not save the record. Keep your draft and try again.": return text(.iosErrStorage)
+  case "The service returned an unreadable response. Try again.": return text(.iosErrResponse)
+  case "Enter an HTTPS service address, or a local development address.": return text(.iosErrServer)
+  case "Your session expired. Sign in again; your pending records remain on this device.": return text(.iosErrSession)
+  case "This sign-in provider is not configured on the service yet.": return text(.iosErrProvider)
+  case "Sync stopped because the service did not advance its cursor. Your saved records remain here; try again.": return text(.iosErrSyncCursor)
+  case "A preview couldn’t be prepared. You can still send the unchanged original.": return text(.iosStorePreviewUnavailable)
+  case "A record can have at most 200 tags.": return text(.iosStoreTagLimit)
+  case "AI could not finish. Your original and message are retained.": return text(.iosStoreAiUnfinished)
+  case "Add text before saving a version without attachments.": return text(.iosStoreAddTextBeforeVersion)
+  case "Add text or finish transcription before requesting an insight.": return text(.iosStoreInsightNeedsText)
+  case "Allow AI processing in Settings before retrying.": return text(.iosStoreAllowAiBeforeRetry)
+  case "Allow AI processing in Settings to ask Tormie.": return text(.iosStoreAllowAiToAsk)
+  case "Allow AI processing to ask Tormie about your notes.": return text(.iosStoreAllowAiForNotes)
+  case "Allow AI processing to resume this reply.": return text(.iosStoreAllowAiToResume)
+  case "Allow AI processing to send this question.": return text(.iosStoreAllowAiToSend)
+  case "Ask AI is unavailable on this service.": return text(.iosStoreAskAiUnavailable)
+  case "Ask AI is unavailable on this service. Your question stays on this device.": return text(.iosStoreAskAiUnavailableKept)
+  case "Attach up to four originals in one message.": return text(.iosStoreAttachFour)
+  case "Audio saved. Its shared transcription request is waiting for the service.": return text(.iosStoreAudioSharedWaiting)
+  case "Audio saved. Its shared transcription service is temporarily unavailable.": return text(.iosStoreAudioSharedUnavailable)
+  case "Audio saved. Its text is still being prepared.": return text(.iosStoreAudioTextPreparing)
+  case "Audio saved. Its transcription request is waiting for the service.": return text(.iosStoreAudioWaiting)
+  case "Audio saved. Review transcription permission before trying again.": return text(.iosStoreAudioCheckPermission)
+  case "Audio saved. Your requested AI feedback is still waiting to sync.": return text(.iosStoreAudioFeedbackWaiting)
+  case "Cannot reach the service. Saved items remain on this device. Try again when connected.": return text(.iosStoreOffline)
+  case "Changes saved on this device. Waiting to sync.": return text(.iosStoreSavedWaiting)
+  case "Check your email to confirm your account, then sign in.": return text(.iosStoreConfirmEmail)
+  case "Choose Tormie in Main to send this note update.": return text(.iosStoreChooseTormieMain)
+  case "Connect to a service that supports this shared conversation. Your draft stays here.": return text(.iosStoreSharedNeedsService)
+  case "Connect to open this conversation before sending.": return text(.iosStoreConnectBeforeSend)
+  case "Corrected text saved; previous versions retained.": return text(.iosStoreCorrectedSaved)
+  case "Couldn’t load earlier messages.": return text(.iosStoreLoadEarlierFailed)
+  case "Couldn’t load this discussion. Try refreshing.": return text(.iosStoreLoadDiscussionFailed)
+  case "Couldn’t queue the original. It remains in this account’s saved recordings; try again.": return text(.iosStoreQueueFailed)
+  case "Couldn’t save the discussion draft on this device.": return text(.iosStoreDraftSaveFailed)
+  case "Couldn’t save the message on this device. Try again.": return text(.iosStoreMessageSaveFailed)
+  case "Decision not confirmed. Refresh to check its current state. Retrying reuses this decision.": return text(.iosStoreDecisionUnconfirmed)
+  case "Enter a question under 256 KB.": return text(.iosStoreQuestionTooLong)
+  case "Enter a request for how to update this note.": return text(.iosStoreEnterNoteRequest)
+  case "Enter message text without a reply quote.": return text(.iosStoreMessageWithoutQuote)
+  case "Finish or clear the current message draft before starting a note update.": return text(.iosStoreClearDraftFirst)
+  case "Keep the written note as the only reference for this update.": return text(.iosStoreNoteOnlyReference)
+  case "Local data couldn’t be opened. Your drafts and pending changes were left in place.": return text(.iosStoreLocalDataOpenFailed)
+  case "Mac conversations support text and quoted notes. Remove attachments to send.": return text(.iosStoreMacNoAttachments)
+  case "Mac conversations support text and quoted notes. Review this unsent message.": return text(.iosStoreMacReviewMessage)
+  case "New version saved; previous versions retained.": return text(.iosStoreVersionSaved)
+  case "Note updates are unavailable on this service. Your draft stays on this device.": return text(.iosStoreNoteUpdatesUnavailable)
+  case "Notes research is unavailable on this service.": return text(.iosStoreNotesResearchUnavailable)
+  case "Open the current written note before sending.": return text(.iosStoreOpenNoteFirst)
+  case "Open the current written note with Tormie in Main to draft an update.": return text(.iosStoreOpenNoteToUpdate)
+  case "Open the main Tormie conversation on a service that can send only this message.": return text(.iosStoreOpenMainConversation)
+  case "Open this Agent’s conversation before sending.": return text(.iosStoreOpenAgentConversation)
+  case "Password saved for this account.": return text(.iosStorePasswordSaved)
+  case "Pending items remain on this device. Sync retries while Tormie is open.": return text(.iosStorePendingRemain)
+  case "Reactions aren’t available right now.": return text(.iosStoreReactionsUnavailable)
+  case "Record synced. AI feedback did not start. You can request it later.": return text(.iosStoreRecordSyncedNoFeedback)
+  case "Record text must be at most 1 MiB.": return text(.iosStoreRecordTooLong)
+  case "Recording synced. AI feedback did not start; you can request it later.": return text(.iosStoreRecordingSyncedNoFeedback)
+  case "Refresh Agents before sending to this conversation.": return text(.iosStoreRefreshAgents)
+  case "Remove an attachment before adding more to this record.": return text(.iosStoreRemoveAttachmentFirst)
+  case "Remove the current attachment before adding a different kind of original.": return text(.iosStoreRemoveCurrentAttachment)
+  case "Remove the current quote before reopening this message.": return text(.iosStoreRemoveQuoteFirst)
+  case "Reopen this conversation.": return text(.iosStoreReopenConversation)
+  case "Review the current note version before sending.": return text(.iosStoreReviewCurrentNote)
+  case "Review the note update before sending.": return text(.iosStoreReviewNoteUpdate)
+  case "Saved on this device. Waiting to sync.": return text(.iosStoreSavedHereWaiting)
+  case "Send without Notes is unavailable. Your message is saved as a draft.": return text(.iosStoreSendWithoutNotesUnavailable)
+  case "Shared conversation delivery is unavailable. This message stays on this device.": return text(.iosStoreSharedDeliveryUnavailable)
+  case "Signed out on this device. The service could not confirm session revocation.": return text(.iosStoreSignedOutUnconfirmed)
+  case "Some data from a deleted account still needs to be removed from this device.": return text(.iosStoreDeletedAccountCleanup)
+  case "That original is already attached.": return text(.iosStoreOriginalAttached)
+  case "That photo is already attached.": return text(.iosStorePhotoAttached)
+  case "The Agent couldn’t finish this reply.": return text(.iosStoreAgentReplyFailed)
+  case "The account changed. Reopen this conversation.": return text(.iosStoreAccountChanged)
+  case "The attachment couldn’t be removed. Try again.": return text(.iosStoreAttachmentRemoveFailed)
+  case "The conversation link couldn’t be checked. Try again when connected.": return text(.iosStoreLinkCheckFailed)
+  case "The corrected transcript couldn’t be prepared. Its original and draft remain here.": return text(.iosStoreCorrectedTranscriptFailed)
+  case "The current written original is unavailable.": return text(.iosStoreWrittenOriginalUnavailable)
+  case "The discussion changed. Review your message before sending.": return text(.iosStoreDiscussionChanged)
+  case "The message is saved here. Delivery will retry when storage is available.": return text(.iosStoreMessageKeptRetry)
+  case "The note changed. Review the current version in Unsent captures.": return text(.iosStoreNoteChangedUnsent)
+  case "The original changed while text was being prepared. Review your unsent message before sending.": return text(.iosStoreOriginalChangedPreparing)
+  case "The original changed. Review it before transcribing again.": return text(.iosStoreOriginalChangedRetranscribe)
+  case "The original couldn’t be transcribed. Review your unsent message before sending.": return text(.iosStoreOriginalTranscribeFailed)
+  case "The original is saved here. Delivery will retry when storage is available.": return text(.iosStoreOriginalKeptRetry)
+  case "The record changed before Tormie could reply.": return text(.iosStoreRecordChangedBeforeReply)
+  case "The record changed before your requested AI feedback. Review it and ask again when ready.": return text(.iosStoreRecordChangedFeedback)
+  case "The recording is saved here. Try syncing again to finish transcription.": return text(.iosStoreRecordingSyncRetry)
+  case "The recording is saved. Transcription didn’t finish; try again.": return text(.iosStoreRecordingTranscribeRetry)
+  case "The recording is still here. Transcription didn’t finish; retry only when you choose.": return text(.iosStoreRecordingRetryOptional)
+  case "The reply is taking longer than expected. Refresh to check it again.": return text(.iosStoreReplySlow)
+  case "This Mac message is too long. Split it into smaller messages.": return text(.iosStoreMacMessageTooLong)
+  case "This conversation is open, but its selection couldn’t be kept on this device.": return text(.iosStoreSelectionNotKept)
+  case "This conversation isn’t available in the current workspace.": return text(.iosStoreConversationUnavailable)
+  case "This draft can’t be sent without notes. It’s still saved on this device.": return text(.iosStoreDraftNeedsNotes)
+  case "This draft couldn’t be kept on this device. Keep it open and try again.": return text(.iosStoreDraftNotKept)
+  case "This message couldn’t be prepared. The restricted draft is still here.": return text(.iosStoreMessagePrepareFailed)
+  case "This note already has a newer local edit. Reopen it before editing.": return text(.iosStoreNoteNewerEdit)
+  case "This note changed on another device. Compare the latest version before syncing your edits.": return text(.iosStoreNoteChangedCompare)
+  case "This note changed on another device. Open Trash to review its current state.": return text(.iosStoreNoteChangedTrash)
+  case "This note changed on another device. Reopen it before deleting.": return text(.iosStoreNoteChangedReopen)
+  case "This note changed while you were editing. Compare the latest version before saving.": return text(.iosStoreNoteChangedEditing)
+  case "This note exceeds the sync request size limit.": return text(.iosStoreNoteTooLarge)
+  case "This note is no longer waiting to sync. Reopen it before editing.": return text(.iosStoreNoteNotPending)
+  case "This note is saved here. Try syncing again when the service is available.": return text(.iosStoreNoteSyncRetry)
+  case "This note’s sync status changed. Reopen it before saving.": return text(.iosStoreNoteSyncChanged)
+  case "This original couldn’t be saved on this device. Try again.": return text(.iosStoreOriginalNotSaved)
+  case "This original is already being sent. Keep its saved version intact.": return text(.iosStoreOriginalSending)
+  case "This quoted note is too long for a Mac conversation. Choose a shorter excerpt.": return text(.iosStoreQuoteTooLong)
+  case "This reply couldn’t be opened. You can browse the conversation.": return text(.iosStoreReplyOpenFailed)
+  case "This server doesn’t have Insight available.": return text(.iosStoreInsightUnavailable)
+  case "This service hasn’t confirmed shared conversations. Your current conversation and draft stay here.": return text(.iosStoreSharedUnconfirmed)
+  case "This sign-in belongs to a different account. Your current account was kept.": return text(.iosStoreSignInOtherAccount)
+  case "Too much quoted text for one Mac message. Choose fewer excerpts.": return text(.iosStoreTooManyQuotes)
+  case "Tormie couldn’t finish this reply.": return text(.iosStoreTormieReplyFailed)
+  case "Undo couldn’t be saved. The original is still waiting to send.": return text(.iosStoreUndoFailedOriginal)
+  case "Undo couldn’t be saved. Your message is still waiting to send.": return text(.iosStoreUndoFailedMessage)
+  case "Use at most twenty note references and attachments.": return text(.iosStoreMaxReferences)
+  case "Video saved and synced.": return text(.iosStoreVideoSynced)
+  case "Wait for the conversation to sync, then try again.": return text(.iosStoreWaitConversationSync)
+  case "Wait for the current reply before sending another message.": return text(.iosStoreWaitCurrentReply)
+  case "Your account was deleted. Some data on this device couldn’t be removed.": return text(.iosStoreAccountDeletedCleanup)
+  case "Your changes couldn’t be saved. Keep this draft open and try again.": return text(.iosStoreChangesNotSaved)
+  case "Your draft couldn’t be reopened. Local originals remain on this device.": return text(.iosStoreDraftReopenFailed)
+  case "Your latest draft edit couldn’t be saved. Keep it open and try again.": return text(.iosStoreDraftEditNotSaved)
+  case "Your latest writing couldn’t be saved on this device.": return text(.iosStoreWritingNotSaved)
+  case "Your latest writing couldn’t be saved on this device. Keep the editor open and try again.": return text(.iosStoreWritingNotSavedRetry)
+  case "Your message draft couldn’t be saved. Keep it open and try again.": return text(.iosStoreMessageDraftNotSaved)
+  case "That photo couldn’t be opened. Your other draft items remain here.": return text(.iosStorePhotoOpenFailed)
+  default:
+   let secure="Secure sign-in storage is unavailable (",secureEnd="). Your session has not been saved."
+   if message.hasPrefix(secure),message.hasSuffix(secureEnd){
+    let status=String(message.dropFirst(secure.count).dropLast(secureEnd.count))
+    return text(.iosErrSecureStorage).replacingOccurrences(of:"{status}",with:status)
+   }
+   return message
+  }
+ }
 }

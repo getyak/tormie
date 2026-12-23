@@ -11,7 +11,7 @@ struct RecordTrashFeedback: View {
     VStack(spacing: 8) {
       if let error = store.recordTrashError {
         HStack(alignment: .top, spacing: 8) {
-          Text(error).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+          Text(language.workspaceMessageText(error)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
           Spacer(minLength: 0)
           Button(action: onOpenTrash) { Text(language.text(.navTrash)).frame(minHeight: 44).contentShape(Rectangle()) }
           Button { store.dismissRecordTrashError() } label: {
@@ -75,7 +75,7 @@ struct RecordTrashSheet: View {
         } else {
           if let error = store.recordTrashError {
             VStack(alignment: .leading, spacing: 8) {
-              Text(error).font(.subheadline)
+              Text(language.workspaceMessageText(error)).font(.subheadline)
               Button(language.text(.iosTrashRetry)) { Task { await store.loadRecordTrash() } }
                 .frame(minHeight: 44)
             }.accessibilityIdentifier("trash-loading-error")

@@ -204,7 +204,7 @@ struct LiveMessageComposer: View {
         HStack(spacing: 8) { ProgressView().controlSize(.small); Text(language.text(.iosChatPreparingOriginal)).font(.footnote).foregroundStyle(.secondary) }
       }
       if let error = store.composerError {
-        Text(error).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+        Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("chat-draft-error")
       }
       if let error = chatVoice.capture.error {

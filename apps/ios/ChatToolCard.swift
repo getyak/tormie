@@ -190,7 +190,7 @@ struct ChatToolCard:View {
       VStack(alignment:.leading) { decisionButtons }
      }.controlSize(.large).disabled(store.toolDecisionBusy.contains(identity))
     }
-   if let error=store.toolDecisionErrors[identity]{Text(error).font(.footnote).foregroundStyle(.secondary)}
+   if let error=store.toolDecisionErrors[identity]{Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.secondary)}
   }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
    .background(liveSurface,in:RoundedRectangle(cornerRadius:16))
    .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(Color.secondary.opacity(0.2)))
@@ -246,7 +246,7 @@ private struct ChatNoteReviewCard: View {
             Image(systemName: "chevron.right").font(.caption.weight(.medium))
           }.font(.subheadline.weight(.medium)).foregroundStyle(liveGreen).frame(minHeight: 44)
           if let error = store.toolDecisionErrors[key] {
-            Text(store.submittedNoteReviews[key] == nil ? error : language.text(.iosNoteUnknown))
+            Text(store.submittedNoteReviews[key] == nil ? language.workspaceMessageText(error) : language.text(.iosNoteUnknown))
               .font(.footnote).foregroundStyle(.secondary).padding(.bottom, 12)
           }
         }

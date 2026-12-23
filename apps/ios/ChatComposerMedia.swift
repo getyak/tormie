@@ -571,7 +571,7 @@ private struct ChatDraftPreviewSheet: View {
               Text(language.text(.iosAttOnlyRecordingTranscribed))
                 .font(.footnote).foregroundStyle(.secondary)
             }
-            if let error = store.composerError { Text(error).font(.footnote).foregroundStyle(.red) }
+            if let error = store.composerError { Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.red) }
           }.padding(20)
         } else { Text(language.text(.iosAttOriginalGone)).padding() }
       }.navigationTitle(language.text(.chatAttachedOriginal)).navigationBarTitleDisplayMode(.inline)
@@ -620,7 +620,7 @@ struct ChatVoiceSheet: View {
             }
           }
           if let notice = voice.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-          if let error = capture.error ?? store.composerError { Text(error).font(.footnote).foregroundStyle(.red) }
+          if let error = capture.error ?? store.composerError { Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.red) }
           if !capture.drafts.isEmpty, !voice.active {
             DisclosureGroup(language.text(.iosRecordingsOnDevice)) {
               LazyVStack(alignment: .leading, spacing: 8) {

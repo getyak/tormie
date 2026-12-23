@@ -374,7 +374,7 @@ struct LiveCaptureSheet: View {
       }.accessibilityIdentifier("record-attached-photos")
     }
     if let error = localError {
-      Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("record-attachment-error")
+      Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("record-attachment-error")
         .padding(.horizontal, 20).padding(.top, 6)
     }
     if importing { ProgressView(language.text(.iosPreparingAttachments)).font(.footnote).padding(.horizontal, 20).padding(.top, 6) }
@@ -465,7 +465,7 @@ struct LiveCaptureSheet: View {
           guard let imported = try await item.loadTransferable(type: ImportedCaptureMedia.self) else { throw ChatMediaError.unsupported }
           defer { try? FileManager.default.removeItem(at: imported.url.deletingLastPathComponent()) }
           guard !Task.isCancelled, importSession.accepts(attempt), writingIsCurrent else { return }
-          if !(await stageAttachment(imported.url)) { failures += 1; singleFailure = store.error }
+          if !(await stageAttachment(imported.url)) { failures += 1; singleFailure = store.error.map(language.workspaceMessageText) }
         } catch {
           failures += 1; singleFailure = language.text(.iosOriginalOpenFailed)
         }
@@ -1584,7 +1584,7 @@ struct LiveRecordEditor: View {
   private var editStatus: some View {
     VStack(alignment: .leading, spacing: 4) {
       if let failure {
-        Text(failure).font(.footnote).foregroundStyle(.red)
+        Text(language.workspaceMessageText(failure)).font(.footnote).foregroundStyle(.red)
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("record-edit-error")
       }
