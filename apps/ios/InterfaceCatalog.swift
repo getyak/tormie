@@ -5171,6 +5171,122 @@ enum InterfaceMessage: CaseIterable {
   case recordSignInToInspect
   case recordChooseSavedOriginal
   case recordOriginalOpenFailedLower
+  case convConversationChanged
+  case convSideChat
+  case convSearchConversations
+  case convLoadingDiscussions
+  case convLoadingConversations
+  case convNewTopic
+  case convNoteWork
+  case convCloseDetails
+  case convSourceReader
+  case convPreviousSource
+  case convNextSource
+  case convSourceVersion
+  case convSourceMismatch
+  case convSourceLayerUnavailable
+  case convRetainedNoteChoice
+  case convCurrentNoteUnavailable
+  case convNoteChangedReview
+  case convCurrentVersion
+  case convFinishRetryingFirst
+  case convContextChangedOtherDevice
+  case convReviewLatestContext
+  case convBackToContext
+  case convSelectedNotes
+  case convDiscussionAnchor
+  case convEarlierNotesContext
+  case convConversationEvidence
+  case convInspectReference
+  case convMemoryLastReply
+  case convTopicTitle
+  case convStartTopic
+  case convEnterTopicTitle
+  case convSelectNotes
+  case convBasedOnNote
+  case convSavedNoteVersion
+  case convSavedNowUsed
+  case convSavedNow
+  case convDisabledFutureReplies
+  case convSourceUnavailableInactive
+  case convReloadMemory
+  case convEditSavedMemory
+  case convForget
+  case convForgetMemory
+  case convForgetConfirm
+  case convForgotten
+  case convUsedInReply
+  case convOriginalWordingUnavailable
+  case convOtherChanges
+  case convDisabled
+  case convEarlierChanges
+  case convBackToCurrentMemory
+  case convBackToReply
+  case convReplyFrom
+  case convRetrievedNotes
+  case convInspectConversationEvidence
+  case convHistoricalWordingUnavailable
+  case convReviewMemory
+  case convReviewCurrentMemory
+  case convContinueInConversation
+  case convAttachQuoteTitle
+  case convAddsQuote
+  case convContinueInMain
+  case convWatchNote
+  case convReopenMainToAttach
+  case convQuoteInDiscussion
+  case convSaveAsNote
+  case convSavedSeparateNote
+  case convTitleReference
+  case convReferencedMessageMismatch
+  case convOpenConversation
+  case convExcludeConversation
+  case convLoadingReply
+  case convReplyTextUnavailable
+  case convReplyInProgress
+  case convRefreshReply
+  case convStop
+  case convCannotRetryLayers
+  case convFeedbackUnconfirmed
+  case convReplyLoadFailed
+  case convSelectedDiscussionUnavailable
+  case convReviewSourcesBeforeRestoreSettings
+  case convReviewSelectedBeforeRestore
+  case convRestoreWords
+  case convContext
+  case convViewChatContext
+  case convContextSelectedOne
+  case convContextSelectedMany
+  case convSettingsChanged
+  case convUseUpdatedSettings
+  case convDraftFromVersion
+  case convOpenVersionDraft
+  case convArchive
+  case convChatActivityActions
+  case convDiscussionActions
+  case convActivityOnPage
+  case convOpenChatToAsk
+  case convUpdateServiceNotesSearch
+  case convNotesTopicTitle
+  case convSendingTranscription
+  case convRecordingUnconfirmedChat
+  case convReopenCurrentDraftDiscussion
+  case convTopicsRequireUpdate
+  case convTopicUnconfirmed
+  case convCardDiscussionsRequireUpdate
+  case convDiscussionChangedReopenNote
+  case convDiscussNote
+  case convDiscussionRequiresUpdate
+  case convDiscussionUnconfirmed
+  case convOtherDeviceStarted
+  case convConversationChangedReopenChat
+  case convDiscussionSourceUnavailable
+  case convRetainedMessage
+  case convUseExampleQuestion
+  case convAskAboutSearch
+  case convFinishDraftUseQuestion
+  case convFinishDraftAskSearch
+  case convSourceLoadFailed
 
   var values: [String] {
     switch self {
@@ -10345,6 +10461,122 @@ enum InterfaceMessage: CaseIterable {
     case .recordSignInToInspect: return ["Sign in to inspect saved originals.","登录后查看已保存的原始文件。","登入後檢視已儲存的原始檔案。","ログインすると保存済みの元ファイルを確認できます。"]
     case .recordChooseSavedOriginal: return ["Choose a saved original to inspect.","请选择一条要查看的已保存原始文件。","請選擇一條要檢視的已儲存原始檔案。","確認する保存済みの元ファイルを選択してください。"]
     case .recordOriginalOpenFailedLower: return ["This original could not be opened.","无法打开这条原始文件。","無法開啟這條原始檔案。","この元のファイルを開けませんでした。"]
+    case .convConversationChanged: return ["This conversation changed. Open it again.","对话已变更，请重新打开。","對話已變更，請重新開啟。","会話が変更されました。開き直してください。"]
+    case .convSideChat: return ["Side chat","旁支对话","旁支對話","サイドチャット"]
+    case .convSearchConversations: return ["Search conversations","搜索对话","搜尋對話","会話を検索"]
+    case .convLoadingDiscussions: return ["Loading note discussions…","正在加载笔记讨论…","正在載入筆記討論…","ノートのディスカッションを読み込み中…"]
+    case .convLoadingConversations: return ["Loading conversations…","正在加载对话…","正在載入對話…","会話を読み込み中…"]
+    case .convNewTopic: return ["New topic","新话题","新話題","新しいトピック"]
+    case .convNoteWork: return ["Note work","笔记任务","筆記工作","ノートの作業"]
+    case .convCloseDetails: return ["Close details","关闭详情","關閉詳細資訊","詳細を閉じる"]
+    case .convSourceReader: return ["Source reader","来源阅读器","來源閱讀器","参照元リーダー"]
+    case .convPreviousSource: return ["Previous source","上一个来源","上一個來源","前の参照元"]
+    case .convNextSource: return ["Next source","下一个来源","下一個來源","次の参照元"]
+    case .convSourceVersion: return ["Source · version {version}","来源 · 版本 {version}","來源 · 版本 {version}","参照元 · バージョン {version}"]
+    case .convSourceMismatch: return ["This saved source no longer matches the citation.","已保存的来源已不再与引用匹配。","已儲存的來源已不再與引用相符。","保存済みの参照元は引用と一致しなくなりました。"]
+    case .convSourceLayerUnavailable: return ["This source layer is unavailable.","此来源层不可用。","此來源層無法使用。","この参照元レイヤーは利用できません。"]
+    case .convRetainedNoteChoice: return ["Reopen the retained message to choose its note.","请重新打开保留的消息以选择其笔记。","請重新開啟保留的訊息以選擇其筆記。","保持されたメッセージを開き直してノートを選択してください。"]
+    case .convCurrentNoteUnavailable: return ["The current written note is unavailable.","当前文字笔记不可用。","目前文字筆記無法使用。","現在のテキストノートは利用できません。"]
+    case .convNoteChangedReview: return ["The note changed while opening it. Review the updated note again.","打开笔记时内容已变更，请重新查看更新后的笔记。","開啟筆記時內容已變更，請重新檢視更新後的筆記。","ノートを開いている間に変更されました。更新されたノートをもう一度確認してください。"]
+    case .convCurrentVersion: return ["Current version {version}","当前版本 {version}","目前版本 {version}","現在のバージョン {version}"]
+    case .convFinishRetryingFirst: return ["Finish retrying this first message before changing its sources.","更改来源前，请先完成这条首条消息的重试。","變更來源前，請先完成這條首則訊息的重試。","参照元を変更する前に、この最初のメッセージの再試行を完了してください。"]
+    case .convContextChangedOtherDevice: return ["Context changed on another device.","上下文已在其他设备上更改。","上下文已在其他裝置上變更。","コンテキストが別のデバイスで変更されました。"]
+    case .convReviewLatestContext: return ["Review latest context","查看最新上下文","檢視最新上下文","最新のコンテキストを確認"]
+    case .convBackToContext: return ["Back to context","返回上下文","返回上下文","コンテキストに戻る"]
+    case .convSelectedNotes: return ["Selected notes","已选笔记","已選筆記","選択したノート"]
+    case .convDiscussionAnchor: return ["Discussion anchor","讨论锚点","討論錨點","ディスカッションの基点"]
+    case .convEarlierNotesContext: return ["Earlier notes in context ({count})","上下文中的更早笔记（{count}）","上下文中的更早筆記（{count}）","コンテキスト内の以前のノート（{count}）"]
+    case .convConversationEvidence: return ["Conversation evidence","对话依据","對話依據","会話の根拠"]
+    case .convInspectReference: return ["Inspect reference","查看引用","檢視引用","参照を確認"]
+    case .convMemoryLastReply: return ["Memory used for the last visible reply","最后一条可见回复使用的记忆","最後一則可見回覆使用的記憶","最後に表示された返信で使われたメモリー"]
+    case .convTopicTitle: return ["Topic title","话题标题","話題標題","トピックのタイトル"]
+    case .convStartTopic: return ["Start topic","开始话题","開始話題","トピックを開始"]
+    case .convEnterTopicTitle: return ["Enter a topic title.","请输入话题标题。","請輸入話題標題。","トピックのタイトルを入力してください。"]
+    case .convSelectNotes: return ["Select notes","选择笔记","選擇筆記","ノートを選択"]
+    case .convBasedOnNote: return ["Based on this note","基于这条笔记","基於這則筆記","このノートに基づく"]
+    case .convSavedNoteVersion: return ["Saved note · version {version}","已保存笔记 · 版本 {version}","已儲存筆記 · 版本 {version}","保存済みノート · バージョン {version}"]
+    case .convSavedNowUsed: return ["Saved now and used in this reply","刚刚保存并用于这条回复","剛剛儲存並用於這則回覆","保存され、この返信で使用されました"]
+    case .convSavedNow: return ["Saved now","已保存","已儲存","保存済み"]
+    case .convDisabledFutureReplies: return ["Disabled for future replies","已对未来回复停用","已對未來回覆停用","今後の返信では無効"]
+    case .convSourceUnavailableInactive: return ["Source unavailable. This memory is inactive.","来源不可用，此记忆已停用。","來源無法使用，此記憶已停用。","参照元が利用できません。このメモリーは無効です。"]
+    case .convReloadMemory: return ["Reload Memory","重新加载记忆","重新載入記憶","メモリーを再読み込み"]
+    case .convEditSavedMemory: return ["Edit saved memory","编辑已保存的记忆","編輯已儲存的記憶","保存済みメモリーを編集"]
+    case .convForget: return ["Forget","忘记","忘記","忘れる"]
+    case .convForgetMemory: return ["Forget memory","忘记此记忆","忘記此記憶","メモリーを忘れる"]
+    case .convForgetConfirm: return ["Forget this memory for future replies? Your notes, past replies and change history will stay.","要为今后的回复忘记此记忆吗？你的笔记、过去的回复和变更记录会保留。","要為今後的回覆忘記此記憶嗎？你的筆記、過去的回覆和變更記錄會保留。","今後の返信のためにこのメモリーを忘れますか？ノート、過去の返信、変更履歴は残ります。"]
+    case .convForgotten: return ["Forgotten. This memory won’t be used in future replies.","已忘记，今后的回复不会再使用此记忆。","已忘記，今後的回覆不會再使用此記憶。","忘れました。このメモリーは今後の返信で使われません。"]
+    case .convUsedInReply: return ["Used in this reply","用于这条回复","用於這則回覆","この返信で使用"]
+    case .convOriginalWordingUnavailable: return ["Original wording unavailable.","原始措辞不可用。","原始措辭無法使用。","元の表現は利用できません。"]
+    case .convOtherChanges: return ["Other changes","其他变更","其他變更","その他の変更"]
+    case .convDisabled: return ["Disabled","已停用","已停用","無効"]
+    case .convEarlierChanges: return ["Earlier changes","更早的变更","更早的變更","以前の変更"]
+    case .convBackToCurrentMemory: return ["Back to current memory","返回当前记忆","返回目前記憶","現在のメモリーに戻る"]
+    case .convBackToReply: return ["Back to reply","返回回复","返回回覆","返信に戻る"]
+    case .convReplyFrom: return ["Reply from {name}","来自 {name} 的回复","來自 {name} 的回覆","{name} からの返信"]
+    case .convRetrievedNotes: return ["Retrieved notes","检索到的笔记","檢索到的筆記","取得したノート"]
+    case .convInspectConversationEvidence: return ["Inspect conversation evidence","查看对话依据","檢視對話依據","会話の根拠を確認"]
+    case .convHistoricalWordingUnavailable: return ["Historical wording unavailable.","历史措辞不可用。","歷史措辭無法使用。","過去の表現は利用できません。"]
+    case .convReviewMemory: return ["Review Memory","查看记忆","檢視記憶","メモリーを確認"]
+    case .convReviewCurrentMemory: return ["Review current Memory","查看当前记忆","檢視目前記憶","現在のメモリーを確認"]
+    case .convContinueInConversation: return ["Continue in conversation","在对话中继续","在對話中繼續","会話で続ける"]
+    case .convAttachQuoteTitle: return ["Attach a quote to the conversation draft","将引用附加到对话草稿","將引用附加到對話草稿","引用を会話の下書きに添付"]
+    case .convAddsQuote: return ["Adds a quote to your draft.","会将引用添加到你的草稿。","會將引用新增到你的草稿。","下書きに引用を追加します。"]
+    case .convContinueInMain: return ["Continue in Main","在主对话中继续","在主對話中繼續","メインで続ける"]
+    case .convWatchNote: return ["Watch this note","关注这条笔记","關注這則筆記","このノートを見守る"]
+    case .convReopenMainToAttach: return ["Reopen the main conversation to attach this result.","请重新打开主对话以附加此结果。","請重新開啟主對話以附加此結果。","この結果を添付するにはメインの会話を開き直してください。"]
+    case .convQuoteInDiscussion: return ["Quote in this discussion","在此讨论中引用","在此討論中引用","このディスカッションで引用"]
+    case .convSaveAsNote: return ["Save as note","保存为笔记","儲存為筆記","ノートとして保存"]
+    case .convSavedSeparateNote: return ["Saved as a separate note.","已保存为单独的笔记。","已儲存為獨立的筆記。","別のノートとして保存しました。"]
+    case .convTitleReference: return ["Conversation title reference","对话标题引用","對話標題引用","会話タイトルの参照"]
+    case .convReferencedMessageMismatch: return ["The referenced message no longer matches.","被引用的消息已不再匹配。","被引用的訊息已不再相符。","参照されたメッセージは一致しなくなりました。"]
+    case .convOpenConversation: return ["Open conversation","打开对话","開啟對話","会話を開く"]
+    case .convExcludeConversation: return ["Exclude conversation from context","从上下文中排除此对话","從上下文中排除此對話","会話をコンテキストから除外"]
+    case .convLoadingReply: return ["Loading reply…","正在加载回复…","正在載入回覆…","返信を読み込み中…"]
+    case .convReplyTextUnavailable: return ["The reply text is unavailable.","回复文字不可用。","回覆文字無法使用。","返信のテキストは利用できません。"]
+    case .convReplyInProgress: return ["Reply in progress…","回复生成中…","回覆產生中…","返信を作成中…"]
+    case .convRefreshReply: return ["Refresh reply","刷新回复","重新整理回覆","返信を更新"]
+    case .convStop: return ["Stop","停止","停止","停止"]
+    case .convCannotRetryLayers: return ["This service cannot retry the saved source layers. Review the original before requesting new feedback.","此服务无法重试已保存的来源层。请求新的反馈前，请先查看原始文件。","此服務無法重試已儲存的來源層。請求新的回饋前，請先檢視原始檔案。","このサービスは保存済みの参照元レイヤーを再試行できません。新しいフィードバックを依頼する前に元のファイルを確認してください。"]
+    case .convFeedbackUnconfirmed: return ["The service did not confirm the feedback attempt.","服务未确认这次反馈尝试。","服務未確認這次回饋嘗試。","サービスはフィードバックの試行を確認しませんでした。"]
+    case .convReplyLoadFailed: return ["The reply could not load.","无法加载回复。","無法載入回覆。","返信を読み込めませんでした。"]
+    case .convSelectedDiscussionUnavailable: return ["The selected discussion is unavailable.","所选讨论不可用。","所選討論無法使用。","選択したディスカッションは利用できません。"]
+    case .convReviewSourcesBeforeRestoreSettings: return ["This draft uses the current assistant settings. Review its sources before restoring your message.","此草稿使用当前助手设置。恢复消息前，请先查看其来源。","此草稿使用目前助手設定。恢復訊息前，請先檢視其來源。","この下書きは現在のアシスタント設定を使用しています。メッセージを復元する前に参照元を確認してください。"]
+    case .convReviewSelectedBeforeRestore: return ["Review these selected notes before restoring your message.","恢复消息前，请先查看这些所选笔记。","恢復訊息前，請先檢視這些所選筆記。","メッセージを復元する前に、選択したノートを確認してください。"]
+    case .convRestoreWords: return ["Restore words and attachments","恢复文字和附件","恢復文字和附件","テキストと添付ファイルを復元"]
+    case .convContext: return ["Context","上下文","上下文","コンテキスト"]
+    case .convViewChatContext: return ["View chat context","查看对话上下文","檢視對話上下文","チャットのコンテキストを表示"]
+    case .convContextSelectedOne: return ["Context · {count} selected note","上下文 · 已选 {count} 条笔记","上下文 · 已選 {count} 則筆記","コンテキスト · 選択したノート {count} 件"]
+    case .convContextSelectedMany: return ["Context · {count} selected notes","上下文 · 已选 {count} 条笔记","上下文 · 已選 {count} 則筆記","コンテキスト · 選択したノート {count} 件"]
+    case .convSettingsChanged: return ["Assistant settings changed","助手设置已变更","助手設定已變更","アシスタント設定が変更されました"]
+    case .convUseUpdatedSettings: return ["Use updated settings","使用更新后的设置","使用更新後的設定","更新された設定を使用"]
+    case .convDraftFromVersion: return ["An unsent draft from version {version} is kept on this device.","版本 {version} 的未发送草稿保留在此设备上。","版本 {version} 的未傳送草稿保留在此裝置上。","バージョン {version} の未送信の下書きがこのデバイスに保持されています。"]
+    case .convOpenVersionDraft: return ["Open version {version} draft","打开版本 {version} 草稿","開啟版本 {version} 草稿","バージョン {version} の下書きを開く"]
+    case .convArchive: return ["Archive","归档","封存","アーカイブ"]
+    case .convChatActivityActions: return ["Chat activity and actions","对话活动与操作","對話活動與操作","チャットのアクティビティと操作"]
+    case .convDiscussionActions: return ["Discussion actions","讨论操作","討論操作","ディスカッションの操作"]
+    case .convActivityOnPage: return ["Activity on this page","此页面的活动","此頁面的活動","このページのアクティビティ"]
+    case .convOpenChatToAsk: return ["Open Chat to ask Tormie a question.","请打开对话向 Tormie 提问。","請開啟對話向 Tormie 提問。","Tormie に質問するにはチャットを開いてください。"]
+    case .convUpdateServiceNotesSearch: return ["Update the service to open a separate Notes search.","请更新服务以打开单独的笔记搜索。","請更新服務以開啟獨立的筆記搜尋。","ノートの検索を別に開くにはサービスを更新してください。"]
+    case .convNotesTopicTitle: return ["Notes · {query}","笔记 · {query}","筆記 · {query}","ノート · {query}"]
+    case .convSendingTranscription: return ["Sending transcription request…","正在发送转写请求…","正在傳送轉寫請求…","文字起こしのリクエストを送信中…"]
+    case .convRecordingUnconfirmedChat: return ["Could not confirm this recording in Chat.","无法在对话中确认这段录音。","無法在對話中確認這段錄音。","チャットでこの録音を確認できませんでした。"]
+    case .convReopenCurrentDraftDiscussion: return ["Reopen the current draft discussion.","请重新打开当前草稿讨论。","請重新開啟目前草稿討論。","現在の下書きのディスカッションを開き直してください。"]
+    case .convTopicsRequireUpdate: return ["Topics require an updated service.","话题功能需要更新服务。","話題功能需要更新服務。","トピックには更新されたサービスが必要です。"]
+    case .convTopicUnconfirmed: return ["The service did not confirm the selected topic.","服务未确认所选话题。","服務未確認所選話題。","サービスは選択したトピックを確認しませんでした。"]
+    case .convCardDiscussionsRequireUpdate: return ["Card discussions require an updated service.","卡片讨论需要更新服务。","卡片討論需要更新服務。","カードのディスカッションには更新されたサービスが必要です。"]
+    case .convDiscussionChangedReopenNote: return ["This discussion changed. Reopen the note.","讨论已变更，请重新打开笔记。","討論已變更，請重新開啟筆記。","ディスカッションが変更されました。ノートを開き直してください。"]
+    case .convDiscussNote: return ["Discuss note","讨论笔记","討論筆記","ノートについて話す"]
+    case .convDiscussionRequiresUpdate: return ["This discussion requires an updated service.","此讨论需要更新服务。","此討論需要更新服務。","このディスカッションには更新されたサービスが必要です。"]
+    case .convDiscussionUnconfirmed: return ["Unable to confirm this discussion.","无法确认此讨论。","無法確認此討論。","このディスカッションを確認できません。"]
+    case .convOtherDeviceStarted: return ["Another device started this discussion. Your draft keeps its original source selection.","另一台设备已开始此讨论。你的草稿保留原来的来源选择。","另一台裝置已開始此討論。你的草稿保留原本的來源選擇。","別のデバイスがこのディスカッションを開始しました。下書きは元の参照元の選択を保持します。"]
+    case .convConversationChangedReopenChat: return ["This conversation changed. Reopen Chat.","对话已变更，请重新打开 Chat。","對話已變更，請重新開啟 Chat。","会話が変更されました。チャットを開き直してください。"]
+    case .convDiscussionSourceUnavailable: return ["The discussion source is unavailable.","讨论来源不可用。","討論來源無法使用。","ディスカッションの参照元は利用できません。"]
+    case .convRetainedMessage: return ["Retained message","保留的消息","保留的訊息","保持されたメッセージ"]
+    case .convUseExampleQuestion: return ["Use example question","使用示例问题","使用範例問題","例の質問を使う"]
+    case .convAskAboutSearch: return ["Ask about this search","就此搜索提问","就此搜尋提問","この検索について質問"]
+    case .convFinishDraftUseQuestion: return ["Finish your current draft before using this question.","使用此问题前，请先完成当前草稿。","使用此問題前，請先完成目前草稿。","この質問を使う前に、現在の下書きを終えてください。"]
+    case .convFinishDraftAskSearch: return ["Finish your current draft before asking about this search.","就此搜索提问前，请先完成当前草稿。","就此搜尋提問前，請先完成目前草稿。","この検索について質問する前に、現在の下書きを終えてください。"]
+    case .convSourceLoadFailed: return ["Couldn’t load this source.","无法加载此来源。","無法載入此來源。","この参照元を読み込めませんでした。"]
     }
   }
 }
