@@ -1,4 +1,6 @@
 import {icon} from './desktop-icons.mjs';
+import {activeTranslator} from './interface-language.mjs';
+const tr=key=>activeTranslator()(key);
 
 // Closing the entire pane always goes back to Notes. Only nested views
 // have a separate leading control that returns to the mounted discussion.
@@ -34,14 +36,14 @@ export function mountCompanion({slot, dialog, options, close, preferred}) {
   backdrop.type = 'button';
   backdrop.className = 'companion-backdrop';
   backdrop.tabIndex = -1;
-  backdrop.setAttribute('aria-label', 'Dismiss panel');
+  backdrop.setAttribute('aria-label', tr('desktop.dismissPanel'));
   backdrop.onpointerdown = event => event.preventDefault();
   backdrop.onclick = close;
   const divider = document.createElement('div');
   divider.className = 'companion-divider';
   divider.tabIndex = 0;
   divider.setAttribute('role','separator');
-  divider.setAttribute('aria-label','Discussion width');
+  divider.setAttribute('aria-label',tr('desktop.discussionWidth'));
   divider.setAttribute('aria-orientation','vertical');
   divider.setAttribute('aria-valuemin',String(minPane));
   slot.prepend(backdrop, divider);

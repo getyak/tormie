@@ -335,9 +335,9 @@ export function createDesktopWorkspace(options) {
     dialog.dataset.workspaceKind=next;
     const writerT=presentation(identity).t;
     const writerTitle=next==='annotation'?(followUp?writerT('chat.sourceFollow'):writerT('capture.annotation')):next==='capture'?writerT('notes.new'):'';
-    dialog.setAttribute('aria-label',noteInfo?'Note details':dialog.hasAttribute('data-quick-reminder')?'Remind me':writerTitle||(next==='settings'?'Settings':related?'Related notes':side?(writing?'Main chat':asking?(detail.askNotes?.mode==='question'?'Ask Agent':'Ask AI'):'Note discussion'):'Tormie workspace'));
+    dialog.setAttribute('aria-label',noteInfo?writerT('card.details'):dialog.hasAttribute('data-quick-reminder')?writerT('card.remindMe'):writerTitle||(next==='settings'?writerT('nav.settings'):related?writerT('card.related'):side?(writing?writerT('notes.main'):asking?(detail.askNotes?.mode==='question'?writerT('notes.askAgent'):writerT('notes.askAI')):writerT('chat.noteDiscussion')):writerT('desktop.tormieWorkspace')));
     const heading=dialog.querySelector('[data-workspace-title]');
-    heading.textContent=noteInfo?'Note details':dialog.hasAttribute('data-quick-reminder')?'Remind me':writerTitle||(next==='settings'?'Settings':workspacePage?'Conversations':'Tormie');
+    heading.textContent=noteInfo?writerT('card.details'):dialog.hasAttribute('data-quick-reminder')?writerT('card.remindMe'):writerTitle||(next==='settings'?writerT('nav.settings'):workspacePage?writerT('desktop.conversations'):'Tormie');
     if(noteInfo){
       heading.tabIndex=-1;
       if(document.activeElement===back)heading.focus({preventScroll:true});
@@ -352,14 +352,14 @@ export function createDesktopWorkspace(options) {
     if(controllerKey!==nextKey){
       disposeController();controllerKey=nextKey;
       if(next==='conversation' && options.readLocalChat) content.replaceChildren();
-      else content.innerHTML='<p role="status">Opening…</p>';
+      else content.innerHTML='<p role="status">'+writerT('desktop.opening')+'</p>';
     }
     dialog.querySelectorAll('[data-workspace-page]').forEach(button=>button.setAttribute('aria-current',button.dataset.workspacePage===next?'page':'false'));
     dialog.querySelector('[data-workspace-signout]').hidden=true;
     dialog.querySelector('[data-workspace-more]').hidden=true;
     if(pageMount){
       dialog.setAttribute('role','region');
-      dialog.setAttribute('aria-label',agentMount?'Agent settings':'Plugins');
+      dialog.setAttribute('aria-label',agentMount?writerT('chat.agentSettings'):writerT('nav.plugins'));
     }else dialog.removeAttribute('role');
     options.onViewChange?.({kind:next,mode:writing?'writing':side?'card':workspacePage||pageMount?'page':'overlay'});
       const common={paneMode,desktopMarkdown:options.desktopMarkdown,icon,onNoteAction:options.onNoteAction,
