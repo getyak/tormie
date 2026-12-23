@@ -354,26 +354,27 @@ struct WritingTools: View {
   let control: WritingEditorControl
   @Binding var sourceMode: Bool
   let tint: Color
+  @Environment(\.interfaceLanguage) private var language
   private var blockFormats: Set<WritingEditorControl.Format> { [.heading, .list, .quote, .code] }
   var body: some View {
     HStack(spacing: 0) {
-      toggle("bold", .bold, "Bold", "writing-bold")
-      toggle("italic", .italic, "Italic", "writing-italic")
+      toggle("bold", .bold, language.text(.captureBold), "writing-bold")
+      toggle("italic", .italic, language.text(.desktopItalic), "writing-italic")
       Menu {
-        Toggle("Heading", systemImage: "textformat.size.larger", isOn: binding(.heading))
-        Toggle("List", systemImage: "list.bullet", isOn: binding(.list))
-        Toggle("Quote", systemImage: "text.quote", isOn: binding(.quote))
-        Toggle("Code", systemImage: "chevron.left.forwardslash.chevron.right", isOn: binding(.code))
+        Toggle(language.text(.captureHeading), systemImage: "textformat.size.larger", isOn: binding(.heading))
+        Toggle(language.text(.captureList), systemImage: "list.bullet", isOn: binding(.list))
+        Toggle(language.text(.captureQuote), systemImage: "text.quote", isOn: binding(.quote))
+        Toggle(language.text(.captureCode), systemImage: "chevron.left.forwardslash.chevron.right", isOn: binding(.code))
       } label: { glyph("textformat", on: !control.formats.isDisjoint(with: blockFormats)) }
         .menuOrder(.fixed)
-        .accessibilityLabel("Text formatting").accessibilityIdentifier("writing-format")
+        .accessibilityLabel(language.text(.iosFormattingLabel)).accessibilityIdentifier("writing-format")
       separator
-      action("arrow.uturn.backward", "Undo", control.canUndo, "writing-undo") { control.undo() }
-      action("arrow.uturn.forward", "Redo", control.canRedo, "writing-redo") { control.redo() }
+      action("arrow.uturn.backward", language.text(.trashUndo), control.canUndo, "writing-undo") { control.undo() }
+      action("arrow.uturn.forward", language.text(.iosRedo), control.canRedo, "writing-redo") { control.redo() }
       separator
       Button { sourceMode.toggle() } label: { glyph("curlybraces", on: sourceMode) }
-        .accessibilityLabel(sourceMode ? "Use live formatting" : "Show Markdown source")
-        .accessibilityValue(sourceMode ? "Source" : "Live formatting")
+        .accessibilityLabel(language.text(sourceMode ? .iosUseLiveFormatting : .captureShowSource))
+        .accessibilityValue(language.text(sourceMode ? .librarySource : .captureLiveFormatting))
         .accessibilityIdentifier("writing-source-mode")
     }.buttonStyle(.plain)
   }

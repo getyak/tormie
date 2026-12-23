@@ -924,7 +924,7 @@ struct AccountWorkspace: View {
       else if let destination = captureAttachmentDestination { captureAttachmentDestination = nil; sheet = destination }
       else { consumePendingEntry() }
     }) {
-      NativeAttachmentPanel(title: "Add a record", textTitle: "Write", disabled: preparingCapturePhoto,
+      NativeAttachmentPanel(title: language.text(.iosAddRecord), textTitle: language.text(.iosAttachWrite), disabled: preparingCapturePhoto,
         photos: { captureAttachmentDestination = .photos; showCaptureAttachments = false },
         files: { captureAttachmentDestination = .attachment; showCaptureAttachments = false },
         text: { captureAttachmentDestination = .capture; showCaptureAttachments = false },
