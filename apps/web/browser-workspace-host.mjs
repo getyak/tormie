@@ -44,7 +44,7 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
     location.assign(url.href);
   };
   const liveCaptions=createLiveCaptionBridge({connect:createCaptionTransport({getIdentity})});
-  const availableCaptions=()=>getState().config?.voice?.live_captions===true?{...liveCaptions,enabled:true}:null;
+  const availableCaptions=()=>getState().config?.voice?.live_captions===true?{...liveCaptions,enabled:true,leadFrames:getState().config.voice.live_lead_frames}:null;
   const desktop=createDesktopWorkspace({accountEmail:()=>getState()?.user?.email,request,getIdentity,drafts,sharing,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onNotes,onError,linkProvider,source:'web',
     liveCaptions:()=>availableCaptions(),capabilities:()=>({...getState().config?.capabilities,liveCaptions:availableCaptions()}),openExternal:url=>window.open(url,'_blank','noopener,noreferrer')});
   return {

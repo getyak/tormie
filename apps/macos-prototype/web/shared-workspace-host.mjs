@@ -106,7 +106,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const device=window.tormieDeviceCaptions&&nativeRequest
     ? createLiveCaptionBridge({connect:deviceCaptionTransport({getIdentity,nativeRequest})}) : null;
   const availableCaptions=()=>getState()?.account?.configuration?.voice?.live_captions===true
-    ? {...liveCaptions,device} : device ? {enabled:false,device} : null;
+    ? {...liveCaptions,device,leadFrames:getState().account.configuration.voice.live_lead_frames} : device ? {enabled:false,device} : null;
   const deviceSettings=createMacDeviceSettings({getState,getIdentity,request:createMacDeviceRequest({getIdentity}),onState:onDeviceState,onReview:async(result,identity)=>{await desktop.close();if(stamp(identity)===stamp(getIdentity()))onDeviceReview(result);}});
   const assetURL = (asset, record) => {
     const identity = getIdentity();

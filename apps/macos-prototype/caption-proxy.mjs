@@ -23,7 +23,7 @@ export function installCaptionProxy({server,account,getOrigin,cookie}) {
         const close=()=>{if(ended)return;ended=true;clearInterval(timer);clients.delete(close);signal.removeEventListener('abort',close);upstream.terminate();downstream.terminate();};
         const timer=setInterval(()=>{if(!valid())close();},500);timer.unref();clients.add(close);signal.addEventListener('abort',close,{once:true});
         downstream.on('message',(bytes,binary)=>{
-          if(!valid()||upstream.readyState!==WebSocket.OPEN||upstream.bufferedAmount>64000){close();return;}
+          if(!valid()||upstream.readyState!==WebSocket.OPEN||upstream.bufferedAmount>512000){close();return;}
           if(binary){if(bytes.length<2||bytes.length>12800||bytes.length%2){close();return;}upstream.send(bytes,{binary:true});}
           else{try{if(bytes.length>128||JSON.parse(bytes.toString()).type!=='finish')throw new Error();upstream.send(bytes,{binary:false});}catch{close();}}
         });

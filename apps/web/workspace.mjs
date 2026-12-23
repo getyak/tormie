@@ -2072,7 +2072,7 @@ function recordVoice() {
   clearPreviousCaptureStatus();
   void loadWorkspaceStyles(['capture-media.css']);
   const withLive = liveAvailable() && $('#liveVoiceEnabled').checked;
-  const bridge = withLive ? createLiveCaptionBridge({ connect:createCaptionTransport({getIdentity: voiceIdentity}) }) : null;
+  const bridge = withLive ? { ...createLiveCaptionBridge({ connect:createCaptionTransport({getIdentity: voiceIdentity}) }), leadFrames: state.config?.voice?.live_lead_frames } : null;
   const tick = () => {
     const elapsed = session.elapsed + (session.started ? performance.now() - session.started : 0);
     const seconds = Math.floor(elapsed / 1000);
