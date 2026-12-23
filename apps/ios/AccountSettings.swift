@@ -32,7 +32,7 @@ struct AccountSettings: View {
           }
         }
         if linking { ProgressView(language.text(.iosFinishingSignIn)) }
-        if let linkStatus { Text(linkStatus).font(.footnote).foregroundStyle(.secondary) }
+        if let linkStatus { Text(language.workspaceMessageText(linkStatus)).font(.footnote).foregroundStyle(.secondary) }
       } header: { Text(language.text(.iosSignInSection)) } footer: {
         Text(language.text(.iosSignInLinkNote))
       }
@@ -48,7 +48,7 @@ struct AccountSettings: View {
       } header: { Text(language.text(.iosPassword)) } footer: {
         Text(language.text(.iosPasswordNote))
       }
-      if let error = store.error { Section { Text(error).font(.footnote).foregroundStyle(.secondary) } }
+      if let error = store.error { Section { Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.secondary) } }
       Section {
         DisclosureGroup(language.text(.iosSignInHelp)) {
           if let url = URL(string: store.serverAddress) { Link(language.text(.iosManageSignInWeb), destination: url) }

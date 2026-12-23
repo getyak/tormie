@@ -162,7 +162,7 @@ private struct AgentSpaceWorkspace:View {
       ? .iosSpaceKeepHere : .iosSpaceOpensExisting))
      .font(.caption).foregroundStyle(liveReadingAnnotation).multilineTextAlignment(.center)
    }
-   if let error=store.conversationAgentError {Text(error).font(.footnote).foregroundStyle(.secondary)}
+   if let error=store.conversationAgentError {Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.secondary)}
   }.padding(.horizontal,20).padding(.vertical,10).background(notesCanvas)
  }
  private var hero:some View {
@@ -444,7 +444,7 @@ struct ConversationAgentPicker:View {
     }
     if let error=store.conversationAgentError {
      Section {
-      Text(error).font(.subheadline).foregroundStyle(.secondary)
+      Text(language.workspaceMessageText(error)).font(.subheadline).foregroundStyle(.secondary)
       Button(language.text(.prefsTryAgain)){Task{await store.refreshConversationAgents()}}
        .accessibilityIdentifier("conversation-agents-retry")
      }.listRowSeparator(.hidden).listRowBackground(Color.clear)

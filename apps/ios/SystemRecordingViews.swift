@@ -519,7 +519,7 @@ struct RecordingDraftReview: View {
           }
         }
       if let message = writeFailed ? language.text(.iosRecFailed) : failure {
-        Text(message).foregroundStyle(.red).font(.footnote).padding(.vertical, 8)
+        Text(language.workspaceMessageText(message)).foregroundStyle(.red).font(.footnote).padding(.vertical, 8)
           .accessibilityIdentifier("voice-review-error")
       }
     }
