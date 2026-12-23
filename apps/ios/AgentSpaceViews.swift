@@ -65,7 +65,7 @@ private struct AgentSpaceWorkspace:View {
          .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
        }.accessibilityIdentifier("proactive-agenda")
       }
-      if isRemoteSpace {Text("Conversation work stays in your conversation. Scheduled tasks are managed on this Mac.").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)}
+      if isRemoteSpace {Text(language.text(.iosSpaceRemoteTasksNote)).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)}
       else{AgentSpaceActivity(store:store,model:model,onEdit:{editor = .task($0)}).disabled(contentUnavailable)}
      }
     }.disabled(model.busy).padding(.horizontal,20).padding(.top,12).padding(.bottom,32).frame(maxWidth:720)
@@ -126,7 +126,7 @@ private struct AgentSpaceWorkspace:View {
  private var safeMemoryFileEdits: Bool { store.config?.capabilities.agentMarkdownMemorySafeEdits == true }
  private var contentUnavailable:Bool {model.loading || model.busy || (!model.hasLocalCopy && !model.serviceAvailable)}
  private var inspectedAgent:AgentIdentity? {store.conversationAgents.first{$0.id==agentID}}
- private var inspectedName:String {model.hasLocalCopy || model.serviceAvailable ? model.document.profile.name : inspectedAgent?.name ?? "Agent"}
+ private var inspectedName:String {model.hasLocalCopy || model.serviceAvailable ? model.document.profile.name : inspectedAgent?.name ?? language.text(.iosCapabilityAgentFallback)}
  private var inspectedAvailability:ConversationAgentAvailability {inspectedAgent.map(store.conversationAvailability) ?? .unavailable}
  private var roster:some View {
   ScrollView(.horizontal) {
@@ -155,7 +155,7 @@ private struct AgentSpaceWorkspace:View {
     .disabled(!inspectedAvailability.canSend || !store.canSwitchConversationAgent || model.busy || model.loading)
     .accessibilityIdentifier("agent-space-continue")
    if !inspectedAvailability.canSend {
-    Text(inspectedAvailability.reason ?? language.text(.iosSpaceUnavailable))
+    Text(inspectedAvailability.localizedReason(language) ?? language.text(.iosSpaceUnavailable))
      .font(.footnote).foregroundStyle(liveReadingAnnotation).multilineTextAlignment(.center)
    } else if store.conversationAgents.count > 1 {
     Text(language.text(store.config?.capabilities.sharedAgentConversation == true
@@ -188,7 +188,7 @@ private struct AgentSpaceWorkspace:View {
     let availability = switch inspectedAvailability {
     case .online: language.text(.prefsOnline)
     case .offline: language.text(.prefsOffline)
-    default: inspectedAvailability.label
+    default: inspectedAvailability.localizedLabel(language)
     }
     Text([availability,inspectedAgent?.hostName].compactMap{$0}.joined(separator:" · "))
      .font(.footnote.weight(.medium))
@@ -233,9 +233,9 @@ private struct AgentSpaceWorkspace:View {
   VStack(spacing:16) {
    if isRemoteSpace {
     VStack(alignment:.leading,spacing:12) {
-     HStack{Text("Instructions").font(.subheadline).foregroundStyle(.secondary);Spacer();if model.runtime?.editableFields?.contains("prompt") == true{Button("Edit"){editor = .prompt}.frame(minHeight:44)}}
-     Text(model.document.prompt.isEmpty ? "No shared instructions.":model.document.prompt).font(.system(size:readingSize)).lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)
-     Text("Changes wait for acknowledgement from this Mac. New replies use its acknowledged settings.").font(.footnote).foregroundStyle(.secondary)
+     HStack{Text(language.text(.agentInstructions)).font(.subheadline).foregroundStyle(.secondary);Spacer();if model.runtime?.editableFields?.contains("prompt") == true{Button(language.text(.iosRecEdit)){editor = .prompt}.frame(minHeight:44)}}
+     Text(model.document.prompt.isEmpty ? language.text(.iosSpaceNoSharedInstructions):model.document.prompt).font(.system(size:readingSize)).lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)
+     Text(language.text(.iosSpaceRemoteAckNote)).font(.footnote).foregroundStyle(.secondary)
     }
    }
    NavigationLink {
@@ -254,7 +254,7 @@ private struct AgentSpaceWorkspace:View {
       }.font(.subheadline).frame(minHeight: 44).accessibilityIdentifier("proactive-guide")
       if let error = store.onboarding.error {
        Text(error).font(.footnote).foregroundStyle(.secondary)
-       Button("Try again") { Task { await store.onboarding.load(available: true, resolveEntry: false) } }
+       Button(language.text(.prefsTryAgain)) { Task { await store.onboarding.load(available: true, resolveEntry: false) } }
         .disabled(store.onboarding.loading || store.onboarding.busy)
       }
      }.padding(16).background(livePaper, in: RoundedRectangle(cornerRadius: 20))
@@ -273,7 +273,7 @@ private struct AgentSpaceWorkspace:View {
      }
     }
     Divider().padding(.leading,52)
-    if store.config?.capabilities.unifiedCapabilities == true {NavigationLink{CapabilitySettingsView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"square.grid.2x2",title:language.text(.iosSpaceSkills),detail:language.text(.iosSpaceVersions))}}else{NavigationLink{AgentSkillList(model:model)}label:{SpaceRowLabel(symbol:"square.grid.2x2",title:language.text(.iosSpaceSkills),detail:"\(model.document.skills.filter(\.enabled).count) enabled · instruction-only")}}
+    if store.config?.capabilities.unifiedCapabilities == true {NavigationLink{CapabilitySettingsView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"square.grid.2x2",title:language.text(.iosSpaceSkills),detail:language.text(.iosSpaceVersions))}}else{NavigationLink{AgentSkillList(model:model)}label:{SpaceRowLabel(symbol:"square.grid.2x2",title:language.text(.iosSpaceSkills),detail:language.text(.iosSpaceSkillsSummary).replacingOccurrences(of:"{count}",with:String(model.document.skills.filter(\.enabled).count)))}}
    }.buttonStyle(.plain).background(livePaper,in:RoundedRectangle(cornerRadius:20))
    }
    VStack(spacing: 0) {
@@ -318,14 +318,14 @@ private struct AgentSpaceWorkspace:View {
    } label: {
     SpaceMindCard(title: language.text(.iosSpaceSoul), symbol: "sparkle",
      detail: model.document.soul.isEmpty ? language.text(.iosSpaceCharacter) : String(model.document.soul.prefix(86)),
-     footer: canOpenMarkdownDocuments ? "SOUL.md" : "Edit Soul",
+     footer: canOpenMarkdownDocuments ? "SOUL.md" : language.text(.iosSpaceEditSoul),
      color: Color(red: 0.95, green: 0.93, blue: 0.90))
    }.buttonStyle(.plain).accessibilityIdentifier("agent-soul")
    if canOpenMarkdownDocuments {
     Button { overviewDocument = .memory } label: { memoryCard(footer: "MEMORY.md") }
      .buttonStyle(.plain).accessibilityIdentifier("agent-memory")
    } else {
-    NavigationLink { AgentMemoryList(store: store, model: model) } label: { memoryCard(footer: "Sources & corrections") }
+    NavigationLink { AgentMemoryList(store: store, model: model) } label: { memoryCard(footer: language.text(.iosSpaceSourcesCorrections)) }
      .buttonStyle(.plain).accessibilityIdentifier("agent-memory")
    }
   }
@@ -335,44 +335,44 @@ private struct AgentSpaceWorkspace:View {
   let notes = language.text(count == 1 ? .iosSpaceNote : .iosSpaceNotes)
    .replacingOccurrences(of: "{count}", with: count.formatted())
   return SpaceMindCard(title: language.text(.iosSpaceMemory), symbol: "square.stack",
-   detail: isRemoteSpace ? "Curated conversation context" : notes,
+   detail: isRemoteSpace ? language.text(.iosSpaceCuratedRemote) : notes,
    footer: footer, color: Color(red: 0.91, green: 0.94, blue: 0.95))
  }
  private var connections:some View {
   VStack(alignment:.leading,spacing:14) {
    VStack(spacing: 0) {
    if store.config?.capabilities.unifiedCapabilities == true {
-    NavigationLink { CapabilitySettingsView(store:store,agentID:agentID) } label: { SpaceRowLabel(symbol:"link",title:"Connections & Skills",detail:"Review effective access and customize setup") }.buttonStyle(.plain).accessibilityIdentifier("agent-capabilities")
+    NavigationLink { CapabilitySettingsView(store:store,agentID:agentID) } label: { SpaceRowLabel(symbol:"link",title:language.text(.prefsConnectionsSkills),detail:language.text(.iosSpaceConnectionsDetail)) }.buttonStyle(.plain).accessibilityIdentifier("agent-capabilities")
    }else if !isRemoteSpace && store.config?.capabilities.mcpConnections == true {
     NavigationLink { AgentConnectionsView(store: store, agentID: agentID) } label: {
-      SpaceRowLabel(symbol: "link", title: "Connected services", detail: "Review remote tools and permissions")
+      SpaceRowLabel(symbol: "link", title: language.text(.iosServices), detail: language.text(.iosSpaceConnectedDetail))
     }.buttonStyle(.plain)
     Divider().padding(.leading, 52)
    }
-   if store.config?.capabilities.unifiedCapabilities != true {NavigationLink {AgentNoteAccessView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"doc.text.magnifyingglass",title:"Your notes",detail:"Review this Agent’s note access and tools")}.buttonStyle(.plain).accessibilityIdentifier("agent-note-access")}
+   if store.config?.capabilities.unifiedCapabilities != true {NavigationLink {AgentNoteAccessView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"doc.text.magnifyingglass",title:language.text(.iosSpaceYourNotes),detail:language.text(.iosSpaceNoteAccessDetail))}.buttonStyle(.plain).accessibilityIdentifier("agent-note-access")}
    }.background(livePaper, in: RoundedRectangle(cornerRadius: 20))
    DisclosureGroup {
     VStack(spacing: 12) {
      if let runtime = model.runtime {
       if runtime.configured {
-       LabeledContent("Provider", value: runtime.provider)
-       if let model = runtime.model { LabeledContent("Model", value: model) }
+       LabeledContent(language.text(.iosSpaceProvider), value: runtime.provider)
+       if let model = runtime.model { LabeledContent(language.text(.agentModel), value: model) }
       }
-      LabeledContent("Behavior version", value: runtime.behaviorVersion)
+      LabeledContent(language.text(.iosSpaceBehaviorVersion), value: runtime.behaviorVersion)
      }
-     LabeledContent("External services", value: isRemoteSpace ? "Managed on Mac" :
-       model.runtime.map { $0.externalTools ? "Configured tools available" : "No external tools" } ?? "Not connected")
+     LabeledContent(language.text(.iosSpaceExternalServices), value: isRemoteSpace ? language.text(.iosSpaceManagedOnMac) :
+       model.runtime.map { language.text($0.externalTools ? .iosSpaceConfiguredTools : .iosSpaceNoExternalTools) } ?? language.text(.iosSpaceNotConnected))
     }.font(.subheadline).padding(.top, 8)
    } label: {
-    LabeledContent("Agent runtime", value: model.runtime?.configured == true ? "Configured" : "Not configured")
+    LabeledContent(language.text(.iosSpaceAgentRuntime), value: language.text(model.runtime?.configured == true ? .iosSpaceConfigured : .iosSpaceNotConfigured))
    }.padding(16).background(livePaper, in: RoundedRectangle(cornerRadius: 20))
-   if store.config?.capabilities.unifiedCapabilities == true {Text("Account tools and portable Skills use the setup above. Device-local files stay on their Mac.").font(.footnote).foregroundStyle(.secondary)}else if isRemoteSpace {Text("Tools, skills and files are managed on this Mac.").font(.footnote).foregroundStyle(.secondary)}else{
-   HStack{Text("Links").font(.headline);Spacer();Button("Add",systemImage:"plus"){editor = .link(AgentSpaceLink())}.accessibilityIdentifier("agent-add-link")}
-   if model.document.links.isEmpty {Text("Keep useful links beside this agent. Links open only when you tap them.").font(.subheadline).foregroundStyle(.secondary)}
+   if store.config?.capabilities.unifiedCapabilities == true {Text(language.text(.iosSpaceToolsSetupNote)).font(.footnote).foregroundStyle(.secondary)}else if isRemoteSpace {Text(language.text(.iosSpaceMacManagedNote)).font(.footnote).foregroundStyle(.secondary)}else{
+   HStack{Text(language.text(.agentLinks)).font(.headline);Spacer();Button(language.text(.iosCapabilityAdd),systemImage:"plus"){editor = .link(AgentSpaceLink())}.accessibilityIdentifier("agent-add-link")}
+   if model.document.links.isEmpty {Text(language.text(.iosSpaceLinksHint)).font(.subheadline).foregroundStyle(.secondary)}
    ForEach(model.document.links){item in
     HStack {
-     if AgentSpaceLink.allowed(item.url),let url=URL(string:item.url){Link(destination:url){SpaceRowLabel(symbol:"link",title:item.label.isEmpty ? (url.host ?? "Link"):item.label,detail:url.host ?? "HTTPS link",chevron:false)}}
-     Button{editor = .link(item)}label:{Image(systemName:"pencil").frame(width:44,height:44)}.accessibilityLabel("Edit link")
+     if AgentSpaceLink.allowed(item.url),let url=URL(string:item.url){Link(destination:url){SpaceRowLabel(symbol:"link",title:item.label.isEmpty ? (url.host ?? language.text(.iosSpaceLinkFallback)):item.label,detail:url.host ?? language.text(.iosSpaceHttpsLink),chevron:false)}}
+     Button{editor = .link(item)}label:{Image(systemName:"pencil").frame(width:44,height:44)}.accessibilityLabel(language.text(.iosSpaceEditLink))
     }.background(livePaper,in:RoundedRectangle(cornerRadius:16))
    }
    }
@@ -389,11 +389,12 @@ struct ConversationAgentPicker:View {
  @State private var selectionTask:Task<Void,Never>?
  @State private var pendingAgentID:String?
  @Environment(\.dismiss) private var dismiss
+ @Environment(\.interfaceLanguage) private var language
  var body:some View {
   NavigationStack {
    List {
     if store.loadingConversationAgents, !store.conversationAgents.isEmpty {
-     HStack(spacing:10){ProgressView();Text("Refreshing Agents…").font(.subheadline).foregroundStyle(.secondary)}
+     HStack(spacing:10){ProgressView();Text(language.text(.iosSpaceRefreshingAgents)).font(.subheadline).foregroundStyle(.secondary)}
       .frame(minHeight:44).listRowSeparator(.hidden).listRowBackground(Color.clear)
     }
     if !store.conversationAgents.isEmpty {
@@ -415,7 +416,7 @@ struct ConversationAgentPicker:View {
           Text(agent.name).font(.body.weight(.medium)).foregroundStyle(liveInk)
            .fixedSize(horizontal:false,vertical:true)
           if agent.isMac {
-           Text([agent.hostName,store.conversationAvailability(agent).label].compactMap{$0}.joined(separator:" · "))
+           Text([agent.hostName,store.conversationAvailability(agent).localizedLabel(language)].compactMap{$0}.joined(separator:" · "))
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
           }
          }
@@ -428,34 +429,34 @@ struct ConversationAgentPicker:View {
        }.buttonStyle(.plain)
         .disabled(store.changingConversationAgent || !store.canSwitchConversationAgent)
         .accessibilityLabel(agent.name)
-        .accessibilityValue((store.selectedConversationAgentID==agent.id ? "Selected. ":"") + (agent.isMac ? store.conversationAvailability(agent).label : ""))
+        .accessibilityValue((store.selectedConversationAgentID==agent.id ? language.text(.iosSpaceSelectedPrefix):"") + (agent.isMac ? store.conversationAvailability(agent).localizedLabel(language) : ""))
         .accessibilityIdentifier("conversation-agent-option-"+agent.id)
         .listRowInsets(EdgeInsets(top:10,leading:20,bottom:10,trailing:20))
         .listRowSeparator(.hidden).listRowBackground(Color.clear)
       }
-     }footer:{Text("Agents from this account. Mac conversations run on their Mac.").font(.footnote)}
+     }footer:{Text(language.text(.iosSpaceAgentsFooter)).font(.footnote)}
     } else if store.loadingConversationAgents {
-     ProgressView("Opening Agents…").frame(maxWidth:.infinity,minHeight:90)
+     ProgressView(language.text(.iosSpaceOpeningAgents)).frame(maxWidth:.infinity,minHeight:90)
       .listRowSeparator(.hidden).listRowBackground(Color.clear)
     } else if store.conversationAgentError==nil {
-     Text("No Agents are available in this account.").font(.subheadline).foregroundStyle(.secondary)
+     Text(language.text(.iosSpaceNoAgents)).font(.subheadline).foregroundStyle(.secondary)
       .listRowSeparator(.hidden).listRowBackground(Color.clear)
     }
     if let error=store.conversationAgentError {
      Section {
       Text(error).font(.subheadline).foregroundStyle(.secondary)
-      Button("Try again"){Task{await store.refreshConversationAgents()}}
+      Button(language.text(.prefsTryAgain)){Task{await store.refreshConversationAgents()}}
        .accessibilityIdentifier("conversation-agents-retry")
      }.listRowSeparator(.hidden).listRowBackground(Color.clear)
     }
     if store.selectedAgentSettings != nil { Section {
-     Button {onOpenSpace()}label:{Label("Agent settings",systemImage:"slider.horizontal.3").frame(minHeight:44)}
+     Button {onOpenSpace()}label:{Label(language.text(.chatAgentSettings),systemImage:"slider.horizontal.3").frame(minHeight:44)}
       .disabled(store.changingConversationAgent)
       .accessibilityIdentifier("conversation-agent-settings")
     }.listRowSeparator(.hidden).listRowBackground(Color.clear) }
    }.listStyle(.plain).scrollContentBackground(.hidden).background(Color(.systemBackground))
-    .navigationTitle("Choose Agent").navigationBarTitleDisplayMode(.inline)
-    .toolbar{ToolbarItem(placement:.cancellationAction){Button("Done"){dismiss()}}}
+    .navigationTitle(language.text(.iosSpaceChooseAgent)).navigationBarTitleDisplayMode(.inline)
+    .toolbar{ToolbarItem(placement:.cancellationAction){Button(language.text(.iosDone)){dismiss()}}}
     .refreshable{await store.refreshConversationAgents()}
   }.tint(liveGreen).task{
     while !Task.isCancelled {
@@ -507,7 +508,7 @@ private struct AgentSpaceRosterItem:View {
   switch availability {
   case .online: language.text(.prefsOnline)
   case .offline: language.text(.prefsOffline)
-  default: availability.label
+  default: availability.localizedLabel(language)
   }
  }
  private var rosterLabel: some View {
@@ -572,18 +573,19 @@ struct AgentMemoryList:View {
  @Bindable var model:AgentSpaceModel
  @State private var editor:AgentSpaceEditor?
  @State private var source:SourcePresentation?
+ @Environment(\.interfaceLanguage) private var language
  var body:some View {
   List {
-   Section{Text("Added and corrected by you. These notes stay separate from your original records.").font(.footnote).foregroundStyle(.secondary)}
-   if model.document.memory.isEmpty{Text("No curated memories yet.").foregroundStyle(.secondary)}
+   Section{Text(language.text(.iosSpaceMemoryIntro)).font(.footnote).foregroundStyle(.secondary)}
+   if model.document.memory.isEmpty{Text(language.text(.iosSpaceNoMemories)).foregroundStyle(.secondary)}
    ForEach(model.document.memory){item in
-    VStack(alignment:.leading,spacing:10){Button{editor = .memory(item)}label:{VStack(alignment:.leading,spacing:6){Text(item.title.isEmpty ? "Memory":item.title).font(.headline);Text(item.text).font(.body).lineLimit(4);Text(item.sourceAvailable==false ? "Source needs review":(item.enabled ? "Used in conversations":"Not used in conversations")).font(.caption).foregroundStyle(.secondary)}}.buttonStyle(.plain)
+    VStack(alignment:.leading,spacing:10){Button{editor = .memory(item)}label:{VStack(alignment:.leading,spacing:6){Text(item.title.isEmpty ? language.text(.iosSpaceMemory):item.title).font(.headline);Text(item.text).font(.body).lineLimit(4);Text(item.sourceAvailable==false ? language.text(.iosSpaceSourceNeedsReview):language.text(item.enabled ? .iosSpaceUsedInConversations:.iosSpaceNotUsedInConversations)).font(.caption).foregroundStyle(.secondary)}}.buttonStyle(.plain)
      SourcePreviewButton(sources: item.sources) { reference in
       source = SourcePresentation(reference: reference, originID: "memory:" + item.id)
      }
     }.padding(.vertical,8)
    }
-  }.navigationTitle("Memory").toolbar{ToolbarItem(placement:.primaryAction){Button("Add memory",systemImage:"plus"){editor = .memory(AgentSpaceMemory())}}}
+  }.navigationTitle(language.text(.iosSpaceMemory)).toolbar{ToolbarItem(placement:.primaryAction){Button(language.text(.iosSpaceAddMemory),systemImage:"plus"){editor = .memory(AgentSpaceMemory())}}}
    .sheet(item:$editor){AgentSpaceEditorSheet(target:$0,model:model,store:store,onCreated:{_ in})}
    .sheet(item:$source){LiveSourceSheet(store:store,source:$0.reference)}
  }
@@ -591,12 +593,13 @@ struct AgentMemoryList:View {
 struct AgentSkillList:View {
  @Bindable var model:AgentSpaceModel
  @State private var selected:AgentSpaceEditor?
+ @Environment(\.interfaceLanguage) private var language
  var body:some View {
   List {
-   Section{Text("Instruction skills shape replies. They do not install code, grant tools or connect external accounts.").font(.footnote).foregroundStyle(.secondary)}
-   if model.document.skills.isEmpty{Text("No instruction skills yet.").foregroundStyle(.secondary)}
-   ForEach(model.document.skills){item in Button{selected = .skill(item)}label:{VStack(alignment:.leading,spacing:6){HStack{Text(item.name).font(.headline);Spacer();Text(item.enabled ? "Enabled":"Off").font(.caption).foregroundStyle(.secondary)};Text(item.instructions).font(.subheadline).lineLimit(3).foregroundStyle(.secondary)}.padding(.vertical,6)}.buttonStyle(.plain)}
-  }.navigationTitle("Skills").toolbar{ToolbarItem(placement:.primaryAction){Button("Add skill",systemImage:"plus"){selected = .skill(AgentSpaceSkill())}}}
+   Section{Text(language.text(.iosSpaceSkillIntro)).font(.footnote).foregroundStyle(.secondary)}
+   if model.document.skills.isEmpty{Text(language.text(.iosSpaceNoSkills)).foregroundStyle(.secondary)}
+   ForEach(model.document.skills){item in Button{selected = .skill(item)}label:{VStack(alignment:.leading,spacing:6){HStack{Text(item.name).font(.headline);Spacer();Text(language.text(item.enabled ? .agentEnabled : .prefsOff)).font(.caption).foregroundStyle(.secondary)};Text(item.instructions).font(.subheadline).lineLimit(3).foregroundStyle(.secondary)}.padding(.vertical,6)}.buttonStyle(.plain)}
+  }.navigationTitle(language.text(.iosSpaceSkills)).toolbar{ToolbarItem(placement:.primaryAction){Button(language.text(.iosSpaceAddSkill),systemImage:"plus"){selected = .skill(AgentSpaceSkill())}}}
    .sheet(item:$selected){AgentSpaceEditorSheet(target:$0,model:model,store:nil,onCreated:{_ in})}
  }
 }
@@ -673,12 +676,13 @@ private struct AgentPreviousConversationView:View {
  let agentID:String
  @State private var model=AgentPreviousConversationModel()
  @State private var source:SourceReference?
+ @Environment(\.interfaceLanguage) private var language
  private var current:Bool {model.owner != nil && model.owner==store.identity}
  var body:some View {
   ScrollView {
    LazyVStack(alignment:.leading,spacing:20) {
-    Text("Earlier messages · read only").font(.subheadline).foregroundStyle(.secondary)
-    Text("Your current conversation and draft stay open.").font(.footnote).foregroundStyle(.secondary)
+    Text(language.text(.iosSpaceEarlierReadOnly)).font(.subheadline).foregroundStyle(.secondary)
+    Text(language.text(.iosSpaceEarlierKeepsOpen)).font(.footnote).foregroundStyle(.secondary)
     if current {
      ForEach(model.messages){message in
       VStack(alignment:.leading,spacing:8) {
@@ -690,13 +694,13 @@ private struct AgentPreviousConversationView:View {
       }.frame(maxWidth:.infinity,alignment:.leading)
       Divider()
      }
-     if model.loading {ProgressView("Opening earlier messages…")}
-     else if let error=model.error {Text(error).font(.footnote).foregroundStyle(.secondary);Button("Try again"){Task{if model.messages.isEmpty{await open()}else{await model.loadEarlier()}}}.frame(minHeight:44)}
-     else if model.nextCursor != nil {Button("Earlier messages"){Task{await model.loadEarlier()}}.frame(minHeight:44)}
-     else if model.messages.isEmpty {Text("No earlier messages for this Agent.").font(.body).foregroundStyle(.secondary)}
+     if model.loading {ProgressView(language.text(.iosSpaceOpeningEarlier))}
+     else if let error=model.error {Text(error).font(.footnote).foregroundStyle(.secondary);Button(language.text(.prefsTryAgain)){Task{if model.messages.isEmpty{await open()}else{await model.loadEarlier()}}}.frame(minHeight:44)}
+     else if model.nextCursor != nil {Button(language.text(.iosSpaceEarlierMessages)){Task{await model.loadEarlier()}}.frame(minHeight:44)}
+     else if model.messages.isEmpty {Text(language.text(.iosSpaceNoEarlier)).font(.body).foregroundStyle(.secondary)}
     }
    }.padding(20).frame(maxWidth:720).frame(maxWidth:.infinity)
-  }.navigationTitle("Previous conversation").navigationBarTitleDisplayMode(.inline)
+  }.navigationTitle(language.text(.iosSpacePreviousConversation)).navigationBarTitleDisplayMode(.inline)
    .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await open()}
    .onChange(of:store.identity){_,_ in model.deactivate();source=nil}
    .navigationDestination(isPresented:Binding(get:{source != nil},set:{if !$0{source=nil}})) {
@@ -704,4 +708,25 @@ private struct AgentPreviousConversationView:View {
    }
  }
  private func open()async {await model.activate(owner:store.identity,client:store.client,agentID:agentID,sharedConversationID:store.state?.sharedConversationID)}
+}
+
+extension ConversationAgentAvailability {
+ func localizedLabel(_ language: InterfaceLanguage) -> String {
+  switch self {
+  case .online: language.text(.prefsOnline)
+  case .offline: language.text(.prefsOffline)
+  case .busy: language.text(.agentBusy)
+  case .paused: language.text(.agentPaused)
+  case .unavailable: language.text(.agentUnavailable)
+  }
+ }
+ func localizedReason(_ language: InterfaceLanguage) -> String? {
+  switch self {
+  case .online: nil
+  case .offline: language.text(.iosMacOfflineReason)
+  case .busy: language.text(.iosMacBusyReason)
+  case .paused: language.text(.iosMacPausedReason)
+  case .unavailable: language.text(.iosMacUnavailableReason)
+  }
+ }
 }

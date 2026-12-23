@@ -13,6 +13,7 @@ struct AgentSpaceEditorSheet:View {
  @State private var newAgentID=UUID().uuidString.lowercased()
  @State private var chooseSource=false
  @Environment(\.dismiss) private var dismiss
+ @Environment(\.interfaceLanguage) private var language
  init(target:AgentSpaceEditor,model:AgentSpaceModel,store:WorkspaceStore?,onCreated:@escaping(String)->Void){
   self.target=target;self.model=model;self.store=store;self.onCreated=onCreated
   _profile=State(initialValue:model.document.profile)
@@ -28,11 +29,11 @@ struct AgentSpaceEditorSheet:View {
     Form {
      fields
      if let error=model.error{Section{Text(error).font(.footnote).foregroundStyle(.red)}}
-     if removable{Section{Button("Remove \(title.lowercased())",role:.destructive){Task{await remove()}}.disabled(model.busy)}}
-    }.disabled(model.busy).navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+     if removable{Section{Button(language.text(.captureRemoveName).replacingOccurrences(of:"{name}",with:localizedTitle(language).lowercased()),role:.destructive){Task{await remove()}}.disabled(model.busy)}}
+    }.disabled(model.busy).navigationTitle(localizedTitle(language)).navigationBarTitleDisplayMode(.inline)
      .toolbar {
-      ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}.disabled(model.busy)}
-      ToolbarItem(placement:.confirmationAction){Button(model.busy ? "Saving…":"Save"){Task{await save()}}.disabled(model.busy || !valid).accessibilityIdentifier("agent-editor-save")}
+      ToolbarItem(placement:.cancellationAction){Button(language.text(.iosCancel)){dismiss()}.disabled(model.busy)}
+      ToolbarItem(placement:.confirmationAction){Button(language.text(model.busy ? .iosSpaceSaving : .iosSave)){Task{await save()}}.disabled(model.busy || !valid).accessibilityIdentifier("agent-editor-save")}
      }
    }.tint(liveGreen).interactiveDismissDisabled(model.busy)
     .sheet(isPresented:$chooseSource){if let store{LiveSearch(store:store,epoch:store.connectionOwnerEpoch,destination:.choose{record in
@@ -42,7 +43,7 @@ struct AgentSpaceEditorSheet:View {
     })}}
   }
  }
- private var title:String {switch target{case .profile:"Agent";case .soul:"Soul";case .prompt:"Prompt";case .memory:"Memory";case .skill:"Skill";case .link:"Link";case .task:"Task";case .newAgent:"New Agent"}}
+ private func localizedTitle(_ language:InterfaceLanguage)->String {switch target{case .profile:language.text(.iosCapabilityAgentFallback);case .soul:language.text(.iosSpaceSoul);case .prompt:language.text(.iosSpacePrompt);case .memory:language.text(.iosSpaceMemory);case .skill:language.text(.iosCapabilitySkillSection);case .link:language.text(.iosSpaceLinkFallback);case .task:language.text(.captureTask);case .newAgent:language.text(.iosSpaceNewAgent)}}
  private var valid:Bool {switch target{
  case .profile:return !profile.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
  case .memory:return !memory.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
@@ -54,33 +55,36 @@ struct AgentSpaceEditorSheet:View {
  @ViewBuilder private var fields:some View {
   switch target {
   case .profile:
-   Section("Identity"){TextField("Name",text:$profile.name);if !model.isRemote{TextField("A short introduction",text:$profile.tagline,axis:.vertical).lineLimit(2...4)}}
+   Section(language.text(.agentIdentity)){TextField(language.text(.agentName),text:$profile.name);if !model.isRemote{TextField(language.text(.iosEditorShortIntro),text:$profile.tagline,axis:.vertical).lineLimit(2...4)}}
    if !model.isRemote {
-   Section("Role"){TextEditor(text:$profile.role).frame(minHeight:130).accessibilityLabel("Agent role")
-    .overlay(alignment:.topLeading){if profile.role.isEmpty{Text("What this agent is here to do.").foregroundStyle(.tertiary).padding(.horizontal,5).padding(.vertical,8).allowsHitTesting(false)}}}
-   Section("Companion"){Picker("Appearance",selection:$profile.pose){Text("Here").tag("idle");Text("Hello").tag("wave");Text("Resting").tag("rest");Text("Thinking").tag("thinking")}}
+   Section(language.text(.agentRole)){TextEditor(text:$profile.role).frame(minHeight:130).accessibilityLabel(language.text(.iosEditorAgentRole))
+    .overlay(alignment:.topLeading){if profile.role.isEmpty{Text(language.text(.iosEditorRolePlaceholder)).foregroundStyle(.tertiary).padding(.horizontal,5).padding(.vertical,8).allowsHitTesting(false)}}}
+   Section(language.text(.iosEditorCompanion)){Picker(language.text(.iosEditorAppearance),selection:$profile.pose){Text(language.text(.iosEditorPoseHere)).tag("idle");Text(language.text(.iosEditorPoseHello)).tag("wave");Text(language.text(.iosEditorPoseResting)).tag("rest");Text(language.text(.agentPoseThinking)).tag("thinking")}}
    }
-  case .soul,.prompt:
-   Section{TextEditor(text:$words).frame(minHeight:280).accessibilityLabel(title).accessibilityIdentifier("agent-instruction-editor")}
-   Section{Text(title=="Soul" ? "Describe this agent’s character, values and boundaries." : "Add guidance for the way this agent responds. Saved changes apply to future runs.").font(.footnote).foregroundStyle(.secondary)}
+  case .soul:
+   Section{TextEditor(text:$words).frame(minHeight:280).accessibilityLabel(localizedTitle(language)).accessibilityIdentifier("agent-instruction-editor")}
+   Section{Text(language.text(.iosEditorSoulHint)).font(.footnote).foregroundStyle(.secondary)}
+  case .prompt:
+   Section{TextEditor(text:$words).frame(minHeight:280).accessibilityLabel(localizedTitle(language)).accessibilityIdentifier("agent-instruction-editor")}
+   Section{Text(language.text(.iosEditorPromptHint)).font(.footnote).foregroundStyle(.secondary)}
   case .memory:
-   Section("Curated note"){TextField("Title",text:$memory.title);TextEditor(text:$memory.text).frame(minHeight:180).accessibilityLabel("Memory text")}
-   Section{Toggle("Use in this agent’s conversations",isOn:$memory.enabled);Text("This is your curated note, separate from the original. Editing it keeps earlier space versions.").font(.footnote).foregroundStyle(.secondary)}
-   Section("Original sources"){
-    ForEach(memory.sources){reference in HStack{Text("Version \(reference.version)").font(.subheadline);Text(reference.quote).font(.caption).lineLimit(2);Spacer();Button("Remove",systemImage:"minus.circle"){memory.sources.removeAll{$0.contextKey==reference.contextKey}}.labelStyle(.iconOnly).frame(width:44,height:44)}}
-    if store != nil{Button("Link an original",systemImage:"doc.badge.plus"){chooseSource=true}.disabled(memory.sources.count>=4)}
-    if memory.sources.isEmpty{Text("Added by you. An original source is optional.").font(.footnote).foregroundStyle(.secondary)}
+   Section(language.text(.iosEditorCuratedNote)){TextField(language.text(.iosEditorTitle),text:$memory.title);TextEditor(text:$memory.text).frame(minHeight:180).accessibilityLabel(language.text(.agentMemoryText))}
+   Section{Toggle(language.text(.iosEditorUseInConversations),isOn:$memory.enabled);Text(language.text(.iosEditorCuratedNoteHint)).font(.footnote).foregroundStyle(.secondary)}
+   Section(language.text(.iosEditorOriginalSources)){
+    ForEach(memory.sources){reference in HStack{Text(language.text(.iosEditorVersionNumber).replacingOccurrences(of:"{version}",with:String(reference.version))).font(.subheadline);Text(reference.quote).font(.caption).lineLimit(2);Spacer();Button(language.text(.captureRemove),systemImage:"minus.circle"){memory.sources.removeAll{$0.contextKey==reference.contextKey}}.labelStyle(.iconOnly).frame(width:44,height:44)}}
+    if store != nil{Button(language.text(.iosEditorLinkOriginal),systemImage:"doc.badge.plus"){chooseSource=true}.disabled(memory.sources.count>=4)}
+    if memory.sources.isEmpty{Text(language.text(.iosEditorSourceOptional)).font(.footnote).foregroundStyle(.secondary)}
    }
   case .skill:
-   Section{TextField("Skill name",text:$skill.name);Toggle("Enabled",isOn:$skill.enabled)}
-   Section("Instructions"){TextEditor(text:$skill.instructions).frame(minHeight:240).accessibilityLabel("Skill instructions")}
-   Section{Text("An instruction skill shapes replies. It does not install code, run commands or grant external tools.").font(.footnote).foregroundStyle(.secondary)}
+   Section{TextField(language.text(.agentSkillName),text:$skill.name);Toggle(language.text(.agentEnabled),isOn:$skill.enabled)}
+   Section(language.text(.agentInstructions)){TextEditor(text:$skill.instructions).frame(minHeight:240).accessibilityLabel(language.text(.iosCapabilitySkillInstructions))}
+   Section{Text(language.text(.iosEditorSkillHint)).font(.footnote).foregroundStyle(.secondary)}
   case .link:
-   Section{TextField("Name",text:$link.label);TextField("https://",text:$link.url).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()}
-   Section{Text("Use an HTTPS link without passwords or access tokens. Nothing is fetched until you open the link.").font(.footnote).foregroundStyle(.secondary)}
+   Section{TextField(language.text(.agentName),text:$link.label);TextField("https://",text:$link.url).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()}
+   Section{Text(language.text(.iosEditorLinkHint)).font(.footnote).foregroundStyle(.secondary)}
   case .newAgent:
-   Section{TextField("Agent name",text:$words)}
-   Section{Text("The new agent starts with its own empty space, instructions, Memory, Skills, tasks and conversation. Your original records remain unchanged.").font(.footnote).foregroundStyle(.secondary)}
+   Section{TextField(language.text(.iosEditorAgentName),text:$words)}
+   Section{Text(language.text(.iosEditorNewAgentHint)).font(.footnote).foregroundStyle(.secondary)}
   case .task: EmptyView()
   }
  }
@@ -108,25 +112,27 @@ struct AgentSpaceEditorSheet:View {
 
 struct AgentSpaceConflict:View {
  @Bindable var model:AgentSpaceModel
+ @Environment(\.interfaceLanguage) private var language
  var body:some View {
   List {
-   Section{Text("Your draft was kept. Compare it with the newer space before choosing a version.")}
+   Section{Text(language.text(.iosEditorDraftKept))}
    if let latest=model.incoming {
-    Section("Your draft"){AgentSpaceSummary(document:model.document)}
-    Section("On the service · v\(latest.version)"){AgentSpaceSummary(document:latest)}
-    Section{Button("Use latest version"){Task{await model.useLatest()}};Button("Keep my draft for the next save"){Task{await model.rebaseDraft()}}}
+    Section(language.text(.iosEditorYourDraft)){AgentSpaceSummary(document:model.document)}
+    Section(language.text(.iosEditorServiceVersion).replacingOccurrences(of:"{version}",with:String(latest.version))){AgentSpaceSummary(document:latest)}
+    Section{Button(language.text(.iosEditorUseLatest)){Task{await model.useLatest()}};Button(language.text(.iosEditorKeepDraft)){Task{await model.rebaseDraft()}}}
    }
-  }.navigationTitle("Review changes")
+  }.navigationTitle(language.text(.iosCapabilityReviewChanges))
  }
 }
 struct AgentSpaceSummary:View {
  let document:AgentSpaceDocument
+ @Environment(\.interfaceLanguage) private var language
  var body:some View {
   Text(document.profile.name).font(.headline)
   if !document.profile.role.isEmpty{Text(document.profile.role)}
-  if !document.soul.isEmpty{Text("Soul").font(.caption.weight(.medium));Text(document.soul).textSelection(.enabled)}
-  if !document.prompt.isEmpty{Text("Prompt").font(.caption.weight(.medium));Text(document.prompt).textSelection(.enabled)}
-  ForEach(document.memory){item in VStack(alignment:.leading,spacing:5){Text(item.title.isEmpty ? "Memory":item.title).font(.subheadline.weight(.medium));Text(item.text)}}
+  if !document.soul.isEmpty{Text(language.text(.iosSpaceSoul)).font(.caption.weight(.medium));Text(document.soul).textSelection(.enabled)}
+  if !document.prompt.isEmpty{Text(language.text(.iosSpacePrompt)).font(.caption.weight(.medium));Text(document.prompt).textSelection(.enabled)}
+  ForEach(document.memory){item in VStack(alignment:.leading,spacing:5){Text(item.title.isEmpty ? language.text(.iosSpaceMemory):item.title).font(.subheadline.weight(.medium));Text(item.text)}}
   ForEach(document.skills){item in VStack(alignment:.leading,spacing:5){Text(item.name).font(.subheadline.weight(.medium));Text(item.instructions)}}
   ForEach(document.links){Text($0.label+" · "+$0.url).font(.footnote).textSelection(.enabled)}
  }
@@ -136,13 +142,14 @@ struct AgentSpaceVersions:View {
  @State private var selected=0
  @State private var snapshot:AgentSpaceDocument?
  @State private var failure:String?
+ @Environment(\.interfaceLanguage) private var language
  var body:some View {
   List {
-   Section{Picker("Version",selection:$selected){ForEach((max(1,model.baseline.version-49)...max(1,model.baseline.version)).reversed(),id:\.self){Text("v\($0)").tag($0)}}}
+   Section{Picker(language.text(.iosHelpVersion),selection:$selected){ForEach((max(1,model.baseline.version-49)...max(1,model.baseline.version)).reversed(),id:\.self){Text("v\($0)").tag($0)}}}
    if let snapshot{Section{AgentSpaceSummary(document:snapshot)}}
    if let failure{Text(failure).foregroundStyle(.secondary)}
-  }.navigationTitle("Space history")
+  }.navigationTitle(language.text(.iosEditorSpaceHistory))
    .task{selected=max(1,model.baseline.version)}
-   .task(id:selected){guard selected>0,model.baseline.version>0,let client=model.client else{return};do{snapshot=try await client.agentSpaceVersion(selected,agentID:model.agentID).space;failure=nil}catch{failure="This version couldn’t be opened."}}
+   .task(id:selected){guard selected>0,model.baseline.version>0,let client=model.client else{return};do{snapshot=try await client.agentSpaceVersion(selected,agentID:model.agentID).space;failure=nil}catch{failure=language.text(.iosEditorVersionUnavailable)}}
  }
 }
