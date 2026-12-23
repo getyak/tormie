@@ -215,9 +215,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     const header = part('header', 'card-citation-preview-heading');
     const ref = normalizeCitation(source);
     const transcript = ref.coordinate === 'derived_transcript';
-    const glyph = part('span', 'card-citation-glyph');
-    glyph.innerHTML = icon(transcript ? 'annotation' : 'file', 13);
-    header.append(glyph, part('span', 'card-citation-layer', `${transcript ? 'Derived transcript' : 'Original note'} · v${ref.version}`));
+    header.append(part('span', 'card-citation-layer', `${transcript ? 'Derived transcript' : 'Original note'} · v${ref.version}`));
     if (ref.captured_at) {
       const time = part('time', 'card-citation-date', new Date(ref.captured_at).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
       time.dateTime = ref.captured_at; header.append(time);
