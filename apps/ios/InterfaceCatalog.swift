@@ -2080,6 +2080,87 @@ enum InterfaceMessage: CaseIterable {
   case desktopMainNavigation
   case desktopSavedNote
   case desktopFilterByTag
+  case notesCacheWeb
+  case notesCacheMac
+  case notesLoadingPhoto
+  case notesPreviewUnavailable
+  case notesPreviewUnavailableFormat
+  case notesNotePhotos
+  case notesInspectOriginal
+  case notesClosePhotos
+  case notesPreviousPhoto
+  case notesNextPhoto
+  case notesPhotoPosition
+  case notesRetryPreview
+  case notesOpenOriginal
+  case notesDownloadOriginal
+  case notesOriginalImage
+  case notesOriginalAttachment
+  case notesRemoveSavedImage
+  case notesWorkQueued
+  case notesWorkRunning
+  case notesWorkWaiting
+  case notesWorkApproval
+  case notesWorkFailed
+  case notesWorkUncertain
+  case notesWorkCancelled
+  case notesWorkComplete
+  case notesStatusUnavailable
+  case notesReadResult
+  case notesInspectWork
+  case notesWorkFrom
+  case notesBasedOnVersion
+  case notesOnThisMac
+  case notesSyncNeedsAttention
+  case notesOnThisDevice
+  case notesPinned
+  case notesVersionLabel
+  case notesWaitingSync
+  case notesPendingAttachmentOne
+  case notesPendingAttachmentOther
+  case notesLiveTranscriptPreview
+  case notesFinishSyncing
+  case notesSaveOrDiscardEdit
+  case notesUnfinishedEdits
+  case notesCheckingSavedNote
+  case notesAttachmentEdit
+  case notesResumeEdit
+  case notesDownloadEdit
+  case notesNoteNotVerified
+  case notesOriginalUnavailableEdit
+  case notesCouldNotCheckNote
+  case notesReplyPrefFailed
+  case notesLoadTimeout
+  case notesLocalEditUnconfirmed
+  case notesSavedVersionUnconfirmed
+  case notesEditMovedOutsideTag
+  case notesEndDateInvalid
+  case notesTryAgain
+  case notesTagged
+  case notesTaggedCount
+  case notesTaggedCountOne
+  case notesTaggedCountMatching
+  case notesTaggedCountMatchingOne
+  case notesSavedOnDevice
+  case notesSavedHereNeedRetry
+  case notesWaitingForSync
+  case notesFiltersKept
+  case notesOriginalAttachmentSavedOne
+  case notesOriginalAttachmentSavedOther
+  case notesClose
+  case notesViewOriginalNote
+  case notesOpenPhotoMore
+  case notesOpenPhotoOne
+  case notesOpenPhoto
+  case notesNoteOrder
+  case apiSignInIntended
+  case apiAccountChanged
+  case apiSessionNotConfirmed
+  case apiSessionEnded
+  case apiRequestNotFinished
+  case apiCannotReach
+  case notesFollowUpDefault
+  case notesSavedNotes
 
   var values: [String] {
     switch self {
@@ -4163,6 +4244,87 @@ enum InterfaceMessage: CaseIterable {
     case .desktopMainNavigation: return ["Main navigation","主导航","主導覽","メインナビゲーション"]
     case .desktopSavedNote: return ["Saved note","已保存的笔记","已儲存的筆記","保存済みのノート"]
     case .desktopFilterByTag: return ["Filter by {tag}","按 {tag} 筛选","依 {tag} 篩選","{tag} で絞り込む"]
+    case .notesCacheWeb: return ["Cached notes · Checking for updates","已缓存的笔记 · 正在检查更新","已快取的筆記 · 正在檢查更新","キャッシュされたノート · 更新を確認中"]
+    case .notesCacheMac: return ["On this Mac · cached notes only","在这台 Mac 上 · 仅显示缓存的笔记","在這台 Mac 上 · 僅顯示快取的筆記","この Mac 上 · キャッシュされたノートのみ"]
+    case .notesLoadingPhoto: return ["Loading photo…","正在加载照片…","正在載入照片…","写真を読み込み中…"]
+    case .notesPreviewUnavailable: return ["Preview unavailable","无法预览","無法預覽","プレビューを利用できません"]
+    case .notesPreviewUnavailableFormat: return ["Preview unavailable for this format","此格式无法预览","此格式無法預覽","この形式のプレビューは利用できません"]
+    case .notesNotePhotos: return ["Note photos","笔记照片","筆記照片","ノートの写真"]
+    case .notesInspectOriginal: return ["Inspect original note","查看原始笔记","檢視原始筆記","元のノートを表示"]
+    case .notesClosePhotos: return ["Close photos","关闭照片","關閉照片","写真を閉じる"]
+    case .notesPreviousPhoto: return ["Previous photo","上一张照片","上一張照片","前の写真"]
+    case .notesNextPhoto: return ["Next photo","下一张照片","下一張照片","次の写真"]
+    case .notesPhotoPosition: return ["{index} of {total}","第 {index} 张，共 {total} 张","第 {index} 張，共 {total} 張","{index} / {total}"]
+    case .notesRetryPreview: return ["Retry preview","重试预览","重試預覽","プレビューを再試行"]
+    case .notesOpenOriginal: return ["Open original","打开原文件","開啟原始檔案","元を開く"]
+    case .notesDownloadOriginal: return ["Download original","下载原文件","下載原始檔案","元をダウンロード"]
+    case .notesOriginalImage: return ["Original image","原始图片","原始圖片","元の画像"]
+    case .notesOriginalAttachment: return ["Original attachment","原始附件","原始附件","元の添付ファイル"]
+    case .notesRemoveSavedImage: return ["Remove {name}","移除 {name}","移除 {name}","{name} を削除"]
+    case .notesWorkQueued: return ["Queued","已排队","已排隊","キューに追加済み"]
+    case .notesWorkRunning: return ["Working","处理中","處理中","処理中"]
+    case .notesWorkWaiting: return ["Waiting for Agent","等待智能体","等待智慧體","エージェントを待機中"]
+    case .notesWorkApproval: return ["Approval needed","需要批准","需要核准","承認が必要"]
+    case .notesWorkFailed: return ["Reply failed","回复失败","回覆失敗","返信に失敗"]
+    case .notesWorkUncertain: return ["Reply needs review","回复需要查看","回覆需要檢視","返信の確認が必要"]
+    case .notesWorkCancelled: return ["Cancelled","已取消","已取消","キャンセル済み"]
+    case .notesWorkComplete: return ["Completed","已完成","已完成","完了"]
+    case .notesStatusUnavailable: return ["Status unavailable","状态不可用","狀態無法使用","ステータスを取得できません"]
+    case .notesReadResult: return ["Read result","查看结果","檢視結果","結果を読む"]
+    case .notesInspectWork: return ["Inspect work","查看工作","檢視工作","作業を確認"]
+    case .notesWorkFrom: return ["{action} from {name}","来自 {name} 的{action}","來自 {name} 的{action}","{name} の{action}"]
+    case .notesBasedOnVersion: return ["Based on version {version}","基于版本 {version}","基於版本 {version}","バージョン {version} に基づく"]
+    case .notesOnThisMac: return ["On this Mac","在这台 Mac 上","在這台 Mac 上","この Mac 上"]
+    case .notesSyncNeedsAttention: return ["Sync needs attention","同步需要处理","同步需要處理","同期の確認が必要"]
+    case .notesOnThisDevice: return ["On this device","在此设备上","在此裝置上","このデバイス上"]
+    case .notesPinned: return ["Pinned","已置顶","已置頂","ピン留め済み"]
+    case .notesVersionLabel: return ["Version {version}","版本 {version}","版本 {version}","バージョン {version}"]
+    case .notesWaitingSync: return ["Waiting for account sync","等待账号同步","等待帳號同步","アカウントの同期を待機中"]
+    case .notesPendingAttachmentOne: return ["{count} attachment saved on this device","{count} 个附件保存在此设备上","{count} 個附件儲存在此裝置上","このデバイスに {count} 個の添付ファイルを保存しました"]
+    case .notesPendingAttachmentOther: return ["{count} attachments saved on this device","{count} 个附件保存在此设备上","{count} 個附件儲存在此裝置上","このデバイスに {count} 個の添付ファイルを保存しました"]
+    case .notesLiveTranscriptPreview: return ["Live transcript preview","实时转写预览","即時轉寫預覽","文字起こしのライブプレビュー"]
+    case .notesFinishSyncing: return ["Finish syncing this original before using this account action.","请先完成此原文件的同步，再使用账号操作。","請先完成此原始檔案的同步，再使用帳號操作。","このアカウント操作を使う前に、この元データの同期を完了してください。"]
+    case .notesSaveOrDiscardEdit: return ["Save or discard this edit before deleting it.","删除前请先保存或放弃此修改。","刪除前請先儲存或放棄此修改。","削除する前にこの編集を保存するか破棄してください。"]
+    case .notesUnfinishedEdits: return ["Unfinished note edits","未完成的笔记修改","未完成的筆記修改","未完了のノート編集"]
+    case .notesCheckingSavedNote: return ["Checking the saved note…","正在检查已保存的笔记…","正在檢查已儲存的筆記…","保存されたノートを確認中…"]
+    case .notesAttachmentEdit: return ["Attachment edit","附件修改","附件修改","添付ファイルの編集"]
+    case .notesResumeEdit: return ["Resume edit","继续修改","繼續修改","編集を再開"]
+    case .notesDownloadEdit: return ["Download edit","下载修改","下載修改","編集をダウンロード"]
+    case .notesNoteNotVerified: return ["The note could not be verified.","无法验证此笔记。","無法驗證此筆記。","ノートを確認できませんでした。"]
+    case .notesOriginalUnavailableEdit: return ["The original is unavailable. Your edit is kept.","原文件不可用，你的修改已保留。","原始檔案無法使用，你的修改已保留。","元のデータを利用できません。編集内容は保持されています。"]
+    case .notesCouldNotCheckNote: return ["Could not check this note. Try again.","无法检查此笔记，请重试。","無法檢查此筆記，請重試。","このノートを確認できませんでした。再試行してください。"]
+    case .notesReplyPrefFailed: return ["Could not save the reply display preference on this device.","无法在此设备上保存回复显示偏好。","無法在此裝置上儲存回覆顯示偏好。","このデバイスに返信表示の設定を保存できませんでした。"]
+    case .notesLoadTimeout: return ["Notes did not load in time.","笔记未能及时加载。","筆記未能及時載入。","ノートを時間内に読み込めませんでした。"]
+    case .notesLocalEditUnconfirmed: return ["The local edit could not be confirmed. Your draft is kept.","本地修改未能确认，草稿已保留。","本機修改未能確認，草稿已保留。","ローカルの編集を確認できませんでした。下書きは保持されています。"]
+    case .notesSavedVersionUnconfirmed: return ["The saved version was not confirmed. Your edit is kept.","保存的版本未能确认，修改已保留。","儲存的版本未能確認，修改已保留。","保存されたバージョンを確認できませんでした。編集内容は保持されています。"]
+    case .notesEditMovedOutsideTag: return ["Edit saved. This note moved outside the current tag.","修改已保存，此笔记已移出当前标签。","修改已儲存，此筆記已移出目前標籤。","編集を保存しました。このノートは現在のタグ外に移動しました。"]
+    case .notesEndDateInvalid: return ["Choose an end date on or after the start date.","请选择不早于开始日期的结束日期。","請選擇不早於開始日期的結束日期。","終了日は開始日以降の日付を選んでください。"]
+    case .notesTryAgain: return ["Try again","重试","重試","再試行"]
+    case .notesTagged: return ["Notes tagged {tag}","带 {tag} 标签的笔记","帶 {tag} 標籤的筆記","{tag} タグのノート"]
+    case .notesTaggedCount: return ["{label} · {count} notes","{label} · {count} 条笔记","{label} · {count} 篇筆記","{label} · {count} 件のノート"]
+    case .notesTaggedCountOne: return ["{label} · {count} note","{label} · {count} 条笔记","{label} · {count} 篇筆記","{label} · {count} 件のノート"]
+    case .notesTaggedCountMatching: return ["{label} · {count} matching notes","{label} · {count} 条匹配的笔记","{label} · {count} 則符合的筆記","{label} · 一致するノート {count} 件"]
+    case .notesTaggedCountMatchingOne: return ["{label} · {count} matching note","{label} · {count} 条匹配的笔记","{label} · {count} 則符合的筆記","{label} · 一致するノート {count} 件"]
+    case .notesSavedOnDevice: return ["Saved on this device","已保存在此设备上","已儲存在此裝置上","このデバイスに保存しました"]
+    case .notesSavedHereNeedRetry: return ["This original is saved here. Sync needs another attempt.","此原文件已保存在这里，同步需要再试一次。","此原始檔案已儲存在這裡，同步需要再試一次。","この元データはここに保存されています。同期をもう一度試す必要があります。"]
+    case .notesWaitingForSync: return ["This original is waiting to sync.","此原文件正在等待同步。","此原始檔案正在等待同步。","この元データは同期を待機中です。"]
+    case .notesFiltersKept: return ["Your Notes filters and order are kept.","笔记筛选和排序会保留。","筆記篩選與排序會保留。","ノートのフィルターと並び順は保持されます。"]
+    case .notesOriginalAttachmentSavedOne: return ["{count} original attachment saved with this note.","此笔记随附 {count} 个原始附件。","此筆記隨附 {count} 個原始附件。","このノートには元の添付ファイルが {count} 件保存されています。"]
+    case .notesOriginalAttachmentSavedOther: return ["{count} original attachments saved with this note.","此笔记随附 {count} 个原始附件。","此筆記隨附 {count} 個原始附件。","このノートには元の添付ファイルが {count} 件保存されています。"]
+    case .notesClose: return ["Close","关闭","關閉","閉じる"]
+    case .notesViewOriginalNote: return ["View original note","查看原始笔记","檢視原始筆記","元のノートを表示"]
+    case .notesOpenPhotoMore: return ["Open photo {index} of {total}, {remaining} more photos","打开第 {index} 张照片（共 {total} 张），还有 {remaining} 张","開啟第 {index} 張照片（共 {total} 張），還有 {remaining} 張","写真 {index}/{total} を開く（残り {remaining} 枚）"]
+    case .notesOpenPhotoOne: return ["Open photo: {name}","打开照片：{name}","開啟照片：{name}","写真を開く：{name}"]
+    case .notesOpenPhoto: return ["Open photo {index} of {total}: {name}","打开第 {index} 张照片（共 {total} 张）：{name}","開啟第 {index} 張照片（共 {total} 張）：{name}","写真 {index}/{total} を開く：{name}"]
+    case .notesNoteOrder: return ["Note order","笔记排序","筆記排序","ノートの並び順"]
+    case .apiSignInIntended: return ["Sign in to the intended account.","请登录目标账号。","請登入目標帳號。","目的のアカウントにサインインしてください。"]
+    case .apiAccountChanged: return ["The account changed. Reopen the requested item.","账号已切换，请重新打开所请求的内容。","帳號已切換，請重新開啟所請求的內容。","アカウントが変更されました。リクエストした項目を開き直してください。"]
+    case .apiSessionNotConfirmed: return ["The service did not confirm the session.","服务未确认此会话。","服務未確認此工作階段。","サービスがセッションを確認しませんでした。"]
+    case .apiSessionEnded: return ["Your session ended. Sign in again.","会话已结束，请重新登录。","工作階段已結束，請重新登入。","セッションが終了しました。再度サインインしてください。"]
+    case .apiRequestNotFinished: return ["The request did not finish. Try again.","请求未完成，请重试。","請求未完成，請重試。","リクエストが完了しませんでした。再試行してください。"]
+    case .apiCannotReach: return ["Cannot reach Tormie. Your unsaved words are still in this open tab.","无法连接 Tormie，你未保存的文字仍在这个标签页中。","無法連線 Tormie，你未儲存的文字仍在這個分頁中。","Tormie に接続できません。未保存のテキストはこのタブに残っています。"]
+    case .notesFollowUpDefault: return ["Follow-up","后续补充","後續補充","フォローアップ"]
+    case .notesSavedNotes: return ["Saved notes","已保存的笔记","已儲存的筆記","保存済みのノート"]
     }
   }
 }
