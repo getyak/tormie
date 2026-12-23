@@ -71,6 +71,25 @@ private func shareDisplayText(_ source: String, font: UIFont, width: Double) -> 
   flush(); return (output, positions)
 }
 
+/// Plain card text: strip Markdown markers while keeping line breaks, lists and table rows legible.
+private func shareCardPlainText(_ source: String) -> String {
+  let blocks = ChatMarkdown.parse(source, preservingLineBreaks: true)
+  var result = ""
+  var previousWasList = false
+  for block in blocks {
+    if block.isRule { continue }
+    let body = block.cells.isEmpty
+      ? String(block.text.characters)
+      : block.cells.map { String($0.characters) }.joined(separator: " · ")
+    guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+    let text = block.marker.map { "\($0) \(body)" } ?? body
+    if !result.isEmpty { result += block.marker != nil && previousWasList ? "\n" : "\n\n" }
+    result += text
+    previousWasList = block.marker != nil
+  }
+  return result
+}
+
 /// A page owns geometry and a text range; only the requested bitmap is rendered.
 final class ShareCardLayout: @unchecked Sendable {
   struct Photo { let image: UIImage; let rect: CGRect }
@@ -91,6 +110,7 @@ final class ShareCardLayout: @unchecked Sendable {
   var ranges: [NSRange] { pages.map(\.range) }
   private let framesetter: CTFramesetter
   private let authorRanges: [(NSRange, String)]
+  private let language: InterfaceLanguage
   private let textSize: CGFloat
   private let displayBreaks: [Int]
   var reconstructedText: String {
@@ -100,6 +120,8 @@ final class ShareCardLayout: @unchecked Sendable {
   }
   init(document: ShareCardDocument, options: ShareCardOptions, photos: [String: UIImage] = [:]) throws {
     self.document = document; self.options = options
+    let language = InterfaceLanguage(rawValue: document.languageCode) ?? .english
+    self.language = language
     _ = ShareCardFonts.registration
     let metrics = options.typography
     let pointSize: CGFloat = options.resolvedTextSize(for: document)
@@ -123,17 +145,20 @@ final class ShareCardLayout: @unchecked Sendable {
     var authors: [(NSRange, String)] = [], insertedBreaks: [Int] = []
     for (index, block) in document.blocks.enumerated() {
       if index > 0 { text.append(NSAttributedString(string: "\n\n")) }
-      let label = block.author ?? (document.title == "Derived transcript" ? document.title : nil)
+      let label = block.author.map { $0 == "You" ? language.text(.iosResearchYou) : $0 }
+        ?? (document.title == "Derived transcript" ? language.text(.captureDerivedTranscript) : nil)
       if let label {
         text.append(NSAttributedString(string: label + "\n", attributes: [
           .font: UIFont.systemFont(ofSize: 28, weight: .medium), .foregroundColor: palette.accent, .paragraphStyle: paragraph]))
       }
       let start = text.length
-      let display = shareDisplayText(block.text, font: font, width: metrics.width)
+      let display = shareDisplayText(shareCardPlainText(block.text), font: font, width: metrics.width)
       insertedBreaks += display.breaks.map { start + $0 }
       text.append(NSAttributedString(string: display.text, attributes: [
         .font: font, .foregroundColor: palette.ink, .paragraphStyle: paragraph]))
-      if let author = block.author { authors.append((NSRange(location: start, length: text.length - start), author)) }
+      if let author = block.author {
+        authors.append((NSRange(location: start, length: text.length - start), author == "You" ? language.text(.iosResearchYou) : author))
+      }
     }
     authorRanges = authors; attributed = text; displayBreaks = insertedBreaks
     let framesetter = CTFramesetterCreateWithAttributedString(text)
@@ -264,7 +289,7 @@ final class ShareCardLayout: @unchecked Sendable {
       let range = item.range
       if range.length > 0 {
         if range.location > 0, let author = authorRanges.first(where: { NSLocationInRange(range.location, $0.0) })?.1 {
-          draw(author + ", continued", x: item.content.minX, y: item.content.minY - 52, font: .systemFont(ofSize: 28, weight: .medium), color: palette.accent)
+          draw(language.text(.iosShareContinued).replacingOccurrences(of: "{author}", with: author), x: item.content.minX, y: item.content.minY - 52, font: .systemFont(ofSize: 28, weight: .medium), color: palette.accent)
         }
         cg.saveGState(); cg.textMatrix = .identity
         // Use the original layout frame height, even when the exported page fits its content.
@@ -283,11 +308,11 @@ final class ShareCardLayout: @unchecked Sendable {
         }
         CTFrameDraw(frame, cg); cg.restoreGState()
       }
-      let metadata = document.metadata(options), composition = options.style.footerComposition
+      let metadata = localizedMetadata(), composition = options.style.footerComposition
       let centered = composition == "center"
       let footerY = size.height - options.footerHeight + 48
       let measure = item.content.width
-      let journey = document.isNote ? document.journeyStats?.journey(options) ?? "" : ""
+      let journey = localizedJourney()
       let rows = [metadata, options.visibleName, journey].filter { !$0.isEmpty }
       if (!rows.isEmpty || options.showsSignature) && [.editorial, .journal, .typewriter].contains(options.style) {
         palette.accent.withAlphaComponent(0.3).setFill()
@@ -313,6 +338,54 @@ final class ShareCardLayout: @unchecked Sendable {
         draw(label, x: metrics.left + measure - width, y: size.height - 40, font: font, color: palette.accent)
       }
     }
+  }
+  private func localizedMetadata() -> String {
+    guard language != .english else { return document.metadata(options) }
+    var parts: [String] = []
+    if let date = document.date.flatMap(RecordTimestamp.date) {
+      if options.showsDate {
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: language.rawValue)
+        formatter.dateFormat = "yyyy年M月d日"
+        parts.append(formatter.string(from: date))
+      }
+      if options.showsTime {
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_GB"); formatter.dateFormat = "HH:mm"
+        parts.append(formatter.string(from: date))
+      }
+    }
+    if options.showsLocation, let locationLabel = document.locationLabel { parts.append(locationLabel) }
+    if options.showsCount {
+      let count = document.title == "Conversation" ? document.blocks.count : 1
+      let message: InterfaceMessage = switch document.title {
+      case "Conversation": count == 1 ? .shareMessageOne : .shareMessageOther
+      case "Library entry": count == 1 ? .iosShareEntryOne : .iosShareEntryOther
+      default: count == 1 ? .shareRecordOne : .shareRecordOther
+      }
+      parts.append(language.text(message).replacingOccurrences(of: "{count}", with: "\(count)"))
+    }
+    return parts.joined(separator: "   ")
+  }
+  private func localizedJourney() -> String {
+    guard document.isNote, let stats = document.journeyStats else { return "" }
+    guard language != .english else { return stats.journey(options) }
+    guard stats.total >= 0, stats.total <= 9_007_199_254_740_991 else { return "" }
+    let formatter = NumberFormatter(); formatter.locale = Locale(identifier: "en_US"); formatter.numberStyle = .decimal
+    func number(_ value: Int) -> String { formatter.string(from: NSNumber(value: value)) ?? "\(value)" }
+    var parts: [String] = []
+    if options.showsNotes {
+      parts.append(language.text(stats.total == 1 ? .shareNoteOne : .shareNoteOther)
+        .replacingOccurrences(of: "{count}", with: number(stats.total)))
+    }
+    if options.showsDays, stats.total > 0, let first = stats.firstCapturedAt.flatMap(RecordTimestamp.date),
+      let end = RecordTimestamp.date(stats.asOf), first <= end {
+      var calendar = Calendar(identifier: .gregorian); calendar.timeZone = .current
+      if let elapsed = calendar.dateComponents([.day], from: calendar.startOfDay(for: first), to: calendar.startOfDay(for: end)).day {
+        let days = elapsed + 1
+        parts.append(language.text(days == 1 ? .shareDayOne : .shareDayOther)
+          .replacingOccurrences(of: "{count}", with: number(days)))
+      }
+    }
+    return parts.joined(separator: " · ")
   }
   private func draw(_ text: String, x: CGFloat, y: CGFloat, font: UIFont, color: UIColor) {
     (text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: [.font: font, .foregroundColor: color])
