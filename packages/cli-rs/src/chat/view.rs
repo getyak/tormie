@@ -77,13 +77,17 @@ impl App {
         frame.render_widget(&self.draft.0, composer);
         self.render_controls(frame, history);
 
-        let status = self.notice.clone().unwrap_or_else(|| {
-            let status = self.run_status();
-            match self.waiting_since {
-                Some(since) => format!("{status}  {}s", since.elapsed().as_secs()),
-                None => status,
-            }
-        });
+        let status = self
+            .access_expired
+            .then(|| "Session expired. Copy your draft, then reopen chat.".to_owned())
+            .or_else(|| self.notice.clone())
+            .unwrap_or_else(|| {
+                let status = self.run_status();
+                match self.waiting_since {
+                    Some(since) => format!("{status}  {}s", since.elapsed().as_secs()),
+                    None => status,
+                }
+            });
         frame.render_widget(
             Paragraph::new(vec![
                 Line::raw(clean_inline(&status)),
