@@ -73,6 +73,7 @@ struct RecordRepliesSheet: View {
   @Bindable var store: WorkspaceStore
   let context: RecordReplyContext
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   @State private var replies: [ServiceMessage] = []
   @State private var nextCursor: String?
   @State private var loading = false
@@ -102,25 +103,25 @@ struct RecordRepliesSheet: View {
                     }
                   } label: {
                     Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
-                  }.accessibilityLabel("Retry reply").disabled(retrying)
+                  }.accessibilityLabel(language.text(.chatRetryReply)).disabled(retrying)
                 }
               }
             }
-            if let retryError { Text(retryError).font(.footnote).foregroundStyle(.secondary) }
+            if let retryError { Text(language.repliesMessage(retryError)).font(.footnote).foregroundStyle(.secondary) }
             ForEach(replies) { message in
               VStack(alignment: .leading, spacing: 8) {
                 HStack {
                   Text(store.messageAuthor(message)).font(.subheadline.weight(.semibold))
                   Spacer()
                   Menu {
-                    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+                    Button(language.text(.chatCopy), systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
                     if message.conversationID == store.state?.primaryConversationID {
-                      Button("Correct interpretation", systemImage: "pencil") { correction = message }
+                      Button(language.text(.viewCorrect), systemImage: "pencil") { correction = message }
                     }
                   } label: {
                     Image(systemName: "ellipsis").font(.subheadline).foregroundStyle(.secondary)
                       .frame(width: 44, height: 44).contentShape(Rectangle())
-                  }.accessibilityLabel("Reply actions")
+                  }.accessibilityLabel(language.text(.iosRepliesActions))
                 }.onScrollVisibilityChange(threshold: 0.75) { visible in
                   if visible { Task { await store.markRecordReplyRead(messageID: message.id, context: context) } }
                 }
@@ -129,13 +130,13 @@ struct RecordRepliesSheet: View {
                 HStack {
                   if let reference = message.sources?.first(where: { $0.recordID == context.record.id }) {
                     Button { source = reference } label: {
-                      Label("Source", systemImage: "doc.text").labelStyle(.iconOnly)
+                      Label(language.text(.librarySource), systemImage: "doc.text").labelStyle(.iconOnly)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("record-reply-source-" + message.id)
                   }
                   Spacer()
                   if store.canQuoteRecordFeedback(message, context: context) {
-                    Button("Quote in main conversation", systemImage: "quote.bubble") {
+                    Button(language.text(.iosRepliesQuote), systemImage: "quote.bubble") {
                       Task {
                         if await store.quoteRecordFeedback(message, context: context) { dismiss() }
                         else { retryError = "Keep or remove the current quote before adding this feedback." }
@@ -146,7 +147,7 @@ struct RecordRepliesSheet: View {
                     Button {
                       Task { if await store.continueRecordReply(message, context: context) { dismiss() } }
                     } label: {
-                      Label("Continue", systemImage: "arrow.up.right").labelStyle(.iconOnly)
+                      Label(language.text(.prefsContinue), systemImage: "arrow.up.right").labelStyle(.iconOnly)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("record-reply-continue-" + message.id)
                   }
@@ -159,20 +160,20 @@ struct RecordRepliesSheet: View {
               ReplyStateGlyph(state: activity ?? .queued).frame(maxWidth: .infinity, minHeight: 44)
             } else if loading { ProgressView().frame(maxWidth: .infinity).padding() }
             if let error {
-              Text(error).font(.subheadline).foregroundStyle(.secondary)
-              Button("Try again") { Task { await load() } }.frame(minHeight: 44)
+              Text(language.repliesMessage(error)).font(.subheadline).foregroundStyle(.secondary)
+              Button(language.text(.authRetry)) { Task { await load() } }.frame(minHeight: 44)
             } else if nextCursor != nil {
-              Button("Earlier replies") { Task { await load() } }.frame(minHeight: 44)
+              Button(language.text(.iosRepliesEarlier)) { Task { await load() } }.frame(minHeight: 44)
             } else if replies.isEmpty, !loading, activity != .attention, activity != .working, activity != .queued {
-              Text("No saved replies.").foregroundStyle(.secondary)
+              Text(language.text(.iosRepliesEmpty)).foregroundStyle(.secondary)
             }
           }
         }.padding(.horizontal, 22).padding(.vertical, 12)
-      }.navigationTitle("Replies").navigationBarTitleDisplayMode(.inline)
+      }.navigationTitle(language.text(.iosRepliesTitle)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .topBarTrailing) {
             Button { dismiss() } label: { Image(systemName: "xmark") }
-              .accessibilityLabel("Close replies").accessibilityIdentifier("record-replies-close")
+              .accessibilityLabel(language.text(.iosRepliesClose)).accessibilityIdentifier("record-replies-close")
           }
         }
         .navigationDestination(isPresented: Binding(get: { source != nil }, set: { if !$0 { source = nil } })) {
@@ -225,14 +226,15 @@ private struct RecordReplyCorrection: View {
   let context: RecordReplyContext
   let message: ServiceMessage
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   @State private var text = ""
   var body: some View {
     NavigationStack {
-      TextEditor(text: $text).padding().navigationTitle("Correction")
+      TextEditor(text: $text).padding().navigationTitle(language.text(.iosRepliesCorrection))
         .navigationBarTitleDisplayMode(.inline).toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+          ToolbarItem(placement: .cancellationAction) { Button(language.text(.iosCancel)) { dismiss() } }
           ToolbarItem(placement: .confirmationAction) {
-            Button("Use draft") {
+            Button(language.text(.iosRepliesUseDraft)) {
               guard store.isCurrentRecordReplyContext(context), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
               let correction = "> " + message.text.replacingOccurrences(of: "\n", with: "\n> ") + "\n\n" + text
               Task { if await store.continueRecordReply(message, context: context, correction: correction) { dismiss() } }
@@ -365,18 +367,18 @@ struct NoteDiscussionView: View {
               label: { Label(language.text(.iosInsight), systemImage: "sparkles") }
               .disabled(session.busy || session.unconfirmed)
             Button { showActions = false; showReplies = true } label: {
-              Label("Other saved replies", systemImage: "clock.arrow.circlepath")
+              Label(language.text(.iosRepliesOther), systemImage: "clock.arrow.circlepath")
             }
-          }.navigationTitle("Message actions").navigationBarTitleDisplayMode(.inline)
+          }.navigationTitle(language.text(.iosMessageActions)).navigationBarTitleDisplayMode(.inline)
         }.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(222), .large])
       }
       .sheet(isPresented: $showEditor) {
         NavigationStack {
           TextEditor(text: $session.draft).font(.body).lineSpacing(4).padding(.horizontal, 16)
-            .navigationTitle("Message draft").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(language.text(.iosChatMessageDraft)).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-              ToolbarItem(placement: .cancellationAction) { Button("Done") { showEditor = false } }
-              ToolbarItem(placement: .confirmationAction) { Button("Send") { send(); showEditor = false }.disabled(!canSend) }
+              ToolbarItem(placement: .cancellationAction) { Button(language.text(.iosDone)) { showEditor = false } }
+              ToolbarItem(placement: .confirmationAction) { Button(language.text(.chatSend)) { send(); showEditor = false }.disabled(!canSend) }
             }
         }
       }
@@ -413,7 +415,7 @@ struct NoteDiscussionView: View {
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 8) {
             if session.cursor != nil {
-              Button("Earlier messages") { Task { await session.earlier(store: store) } }
+              Button(language.text(.chatEarlierMessages)) { Task { await session.earlier(store: store) } }
             }
             ForEach(session.messages) { message in turn(message) }
             ForEach(session.runs.reversed(), id: \.id) { run in
@@ -441,7 +443,7 @@ struct NoteDiscussionView: View {
               }
             } else if let problem = session.problem {
               Text(problem).font(.footnote).foregroundStyle(.secondary)
-              Button("Refresh") { session.perform(.refresh, store: store) }
+              Button(language.text(.chatRefresh)) { session.perform(.refresh, store: store) }
             } else if let issue = session.runs.first?.error?.message {
               Text(issue).font(.footnote).foregroundStyle(.secondary)
             }
@@ -488,5 +490,15 @@ struct NoteDiscussionView: View {
             presentedFromChat: true)
         }
       }
+  }
+}
+
+extension InterfaceLanguage {
+  func repliesMessage(_ message: String) -> String {
+    switch message {
+    case "Keep or remove the current quote before adding this feedback.": return text(.iosRepliesQuoteError)
+    case "Couldn’t load replies.": return text(.iosRepliesLoadError)
+    default: return message
+    }
   }
 }
