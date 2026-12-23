@@ -28,6 +28,7 @@ struct ShareCardStudio: View {
   @State private var preparedKey: ShareCardPreviewKey?
   @State private var previewRevision = 0
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.interfaceLanguage) private var language
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
   @Environment(\.recordPhotoLoader) private var recordPhotoLoader
@@ -80,12 +81,12 @@ struct ShareCardStudio: View {
     destination.action(for: document, includesPhotos: options.includesImages && !document.images.isEmpty)
   }
   private var primaryTitle: String {
-    if exporting { return "Preparing images…" }
+    if exporting { return language.text(.iosSharePreparing) }
     switch action {
     case .shareImages: return exportTitle
     case .saveImages: return saveTitle
-    case .copyText: return "Copy text"
-    case .openThreads: return "Open text draft"
+    case .copyText: return language.text(.shareCopyText)
+    case .openThreads: return language.text(.iosShareOpenDraft)
     }
   }
   private var canPerformAction: Bool {
@@ -96,26 +97,31 @@ struct ShareCardStudio: View {
     }
   }
   private var saveTitle: String {
-    if waitingForPhotos { return "Waiting for photos…" }
+    if waitingForPhotos { return language.text(.iosShareWaitingPhotos) }
     if missingPhotos {
-      return renderKey.photoIDs.isEmpty ? "Save text-only card" : "Save available images"
+      return language.text(renderKey.photoIDs.isEmpty ? .iosShareSaveTextOnly : .iosShareSaveAvailable)
     }
-    return pageCount > 1 ? "Save \(pageCount) to Photos" : "Save to Photos"
+    return pageCount > 1
+      ? language.text(.iosShareSaveCount).replacingOccurrences(of: "{count}", with: "\(pageCount)")
+      : language.text(.iosShareSaveToPhotos)
   }
   private var exportTitle: String {
     if destination != .system && pageCount > 1 {
-      return missingPhotos ? "Share available pages" : "Share \(pageCount) images"
+      return missingPhotos ? language.text(.iosShareAvailablePages)
+        : language.text(.iosShareCountImages).replacingOccurrences(of: "{count}", with: "\(pageCount)")
     }
     if !document.images.isEmpty {
       if renderKey.photoIDs.isEmpty, document.hasWords {
-        return sharesAllPagesByDefault ? "Share text-only pages" : "Share text-only card"
+        return language.text(sharesAllPagesByDefault ? .iosShareTextOnlyPages : .iosShareTextOnlyCard)
       }
       if missingPhotos && !renderKey.photoIDs.isEmpty {
-        return sharesAllPagesByDefault ? "Share available pages" : "Share available photos"
+        return language.text(sharesAllPagesByDefault ? .iosShareAvailablePages : .iosShareAvailablePhotos)
       }
     }
-    if sharesAllPagesByDefault { return "Share all \(pageCount) pages" }
-    return "Share image"
+    if sharesAllPagesByDefault {
+      return language.text(.iosShareAllPages).replacingOccurrences(of: "{count}", with: "\(pageCount)")
+    }
+    return language.text(.shareShareImage)
   }
 
   var body: some View {
@@ -128,96 +134,98 @@ struct ShareCardStudio: View {
             if !customizing { previewCard }
             if waitingForPhotos {
               Label {
-                Text("Loading photos…")
+                Text(language.text(.iosShareLoadingPhotos))
               } icon: {
                 ProgressView().controlSize(.small)
               }.font(.footnote).foregroundStyle(.secondary)
                 .accessibilityIdentifier("share-card-photos-loading")
             } else if missingPhotos {
               VStack(spacing: 4) {
-                Text("Some photos couldn’t load.").font(.footnote).foregroundStyle(.secondary)
+                Text(language.text(.iosSharePhotosFailed)).font(.footnote).foregroundStyle(.secondary)
                   .accessibilityIdentifier("share-card-photos-unavailable")
-                Button("Retry photos") { photoRetry += 1 }.frame(minHeight: 44)
+                Button(language.text(.iosShareRetryPhotos)) { photoRetry += 1 }.frame(minHeight: 44)
               }
             }
             if pageCount > 1 && !customizing { pageControls }
             stylePicker
-            Button(customizing ? "Done customizing" : "Customize") { customizing.toggle() }
+            Button(language.text(customizing ? .iosShareDoneCustomizing : .shareCustomize)) { customizing.toggle() }
               .font(.subheadline).foregroundStyle(.secondary).frame(minHeight: 44)
               .accessibilityIdentifier("share-card-customize")
             if customizing {
               VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                  Text("Font"); Spacer()
-                  Picker("Font", selection: $options.font) {
-                    ForEach(ShareCardFont.allCases) { Text($0.title).tag($0) }
+                  Text(language.text(.shareFont)); Spacer()
+                  Picker(language.text(.shareFont), selection: $options.font) {
+                    ForEach(ShareCardFont.allCases) { Text($0.localizedTitle(language: language)).tag($0) }
                   }.labelsHidden()
                 }.frame(minHeight: 44)
                 HStack {
-                  Text("Alignment"); Spacer()
-                  Picker("Alignment", selection: $options.alignment) {
-                    ForEach(ShareCardAlignment.allCases) { Text($0.title).tag($0) }
-                  }.pickerStyle(.segmented).labelsHidden().accessibilityLabel("Alignment")
+                  Text(language.text(.shareAlignment)); Spacer()
+                  Picker(language.text(.shareAlignment), selection: $options.alignment) {
+                    ForEach(ShareCardAlignment.allCases) { Text($0.localizedTitle(language: language)).tag($0) }
+                  }.pickerStyle(.segmented).labelsHidden().accessibilityLabel(language.text(.shareAlignment))
                 }.frame(minHeight: 44)
                 HStack {
-                  Text("Format"); Spacer()
-                  Picker("Format", selection: $options.format) {
+                  Text(language.text(.shareFormat)); Spacer()
+                  Picker(language.text(.shareFormat), selection: $options.format) {
                     ForEach(ShareCardFormat.allCases) { format in
-                      Text(format == .auto && destination != .system ? "Recommended · 4:5" : format.title).tag(format)
+                      Text(format == .auto && destination != .system
+                        ? language.text(.iosShareRecommended)
+                        : format.localizedTitle(language: language)).tag(format)
                     }
                   }.pickerStyle(.menu).labelsHidden().accessibilityIdentifier("share-card-format")
                 }.frame(minHeight: 44)
-                Toggle("Automatic text size", isOn: Binding(get: { options.textSize == 0 }, set: { options.textSize = $0 ? 0 : options.resolvedTextSize(for: document) })).frame(minHeight: 44)
+                Toggle(language.text(.shareAutoTextSize), isOn: Binding(get: { options.textSize == 0 }, set: { options.textSize = $0 ? 0 : options.resolvedTextSize(for: document) })).frame(minHeight: 44)
                 HStack {
-                  Text("Text size").font(.subheadline)
-                  Slider(value: Binding(get: { options.resolvedTextSize(for: document) }, set: { options.textSize = $0 }), in: 32...72, step: 2).accessibilityLabel("Card text size")
+                  Text(language.text(.shareTextSize)).font(.subheadline)
+                  Slider(value: Binding(get: { options.resolvedTextSize(for: document) }, set: { options.textSize = $0 }), in: 32...72, step: 2).accessibilityLabel(language.text(.iosShareCardTextSize))
                 }
-                if !document.images.isEmpty { Toggle("Include photos", isOn: $options.includesImages).frame(minHeight: 44) }
+                if !document.images.isEmpty { Toggle(language.text(.shareIncludePhotos), isOn: $options.includesImages).frame(minHeight: 44) }
                 VStack(alignment: .leading, spacing: 0) {
-                  Text("Information").font(.caption).foregroundStyle(.secondary)
-                  if document.title != "Library entry" { Toggle("Record date", isOn: $options.showsDate).frame(minHeight: 44) }
-                  Toggle("Tormie signature", isOn: $options.showsSignature).frame(minHeight: 44)
-                  if document.title != "Library entry" { Toggle("Record time", isOn: $options.showsTime).frame(minHeight: 44) }
+                  Text(language.text(.shareInformation)).font(.caption).foregroundStyle(.secondary)
+                  if document.title != "Library entry" { Toggle(language.text(.shareRecordDate), isOn: $options.showsDate).frame(minHeight: 44) }
+                  Toggle(language.text(.shareTormieSignature), isOn: $options.showsSignature).frame(minHeight: 44)
+                  if document.title != "Library entry" { Toggle(language.text(.shareRecordTime), isOn: $options.showsTime).frame(minHeight: 44) }
                   if let place = document.locationLabel, !place.isEmpty {
-                    Toggle("Include location", isOn: $options.showsLocation)
+                    Toggle(language.text(.shareIncludeLocation), isOn: $options.showsLocation)
                       .frame(minHeight: 44).accessibilityIdentifier("share-card-include-location")
                   }
-                  Toggle("Selection count", isOn: $options.showsCount).frame(minHeight: 44)
+                  Toggle(language.text(.shareSelectionCount), isOn: $options.showsCount).frame(minHeight: 44)
                   if document.isNote {
-                    Toggle("Total notes", isOn: $options.showsNotes).frame(minHeight: 44)
-                    Toggle("Days of notes", isOn: $options.showsDays).frame(minHeight: 44)
-                    Text("Calendar days since your earliest note, including the first day.").font(.footnote).foregroundStyle(.secondary)
-                    if journeyStats == nil { Text(statsStatus).font(.footnote).foregroundStyle(.secondary) }
-                    if journeyStats == nil { Button("Retry statistics") { statsRetry += 1 }.frame(minHeight: 44) }
+                    Toggle(language.text(.shareTotalNotes), isOn: $options.showsNotes).frame(minHeight: 44)
+                    Toggle(language.text(.shareDaysOfNotes), isOn: $options.showsDays).frame(minHeight: 44)
+                    Text(language.text(.shareCalendarDaysHint)).font(.footnote).foregroundStyle(.secondary)
+                    if journeyStats == nil { Text(language.shareCardMessage(statsStatus)).font(.footnote).foregroundStyle(.secondary) }
+                    if journeyStats == nil { Button(language.text(.shareRetryStats)) { statsRetry += 1 }.frame(minHeight: 44) }
                   }
-                  Toggle("Show name", isOn: $options.showsName).frame(minHeight: 44)
+                  Toggle(language.text(.shareShowName), isOn: $options.showsName).frame(minHeight: 44)
                   if options.showsName {
-                    TextField("Display name", text: $options.displayName).textFieldStyle(.roundedBorder).accessibilityLabel("Display name")
+                    TextField(language.text(.shareDisplayName), text: $options.displayName).textFieldStyle(.roundedBorder).accessibilityLabel(language.text(.shareDisplayName))
                   }
                   if document.title != "Library entry" {
-                    Text("Only the information enabled above is included.")
+                    Text(language.text(.shareOnlyEnabledInfo))
                       .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                   }
                 }
               }.padding(.top, 8)
             }
             if let error {
-              Text(error).font(.footnote).foregroundStyle(.red).accessibilityAddTraits(.updatesFrequently)
-              Button("Retry preview") { Task { await updatePreview() } }.frame(minHeight: 44)
+              Text(language.shareCardMessage(error)).font(.footnote).foregroundStyle(.red).accessibilityAddTraits(.updatesFrequently)
+              Button(language.text(.shareRetryPreview)) { Task { await updatePreview() } }.frame(minHeight: 44)
             }
           } else {
             VStack(spacing: 12) {
-              Text("No content to turn into a card").font(.headline)
-              Text("Add text or a photo first. You can export original media from its original and versions view.").foregroundStyle(.secondary)
+              Text(language.text(.iosShareNoContent)).font(.headline)
+              Text(language.text(.iosShareNoContentHint)).foregroundStyle(.secondary)
             }.padding(.vertical, 48)
           }
         }.padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity).disabled(exporting)
           .animation(.snappy, value: customizing)
         }.accessibilityIdentifier("share-card-content")
       }.background(studioBackground)
-        .navigationTitle("Share").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(language.text(.shareTitle)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+          ToolbarItem(placement: .cancellationAction) { Button(language.text(.shareDone)) { dismiss() } }
         }
         .safeAreaInset(edge: .bottom) {
           if document.hasContent {
@@ -244,13 +252,13 @@ struct ShareCardStudio: View {
   private var shareControls: some View {
     VStack(spacing: 8) {
       if let handoffStatus {
-        Text(handoffStatus).font(.footnote).foregroundStyle(.secondary)
+        Text(language.shareCardMessage(handoffStatus)).font(.footnote).foregroundStyle(.secondary)
           .frame(maxWidth: .infinity, alignment: .leading)
           .accessibilityAddTraits(.updatesFrequently)
       }
       if destination == .wechat && document.hasWords {
         Button(action: copyText) {
-          Label("Copy as Quote", systemImage: "quote.bubble")
+          Label(language.text(.iosShareCopyAsQuote), systemImage: "quote.bubble")
             .font(.subheadline).frame(minHeight: 44, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
@@ -258,18 +266,18 @@ struct ShareCardStudio: View {
       }
       HStack(spacing: 12) {
         Menu {
-          Picker("Share destination", selection: $destination) {
+          Picker(language.text(.iosShareDestination), selection: $destination) {
             ForEach(ShareCardDestination.allCases) { target in
-              Text(target.title).tag(target)
+              Text(target.localizedTitle(language: language)).tag(target)
             }
           }
           .pickerStyle(.inline)
           Section {
             if document.hasWords && destination != .wechat && action != .copyText {
-              Button("Copy Text", systemImage: "doc.on.doc") { copyText() }
+              Button(language.text(.iosShareCopyTextTitle), systemImage: "doc.on.doc") { copyText() }
             }
             if action != .shareImages {
-              Button("Share Images", systemImage: "square.and.arrow.up") { prepareExport(all: true) }
+              Button(language.text(.iosShareShareImages), systemImage: "square.and.arrow.up") { prepareExport(all: true) }
                 .disabled(!canExport)
             }
             if destination == .wechat || destination == .threads {
@@ -279,31 +287,31 @@ struct ShareCardStudio: View {
             }
             if pageCount > 1 {
               if destination == .system && !sharesAllPagesByDefault {
-                Button("Share all \(pageCount) pages", systemImage: "square.and.arrow.up") { prepareExport(all: true) }
+                Button(language.text(.iosShareAllPages).replacingOccurrences(of: "{count}", with: "\(pageCount)"), systemImage: "square.and.arrow.up") { prepareExport(all: true) }
                   .disabled(!canExport)
               } else {
-                Button("Share this page", systemImage: "square.and.arrow.up") { prepareExport(all: false) }
+                Button(language.text(.iosShareShareThisPage), systemImage: "square.and.arrow.up") { prepareExport(all: false) }
                   .disabled(!canExport)
               }
             }
             if destination == .wechat {
-              Button("About WeChat Quotes", systemImage: "info.circle") {
+              Button(language.text(.iosShareAboutWeChatQuotes), systemImage: "info.circle") {
                 handoffStatus = "For a WeChat reply, touch and hold the original message in the chat, then choose Quote."
               }
             }
           }
           if document.isNote {
             Section {
-              Button("Public links unavailable", systemImage: "link") {}.disabled(true)
+              Button(language.text(.sharePublicLinksUnavailable), systemImage: "link") {}.disabled(true)
             }
           }
         } label: {
-          Label(destination.title, systemImage: "chevron.up.chevron.down")
+          Label(destination.localizedTitle(language: language), systemImage: "chevron.up.chevron.down")
             .font(.subheadline.weight(.medium)).frame(minHeight: 44)
         }
         .menuOrder(.fixed)
-        .accessibilityLabel("Share destination")
-        .accessibilityValue(destination.title)
+        .accessibilityLabel(language.text(.iosShareDestination))
+        .accessibilityValue(destination.localizedTitle(language: language))
         .accessibilityIdentifier("share-card-destination")
         .disabled(exporting)
         Button(action: performAction) {
@@ -396,16 +404,18 @@ struct ShareCardStudio: View {
   }
   private func previewImage(_ image: UIImage) -> some View {
     Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
-      .accessibilityLabel(document.hasWords ? document.copyText : "Photo card")
-      .accessibilityHint("Image preview. Page \(page + 1) of \(max(1, pageCount))")
+      .accessibilityLabel(document.hasWords ? document.copyText : language.text(.iosSharePhotoCard))
+      .accessibilityHint(language.text(.iosShareImagePreviewHint)
+        .replacingOccurrences(of: "{page}", with: "\(page + 1)")
+        .replacingOccurrences(of: "{count}", with: "\(max(1, pageCount))"))
   }
   private var pageControls: some View {
     HStack {
-      Button { page -= 1 } label: { Text("Previous").frame(width: 44, height: 44) }
-        .disabled(page == 0 || rendering).accessibilityLabel("Previous card page")
+      Button { page -= 1 } label: { Text(language.text(.sharePrevious)).frame(width: 44, height: 44) }
+        .disabled(page == 0 || rendering).accessibilityLabel(language.text(.sharePreviousPage))
       Text("\(page + 1) / \(pageCount)").font(.footnote.monospacedDigit()).frame(maxWidth: .infinity)
-      Button { page += 1 } label: { Text("Next").frame(width: 44, height: 44) }
-        .disabled(page + 1 >= pageCount || rendering).accessibilityLabel("Next card page")
+      Button { page += 1 } label: { Text(language.text(.shareNext)).frame(width: 44, height: 44) }
+        .disabled(page + 1 >= pageCount || rendering).accessibilityLabel(language.text(.shareNextPage))
     }
   }
   private var stylePicker: some View {
@@ -431,9 +441,9 @@ struct ShareCardStudio: View {
                 .overlay { Rectangle().strokeBorder(Color.primary.opacity(0.06), lineWidth: 1) }
                 .overlay { Rectangle().strokeBorder(options.style == style ? liveGreen : .clear, lineWidth: 1).padding(-4) }
                 .accessibilityHidden(true)
-              Text(style.title).font(.system(size: 11)).foregroundStyle(options.style == style ? .primary : .secondary)
+              Text(style.localizedTitle(language: language)).font(.system(size: 11)).foregroundStyle(options.style == style ? .primary : .secondary)
             }.frame(width: 72).padding(5)
-          }.buttonStyle(.plain).accessibilityLabel(style.title + " style")
+          }.buttonStyle(.plain).accessibilityLabel(language.text(.shareStyleAria).replacingOccurrences(of: "{style}", with: style.localizedTitle(language: language)))
             .accessibilityAddTraits(options.style == style ? .isSelected : [])
         }
       }
@@ -647,4 +657,91 @@ private struct ShareCardActivity: UIViewControllerRepresentable {
     return controller
   }
   func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+extension InterfaceLanguage {
+  func shareCardMessage(_ message: String) -> String {
+    switch message {
+    case "Loading statistics…": return text(.shareLoadingStats)
+    case "Statistics unavailable. You can still share this card.": return text(.shareStatsUnavailableHint)
+    case "The preview couldn’t be prepared. Try again.": return text(.iosSharePreviewFailed)
+    case "This template’s typeface couldn’t be loaded. Choose another template.": return text(.iosShareTypefaceFailed)
+    case "The image couldn’t be prepared. Try a smaller text size or a different format.": return text(.iosShareImageFailed)
+    case "For a WeChat reply, touch and hold the original message in the chat, then choose Quote.": return text(.iosShareWeChatQuotesHint)
+    case "Quote copied. Paste it into your WeChat chat.": return text(.iosShareQuoteCopied)
+    case "Text copied. Paste it into a new post in 即刻.": return text(.iosShareCopiedJike)
+    case "Text copied. Paste it into your 小红书 post.": return text(.iosShareCopiedXhs)
+    case "Text copied.": return text(.iosShareCopied)
+    case "Threads couldn’t open. You can still copy the text.": return text(.iosShareThreadsOpenFailed)
+    case "Allow Add Photos access in Settings, or share with the button below.": return text(.iosSharePhotoAccessShare)
+    case "Allow Add Photos access in Settings, or use Share Images.": return text(.iosSharePhotoAccessSave)
+    case "Saved to Photos. Select the images in your 小红书 post.": return text(.iosShareSavedXhs)
+    case "Saved to Photos. Select the images in your 即刻 post.": return text(.iosShareSavedJike)
+    case "Saved to Photos.": return text(.iosShareSavedToPhotos)
+    case "The images couldn’t be saved. Try again.": return text(.iosShareImagesSaveFailed)
+    case "The images couldn’t be prepared. Try sharing again.": return text(.iosShareImagesPrepareFailed)
+    case "Sharing didn’t finish. Your preview is here; try again.": return text(.iosShareActivityFailed)
+    default: return message
+    }
+  }
+}
+
+extension ShareCardStyle {
+  func localizedTitle(language: InterfaceLanguage) -> String {
+    switch self {
+    case .paper: language.text(.shareStylePaper)
+    case .editorial: language.text(.shareStyleBook)
+    case .botanical: language.text(.shareStyleMarker)
+    case .midnight: language.text(.shareStyleNight)
+    case .terracotta: language.text(.shareStyleLetter)
+    case .postcard: language.text(.shareStyleFieldNotes)
+    case .journal: language.text(.shareStyleMargin)
+    case .typewriter: language.text(.shareStyleTypewriter)
+    }
+  }
+}
+
+extension ShareCardFormat {
+  func localizedTitle(language: InterfaceLanguage) -> String {
+    switch self {
+    case .auto: language.text(.shareFormatFit)
+    case .portrait: language.text(.shareFormatPortrait)
+    case .square: language.text(.shareFormatSquare)
+    case .story: language.text(.shareFormatStory)
+    }
+  }
+}
+
+extension ShareCardFont {
+  func localizedTitle(language: InterfaceLanguage) -> String {
+    switch self {
+    case .theme: language.text(.shareFontTheme)
+    case .serif: language.text(.shareFontSerif)
+    case .sans: language.text(.shareFontSans)
+    case .mono: language.text(.shareFontMono)
+    case .cursive: language.text(.shareFontCursive)
+    }
+  }
+}
+
+extension ShareCardAlignment {
+  func localizedTitle(language: InterfaceLanguage) -> String {
+    switch self {
+    case .left: language.text(.shareAlignLeft)
+    case .center: language.text(.shareAlignCenter)
+    case .right: language.text(.shareAlignRight)
+    }
+  }
+}
+
+extension ShareCardDestination {
+  func localizedTitle(language: InterfaceLanguage) -> String {
+    switch self {
+    case .system: language.text(.iosShareAnyApp)
+    case .xiaohongshu: "小红书"
+    case .wechat: language.text(.iosShareWeChat)
+    case .threads: "Threads"
+    case .jike: "即刻"
+    }
+  }
 }
