@@ -4420,6 +4420,18 @@ enum InterfaceMessage: CaseIterable {
   case iosCardTextUpdateFailed
   case iosCardAudioSafe
   case iosCardAudioAndTextKept
+  case iosSpacePendingQueued
+  case iosSpacePendingApplying
+  case iosSpacePendingConflict
+  case iosSpacePendingFailed
+  case iosSpacePendingUncertain
+  case iosSpaceErrInterrupted
+  case iosSpaceErrDraftOpen
+  case iosSpaceErrDraftKeep
+  case iosSpaceErrRefresh
+  case iosSpaceErrUnreachable
+  case iosSpaceErrEarlier
+  case iosSpaceErrEarlierRetry
 
   var values: [String] {
     switch self {
@@ -8843,6 +8855,18 @@ enum InterfaceMessage: CaseIterable {
     case .iosCardTextUpdateFailed: return ["Couldn’t update the text.","未能更新文字。","未能更新文字。","テキストを更新できませんでした。"]
     case .iosCardAudioSafe: return ["Your audio is safe; try again later.","你的音频已保留，请稍后再试。","你的音訊已保留，請稍後再試。","音声は安全に保存されています。後でもう一度お試しください。"]
     case .iosCardAudioAndTextKept: return ["Your audio and previous text are kept. Try again later.","你的音频和原文字均已保留，请稍后再试。","你的音訊和原文字均已保留，請稍後再試。","音声と以前のテキストは保持されています。後でもう一度お試しください。"]
+    case .iosSpacePendingQueued: return ["Waiting for Mac acknowledgement","等待 Mac 确认","等待 Mac 確認","Mac の確認待ち"]
+    case .iosSpacePendingApplying: return ["Mac is applying this change","Mac 正在应用此更改","Mac 正在套用此變更","Mac がこの変更を適用中"]
+    case .iosSpacePendingConflict: return ["Mac settings changed. Review your draft.","Mac 设置已变化，请查看你的草稿。","Mac 設定已變更，請檢視你的草稿。","Mac の設定が変更されました。下書きを確認してください。"]
+    case .iosSpacePendingFailed: return ["Mac couldn’t apply this change. Your draft stays here.","Mac 未能应用此更改，你的草稿仍留在这里。","Mac 未能套用此變更，你的草稿仍留在這裡。","Mac はこの変更を適用できませんでした。下書きはここに残ります。"]
+    case .iosSpacePendingUncertain: return ["Mac acknowledgement is unavailable. Your draft stays here.","无法获得 Mac 确认，你的草稿仍留在这里。","無法取得 Mac 確認，你的草稿仍留在這裡。","Mac の確認を取得できません。下書きはここに残ります。"]
+    case .iosSpaceErrInterrupted: return ["Opening this space was interrupted. Try again.","打开此空间被中断，请重试。","開啟此空間被中斷，請再試一次。","このスペースを開く処理が中断されました。もう一度お試しください。"]
+    case .iosSpaceErrDraftOpen: return ["The local space draft couldn’t be opened. Its file has not been removed.","无法打开本机空间草稿，文件尚未被移除。","無法開啟本機空間草稿，檔案尚未被移除。","ローカルのスペース下書きを開けませんでした。ファイルは削除されていません。"]
+    case .iosSpaceErrDraftKeep: return ["This draft couldn’t be kept on this device. Keep the editor open and try again.","草稿未能保存在本机，请保持编辑器打开并重试。","草稿未能儲存在本機，請保持編輯器開啟並再試一次。","この下書きをこの端末に保存できませんでした。エディタを開いたまま再試行してください。"]
+    case .iosSpaceErrRefresh: return ["This space is open. The Agent list or activity couldn’t refresh. Try again.","空间已打开，但无法刷新 Agent 列表或活动，请重试。","空間已開啟，但無法重新整理 Agent 列表或活動，請再試一次。","スペースは開いています。Agent リストまたはアクティビティを更新できませんでした。再試行してください。"]
+    case .iosSpaceErrUnreachable: return ["The agent space couldn’t be reached. Your local edits stay here. Check the service or try again.","无法连接智能体空间，本机修改仍保留在这里。请检查服务或重试。","無法連線智慧體空間，本機修改仍保留在這裡。請檢查服務或再試一次。","エージェントスペースに接続できませんでした。ローカルの編集はここに残ります。サービスを確認するか再試行してください。"]
+    case .iosSpaceErrEarlier: return ["Earlier messages couldn’t be reached.","无法获取更早的消息。","無法取得更早的訊息。","以前のメッセージを取得できませんでした。"]
+    case .iosSpaceErrEarlierRetry: return ["Earlier messages couldn’t be reached. Try again.","无法获取更早的消息，请重试。","無法取得更早的訊息，請再試一次。","以前のメッセージを取得できませんでした。もう一度お試しください。"]
     }
   }
 }
