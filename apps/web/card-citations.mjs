@@ -88,6 +88,8 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     panel.style.left = `${narrow ? left + (width - rect.width) / 2 : Math.min(Math.max(left + margin, x), left + width - rect.width - margin)}px`;
     panel.style.top = `${docked ? top + height - rect.height - margin :
       Math.max(top + margin, rect.height <= below || below >= above ? anchor.bottom + gap : anchor.top - rect.height - gap)}px`;
+    const body = panel.querySelector('.card-citation-preview-body');
+    if (body) body.toggleAttribute('data-overflow', body.scrollHeight > body.clientHeight + 2);
   }
   function part(tag, className, text) {
     const node = doc.createElement(tag); node.className = className;
@@ -212,7 +214,8 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     if (group) { showGroup(value); return; }
     const header = part('header', 'card-citation-preview-heading');
     const ref = normalizeCitation(source);
-    header.append(part('span', 'card-citation-layer', `${ref.coordinate === 'derived_transcript' ? 'Derived transcript' : 'Original note'} · v${ref.version}`));
+    const transcript = ref.coordinate === 'derived_transcript';
+    header.append(part('span', 'card-citation-layer', `${transcript ? 'Derived transcript' : 'Original note'} · v${ref.version}`));
     if (ref.captured_at) {
       const time = part('time', 'card-citation-date', new Date(ref.captured_at).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
       time.dateTime = ref.captured_at; header.append(time);
@@ -221,7 +224,8 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     const status = part('p', 'card-citation-preview-status', 'Loading this card…'); status.setAttribute('role', 'status');
     body.append(status); panel.append(header, body);
     const footer = part('footer', 'card-citation-preview-footer');
-    const open = part('button', 'card-citation-open', 'Open cited version'); open.type = 'button'; footer.append(open); panel.append(footer);
+    const open = part('button', 'card-citation-open', 'Open cited version'); open.type = 'button';
+    open.insertAdjacentHTML('beforeend', icon('right', 12)); footer.append(open); panel.append(footer);
     open.addEventListener('click', () => { if (valid(value)) { close({ focus: true }); void onOpenSource(source,anchor); } });
     mount(value);
     if (!valid(value)) return;
