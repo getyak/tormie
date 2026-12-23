@@ -4811,6 +4811,38 @@ enum InterfaceMessage: CaseIterable {
   case editNotConfirmed
   case editRemoveImagesUnavailable
   case editAddAttachmentsUnavailable
+  case switcherCloud
+  case switcherRepliesUnavailable
+  case switcherConnectAgent
+  case switcherBackToAgents
+  case switcherThisMacNew
+  case switcherOtherAgents
+  case switcherRefreshAgents
+  case switcherChooseAgentLabel
+  case switcherCheckingThisMac
+  case switcherTemporaryChatHint
+  case switcherInstallingAdapter
+  case switcherConnectingAgent
+  case switcherAgentDidNotStart
+  case switcherInstallNode
+  case switcherInstalledAcp
+  case switcherRegistryVersion
+  case switcherInstalling
+  case switcherInstall
+  case switcherOtherAgent
+  case switcherChooseExecutable
+  case switcherChoose
+  case switcherInstallingBackground
+  case switcherManageMacAgents
+  case switcherCheckAgain
+  case switcherTemporaryChat
+  case switcherConnectedHint
+  case switcherNewChatNoNotes
+  case switcherStopAndEnd
+  case switcherSessionEnded
+  case switcherWaitingFor
+  case switcherToolDeclined
+  case switcherChatWith
 
   var values: [String] {
     switch self {
@@ -9625,6 +9657,38 @@ enum InterfaceMessage: CaseIterable {
     case .editNotConfirmed: return ["The edit was not confirmed. Your text is kept.","编辑未确认。你的文字已保留。","編輯未確認。你的文字已保留。","編集は確認されませんでした。テキストは保持されています。"]
     case .editRemoveImagesUnavailable: return ["Removing saved images is unavailable on this service. Your draft is kept.","此服务不支持移除已保存的图片。你的草稿已保留。","此服務不支援移除已儲存的圖片。你的草稿已保留。","このサービスでは保存済みの画像を削除できません。下書きは保持されています。"]
     case .editAddAttachmentsUnavailable: return ["Adding attachments to an existing note is unavailable on this service. Your draft is kept.","此服务不支持向现有笔记添加附件。你的草稿已保留。","此服務不支援向現有筆記新增附件。你的草稿已保留。","このサービスでは既存のノートに添付ファイルを追加できません。下書きは保持されています。"]
+    case .switcherCloud: return ["Cloud","云端","雲端","クラウド"]
+    case .switcherRepliesUnavailable: return ["Replies unavailable","暂不可回复","暫不可回覆","返信できません"]
+    case .switcherConnectAgent: return ["Connect Agent","连接 Agent","連接 Agent","Agent を接続"]
+    case .switcherBackToAgents: return ["Back to Agents","返回 Agent 列表","返回 Agent 列表","Agent 一覧に戻る"]
+    case .switcherThisMacNew: return ["This Mac · New ACP chat","此 Mac · 新建 ACP 对话","此 Mac · 新增 ACP 對話","この Mac · 新しい ACP チャット"]
+    case .switcherOtherAgents: return ["Other Agents ({count})","其他 Agent（{count}）","其他 Agent（{count}）","その他の Agent（{count}）"]
+    case .switcherRefreshAgents: return ["Refresh Agents","刷新 Agent 列表","重新整理 Agent 列表","Agent 一覧を更新"]
+    case .switcherChooseAgentLabel: return ["Choose Agent, {title}","选择 Agent，{title}","選擇 Agent，{title}","Agent を選択、{title}"]
+    case .switcherCheckingThisMac: return ["Checking this Mac…","正在检查此 Mac…","正在檢查此 Mac…","この Mac を確認しています…"]
+    case .switcherTemporaryChatHint: return ["Start a temporary chat on this Mac. Tormie won’t include your notes or chat history.","在此 Mac 上开始临时对话。Tormie 不会包含你的笔记或对话历史。","在此 Mac 上開始臨時對話。Tormie 不會包含你的筆記或對話歷史。","この Mac で一時チャットを開始します。Tormie はノートやチャット履歴を含めません。"]
+    case .switcherInstallingAdapter: return ["Installing the adapter…","正在安装适配器…","正在安裝適配器…","アダプターをインストールしています…"]
+    case .switcherConnectingAgent: return ["Connecting to the Agent…","正在连接 Agent…","正在連接 Agent…","Agent に接続しています…"]
+    case .switcherAgentDidNotStart: return ["The Agent did not start. Check its installation.","Agent 未启动。请检查其安装。","Agent 未啟動。請檢查其安裝。","Agent が起動しませんでした。インストールを確認してください。"]
+    case .switcherInstallNode: return ["Install Node.js with npm to add registry adapters.","使用 npm 安装 Node.js 以添加注册表适配器。","使用 npm 安裝 Node.js 以新增註冊表適配器。","レジストリのアダプターを追加するには npm で Node.js をインストールしてください。"]
+    case .switcherInstalledAcp: return ["Installed · ACP","已安装 · ACP","已安裝 · ACP","インストール済み · ACP"]
+    case .switcherRegistryVersion: return ["ACP Registry · {version}","ACP 注册表 · {version}","ACP 註冊表 · {version}","ACP レジストリ · {version}"]
+    case .switcherInstalling: return ["Installing…","正在安装…","正在安裝…","インストール中…"]
+    case .switcherInstall: return ["Install","安装","安裝","インストール"]
+    case .switcherOtherAgent: return ["Other Agent","其他 Agent","其他 Agent","その他の Agent"]
+    case .switcherChooseExecutable: return ["Choose an ACP executable","选择 ACP 可执行文件","選擇 ACP 可執行檔","ACP 実行ファイルを選択"]
+    case .switcherChoose: return ["Choose…","选择…","選擇…","選択…"]
+    case .switcherInstallingBackground: return ["Installing in the background. You can close this window.","正在后台安装。你可以关闭此窗口。","正在背景安裝。你可以關閉此視窗。","バックグラウンドでインストールしています。このウィンドウは閉じてもかまいません。"]
+    case .switcherManageMacAgents: return ["Manage Mac Agents","管理 Mac Agent","管理 Mac Agent","Mac Agent を管理"]
+    case .switcherCheckAgain: return ["Check again","再次检查","再次檢查","再確認"]
+    case .switcherTemporaryChat: return ["Temporary chat","临时对话","臨時對話","一時チャット"]
+    case .switcherConnectedHint: return ["Connected · Closing this window ends the chat","已连接 · 关闭此窗口将结束对话","已連接 · 關閉此視窗將結束對話","接続済み · このウィンドウを閉じるとチャットが終了します"]
+    case .switcherNewChatNoNotes: return ["New chat · No notes attached","新对话 · 未附加笔记","新對話 · 未附加筆記","新しいチャット · ノート添付なし"]
+    case .switcherStopAndEnd: return ["Stop and end session","停止并结束会话","停止並結束工作階段","停止してセッションを終了"]
+    case .switcherSessionEnded: return ["Stopped. This session has ended.","已停止。此会话已结束。","已停止。此工作階段已結束。","停止しました。このセッションは終了しました。"]
+    case .switcherWaitingFor: return ["Waiting for {name}…","正在等待 {name}…","正在等待 {name}…","{name} を待っています…"]
+    case .switcherToolDeclined: return ["A tool request was declined. This chat only supports text.","工具请求被拒绝。此对话仅支持文本。","工具請求被拒絕。此對話僅支援文字。","ツールのリクエストが拒否されました。このチャットはテキストのみに対応しています。"]
+    case .switcherChatWith: return ["{name} chat","{name} 对话","{name} 對話","{name} チャット"]
     }
   }
 }
