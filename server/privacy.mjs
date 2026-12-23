@@ -1,6 +1,7 @@
 import {lstatSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {fail,sha,validateID} from './store.mjs';
+import {chatThinking} from './chat-models.mjs';
 
 const originalCleanupBatch = 32;
 const quoteIdentifier = name => '"' + name.replaceAll('"', '""') + '"';
@@ -61,6 +62,8 @@ export class AccountPrivacy {
    CREATE TABLE IF NOT EXISTS chat_preferences(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,model TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS account_deletions(id TEXT PRIMARY KEY,deleted_at TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS account_deletion_files(id TEXT PRIMARY KEY);`);
+  if(!store.db.prepare("SELECT name FROM pragma_table_info('chat_preferences')").all().some(column=>column.name==='thinking'))
+   store.db.exec('ALTER TABLE chat_preferences ADD COLUMN thinking TEXT');
   // Upgrade only verified legacy choices. Unknown old terms cannot be reconstructed.
   const current=this.disclosure();
   store.db.prepare('UPDATE account_privacy SET disclosure_version=? WHERE disclosure_version=?')
@@ -68,9 +71,19 @@ export class AccountPrivacy {
   for (const {id} of store.db.prepare('SELECT d.id FROM main.account_deletions d JOIN main.users u ON u.id=d.id').all()) this.#eraseRows(id);
   this.cleanupDeletedOriginals();
  }
+ preference(user){
+  return this.store.db.prepare('SELECT model,thinking FROM chat_preferences WHERE user_id=?').get(user);
+ }
  chatModel(user){
   if(!this.config.chat)return;
-  return this.store.db.prepare('SELECT model FROM chat_preferences WHERE user_id=?').get(user)?.model ?? this.config.chat.preferred;
+  return this.preference(user)?.model ?? this.config.chat.preferred;
+ }
+ chatRoute(model){
+  return this.config.chat?.models.find(item=>item.id===model);
+ }
+ chatThinking(user,model=this.chatModel(user)){
+  const route=this.chatRoute(model);
+  return route ? chatThinking(route,this.preference(user)?.thinking)?.depth : undefined;
  }
  disclosure({legacyImages=false,legacySessions=false,legacyChat=false}={}){
   const ai=this.config.ai,voice=this.config.voice;
@@ -112,7 +125,13 @@ export class AccountPrivacy {
   const voiceCurrent=current || matches(this.disclosure({legacyChat:true})) || (disclosure.ai.image_tools && matches(this.disclosure({legacyImages:true}))) ||
     (this.config.ai.dsh && (matches(this.disclosure({legacySessions:true})) ||
       matches(this.disclosure({legacyImages:true,legacySessions:true}))));
-  return {...(this.config.chat?{chat_model:this.chatModel(user)}:{}),user_id:user,ai_processing:current&&!!row.ai_processing,voice_transcription:!!voiceCurrent&&!!row?.voice_transcription,updated_at:row?.updated_at||null,disclosure};
+  let chat={};
+  if(this.config.chat){
+   const preference=this.preference(user),model=preference?.model??this.config.chat.preferred;
+   const route=this.chatRoute(model),thinking=route?chatThinking(route,preference?.thinking):undefined;
+   chat={chat_model:model,...(thinking?{chat_thinking:thinking.depth,chat_thinking_options:Object.keys(route.thinking.levels)}:{})};
+  }
+  return {...chat,user_id:user,ai_processing:current&&!!row.ai_processing,voice_transcription:!!voiceCurrent&&!!row?.voice_transcription,updated_at:row?.updated_at||null,disclosure};
  }
  update(user,input){
   this.assertOpen(user);
@@ -121,19 +140,43 @@ export class AccountPrivacy {
   if(input.ai_only===true && input.voice_transcription!==previous.voice_transcription)
    fail(409,'privacy_disclosure_changed','Your audio permission changed. Review the current permissions.');
   const change=input.chat_model!==undefined && previous.chat_model!==input.chat_model;
-  if(input.model_only===true && (!input.chat_model || input.previous_chat_model!==previous.chat_model ||
+  const thinkingChange=input.chat_thinking!==undefined && previous.chat_thinking!==input.chat_thinking;
+  if(input.model_only===true && (input.thinking_only===true || input.chat_thinking!==undefined || !input.chat_model ||
+     input.previous_chat_model!==previous.chat_model ||
      input.disclosure_version!==disclosure.version || input.ai_processing!==previous.ai_processing ||
      input.voice_transcription!==previous.voice_transcription))
    fail(409,'privacy_disclosure_changed','Review your current settings before changing the model.');
+  if(input.thinking_only===true && (!input.chat_thinking || input.chat_model!==undefined ||
+     input.previous_chat_thinking!==previous.chat_thinking ||
+     input.disclosure_version!==disclosure.version || input.ai_processing!==previous.ai_processing ||
+     input.voice_transcription!==previous.voice_transcription))
+   fail(409,'privacy_disclosure_changed','Review your current settings before changing thinking depth.');
   if(change && (!this.config.chat?.models.some(m=>m.id===input.chat_model) || input.ai_only ||
      input.disclosure_version!==disclosure.version || input.previous_chat_model!==previous.chat_model))
    fail(409,'privacy_disclosure_changed','Refresh the available models before saving.');
+  const targetModel=input.chat_model ?? previous.chat_model;
+  const supportsThinking=value=>{
+   const route=this.chatRoute(targetModel);
+   return !!route?.thinking?.levels && Object.hasOwn(route.thinking.levels,value);
+  };
+  if(input.chat_thinking!==undefined && thinkingChange){
+   if(input.thinking_only!==true && (input.ai_only || input.disclosure_version!==disclosure.version ||
+      input.previous_chat_thinking!==previous.chat_thinking))
+    fail(409,'privacy_disclosure_changed','Refresh the available thinking depths before saving.');
+   if(!supportsThinking(input.chat_thinking))
+    fail(409,'privacy_disclosure_changed','Refresh the available thinking depths before saving.');
+  }
   const write=()=>{
-   if(change)this.store.db.prepare('INSERT INTO chat_preferences VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET model=excluded.model').run(user,input.chat_model);
-   if(input.model_only===true)return;
+   const stored=this.preference(user);
+   const model=input.chat_model!==undefined ? input.chat_model : previous.chat_model;
+   let thinking=input.chat_thinking!==undefined ? input.chat_thinking : (stored?.thinking ?? null);
+   if(thinking && !supportsThinking(thinking))thinking=null;
+   if(change || thinkingChange || (input.chat_thinking!==undefined && (stored?.thinking ?? null)!==thinking))
+    this.store.db.prepare('INSERT INTO chat_preferences(user_id,model,thinking) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET model=excluded.model,thinking=excluded.thinking').run(user,model,thinking);
+   if(input.model_only===true || input.thinking_only===true)return;
    this.store.db.prepare('INSERT INTO account_privacy VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET ai_processing=excluded.ai_processing,voice_transcription=excluded.voice_transcription,disclosure_version=excluded.disclosure_version,updated_at=excluded.updated_at').run(user,input.ai_processing?1:0,input.voice_transcription?1:0,this.consentScope(disclosure),new Date().toISOString());
   };
-  if(change&&!this.store.db.isTransaction)this.store.transaction(write);else write();
+  if((change||thinkingChange||input.chat_thinking!==undefined)&&!this.store.db.isTransaction)this.store.transaction(write);else write();
   this.onRevoke?.(user,{modelChanged:change,ai:previous.ai_processing&&!input.ai_processing,voice:previous.voice_transcription&&!input.voice_transcription});return this.read(user);
  }
  assertOpen(user){this.store.publicUser(user);if(this.deleting.has(user))fail(409,'account_deleting','Account deletion is in progress. Try again shortly.');}

@@ -8,6 +8,7 @@ import {scanRequest,scanStep,scanCoverage,newScan,scanPrompt} from './note-scan.
 import {scanCalendarScope} from './card-tools.mjs';
 import {retryPlan,observeStep} from './run-progress.mjs';
 import {openAIStream,promptCacheKey} from './openai-dsh.mjs';
+import {chatThinking,applyAnthropicThinking} from './chat-models.mjs';
 import {initiativeDecision,initiativePrompt,taskSources} from './agent-initiative.mjs';
 import {DshStandby} from './dsh-standby.mjs';
 import {RunTiming} from './run-timing.mjs';
@@ -252,8 +253,11 @@ export class RunService {
     input.agent_name = responder.name;
     if (this.config.ai?.dsh && agent_id === 'tormie' &&
       ['conversation', 'feedback'].includes(kind)) input.execution_engine = 'dsh';
-    if(input.execution_engine==='dsh' && this.config.chat)
+    if(input.execution_engine==='dsh' && this.config.chat){
       input.chat_model=this.store.privacy.chatModel(user);
+      const thinking=this.store.privacy.chatThinking(user,input.chat_model);
+      if(thinking)input.chat_thinking=thinking;
+    }
     if(input.execution_engine==='dsh' && dshClient && !messageOnly){
       input.dsh_interactive=dshClient.interactive===true && tools_authorized && !!tool_session_hash;
       if(dshClient.answerView && tools_authorized && tool_session_hash && kind==='conversation' &&
@@ -402,7 +406,7 @@ export class RunService {
     for(const key of ['agent_id','context_revision','space_version','memory_space_version','workspace_selection',
       'privacy_disclosure_version','tools_authorized','tool_session_hash','tool_origin','builtin_tools_only',
       'conversation_tool_grant','card_tool_grant','capability_manifest','collection_access','page_access','page_generation',
-      'execution_engine','chat_model','dsh_interactive','answer_view_v1','allow_reaction','note_create_review']){
+      'execution_engine','chat_model','chat_thinking','dsh_interactive','answer_view_v1','allow_reaction','note_create_review']){
       if(json(prior[key])!==json(next[key]))return;
     }
     const state=prior.tool_state;
@@ -1305,6 +1309,7 @@ export class RunService {
         toolRuntime.imageParts = await readTurnImages(this, row, input, toolRuntime.imageRead.arguments);
       }
       const route=this.chatRoute(input);
+      const thinking=route?chatThinking(route,input.chat_thinking):undefined;
       const runtime=route?{...this.config.ai.dsh,contextWindow:route.contextWindow}:this.config.ai.dsh;
       const productionDsh = input.execution_engine === 'dsh';
       metrics.execution_engine = productionDsh ? 'dsh' : 'legacy';
@@ -1329,7 +1334,7 @@ export class RunService {
         };
         const status = code => { modelHttpStatus = code; timing.first('first_headers'); };
         if(protocol==='anthropic' && route?.protocol==='openai-responses')
-          return openAIStream(route,{...options,cacheKey:promptCacheKey(row.user_id,input.agent_id??'tormie'),
+          return openAIStream({...route,reasoningEffort:thinking?.effort??route.reasoningEffort},{...options,cacheKey:promptCacheKey(row.user_id,input.agent_id??'tormie'),
             cacheMetrics:metrics,onCacheRead:value=>{cachedInGeneration=value;}},status);
         return requestModel(options,status);
       };
@@ -1645,6 +1650,7 @@ export class RunService {
             }
           },
           dispatch: async (body, signal, compacting) => {
+            if(route?.protocol==='anthropic')applyAnthropicThinking(body,thinking);
             if(compacting){
               if(!metrics.context_compacting){
                 metrics.context_compacting=true;

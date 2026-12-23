@@ -260,6 +260,7 @@ async function macOverview(t){
   workspace.dispose();
   space.profile.name='Tormie';space.profile.tagline='A little space for what stays with you.';
   window.permissions={user_id:identity.userId,ai_processing:true,voice_transcription:false,chat_model:'sol',
+   chat_thinking:'low',chat_thinking_options:['low','medium','high'],
    disclosure:{version:'1',voice:{provider:'Synthetic'},ai:{provider:'OpenAI and DeepSeek',chat_models:[
     {id:'sol',model:'gpt-6.2-sol',label:'OpenAI · GPT-6.2 Sol'},
     {id:'deepseek',model:'deepseek-flash',label:'DeepSeek · deepseek-flash'}]}}};
@@ -272,7 +273,10 @@ async function macOverview(t){
    if(path==='/privacy'){
     calls.push({path,...options});
     if(window.hold)await window.hold;
-    if(options.method==='PUT')permissions.chat_model=options.body.chat_model;
+    if(options.method==='PUT'){
+     if(options.body.chat_model)permissions.chat_model=options.body.chat_model;
+     if(options.body.chat_thinking)permissions.chat_thinking=options.body.chat_thinking;
+    }
     return structuredClone(permissions);
    }
    if(path==='/onboarding')return {onboarding:{version:1,proactive:{configured:true,enabled:true}}};
@@ -333,6 +337,25 @@ test('Mac overview separates chat from service tools and confirms a model switch
  await page.locator('.aw-settings-scroll').evaluate(n=>n.scrollTop=0);
  await preview('compact');
  assert.ok(await page.locator('.aw-settings-scroll').evaluate(n=>n.scrollWidth<=n.clientWidth));
+});
+
+test('Mac overview saves thinking depth independently of the selected chat model',async t=>{
+ const page=await macOverview(t);
+ const depth=page.getByRole('combobox',{name:'Thinking depth'});
+ await depth.waitFor();
+ assert.equal(await depth.inputValue(),'low');
+ await depth.selectOption('high');
+ await page.getByText('Thinking depth updated on all devices.').waitFor();
+ assert.equal(await depth.inputValue(),'high');
+ assert.equal(await page.getByLabel('Chat model').inputValue(),'sol');
+ assert.equal(await page.getByRole('button',{name:'Switch model'}).count(),0);
+ assert.deepEqual(await page.evaluate(()=>calls.filter(c=>c.method==='PUT').map(c=>c.body)),[
+  {thinking_only:true,chat_thinking:'high',previous_chat_thinking:'low',ai_processing:true,voice_transcription:false,disclosure_version:'1'}]);
+ await page.evaluate(()=>{permissions.voice_transcription=true;});
+ await depth.selectOption('medium');
+ await page.getByText(/Thinking depth was not updated/).waitFor();
+ assert.equal(await depth.inputValue(),'high');
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.method==='PUT').length),1);
 });
 
 test('Mac model errors and stale reads cannot substitute the base model or follow a different Agent',async t=>{
