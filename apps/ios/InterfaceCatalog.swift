@@ -4250,6 +4250,67 @@ enum InterfaceMessage: CaseIterable {
   case iosAttAudioPlayFailed
   case iosAttAudioOutputUnavailable
   case iosAttPhotoLabel
+  case iosLiveOpening
+  case iosLiveLocalData
+  case iosLiveFreshWorkspace
+  case iosLiveFreshWorkspaceBody
+  case iosLiveGotIt
+  case iosLiveCantSignIn
+  case iosLiveSignInIncomplete
+  case iosLiveConnectFailed
+  case iosLiveCheckSignIn
+  case iosLiveReminderReady
+  case iosLiveWaitingSync
+  case iosLiveRecordingCanceled
+  case iosLiveRecordingFailed
+  case iosLiveDismissMessage
+  case iosLiveLoadEarlierRecords
+  case iosLiveRetryEarlierRecords
+  case iosLiveSavedNeedsAttention
+  case iosLiveSavedWaitingSync
+  case iosLiveSavedWaitingSend
+  case iosLiveShareNote
+  case iosLiveChooseNote
+  case iosLiveDismissShareSuggestion
+  case iosLivePlaySavedVideo
+  case iosLiveVideoUnavailable
+  case iosLiveSavedVideo
+  case iosLiveReloadNotes
+  case iosLiveOpeningNotes
+  case iosLiveLoadOlderMessages
+  case iosLiveRetryOlderMessages
+  case iosLiveReloadConversation
+  case iosLiveReturnLatest
+  case iosLiveEarlierReplyMissing
+  case iosLiveQuotedReply
+  case iosLiveQuoteCaption
+  case iosLiveQuotedMessage
+  case iosLiveOpenQuotedFrom
+  case iosLiveCopySelected
+  case iosLiveShareSelected
+  case iosLiveSelectedCount
+  case iosLiveMessageNeedsAttention
+  case iosLiveRetrySending
+  case iosLiveMessageSavedHere
+  case iosLiveOpenInComposer
+  case iosLiveCheckReplyIssue
+  case iosLiveReplyCanceled
+  case iosLiveReplyNeedsApproval
+  case iosLiveReplyInProgress
+  case iosLiveEditMessageText
+  case iosLiveWaitingPermission
+  case iosLiveCheckReply
+  case iosLiveStopReplyConfirm
+  case iosLiveIsReplying
+  case iosLiveOpenSourceVersion
+  case iosLiveOpenPendingSource
+  case iosLiveUploading
+  case iosGuideDraftQuestions
+  case iosGuideOutlineDecision
+  case iosGuideFindMainPoint
+  case iosGuideOfferQuestions
+  case iosGuideOfferDecision
+  case iosGuideOfferKeyPoint
 
   var values: [String] {
     switch self {
@@ -8503,6 +8564,67 @@ enum InterfaceMessage: CaseIterable {
     case .iosAttAudioPlayFailed: return ["This recording couldn’t play. Tap Play to retry.","无法播放这段录音。点按播放重试。","無法播放這段錄音。點按播放重試。","この録音を再生できませんでした。再生をタップして再試行してください。"]
     case .iosAttAudioOutputUnavailable: return ["Audio output is unavailable. Tap Play to retry.","音频输出不可用。点按播放重试。","音訊輸出無法使用。點按播放重試。","音声出力を利用できません。再生をタップして再試行してください。"]
     case .iosAttPhotoLabel: return ["Attached photo, {name}","附带的照片：{name}","附帶的照片：{name}","添付写真：{name}"]
+    case .iosLiveOpening: return ["Opening Tormie…","正在打开 Tormie…","正在開啟 Tormie…","Tormie を開いています…"]
+    case .iosLiveLocalData: return ["Couldn’t open local data","无法打开本机数据","無法開啟本機資料","ローカルデータを開けませんでした"]
+    case .iosLiveFreshWorkspace: return ["A fresh workspace","全新的工作空间","全新的工作空間","新しいワークスペース"]
+    case .iosLiveFreshWorkspaceBody: return ["Sign in or create an account here. Your earlier notes stay with the previous workspace.","在这里登录或创建账号。你之前的笔记仍保留在上一个工作空间。","在這裡登入或建立帳號。你之前的筆記仍保留在上一個工作空間。","ここでサインインまたはアカウントを作成してください。以前のメモは前のワークスペースに残ります。"]
+    case .iosLiveGotIt: return ["Got it","知道了","知道了","了解"]
+    case .iosLiveCantSignIn: return ["Couldn’t sign in","无法登录","無法登入","サインインできませんでした"]
+    case .iosLiveSignInIncomplete: return ["Sign-in didn’t finish. Please try again.","登录未完成，请重试。","登入未完成，請再試一次。","サインインが完了しませんでした。もう一度お試しください。"]
+    case .iosLiveConnectFailed: return ["Tormie couldn’t connect. Please try again in a moment.","Tormie 无法连接，请稍后再试。","Tormie 無法連線，請稍後再試。","Tormie に接続できませんでした。しばらくしてからもう一度お試しください。"]
+    case .iosLiveCheckSignIn: return ["Check your sign-in details and try again.","请检查登录信息后重试。","請檢查登入資料後再試一次。","サインイン情報を確認してもう一度お試しください。"]
+    case .iosLiveReminderReady: return ["Your Reminder Is Ready","提醒已就绪","提醒已就緒","リマインダーの準備ができました"]
+    case .iosLiveWaitingSync: return ["Saved items waiting to sync","已保存的内容等待同步","已儲存的內容等待同步","保存済みの項目が同期を待っています"]
+    case .iosLiveRecordingCanceled: return ["Recording canceled","已取消录音","已取消錄音","録音をキャンセルしました"]
+    case .iosLiveRecordingFailed: return ["This recording couldn’t be prepared. Check saved recordings.","无法准备这段录音，请检查已保存的录音。","無法準備這段錄音，請檢查已儲存的錄音。","この録音を準備できませんでした。保存済みの録音を確認してください。"]
+    case .iosLiveDismissMessage: return ["Dismiss message","关闭提示","關閉提示","メッセージを閉じる"]
+    case .iosLiveLoadEarlierRecords: return ["Load earlier records","加载更早的记录","載入更早的紀錄","以前の記録を読み込む"]
+    case .iosLiveRetryEarlierRecords: return ["Retry earlier records","重试加载更早的记录","重試載入更早的紀錄","以前の記録を再読み込み"]
+    case .iosLiveSavedNeedsAttention: return ["Saved here · needs attention","已保存在本机 · 需要处理","已儲存在本機 · 需要處理","ここに保存済み · 対応が必要"]
+    case .iosLiveSavedWaitingSync: return ["Saved here · waiting to sync","已保存在本机 · 等待同步","已儲存在本機 · 等待同步","ここに保存済み · 同期待ち"]
+    case .iosLiveSavedWaitingSend: return ["Saved here · waiting to send","已保存在本机 · 等待发送","已儲存在本機 · 等待傳送","ここに保存済み · 送信待ち"]
+    case .iosLiveShareNote: return ["Share a note","分享一条笔记","分享一則筆記","メモを共有"]
+    case .iosLiveChooseNote: return ["Choose a note","选择一条笔记","選擇一則筆記","メモを選択"]
+    case .iosLiveDismissShareSuggestion: return ["Dismiss sharing suggestion","关闭分享建议","關閉分享建議","共有の提案を閉じる"]
+    case .iosLivePlaySavedVideo: return ["Play saved video","播放已保存的视频","播放已儲存的影片","保存済みの動画を再生"]
+    case .iosLiveVideoUnavailable: return ["The local video could not be opened. Its sync entry is still here.","无法打开本机视频，它的同步记录仍在这里。","無法開啟本機影片，它的同步紀錄仍在這裡。","ローカル動画を開けませんでした。同期の記録は残っています。"]
+    case .iosLiveSavedVideo: return ["Saved video","已保存的视频","已儲存的影片","保存済みの動画"]
+    case .iosLiveReloadNotes: return ["Reload notes","重新加载笔记","重新載入筆記","メモを再読み込み"]
+    case .iosLiveOpeningNotes: return ["Opening your notes","正在打开你的笔记","正在開啟你的筆記","メモを開いています"]
+    case .iosLiveLoadOlderMessages: return ["Load older messages","加载更早的消息","載入更早的訊息","以前のメッセージを読み込む"]
+    case .iosLiveRetryOlderMessages: return ["Retry older messages","重试加载更早的消息","重試載入更早的訊息","以前のメッセージを再読み込み"]
+    case .iosLiveReloadConversation: return ["Reload conversation","重新加载对话","重新載入對話","会話を再読み込み"]
+    case .iosLiveReturnLatest: return ["Return to latest","回到最新","回到最新","最新に戻る"]
+    case .iosLiveEarlierReplyMissing: return ["The earlier reply isn’t loaded here. This excerpt was saved with your message.","更早的回复没有加载在这里，这段摘录随你的消息一起保存。","更早的回覆沒有載入在這裡，這段摘錄隨你的訊息一起儲存。","以前の返信はここに読み込まれていません。この抜粋はメッセージと一緒に保存されました。"]
+    case .iosLiveQuotedReply: return ["Quoted reply","引用的回复","引用的回覆","引用した返信"]
+    case .iosLiveQuoteCaption: return ["Tormie · quoted reply","Tormie · 引用回复","Tormie · 引用回覆","Tormie · 引用した返信"]
+    case .iosLiveQuotedMessage: return ["quoted message","引用的消息","引用的訊息","引用したメッセージ"]
+    case .iosLiveOpenQuotedFrom: return ["Open quoted message from","打开引用自","開啟引用自","引用元のメッセージを開く:"]
+    case .iosLiveCopySelected: return ["Copy selected message text","复制选中的消息文字","複製選取的訊息文字","選択したメッセージのテキストをコピー"]
+    case .iosLiveShareSelected: return ["Share selected messages as cards","把选中的消息分享为卡片","把選取的訊息分享為卡片","選択したメッセージをカードとして共有"]
+    case .iosLiveSelectedCount: return ["{count} selected","已选择 {count} 条","已選取 {count} 則","{count} 件選択中"]
+    case .iosLiveMessageNeedsAttention: return ["Message needs attention","消息需要处理","訊息需要處理","メッセージの対応が必要"]
+    case .iosLiveRetrySending: return ["Retry sending","重试发送","重試傳送","送信を再試行"]
+    case .iosLiveMessageSavedHere: return ["The message is still saved here.","这条消息仍保存在本机。","這則訊息仍儲存在本機。","メッセージはここに保存されています。"]
+    case .iosLiveOpenInComposer: return ["Open in composer","在输入框中打开","在輸入框中開啟","入力欄で開く"]
+    case .iosLiveCheckReplyIssue: return ["Check this reply in the conversation.","请在对话中检查这条回复。","請在對話中檢查這則回覆。","会話でこの返信を確認してください。"]
+    case .iosLiveReplyCanceled: return ["Reply canceled","回复已取消","回覆已取消","返信をキャンセルしました"]
+    case .iosLiveReplyNeedsApproval: return ["Reply needs approval","回复需要确认","回覆需要確認","返信に承認が必要です"]
+    case .iosLiveReplyInProgress: return ["Reply in progress","回复中","回覆中","返信を作成中"]
+    case .iosLiveEditMessageText: return ["Edit message text","编辑消息文字","編輯訊息文字","メッセージのテキストを編集"]
+    case .iosLiveWaitingPermission: return ["Waiting for permission","等待授权","等待授權","許可を待っています"]
+    case .iosLiveCheckReply: return ["Check reply","检查回复","檢查回覆","返信を確認"]
+    case .iosLiveStopReplyConfirm: return ["Stop reply?","停止回复？","停止回覆？","返信を停止しますか？"]
+    case .iosLiveIsReplying: return ["is replying","正在回复","正在回覆","が返信中"]
+    case .iosLiveOpenSourceVersion: return ["Open source, version {version}.","打开来源，第 {version} 版。","開啟來源，第 {version} 版。","出典を開く、バージョン {version}。"]
+    case .iosLiveOpenPendingSource: return ["Open pending message source, version {version}.","打开发送中消息的来源，第 {version} 版。","開啟傳送中訊息的來源，第 {version} 版。","送信中のメッセージの出典を開く、バージョン {version}。"]
+    case .iosLiveUploading: return ["Uploading…","正在上传…","正在上傳…","アップロード中…"]
+    case .iosGuideDraftQuestions: return ["Draft questions","帮我列问题","幫我列問題","質問を考える"]
+    case .iosGuideOutlineDecision: return ["Outline the decision","梳理这个决定","梳理這個決定","決定を整理する"]
+    case .iosGuideFindMainPoint: return ["Find the main point","找出重点","找出重點","要点を見つける"]
+    case .iosGuideOfferQuestions: return ["Want three questions to bring to this conversation?","想要三个可以带去这次谈话的问题吗？","想要三個可以帶去這次談話的問題嗎？","この会話に持っていく質問を 3 つ用意しましょうか？"]
+    case .iosGuideOfferDecision: return ["Want to pull out what you’re deciding and what would help you choose?","想梳理出你在决定什么，以及什么能帮你做选择吗？","想梳理出你在決定什麼，以及什麼能幫你做選擇嗎？","何を決めようとしているのか、選ぶ助けになることを整理しましょうか？"]
+    case .iosGuideOfferKeyPoint: return ["Want me to pull the main point out of what you just wrote?","想让我从你刚写的内容里提炼出重点吗？","想讓我從你剛寫的內容裡提煉出重點嗎？","今書いた内容から要点を抜き出しましょうか？"]
     }
   }
 }
