@@ -1129,6 +1129,26 @@ enum InterfaceMessage: CaseIterable {
   case prefsSignInRequired
   case prefsCaptureChanged
   case prefsAgentUnavailable
+  case tagsOneNote
+  case tagsNotes
+  case tagsCollapse
+  case tagsExpand
+  case tagsRecent
+  case tagsDirectory
+  case tagsFind
+  case tagsAvailable
+  case tagsNoMatch
+  case tagsEmpty
+  case tagsLoading
+  case tagsLocalComplete
+  case tagsLocalLoading
+  case tagsRetry
+  case tagsLoadingShort
+  case tagsStillLoading
+  case tagsClearFilter
+  case tagsBack
+  case tagsRetryTagged
+  case tagsFinding
 
   var values: [String] {
     switch self {
@@ -2261,6 +2281,26 @@ enum InterfaceMessage: CaseIterable {
     case .prefsSignInRequired: return ["Sign in to open Account.","请先登录再打开账号设置。","請先登入再開啟帳號設定。","アカウント設定を開くにはログインしてください。"]
     case .prefsCaptureChanged: return ["The account changed. Reopen Capture settings.","账号已切换，请重新打开记录设置。","帳號已切換，請重新開啟記錄設定。","アカウントが変わりました。記録設定を開き直してください。"]
     case .prefsAgentUnavailable: return ["That Agent is unavailable. Choose an available Agent or Save only.","此智能体不可用，请选择其他智能体或“仅保存”。","此代理程式無法使用，請選擇其他代理程式或「僅儲存」。","このエージェントは利用できません。別のエージェントか「保存のみ」を選んでください。"]
+    case .tagsOneNote: return ["1 note","1 条笔记","1 則筆記","1 件のノート"]
+    case .tagsNotes: return ["{count} notes","{count} 条笔记","{count} 則筆記","{count} 件のノート"]
+    case .tagsCollapse: return ["Collapse {tag}","收起 {tag}","收合 {tag}","{tag} を折りたたむ"]
+    case .tagsExpand: return ["Expand {tag}","展开 {tag}","展開 {tag}","{tag} を展開"]
+    case .tagsRecent: return ["Recent tags","最近使用的标签","最近使用的標籤","最近使ったタグ"]
+    case .tagsDirectory: return ["Tag directory","标签目录","標籤目錄","タグ一覧"]
+    case .tagsFind: return ["Find a tag","查找标签","尋找標籤","タグを検索"]
+    case .tagsAvailable: return ["Available tags","可用标签","可用標籤","利用できるタグ"]
+    case .tagsNoMatch: return ["No matching tags.","没有匹配的标签。","沒有符合的標籤。","一致するタグはありません。"]
+    case .tagsEmpty: return ["No tags yet.","还没有标签。","還沒有標籤。","タグはまだありません。"]
+    case .tagsLoading: return ["Loading tags…","正在加载标签…","正在載入標籤…","タグを読み込み中…"]
+    case .tagsLocalComplete: return ["Showing tags already on this Mac.","显示的是这台 Mac 上已有的标签。","顯示的是這台 Mac 上已有的標籤。","この Mac にあるタグを表示しています。"]
+    case .tagsLocalLoading: return ["Showing tags already on this Mac. Newer notes are still loading.","显示的是这台 Mac 上已有的标签，较新的笔记仍在加载。","顯示的是這台 Mac 上已有的標籤，較新的筆記仍在載入。","この Mac にあるタグを表示しています。新しいノートを読み込み中です。"]
+    case .tagsRetry: return ["Try again","重试","重試","再試行"]
+    case .tagsLoadingShort: return ["Loading…","正在加载…","正在載入…","読み込み中…"]
+    case .tagsStillLoading: return [" · still loading"," · 仍在加载"," · 仍在載入"," · 読み込み中"]
+    case .tagsClearFilter: return ["Clear tag filter","清除标签筛选","清除標籤篩選","タグフィルターを解除"]
+    case .tagsBack: return ["Back to previous notes","返回之前的笔记","返回先前的筆記","前のノートに戻る"]
+    case .tagsRetryTagged: return ["Retry tagged notes","重试标签笔记","重試標籤筆記","タグ付きノートを再試行"]
+    case .tagsFinding: return ["Finding notes…","正在查找笔记…","正在尋找筆記…","ノートを検索中…"]
     }
   }
 }
