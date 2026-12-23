@@ -283,9 +283,9 @@ struct RecordTagScopeHeader: View {
       }.font(.subheadline)
         .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: scope.scopeKey)
       if scope.cachedOnly && !scope.loading {
-        WorkspaceRetryControl(title: "On this iPhone", symbol: "icloud.slash") {
+        WorkspaceRetryControl(title: language.text(.iosSearchOnDevice), symbol: "icloud.slash") {
           Task { await scope.reload() }
-        }.accessibilityHint("Retry loading matching notes").accessibilityIdentifier("record-tag-cached")
+        }.accessibilityHint(language.text(.iosTagRetryLoadHint)).accessibilityIdentifier("record-tag-cached")
       }
     }.buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading)
       .accessibilityElement(children: .contain)
@@ -297,7 +297,7 @@ struct RecordTagScopeHeader: View {
       }
       .overlay(alignment: .bottom) {
         if showProgress && scope.loading && scope.nextCursor == nil {
-          ProgressView().progressViewStyle(.linear).tint(liveGreen).accessibilityLabel("Loading notes")
+          ProgressView().progressViewStyle(.linear).tint(liveGreen).accessibilityLabel(language.text(.iosTagLoadingNotes))
         }
       }
   }

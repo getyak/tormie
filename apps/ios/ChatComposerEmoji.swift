@@ -39,6 +39,7 @@ struct ChatEmojiPalette: View {
   let insert: (String) -> Void
   let done: () -> Void
   let reduceMotion: Bool
+  @Environment(\.interfaceLanguage) private var language
   @ScaledMetric(relativeTo: .largeTitle) private var minimumCell: CGFloat = 52
   private var cellSize: CGFloat { max(44, minimumCell) }
   private let choices = ["❤️", "👍🏽", "😂", "😊", "🥰", "🤔", "🙏", "👏", "🎉", "🫶", "👨‍👩‍👧‍👦", "🇨🇳", "1️⃣", "✨", "🌱", "✅"]
@@ -56,17 +57,17 @@ struct ChatEmojiPalette: View {
                 .contentShape(Rectangle())
             }.buttonStyle(TormiePressStyle(reduceMotionOverride: reduceMotion))
               .frame(maxWidth: .infinity, minHeight: cellSize).contentShape(Rectangle())
-              .accessibilityLabel("Insert " + item.element)
+              .accessibilityLabel(language.text(.iosChatInsertEmoji).replacingOccurrences(of: "{emoji}", with: item.element))
               .accessibilityIdentifier("chat-emoji-choice-\(item.offset)")
           }
         }.padding(20)
-        Text("Use the globe on your keyboard for more emoji.")
+        Text(language.text(.iosChatEmojiGlobe))
           .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.bottom, 20)
       }.accessibilityIdentifier("chat-emoji-palette")
-        .navigationTitle("Emoji").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(language.text(.chatEmoji)).navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) {
           Button(action: done) {
-            Text("Done").foregroundStyle(Color.primary)
+            Text(language.text(.iosDone)).foregroundStyle(Color.primary)
               .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
           }.accessibilityIdentifier("chat-emoji-done")
         } }

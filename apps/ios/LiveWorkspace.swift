@@ -1863,7 +1863,7 @@ private struct PendingRecordSection: View {
             if capture.kind == "audio", let media = capture.localMedia {
               LocalVoicePlayer(store: store, media: media)
               if store.canEditPendingRecord(capture) {
-                Button("Edit record") { onEdit(capture.localRecord) }.buttonStyle(.borderless)
+                Button(language.text(.iosCardEditRecord)) { onEdit(capture.localRecord) }.buttonStyle(.borderless)
               }
             } else if capture.kind == "video", let media = capture.localMedia {
               PendingVideoPlayer(store: store, media: media)
@@ -2101,7 +2101,7 @@ struct LiveConversation: View {
         HStack(spacing: 10) {
           if media.kind == "image" { ChatLocalImage(store: store, media: media).frame(width: 92) }
           else if media.kind == "audio" { LocalVoicePlayer(store: store, media: media) }
-          else { Label(media.kind == "audio" ? "Voice message" : media.filename, systemImage: media.kind == "audio" ? "waveform" : "doc") }
+          else { Label(media.kind == "audio" ? language.text(.iosAttVoiceMessage) : media.filename, systemImage: media.kind == "audio" ? "waveform" : "doc") }
           Image(systemName: media.source != nil ? "checkmark.circle" : "clock").foregroundStyle(.secondary)
         }.padding(10).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
       }
@@ -2490,7 +2490,7 @@ struct ReferencePreviewContent: View {
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
   private var referenceWords: some View {
-    Text(reference.quote.isEmpty ? (assets.first?.filename ?? "Original attachment") : reference.quote)
+    Text(reference.quote.isEmpty ? (assets.first?.filename ?? language.text(.chatOriginalAttachment)) : reference.quote)
       .font(.footnote).lineSpacing(3).lineLimit(compact ? 2 : 3)
       .foregroundStyle(liveInk).frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -3018,6 +3018,32 @@ extension InterfaceLanguage {
   case "Your latest writing couldn’t be saved on this device. Keep the editor open and try again.": return text(.iosStoreWritingNotSavedRetry)
   case "Your message draft couldn’t be saved. Keep it open and try again.": return text(.iosStoreMessageDraftNotSaved)
   case "That photo couldn’t be opened. Your other draft items remain here.": return text(.iosStorePhotoOpenFailed)
+  case "Your location wasn’t available. You can keep writing and try again.": return text(.iosLocUnavailable)
+  case "Location access is off. Enable it in Settings to add a place.": return text(.iosLocAccessOff)
+  case "Location is unavailable on this device.": return text(.iosLocDeviceUnavailable)
+  case "A fresh location wasn’t available. Please try again.": return text(.iosLocNotFresh)
+  case "Couldn’t find a place name. Tap location to try again.": return text(.iosLocPlaceNotFound)
+  case "Your location couldn’t be read. Your writing is still here; try again when you’re ready.": return text(.iosLocReadFailed)
+  case "Watch connection could not be refreshed. Existing recordings are kept.": return text(.iosWatchRefreshFailed)
+  case "Watch access could not be closed. Open Tormie again to retry.": return text(.iosWatchCloseFailed)
+  case "The Watch connection is waiting. Recording originals are kept.": return text(.iosWatchConnectionWaiting)
+  case "Some older Watch originals need recovery. Other recordings can still sync.": return text(.iosWatchRecoveryNeeded)
+  case "Watch originals are kept. Sync will retry when Tormie reconnects.": return text(.iosWatchKept)
+  case "The guide couldn’t be reached. Try again to continue.": return text(.iosGuideUnreachable)
+  case "The guide wasn’t updated. Your saved originals are safe. Try again.": return text(.iosGuideNotUpdated)
+  case "Choose an original smaller than 30 MB.": return text(.iosMediaTooLarge)
+  case "This draft belongs to another account.": return text(.iosMediaWrongOwner)
+  case "The local original is unavailable. Your other draft items remain here.": return text(.iosMediaMissing)
+  case "This file cannot be attached.": return text(.iosMediaUnsupported)
+  case "This recording belongs to another account or service.": return text(.iosAudioDraftWrongOwner)
+  case "A recording recovery entry could not be read. Its audio has not been removed.": return text(.iosAudioDraftReadFailed)
+  case "This recording already has a pending save. Retry that saved version.": return text(.iosAudioDraftPending)
+  case "The original recording is unavailable on this device.": return text(.iosAudioDraftMissing)
+  case "Open the app to continue signing in.": return text(.iosAuthOpenApp)
+  case "Sign-in could not open. Please try again.": return text(.iosAuthOpenFailed)
+  case "The service could not complete this request. Try again.": return text(.iosNetRequestFailed)
+  case "This Skill already has a different pinned version. Adjust its version explicitly in Agent access.": return text(.iosSetupPinnedVersionChanged)
+  case "Suggested tools or Skills changed or could not be verified. Ask for a fresh setup or choose them manually.": return text(.iosSetupSuggestionChanged)
   default:
    let secure="Secure sign-in storage is unavailable (",secureEnd="). Your session has not been saved."
    if message.hasPrefix(secure),message.hasSuffix(secureEnd){

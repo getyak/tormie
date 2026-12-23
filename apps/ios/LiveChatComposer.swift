@@ -274,8 +274,8 @@ struct LiveMessageComposer: View {
       .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: max(1, 4 - store.chatMedia.count), matching: .images, preferredItemEncoding: .current)
       .onChange(of: picked) { _, items in importPhotos(items) }
       .fileImporter(isPresented: $files, allowedContentTypes: [.image, .audio, .pdf, .plainText], allowsMultipleSelection: true, onCompletion: importFiles)
-      .alert("Attached originals", isPresented: $originalInfo) { Button("OK", role: .cancel) {} } message: {
-        Text("Sending also keeps originals in Records. Photo understanding shares only a smaller viewing copy after you enable it and Send. Voice transcription is a separate action. Your typed words stay separate.")
+      .alert(language.text(.iosChatAttachedOriginals), isPresented: $originalInfo) { Button(language.text(.iosAlertOk), role: .cancel) {} } message: {
+        Text(language.text(.iosChatAttachedOriginalsDetail))
       }
       .sheet(isPresented: $voice) { ChatVoiceSheet(store: store, voice: chatVoice) }
       .sheet(isPresented: $editor) { ChatFullDraftEditor(store: store) }
@@ -350,7 +350,7 @@ struct LiveMessageComposer: View {
   }
   private func referenceCard(_ reference: SourceReference) -> some View {
     let preview = reference.quote.isEmpty
-      ? (store.referenceAssets(for: reference).first?.filename ?? "Original attachment")
+      ? (store.referenceAssets(for: reference).first?.filename ?? language.text(.chatOriginalAttachment))
       : String(reference.quote.prefix(100))
     return HStack(alignment: .center, spacing: 4) {
       Button {
@@ -406,8 +406,8 @@ struct LiveMessageComposer: View {
     guard isActive, !busy, !chatVoice.active, store.canUseChatEmoji else { return }
     let original = Data(store.messageDraft.utf8)
     guard let range = emojiInput.prepare(body: draftBody), Data(store.messageDraft.utf8) == original else {
-      store.composerError = emojiInput.hasMarkedText
-        ? "Finish typing, then add an emoji." : "Tap the message, then try Emoji again."
+      store.composerError = language.text(emojiInput.hasMarkedText
+        ? .iosChatEmojiFinishTyping : .iosChatEmojiTapMessage)
       return
     }
     stopForPresentation()

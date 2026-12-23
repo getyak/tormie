@@ -23,7 +23,7 @@ struct WatchSettings: View {
       }
       if bridge.pendingCount > 0 { Text(language.text(.iosWatchRecordingsWaiting).replacingOccurrences(of: "{count}", with: "\(bridge.pendingCount)")).font(.footnote).foregroundStyle(.secondary) }
       if let notice = bridge.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-      if let error = bridge.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
+      if let error = bridge.error { Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.secondary) }
     } header: {
       Text("Apple Watch")
     } footer: {

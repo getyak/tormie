@@ -34,6 +34,7 @@ struct AssistantMarkdown: View {
   private let usesSystemAppearance: Bool
   private let fillsWidth: Bool
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.interfaceLanguage) private var language
   @StateObject private var presentation: MarkdownPresentation
   @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
   @ScaledMetric(relativeTo: .body) private var paragraphSpacing: CGFloat = 12
@@ -99,16 +100,16 @@ struct AssistantMarkdown: View {
         Group {
           if block.isRule {
             Rectangle().fill(accent.opacity(0.16)).frame(height: 1).padding(.vertical, 4)
-              .accessibilityLabel("Section break")
+              .accessibilityLabel(language.text(.iosMdSectionBreak))
           } else if block.isCode {
             VStack(alignment: .leading, spacing: 8) {
               HStack {
-                Text(block.codeLanguage?.isEmpty == false ? block.codeLanguage! : "Code")
+                Text(block.codeLanguage?.isEmpty == false ? block.codeLanguage! : language.text(.captureCode))
                   .font(.caption.weight(.medium)).foregroundStyle(annotation)
                 Spacer(minLength: 8)
                 Button { UIPasteboard.general.string = String(block.text.characters) } label: {
                   Image(systemName: "doc.on.doc").frame(minWidth: 44, minHeight: 44)
-                }.buttonStyle(.plain).accessibilityLabel("Copy code")
+                }.buttonStyle(.plain).accessibilityLabel(language.text(.iosMdCopyCode))
               }.padding(.horizontal, 12)
               ScrollView(.horizontal) {
                 Text(block.text).font(.system(.callout, design: .monospaced))

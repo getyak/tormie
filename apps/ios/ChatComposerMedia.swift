@@ -292,7 +292,7 @@ struct ChatAudioPlayer: View {
               duration: playback.duration, position: playback.position,
               start: detail?.start ?? 0, end: detail?.end ?? playback.duration,
               compact: note, advancing: playback.advancing && phase == .active,
-              playbackTime: playbackClock, onPreview: preview, onCommit: seekAndPlay,
+              playbackTime: playbackClock, seekLabel: language.text(.iosWaveformPosition), onPreview: preview, onCommit: seekAndPlay,
               onDetail: waveformsEnabled && phase == .active ? showDetail : nil)
               .id(key)
               .frame(minHeight: 44)

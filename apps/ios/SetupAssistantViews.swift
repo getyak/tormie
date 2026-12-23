@@ -55,7 +55,7 @@ struct SetupAssistantConversation:View {
     }
     if model.busy{HStack(spacing:8){ProgressView();Text(language.text(.iosSetupChecking)).font(.subheadline).foregroundStyle(liveInk.opacity(0.65))}}
     if let error=model.error {
-     Text(error).font(.subheadline).foregroundStyle(liveInk.opacity(0.65))
+     Text(language.workspaceMessageText(error)).font(.subheadline).foregroundStyle(liveInk.opacity(0.65))
      HStack{Button{store.requestedProcessingPrivacy=true}label:{Text(language.text(.iosSetupPrivacySettings)).font(.subheadline).frame(minHeight:44).contentShape(Rectangle())};Button{connections=true}label:{Text(language.text(.iosSetupChooseManually)).font(.subheadline).frame(minHeight:44).contentShape(Rectangle())}}
     }
     if let proposal=model.proposal,proposal.context==store.setupAssistantContext {
