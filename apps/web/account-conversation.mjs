@@ -594,7 +594,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     if(!space.deleted&&!research&&!target?.researchHistory&&capability('typed_replies')){
       const reply=button('',runAction(async()=>{
         if(!current()||sending)return;
-        composer.reply={messageID:message.id,spaceID:space.id,quote:'Space · '+space.title,author:authorOf(message)};
+        composer.reply={messageID:message.id,spaceID:space.id,quote:tx('conv.spaceQuote',{title:space.title}),author:authorOf(message)};
         composer.prepared=null;
         await saveDraft();
         if(current()){renderContexts();ui.input.focus();}
@@ -898,7 +898,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     for(const id of ids){
       const [value,media]=await Promise.all([storage.read('account-conversation:'+id),storage.read('account-conversation-media:'+id)]);
       if(!current(owner,token))return;
-      if(value!==null||media?.attachments?.length)previousDrafts.push({id,name:contacts.find(item=>item.id===id)?.name||(id==='tormie'?'Tormie':'Agent '+(previousDrafts.length+1))});
+      if(value!==null||media?.attachments?.length)previousDrafts.push({id,name:contacts.find(item=>item.id===id)?.name||(id==='tormie'?'Tormie':tx('conv.agentFallback',{n:previousDrafts.length+1}))});
     }
     renderDraftRecovery();
   }
@@ -1089,7 +1089,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     ui.activityAnnouncement=node('span',undefined,'discussion-sr-only');
     ui.activityAnnouncement.setAttribute('role','status');
     ui.partials = node('div',undefined,'conversation-partials'); ui.partials.setAttribute('aria-live','polite');
-    ui.tools=node('section',undefined,'conversation-tools');ui.tools.setAttribute('aria-label','Connected service activity');
+    ui.tools=node('section',undefined,'conversation-tools');ui.tools.setAttribute('aria-label',tx('conv.connectedActivity'));
     if (inlineTurns) ui.scroller.append(ui.paging,ui.partials,ui.list,ui.pending);
     else ui.scroller.append(ui.paging,ui.list,ui.pending,ui.partials,ui.tools);
     ui.scroller.append(ui.replyActivity,ui.activityAnnouncement);
@@ -2681,7 +2681,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       if(run.todos?.length && run.status==='running'){
         const plan=node('details',undefined,'dsh-plan');
         const done=run.todos.filter(todo=>todo.status==='completed').length;
-        plan.append(node('summary','Plan · '+done+' of '+run.todos.length+' complete'));
+        plan.append(node('summary',tx('conv.planProgress',{done,total:run.todos.length})));
         for(const todo of run.todos)plan.append(node('div',({completed:'✓ ',in_progress:'◉ ',pending:'○ '})[todo.status]+todo.content));
         row.append(plan);
       }
@@ -2965,7 +2965,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
         references:copy(rejected.deliveryBody?.sources||retainedComposer.references)};
       ui.input.value=composer.text;resizeInput();renderContexts();
       await saveDraft();
-      if (current(owner,token)) announce('Your message is back in the composer. Send again when the reply finishes.');
+      if (current(owner,token)) announce(tx('conv.messageBackInComposer'));
     })().catch(error=>{if(current(owner,token)&&!hasDraftWords(composer))announce(error.message,true);});
     messageFlights.add(task);
     void task.finally(()=>messageFlights.delete(task));

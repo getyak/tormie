@@ -3,16 +3,17 @@ import { openPlaceEditor } from './place-editor.mjs';
 import { createPlaceSearch, notesAtPlace, placeButton, placeContext, placeNode } from './place-search.mjs';
 import { createPlacesMap, mappedPlace } from './places-map.mjs';
 import { identityKey, workspaceIdentity } from './workspace-drafts.mjs';
+import {activeTranslator} from './interface-language.mjs';
+const say=(key,args)=>activeTranslator()(key,args);
 
 const unlocated = Symbol('unlocated');
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-const noteKind = { audio: 'Voice', photo: 'Photo', image: 'Photo', video: 'Video', file: 'File', mixed: 'Note', text: 'Text' };
-const noteRole = { captured: 'Captured here', mentioned: 'Mentioned' };
-const countLabel = (value, singular, plural) => value + ' ' + (value === 1 ? singular : plural);
-const noteCount = value => countLabel(value, 'note', 'notes');
+const noteKind = { audio: 'notes.typeAudio', photo: 'capture.photo', image: 'capture.photo', video: 'notes.typeVideo', file: 'places.file', mixed: 'ios.placesNoteTitle', text: 'notes.typeText' };
+const noteRole = { captured: 'ios.placesRoleCaptured', mentioned: 'ios.placesRoleMentioned' };
+const noteCount = value => say(value === 1 ? 'places.noteOne' : 'places.noteMany', { count: value });
 // The desktop snapshot returns at most the latest 60 unlocated notes.
-const unlocatedCount = size => size === 60 ? 'Latest 60 notes' : noteCount(size);
-const placeCount = value => countLabel(value, 'place', 'places');
+const unlocatedCount = size => size === 60 ? say('places.latestSixty') : noteCount(size);
+const placeCount = value => say(value === 1 ? 'places.placeOne' : 'places.placeMany', { count: value });
 const savedSearch = q => new URLSearchParams({ q, saved: '1' });
 const emptySnapshot = { places: [], unlocated: [] };
 
@@ -46,28 +47,28 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
 
   root.innerHTML = `
     <header class="places-header">
-      <h1 tabindex="-1">Places</h1>
-      <label class="places-query">${icon('search', 17)}<span class="sr-only">Search saved places</span><input type="search" maxlength="120" placeholder="Search saved places" autocomplete="off" spellcheck="false"></label>
-      <div class="places-style" hidden role="group" aria-label="Map style">
-        <button type="button" data-map-style="paper" aria-pressed="true">Paper</button>
-        <button type="button" data-map-style="night" aria-pressed="false">Night</button>
+      <h1 tabindex="-1">${say('nav.places')}</h1>
+      <label class="places-query">${icon('search', 17)}<span class="sr-only">${say('ios.placesQuery')}</span><input type="search" maxlength="120" placeholder="${say('ios.placesQuery')}" autocomplete="off" spellcheck="false"></label>
+      <div class="places-style" hidden role="group" aria-label="${say('ios.placesMapStyle')}">
+        <button type="button" data-map-style="paper" aria-pressed="true">${say('share.stylePaper')}</button>
+        <button type="button" data-map-style="night" aria-pressed="false">${say('share.styleNight')}</button>
       </div>
     </header>
     <div class="places-layout" data-map-visible="false">
-      <section class="places-map" aria-label="Map of saved places" hidden>
+      <section class="places-map" aria-label="${say('places.mapAria')}" hidden>
         <div class="places-canvas"></div>
-        <div class="places-map-tools" hidden><button type="button" class="places-control" data-map-overview>Show all places</button>
-          <div class="places-map-zoom" role="group" aria-label="Map zoom">
-            <button type="button" class="places-control" data-map-zoom="in" aria-label="Zoom in">+</button>
-            <button type="button" class="places-control" data-map-zoom="out" aria-label="Zoom out">−</button>
+        <div class="places-map-tools" hidden><button type="button" class="places-control" data-map-overview>${say('ios.placesShowAll')}</button>
+          <div class="places-map-zoom" role="group" aria-label="${say('places.mapZoom')}">
+            <button type="button" class="places-control" data-map-zoom="in" aria-label="${say('places.zoomIn')}">+</button>
+            <button type="button" class="places-control" data-map-zoom="out" aria-label="${say('places.zoomOut')}">−</button>
           </div>
         </div>
-        <div class="places-map-notice" hidden><p role="status"></p><button type="button" class="places-control" data-map-retry hidden>Retry map</button></div>
-        <div class="places-attribution" aria-label="Map attribution" hidden></div>
+        <div class="places-map-notice" hidden><p role="status"></p><button type="button" class="places-control" data-map-retry hidden>${say('places.retryMap')}</button></div>
+        <div class="places-attribution" aria-label="${say('places.mapAttribution')}" hidden></div>
       </section>
-      <section class="places-panel" aria-label="Saved places and notes">
+      <section class="places-panel" aria-label="${say('places.panelAria')}">
         <p class="places-load" role="status"></p>
-        <button type="button" class="places-control" data-places-retry hidden>Try again</button>
+        <button type="button" class="places-control" data-places-retry hidden>${say('prefs.tryAgain')}</button>
         <div class="places-panel-content"></div>
       </section>
     </div>`;
@@ -80,6 +81,24 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
   const status = find('.places-load');
   const retry = find('[data-places-retry]');
   const styleButtons = [...root.querySelectorAll('[data-map-style]')];
+  function relabelShell() {
+    heading.textContent = say('nav.places');
+    find('.places-query .sr-only').textContent = say('ios.placesQuery');
+    input.placeholder = say('ios.placesQuery');
+    find('.places-style').setAttribute('aria-label', say('ios.placesMapStyle'));
+    styleButtons.forEach(button => { button.textContent = say(button.dataset.mapStyle === 'paper' ? 'share.stylePaper' : 'share.styleNight'); });
+    mapRegion.setAttribute('aria-label', say('places.mapAria'));
+    find('[data-map-overview]').textContent = say('ios.placesShowAll');
+    find('.places-map-zoom').setAttribute('aria-label', say('places.mapZoom'));
+    find('[data-map-zoom="in"]').setAttribute('aria-label', say('places.zoomIn'));
+    find('[data-map-zoom="out"]').setAttribute('aria-label', say('places.zoomOut'));
+    find('[data-map-retry]').textContent = say('places.retryMap');
+    find('.places-attribution').setAttribute('aria-label', say('places.mapAttribution'));
+    find('.places-panel').setAttribute('aria-label', say('places.panelAria'));
+    retry.textContent = say('prefs.tryAgain');
+  }
+  const relabel = () => { relabelShell(); if (current() && (snapshot.places.length || snapshot.unlocated.length || panel.firstChild)) { draw(); updateMap(); } };
+  window.addEventListener('tormie-interface-change', relabel);
   const resize = new ResizeObserver(() => { if (current() && !root.hidden) map?.resize(); });
   resize.observe(mapRegion);
   function displayedPlaces() {
@@ -123,7 +142,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
     const notes = notesAtPlace(place);
     const latest = new Date(notes[0]?.captured_at);
     const context = place.id.startsWith('area:') && Number.isFinite(latest.valueOf())
-      ? 'Area · Last note ' + dateFormat.format(latest) : placeContext(place);
+      ? say('places.areaLastNote', { date: dateFormat.format(latest) }) : placeContext(place);
     button.append(placeNode('strong', place.label), placeNode('small', context), placeNode('span', noteCount(notes.length), 'places-count'));
     button.insertAdjacentHTML('beforeend', icon('right', 14));
     button.addEventListener('click', () => openPlace(place.id));
@@ -135,11 +154,11 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
     const row = placeNode('li', undefined, 'places-note-row');
     const open = placeButton(undefined, 'places-row');
     const date = new Date(note.captured_at);
-    const metadata = [Number.isFinite(date.valueOf()) && dateFormat.format(date), noteKind[note.kind] || 'Note', ...(note.roles ? [...note.roles].map(role => noteRole[role]) : [])];
-    open.append(placeNode('strong', note.title || 'Untitled note'), placeNode('small', metadata.filter(Boolean).join(' · ')));
+    const metadata = [Number.isFinite(date.valueOf()) && dateFormat.format(date), say(noteKind[note.kind] || 'ios.placesNoteTitle'), ...(note.roles ? [...note.roles].map(role => noteRole[role] ? say(noteRole[role]) : '') : [])];
+    open.append(placeNode('strong', note.title || say('places.untitledNote')), placeNode('small', metadata.filter(Boolean).join(' · ')));
     open.addEventListener('click', () => onOriginal(note, open));
-    const edit = placeButton('Edit places', 'places-note-edit');
-    edit.setAttribute('aria-label', 'Edit places for ' + (note.title || 'untitled note'));
+    const edit = placeButton(say('card.editPlaces'), 'places-note-edit');
+    edit.setAttribute('aria-label', say('places.editPlacesFor', { name: note.title || say('places.untitledNoteLower') }));
     edit.addEventListener('click', () => editNote(note, edit));
     row.append(open, edit);
     return row;
@@ -149,24 +168,24 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
     const shown = displayedPlaces();
     const filtering = Boolean(input.value.trim());
     const header = placeNode('header', undefined, 'places-panel-heading');
-    const title = placeNode('h2', filtering ? 'Matching places' : 'Saved places');
+    const title = placeNode('h2', filtering ? say('places.matching') : say('ios.placesSaved'));
     header.append(title, placeNode('span', placeCount(shown.length), 'places-muted'));
     const list = placeNode('ul', undefined, 'places-rows');
-    list.setAttribute('aria-label', 'Saved places');
+    list.setAttribute('aria-label', say('ios.placesSaved'));
     const nodes = [header, list];
     list.replaceChildren(...shown.map(locationRow));
     if (!shown.length && !filterPending) {
-      const message = filtering ? 'No saved places match this name.' : 'Add a place from a note’s actions.';
+      const message = filtering ? say('places.noSavedMatch') : say('places.addFromNote');
       nodes.push(placeNode('p', message, 'places-muted'));
       if (!filtering) {
-        const notes = placeButton('Open Notes', 'places-control');
+        const notes = placeButton(say('places.openNotes'), 'places-control');
         notes.addEventListener('click', onNotes);
         nodes.push(notes);
       }
     }
     if (!filtering && snapshot.unlocated.length) {
       const browse = placeButton(undefined, 'places-row places-unlocated');
-      browse.append(placeNode('strong', 'Notes without a place'), placeNode('span', unlocatedCount(snapshot.unlocated.length), 'places-count'));
+      browse.append(placeNode('strong', say('places.withoutPlace')), placeNode('span', unlocatedCount(snapshot.unlocated.length), 'places-count'));
       browse.insertAdjacentHTML('beforeend', icon('right', 14));
       browse.addEventListener('click', () => openPlace(unlocated));
       nodes.push(browse);
@@ -176,7 +195,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
 
   function drawDetail(place, focus) {
     const notes = place ? notesAtPlace(place) : snapshot.unlocated;
-    const back = placeButton('Saved places', 'places-back');
+    const back = placeButton(say('ios.placesSaved'), 'places-back');
     back.insertAdjacentHTML('afterbegin', icon('left', 16));
     back.addEventListener('click', () => {
       selected = null;
@@ -184,14 +203,14 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
       drawPlaces();
       input.focus();
     });
-    const title = placeNode('h2', place?.label || 'Notes without a place');
+    const title = placeNode('h2', place?.label || say('places.withoutPlace'));
     const context = [place && placeContext(place), place ? noteCount(notes.length) : unlocatedCount(notes.length)].filter(Boolean).join(' · ');
     const list = placeNode('ul', undefined, 'places-rows');
-    list.setAttribute('aria-label', place ? 'Notes at this place' : 'Notes without a place');
+    list.setAttribute('aria-label', place ? say('places.atPlace') : say('places.withoutPlace'));
     list.replaceChildren(...notes.slice(0, noteLimit).map(noteRow));
     const nodes = [back, title, placeNode('p', context, 'places-muted places-detail-context'), list];
     if (notes.length > noteLimit) {
-      const more = placeButton('Show more notes', 'places-control places-more-notes');
+      const more = placeButton(say('places.showMoreNotes'), 'places-control places-more-notes');
       const from = noteLimit;
       more.addEventListener('click', () => {
         noteLimit += 60;
@@ -232,7 +251,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
       updateMap({ reframe: !selected });
     },
     onFailure() {
-      setStatus('Place search could not finish.', true);
+      setStatus(say('places.searchFailed'), true);
     },
   });
 
@@ -244,7 +263,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
     matches = query ? [] : null;
     draw();
     if (!query) updateMap({ reframe: true });
-    setStatus(query ? 'Searching saved places…' : '');
+    setStatus(query ? say('ios.placesSearching') : '');
     if (query) search.run(savedSearch(query));
   }
 
@@ -280,7 +299,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
     load = attempt;
     if (!current()) return;
     input.disabled = true;
-    setStatus('Loading saved places…');
+    setStatus(say('places.loading'));
     try {
       const result = await request('/places', { signal: attempt.signal });
       if (!current() || attempt.signal.aborted) return;
@@ -289,7 +308,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
       setStatus();
     } catch {
       if (!current() || attempt.signal.aborted) return;
-      setStatus('Saved places could not load.', true);
+      setStatus(say('places.loadFailed'), true);
     }
   }
 
@@ -345,5 +364,6 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
     close();
     editor?.close({ restoreFocus: false });
     resize.disconnect();
+    window.removeEventListener('tormie-interface-change', relabel);
   } };
 }

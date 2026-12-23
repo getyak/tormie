@@ -1,8 +1,10 @@
 // Presentation-only controls. Saving, sending and provider dispatch stay with the workspace.
+import {activeTranslator} from './interface-language.mjs';
+const say=(key,args)=>activeTranslator()(key,args);
 export function formatFileSize(bytes) {
   const size = Number(bytes);
-  if (!Number.isFinite(size) || size < 0) return 'Size unknown';
-  if (size < 1024) return `${size.toLocaleString('en')} ${size === 1 ? 'byte' : 'bytes'}`;
+  if (!Number.isFinite(size) || size < 0) return say('composer.sizeUnknown');
+  if (size < 1024) return say(size === 1 ? 'composer.bytesOne' : 'composer.bytesMany', { count: size.toLocaleString('en') });
   const units = ['KB', 'MB', 'GB', 'TB'];
   const unit = Math.min(Math.floor(Math.log(size) / Math.log(1024)) - 1, units.length - 1);
   return `${(size / (1024 ** (unit + 1))).toLocaleString('en', { maximumFractionDigits: 1 })} ${units[unit]}`;
@@ -48,7 +50,7 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
   }
   attribute(capture, 'aria-keyshortcuts', 'Meta+Enter Control+Enter');
   attribute(message, 'aria-keyshortcuts', 'Enter Meta+Enter Control+Enter');
-  attribute(message, 'title', 'Enter to send. Shift+Enter for a new line.');
+  attribute(message, 'title', say('composer.sendHint'));
   attribute(capture, 'rows', '3');
   attribute(message, 'rows', '1');
   if(!sharedDesktop)className(captureArea,'card-composer');
@@ -58,17 +60,17 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
   if(!sharedDesktop)className(captureForm,'quiet-capture-form');
   className(messageArea, 'quiet-message');
   if(!sharedDesktop)className(voiceButton,'composer-mic');
-  attribute(voiceButton, 'aria-label', 'Record voice');
-  attribute(voiceButton, 'title', 'Record voice');
-  attribute(addFiles, 'aria-label', 'Add files');
-  attribute(addFiles, 'title', 'Add files');
+  attribute(voiceButton, 'aria-label', say('capture.recordVoice'));
+  attribute(voiceButton, 'title', say('capture.recordVoice'));
+  attribute(addFiles, 'aria-label', say('capture.addFiles'));
+  attribute(addFiles, 'title', say('capture.addFiles'));
   if (addFiles&&!sharedDesktop) {
     const oldLabel = addFiles.textContent;
-    addFiles.textContent = 'Files';
+    addFiles.textContent = say('ios.attachFiles');
     cleanups.push(() => { addFiles.textContent = oldLabel; });
   }
 
-  let preferenceNote, feedback, draftArea;
+  let preferenceNote, feedback, draftArea, preferenceText;
   const captureControls = captureForm?.querySelector('.capture-controls');
   if (captureForm && captureControls && capture&&!sharedDesktop) {
     // Keep the editable originals in their own scroll surface. The action area
@@ -103,7 +105,8 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
     const oldContents = [...preferenceLabel.childNodes];
     feedback = document.createElement('div');
     feedback.className = 'composer-feedback';
-    preferenceLabel.replaceChildren(preference, document.createTextNode(' Brief AI response to text'));
+    preferenceText = document.createTextNode(' ' + say('composer.briefReply'));
+    preferenceLabel.replaceChildren(preference, preferenceText);
     preferenceNote = document.createElement('p');
     preferenceNote.id = 'aiPreferenceNote';
     preferenceNote.className = 'composer-preference-note';
@@ -156,8 +159,8 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
       if(sharedDesktop&&preferenceLabel)preferenceLabel.hidden=!hasText;
       if (preferenceNote) {
         preferenceNote.textContent = available
-          ? 'Uses only typed text, after saving.'
-          : 'AI unavailable. Your original still saves.';
+          ? say('composer.typedOnly')
+          : say('composer.aiUnavailable');
         preferenceNote.dataset.available = String(available);preferenceNote.dataset.hasOriginal=String(hasOriginal);
       }
     }
@@ -169,7 +172,7 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
     }
     if (voiceButton) {
       voiceButton.disabled = mediaBusy && !recording;
-      voiceButton.title = pending ? 'Cancel microphone request' : recording ? 'Stop recording' : 'Record voice';
+      voiceButton.title = pending ? say('composer.cancelMic') : recording ? say('composer.stopRecording') : say('capture.recordVoice');
       voiceButton.setAttribute('aria-label', voiceButton.title);
       voiceButton.dataset.recording = String(recording);
     }
@@ -186,6 +189,18 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
     listen(area, 'focusout', event => { if (!area.contains(event.relatedTarget)) update(); });
   }
   listen(preference, 'change', () => { wantsFeedback = preference.checked; update(); });
+  const relabel = () => {
+    if (disposed) return;
+    message?.setAttribute('title', say('composer.sendHint'));
+    voiceButton?.setAttribute('aria-label', say('capture.recordVoice'));
+    addFiles?.setAttribute('aria-label', say('capture.addFiles'));
+    addFiles?.setAttribute('title', say('capture.addFiles'));
+    if (addFiles && !sharedDesktop) addFiles.textContent = say('ios.attachFiles');
+    if (preferenceText) preferenceText.textContent = ' ' + say('composer.briefReply');
+    update();
+  };
+  window.addEventListener('tormie-interface-change', relabel);
+  cleanups.push(() => window.removeEventListener('tormie-interface-change', relabel));
   update();
   return {
     update,

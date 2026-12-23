@@ -1,4 +1,6 @@
 import {capturePlaceContext, capturePlaceSelection, noteLocation} from './note-location.mjs';
+import {activeTranslator} from './interface-language.mjs';
+const say=(key,args)=>activeTranslator()(key,args);
 
 // Cancel the old request as soon as the query or scope changes, including
 // during the debounce interval. A late response never owns the results.
@@ -36,9 +38,9 @@ export function createPlaceSearch({ request, isCurrent, onResult, onFailure }) {
 
 export function placeCategory(place) {
   if (place.precision !== 'area') return place.category;
-  if (place.category === 'City') return 'City-level record';
-  if (place.category === 'Recorded area' || !place.category) return 'Recorded area';
-  return place.category + ' area';
+  if (place.category === 'City') return say('places.cityLevelRecord');
+  if (place.category === 'Recorded area' || !place.category) return say('places.recordedArea');
+  return say('places.areaSuffix',{category:place.category});
 }
 
 export function placeContext(place) {

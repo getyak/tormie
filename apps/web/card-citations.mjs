@@ -128,7 +128,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     const dismiss = part('button', 'source-preview-dismiss');
     dismiss.type = 'button';
     dismiss.innerHTML = icon('close', 15);
-    dismiss.setAttribute('aria-label', 'Close sources');
+    dismiss.setAttribute('aria-label', interfaceText('cite.closeSources'));
     dismiss.onclick = () => close({ focus: true });
     header.append(dismiss);
     const list = part('div', 'source-preview-list');
@@ -137,15 +137,15 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
         if (!source?.record_id || !Number.isSafeInteger(source.version) || source.version < 1) {
           if (!source?.sources?.length) continue;
           const memory = part('section', 'source-preview-memory');
-          memory.append(part('h3', 'source-preview-memory-title', source.title || 'Curated Memory'));
+          memory.append(part('h3', 'source-preview-memory-title', source.title || interfaceText('agent.curatedMemory')));
           if (source.text) excerpt(memory, source.text);
           appendSources(memory, source.sources);
           parent.append(memory);
           continue;
         }
         const entry = part('section', 'source-preview-entry');
-        const name = source.coordinate === 'derived_transcript' ? 'Derived transcript'
-          : source.purpose === 'attachment' ? 'Attachment record' : 'Original';
+        const name = source.coordinate === 'derived_transcript' ? interfaceText('capture.derivedTranscript')
+          : source.purpose === 'attachment' ? interfaceText('cite.attachmentRecord') : interfaceText('record.sourceOriginal');
         const summary = part('div', 'source-preview-meta');
         summary.innerHTML = icon(source.coordinate === 'derived_transcript' ? 'annotation' : 'file', 15);
         summary.append(part('span', 'source-preview-kind', name + ' · v' + source.version));
@@ -165,13 +165,13 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
           } else {
             const file = part('p', 'source-preview-attachment-name');
             file.innerHTML = icon('paperclip', 14);
-            file.append(part('span', '', asset.filename || 'Original attachment'));
+            file.append(part('span', '', asset.filename || interfaceText('notes.originalAttachment')));
             entry.append(file);
           }
         }
-        const open = part('button', 'source-preview-open', source.coordinate === 'derived_transcript' ? 'Open transcript' : 'Open original');
+        const open = part('button', 'source-preview-open', source.coordinate === 'derived_transcript' ? interfaceText('cite.openTranscript') : interfaceText('library.openOriginal'));
         open.type = 'button';
-        open.setAttribute('aria-label', name + ' · version ' + source.version);
+        open.setAttribute('aria-label', interfaceText('cite.ariaLabel', { name, version: source.version }));
         open.dataset.sourceRecord = source.record_id;
         open.dataset.sourceVersion = String(source.version);
         open.insertAdjacentHTML('beforeend', icon('right', 12));
@@ -209,22 +209,22 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     const token = ++sequence;
     const panel = part('section', group ? 'source-preview-panel' : 'card-citation-preview');
     do { panel.id = `card-citation-preview-${++createCardCitations.counter}`; } while (doc.getElementById(panel.id));
-    panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', group?.heading || 'Cited card');
+    panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', group?.heading || interfaceText('cite.citedCard'));
     const value = current = { anchor, source, group, pinned, owner, panel, controller: new AbortController() };
     if (group) { showGroup(value); return; }
     const header = part('header', 'card-citation-preview-heading');
     const ref = normalizeCitation(source);
     const transcript = ref.coordinate === 'derived_transcript';
-    header.append(part('span', 'card-citation-layer', `${transcript ? 'Derived transcript' : 'Original note'} · v${ref.version}`));
+    header.append(part('span', 'card-citation-layer', `${transcript ? interfaceText('capture.derivedTranscript') : interfaceText('chat.anchor')} · v${ref.version}`));
     if (ref.captured_at) {
       const time = part('time', 'card-citation-date', new Date(ref.captured_at).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
       time.dateTime = ref.captured_at; header.append(time);
     }
     const body = part('div', 'card-citation-preview-body');
-    const status = part('p', 'card-citation-preview-status', 'Loading this card…'); status.setAttribute('role', 'status');
+    const status = part('p', 'card-citation-preview-status', interfaceText('cite.loadingCard')); status.setAttribute('role', 'status');
     body.append(status); panel.append(header, body);
     const footer = part('footer', 'card-citation-preview-footer');
-    const open = part('button', 'card-citation-open', 'Open cited version'); open.type = 'button';
+    const open = part('button', 'card-citation-open', interfaceText('cite.openCitedVersion')); open.type = 'button';
     open.insertAdjacentHTML('beforeend', icon('right', 12)); footer.append(open); panel.append(footer);
     open.addEventListener('click', () => { if (valid(value)) { close({ focus: true }); void onOpenSource(source,anchor); } });
     mount(value);
@@ -233,15 +233,15 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
       const result = await loadSource(source, { signal: value.controller.signal });
       if (sequence !== token || !valid(value)) return;
       const returned = normalizeCitation(result?.ref);
-      if (!returned || citationKey(returned) !== citationKey(source) || (source.source_hash && returned.source_hash !== source.source_hash) || typeof result.text !== 'string') throw new Error('This cited version could not be verified.');
+      if (!returned || citationKey(returned) !== citationKey(source) || (source.source_hash && returned.source_hash !== source.source_hash) || typeof result.text !== 'string') throw new Error(interfaceText('cite.versionUnverified'));
       const points = Array.from(result.text), shortened = points.length > 4000;
-      body.replaceChildren(part('p', 'card-citation-preview-text', points.slice(0, 4000).join('') || 'This source has no text.'));
-      if (result.text_truncated || shortened) footer.prepend(part('span', 'card-citation-preview-limit', 'Excerpt'));
+      body.replaceChildren(part('p', 'card-citation-preview-text', points.slice(0, 4000).join('') || interfaceText('cite.noText')));
+      if (result.text_truncated || shortened) footer.prepend(part('span', 'card-citation-preview-limit', interfaceText('cite.excerpt')));
       position(value);
     } catch (error) {
       if (sequence !== token || !valid(value) || value.controller.signal.aborted) return;
       // Source responses may contain private diagnostic details; keep UI errors bounded.
-      status.textContent = 'This cited card is unavailable. Open the source to check its saved version.';
+      status.textContent = interfaceText('cite.unavailable');
       panel.dataset.unavailable = 'true'; position(value);
     }
   }
