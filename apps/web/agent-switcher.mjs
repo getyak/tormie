@@ -1,5 +1,8 @@
 import {agentPortrait} from './agent-identity.mjs';
 import {icon} from './desktop-icons.mjs';
+import {activeTranslator} from './interface-language.mjs';
+
+function tr(key,args={}){return activeTranslator()(key,args);}
 
 function el(tag,cls,text){
   const item=document.createElement(tag);
@@ -27,9 +30,9 @@ export function responderRows(contacts,selected,cloud=true,continuous=true){
   const seen=new Map();
   return rows.map(agent=>{
     const local=agent.location==='mac',ready=available(agent)&&(agent.status!=='busy'||continuous);
-    const source=local?agent.host_name||'Mac':'Cloud';
+    const source=local?agent.host_name||'Mac':tr('switcher.cloud');
     const kind={codex:'Codex',pi:'Pi',claude:'Claude Code'}[agent.kind];
-    const state=!local&&!cloud?'Replies unavailable':!ready?(agent.status==='paused'?'Paused':'Offline'):agent.status==='busy'?'Busy':'';
+    const state=!local&&!cloud?tr('switcher.repliesUnavailable'):!ready?(agent.status==='paused'?tr('agent.groupsPaused'):tr('ios.deviceStatusOffline')):agent.status==='busy'?tr('agent.busy'):'';
     const detail=[source,kind&&kind!==agent.name?kind:'',state].filter(Boolean).join(' · ');
     const key=normalize(agent.name)+'/'+normalize(detail);
     const count=(seen.get(key)||0)+1;seen.set(key,count);
@@ -43,12 +46,12 @@ export function agentSwitcher({root,bridge,current,select,manage,refresh,report}
   const trigger=action('',()=>{},'conversation-responder asw-trigger');
   const menu=el('section','asw-menu');
   menu.popover='auto';menu.id='agent-'+crypto.randomUUID();
-  menu.setAttribute('aria-label','Choose Agent');
+  menu.setAttribute('aria-label',tr('chat.chooseAgent'));
   trigger.setAttribute('aria-controls',menu.id);
   trigger.setAttribute('aria-expanded','false');
   trigger.popoverTargetElement=menu;
   const dialog=el('dialog','asw-dialog');
-  dialog.setAttribute('aria-label','Connect Agent');
+  dialog.setAttribute('aria-label',tr('switcher.connectAgent'));
   root.append(menu,dialog);
   let rows=[],selected,session=null,generation=0,poll,opening=false;
   const active=token=>current()&&generation===token&&dialog.open;
@@ -68,10 +71,10 @@ export function agentSwitcher({root,bridge,current,select,manage,refresh,report}
   function heading(label,back=false){
     const header=el('header');
     if(back){
-      const previous=action('',showCatalog);previous.append(glyph('left'));previous.setAttribute('aria-label','Back to Agents');header.append(previous);
+      const previous=action('',showCatalog);previous.append(glyph('left'));previous.setAttribute('aria-label',tr('switcher.backToAgents'));header.append(previous);
     }
     const exit=action('',close);
-    exit.append(glyph('close'));exit.setAttribute('aria-label','Close');
+    exit.append(glyph('close'));exit.setAttribute('aria-label',tr('notes.close'));
     header.append(el('strong','',label),exit);dialog.append(header);
   }
   function place(){
@@ -98,7 +101,7 @@ export function agentSwitcher({root,bridge,current,select,manage,refresh,report}
       for(const agent of agents.filter(agent=>agent.installed)){
         const item=action('',()=>showCatalog(agent.id),'asw-row asw-direct');
         const copy=el('span','asw-copy');
-        copy.append(el('span','',agent.name),el('small','','This Mac · New ACP chat'));
+        copy.append(el('span','',agent.name),el('small','',tr('switcher.thisMacNew')));
         item.append(portrait({...agent,kind:agent.id.split('-')[0]}),copy);
         insertion.before(item);
       }
@@ -116,13 +119,13 @@ export function agentSwitcher({root,bridge,current,select,manage,refresh,report}
   };
   function render(){
     const extra=el('details'),other=rows.filter(row=>row.secondary);
-    extra.append(el('summary','','Other Agents ('+other.length+')'));
+    extra.append(el('summary','',tr('switcher.otherAgents',{count:other.length})));
     const check=action('',async()=>{
       check.disabled=true;
       try{await refresh();await updateShortcuts();}catch(error){report(error.message,true);}finally{check.disabled=false;}
     });
-    check.append(glyph('refresh',14));check.title='Refresh Agents';check.setAttribute('aria-label',check.title);
-    const header=el('header');header.append(el('strong','','Agents'),check);menu.replaceChildren(header);
+    check.append(glyph('refresh',14));check.title=tr('switcher.refreshAgents');check.setAttribute('aria-label',check.title);
+    const header=el('header');header.append(el('strong','',tr('nav.agent')),check);menu.setAttribute('aria-label',tr('chat.chooseAgent'));menu.replaceChildren(header);
     for(const {agent,detail,secondary,ready} of rows){
       const item=action('',async()=>{
         if(!current()||!ready)return;
@@ -139,7 +142,7 @@ export function agentSwitcher({root,bridge,current,select,manage,refresh,report}
       (secondary?extra:menu).append(item);
     }
     if(other.length)menu.append(extra);
-    const connect=action('Connect Agent',showCatalog,'asw-add');
+    const connect=action(tr('switcher.connectAgent'),showCatalog,'asw-add');
     connect.prepend(glyph('plus'));menu.append(connect);
   }
   function update(agents,id,cloud,continuous){
@@ -147,20 +150,20 @@ export function agentSwitcher({root,bridge,current,select,manage,refresh,report}
     if(selected===id&&JSON.stringify(next)===JSON.stringify(rows))return;
     selected=id;rows=next;
     const row=rows.find(row=>row.agent.id===id);
-    trigger.textContent=row?.agent.name||'Choose Agent';
-    trigger.title=row?row.agent.name+' · '+row.detail:'Choose Agent';
-    trigger.setAttribute('aria-label','Choose Agent, '+trigger.title);
+    trigger.textContent=row?.agent.name||tr('chat.chooseAgent');
+    trigger.title=row?row.agent.name+' · '+row.detail:tr('chat.chooseAgent');
+    trigger.setAttribute('aria-label',tr('switcher.chooseAgentLabel',{title:trigger.title}));
     render();place();
   }
   async function showCatalog(shortcut){
     if(!current())return;
     if(menu.matches(':popover-open'))menu.hidePopover();
-    reset();heading('Connect Agent');dialog.setAttribute('aria-label','Connect Agent');
+    reset();heading(tr('switcher.connectAgent'));dialog.setAttribute('aria-label',tr('switcher.connectAgent'));
     const token=generation;
-    const body=el('section','asw-body'),status=el('p','asw-status','Checking this Mac…');
+    const body=el('section','asw-body'),status=el('p','asw-status',tr('switcher.checkingThisMac'));
     status.setAttribute('role','status');
     const list=el('div','asw-list');
-    body.append(el('p','','Start a temporary chat on this Mac. Tormie won’t include your notes or chat history.'),list,status);
+    body.append(el('p','',tr('switcher.temporaryChatHint')),list,status);
     dialog.append(body);
     if(!dialog.open)dialog.showModal();
     if(!active(token))return;
@@ -169,14 +172,14 @@ export function agentSwitcher({root,bridge,current,select,manage,refresh,report}
       opening=true;
       const controls=list.querySelectorAll('button:enabled');
       for(const button of controls)button.disabled=true;
-      status.textContent=operation==='install'?'Installing the adapter…':'Connecting to the Agent…';
+      status.textContent=operation==='install'?tr('switcher.installingAdapter'):tr('switcher.connectingAgent');
       try{
         const result=await bridge.authorize(operation,id);
         if(!active(token)){void closeSession(result?.key);return;}
         if(!result||result.cancelled){await showCatalog();return;}
         if(result.error)throw Error(result.error);
         if(operation==='install'){await showCatalog();return;}
-        if(!result.key)throw Error('The Agent did not start. Check its installation.');
+        if(!result.key)throw Error(tr('switcher.agentDidNotStart'));
         startChat(result);
       }catch(error){if(active(token)){status.textContent=error.message;}}
       finally{if(active(token)){opening=false;for(const button of controls)button.disabled=false;}}
@@ -192,18 +195,18 @@ export function agentSwitcher({root,bridge,current,select,manage,refresh,report}
       if(opening)return;
       const focused=[...list.querySelectorAll('button')].indexOf(document.activeElement);
       list.replaceChildren();
-      status.textContent=canInstall?'':'Install Node.js with npm to add registry adapters.';
+      status.textContent=canInstall?'':tr('switcher.installNode');
       for(const agent of agents){
         const kind=agent.id.split('-')[0];
-        add({...agent,kind},agent.installed?'Installed · ACP':'ACP Registry · '+agent.version,
-          agent.installed?'Connect':agent.installing?'Installing…':'Install',()=>connect(agent.id,agent.installed?'open':'install'));
+        add({...agent,kind},agent.installed?tr('switcher.installedAcp'):tr('switcher.registryVersion',{version:agent.version}),
+          agent.installed?tr('ios.appsConnect'):agent.installing?tr('switcher.installing'):tr('switcher.install'),()=>connect(agent.id,agent.installed?'open':'install'));
         if(agent.error)status.textContent=agent.name+' · '+agent.error;
         if(!agent.installed&&(!canInstall||agent.installing))list.lastChild.lastChild.disabled=true;
       }
-      add({name:'Other Agent'},'Choose an ACP executable','Choose…',()=>connect('custom','open'));
+      add({name:tr('switcher.otherAgent')},tr('switcher.chooseExecutable'),tr('switcher.choose'),()=>connect('custom','open'));
       if(focused>=0)list.querySelectorAll('button')[focused]?.focus();
       if(agents.some(agent=>agent.installing)){
-        status.textContent='Installing in the background. You can close this window.';
+        status.textContent=tr('switcher.installingBackground');
         poll=setTimeout(checkProgress,2500);
       }
     }
@@ -214,28 +217,28 @@ export function agentSwitcher({root,bridge,current,select,manage,refresh,report}
     if(active(token)&&typeof shortcut==='string')await connect(shortcut,'open');
     if(!active(token))return;
     const footer=el('footer');
-    if(manage)footer.append(action('Manage Mac Agents',()=>{close();void manage();}));
-    footer.append(action('Check again',showCatalog));body.append(footer);
+    if(manage)footer.append(action(tr('switcher.manageMacAgents'),()=>{close();void manage();}));
+    footer.append(action(tr('switcher.checkAgain'),showCatalog));body.append(footer);
   }
   function startChat({key,name}){
     reset();session=key;
     const token=generation;
     dialog.classList.add('asw-chat');heading(name,true);
-    dialog.setAttribute('aria-label',name+' chat');
-    const badge=el('small','asw-connected','Temporary chat');
-    badge.title='Connected · Closing this window ends the chat';
+    dialog.setAttribute('aria-label',tr('switcher.chatWith',{name}));
+    const badge=el('small','asw-connected',tr('switcher.temporaryChat'));
+    badge.title=tr('switcher.connectedHint');
     dialog.querySelector('header strong').after(badge);
     const log=el('div','asw-log'),status=el('small','asw-status');
     status.setAttribute('role','status');log.setAttribute('role','log');
     const empty=el('div','asw-empty');
-    empty.append(glyph('laptop',24),el('strong','',name),el('small','','New chat · No notes attached'));
+    empty.append(glyph('laptop',24),el('strong','',name),el('small','',tr('switcher.newChatNoNotes')));
     log.append(empty);
     const form=el('form'),input=el('textarea');
-    input.placeholder='Message '+name;input.setAttribute('aria-label',input.placeholder);input.maxLength=32000;input.rows=2;
+    input.placeholder=tr('ios.chatTo',{name});input.setAttribute('aria-label',input.placeholder);input.maxLength=32000;input.rows=2;
     const submit=el('button');submit.type='submit';submit.disabled=true;
     let running=false;
     function paint(){
-      const label=running?'Stop and end session':'Send';
+      const label=running?tr('switcher.stopAndEnd'):tr('chat.send');
       submit.title=label;submit.setAttribute('aria-label',label);
       submit.replaceChildren(glyph(running?'stop':'upArrow',18));submit.disabled=!running&&!input.value.trim();
     }
@@ -246,17 +249,17 @@ export function agentSwitcher({root,bridge,current,select,manage,refresh,report}
     function ended(reason){
       clearTimeout(poll);badge.remove();status.textContent=reason;
       void closeSession(session);session=null;
-      form.replaceChildren(action('Back to Agents',showCatalog));
+      form.replaceChildren(action(tr('switcher.backToAgents'),showCatalog));
     }
     form.onsubmit=event=>{
       event.preventDefault();
-      if(running){ended('Stopped. This session has ended.');return;}
+      if(running){ended(tr('switcher.sessionEnded'));return;}
       if(!input.value.trim()||!active(token))return;
       const message=input.value;input.value='';input.disabled=true;running=true;paint();
       empty.remove();
       const reply=el('p','asw-answer');
       log.append(el('p','asw-question',message),reply);log.scrollTop=log.scrollHeight;
-      status.textContent='Waiting for '+name+'…';
+      status.textContent=tr('switcher.waitingFor',{name});
       async function receive(operation){
         if(!active(token)||session!==key)return;
         try{
@@ -269,7 +272,7 @@ export function agentSwitcher({root,bridge,current,select,manage,refresh,report}
           if(result.state==='closed'){ended(result.error);return;}
           if(result.state==='complete'){
             running=false;input.disabled=false;paint();input.focus();
-            if(result.denied)log.append(el('small','','A tool request was declined. This chat only supports text.'));
+            if(result.denied)log.append(el('small','',tr('switcher.toolDeclined')));
             if(follow)log.scrollTop=log.scrollHeight;
           }else poll=setTimeout(()=>receive('read'),180);
         }catch(error){if(active(token)&&session===key)ended(error.message);}
