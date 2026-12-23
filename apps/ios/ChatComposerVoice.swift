@@ -12,6 +12,7 @@ import Observation
   var cancelArmed = false
   var progress = VoiceGestureProgress()
   var notice: String?
+  var language: InterfaceLanguage = .english
   private(set) var sentRevision = 0
   @ObservationIgnored private var handoff: ChatVoiceHandoff?
   @ObservationIgnored private var startTask: Task<Void, Never>?
@@ -52,8 +53,8 @@ import Observation
   }
   private var retainedNotice: String {
     capture.savedURL != nil
-      ? "Recording kept on this device. Tap Saved recording to review it."
-      : "Check Voice in the + menu for saved recordings."
+      ? language.text(.iosRecKeptOnDevice)
+      : language.text(.iosRecCheckSavedMenu)
   }
   func finish(_ store: WorkspaceStore) {
     guard active, !finishing else { return }
@@ -80,7 +81,7 @@ import Observation
           duration: duration, transcribe: transcribe && transcript == nil, transcript: transcript)
       case .noWords:
         capture.skipEmptyRecording(draft)
-        notice = FinishedVoiceRecording.discardedNotice
+        notice = language.text(.iosRecSkipped)
         handoff = nil; active = false; finishing = false
         return
       case .needsReview:
@@ -90,7 +91,7 @@ import Observation
       handoff = nil; active = false; finishing = false
       switch result {
       case .sent: notice = nil; sentRevision &+= 1
-      case .attached: notice = "Recording attached. Send when you’re ready."
+      case .attached: notice = language.text(.iosRecAttached)
       case .retained: notice = retainedNotice
       }
     }
@@ -130,7 +131,7 @@ import Observation
         }
         guard !Task.isCancelled, card.visible, store.currentDiscussion(card), capture.selectedID == id else { return }
         guard let words, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-          notice = "Recording saved on this device. No transcript was added."
+          notice = language.text(.iosRecSavedNoTranscript)
           return
         }
         card.draft += (card.draft.isEmpty ? "" : " ") + words

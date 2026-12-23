@@ -4363,6 +4363,49 @@ enum InterfaceMessage: CaseIterable {
   case iosToolStatusDeclined
   case iosToolStatusFailed
   case iosToolStatusUncertain
+  case iosRecListFailed
+  case iosRecSignInRequired
+  case iosRecAlreadyActive
+  case iosRecMicOff
+  case iosRecStartFailed
+  case iosRecInterrupted
+  case iosRecStoppedStateFailed
+  case iosRecCancelFailed
+  case iosRecEmptyClearFailed
+  case iosRecCaptionsUnavailable
+  case iosRecSaveIncomplete
+  case iosRecDoubaoPaused
+  case iosRecKeptOnDevice
+  case iosRecCheckSavedMenu
+  case iosRecAttached
+  case iosRecSavedNoTranscript
+  case iosRecSkipped
+  case iosErrSyncCursor
+  case iosErrServer
+  case iosErrResponse
+  case iosErrSession
+  case iosErrStorage
+  case iosErrSecureStorage
+  case iosErrProvider
+  case iosSysRecMicrophone
+  case iosSysRecActivity
+  case iosSysRecBusy
+  case iosSysRecInactive
+  case iosSysRecFailed
+  case iosSysRecAttached
+  case iosSysRecKept
+  case iosSysRecStillHere
+  case iosSysRecDiscarded
+  case iosSysRecDiscardFailed
+  case iosSysRecListFailed
+  case iosSysRecInterruptedAudio
+  case iosSysRecMicDisconnected
+  case iosSysRecAudioReset
+  case iosSysRecStopped
+  case iosSysRecOneHour
+  case iosSysRecActivityEnded
+  case iosSysRecAccount
+  case iosRecCheckFailed
 
   var values: [String] {
     switch self {
@@ -8729,6 +8772,49 @@ enum InterfaceMessage: CaseIterable {
     case .iosToolStatusDeclined: return ["Declined · no tool was run","已拒绝 · 未运行工具","已拒絕 · 未執行工具","拒否済み · ツールは実行されませんでした"]
     case .iosToolStatusFailed: return ["Tool failed","工具运行失败","工具執行失敗","ツールが失敗しました"]
     case .iosToolStatusUncertain: return ["Outcome unconfirmed · check the external service before trying again","结果未确认 · 重试前请检查外部服务","結果未確認 · 重試前請檢查外部服務","結果未確認 · 再試行する前に外部サービスを確認してください"]
+    case .iosRecListFailed: return ["Saved recordings could not be listed. Their files remain on this device.","无法列出已保存的录音，文件仍保留在本机。","無法列出已儲存的錄音，檔案仍保留在本機。","保存済みの録音を一覧できませんでした。ファイルはこの端末に残っています。"]
+    case .iosRecSignInRequired: return ["Sign in before recording so the original stays with your account.","请先登录再录音，这样原录音会跟随你的账号保存。","請先登入再錄音，這樣原錄音會跟隨你的帳號儲存。","録音する前にサインインすると、元の録音がアカウントに保存されます。"]
+    case .iosRecAlreadyActive: return ["A recording is already active. Finish it before starting another.","已有录音正在进行，请先结束再开始新的录音。","已有錄音正在進行，請先結束再開始新的錄音。","録音が進行中です。終了してから新しく開始してください。"]
+    case .iosRecMicOff: return ["Microphone access is off. Enable it in Settings, or write a record.","麦克风权限已关闭。请在设置中开启，或改为写一条笔记。","麥克風權限已關閉。請在設定中開啟，或改為寫一則筆記。","マイクへのアクセスがオフです。設定で有効にするか、メモを書いてください。"]
+    case .iosRecStartFailed: return ["Recording did not start. Existing originals remain available below.","录音未能开始，已有原录音仍可在下方查看。","錄音未能開始，已有原錄音仍可在下方檢視。","録音を開始できませんでした。既存の元データは下に残っています。"]
+    case .iosRecInterrupted: return ["Recording was interrupted. The audio captured so far remains on this device.","录音被中断，已录到的音频仍保留在本机。","錄音被中斷，已錄到的音訊仍保留在本機。","録音が中断されました。ここまで録れた音声はこの端末に残っています。"]
+    case .iosRecStoppedStateFailed: return ["Recording stopped, but its recovery state could not be updated. Existing audio has not been removed.","录音已停止，但恢复状态未能更新。已有音频未被移除。","錄音已停止，但復原狀態未能更新。已有音訊未被移除。","録音は停止しましたが、復旧状態を更新できませんでした。既存の音声は削除されていません。"]
+    case .iosRecCancelFailed: return ["Cancel didn’t finish. Your original is still available in saved recordings.","取消未完成，你的原录音仍可在已保存的录音中找到。","取消未完成，你的原錄音仍可在已儲存的錄音中找到。","キャンセルが完了しませんでした。元の録音は保存済みの録音に残っています。"]
+    case .iosRecEmptyClearFailed: return ["The empty recording couldn’t be cleared. It remains on this device.","空录音未能清除，仍保留在本机。","空錄音未能清除，仍保留在本機。","空の録音を消去できませんでした。この端末に残っています。"]
+    case .iosRecCaptionsUnavailable: return ["Live captions are unavailable. Audio is still recording.","实时字幕暂不可用，录音仍在继续。","即時字幕暫不可用，錄音仍在繼續。","ライブ字幕を利用できません。録音は続いています。"]
+    case .iosRecSaveIncomplete: return ["Recording couldn’t be saved fully. Stop to review the audio kept on this device.","录音未能完整保存，请停止并查看保留在本机的音频。","錄音未能完整儲存，請停止並檢視保留在本機的音訊。","録音を完全には保存できませんでした。停止してこの端末に残っている音声を確認してください。"]
+    case .iosRecDoubaoPaused: return ["Doubao paused. Audio is still recording.","豆包已暂停，录音仍在继续。","豆包已暫停，錄音仍在繼續。","Doubao が一時停止しました。録音は続いています。"]
+    case .iosRecKeptOnDevice: return ["Recording kept on this device. Tap Saved recording to review it.","录音已保留在本机，点按“已保存的录音”查看。","錄音已保留在本機，點按「已儲存的錄音」檢視。","録音はこの端末に保存されました。「保存した録音」をタップして確認してください。"]
+    case .iosRecCheckSavedMenu: return ["Check Voice in the + menu for saved recordings.","请在 + 菜单的“语音”中查看已保存的录音。","請在 + 選單的「語音」中檢視已儲存的錄音。","保存済みの録音は + メニューの「音声」で確認できます。"]
+    case .iosRecAttached: return ["Recording attached. Send when you’re ready.","录音已添加，准备好后发送。","錄音已加入，準備好後傳送。","録音を添付しました。準備ができたら送信してください。"]
+    case .iosRecSavedNoTranscript: return ["Recording saved on this device. No transcript was added.","录音已保存在本机，未添加转写文字。","錄音已儲存在本機，未加入轉錄文字。","録音をこの端末に保存しました。文字起こしは追加されていません。"]
+    case .iosRecSkipped: return ["No speech captured. Recording skipped.","没有录到语音，已跳过这段录音。","沒有錄到語音，已略過這段錄音。","音声が検出されませんでした。録音をスキップしました。"]
+    case .iosErrSyncCursor: return ["Sync stopped because the service did not advance its cursor. Your saved records remain here; try again.","同步已停止，因为服务没有推进同步位置。已保存的记录仍在这里，请重试。","同步已停止，因為服務沒有推進同步位置。已儲存的記錄仍在這裡，請重試。","サービスが同期位置を進めなかったため、同期を停止しました。保存済みの記録はここに残っています。再試行してください。"]
+    case .iosErrServer: return ["Enter an HTTPS service address, or a local development address.","请输入 HTTPS 服务地址，或本地开发地址。","請輸入 HTTPS 服務位址，或本機開發位址。","HTTPS のサービスアドレス、またはローカル開発用アドレスを入力してください。"]
+    case .iosErrResponse: return ["The service returned an unreadable response. Try again.","服务返回了无法读取的响应，请重试。","服務回傳了無法讀取的回應，請重試。","サービスから読み取れない応答が返りました。もう一度お試しください。"]
+    case .iosErrSession: return ["Your session expired. Sign in again; your pending records remain on this device.","登录已过期，请重新登录；待处理的记录仍保留在本机。","登入已過期，請重新登入；待處理的記錄仍保留在本機。","セッションの有効期限が切れました。再度サインインしてください。保留中の記録はこの端末に残っています。"]
+    case .iosErrStorage: return ["This device could not save the record. Keep your draft and try again.","本机无法保存这条记录，请保留草稿后重试。","本機無法儲存這筆記錄，請保留草稿後再試一次。","この端末に記録を保存できませんでした。下書きを残して再試行してください。"]
+    case .iosErrSecureStorage: return ["Secure sign-in storage is unavailable ({status}). Your session has not been saved.","安全登录存储不可用（{status}），你的登录会话尚未保存。","安全登入儲存不可用（{status}），你的登入工作階段尚未儲存。","安全なサインイン情報の保存領域が利用できません（{status}）。セッションは保存されていません。"]
+    case .iosErrProvider: return ["This sign-in provider is not configured on the service yet.","此服务尚未配置该登录方式。","此服務尚未設定此登入方式。","このサインイン方法はサービスにまだ設定されていません。"]
+    case .iosSysRecMicrophone: return ["Open Tormie to allow microphone access, then start recording again.","请打开 Tormie 允许麦克风访问，然后重新开始录音。","請開啟 Tormie 允許麥克風存取，然後重新開始錄音。","Tormie を開いてマイクへのアクセスを許可し、もう一度録音を開始してください。"]
+    case .iosSysRecActivity: return ["Live Activities are off or unavailable. Open Tormie to use its foreground recorder.","实时活动已关闭或不可用，请打开 Tormie 使用前台录音。","即時動態已關閉或不可用，請開啟 Tormie 使用前景錄音。","ライブアクティビティがオフか利用できません。Tormie を開いて前面の録音機能を使用してください。"]
+    case .iosSysRecBusy: return ["A recording is already active. Open Tormie to continue it.","已有录音正在进行，请打开 Tormie 继续。","已有錄音正在進行，請開啟 Tormie 繼續。","録音がすでに進行中です。Tormie を開いて続けてください。"]
+    case .iosSysRecInactive: return ["This recording is no longer active. Open Tormie to check saved originals.","这段录音已不再进行，请打开 Tormie 查看已保存的原录音。","這段錄音已不再進行，請開啟 Tormie 檢視已儲存的原錄音。","この録音はすでに終了しています。Tormie を開いて保存済みの元データを確認してください。"]
+    case .iosSysRecFailed: return ["Recording did not start. Existing originals remain on this device.","录音未能开始，已有原录音仍保留在本机。","錄音未能開始，已有原錄音仍保留在本機。","録音を開始できませんでした。既存の元データはこの端末に残っています。"]
+    case .iosSysRecAttached: return ["Attached to your draft.","已附加到你的草稿。","已附加到你的草稿。","下書きに添付しました。"]
+    case .iosSysRecKept: return ["The original is kept on this device. Open saved recordings to retry.","原录音保留在本机，请打开已保存的录音重试。","原錄音保留在本機，請開啟已儲存的錄音重試。","元の録音はこの端末に残っています。保存済みの録音を開いて再試行してください。"]
+    case .iosSysRecStillHere: return ["The recording is still on this device. Try saving again.","录音仍保留在本机，请重新尝试保存。","錄音仍保留在本機，請重新嘗試儲存。","録音はまだこの端末に残っています。もう一度保存してください。"]
+    case .iosSysRecDiscarded: return ["Recording discarded.","录音已丢弃。","錄音已捨棄。","録音を破棄しました。"]
+    case .iosSysRecDiscardFailed: return ["The recording couldn’t be discarded. Try again from Saved recordings.","无法丢弃录音，请从已保存的录音中重试。","無法捨棄錄音，請從已儲存的錄音中重試。","録音を破棄できませんでした。保存済みの録音から再試行してください。"]
+    case .iosSysRecListFailed: return ["Saved recordings could not be listed. Their originals have not been removed.","无法列出已保存的录音，原录音未被移除。","無法列出已儲存的錄音，原錄音未被移除。","保存済みの録音を一覧できませんでした。元データは削除されていません。"]
+    case .iosSysRecInterruptedAudio: return ["Recording stopped by an audio interruption. Your original is kept on this device.","录音因音频中断而停止，原录音仍保留在本机。","錄音因音訊中斷而停止，原錄音仍保留在本機。","音声の割り込みにより録音が停止しました。元の録音はこの端末に残っています。"]
+    case .iosSysRecMicDisconnected: return ["The microphone disconnected. Your original is kept on this device.","麦克风已断开连接，原录音仍保留在本机。","麥克風已中斷連線，原錄音仍保留在本機。","マイクが切断されました。元の録音はこの端末に残っています。"]
+    case .iosSysRecAudioReset: return ["Audio was reset. Your original is kept on this device.","音频已重置，原录音仍保留在本机。","音訊已重設，原錄音仍保留在本機。","音声がリセットされました。元の録音はこの端末に残っています。"]
+    case .iosSysRecStopped: return ["Recording stopped. The audio captured so far is on this device.","录音已停止，已录到的音频保留在本机。","錄音已停止，已錄到的音訊保留在本機。","録音が停止しました。ここまで録れた音声はこの端末に残っています。"]
+    case .iosSysRecOneHour: return ["Recording reached its one-hour limit. The original is kept on this device.","录音已达一小时上限，原录音仍保留在本机。","錄音已達一小時上限，原錄音仍保留在本機。","録音が 1 時間の上限に達しました。元の録音はこの端末に残っています。"]
+    case .iosSysRecActivityEnded: return ["Recording stopped because its Live Activity ended. The original is kept on this device.","实时活动已结束，录音随之停止，原录音仍保留在本机。","即時動態已結束，錄音隨之停止，原錄音仍保留在本機。","ライブアクティビティが終了したため録音が停止しました。元の録音はこの端末に残っています。"]
+    case .iosSysRecAccount: return ["Open Tormie to continue under your current account. The original is kept on this device.","请打开 Tormie 以当前账号继续，原录音仍保留在本机。","請開啟 Tormie 以目前帳號繼續，原錄音仍保留在本機。","現在のアカウントで続けるには Tormie を開いてください。元の録音はこの端末に残っています。"]
+    case .iosRecCheckFailed: return ["Speech couldn’t be checked. The original is saved on this device.","语音未能核对，原录音已保存在本机。","語音未能核對，原錄音已儲存在本機。","音声を確認できませんでした。元の録音はこの端末に保存されています。"]
     }
   }
 }

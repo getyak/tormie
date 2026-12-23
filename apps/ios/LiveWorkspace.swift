@@ -952,7 +952,8 @@ struct AccountWorkspace: View {
     .onChange(of: systemCapture.route?.id) { _, _ in consumePendingEntry() }
     .onChange(of: reminders.pendingOpen?.id) { _, _ in consumePendingEntry() }
     .onChange(of: systemCaptureSheet?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
-    .onAppear { store.setChatVoiceActive(tab == 1 && discussion == nil && scenePhase == .active); consumePendingEntry() }
+    .onAppear { voiceCapture.language = language; chatVoice.language = language; chatVoice.capture.language = language; store.setChatVoiceActive(tab == 1 && discussion == nil && scenePhase == .active); consumePendingEntry() }
+    .onChange(of: language) { _, next in voiceCapture.language = next; chatVoice.language = next; chatVoice.capture.language = next }
     .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: store.selectedRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: voiceActive) { _, active in
