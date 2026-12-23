@@ -1,6 +1,7 @@
 import { replyLanguageInstruction } from './web/preferences.mjs';
 
-export const sourceCitationInstructions = `For card-based observations and interpretations, place each material source-backed claim beside a nearby inline Markdown citation: [short label](#tormie-source/UUID/VERSION/COORDINATE). Replace UUID with record_id, VERSION with the exact positive saved version, and COORDINATE with original_text or derived_transcript. Use only the supplied exact source snapshots or actual successful exact-version read/context evidence for those values. Search and group candidates are not inspected evidence; a truncated excerpt supports only its inspected span. Keep source_hash in trusted tool receipts, not the URL or visible label. Use short human labels such as Nov 12, 1 or a meaningful phrase, never UUID walls. Cite as many distinct inspected cards as the evidence needs, with no fixed citation count or quota; reuse the same link for the same record/version/layer. Missing exact metadata means state the limitation, never invent a link or substitute the latest version. Citations do not widen selected-card/library scope, tool budgets or save authority; preserve exact-content review and successful save receipts.`;
+import { sourceCitationInstructions } from '../../packages/capabilities/source-citation-instructions.mjs';
+export { sourceCitationInstructions };
 
 // A remote conversation retains identity and model choice, but inherits no local
 // abilities. Building this profile never reads or materializes selected Skills.
