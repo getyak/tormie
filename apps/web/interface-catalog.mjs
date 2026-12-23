@@ -4346,5 +4346,21 @@ export default {
   "ios.photosViewAll": ["View all {count} photos", "查看全部 {count} 张照片", "檢視全部 {count} 張照片", "写真 {count} 枚をすべて表示"],
   "ios.photosCount": ["{count} photos", "{count} 张照片", "{count} 張照片", "写真 {count} 枚"],
   "ios.photosShowCompact": ["Show compact thumbnails", "显示紧凑缩略图", "顯示精簡縮圖", "小さなサムネイルで表示"],
-  "ios.photosShowOriginal": ["Show all photos at their original proportions", "按原始比例显示全部照片", "依原始比例顯示全部照片", "すべての写真を元の比率で表示"]
+  "ios.photosShowOriginal": ["Show all photos at their original proportions", "按原始比例显示全部照片", "依原始比例顯示全部照片", "すべての写真を元の比率で表示"],
+  "ios.toolNotesByDate": ["Find notes by date", "按日期找笔记", "依日期找筆記", "日付でノートを探す"],
+  "ios.toolNotesRelated": ["Find related notes", "查找相关笔记", "尋找相關筆記", "関連するノートを探す"],
+  "ios.toolNotesTerms": ["Find matching terms", "查找匹配的词语", "尋找符合的詞語", "一致する用語を探す"],
+  "ios.toolNotesVersions": ["Compare note versions", "比较笔记版本", "比較筆記版本", "ノートのバージョンを比較"],
+  "ios.toolContextBuild": ["Build note context", "整理笔记上下文", "整理筆記脈絡", "ノートの文脈を整理"],
+  "ios.toolGroupsPreview": ["Preview note groups", "预览笔记分组", "預覽筆記分組", "ノートのグループをプレビュー"],
+  "ios.toolNoteEvidence": ["Check note evidence", "核对笔记依据", "核對筆記依據", "ノートの根拠を確認"],
+  "ios.toolStatusPermission": ["Permission needed", "需要授权", "需要授權", "許可が必要"],
+  "ios.toolStatusAllowed": ["Allowed · waiting for service", "已允许 · 等待服务", "已允許 · 等待服務", "許可済み · サービスの応答待ち"],
+  "ios.toolStatusRunning": ["Running on connected service…", "正在连接的服务上运行…", "正在連接的服務上執行…", "接続したサービスで実行中…"],
+  "ios.toolStatusDelegated": ["Waiting for delegated Agent…", "等待委派的智能体…", "等待委派的智慧體…", "委任されたエージェントを待っています…"],
+  "ios.toolStatusExternal": ["External result", "外部结果", "外部結果", "外部の結果"],
+  "ios.toolStatusCancelled": ["Cancelled · no further tool will run", "已取消 · 不会运行后续工具", "已取消 · 不會執行後續工具", "キャンセル済み · これ以上のツールは実行されません"],
+  "ios.toolStatusDeclined": ["Declined · no tool was run", "已拒绝 · 未运行工具", "已拒絕 · 未執行工具", "拒否済み · ツールは実行されませんでした"],
+  "ios.toolStatusFailed": ["Tool failed", "工具运行失败", "工具執行失敗", "ツールが失敗しました"],
+  "ios.toolStatusUncertain": ["Outcome unconfirmed · check the external service before trying again", "结果未确认 · 重试前请检查外部服务", "結果未確認 · 重試前請檢查外部服務", "結果未確認 · 再試行する前に外部サービスを確認してください"]
 };

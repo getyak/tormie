@@ -94,7 +94,31 @@ struct ChatToolCard:View {
  private func localizedTitle(_ raw: String) -> String {
   switch raw {
   case "Search notes": return language.text(.iosSearch)
+  case "Browse notes": return language.text(.pluginsToolList)
   case "Read a note": return language.text(.iosToolReadNote)
+  case "Find notes by date": return language.text(.iosToolNotesByDate)
+  case "Count notes": return language.text(.pluginsToolStats)
+  case "Find related notes": return language.text(.iosToolNotesRelated)
+  case "Find matching terms": return language.text(.iosToolNotesTerms)
+  case "Compare note versions": return language.text(.iosToolNotesVersions)
+  case "Build note context": return language.text(.iosToolContextBuild)
+  case "Preview note groups": return language.text(.iosToolGroupsPreview)
+  case "Check note evidence": return language.text(.iosToolNoteEvidence)
+  default: return raw
+  }
+ }
+ private func localizedToolStatus(_ raw: String) -> String {
+  switch raw {
+  case "Permission needed": return language.text(.iosToolStatusPermission)
+  case "Allowed · waiting for service": return language.text(.iosToolStatusAllowed)
+  case "Running on connected service…": return language.text(.iosToolStatusRunning)
+  case "Waiting for delegated Agent…": return language.text(.iosToolStatusDelegated)
+  case "External result": return language.text(.iosToolStatusExternal)
+  case "Cancelled · no further tool will run": return language.text(.iosToolStatusCancelled)
+  case "Declined · no tool was run": return language.text(.iosToolStatusDeclined)
+  case "Tool failed": return language.text(.iosToolStatusFailed)
+  case "Outcome unconfirmed · check the external service before trying again": return language.text(.iosToolStatusUncertain)
+  case "Status unavailable": return language.text(.chatStatusUnavailable)
   default: return raw
   }
  }
@@ -128,7 +152,7 @@ struct ChatToolCard:View {
      Text(searchedWords).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
       .accessibilityIdentifier("chat-tool-keywords")
     }
-    let status = request.noteReadingTitle != nil && request.status == "complete" ? language.text(.iosToolCompleted) : request.statusLabel
+    let status = request.noteReadingTitle != nil && request.status == "complete" ? language.text(.iosToolCompleted) : localizedToolStatus(request.statusLabel)
     Label("\(request.service) · \(status)", systemImage: request.noteReadingTitle == nil ? "link" : "magnifyingglass")
      .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
      .accessibilityIdentifier("chat-tool-status")
@@ -186,6 +210,21 @@ private struct ChatNoteReviewCard: View {
   private var key: String { runID + ":" + request.id }
   private var text: String { store.submittedNoteReviews[key] ?? store.noteReviewDrafts[key] ?? proposal }
   private var busy: Bool { store.toolDecisionBusy.contains(key) }
+  private func localizedToolStatus(_ raw: String) -> String {
+    switch raw {
+    case "Permission needed": return language.text(.iosToolStatusPermission)
+    case "Allowed · waiting for service": return language.text(.iosToolStatusAllowed)
+    case "Running on connected service…": return language.text(.iosToolStatusRunning)
+    case "Waiting for delegated Agent…": return language.text(.iosToolStatusDelegated)
+    case "External result": return language.text(.iosToolStatusExternal)
+    case "Cancelled · no further tool will run": return language.text(.iosToolStatusCancelled)
+    case "Declined · no tool was run": return language.text(.iosToolStatusDeclined)
+    case "Tool failed": return language.text(.iosToolStatusFailed)
+    case "Outcome unconfirmed · check the external service before trying again": return language.text(.iosToolStatusUncertain)
+    case "Status unavailable": return language.text(.chatStatusUnavailable)
+    default: return raw
+    }
+  }
 
   var body: some View {
     if request.needsApproval {
@@ -249,7 +288,7 @@ private struct ChatNoteReviewCard: View {
           LiveSourceSheet(store: store, source: saved, referencedAssets: [], presentedFromChat: true)
         }
     } else {
-      Text(request.status == "denied" ? language.text(.iosNoteCancelled) : request.statusLabel)
+      Text(request.status == "denied" ? language.text(.iosNoteCancelled) : localizedToolStatus(request.statusLabel))
         .font(.footnote).foregroundStyle(.secondary)
     }
   }
