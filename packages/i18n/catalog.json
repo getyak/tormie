@@ -4430,5 +4430,16 @@
   "ios.spaceErrRefresh": ["This space is open. The Agent list or activity couldn’t refresh. Try again.", "空间已打开，但无法刷新 Agent 列表或活动，请重试。", "空間已開啟，但無法重新整理 Agent 列表或活動，請再試一次。", "スペースは開いています。Agent リストまたはアクティビティを更新できませんでした。再試行してください。"],
   "ios.spaceErrUnreachable": ["The agent space couldn’t be reached. Your local edits stay here. Check the service or try again.", "无法连接智能体空间，本机修改仍保留在这里。请检查服务或重试。", "無法連線智慧體空間，本機修改仍保留在這裡。請檢查服務或再試一次。", "エージェントスペースに接続できませんでした。ローカルの編集はここに残ります。サービスを確認するか再試行してください。"],
   "ios.spaceErrEarlier": ["Earlier messages couldn’t be reached.", "无法获取更早的消息。", "無法取得更早的訊息。", "以前のメッセージを取得できませんでした。"],
-  "ios.spaceErrEarlierRetry": ["Earlier messages couldn’t be reached. Try again.", "无法获取更早的消息，请重试。", "無法取得更早的訊息，請再試一次。", "以前のメッセージを取得できませんでした。もう一度お試しください。"]
+  "ios.spaceErrEarlierRetry": ["Earlier messages couldn’t be reached. Try again.", "无法获取更早的消息，请重试。", "無法取得更早的訊息，請再試一次。", "以前のメッセージを取得できませんでした。もう一度お試しください。"],
+  "ios.noteToolList": ["List notes", "列出笔记", "列出筆記", "ノート一覧"],
+  "ios.noteToolSearch": ["Search notes", "搜索笔记", "搜尋筆記", "ノートを検索"],
+  "ios.noteToolRead": ["Read exact versions", "读取确切版本", "讀取確切版本", "正確なバージョンを読む"],
+  "ios.noteToolOnDate": ["Read by date", "按日期读取", "依日期讀取", "日付で読む"],
+  "ios.noteToolTerms": ["Find literal terms", "查找字面词", "尋找字面詞", "文字どおりの語句を検索"],
+  "ios.noteToolRelated": ["Find related notes", "查找相关笔记", "尋找相關筆記", "関連ノートを検索"],
+  "ios.noteToolGroupsPreview": ["Preview groups", "预览分组", "預覽分組", "グループをプレビュー"],
+  "ios.noteToolContextBuild": ["Prepare sources", "准备来源", "準備來源", "出典を準備"],
+  "ios.noteToolCollectionSave": ["Save reviewed collections", "保存已查看的合集", "儲存已檢視的合集", "確認済みコレクションを保存"],
+  "ios.noteToolEval": ["Calculate with notes", "用笔记计算", "用筆記計算", "ノートで計算"],
+  "ios.noteToolDefault": ["Note tool", "笔记工具", "筆記工具", "ノートツール"]
 }

@@ -4432,6 +4432,17 @@ enum InterfaceMessage: CaseIterable {
   case iosSpaceErrUnreachable
   case iosSpaceErrEarlier
   case iosSpaceErrEarlierRetry
+  case iosNoteToolList
+  case iosNoteToolSearch
+  case iosNoteToolRead
+  case iosNoteToolOnDate
+  case iosNoteToolTerms
+  case iosNoteToolRelated
+  case iosNoteToolGroupsPreview
+  case iosNoteToolContextBuild
+  case iosNoteToolCollectionSave
+  case iosNoteToolEval
+  case iosNoteToolDefault
 
   var values: [String] {
     switch self {
@@ -8867,6 +8878,17 @@ enum InterfaceMessage: CaseIterable {
     case .iosSpaceErrUnreachable: return ["The agent space couldn’t be reached. Your local edits stay here. Check the service or try again.","无法连接智能体空间，本机修改仍保留在这里。请检查服务或重试。","無法連線智慧體空間，本機修改仍保留在這裡。請檢查服務或再試一次。","エージェントスペースに接続できませんでした。ローカルの編集はここに残ります。サービスを確認するか再試行してください。"]
     case .iosSpaceErrEarlier: return ["Earlier messages couldn’t be reached.","无法获取更早的消息。","無法取得更早的訊息。","以前のメッセージを取得できませんでした。"]
     case .iosSpaceErrEarlierRetry: return ["Earlier messages couldn’t be reached. Try again.","无法获取更早的消息，请重试。","無法取得更早的訊息，請再試一次。","以前のメッセージを取得できませんでした。もう一度お試しください。"]
+    case .iosNoteToolList: return ["List notes","列出笔记","列出筆記","ノート一覧"]
+    case .iosNoteToolSearch: return ["Search notes","搜索笔记","搜尋筆記","ノートを検索"]
+    case .iosNoteToolRead: return ["Read exact versions","读取确切版本","讀取確切版本","正確なバージョンを読む"]
+    case .iosNoteToolOnDate: return ["Read by date","按日期读取","依日期讀取","日付で読む"]
+    case .iosNoteToolTerms: return ["Find literal terms","查找字面词","尋找字面詞","文字どおりの語句を検索"]
+    case .iosNoteToolRelated: return ["Find related notes","查找相关笔记","尋找相關筆記","関連ノートを検索"]
+    case .iosNoteToolGroupsPreview: return ["Preview groups","预览分组","預覽分組","グループをプレビュー"]
+    case .iosNoteToolContextBuild: return ["Prepare sources","准备来源","準備來源","出典を準備"]
+    case .iosNoteToolCollectionSave: return ["Save reviewed collections","保存已查看的合集","儲存已檢視的合集","確認済みコレクションを保存"]
+    case .iosNoteToolEval: return ["Calculate with notes","用笔记计算","用筆記計算","ノートで計算"]
+    case .iosNoteToolDefault: return ["Note tool","笔记工具","筆記工具","ノートツール"]
     }
   }
 }

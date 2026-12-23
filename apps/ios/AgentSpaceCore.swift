@@ -257,6 +257,23 @@ struct AgentNoteTool:Decodable,Identifiable,Sendable {
   }
  }
 }
+extension AgentNoteTool {
+ func localizedTitle(_ language:InterfaceLanguage)->String {
+  switch name {
+  case "tormie_notes_list":return language.text(.iosNoteToolList)
+  case "tormie_notes_search":return language.text(.iosNoteToolSearch)
+  case "tormie_notes_read":return language.text(.iosNoteToolRead)
+  case "tormie_notes_on_date":return language.text(.iosNoteToolOnDate)
+  case "tormie_notes_terms":return language.text(.iosNoteToolTerms)
+  case "tormie_notes_related":return language.text(.iosNoteToolRelated)
+  case "tormie_groups_preview":return language.text(.iosNoteToolGroupsPreview)
+  case "tormie_context_build":return language.text(.iosNoteToolContextBuild)
+  case "tormie_collection_save":return language.text(.iosNoteToolCollectionSave)
+  case "tormie_eval":return language.text(.iosNoteToolEval)
+  default:return language.text(.iosNoteToolDefault)
+  }
+ }
+}
 struct AgentNoteAccess:Decodable,Sendable {var grant:AgentNoteGrant;var tools:[AgentNoteTool]?}
 extension ServiceClient {
  func agentNoteAccess(agentID:String)async throws->AgentNoteAccess {

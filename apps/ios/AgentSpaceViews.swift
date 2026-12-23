@@ -635,7 +635,7 @@ struct AgentNoteAccessView:View {
      ForEach(tools){tool in
       Toggle(isOn:Binding(get:{grant?.tools.contains(tool.name) == true},set:{value in
        grant?.tools.removeAll{$0==tool.name};if value{grant?.tools.append(tool.name)}
-      })) {VStack(alignment:.leading,spacing:4){Text(tool.title);Text(tool.description).font(.footnote).foregroundStyle(.secondary)}}
+      })) {VStack(alignment:.leading,spacing:4){Text(tool.localizedTitle(language));Text(tool.description).font(.footnote).foregroundStyle(.secondary)}}
      }
     }
     if tools.contains(where:{$0.name=="tormie_collection_save"}) {
