@@ -146,7 +146,7 @@ import Observation
     // Cancelling a staging task leaves the capture recovery file intact. Once
     // submitted, sendMessage owns the independent durable queue operation.
     if disposition != .none { finishTask?.cancel() }
-    if disposition == .cancel || (explicitCancel && handoff == nil && active && !finishing) { capture.cancel(); notice = "Recording canceled" }
+    if disposition == .cancel || (explicitCancel && handoff == nil && active && !finishing) { capture.cancel(); notice = language.text(.iosLiveRecordingCanceled) }
     else { capture.stop() }
     handoff = nil; active = false; finishing = false; resetGesture()
   }

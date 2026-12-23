@@ -204,7 +204,7 @@ struct PhoneConnectionView: View {
         }
         Button { scanning = false } label: {
           Image(systemName:"xmark.circle.fill").font(.title2).foregroundStyle(.white).frame(width:48,height:48)
-        }.accessibilityLabel("Cancel")
+        }.accessibilityLabel(language.text(.authCancel))
       } else {
         Button {
           field = nil

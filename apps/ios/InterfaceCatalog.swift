@@ -4567,6 +4567,44 @@ enum InterfaceMessage: CaseIterable {
   case iosStoreWritingNotSavedRetry
   case iosStoreMessageDraftNotSaved
   case iosStorePhotoOpenFailed
+  case iosLocUnavailable
+  case iosLocAccessOff
+  case iosLocDeviceUnavailable
+  case iosLocNotFresh
+  case iosLocPlaceNotFound
+  case iosLocReadFailed
+  case iosWatchRefreshFailed
+  case iosWatchCloseFailed
+  case iosWatchRecoveryNeeded
+  case iosWatchKept
+  case iosGuideUnreachable
+  case iosGuideNotUpdated
+  case iosMediaTooLarge
+  case iosMediaWrongOwner
+  case iosMediaMissing
+  case iosMediaUnsupported
+  case iosAudioDraftWrongOwner
+  case iosAudioDraftReadFailed
+  case iosAudioDraftPending
+  case iosAudioDraftMissing
+  case iosChatAttachedOriginals
+  case iosChatAttachedOriginalsDetail
+  case iosAlertOk
+  case iosChatEmojiFinishTyping
+  case iosChatEmojiTapMessage
+  case iosChatEmojiGlobe
+  case iosChatInsertEmoji
+  case iosMdSectionBreak
+  case iosMdCopyCode
+  case iosTagRetryLoadHint
+  case iosTagLoadingNotes
+  case iosWaveformPosition
+  case iosAuthOpenApp
+  case iosAuthOpenFailed
+  case iosNetRequestFailed
+  case iosSetupPinnedVersionChanged
+  case iosSetupSuggestionChanged
+  case iosWatchConnectionWaiting
 
   var values: [String] {
     switch self {
@@ -9137,6 +9175,44 @@ enum InterfaceMessage: CaseIterable {
     case .iosStoreWritingNotSavedRetry: return ["Your latest writing couldn’t be saved on this device. Keep the editor open and try again.","你最新的内容未能保存在本机，请保持编辑器打开并重试。","你最新的內容未能儲存在本機，請保持編輯器開啟並再試一次。","最新の書き込みをこの端末に保存できませんでした。エディタを開いたまま再試行してください。"]
     case .iosStoreMessageDraftNotSaved: return ["Your message draft couldn’t be saved. Keep it open and try again.","你的消息草稿未能保存，请保持打开并重试。","你的訊息草稿未能儲存，請保持開啟並再試一次。","メッセージの下書きを保存できませんでした。開いたまま再試行してください。"]
     case .iosStorePhotoOpenFailed: return ["That photo couldn’t be opened. Your other draft items remain here.","无法打开该照片，你的其他草稿内容仍保留在这里。","無法開啟該照片，你的其他草稿內容仍保留在這裡。","その写真を開けませんでした。他の下書き項目はここに残っています。"]
+    case .iosLocUnavailable: return ["Your location wasn’t available. You can keep writing and try again.","暂时无法获取你的位置，你可以继续写，稍后再试。","暫時無法取得你的位置，你可以繼續寫，稍後再試。","位置情報を取得できませんでした。書き続けて、後でもう一度お試しください。"]
+    case .iosLocAccessOff: return ["Location access is off. Enable it in Settings to add a place.","定位权限已关闭。请在“设置”中开启以添加地点。","定位權限已關閉。請在「設定」中開啟以新增地點。","位置情報へのアクセスがオフです。設定で有効にして場所を追加してください。"]
+    case .iosLocDeviceUnavailable: return ["Location is unavailable on this device.","此设备不支持定位。","此裝置不支援定位。","この端末では位置情報を利用できません。"]
+    case .iosLocNotFresh: return ["A fresh location wasn’t available. Please try again.","暂未获取到最新位置，请重试。","暫未取得最新位置，請再試一次。","新しい位置情報を取得できませんでした。もう一度お試しください。"]
+    case .iosLocPlaceNotFound: return ["Couldn’t find a place name. Tap location to try again.","无法识别地点名称，请再次点按定位重试。","無法辨識地點名稱，請再次點按定位重試。","場所の名前を特定できませんでした。位置情報をタップして再試行してください。"]
+    case .iosLocReadFailed: return ["Your location couldn’t be read. Your writing is still here; try again when you’re ready.","无法读取你的位置，你的内容仍保留在这里；准备好后再试。","無法讀取你的位置，你的內容仍保留在這裡；準備好後再試。","位置情報を読み取れませんでした。書きかけの内容は残っています。準備ができたら再試行してください。"]
+    case .iosWatchRefreshFailed: return ["Watch connection could not be refreshed. Existing recordings are kept.","无法刷新 Watch 连接，已有录音均已保留。","無法重新整理 Watch 連線，已有錄音均已保留。","Watch の接続を更新できませんでした。既存の録音は保持されています。"]
+    case .iosWatchCloseFailed: return ["Watch access could not be closed. Open Tormie again to retry.","无法关闭 Watch 访问，请重新打开 Tormie 后重试。","無法關閉 Watch 存取，請重新開啟 Tormie 後再試。","Watch へのアクセスを終了できませんでした。Tormie を開き直して再試行してください。"]
+    case .iosWatchRecoveryNeeded: return ["Some older Watch originals need recovery. Other recordings can still sync.","部分较早的 Watch 原文件需要恢复，其他录音仍可同步。","部分較早的 Watch 原檔需要復原，其他錄音仍可同步。","一部の古い Watch の元ファイルは復元が必要です。他の録音は同期できます。"]
+    case .iosWatchKept: return ["Watch originals are kept. Sync will retry when Tormie reconnects.","Watch 原文件已保留，Tormie 重新连接后会重试同步。","Watch 原檔已保留，Tormie 重新連線後會重試同步。","Watch の元ファイルは保持されています。Tormie が再接続すると同期を再試行します。"]
+    case .iosGuideUnreachable: return ["The guide couldn’t be reached. Try again to continue.","无法连接引导，请重试以继续。","無法連線引導，請再試一次以繼續。","ガイドに接続できませんでした。続けるには再試行してください。"]
+    case .iosGuideNotUpdated: return ["The guide wasn’t updated. Your saved originals are safe. Try again.","引导未能更新，已保存的原文件安全无虞，请重试。","引導未能更新，已儲存的原檔安全無虞，請再試一次。","ガイドを更新できませんでした。保存済みの元ファイルは安全です。再試行してください。"]
+    case .iosMediaTooLarge: return ["Choose an original smaller than 30 MB.","请选择小于 30 MB 的原文件。","請選擇小於 30 MB 的原檔。","30 MB 未満の元ファイルを選択してください。"]
+    case .iosMediaWrongOwner: return ["This draft belongs to another account.","此草稿属于另一个账号。","此草稿屬於另一個帳號。","この下書きは別のアカウントのものです。"]
+    case .iosMediaMissing: return ["The local original is unavailable. Your other draft items remain here.","本机原文件不可用，你的其他草稿内容仍保留在这里。","本機原檔無法使用，你的其他草稿內容仍保留在這裡。","ローカルの元ファイルは利用できません。他の下書き項目はここに残っています。"]
+    case .iosMediaUnsupported: return ["This file cannot be attached.","无法添加此文件。","無法加入此檔案。","このファイルは添付できません。"]
+    case .iosAudioDraftWrongOwner: return ["This recording belongs to another account or service.","此录音属于另一个账号或服务。","此錄音屬於另一個帳號或服務。","この録音は別のアカウントまたはサービスのものです。"]
+    case .iosAudioDraftReadFailed: return ["A recording recovery entry could not be read. Its audio has not been removed.","无法读取一条录音恢复记录，其音频尚未被移除。","無法讀取一筆錄音復原記錄，其音訊尚未被移除。","録音の復旧エントリを読み取れませんでした。音声は削除されていません。"]
+    case .iosAudioDraftPending: return ["This recording already has a pending save. Retry that saved version.","此录音已有一条待保存记录，请重试那条已保存的版本。","此錄音已有一筆待儲存記錄，請重試那筆已儲存的版本。","この録音には保存待ちの項目があります。その保存済みバージョンを再試行してください。"]
+    case .iosAudioDraftMissing: return ["The original recording is unavailable on this device.","本机上的原录音不可用。","本機上的原錄音無法使用。","この端末で元の録音を利用できません。"]
+    case .iosChatAttachedOriginals: return ["Attached originals","已附加的原文件","已附加的原檔","添付した元ファイル"]
+    case .iosChatAttachedOriginalsDetail: return ["Sending also keeps originals in Records. Photo understanding shares only a smaller viewing copy after you enable it and Send. Voice transcription is a separate action. Your typed words stay separate.","发送时也会把原文件保存在“笔记”中。图片理解只有在你开启并发送后，才会共享一张较小的查看副本。语音转写是单独的操作。你输入的文字会单独保存。","傳送時也會把原檔儲存在「筆記」中。圖片理解只有在你開啟並傳送後，才會共用一張較小的檢視副本。語音轉寫是獨立的操作。你輸入的文字會單獨儲存。","送信すると元ファイルは「記録」にも保存されます。画像理解は、有効にして送信した後に小さい閲覧用コピーのみ共有します。音声の文字起こしは別の操作です。入力した文章は別に保持されます。"]
+    case .iosAlertOk: return ["OK","好","好","OK"]
+    case .iosChatEmojiFinishTyping: return ["Finish typing, then add an emoji.","请先完成输入，再添加表情。","請先完成輸入，再加入表情符號。","入力を終えてから絵文字を追加してください。"]
+    case .iosChatEmojiTapMessage: return ["Tap the message, then try Emoji again.","请点按消息，再重新选择表情。","請點按訊息，再重新選擇表情符號。","メッセージをタップしてから、もう一度絵文字を選択してください。"]
+    case .iosChatEmojiGlobe: return ["Use the globe on your keyboard for more emoji.","可使用键盘上的地球按钮查看更多表情。","可使用鍵盤上的地球按鈕查看更多表情符號。","キーボードの地球アイコンから他の絵文字を選べます。"]
+    case .iosChatInsertEmoji: return ["Insert {emoji}","插入 {emoji}","插入 {emoji}","{emoji} を挿入"]
+    case .iosMdSectionBreak: return ["Section break","分节符","分節符","セクション区切り"]
+    case .iosMdCopyCode: return ["Copy code","复制代码","複製程式碼","コードをコピー"]
+    case .iosTagRetryLoadHint: return ["Retry loading matching notes","重试加载匹配的笔记","重試載入符合的筆記","一致するノートの読み込みを再試行"]
+    case .iosTagLoadingNotes: return ["Loading notes","正在加载笔记","正在載入筆記","ノートを読み込み中"]
+    case .iosWaveformPosition: return ["Playback position","播放位置","播放位置","再生位置"]
+    case .iosAuthOpenApp: return ["Open the app to continue signing in.","请打开应用以继续登录。","請開啟應用程式以繼續登入。","サインインを続けるにはアプリを開いてください。"]
+    case .iosAuthOpenFailed: return ["Sign-in could not open. Please try again.","无法打开登录，请重试。","無法開啟登入，請重試。","サインインを開けませんでした。もう一度お試しください。"]
+    case .iosNetRequestFailed: return ["The service could not complete this request. Try again.","服务未能完成此请求，请重试。","服務未能完成此要求，請再試一次。","サービスはこのリクエストを完了できませんでした。再試行してください。"]
+    case .iosSetupPinnedVersionChanged: return ["This Skill already has a different pinned version. Adjust its version explicitly in Agent access.","此技能已固定了另一个版本，请在 Agent 访问权限中明确调整版本。","此技能已固定了另一個版本，請在 Agent 存取權限中明確調整版本。","この Skill には既に別の固定バージョンがあります。Agent のアクセスでバージョンを明示的に調整してください。"]
+    case .iosSetupSuggestionChanged: return ["Suggested tools or Skills changed or could not be verified. Ask for a fresh setup or choose them manually.","建议的工具或技能已变化或无法验证。请重新获取建议，或手动选择。","建議的工具或技能已變更或無法驗證。請重新取得建議，或手動選擇。","提案されたツールまたは Skill が変更されたか確認できませんでした。新しい提案を求めるか、手動で選択してください。"]
+    case .iosWatchConnectionWaiting: return ["The Watch connection is waiting. Recording originals are kept.","Watch 连接正在等待中，录音原文件均已保留。","Watch 連線正在等待中，錄音原檔均已保留。","Watch の接続を待機しています。録音の元ファイルは保持されています。"]
     }
   }
 }

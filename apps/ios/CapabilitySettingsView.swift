@@ -32,7 +32,7 @@ struct CapabilitySettingsView:View {
    }
    if model.loading{Section{ProgressView(language.text(.iosCapabilityCheckingSetup))}}
    if let error=model.error {
-    Section {Text(language.capabilitySetupErrorText(error)).font(.footnote).foregroundStyle(.secondary)
+    Section {Text(language.workspaceMessageText(language.capabilitySetupErrorText(error))).font(.footnote).foregroundStyle(.secondary)
      Button(model.stale ? language.text(.iosCapabilityReloadSetup):language.text(.iosCardRetry)){Task{await model.reload(discardDraft:model.stale)}}
     }
    }
@@ -206,7 +206,7 @@ private struct CapabilityReviewSheet:View {
      ForEach(review.affected,id:\.self){Text($0)}
      Text(language.text(.iosCapabilityAffectedNote)).font(.footnote).foregroundStyle(.secondary)
     }
-    if let error=model.error{Section{Text(language.capabilitySetupErrorText(error)).foregroundStyle(.secondary)}}
+    if let error=model.error{Section{Text(language.workspaceMessageText(language.capabilitySetupErrorText(error))).foregroundStyle(.secondary)}}
    }.navigationTitle(language.text(.iosCapabilityReviewSetup)).navigationBarTitleDisplayMode(.inline)
     .toolbar{ToolbarItem(placement:.cancellationAction){Button(language.text(.iosCancel)){dismiss()}.disabled(model.busy)};ToolbarItem(placement:.confirmationAction){Button(model.busy ? language.text(.iosSpaceSaving):language.text(.notesApply)){Task{if await model.save(review){onSaved();dismiss()}}}.disabled(model.busy || model.stale).accessibilityIdentifier("capability-apply")}}
   }.interactiveDismissDisabled(model.busy)

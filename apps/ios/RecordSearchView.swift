@@ -621,10 +621,10 @@ private struct NoteResearchConversation: View {
               }.accessibilityIdentifier("record-search-ai-privacy")
             }
           }
-          if let sendIssue { Section { Text(sendIssue).foregroundStyle(.secondary) } }
+          if let sendIssue { Section { Text(language.workspaceMessageText(sendIssue)).foregroundStyle(.secondary) } }
           if let readIssue {
             Section {
-              Text(readIssue).foregroundStyle(.secondary)
+              Text(language.workspaceMessageText(readIssue)).foregroundStyle(.secondary)
               if !awaitingReply { Button(language.text(.iosResearchRefresh)) { updateRevision += 1 } }
             }
           }
@@ -752,7 +752,7 @@ private struct NoteSearchQuestion: View {
         }
       }
       if let errorMessage {
-        Section { Text(errorMessage).foregroundStyle(.secondary) }
+        Section { Text(language.workspaceMessageText(errorMessage)).foregroundStyle(.secondary) }
       }
     }
     .navigationTitle(language.text(.notesAsk))

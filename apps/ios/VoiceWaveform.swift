@@ -157,11 +157,13 @@ struct VoiceWaveformSeek: UIViewRepresentable {
   var compact = false
   var advancing = false
   var playbackTime: (() -> Double?)? = nil
+  var seekLabel: String = ""
   var onPreview: (Double?) -> Void
   var onCommit: (Double) -> Void
   var onDetail: ((VoiceDetailWindow?) -> Void)?
   func makeUIView(context: Context) -> VoiceWaveformControl { VoiceWaveformControl() }
   func updateUIView(_ view: VoiceWaveformControl, context: Context) {
+    view.seekLabel = seekLabel
     view.onDetail = onDetail
     view.configure(waveform: waveform, duration: duration, position: position, start: start, end: end,
       compact: compact, advancing: advancing, playbackTime: playbackTime)
@@ -204,6 +206,7 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
   var onPreview: ((Double?) -> Void)?
   var onCommit: ((Double) -> Void)?
   var onDetail: ((VoiceDetailWindow?) -> Void)?
+  var seekLabel = "" { didSet { accessibilityLabel = seekLabel.isEmpty ? "Playback position" : seekLabel } }
   override init(frame: CGRect) {
     super.init(frame: frame)
     isAccessibilityElement = true; accessibilityTraits = [.adjustable]

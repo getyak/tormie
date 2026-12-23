@@ -227,7 +227,7 @@ private struct AgentSpaceWorkspace:View {
    VStack(alignment:.leading,spacing:8){Text(language.text(.iosSpaceUnsynced)).font(.subheadline.weight(.medium));Button(language.text(model.busy ? .iosSpaceSaving : .iosSpaceSaveAgain)){Task{_=await model.save()}}.disabled(model.busy)}
     .frame(maxWidth:.infinity,alignment:.leading).padding(14).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:14))
   }
-  if let error=model.localizedError(language) {VStack(alignment:.leading,spacing:8){Text(error).font(.footnote).foregroundStyle(.secondary);Button(language.text(.prefsTryAgain)){Task{await model.reload()}}.font(.footnote.weight(.medium))}.frame(maxWidth:.infinity,alignment:.leading)}
+  if let error=model.localizedError(language) {VStack(alignment:.leading,spacing:8){Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.secondary);Button(language.text(.prefsTryAgain)){Task{await model.reload()}}.font(.footnote.weight(.medium))}.frame(maxWidth:.infinity,alignment:.leading)}
  }
  private var overview:some View {
   VStack(spacing:16) {
@@ -695,7 +695,7 @@ private struct AgentPreviousConversationView:View {
       Divider()
      }
      if model.loading {ProgressView(language.text(.iosSpaceOpeningEarlier))}
-     else if let error=model.localizedError(language) {Text(error).font(.footnote).foregroundStyle(.secondary);Button(language.text(.prefsTryAgain)){Task{if model.messages.isEmpty{await open()}else{await model.loadEarlier()}}}.frame(minHeight:44)}
+     else if let error=model.localizedError(language) {Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.secondary);Button(language.text(.prefsTryAgain)){Task{if model.messages.isEmpty{await open()}else{await model.loadEarlier()}}}.frame(minHeight:44)}
      else if model.nextCursor != nil {Button(language.text(.iosSpaceEarlierMessages)){Task{await model.loadEarlier()}}.frame(minHeight:44)}
      else if model.messages.isEmpty {Text(language.text(.iosSpaceNoEarlier)).font(.body).foregroundStyle(.secondary)}
     }

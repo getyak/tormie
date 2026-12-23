@@ -396,7 +396,7 @@ struct LiveCaptureSheet: View {
         .accessibilityIdentifier("record-insert-location")
     }.disabled(saving || importing || removingAttachment)
     if let error = location.error {
-      Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("record-location-error")
+      Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("record-location-error")
         .padding(.horizontal, 20).padding(.bottom, 8)
     }
   }
@@ -640,7 +640,7 @@ struct LiveVoiceSheet: View {
           }
           if let error = error ?? capture.error {
             WorkspaceStateView(
-              kind: .error, title: language.text(.iosRecordingAttention), message: error, compact: true)
+              kind: .error, title: language.text(.iosRecordingAttention), message: language.workspaceMessageText(error), compact: true)
           }
         }.padding(24)
         }
@@ -708,7 +708,7 @@ struct LiveVoiceSheet: View {
           actionTitle: language.text(.iosRecordings), action: openSavedRecordings)
       }
       if let error = error ?? capture.error {
-        Text(error).font(.footnote).foregroundStyle(.red)
+        Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.red)
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("voice-review-error")
       }
@@ -901,7 +901,7 @@ struct LiveRecordDetail: View {
           }
           if let error = store.error {
             WorkspaceStateView(
-              kind: .error, title: language.text(.iosActionIncomplete), message: error, compact: true)
+              kind: .error, title: language.text(.iosActionIncomplete), message: language.workspaceMessageText(error), compact: true)
           }
           if saving {
             WorkspaceStateView(kind: .loading, title: language.text(.iosSavingVersion), compact: true)
@@ -1147,7 +1147,7 @@ struct LiveSourceSheet: View {
                 dismiss()
               } catch { draftError = error.localizedDescription }
             }.buttonStyle(.bordered).controlSize(.large).accessibilityIdentifier("source-draft-note-update")
-            if let draftError { Text(draftError).font(.footnote).foregroundStyle(.secondary) }
+            if let draftError { Text(language.workspaceMessageText(draftError)).font(.footnote).foregroundStyle(.secondary) }
           }
           ForEach(exactAssets) { asset in
             LiveAssetView(client: store.client, asset: asset, identity: store.identity)
@@ -1169,7 +1169,7 @@ struct LiveSourceSheet: View {
           if loading {
             ProgressView().accessibilityLabel(language.text(.iosLoadingCitedVersion))
           } else if let error {
-            WorkspaceStateView(kind: .error, title: language.text(.iosLoadCitedVersionFailed), message: error,
+            WorkspaceStateView(kind: .error, title: language.text(.iosLoadCitedVersionFailed), message: language.workspaceMessageText(error),
               compact: true, actionTitle: language.text(.prefsTryAgain), action: { Task { await loadOriginal() } })
           }
         }.padding(18).noteCardSurface().frame(maxWidth: 640).padding(14)
@@ -1250,7 +1250,7 @@ struct LiveNoteEditReview: View {
               WorkspaceStateView(kind: .error, title: language.text(.iosLoadNoteUpdateFailed), message: error,
                 compact: true, actionTitle: language.text(.prefsTryAgain), action: { Task { await load() } })
             }
-            if proposal != nil, let error { Text(error).font(.footnote).foregroundStyle(.red) }
+            if proposal != nil, let error { Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.red) }
           }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
       }.navigationTitle(language.text(.notesReview)).navigationBarTitleDisplayMode(.inline)

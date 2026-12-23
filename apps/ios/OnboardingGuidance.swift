@@ -36,7 +36,7 @@ struct OnboardingGuidance: View {
           }
         }
         if let error = model.error {
-          Text(error).font(.footnote).foregroundStyle(.secondary)
+          Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.secondary)
           Button(language.text(.authRetry)) { Task { await model.retry() } }.frame(minHeight: 44)
         }
       }

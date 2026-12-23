@@ -219,7 +219,7 @@ struct PrivacyAccountSettings: View {
         }
         Section { Text(value.disclosure.terms).font(.footnote).foregroundStyle(.secondary) }
       } else if busy { Section { HStack { ProgressView(); Text(language.text(.iosLoadingPrivacy)) } } }
-      if let error, isBound { Section { Text(error).font(.subheadline).foregroundStyle(.secondary); Button(language.text(.prefsTryAgain)) { Task { await load() } }.disabled(busy) } }
+      if let error, isBound { Section { Text(language.workspaceMessageText(error)).font(.subheadline).foregroundStyle(.secondary); Button(language.text(.prefsTryAgain)) { Task { await load() } }.disabled(busy) } }
       if !processingOnly {
       Section {
         Link(language.text(.iosPrivacyPolicy), destination:URL(string:"https://tormie.com/app-privacy/")!)

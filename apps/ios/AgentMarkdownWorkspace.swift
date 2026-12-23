@@ -61,7 +61,7 @@ struct AgentMarkdownWorkspaceView: View {
           Text(language.text(.agentMdEnrollHint)).font(.footnote)
         }
       } else { Button(language.text(.agentMdRetryWorkspace)) { Task { await model.load(language: language) } } }
-      if let error = model.error { Section { Text(error).foregroundStyle(.secondary) } }
+      if let error = model.error { Section { Text(language.workspaceMessageText(error)).foregroundStyle(.secondary) } }
       if let status = model.status { Section { Text(status).foregroundStyle(.secondary) } }
       if !model.failedLists.isEmpty {
         Section { Text(language.text(.agentMdCouldNotLoad).replacingOccurrences(of: "{name}", with: model.failedLists.joined(separator: language == .english ? ", " : "、"))).font(.footnote) }
@@ -290,7 +290,7 @@ private struct MarkdownFileEditor: View {
             Button(language.text(.prefsTryAgain)) { Task { await model.load(opening: document, language: language) } }
           }
         }
-        if let error = model.error { Text(error).foregroundStyle(.secondary) }
+        if let error = model.error { Text(language.workspaceMessageText(error)).foregroundStyle(.secondary) }
       }
       .navigationTitle(document?.title(language) ?? model.draft?.path ?? language.text(.iosMdEditFile)).navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -376,7 +376,7 @@ private struct MarkdownProposalReview: View {
             Button(language.text(.agentMdReject), role: .destructive) { review("reject") }
           }.disabled(model.busy)
         }
-        if let error = model.error { Text(error).foregroundStyle(.secondary) }
+        if let error = model.error { Text(language.workspaceMessageText(error)).foregroundStyle(.secondary) }
       }
       .navigationTitle(language.text(.iosMdReviewProposal)).navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .cancellationAction) { Button(language.text(.settingsClose)) { dismiss() }.disabled(model.busy) } }
@@ -400,7 +400,7 @@ private struct MarkdownProposalSourceView: View {
   var body: some View {
     ScrollView {
       if let text { Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-      else if let error { Text(error).foregroundStyle(.secondary) }
+      else if let error { Text(language.workspaceMessageText(error)).foregroundStyle(.secondary) }
       else { ProgressView(language.text(.iosLibraryLoadingSource)) }
     }.padding(20).navigationTitle(language.text(.iosMdSourceVersion).replacingOccurrences(of: "{version}", with: String(source.version)))
       .task {
@@ -432,7 +432,7 @@ private struct MarkdownGrantEditor: View {
           Section(language.text(.agentMdRead)) { paths($reads) }
           Section(language.text(.iosMdProposeChanges)) { paths($proposals) }
           Section { Toggle(language.text(.agentMdAllowSources), isOn: $allowSources) }
-          if let error = model.error { Text(error).foregroundStyle(.secondary) }
+          if let error = model.error { Text(language.workspaceMessageText(error)).foregroundStyle(.secondary) }
         }
       }
       .navigationTitle(language.text(.agentMdExternalAccess)).navigationBarTitleDisplayMode(.inline)
@@ -479,7 +479,7 @@ private struct MarkdownSettingsEditor: View {
         TextField(language.text(.iosTimeZone), text: $timezone).textInputAutocapitalization(.never).autocorrectionDisabled()
         Toggle(language.text(.agentMdAutoJournal), isOn: $journal)
         if remote { Toggle(language.text(.agentMdAllowOffline), isOn: $allowOffline) }
-        if let error = model.error { Text(error).foregroundStyle(.secondary) }
+        if let error = model.error { Text(language.workspaceMessageText(error)).foregroundStyle(.secondary) }
       }
       .navigationTitle(language.text(.iosMdWorkspaceSettings)).navigationBarTitleDisplayMode(.inline)
       .toolbar {
