@@ -548,7 +548,7 @@ dialog.skill-reader {
  .method-browser .method-description { -webkit-line-clamp:3; }
 }
 .method-browser .unified-review ul { padding:0; list-style:none; display:flex; flex-wrap:wrap; gap:4px 12px; }
-.method-browser .unified-review ul:not(.method-changes)::before { content:"Applies to"; color:var(--quiet); }
+.method-browser .unified-review .unified-review-applies { color:var(--quiet); }
 .method-browser .unified-review .method-changes { font-size:14px; font-weight:600; margin-bottom:6px; }
 .method-browser .unified-library-body pre { font:14px/1.6 system-ui,sans-serif; padding:16px; }
 .method-browser .unified-library-body { padding-inline:0; }

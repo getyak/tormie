@@ -1,4 +1,6 @@
 // Project manifests are data only. No remote loading, executable hooks or access grants.
+import {activeTranslator} from './interface-language.mjs';
+const tr=(key,args={})=>activeTranslator()(key,args);
 export function parseSkillProject(value) {
   const exact = (object, fields) => object && typeof object === 'object' &&
     !Array.isArray(object) && Object.keys(object).every(key => fields.includes(key));
@@ -6,7 +8,7 @@ export function parseSkillProject(value) {
     new TextEncoder().encode(text).length <= limit && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text);
   if (!exact(value, ['project', 'skills']) || !valid(value.project, 80) ||
       !Array.isArray(value.skills) || !value.skills.length || value.skills.length > 40) {
-    throw Error('Choose a project JSON file with a project name and 1–40 Skills.');
+    throw Error(tr('plugins.projectInvalid'));
   }
   const names = new Set();
   const skills = value.skills.map(item => {
@@ -14,10 +16,10 @@ export function parseSkillProject(value) {
         !valid(item.name, 120) || !valid(item.description, 1000) || !valid(item.instructions, 32768) ||
         (item.source !== undefined && (typeof item.source !== 'string' ||
          !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(?:\/blob\/[\w./-]+)?$/.test(item.source) || item.source.length > 400))) {
-      throw Error('Each Skill needs a name, description and instructions. Optional sources must be GitHub links.');
+      throw Error(tr('plugins.projectSkillInvalid'));
     }
     const name = item.name.trim();
-    if (names.has(name.toLowerCase())) throw Error('Use unique Skill names within a project.');
+    if (names.has(name.toLowerCase())) throw Error(tr('plugins.projectNamesUnique'));
     names.add(name.toLowerCase());
     return {...item, name};
   });

@@ -3779,6 +3779,288 @@ enum InterfaceMessage: CaseIterable {
   case iosLibraryLookupError
   case iosLibraryLoading
   case iosLibraryReplace
+  case pluginsRecNotion
+  case pluginsRecDeepWiki
+  case pluginsRecGmail
+  case pluginsStateAuthorizationRequired
+  case pluginsStateConnecting
+  case pluginsStateDisconnected
+  case pluginsStateUnavailable
+  case pluginsAccessNone
+  case pluginsAccessAutomatic
+  case pluginsAccessApproval
+  case pluginsAccessTokenNamed
+  case pluginsConnectedNoAccess
+  case pluginsView
+  case pluginsActionNamed
+  case pluginsAddAnotherAccountFor
+  case pluginsDeveloperTools
+  case pluginsSearchApps
+  case pluginsSearchPlugins
+  case pluginsFilterPlugins
+  case pluginsCustomMcp
+  case pluginsRemoteMcp
+  case pluginsReviewTools
+  case pluginsManageConnection
+  case pluginsCheckingDirectory
+  case pluginsNoMatchingPlugins
+  case pluginsConnectedAppsHere
+  case pluginsRecommendedFor
+  case pluginsMoreConnectors
+  case pluginsBrowsePlugins
+  case pluginsWhatItCanAccess
+  case pluginsReviewToolsAfter
+  case pluginsConnectionFallback
+  case pluginsAccounts
+  case pluginsResumeAuthorization
+  case pluginsRetryConnection
+  case pluginsToolsCount
+  case pluginsToolStats
+  case pluginsToolWords
+  case pluginsToolWordCards
+  case pluginsToolWordLinks
+  case pluginsToolSearch
+  case pluginsToolList
+  case pluginsToolRead
+  case pluginsToolOnDate
+  case pluginsToolSaveCollection
+  case pluginsAccountChanged
+  case pluginsSkillVersionUnverified
+  case pluginsRequires
+  case pluginsUnavailableConnection
+  case pluginsMissingResource
+  case pluginsScriptRunnerUnavailable
+  case pluginsBuiltInto
+  case pluginsMacCapability
+  case pluginsToolsSelected
+  case pluginsMacStatusNote
+  case pluginsMacCatalogChanged
+  case pluginsAcceptMacCatalog
+  case pluginsSelectedNotesOnly
+  case pluginsOwnedLibrary
+  case pluginsReadsWithinScope
+  case pluginsAllowWithoutAskingAria
+  case pluginsAlwaysReview
+  case pluginsToolChanged
+  case pluginsAcceptSchemaFor
+  case pluginsNoVerifiedTools
+  case pluginsReplacementToken
+  case pluginsReplaceToken
+  case pluginsNeedsAttention
+  case pluginsNoConnections
+  case pluginsCheckRequired
+  case pluginsPendingOff
+  case pluginsNeedsSetup
+  case pluginsUnknown
+  case pluginsDetailsFor
+  case pluginsSkillVersionFor
+  case pluginsLatestOption
+  case pluginsEditLatest
+  case pluginsBoundedPreview
+  case pluginsAffectedAgents
+  case pluginsNoInherit
+  case pluginsReviewNote
+  case pluginsReviewNoteMac
+  case pluginsRemoveFromSetup
+  case pluginsUseInSetup
+  case pluginsNoLinks
+  case pluginsAddReference
+  case pluginsLabel
+  case pluginsAddToSetup
+  case pluginsReasonRunner
+  case pluginsReasonNotIncluded
+  case pluginsReasonMissing
+  case pluginsReferenceExplain
+  case pluginsReferenceLabel
+  case pluginsSaveAsReference
+  case pluginsRepository
+  case pluginsCommit
+  case pluginsContentHash
+  case pluginsSourceFile
+  case pluginsMissingFilesIntro
+  case pluginsReadBeforeImport
+  case pluginsImportSkill
+  case pluginsExposesOneTool
+  case pluginsExposesTools
+  case pluginsConnectionName
+  case pluginsSaveConnection
+  case pluginsAddFromLink
+  case pluginsPreviewNewLink
+  case pluginsUnavailableDependency
+  case pluginsRequiredConnections
+  case pluginsLocalFile
+  case pluginsExplore
+  case pluginsSameNameCopy
+  case pluginsInLibrary
+  case pluginsReviewName
+  case pluginsSourceArrow
+  case pluginsDownloadNamed
+  case pluginsDownloadToInstalled
+  case pluginsDownload
+  case pluginsRecContext
+  case pluginsAddRemoteMcp
+  case pluginsHttpsEndpoint
+  case pluginsDownloadUnverified
+  case pluginsInstalledNotice
+  case pluginsDownloadFailed
+  case pluginsReplaceDraftPrompt
+  case pluginsKeepDraft
+  case pluginsReplaceDraft
+  case pluginsReviewDraftNotice
+  case pluginsPackageDependencies
+  case pluginsPackageFiles
+  case pluginsPackageFilesHint
+  case pluginsResourceText
+  case pluginsRemoveResource
+  case pluginsNewResourcePath
+  case pluginsNewResourceText
+  case pluginsAddTextResource
+  case pluginsEditNamed
+  case pluginsAddSharedSkill
+  case pluginsReviewPackageConfirm
+  case pluginsSaveNewSkillVersion
+  case pluginsSaveSkill
+  case pluginsNewSkill
+  case pluginsInvalidDirectory
+  case pluginsDirectoryUnsupported
+  case pluginsDirectoryFailed
+  case pluginsStartingNamed
+  case pluginsPendingProviderSignIn
+  case pluginsConnectionSavedCheck
+  case pluginsConnectionVerifiedAccess
+  case pluginsConnectionVerifiedReview
+  case pluginsConnectionAttention
+  case pluginsWaitingService
+  case pluginsConnectionInactive
+  case pluginsConnectionNotConfirmed
+  case pluginsAuthorizationStillPending
+  case pluginsCloseSettings
+  case pluginsReviewLatest
+  case pluginsCapabilitySections
+  case pluginsConnectApps
+  case pluginsLoadingSetup
+  case pluginsRetrySetup
+  case pluginsSkillsFor
+  case pluginsApplyAccessTo
+  case pluginsConfigure
+  case pluginsAccessOptions
+  case pluginsCapabilitySetup
+  case pluginsModeCustomize
+  case pluginsUsesWorkspaceDefaults
+  case pluginsEnableVersion
+  case pluginsTurnOffSkill
+  case pluginsReviewAccessSave
+  case pluginsReviewAccessConfirm
+  case pluginsSaveWorkspaceSetup
+  case pluginsApplyToAgent
+  case pluginsInheritHint
+  case pluginsFromProject
+  case pluginsProjectJson
+  case pluginsProjectJsonHint
+  case pluginsInstalled
+  case pluginsSearchSkills
+  case pluginsSkillsEmpty
+  case pluginsNoMatchingSkills
+  case pluginsLocalCapabilitiesMac
+  case pluginsReferenceError
+  case pluginsResourcePathError
+  case pluginsExistingInstructions
+  case pluginsExistingReferences
+  case pluginsCannotImportReference
+  case pluginsEditInstructionBeforeImport
+  case pluginsMigrationMissingFiles
+  case pluginsMigrationReviewConfirm
+  case pluginsImportReviewedCopy
+  case pluginsSourceChanged
+  case pluginsInstructionGone
+  case pluginsInstructionCredential
+  case pluginsReviewExactSource
+  case pluginsMigrationImported
+  case pluginsImportNotConfirmed
+  case pluginsSetupDraftKept
+  case pluginsDraftKept
+  case pluginsPackageDraftKept
+  case pluginsRebased
+  case pluginsRefreshed
+  case pluginsSelectLocalTool
+  case pluginsSchemaRequired
+  case pluginsWorkspaceSaved
+  case pluginsAgentSaved
+  case pluginsSaveNotConfirmed
+  case pluginsEndpointError
+  case pluginsTokenError
+  case pluginsAuthorizationPending
+  case pluginsConnectionVerifiedChoose
+  case pluginsConnectionSavedNoTools
+  case pluginsConnectionNotSaved
+  case pluginsConnectionDisconnected
+  case pluginsConnectionVerifiedChanged
+  case pluginsConnectionNotReady
+  case pluginsConnectionChangeNotSaved
+  case pluginsResourceUnverified
+  case pluginsResourceTooLarge
+  case pluginsEditingNotice
+  case pluginsImportTooMany
+  case pluginsPackagePathsError
+  case pluginsPackageFileTooLarge
+  case pluginsPackagePrivate
+  case pluginsSkillMdTooLarge
+  case pluginsPackageTooLarge
+  case pluginsPackageMissingSkillMd
+  case pluginsPackageImported
+  case pluginsPackageFailed
+  case pluginsInstructionsRequired
+  case pluginsSkillPrivate
+  case pluginsNewVersionSaved
+  case pluginsSkillSaved
+  case pluginsSkillNotSaved
+  case pluginsLinkError
+  case pluginsReadingLink
+  case pluginsLinkUnclassified
+  case pluginsLinkReferenceNotice
+  case pluginsLinkSkillNotice
+  case pluginsLinkMcpNotice
+  case pluginsLinkUnreadable
+  case pluginsReferenceScopeError
+  case pluginsReferenceLabelError
+  case pluginsReferenceAdded
+  case pluginsImportingSkill
+  case pluginsSkillSavedSelect
+  case pluginsSkillSavedReopen
+  case pluginsSkillImportNotConfirmed
+  case pluginsConnectionNameError
+  case pluginsSavingConnection
+  case pluginsConnectionSavedVerified
+  case pluginsConnectionSavedPending
+  case pluginsConnectionSavedReopen
+  case pluginsConnectionSaveNotConfirmed
+  case pluginsUnifiedUnavailable
+  case pluginsProjectInvalid
+  case pluginsProjectSkillInvalid
+  case pluginsProjectNamesUnique
+  case pluginsCloseReview
+  case pluginsExampleInput
+  case pluginsSampleOutput
+  case pluginsFullInstructions
+  case pluginsInspiredBy
+  case pluginsSavesSeparateCopy
+  case pluginsOffUntilEnabled
+  case pluginsProjectTooLarge
+  case pluginsProjectPreviewNotice
+  case pluginsProjectPrivate
+  case pluginsProjectInvalidJson
+  case pluginsAuthorizationHandoffUnverified
+  case pluginsBackTo
+  case pluginsCheckingSetupAria
+  case pluginsSourceVersion
+  case pluginsVersionLabeled
+  case pluginsAppliesTo
+  case pluginsHttpsUrl
+  case desktopTormieWorkspace
+  case desktopOpening
+  case desktopConversations
+  case desktopDismissPanel
+  case desktopDiscussionWidth
 
   var values: [String] {
     switch self {
@@ -7561,6 +7843,288 @@ enum InterfaceMessage: CaseIterable {
     case .iosLibraryLookupError: return ["Couldn’t find objects. Change the search to try again.","无法查找对象，请修改搜索词后重试。","無法尋找對象，請修改搜尋字詞後重試。","対象を検索できませんでした。検索内容を変えて再試行してください。"]
     case .iosLibraryLoading: return ["Loading Library…","正在加载资料库…","正在載入資料庫…","ライブラリを読み込み中…"]
     case .iosLibraryReplace: return ["Replace","替换","替換","置き換え"]
+    case .pluginsRecNotion: return ["Bring project notes into a conversation.","把项目笔记带进对话。","把專案筆記帶進對話。","プロジェクトのノートを会話に取り込みます。"]
+    case .pluginsRecDeepWiki: return ["Find context for a repository you’re reading.","为你正在阅读的代码仓库查找背景信息。","為你正在閱讀的程式碼倉庫尋找背景資訊。","読んでいるリポジトリの背景情報を探します。"]
+    case .pluginsRecGmail: return ["Find a thread behind a note or draft.","找到笔记或草稿背后的邮件往来。","找到筆記或草稿背後的郵件往來。","ノートや下書きの元になったスレッドを探します。"]
+    case .pluginsStateAuthorizationRequired: return ["Needs authorization","需要授权","需要授權","承認が必要"]
+    case .pluginsStateConnecting: return ["Connecting","正在连接","正在連線","接続中"]
+    case .pluginsStateDisconnected: return ["Disconnected","已断开","已中斷","切断済み"]
+    case .pluginsStateUnavailable: return ["Unavailable","不可用","無法使用","利用不可"]
+    case .pluginsAccessNone: return ["No Agent access","没有 Agent 访问权限","沒有 Agent 存取權限","Agent のアクセスなし"]
+    case .pluginsAccessAutomatic: return ["Tormie · {automatic} of {total} tools can run without asking","Tormie · {total} 个工具中有 {automatic} 个可无需询问运行","Tormie · {total} 個工具中有 {automatic} 個可無需詢問執行","Tormie · {total} 個中 {automatic} 個のツールは確認なしで実行可能"]
+    case .pluginsAccessApproval: return ["Tormie · Approval required","Tormie · 需要批准","Tormie · 需要核准","Tormie · 承認が必要"]
+    case .pluginsAccessTokenNamed: return ["{name} access token","{name} 访问令牌","{name} 存取權杖","{name} のアクセストークン"]
+    case .pluginsConnectedNoAccess: return ["Connected · No Agent access","已连接 · 没有 Agent 访问权限","已連線 · 沒有 Agent 存取權限","接続済み · Agent のアクセスなし"]
+    case .pluginsView: return ["View","查看","檢視","表示"]
+    case .pluginsActionNamed: return ["{action} {name}","{action} {name}","{action} {name}","{name} に{action}"]
+    case .pluginsAddAnotherAccountFor: return ["Add another account for {name}","为 {name} 添加其他账号","為 {name} 新增其他帳號","{name} の別アカウントを追加"]
+    case .pluginsDeveloperTools: return ["Developer tools","开发者工具","開發者工具","開発者ツール"]
+    case .pluginsSearchApps: return ["Search apps","搜索应用","搜尋應用程式","アプリを検索"]
+    case .pluginsSearchPlugins: return ["Search plugins","搜索插件","搜尋外掛程式","プラグインを検索"]
+    case .pluginsFilterPlugins: return ["Filter plugins","筛选插件","篩選外掛程式","プラグインを絞り込む"]
+    case .pluginsCustomMcp: return ["Custom MCP connections","自定义 MCP 连接","自訂 MCP 連線","カスタム MCP 接続"]
+    case .pluginsRemoteMcp: return ["Remote MCP","远程 MCP","遠端 MCP","リモート MCP"]
+    case .pluginsReviewTools: return ["Review tools","查看工具","檢視工具","ツールを確認"]
+    case .pluginsManageConnection: return ["Manage connection","管理连接","管理連線","接続を管理"]
+    case .pluginsCheckingDirectory: return ["Checking the full directory…","正在检查完整目录…","正在檢查完整目錄…","ディレクトリ全体を確認しています…"]
+    case .pluginsNoMatchingPlugins: return ["No matching plugins.","没有匹配的插件。","沒有符合的外掛程式。","一致するプラグインはありません。"]
+    case .pluginsConnectedAppsHere: return ["Connected apps will appear here.","已连接的应用会显示在这里。","已連線的應用程式會顯示在這裡。","接続済みのアプリはここに表示されます。"]
+    case .pluginsRecommendedFor: return ["Recommended for Tormie","为 Tormie 推荐","為 Tormie 推薦","Tormie のおすすめ"]
+    case .pluginsMoreConnectors: return ["More connectors","更多连接器","更多連接器","その他のコネクタ"]
+    case .pluginsBrowsePlugins: return ["Browse plugins","浏览插件","瀏覽外掛程式","プラグインを見る"]
+    case .pluginsWhatItCanAccess: return ["What it can access","可访问的内容","可存取的內容","アクセスできる内容"]
+    case .pluginsReviewToolsAfter: return ["Review the tools exposed by this service after connecting.","连接后查看此服务提供的工具。","連線後檢視此服務提供的工具。","接続後にこのサービスが提供するツールを確認します。"]
+    case .pluginsConnectionFallback: return ["Connection","连接","連線","接続"]
+    case .pluginsAccounts: return ["Accounts","账号","帳號","アカウント"]
+    case .pluginsResumeAuthorization: return ["Resume authorization","继续授权","繼續授權","承認を再開"]
+    case .pluginsRetryConnection: return ["Retry connection","重试连接","重試連線","接続を再試行"]
+    case .pluginsToolsCount: return ["{count} tools","{count} 个工具","{count} 個工具","{count} 個のツール"]
+    case .pluginsToolStats: return ["Count notes","统计笔记","統計筆記","ノートを集計"]
+    case .pluginsToolWords: return ["Count word mentions","统计词语提及","統計詞語提及","語の言及を集計"]
+    case .pluginsToolWordCards: return ["Find notes by word","按词查找笔记","按詞尋找筆記","語からノートを探す"]
+    case .pluginsToolWordLinks: return ["Find shared words","查找共同词","尋找共同詞","共通の語を探す"]
+    case .pluginsToolSearch: return ["Find notes","查找笔记","尋找筆記","ノートを探す"]
+    case .pluginsToolList: return ["Browse notes","浏览笔记","瀏覽筆記","ノートを見る"]
+    case .pluginsToolRead: return ["Read an original","读取原文","讀取原文","原文を読む"]
+    case .pluginsToolOnDate: return ["Find by date","按日期查找","按日期尋找","日付で探す"]
+    case .pluginsToolSaveCollection: return ["Save a reviewed collection","保存已查看的合集","儲存已檢視的合集","確認済みのコレクションを保存"]
+    case .pluginsAccountChanged: return ["The account changed. Reopen settings.","账号已变更，请重新打开设置。","帳號已變更，請重新開啟設定。","アカウントが変わりました。設定を開き直してください。"]
+    case .pluginsSkillVersionUnverified: return ["The selected Skill version could not be verified.","无法验证所选技能版本。","無法驗證所選技能版本。","選択したスキルのバージョンを確認できませんでした。"]
+    case .pluginsRequires: return ["Requires {name}","需要 {name}","需要 {name}","{name} が必要"]
+    case .pluginsUnavailableConnection: return ["an unavailable connection","不可用的连接","無法使用的連線","利用できない接続"]
+    case .pluginsMissingResource: return ["Missing resource: {path}","缺少资源：{path}","缺少資源：{path}","リソースがありません：{path}"]
+    case .pluginsScriptRunnerUnavailable: return ["Script runner unavailable: {path}","脚本运行器不可用：{path}","腳本執行器無法使用：{path}","スクリプトランナーが利用できません：{path}"]
+    case .pluginsBuiltInto: return ["Built into Tormie","Tormie 内置","Tormie 內建","Tormie に組み込み済み"]
+    case .pluginsMacCapability: return ["Mac capability","Mac 能力","Mac 功能","Mac の機能"]
+    case .pluginsToolsSelected: return ["{selected} of {total} tools selected","已选 {selected}/{total} 个工具","已選 {selected}/{total} 個工具","{total} 個中 {selected} 個のツールを選択"]
+    case .pluginsMacStatusNote: return ["Mac status: {state}. Runs only on its matching Mac, within that Agent’s local permission. Every action requires review.","Mac 状态：{state}。仅在其匹配的 Mac 上、按该 Agent 的本机权限运行，每个操作都需要确认。","Mac 狀態：{state}。僅在其相符的 Mac 上、依該 Agent 的本機權限執行，每個動作都需要確認。","Mac の状態：{state}。一致する Mac 上でのみ、その Agent のローカル権限の範囲で実行されます。すべての操作に確認が必要です。"]
+    case .pluginsMacCatalogChanged: return ["This Mac’s capability catalog changed. Review its tools before accepting the new catalog.","这台 Mac 的能力目录已变化。接受新目录前请先查看其工具。","這台 Mac 的功能目錄已變更。接受新目錄前請先檢視其工具。","この Mac の機能カタログが変わりました。新しいカタログを承認する前にツールを確認してください。"]
+    case .pluginsAcceptMacCatalog: return ["Accept current Mac catalog","接受当前 Mac 目录","接受目前 Mac 目錄","現在の Mac カタログを承認"]
+    case .pluginsSelectedNotesOnly: return ["Selected notes only","仅所选笔记","僅限所選筆記","選択したノートのみ"]
+    case .pluginsOwnedLibrary: return ["Owned note library","拥有的笔记资料库","擁有的筆記資料庫","所有するノートライブラリ"]
+    case .pluginsReadsWithinScope: return ["Reads within this scope","在此范围内读取","在此範圍內讀取","この範囲内で読み取り"]
+    case .pluginsAllowWithoutAskingAria: return ["Allow {tool} without asking","允许“{tool}”无需询问","允許「{tool}」無需詢問","「{tool}」を確認なしで許可"]
+    case .pluginsAlwaysReview: return ["Always review","始终确认","一律確認","常に確認"]
+    case .pluginsToolChanged: return ["This tool changed. Review the current arguments before applying.","此工具已变化。应用前请查看当前参数。","此工具已變更。套用前請檢視目前參數。","このツールが変更されました。適用する前に現在の引数を確認してください。"]
+    case .pluginsAcceptSchemaFor: return ["Accept current schema for {name}","接受 {name} 的当前参数结构","接受 {name} 的目前參數結構","{name} の現在のスキーマを承認"]
+    case .pluginsNoVerifiedTools: return ["No verified tools available.","没有可用的已验证工具。","沒有可用的已驗證工具。","確認済みのツールはありません。"]
+    case .pluginsReplacementToken: return ["Replacement access token","替换用访问令牌","替換用存取權杖","置き換え用アクセストークン"]
+    case .pluginsReplaceToken: return ["Replace access token","替换访问令牌","替換存取權杖","アクセストークンを置き換える"]
+    case .pluginsNeedsAttention: return ["Needs attention","需要处理","需要處理","対応が必要"]
+    case .pluginsNoConnections: return ["No connections yet.","还没有连接。","還沒有連線。","接続はまだありません。"]
+    case .pluginsCheckRequired: return ["Check the required connections for this Agent.","请检查此 Agent 所需的连接。","請檢查此 Agent 所需的連線。","この Agent に必要な接続を確認してください。"]
+    case .pluginsPendingOff: return ["Pending off","待关闭","待關閉","オフ保留中"]
+    case .pluginsNeedsSetup: return ["Needs setup","需要配置","需要設定","設定が必要"]
+    case .pluginsUnknown: return ["Unknown","未知","未知","不明"]
+    case .pluginsDetailsFor: return ["Details for {name}","{name} 的详情","{name} 的詳細資料","{name} の詳細"]
+    case .pluginsSkillVersionFor: return ["Skill version for {name}","{name} 的技能版本","{name} 的技能版本","{name} のスキルバージョン"]
+    case .pluginsLatestOption: return ["{version} · latest","{version} · 最新","{version} · 最新","{version} · 最新"]
+    case .pluginsEditLatest: return ["Edit latest version","编辑最新版本","編輯最新版本","最新バージョンを編集"]
+    case .pluginsBoundedPreview: return ["Bounded preview. The editor loads the complete resource.","这是有限预览，编辑器会加载完整资源。","這是有限預覽，編輯器會載入完整資源。","制限付きのプレビューです。編集画面では完全なリソースを読み込みます。"]
+    case .pluginsAffectedAgents: return ["Affected Agents","受影响的 Agent","受影響的 Agent","対象の Agent"]
+    case .pluginsNoInherit: return ["No Agents currently inherit workspace defaults.","目前没有 Agent 继承工作空间默认配置。","目前沒有 Agent 繼承工作空間預設設定。","ワークスペースの既定を継承している Agent はありません。"]
+    case .pluginsReviewNote: return ["Changes apply on the next send. Selected tools can share notes and service results with the Agent’s model.","更改会在下次发送时生效。所选工具可将笔记和服务结果分享给 Agent 使用的模型。","變更會在下次傳送時生效。所選工具可將筆記與服務結果分享給 Agent 使用的模型。","変更は次回の送信から適用されます。選択したツールはノートとサービスの結果を Agent のモデルに渡すことがあります。"]
+    case .pluginsReviewNoteMac: return ["Changes apply on the next send. Selected tools can share notes and service results with the Agent’s model. Local tools need their Mac online.","更改会在下次发送时生效。所选工具可将笔记和服务结果分享给 Agent 使用的模型。本地工具需要对应的 Mac 在线。","變更會在下次傳送時生效。所選工具可將筆記與服務結果分享給 Agent 使用的模型。本機工具需要對應的 Mac 上線。","変更は次回の送信から適用されます。選択したツールはノートとサービスの結果を Agent のモデルに渡すことがあります。ローカルツールは対応する Mac がオンラインである必要があります。"]
+    case .pluginsRemoveFromSetup: return ["Remove {name} from this setup","从本配置中移除 {name}","從本設定中移除 {name}","この設定から {name} を削除"]
+    case .pluginsUseInSetup: return ["Use {name} in this setup","在本配置中使用 {name}","在本設定中使用 {name}","この設定で {name} を使用"]
+    case .pluginsNoLinks: return ["No reference links yet.","还没有参考链接。","還沒有參考連結。","参照リンクはまだありません。"]
+    case .pluginsAddReference: return ["Add reference","添加参考链接","新增參考連結","参照を追加"]
+    case .pluginsLabel: return ["Label","标签","標籤","ラベル"]
+    case .pluginsAddToSetup: return ["Add to this setup","添加到本配置","新增到本設定","この設定に追加"]
+    case .pluginsReasonRunner: return ["needs a script runner Tormie does not have","需要 Tormie 没有的脚本运行器","需要 Tormie 沒有的腳本執行器","Tormie にないスクリプトランナーが必要です"]
+    case .pluginsReasonNotIncluded: return ["is not included in this Skill","未包含在此技能中","未包含在此技能中","このスキルに含まれていません"]
+    case .pluginsReasonMissing: return ["is missing from this Skill","在此技能中缺失","在此技能中缺少","このスキルにありません"]
+    case .pluginsReferenceExplain: return ["A reference is a link you keep. It does not grant browsing or tool access.","参考资料是你保存的链接，不会授予浏览或工具访问权限。","參考資料是你儲存的連結，不會授予瀏覽或工具存取權限。","参照は保存しておくリンクです。閲覧やツールへのアクセス権は付与されません。"]
+    case .pluginsReferenceLabel: return ["Reference label","参考资料标签","參考資料標籤","参照ラベル"]
+    case .pluginsSaveAsReference: return ["Save as reference","保存为参考资料","儲存為參考資料","参照として保存"]
+    case .pluginsRepository: return ["Repository: {value}","仓库：{value}","倉庫：{value}","リポジトリ：{value}"]
+    case .pluginsCommit: return ["Commit: {value}","提交：{value}","提交：{value}","コミット：{value}"]
+    case .pluginsContentHash: return ["Content hash: {value}","内容哈希：{value}","內容雜湊：{value}","コンテンツハッシュ：{value}"]
+    case .pluginsSourceFile: return ["Source file: {value}","源文件：{value}","原始檔案：{value}","ソースファイル：{value}"]
+    case .pluginsMissingFilesIntro: return ["This Skill points at files Tormie does not have:","此技能指向 Tormie 没有的文件：","此技能指向 Tormie 沒有的檔案：","このスキルは Tormie にないファイルを参照しています："]
+    case .pluginsReadBeforeImport: return ["Read these before importing:","导入前请先阅读：","匯入前請先閱讀：","インポート前に確認してください："]
+    case .pluginsImportSkill: return ["Import this Skill","导入此技能","匯入此技能","このスキルをインポート"]
+    case .pluginsExposesOneTool: return ["This service exposes {count} tool:","此服务提供 {count} 个工具：","此服務提供 {count} 個工具：","このサービスは {count} 個のツールを公開しています："]
+    case .pluginsExposesTools: return ["This service exposes {count} tools:","此服务提供 {count} 个工具：","此服務提供 {count} 個工具：","このサービスは {count} 個のツールを公開しています："]
+    case .pluginsConnectionName: return ["Connection name","连接名称","連線名稱","接続名"]
+    case .pluginsSaveConnection: return ["Save this connection","保存此连接","儲存此連線","この接続を保存"]
+    case .pluginsAddFromLink: return ["Add from link","从链接添加","從連結新增","リンクから追加"]
+    case .pluginsPreviewNewLink: return ["Preview the new link before saving it.","保存前请先预览新链接。","儲存前請先預覽新連結。","保存する前に新しいリンクをプレビューしてください。"]
+    case .pluginsUnavailableDependency: return ["Unavailable dependency · {value}","不可用的依赖 · {value}","無法使用的相依項目 · {value}","利用できない依存関係 · {value}"]
+    case .pluginsRequiredConnections: return ["Required connections and tools","所需的连接和工具","所需的連線與工具","必要な接続とツール"]
+    case .pluginsLocalFile: return ["Local file · {project}","本地文件 · {project}","本機檔案 · {project}","ローカルファイル · {project}"]
+    case .pluginsExplore: return ["Explore","探索","探索","探索"]
+    case .pluginsSameNameCopy: return ["Same name in library · saves a separate copy","技能库中已有同名技能 · 会另存一份副本","技能庫中已有同名技能 · 會另存一份副本","ライブラリに同じ名前があります · 別のコピーとして保存されます"]
+    case .pluginsInLibrary: return ["In library","已在技能库","已在技能庫","ライブラリにあり"]
+    case .pluginsReviewName: return ["Review {name}","查看 {name}","檢視 {name}","{name} を確認"]
+    case .pluginsSourceArrow: return ["Source ↗","来源 ↗","來源 ↗","ソース ↗"]
+    case .pluginsDownloadNamed: return ["Download {name}","下载 {name}","下載 {name}","{name} をダウンロード"]
+    case .pluginsDownloadToInstalled: return ["Download to Installed","下载到已安装","下載到已安裝","インストール済みにダウンロード"]
+    case .pluginsDownload: return ["Download","下载","下載","ダウンロード"]
+    case .pluginsRecContext: return ["Check library documentation while writing.","写作时查阅代码库文档。","寫作時查閱程式庫文件。","書いているときにライブラリのドキュメントを確認します。"]
+    case .pluginsAddRemoteMcp: return ["Add a remote MCP connection","添加远程 MCP 连接","新增遠端 MCP 連線","リモート MCP 接続を追加"]
+    case .pluginsHttpsEndpoint: return ["HTTPS endpoint","HTTPS 端点","HTTPS 端點","HTTPS エンドポイント"]
+    case .pluginsDownloadUnverified: return ["Download could not be verified. Refresh Skills to check.","无法验证下载结果，请刷新技能查看。","無法驗證下載結果，請重新整理技能查看。","ダウンロードを確認できませんでした。スキルを更新して確認してください。"]
+    case .pluginsInstalledNotice: return ["{name} installed. Turn it on when you’re ready.","{name} 已安装，准备好后启用即可。","{name} 已安裝，準備好後啟用即可。","{name} をインストールしました。準備ができたら有効にしてください。"]
+    case .pluginsDownloadFailed: return ["Download failed. Try again.","下载失败，请重试。","下載失敗，請重試。","ダウンロードに失敗しました。もう一度お試しください。"]
+    case .pluginsReplaceDraftPrompt: return ["Replace the current unsaved draft?","替换当前未保存的草稿？","替換目前未儲存的草稿？","現在の未保存の下書きを置き換えますか？"]
+    case .pluginsKeepDraft: return ["Keep draft","保留草稿","保留草稿","下書きを残す"]
+    case .pluginsReplaceDraft: return ["Replace draft","替换草稿","替換草稿","下書きを置き換える"]
+    case .pluginsReviewDraftNotice: return ["Review this draft before saving. Access stays unchanged.","保存前请查看此草稿，访问权限保持不变。","儲存前請檢視此草稿，存取權限保持不變。","保存する前にこの下書きを確認してください。アクセス権は変わりません。"]
+    case .pluginsPackageDependencies: return ["Package & dependencies","技能包与依赖","技能包與相依項目","パッケージと依存関係"]
+    case .pluginsPackageFiles: return ["Package files","技能包文件","技能包檔案","パッケージファイル"]
+    case .pluginsPackageFilesHint: return ["Choose a folder with SKILL.md and its text resources.","选择包含 SKILL.md 及其文本资源的文件夹。","選擇包含 SKILL.md 及其文字資源的資料夾。","SKILL.md とテキストリソースを含むフォルダーを選択します。"]
+    case .pluginsResourceText: return ["Resource text","资源文本","資源文字","リソースのテキスト"]
+    case .pluginsRemoveResource: return ["Remove resource","移除资源","移除資源","リソースを削除"]
+    case .pluginsNewResourcePath: return ["New resource path","新资源路径","新資源路徑","新しいリソースパス"]
+    case .pluginsNewResourceText: return ["New resource text","新资源文本","新資源文字","新しいリソースのテキスト"]
+    case .pluginsAddTextResource: return ["Add text resource","添加文本资源","新增文字資源","テキストリソースを追加"]
+    case .pluginsEditNamed: return ["Edit {name}","编辑 {name}","編輯 {name}","{name} を編集"]
+    case .pluginsAddSharedSkill: return ["Add a shared Skill","添加共享技能","新增共用技能","共有スキルを追加"]
+    case .pluginsReviewPackageConfirm: return ["I reviewed the instructions, dependencies and all package files","我已查看指令、依赖和所有技能包文件","我已檢視指令、相依項目與所有技能包檔案","手順、依存関係、パッケージ内のすべてのファイルを確認しました"]
+    case .pluginsSaveNewSkillVersion: return ["Save new Skill version","保存新技能版本","儲存新技能版本","新しいスキルバージョンを保存"]
+    case .pluginsSaveSkill: return ["Save Skill","保存技能","儲存技能","スキルを保存"]
+    case .pluginsNewSkill: return ["New Skill","新建技能","新增技能","新しいスキル"]
+    case .pluginsInvalidDirectory: return ["Invalid app directory","应用目录无效","應用程式目錄無效","アプリディレクトリが無効です"]
+    case .pluginsDirectoryUnsupported: return ["This service doesn’t offer an app directory.","此服务不提供应用目录。","此服務不提供應用程式目錄。","このサービスはアプリディレクトリを提供していません。"]
+    case .pluginsDirectoryFailed: return ["The app directory couldn’t load. Refresh to try again.","无法加载应用目录，请刷新重试。","無法載入應用程式目錄，請重新整理重試。","アプリディレクトリを読み込めませんでした。更新してもう一度お試しください。"]
+    case .pluginsStartingNamed: return ["Starting {name}…","正在启动 {name}…","正在啟動 {name}…","{name} を開始しています…"]
+    case .pluginsPendingProviderSignIn: return ["Authorization pending. Finish signing in with the provider.","等待授权，请在服务提供方处完成登录。","等待授權，請在服務提供者處完成登入。","認証待ちです。プロバイダー側でサインインを完了してください。"]
+    case .pluginsConnectionSavedCheck: return ["Connection saved. Check its current status under Connections.","连接已保存，请在「连接」中查看当前状态。","連線已儲存，請在「連線」中查看目前狀態。","接続を保存しました。現在の状態は「接続」で確認してください。"]
+    case .pluginsConnectionVerifiedAccess: return ["Connection verified. {access}.","连接已验证。{access}。","連線已驗證。{access}。","接続を確認しました。{access}。"]
+    case .pluginsConnectionVerifiedReview: return ["Connection verified. Review access under Connections.","连接已验证，请在「连接」中查看访问权限。","連線已驗證，請在「連線」中檢視存取權限。","接続を確認しました。アクセス権は「接続」で確認してください。"]
+    case .pluginsConnectionAttention: return ["Connection needs attention. Open its details to reconnect.","连接需要处理，请打开详情重新连接。","連線需要處理，請開啟詳細資料重新連線。","接続への対応が必要です。詳細を開いて再接続してください。"]
+    case .pluginsWaitingService: return ["Waiting for the service. The connection will be checked again.","正在等待服务，稍后会再次检查连接。","正在等待服務，稍後會再次檢查連線。","サービスを待っています。接続は後ほど再確認されます。"]
+    case .pluginsConnectionInactive: return ["This connection is no longer active.","此连接已不再有效。","此連線已不再有效。","この接続は無効になりました。"]
+    case .pluginsConnectionNotConfirmed: return ["The service did not confirm this connection.","服务未能确认此连接。","服務未能確認此連線。","サービスがこの接続を確認できませんでした。"]
+    case .pluginsAuthorizationStillPending: return ["Authorization is still pending. Finish in your browser and return here.","授权仍在等待中，请在浏览器中完成后返回这里。","授權仍在等待中，請在瀏覽器中完成後返回這裡。","認証はまだ待機中です。ブラウザーで完了してからここに戻ってください。"]
+    case .pluginsCloseSettings: return ["Close settings","关闭设置","關閉設定","設定を閉じる"]
+    case .pluginsReviewLatest: return ["Review latest saved setup","查看最新已保存的配置","檢視最新已儲存的設定","最新の保存済み設定を確認"]
+    case .pluginsCapabilitySections: return ["Capability sections","能力分区","功能分區","機能セクション"]
+    case .pluginsConnectApps: return ["Connect Apps","连接应用","連接應用程式","アプリを接続"]
+    case .pluginsLoadingSetup: return ["Loading account setup…","正在加载账号配置…","正在載入帳號設定…","アカウント設定を読み込んでいます…"]
+    case .pluginsRetrySetup: return ["Retry setup","重试配置","重試設定","設定を再試行"]
+    case .pluginsSkillsFor: return ["Skills for","技能适用对象","技能適用對象","スキルの対象"]
+    case .pluginsApplyAccessTo: return ["Apply access to","访问权限应用于","存取權限套用於","アクセス権の適用先"]
+    case .pluginsConfigure: return ["Configure","配置","設定","設定"]
+    case .pluginsAccessOptions: return ["Access options","访问选项","存取選項","アクセスオプション"]
+    case .pluginsCapabilitySetup: return ["Capability setup","能力配置","功能設定","機能設定"]
+    case .pluginsModeCustomize: return ["Customize for this Agent","为此 Agent 自定义","為此 Agent 自訂","この Agent 用にカスタマイズ"]
+    case .pluginsUsesWorkspaceDefaults: return ["Uses workspace defaults","使用工作空间默认配置","使用工作空間預設設定","ワークスペースの既定を使用"]
+    case .pluginsEnableVersion: return ["{name} · Enable v{version}","{name} · 启用 v{version}","{name} · 啟用 v{version}","{name} · v{version} を有効化"]
+    case .pluginsTurnOffSkill: return ["{name} · Turn off","{name} · 关闭","{name} · 關閉","{name} · オフにする"]
+    case .pluginsReviewAccessSave: return ["Review access & save changes","查看权限并保存更改","檢視權限並儲存變更","アクセス権を確認して変更を保存"]
+    case .pluginsReviewAccessConfirm: return ["I reviewed the access and selected Agents","我已查看访问权限和所选 Agent","我已檢視存取權限與所選 Agent","アクセス権と選択した Agent を確認しました"]
+    case .pluginsSaveWorkspaceSetup: return ["Save workspace setup","保存工作空间配置","儲存工作空間設定","ワークスペース設定を保存"]
+    case .pluginsApplyToAgent: return ["Apply to Agent","应用到 Agent","套用到 Agent","Agent に適用"]
+    case .pluginsInheritHint: return ["Only Agents using workspace defaults inherit these skills.","只有使用工作空间默认配置的 Agent 会继承这些技能。","只有使用工作空間預設設定的 Agent 會繼承這些技能。","ワークスペースの既定を使用する Agent のみがこれらのスキルを継承します。"]
+    case .pluginsFromProject: return ["From project","从项目导入","從專案匯入","プロジェクトから"]
+    case .pluginsProjectJson: return ["Project JSON","项目 JSON","專案 JSON","プロジェクト JSON"]
+    case .pluginsProjectJsonHint: return ["Preview a skills.json file locally. Only the Skills you save enter your library.","在本地预览 skills.json 文件，只有你保存的技能才会进入技能库。","在本機預覽 skills.json 檔案，只有你儲存的技能才會進入技能庫。","skills.json ファイルをローカルでプレビューします。保存したスキルのみがライブラリに入ります。"]
+    case .pluginsInstalled: return ["Installed","已安装","已安裝","インストール済み"]
+    case .pluginsSearchSkills: return ["Search skills","搜索技能","搜尋技能","スキルを検索"]
+    case .pluginsSkillsEmpty: return ["Download a skill below or add your own.","在下方下载技能，或添加你自己的技能。","在下方下載技能，或新增你自己的技能。","下からスキルをダウンロードするか、独自のスキルを追加してください。"]
+    case .pluginsNoMatchingSkills: return ["No matching skills.","没有匹配的技能。","沒有符合的技能。","一致するスキルはありません。"]
+    case .pluginsLocalCapabilitiesMac: return ["Local capabilities on this Mac","这台 Mac 上的本机能力","這台 Mac 上的本機能力","この Mac のローカル機能"]
+    case .pluginsReferenceError: return ["Enter a label and an HTTPS link without credentials.","请输入标签和不含凭据的 HTTPS 链接。","請輸入標籤與不含憑證的 HTTPS 連結。","ラベルと認証情報のない HTTPS リンクを入力してください。"]
+    case .pluginsResourcePathError: return ["Use a unique relative text-resource path and at most 64 KB of UTF-8 text.","请使用唯一的相对文本资源路径，且 UTF-8 文本不超过 64 KB。","請使用唯一的相對文字資源路徑，且 UTF-8 文字不超過 64 KB。","一意な相対テキストリソースパスと、64 KB 以下の UTF-8 テキストを使用してください。"]
+    case .pluginsExistingInstructions: return ["Existing Agent instructions","现有 Agent 指令","現有 Agent 指令","既存の Agent 手順"]
+    case .pluginsExistingReferences: return ["Existing Agent references","现有 Agent 参考资料","現有 Agent 參考資料","既存の Agent 参照"]
+    case .pluginsCannotImportReference: return ["Cannot import this reference","无法导入此参考资料","無法匯入此參考資料","この参照はインポートできません"]
+    case .pluginsEditInstructionBeforeImport: return ["Edit this instruction to remove credentials or local account paths before importing.","请先编辑此指令，移除凭据或本地账号路径后再导入。","請先編輯此指令，移除憑證或本機帳號路徑後再匯入。","インポートする前に、この手順から認証情報やローカルアカウントのパスを削除してください。"]
+    case .pluginsMigrationMissingFiles: return ["Referenced files are missing from this instruction copy. Add all referenced resources before using the imported Skill.","此指令副本缺少被引用的文件。使用导入的技能前，请先添加所有引用的资源。","此指令副本缺少被引用的檔案。使用匯入的技能前，請先新增所有引用的資源。","この手順のコピーに参照先のファイルがありません。インポートしたスキルを使う前に、参照されているすべてのリソースを追加してください。"]
+    case .pluginsMigrationReviewConfirm: return ["I reviewed this exact instruction or reference","我已查看这条确切的指令或参考资料","我已檢視這條確切的指令或參考資料","この正確な手順または参照を確認しました"]
+    case .pluginsImportReviewedCopy: return ["Import reviewed copy","导入已查看的副本","匯入已檢視的副本","確認済みのコピーをインポート"]
+    case .pluginsSourceChanged: return ["The source changed. Refresh before reviewing this import.","来源已变更。查看此导入项前请刷新。","來源已變更。檢視此匯入項目前請重新整理。","ソースが変更されました。このインポートを確認する前に更新してください。"]
+    case .pluginsInstructionGone: return ["This instruction is no longer available.","此指令已不可用。","此指令已無法使用。","この手順は利用できなくなりました。"]
+    case .pluginsInstructionCredential: return ["Remove credentials and local account paths from this instruction before importing.","导入前请从此指令中移除凭据和本地账号路径。","匯入前請從此指令中移除憑證與本機帳號路徑。","インポートする前に、この手順から認証情報とローカルアカウントのパスを削除してください。"]
+    case .pluginsReviewExactSource: return ["Review the exact source and any missing files before importing.","导入前请查看确切的来源和缺失的文件。","匯入前請檢視確切的來源與缺少的檔案。","インポートする前に、正確なソースと不足しているファイルを確認してください。"]
+    case .pluginsMigrationImported: return ["Reviewed copy imported. Select it in this setup when ready; existing access is unchanged.","已导入查看过的副本。准备好后在本配置中选择它；现有访问权限不变。","已匯入檢視過的副本。準備好後在本設定中選擇它；現有存取權限不變。","確認済みのコピーをインポートしました。準備ができたらこの設定で選択してください。既存のアクセス権は変わりません。"]
+    case .pluginsImportNotConfirmed: return ["The import was not confirmed.","未能确认导入结果。","未能確認匯入結果。","インポートを確認できませんでした。"]
+    case .pluginsSetupDraftKept: return ["Your setup draft is kept.","你的配置草稿已保留。","你的設定草稿已保留。","設定の下書きは保持されています。"]
+    case .pluginsDraftKept: return ["Your draft is kept.","你的草稿已保留。","你的草稿已保留。","下書きは保持されています。"]
+    case .pluginsPackageDraftKept: return ["Your package draft is kept.","你的技能包草稿已保留。","你的技能包草稿已保留。","パッケージの下書きは保持されています。"]
+    case .pluginsRebased: return ["Latest saved setup checked. Your draft is kept; review it before applying.","已检查最新保存的配置。你的草稿已保留，应用前请先查看。","已檢查最新儲存的設定。你的草稿已保留，套用前請先檢視。","最新の保存済み設定を確認しました。下書きは保持されています。適用する前に確認してください。"]
+    case .pluginsRefreshed: return ["Connection and Skill status refreshed. Your draft is kept.","已刷新连接和技能状态，你的草稿已保留。","已重新整理連線與技能狀態，你的草稿已保留。","接続とスキルの状態を更新しました。下書きは保持されています。"]
+    case .pluginsSelectLocalTool: return ["Select at least one verified local tool and review this Mac’s current catalog.","请至少选择一个已验证的本机工具，并查看这台 Mac 的当前目录。","請至少選擇一個已驗證的本機工具，並檢視這台 Mac 的目前目錄。","確認済みのローカルツールを 1 つ以上選択し、この Mac の現在のカタログを確認してください。"]
+    case .pluginsSchemaRequired: return ["Every selected tool needs a verified schema before this setup can be saved. Refresh the library and review its tools.","保存此配置前，每个所选工具都需要已验证的参数结构。请刷新技能库并查看其工具。","儲存此設定前，每個所選工具都需要已驗證的參數結構。請重新整理技能庫並檢視其工具。","この設定を保存する前に、選択したすべてのツールに確認済みのスキーマが必要です。ライブラリを更新してツールを確認してください。"]
+    case .pluginsWorkspaceSaved: return ["Workspace setup saved. Agents using it receive this setup on their next send.","工作空间配置已保存。使用它的 Agent 会在下次发送时收到此配置。","工作空間設定已儲存。使用它的 Agent 會在下次傳送時收到此設定。","ワークスペース設定を保存しました。使用する Agent は次回の送信からこの設定を受け取ります。"]
+    case .pluginsAgentSaved: return ["Agent setup saved. New access applies on the next send.","Agent 配置已保存。新的访问权限会在下次发送时生效。","Agent 設定已儲存。新的存取權限會在下次傳送時生效。","Agent 設定を保存しました。新しいアクセス権は次回の送信から適用されます。"]
+    case .pluginsSaveNotConfirmed: return ["Setup was not confirmed.","未能确认配置保存结果。","未能確認設定儲存結果。","設定を確認できませんでした。"]
+    case .pluginsEndpointError: return ["Use an HTTPS service endpoint without credentials.","请使用不含凭据的 HTTPS 服务端点。","請使用不含憑證的 HTTPS 服務端點。","認証情報のない HTTPS サービスエンドポイントを使用してください。"]
+    case .pluginsTokenError: return ["Enter the service’s complete access token.","请输入该服务的完整访问令牌。","請輸入該服務的完整存取權杖。","サービスの完全なアクセストークンを入力してください。"]
+    case .pluginsAuthorizationPending: return ["Authorization pending. Finish in your browser and return here.","等待授权，请在浏览器中完成后返回这里。","等待授權，請在瀏覽器中完成後返回這裡。","認証待ちです。ブラウザーで完了してからここに戻ってください。"]
+    case .pluginsConnectionVerifiedChoose: return ["Connection verified. Choose its tools in this setup.","连接已验证，请在此配置中选择其工具。","連線已驗證，請在此設定中選擇其工具。","接続を確認しました。この設定でツールを選択してください。"]
+    case .pluginsConnectionSavedNoTools: return ["Connection saved; verified tools are not available yet. Refresh or reconnect.","连接已保存，但已验证的工具暂不可用。请刷新或重新连接。","連線已儲存，但已驗證的工具尚無法使用。請重新整理或重新連線。","接続を保存しましたが、確認済みのツールはまだ利用できません。更新するか再接続してください。"]
+    case .pluginsConnectionNotSaved: return ["Connection was not confirmed.","未能确认连接结果。","未能確認連線結果。","接続を確認できませんでした。"]
+    case .pluginsConnectionDisconnected: return ["Connection disconnected. Existing access is unavailable.","连接已断开，现有访问权限不可用。","連線已中斷，現有存取權限無法使用。","接続を解除しました。既存のアクセス権は利用できません。"]
+    case .pluginsConnectionVerifiedChanged: return ["Connection verified. Review any changed tools before saving.","连接已验证。保存前请查看发生变化的工具。","連線已驗證。儲存前請檢視已變更的工具。","接続を確認しました。保存する前に変更されたツールを確認してください。"]
+    case .pluginsConnectionNotReady: return ["Connection is not ready. Review its current status.","连接尚未就绪，请查看其当前状态。","連線尚未就緒，請檢視其目前狀態。","接続の準備ができていません。現在の状態を確認してください。"]
+    case .pluginsConnectionChangeNotSaved: return ["Connection change was not confirmed.","未能确认连接变更结果。","未能確認連線變更結果。","接続の変更を確認できませんでした。"]
+    case .pluginsResourceUnverified: return ["The exact Skill resource could not be verified.","无法验证该确切的技能资源。","無法驗證該確切的技能資源。","正確なスキルリソースを確認できませんでした。"]
+    case .pluginsResourceTooLarge: return ["This text resource exceeds the package limit.","此文本资源超出技能包限制。","此文字資源超出技能包限制。","このテキストリソースはパッケージの上限を超えています。"]
+    case .pluginsEditingNotice: return ["Editing a new version. Existing selections keep their exact saved version.","正在编辑新版本。现有选择会保留其确切保存的版本。","正在編輯新版本。現有選擇會保留其確切儲存的版本。","新しいバージョンを編集しています。既存の選択は保存された正確なバージョンを維持します。"]
+    case .pluginsImportTooMany: return ["Import at most SKILL.md and 40 text resources.","最多导入 SKILL.md 和 40 个文本资源。","最多匯入 SKILL.md 與 40 個文字資源。","インポートできるのは SKILL.md と最大 40 個のテキストリソースです。"]
+    case .pluginsPackagePathsError: return ["Package paths must be unique, relative and inside the selected folder.","技能包路径必须唯一、相对且位于所选文件夹内。","技能包路徑必須唯一、相對且位於所選資料夾內。","パッケージのパスは一意で相対パスであり、選択したフォルダー内にある必要があります。"]
+    case .pluginsPackageFileTooLarge: return ["Choose text files up to 64 KB each.","请选择每个不超过 64 KB 的文本文件。","請選擇每個不超過 64 KB 的文字檔案。","各 64 KB 以下のテキストファイルを選択してください。"]
+    case .pluginsPackagePrivate: return ["This package contains non-text content, a credential or a local account path. Review and remove it before importing.","此技能包包含非文本内容、凭据或本地账号路径。请先检查并移除后再导入。","此技能包包含非文字內容、憑證或本機帳號路徑。請先檢查並移除後再匯入。","このパッケージにはテキスト以外の内容、認証情報、またはローカルアカウントのパスが含まれています。確認して削除してからインポートしてください。"]
+    case .pluginsSkillMdTooLarge: return ["Keep SKILL.md within 32 KB.","SKILL.md 请控制在 32 KB 以内。","SKILL.md 請控制在 32 KB 以內。","SKILL.md は 32 KB 以内にしてください。"]
+    case .pluginsPackageTooLarge: return ["Keep the complete text package within 256 KB.","整个文本技能包请控制在 256 KB 以内。","整個文字技能包請控制在 256 KB 以內。","テキストパッケージ全体を 256 KB 以内にしてください。"]
+    case .pluginsPackageMissingSkillMd: return ["Include SKILL.md or enter instructions.","请包含 SKILL.md 或输入指令。","請包含 SKILL.md 或輸入指令。","SKILL.md を含めるか、手順を入力してください。"]
+    case .pluginsPackageImported: return ["Package imported into this draft. Review every file and dependency before saving.","技能包已导入此草稿。保存前请查看每个文件和依赖。","技能包已匯入此草稿。儲存前請檢視每個檔案與相依項目。","パッケージをこの下書きにインポートしました。保存する前にすべてのファイルと依存関係を確認してください。"]
+    case .pluginsPackageFailed: return ["The complete text package could not be imported. Nothing was saved.","无法导入完整的文本技能包，未保存任何内容。","無法匯入完整的文字技能包，未儲存任何內容。","テキストパッケージ全体をインポートできませんでした。何も保存されていません。"]
+    case .pluginsInstructionsRequired: return ["Enter instructions or import a complete Skill package.","请输入指令或导入完整的技能包。","請輸入指令或匯入完整的技能包。","手順を入力するか、完全なスキルパッケージをインポートしてください。"]
+    case .pluginsSkillPrivate: return ["Remove credentials and local account paths before saving a portable Skill.","保存可移植技能前，请移除凭据和本地账号路径。","儲存可攜式技能前，請移除憑證與本機帳號路徑。","ポータブルスキルを保存する前に、認証情報とローカルアカウントのパスを削除してください。"]
+    case .pluginsNewVersionSaved: return ["New Skill version saved. Existing selections remain pinned until you choose the new version.","新技能版本已保存。在你选择新版本之前，现有选择仍固定为原版本。","新技能版本已儲存。在你選擇新版本之前，現有選擇仍固定為原版本。","新しいスキルバージョンを保存しました。既存の選択は新しいバージョンを選ぶまで固定されたままです。"]
+    case .pluginsSkillSaved: return ["Skill saved. Select its exact version to use it.","技能已保存。选择其确切版本即可使用。","技能已儲存。選擇其確切版本即可使用。","スキルを保存しました。使用するにはその正確なバージョンを選択してください。"]
+    case .pluginsSkillNotSaved: return ["The Skill was not saved.","技能未能保存。","技能未能儲存。","スキルを保存できませんでした。"]
+    case .pluginsLinkError: return ["Enter one HTTPS link without credentials.","请输入一个不含凭据的 HTTPS 链接。","請輸入一個不含憑證的 HTTPS 連結。","認証情報のない HTTPS リンクを 1 つ入力してください。"]
+    case .pluginsReadingLink: return ["Reading that link…","正在读取链接…","正在讀取連結…","リンクを読み込んでいます…"]
+    case .pluginsLinkUnclassified: return ["That link could not be classified.","无法识别该链接的类型。","無法辨識該連結的類型。","そのリンクの種類を判別できませんでした。"]
+    case .pluginsLinkReferenceNotice: return ["This link is a reference. Give it a label and save it.","此链接是参考资料。请填写标签并保存。","此連結是參考資料。請填寫標籤並儲存。","このリンクは参照です。ラベルを付けて保存してください。"]
+    case .pluginsLinkSkillNotice: return ["Review this Skill before importing it.","导入前请先查看此技能。","匯入前請先檢視此技能。","インポートする前にこのスキルを確認してください。"]
+    case .pluginsLinkMcpNotice: return ["Review the tools this service exposes, then save the connection.","查看此服务提供的工具，然后保存连接。","檢視此服務提供的工具，然後儲存連線。","このサービスが提供するツールを確認してから、接続を保存してください。"]
+    case .pluginsLinkUnreadable: return ["That link could not be read.","无法读取该链接。","無法讀取該連結。","そのリンクを読み込めませんでした。"]
+    case .pluginsReferenceScopeError: return ["Choose workspace defaults or a custom Agent setup to add a reference.","请选择工作空间默认配置或自定义 Agent 配置来添加参考资料。","請選擇工作空間預設設定或自訂 Agent 設定來新增參考資料。","参照を追加するには、ワークスペースの既定またはカスタム Agent 設定を選択してください。"]
+    case .pluginsReferenceLabelError: return ["Give this reference a short label.","请为此参考资料填写简短标签。","請為此參考資料填寫簡短標籤。","この参照に短いラベルを付けてください。"]
+    case .pluginsReferenceAdded: return ["Reference added. Review access to save it.","参考资料已添加。查看权限后即可保存。","參考資料已新增。檢視權限後即可儲存。","参照を追加しました。保存するにはアクセス権を確認してください。"]
+    case .pluginsImportingSkill: return ["Importing this Skill…","正在导入此技能…","正在匯入此技能…","このスキルをインポートしています…"]
+    case .pluginsSkillSavedSelect: return ["Skill saved{details}. Select that exact version to use it.","技能已保存{details}。选择该确切版本即可使用。","技能已儲存{details}。選擇該確切版本即可使用。","スキルを保存しました{details}。使用するにはその正確なバージョンを選択してください。"]
+    case .pluginsSkillSavedReopen: return ["Skill saved. Reopen settings to refresh the list.","技能已保存。重新打开设置即可刷新列表。","技能已儲存。重新開啟設定即可重新整理列表。","スキルを保存しました。一覧を更新するには設定を開き直してください。"]
+    case .pluginsSkillImportNotConfirmed: return ["The Skill import could not be confirmed.","未能确认技能导入结果。","未能確認技能匯入結果。","スキルのインポートを確認できませんでした。"]
+    case .pluginsConnectionNameError: return ["Give this connection a short name.","请为此连接填写简短名称。","請為此連線填寫簡短名稱。","この接続に短い名前を付けてください。"]
+    case .pluginsSavingConnection: return ["Saving this connection…","正在保存此连接…","正在儲存此連線…","この接続を保存しています…"]
+    case .pluginsConnectionSavedVerified: return ["Connection saved and verified. Tick the tools this Agent may use, then apply the setup.","连接已保存并验证。请勾选此 Agent 可用的工具，然后应用配置。","連線已儲存並驗證。請勾選此 Agent 可用的工具，然後套用設定。","接続を保存して確認しました。この Agent が使えるツールにチェックを入れてから、設定を適用してください。"]
+    case .pluginsConnectionSavedPending: return ["Connection saved. Its tools appear once the service verifies them. Tick the tools this Agent may use, then apply the setup.","连接已保存。服务验证后会显示其工具。请勾选此 Agent 可用的工具，然后应用配置。","連線已儲存。服務驗證後會顯示其工具。請勾選此 Agent 可用的工具，然後套用設定。","接続を保存しました。サービスの確認後にツールが表示されます。この Agent が使えるツールにチェックを入れてから、設定を適用してください。"]
+    case .pluginsConnectionSavedReopen: return ["Connection saved. Reopen settings to refresh its tools.","连接已保存。重新打开设置即可刷新其工具。","連線已儲存。重新開啟設定即可重新整理其工具。","接続を保存しました。ツールを更新するには設定を開き直してください。"]
+    case .pluginsConnectionSaveNotConfirmed: return ["The connection save could not be confirmed.","未能确认连接保存结果。","未能確認連線儲存結果。","接続の保存を確認できませんでした。"]
+    case .pluginsUnifiedUnavailable: return ["Unified setup is unavailable on this service. Existing access is kept.","此服务不支持统一配置，现有访问权限保持不变。","此服務不支援統一設定，現有存取權限保持不變。","このサービスでは統合設定を利用できません。既存のアクセス権は保持されます。"]
+    case .pluginsProjectInvalid: return ["Choose a project JSON file with a project name and 1–40 Skills.","请选择包含项目名称和 1–40 个技能的项目 JSON 文件。","請選擇包含專案名稱與 1–40 個技能的專案 JSON 檔案。","プロジェクト名と 1–40 個のスキルを含むプロジェクト JSON ファイルを選択してください。"]
+    case .pluginsProjectSkillInvalid: return ["Each Skill needs a name, description and instructions. Optional sources must be GitHub links.","每个技能都需要名称、描述和指令。可选来源必须是 GitHub 链接。","每個技能都需要名稱、描述與指令。可選來源必須是 GitHub 連結。","各スキルには名前、説明、手順が必要です。任意のソースは GitHub リンクである必要があります。"]
+    case .pluginsProjectNamesUnique: return ["Use unique Skill names within a project.","同一项目中的技能名称不能重复。","同一專案中的技能名稱不能重複。","プロジェクト内でスキル名は一意にしてください。"]
+    case .pluginsCloseReview: return ["Close review","关闭查看","關閉檢視","確認を閉じる"]
+    case .pluginsExampleInput: return ["Example input","示例输入","範例輸入","入力例"]
+    case .pluginsSampleOutput: return ["Sample output","示例输出","範例輸出","出力例"]
+    case .pluginsFullInstructions: return ["Full instructions","完整指令","完整指令","手順全文"]
+    case .pluginsInspiredBy: return ["Inspired by","灵感来源","靈感來源","着想元"]
+    case .pluginsSavesSeparateCopy: return ["Saves a separate copy. ","会另存一份副本。","會另存一份副本。","別のコピーとして保存されます。"]
+    case .pluginsOffUntilEnabled: return ["Off until you enable it.","启用前保持关闭。","啟用前保持關閉。","有効にするまでオフです。"]
+    case .pluginsProjectTooLarge: return ["Choose a project file under 256 KB.","请选择小于 256 KB 的项目文件。","請選擇小於 256 KB 的專案檔案。","256 KB 未満のプロジェクトファイルを選択してください。"]
+    case .pluginsProjectPreviewNotice: return ["Local preview only. Review each Skill before saving.","仅本地预览。保存前请查看每个技能。","僅本機預覽。儲存前請檢視每個技能。","ローカルプレビューのみです。保存する前に各スキルを確認してください。"]
+    case .pluginsProjectPrivate: return ["Remove credentials and local account paths first.","请先移除凭据和本地账号路径。","請先移除憑證與本機帳號路徑。","先に認証情報とローカルアカウントのパスを削除してください。"]
+    case .pluginsProjectInvalidJson: return ["Choose a valid project JSON file.","请选择有效的项目 JSON 文件。","請選擇有效的專案 JSON 檔案。","有効なプロジェクト JSON ファイルを選択してください。"]
+    case .pluginsAuthorizationHandoffUnverified: return ["The authorization handoff could not be verified.","无法验证授权交接，请重试。","無法驗證授權交接，請重試。","認可の引き継ぎを確認できませんでした。"]
+    case .pluginsBackTo: return ["Back to {name}","返回 {name}","返回 {name}","{name} に戻る"]
+    case .pluginsCheckingSetupAria: return ["Checking account setup","正在检查账号配置","正在檢查帳號設定","アカウント設定を確認中"]
+    case .pluginsSourceVersion: return ["source version {version}","来源版本 {version}","來源版本 {version}","ソースバージョン {version}"]
+    case .pluginsVersionLabeled: return ["version {version}","版本 {version}","版本 {version}","バージョン {version}"]
+    case .pluginsAppliesTo: return ["Applies to","适用于","適用於","適用対象"]
+    case .pluginsHttpsUrl: return ["HTTPS URL","HTTPS 链接","HTTPS 連結","HTTPS URL"]
+    case .desktopTormieWorkspace: return ["Tormie workspace","Tormie 工作区","Tormie 工作區","Tormie ワークスペース"]
+    case .desktopOpening: return ["Opening…","正在打开…","正在開啟…","開いています…"]
+    case .desktopConversations: return ["Conversations","对话","對話","会話"]
+    case .desktopDismissPanel: return ["Dismiss panel","关闭面板","關閉面板","パネルを閉じる"]
+    case .desktopDiscussionWidth: return ["Discussion width","讨论区宽度","討論區寬度","ディスカッション幅"]
     }
   }
 }
