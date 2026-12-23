@@ -5035,6 +5035,142 @@ enum InterfaceMessage: CaseIterable {
   case reminderPermissionDenied
   case reminderTooMany
   case reminderRestoreFailed
+  case recordAccountChangedOriginal
+  case recordReopenLatestToEdit
+  case recordAccountChangedReopenOriginal
+  case recordHistoryUnconfirmed
+  case recordVersionUnconfirmed
+  case recordOriginalGone
+  case recordTonight
+  case recordNextMonday
+  case recordDeviceScheduleHint
+  case recordBrowserReminderHint
+  case recordReminderDue
+  case recordSavedReminder
+  case recordReminders
+  case recordVersionWithTime
+  case recordInspectReminderVersion
+  case recordChangeReminder
+  case recordReminderTime
+  case recordReminderForVersion
+  case recordSaveReminder
+  case recordTranscriptionConflict
+  case recordTranscriptionRejectedTitle
+  case recordTranscriptionRequestCannotRetry
+  case recordLatestSavedAvailable
+  case recordInspectLatestVersion
+  case recordTranscribeLatestTimed
+  case recordTranscribeLatest
+  case recordTranscriptionStartsNew
+  case recordSaveNewVersionTitle
+  case recordPreviousVersionsRemain
+  case recordNewVersionText
+  case recordSaveNewVersion
+  case recordDiscardEditDraft
+  case recordReviewTextRestoration
+  case recordTextFromVersion
+  case recordCurrentVersion
+  case recordReviewedVersion
+  case recordReviewedVersionHasWords
+  case recordRetryRestoration
+  case recordDiscardRestorationDraft
+  case recordNoteUpdateSource
+  case recordSavedFromSuggestion
+  case recordReadSourceReply
+  case recordTranscriptTimestamps
+  case recordTranscriptTimestampsSource
+  case recordMoreTimestamps
+  case recordSavedAudioOpenFailed
+  case recordTranscribeNamed
+  case recordTranscribeAudioAgain
+  case recordTranscribeAudio
+  case recordDiscardTranscriptionRetry
+  case recordRetryTimedTranscription
+  case recordTranscribeAgainTimed
+  case recordTranscribeTimed
+  case recordTimingUnavailable
+  case recordSavedVersionLabel
+  case recordVersionUnavailableOption
+  case recordVersionLatestOption
+  case recordMoreVersions
+  case recordVersionMeta
+  case recordLatestIsVersion
+  case recordTextRestoredFrom
+  case recordDerivedFromAudioSaved
+  case recordDerivedFromAudioAvailable
+  case recordCopyTranscriptText
+  case recordCopyOriginalText
+  case recordShareNote
+  case recordEditAsNewVersion
+  case recordReferenceUnsentDraft
+  case recordRecordTags
+  case recordOriginalAttachments
+  case recordFileLower
+  case recordOriginalFileLower
+  case recordOriginalRecordingLower
+  case recordOriginalRecording
+  case recordTranscriptionSendsAudio
+  case recordWrittenOriginalRetained
+  case recordSourceMetadata
+  case recordImportedOriginalHtml
+  case recordLoadingVersion
+  case recordVersionIsUnavailable
+  case recordRecordConflict
+  case recordOriginalChangedElsewhere
+  case recordKeepDraftBase
+  case recordTagCatalog
+  case recordTagDescendants
+  case recordSearchThisTag
+  case recordRecordsInSearch
+  case recordInspectVersion
+  case recordMoreRecords
+  case recordChooseTag
+  case recordCharacterCount
+  case recordCharactersCount
+  case recordExcluded
+  case recordReopenLatestForAccess
+  case recordExcludeConfirm
+  case recordExcludeNote
+  case recordReopenLatestToVerify
+  case recordChangeUnconfirmed
+  case recordSavedOriginals
+  case recordLoadingOriginal
+  case recordOriginalTextCopied
+  case recordVersionAttachedDraft
+  case recordSourceReplyUnavailable
+  case recordSourceReplyMismatch
+  case recordKeepingEditDraft
+  case recordTranscriptionRetryDiscarded
+  case recordLatestOpenedExplicit
+  case recordEditSavedWaiting
+  case recordSavedVersionUnconfirmed
+  case recordTextRestoredAsVersion
+  case recordNewVersionSaved
+  case recordReviewDraftBesideLatest
+  case recordTimedTranscriptionUnavailable
+  case recordChooseExactRecording
+  case recordTranscriptionRejectedReview
+  case recordTranscriptionAdmissionUnconfirmed
+  case recordTranscriptionUnconfirmed
+  case recordTranscriptSavedNewVersion
+  case recordSavedWordsRetained
+  case recordOriginalDownloadUnconfirmed
+  case recordAudioStreamOpenFailed
+  case recordImagePreviewViewer
+  case recordOriginalFileViewer
+  case recordCloseOriginal
+  case recordImageZoom
+  case recordSavedImagePreview
+  case recordNoInlinePreview
+  case recordLocatingTime
+  case recordTimestampUnavailable
+  case recordOriginalAtTime
+  case recordReminderScheduledDevice
+  case recordReminderSavedOpenTab
+  case recordReminderCancelled
+  case recordSignInToInspect
+  case recordChooseSavedOriginal
+  case recordOriginalOpenFailedLower
 
   var values: [String] {
     switch self {
@@ -10073,6 +10209,142 @@ enum InterfaceMessage: CaseIterable {
     case .reminderPermissionDenied: return ["Notification permission was not granted. No reminder was scheduled.","未授予通知权限。未安排提醒。","未授予通知權限。未安排提醒。","通知の権限が許可されませんでした。リマインダーは設定されていません。"]
     case .reminderTooMany: return ["Keep at most 256 reminders on this device.","此设备上最多保留 256 个提醒。","此裝置上最多保留 256 個提醒。","このデバイスには最大 256 個のリマインダーを保持できます。"]
     case .reminderRestoreFailed: return ["Reminders could not be restored for this account.","无法为此账号恢复提醒。","無法為此帳號復原提醒。","このアカウントのリマインダーを復元できませんでした。"]
+    case .recordAccountChangedOriginal: return ["Account changed. Reopen the original in its account.","账号已变更，请在对应账号中重新打开这条原始文件。","帳號已變更，請在對應帳號中重新開啟這條原始檔案。","アカウントが変更されました。そのアカウントで元のファイルを開き直してください。"]
+    case .recordReopenLatestToEdit: return ["Reopen the latest version before editing this original.","编辑这条原始文件前，请先重新打开最新版本。","編輯這條原始檔案前，請先重新開啟最新版本。","この元のファイルを編集する前に、最新バージョンを開き直してください。"]
+    case .recordAccountChangedReopenOriginal: return ["The account changed. Reopen this original.","账号已变更，请重新打开这条原始文件。","帳號已變更，請重新開啟這條原始檔案。","アカウントが変更されました。この元のファイルを開き直してください。"]
+    case .recordHistoryUnconfirmed: return ["This note history could not be confirmed. Try opening it again.","无法确认这条笔记的版本记录，请重新打开。","無法確認這則筆記的版本記錄，請重新開啟。","このノートの履歴を確認できませんでした。開き直してください。"]
+    case .recordVersionUnconfirmed: return ["The selected note version could not be confirmed.","无法确认所选的笔记版本。","無法確認所選的筆記版本。","選択したノートのバージョンを確認できませんでした。"]
+    case .recordOriginalGone: return ["This original is no longer available in your account.","你的账号中已没有这条原始文件。","你的帳號中已沒有這條原始檔案。","この元のファイルはアカウントに存在しません。"]
+    case .recordTonight: return ["Tonight","今晚","今晚","今夜"]
+    case .recordNextMonday: return ["Next Monday","下周一","下週一","次の月曜日"]
+    case .recordDeviceScheduleHint: return ["This device can schedule notifications using private, generic text.","此设备可以使用不含具体内容的通用文字安排通知。","此裝置可以使用不含具體內容的通用文字安排通知。","このデバイスは、内容を含まない一般的な文言で通知を予約できます。"]
+    case .recordBrowserReminderHint: return ["Browser reminders work only while this tab remains open. Closing this tab stops checks; overdue reminders appear when you reopen it.","浏览器提醒仅在标签页保持打开时生效。关闭标签页后不再检查；到期提醒会在重新打开时显示。","瀏覽器提醒僅在分頁保持開啟時生效。關閉分頁後不再檢查；到期提醒會在重新開啟時顯示。","ブラウザーのリマインダーはこのタブを開いている間だけ動作します。タブを閉じると確認は止まり、期限を過ぎたリマインダーは開き直したときに表示されます。"]
+    case .recordReminderDue: return ["Reminder due","提醒到期","提醒到期","期限到来"]
+    case .recordSavedReminder: return ["Saved reminder","已保存的提醒","已儲存的提醒","保存済みのリマインダー"]
+    case .recordReminders: return ["Reminders","提醒","提醒","リマインダー"]
+    case .recordVersionWithTime: return ["Version {version} · {time}","版本 {version} · {time}","版本 {version} · {time}","バージョン {version} · {time}"]
+    case .recordInspectReminderVersion: return ["Inspect reminder version {version}","查看提醒对应的版本 {version}","檢視提醒對應的版本 {version}","リマインダーのバージョン {version} を確認"]
+    case .recordChangeReminder: return ["Change reminder","修改提醒","修改提醒","リマインダーを変更"]
+    case .recordReminderTime: return ["Reminder time","提醒时间","提醒時間","リマインダー時刻"]
+    case .recordReminderForVersion: return ["For this original, version {version}.","针对这条原始文件，版本 {version}。","針對這條原始檔案，版本 {version}。","この元のファイル、バージョン {version} に対して。"]
+    case .recordSaveReminder: return ["Save reminder","保存提醒","儲存提醒","リマインダーを保存"]
+    case .recordTranscriptionConflict: return ["Transcription conflict","转写冲突","轉寫衝突","文字起こしの競合"]
+    case .recordTranscriptionRejectedTitle: return ["The transcription request was rejected","转写请求被拒绝","轉寫請求被拒絕","文字起こしのリクエストが拒否されました"]
+    case .recordTranscriptionRequestCannotRetry: return ["The request for version {version} cannot be retried. Inspect the latest saved version before authorizing another transcription.","版本 {version} 的请求无法重试。再次授权转写前，请先查看最新保存的版本。","版本 {version} 的請求無法重試。再次授權轉寫前，請先檢視最新儲存的版本。","バージョン {version} のリクエストは再試行できません。再度文字起こしを許可する前に、最新の保存済みバージョンを確認してください。"]
+    case .recordLatestSavedAvailable: return ["Latest saved version: {version}. Original audio and earlier versions remain available.","最新保存版本：{version}。原始音频和更早的版本仍可用。","最新儲存版本：{version}。原始音訊和更早的版本仍可用。","最新の保存済みバージョン：{version}。元の音声と以前のバージョンは利用できます。"]
+    case .recordInspectLatestVersion: return ["Inspect latest version {version}","查看最新版本 {version}","檢視最新版本 {version}","最新バージョン {version} を確認"]
+    case .recordTranscribeLatestTimed: return ["Transcribe latest audio with timestamps","带时间戳转写最新音频","帶時間戳轉寫最新音訊","最新の音声をタイムスタンプ付きで文字起こし"]
+    case .recordTranscribeLatest: return ["Transcribe latest audio","转写最新音频","轉寫最新音訊","最新の音声を文字起こし"]
+    case .recordTranscriptionStartsNew: return ["Starting again sends the saved original audio to the configured speech provider with a new request.","重新开始会将已保存的原始音频作为新请求发送给已配置的语音服务提供方。","重新開始會將已儲存的原始音訊作為新請求傳送給已設定的語音服務提供者。","再度開始すると、保存済みの元の音声が新しいリクエストとして設定済みの音声プロバイダーに送信されます。"]
+    case .recordSaveNewVersionTitle: return ["Save a new version","保存为新版本","儲存為新版本","新しいバージョンとして保存"]
+    case .recordPreviousVersionsRemain: return ["The previous saved versions and imported source remain available.","之前保存的版本和导入的原始内容仍可用。","之前儲存的版本和匯入的原始內容仍可用。","以前の保存済みバージョンと取り込んだ元データは引き続き利用できます。"]
+    case .recordNewVersionText: return ["New version text","新版本文字","新版本文字","新しいバージョンのテキスト"]
+    case .recordSaveNewVersion: return ["Save new version","保存新版本","儲存新版本","新しいバージョンを保存"]
+    case .recordDiscardEditDraft: return ["Discard edit draft","放弃编辑草稿","放棄編輯草稿","編集の下書きを破棄"]
+    case .recordReviewTextRestoration: return ["Review text restoration","检查文字恢复","檢查文字復原","テキストの復元を確認"]
+    case .recordTextFromVersion: return ["Text from version {version}","版本 {version} 的文字","版本 {version} 的文字","バージョン {version} のテキスト"]
+    case .recordCurrentVersion: return ["Current version","当前版本","目前版本","現在のバージョン"]
+    case .recordReviewedVersion: return ["Reviewed version","已检查的版本","已檢視的版本","確認済みのバージョン"]
+    case .recordReviewedVersionHasWords: return ["The reviewed version already has these words.","已检查的版本已经包含这些文字。","已檢視的版本已經包含這些文字。","確認済みのバージョンにはすでにこの内容があります。"]
+    case .recordRetryRestoration: return ["Retry restoration","重试恢复","重試復原","復元を再試行"]
+    case .recordDiscardRestorationDraft: return ["Discard restoration draft","放弃恢复草稿","放棄復原草稿","復元の下書きを破棄"]
+    case .recordNoteUpdateSource: return ["Note update source","笔记更新来源","筆記更新來源","ノート更新の出典"]
+    case .recordSavedFromSuggestion: return ["Saved from a reviewed discussion suggestion.","由已检查的讨论建议保存而来。","由已檢視的討論建議儲存而來。","確認済みのディスカッションの提案から保存されました。"]
+    case .recordReadSourceReply: return ["Read source reply","阅读来源回复","閱讀來源回覆","元の返信を読む"]
+    case .recordTranscriptTimestamps: return ["Transcript timestamps","转写时间戳","轉寫時間戳","文字起こしのタイムスタンプ"]
+    case .recordTranscriptTimestampsSource: return ["Transcript timestamps · {name}","转写时间戳 · {name}","轉寫時間戳 · {name}","文字起こしのタイムスタンプ · {name}"]
+    case .recordMoreTimestamps: return ["More timestamps","更多时间戳","更多時間戳","さらにタイムスタンプを表示"]
+    case .recordSavedAudioOpenFailed: return ["The saved audio could not be opened.","无法打开已保存的音频。","無法開啟已儲存的音訊。","保存済みの音声を開けませんでした。"]
+    case .recordTranscribeNamed: return ["Transcribe {name}","转写 {name}","轉寫 {name}","{name} を文字起こし"]
+    case .recordTranscribeAudioAgain: return ["Transcribe audio again","重新转写音频","重新轉寫音訊","音声をもう一度文字起こし"]
+    case .recordTranscribeAudio: return ["Transcribe audio","转写音频","轉寫音訊","音声を文字起こし"]
+    case .recordDiscardTranscriptionRetry: return ["Discard transcription retry","放弃转写重试","放棄轉寫重試","文字起こしの再試行を破棄"]
+    case .recordRetryTimedTranscription: return ["Retry timed transcription","重试带时间戳的转写","重試帶時間戳的轉寫","タイムスタンプ付きの文字起こしを再試行"]
+    case .recordTranscribeAgainTimed: return ["Transcribe again with timestamps","带时间戳重新转写","帶時間戳重新轉寫","タイムスタンプ付きでもう一度文字起こし"]
+    case .recordTranscribeTimed: return ["Transcribe with timestamps","带时间戳转写","帶時間戳轉寫","タイムスタンプ付きで文字起こし"]
+    case .recordTimingUnavailable: return ["Transcript saved. Sentence timing was unavailable.","转写稿已保存，但无法提供句子时间信息。","轉寫稿已儲存，但無法提供句子時間資訊。","文字起こしは保存されました。文ごとの時刻は取得できませんでした。"]
+    case .recordSavedVersionLabel: return ["Saved version","已保存版本","已儲存版本","保存済みバージョン"]
+    case .recordVersionUnavailableOption: return ["Version {version} · unavailable","版本 {version} · 不可用","版本 {version} · 無法使用","バージョン {version} · 利用不可"]
+    case .recordVersionLatestOption: return ["Version {version} · latest","版本 {version} · 最新","版本 {version} · 最新","バージョン {version} · 最新"]
+    case .recordMoreVersions: return ["More versions","更多版本","更多版本","さらにバージョンを表示"]
+    case .recordVersionMeta: return ["{date} · Version {version}","{date} · 版本 {version}","{date} · 版本 {version}","{date} · バージョン {version}"]
+    case .recordLatestIsVersion: return ["Latest is version {version}","最新为版本 {version}","最新為版本 {version}","最新はバージョン {version}"]
+    case .recordTextRestoredFrom: return ["Text restored from version {version}.","文字恢复自版本 {version}。","文字復原自版本 {version}。","バージョン {version} からテキストを復元しました。"]
+    case .recordDerivedFromAudioSaved: return ["Derived from original audio. The saved original text and audio remain unchanged.","由原始音频派生。已保存的原文和音频保持不变。","由原始音訊衍生。已儲存的原文和音訊保持不變。","元の音声から生成されました。保存済みの原文と音声は変更されていません。"]
+    case .recordDerivedFromAudioAvailable: return ["Derived from original audio. Original audio and earlier saved versions remain available.","由原始音频派生。原始音频和更早保存的版本仍可用。","由原始音訊衍生。原始音訊和更早儲存的版本仍可用。","元の音声から生成されました。元の音声と以前の保存済みバージョンは利用できます。"]
+    case .recordCopyTranscriptText: return ["Copy transcript text","复制转写文字","複製轉寫文字","文字起こしのテキストをコピー"]
+    case .recordCopyOriginalText: return ["Copy original text","复制原文","複製原文","原文をコピー"]
+    case .recordShareNote: return ["Share note","分享笔记","分享筆記","ノートを共有"]
+    case .recordEditAsNewVersion: return ["Edit as new version","作为新版本编辑","作為新版本編輯","新しいバージョンとして編集"]
+    case .recordReferenceUnsentDraft: return ["Reference attaches this exact version to an unsent draft.","引用会将此确切版本附加到尚未发送的草稿。","引用會將此確切版本附加到尚未傳送的草稿。","参照すると、このバージョンが未送信の下書きに添付されます。"]
+    case .recordRecordTags: return ["Record tags","记录标签","記錄標籤","記録のタグ"]
+    case .recordOriginalAttachments: return ["Original attachments","原始附件","原始附件","元の添付ファイル"]
+    case .recordFileLower: return ["file","文件","檔案","ファイル"]
+    case .recordOriginalFileLower: return ["original file","原始文件","原始檔案","元のファイル"]
+    case .recordOriginalRecordingLower: return ["original recording","原始录音","原始錄音","元の録音"]
+    case .recordOriginalRecording: return ["Original recording","原始录音","原始錄音","元の録音"]
+    case .recordTranscriptionSendsAudio: return ["Transcription sends the saved original audio to the configured speech provider and creates a new text version.","转写会将已保存的原始音频发送给已配置的语音服务提供方，并创建一个新的文字版本。","轉寫會將已儲存的原始音訊傳送給已設定的語音服務提供者，並建立一個新的文字版本。","文字起こしは保存済みの元の音声を設定済みの音声プロバイダーに送信し、新しいテキストバージョンを作成します。"]
+    case .recordWrittenOriginalRetained: return ["The written original is retained. Transcription cannot replace its caption.","手写原文会保留，转写无法替换其说明文字。","手寫原文會保留，轉寫無法替換其說明文字。","手書きの原文は保持されます。文字起こしでそのキャプションを置き換えることはできません。"]
+    case .recordSourceMetadata: return ["Source metadata","来源元数据","來源中繼資料","元データのメタデータ"]
+    case .recordImportedOriginalHtml: return ["Imported original HTML","导入的原始 HTML","匯入的原始 HTML","取り込んだ元の HTML"]
+    case .recordLoadingVersion: return ["Loading version {version}…","正在加载版本 {version}…","正在載入版本 {version}…","バージョン {version} を読み込み中…"]
+    case .recordVersionIsUnavailable: return ["Version {version} is unavailable.","版本 {version} 不可用。","版本 {version} 無法使用。","バージョン {version} は利用できません。"]
+    case .recordRecordConflict: return ["Record conflict","记录冲突","記錄衝突","記録の競合"]
+    case .recordOriginalChangedElsewhere: return ["This original changed on another device","这条原始文件已在其他设备上更改","這條原始檔案已在其他裝置上變更","この元のファイルは別のデバイスで変更されました"]
+    case .recordKeepDraftBase: return ["Keeping your draft updates its comparison base. Save explicitly to create a new version.","保留草稿会更新其对比基准。请明确保存以创建新版本。","保留草稿會更新其對比基準。請明確儲存以建立新版本。","下書きを保持すると比較の基準が更新されます。新しいバージョンにするには明示的に保存してください。"]
+    case .recordTagCatalog: return ["Tag catalog","标签目录","標籤目錄","タグ一覧"]
+    case .recordTagDescendants: return ["Includes this tag and its descendants.","包含此标签及其子标签。","包含此標籤及其子標籤。","このタグとその子タグを含みます。"]
+    case .recordSearchThisTag: return ["Search this tag","搜索此标签","搜尋此標籤","このタグを検索"]
+    case .recordRecordsInSearch: return ["{count} records in this search","此搜索中有 {count} 条记录","此搜尋中有 {count} 筆記錄","この検索に {count} 件の記録"]
+    case .recordInspectVersion: return ["Inspect version {version}","查看版本 {version}","檢視版本 {version}","バージョン {version} を確認"]
+    case .recordMoreRecords: return ["More records","更多记录","更多記錄","さらに記録を表示"]
+    case .recordChooseTag: return ["Choose a tag to read its records.","选择一个标签以查看其记录。","選擇一個標籤以檢視其記錄。","タグを選択すると、その記録を表示します。"]
+    case .recordCharacterCount: return ["{count} character","{count} 个字符","{count} 個字元","{count} 文字"]
+    case .recordCharactersCount: return ["{count} characters","{count} 个字符","{count} 個字元","{count} 文字"]
+    case .recordExcluded: return ["Excluded","已排除","已排除","除外済み"]
+    case .recordReopenLatestForAccess: return ["Reopen the latest note to review access.","请重新打开最新笔记以检查访问权限。","請重新開啟最新筆記以檢視存取權限。","アクセスを確認するには最新のノートを開き直してください。"]
+    case .recordExcludeConfirm: return ["Exclude this note from Agent use? The original stays in Notes.","要将这条笔记排除在智能体使用之外吗？原始文件仍保留在笔记中。","要將這則筆記排除在智慧體使用之外嗎？原始檔案仍保留在筆記中。","このノートをエージェントの利用から除外しますか？元のファイルはノートに残ります。"]
+    case .recordExcludeNote: return ["Exclude note","排除笔记","排除筆記","ノートを除外"]
+    case .recordReopenLatestToVerify: return ["Reopen the latest note to verify this change.","请重新打开最新笔记以确认此更改。","請重新開啟最新筆記以確認此變更。","この変更を確認するには最新のノートを開き直してください。"]
+    case .recordChangeUnconfirmed: return ["The change could not be confirmed.","无法确认此更改。","無法確認此變更。","変更を確認できませんでした。"]
+    case .recordSavedOriginals: return ["Saved originals","已保存的原始文件","已儲存的原始檔案","保存済みの元ファイル"]
+    case .recordLoadingOriginal: return ["Loading original…","正在加载原始文件…","正在載入原始檔案…","元のファイルを読み込み中…"]
+    case .recordOriginalTextCopied: return ["Original text copied.","已复制原文。","已複製原文。","原文をコピーしました。"]
+    case .recordVersionAttachedDraft: return ["Version {version} attached to the conversation draft. Nothing sent.","版本 {version} 已附加到对话草稿，未发送任何内容。","版本 {version} 已附加到對話草稿，未傳送任何內容。","バージョン {version} を会話の下書きに添付しました。送信はしていません。"]
+    case .recordSourceReplyUnavailable: return ["The original reply is unavailable.","来源回复不可用。","來源回覆無法使用。","元の返信は利用できません。"]
+    case .recordSourceReplyMismatch: return ["The original reply no longer matches this version.","来源回复已不再与这个版本匹配。","來源回覆已不再與這個版本相符。","元の返信はこのバージョンと一致しなくなりました。"]
+    case .recordKeepingEditDraft: return ["Keeping edit draft…","正在保留编辑草稿…","正在保留編輯草稿…","編集の下書きを保持中…"]
+    case .recordTranscriptionRetryDiscarded: return ["Transcription retry discarded.","已放弃转写重试。","已放棄轉寫重試。","文字起こしの再試行を破棄しました。"]
+    case .recordLatestOpenedExplicit: return ["Latest saved version opened. Transcription requires your next explicit action.","已打开最新保存的版本。转写需要你下一步明确操作。","已開啟最新儲存的版本。轉寫需要你下一步明確操作。","最新の保存済みバージョンを開きました。文字起こしには次の明示的な操作が必要です。"]
+    case .recordEditSavedWaiting: return ["Edit saved on this Mac. Waiting to sync.","编辑已保存在这台 Mac 上，正在等待同步。","編輯已儲存在這台 Mac 上，正在等待同步。","編集はこの Mac に保存されました。同期を待っています。"]
+    case .recordSavedVersionUnconfirmed: return ["The saved version was not confirmed. Your draft is retained.","未能确认已保存的版本，草稿已保留。","未能確認已儲存的版本，草稿已保留。","保存したバージョンを確認できませんでした。下書きは保持されています。"]
+    case .recordTextRestoredAsVersion: return ["Version {from} text restored as version {to}.","版本 {from} 的文字已恢复为版本 {to}。","版本 {from} 的文字已復原為版本 {to}。","バージョン {from} のテキストをバージョン {to} として復元しました。"]
+    case .recordNewVersionSaved: return ["New version saved. Previous versions retained.","新版本已保存，之前的版本已保留。","新版本已儲存，之前的版本已保留。","新しいバージョンを保存しました。以前のバージョンは保持されています。"]
+    case .recordReviewDraftBesideLatest: return ["Review your draft beside the latest saved version.","请对照最新保存的版本检查你的草稿。","請對照最新儲存的版本檢查你的草稿。","最新の保存済みバージョンと下書きを見比べてください。"]
+    case .recordTimedTranscriptionUnavailable: return ["Timed transcription is unavailable for this workspace.","此工作空间无法使用带时间戳的转写。","此工作空間無法使用帶時間戳的轉寫。","このワークスペースではタイムスタンプ付きの文字起こしは利用できません。"]
+    case .recordChooseExactRecording: return ["Choose the exact original recording for transcription.","请选择要进行转写的确切原始录音。","請選擇要進行轉寫的確切原始錄音。","文字起こしする元の録音を正確に選択してください。"]
+    case .recordTranscriptionRejectedReview: return ["Transcription was rejected. Review the latest version before explicitly starting again.","转写被拒绝。再次明确开始前，请先查看最新版本。","轉寫被拒絕。再次明確開始前，請先檢視最新版本。","文字起こしは拒否されました。明示的に再度開始する前に最新バージョンを確認してください。"]
+    case .recordTranscriptionAdmissionUnconfirmed: return ["Transcription admission was not confirmed. Retry keeps the same request.","未能确认转写请求已受理，重试会沿用同一请求。","未能確認轉寫請求已受理，重試會沿用同一請求。","文字起こしの受け付けを確認できませんでした。再試行は同じリクエストを使用します。"]
+    case .recordTranscriptionUnconfirmed: return ["Transcription was not confirmed. Retry keeps the same request.","未能确认转写结果，重试会沿用同一请求。","未能確認轉寫結果，重試會沿用同一請求。","文字起こしを確認できませんでした。再試行は同じリクエストを使用します。"]
+    case .recordTranscriptSavedNewVersion: return ["Transcript saved as a new version. Original audio retained.","转写稿已保存为新版本，原始音频已保留。","轉寫稿已儲存為新版本，原始音訊已保留。","文字起こしを新しいバージョンとして保存しました。元の音声は保持されています。"]
+    case .recordSavedWordsRetained: return ["Saved words retained. Reopen to check transcription.","已保留保存的文字，请重新打开以检查转写。","已保留儲存的文字，請重新開啟以檢查轉寫。","保存済みのテキストは保持されています。開き直して文字起こしを確認してください。"]
+    case .recordOriginalDownloadUnconfirmed: return ["Original file download was not confirmed.","未能确认原始文件下载。","未能確認原始檔案下載。","元のファイルのダウンロードを確認できませんでした。"]
+    case .recordAudioStreamOpenFailed: return ["The saved audio stream could not be opened.","无法打开已保存的音频流。","無法開啟已儲存的音訊串流。","保存済みの音声ストリームを開けませんでした。"]
+    case .recordImagePreviewViewer: return ["Image preview viewer","图片预览查看器","圖片預覽檢視器","画像プレビュー"]
+    case .recordOriginalFileViewer: return ["Original file viewer","原始文件查看器","原始檔案檢視器","元のファイルビューアー"]
+    case .recordCloseOriginal: return ["Close original","关闭原始文件","關閉原始檔案","元のファイルを閉じる"]
+    case .recordImageZoom: return ["Image zoom","图片缩放","圖片縮放","画像のズーム"]
+    case .recordSavedImagePreview: return ["Saved image preview","已保存的图片预览","已儲存的圖片預覽","保存済み画像のプレビュー"]
+    case .recordNoInlinePreview: return ["This file has no inline preview. Download the original to open it in an appropriate app.","此文件无法内嵌预览。请下载原始文件，在合适的应用中打开。","此檔案無法內嵌預覽。請下載原始檔案，在合適的應用程式中開啟。","このファイルはインラインでプレビューできません。元のファイルをダウンロードして適切なアプリで開いてください。"]
+    case .recordLocatingTime: return ["Locating {time}…","正在定位 {time}…","正在定位 {time}…","{time} の位置を確認中…"]
+    case .recordTimestampUnavailable: return ["This timestamp is unavailable in the saved original.","已保存的原始文件中没有这个时间点。","已儲存的原始檔案中沒有這個時間點。","保存済みの元のファイルにこのタイムスタンプはありません。"]
+    case .recordOriginalAtTime: return ["Original at {time}.","原始文件位置 {time}。","原始檔案位置 {time}。","元のファイルの位置 {time}。"]
+    case .recordReminderScheduledDevice: return ["Reminder scheduled by this device.","已由此设备安排提醒。","已由此裝置安排提醒。","このデバイスでリマインダーを設定しました。"]
+    case .recordReminderSavedOpenTab: return ["Reminder saved for this open tab. Closing the tab stops delivery.","提醒已保存到此打开的标签页。关闭标签页后不再送达。","提醒已儲存到此開啟的分頁。關閉分頁後不再送達。","リマインダーをこのタブに保存しました。タブを閉じると通知されなくなります。"]
+    case .recordReminderCancelled: return ["Reminder cancelled.","已取消提醒。","已取消提醒。","リマインダーをキャンセルしました。"]
+    case .recordSignInToInspect: return ["Sign in to inspect saved originals.","登录后查看已保存的原始文件。","登入後檢視已儲存的原始檔案。","ログインすると保存済みの元ファイルを確認できます。"]
+    case .recordChooseSavedOriginal: return ["Choose a saved original to inspect.","请选择一条要查看的已保存原始文件。","請選擇一條要檢視的已儲存原始檔案。","確認する保存済みの元ファイルを選択してください。"]
+    case .recordOriginalOpenFailedLower: return ["This original could not be opened.","无法打开这条原始文件。","無法開啟這條原始檔案。","この元のファイルを開けませんでした。"]
     }
   }
 }
