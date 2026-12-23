@@ -1149,6 +1149,48 @@ enum InterfaceMessage: CaseIterable {
   case tagsBack
   case tagsRetryTagged
   case tagsFinding
+  case cardActions
+  case cardMoreActions
+  case cardShare
+  case cardEdit
+  case cardDiscuss
+  case cardReference
+  case cardAddToDraft
+  case cardAskAgent
+  case cardOpenWindow
+  case cardPin
+  case cardUnpin
+  case cardPinTop
+  case cardUnpinNotes
+  case cardFloatingCard
+  case cardFloatingWindow
+  case cardShareCopy
+  case cardRemindSchedule
+  case cardDetails
+  case cardRelated
+  case cardAnnotate
+  case cardCopyLink
+  case cardCopyText
+  case cardCopyNoteLink
+  case cardShareImage
+  case cardExportMarkdown
+  case cardRemindMe
+  case cardRemindMeEllipsis
+  case cardCalendarFollowups
+  case cardMore
+  case cardDelete
+  case cardOriginalVersions
+  case cardSchedule
+  case cardEditPlaces
+  case cardViewLibrary
+  case cardVersion
+  case cardMeta
+  case cardUpdated
+  case cardTooltipAccountDelete
+  case cardTooltipSyncFirst
+  case cardTooltipCopyLink
+  case cardTooltipPin
+  case navLocalWaiting
 
   var values: [String] {
     switch self {
@@ -2301,6 +2343,48 @@ enum InterfaceMessage: CaseIterable {
     case .tagsBack: return ["Back to previous notes","返回之前的笔记","返回先前的筆記","前のノートに戻る"]
     case .tagsRetryTagged: return ["Retry tagged notes","重试标签笔记","重試標籤筆記","タグ付きノートを再試行"]
     case .tagsFinding: return ["Finding notes…","正在查找笔记…","正在尋找筆記…","ノートを検索中…"]
+    case .cardActions: return ["Note actions","笔记操作","筆記操作","ノートの操作"]
+    case .cardMoreActions: return ["More note actions","更多笔记操作","更多筆記操作","その他のノート操作"]
+    case .cardShare: return ["Share","分享","分享","共有"]
+    case .cardEdit: return ["Edit","编辑","編輯","編集"]
+    case .cardDiscuss: return ["Discuss","讨论","討論","話し合う"]
+    case .cardReference: return ["Reference in conversation","在对话中引用","在對話中引用","会話で参照"]
+    case .cardAddToDraft: return ["Add to chat draft","添加到对话草稿","新增至對話草稿","チャットの下書きに追加"]
+    case .cardAskAgent: return ["Ask an Agent","询问智能体","詢問代理程式","エージェントに質問"]
+    case .cardOpenWindow: return ["Open in new window","在新窗口打开","在新視窗開啟","新しいウィンドウで開く"]
+    case .cardPin: return ["Pin","置顶","置頂","ピン留め"]
+    case .cardUnpin: return ["Unpin","取消置顶","取消置頂","ピン留めを解除"]
+    case .cardPinTop: return ["Pin to top","置顶","置頂","上部に固定"]
+    case .cardUnpinNotes: return ["Unpin from Notes","从笔记取消置顶","從筆記取消置頂","ノートのピン留めを解除"]
+    case .cardFloatingCard: return ["Floating card","浮动卡片","浮動卡片","フローティングカード"]
+    case .cardFloatingWindow: return ["Floating window","浮动窗口","浮動視窗","フローティングウィンドウ"]
+    case .cardShareCopy: return ["Share & copy","分享与复制","分享與複製","共有とコピー"]
+    case .cardRemindSchedule: return ["Remind & schedule","提醒与日程","提醒與行程","リマインドと予定"]
+    case .cardDetails: return ["Note details","笔记详情","筆記詳情","ノートの詳細"]
+    case .cardRelated: return ["Related notes","关联笔记","關聯筆記","関連メモ"]
+    case .cardAnnotate: return ["Add annotation","添加批注","新增註解","注釈を追加"]
+    case .cardCopyLink: return ["Copy link","复制链接","複製連結","リンクをコピー"]
+    case .cardCopyText: return ["Copy text","复制文本","複製文字","テキストをコピー"]
+    case .cardCopyNoteLink: return ["Copy note link","复制笔记链接","複製筆記連結","ノートのリンクをコピー"]
+    case .cardShareImage: return ["Create share image…","生成分享图片…","產生分享圖片…","共有画像を作成…"]
+    case .cardExportMarkdown: return ["Export Markdown…","导出 Markdown…","匯出 Markdown…","Markdown を書き出す…"]
+    case .cardRemindMe: return ["Remind me","提醒我","提醒我","リマインド"]
+    case .cardRemindMeEllipsis: return ["Remind me…","提醒我…","提醒我…","リマインド…"]
+    case .cardCalendarFollowups: return ["Calendar & follow-ups…","日历与跟进…","行事曆與跟進…","カレンダーとフォローアップ…"]
+    case .cardMore: return ["More","更多","更多","その他"]
+    case .cardDelete: return ["Delete","删除","刪除","削除"]
+    case .cardOriginalVersions: return ["Original and versions","原文与版本","原文與版本","原文とバージョン"]
+    case .cardSchedule: return ["Schedule","日程","行程","予定"]
+    case .cardEditPlaces: return ["Edit places","编辑地点","編輯地點","場所を編集"]
+    case .cardViewLibrary: return ["View in Library","在资料库中查看","在資料庫中檢視","ライブラリで表示"]
+    case .cardVersion: return ["Version {n}","版本 {n}","版本 {n}","バージョン {n}"]
+    case .cardMeta: return ["{count} words · {version}","{count} 词 · {version}","{count} 詞 · {version}","{count} 語 · {version}"]
+    case .cardUpdated: return ["Updated {date}","更新于 {date}","更新於 {date}","更新: {date}"]
+    case .cardTooltipAccountDelete: return ["Account deletion requires an updated account service.","删除账号需要更新的账号服务。","刪除帳號需要更新的帳號服務。","アカウント削除には更新されたアカウントサービスが必要です。"]
+    case .cardTooltipSyncFirst: return ["Finish syncing this original before deleting it.","请先完成此原始内容的同步再删除。","請先完成此原始內容的同步再刪除。","この原文の同期を完了してから削除してください。"]
+    case .cardTooltipCopyLink: return ["Opens this version for your account. Does not grant access.","在账号中打开此版本，不会授予访问权限。","在帳號中開啟此版本，不會授予存取權限。","このバージョンをアカウントで開きます。アクセス権は付与されません。"]
+    case .cardTooltipPin: return ["Keep this card at the top on this device","将此卡片固定在这台设备的顶部","將此卡片固定在這台裝置的頂部","このカードをこの端末の上部に固定します"]
+    case .navLocalWaiting: return ["Data on this device · {count} waiting","此设备上的数据 · {count} 项等待中","此裝置上的資料 · {count} 項等待中","この端末のデータ · {count} 件待機中"]
     }
   }
 }
