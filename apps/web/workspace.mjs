@@ -1,5 +1,5 @@
 import {firstPath, openingCache, forgetOpening, watchOpening, scheduleExtras} from './web-opening.mjs';
-import {presentation} from './interface-language.mjs';
+import {presentation, activeTranslator} from './interface-language.mjs';
 import {createRecordTrash} from './record-trash.mjs';
 import {openingScreen} from './opening-screen.mjs';
 import {workTarget} from './work-target.mjs';
@@ -32,6 +32,91 @@ import { createChatTools } from './workspace-chat-tools.mjs';
 import { mountChatAttachments } from './workspace-chat-attachments.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
 import { createChatKeyboard } from './chat-keyboard.mjs';
+
+// The compatibility workspace writes English status copy directly. Map those
+// exact messages to catalog keys at display time so English stays unchanged.
+const workspaceCopy = {
+ 'Edit saved.':'workspace.editSaved',
+ 'This reply is too long to quote. Select a shorter passage.':'workspace.quoteTooLong',
+ 'Returned to the existing reference context. No message was sent.':'workspace.returnedToReference',
+ 'This version is already referenced.':'workspace.versionAlreadyReferenced',
+ 'Your message is still being saved. Try again in a moment.':'workspace.messageStillSaving',
+ 'The saved response could not be located in this conversation. Its full result remains available beside the record.':'workspace.savedResponseMissing',
+ 'Your current draft is kept. Send it or remove references before preparing this review.':'workspace.draftKeptRemoveReferences',
+ 'Your current draft is kept. Choose fewer or shorter originals.':'workspace.draftKeptFewerOriginals',
+ 'Choose up to 20 original files for one note.':'workspace.chooseFilesLimit',
+ 'Write a message before sending your references.':'workspace.writeBeforeSend',
+ 'Use at most 20 attachments and source references.':'workspace.attachmentLimit',
+ 'Saved to your account. The device queue could not be updated; retrying will reuse the same save.':'workspace.savedQueueNotUpdated',
+ 'Save or discard the current recording before starting another.':'workspace.saveOrDiscardRecording',
+ 'This is taking longer than expected.':'workspace.slowSignIn',
+ 'Connecting…':'workspace.connecting',
+ 'Read cached notes offline':'workspace.readCachedNotes',
+ 'Your getting started guide could not be loaded. Your workspace is ready and your drafts are kept.':'workspace.guideLoadFailed',
+ 'Try getting started again':'workspace.tryGuideAgain',
+ 'When allowed in Privacy, microphone audio is sent to Doubao for a live preview.':'workspace.audioPreviewNotice',
+ 'Results unavailable':'workspace.resultsUnavailable',
+ 'Loading records…':'workspace.loadingRecords',
+ 'Your records are still here.':'workspace.recordsStillHere',
+ 'Records did not load.':'workspace.recordsNotLoaded',
+ 'Try records again':'workspace.tryRecordsAgain',
+ 'Records did not refresh':'workspace.recordsNotRefreshed',
+ 'This original did not open.':'workspace.originalNotOpened',
+ 'This record changed elsewhere. Copy your edit, close this window, and reopen the current version.':'workspace.recordChangedElsewhere',
+ 'Your conversation is kept.':'workspace.conversationKept',
+ 'Conversation did not load.':'workspace.conversationNotLoaded',
+ 'Saving as a note…':'workspace.savingAsNote',
+ 'Saved as a note. The original is retained.':'workspace.savedAsNote',
+ 'Saved':'workspace.savedButton',
+ 'Save not confirmed. Retry to check the same save.':'workspace.recoverSaveUnconfirmed',
+ 'Password updated for this account.':'workspace.passwordUpdated',
+ 'Saved on this device · queued for sync.':'workspace.savedQueued',
+ 'Not saved yet.':'workspace.notSavedYet',
+ 'Save not confirmed. Your original remains in this tab.':'workspace.saveNotConfirmedOriginal',
+ 'Message not saved yet.':'workspace.messageNotSavedYet',
+ 'Save not confirmed. Your message remains in this tab.':'workspace.saveNotConfirmedMessage',
+ 'Device outbox unavailable':'workspace.outboxUnavailable',
+ 'Your newer words are still a draft.':'workspace.newerWordsDraft',
+ 'Saved on this device · sync blocked. Open the outbox to retry or export the original.':'workspace.savedSyncBlockedOriginal',
+ 'Saved on this device · sync blocked. Open the outbox to retry or export.':'workspace.savedSyncBlocked',
+ 'Saved on this device · queued for sync. Account save not confirmed; retries reuse the same save ID.':'workspace.savedQueuedUnconfirmed',
+ 'Download queued original':'workspace.downloadQueuedOriginal',
+ 'Offline · save on this device':'workspace.statusOffline',
+ 'Derived transcript · original audio retained':'workspace.derivedTranscriptRetained',
+ 'Paused · Stop to review.':'workspace.pausedStopToReview',
+ 'Recording · microphone active. Stop to review before saving.':'workspace.recordingActive',
+ 'Waiting for microphone access…':'workspace.waitingMicrophone',
+ 'Original audio · not saved. Save keeps its original bytes on this device before upload.':'workspace.audioNotSaved',
+ 'Uploading original audio for transcription…':'workspace.uploadingAudio',
+ 'Transcription starts after this recording is saved as a note. The original audio is retained.':'workspace.transcriptionAfterSave',
+ 'Edit the words above. The original audio is retained.':'workspace.editWordsRetained',
+ 'Transcript created':'workspace.transcriptCreated',
+ 'The guide did not reopen. Try again to use the latest account progress.':'workspace.guideNotReopened',
+ 'Tormie · Records':'workspace.documentTitle',
+ 'Checking your sign-in…':'workspace.checkingSignIn',
+ 'Find this original later in Account → Recover unsaved uploads, or save it as a note now.':'workspace.findRecoveredOriginal',
+ 'Original audio stays in this tab.':'workspace.audioStaysInTab',
+ 'Derived transcript':'capture.derivedTranscript',
+ 'Clear search':'notes.clear',
+ 'Cancel recording':'capture.cancelRecording',
+ 'Pause recording':'capture.pauseRecording',
+ 'Resume recording':'capture.resumeRecording',
+ 'Transcribe again':'ios.cardTranscribeAgain',
+ 'Transcribe after saving':'capture.transcribeAfterSaving',
+ 'Transcription will start after this note is saved.':'capture.afterSave',
+ 'Saved to your account.':'capture.account',
+ 'Message saved to your account.':'chat.messageSaved',
+ 'Saving on this device…':'capture.saving',
+ 'Try again':'auth.retry',
+ 'Try messages again':'chat.tryMessagesAgain',
+ 'Try saving again':'watch.save',
+ 'Try sending again':'workspace.trySendingAgain',
+ 'Loading…':'tags.loadingShort',
+ 'Connected':'prefs.connected',
+ 'Up to date':'prefs.upToDate',
+ 'Cancel':'auth.cancel',
+};
+function wtext(text){const key=typeof text==='string'?workspaceCopy[text]:null;return key?activeTranslator()(key):text;}
 
 installSelectMenus(document);
 
@@ -195,7 +280,7 @@ $('#closeDialog').onclick = () => { dialogRevision++; motion.closeDialog($('#acc
 $('#accountDialog').addEventListener('close', () => { if ($('#accountDialog').open) return; dialogRevision++; dialogURLs.forEach(URL.revokeObjectURL); dialogURLs = []; });
 
 function notice(message) {
-  $('#liveNotice').textContent = message;
+  $('#liveNotice').textContent = wtext(message);
   $('#liveNotice').hidden = false;
   clearTimeout(notice.timer);
   notice.timer = setTimeout(() => { $('#liveNotice').hidden = true; }, 6500);
@@ -224,10 +309,11 @@ document.addEventListener('click', event => {
 });
 function setStatus(message = '') {
   state.status=message;cardWorkspace?.update();
-  const label = message || (navigator.onLine ? 'Connected' : 'Offline · save on this device');
+  const original = message || (navigator.onLine ? 'Connected' : 'Offline · save on this device');
+  const label = wtext(original);
   if ($('#syncState') && $('#syncState').textContent !== label) $('#syncState').textContent = label;
   const regionalIssue = [$('#recordsError'), $('#messagesError')].some(node => node && !node.hidden);
-  const attention = !navigator.onLine || (!regionalIssue && /did not|unavailable|failed|not confirmed|needs attention/i.test(label));
+  const attention = !navigator.onLine || (!regionalIssue && /did not|unavailable|failed|not confirmed|needs attention/i.test(original));
   if ($('#connectionAlert')) { $('#connectionAlert').hidden = !attention; $('#connectionAlert').textContent = attention ? label : ''; }
 }
 function authProviderEnabled(provider) {
@@ -552,14 +638,14 @@ async function boot(discovery) {
   bootNeedsRetry = false;
   if (application.classList.contains('app-loading')) {
     application.removeAttribute('role');
-    application.innerHTML = openingScreen('Checking your sign-in…', '<button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie">Cancel</button>');
+    application.innerHTML = openingScreen(wtext('Checking your sign-in…'), '<button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie">' + wtext('Cancel') + '</button>');
   }
   const status = $('#application [data-sign-in-status]');
   const slowTimer = setTimeout(() => {
-    if (attempt.current() && status?.isConnected) status.textContent = 'This is taking longer than expected.';
+    if (attempt.current() && status?.isConnected) status.textContent = wtext('This is taking longer than expected.');
   }, 10000);
   const retry = $('#retryBoot'), cancel = $('#cancelBoot');
-  if (retry) { retry.disabled = true; retry.textContent = 'Connecting…'; retry.parentElement.setAttribute('aria-busy', 'true'); }
+  if (retry) { retry.disabled = true; retry.textContent = wtext('Connecting…'); retry.parentElement.setAttribute('aria-busy', 'true'); }
   if (cancel) { cancel.hidden = false; cancel.onclick = () => attempt.stop('cancelled'); }
   try {
     // The session carries the workspace contract. Public sign-in discovery
@@ -760,7 +846,7 @@ async function offerOfflineNotes(probe) {
   if (!page?.records.length || !probe.valid() || !retry?.isConnected || navigator.onLine) return;
   const read = document.createElement('button');
   read.className = 'quiet-button';
-  read.textContent = 'Read cached notes offline';
+  read.textContent = wtext('Read cached notes offline');
   retry.after(read);
   read.onclick = () => {
     if (!probe.valid() || navigator.onLine || !read.isConnected) return;
@@ -813,7 +899,7 @@ async function openSession(result, probe) {
   const verified = result.workspace;
   if (verified?.capabilities?.desktop_application === true)
     state.config = {...state.config, capabilities: verified.capabilities, voice: verified.voice};
-  document.title = 'Tormie · Records';
+  document.title = wtext('Tormie · Records');
   api.bindUser(state.user.id);
   if (probe?.user === state.user.id && probe.valid()) capabilitySession.probe = probe;
   else probe?.abort();
@@ -990,8 +1076,8 @@ async function attachWorkspaceCapabilities(epoch) {
     } catch (error) {
       if (!isCurrent() || !$('#workspace') || $('#lateOnboardingRecovery')) return;
       const recovery = document.createElement('section'); recovery.id = 'lateOnboardingRecovery';
-      const message = document.createElement('p'); message.role = 'alert'; message.textContent = 'Your getting started guide could not be loaded. Your workspace is ready and your drafts are kept.';
-      const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'quiet-button'; retry.textContent = 'Try getting started again';
+      const message = document.createElement('p'); message.role = 'alert'; message.textContent = wtext('Your getting started guide could not be loaded. Your workspace is ready and your drafts are kept.');
+      const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'quiet-button'; retry.textContent = wtext('Try getting started again');
       // The guide is optional even for an empty verified account. Keep capture,
       // history, pending refreshes and local originals in their mounted shell.
       $('#application .workspace-alerts').append(recovery);
@@ -1042,7 +1128,7 @@ function enhanceWorkspace() {
   });
   $('#voiceButton').after(Object.assign(document.createElement('label'), {
     id:'liveVoiceChoice', hidden:true, innerHTML:'<input id="liveVoiceEnabled" type="checkbox" checked> Live text · Doubao',
-    title:'When allowed in Privacy, microphone audio is sent to Doubao for a live preview.',
+    title:wtext('When allowed in Privacy, microphone audio is sent to Doubao for a live preview.'),
   }));
   updateVoiceChoice();
   composerControls = mountComposerControls({ state, getVoiceBlob: () => voiceBlob, getRecorder: () => legacyVoice, getSelectedMedia: () => selectedMedia });
@@ -1053,7 +1139,7 @@ function enhanceWorkspace() {
   const restoredCapture = !captureInput.value ? captureHost.restoreWritingDraft().then(saved=>{if(saved&&captureOwner===state.epoch&&restoredRevision===captureRevision&&!captureInput.value&&captureInput.isConnected){captureInput.value=saved.text||'';composerControls?.update();cardWorkspace?.update();}}).catch(error=>notice(error.message)) : Promise.resolve();
   const restoredEdits = captureHost.recoverCardDrafts().then(records=>{if(captureOwner!==state.epoch||sharedBrowserWorkspace!==captureHost)return;for(const record of records)retainedCardDrafts.set(record.id,record);renderRecords();}).catch(error=>notice(error.message));
   const clear = document.createElement('button');
-  clear.id = 'clearSearch'; clear.type = 'button'; clear.className = 'quiet-button'; clear.textContent = 'Clear search'; clear.hidden = !$('#queryInput').value;
+  clear.id = 'clearSearch'; clear.type = 'button'; clear.className = 'quiet-button'; clear.textContent = wtext('Clear search'); clear.hidden = !$('#queryInput').value;
   $('#recordSearch').append(clear);
   clear.onclick = clearSearch;
   $('#queryInput').addEventListener('input', () => { clear.hidden = !$('#queryInput').value; });
@@ -1201,8 +1287,8 @@ async function loadRecords(cursor = null, { silent = false, append = false, relo
   if (scopeChanged && tagChanged) {
     state.records = []; state.total = 0;
     renderRecords();
-    if(!composingRecord)$('#recordList').innerHTML = '<p class="workspace-empty" role="status">Loading records…</p>';
-    $('#recordCount').textContent = 'Loading…';
+    if(!composingRecord)$('#recordList').innerHTML = '<p class="workspace-empty" role="status">' + wtext('Loading records…') + '</p>';
+    $('#recordCount').textContent = wtext('Loading…');
     $('#pageControls').hidden = true;
     $('#recordScroller').scrollTop = 0;
   }
@@ -1270,8 +1356,8 @@ async function loadRecords(cursor = null, { silent = false, append = false, relo
     if (generation !== state.request || !state.user) return false;
     if (append) { state.recordPageError = error.message; return false; }
     if ($('#recordsError')) {
-      if (!state.records.length) { if(composingRecord)pendingRecordRender=true;else $('#recordList').replaceChildren(); $('#recordCount').textContent = 'Results unavailable'; }
-      paintIssue($('#recordsError'), { title: state.records.length ? 'Your records are still here.' : 'Records did not load.', detail: error.message, action: 'Try records again', actionId: 'retryRecords', retry: () => loadRecords(state.cursor) });
+      if (!state.records.length) { if(composingRecord)pendingRecordRender=true;else $('#recordList').replaceChildren(); $('#recordCount').textContent = wtext('Results unavailable'); }
+      paintIssue($('#recordsError'), { title: wtext(state.records.length ? 'Your records are still here.' : 'Records did not load.'), detail: error.message, action: wtext('Try records again'), actionId: 'retryRecords', retry: () => loadRecords(state.cursor) });
     }
     setStatus('Records did not refresh'); return false;
   }
@@ -1426,7 +1512,7 @@ async function openOriginal(id, citedVersion, source) {
     document.querySelectorAll('[data-open-version]').forEach(button => button.onclick = () => openOriginal(id, button.dataset.openVersion));
   } catch (error) {
     if (revision !== dialogRevision || !$('#accountDialog').open) return;
-    paintIssue($('#dialogBody'), { title: 'This original did not open.', detail: error.message, action: 'Try again', actionId: 'retryOriginal', retry: () => openOriginal(id, citedVersion) });
+    paintIssue($('#dialogBody'), { title: wtext('This original did not open.'), detail: error.message, action: wtext('Try again'), actionId: 'retryOriginal', retry: () => openOriginal(id, citedVersion) });
   }
 }
 function editOriginal(record) {
@@ -1438,7 +1524,7 @@ function editOriginal(record) {
     if (!value.trim()) return;
     $('#saveVersion').disabled = true;
     try { await request('/records/' + encodeURIComponent(recordID(record)), { method: 'PATCH', body: { text: value, expected_version: version(record), tags: record.tags || [] } }); await openOriginal(recordID(record)); await loadRecords(); }
-    catch (error) { if ($('#editStatus')) { $('#editStatus').textContent = error.status === 409 ? 'This record changed elsewhere. Copy your edit, close this window, and reopen the current version.' : error.message; $('#saveVersion').disabled = false; } }
+    catch (error) { if ($('#editStatus')) { $('#editStatus').textContent = error.status === 409 ? wtext('This record changed elsewhere. Copy your edit, close this window, and reopen the current version.') : error.message; $('#saveVersion').disabled = false; } }
   };
 }
 function referenceRecord(record) {
@@ -1469,7 +1555,7 @@ function switchConversation(id = null, agent = 'tormie', name = 'Tormie') {
   chatTools?.replace([]);
   state.messages = []; state.contexts = draft?.contexts || [];
   $('#chatInput').value = draft?.text || '';
-  $('#conversationTitle').textContent = 'With ' + name;
+  $('#conversationTitle').textContent = activeTranslator()('chat.withAgent', {name});
   renderMessages(); renderContexts(); composerControls?.update();
   return true;
 }
@@ -1563,7 +1649,7 @@ async function loadMessages(cursor = state.messageCursor, { around = state.messa
   catch (error) {
     if (generation !== state.messageRequest || !state.user) return;
     if ($('#messagesError')) {
-      paintIssue($('#messagesError'), { title: state.messages.length ? 'Your conversation is kept.' : 'Conversation did not load.', detail: error.message, action: 'Try messages again', actionId: 'retryMessages', retry: () => loadMessages() });
+      paintIssue($('#messagesError'), { title: wtext(state.messages.length ? 'Your conversation is kept.' : 'Conversation did not load.'), detail: error.message, action: wtext('Try messages again'), actionId: 'retryMessages', retry: () => loadMessages() });
     }
   }
   finally { if (state.messageLoading === generation) state.messageLoading = 0; }
@@ -1641,7 +1727,7 @@ async function saveCapture() {
   state.saving = true; $('#saveCapture').disabled = true;
   composerControls?.update();
   clearIssue($('#captureStatus'));
-  $('#captureStatus').textContent = 'Saving on this device…';
+  $('#captureStatus').textContent = wtext('Saving on this device…');
   const start = performance.now();
   try {
     const filesIdentity = selectedMedia.map(item => item.id).join(',');
@@ -1658,7 +1744,7 @@ async function saveCapture() {
     if ($('#captureInput').value === original&&(!draftLease||captureHost.ownsWritingDraft(draftLease))){$('#captureInput').value='';if(draftLease)void captureHost.clearWritingDraft(draftLease);}
     discardVoice(); clearSelectedFiles(); state.captureMutation = null;
     if($('#application').dataset.sharedNavigation==='true' && $('#captureInput').value)clearPreviousCaptureStatus();
-    else $('#captureStatus').textContent = 'Saved on this device · queued for sync.';
+    else $('#captureStatus').textContent = wtext('Saved on this device · queued for sync.');
     companionPose('liveCaptureCompanion', 'saved', { motion: 'once', resetAfter: 1700 });
     await refreshOutbox();
     if (['captureInput', 'saveCapture'].includes(document.activeElement?.id) || document.activeElement === document.body) $('#captureInput')?.focus({ preventScroll: true });
@@ -1666,7 +1752,7 @@ async function saveCapture() {
     performance.measure('tormie:record:save-visible', { start, end: performance.now() });
   } catch (error) {
     companionPose('liveCaptureCompanion', 'idle');
-    if (state.user?.id === owner && $('#captureStatus')) paintIssue($('#captureStatus'), { title: 'Not saved yet.', detail: error.message + ' Save not confirmed. Your original remains in this tab.', action: 'Try saving again', actionId: 'retryCapture', retry: () => saveCapture() });
+    if (state.user?.id === owner && $('#captureStatus')) paintIssue($('#captureStatus'), { title: wtext('Not saved yet.'), detail: error.message + ' ' + wtext('Save not confirmed. Your original remains in this tab.'), action: wtext('Try saving again'), actionId: 'retryCapture', retry: () => saveCapture() });
   } finally {
     if (state.epoch === epoch) { state.saving = false; composerControls?.update(); }
   }
@@ -1681,8 +1767,8 @@ async function sendMessage(automaticText) {
   if (!input.trim() && !attachments.length) { notice('Write a message before sending your references.'); return; }
   const owner = state.user.id, epoch = state.epoch;
   let queued = false;
-  state.sending = true; companionPose('liveConversationCompanion', 'thinking', { motion: 'once' }); $('#sendButton').disabled = true; $('#chatStatus').textContent = 'Saving on this device…';
-  clearIssue($('#chatStatus')); $('#chatStatus').textContent = 'Saving on this device…';
+  state.sending = true; companionPose('liveConversationCompanion', 'thinking', { motion: 'once' }); $('#sendButton').disabled = true; $('#chatStatus').textContent = wtext('Saving on this device…');
+  clearIssue($('#chatStatus')); $('#chatStatus').textContent = wtext('Saving on this device…');
   composerControls?.update();
   const sources = [...state.contexts.map(({ recordId, version, text, coordinate }) => ({ record_id: recordId, version, quote: text, coordinate })),
     ...attachments.map(item => ({ record_id: item.recordId, version: 1, quote: '', coordinate: 'original_text', purpose: 'attachment' }))];
@@ -1704,10 +1790,10 @@ async function sendMessage(automaticText) {
     if ($('#chatInput').value === input) $('#chatInput').value = '';
     state.contexts = state.contexts.filter(context => !sources.some(source => source.record_id === context.recordId && source.version === context.version));
     state.messageMutation = null; renderContexts();
-    $('#chatStatus').textContent = 'Saved on this device · queued for sync.';
+    $('#chatStatus').textContent = wtext('Saved on this device · queued for sync.');
     await refreshOutbox();
     queued = true;
-  } catch (error) { if (state.user?.id === owner && $('#chatStatus')) paintIssue($('#chatStatus'), { title: 'Message not saved yet.', detail: error.message + ' Save not confirmed. Your message remains in this tab.', action: 'Try sending again', actionId: 'retryMessage', retry: () => sendMessage() }); }
+  } catch (error) { if (state.user?.id === owner && $('#chatStatus')) paintIssue($('#chatStatus'), { title: wtext('Message not saved yet.'), detail: error.message + ' ' + wtext('Save not confirmed. Your message remains in this tab.'), action: wtext('Try sending again'), actionId: 'retryMessage', retry: () => sendMessage() }); }
   finally {
     if (state.epoch === epoch) { state.sending = false; companionPose('liveConversationCompanion', 'idle'); composerControls?.update(); }
   }
@@ -1787,7 +1873,7 @@ function updateOutboxSummary(items, epoch) {
   if (!state.user || state.epoch !== epoch) return;
   const summary = $('#outboxSummary'), button = $('#outboxButton');
   if (!items) {
-    if (summary) { summary.hidden = false; button.textContent = 'Device outbox unavailable'; }
+    if (summary) { summary.hidden = false; button.textContent = wtext('Device outbox unavailable'); }
     return;
   }
   state.queued = items;
@@ -1844,8 +1930,8 @@ async function flushOutbox() {
           if (item.kind === 'record') { recordsChanged = true; if (onboardingGuide) onboardingGuide.recordSaved(item.id); else if (capabilitySession?.epoch === epoch) capabilitySession.acknowledgedRecordID ||= item.id; } else messagesChanged = true;
           waiting = await outbox.acknowledge(owner, item.id,result.record);
           if (!state.user || state.epoch !== epoch) break;
-          if (item.id === state.lastCapturedId && $('#captureStatus')) $('#captureStatus').textContent = 'Saved to your account.' + ($('#captureInput').value ? ' Your newer words are still a draft.' : '');
-          if (item.id === state.lastMessageId && $('#chatStatus')) $('#chatStatus').textContent = 'Message saved to your account.';
+          if (item.id === state.lastCapturedId && $('#captureStatus')) $('#captureStatus').textContent = wtext('Saved to your account.') + ($('#captureInput').value ? ' ' + wtext('Your newer words are still a draft.') : '');
+          if (item.id === state.lastMessageId && $('#chatStatus')) $('#chatStatus').textContent = wtext('Message saved to your account.');
           if (item.kind === 'message') watchRun(result.run, 0, { kind: 'message', messageId: item.id, sources: waiting?.body?.sources || item.body.sources || [] });
         }
         if(waiting?.stage==='transcription'){
@@ -1875,8 +1961,8 @@ async function flushOutbox() {
         if (accountAcknowledged && error.code?.startsWith('outbox_')) notice('Saved to your account. The device queue could not be updated; retrying will reuse the same save.');
         const retryable = error.status === 0 || error.status === 429 || error.retryable === true || (error.status >= 500 && error.retryable !== false);
         if (!retryable && !error.code?.startsWith('outbox_')) await outbox.block(owner, item.id, error);
-        if (item.id === state.lastCapturedId && $('#captureStatus') && !accountAcknowledged) $('#captureStatus').textContent = retryable ? 'Saved on this device · queued for sync. Account save not confirmed; retries reuse the same save ID.' : 'Saved on this device · sync blocked. Open the outbox to retry or export the original.';
-        if (item.id === state.lastMessageId && $('#chatStatus') && !accountAcknowledged) $('#chatStatus').textContent = retryable ? 'Saved on this device · queued for sync.' : 'Saved on this device · sync blocked. Open the outbox to retry or export.';
+        if (item.id === state.lastCapturedId && $('#captureStatus') && !accountAcknowledged) $('#captureStatus').textContent = retryable ? wtext('Saved on this device · queued for sync. Account save not confirmed; retries reuse the same save ID.') : wtext('Saved on this device · sync blocked. Open the outbox to retry or export the original.');
+        if (item.id === state.lastMessageId && $('#chatStatus') && !accountAcknowledged) $('#chatStatus').textContent = wtext(retryable ? 'Saved on this device · queued for sync.' : 'Saved on this device · sync blocked. Open the outbox to retry or export.');
         if (retryable || error.code?.startsWith('outbox_')) {
           if(item.kind==='record'&&accountAcknowledged)continue;
           break;
@@ -1912,7 +1998,7 @@ async function showOutbox() {
       const row = document.querySelector(`[data-queued-id="${CSS.escape(item.id)}"]`);
       const link = document.createElement('a'); link.className = 'queued-original-download';
       const url = URL.createObjectURL(media.blob); dialogURLs.push(url);
-      link.href = url; link.download = media.filename; link.textContent = 'Download queued original · ' + media.filename;
+      link.href = url; link.download = media.filename; link.textContent = wtext('Download queued original') + ' · ' + media.filename;
       row.append(link);
     }
     document.querySelectorAll('[data-queued-feedback]').forEach(input => input.onchange = async () => { try { await outbox.feedbackIntent(owner, input.dataset.queuedFeedback, input.checked); await refreshOutbox(); } catch (error) { notice(error.message); } });
@@ -1956,7 +2042,7 @@ function account(options={}) {
   }
   if (onboardingGuide) {
     $('#accountOutbox').insertAdjacentHTML('beforebegin', '<button type="button" id="restartGuide" class="quiet-button">Open getting started guide</button>');
-    $('#restartGuide').onclick = async () => { const opened = await onboardingGuide.restart(); if (opened && state.user && $('#accountDialog').open) $('#accountDialog').close(); else if ($('#accountError')) { $('#accountError').hidden = false; $('#accountError').textContent = 'The guide did not reopen. Try again to use the latest account progress.'; } };
+    $('#restartGuide').onclick = async () => { const opened = await onboardingGuide.restart(); if (opened && state.user && $('#accountDialog').open) $('#accountDialog').close(); else if ($('#accountError')) { $('#accountError').hidden = false; $('#accountError').textContent = wtext('The guide did not reopen. Try again to use the latest account progress.'); } };
   }
   if (connections) {
     $('#accountOutbox').insertAdjacentHTML('beforebegin', '<button type="button" id="accountConnections" class="quiet-button">Tormie’s connections</button>');
@@ -1970,7 +2056,7 @@ function account(options={}) {
   bindProviders($('#dialogBody'), true);
   $('#passwordForm').onsubmit = async event => {
     event.preventDefault(); $('#savePassword').disabled = true;
-    try { const result = await request('/auth/email/password', { method: 'POST', body: { password: $('#newPassword').value } }); if (result.user) state.user = result.user; $('#newPassword').value = ''; $('#passwordStatus').textContent = 'Password updated for this account.'; }
+    try { const result = await request('/auth/email/password', { method: 'POST', body: { password: $('#newPassword').value } }); if (result.user) state.user = result.user; $('#newPassword').value = ''; $('#passwordStatus').textContent = wtext('Password updated for this account.'); }
     catch (error) { if ($('#passwordStatus')) $('#passwordStatus').textContent = error.message; }
     finally { if ($('#savePassword')) $('#savePassword').disabled = false; }
   };
@@ -2009,19 +2095,19 @@ async function recoverUploads(cursor = null, previous = []) {
       if (!asset || button.disabled) return;
       button.disabled = true;
       const status = button.closest('[data-recovery-asset]').querySelector('.recovery-status');
-      status.textContent = 'Saving as a note…';
+      status.textContent = wtext('Saving as a note…');
       const kind = asset.mime_type?.startsWith('audio/') ? 'audio' : asset.mime_type?.startsWith('image/') ? 'image' : asset.mime_type?.startsWith('video/') ? 'video' : 'file';
       try {
         // The deterministic key and bounded, canonical payload survive a reload
         // or an uncertain response without creating a second recovery record.
         await request('/records', { method: 'POST', body: { text: '', kind, assets: [asset], meta: { source: 'web', recovered_upload: true } }, idempotencyKey: 'recover-upload:' + state.user.id + ':' + asset.id });
         if (revision !== dialogRevision) return;
-        status.textContent = 'Saved as a note. The original is retained.'; button.textContent = 'Saved';
+        status.textContent = wtext('Saved as a note. The original is retained.'); button.textContent = wtext('Saved');
         state.cursor = null; state.previous = []; state.query = ''; $('#queryInput').value = '';
         await loadRecords(null);
       } catch (error) {
         if (revision !== dialogRevision) return;
-        status.textContent = error.message + ' Save not confirmed. Retry to check the same save.'; button.disabled = false;
+        status.textContent = error.message + ' ' + wtext('Save not confirmed. Retry to check the same save.'); button.disabled = false;
       }
     });
   } catch (error) {
@@ -2062,7 +2148,7 @@ function recordVoice() {
   const cancel = document.createElement('button');
   cancel.className = 'quiet-button';
   cancel.type = 'button';
-  cancel.textContent = 'Cancel recording';
+  cancel.textContent = wtext('Cancel recording');
   const timer = document.createElement('time');
   timer.className = 'legacy-voice-time';
   preview.replaceChildren(live, timer, pause, cancel);
@@ -2087,7 +2173,7 @@ function recordVoice() {
     onChange: (items, details) => {
       if (legacyVoice !== session) return;
       if (details.pendingPermission) {
-        $('#captureStatus').textContent = 'Waiting for microphone access…';
+        $('#captureStatus').textContent = wtext('Waiting for microphone access…');
       } else if (details.recording) {
         if (!session.clock) {
           session.clock = setInterval(tick, 300);
@@ -2102,8 +2188,8 @@ function recordVoice() {
         session.state = details.paused ? 'paused' : 'recording';
         tick();
         pause.hidden = !window.MediaRecorder?.prototype?.pause;
-        pause.textContent = details.paused ? 'Resume recording' : 'Pause recording';
-        $('#captureStatus').textContent = details.paused ? 'Paused · Stop to review.' : 'Recording · microphone active. Stop to review before saving.';
+        pause.textContent = wtext(details.paused ? 'Resume recording' : 'Pause recording');
+        $('#captureStatus').textContent = wtext(details.paused ? 'Paused · Stop to review.' : 'Recording · microphone active. Stop to review before saving.');
       } else if (items.length) {
         if (!voiceBlob) {
           session.state = 'inactive';
@@ -2129,8 +2215,8 @@ function recordVoice() {
         }
         $('#transcribeVoice').disabled = !!details.finalizing;
         if (voiceDerived?.transcript?.stream) {
-          $('#transcribeVoice').textContent = 'Transcribe again';
-          $('#transcriptionScope').textContent = 'Edit the words above. The original audio is retained.';
+          $('#transcribeVoice').textContent = wtext('Transcribe again');
+          $('#transcriptionScope').textContent = wtext('Edit the words above. The original audio is retained.');
         }
       } else {
         discardVoice();
@@ -2151,9 +2237,9 @@ function reviewVoice(blob) {
   $('#discardVoice').onclick = discardVoice;
   $('#downloadVoice').href = voiceURL;
   $('#downloadVoice').download = 'voice-note.' + (voiceBlob.type.includes('mp4') ? 'm4a' : 'webm');
-  if(state.config?.capabilities?.voice_jobs===true)$('#transcriptionScope').textContent='Transcription starts after this recording is saved as a note. The original audio is retained.';
+  if(state.config?.capabilities?.voice_jobs===true)$('#transcriptionScope').textContent=wtext('Transcription starts after this recording is saved as a note. The original audio is retained.');
   $('#transcribeVoice').onclick = transcribeVoice;
-  $('#captureStatus').textContent = 'Original audio · not saved. Save keeps its original bytes on this device before upload.';
+  $('#captureStatus').textContent = wtext('Original audio · not saved. Save keeps its original bytes on this device before upload.');
 }
 function discardVoice() {
   companionPose('liveCaptureCompanion', 'idle');
@@ -2172,22 +2258,22 @@ function discardVoice() {
   composerControls?.update();
 }
 async function transcribeVoice() {
-  if(state.config?.capabilities?.voice_jobs===true&&voiceBlob){voiceDerived={transcriptionRequested:true};$('#transcriptStatus').textContent='Transcription will start after this note is saved.';$('#transcribeVoice').textContent='Transcribe after saving';return;}
+  if(state.config?.capabilities?.voice_jobs===true&&voiceBlob){voiceDerived={transcriptionRequested:true};$('#transcriptStatus').textContent=wtext('Transcription will start after this note is saved.');$('#transcribeVoice').textContent=wtext('Transcribe after saving');return;}
   if (!voiceBlob || !$('#transcribeVoice') || state.saving || state.transcribing) return;
   state.transcribing = true;
   composerControls?.update();
   $('#transcribeVoice').disabled = true; $('#saveCapture').disabled = true;
-  $('#transcriptStatus').textContent = 'Uploading original audio for transcription…';
+  $('#transcriptStatus').textContent = wtext('Uploading original audio for transcription…');
   const blob = voiceBlob;
   try {
     const result = await request('/voice/transcribe', { method: 'POST', body: blob, headers: { 'X-Filename': encodeURIComponent('voice-note.' + (blob.type.includes('mp4') ? 'm4a' : 'webm')) } });
     if (voiceBlob !== blob) return;
     voiceDerived = result;
-    $('#transcriptStatus').textContent = 'Derived transcript · original audio retained: ' + result.transcript.text;
-    $('#transcribeVoice').textContent = 'Transcript created';
+    $('#transcriptStatus').textContent = wtext('Derived transcript · original audio retained') + ': ' + result.transcript.text;
+    $('#transcribeVoice').textContent = wtext('Transcript created');
   } catch (error) {
     if (voiceBlob === blob && error.asset) voiceDerived = { asset: error.asset };
-    if ($('#transcriptStatus')) { $('#transcriptStatus').textContent = error.message + (error.asset ? ' Find this original later in Account → Recover unsaved uploads, or save it as a note now.' : ' Original audio stays in this tab.'); $('#transcribeVoice').disabled = false; }
+    if ($('#transcriptStatus')) { $('#transcriptStatus').textContent = error.message + (error.asset ? ' ' + wtext('Find this original later in Account → Recover unsaved uploads, or save it as a note now.') : ' ' + wtext('Original audio stays in this tab.')); $('#transcribeVoice').disabled = false; }
   }
   finally { state.transcribing = false; composerControls?.update(); }
 }
