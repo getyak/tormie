@@ -1,4 +1,5 @@
 import { recordLink } from './record-link.mjs';
+import { translator } from './interface-language.mjs';
 export { recordLink };
 let segmenter;
 function wordSegments(text) {
@@ -14,31 +15,42 @@ export function countWords(text){
  }
  return words.trim().split(/\s+/u).filter(Boolean).length;
 }
+// Labels are translated when the menu opens. The document language is kept in
+// sync by interface-language.mjs, so the transient menu follows the saved choice.
+function menuLanguage(){
+ const lang=globalThis.document?.documentElement?.lang;
+ const supported=['en','zh-Hans','zh-Hant','ja'];
+ try{const active=supported.includes(lang)?lang:'en';return {lang:active,t:translator(active)};}catch{return {lang:'en',t:translator('en')};}
+}
+function dateLocale(lang){
+ return lang==='zh-Hans'?'zh-CN':lang==='zh-Hant'?'zh-TW':lang==='ja'?'ja-JP':'en';
+}
 const macGroups=record=>[
- [['edit','Edit','edit'],['pin',record.pinned?'Unpin from Notes':'Pin to top','pin']],
- [['discuss','Discuss','reply'],...(record.referenceDraft?[['reference','Add to chat draft','conversation']]:[]),['related','Related notes','search']],
- [['floating','Floating card','floating'],['send','Share & copy','share'],['later','Remind & schedule','bell']],
- [['original','Note details','records']],
- [['delete','Delete','trash']],
+ [['edit','card.edit','edit'],['pin',record.pinned?'card.unpinNotes':'card.pinTop','pin']],
+ [['discuss','card.discuss','reply'],...(record.referenceDraft?[['reference','card.addToDraft','conversation']]:[]),['related','card.related','search']],
+ [['floating','card.floatingCard','floating'],['send','card.shareCopy','share'],['later','card.remindSchedule','bell']],
+ [['original','card.details','records']],
+ [['delete','card.delete','trash']],
 ];
 const branches={
- send:[['copy-text','Copy text','copy'],['copy-link','Copy note link','link'],['share','Create share image…','share'],['export-markdown','Export Markdown…','file']],
- later:[['reminder','Remind me…','bell'],['agenda','Calendar & follow-ups…','calendar']],
+ send:[['copy-text','card.copyText','copy'],['copy-link','card.copyNoteLink','link'],['share','card.shareImage','share'],['export-markdown','card.exportMarkdown','file']],
+ later:[['reminder','card.remindMeEllipsis','bell'],['agenda','card.calendarFollowups','calendar']],
 };
 const groups=(record,canFloat)=>[
- [['share','Share','share'],['edit','Edit','edit']],
- record.discussionEntry ? [['discuss','Discuss','reply'],...(record.legacyReference?[['reference','Reference in conversation','conversation']]:[])] : [['reference','Reference in conversation','reply'],['ask','Ask an Agent','agents']],
- [['open-window','Open in new window','window'],['pin',record.pinned?'Unpin':'Pin','pin'],...(canFloat?[['floating','Floating window','floating']]:[])],
- [['related','Related notes','search'],['annotate','Add annotation','annotation'],['copy-link','Copy link','link']],
- [['more','More','more']],
- [['delete','Delete','trash']],
+ [['share','card.share','share'],['edit','card.edit','edit']],
+ record.discussionEntry ? [['discuss','card.discuss','reply'],...(record.legacyReference?[['reference','card.reference','conversation']]:[])] : [['reference','card.reference','reply'],['ask','card.askAgent','agents']],
+ [['open-window','card.openWindow','window'],['pin',record.pinned?'card.unpin':'card.pin','pin'],...(canFloat?[['floating','card.floatingWindow','floating']]:[])],
+ [['related','card.related','search'],['annotate','card.annotate','annotation'],['copy-link','card.copyLink','link']],
+ [['more','card.more','more']],
+ [['delete','card.delete','trash']],
 ];
-const more=[['original','Original and versions','records'],['agenda','Schedule','calendar'],['reminder','Remind me','bell'],['copy-text','Copy text','copy'],['export-markdown','Export Markdown','file']];
+const more=[['original','card.originalVersions','records'],['agenda','card.schedule','calendar'],['reminder','card.remindMe','bell'],['copy-text','card.copyText','copy'],['export-markdown','card.exportMarkdown','file']];
 
 /** A transient source-bound menu, separate from the page's mounted editors. */
 export function createCardMenu({getIdentity,onAction,icon=()=>'',canFloat=true,unavailable=()=>null}){
  let scrollAnchors=new Map();
  let hover,main=null,sub=null,anchor=null,owner=null,record=null,timer=null,moreButton=null,resolveAnchor=null,wordCountFrame=0;
+ let t=translator('en'),lang='en';
  const stamp=value=>typeof value==='string'?value:JSON.stringify(value??null);
  const current=()=>owner!==null&&owner===stamp(getIdentity());
  function close({focus=false}={}){
@@ -86,17 +98,18 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',canFloat=true,u
   // navigation starting point on this note instead of the removed item at the document end.
   if(event.key==='Tab'){const entrance=anchor;if(entrance?.isConnected)entrance.focus({preventScroll:true});close();return;}
  }
- function item([action,label,symbol]){
+ function item([action,key,symbol]){
+  const label=t(key);
   const button=document.createElement('button');button.type='button';button.role='menuitem';button.tabIndex=-1;button.dataset.cardAction=action;button.setAttribute('aria-label',label);
   const image=document.createElement('span');image.className='card-menu-icon';image.setAttribute('aria-hidden','true');image.innerHTML=icon(symbol,17);
   const text=document.createElement('span');text.textContent=label;button.append(image,text);
   const unavailableReason=unavailable(action,record);if(unavailableReason){button.disabled=true;button.title=unavailableReason;}
   if(action==='delete'){
    button.classList.add('card-menu-danger');
-   if(record.syncState==='pending'||record.pendingEdit||record.canDeleteFromAccount===false){button.disabled=true;button.title=record.canDeleteFromAccount===false?'Account deletion requires an updated account service.':'Finish syncing this original before deleting it.';}
+   if(record.syncState==='pending'||record.pendingEdit||record.canDeleteFromAccount===false){button.disabled=true;button.title=record.canDeleteFromAccount===false?t('card.tooltipAccountDelete'):t('card.tooltipSyncFirst');}
   }
-  if(action==='copy-link'&&record.macSheet)button.title='Opens this version for your account. Does not grant access.';
-  if(action==='pin')button.title='Keep this card at the top on this device';
+  if(action==='copy-link'&&record.macSheet)button.title=t('card.tooltipCopyLink');
+  if(action==='pin')button.title=t('card.tooltipPin');
   if(action==='more'||branches[action]){
    button.setAttribute('aria-haspopup','menu');button.setAttribute('aria-expanded','false');
    const arrow=document.createElement('span');arrow.className='card-menu-arrow';arrow.textContent='›';button.append(arrow);
@@ -125,10 +138,10 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',canFloat=true,u
   dismissBranch(false);moreButton=button;
   const branch=branches[button.dataset.cardAction];
   sub=document.createElement('div');sub.className='card-menu card-menu-sub';sub.role='menu';
-  sub.setAttribute('aria-label',branch?button.getAttribute('aria-label'):'More note actions');
+  sub.setAttribute('aria-label',branch?button.getAttribute('aria-label'):t('card.moreActions'));
   sub.onpointerenter=()=>clearTimeout(hover);sub.addEventListener('keydown',keydown);sub.append(...(branch||more).map(item));
-  if(!branch&&record.canEditPlaces)sub.append(item(['place','Edit places','place']));
-  if(!branch&&record.canOpenLibrary)sub.append(item(['library','View in Library','library']));
+  if(!branch&&record.canEditPlaces)sub.append(item(['place','card.editPlaces','place']));
+  if(!branch&&record.canOpenLibrary)sub.append(item(['library','card.viewLibrary','library']));
   if(branch)sub.dataset.macSheet='';
   document.body.append(sub);position(sub,button.getBoundingClientRect(),true);
   if(sub.getBoundingClientRect().left<button.getBoundingClientRect().left)sub.dataset.left='true';
@@ -153,18 +166,19 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',canFloat=true,u
  }
  function open({anchor:entrance,record:value,resolveAnchor:resolve}){
   if(main&&anchor===entrance)return close({focus:true});close();if(!entrance?.isConnected||!value)return;
-  anchor=entrance;resolveAnchor=resolve;owner=stamp(getIdentity());record=structuredClone(value);main=document.createElement('div');main.className='card-menu';main.dataset.recordId=record.id;main.dataset.version=record.version;main.role='menu';main.hidden=true;main.setAttribute('aria-label','Note actions');main.addEventListener('keydown',keydown);
+  ({t,lang}=menuLanguage());
+  anchor=entrance;resolveAnchor=resolve;owner=stamp(getIdentity());record=structuredClone(value);main=document.createElement('div');main.className='card-menu';main.dataset.recordId=record.id;main.dataset.version=record.version;main.role='menu';main.hidden=true;main.setAttribute('aria-label',t('card.actions'));main.addEventListener('keydown',keydown);
   if(record.macSheet)main.dataset.macSheet="";
   for(const [index,group]of (record.macSheet?macGroups(record):groups(record,canFloat)).entries()){if(index){const divider=document.createElement('div');divider.role='separator';main.append(divider);}main.append(...group.map(item));}
   const meta=document.createElement('footer'),count=document.createElement('span');
   meta.className='card-menu-meta';
-  const text = String(record.text || ''), version = 'Version ' + record.version;
+  const text = String(record.text || ''), version = t('card.version',{n:record.version});
   const deferCount = !record.macSheet && text.length > 32768 && globalThis.Intl?.Segmenter;
-  const showCount = total => { count.textContent = total + ' words · ' + version; };
+  const showCount = total => { count.textContent = t('card.meta',{count:total,version}); };
   if (deferCount) count.textContent = version;
   else if(!record.macSheet)showCount(countWords(text));
   meta.append(count);
-  const changed=record.updatedAt||record.updated_at||record.createdAt||record.created_at||record.captured_at;const date=new Date(changed);if(Number.isFinite(date.valueOf())){const when=document.createElement('time');when.dateTime=date.toISOString();when.textContent='Updated '+new Intl.DateTimeFormat('en',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(date);meta.append(when);}
+  const changed=record.updatedAt||record.updated_at||record.createdAt||record.created_at||record.captured_at;const date=new Date(changed);if(Number.isFinite(date.valueOf())){const when=document.createElement('time');when.dateTime=date.toISOString();when.textContent=t('card.updated',{date:new Intl.DateTimeFormat(dateLocale(lang),{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(date)});meta.append(when);}
   if(!record.macSheet)main.append(meta);document.body.append(main);scrollAnchors=new Map();for(let node=anchor;node;node=node.parentElement)scrollAnchors.set(node,[node.scrollTop,node.scrollLeft]);scrollAnchors.set(document,[document.scrollingElement.scrollTop,document.scrollingElement.scrollLeft]);const opening=main;void style().then(()=>{if(main!==opening||!current()||!anchor?.isConnected)return;main.hidden=false;position(main,anchor.getBoundingClientRect());anchor.setAttribute('aria-haspopup','menu');anchor.setAttribute('aria-expanded','true');items(main)[0]?.focus({preventScroll:true});if(deferCount)countAfterOpening(text,opening,showCount);},()=>{if(main===opening)close();});
   timer=setInterval(()=>{if(!current())return close();if(!anchor?.isConnected){const next=resolveAnchor?.();if(!next?.isConnected)return close();anchor=next;anchor.setAttribute('aria-expanded','true');position(main,anchor.getBoundingClientRect());}},100);
  }
