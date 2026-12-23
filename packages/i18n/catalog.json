@@ -3723,5 +3723,8 @@
   "ios.shareActivityFailed": ["Sharing didn’t finish. Your preview is here; try again.", "分享未完成，预览仍然保留，请重试。", "分享未完成，預覽仍然保留，請重試。", "共有が完了しませんでした。プレビューは残っています。もう一度お試しください。"],
   "ios.shareRecommended": ["Recommended · 4:5", "推荐 · 4:5", "推薦 · 4:5", "おすすめ · 4:5"],
   "ios.shareTypefaceFailed": ["This template’s typeface couldn’t be loaded. Choose another template.", "无法加载此模板的字体，请选择其他模板。", "無法載入此模板的字型，請選擇其他模板。", "このテンプレートの書体を読み込めませんでした。別のテンプレートを選んでください。"],
-  "ios.shareImageFailed": ["The image couldn’t be prepared. Try a smaller text size or a different format.", "图片未能生成，请尝试更小的文字大小或其他格式。", "圖片未能產生，請嘗試更小的文字大小或其他格式。", "画像を準備できませんでした。文字サイズを小さくするか、別の形式をお試しください。"]
+  "ios.shareImageFailed": ["The image couldn’t be prepared. Try a smaller text size or a different format.", "图片未能生成，请尝试更小的文字大小或其他格式。", "圖片未能產生，請嘗試更小的文字大小或其他格式。", "画像を準備できませんでした。文字サイズを小さくするか、別の形式をお試しください。"],
+  "ios.shareContinued": ["{author}, continued", "{author}，续", "{author}，續", "{author}（続き）"],
+  "ios.shareEntryOne": ["{count} entry", "{count} 个条目", "{count} 個項目", "{count} 件の項目"],
+  "ios.shareEntryOther": ["{count} entries", "{count} 个条目", "{count} 個項目", "{count} 件の項目"]
 }

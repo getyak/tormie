@@ -3725,6 +3725,9 @@ enum InterfaceMessage: CaseIterable {
   case iosShareRecommended
   case iosShareTypefaceFailed
   case iosShareImageFailed
+  case iosShareContinued
+  case iosShareEntryOne
+  case iosShareEntryOther
 
   var values: [String] {
     switch self {
@@ -7453,6 +7456,9 @@ enum InterfaceMessage: CaseIterable {
     case .iosShareRecommended: return ["Recommended · 4:5","推荐 · 4:5","推薦 · 4:5","おすすめ · 4:5"]
     case .iosShareTypefaceFailed: return ["This template’s typeface couldn’t be loaded. Choose another template.","无法加载此模板的字体，请选择其他模板。","無法載入此模板的字型，請選擇其他模板。","このテンプレートの書体を読み込めませんでした。別のテンプレートを選んでください。"]
     case .iosShareImageFailed: return ["The image couldn’t be prepared. Try a smaller text size or a different format.","图片未能生成，请尝试更小的文字大小或其他格式。","圖片未能產生，請嘗試更小的文字大小或其他格式。","画像を準備できませんでした。文字サイズを小さくするか、別の形式をお試しください。"]
+    case .iosShareContinued: return ["{author}, continued","{author}，续","{author}，續","{author}（続き）"]
+    case .iosShareEntryOne: return ["{count} entry","{count} 个条目","{count} 個項目","{count} 件の項目"]
+    case .iosShareEntryOther: return ["{count} entries","{count} 个条目","{count} 個項目","{count} 件の項目"]
     }
   }
 }

@@ -425,7 +425,8 @@ struct ShareCardStudio: View {
           Button { options.style = style } label: {
             VStack(spacing: 10) {
               let palette = ShareCardPalette(style)
-              let excerpt = document.blocks.first(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.text ?? "Tormie"
+              let excerpt = document.blocks.first(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                .map { ChatMarkdown.previewText(String($0.text.prefix(240))) } ?? "Tormie"
               Text(String(excerpt.prefix(48)))
                 .font(style.typography.fonts.first.map { .custom($0, fixedSize: 4.3) } ?? .system(size: 4.3))
                 .lineSpacing(1).lineLimit(5).multilineTextAlignment(.leading)
@@ -541,6 +542,7 @@ struct ShareCardStudio: View {
     rendering = true
     var snapshot = document
     snapshot.journeyStats = journeyStats
+    snapshot.languageCode = language.rawValue
     let document = snapshot, loadedPhotos = photos
     let old = preparedKey?.options == key.options && preparedKey?.photoIDs == key.photoIDs && preparedKey?.stats == key.stats ? layout : nil
     do {
