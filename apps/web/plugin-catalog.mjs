@@ -17,6 +17,22 @@ const recommendations = {
  gmail:'Find a thread behind a note or draft.',
  'context7-public':'Check library documentation while writing.',
 };
+const catalogKeys = {
+ notion:['plugins.catalogNotionDesc','plugins.catalogNotionAccess'],
+ linear:['plugins.catalogLinearDesc','plugins.catalogLinearAccess'],
+ gmail:['plugins.catalogGmailDesc','plugins.catalogGmailAccess'],
+ 'google-calendar':['plugins.catalogCalendarDesc','plugins.catalogCalendarAccess'],
+ 'google-drive':['plugins.catalogDriveDesc','plugins.catalogDriveAccess'],
+ 'context7-public':['plugins.catalogContextDesc','plugins.catalogContextAccess'],
+ context7:['plugins.catalogContextAccountDesc','plugins.catalogContextAccountAccess'],
+ deepwiki:['plugins.catalogDeepwikiDesc','plugins.catalogDeepwikiAccess'],
+ github:['plugins.catalogGithubDesc','plugins.catalogGithubAccess'],
+ managed:['plugins.catalogManagedDesc','plugins.catalogManagedAccess'],
+};
+function catalogText(preset, field) {
+ const pair = catalogKeys[preset.id];
+ return pair ? tr(pair[field === 'access_summary' ? 1 : 0]) : preset[field];
+}
 // Local first paint. These entries describe apps only, never server support.
 export const starterDirectory = [
  ['notion','Notion','N'],['deepwiki','DeepWiki','DW'],['gmail','Gmail','M'],['context7-public','Context7 Docs','C7']
@@ -71,7 +87,7 @@ function card(entry, busy, featured = false) {
  const unassigned=connected&&accounts.filter(item=>item.status==='connected').every(item=>!hasAgentAccess(item));
  const label=accounts.some(item=>item.error)?tr('watch.check'):unassigned?tr('plugins.connectedNoAccess'):connected?tr('prefs.connected'):pending?tr('plugins.stateAuthorizationRequired'):accounts.length?tr('watch.check'):preset.available?null:tr('ios.appsUnavailable');
  const manage=accounts.length?tr('prefs.manage'):tr('plugins.view');
- const description=preset.flow==='public'&&preset.access_summary?preset.access_summary:featured&&recommendationKeys[preset.id]?tr(recommendationKeys[preset.id]):preset.descriptionKey?tr(preset.descriptionKey):preset.description;
+ const description=preset.flow==='public'&&preset.access_summary?catalogText(preset,'access_summary'):featured&&recommendationKeys[preset.id]?tr(recommendationKeys[preset.id]):preset.descriptionKey?tr(preset.descriptionKey):catalogText(preset,'description');
  if(preview)return `<article class="unified-app-row" data-catalog-app="${id}">${pluginMark(preset)}
   <div class="unified-app-info"><h4>${name}</h4><p>${esc(description)}</p></div>
   <div class="unified-app-footer" aria-hidden="true"></div>
@@ -98,7 +114,7 @@ export function pluginCatalogMarkup({directory, connections, query, filter, busy
  const matched=entries.filter(({preset,accounts})=>{
   if(filter==='connected'&&!accounts.some(account=>account.status==='connected'))return false;
   const category=preset.category==='development'?tr('plugins.developerTools'):preset.category;
-  const searchable=[preset.name,preset.description,preset.access_summary,category,preset.category,
+  const searchable=[preset.name,preset.description,preset.access_summary,catalogText(preset,'description'),catalogText(preset,'access_summary'),category,preset.category,
    ...accounts.map(account=>account.account?.email||account.name)].filter(Boolean).join(' ').toLocaleLowerCase();
   return terms.every(term=>searchable.includes(term));
  });
@@ -127,8 +143,8 @@ export function pluginDetailsMarkup({preset, accounts, busy, pending}) {
  const canAdd=preset.available&&(!accounts.length||preset.flow==='browser'&&accounts.every(account=>account.status==='connected'));
  return `<section class="unified-plugin-detail" aria-labelledby="plugin-detail-name">
   <button type="button" data-app-back>${icon('left',16)} ${tr('plugins.browsePlugins')}</button>
-  <header>${pluginMark(preset)}<div><h3 tabindex="-1" id="plugin-detail-name">${name}</h3><p>${esc(preset.description)}</p></div></header>
-  <section class="unified-plugin-access"><h4>${tr('plugins.whatItCanAccess')}</h4><p>${esc(preset.access_summary||tr('plugins.reviewToolsAfter'))}</p></section>
+  <header>${pluginMark(preset)}<div><h3 tabindex="-1" id="plugin-detail-name">${name}</h3><p>${esc(catalogText(preset,'description'))}</p></div></header>
+  <section class="unified-plugin-access"><h4>${tr('plugins.whatItCanAccess')}</h4><p>${esc(preset.access_summary?catalogText(preset,'access_summary'):tr('plugins.reviewToolsAfter'))}</p></section>
   ${!preset.available&&preset.reason?`<p class="unified-warning">${esc(preset.reason)}</p>`:''}
   ${accounts.length?`<section class="unified-plugin-accounts"><h4>${preset.flow==='public'?tr('plugins.connectionFallback'):tr('plugins.accounts')}</h4>${accounts.map(account=>{
     const connected=account.status==='connected', waiting=account.status==='authorization_required', id=esc(account.id);
