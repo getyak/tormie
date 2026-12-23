@@ -1,21 +1,23 @@
 import {noteMarkdown} from './workspace-markdown.mjs';
 import {tagSpans} from './record-tags.mjs';
 import {icon} from './desktop-icons.mjs';
+import {activeTranslator,documentLanguage} from './interface-language.mjs';
 // Shared desktop presentation only. Hosts retain account authority and mounted writers.
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 export function desktopNavItem({id,label,symbol='',selected=false,count,attributes='',after='',expanded}){
  return `<button id="${esc(id)}" class="${selected?'selected':''}" ${attributes} aria-label="${esc(label)}${count==null?'':' '+Number(count).toLocaleString()}" title="${esc(label)}" aria-current="${selected?'page':'false'}" ${expanded==null?'':`aria-expanded="${Boolean(expanded)}"`}>${symbol}<span>${esc(label)}</span>${count==null?'':`<span class="nav-count">${Number(count).toLocaleString()}</span>`}</button>${after}`;
 }
 export function desktopSidebar({navigation='',utilities='',contacts='',footer='',addition='',classes=''}){
- return `<aside id="workspace-sidebar" class="sidebar ${esc(classes)}" aria-label="Workspace sidebar"><div id="sidebar-navigation" class="sidebar-scroll" role="region" aria-label="Workspace navigation" tabindex="0"><section class="sidebar-section"><h2 class="sidebar-title">Workspace</h2><nav class="nav" aria-label="Main navigation">${navigation}</nav>${utilities}</section>${contacts||addition?`<section class="agent-group" aria-label="Agents">${contacts}${addition}</section>`:''}</div><footer class="sidebar-bottom">${footer}</footer></aside>`;
+ const t=activeTranslator();
+ return `<aside id="workspace-sidebar" class="sidebar ${esc(classes)}" aria-label="${esc(t('desktop.workspaceSidebar'))}"><div id="sidebar-navigation" class="sidebar-scroll" role="region" aria-label="${esc(t('windows.navigation'))}" tabindex="0"><section class="sidebar-section"><h2 class="sidebar-title">${esc(t('prefs.workspace'))}</h2><nav class="nav" aria-label="${esc(t('desktop.mainNavigation'))}">${navigation}</nav>${utilities}</section>${contacts||addition?`<section class="agent-group" aria-label="${esc(t('nav.agent'))}">${contacts}${addition}</section>`:''}</div><footer class="sidebar-bottom">${footer}</footer></aside>`;
 }
 export function desktopCard({
  id,classes='',attributes='',timestamp,stampLabel=desktopCardTimestamp(timestamp),stampTitle=desktopCardExactTimestamp(timestamp),
- label='Note from '+stampLabel,heading='',badges='',actions='',
+ label=activeTranslator()('desktop.noteFrom',{stamp:stampLabel}),heading='',badges='',actions='',
  writing='',attachments='',photoFirst=false,photoCopyLength='',editor=null,details='',
 }){
  const editing=editor!==null;
- const media=attachments?`<div class="record-media${editing?' desktop-edit-originals':''}"${editing?' aria-label="Saved attachments"':''}>${attachments}</div>`:'';
+ const media=attachments?`<div class="record-media${editing?' desktop-edit-originals':''}"${editing?` aria-label="${esc(activeTranslator()('desktop.savedAttachments'))}"`:''}>${attachments}</div>`:'';
  const words=photoCopyLength&&writing?'<div class="note-card-writing">'+writing+'</div>':writing;
  const body=editing?editor+media:`<div class="record-body note-markdown"${photoCopyLength?' data-note-photo-copy="'+esc(photoCopyLength)+'"':''}>${photoFirst?media+words:words+media}</div>`;
  // An Agent proposal has a status instead of a capture time. It must not
@@ -28,15 +30,17 @@ export function desktopDiscussionButton(id,label){
  return `<button type="button" class="record-discussion" data-open-discussion="${esc(id)}" aria-label="${esc(label)}" title="${esc(label)}">${icon('conversation',16)}</button>`;
 }
 export function desktopInsightButton(id,{local=false,hint,unread=false}={}){
- return `<button type="button" class="record-insight" ${unread?'data-unread ':''}${local?'data-action="card-insight" data-id':'data-desktop-discuss'}="${esc(id)}" aria-label="${esc(hint||'Discuss with AI')}" title="${esc(hint||'Discuss with AI')}">${icon('insight',16)}</button>`;
+ const label=hint||activeTranslator()('desktop.discussWithAI');
+ return `<button type="button" class="record-insight" ${unread?'data-unread ':''}${local?'data-action="card-insight" data-id':'data-desktop-discuss'}="${esc(id)}" aria-label="${esc(label)}" title="${esc(label)}">${icon('insight',16)}</button>`;
 }
 export function desktopShareButton(id,{local=false}={}){
- return `<button type="button" class="record-share" ${local?'data-action="share-note" data-id':'data-desktop-share'}="${esc(id)}" aria-label="Share card" title="Share card" aria-haspopup="dialog">${icon('share',16)}</button>`;
+ const label=esc(activeTranslator()('desktop.shareCard'));
+ return `<button type="button" class="record-share" ${local?'data-action="share-note" data-id':'data-desktop-share'}="${esc(id)}" aria-label="${label}" title="${label}" aria-haspopup="dialog">${icon('share',16)}</button>`;
 }
 export function desktopCaptureFooter({format='',tools='',search='',routing='',recipient='',save=''}){
- return `<div class="capture-footer">${format}<div class="capture-tools" role="toolbar" aria-label="Note tools">${tools}</div>${search}${routing}${recipient}${save}</div>`;
+ return `<div class="capture-footer">${format}<div class="capture-tools" role="toolbar" aria-label="${esc(activeTranslator()('desktop.noteTools'))}">${tools}</div>${search}${routing}${recipient}${save}</div>`;
 }
-export function desktopAccountContents({email, name=email || 'Your account', status='Up to date', statusKey, avatar, chevron='down'}){
+export function desktopAccountContents({email, name=email || activeTranslator()('prefs.yourAccount'), status=activeTranslator()('prefs.upToDate'), statusKey, avatar, chevron='down'}){
  const initial=name.trim().charAt(0).toLocaleUpperCase()||'T';
  return `<span class="account-avatar" aria-hidden="true">${avatar||esc(initial)}</span><span class="account-row-copy"><strong title="${esc(email||name)}">${esc(name)}</strong><span class="account-row-status"${statusKey?` data-interface="${esc(statusKey)}"`:''} title="${esc(status)}">${esc(status)}</span></span><span class="account-caret" aria-hidden="true">${icon(chevron,14)}</span>`;
 }
@@ -69,7 +73,7 @@ export function desktopMarkdown(source,{id,tags=[],interactiveTags=true}={}){
    fragment.append(document.createTextNode(node.data.slice(offset,span.start)));
    const tag=document.createElement(interactiveTags?'button':'span');
    if(interactiveTags){
-    tag.type='button';tag.setAttribute('aria-label','Filter by '+span.tag);
+    tag.type='button';tag.setAttribute('aria-label',activeTranslator()('desktop.filterByTag',{tag:span.tag}));
     tag.dataset.action='record-tag';tag.dataset.recordTag=span.tag;if(id)tag.dataset.tagRecord=id;
    }
    tag.className='record-tag';
@@ -98,9 +102,9 @@ export function desktopNoteLink({value,host}){
 }
 
 function desktopCardExactTimestamp(value){
- if(value==null||value==='')return 'Time unavailable';
+ if(value==null||value==='')return activeTranslator()('ios.cardTimeUnavailable');
  const date=new Date(value);
- if(!Number.isFinite(date.getTime()))return 'Time unavailable';
+ if(!Number.isFinite(date.getTime()))return activeTranslator()('ios.cardTimeUnavailable');
  const pad=value=>String(value).padStart(2,'0');
  const day=[String(date.getFullYear()).padStart(4,'0'),pad(date.getMonth()+1),pad(date.getDate())].join('-');
  const time=[date.getHours(),date.getMinutes(),date.getSeconds()].map(pad).join(':');
@@ -108,8 +112,8 @@ function desktopCardExactTimestamp(value){
 }
 // Cards read to the minute; the exact timestamp stays in datetime and title.
 function desktopCardTimestamp(value){
- const exact=desktopCardExactTimestamp(value);
- return exact==='Time unavailable'?exact:exact.slice(0,16);
+ const date=new Date(value);
+ return Number.isFinite(date.getTime())?desktopCardExactTimestamp(value).slice(0,16):activeTranslator()('ios.cardTimeUnavailable');
 }
 
-export function desktopTimestamp(value){const date=new Date(value);if(!Number.isFinite(date.getTime()))return 'Saved note';return date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' · '+date.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:false});}
+export function desktopTimestamp(value){const date=new Date(value);if(!Number.isFinite(date.getTime()))return activeTranslator()('desktop.savedNote');const lang=documentLanguage(),locale=lang==='en'?'en-US':lang;return date.toLocaleDateString(locale,{month:'short',day:'numeric'})+' · '+date.toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit',hour12:false});}
