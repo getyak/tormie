@@ -3598,6 +3598,60 @@ enum InterfaceMessage: CaseIterable {
   case iosAgendaPaused
   case iosAgendaSignIn
   case iosAgendaRemoveAction
+  case iosChatAssistantMessage
+  case iosChatSelectMessages
+  case iosChatGoToReply
+  case iosChatShowTime
+  case iosChatSaveReactionFailed
+  case iosChatMessageTime
+  case iosChatReactWith
+  case iosChatMoreReactions
+  case iosChatMoreActions
+  case iosChatYourReactionLabel
+  case iosChatAssistantReactionLabel
+  case iosChatChangeReactionHint
+  case iosChatReactTitle
+  case iosChatAnotherEmoji
+  case iosChatCustomReactionAccessibility
+  case iosChatReactionSavedNote
+  case iosChatSavingReaction
+  case iosChatReactionTitle
+  case iosChatRemoveReaction
+  case iosChatSelectedPrefix
+  case iosPhotoViewerAccessibility
+  case iosVideoRecordDiary
+  case iosVideoChooseExisting
+  case iosVideoCameraUnavailable
+  case iosVideoSaveDiary
+  case iosVideoShareOriginal
+  case iosVideoTooLarge
+  case iosVideoOnDevice
+  case iosVideoOriginalsStay
+  case iosVideoDiaryTitle
+  case iosVideoErrorNoCamera
+  case iosVideoErrorCameraAccess
+  case iosVideoErrorMicrophoneAccess
+  case iosVideoErrorActiveRecording
+  case iosVideoErrorRetain
+  case iosVideoErrorList
+  case iosVideoErrorOpen
+  case iosVideoErrorStillLocal
+  case iosDraftWriting
+  case iosDraftVoice
+  case iosDraftVideo
+  case iosDraftPhotoCount
+  case iosDraftCapture
+  case iosDraftTo
+  case iosDraftNoUnsent
+  case iosDraftCaption
+  case iosDraftTranscript
+  case iosDraftTranscriptEditable
+  case iosDraftReferencesKept
+  case iosDraftEditTitle
+  case iosDraftErrorSend
+  case iosDraftCurrentOriginal
+  case iosDraftUseCurrent
+  case iosDraftReviewUpdated
 
   var values: [String] {
     switch self {
@@ -7199,6 +7253,60 @@ enum InterfaceMessage: CaseIterable {
     case .iosAgendaPaused: return ["Automatic follow-ups are paused.","自动跟进已暂停。","自動跟進已暫停。","自動フォローアップは停止されています。"]
     case .iosAgendaSignIn: return ["Sign in to see your plans.","请登录后查看你的计划。","請登入後檢視你的計畫。","計画を見るにはサインインしてください。"]
     case .iosAgendaRemoveAction: return ["Remove","移除","移除","削除"]
+    case .iosChatAssistantMessage: return ["{name} message","{name} 的消息","{name} 的訊息","{name} のメッセージ"]
+    case .iosChatSelectMessages: return ["Select messages","选择消息","選取訊息","メッセージを選択"]
+    case .iosChatGoToReply: return ["Go to reply","跳到回复","跳至回覆","返信へ移動"]
+    case .iosChatShowTime: return ["Show time","显示时间","顯示時間","時刻を表示"]
+    case .iosChatSaveReactionFailed: return ["Couldn’t save reaction","无法保存回应","無法儲存回應","リアクションを保存できませんでした"]
+    case .iosChatMessageTime: return ["Message time","消息时间","訊息時間","メッセージの時刻"]
+    case .iosChatReactWith: return ["React with {emoji}","用 {emoji} 回应","用 {emoji} 回應","{emoji} でリアクション"]
+    case .iosChatMoreReactions: return ["More reactions","更多回应","更多回應","他のリアクション"]
+    case .iosChatMoreActions: return ["More actions","更多操作","更多操作","その他の操作"]
+    case .iosChatYourReactionLabel: return ["Your reaction, {emoji}","你的回应，{emoji}","你的回應，{emoji}","あなたのリアクション、{emoji}"]
+    case .iosChatAssistantReactionLabel: return ["{name}’s reaction, {emoji}","{name} 的回应，{emoji}","{name} 的回應，{emoji}","{name} のリアクション、{emoji}"]
+    case .iosChatChangeReactionHint: return ["Change your reaction","更改你的回应","變更你的回應","リアクションを変更"]
+    case .iosChatReactTitle: return ["React to this message","回应此消息","回應此訊息","このメッセージにリアクション"]
+    case .iosChatAnotherEmoji: return ["Another emoji","其他表情","其他表情","別の絵文字"]
+    case .iosChatCustomReactionAccessibility: return ["Custom reaction, one emoji","自定义回应，一个表情符号","自訂回應，一個表情符號","カスタムリアクション、絵文字 1 つ"]
+    case .iosChatReactionSavedNote: return ["Your reaction is saved with this message. {name} can see it the next time you send a message.","你的回应会随此消息保存。{name} 会在你下次发送消息时看到它。","你的回應會隨此訊息儲存。{name} 會在你下次傳送訊息時看到它。","リアクションはこのメッセージと一緒に保存されます。次にメッセージを送ると {name} が確認できます。"]
+    case .iosChatSavingReaction: return ["Saving reaction…","正在保存回应…","正在儲存回應…","リアクションを保存中…"]
+    case .iosChatReactionTitle: return ["Reaction","回应","回應","リアクション"]
+    case .iosChatRemoveReaction: return ["Remove my reaction","移除我的回应","移除我的回應","自分のリアクションを削除"]
+    case .iosChatSelectedPrefix: return ["Selected. ","已选择。","已選取。","選択済み。"]
+    case .iosPhotoViewerAccessibility: return ["Photo. Pinch to zoom, or double-tap.","照片。可双指缩放或轻点两下。","照片。可雙指縮放或輕點兩下。","写真。ピンチで拡大縮小、またはダブルタップできます。"]
+    case .iosVideoRecordDiary: return ["Record a video diary","录制视频日记","錄製影片日記","ビデオ日記を録画"]
+    case .iosVideoChooseExisting: return ["Choose an existing video","选择已有视频","選擇現有影片","既存のビデオを選択"]
+    case .iosVideoCameraUnavailable: return ["The camera isn’t available on this device. You can choose an existing video.","此设备无法使用相机。你可以选择已有视频。","此裝置無法使用相機。你可以選擇現有影片。","このデバイスではカメラを利用できません。既存のビデオを選択できます。"]
+    case .iosVideoSaveDiary: return ["Save video diary","保存视频日记","儲存影片日記","ビデオ日記を保存"]
+    case .iosVideoShareOriginal: return ["Share original video","分享原始视频","分享原始影片","元のビデオを共有"]
+    case .iosVideoTooLarge: return ["This original is larger than the 30 MB upload limit. It stays on this device; you can share it here.","此原文件超过 30 MB 上传上限。它会保留在这台设备上，你可以在这里分享。","此原檔超過 30 MB 上傳上限。它會保留在這台裝置上，你可以在這裡分享。","この元ファイルは 30 MB のアップロード上限を超えています。このデバイスに残り、ここで共有できます。"]
+    case .iosVideoOnDevice: return ["Videos on this device","这台设备上的视频","這台裝置上的影片","このデバイスのビデオ"]
+    case .iosVideoOriginalsStay: return ["Originals stay on this device if sending is interrupted.","如果发送中断，原文件会保留在这台设备上。","如果傳送中斷，原檔會保留在這台裝置上。","送信が中断されても、元のファイルはこのデバイスに残ります。"]
+    case .iosVideoDiaryTitle: return ["Video diary","视频日记","影片日記","ビデオ日記"]
+    case .iosVideoErrorNoCamera: return ["A camera is unavailable here. Choose an existing video instead.","此处无法使用相机。请改为选择已有视频。","此處無法使用相機。請改為選擇現有影片。","ここではカメラを利用できません。既存のビデオを選択してください。"]
+    case .iosVideoErrorCameraAccess: return ["Enable camera access in Settings to record a video diary.","请在设置中开启相机权限以录制视频日记。","請在設定中開啟相機權限以錄製影片日記。","ビデオ日記を録画するには設定でカメラへのアクセスを有効にしてください。"]
+    case .iosVideoErrorMicrophoneAccess: return ["Enable microphone access in Settings to record your video’s sound.","请在设置中开启麦克风权限以录制视频声音。","請在設定中開啟麥克風權限以錄製影片聲音。","ビデオの音声を録音するには設定でマイクへのアクセスを有効にしてください。"]
+    case .iosVideoErrorActiveRecording: return ["Finish the active recording before opening the video camera.","请先结束当前录音，再打开视频相机。","請先結束目前錄音，再開啟影片相機。","ビデオカメラを開く前に、進行中の録音を終了してください。"]
+    case .iosVideoErrorRetain: return ["This video couldn’t be retained. Keep its original and try again.","无法保留此视频。请保留原始文件后重试。","無法保留此影片。請保留原始檔案後再試一次。","このビデオを保持できませんでした。元のファイルを残して再試行してください。"]
+    case .iosVideoErrorList: return ["Saved videos couldn’t be listed. Their originals have not been removed.","无法列出已保存的视频。其原文件未被移除。","無法列出已儲存的影片。其原檔未被移除。","保存済みのビデオを一覧表示できませんでした。元のファイルは削除されていません。"]
+    case .iosVideoErrorOpen: return ["The local video couldn’t be opened.","无法打开本地视频。","無法開啟本機影片。","ローカルのビデオを開けませんでした。"]
+    case .iosVideoErrorStillLocal: return ["This original is still on this device. Try saving it again or share it.","此原文件仍在这台设备上。请重试保存或分享。","此原檔仍在這台裝置上。請重試儲存或分享。","この元ファイルはまだこのデバイスにあります。もう一度保存するか共有してください。"]
+    case .iosDraftWriting: return ["Writing draft","文字草稿","文字草稿","文章の下書き"]
+    case .iosDraftVoice: return ["Voice draft","语音草稿","語音草稿","音声の下書き"]
+    case .iosDraftVideo: return ["Video draft","视频草稿","影片草稿","ビデオの下書き"]
+    case .iosDraftPhotoCount: return ["Photo draft · {count} photos","照片草稿 · {count} 张照片","照片草稿 · {count} 張照片","写真の下書き · {count} 枚"]
+    case .iosDraftCapture: return ["Capture draft","记录草稿","記錄草稿","キャプチャの下書き"]
+    case .iosDraftTo: return ["To {name}","发送给 {name}","傳送給 {name}","{name} へ"]
+    case .iosDraftNoUnsent: return ["No unsent captures","没有待发送的记录","沒有待傳送的記錄","未送信のキャプチャはありません"]
+    case .iosDraftCaption: return ["Caption","说明","說明","キャプション"]
+    case .iosDraftTranscript: return ["Transcript","转写","轉寫","文字起こし"]
+    case .iosDraftTranscriptEditable: return ["Transcript · editable","转写 · 可编辑","轉寫 · 可編輯","文字起こし · 編集可能"]
+    case .iosDraftReferencesKept: return ["Your selected references are kept with this draft.","你选择的参考资料会随此草稿保留。","你選擇的參考資料會隨此草稿保留。","選択した参照はこの下書きと一緒に保持されます。"]
+    case .iosDraftEditTitle: return ["Edit before sending","发送前编辑","傳送前編輯","送信前に編集"]
+    case .iosDraftErrorSend: return ["Your original is still here. Try sending again.","你的原文件仍在这里。请重试发送。","你的原檔仍在這裡。請重試傳送。","元のファイルはまだここにあります。もう一度送信してください。"]
+    case .iosDraftCurrentOriginal: return ["Current original · version {version}","当前原文件 · 第 {version} 版","目前原檔 · 第 {version} 版","現在の元ファイル · バージョン {version}"]
+    case .iosDraftUseCurrent: return ["Use current version in draft","在草稿中使用当前版本","在草稿中使用目前版本","下書きに現在のバージョンを使う"]
+    case .iosDraftReviewUpdated: return ["Review updated note","查看已更新的笔记","檢視已更新的筆記","更新されたノートを確認"]
     }
   }
 }

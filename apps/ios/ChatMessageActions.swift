@@ -25,25 +25,26 @@ struct ChatMessageActions: ViewModifier {
   @State private var showingSources = false
   @State private var pendingSource: SourceReference?
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
+  @Environment(\.interfaceLanguage) private var language
   private func presentShare(_ message: ServiceMessage) {
     sharingOwner = shareOwner; sharingEpoch = shareEpoch
     sharing = .messages([message], selected: [message.id])
   }
   func body(content: Content) -> some View {
     actionSurface(content).accessibilityElement(children: .contain)
-    .accessibilityLabel(message?.role == "user" ? "Your message" : assistantName + " message")
+    .accessibilityLabel(message?.role == "user" ? language.text(.chatYourMessage) : language.text(.iosChatAssistantMessage).replacingOccurrences(of: "{name}", with: assistantName))
     .accessibilityIdentifier(message.map { "chat-message-" + $0.id } ?? "chat-streaming-reply")
     .accessibilityActions {
       if let message {
-        if let onQuote { Button("Reply", action: onQuote) }
-        Button("Copy") { UIPasteboard.general.string = ChatMessageShare.text(message) }
-        Button("Share card") { beforeOriginalPresentation(); presentShare(message) }
-        if let onSelect { Button("Select messages", action: onSelect) }
-        if reactionsAvailable, let onReact { Button("React", action: onReact) }
-        if let onShowReply { Button("Go to reply", action: onShowReply) }
-        Button("Show time") { beforeOriginalPresentation(); showTime = true }
+        if let onQuote { Button(language.text(.chatReply), action: onQuote) }
+        Button(language.text(.chatCopy)) { UIPasteboard.general.string = ChatMessageShare.text(message) }
+        Button(language.text(.iosCardShare)) { beforeOriginalPresentation(); presentShare(message) }
+        if let onSelect { Button(language.text(.iosChatSelectMessages), action: onSelect) }
+        if reactionsAvailable, let onReact { Button(language.text(.chatReact), action: onReact) }
+        if let onShowReply { Button(language.text(.iosChatGoToReply), action: onShowReply) }
+        Button(language.text(.iosChatShowTime)) { beforeOriginalPresentation(); showTime = true }
         if !message.replySourceList.isEmpty {
-          Button("Sources") { openSources(message) }
+          Button(language.text(.chatSources)) { openSources(message) }
         }
       }
     }
@@ -62,13 +63,13 @@ struct ChatMessageActions: ViewModifier {
         }
       }
     }
-    .alert("Couldn’t save reaction", isPresented: Binding(
+    .alert(language.text(.iosChatSaveReactionFailed), isPresented: Binding(
       get: { reactionError != nil }, set: { if !$0 { reactionError = nil } }
-    )) { Button("Done", role: .cancel) {} } message: { Text(reactionError ?? "") }
-    .alert("Message time", isPresented: $showTime) { Button("Done", role: .cancel) {} } message: {
+    )) { Button(language.text(.iosDone), role: .cancel) {} } message: { Text(reactionError ?? "") }
+    .alert(language.text(.iosChatMessageTime), isPresented: $showTime) { Button(language.text(.iosDone), role: .cancel) {} } message: {
       Text(message.flatMap { RecordTimestamp.date($0.createdAt) }.map {
         $0.formatted(date: .complete, time: .shortened)
-      } ?? "Time unavailable")
+      } ?? language.text(.iosCardTimeUnavailable))
     }
   }
   @ViewBuilder private func actionSurface(_ content: Content) -> some View {
@@ -90,27 +91,27 @@ struct ChatMessageActions: ViewModifier {
                     chooseAction { Task { reactionError = await quickReaction(emoji) } }
                   } label: {
                     Text(emoji).font(.title2).frame(width: 44, height: 44).contentShape(Rectangle())
-                  }.accessibilityLabel("React with " + emoji)
+                  }.accessibilityLabel(language.text(.iosChatReactWith).replacingOccurrences(of: "{emoji}", with: emoji))
                 }
                 Button { chooseAction(onReact) } label: {
                   Image(systemName: "plus.circle").font(.title2).foregroundStyle(.secondary)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel("More reactions")
+                }.accessibilityLabel(language.text(.iosChatMoreReactions))
               }.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
               Divider()
             }
-            if let onQuote { actionRow("Reply", "arrowshape.turn.up.left", action: onQuote) }
-            actionRow("Copy", "doc.on.doc") { UIPasteboard.general.string = ChatMessageShare.text(message) }
-            if !message.replySourceList.isEmpty { actionRow("Sources", "square.stack") { openSources(message) } }
-            actionRow("Share card", "square.and.arrow.up") { presentShare(message) }
+            if let onQuote { actionRow(language.text(.chatReply), "arrowshape.turn.up.left", action: onQuote) }
+            actionRow(language.text(.chatCopy), "doc.on.doc") { UIPasteboard.general.string = ChatMessageShare.text(message) }
+            if !message.replySourceList.isEmpty { actionRow(language.text(.chatSources), "square.stack") { openSources(message) } }
+            actionRow(language.text(.iosCardShare), "square.and.arrow.up") { presentShare(message) }
             if showingMoreActions {
               Divider()
-              if let onSelect { actionRow("Select messages", "checkmark.circle", action: onSelect) }
-              if let onShowReply { actionRow("Go to reply", "arrow.turn.down.right", action: onShowReply) }
-              actionRow("Show time", "clock") { showTime = true }
+              if let onSelect { actionRow(language.text(.iosChatSelectMessages), "checkmark.circle", action: onSelect) }
+              if let onShowReply { actionRow(language.text(.iosChatGoToReply), "arrow.turn.down.right", action: onShowReply) }
+              actionRow(language.text(.iosChatShowTime), "clock") { showTime = true }
             } else {
               Button { showingMoreActions = true } label: {
-                Label("More actions", systemImage: "ellipsis")
+                Label(language.text(.iosChatMoreActions), systemImage: "ellipsis")
                   .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                   .padding(.horizontal, 10).contentShape(Rectangle())
               }
@@ -154,6 +155,7 @@ struct ChatReactionStrip: View {
   var shareIsCurrent: @MainActor (WorkspaceIdentity, UUID?) -> Bool = { _, _ in true }
   @State private var sharingOwner: WorkspaceIdentity?
   @State private var sharingEpoch: UUID?
+  @Environment(\.interfaceLanguage) private var language
   var body: some View {
     if let reactions = message.reactions, !reactions.isEmpty {
       HStack(spacing: 6) {
@@ -164,8 +166,8 @@ struct ChatReactionStrip: View {
                 .background(liveSurface, in: Capsule())
                 .frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain)
-              .accessibilityLabel((entry.element.actor == "user" ? "Your reaction, " : assistantName + "’s reaction, ") + emoji)
-              .accessibilityHint("Change your reaction")
+              .accessibilityLabel((entry.element.actor == "user" ? language.text(.iosChatYourReactionLabel) : language.text(.iosChatAssistantReactionLabel).replacingOccurrences(of: "{name}", with: assistantName)).replacingOccurrences(of: "{emoji}", with: emoji))
+              .accessibilityHint(language.text(.iosChatChangeReactionHint))
           }
         }
       }
@@ -176,6 +178,7 @@ struct ChatReactionStrip: View {
 struct ChatReactionSheet: View {
   @Bindable var store: WorkspaceStore
   let message: ServiceMessage
+  @Environment(\.interfaceLanguage) private var language
   @Environment(\.dismiss) private var dismiss
   @State private var custom = ""
   @State private var saving = false
@@ -195,31 +198,31 @@ struct ChatReactionSheet: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
-          Text("React to this message").font(.headline)
-          Text(ChatMarkdown.previewText(message.text.isEmpty ? "Attached original" : message.text))
+          Text(language.text(.iosChatReactTitle)).font(.headline)
+          Text(ChatMarkdown.previewText(message.text.isEmpty ? language.text(.chatAttachedOriginal) : message.text))
             .font(.callout).foregroundStyle(.secondary).lineLimit(3)
           LazyVGrid(columns: [GridItem(.adaptive(minimum: 48))], spacing: 8) {
             ForEach(choices, id: \.self) { emoji in
               Button { save(emoji) } label: { Text(emoji).font(.title2).frame(minWidth: 48, minHeight: 48) }
-                .buttonStyle(TormiePressStyle()).accessibilityLabel("React with " + emoji)
+                .buttonStyle(TormiePressStyle()).accessibilityLabel(language.text(.iosChatReactWith).replacingOccurrences(of: "{emoji}", with: emoji))
             }
           }
           HStack {
-            TextField("Another emoji", text: $custom).font(.title2).frame(minHeight: 44)
-              .accessibilityLabel("Custom reaction, one emoji").textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button { save(custom) } label: { Text("Use").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }.disabled(!validCustom)
+            TextField(language.text(.iosChatAnotherEmoji), text: $custom).font(.title2).frame(minHeight: 44)
+              .accessibilityLabel(language.text(.iosChatCustomReactionAccessibility)).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button { save(custom) } label: { Text(language.text(.iosAppsUse)).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }.disabled(!validCustom)
           }
-          Text("Your reaction is saved with this message. \(store.selectedConversationAgentName) can see it the next time you send a message.")
+          Text(language.text(.iosChatReactionSavedNote).replacingOccurrences(of: "{name}", with: store.selectedConversationAgentName))
             .font(.footnote).foregroundStyle(.secondary)
-          if saving { ProgressView("Saving reaction…") }
+          if saving { ProgressView(language.text(.iosChatSavingReaction)) }
           if let error { Text(error).font(.footnote).foregroundStyle(.red) }
         }.padding(20).disabled(saving)
-      }.navigationTitle("Reaction").navigationBarTitleDisplayMode(.inline)
+      }.navigationTitle(language.text(.iosChatReactionTitle)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.disabled(saving) }
+          ToolbarItem(placement: .cancellationAction) { Button(language.text(.iosDone)) { dismiss() }.disabled(saving) }
           ToolbarItem(placement: .topBarTrailing) {
             if hasUserReaction {
-              Button("Remove my reaction", systemImage: "minus.circle") { save(nil) }
+              Button(language.text(.iosChatRemoveReaction), systemImage: "minus.circle") { save(nil) }
                 .labelStyle(.iconOnly).disabled(saving)
             }
           }
@@ -246,6 +249,7 @@ struct ChatSelectableRow<Content: View>: View {
   let selected: Bool
   let summary: String
   let toggle: () -> Void
+  @Environment(\.interfaceLanguage) private var language
   @ViewBuilder var content: () -> Content
   var body: some View {
     HStack(alignment: .center, spacing: 10) {
@@ -257,7 +261,7 @@ struct ChatSelectableRow<Content: View>: View {
     }.contentShape(Rectangle())
       .gesture(TapGesture().onEnded { _ in toggle() }, including: selecting ? .all : .none)
       .accessibilityElement(children: selecting ? .ignore : .contain)
-      .accessibilityLabel(selecting ? (selected ? "Selected. " : "") + summary : "")
+      .accessibilityLabel(selecting ? (selected ? language.text(.iosChatSelectedPrefix) : "") + summary : "")
       .accessibilityAddTraits(selected ? .isSelected : [])
       .accessibilityAction { if selecting { toggle() } }
   }
@@ -276,6 +280,7 @@ struct ChatTimestampReveal<Content: View>: View {
   @State private var replyWidth: CGFloat = 0
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.timeZone) private var timeZone
+  @Environment(\.interfaceLanguage) private var language
   private var distance: CGFloat {
     // Reserve the actual scaled label width by the time that stage is visible.
     // The rail stays clipped to the revealed space, outside the moving bubble.
@@ -291,12 +296,12 @@ struct ChatTimestampReveal<Content: View>: View {
           Group {
             if let date = timestamp.flatMap(RecordTimestamp.date) {
               Text(String(RecordTimestamp.cardLabel(date, timeZone: timeZone).suffix(5))).monospacedDigit()
-            } else { Text("Time unavailable") }
+            } else { Text(language.text(.iosCardTimeUnavailable)) }
           }.font(.caption2).foregroundStyle(.secondary).fixedSize()
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { timeWidth = $0 }
             .opacity(swipe.timeOpacity)
           if onReply != nil {
-            Label("Reply", systemImage: "arrowshape.turn.up.left")
+            Label(language.text(.chatReply), systemImage: "arrowshape.turn.up.left")
               .font(.caption.weight(swipe.armed ? .semibold : .regular))
               .foregroundStyle(swipe.armed ? liveGreen : .secondary)
               .fixedSize()
