@@ -1487,20 +1487,27 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
         const player = voiceBubble({ reply, variant: 'reply', owner, token });
         if (player) replies.append(player.element);
       }
-      if (replies.childElementCount) row.append(replies);
+      if (!replies.childElementCount) return;
+      row.classList.add('has-voice');
+      if (!textOf(message).trim()) row.classList.add('voice-only');
+      row.append(replies);
       return;
     }
     if (message.role !== 'user') return;
-    const sources = (Array.isArray(message.sources) ? message.sources : []).filter(isVoiceAttachment);
+    const sources = (Array.isArray(message.sources) ? message.sources : [])
+      .filter(source => isVoiceAttachment(source) && UUID.test(audioAssetOf(source)?.id || ''));
     if (!sources.length) return;
     const replies = node('div', undefined, 'chat-voice-replies');
     for (const source of sources) {
       const asset = audioAssetOf(source);
-      if (!asset || !UUID.test(asset.id || '')) continue;
       const player = voiceBubble({ reply: { asset_id: asset.id, duration_seconds: source.duration_seconds, filename: asset.filename }, variant: 'message', owner, token });
       if (player) replies.append(player.element);
     }
-    if (replies.childElementCount) row.append(replies);
+    if (!replies.childElementCount) return;
+    row.classList.add('has-voice');
+    row.append(replies);
+    const transcript = voiceTranscriptOf(message);
+    if (transcript) row.append(node('div', transcript, 'chat-voice-transcript'));
   }
   function positionMessageMenu(menu) {
     const panel=menu.querySelector('.conversation-message-actions');
@@ -2000,6 +2007,12 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       const closeMenu=()=>{menu.open=false;more.focus({preventScroll:true});};
       menu.addEventListener('keydown',event=>{if(event.key==='Escape'&&menu.open){event.preventDefault();event.stopPropagation();closeMenu();}});
       const check=node('input');check.type='checkbox';check.checked=selected.has(message.id);check.setAttribute('aria-label',translateUI('chat.selectMessageBy',{name:authorOf(message)}));check.onchange=()=>{if(!current())return;if(check.checked)selected.add(message.id);else selected.delete(message.id);closeMenu();renderSelection();};
+      const userVoice=message.role==='user'&&(Array.isArray(message.sources)?message.sources:[]).some(source=>{
+        const asset=isVoiceAttachment(source)?audioAssetOf(source):null;
+        return !!asset&&UUID.test(asset.id||'');
+      });
+      const writtenText=userVoice?String(message.text??message.content??''):textOf(message);
+      if(userVoice&&!writtenText.trim())row.classList.add('voice-only');
       const body=node('div',undefined,'message-body');
       if(reflection){
         row.classList.add('note-reflection');
@@ -2010,11 +2023,11 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       }else{
         body.innerHTML=inlineTurns && message.role==='assistant' && !message.note_edit_proposal && !research
           ? chatReplyMarkdown(textOf(message),trustedSources)
-          : markdown(textOf(message),{preserveLineBreaks:message.role!=='assistant',sources:trustedSources});
+          : markdown(writtenText,{preserveLineBreaks:message.role!=='assistant',sources:trustedSources});
       }
       row.append(byline);if(message.reply_to?.quote)row.append(node('blockquote',message.reply_to.quote));
       if(message.role==='assistant' && !message.evidence_withheld)appendCommentary(row,run);
-      row.append(body);
+      if(!userVoice||writtenText.trim())row.append(body);
       renderVoiceReplies(row,message);
       if(message.answer_view){
         const owner=copy(bound),token=epoch;
@@ -2439,15 +2452,19 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     const originals=Array.isArray(item.media)?item.media:[];
     const audioOriginals=originals.filter(original=>original.blob instanceof Blob && /^audio\//i.test(original.mime||original.blob.type||''));
     if (!savedRecovery) {
-      const words=queuedWords(item);
+      const words=(queuedWords(item)||'').trim();
       const spoken=audioOriginals.map(original=>original.transcript?.derived===true&&typeof original.transcript.text==='string'?original.transcript.text.trim():'').filter(Boolean).join('\n\n');
-      const shown=words||spoken;
-      if(shown || !audioOriginals.length){
+      const hasAudio=audioOriginals.length>0;
+      if(hasAudio){
+        row.classList.add('has-voice');
+        if(!words)row.classList.add('voice-only');
+      }
+      if(words || !hasAudio){
         const body=node('div',undefined,'message-body');
-        body.innerHTML=markdown(shown||translateUI('chat.originalAttachment'), {preserveLineBreaks:true});
+        body.innerHTML=markdown(words||translateUI('chat.originalAttachment'), {preserveLineBreaks:true});
         row.append(body);
       }
-      if(audioOriginals.length){
+      if(hasAudio){
         const owner=bound,token=epoch;
         const replies=node('div',undefined,'chat-voice-replies');
         for(const original of audioOriginals){
@@ -2458,7 +2475,10 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
           });
           if(player)replies.append(player.element);
         }
-        if(replies.childElementCount)row.append(replies);
+        if(replies.childElementCount){
+          row.append(replies);
+          if(spoken)row.append(node('div',spoken,'chat-voice-transcript'));
+        }
       }
       for(const original of originals){
         if(original.blob instanceof Blob)row.append(originalDownload(original.blob,original.filename,translateUI('chat.downloadFile',{name:original.filename}),rowURLs));

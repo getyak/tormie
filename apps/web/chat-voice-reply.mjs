@@ -5,9 +5,10 @@ const langText=(key,args={})=>activeTranslator()(key,args);
 const clock=value=>{const seconds=Math.max(0,Math.floor(Number.isFinite(value)?value:0));return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');};
 const ICON_PLAY='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.8v12.4L18.6 12z"/></svg>';
 const ICON_PAUSE='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 5.5h3.2v13H7.5zm5.8 0h3.2v13h-3.2z"/></svg>';
+const ICON_MORE='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></svg>';
 const LABELS={
- reply:{group:'chat.voiceReply',play:'chat.voiceReplyPlay',pause:'chat.voiceReplyPause',position:'chat.voiceReplyPosition',audio:'chat.voiceReplyAudio',unavailable:'chat.voiceReplyUnavailable',couldNotPlay:'chat.voiceReplyCouldNotPlay'},
- message:{group:'chat.voiceMessage',play:'chat.voiceMessagePlay',pause:'chat.voiceMessagePause',position:'chat.voiceMessagePosition',audio:'chat.voiceMessageAudio',unavailable:'chat.voiceMessageUnavailable',couldNotPlay:'chat.voiceMessageCouldNotPlay'},
+ reply:{group:'chat.voiceReply',play:'chat.voiceReplyPlay',pause:'chat.voiceReplyPause',position:'chat.voiceReplyPosition',audio:'chat.voiceReplyAudio',unavailable:'chat.voiceReplyUnavailable',couldNotPlay:'chat.voiceReplyCouldNotPlay',options:'chat.voiceReplyOptions'},
+ message:{group:'chat.voiceMessage',play:'chat.voiceMessagePlay',pause:'chat.voiceMessagePause',position:'chat.voiceMessagePosition',audio:'chat.voiceMessageAudio',unavailable:'chat.voiceMessageUnavailable',couldNotPlay:'chat.voiceMessageCouldNotPlay',options:'chat.voiceMessageOptions'},
 };
 let active=null;
 const mounted=new Set();
@@ -25,9 +26,21 @@ export function createVoiceReplyPlayer({reply,loadAudio,isCurrent=()=>true,onDis
  const wave=document.createElement('span');wave.className='voice-reply-wave';wave.setAttribute('role','slider');wave.setAttribute('aria-label',langText(labels.position));wave.setAttribute('aria-valuemin','0');wave.setAttribute('aria-valuemax','0');wave.setAttribute('aria-valuenow','0');wave.setAttribute('aria-disabled','true');wave.tabIndex=-1;
  const bars=waveHeights(reply.asset_id).map((height,index)=>{const bar=document.createElement('i');bar.style.setProperty('--h',Math.round(height*100)+'%');bar.dataset.bar=String(index);wave.append(bar);return bar;});
  const time=document.createElement('span');time.className='voice-reply-time';time.textContent='0:00';
+ const more=document.createElement('button');more.type='button';more.className='voice-reply-more';more.setAttribute('aria-haspopup','menu');more.setAttribute('aria-expanded','false');more.setAttribute('aria-label',langText(labels.options));more.innerHTML=ICON_MORE;
+ const menu=document.createElement('div');menu.className='voice-reply-menu';menu.setAttribute('role','menu');menu.setAttribute('aria-label',langText('chat.voiceSpeed'));menu.hidden=true;
+ const menuTitle=document.createElement('span');menuTitle.className='voice-reply-menu-title';menuTitle.setAttribute('aria-hidden','true');menuTitle.textContent=langText('chat.voiceSpeed');menu.append(menuTitle);
  const status=document.createElement('span');status.className='voice-reply-status';status.setAttribute('role','status');
  const audio=document.createElement('audio');audio.preload='metadata';audio.setAttribute('aria-label',langText(labels.audio));audio.hidden=true;
- element.append(button,wave,time,audio,status);
+ const SPEEDS=[1,1.5,2];
+ let speed=1;
+ const closeMenu=(restoreFocus=false)=>{if(menu.hidden)return;menu.hidden=true;more.setAttribute('aria-expanded','false');if(restoreFocus)more.focus({preventScroll:true});};
+ const speedOptions=SPEEDS.map(rate=>{
+  const option=document.createElement('button');option.type='button';option.className='voice-reply-speed';option.dataset.rate=String(rate);option.textContent=rate+'\u00d7';
+  option.setAttribute('role','menuitemradio');option.setAttribute('aria-checked',String(rate===speed));option.setAttribute('aria-label',langText('chat.voiceSpeedOption',{rate}));
+  option.onclick=()=>{speed=rate;audio.playbackRate=rate;audio.defaultPlaybackRate=rate;for(const entry of speedOptions)entry.setAttribute('aria-checked',String(Number(entry.dataset.rate)===rate));closeMenu(true);};
+  menu.append(option);return option;
+ });
+ element.append(button,wave,time,more,menu,audio,status);
  let duration=Number.isFinite(reply.duration_seconds)&&reply.duration_seconds>0?reply.duration_seconds:0;
  let loading=null,url=null,disposed=false,failed=false,drag=null,moved=false;
  const owned=()=>!disposed&&isCurrent();
@@ -60,7 +73,7 @@ export function createVoiceReplyPlayer({reply,loadAudio,isCurrent=()=>true,onDis
    if(!result)throw new Error('unavailable');
    url=typeof result==='string'?result:result.url;
    if(!url)throw new Error('unavailable');
-   audio.src=url;audio.load();
+   audio.src=url;audio.playbackRate=speed;audio.defaultPlaybackRate=speed;audio.load();
   }).catch(error=>{failed=true;if(owned())setStatus(langText(labels.unavailable));throw error;}).finally(()=>{loading=null;if(owned())update();});
   update();
   return loading;
@@ -75,7 +88,23 @@ export function createVoiceReplyPlayer({reply,loadAudio,isCurrent=()=>true,onDis
   }catch{if(owned()&&failed)setStatus(langText(labels.unavailable));}
   if(owned())update();
  }
- button.onclick=()=>{void toggle();};
+ button.onclick=()=>{closeMenu();void toggle();};
+ more.onclick=()=>{
+  if(!menu.hidden){closeMenu();return;}
+  menu.hidden=false;more.setAttribute('aria-expanded','true');
+  speedOptions.find(option=>option.getAttribute('aria-checked')==='true')?.focus({preventScroll:true});
+ };
+ menu.addEventListener('keydown',event=>{
+  if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
+  event.preventDefault();
+  const index=speedOptions.indexOf(document.activeElement);
+  const next=event.key==='Home'?0:event.key==='End'?speedOptions.length-1:(index+(event.key==='ArrowDown'?1:-1)+speedOptions.length)%speedOptions.length;
+  speedOptions[next]?.focus({preventScroll:true});
+ });
+ const onDocumentPointer=event=>{if(!menu.hidden&&!element.contains(event.target))closeMenu();};
+ const onElementKey=event=>{if(event.key==='Escape'&&!menu.hidden){event.preventDefault();event.stopPropagation();closeMenu(true);}};
+ document.addEventListener('pointerdown',onDocumentPointer);
+ element.addEventListener('keydown',onElementKey);
  audio.addEventListener('play',()=>{if(active&&active!==audio)active.pause();active=audio;update();});
  audio.addEventListener('pause',()=>{if(active===audio)active=null;update();});
  audio.addEventListener('ended',()=>{if(active===audio)active=null;update();});
@@ -131,6 +160,7 @@ export function createVoiceReplyPlayer({reply,loadAudio,isCurrent=()=>true,onDis
   dispose(){
    if(disposed)return;disposed=true;mounted.delete(player);
    if(active===audio)active=null;
+   document.removeEventListener('pointerdown',onDocumentPointer);element.removeEventListener('keydown',onElementKey);
    drag=null;wave.style.removeProperty('--preview');
    audio.pause();audio.removeAttribute('src');try{audio.load();}catch{}
    if(url&&onDispose)onDispose(url);
