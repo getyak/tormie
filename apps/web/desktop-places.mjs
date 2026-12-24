@@ -72,6 +72,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
         <div class="places-panel-content"></div>
       </section>
     </div>`;
+  root.setAttribute('aria-label', say('nav.places'));
   const find = selector => root.querySelector(selector);
   const heading = find('h1');
   const input = find('input');
@@ -82,6 +83,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
   const retry = find('[data-places-retry]');
   const styleButtons = [...root.querySelectorAll('[data-map-style]')];
   function relabelShell() {
+    root.setAttribute('aria-label', say('nav.places'));
     heading.textContent = say('nav.places');
     find('.places-query .sr-only').textContent = say('ios.placesQuery');
     input.placeholder = say('ios.placesQuery');
