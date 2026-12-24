@@ -97,9 +97,9 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
    if(node.hasAttribute('aria-label'))node.setAttribute('aria-label',text);
    if(node.hasAttribute('title'))node.title=text;
   }
-  for(const route of ['notes','conversation','library','tags','plugins','capture','drafts','references','agent','places','spaces','settings','trash','local','local-notes','recovery'])
+  for(const route of ['notes','conversation','calendar-page','library','tags','plugins','capture','drafts','references','agent','places','spaces','settings','trash','local','local-notes','recovery'])
   {
-   const label=route==='recovery'?'prefs.dataOnThisDevice':'nav.'+route;
+   const label=route==='calendar-page'?'nav.calendar':route==='recovery'?'prefs.dataOnThisDevice':'nav.'+route;
    control('[data-sidebar-item="'+route+'"]',label,':scope > span');
    control('[data-more-route="'+route+'"]',label,':scope > span');
    control('[data-pin="'+route+'"]',label);
@@ -108,7 +108,7 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
    const count=node.dataset.recoveryCount;
    if(count&&count!=='0')node.querySelector(':scope > span').textContent=t('nav.localWaiting',{count});
   }
-  control('[data-pin="calendar"]','nav.calendar','span');
+  control('[data-pin="calendar"]','calendar.title','span');
   for(const [selector,id] of [['[data-sidebar-heading]','nav.visibility'],['[data-reset-sidebar]','nav.reset']]){
    const node=root.querySelector(selector);
    if(node)node.textContent=t(id);

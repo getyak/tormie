@@ -10,6 +10,7 @@ import {timingSafeEqual} from 'node:crypto';
 import {MovingDayState} from './onboarding-state.mjs';
 import {proxyAccountAsset} from './asset-proxy.mjs';
 import {ownedAsset} from './owned-media-cache.mjs';
+import { localCalendar } from './local-calendar.mjs';
 import { orderedRecords, readCard, setPinned, relatedRecords, savedVersion, recordVisible, assertNotDeleting, assertDeletable, deletionReceipt, finishDeletion, setRecordMutationBarrier, localTrash, restoreLocalTrash, cleanupLocalTrash, cardState, commonEditDraftRecordID } from './card-state.mjs';
 import { normalizeRecord, mergeRemoteRecord } from './account-sync.mjs';
 import { installCaptionProxy } from './caption-proxy.mjs';
@@ -946,6 +947,12 @@ async function route(method, path, input, query, context) {
     const record=readCard(store,id,candidate.version).record;
     const versions=known.slice(1).filter(version=>Number.isSafeInteger(version)&&version>0).map(version=>readCard(store,id,version).record);
     return {data:{record,versions,cached:true}};
+  }
+  if (method === 'GET' && path === '/api/local-calendar') {
+    if (account.status !== 'signed_in' || account.store !== store || !account.session ||
+        store.data.owner?.id !== account.session.user.id || store.data.owner.origin !== account.origin ||
+        !(Date.parse(account.session.expiresAt) > Date.now())) throw error('Sign in to open your saved notes.',401);
+    return localCalendar(store,query,recordCaptureRange(query),recordSort(query));
   }
   if (method === 'GET' && path === '/api/records/page') {
     if(account.status==='signed_in'&&!(Date.parse(account.session?.expiresAt)>Date.now()))throw error('Sign in to open your saved notes.',401);
