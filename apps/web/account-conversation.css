@@ -32,6 +32,19 @@
 .conversation-byline{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:24px;font-size:12px;color:#66736b}
 .account-conversation .message-body{font-size:var(--writing-size,15px);line-height:var(--writing-leading,1.65);overflow-wrap:anywhere;white-space:normal}
 .account-conversation .message-body>:first-child{margin-top:8px}.account-conversation .message-body>:last-child{margin-bottom:8px}
+.chat-voice-replies{display:flex;flex-direction:column;gap:8px;align-items:flex-start;margin-top:8px}
+.account-conversation .chat-voice-reply{display:flex;flex-wrap:wrap;align-items:center;gap:10px;max-width:min(100%,360px);padding:7px 14px 7px 7px;border:1px solid var(--conversation-line,#e3e8e3);border-radius:16px;background:#f2f4ef}
+.account-conversation .voice-reply-play{display:grid;place-items:center;flex:none;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:var(--action,#375a4b);color:#fff}
+.account-conversation .voice-reply-play:hover{background:#2c4b3e;color:#fff}
+.account-conversation .voice-reply-play svg{width:18px;height:18px;fill:currentColor}
+.account-conversation .voice-reply-wave{display:flex;align-items:center;gap:2px;flex:1 1 140px;min-width:96px;height:28px;padding:2px 0;cursor:pointer;border-radius:6px}
+.account-conversation .voice-reply-wave[aria-disabled="true"]{cursor:default}
+.account-conversation .voice-reply-wave i{display:block;flex:1 1 0;min-width:2px;height:var(--h,50%);border-radius:2px;background:#c7d3ca;transition:background .12s ease}
+.account-conversation .voice-reply-wave i.is-played{background:var(--action,#375a4b)}
+.account-conversation .voice-reply-time{flex:none;min-width:34px;text-align:end;font-size:12px;font-variant-numeric:tabular-nums;color:#66736b;white-space:nowrap}
+.account-conversation .voice-reply-status{flex-basis:100%;font-size:12px;line-height:1.4;color:#8c413b}
+.account-conversation .voice-reply-status[hidden]{display:none}
+
 .account-conversation pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7f5;padding:12px;border-radius:8px}
 .account-conversation blockquote{border-inline-start:3px solid #e3e8e3;margin:8px 0;padding-inline-start:12px;white-space:pre-wrap;overflow-wrap:anywhere;color:#66736b}
 .account-conversation .markdown-table{overflow:auto;max-width:100%}.account-conversation table{border-collapse:collapse}.account-conversation td,.account-conversation th{padding:6px;border:1px solid var(--conversation-line)}

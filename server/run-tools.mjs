@@ -1579,6 +1579,20 @@ export class RunTools {
         this.service.timings.get(this.row.id)?.first(request.tool==='tormie_notes_read'?'research_read':'research_candidates');
       if(this.input.proactive && request.status==='complete' && (request.tool==='tormie_notes_read'||inlineSearch))
         this.service.store.proactive.registerRead(this.row.user_id,this.input,result,inlineSearch);
+      if(!firstParty && request.status==='complete' && ['text_to_speech','get_speech'].includes(request.tool) && this.service.connections.captureFishSpeech){
+        try{
+          const voice=await this.service.connections.captureFishSpeech({user:this.row.user_id,agent:this.input.agent_id||'tormie',connection_id:request.connection_id,result});
+          if(voice){
+            const existing=Array.isArray(this.input.voice_replies)?this.input.voice_replies:[];
+            this.input.voice_replies=[...existing,voice].slice(-4);
+            delete this.input.voice_reply_error;
+          }
+        }catch(error){
+          // Speech was already generated and may have spent credits. Keep the
+          // tool result intact and record why no playable reply was attached.
+          this.input.voice_reply_error=error?.code==='connection_response_too_large'?'connection_audio_too_large':(error?.code||'connection_audio_unavailable');
+        }
+      }
       const turn=quotedResult(request);
       if(['create','write','edit'].includes(this.input.page_access) && request.connection_id===CARD_CONNECTION_ID &&
         (request.tool==='tormie_notes_read'||inlineSearch) && request.status==='complete'){
