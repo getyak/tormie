@@ -98,7 +98,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   await step('shipping entrypoints sign in to the same synthetic UUID and expose common workspace navigation',async()=>{
     await web.goto(origin,{waitUntil:'domcontentloaded'});await web.locator('#authEmail').fill(accounts[0].user.email);await web.locator('#authPassword').fill('synthetic-password');await web.locator('#authSubmit').click();await web.locator('#captureForm').waitFor({state:'attached'});await web.locator('[data-card-nav="records"]').waitFor();
     await mac.goto(helperURL,{waitUntil:'domcontentloaded'});await mac.locator('#auth-email').fill(accounts[0].user.email);await mac.locator('#auth-password').fill('synthetic-password');await mac.locator('#sign-in-form button[type="submit"]').click();await mac.locator('#sidebar-more-toggle').waitFor();
-    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await visible(page)).includes(accounts[0].user.id));assert.deepEqual(await page.locator('.sidebar [id^=sidebar-nav-]:visible > span:first-of-type').allTextContents(),['Notes','Chat','Library','Tags',...(page===mac?['Plugins']:[])]);
+    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await visible(page)).includes(accounts[0].user.id));assert.deepEqual(await page.locator('.sidebar [id^=sidebar-nav-]:visible > span:first-of-type').allTextContents(),['Notes','Chat','Calendar','Library','Tags',...(page===mac?['Plugins']:[])]);
       await close(page);
       await page.locator('#sidebar-more-toggle').click();
       await page.getByRole('menuitem',{name:'Places',exact:true}).click();
@@ -219,6 +219,20 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const asset=await fetch(origin+'/api/v1/assets/'+note.assets[0].id,{headers:{Authorization:'Bearer '+accounts[0].access_token,'X-Tormie-User-ID':accounts[0].user.id}});assert.deepEqual(Buffer.from(await asset.arrayBuffer()),fileBytes);assert.equal(note.assets[0].sha256,createHash('sha256').update(fileBytes).digest('hex'));
     await close(web);await mac.reload();await mac.locator('[data-record="'+note.id+'"]').waitFor();assert.match(await mac.locator('[data-record="'+note.id+'"]').innerText(),/Synthetic cross-client/);
     const full=await api('/records/'+note.id);assert.equal(full.record.text,exact);assert.equal(full.record.meta.source,'web');assert.equal(app.store.db.prepare('SELECT COUNT(*) AS total FROM runs').get().total,0);
+  });
+  await step('Calendar opens the same capture day on both actual hosts without sending a message',async()=>{
+    for(const page of [web,mac]){
+      await page.locator('#sidebar-nav-calendar-page').click();
+      const calendar=page.locator('[data-desktop-calendar]');
+      const preview=calendar.locator('.cal-month button').filter({hasText:'Synthetic cross-client'});
+      await preview.click();
+      await calendar.locator('.cal-entry .cal-text').filter({hasText:'Synthetic cross-client'}).waitFor();
+      assert.equal(await calendar.locator('.cal-entry .cal-text').first().textContent(),exact);
+      await calendar.locator('[data-cal="month"]').click();
+      await preview.waitFor();
+      await page.locator('#sidebar-nav-records').click();
+      await page.locator('[data-record="'+note.id+'"]').waitFor();
+    }
   });
   await step('Mac scoped Notes edits inline to v2; Web inspector retains exact v1 and original bytes',async()=>{
     assert.ok(note,'capture prerequisite');await close(mac);await mac.getByRole('button',{name:'Tags',exact:true}).click();await mac.getByRole('button',{name:'#parity, 1 note',exact:true}).click();
@@ -416,7 +430,20 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     }
   });
   await step('Mac keeps cached originals readable offline and retains the explicit local workspace entrance',async()=>{
-    await close(mac);const reject=route=>route.fulfill({status:503,json:{error:{message:'Synthetic service interruption'}}});await mac.route('**/api/shared/records?*',reject);await mac.reload();await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await mac.locator('[data-record="'+note.id+'"] .record-body').waitFor();assert.match(await mac.locator('[data-record="'+note.id+'"] .record-body').innerText(),/Mac v2/);await mac.unroute('**/api/shared/records?*',reject);await mac.evaluate(()=>window.dispatchEvent(new Event('online')));await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor({state:'hidden'});
+    await close(mac);const reject=route=>route.fulfill({status:503,json:{error:{message:'Synthetic service interruption'}}});
+    await mac.route('**/api/shared/records/month-counts?*',reject);
+    await mac.route('**/api/shared/records?*',reject);await mac.reload();await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await mac.locator('[data-record="'+note.id+'"] .record-body').waitFor();assert.match(await mac.locator('[data-record="'+note.id+'"] .record-body').innerText(),/Mac v2/);
+    await mac.locator('#sidebar-nav-calendar-page').click();
+    const calendar=mac.locator('[data-desktop-calendar]');
+    const today=calendar.locator('.cal-month [aria-current=date] .cal-count');
+    await today.waitFor();
+    await calendar.locator('[data-cal=year]').click();
+    await calendar.locator('.cal-heat [aria-current=date]:not([data-level="0"])').click();
+    await calendar.locator('.cal-text').filter({hasText:'Mac v2'}).waitFor();
+    assert.equal(await calendar.locator('[data-cal=retry]').count(),0);
+    await mac.locator('#sidebar-nav-records').click();
+    await mac.unroute('**/api/shared/records/month-counts?*',reject);
+    await mac.unroute('**/api/shared/records?*',reject);await mac.evaluate(()=>window.dispatchEvent(new Event('online')));await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor({state:'hidden'});
     await commonPage(mac,'agent');
     await common(mac).getByRole('button',{name:'Configure Mac Agents',exact:true}).click();
     await mac.getByRole('heading',{name:'Agents',exact:true}).waitFor();
