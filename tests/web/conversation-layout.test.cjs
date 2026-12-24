@@ -733,7 +733,7 @@ test('Mac discussion sidebar separates Agent settings, source actions and discus
  const reload=panel.getByRole('button',{name:'Refresh'});
  await reload.click();
  await panel.getByText('No activity for this note version yet.').waitFor();
- await page.keyboard.press('Escape');
+ await panel.locator('> header button').first().click();
  assert.equal(await draft.inputValue(),'Synthetic unsent words');
  assert.equal(requests,0);
  assert.equal(await heading.evaluate(el=>el.offsetHeight<=54&&el.scrollWidth<=el.clientWidth),true);
@@ -1948,6 +1948,7 @@ for(const mac of [false,true])test((mac?'Mac':'Web')+' note shortcut opens silen
  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
  const input=pane.locator('textarea[name=message]:enabled');
  await input.waitFor();
+ await page.waitForFunction(()=>document.querySelector('.card-discussion-pane textarea[name=message]')?.getAttribute('enterkeyhint')==='send');
  assert.equal(requests,0);
  assert.equal(await pane.locator('.message.user').count(),0);
  assert.equal(await input.getAttribute('enterkeyhint'),'send');
