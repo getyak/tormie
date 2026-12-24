@@ -1469,8 +1469,8 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
         loadAudio: async () => {
           const response = await call('/assets/' + reply.asset_id, { responseType: 'blob' }, owner, token);
           const blob = response instanceof Blob ? response : response?.blob;
-          if (!(blob instanceof Blob)) throw problem('conversation_asset', 'This voice reply is unavailable.');
-          if (!current(owner, token)) throw problem('conversation_identity', 'The account changed. Reopen this conversation.');
+          if (!(blob instanceof Blob)) throw problem('conversation_asset', translateUI('chat.voiceReplyUnavailable'));
+          if (!current(owner, token)) throw problem('conversation_identity', translateUI('chat.accountChanged'));
           const url = URL.createObjectURL(blob); urls.add(url); return url;
         }
       });
