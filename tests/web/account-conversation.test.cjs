@@ -3021,3 +3021,56 @@ test('bounded replies send the chosen text without borrowing the composer draft'
   await page.locator('.answer-view').waitFor({state:'attached',timeout:5000});
   assert.equal(await page.locator('.av-replies').isVisible(),false);
 });
+
+function silentWav(seconds=1.2,sampleRate=8000){
+  const samples=Math.floor(seconds*sampleRate),buffer=Buffer.alloc(44+samples);
+  buffer.write('RIFF',0);buffer.writeUInt32LE(36+samples,4);buffer.write('WAVE',8);buffer.write('fmt ',12);
+  buffer.writeUInt32LE(16,16);buffer.writeUInt16LE(1,20);buffer.writeUInt16LE(1,22);buffer.writeUInt32LE(sampleRate,24);
+  buffer.writeUInt32LE(sampleRate,28);buffer.writeUInt16LE(1,32);buffer.writeUInt16LE(8,34);buffer.write('data',36);
+  buffer.writeUInt32LE(samples,40);buffer.fill(128,44);
+  return buffer.toString('base64');
+}
+
+test('assistant voice replies load their account asset only on play and render a message player', async t => {
+  const {page}=await fixture(t);
+  const wav=silentWav(5);
+  await page.evaluate(async wav=>{
+    const binary=atob(wav),bytes=new Uint8Array(binary.length);
+    for(let index=0;index<binary.length;index++)bytes[index]=binary.charCodeAt(index);
+    syntheticMessages=[{id:ids.message,role:'assistant',text:'Here is the voice reply.',status:'complete',
+      voice_replies:[{asset_id:ids.asset,filename:'voice-reply-synthetic.wav',mime_type:'audio/wav',size_bytes:bytes.length,text:'Synthetic speech'}]}];
+    const transport=request;
+    window.request=async(path,options)=>{
+      if(path==='/assets/'+ids.asset){calls.push({path});return new Blob([bytes],{type:'audio/wav'});}
+      return transport(path,options);
+    };
+    await makeChat({chatPage:true,capabilities:{ai:true}}).open();
+  },wav);
+  const player=page.locator('.chat-voice-reply');
+  await player.waitFor();
+  assert.equal(await page.evaluate(()=>calls.some(call=>call.path==='/assets/'+ids.asset)),false);
+  const button=player.locator('.voice-reply-play');
+  assert.equal(await button.getAttribute('aria-label'),'Play voice reply');
+  assert.equal(await player.locator('.voice-reply-wave').getAttribute('aria-label'),'Voice reply position');
+  assert.equal(await player.locator('.voice-reply-wave i').count(),26);
+  await button.click();
+  await page.waitForFunction(()=>calls.some(call=>call.path==='/assets/'+ids.asset));
+  await page.waitForFunction(()=>document.querySelector('.voice-reply-time')?.textContent==='0:05');
+  await page.waitForFunction(()=>document.querySelectorAll('.voice-reply-wave i.is-played').length>0);
+  const loaded=await page.evaluate(async()=>{
+    const root=document.querySelector('.chat-voice-reply'),audio=root.querySelector('audio');
+    return {src:audio.src.startsWith('blob:'),state:root.dataset.state,paused:audio.paused,
+      label:root.querySelector('.voice-reply-play').getAttribute('aria-label'),
+      slider:root.querySelector('.voice-reply-wave').getAttribute('aria-valuemax'),
+      played:root.querySelectorAll('.voice-reply-wave i.is-played').length};
+  });
+  assert.equal(loaded.src,true);
+  assert.equal(loaded.state,'playing');
+  assert.equal(loaded.paused,false);
+  assert.equal(loaded.label,'Pause voice reply');
+  assert.equal(loaded.slider,'5');
+  assert.ok(loaded.played>0);
+  await button.click();
+  await page.waitForFunction(()=>document.querySelector('.chat-voice-reply')?.dataset.state==='paused');
+  assert.equal(await button.getAttribute('aria-label'),'Play voice reply');
+});

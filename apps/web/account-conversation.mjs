@@ -28,6 +28,7 @@ import { readCitationSource } from './card-citation-read.mjs';
 import { createChatKeyboard } from './chat-keyboard.mjs';
 import { icon } from './desktop-icons.mjs';
 import {discussionClose,labelDiscussionClose} from './desktop-companion.mjs';
+import {createVoiceReplyPlayer,pruneVoiceReplyPlayers,disposeVoiceReplyPlayers} from './chat-voice-reply.mjs';
 import { idlePollAge } from './desktop-feed.mjs';
 
 // The paper companion is articulated at chat size. The eyes, folded corner
@@ -611,6 +612,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     return card;
   }
   function clearWork() {
+    disposeVoiceReplyPlayers();
     spaceObserver?.disconnect();
     editObserver?.disconnect();
     mcpDialog?.close();mcpDialog=null;
@@ -1454,6 +1456,28 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     })));
     else container.append(originalDownload(blob,asset.filename||'original',translateUI('chat.downloadOriginal'),attachmentURLs,isOpen));
   }
+  function renderVoiceReplies(row, message) {
+    if (message.role !== 'assistant' || !Array.isArray(message.voice_replies) || !message.voice_replies.length) return;
+    const owner = bound, token = epoch;
+    const replies = node('div', undefined, 'chat-voice-replies');
+    for (const reply of message.voice_replies.slice(0, 4)) {
+      if (!UUID.test(reply?.asset_id || '')) continue;
+      const player = createVoiceReplyPlayer({
+        reply,
+        isCurrent: () => current(owner, token),
+        onDispose: url => urls.delete(url),
+        loadAudio: async () => {
+          const response = await call('/assets/' + reply.asset_id, { responseType: 'blob' }, owner, token);
+          const blob = response instanceof Blob ? response : response?.blob;
+          if (!(blob instanceof Blob)) throw problem('conversation_asset', 'This voice reply is unavailable.');
+          if (!current(owner, token)) throw problem('conversation_identity', 'The account changed. Reopen this conversation.');
+          const url = URL.createObjectURL(blob); urls.add(url); return url;
+        }
+      });
+      if (player) replies.append(player.element);
+    }
+    if (replies.childElementCount) row.append(replies);
+  }
   function positionMessageMenu(menu) {
     const panel=menu.querySelector('.conversation-message-actions');
     const trigger=menu.getBoundingClientRect(), viewport=ui.scroller.getBoundingClientRect();
@@ -1967,6 +1991,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       row.append(byline);if(message.reply_to?.quote)row.append(node('blockquote',message.reply_to.quote));
       if(message.role==='assistant' && !message.evidence_withheld)appendCommentary(row,run);
       row.append(body);
+      renderVoiceReplies(row,message);
       if(message.answer_view){
         const owner=copy(bound),token=epoch;
         const panel=renderAnswerView(message,{
@@ -2113,6 +2138,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     updateReplyActivity();
     if(toolFocus?.isConnected&&document.activeElement===document.body)toolFocus.focus({preventScroll:true});
     trackNoteCard();
+    pruneVoiceReplyPlayers(ui.list);
     restoreViewport(viewport);
     renderSelection();
     updateJumpToLatest();

@@ -7,7 +7,7 @@ import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import { noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
 import { supportsSpellingTolerance } from './card-search.mjs';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, chmodSync } from 'node:fs';
+import { mkdirSync, chmodSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { reactionEmoji } from './message-reactions.mjs';
 import { normalizeTag, extractTags, mergeTags } from './tags.mjs';
@@ -926,6 +926,30 @@ export class Store {
     });
   }
   asset(user, id) { const row = this.db.prepare('SELECT * FROM assets WHERE id=? AND user_id=?').get(id, user); if (!row) fail(404, 'not_found', 'Asset not found.'); return { ...row, url: '/api/v1/assets/' + row.id }; }
+  createAsset(user, { filename, mimeType = 'application/octet-stream', bytes } = {}) {
+    if (typeof filename !== 'string' || !filename || filename.length > 512 || /[\r\n\0]/.test(filename)) fail(400, 'invalid_filename', 'Use a short original filename.');
+    if (!Buffer.isBuffer(bytes) || !bytes.length) fail(400, 'empty_asset', 'The original file is empty.');
+    const mime = String(mimeType).split(';')[0].trim().slice(0, 120) || 'application/octet-stream';
+    const hash = sha(bytes);
+    const find = this.db.prepare('SELECT id FROM assets WHERE user_id=? AND sha256=? AND filename=?');
+    const finish = asset => { this.recordTrash?.holdUpload?.(user, asset.id); return asset; };
+    const existing = find.get(user, hash, filename);
+    if (existing) return finish(this.asset(user, existing.id));
+    const directory = join(this.directory, 'assets', user); mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const target = join(directory, hash), temporary = target + '.' + randomUUID() + '.tmp';
+    let promoted = false;
+    try {
+      writeFileSync(temporary, bytes, { mode: 0o600, flag: 'wx' });
+      renameSync(temporary, target); promoted = true;
+      const prior = find.get(user, hash, filename);
+      if (prior) return finish(this.asset(user, prior.id));
+      const id = randomUUID();
+      this.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(id, user, hash, filename, mime, bytes.length, target, now());
+      return finish(this.asset(user, id));
+    } finally {
+      if (!promoted) try { unlinkSync(temporary); } catch {}
+    }
+  }
   primaryConversation(user) {
     let row = this.db.prepare('SELECT * FROM conversations WHERE user_id=? AND is_primary=1').get(user);
     if (!row) { const id = randomUUID(); this.db.prepare('INSERT INTO conversations VALUES(?,?,?,?,1)').run(id, user, 'With Tormie', now()); row = this.db.prepare('SELECT * FROM conversations WHERE id=?').get(id); this.event(user, 'conversation', id, row); }
@@ -994,6 +1018,7 @@ export class Store {
     if (completedNoteEdit(message.text, input, message.sources)) authored.note_edit_proposal = true;
     return {...authored,
       ...(input.answer_view ? {[privateAnswerView]:input.answer_view} : {}),
+      ...(Array.isArray(input.voice_replies) && input.voice_replies.length ? {voice_replies:input.voice_replies.filter(item=>item&&typeof item.asset_id==='string').slice(0,4)} : {}),
       ...(input.message_id ? {trigger_message_id:input.message_id} : {}),
       ...(input.note_grounding_receipt?.source_scope==='reply' ? {source_scope:'reply'} : {}),
       ...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
