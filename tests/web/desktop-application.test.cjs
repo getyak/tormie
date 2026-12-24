@@ -2258,7 +2258,7 @@ test('sidebar choices survive reload, drag without navigating, and reset even wh
  const more=page.locator('#sidebar-more-toggle');
  const pin=id=>page.locator('[data-pin="'+id+'"]');
  const visible=()=>page.locator('[data-sidebar-item]:visible').evaluateAll(nodes=>nodes.map(n=>n.dataset.sidebarItem));
- const defaults=['notes','conversation','calendar-page','library','tags'];
+ const defaults=['notes','conversation','library','tags'];
  await page.locator('#sidebar-nav-tags').click();
  const directory=page.locator('[data-desktop-tag-directory]');
  await directory.locator('#tag-query').waitFor();
@@ -2275,12 +2275,12 @@ test('sidebar choices survive reload, drag without navigating, and reset even wh
  await page.keyboard.press('Escape');
  const trash=page.locator('#sidebar-nav-trash');
  await trash.dragTo(page.locator('#sidebar-nav-records'),{targetPosition:{x:24,y:3}});
- assert.deepEqual(await visible(),['trash','notes','conversation','calendar-page','tags']);
+ assert.deepEqual(await visible(),['trash','notes','conversation','tags']);
  assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
  await trash.press('Alt+ArrowDown');
  await page.reload();
  await more.waitFor();
- assert.deepEqual(await visible(),['notes','trash','conversation','calendar-page','tags']);
+ assert.deepEqual(await visible(),['notes','trash','conversation','tags']);
  assert.equal(await page.locator('.note-month').isVisible(),false);
  await more.click();
  for(const id of await visible())await pin(id).click();

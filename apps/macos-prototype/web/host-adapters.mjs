@@ -38,11 +38,6 @@ function noteListParams({query='',tag='',from='',before='',sort='newest'}={}) {
  return params;
 }
 
-export function createMacCalendarReader({getIdentity}) {
- return (params,{signal,identity=getIdentity()}={}) =>
-  hostRequest('/api/local-calendar?'+params,{identity,getIdentity,signal});
-}
-
 export function createMacLocalNoteReader({getIdentity}) {
  return async ({query='',tag='',from='',before='',sort='newest',cursor=null,signal,identity=getIdentity()})=>{
   let offset=0,revision;

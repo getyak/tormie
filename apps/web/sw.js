@@ -1,5 +1,5 @@
 const PREFIX='tormie-web-v1:'+new URL(self.registration.scope).pathname+':';
-const CACHE=PREFIX+'20261222-calendar-local';
+const CACHE=PREFIX+'20261224-sidebar-calendar';
 // Replaced at packaging time with the immutable public filenames of this build.
 const RELEASE=null;
 // The manifest supplies the shared desktop. Only browser shell resources belong here.

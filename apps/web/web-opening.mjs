@@ -130,7 +130,6 @@ export function openingCache(user, expiresAt, profile) {
       sequence++;
       if (binding()?.slot === tab.slot) {
         delete tab.revision;
-        tab.calendarEpoch=crypto.randomUUID();
         try { sessionStorage.setItem(tabKey,JSON.stringify(tab)); } catch {}
       }
       void storage(store => store.delete(tab.slot)).catch(() => {});
@@ -233,19 +232,10 @@ export function scheduleExtras(current) {
 // Card history uses the same expiring, same-tab account proof as Notes.
 // Keep it out of the unsent-draft store. Sign-out clears both kinds of page.
 export function browserCardCache(owner,path) {
-  return browserPageCache(owner,'discussion',path);
-}
-export function browserCalendarCache(owner,path) {
-  return browserPageCache(owner,'calendar',path);
-}
-function browserPageCache(owner,kind,path) {
   const tab=binding();
   if(!tab || owner?.origin!==tab.origin || owner.userId!==tab.user)return null;
-  const valid=()=>{
-    const active=binding();
-    return active?.slot===tab.slot&&(kind!=='calendar'||tab.calendarEpoch===active.calendarEpoch);
-  };
-  const slot=fingerprint(kind==='calendar'?JSON.stringify([tab.calendarEpoch,path]):path).then(hash=>tab.slot+':'+kind+':'+hash);
+  const valid=()=>binding()?.slot===tab.slot;
+  const slot=fingerprint(path).then(hash=>tab.slot+':discussion:'+hash);
   let sequence=0;
   return {
     async read(){
