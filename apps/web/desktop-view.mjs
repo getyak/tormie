@@ -53,7 +53,7 @@ export function desktopMoreMenu(items){
   ${items.map(([route,label,symbol])=>`<div role="none" data-choice="${esc(route)}">
    <button type="button" role="menuitem" tabindex="-1" data-more-route="${esc(route)}">${icon(symbol,17)}<span>${esc(label)}</span></button>
    ${pin(route,label)}</div>`).join('')}
-  <div role="none" class="sidebar-calendar">${pin('calendar','Note calendar',icon('calendar',17)+'<span>Note calendar</span>')}</div>
+  <div role="none" class="sidebar-calendar">${pin('calendar','Calendar',icon('calendar',17)+'<span>Calendar</span>')}</div>
  </div></details>`;
 }
 

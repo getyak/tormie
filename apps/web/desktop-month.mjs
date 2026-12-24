@@ -4,12 +4,11 @@ import {icon} from './desktop-icons.mjs';
 const key = date => [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
 const first = (date,offset=0) => new Date(date.getFullYear(),date.getMonth()+offset,1);
 
-export {key as calendarKey};
-export function createNoteMonth({root,data,current,choose,jump,signal,schedule,browse}){
+export function createNoteMonth({root,request,current,choose,jump,signal,schedule}){
  const element=document.createElement('section');
  element.className='note-month';
- let month=first(new Date()),today=key(new Date()),selected='',counts=null,serial=0,revision,failed=false,local=false;
- let collapsed=false,browser;
+ let month=first(new Date()),today=key(new Date()),selected='',counts=null,serial=0,revision,failed=false;
+ let collapsed=false;
  let caption='',timer,entries=[];
  const dayAt=index=>new Date(month.getFullYear(),month.getMonth(),index+1);
  const length=()=>new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
@@ -17,24 +16,19 @@ export function createNoteMonth({root,data,current,choose,jump,signal,schedule,b
  async function load(){
   clearTimeout(timer);
   const id=++serial;
-  if(collapsed||browser)return;
-  const target=month;
-  const apply=(page,cached)=>{
-   if(!page||!current()||id!==serial)return;
-   const next=page.counts.map(n=>!n&&page.partial?null:n);
-   const wasLocal=local;
-   local=cached||page.partial;
-   failed=false;
-   if(wasLocal===local&&counts&&counts.every((n,i)=>n===next[i]))return;
-   counts=next;paint();
-  };
-  if(!data.device)apply(await data.month(target,signal,{local:true}).catch(()=>null),true);
-  if(!current()||id!==serial)return;
-  try{apply(await data.month(target,signal),false);}
-  catch{
+  if(collapsed)return;
+  const days=Array.from({length:length()+1},(_,i)=>dayAt(i).getTime()/1000);
+  try{
+   const result=await request('/records/month-counts?days='+days.join(','));
    if(!current()||id!==serial)return;
-   failed=true;local=true;paint();
+   if(result.counts?.length!==days.length-1||!result.counts.every(n=>Number.isSafeInteger(n)&&n>=0))throw Error();
+   if(counts&&counts.every((n,i)=>n===result.counts[i]))return;
+   counts=result.counts;failed=false;
+  }catch{
+   if(!current()||id!==serial)return;
+   failed=true;counts=null;
   }
+  paint();
  }
  function paint(){
   const lang=root.lang||'en',zh=lang.startsWith('zh')||lang==='ja',t=translator(lang);
@@ -43,29 +37,23 @@ export function createNoteMonth({root,data,current,choose,jump,signal,schedule,b
   const label=new Intl.DateTimeFormat(lang,{month:'short',day:'numeric',weekday:'short'});
   const amount=n=>t(n===1?'calendar.oneNote':'calendar.notes',{n});
   const active=counts?.filter(Boolean).length;
-  caption=counts?.every(n=>n==null)?t('calendar.unavailable'):counts?(local?t('calendar.local')+' · ':'')+amount(counts.reduce((a,b)=>a+b,0))+' · '+t(active===1?'calendar.oneDay':'calendar.days',{n:active}):
+  caption=counts?amount(counts.reduce((a,b)=>a+b,0))+' · '+t(active===1?'calendar.oneDay':'calendar.days',{n:active}):
    failed?t('calendar.unavailable'):'…';
   const focus=element.contains(document.activeElement)?document.activeElement.dataset.actionKey:null;
   const control=(action,name,content)=>`<button type="button" data-action-key="${action}" aria-label="${name}" title="${name}">${content}</button>`;
-  element.setAttribute('aria-label',t('calendar.title'));
-  element.toggleAttribute('data-folded',collapsed);
-  const fold='<button type="button" data-action-key="fold" aria-label="'+t('calendar.title')+'" aria-expanded="'+!collapsed+'">'+icon(collapsed?'right':'down',13)+'</button>';
-  if(browser){
-   element.innerHTML=browser.sidebar(fold);
-   if(focus)element.querySelector('[data-action-key="'+focus+'"]')?.focus({preventScroll:true});
-   return;
-  }
   const offset=(month.getDay()+6)%7;
   const visible=day=>day?.startsWith(key(month).slice(0,7));
   const tabStop=[focus,selected,today].find(visible)||key(month);
   const days=Array.from({length:length()},(_,i)=>{
    const date=dayAt(i),day=key(date),n=counts?.[i];
-   const description=label.format(date)+(n!=null?' · '+amount(n):'');
+   const description=label.format(date)+(counts?' · '+amount(n):'');
    return `<button type="button" data-action-key="${day}" tabindex="${tabStop===day?0:-1}" ${day>today&&!n?'data-future':''} data-level="${n>=6?4:n>=3?3:n>=2?2:n?1:0}" aria-label="${description}" aria-pressed="${day===selected}" ${day===today?'aria-current="date"':''}>${i+1}</button>`;
   });
+  element.setAttribute('aria-label',t('calendar.title'));
+  element.toggleAttribute('data-folded',collapsed);
   element.innerHTML=`<div class="month-title">
-   ${fold}
-   <button type="button" data-action-key="browse" title="${t('nav.calendar')}"><strong aria-live="polite">${title}</strong></button>
+   <button type="button" data-action-key="fold" aria-label="${t('calendar.title')}" aria-expanded="${!collapsed}">${icon(collapsed?'right':'down',13)}</button>
+   <strong aria-live="polite">${title}</strong>
    ${control('previous',t('calendar.previous'),icon('left',14))}
    ${control('today',t('calendar.today'),zh?'今':new Date().getDate())}
    ${control('next',t('calendar.next'),icon('right',14))}</div>
@@ -98,7 +86,6 @@ export function createNoteMonth({root,data,current,choose,jump,signal,schedule,b
   month=next;counts=null;failed=false;paint();void load();
  }
  element.onkeydown=event=>{
-  if(browser)return;
   const button=event.target.closest('.month-grid button');
   const delta={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7}[event.key];
   if(!button||!delta)return;
@@ -112,8 +99,6 @@ export function createNoteMonth({root,data,current,choose,jump,signal,schedule,b
  element.onclick=event=>{
   const action=event.target.closest('button')?.dataset.actionKey;
   if(!action||action==='fold')return;
-  if(browser)return browser.select(action);
-  if(action==='browse')return browse?.(month);
   if(action==='previous'||action==='next')return move(first(month,action==='next'?1:-1));
   if(action==='today'){
    if(+month!==+first(new Date()))move(first(new Date()));
@@ -122,14 +107,12 @@ export function createNoteMonth({root,data,current,choose,jump,signal,schedule,b
   choose(action===selected?'':action);
  };
  const preview=event=>{
-  if(browser)return;
   const day=event.target.closest('[data-level][aria-label]');
   element.querySelector('.month-meta span').textContent=day?.ariaLabel||caption;
  };
  element.onmouseover=element.onfocusin=preview;
- element.onmouseleave=element.onfocusout=()=>{if(!browser)element.querySelector('.month-meta span').textContent=caption;};
+ element.onmouseleave=element.onfocusout=()=>{element.querySelector('.month-meta span').textContent=caption;};
  function update(state,dates){
-  data.update(state);
   const day=dates.start===dates.end?dates.start:'';
   const next=day?state.records.slice(0,5).flatMap(note=>{
    const date=new Date(note.captured_at||note.created_at);
@@ -168,12 +151,5 @@ export function createNoteMonth({root,data,current,choose,jump,signal,schedule,b
   counts=null;failed=false;
   paint();void load();
  }
- function setBrowser(value){
-  if(!browser&&!value)return;
-  browser=value;
-  clearTimeout(timer);serial++;
-  paint();
-  if(!browser)void load();
- }
- return {element,update,paint,setFolded,setBrowser,refresh:load};
+ return {element,update,paint,setFolded};
 }

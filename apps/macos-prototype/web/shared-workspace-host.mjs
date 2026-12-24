@@ -5,7 +5,7 @@ import { createCaptionTransport } from './live-caption-host.mjs';
 import { acknowledgeFirstRecord } from './account-onboarding.mjs';
 import { createLiveCaptionBridge } from './capture-media.mjs';
 import { WorkspaceDrafts } from './workspace-drafts.mjs';
-import { createMacRequest, createMacCalendarReader, createMacDraftAdapter, createMacDeviceRequest, createMacNoteReader, createMacLocalNoteReader, createMacOriginalReader, createMacLibraryReader, createMacNoteEditor, createMacChatReader } from './host-adapters.mjs';
+import { createMacRequest, createMacDraftAdapter, createMacDeviceRequest, createMacNoteReader, createMacLocalNoteReader, createMacOriginalReader, createMacLibraryReader, createMacNoteEditor, createMacChatReader } from './host-adapters.mjs';
 import { createDesktopWorkspace } from './desktop-workspace.mjs';
 import { createMacSharing } from './sharing.mjs';
 import { createInlineNoteMedia } from '/inline-note-media.mjs';
@@ -159,8 +159,6 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
       },
       discussionWindow:nativeRequest ? detail=>nativeRequest('discussionWindow',detail) : undefined,
       getIdentity,request,readPastedImage,editMedia,readNotes:createMacNoteReader({getIdentity,request,readLocal:readLocalNotes}),readLocalNotes,readLocalOriginal,saveLocalEdit,readLocalChat,pendingEdit:id=>getState()?.pendingNoteEdits?.[id],readLocalLibrary:createMacLibraryReader({getIdentity}),drafts,user:{email:getState()?.account?.email},capabilities:()=>({...getState()?.account?.capabilities,liveCaptions:availableCaptions()}),captureDraftKeys:['mac-inline-record'],receivingRules:true,captureSubmit:onCapture,
-      readLocalCalendar:createMacCalendarReader({getIdentity}),
-      calendarRevision:()=>[getState()?.recordsRevision,!!getState()?.account?.lastSyncedAt].join('/'),
       notesSyncState:()=>getState()?.account,
       syncNotes:()=>createMacDeviceRequest({getIdentity})('account/sync',{method:'POST',body:{wait:true},signal:AbortSignal.timeout(20_000)}),
       localAgentShortcuts:()=>{
