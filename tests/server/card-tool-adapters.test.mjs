@@ -98,6 +98,39 @@ test('cloud discovers granted first-party tools lazily and preserves structured 
   assert.doesNotMatch(JSON.stringify(runtime.state.requests[0].result), /SYNTHETIC_OUTSIDE_SELECTED_SCOPE/);
 });
 
+test('a near-full context keeps one search result inside a floor that fits a matched card', async t => {
+  const f = fixture(t); grant(f, { scope: { kind: 'library' } });
+  const session = f.store.issueSession(f.user.id), connections = { searchTools: async () => [] };
+  const service = new RunService({ store: f.store, agents: f.agents, connections, cardTools: f.cards, config: { ai: { enabled: false, input_budget: 36000 } } });
+  const message = f.store.createMessage(f.user.id, { text: 'Find synthetic evidence.' }, 'floor-message');
+  const run = service.insert(f.user.id, { kind: 'conversation', message_id: message.id, tools_authorized: true, tool_session_hash: sha(session.token) });
+  f.store.db.prepare("UPDATE runs SET status='running',lease='synthetic-floor-lease' WHERE id=?").run(run.id);
+  const row = service.owned(f.user.id, run.id), runtime = new RunTools(service, row, JSON.parse(row.input));
+  const call = (name, args) => [{ id: randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } }];
+  const context = { messages: [{ role: 'user', content: 'Find synthetic evidence.' }] };
+  runtime.checkBudget(context);
+  await runtime.accept(call('search_tools', { query: 'notes search' }), '', new AbortController().signal);
+  assert.ok(runtime.state.tools.some(tool => tool.function_name === 'tormie_notes_search'));
+  const base = context.messages[0].content;
+  let padding = 0;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    context.messages[0].content = base + 'x'.repeat(padding);
+    runtime.checkBudget(context);
+    const remaining = runtime.remainingInputBytes;
+    if (Math.abs(remaining - 1200) <= 30) break;
+    padding = Math.max(0, padding + remaining - 1200);
+  }
+  assert.ok(runtime.remainingInputBytes < 1500, 'context must sit close to the input limit');
+  await runtime.accept(call('tormie_notes_search', { query: 'Agent', mode: 'hybrid', limit: 10 }), '', new AbortController().signal);
+  const request = runtime.state.requests.at(-1);
+  assert.equal(request.status, 'complete');
+  assert.equal(request.result.error, undefined);
+  assert.equal(request.result.items.length, 1);
+  const size = Buffer.byteLength(JSON.stringify(request.result));
+  assert.ok(size >= 1000, 'the matched result needs more than the old 512-byte floor');
+  assert.ok(size <= 4096, 'the result floor bounds one matched card');
+});
+
 test('Notes research defaults to hybrid and preserves an explicit search mode', async t => {
   const f = fixture(t);
   grant(f, { scope: { kind: 'library' } });
