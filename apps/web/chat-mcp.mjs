@@ -1,3 +1,5 @@
+import { activeTranslator } from './interface-language.mjs';
+const say = (key, args) => activeTranslator()(key, args);
 // Only service receipts can open an existing review. Chat text never supplies a credential.
 export function openMcpReview({call,origin,id,openExternal,agent='tormie'}){
   const dialog=document.createElement('dialog');
@@ -9,7 +11,7 @@ export function openMcpReview({call,origin,id,openExternal,agent='tormie'}){
   title.id='chat-mcp-title';
   dialog.setAttribute('aria-labelledby',title.id);
   const close=document.createElement('button');
-  close.textContent='Close';
+  close.textContent=say('notes.close');
   close.onclick=()=>dialog.close();
   dialog.append(title,content,status,close);
   document.body.append(dialog);
@@ -29,7 +31,7 @@ export function openMcpReview({call,origin,id,openExternal,agent='tormie'}){
     if(busy)return;
     busy=true;status.textContent='';
     try{await work();}
-    catch(error){status.textContent=error.message||'Refresh to check the connection.';}
+    catch(error){status.textContent=error.message||say('mcp.refreshConnection');}
     finally{busy=false;}
   }
   function action(text,work){
@@ -63,65 +65,65 @@ export function openMcpReview({call,origin,id,openExternal,agent='tormie'}){
     if(result.authorization_url){
       const url=new URL(result.authorization_url,origin);
       if(url.origin!==new URL(origin).origin||url.pathname!=='/api/v1/connections/oauth/start'||url.username||url.password||url.hash)
-        throw Error('Invalid sign-in handoff.');
+        throw Error(say('mcp.invalidHandoff'));
       if(openExternal){
-        action('Sign in with the service',()=>openExternal(url.href));
+        action(say('mcp.signInService'),()=>openExternal(url.href));
         return;
       }
-      const link=add('a','Sign in with the service');
+      const link=add('a',say('mcp.signInService'));
       link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';
     }
   }
   function render(request){
     if(!dialog.open)return;
-    if(request.kind!=='setup'||request.agent_id!==agent||request.id!==id)throw Error('Review unavailable.');
+    if(request.kind!=='setup'||request.agent_id!==agent||request.id!==id)throw Error(say('mcp.reviewUnavailable'));
     clearTimeout(timer);content.replaceChildren();
     title.textContent=request.service_name;
     const {connection,status:state,revision}=request;
-    add('p',request.proposal.url||request.proposal.preset_id||'Existing connection');
+    add('p',request.proposal.url||request.proposal.preset_id||say('mcp.existingConnection'));
     if(['awaiting_review','creating'].includes(state)){
-      add('p','Connect to inspect available tools. No tools are granted yet.');
-      const token=request.requires_credential?input('Service token','password'):null;
+      add('p',say('mcp.inspectHint'));
+      const token=request.requires_credential?input(say('mcp.serviceToken'),'password'):null;
       if(token)token.autocomplete='off';
-      action('Connect',()=>{
+      action(say('ios.appsConnect'),()=>{
         const credential=token?.value;
         if(token)token.value='';
         return decide('decision',{expected_revision:revision,approved:true,credential});
       });
-      action('Decline',()=>decide('decision',{expected_revision:revision,approved:false}));
+      action(say('approval.decline'),()=>decide('decision',{expected_revision:revision,approved:false}));
     }else if(state==='connection_created'&&connection){
       const check={expected_revision:revision,expected_generation:connection.generation};
       if(connection.status==='connected'){
-        add('p','Choose the full set of tools for '+request.agent_name+'. This replaces access for this service and requires approval for each call.');
+        add('p',say('mcp.grantPrompt',{name:request.agent_name}));
         const fields=connection.tools.map(tool=>{
           const box=input(tool.name,'checkbox');
           if(tool.description)add('small',tool.description);
           return {box,tool};
         });
-        action('Grant selected tools',()=>{
+        action(say('mcp.grantSelected'),()=>{
           const tools=fields.filter(f=>f.box.checked).map(f=>f.tool);
-          if(!tools.length)throw Error('Select at least one tool.');
+          if(!tools.length)throw Error(say('mcp.selectTool'));
           return decide('grant',{...check,expected_agent_revision:request.agent_revision,
             tools:tools.map(t=>t.name),schema_hashes:Object.fromEntries(tools.map(t=>[t.name,t.schemaHash]))});
         });
       }else{
         add('p',connection.status.replaceAll('_',' '));
         if(['authorization_required','connecting'].includes(connection.status))followAuthorization(request);
-        action('Continue connection',()=>decide('connect',check));
+        action(say('mcp.continueConnection'),()=>decide('connect',check));
       }
-    }else add('p',state==='complete'?'Access saved. You can continue in chat.':state.replaceAll('_',' '));
-    if(state!=='complete')action('Refresh',refresh);
+    }else add('p',state==='complete'?say('mcp.accessSaved'):state.replaceAll('_',' '));
+    if(state!=='complete')action(say('chat.refresh'),refresh);
   }
   if(id){
-    title.textContent='Review connection';
+    title.textContent=say('chat.reviewConnection');
     void run(refresh);
   }else{
-    title.textContent='Add an MCP server';
-    const name=input('Name'),url=input('Public HTTPS endpoint','url');
-    const auth=add('select','',add('label','Authentication'));
-    for(const [value,text] of [['none','None'],['oauth','OAuth'],['bearer','Bearer token']])add('option',text,auth).value=value;
-    add('p','Keep credentials out of chat and URLs. Enter any required token during review.');
-    action('Review connection',async()=>{
+    title.textContent=say('mcp.addServer');
+    const name=input(say('agent.name')),url=input(say('mcp.publicEndpoint'),'url');
+    const auth=add('select','',add('label',say('ios.appsAuthentication')));
+    for(const [value,text] of [['none',say('ios.appsAuthNone')],['oauth','OAuth'],['bearer',say('ios.appsBearerToken')]])add('option',text,auth).value=value;
+    add('p',say('mcp.keepCredentialsHint'));
+    action(say('chat.reviewConnection'),async()=>{
       const result=await post('/connection-requests',{agent_id:agent,name:name.value,url:url.value,auth_type:auth.value});
       id=result.request.id;
       await refresh();
