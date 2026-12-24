@@ -1,11 +1,24 @@
 import {tagSpans} from './record-tags.mjs';
 import {hasSingleLineListItem} from './workspace-markdown.mjs';
 import {createWritingSelection, inlineMarkers, selectionTools, toggleBlock, toggleInline, toggleLiveInline} from './writing-selection.mjs';
+import {activeTranslator} from './interface-language.mjs';
 
 // Saved Notes never load Markdown images or raw HTML as remote resources.
 export const canRenderNoteLive = text => !/!\[|<[!/]|<[a-z][\w-]*[\s/>]/i.test(text);
 
 const capturePlaceholder = 'What’s on your mind?';
+const vditorToolKeys = {bold:'capture.bold', italic:'desktop.italic', strike:'desktop.strikethrough', list:'capture.list', 'ordered-list':'desktop.numberedList', quote:'capture.quote', code:'desktop.codeBlock'};
+// Vditor renders its toolbar with English labels; keep the shortcut hint while following the account language.
+export function localizeVditorToolbar(host, t = activeTranslator()) {
+  const toolbar = host?.querySelector?.('.vditor-toolbar');
+  if (!toolbar) return;
+  for (const button of toolbar.querySelectorAll('[data-type]')) {
+    const key = vditorToolKeys[button.getAttribute('data-type')];
+    if (!key) continue;
+    const shortcut = / <[^>]+>$/.exec(button.getAttribute('aria-label') || '')?.[0] || '';
+    button.setAttribute('aria-label', t(key) + shortcut);
+  }
+}
 export const noteFormattingTools = [
   ['Add a tag', 'hash', 'tag'],
   ['Bold', 'type', 'bold'],
@@ -137,7 +150,7 @@ function returnAtListEnd(root, vditor, event) {
 // One editor per account epoch. Application renders move this node, not its document.
 export function createCaptureEditor({
   owner, change, save, modeChanged, authored, completionOnly = false, inputID = 'capture',
-  accessibilityName = 'New record', sourceAccessibilityName = accessibilityName + ' Markdown source',
+  accessibilityName = 'New record', sourceAccessibilityName,
   placeholder = capturePlaceholder, highlightTags = false, startInSource = false, canRenderLive = () => true, losslessSource = false, loadRuntime
 }) {
   let session, tagCatalog = [];
@@ -445,6 +458,7 @@ export function createCaptureEditor({
               current.historyValue = current.live.getValue();
             };
           }
+          localizeVditorToolbar(current.host);
           // Keep the source authoritative until its IME candidate is committed.
           current.initialized = true; activateLive(current);
         }
@@ -456,7 +470,7 @@ export function createCaptureEditor({
     if (session && (session.key !== identity.key || session.generation !== identity.generation)) dispose();
     if (!session) {
       const host = document.createElement('div'); host.className = 'capture-editor';
-      const raw = document.createElement('textarea'); raw.id = inputID; raw.rows = 3; raw.setAttribute('aria-label', sourceAccessibilityName);
+      const raw = document.createElement('textarea'); raw.id = inputID; raw.rows = 3; raw.setAttribute('aria-label', sourceAccessibilityName ?? accessibilityName + ' ' + activeTranslator()('notes.markdown'));
       raw.placeholder = placeholder; raw.spellcheck = true;
       const surface = document.createElement('div'); surface.className = 'capture-live'; surface.hidden = true;
       host.append(raw, surface);
@@ -880,6 +894,8 @@ export function createCaptureEditor({
     placeholder=hint;
     if(!session)return;
     session.raw.placeholder=hint;
+    session.raw.setAttribute('aria-label',label + ' ' + activeTranslator()('notes.markdown'));
+    localizeVditorToolbar(session.host);
     if(session.ready){
       const node=editable(session);
       node.setAttribute('aria-label',label);
