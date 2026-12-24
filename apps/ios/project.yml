@@ -25,9 +25,12 @@ targets:
       - path: SystemRecording.swift
       - path: SystemRecordingIntents.swift
       - path: RecordingActivity.swift
+      - path: AgentGlance.swift
+      - path: SystemStrings
       - path: SystemRecordingViews.swift
       - path: RecordReminderCore.swift
       - path: RecordReminders.swift
+      - path: AgentUpdates.swift
       - path: RecordReminderViews.swift
       - path: SystemAppDelegate.swift
       - path: WatchPhoneStore.swift
@@ -211,6 +214,8 @@ targets:
       - path: SystemRecordingCore.swift
       - path: SystemRecordingIntents.swift
       - path: RecordingActivity.swift
+      - path: AgentGlance.swift
+      - path: SystemStrings
       - path: Extensions/Widgets/RecordingLiveActivity.swift
     settings:
       base:

@@ -21,6 +21,14 @@ The Mac interface opens as a lightweight note stream, with the composer first an
 
 In the Notes writer, click **Float this draft** beside Close to keep writing in a 420 × 308 window above other apps. Drag the title bar to move it. Click the pin to turn off Keep on top without expanding. Expand workspace restores the previous frame and window level. The editor, selection and attachments stay mounted until you save. The global Quick Note shortcut (Control-Shift-N by default) opens a separate recoverable draft, with its own pin. See Settings → Keyboard Shortcuts for the active bindings.
 
+Choose **View → Floating Capture → Show Floating Capture** to keep a small control over other windows while Tormie is running. The floating draft toolbar also offers **Collapse to Floating Capture**. It minimizes the current writer without submitting it. Use the Dock to return to that draft.
+
+Drag any control to move the bar. Drop it near a side to dock it. Click **…** or right-click to choose Voice and Text, Voice Only or Text Only, reset the position, hide until next launch or turn the feature off. The bar is off by default. Its position and controls are local to this Mac.
+
+- Click the microphone to record. Live words appear above the controls, or below them near the top of the screen. The preview grows to three lines. Scroll back to check an earlier phrase or return to the end to follow new words. If live transcription is unavailable, the strip shows the current status and available alternatives. Finish saves a new voice note. Existing drafts, permission problems or a failed save open the full panel for review.
+- Click the pen to type. Return saves and Shift-Return adds a line. Escape or switching apps retains the draft without submitting it. Pin the editor to keep it open across apps. The global shortcuts retain their usual editing keys.
+- A checkmark confirms local storage. Sync may still be pending.
+
 The signed-in feed opens with the newest 80 account records and automatically loads earlier records in batches of 60 as scrolling approaches the end. Search and tagged notes continue the same way. The current reading anchor, mounted originals and unsent draft stay in place; a failed page offers explicit retry. Its status shows the number currently displayed and the full cached account total. Search is labeled Search results and has a Show all notes control; selecting Notes also clears search/review filters without touching the unsent draft. A preview `q` parameter is consumed once and removed from the address, so refreshing cannot silently restore a QA filter. See [continuous browsing and verification](../../docs/macos-continuous-notes-2026-11-11.md).
 
 The macOS icon now has a dedicated transparent-corner asset and correctly sized native ICNS representations. The app display name is Tormie; the existing local bundle identifier and Keychain namespace remain the prototype's own.

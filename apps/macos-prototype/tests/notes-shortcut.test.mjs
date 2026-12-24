@@ -378,3 +378,47 @@ test('Mac Notes guide opens real tools and Quick Note keeps its draft', async t 
  assert.equal(await quick.getByRole('textbox',{name:'New record',exact:true}).innerText(),'Synthetic Quick Note retained prior to sending.');
  assert.deepEqual(errors,[]);
 });
+
+test('Floating Capture keeps drafts separate, respects IME and closes only after Enter saves', async t=>{
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,initScript:()=>{
+  window.captureResults=[];
+  window.webkit={messageHandlers:{tormie:{postMessage(message){
+   if(message.operation==='dismissCapture')window.captureResults.push(message.saved);
+   queueMicrotask(()=>dispatchEvent(new CustomEvent('tormie-native-result',{detail:{id:message.id,ok:true}})));
+  }}}};
+ }});
+ const main=page.getByRole('textbox',{name:'New record',exact:true});
+ await main.fill('Synthetic main draft');
+ const saves=[];
+ await page.route('**/api/records?receipt=local',route=>{
+  const payload=route.request().postDataJSON();
+  saves.push(payload);
+  if(saves.length===1)return route.fulfill({status:500,json:{error:'Synthetic save failure'}});
+  const id='930c838d-8cb8-467d-b99f-5dd95c24efed';
+  return route.fulfill({json:{recordId:id,record:{id,text:payload.text,version:1,createdAt:new Date().toISOString()}}});
+ });
+ const open=()=>page.evaluate(()=>dispatchEvent(new CustomEvent('tormie-open-shortcut-capture',{detail:{action:'quick',floating:true},cancelable:true})));
+ await open();
+ const dialog=page.locator('#mac-shortcut-capture[data-floating-text]');
+ const input=dialog.getByRole('textbox',{name:'New record',exact:true});
+ await input.fill('Synthetic short thought');
+ await input.dispatchEvent('keydown',{key:'Enter',isComposing:true});
+ await input.press('Shift+Enter');
+ await page.keyboard.insertText('第二行');
+ await page.evaluate(()=>dispatchEvent(new CustomEvent('tormie-close-shortcut-capture',{detail:{reason:'escape'}})));
+ await dialog.waitFor({state:'detached'});
+ await open();
+ await input.waitFor();
+ await page.waitForFunction(()=>document.querySelector('[data-floating-text] [data-capture-editor]')?.innerText.includes('第二行'));
+ await input.press('Enter');
+ await dialog.getByText('Synthetic save failure',{exact:true}).first().waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.captureResults),[false]);
+ await input.press('Enter');
+ await dialog.waitFor({state:'detached',timeout:5000});
+ assert.deepEqual(await page.evaluate(()=>window.captureResults),[false,true]);
+ assert.equal(saves.length,2);
+ assert.equal(saves[0].receipt,saves[1].receipt);
+ assert.match(saves[1].text,/Synthetic short thought\n+第二行/);
+ assert.equal(await main.evaluate(node=>node.value??node.textContent),'Synthetic main draft');
+ assert.deepEqual(errors,[]);
+});

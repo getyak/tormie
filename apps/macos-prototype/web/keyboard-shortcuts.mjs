@@ -299,6 +299,7 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,onErr
   const session=currentCapture;
   if(!session)return;
   currentCapture=null;
+  session.captionSize?.disconnect();
   session.dialog.close();
   session.capture.dispose();
   session.dialog.remove();
@@ -315,14 +316,18 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,onErr
    if(!session.failed)await session.capture.prepareClose();
    if(currentCapture!==session)return;
    cleanupCapture();
-   await native('dismissCapture');
+   await native('dismissCapture',{saved});
   }catch(error){
    session.closing=false;
+   if(session.dialog.hasAttribute('data-floating-voice')){
+    session.dialog.removeAttribute('data-floating-voice');
+    void native('reviewFloatingVoice').catch(report);
+   }
    session.status.textContent=error.message||'Your draft could not be kept. Keep this window open.';
   }
  }
 
- async function openCapture(action) {
+ async function openCapture(action,floating,captionsBelow) {
   const original=getHost();
   if(!original)return;
   const identity=identityKey(workspaceIdentity(original.getIdentity()));
@@ -335,8 +340,26 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,onErr
   status.setAttribute('role','status');
   dialog.dataset.shortcutCapture=action;
   dialog.append(root,drafts,outbox,status);
+  const strip=floating&&action==='voice';
+  const review=()=>{
+   if(!dialog.hasAttribute('data-floating-voice')||currentCapture?.dialog!==dialog||currentCapture.closing)return;
+   dialog.removeAttribute('data-floating-voice');
+   void native('reviewFloatingVoice').catch(report);
+  };
+  if(strip){
+   dialog.dataset.floatingVoice=captionsBelow?'below':'above';
+   const progress=element('span','Opening microphone…','floating-progress');
+   progress.setAttribute('role','status');
+   dialog.append(progress);
+   dialog.addEventListener('click',event=>{
+    if(event.target.closest('[data-focus-key="finish-recording"]'))progress.textContent='Saving…';
+   },true);
+  }
   const host={...original,composerID:action==='voice'?'quick-voice':'quick-note',shortcutCapture:true,
-   captureDraftKeys:[],receivingRules:false,captureAgents:()=>[]};
+   captureDraftKeys:[],receivingRules:false,captureAgents:()=>[],
+   onRecordingEnd:review,onRecordingCancel:()=>{
+    if(dialog.hasAttribute('data-floating-voice')&&currentCapture?.dialog===dialog)void closeCapture();
+   }};
   const capture=createDesktopCapture({host,root,draftRoot:drafts,outboxRoot:outbox,
    onSaved:(record,receipt)=>{if(receipt?.scope!=='device')original.onSaved?.({record});void getDesktop()?.refresh();},
    onDurableSave:({queued})=>{
@@ -352,7 +375,36 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,onErr
     if(error.code==='capture_permission')status.append(' ',button('Open System Settings',()=>void native('microphoneSettings')));
    }
   });
+  if(floating&&action==='quick'){
+   dialog.dataset.floatingText='';
+   root.addEventListener('keydown',event=>{
+    if(event.key!=='Enter'||event.defaultPrevented||event.isComposing||composing||event.keyCode===229||
+       event.shiftKey||event.ctrlKey||event.metaKey||event.altKey||!event.target.closest('[data-capture-editor]')||
+       root.querySelector('[data-select-capture-tag], [data-action="select-mention"], :popover-open')||
+       !capture.canDismiss())return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if(!event.repeat)root.querySelector('[data-capture-save]')?.click();
+   },true);
+  }
   const session={dialog,capture,status,identity,closing:false};
+  if(strip){
+   // Reuse the recorder's real caption node, including its follow/scrollback
+   // behavior and the retry or on-device options when live text is unavailable.
+   const preview=root.querySelector('[data-capture-live-words]');
+   const audioOnly=element('span','Recording audio only','floating-audio-only');
+   preview.after(audioOnly);
+   let previous=0;
+   session.captionSize=new ResizeObserver(()=>{
+    if(currentCapture!==session||session.closing||!dialog.hasAttribute('data-floating-voice'))return;
+    const height=preview.offsetHeight+audioOnly.offsetHeight;
+    if(height===previous)return;
+    previous=height;
+    void native('fitVoiceCaptions',{height}).catch(report);
+   });
+   session.captionSize.observe(preview);
+   session.captionSize.observe(audioOnly);
+  }
   currentCapture=session;
   dialog.addEventListener('cancel',event=>{event.preventDefault();if(!composing)void closeCapture();});
   document.body.append(dialog);
@@ -362,15 +414,18 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,onErr
   if(!root.hasAttribute('data-capture-ready')){
    status.textContent='Your draft could not open. Close this window and try again.';
    session.failed=true;
+   review();
    return;
   }
   updateCaps();
-  if(action==='voice'&&!capture.hasOriginal()){
+  if(action==='voice'&&!capture.hasOriginal()&&(!strip||!capture.hasDraft())){
    if(currentCapture===session&&dialog.open){
     await capture.startVoice();
-    if(currentCapture===session)dialog.querySelector('[data-focus-key="finish-recording"]')?.focus();
+    if(currentCapture!==session||session.closing)return;
+    if(strip&&!dialog.querySelector('.capture-voice-slot[data-active]'))review();
+    if(!strip)dialog.querySelector('[data-focus-key="finish-recording"]')?.focus();
    }
-  } else capture.focus();
+  } else {review();capture.focus();}
  }
 
  function saveFocused() {
@@ -401,10 +456,11 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,onErr
   if(!['quick','voice'].includes(action)||!getHost()||composing||modal()||currentCapture||
      document.querySelector('.capture-voice-slot[data-active], .capture-media-controls [data-focus-key="finish-recording"]'))return;
   event.preventDefault();
-  void openCapture(action).catch(error=>{cleanupCapture();void native('dismissCapture');report(error);});
+  void openCapture(action,event.detail?.floating===true,event.detail?.captionsBelow===true).catch(error=>{cleanupCapture();void native('dismissCapture');report(error);});
  });
  window.addEventListener('tormie-close-shortcut-capture',event=>{
   if(composing||!currentCapture)return;
+  if(event.detail?.reason==='deactivate'&&!currentCapture.capture.canDismiss())return;
   if(event.detail?.reason==='escape'){
    // AppKit owns Escape in the floating panel. Let its topmost disclosure
    // consume the key before closing the window.

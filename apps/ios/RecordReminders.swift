@@ -27,7 +27,9 @@ import UserNotifications
   }
   func register() {
     center.delegate = self
-    center.setNotificationCategories([UNNotificationCategory(identifier: Self.category, actions: [
+    center.setNotificationCategories([
+      UNNotificationCategory(identifier: AgentUpdates.category, actions: [], intentIdentifiers: []),
+      UNNotificationCategory(identifier: Self.category, actions: [
       UNNotificationAction(identifier: "SNOOZE", title: "Snooze 1 Hour", options: [.authenticationRequired]),
       UNNotificationAction(identifier: "REVIEWED", title: "Mark Reviewed", options: [.authenticationRequired]),
     ], intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: "Record reminder", options: [])])
@@ -194,6 +196,14 @@ import UserNotifications
     await handle(response)
   }
   private func handle(_ response: UNNotificationResponse) async {
+    let content = response.notification.request.content
+    if content.categoryIdentifier == AgentUpdates.category {
+      if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+        let raw = content.userInfo["destination"] as? String, let url = URL(string: raw) {
+        AgentUpdates.shared.open(url)
+      }
+      return
+    }
     do {
       guard let reminder = try resolve(response.notification) else { return }
       switch response.actionIdentifier {
@@ -210,6 +220,9 @@ import UserNotifications
     } catch { self.error = error.localizedDescription }
   }
   nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    if notification.request.content.categoryIdentifier == AgentUpdates.category {
+      return notification.request.identifier.hasPrefix("plan.") ? [.banner] : []
+    }
     await showForeground(notification)
     return []
   }

@@ -466,6 +466,9 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
           resolve();
         };
       });
+      if (captureVoice?.onRecordingEnd) session.done.then(() => {
+        if (current(bound, generation) && !session.cancelled) captureVoice.onRecordingEnd();
+      });
       pauseVoicePlayback();
       recorder.start(250);
       session.held = held;
@@ -758,6 +761,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     cancelPermission(); caption = ''; status = t('capture.recordingCancelled');
     cancelActiveRecording(false);
     emit();
+    captureVoice?.onRecordingCancel?.();
   }
   function element(tag, text, properties = {}) { const node = document.createElement(tag); if (text) node.textContent = text; Object.assign(node, properties); return node; }
   function button(text, action, disabled = false) { const node = element('button', text, { type: 'button', disabled, className: 'quiet-button' }); node.onclick = action; return node; }

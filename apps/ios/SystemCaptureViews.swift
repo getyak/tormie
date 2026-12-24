@@ -105,14 +105,14 @@ struct SystemCaptureSettings: View {
       Button(language.text(.captureRecordVoice), systemImage: "mic") { showingRecorder = true }
       NavigationLink {
         List {
-          Section(language.text(.iosSystemStartWhere)) {
-            Text(language.text(.iosSystemAddControl))
-            Text(language.text(.iosSystemActionButton))
-            Text(language.text(.iosSystemShortcutBehavior))
-            Link(language.text(.iosSystemOpenShortcuts), destination: URL(string: "shortcuts://")!)
+          Section("Start where you are") {
+            Label("Hold Quick Capture on your Home Screen to choose the first action.", systemImage: "square.grid.2x2")
+            Label("Add Write, Record Voice or Search to Control Center or your Lock Screen.", systemImage: "switch.2")
+            Label("Settings → Action Button → Shortcut → Tormie", systemImage: "button.programmable")
+            Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
           }
           Section(language.text(.iosSystemOriginalsFirst)) { Text(language.text(.iosSystemOriginalsFirstDetail)) }
-        }.navigationTitle(language.text(.iosSystemShortcuts)).settingsDone()
+        }.navigationTitle(language.text(.iosSystemShortcuts)).settingsDone().environment(\.locale, Locale(identifier: language.rawValue))
       } label: { Label(language.text(.iosSystemShortcuts), systemImage: "square.stack.3d.up") }
       if bridge.pendingCount > 0 { LabeledContent(language.text(.iosSystemWaitingToSync), value: String(bridge.pendingCount)) }
       if let notice = bridge.notice { Text(language.captureMessageText(notice)).font(.footnote).foregroundStyle(.secondary) }

@@ -11,8 +11,8 @@ struct RecordingLiveActivity: Widget {
         HStack(alignment: .center, spacing: 10) {
           display.mark.frame(width: 24)
           VStack(alignment: .leading, spacing: 3) {
-            Text(display.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-            Text(display.detail).font(.caption).foregroundStyle(.white.opacity(0.68))
+            Text(LocalizedStringKey(display.title)).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+            Text(LocalizedStringKey(display.detail)).font(.caption).foregroundStyle(.white.opacity(0.68))
           }
           Spacer(minLength: 10)
           display.elapsed.font(.title2.weight(.medium)).frame(width: 78, alignment: .trailing)
@@ -31,7 +31,7 @@ struct RecordingLiveActivity: Widget {
         DynamicIslandExpandedRegion(.leading) {
           HStack(spacing: 7) {
             display.mark
-            Text(display.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+            Text(LocalizedStringKey(display.title)).font(.subheadline.weight(.semibold)).lineLimit(1)
           }.padding(.leading, 5)
         }
         DynamicIslandExpandedRegion(.trailing) {
@@ -39,17 +39,17 @@ struct RecordingLiveActivity: Widget {
         }
         DynamicIslandExpandedRegion(.bottom) {
           VStack(alignment: .leading, spacing: 8) {
-            Text(display.detail).font(.caption).foregroundStyle(.white.opacity(0.68))
+            Text(LocalizedStringKey(display.detail)).font(.caption).foregroundStyle(.white.opacity(0.68))
               .frame(maxWidth: .infinity, alignment: .leading)
             if display.canFinish { display.finishButton }
           }.padding(.horizontal, 5).padding(.top, 5)
         }
       } compactLeading: {
-        display.mark.accessibilityLabel(display.title)
+        display.mark.accessibilityLabel(Text(LocalizedStringKey(display.title)))
       } compactTrailing: {
         display.elapsed.font(.caption2.weight(.semibold)).frame(width: 44, alignment: .trailing)
       } minimal: {
-        display.mark.accessibilityLabel(display.title)
+        display.mark.accessibilityLabel(Text(LocalizedStringKey(display.title)))
       }
       .widgetURL(display.url)
     }
@@ -121,7 +121,7 @@ private struct RecordingActivityDisplay {
 
   var finishButton: some View {
     Button(intent: FinishSystemRecordingIntent(sessionID: context.attributes.sessionID)) {
-      Label(isChat ? "Finish & Attach" : "Finish & Save", systemImage: "stop.fill")
+      Label(isChat ? LocalizedStringKey("Finish & Attach") : "Finish & Save", systemImage: "stop.fill")
         .font(.subheadline.weight(.semibold))
         .frame(maxWidth: .infinity, minHeight: 44)
         .foregroundStyle(.white)
@@ -129,5 +129,74 @@ private struct RecordingActivityDisplay {
         .contentShape(.capsule)
     }
     .buttonStyle(.plain)
+  }
+}
+
+struct AgentActivityLine: View {
+  let state: AgentActivityAttributes.ContentState
+  let stale: Bool
+  var scheduled: Bool { state.phase == .scheduled }
+  var symbol: String { scheduled ? "calendar" : state.phase == .ready ? "bubble.left.fill" : "ellipsis.bubble" }
+  var title: LocalizedStringKey {
+    if stale { return scheduled ? "Scheduled time" : "Check for a reply" }
+    switch state.phase {
+    case .scheduled: return "Next plan"
+    case .working: return "Preparing a reply"
+    case .ready: return "Reply ready"
+    }
+  }
+  var mark: some View {
+    Image(systemName: symbol).foregroundStyle(Color(red: 0.65, green: 0.86, blue: 0.74))
+      .contentTransition(.symbolEffect(.replace)).accessibilityLabel(Text(title))
+  }
+  @ViewBuilder var detail: some View {
+    if scheduled && !stale {
+      Text(timerInterval: state.date.addingTimeInterval(-300)...state.date, countsDown: true, showsHours: false)
+        .monospacedDigit().multilineTextAlignment(.trailing).frame(width: 58)
+    } else if scheduled || state.phase == .ready {
+      Text(state.date, style: .time).monospacedDigit()
+    }
+  }
+  var body: some View {
+    HStack(spacing: 12) {
+      mark.accessibilityHidden(true)
+      Text(title).font(.headline)
+      Spacer(minLength: 2)
+      detail.font(.body.weight(.medium))
+    }.foregroundStyle(.white).padding(18)
+  }
+}
+
+struct AgentLiveActivity: Widget {
+  var body: some WidgetConfiguration {
+    ActivityConfiguration(for: AgentActivityAttributes.self) { context in
+      AgentActivityLine(state: context.state, stale: context.isStale)
+        .activityBackgroundTint(Color(red: 0.11, green: 0.15, blue: 0.13))
+        .widgetURL(context.attributes.destination.url)
+    } dynamicIsland: { context in
+      let line = AgentActivityLine(state: context.state, stale: context.isStale)
+      return DynamicIsland {
+        DynamicIslandExpandedRegion(.leading) { line.mark.padding(.leading, 6) }
+        DynamicIslandExpandedRegion(.trailing) { line.detail.padding(.trailing, 6) }
+        DynamicIslandExpandedRegion(.bottom) {
+          HStack {
+            Text(line.title).font(.headline)
+            Spacer()
+            if line.scheduled && !context.isStale { Text(context.state.date, style: .time).foregroundStyle(.secondary) }
+          }.padding(.horizontal, 6).padding(.vertical, 4)
+        }
+      } compactLeading: {
+        line.mark
+      } compactTrailing: {
+        if line.scheduled && !context.isStale {
+          Text(timerInterval: context.state.date.addingTimeInterval(-300)...context.state.date, countsDown: true, showsHours: false)
+            .font(.caption2.monospacedDigit()).frame(width: 36)
+        } else if context.state.phase == .ready {
+          Image(systemName: "checkmark").font(.caption)
+        }
+      } minimal: {
+        line.mark
+      }.widgetURL(context.attributes.destination.url)
+    }
   }
 }

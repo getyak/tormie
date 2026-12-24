@@ -31,10 +31,12 @@ import Observation
     routeQueue.retain(context: next)
     context = next
     WatchPhoneBridge.shared.bind(store, context: next)
+    AgentUpdates.shared.bind(store, owner: next)
   }
   func invalidate(keepingColdQuickAction: Bool = false) {
     WatchPhoneBridge.shared.invalidate()
     SystemRecordingCoordinator.shared.accountWillChange()
+    AgentUpdates.shared.invalidate()
     RecordReminders.shared.invalidate()
     resetDelivery()
     if !keepingColdQuickAction || quickAction?.context != nil { quickAction = nil }
