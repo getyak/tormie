@@ -5537,6 +5537,40 @@ enum InterfaceMessage: CaseIterable {
   case mcpAddServer
   case mcpPublicEndpoint
   case mcpKeepCredentialsHint
+  case wrReferences
+  case wrRepository
+  case wrHint
+  case wrReceipt
+  case wrTool
+  case wrResultLabel
+  case wrLeads
+  case wrSkillsUsed
+  case wrSkillsNotUsed
+  case wrSkillsNotRead
+  case wrVersion
+  case wrMissing
+  case wrBoundedSkills
+  case wrReceipts
+  case wrViewReceipt
+  case wrNoTool
+  case wrTooLong
+  case wrRepoUnreadable
+  case wrInsecureOrigin
+  case wrDatabaseFailed
+  case wrModelUnavailableLater
+  case wrAgentNoTool
+  case wrBadRequest
+  case wrNotFound
+  case wrEnterRepo
+  case wrWriteFirst
+  case wrReading
+  case wrSourceUnreadable
+  case wrModelUnavailable
+  case wrAgentUnavailable
+  case wrReady
+  case wrNoLead
+  case wrOpeningReceipt
+  case wrReceiptOpened
 
   var values: [String] {
     switch self {
@@ -11077,6 +11111,40 @@ enum InterfaceMessage: CaseIterable {
     case .mcpAddServer: return ["Add an MCP server","添加 MCP 服务器","新增 MCP 伺服器","MCP サーバーを追加"]
     case .mcpPublicEndpoint: return ["Public HTTPS endpoint","公共 HTTPS 端点","公開 HTTPS 端點","公開 HTTPS エンドポイント"]
     case .mcpKeepCredentialsHint: return ["Keep credentials out of chat and URLs. Enter any required token during review.","请不要把凭据放在对话或 URL 中。审核时再输入需要的令牌。","請不要把憑證放在對話或 URL 中。審核時再輸入需要的權杖。","認証情報はチャットや URL に含めないでください。必要なトークンは確認時に入力します。"]
+    case .wrReferences: return ["References","引用","引用","参照"]
+    case .wrRepository: return ["Repository","仓库","儲存庫","リポジトリ"]
+    case .wrHint: return ["Tormie uses its granted tools and the writing model to suggest angles for this draft.","Tormie 会使用已授权的工具和写作模型，为这份草稿提供切入角度建议。","Tormie 會使用已授權的工具和寫作模型，為這份草稿提供切入角度建議。","Tormie は許可されたツールと執筆モデルを使って、この下書きの切り口を提案します。"]
+    case .wrReceipt: return ["Receipt","回执","回執","レシート"]
+    case .wrTool: return ["Tool","工具","工具","ツール"]
+    case .wrResultLabel: return ["Result","结果","結果","結果"]
+    case .wrLeads: return ["Leads","线索","線索","手がかり"]
+    case .wrSkillsUsed: return ["Skills used","已使用的技能","已使用的技能","使用したスキル"]
+    case .wrSkillsNotUsed: return ["Skills not used","未使用的技能","未使用的技能","使用しなかったスキル"]
+    case .wrSkillsNotRead: return ["Skills not read","未读取的技能","未讀取的技能","読み取らなかったスキル"]
+    case .wrVersion: return ["version {version}","版本 {version}","版本 {version}","バージョン {version}"]
+    case .wrMissing: return ["missing {names}","缺少 {names}","缺少 {names}","不足: {names}"]
+    case .wrBoundedSkills: return ["one search reads a bounded number of Skills","一次搜索只会读取有限数量的技能","一次搜尋只會讀取有限數量的技能","1 回の検索で読み取るスキル数には上限があります"]
+    case .wrReceipts: return ["Receipts","回执","回執","レシート"]
+    case .wrViewReceipt: return ["View receipt","查看回执","查看回執","レシートを見る"]
+    case .wrNoTool: return ["Tormie has no repository documentation tool yet. Choose one in Connections & Skills, then try again.","Tormie 还没有可用的代码仓库文档工具。请在连接与技能中选择一个，然后重试。","Tormie 還沒有可用的程式碼儲存庫文件工具。請在連線與技能中選擇一個，然後重試。","Tormie にはまだリポジトリのドキュメントツールがありません。接続とスキルで 1 つ選んでから、もう一度お試しください。"]
+    case .wrTooLong: return ["This note is too long to read here. Shorten it and try again.","此笔记过长，无法在此读取。请缩短后重试。","此筆記過長，無法在此讀取。請縮短後重試。","このノートは長すぎてここでは読み取れません。短くしてからもう一度お試しください。"]
+    case .wrRepoUnreadable: return ["That repository could not be read. Enter it as owner/name, or paste its GitHub link.","无法读取该仓库。请按 owner/name 格式输入，或粘贴其 GitHub 链接。","無法讀取該儲存庫。請按 owner/name 格式輸入，或貼上其 GitHub 連結。","そのリポジトリを読み取れませんでした。owner/name の形式で入力するか、GitHub のリンクを貼り付けてください。"]
+    case .wrInsecureOrigin: return ["This service cannot record a reference receipt from this address. Open Tormie on its HTTPS address and try again.","此服务无法从当前地址记录引用回执。请通过 HTTPS 地址打开 Tormie 后重试。","此服務無法從目前位址記錄引用回執。請透過 HTTPS 位址開啟 Tormie 後重試。","このサービスはこのアドレスから引用のレシートを記録できません。HTTPS のアドレスで Tormie を開いて、もう一度お試しください。"]
+    case .wrDatabaseFailed: return ["The reference database could not be read.","无法读取引用数据库。","無法讀取引用資料庫。","引用データベースを読み取れませんでした。"]
+    case .wrModelUnavailableLater: return ["Tormie’s writing model is not available on this service right now. Try again later.","Tormie 的写作模型目前在此服务上不可用。请稍后重试。","Tormie 的寫作模型目前在此服務上無法使用。請稍後重試。","Tormie の執筆モデルは現在このサービスで利用できません。しばらくしてからもう一度お試しください。"]
+    case .wrAgentNoTool: return ["This Agent cannot use a repository tool right now. Choose one in Connections & Skills, then try again.","此 Agent 目前无法使用代码仓库工具。请在连接与技能中选择一个，然后重试。","此 Agent 目前無法使用程式碼儲存庫工具。請在連線與技能中選擇一個，然後重試。","この Agent は現在リポジトリツールを使えません。接続とスキルで 1 つ選んでから、もう一度お試しください。"]
+    case .wrBadRequest: return ["That request could not be read. Check the repository and try again.","无法读取该请求。请检查仓库后重试。","無法讀取該請求。請檢查儲存庫後重試。","そのリクエストを読み取れませんでした。リポジトリを確認して、もう一度お試しください。"]
+    case .wrNotFound: return ["References could not be found right now.","目前无法查找引用。","目前無法尋找引用。","現在は引用を見つけられません。"]
+    case .wrEnterRepo: return ["Enter a public GitHub repository as owner/name, or paste its link.","请按 owner/name 格式输入公共 GitHub 仓库，或粘贴其链接。","請按 owner/name 格式輸入公開 GitHub 儲存庫，或貼上其連結。","公開 GitHub リポジトリを owner/name の形式で入力するか、リンクを貼り付けてください。"]
+    case .wrWriteFirst: return ["Write something first, then find references for it.","请先写点内容，再为它查找引用。","請先寫點內容，再為它尋找引用。","まず何か書いてから、その内容の引用を探してください。"]
+    case .wrReading: return ["Reading the repository…","正在读取仓库…","正在讀取儲存庫…","リポジトリを読み込んでいます…"]
+    case .wrSourceUnreadable: return ["The source could not read this repository. Open the receipt for details.","该来源无法读取此仓库。请打开回执查看详情。","該來源無法讀取此儲存庫。請開啟回執查看詳情。","このソースはリポジトリを読み取れませんでした。詳しくはレシートを開いて確認してください。"]
+    case .wrModelUnavailable: return ["Tormie’s writing model is not available on this service right now.","Tormie 的写作模型目前在此服务上不可用。","Tormie 的寫作模型目前在此服務上無法使用。","Tormie の執筆モデルは現在このサービスで利用できません。"]
+    case .wrAgentUnavailable: return ["References are not available for this Agent right now.","此 Agent 目前无法使用引用功能。","此 Agent 目前無法使用引用功能。","この Agent では現在引用を利用できません。"]
+    case .wrReady: return ["References are ready.","引用已准备好。","引用已準備好。","引用の準備ができました。"]
+    case .wrNoLead: return ["The repository was read, but it did not offer a usable lead.","已读取仓库，但未找到可用的线索。","已讀取儲存庫，但未找到可用的線索。","リポジトリは読み込みましたが、使える手がかりは見つかりませんでした。"]
+    case .wrOpeningReceipt: return ["Opening the receipt…","正在打开回执…","正在開啟回執…","レシートを開いています…"]
+    case .wrReceiptOpened: return ["Receipt opened.","回执已打开。","回執已開啟。","レシートを開きました。"]
     }
   }
 }

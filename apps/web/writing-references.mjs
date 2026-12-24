@@ -1,4 +1,6 @@
 import {escapeHTML as esc} from './api.mjs';
+import { activeTranslator } from './interface-language.mjs';
+const say = (key, args) => activeTranslator()(key, args);
 
 const list=value=>Array.isArray(value)?value:[];
 const REPOSITORY=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
@@ -22,13 +24,13 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
  if(!root)return {reset(){},dispose(){}};
  root.classList.add('writing-references-root');
  root.innerHTML=`<div class="writing-references-entry">
-  <label class="writing-references-field">Repository<input type="text" data-writing-references-repository placeholder="owner/repository" spellcheck="false" autocomplete="off"></label>
-  <button type="button" class="writing-references-find" data-writing-references-find>Find references</button>
+  <label class="writing-references-field">${say('wr.repository')}<input type="text" data-writing-references-repository placeholder="owner/repository" spellcheck="false" autocomplete="off"></label>
+  <button type="button" class="writing-references-find" data-writing-references-find>${say('nav.references')}</button>
  </div>
- <p class="writing-references-hint">Tormie uses its granted tools and the writing model to suggest angles for this draft.</p>
+ <p class="writing-references-hint">${say('wr.hint')}</p>
  <p class="writing-references-status" data-writing-references-status role="status" aria-live="polite"></p>
- <section class="writing-references" id="writing-references-panel" aria-label="References" hidden>
-  <header class="writing-references-heading"><h2>References</h2><button type="button" class="writing-references-close" data-writing-references-close>Close</button></header>
+ <section class="writing-references" id="writing-references-panel" aria-label="${say('wr.references')}" hidden>
+  <header class="writing-references-heading"><h2>${say('wr.references')}</h2><button type="button" class="writing-references-close" data-writing-references-close>${say('notes.close')}</button></header>
   <div class="writing-references-result" data-writing-references-result></div>
  </section>`;
  const at=name=>root.querySelector('[data-writing-references-'+name+']');
@@ -47,42 +49,42 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
   const call=receipt?.call||{};
   const argumentsText=JSON.stringify(call.arguments??{},null,2);
   const resultText=JSON.stringify(receipt?.result??null,null,2);
-  return `<section class="writing-references-receipt"><h3>Receipt</h3><dl><dt>Connection</dt><dd>${esc(receipt?.connection||'')}</dd><dt>Tool</dt><dd>${esc(call.name||'')}</dd><dt>Status</dt><dd>${esc(call.status||'')}</dd></dl><p class="writing-references-label">Arguments</p><pre>${esc(argumentsText)}</pre><p class="writing-references-label">Result</p><pre>${esc(resultText.length>RESULT_LIMIT?resultText.slice(0,RESULT_LIMIT)+'…':resultText)}</pre></section>`;
+  return `<section class="writing-references-receipt"><h3>${say('wr.receipt')}</h3><dl><dt>${say('ios.appsConnectionFallback')}</dt><dd>${esc(receipt?.connection||'')}</dd><dt>${say('wr.tool')}</dt><dd>${esc(call.name||'')}</dd><dt>${say('ios.taskStatus')}</dt><dd>${esc(call.status||'')}</dd></dl><p class="writing-references-label">${say('ios.toolArguments')}</p><pre>${esc(argumentsText)}</pre><p class="writing-references-label">${say('wr.resultLabel')}</p><pre>${esc(resultText.length>RESULT_LIMIT?resultText.slice(0,RESULT_LIMIT)+'…':resultText)}</pre></section>`;
  }
  function resultMarkup(){
   if(!result&&!receipt)return '';
   const leads=result?list(result.leads):[],sources=result?list(result.sources):[],receipts=result?list(result.receipts):[];
   const used=result?list(result.skills):[],withheld=result?list(result.skills_unavailable):[],unread=result?list(result.skills_not_read):[];
-  return `${leads.length?`<section class="writing-references-leads"><h3>Leads</h3>${leads.map(lead=>`<article class="writing-reference-lead"><h4>${esc(lead.title)}</h4><p>${esc(lead.why)}</p>${lead.source_url?`<a href="${esc(lead.source_url)}" target="_blank" rel="noopener noreferrer">${esc(lead.source_label||lead.source_url)}</a>`:''}</article>`).join('')}</section>`:''}
-  ${sources.length?`<section class="writing-references-sources"><h3>Sources</h3><ul>${sources.map(source=>`<li><a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.label||source.url)}</a></li>`).join('')}</ul></section>`:''}
-  ${used.length?`<section class="writing-references-skills"><h3>Skills used</h3><ul>${used.map(skill=>`<li>${esc(skill.name||'')}${skill.version?' · version '+esc(skill.version):''}</li>`).join('')}</ul></section>`:''}
-  ${withheld.length?`<section class="writing-references-withheld"><h3>Skills not used</h3><ul>${withheld.map(skill=>`<li>${esc(skill.name||'')}${skill.version?' · version '+esc(skill.version):''}${list(skill.missing).length?' — missing '+esc(list(skill.missing).join(', ')):''}</li>`).join('')}</ul></section>`:''}
-  ${unread.length?`<section class="writing-references-unread"><h3>Skills not read</h3><ul>${unread.map(skill=>`<li>${esc(skill.name||'')}${skill.version?' · version '+esc(skill.version):''} — one search reads a bounded number of Skills</li>`).join('')}</ul></section>`:''}
-  ${receipts.length?`<section class="writing-references-receipts"><h3>Receipts</h3><ul>${receipts.map(item=>`<li><button type="button" data-writing-references-receipt="${esc(item.call_id)}" data-writing-references-connection="${esc(item.connection_id)}">View receipt</button><span>${esc(item.connection||'')} · ${esc(item.tool||'')}</span></li>`).join('')}</ul></section>`:''}
+  return `${leads.length?`<section class="writing-references-leads"><h3>${say('wr.leads')}</h3>${leads.map(lead=>`<article class="writing-reference-lead"><h4>${esc(lead.title)}</h4><p>${esc(lead.why)}</p>${lead.source_url?`<a href="${esc(lead.source_url)}" target="_blank" rel="noopener noreferrer">${esc(lead.source_label||lead.source_url)}</a>`:''}</article>`).join('')}</section>`:''}
+  ${sources.length?`<section class="writing-references-sources"><h3>${say('chat.sources')}</h3><ul>${sources.map(source=>`<li><a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.label||source.url)}</a></li>`).join('')}</ul></section>`:''}
+  ${used.length?`<section class="writing-references-skills"><h3>${say('wr.skillsUsed')}</h3><ul>${used.map(skill=>`<li>${esc(skill.name||'')}${skill.version?' · '+esc(say('wr.version',{version:skill.version})):''}</li>`).join('')}</ul></section>`:''}
+  ${withheld.length?`<section class="writing-references-withheld"><h3>${say('wr.skillsNotUsed')}</h3><ul>${withheld.map(skill=>`<li>${esc(skill.name||'')}${skill.version?' · '+esc(say('wr.version',{version:skill.version})):''}${list(skill.missing).length?' — '+esc(say('wr.missing',{names:list(skill.missing).join(', ')})):''}</li>`).join('')}</ul></section>`:''}
+  ${unread.length?`<section class="writing-references-unread"><h3>${say('wr.skillsNotRead')}</h3><ul>${unread.map(skill=>`<li>${esc(skill.name||'')}${skill.version?' · '+esc(say('wr.version',{version:skill.version})):''} — ${say('wr.boundedSkills')}</li>`).join('')}</ul></section>`:''}
+  ${receipts.length?`<section class="writing-references-receipts"><h3>${say('wr.receipts')}</h3><ul>${receipts.map(item=>`<li><button type="button" data-writing-references-receipt="${esc(item.call_id)}" data-writing-references-connection="${esc(item.connection_id)}">${say('wr.viewReceipt')}</button><span>${esc(item.connection||'')} · ${esc(item.tool||'')}</span></li>`).join('')}</ul></section>`:''}
   ${receipt?receiptMarkup():''}`;
  }
  function failure(error){
   const code=error?.code||'',status=error?.status||0;
-  if(code==='reference_tool_unavailable')return 'Tormie has no repository documentation tool yet. Choose one in Connections & Skills, then try again.';
-  if(code==='invalid_reference_draft')return 'This note is too long to read here. Shorten it and try again.';
-  if(code==='invalid_reference_repository')return 'That repository could not be read. Enter it as owner/name, or paste its GitHub link.';
-  if(code==='invalid_origin')return 'This service cannot record a reference receipt from this address. Open Tormie on its HTTPS address and try again.';
+  if(code==='reference_tool_unavailable')return say('wr.noTool');
+  if(code==='invalid_reference_draft')return say('wr.tooLong');
+  if(code==='invalid_reference_repository')return say('wr.repoUnreadable');
+  if(code==='invalid_origin')return say('wr.insecureOrigin');
   // A read-only source reports its own reason, which is more useful than advice about tools.
-  if(code==='sql_source_unavailable'||code==='sql_query_failed')return error?.message||'The reference database could not be read.';
-  if(status===503||code==='ai_unavailable')return 'Tormie\u2019s writing model is not available on this service right now. Try again later.';
-  if(status===409)return 'This Agent cannot use a repository tool right now. Choose one in Connections & Skills, then try again.';
-  if(status===400)return 'That request could not be read. Check the repository and try again.';
-  return error?.message||'References could not be found right now.';
+  if(code==='sql_source_unavailable'||code==='sql_query_failed')return error?.message||say('wr.databaseFailed');
+  if(status===503||code==='ai_unavailable')return say('wr.modelUnavailableLater');
+  if(status===409)return say('wr.agentNoTool');
+  if(status===400)return say('wr.badRequest');
+  return error?.message||say('wr.notFound');
  }
  async function find(){
   if(busy||disposed)return;
   const repository=normalizeRepository(repositoryNode.value);
-  if(!repository){message('Enter a public GitHub repository as owner/name, or paste its link.');return;}
+  if(!repository){message(say('wr.enterRepo'));return;}
   if(repositoryNode.value!==repository)repositoryNode.value=repository;
   const draft=String((typeof getDraft==='function'?getDraft():'')||'');
-  if(!draft.trim()){message('Write something first, then find references for it.');return;}
+  if(!draft.trim()){message(say('wr.writeFirst'));return;}
   const serial=++sequence;
-  busy=true;result=null;receipt=null;open=true;message('Reading the repository…');render();
+  busy=true;result=null;receipt=null;open=true;message(say('wr.reading'));render();
   try{
    const value=await request('/writing/references',{method:'POST',body:{repository,draft}});
    if(disposed||serial!==sequence)return;
@@ -90,10 +92,10 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
    // A panel with nothing to show closes again; the status line carries the reason.
    // A panel closed while this search ran stays closed.
    open=hasContent(result)&&dismissed!==serial;
-   if(result.reason==='reference_source_unavailable')message('The source could not read this repository. Open the receipt for details.');
-   else if(result.available===false)message(result.reason==='ai_unavailable'?'Tormie\u2019s writing model is not available on this service right now.':'References are not available for this Agent right now.');
-   else if(list(result.leads).length)message('References are ready.',{announceOnly:open});
-   else message('The repository was read, but it did not offer a usable lead.');
+   if(result.reason==='reference_source_unavailable')message(say('wr.sourceUnreadable'));
+   else if(result.available===false)message(result.reason==='ai_unavailable'?say('wr.modelUnavailable'):say('wr.agentUnavailable'));
+   else if(list(result.leads).length)message(say('wr.ready'),{announceOnly:open});
+   else message(say('wr.noLead'));
   }catch(error){
    if(disposed||serial!==sequence)return;
    result=null;receipt=null;open=false;message(failure(error));
@@ -107,12 +109,12 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
   const agentId=result?.agent_id||'tormie';
   const name=list(result?.receipts).find(item=>item.call_id===callId)?.connection||'';
   const serial=++sequence;
-  busy=true;message('Opening the receipt…');render();
+  busy=true;message(say('wr.openingReceipt'));render();
   try{
    const value=await request('/agents/'+encodeURIComponent(agentId)+'/connections/'+encodeURIComponent(connectionId)+'/calls/'+encodeURIComponent(callId));
    if(disposed||serial!==sequence)return;
    receipt={call:value?.call||{},result:value?.result??null,connection:name};
-   message('Receipt opened.');
+   message(say('wr.receiptOpened'));
    render();
    root.querySelector('.writing-references-receipt')?.scrollIntoView({block:'nearest'});
   }catch(error){
