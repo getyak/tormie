@@ -3074,3 +3074,56 @@ test('assistant voice replies load their account asset only on play and render a
   await page.waitForFunction(()=>document.querySelector('.chat-voice-reply')?.dataset.state==='paused');
   assert.equal(await button.getAttribute('aria-label'),'Play voice reply');
 });
+
+test('a user voice message shows its transcript above the shared voice bubble and loads audio only on play', async t => {
+  const {page}=await fixture(t);
+  const wav=silentWav(5);
+  await page.evaluate(async wav=>{
+    const binary=atob(wav),bytes=new Uint8Array(binary.length);
+    for(let index=0;index<binary.length;index++)bytes[index]=binary.charCodeAt(index);
+    syntheticMessages=[{id:ids.message,role:'user',text:'',status:'complete',sources:[{record_id:ids.record,version:2,quote:'Spoken synthetic words.',purpose:'attachment',coordinate:'derived_transcript',kind:'audio',assets:[{id:ids.asset,filename:'voice-1.wav',mime_type:'audio/wav',size_bytes:bytes.length}]}]}];
+    const transport=request;
+    window.request=async(path,options)=>{
+      if(path==='/assets/'+ids.asset){calls.push({path});return new Blob([bytes],{type:'audio/wav'});}
+      return transport(path,options);
+    };
+    await makeChat({chatPage:true,capabilities:{ai:true}}).open();
+  },wav);
+  const row=page.locator('.message.user');
+  await row.waitFor();
+  assert.equal((await row.locator('.message-body').innerText()).includes('Spoken synthetic words.'),true);
+  assert.equal(await row.locator('.source-preview-trigger').count(),0);
+  const player=row.locator('.chat-voice-reply');
+  await player.waitFor();
+  assert.equal(await player.locator('.voice-reply-play').getAttribute('aria-label'),'Play voice message');
+  assert.equal(await player.locator('.voice-reply-wave').getAttribute('aria-label'),'Voice message position');
+  assert.equal(await player.locator('.voice-reply-wave i').count(),26);
+  assert.equal(await page.evaluate(()=>calls.some(call=>call.path==='/assets/'+ids.asset)),false);
+  await player.locator('.voice-reply-play').click();
+  await page.waitForFunction(()=>calls.some(call=>call.path==='/assets/'+ids.asset));
+  await page.waitForFunction(()=>document.querySelector('.message.user .voice-reply-time')?.textContent==='0:05');
+  assert.equal(await player.locator('.voice-reply-play').getAttribute('aria-label'),'Pause voice message');
+});
+
+test('a pending voice message shows the shared bubble and transcribing state before delivery', async t => {
+  const {page}=await fixture(t);
+  await page.evaluate(async()=>{
+    const {WorkspaceDelivery}=await import('/workspace-delivery.mjs');
+    window.gatePath='/assets';
+    window.gate=new Promise(()=>{});
+    const outgoing=WorkspaceDelivery({drafts,getIdentity:()=>identity,request});
+    await outgoing.enqueueMessage({body:{id:crypto.randomUUID(),text:'',conversation_id:ids.conversation,request_ai:true,allow_reaction:true},
+      media:[{id:crypto.randomUUID(),filename:'voice-pending.wav',mime:'audio/wav',blob:new Blob([new Uint8Array([0,255,17,30])],{type:'audio/wav'}),transcriptionRequested:true,automaticTranscription:true,duration:2.4}]});
+    await makeChat({chatPage:true,capabilities:{ai:true}}).open();
+  });
+  const row=page.locator('.message.user.conversation-pending');
+  await row.waitFor();
+  const player=row.locator('.chat-voice-reply');
+  await player.waitFor();
+  assert.equal(await player.locator('.voice-reply-play').getAttribute('aria-label'),'Play voice message');
+  assert.equal(await player.locator('.voice-reply-wave').getAttribute('aria-label'),'Voice message position');
+  assert.equal((await row.innerText()).includes('Transcribing voice message…'),true);
+  assert.equal((await row.innerText()).includes('Original attachment'),false);
+});
+
+

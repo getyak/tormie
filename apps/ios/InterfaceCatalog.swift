@@ -1965,6 +1965,14 @@ enum InterfaceMessage: CaseIterable {
   case chatVoiceReplyAudio
   case chatVoiceReplyUnavailable
   case chatVoiceReplyCouldNotPlay
+  case chatVoiceMessage
+  case chatVoiceMessagePlay
+  case chatVoiceMessagePause
+  case chatVoiceMessagePosition
+  case chatVoiceMessageAudio
+  case chatVoiceMessageUnavailable
+  case chatVoiceMessageCouldNotPlay
+  case chatVoiceTranscribing
   case shareChoosePage
   case shareRenderUnavailableBrowser
   case shareRenderUnavailable
@@ -7598,6 +7606,14 @@ enum InterfaceMessage: CaseIterable {
     case .chatVoiceReplyAudio: return ["Voice reply audio","语音回复音频","語音回覆音訊","音声の返信の音声"]
     case .chatVoiceReplyUnavailable: return ["Voice reply unavailable. Try again.","语音回复不可用，请重试。","語音回覆無法使用，請重試。","音声の返信を利用できません。再試行してください。"]
     case .chatVoiceReplyCouldNotPlay: return ["Voice reply could not play. Try again.","语音回复播放失败，请重试。","語音回覆無法播放，請重試。","音声の返信を再生できませんでした。再試行してください。"]
+    case .chatVoiceMessage: return ["Voice message","语音消息","語音訊息","音声メッセージ"]
+    case .chatVoiceMessagePlay: return ["Play voice message","播放语音消息","播放語音訊息","音声メッセージを再生"]
+    case .chatVoiceMessagePause: return ["Pause voice message","暂停语音消息","暫停語音訊息","音声メッセージを一時停止"]
+    case .chatVoiceMessagePosition: return ["Voice message position","语音消息位置","語音訊息位置","音声メッセージの位置"]
+    case .chatVoiceMessageAudio: return ["Voice message audio","语音消息音频","語音訊息音訊","音声メッセージの音声"]
+    case .chatVoiceMessageUnavailable: return ["Voice message unavailable. Try again.","语音消息不可用，请重试。","語音訊息無法使用，請重試。","音声メッセージを利用できません。再試行してください。"]
+    case .chatVoiceMessageCouldNotPlay: return ["Voice message could not play. Try again.","语音消息播放失败，请重试。","語音訊息無法播放，請重試。","音声メッセージを再生できませんでした。再試行してください。"]
+    case .chatVoiceTranscribing: return ["Transcribing voice message…","正在转写语音消息…","正在轉寫語音訊息…","音声メッセージを文字起こししています…"]
     case .shareChoosePage: return ["Choose a card page to export.","请选择要导出的卡片页面。","請選擇要匯出的卡片頁面。","エクスポートするカードページを選んでください。"]
     case .shareRenderUnavailableBrowser: return ["Image rendering is unavailable in this browser.","此浏览器无法渲染图片。","此瀏覽器無法渲染圖片。","このブラウザでは画像をレンダリングできません。"]
     case .shareRenderUnavailable: return ["Image rendering is unavailable.","无法渲染图片。","無法渲染圖片。","画像をレンダリングできません。"]

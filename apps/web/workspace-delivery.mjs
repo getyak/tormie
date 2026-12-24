@@ -132,6 +132,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       // the exact original bytes. Otherwise perform the stable original upload.
       const asset = uploaded?.sha256 === sha256 && uploaded?.size_bytes === bytes.byteLength ? uploaded : null;
       originals.push({ id: UUID.test(item.id || '') ? item.id : uuid(), key: item.key || uuid(), filename: item.filename.slice(0,512), mime, sha256, blob: new Blob([bytes], { type: mime }), asset,
+        ...(Number.isFinite(item.duration) && item.duration > 0 ? { duration: item.duration } : {}),
         transcript: item.transcript?.derived === true && typeof item.transcript.text === 'string' ? { text: item.transcript.text, provider: String(item.transcript.provider || ''), derived: true, ...(item.transcript.stream ? {stream:true} : {}), ...(item.transcript.edited ? {edited:true} : {}) } : null,
         transcriptionRequested:item.transcriptionRequested===true,...(item.automaticTranscription===true?{automaticTranscription:true,transcriptionConsentPending:item.transcriptionConsentPending===true}:{}),transcriptionKey:item.transcriptionKey||uuid(),transcriptionAdmitted:false,recordID: uuid(), recordKey: uuid(), recordBody: null, record: null });
     }
@@ -174,10 +175,14 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     } else {
       body.sources ||= [];
       // Attachment-only sending preserves the original without manufacturing a
-      // user sentence, model request or image understanding permission.
+      // user sentence, model request or image understanding permission. A voice
+      // attachment may still carry a transcript or wait for one before sending.
+      const transcribable = originals.some(m => m.mime.startsWith('audio/') && (m.transcriptionRequested === true ||
+        (m.transcript?.derived === true && typeof m.transcript.text === 'string' && m.transcript.text.trim())));
       if (!body.text.trim()) {
-        if(!body.sources.some(source=>source.purpose!=='attachment'))body.request_ai=false;
-        body.analyze_images=false;delete body.analyze_card_images;delete body.image_tools;delete body.include_card_text_layers;body.allow_reaction=false;
+        if(!body.sources.some(source=>source.purpose!=='attachment') && !transcribable)body.request_ai=false;
+        body.analyze_images=false;delete body.analyze_card_images;delete body.image_tools;delete body.include_card_text_layers;
+        if (!transcribable) body.allow_reaction=false;
       }
       body.request_ai ??= false;
       if (!body.request_ai) {delete body.accept_while_replying;delete body.chat_sequence;delete body.analyze_card_images;delete body.image_tools;delete body.include_card_text_layers;delete body.note_edit_review;delete body.note_create_review;delete body.context_timezone;delete body.dsh_interactive;}
@@ -364,19 +369,25 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       for (const original of item.media) {
         if (original.record) continue;
         if (!original.recordBody) {
-          const recordBody = { id: original.recordID, text: '', kind: kindFor(original.mime), captured_at: item.createdAt, assets: [original.asset], meta: { source: 'web', conversation_attachment: true,
+          // A finished live or edited transcript is already the derived text
+          // layer of this original. Keep the audio asset and label the layer.
+          const readyTranscript = !original.transcriptionRequested && original.mime.startsWith('audio/') &&
+            original.transcript?.derived === true && typeof original.transcript.text === 'string' && original.transcript.text.trim();
+          const recordBody = { id: original.recordID, text: readyTranscript ? original.transcript.text : '', kind: kindFor(original.mime), captured_at: item.createdAt, assets: [original.asset], meta: { source: 'web', conversation_attachment: true,
+            ...(readyTranscript ? { text_layer: 'derived_transcript' } : {}),
             ...(original.transcript ? { transcript: { ...original.transcript, original_asset_id: original.asset.id } } : {}) } };
           item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? { ...m, recordBody } : m) }));
         }
         const prepared = item.media.find(m => m.id === original.id);
         const result = await call(bound, controller, '/records', { method: 'POST', body: prepared.recordBody, idempotencyKey: original.recordKey });
         const record = checkRecord(result.record, original.recordID, bound);
-        item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? { ...m, record: { id: record.id, version: record.version, text: record.text || '' } } : m) }));
+        const readyCoordinate = prepared.recordBody.meta?.text_layer === 'derived_transcript' ? 'derived_transcript' : 'original_text';
+        item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? { ...m, record: { id: record.id, version: record.version, text: record.text || prepared.recordBody.text || '', coordinate: readyCoordinate } } : m) }));
         notify(bound, { type: 'originalSaved', item, receipt: result });
       }
     }
-    if(item.kind==='message'){
-      for(const original of item.media.filter(m=>m.transcriptionRequested&&!m.transcriptionAdmitted&&!m.transcriptionSkipped)){
+    if (item.kind === 'message') {
+      for (const original of item.media.filter(m => m.transcriptionRequested && !m.transcriptionAdmitted && !m.transcriptionSkipped && !m.transcriptionFailed)) {
         let admitted;
         try {
           if (original.automaticTranscription && original.transcriptionConsentPending) {
@@ -384,19 +395,65 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
             if (privacy?.user_id !== bound.userId)
               throw fail('delivery_identity', 'The account could not be confirmed. Your message stays on this device.');
             if (privacy.voice_transcription !== true)
-              throw fail('voice_consent_required','Enable transcription in Settings → Privacy.');
+              throw fail('voice_consent_required', 'Enable transcription in Settings → Privacy.');
           }
-          admitted=await call(bound,controller,'/records/'+original.record.id+'/transcription',{method:'POST',body:{expected_version:original.record.version,asset_id:original.asset.id},idempotencyKey:original.transcriptionKey});
-          if(admitted.record?.id!==original.record.id||!admitted.job?.id)throw fail('delivery_transcription_ack','Original saved. Transcription admission was not confirmed.');
+          admitted = await call(bound, controller, '/records/' + original.record.id + '/transcription', { method: 'POST', body: { expected_version: original.record.version, asset_id: original.asset.id }, idempotencyKey: original.transcriptionKey });
+          if (admitted.record?.id !== original.record.id || !admitted.job?.id || admitted.job.record_id !== original.record.id || admitted.job.expected_version !== original.record.version)
+            throw fail('delivery_transcription_ack', 'Original saved. Transcription admission was not confirmed.');
         } catch (error) {
           // Revocation stops the optional job. The user's explicit Send still
           // carries exactly the original and authored text, never live words.
           if (!original.automaticTranscription || error.code !== 'voice_consent_required') throw error;
           admitted = null;
         }
-        item=await update(bound,item.id,value=>({...value,media:value.media.map(m=>m.id===original.id?{...m,...(admitted?{transcriptionAdmitted:true}:{transcriptionSkipped:true})}:m)}));
-        if (admitted) notify(bound,{type:'transcription',item,receipt:admitted});
+        item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? { ...m, ...(admitted ? { transcriptionAdmitted: true, voiceJobID: admitted.job.id, voiceExpectedVersion: original.record.version } : { transcriptionSkipped: true }) } : m) }));
+        if (admitted) notify(bound, { type: 'transcription', item, receipt: admitted });
       }
+      // A voice message waits for its own transcription before it is sent, so
+      // the frozen source carries the transcript as a derived layer. The
+      // original audio asset stays the same and a failure still delivers it.
+      let waitingVoice = false;
+      for (const original of item.media.filter(m => m.transcriptionAdmitted && m.voiceJobID && !m.transcriptionFailed && !m.transcriptSettled)) {
+        let receipt;
+        try {
+          receipt = await call(bound, controller, '/records/' + original.record.id + '/transcription', {});
+        } catch (error) {
+          if ([404, 409, 422].includes(Number(error?.status))) {
+            item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? { ...m, transcriptionFailed: true } : m) }));
+            continue;
+          }
+          throw error;
+        }
+        const record = checkRecord(receipt.record, original.record.id, bound);
+        const job = receipt.job, expected = original.voiceExpectedVersion;
+        const sameSource = job?.id === original.voiceJobID && job.record_id === original.record.id && job.expected_version === expected &&
+          (Array.isArray(job.asset_ids) ? job.asset_ids.length === 1 && job.asset_ids[0] === original.asset.id : job.asset_id === original.asset.id);
+        if (!sameSource || job.status === 'needs_review') {
+          item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? { ...m, transcriptionFailed: true } : m) }));
+          continue;
+        }
+        if (['queued', 'processing'].includes(job.status)) {
+          if (record.version !== expected) {
+            item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? { ...m, transcriptionFailed: true } : m) }));
+            continue;
+          }
+          waitingVoice = true;
+          continue;
+        }
+        const transcript = job.status === 'complete' && record.version === expected + 1 &&
+          record.meta?.transcript?.original_asset_id === original.asset.id &&
+          typeof record.text === 'string' && record.text.trim()
+          ? { text: record.text, provider: String(record.meta?.transcript?.provider || 'speech-to-text'), derived: true, stream: true } : null;
+        item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? (transcript
+          ? { ...m, transcript, transcriptSettled: true, record: { id: record.id, version: record.version, text: record.text, coordinate: 'derived_transcript' } }
+          : { ...m, transcriptionFailed: true }) : m) }));
+      }
+      if (waitingVoice) {
+        item = await update(bound, item.id, value => ({ ...value, stage: 'voice_wait', status: 'queued', error: null }));
+        notify(bound, { type: 'transcription', item });
+        return;
+      }
+      if (item.stage === 'voice_wait') item = await update(bound, item.id, value => ({ ...value, stage: 'pending', status: 'sending' }));
     }
     if (!item.deliveryBody) {
       const transcripts = item.media.filter(m => m.transcript).map(m => ({ ...m.transcript, original_asset_id: m.asset.id }));
@@ -410,7 +467,25 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       const voiceBody = item.kind === 'record' && !item.body.text.trim() && transcripts.length > 0 &&
         transcripts.every(t=>t.stream) && item.media.every(m=>m.mime.startsWith('audio/'));
       if (voiceBody) derived.text_layer = 'derived_transcript';
-      const body = item.kind === 'record' ? { ...item.body, ...(voiceBody ? {text:derived.transcript.text} : {}), assets: [...item.body.assets, ...item.media.map(m => m.asset)], meta: { ...item.body.meta, ...derived } } : { ...item.body, sources: [...item.body.sources, ...item.media.map(m => ({ record_id: m.record.id, version: m.record.version, quote: m.record.text, purpose: 'attachment', coordinate: 'original_text' }))] };
+      let body;
+      if (item.kind === 'record') body = { ...item.body, ...(voiceBody ? {text:derived.transcript.text} : {}), assets: [...item.body.assets, ...item.media.map(m => m.asset)], meta: { ...item.body.meta, ...derived } };
+      else {
+        const sources = item.media.map(m => {
+          const recorded = m.record || {};
+          const coordinate = recorded.coordinate === 'derived_transcript' || m.transcriptSettled ? 'derived_transcript' : 'original_text';
+          const quote = coordinate === 'derived_transcript' ? String(m.transcript?.text ?? recorded.text ?? '') : String(recorded.text || '');
+          return { record_id: recorded.id, version: recorded.version, quote, purpose: 'attachment', coordinate };
+        });
+        body = { ...item.body, sources: [...item.body.sources, ...sources] };
+        // A failed or revoked transcription never pretends the model heard the voice.
+        const canAsk = !!body.text.trim() || (item.body.sources || []).some(source => source.purpose !== 'attachment') ||
+          sources.some(source => source.coordinate === 'derived_transcript' && source.quote.trim());
+        if (!canAsk) {
+          body.request_ai = false;
+          body.allow_reaction = false;
+          for (const name of ['accept_while_replying','chat_sequence','analyze_images','image_tools','include_card_text_layers','dsh_interactive','context_timezone','note_create_review','note_edit_review','writing_draft']) delete body[name];
+        }
+      }
       item = await update(bound, item.id, value => ({ ...value, deliveryBody: body }));
     }
     let result = item.receipt;
@@ -713,7 +788,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       releaseMessagePermission(permission);
       await scheduleMessageRetry(bound);
       const activePage = () => current(bound) && !globalThis.document?.hidden;
-      const waiting = activePage() && await inspectQueue(bound, state => state.items.some(item => item.stage === 'transcription_wait'
+      const waiting = activePage() && await inspectQueue(bound, state => state.items.some(item => ['transcription_wait', 'voice_wait'].includes(item.stage)
         && item.status !== 'withdrawn' && !(item.status === 'failed' && item.error?.permanent)));
       if (waiting && activePage()) {
         clearTimeout(pollTimer);

@@ -467,12 +467,51 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
   const asset=store.createAsset(user,{filename:`voice-reply-${name}-${randomUUID().slice(0,6)}.${speechExtension(mime)}`,mimeType:mime,bytes});
   return {asset_id:asset.id,filename:asset.filename,mime_type:asset.mime_type,size_bytes:asset.size_bytes,...(speech.text?{text:speech.text}:{}),...(speech.voice_id?{voice_id:speech.voice_id}:{}),...(speech.model?{model:speech.model}:{})};
  }
+ /** Audio blocks already returned by an authorized MCP tool need no URL fetch.
+  * Accept standard MCP audio content (base64 data) and keep the exact mime. */
+ function audioBlockSpeech(result){
+  if(!result||typeof result!=='object'||result.isError===true)return null;
+  const blocks=[];
+  const visit=value=>{
+   if(!value||typeof value!=='object')return;
+   if(Array.isArray(value)){for(const item of value)visit(item);return;}
+   if(value.type==='audio')blocks.push(value);
+  };
+  visit(result.content);
+  if(!blocks.length)visit(result.structuredContent?.content);
+  const limit=Math.ceil(maxVoiceReplyBytes*4/3)+1024;
+  for(const block of blocks){
+   const source=block.source&&typeof block.source==='object'?block.source:null;
+   if(source&&source.type&&source.type!=='base64')continue;
+   const data=typeof (source?.data??block.data)==='string'?(source?.data??block.data):'';
+   const mime=String(source?.mimeType||source?.mime_type||source?.media_type||block.mimeType||block.mime_type||'').split(';')[0].trim().toLowerCase();
+   if(!/^audio\/[a-z0-9][a-z0-9.+-]*$/.test(mime)||!data||data.length>limit||!/^[A-Za-z0-9+/=\s]+$/.test(data))continue;
+   const bytes=Buffer.from(data.replace(/\s+/g,''),'base64');
+   if(!bytes.length||bytes.length>maxVoiceReplyBytes)continue;
+   return {mime,bytes};
+  }
+  return null;
+ }
+ /** Capture playable speech from any connected MCP tool. Fish Audio keeps its
+  * verified URL path; other tools may return an audio content block directly. */
+ async function captureMcpSpeech({user,agent,connection_id,tool,result}){
+  const row=accountOwned(user,connection_id);
+  if(!row||row.status!=='connected')return null;
+  if(agent!=='tormie'&&!grant(user,agent,connection_id))fail(404,'not_found','Connection not found for this agent.');
+  if(officialFishAudio(row)&&['text_to_speech','get_speech'].includes(tool)&&fishSpeech(result))
+   return captureFishSpeech({user,agent,connection_id,result});
+  const audio=audioBlockSpeech(result);
+  if(!audio)return null;
+  const name=new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);
+  const asset=store.createAsset(user,{filename:`voice-reply-${name}-${randomUUID().slice(0,6)}.${speechExtension(audio.mime)}`,mimeType:audio.mime,bytes:audio.bytes});
+  return {asset_id:asset.id,filename:asset.filename,mime_type:asset.mime_type,size_bytes:asset.size_bytes};
+ }
  const api = {
   accountPresets:()=>presetCatalog(true),
   setCapabilityLibrary(value){capabilities=value;},
   reconcileBrokerCleanup:()=>{expireHandshakes();return nango.reconcile();},
   prepareRemoteToolCall,decideRemoteToolCall,cancelRemoteToolCall,closeRemoteCalls,
-  previewTools,callWithReceipt,serviceOrigin,captureFishSpeech,
+  previewTools,callWithReceipt,serviceOrigin,captureFishSpeech,captureMcpSpeech,
   /** The endpoint a connection was saved with. A caller that already resolved
    * the connection through this user's grants may read it to name where
    * material came from; it never carries a credential. */

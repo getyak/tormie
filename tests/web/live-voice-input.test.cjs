@@ -212,14 +212,14 @@ test('Chat rechecks pending consent and never submits a preview as a question', 
   const identity={origin:'https://synthetic.example.invalid', userId:randomUUID(), generation:1};
   const conversation_id=randomUUID();
   for(const condition of ['allowed','revoked','mismatch','revoked-at-admission']) {
-    let queue, saved;
+    let queue, saved, assetID, jobID;
     const calls=[];
     const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{
       read:async()=>structuredClone(queue), save:async(_,value)=>{queue=structuredClone(value);},
     }});
-    const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{body,headers})=>{
+    const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{body,headers,method='GET'})=>{
       calls.push({path,body});
-      if(path==='/assets')return {asset:{id:randomUUID(),filename:'synthetic.wav',mime_type:body.type,size_bytes:body.size,sha256:headers['X-Content-SHA256']}};
+      if(path==='/assets')return {asset:{id:assetID=randomUUID(),filename:'synthetic.wav',mime_type:body.type,size_bytes:body.size,sha256:headers['X-Content-SHA256']}};
       if(path==='/records') {
         saved={...body,version:1,user_id:identity.userId};
         return {record:saved};
@@ -227,13 +227,18 @@ test('Chat rechecks pending consent and never submits a preview as a question', 
       if(path==='/privacy')return {user_id:condition==='mismatch'?randomUUID():identity.userId,voice_transcription:condition!=='revoked'};
       if(path.endsWith('/transcription')) {
         if(condition==='revoked-at-admission')throw Object.assign(Error('Synthetic permission revoked'),{code:'voice_consent_required'});
-        return {record:saved,job:{id:randomUUID()}};
+        if(method==='POST') {
+          jobID=randomUUID();
+          return {record:saved,job:{id:jobID,record_id:saved.id,expected_version:1,asset_id:assetID,asset_ids:[assetID],status:'queued'}};
+        }
+        return {record:{...saved,version:2,text:'Recognized speech.',meta:{text_layer:'derived_transcript',transcript:{provider:'doubao',derived:true,original_asset_id:assetID}}},
+          job:{id:jobID,record_id:saved.id,expected_version:1,asset_id:assetID,asset_ids:[assetID],status:'complete'}};
       }
       if(path==='/messages')return {message:{...body,user_id:identity.userId}};
       throw Error('Unexpected fixture request '+path);
     }});
     t.after(()=>delivery.dispose());
-    const {id}=await delivery.enqueueMessage({body:{text:'',conversation_id},
+    const {id}=await delivery.enqueueMessage({body:{text:'',conversation_id,request_ai:true,allow_reaction:true},
       media:[{filename:'synthetic.wav',blob:new Blob(['Synthetic audio.'],{type:'audio/wav'}),
         transcriptionRequested:true,automaticTranscription:true,transcriptionConsentPending:true,liveCaption:finalWords}]});
     await delivery.flushMessages(id);
@@ -243,9 +248,11 @@ test('Chat rechecks pending consent and never submits a preview as a question', 
       continue;
     }
     assert.deepEqual(calls.map(call=>call.path),['/assets','/records','/privacy',
-      ...(['allowed','revoked-at-admission'].includes(condition)?['/records/'+saved.id+'/transcription']:[]),'/messages']);
+      ...(['allowed','revoked-at-admission'].includes(condition)?['/records/'+saved.id+'/transcription']:[]),
+      ...(condition==='allowed'?['/records/'+saved.id+'/transcription']:[]),'/messages']);
     assert.equal(JSON.stringify(calls).includes(finalWords),false);
-    assert.equal(calls.at(-1).body.request_ai,false);
+    assert.equal(calls.at(-1).body.request_ai,condition==='allowed');
+    if(condition==='allowed')assert.deepEqual(calls.at(-1).body.sources,[{record_id:saved.id,version:2,quote:'Recognized speech.',purpose:'attachment',coordinate:'derived_transcript'}]);
     assert.deepEqual(await delivery.list(),[]);
   }
 });

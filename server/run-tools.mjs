@@ -1581,9 +1581,11 @@ export class RunTools {
       if(this.input.proactive && request.status==='complete' && (request.tool==='tormie_notes_read'||inlineSearch))
         this.service.store.proactive.registerRead(this.row.user_id,this.input,result,inlineSearch);
       let capturedVoice=false;
-      if(!firstParty && request.status==='complete' && ['text_to_speech','get_speech'].includes(request.tool) && this.service.connections.captureFishSpeech){
+      const captureSpeech=this.service.connections.captureMcpSpeech || (this.service.connections.captureFishSpeech&&['text_to_speech','get_speech'].includes(request.tool)
+        ? args=>this.service.connections.captureFishSpeech(args):null);
+      if(!firstParty && request.status==='complete' && captureSpeech){
         try{
-          const voice=await this.service.connections.captureFishSpeech({user:this.row.user_id,agent:this.input.agent_id||'tormie',connection_id:request.connection_id,result});
+          const voice=await captureSpeech({user:this.row.user_id,agent:this.input.agent_id||'tormie',connection_id:request.connection_id,tool:request.tool,result});
           if(voice){
             capturedVoice=true;
             const existing=Array.isArray(this.input.voice_replies)?this.input.voice_replies:[];

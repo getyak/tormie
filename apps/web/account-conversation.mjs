@@ -158,7 +158,14 @@ export async function readNoteUpdateDraft(storage, scope) {
   }));
   return entries.find(({ draft }) => hasDraftWords(draft)) || entries.find(({ draft }) => draft) || null;
 }
-const textOf = message => String(message.text ?? message.content ?? '');
+const audioAssetOf = source => source?.purpose === 'attachment' && Array.isArray(source.assets)
+  ? source.assets.find(asset => /^audio\//i.test(asset?.mime_type || '')) : null;
+const isVoiceAttachment = source => source?.purpose === 'attachment' && (source.kind === undefined || source.kind === 'audio') && !!audioAssetOf(source);
+const voiceTranscriptOf = message => message?.role === 'user' && Array.isArray(message.sources)
+  ? message.sources.filter(source => isVoiceAttachment(source) && source.coordinate === 'derived_transcript' && typeof source.quote === 'string' && source.quote.trim())
+    .map(source => source.quote.trim()).join('\n\n')
+  : '';
+const textOf = message => String(message.text ?? message.content ?? '') || voiceTranscriptOf(message);
 const authorOf = message => message.role === 'assistant' ? message.agent_name || (message.agent_id && message.agent_id !== 'tormie' ? 'Agent' : 'Tormie') : 'You';
 // Last provider input and history coverage are different facts. Never use
 // cumulative billing counters or a byte estimate for a window percentage.
@@ -1456,24 +1463,41 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     })));
     else container.append(originalDownload(blob,asset.filename||'original',translateUI('chat.downloadOriginal'),attachmentURLs,isOpen));
   }
+  function voiceBubble({ reply, variant, owner, token }) {
+    return createVoiceReplyPlayer({
+      reply, variant,
+      isCurrent: () => current(owner, token),
+      onDispose: url => urls.delete(url),
+      loadAudio: async () => {
+        const response = await call('/assets/' + reply.asset_id, { responseType: 'blob' }, owner, token);
+        const blob = response instanceof Blob ? response : response?.blob;
+        if (!(blob instanceof Blob)) throw problem('conversation_asset', translateUI(variant === 'message' ? 'chat.voiceMessageUnavailable' : 'chat.voiceReplyUnavailable'));
+        if (!current(owner, token)) throw problem('conversation_identity', translateUI('chat.accountChanged'));
+        const url = URL.createObjectURL(blob); urls.add(url); return url;
+      }
+    });
+  }
   function renderVoiceReplies(row, message) {
-    if (message.role !== 'assistant' || !Array.isArray(message.voice_replies) || !message.voice_replies.length) return;
     const owner = bound, token = epoch;
+    if (message.role === 'assistant') {
+      if (!Array.isArray(message.voice_replies) || !message.voice_replies.length) return;
+      const replies = node('div', undefined, 'chat-voice-replies');
+      for (const reply of message.voice_replies.slice(0, 4)) {
+        if (!UUID.test(reply?.asset_id || '')) continue;
+        const player = voiceBubble({ reply, variant: 'reply', owner, token });
+        if (player) replies.append(player.element);
+      }
+      if (replies.childElementCount) row.append(replies);
+      return;
+    }
+    if (message.role !== 'user') return;
+    const sources = (Array.isArray(message.sources) ? message.sources : []).filter(isVoiceAttachment);
+    if (!sources.length) return;
     const replies = node('div', undefined, 'chat-voice-replies');
-    for (const reply of message.voice_replies.slice(0, 4)) {
-      if (!UUID.test(reply?.asset_id || '')) continue;
-      const player = createVoiceReplyPlayer({
-        reply,
-        isCurrent: () => current(owner, token),
-        onDispose: url => urls.delete(url),
-        loadAudio: async () => {
-          const response = await call('/assets/' + reply.asset_id, { responseType: 'blob' }, owner, token);
-          const blob = response instanceof Blob ? response : response?.blob;
-          if (!(blob instanceof Blob)) throw problem('conversation_asset', translateUI('chat.voiceReplyUnavailable'));
-          if (!current(owner, token)) throw problem('conversation_identity', translateUI('chat.accountChanged'));
-          const url = URL.createObjectURL(blob); urls.add(url); return url;
-        }
-      });
+    for (const source of sources) {
+      const asset = audioAssetOf(source);
+      if (!asset || !UUID.test(asset.id || '')) continue;
+      const player = voiceBubble({ reply: { asset_id: asset.id, duration_seconds: source.duration_seconds, filename: asset.filename }, variant: 'message', owner, token });
       if (player) replies.append(player.element);
     }
     if (replies.childElementCount) row.append(replies);
@@ -2049,7 +2073,8 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       }
       const links=[...body.querySelectorAll('a.card-citation')].map(link=>citationFromHref(link.getAttribute('href'),trustedSources));
       const sources=replySources(message,run,links);
-      renderSources(row,reflection?sources.filter(ref=>ref!==reflection):sources);
+      const cited=reflection?sources.filter(ref=>ref!==reflection):sources;
+      renderSources(row,message.role==='user'?cited.filter(source=>!isVoiceAttachment(source)):cited);
       renderSources(row,message.memory_sources,true);
       if(message.role==='assistant')appendActivity(row,run);
       const coverage=message.analysis_coverage;
@@ -2138,7 +2163,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     updateReplyActivity();
     if(toolFocus?.isConnected&&document.activeElement===document.body)toolFocus.focus({preventScroll:true});
     trackNoteCard();
-    pruneVoiceReplyPlayers(ui.list);
+    pruneVoiceReplyPlayers(ui.list, ui.pending);
     restoreViewport(viewport);
     renderSelection();
     updateJumpToLatest();
@@ -2156,7 +2181,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
   }
   const selectedMessages=()=>messages.filter(message=>selected.has(message.id));
   const copySelected=()=>copyMessages(selectedMessages());
-  async function shareMessages(items){if(!current())return;if(!sharing.shareMessages)throw problem('conversation_share',translateUI('chat.shareUnavailable'));const only=items.map(message=>Object.fromEntries(['id','role','text','created_at','agent_id','agent_name'].filter(key=>message[key]!==undefined).map(key=>[key,copy(message[key])])));await sharing.shareMessages(only,new Set(only.map(message=>message.id)));}
+  async function shareMessages(items){if(!current())return;if(!sharing.shareMessages)throw problem('conversation_share',translateUI('chat.shareUnavailable'));const only=items.map(message=>Object.fromEntries(['id','role','text','created_at','agent_id','agent_name'].filter(key=>message[key]!==undefined).map(key=>[key,key==='text'?textOf(message):copy(message[key])])));await sharing.shareMessages(only,new Set(only.map(message=>message.id)));}
   const shareSelected=()=>shareMessages(selectedMessages());
   async function react(id,emoji){
     const owner=bound,token=epoch;if(!current(owner,token))return;
@@ -2322,19 +2347,40 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       }
     }
   }
+  function pendingSignature(item){
+    const media=(item.media||[]).map(original=>[original.id,original.filename,original.mime,original.duration??null,
+      original.transcriptionRequested===true,original.transcriptionFailed===true,original.transcriptionSkipped===true,
+      original.transcript?.text??null,original.blob instanceof Blob?original.blob.size:null]);
+    const state=['sending','queued'].includes(item.status)?'active':item.status;
+    return JSON.stringify([state,item.error?.code??null,item.error?.message??null,item.blockedByEarlier===true,
+      item.retryCount||0,checkingDeliveryID===item.id,capability('privacy_consent')===true,queuedWords(item),media,needsSavedDeliveryRecovery(item)]);
+  }
   function renderDelivery(items){
-    for(const url of deliveryURLs)URL.revokeObjectURL(url);
-    deliveryURLs.clear();
     const outstanding = new Set(items.map(item => item.id));
     if (stagedMessage) outstanding.add(stagedMessage.item.id);
     for (const id of confirmedDeliveryIDs) if (!outstanding.has(id)) confirmedDeliveryIDs.delete(id);
     const blocked=new Set();
-    pendingDelivery=items.filter(item=>item.kind==='message' && visibleItem(item)).map(item=>{
+    const previous=new Map(pendingDelivery.map(entry=>[entry.item.id,entry]));
+    if(stagedMessage && !previous.has(stagedMessage.item.id))previous.set(stagedMessage.item.id,stagedMessage);
+    const liveURLs=new Set(), next=[];
+    for(const raw of items){
+      if(raw.kind!=='message' || !visibleItem(raw))continue;
+      let item=raw;
       const id=item.body.conversation_id;
       if(id && blocked.has(id) && item.status==='queued')item={...item,blockedByEarlier:true};
       if(id && item.status==='failed' && item.error?.code!=='ai_consent_required' &&
           (item.manualRetry || item.error?.permanent))blocked.add(id);
-      const row=pendingMessage(item);
+      // Polling keeps the same message row mounted so an audio player does not restart.
+      const signature=pendingSignature(item), prior=previous.get(raw.id);
+      if(prior && prior.signature===signature && prior.row?.isConnected){
+        for(const url of prior.urls||[])liveURLs.add(url);
+        next.push({...prior,item,blockedByEarlier:item.blockedByEarlier});
+        continue;
+      }
+      const rowURLs=new Set();
+      const row=pendingMessage(item,rowURLs);
+      for(const url of rowURLs)liveURLs.add(url);
+      let entry={item,row,urls:rowURLs,signature};
       if(chatPage && !target?.researchHistory && item.status==='failed' && !needsSavedDeliveryRecovery(item)){
         const permission=row.querySelector('.conversation-ai-permission');
         const reason=row.querySelector('.conversation-delivery-status .inline-error');
@@ -2350,12 +2396,20 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
             notice.append(node('div',text,'message-body'));
             reason?.remove();
           }
-          return {item,row,notice};
+          entry={...entry,notice};
         }
       }
-      return {item,row};
-    });
-    if(stagedMessage && (pendingDelivery.some(({item})=>item.id===stagedMessage.item.id) || messages.some(message=>message.id===stagedMessage.item.id)))stagedMessage=null;
+      next.push(entry);
+    }
+    pendingDelivery=next;
+    for(const url of deliveryURLs)if(!liveURLs.has(url))URL.revokeObjectURL(url);
+    deliveryURLs.clear();for(const url of liveURLs)deliveryURLs.add(url);
+    if(stagedMessage && (pendingDelivery.some(({item,row})=>item.id===stagedMessage.item.id&&row===stagedMessage.row) ||
+        pendingDelivery.some(({item})=>item.id===stagedMessage.item.id) || messages.some(message=>message.id===stagedMessage.item.id))){
+      const kept=pendingDelivery.some(({item,row})=>item.id===stagedMessage.item.id&&row===stagedMessage.row);
+      if(!kept)for(const url of stagedMessage.urls||[])URL.revokeObjectURL(url);
+      stagedMessage=null;
+    }
     renderMessages();
   }
   function sendFailure(item) {
@@ -2377,17 +2431,37 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     status.append(retry,options);
     return status;
   }
-  function pendingMessage(item) {
+  function pendingMessage(item, rowURLs = deliveryURLs) {
     const row=node('article',undefined,'message user conversation-pending');
     if(chatPage)row.dataset.pendingMessageId=item.id;
     const savedRecovery = needsSavedDeliveryRecovery(item);
     row.toggleAttribute('data-saved-delivery-recovery', savedRecovery);
+    const originals=Array.isArray(item.media)?item.media:[];
+    const audioOriginals=originals.filter(original=>original.blob instanceof Blob && /^audio\//i.test(original.mime||original.blob.type||''));
     if (!savedRecovery) {
-      const body=node('div',undefined,'message-body');
-      body.innerHTML=markdown(queuedWords(item)||translateUI('chat.originalAttachment'), {preserveLineBreaks:true});
-      row.append(body);
-      for(const original of item.media||[]){
-        if(original.blob instanceof Blob)row.append(originalDownload(original.blob,original.filename,translateUI('chat.downloadFile',{name:original.filename}),deliveryURLs));
+      const words=queuedWords(item);
+      const spoken=audioOriginals.map(original=>original.transcript?.derived===true&&typeof original.transcript.text==='string'?original.transcript.text.trim():'').filter(Boolean).join('\n\n');
+      const shown=words||spoken;
+      if(shown || !audioOriginals.length){
+        const body=node('div',undefined,'message-body');
+        body.innerHTML=markdown(shown||translateUI('chat.originalAttachment'), {preserveLineBreaks:true});
+        row.append(body);
+      }
+      if(audioOriginals.length){
+        const owner=bound,token=epoch;
+        const replies=node('div',undefined,'chat-voice-replies');
+        for(const original of audioOriginals){
+          const player=createVoiceReplyPlayer({variant:'message',
+            reply:{asset_id:original.id,duration_seconds:original.duration},
+            isCurrent:()=>current(owner,token),
+            loadAudio:()=>URL.createObjectURL(original.blob),
+          });
+          if(player)replies.append(player.element);
+        }
+        if(replies.childElementCount)row.append(replies);
+      }
+      for(const original of originals){
+        if(original.blob instanceof Blob)row.append(originalDownload(original.blob,original.filename,translateUI('chat.downloadFile',{name:original.filename}),rowURLs));
       }
     }
     if(target?.researchHistory){
@@ -2403,8 +2477,10 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     const failed=item.status==='failed',withdrawn=item.status==='withdrawn';
     if(!failed && !withdrawn){
       row.setAttribute('aria-busy','true');
+      const waitingTranscript=audioOriginals.some(original=>original.transcriptionRequested===true&&!original.transcriptionFailed&&!original.transcriptionSkipped&&!(original.transcript?.text||'').trim());
       const label = item.blockedByEarlier ? translateUI('chat.resolveEarlier')
         : localChat ? '' : navigator.onLine === false ? translateUI('chat.waitingConnection')
+        : waitingTranscript ? translateUI('chat.voiceTranscribing')
         : item.status === 'queued' && item.retryCount ? translateUI('chat.waitingRetry') : '';
       if(label)row.append(node('small', label, chatPage ? 'chat-send-status' : undefined));
       return row;
@@ -3063,7 +3139,8 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     let queued, retainedComposer, nextComposer, permission;
     try{
       dismissPermission();
-      const requestsAI=messageOnly || (ask && (composer.text.trim() || composer.references.some(ref=>ref.purpose!=='attachment')));
+      const voiceAttachments=attachments.filter(item=>/^audio\//i.test(item.mime||item.blob?.type||'')&&(item.transcriptionRequested===true||(item.transcript?.derived===true&&typeof item.transcript.text==='string'&&item.transcript.text.trim())));
+      const requestsAI=messageOnly || (ask && (composer.text.trim() || composer.references.some(ref=>ref.purpose!=='attachment') || voiceAttachments.length>0));
       // Snapshot only at Send. Never turn unsaved writing into chat history on older services.
       const writingDraft=composer.prepared ? composer.prepared.writingDraft :
         ask && !messageOnly && composer.text.trim() && !composer.noteResearchScope && !composer.noteEditTarget &&
@@ -3092,12 +3169,13 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
         vision:!!ui.vision?.checked,imageTools:capability('image_tools')===true&&!remoteSelected()&&!composer.noteEditTarget&&!composer.noteResearchScope&&
           !!(target?.anchorImageCount||attachments.some(item=>item.mime?.startsWith('image/'))||composer.references.some(source=>source.purpose==='attachment')),
         cardTextLayers:!remoteSelected()&&!!ui.cardTextLayers?.checked};
-      const provisional={id:retainedComposer.prepared.id,orderAt:pendingOrderTime(),createdAt:new Date().toISOString(),status:'sending',body:{text:retainedComposer.text}};
+      const provisional={id:retainedComposer.prepared.id,orderAt:pendingOrderTime(),createdAt:new Date().toISOString(),status:'sending',body:{text:retainedComposer.text},media:attachments};
       // Only the send gesture returns to the latest page. A later receipt must
       // respect any navigation that happened while the request was in flight.
       if(chatPage && cursor && foregroundPageSerial===null)void loadMessages(null);
       if(verifyBeforeDelivery)permission=delivery.checkMessagePermission(provisional.id,key);
-      stagedMessage={item:provisional,row:pendingMessage(provisional)};
+      const stagedURLs=new Set();
+      stagedMessage={item:provisional,row:pendingMessage(provisional,stagedURLs),urls:stagedURLs,signature:pendingSignature(provisional)};
       if(macComposer)stagedMessage.row.classList.add('conversation-entering');
       ui.input.value='';resizeInput();announce('');renderMessages();ui.scroller.scrollTop=ui.scroller.scrollHeight;
       await saveDraft();if(!current(owner,token))return;
@@ -3110,7 +3188,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       if(!frozen.conversationID && target?.prepareTopic){frozen.conversationID=await target.prepareTopic(retainedComposer.text);if(!current(owner,token))return;conversationID=frozen.conversationID;updateAgentIdentity();frozen.revision=target.revision;bindTools();}
       const message={id:retainedComposer.prepared.id,text:retainedComposer.text};
       const body=messageOnly ? {...message,conversation_id:frozen.conversationID}
-        : {...message,...(retainedComposer.reply?{reply_to_message_id:retainedComposer.reply.messageID}:{}),...(retainedComposer.reply?.spaceID?{reply_space_id:retainedComposer.reply.spaceID}:{}),...(retainedComposer.reply?.cardHandoff?{card_handoff:true}:{}),sources:copy(retainedComposer.references),...(frozen.conversationID&&!frozen.activateSettings?{conversation_id:frozen.conversationID,...(frozen.revision?{context_revision:frozen.revision}:{})}:{card_context:frozen.cardContext,...(frozen.revision?{context_revision:frozen.revision}:{})}),agent_id:recipient,request_ai:ask&&(hasText||retainedComposer.references.some(source=>source.purpose!=='attachment')),allow_reaction:ask&&hasText,analyze_images:frozen.vision&&hasText,...(frozen.imageTools&&ask&&hasText?{image_tools:true}:{}),...(frozen.cardTextLayers&&ask&&hasText?{include_card_text_layers:true}:{}),...((retainedComposer.noteResearch===true||retainedComposer.noteEditTarget)&&notesResponder&&ask&&hasText?{note_research:true}:{}),...(retainedComposer.noteEditTarget?{note_edit_target:retainedComposer.noteEditTarget}:{})};
+        : {...message,...(retainedComposer.reply?{reply_to_message_id:retainedComposer.reply.messageID}:{}),...(retainedComposer.reply?.spaceID?{reply_space_id:retainedComposer.reply.spaceID}:{}),...(retainedComposer.reply?.cardHandoff?{card_handoff:true}:{}),sources:copy(retainedComposer.references),...(frozen.conversationID&&!frozen.activateSettings?{conversation_id:frozen.conversationID,...(frozen.revision?{context_revision:frozen.revision}:{})}:{card_context:frozen.cardContext,...(frozen.revision?{context_revision:frozen.revision}:{})}),agent_id:recipient,request_ai:ask&&(hasText||retainedComposer.references.some(source=>source.purpose!=='attachment')||voiceAttachments.length>0),allow_reaction:ask&&(hasText||voiceAttachments.length>0),analyze_images:frozen.vision&&hasText,...(frozen.imageTools&&ask&&hasText?{image_tools:true}:{}),...(frozen.cardTextLayers&&ask&&hasText?{include_card_text_layers:true}:{}),...((retainedComposer.noteResearch===true||retainedComposer.noteEditTarget)&&notesResponder&&ask&&hasText?{note_research:true}:{}),...(retainedComposer.noteEditTarget?{note_edit_target:retainedComposer.noteEditTarget}:{})};
       if(body.request_ai&&retainedComposer.prepared.writingDraft?.trim()){
         if(retainedComposer.prepared.writingDraftInMessage)body.text=outgoingQuestion(retainedComposer,presentation(getIdentity()).lang);
         else body.writing_draft=retainedComposer.prepared.writingDraft;

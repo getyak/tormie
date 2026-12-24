@@ -44,6 +44,13 @@
 .account-conversation .voice-reply-time{flex:none;min-width:34px;text-align:end;font-size:12px;font-variant-numeric:tabular-nums;color:#66736b;white-space:nowrap}
 .account-conversation .voice-reply-status{flex-basis:100%;font-size:12px;line-height:1.4;color:#8c413b}
 .account-conversation .voice-reply-status[hidden]{display:none}
+.account-conversation .voice-reply-wave{position:relative}
+.account-conversation .voice-reply-wave::after{content:'';position:absolute;inset-block:2px;inset-inline-start:var(--preview,0%);width:2px;border-radius:2px;background:var(--action,#375a4b);opacity:0;pointer-events:none;transform:translateX(-1px)}
+.account-conversation .voice-reply-wave[style*="--preview"]::after{opacity:.55}
+.account-conversation .message.user>.chat-voice-replies{margin-top:8px;max-width:100%}
+.account-conversation .message.user>.chat-voice-replies:first-child{margin-top:0}
+.account-conversation .conversation-pending>.chat-voice-replies{margin-top:8px}
+.account-conversation .conversation-pending>.chat-voice-replies:first-child{margin-top:0}
 
 .account-conversation pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7f5;padding:12px;border-radius:8px}
 .account-conversation blockquote{border-inline-start:3px solid #e3e8e3;margin:8px 0;padding-inline-start:12px;white-space:pre-wrap;overflow-wrap:anywhere;color:#66736b}

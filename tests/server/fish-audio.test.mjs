@@ -197,3 +197,17 @@ test('a missing audio download is rejected without storing an asset',async t=>{
  await assert.rejects(f.routes.captureFishSpeech({user:f.owner,agent:'tormie',connection_id:connected.id,result}),error=>error.code==='connection_audio_unavailable');
  assert.equal(f.store.db.prepare('SELECT count(*) AS count FROM assets').get().count,0);
 });
+
+test('any connected MCP audio content block becomes an owned playable voice reply',async t=>{
+ const f=await fixture(t);const connected=await f.install();
+ const wav=Buffer.from('RIFFsynthetic-mcp-audio-block');
+ const voice=await f.routes.captureMcpSpeech({user:f.owner,agent:'tormie',connection_id:connected.id,tool:'speak',result:{content:[{type:'audio',data:wav.toString('base64'),mimeType:'audio/wav'}]}});
+ assert.ok(voice);
+ assert.equal(voice.mime_type,'audio/wav');
+ assert.equal(voice.size_bytes,wav.length);
+ assert.match(voice.filename,/^voice-reply-.*\.wav$/);
+ assert.equal(f.store.asset(f.owner,voice.asset_id).mime_type,'audio/wav');
+ assert.equal(await f.routes.captureMcpSpeech({user:f.owner,agent:'tormie',connection_id:connected.id,tool:'speak',result:{content:[{type:'audio',data:Buffer.from('not audio').toString('base64'),mimeType:'text/plain'}]}}),null);
+ assert.equal(await f.routes.captureMcpSpeech({user:f.owner,agent:'tormie',connection_id:connected.id,tool:'speak',result:{content:[{type:'audio',data:'***',mimeType:'audio/wav'}]}}),null);
+});
+
