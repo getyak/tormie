@@ -1,5 +1,6 @@
 import {mountCompanion,discussionClose,labelDiscussionClose} from './desktop-companion.mjs';
-import {presentation} from './interface-language.mjs';
+import {presentation,activeTranslator} from './interface-language.mjs';
+const say=(key,args)=>activeTranslator()(key,args);
 import { icon } from './desktop-icons.mjs';
 import { createWorkspaceReminders } from './workspace-reminders.mjs';
 import { createCardCitations } from './card-citations.mjs';
@@ -7,7 +8,7 @@ import { citationFromHref } from './card-citation-core.mjs';
 import { collectMessageCitationSources } from './insight-sources.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
 const fingerprint = value => value ? JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]) : '';
-const labels = {records:'Notes',conversation:'Conversations'};
+const labels = () => ({records:say('nav.notes'),conversation:say('desktop.conversations')});
 import {publicAsset,workspaceStyles as cssFiles} from './shell-styles.mjs';
 const panelStyles = {
   agent: ['agent-workspace.css'],
@@ -39,7 +40,7 @@ export function loadWorkspaceStyles(files=cssFiles,attribute='workspaceStyle') {
     if(fresh){link=document.createElement('link');link.rel='stylesheet';link.href=resource;link.dataset[attribute]=file;}
     const pending=new Promise((resolve,reject)=>{
       const finish=error=>{clearTimeout(timeout);link.removeEventListener('load',loaded);link.removeEventListener('error',failed);if(error){link.remove();reject(error);}else resolve();};
-      const failure=()=>new Error('The workspace appearance did not load. Try opening it again.');
+      const failure=()=>new Error(say('workspace.appearanceFailed'));
       const loaded=()=>finish(stylesComplete(link.sheet)?undefined:failure()),failed=()=>finish(failure());
       const timeout=setTimeout(failed,20000);link.addEventListener('load',loaded,{once:true});link.addEventListener('error',failed,{once:true});
     });
@@ -89,9 +90,9 @@ export function createDesktopWorkspace(options) {
   async function previousConversation(agent,host=inspectorRoot){
     if(!host)return;const expected=owner,identity=structuredClone(getIdentity()),mount=host.querySelector('.agent-workspace');
     historyAbort?.abort();const abort=new AbortController();historyAbort=abort;host.querySelector('[data-agent-history]')?.remove();
-    const history=document.createElement('section');history.dataset.agentHistory='';history.setAttribute('aria-label',agent.name+' previous conversation');
-    const back=document.createElement('button');back.type='button';back.textContent='Back to Agent space';back.onclick=()=>{abort.abort();history.remove();mount.hidden=false;mount.inert=false;mount.querySelector('[data-previous-conversation]')?.focus();};
-    const title=document.createElement('h2');title.textContent=agent.name+' · Previous conversation';const note=document.createElement('p');note.textContent='Earlier messages · read only';history.append(back,title,note);mount.hidden=true;mount.inert=true;host.append(history);back.focus();
+    const history=document.createElement('section');history.dataset.agentHistory='';history.setAttribute('aria-label',say('workspace.previousAria',{name:agent.name}));
+    const back=document.createElement('button');back.type='button';back.textContent=say('workspace.backAgentSpace');back.onclick=()=>{abort.abort();history.remove();mount.hidden=false;mount.inert=false;mount.querySelector('[data-previous-conversation]')?.focus();};
+    const title=document.createElement('h2');title.textContent=say('workspace.previousTitle',{name:agent.name});const note=document.createElement('p');note.textContent=say('workspace.readOnly');history.append(back,title,note);mount.hidden=true;mount.inert=true;host.append(history);back.focus();
     const valid=()=>host.isConnected&&expected===owner&&expected===fingerprint(getIdentity())&&!abort.signal.aborted;
     const call=(path,options={})=>request(path,{...options,signal:options.signal?AbortSignal.any([abort.signal,options.signal]):abort.signal,identity,expectedUserID:identity.userId,expectedOrigin:identity.origin,expectedGeneration:identity.generation});
     let historicalMessages=[],historicalRuns=[];
@@ -102,16 +103,16 @@ export function createDesktopWorkspace(options) {
       onOpenSource:source=>{if(valid())void open('records',{source:structuredClone(source)}).catch(showError);}
     });
     abort.signal.addEventListener('abort',()=>citations.dispose(),{once:true});
-    try{const result=await call('/agents/'+encodeURIComponent(agent.id)+'/conversation');if(!valid())return;const id=result.conversation?.id;if(!/^[0-9a-f-]{36}$/i.test(id||''))throw new Error('Previous conversation is unavailable.');
+    try{const result=await call('/agents/'+encodeURIComponent(agent.id)+'/conversation');if(!valid())return;const id=result.conversation?.id;if(!/^[0-9a-f-]{36}$/i.test(id||''))throw new Error(say('workspace.previousUnavailable'));
       const {markdown}=await import('./workspace-markdown.mjs');
-      const load=async cursor=>{const data=await call('/messages?'+new URLSearchParams({conversation_id:id,limit:'50',...(cursor?{cursor}:{})}));if(!valid())return;if(data.conversation_id&&data.conversation_id!==id)throw new Error('A different conversation was returned.');citations.reset();historicalMessages=(data.messages||[]).filter(item=>['user','assistant'].includes(item.role));historicalRuns=data.runs||[];history.querySelector('[data-history-messages]')?.remove();const rows=document.createElement('div');rows.dataset.historyMessages='';
-        for(const message of historicalMessages){const row=document.createElement('article'),author=document.createElement('strong'),body=document.createElement('div');row.dataset.messageId=message.id;author.textContent=message.role==='assistant'?message.agent_name||agent.name:'You';body.innerHTML=markdown(String(message.text??message.content??''),{sources:sourcesFor(message)});row.append(author,body);
+      const load=async cursor=>{const data=await call('/messages?'+new URLSearchParams({conversation_id:id,limit:'50',...(cursor?{cursor}:{})}));if(!valid())return;if(data.conversation_id&&data.conversation_id!==id)throw new Error(say('workspace.conversationMismatch'));citations.reset();historicalMessages=(data.messages||[]).filter(item=>['user','assistant'].includes(item.role));historicalRuns=data.runs||[];history.querySelector('[data-history-messages]')?.remove();const rows=document.createElement('div');rows.dataset.historyMessages='';
+        for(const message of historicalMessages){const row=document.createElement('article'),author=document.createElement('strong'),body=document.createElement('div');row.dataset.messageId=message.id;author.textContent=message.role==='assistant'?message.agent_name||agent.name:say('ios.researchYou');body.innerHTML=markdown(String(message.text??message.content??''),{sources:sourcesFor(message)});row.append(author,body);
           const originals=citations.sourceTrigger(message.sources||message.references);
-          const memory=citations.sourceTrigger(message.memory_sources,{heading:'Memory evidence',label:'Memory evidence'});
+          const memory=citations.sourceTrigger(message.memory_sources,{heading:say('chat.memoryEvidence'),label:say('chat.memoryEvidence')});
           if(originals)row.append(originals);
           if(memory)row.append(memory);
-          rows.append(row);}if(!rows.children.length){const empty=document.createElement('p');empty.textContent='No earlier messages for this Agent.';rows.append(empty);}if(data.next_cursor){const earlier=document.createElement('button');earlier.type='button';earlier.textContent='Earlier messages';earlier.onclick=()=>void load(data.next_cursor).catch(error=>{note.textContent=error.message;});rows.append(earlier);}history.append(rows);};await load();
-    }catch(error){if(valid())note.textContent=error.message||'Previous conversation did not load.';}
+          rows.append(row);}if(!rows.children.length){const empty=document.createElement('p');empty.textContent=say('workspace.noEarlier');rows.append(empty);}if(data.next_cursor){const earlier=document.createElement('button');earlier.type='button';earlier.textContent=say('workspace.earlier');earlier.onclick=()=>void load(data.next_cursor).catch(error=>{note.textContent=error.message;});rows.append(earlier);}history.append(rows);};await load();
+    }catch(error){if(valid())note.textContent=error.message||say('workspace.previousFailed');}
   }
   const onAutomations=options.capturePreferences?automationAgent=>
     open('settings',{section:'capture',automationAgent}).catch(showError):undefined;
@@ -125,10 +126,10 @@ export function createDesktopWorkspace(options) {
     try{
     if(!inspector){
       const {createAgentWorkspace}=await import('./agent-workspace.mjs');if(!current())return;
-      inspectorRoot=document.createElement('aside');inspectorRoot.dataset.agentInspector='';inspectorRoot.setAttribute('aria-label',macAgentSettings?'Agent settings':'Agent space');
+      inspectorRoot=document.createElement('aside');inspectorRoot.dataset.agentInspector='';inspectorRoot.setAttribute('aria-label',macAgentSettings?say('chat.agentSettings'):say('chat.agentSpace'));
       if(macAgentSettings)inspectorRoot.classList.add('mac-agent-inspector');
-      const closeButton=document.createElement('button');closeButton.type='button';closeButton.className='agent-inspector-close';closeButton.textContent=macAgentSettings?'Back to Chat':'Close';
-      if(!returnToDiscussion&&!macAgentSettings)closeButton.setAttribute('aria-label','Close Agent space');closeButton.addEventListener('click',()=>void closeInspector());
+      const closeButton=document.createElement('button');closeButton.type='button';closeButton.className='agent-inspector-close';closeButton.textContent=macAgentSettings?say('agent.backToChat'):say('notes.close');
+      if(!returnToDiscussion&&!macAgentSettings)closeButton.setAttribute('aria-label',say('workspace.closeAgentSpace'));closeButton.addEventListener('click',()=>void closeInspector());
       const mount=document.createElement('section');
       if(returnToDiscussion){
         const header=document.createElement('header');
@@ -192,7 +193,7 @@ export function createDesktopWorkspace(options) {
 
   async function open(next,{resolveOpener,restoreOnClose,...detail}={}) {
     if(closed)return;
-    const identity=getIdentity();if(!identity)throw new Error('Sign in to open your shared workspace.');
+    const identity=getIdentity();if(!identity)throw new Error(say('workspace.signIn'));
     const expected=fingerprint(identity);
     const shortcut=next==='conversation'&&detail.shortcutAgent;
     if(shortcut)detail={daily:true,agentID:shortcut.id,agentName:shortcut.name,agentLocation:shortcut.location,rememberSelection:true};
@@ -201,7 +202,7 @@ export function createDesktopWorkspace(options) {
     let annotationSource=null;
     if(next==='annotation'){
       const selected=detail.source;
-      if(!selected || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selected.record_id) || !Number.isSafeInteger(selected.version) || selected.version<1 || typeof selected.quote!=='string')throw new Error('Choose an exact saved source for this annotation.');
+      if(!selected || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selected.record_id) || !Number.isSafeInteger(selected.version) || selected.version<1 || typeof selected.quote!=='string')throw new Error(say('workspace.exactSource'));
       annotationSource=Object.freeze({record_id:selected.record_id,version:selected.version,quote:selected.quote,purpose:'annotation'});
     }
     const available=typeof options.capabilities==='function'?options.capabilities():options.capabilities;
@@ -239,10 +240,10 @@ export function createDesktopWorkspace(options) {
       if(!resolveOpener)opener=detail.card?document.querySelector('[data-card-menu="'+CSS.escape(detail.card.record_id)+'"]')||document.activeElement:document.activeElement;
       owner=expected;
       dialog=document.createElement('dialog');dialog.className='desktop-workspace-dialog';dialog.dataset.workspaceNavigation=options.hostNavigation?'host':'local';
-      dialog.innerHTML='<header class="desktop-workspace-heading"><strong data-workspace-title>Tormie</strong><nav aria-label="Account workspace"></nav><button type="button" data-workspace-more hidden>More settings</button><button type="button" data-workspace-signout hidden>Sign out</button><button type="button" data-workspace-close aria-label="Close workspace">Close</button></header><main class="desktop-workspace-content"></main>';
+      dialog.innerHTML=`<header class="desktop-workspace-heading"><strong data-workspace-title>Tormie</strong><nav aria-label="${say('workspace.accountWorkspace')}"></nav><button type="button" data-workspace-more hidden>${say('workspace.moreSettings')}</button><button type="button" data-workspace-signout hidden>${say('prefs.signOut')}</button><button type="button" data-workspace-close aria-label="${say('workspace.closeWorkspace')}">${say('notes.close')}</button></header><main class="desktop-workspace-content"></main>`;
       content=dialog.querySelector('main');
       const nav=dialog.querySelector('nav');
-      for(const [value,label] of Object.entries(labels)){const button=document.createElement('button');button.type='button';button.dataset.workspacePage=value;button.textContent=label;button.addEventListener('click',()=>{if(value==='records' && options.onNotes)void close().then(committed=>committed&&options.onNotes()).catch(showError);else void open(value).catch(showError);});nav.append(button);}
+      for(const [value,label] of Object.entries(labels())){const button=document.createElement('button');button.type='button';button.dataset.workspacePage=value;button.textContent=label;button.addEventListener('click',()=>{if(value==='records' && options.onNotes)void close().then(committed=>committed&&options.onNotes()).catch(showError);else void open(value).catch(showError);});nav.append(button);}
       dialog.querySelector('[data-workspace-close]').addEventListener('click',()=>void close().catch(()=>{}));
       if(source==='macos')dialog.addEventListener('tormie-close-discussion',event=>{
         event.preventDefault();
@@ -324,13 +325,13 @@ export function createDesktopWorkspace(options) {
       label.textContent=writing?'Close main chat':asking?'Back to Notes':'Back to note';
       back.append(label);
     }else back.textContent=presentation(identity).t('settings.close');
-    back.setAttribute('aria-label',side?(writing?'Close main chat':asking?'Back to Notes':'Back to note'):presentation(identity).t('settings.closeWindow'));
+    back.setAttribute('aria-label',side?(writing?say('chat.closeMainChat'):asking?say('chat.backNotesResearch'):say('chat.backNote')):presentation(identity).t('settings.closeWindow'));
     if(notePane){
       const {t}=presentation(identity);
       labelDiscussionClose(back,t,paneMode);
     }else if(side)back.title=back.getAttribute('aria-label');
     else back.removeAttribute('title');
-    if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
+    if(owner!==expected){close();throw new Error(say('workspace.accountChanged'));}
     dialog.setAttribute('aria-busy','true');
     dialog.dataset.workspaceKind=next;
     const writerT=presentation(identity).t;
@@ -398,7 +399,7 @@ export function createDesktopWorkspace(options) {
       else if(next==='related'){module=await import('./related-notes.mjs');create=module.createRelatedNotes;}
       else if(next==='settings'){module=await import('./account-settings.mjs');create=module.createAccountSettings;}
       else if(next==='onboarding'){module=await import('./account-onboarding.mjs');create=module.createAccountOnboarding;}
-      else throw new Error('Choose an available workspace.');
+      else throw new Error(say('workspace.unavailable'));
       if(token!==generation||owner!==fingerprint(getIdentity()))return;
       const mount=document.createElement('section');content.replaceChildren(mount);
       if(next==='conversation')mount.className='workspace-conversation-panel';
