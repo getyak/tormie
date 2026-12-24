@@ -320,6 +320,8 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  captureVoice.canFinishNote=()=>ready&&current()&&!importedDraft&&!submission&&!saving&&!recovering&&!composing
   &&!text.trim()&&!(editor.read()||'').trim()&&!draftLocation&&!selectedTags.length&&!mediaState.pendingPaste;
  captureVoice.finishNote=submit;
+ captureVoice.onRecordingEnd=host.onRecordingEnd;
+ captureVoice.onRecordingCancel=host.onRecordingCancel;
  const media=createCaptureMedia({
   captureVoice,getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,
   readPastedImage:host.readPastedImage,draftKey:key+':media',

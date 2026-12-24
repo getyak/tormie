@@ -269,3 +269,91 @@
 #mac-shortcut-capture .capture-audio-draft .capture-media-transcript { max-height: clamp(2lh, 100dvh - 230px, 10lh); }
 #mac-shortcut-capture:has(.capture-voice-slot[data-active]) .capture-media-tools { flex-wrap: nowrap; }
 #mac-shortcut-capture .capture-recording-panel button:focus-visible { outline-offset: -3px; }
+
+/* The passive voice panel uses the regular recorder's clock, meter and actions. */
+#mac-shortcut-capture[data-floating-voice] {
+  overflow: hidden;
+  outline: none;
+  padding: 0;
+  justify-content: center;
+  align-items: center;
+}
+#mac-shortcut-capture[data-floating-voice] .keyboard-capture-editor {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  overflow: hidden;
+}
+#mac-shortcut-capture[data-floating-voice] .capture-voice-slot[data-active] .capture-recording-panel {
+  position: fixed;
+  inset: auto 10px 9px;
+  width: auto;
+  height: 42px;
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+}
+#mac-shortcut-capture[data-floating-voice] :is(.capture-stop-hint,.keyboard-capture-status),
+#mac-shortcut-capture[data-floating-voice]:has(.capture-voice-slot[data-active]) .floating-progress { display: none; }
+#mac-shortcut-capture .floating-progress { color: var(--quick-muted); font-size: 13px; }
+#mac-shortcut-capture[data-floating-text] .capture-save::after { content: ' ↵'; }
+
+/* A caption sits on the free side of the recording controls. Only the
+   transcript scrolls, independently from the mic, pause and finish targets. */
+#mac-shortcut-capture[data-floating-voice="below"] .capture-voice-slot[data-active] .capture-recording-panel {
+  inset: 9px 10px auto;
+}
+#mac-shortcut-capture .floating-audio-only { display: none; }
+#mac-shortcut-capture[data-floating-voice]:has(.capture-voice-slot[data-state="recording"]) .capture-live-words[hidden] + .floating-audio-only {
+  display: block;
+}
+:root #mac-shortcut-capture[data-floating-voice] .capture :is(.capture-live-words,.floating-audio-only) {
+  position: fixed;
+  inset: auto 0 60px;
+  visibility: visible;
+  margin: 0;
+  padding: 13px 17px 1px;
+  max-height: 180px;
+  box-sizing: border-box;
+  overflow: auto;
+  color: var(--quick-muted);
+  font: 13px/20px system-ui;
+  animation: none;
+}
+:root #mac-shortcut-capture[data-floating-voice="below"] .capture :is(.capture-live-words,.floating-audio-only) {
+  inset: 60px 0 auto;
+  padding-block: 1px 13px;
+}
+:root #mac-shortcut-capture[data-floating-voice] .capture .capture-live-words[data-preparing] { display: none; }
+:root #mac-shortcut-capture[data-floating-voice] .capture .capture-speech-heading {
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  min-height: 16px;
+  margin: 0 0 4px;
+  font-size: 11px;
+}
+#mac-shortcut-capture[data-floating-voice] .capture-speech-heading [role=status] { color: var(--quick-muted); }
+#mac-shortcut-capture[data-floating-voice] .capture-speech-heading [role=status]::before { content: none; }
+#mac-shortcut-capture[data-floating-voice] .capture-speech-notice:empty { display: none; }
+#mac-shortcut-capture[data-floating-voice] .capture-speech-retry { color: var(--quick-ink); background: var(--quick-hover); }
+#mac-shortcut-capture[data-floating-voice] .capture .capture-live-words .capture-speech-words {
+  /* Size the native window once per line, not every frame of the editor animation. */
+  height: auto !important;
+  min-height: 0;
+  max-height: 3lh;
+  font: 15px/22px -apple-system, system-ui, sans-serif;
+  color: var(--quick-ink);
+}
+#mac-shortcut-capture[data-floating-voice] .capture .capture-live-words .capture-speech-words[data-placeholder] {
+  color: var(--quick-muted);
+  font-size: 13px;
+}
+#mac-shortcut-capture[data-floating-voice] .capture-live-words:has([data-placeholder]) .capture-speech-heading:not(:has(button:not([hidden]))) {
+  display: none;
+}
+#mac-shortcut-capture[data-floating-voice] .floating-progress {
+  position: fixed;
+  bottom: 20px;
+  line-height: 20px;
+}
+#mac-shortcut-capture[data-floating-voice="below"] .floating-progress { top: 20px; bottom: auto; }

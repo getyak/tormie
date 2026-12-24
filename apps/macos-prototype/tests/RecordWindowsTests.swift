@@ -72,6 +72,7 @@ import WebKit
         if ProcessInfo.processInfo.environment["TORMIE_NATIVE_WINDOW_TEST"] == "1" {
             _ = NSApplication.shared
             NSApp.setActivationPolicy(.prohibited)
+            checkFloatingCapture()
             let handler = Handler()
             let main = WKWebView(frame: .zero)
             let manager = RecordWindows()
@@ -141,6 +142,73 @@ import WebKit
         print("Native WeChat clipboard matching, image bytes and path checks passed")
     }
 
+    static func checkFloatingCapture() {
+        let area = NSRect(x: -1512, y: 33, width: 1512, height: 890)
+        var anchor = CaptureAnchor()
+        let size = NSSize(width: 44, height: 106)
+        precondition(anchor.frame(size: size, in: area).maxX == -6)
+        anchor.place(NSRect(x: -1504, y: 750, width: 44, height: 106), on: 77, in: area)
+        precondition(anchor.x == 0 && anchor.display == 77)
+        let smaller = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let restored = anchor.frame(size: NSSize(width: 420, height: 250), in: smaller)
+        precondition(smaller.contains(restored) && restored.minX == 6)
+        let suite = "tormie-test-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let control = FloatingCapture(defaults: defaults)
+        let view = NSMenu(title: "View")
+        control.install(in: view)
+        let menu = view.items.first!.submenu!
+        func choose(_ title: String) {
+            menu.update()
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: title))
+        }
+        control.setAvailable(true)
+        precondition(control.panel == nil)
+        choose("Show Floating Capture")
+        let bar = control.panel!
+        precondition(bar.isVisible && !bar.canBecomeKey && !bar.hidesOnDeactivate)
+        precondition(bar.level == .floating && bar.collectionBehavior.contains(.canJoinAllSpaces))
+        precondition(bar.contentView!.subviews.count == 3)
+        if let dir = ProcessInfo.processInfo.environment["TORMIE_EDGE_EVIDENCE"] {
+            let content = bar.contentView!
+            let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds)!
+            content.cacheDisplay(in: content.bounds, to: rep)
+            try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir + "/bar.png"))
+        }
+        var actions = [MacShortcut]()
+        control.onCapture = { actions.append($0) }
+        for button in bar.contentView!.subviews.prefix(2) { (button as! NSButton).performClick(nil) }
+        precondition(actions == [.voice, .quick])
+        let first = bar.contentView!.subviews.first as! NSButton
+        let point = first.convert(NSPoint(x: 15, y: 15), to: nil)
+        func mouse(_ type: NSEvent.EventType, _ delta: CGFloat) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: NSPoint(x: point.x + delta, y: point.y), modifierFlags: [],
+                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: bar.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let before = bar.frame
+        NSApp.postEvent(mouse(.leftMouseUp, 0), atStart: true)
+        NSApp.postEvent(mouse(.leftMouseDragged, -90), atStart: true)
+        first.mouseDown(with: mouse(.leftMouseDown, 0))
+        precondition(bar.frame.midX < before.midX - 70 && actions.count == 2)
+        let dragged = bar.frame.midX
+        choose("Text Only")
+        precondition(bar.contentView!.subviews.count == 2)
+        choose("Hide Until Next Launch")
+        precondition(!bar.isVisible)
+        let relaunch = FloatingCapture(defaults: defaults)
+        relaunch.setAvailable(true)
+        precondition(relaunch.panel?.isVisible == true && relaunch.panel?.contentView?.subviews.first?.toolTip == "Quick Note")
+        precondition(relaunch.panel!.frame.midX == dragged)
+        relaunch.setAvailable(false)
+        precondition(relaunch.panel?.isVisible == false)
+        choose("Turn Off Floating Capture")
+        let disabled = FloatingCapture(defaults: defaults)
+        disabled.setAvailable(true)
+        precondition(disabled.panel == nil)
+    }
+
     static func bridgeChecks(origin: URL, target: RecordWindowTarget) {
         let delegate = AppDelegate()
         delegate.origin = origin
@@ -153,7 +221,9 @@ import WebKit
         delegate.window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         delegate.window.isReleasedWhenClosed = false
         delegate.window.delegate = delegate
-        delegate.window.contentView = delegate.webView
+        let host = NSView(frame: delegate.webView.frame)
+        host.addSubview(delegate.webView)
+        delegate.window.contentView = host
         delegate.webView.load(URLRequest(url: origin.appendingPathComponent("/")))
         let owner = delegate.recordWindowOwner
         let child = delegate.recordWindows.open(target, owner: owner, origin: origin, floating: true, mainWebView: delegate.webView, handler: delegate, navigationDelegate: delegate, uiDelegate: delegate)!
@@ -273,6 +343,37 @@ import WebKit
         delegate.window.setFrameAutosaveName("")
         NSWindow.removeFrame(usingName: autosave)
         print("Floating writer placement, pin control, ownership and frame restoration passed")
+
+        delegate.buildMenu()
+        let viewMenu = NSApp.mainMenu!.items.compactMap { $0.submenu }.first { $0.title == "View" }!
+        let menu = viewMenu.items.compactMap { $0.submenu }.first { $0.title == "Floating Capture" }!
+        post(delegate.webView, "keyboardShortcuts", extra: ",operation:'ready'", id: "edge-ready")
+        wait { (javascript(delegate.webView, "window.results.some(r=>r.id==='edge-ready')") as? Bool) == true }
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Voice and Text"))
+        let bar = NSApp.windows.first { $0.isVisible && $0.title == "Floating Capture" }!
+        _ = javascript(delegate.webView, "addEventListener('tormie-open-shortcut-capture',e=>{if(e.detail.floating){window.edgeAction=e.detail.action;e.preventDefault()}})")
+        for (index, action) in ["voice","quick"].enumerated() {
+            (bar.contentView!.subviews[index] as! NSButton).performClick(nil)
+            wait { (javascript(delegate.webView, "window.edgeAction") as? String) == action }
+            precondition(!bar.isVisible && delegate.webView.window !== delegate.window)
+            if index == 0 {
+                precondition(delegate.webView.window!.styleMask.contains(.nonactivatingPanel))
+                precondition(delegate.webView.frame.size == NSSize(width: 306, height: 60))
+                let start = delegate.webView.window!.frame
+                post(delegate.webView, "keyboardShortcuts", extra: ",operation:'fitVoiceCaptions',height:91")
+                wait { delegate.webView.window?.frame.height == 151 }
+                let expanded = delegate.webView.window!.frame
+                precondition(expanded.minY == start.minY && expanded.width == start.width)
+                post(delegate.webView, "keyboardShortcuts", extra: ",operation:'fitVoiceCaptions',height:0")
+                wait { delegate.webView.window?.frame == start }
+                post(delegate.webView, "keyboardShortcuts", extra: ",operation:'reviewFloatingVoice'")
+                wait { delegate.webView.window?.styleMask.contains(.titled) == true }
+            }
+            post(delegate.webView, "keyboardShortcuts", extra: ",operation:'dismissCapture',saved:true")
+            wait { bar.isVisible && delegate.webView.superview === host }
+        }
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Turn Off Floating Capture"))
+        precondition(!bar.isVisible)
 
         if let phase = ProcessInfo.processInfo.environment["TORMIE_SIDEBAR_TEST"],
            let namespace = ProcessInfo.processInfo.environment["TORMIE_SESSION_NAMESPACE"], namespace.hasPrefix("sidebar-test-") {

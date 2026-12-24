@@ -113,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private static let sidebarToolbarItem = NSToolbarItem.Identifier("workspace.sidebar")
     private static let searchToolbarItem = NSToolbarItem.Identifier("workspace.search")
     private static let composeToolbarItem = NSToolbarItem.Identifier("workspace.compose")
+    private static let collapseToolbarItem = NSToolbarItem.Identifier("writer.collapse")
     private static let pinToolbarItem = NSToolbarItem.Identifier("writer.pin")
     private lazy var writingToolbar: NSToolbar = {
         let toolbar = NSToolbar(identifier: "TormieWriter")
@@ -157,11 +158,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }()
     private lazy var shortcuts = MacShortcuts(defaults: deviceDefaults)
     private var shortcutItems: [MacShortcut: NSMenuItem] = [:]
-    private var capturePanel: NSPanel?
+    private lazy var floatingCapture: FloatingCapture = {
+        let control = FloatingCapture(defaults: deviceDefaults)
+        control.onCapture = { [weak self] action in
+            guard let self, self.keyboardWorkspaceReady, self.recordWindowOwner.isReady,
+                  self.capturePanel == nil, !self.shortcuts.editing else { return }
+            self.showShortcutCapture(action, floating: true)
+        }
+        return control
+    }()
+    private enum FloatingSession { case text, voice, review }
+    private var floating: FloatingSession?
+    private var compactVoice: Bool { floating == .voice }
+    private var captionsBelow = false
+    private static let voiceControlsHeight: CGFloat = 60
+    private static let maxCaptionHeight: CGFloat = 180
+    private var capturePanel: NSPanel? {
+        didSet { updateFloatingCapture() }
+    }
+    private func updateFloatingCapture() {
+        floatingCapture.setAvailable(keyboardWorkspaceReady && capturePanel == nil && recordWindowOwner.isReady)
+    }
     private var captureHost: NSView?
     private var returnApp: NSRunningApplication?
     private var workspaceWasVisible = false
-    private var keyboardWorkspaceReady = false
+    private var keyboardWorkspaceReady = false { didSet { updateFloatingCapture() } }
 
     private var quickNoteActive = false
     private var writerReturn: (level: NSWindow.Level, behavior: NSWindow.CollectionBehavior, autosave: String)?
@@ -185,7 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             config.userContentController.addUserScript(WKUserScript(source: "window.tormieDeviceCaptions = true",
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
-        webView = WKWebView(frame: .zero, configuration: config)
+        webView = WorkspaceWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
@@ -239,7 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        if toolbar === writingToolbar { return [Self.sidebarToolbarItem, .flexibleSpace, Self.pinToolbarItem] }
+        if toolbar === writingToolbar { return [Self.sidebarToolbarItem, .flexibleSpace, Self.collapseToolbarItem, Self.pinToolbarItem] }
         return [Self.sidebarToolbarItem, .flexibleSpace, Self.searchToolbarItem, Self.composeToolbarItem]
     }
 
@@ -256,6 +277,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             (label, symbol, action) = ("Search Notes", "magnifyingglass", #selector(searchWorkspaceNotes))
         case Self.composeToolbarItem:
             (label, symbol, action) = ("New Note", "square.and.pencil", #selector(composeWorkspaceNote))
+        case Self.collapseToolbarItem:
+            (label, symbol, action) = ("Collapse to Floating Capture", "arrow.down.right.and.arrow.up.left", #selector(collapseToCapture))
         case Self.pinToolbarItem:
             (label, symbol, action) = ("Keep on top", "pin", #selector(toggleOnTop))
         default:
@@ -305,6 +328,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
 
+    @objc private func collapseToCapture() {
+        guard quickNoteActive, keyboardWorkspaceReady, capturePanel == nil, recordWindowOwner.isReady else { return }
+        guard webView.microphoneCaptureState == .none, webView.cameraCaptureState == .none else {
+            _ = windowShouldClose(window)
+            return
+        }
+        floatingCapture.show()
+        window.miniaturize(nil)
+    }
+
     @objc private func toggleWorkspaceSidebar() {
         guard NSApp.keyWindow === window, window.toolbar != nil else { return }
         if quickNoteActive { expandWorkspace(); return }
@@ -316,6 +349,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private func dispatchWorkspaceCommand(_ event: String) {
         guard NSApp.keyWindow === window, window.toolbar != nil else { return }
         webView.evaluateJavaScript("window.dispatchEvent(new Event('\(event)'))", completionHandler: nil)
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        guard floating == .text, let panel = capturePanel, panel.level != .floating,
+              panel.attachedSheet == nil, activePicker == nil else { return }
+        sendKeyboardEvent("tormie-close-shortcut-capture", detail: ["reason": "deactivate"])
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -361,6 +400,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let refreshNotes = viewMenu.addItem(withTitle: "Sync Notes", action: #selector(syncNotes), keyEquivalent: "")
         refreshNotes.target = self; refreshNotes.isEnabled = false
         refreshNotesMenuItem = refreshNotes
+        viewMenu.addItem(.separator())
+        floatingCapture.install(in: viewMenu)
         viewRoot.submenu = viewMenu; main.addItem(viewRoot)
         let windowRoot = NSMenuItem(); windowRoot.title = "Window"
         let windowMenu = NSMenu(title: "Window")
@@ -500,8 +541,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         sendKeyboardEvent("tormie-run-shortcut", detail: ["action": action.rawValue])
     }
 
-    private func showShortcutCapture(_ action: MacShortcut) {
+    private func showShortcutCapture(_ action: MacShortcut, floating: Bool = false) {
         if let capturePanel {
+            if compactVoice { capturePanel.orderFrontRegardless(); return }
             NSApp.activate(ignoringOtherApps: true)
             capturePanel.makeKeyAndOrderFront(nil)
             return
@@ -510,14 +552,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let front = NSWorkspace.shared.frontmostApplication
         returnApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
         workspaceWasVisible = window.isVisible && !window.isMiniaturized
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: action == .voice ? 270 : 214),
-                            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        self.floating = floating ? (action == .voice ? .voice : .text) : nil
+        captureHost = host
+        let panel = makeCapturePanel(action)
+        capturePanel = panel
+        webView.isHidden = true
+        webView.removeFromSuperview()
+        panel.contentView?.addSubview(webView)
+        webView.frame = panel.contentView?.bounds ?? .zero
+        window.orderOut(nil)
+        if floating { floatingCapture.position(panel) } else { panel.center() }
+        captionsBelow = compactVoice && (panel.screen?.visibleFrame.maxY ?? panel.frame.maxY) - panel.frame.maxY < Self.maxCaptionHeight
+        if compactVoice {
+            panel.orderFrontRegardless()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+        }
+        sendKeyboardEvent("tormie-open-shortcut-capture", detail: ["action": action.rawValue, "floating": floating, "captionsBelow": captionsBelow]) { [weak self, weak panel] accepted in
+            guard let self, let panel, self.capturePanel === panel else { return }
+            if !accepted {
+                self.dismissShortcutCapture()
+                if floating { NSSound.beep() }
+                return
+            }
+            self.webView.isHidden = false
+            if !self.compactVoice { panel.makeFirstResponder(self.webView) }
+        }
+    }
+
+    private func makeCapturePanel(_ action: MacShortcut) -> NSPanel {
+        let size = compactVoice ? NSSize(width: 306, height: Self.voiceControlsHeight) : NSSize(width: 420, height: action == .voice ? 270 : 214)
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
+                            styleMask: compactVoice ? [.borderless, .nonactivatingPanel] : [.titled, .closable, .resizable],
+                            backing: .buffered, defer: false)
         panel.title = action == .voice ? "Voice Note" : "Quick Note"
-        panel.contentMinSize = NSSize(width: 336, height: 178)
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.delegate = self
-        capturePanel = panel; captureHost = host
+        if floating == .voice || floating == .review {
+            panel.level = .floating
+            panel.collectionBehavior = Self.floatingBehavior
+        }
+        if floating != nil { panel.hidesOnDeactivate = false }
+        if compactVoice {
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.contentView?.wantsLayer = true
+            panel.contentView?.layer?.cornerRadius = 22
+            panel.contentView?.layer?.masksToBounds = true
+            return panel
+        }
+        panel.contentMinSize = NSSize(width: 336, height: 178)
         let accessory = NSTitlebarAccessoryViewController()
         accessory.layoutAttribute = .right
         let pin = NSButton(image: NSImage(systemSymbolName: "pin", accessibilityDescription: "Keep on top")!, target: self, action: #selector(toggleOnTop))
@@ -527,25 +614,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         accessory.view = pin
         panel.addTitlebarAccessoryViewController(accessory)
         shortcutPin = pin
-        webView.isHidden = true
+        if panel.level == .floating {
+            pin.toolTip = "Stop keeping on top"
+            pin.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: pin.toolTip)
+        }
+        return panel
+    }
+
+    // Grow away from the controls, so a new line never moves Finish under the pointer.
+    private func fitVoiceCaptions(_ height: Double) {
+        guard compactVoice, let panel = capturePanel, height.isFinite, height >= 0 else { return }
+        var frame = panel.frame
+        let target = Self.voiceControlsHeight + min(Self.maxCaptionHeight, ceil(height))
+        guard frame.height != target else { return }
+        if captionsBelow { frame.origin.y = frame.maxY - target }
+        frame.size.height = target
+        panel.setFrame(frame, display: true)
+    }
+
+    // Keep the same mounted draft when permission, recovery or saving needs attention.
+    private func expandVoiceCapture() {
+        guard compactVoice, let previous = capturePanel else { return }
+        floating = .review
+        let panel = makeCapturePanel(.voice)
+        capturePanel = panel
         webView.removeFromSuperview()
         panel.contentView?.addSubview(webView)
         webView.frame = panel.contentView?.bounds ?? .zero
-        window.orderOut(nil)
-        panel.center()
+        webView.isHidden = false
+        previous.delegate = nil
+        previous.orderOut(nil)
+        floatingCapture.position(panel)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
-        sendKeyboardEvent("tormie-open-shortcut-capture", detail: ["action": action.rawValue]) { [weak self, weak panel] accepted in
-            guard let self, let panel, self.capturePanel === panel else { return }
-            if !accepted { self.dismissShortcutCapture(); return }
-            self.webView.isHidden = false
-            panel.makeFirstResponder(self.webView)
-        }
+        panel.makeFirstResponder(webView)
     }
 
     private func dismissShortcutCapture() {
         guard let panel = capturePanel, let host = captureHost else { return }
         let front = returnApp
+        let passive = compactVoice
+        let keepCollapsed = floating != nil && !workspaceWasVisible
+        floating = nil
         capturePanel = nil; captureHost = nil; returnApp = nil; shortcutPin = nil
         refreshWorkspaceToolbar()
         webView.removeFromSuperview()
@@ -554,13 +664,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         webView.isHidden = false
         panel.orderOut(nil)
         panel.delegate = nil
-        if let front, !front.isTerminated {
+        if passive && (front != nil || !NSApp.isActive || keepCollapsed) {
+            if workspaceWasVisible { window.orderBack(nil) }
+        } else if let front, !front.isTerminated {
             if workspaceWasVisible { window.orderBack(nil) }
             if NSApp.isActive { front.activate(options: []) }
-        } else {
+        } else if NSApp.isActive && !keepCollapsed {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(webView)
+        } else if workspaceWasVisible {
+            window.orderBack(nil)
         }
     }
 
@@ -600,7 +714,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         guard let window, capturePanel == nil, !window.isVisible || window.isMiniaturized else { return true }
         if window.isMiniaturized {
-            guard !sender.windows.contains(where: { $0.isVisible && !$0.isMiniaturized }) else { return true }
+            guard !sender.windows.contains(where: { $0 !== floatingCapture.panel && $0.isVisible && !$0.isMiniaturized }) else { return true }
             window.deminiaturize(nil)
         }
         window.makeKeyAndOrderFront(nil)
@@ -661,7 +775,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     @objc func toggleOnTop() {
         guard let panel = capturePanel else { setWindowMode("pin", focus: false); return }
         let pinned = panel.level != .floating
-        panel.hidesOnDeactivate = !pinned
+        panel.hidesOnDeactivate = !pinned && floating == nil
         panel.level = pinned ? .floating : .normal
         panel.collectionBehavior = pinned ? Self.floatingBehavior : [.moveToActiveSpace, .fullScreenAuxiliary]
         let label = pinned ? "Stop keeping on top" : "Keep on top"
@@ -1156,8 +1270,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                    let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
                     NSWorkspace.shared.open(settings)
                 }
+            case "fitVoiceCaptions":
+                if let height = body["height"] as? Double { fitVoiceCaptions(height) }
+                respond(["ok": true])
+                return
+            case "reviewFloatingVoice":
+                expandVoiceCapture()
             case "dismissCapture":
+                let notify = floating != nil && body["saved"] as? Bool == true
                 dismissShortcutCapture()
+                if notify { floatingCapture.confirmSave() }
             case "reset":
                 if NSApp.isActive { shortcuts.reset() }
             case "update":
