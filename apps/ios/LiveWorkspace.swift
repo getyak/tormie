@@ -2095,6 +2095,16 @@ struct LiveConversation: View {
       },
       onSelect: { beginSelection(message) }, onReact: { beforeOriginalPresentation(); reacting = message })
     case .pending(let message):
+    pendingRow(message, proxy: proxy)
+    case .replying: EmptyView()
+    }
+    }
+    }
+    }
+    }
+    }
+  }
+  @ViewBuilder private func pendingRow(_ message: QueuedMessage, proxy: ScrollViewProxy) -> some View {
     ChatMessageSurface(fromUser: true) {
       ChatSentText(text: message.displayText, onOpenQuote: { openQuote($0, proxy: proxy) })
       ForEach(message.attachments ?? []) { media in
@@ -2106,27 +2116,24 @@ struct LiveConversation: View {
         }.padding(10).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
       }
       ForEach(message.sources) { ref in
-        Button {
-          beforeOriginalPresentation()
-          source = SourcePresentation(reference: ref,
-            originID: "pending:" + message.id.uuidString + ":" + ref.contextKey)
-        } label: {
-          ReferencePreviewContent(store: store, reference: ref)
-            .padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 13))
-        }.buttonStyle(TormiePressStyle())
-          .matchedTransitionSource(
-            id: "pending:" + message.id.uuidString + ":" + ref.contextKey, in: sourceZoom)
-          .accessibilityLabel(language.text(.iosLiveOpenPendingSource).replacingOccurrences(of: "{version}", with: String(ref.version)) + " " + ref.quote)
+        pendingSourceButton(ref, message: message)
       }
       PendingChatStatus(store: store, message: message)
     }
-    case .replying: EmptyView()
+  }
+  private func pendingSourceButton(_ ref: SourceReference, message: QueuedMessage) -> some View {
+    let originID = "pending:" + message.id.uuidString + ":" + ref.contextKey
+    let label = language.text(.iosLiveOpenPendingSource).replacingOccurrences(of: "{version}", with: String(ref.version)) + " " + ref.quote
+    return Button {
+      beforeOriginalPresentation()
+      source = SourcePresentation(reference: ref, originID: originID)
+    } label: {
+      ReferencePreviewContent(store: store, reference: ref)
+        .padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 13))
     }
-    }
-    }
-    }
-    }
-    }
+    .buttonStyle(TormiePressStyle())
+    .matchedTransitionSource(id: originID, in: sourceZoom)
+    .accessibilityLabel(label)
   }
   private func conversationList(_ proxy: ScrollViewProxy, displayRows: [ChatTimelineRow], replyOwner: WorkspaceIdentity?, timeGroups: [String: Date]) -> some View {
     let tools = ChatTimeline.toolActivity(rows: displayRows, runs: store.conversationToolRuns)

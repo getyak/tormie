@@ -272,6 +272,24 @@ struct ChatAudioPlayer: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   private var key: String { (owner?.storageKey ?? "local") + "|" + (asset?.id ?? localURL?.path ?? "") }
   var body: some View {
+    content
+      .task(id: key) { await playback.prepare(localURL: localURL, durationHint: durationHint) }
+      .task(id: key + String(waveformsEnabled) + String(phase == .active)) {
+        if phase == .active { await loadWaveform() }
+      }
+      .onAppear { playback.language = language }
+      .onChange(of: language) { _, next in playback.language = next }
+      .onChange(of: key) { _, _ in showDetail(nil); playback.release() }
+      .onChange(of: playback.position) { _, _ in playback.checkFailure() }
+      .onReceive(NotificationCenter.default.publisher(for: .tormiePauseChatAudio)) { playback.pauseOther($0) }
+      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in playback.stop() }
+      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notice in
+        if (notice.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { playback.stop() }
+      }
+      .onChange(of: phase) { _, next in if next != .active { showDetail(nil); playback.stop() } }
+      .onDisappear { showDetail(nil); playback.release() }
+  }
+  private var content: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: note ? 4 : (compact ? 8 : 12)) {
         Button { playback.toggle(localURL: localURL, client: client, asset: asset, owner: owner, streaming: waveformsEnabled) } label: {
@@ -350,25 +368,11 @@ struct ChatAudioPlayer: View {
           .font(.caption).foregroundStyle(.secondary)
       }
       if let error = playback.error { Text(error).font(.caption).foregroundStyle(.secondary) }
-    }.padding(.horizontal, style == .compact ? 4 : 0)
-      .frame(minHeight: compact ? 44 : 58)
-      .background(style == .compact ? liveVoiceTint.opacity(0.055) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
-      .accessibilityElement(children: .contain)
-      .task(id: key) { await playback.prepare(localURL: localURL, durationHint: durationHint) }
-      .task(id: key + String(waveformsEnabled) + String(phase == .active)) {
-        if phase == .active { await loadWaveform() }
-      }
-      .onAppear { playback.language = language }
-      .onChange(of: language) { _, next in playback.language = next }
-      .onChange(of: key) { _, _ in showDetail(nil); playback.release() }
-      .onChange(of: playback.position) { _, _ in playback.checkFailure() }
-      .onReceive(NotificationCenter.default.publisher(for: .tormiePauseChatAudio)) { playback.pauseOther($0) }
-      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in playback.stop() }
-      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notice in
-        if (notice.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { playback.stop() }
-      }
-      .onChange(of: phase) { _, next in if next != .active { showDetail(nil); playback.stop() } }
-      .onDisappear { showDetail(nil); playback.release() }
+    }
+    .padding(.horizontal, style == .compact ? 4 : 0)
+    .frame(minHeight: compact ? 44 : 58)
+    .background(style == .compact ? liveVoiceTint.opacity(0.055) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
+    .accessibilityElement(children: .contain)
   }
   private func showDetail(_ window: VoiceDetailWindow?) {
     detail = window
