@@ -27,6 +27,7 @@ import { pageTools } from '../packages/knowledge/page-tools.mjs';
 import { LIBRARY_CONNECTION_ID, libraryRecallInput, libraryToolDefinitions } from '../packages/knowledge/library-tools.mjs';
 import { RunWorkspaceTools, scheduledWorkspaceTool, workspaceTool } from './run-workspace-tools.mjs';
 import { activeAgentRoomToolActor } from './agentroom-credentials.mjs';
+import { fishSpeech } from './fish-audio.mjs';
 
 const stamp = () => new Date().toISOString();
 const activeToolSession = (service, user, hash) => typeof hash === 'string' && !!service.store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?").get(hash, user, stamp());
@@ -1579,10 +1580,12 @@ export class RunTools {
         this.service.timings.get(this.row.id)?.first(request.tool==='tormie_notes_read'?'research_read':'research_candidates');
       if(this.input.proactive && request.status==='complete' && (request.tool==='tormie_notes_read'||inlineSearch))
         this.service.store.proactive.registerRead(this.row.user_id,this.input,result,inlineSearch);
+      let capturedVoice=false;
       if(!firstParty && request.status==='complete' && ['text_to_speech','get_speech'].includes(request.tool) && this.service.connections.captureFishSpeech){
         try{
           const voice=await this.service.connections.captureFishSpeech({user:this.row.user_id,agent:this.input.agent_id||'tormie',connection_id:request.connection_id,result});
           if(voice){
+            capturedVoice=true;
             const existing=Array.isArray(this.input.voice_replies)?this.input.voice_replies:[];
             this.input.voice_replies=[...existing,voice].slice(-4);
             delete this.input.voice_reply_error;
@@ -1594,6 +1597,10 @@ export class RunTools {
         }
       }
       const turn=quotedResult(request);
+      if(capturedVoice){
+        const speech=fishSpeech(result);
+        if(speech?.audio_url)turn.content=turn.content.split(speech.audio_url).join('attached to this voice reply');
+      }
       if(['create','write','edit'].includes(this.input.page_access) && request.connection_id===CARD_CONNECTION_ID &&
         (request.tool==='tormie_notes_read'||inlineSearch) && request.status==='complete'){
         turn.content=JSON.stringify({...JSON.parse(turn.content),read_note_counts:readNoteCounts(this.state.requests)});

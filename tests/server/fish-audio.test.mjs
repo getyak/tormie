@@ -145,6 +145,7 @@ test('generated Fish Audio speech becomes an owned asset and appears on the assi
  assert.equal(readFileSync(asset.path).equals(audio),true);
  assert.equal(existsSync(asset.path),true);
  assert.equal(JSON.stringify(runtime.input.voice_replies).includes('cdn.fish.audio'),false);
+ assert.equal(JSON.stringify(runtime.state.turns).includes('cdn.fish.audio'),false);
  // The completed run projects the saved voice reply onto the assistant message.
  const assistant=f.store.transaction(()=>f.store.insertAssistantResult(f.owner,{conversation_id:message.conversation_id,text:'Here is your voice reply.',agent_id:'tormie',agent_name:'Tormie'},id=>{
   f.store.db.prepare("UPDATE runs SET status='complete',lease=NULL,message_id=?,input=? WHERE id=?").run(id,JSON.stringify(runtime.input),job.id);
