@@ -2633,6 +2633,11 @@ test('a committed timeline receipt replaces a partial immediately without reques
   assert.equal(await updates.count(),2);
   assert.ok(await updates.first().isVisible());
   assert.ok(await updates.last().evaluate(p=>p.getBoundingClientRect().right<=innerWidth));
+  // Live progress speaks in the same reply bubble as the answer, not a quote rule.
+  const live=await updates.first().evaluate(p=>{const s=getComputedStyle(p),reply=getComputedStyle(document.querySelector('.chat-turn-status .message.partial-reply > .message-body'));return {rule:s.borderLeftWidth,radius:s.borderRadius,replyRadius:reply.borderRadius,fill:s.backgroundColor,replyFill:reply.backgroundColor};});
+  assert.equal(live.rule,'0px');
+  assert.equal(live.radius,live.replyRadius);
+  assert.equal(live.fill,live.replyFill);
   if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'progress-live.png')});
   await page.evaluate(()=>releaseReceipt());
   await page.getByText('Canonical reply',{exact:true}).waitFor();
