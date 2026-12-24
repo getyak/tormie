@@ -89,11 +89,15 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
     data:{email:user.email,password:'synthetic'}});
   assert.equal(login.status(),200);
   assert.equal((await status()).userId,user.id);
+  await page.exposeFunction('fitVoiceCaptions',height=>page.setViewportSize({width:306,height:60+height}));
   await page.addInitScript(()=>{
     window.tormieDeviceCaptions = true;
     window.dictationCalls = [];
+    window.captureResults = [];
     window.webkit = {messageHandlers:{tormie:{postMessage(message) {
       const detail = {id:message.id,ok:true};
+      if(message.operation==='fitVoiceCaptions')void window.fitVoiceCaptions(message.height);
+      if(message.operation==='dismissCapture')window.captureResults.push(message.saved);
       if (message.kind === 'deviceCaptions') {
         window.dictationCalls.push(message.operation);
         if (message.operation === 'audio') detail.text = 'Synthetic local';
@@ -367,4 +371,87 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
   assert.equal(saved.text,longSpeech);
   assert.equal(saved.assets.length,1);
   assert.equal(saved.version,1);
+
+  // Recover the earlier shortcut audio first. The bar must never append a new
+  // recording to a retained take or commit it by accident.
+  const floating=(below=false)=>page.evaluate(captionsBelow=>dispatchEvent(new CustomEvent('tormie-open-shortcut-capture',
+    {detail:{action:'voice',floating:true,captionsBelow},cancelable:true})),below);
+  await floating();
+  await quick.locator('.capture-audio-draft').waitFor();
+  assert.equal(await quick.getAttribute('data-floating-voice'),null);
+  await quick.getByRole('button',{name:'Remove audio'}).click();
+  await page.evaluate(()=>dispatchEvent(new Event('tormie-close-shortcut-capture')));
+  await quick.waitFor({state:'detached'});
+  await page.setViewportSize({width:306,height:60});
+  // If cloud transcription is disabled the user sees why, and can
+  // choose local dictation without moving to the full editor.
+  await page.route('**/api/shared/privacy',route=>route.fulfill({json:{user_id:user.id,voice_transcription:false}}),{times:1});
+  const beforeLocal=streams.length;
+  await floating();
+  await quick.getByText('Enable transcription in Settings → Privacy.').waitFor({timeout:5000});
+  const localChoice=quick.getByRole('button',{name:'On this Mac'});
+  await page.waitForFunction(()=>{const box=document.querySelector('[data-floating-voice] .capture-live-words').getBoundingClientRect();return box.top>=0&&box.height===innerHeight-60;});
+  assert.ok(await localChoice.isVisible());
+  if(process.env.TORMIE_VOICE_EVIDENCE)await page.screenshot({path:join(process.env.TORMIE_VOICE_EVIDENCE,'floating-local.png')});
+  await localChoice.click();
+  await quick.locator('.capture-speech-words').filter({hasText:'Synthetic local'}).waitFor({timeout:5000});
+  await quick.getByRole('button',{name:'Cancel recording'}).click();
+  await quick.waitFor({state:'detached',timeout:5000});
+  assert.equal(streams.length,beforeLocal);
+  await page.setViewportSize({width:306,height:60});
+  const extended=longSpeech;
+  longSpeech='傍晚去 河边散步，刚好赶上退潮。';
+  const strip=quick.locator('.capture-recording-panel:visible');
+  const subtitles=quick.locator('.capture-speech-words:not([data-placeholder])');
+  const checkStrip=async below=>{
+    await page.waitForFunction(below=>{
+      const dialog=document.querySelector('[data-floating-voice]');
+      const words=dialog?.querySelector('.capture-speech-words:not([data-placeholder])');
+      if(!words?.innerText.includes('去河边')||getComputedStyle(words).visibility!=='visible')return false;
+      const rect=words.getBoundingClientRect(), panel=dialog.querySelector('.capture-recording-panel').getBoundingClientRect();
+      const box=words.parentElement.getBoundingClientRect();
+      return rect.height>0&&rect.top>=0&&rect.bottom<=innerHeight&&rect.left>=16&&rect.right<=innerWidth-16&&
+        box.top>=0&&box.bottom<=innerHeight&&box.height===innerHeight-60&&
+        document.elementFromPoint(rect.left+5,rect.top+6)===words&&
+        (below?rect.top>=panel.bottom&&panel.top===9:rect.bottom<=panel.top&&panel.bottom===innerHeight-9);
+    },below,{timeout:5000});
+    for(const label of ['Cancel recording','Pause recording','Finish recording']){
+      const rect=await strip.getByRole('button',{name:label}).boundingBox();
+      assert.ok(rect&&rect.y>=0&&rect.x>=0&&rect.y+rect.height<=page.viewportSize().height&&rect.x+rect.width<=306,label+JSON.stringify(rect));
+    }
+  };
+  await floating();
+  await checkStrip(false);
+  if(process.env.TORMIE_VOICE_EVIDENCE)await page.screenshot({path:join(process.env.TORMIE_VOICE_EVIDENCE,'floating.png')});
+  const short=page.viewportSize().height;
+  longSpeech=extended;
+  await page.waitForFunction(()=>document.querySelector('[data-floating-voice] .capture-speech-words')?.innerText.includes('最后一句'));
+  await page.waitForFunction(()=>document.querySelector('[data-floating-voice] .capture-speech-words')?.clientHeight===66);
+  await checkStrip(false);
+  await page.waitForFunction(()=>{const w=document.querySelector('[data-floating-voice] .capture-speech-words');return w.scrollTop>0&&w.scrollHeight-w.clientHeight-w.scrollTop<2;});
+  assert.ok(page.viewportSize().height>short&&page.viewportSize().height<=180);
+  if(process.env.TORMIE_VOICE_EVIDENCE)await page.screenshot({path:join(process.env.TORMIE_VOICE_EVIDENCE,'floating-long.png')});
+  await subtitles.evaluate(w=>{w.scrollTop=0;});
+  await strip.getByRole('button',{name:'Pause recording'}).click();
+  await quick.locator('[data-paused] .capture-speech-words').waitFor();
+  assert.equal(await subtitles.evaluate(w=>w.scrollTop),0);
+  await strip.getByRole('button',{name:'Cancel recording'}).click();
+  await quick.waitFor({state:'detached',timeout:5000});
+  await page.setViewportSize({width:306,height:60});
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+  await floating(true);
+  await checkStrip(true);
+  await page.waitForFunction(()=>{const w=document.querySelector('[data-floating-voice] .capture-speech-words');return w.scrollHeight-w.clientHeight-w.scrollTop<2;});
+  if(process.env.TORMIE_VOICE_EVIDENCE)await page.screenshot({path:join(process.env.TORMIE_VOICE_EVIDENCE,'floating-below.png')});
+  await strip.getByRole('button',{name:'Finish recording'}).click();
+  await quick.waitFor({state:'detached',timeout:6000});
+  assert.deepEqual(await page.evaluate(()=>window.captureResults.slice(-2)),[false,true]);
+  await page.evaluate(()=>{navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Synthetic denial','NotAllowedError');};});
+  await floating();
+  await quick.locator('.capture-voice-slot[data-state="idle"]').waitFor({state:'attached'});
+  await page.waitForFunction(()=>!document.querySelector('[data-floating-voice]'));
+  await page.setViewportSize({width:420,height:270});
+  await quick.getByText(/denied|microphone access/i).first().waitFor({timeout:4000});
+  assert.equal(await page.evaluate(()=>window.captureResults.at(-1)),true);
+
 });
