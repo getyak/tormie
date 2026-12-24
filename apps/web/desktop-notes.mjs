@@ -6,7 +6,7 @@ import {imagePreviewURL,supportsImagePreview} from './api.mjs';
 import {writingAnchor} from './writing-editor.mjs';
 import {derivedRecordBody,noteCopyLength,readableNoteText,spokenParagraphs} from './record-text-layer.mjs';
 import {DesktopFeed,desktopScopeKey,isUnfilteredDesktopScope} from './desktop-feed.mjs';
-import {desktopCard,desktopMarkdown,desktopDiscussionButton,desktopInsightButton,desktopShareButton,standaloneNoteURL,desktopNoteLink} from './desktop-view.mjs';
+import {desktopCard,desktopMarkdown,desktopInsightButton,desktopShareButton,standaloneNoteURL,desktopNoteLink} from './desktop-view.mjs';
 import {createCardMenu} from './desktop-card-menu.mjs';
 import {createInlineCardEditor} from './desktop-inline-editor.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM,reconcileVoiceNode} from './voice-player.mjs';
@@ -856,13 +856,12 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    (note.pendingSync||pending?'<span class="record-sync">'+esc(syncLabel)+'</span>':'')+placeMarkup(note);
   const pendingEditAction=note.canCorrectVoice&&note.captureVoicePreview&&host.correctPendingVoice?
    '<button type="button" class="text-button" data-edit-pending-voice>'+esc(t('card.edit'))+'</button>':'';
-  // Opening a discussion never requests an Insight. Keep the sparkle separate.
-  const discussion=!note.pendingSync&&!note.pendingEdit&&host.capabilities?.()?.focused_card_discussions
-   ?desktopDiscussionButton(note.id,t('ios.discussNote')):'';
+  // The sparkle is the card's one discussion action. It requests an Insight
+  // only where exploration is available; otherwise it opens the discussion.
+  // Only an unread suggestion keeps it visible before the card is hovered.
   const unread=unreadWriting.has(note.id),explore=canExplore(note);
-  const insight=!discussion||unread||explore
-   ?desktopInsightButton(note.id,{unread,hint:unread?t('writing.unread'):explore?t('reflection.open'):undefined}):'';
-  const actions=outbox?pendingEditAction:discussion+insight+desktopShareButton(note.id)+
+  const insight=desktopInsightButton(note.id,{unread,hint:unread?t('writing.unread'):explore?t('reflection.open'):undefined});
+  const actions=outbox?pendingEditAction:insight+desktopShareButton(note.id)+
    `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="${esc(t('card.actions'))}" title="${esc(t('card.actions'))}">${icon('more',16)}</button>`;
   const pendingMedia=note.pendingAttachments?`<p>${esc(t(note.pendingAttachments===1?'notes.pendingAttachmentOne':'notes.pendingAttachmentOther',{count:note.pendingAttachments}))}</p>`:'';
   const attachments=editing?mediaMarkup(note,true)+voiceRecordMarkup(note,{matchLocalOriginals:true}):readingMediaMarkup(preview);
@@ -1374,7 +1373,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   void openFilters('');
   return true;
  };
- const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-open-discussion],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.openDiscussion||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-open-discussion'))return onDiscuss(source(note));if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))menu.open({anchor:button,record:{...note,macSheet:mac&&!!host.platformActions?.openRecordWindow,referenceDraft:host.capabilities?.()?.focused_card_discussions===true&&!!root.ownerDocument.querySelector('[data-chat-page] textarea[name=message]')?.value.trim(),pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canEditPlaces:!note.pendingSync&&!note.pendingEdit&&host.capabilities?.()?.note_places===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note),{explore:canExplore(note)});else onOriginal(source(note),button);};
+ const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))menu.open({anchor:button,record:{...note,macSheet:mac&&!!host.platformActions?.openRecordWindow,referenceDraft:host.capabilities?.()?.focused_card_discussions===true&&!!root.ownerDocument.querySelector('[data-chat-page] textarea[name=message]')?.value.trim(),pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canEditPlaces:!note.pendingSync&&!note.pendingEdit&&host.capabilities?.()?.note_places===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note),{explore:canExplore(note)});else onOriginal(source(note),button);};
 
  const referenceSwipeStart = '.card-record-header,.note-markdown > :is(p,h1,h2,h3,h4,h5,h6)';
  const swipeEvents = new AbortController();

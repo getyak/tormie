@@ -378,7 +378,7 @@ test('A citation shows a readable whole note or locates only the exact passage',
  }});
  await page.setViewportSize({width:1150,height:640});
  const card=page.locator('#saved-notes [data-record]').filter({hasText:'Synthetic walking notes'});
- await card.locator('[data-open-discussion]').press('Enter');
+ await composeOnCard(page,await card.getAttribute('data-record'));
  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
  const body=pane.locator('.discussion-source-card .note-card:not([data-record]) .discussion-source-text');
  const viewport=pane.locator('.discussion-inspection-body');
@@ -632,7 +632,7 @@ test('Mac account Chat passes both directory scopes through its signed-in bridge
 
 test('Mac Notes search opens from a note discussion without losing its draft',async t=>{
  const {page}=await fixture(t,webkit,{mac:true,needCapture:false});
- await page.getByRole('button',{name:'Discuss this note',exact:true}).first().press('Enter');
+ await composeOnCard(page,await page.locator('[data-record]').first().getAttribute('data-record'));
  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
  const message=pane.getByRole('textbox',{name:'Message',exact:true});
  await message.fill('A synthetic unsent reply');
@@ -733,7 +733,7 @@ test('Mac discussion sidebar separates Agent settings, source actions and discus
  const reload=panel.getByRole('button',{name:'Refresh'});
  await reload.click();
  await panel.getByText('No activity for this note version yet.').waitFor();
- await page.keyboard.press('Escape');
+ await panel.locator('> header button').first().click();
  assert.equal(await draft.inputValue(),'Synthetic unsent words');
  assert.equal(requests,0);
  assert.equal(await heading.evaluate(el=>el.offsetHeight<=54&&el.scrollWidth<=el.clientWidth),true);
@@ -750,7 +750,7 @@ test('Mac note discussion loads history while responder discovery is slow and op
  const slowContacts=new Promise(resolve=>{release=resolve;});
  t.after(()=>release());
  await page.route(/\/api\/shared\/(?:conversation-agents|agents)(?:\?|$)/,async route=>{await slowContacts;await route.continue();});
- await card.getByRole('button',{name:'Discuss this note',exact:true}).press('Enter');
+ await composeOnCard(page,recordID);
  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
  await pane.getByText('Synthetic saved discussion history',{exact:true}).waitFor({timeout:5000});
  const message=pane.getByRole('textbox',{name:'Message',exact:true});
@@ -1156,20 +1156,22 @@ for(const engine of [chromium,webkit]){
  test(`${engine.name()}: a note discussion keeps Notes selected and its editor mounted`,async t=>{
   const {page,capture}=await fixture(t,engine);await capture.fill('Synthetic note before card discussion');
   const card=page.locator('[data-record]').first();
-  const discussionButton=card.getByRole('button',{name:'Discuss this note',exact:true});
+  const id=await card.getAttribute('data-record');
+  assert.equal(await card.locator('[data-open-discussion]').count(),0,'the card has no separate discussion bubble');
+  const insight=card.locator('.record-insight');
   const share=card.getByRole('button',{name:'Share card',exact:true});
   const opacity=locator=>locator.evaluate(node=>getComputedStyle(node).opacity);
-  assert.equal((await discussionButton.innerText()).trim(),'');
+  assert.equal((await insight.innerText()).trim(),'');
   assert.equal((await share.innerText()).trim(),'');
   await page.mouse.move(0,0);
-  assert.deepEqual(await Promise.all([opacity(discussionButton),opacity(share)]),['1','0']);
+  assert.deepEqual(await Promise.all([opacity(insight),opacity(share)]),['0','0']);
   await card.hover();
-  assert.deepEqual(await Promise.all([opacity(discussionButton),opacity(share)]),['1','1']);
+  assert.deepEqual(await Promise.all([opacity(insight),opacity(share)]),['1','1']);
   await page.mouse.move(0,0);
   await page.keyboard.press('Tab');
-  await discussionButton.focus();
-  assert.deepEqual(await Promise.all([opacity(discussionButton),opacity(share)]),['1','1']);
-  await page.keyboard.press('Enter');
+  await insight.focus();
+  assert.deepEqual(await Promise.all([opacity(insight),opacity(share)]),['1','1']);
+  await composeOnCard(page,id);
   await page.getByRole('heading',{name:'Discuss note',exact:true}).waitFor();
   assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
   assert.equal(await page.locator('.records-pane').isVisible(),true);
@@ -1941,11 +1943,12 @@ for(const mac of [false,true])test((mac?'Mac':'Web')+' note shortcut opens silen
  const conversation_id=app.store.primaryConversation(user.id).id;
  app.store.insertMessage(user.id,{conversation_id,text:question},'user');
  app.store.insertMessage(user.id,{conversation_id,text:answer,agent_id:'tormie',agent_name:'Tormie'},'assistant');
- const button=page.locator('[data-open-discussion]').first();
- await button.click();
+ const noteID=await page.locator('[data-record]').first().getAttribute('data-record');
+ await composeOnCard(page,noteID);
  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
  const input=pane.locator('textarea[name=message]:enabled');
  await input.waitFor();
+ await page.waitForFunction(()=>document.querySelector('.card-discussion-pane textarea[name=message]')?.getAttribute('enterkeyhint')==='send');
  assert.equal(requests,0);
  assert.equal(await pane.locator('.message.user').count(),0);
  assert.equal(await input.getAttribute('enterkeyhint'),'send');
@@ -2064,8 +2067,8 @@ for(const mac of [false,true])test((mac?'Mac':'Web')+' card session restores his
  const {page}=await fixture(t,mac?webkit:chromium,{mac,provider,needCapture:false});
  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
  const input=pane.locator('textarea[name=message]:enabled');
- const button=page.locator('[data-open-discussion]').first();
- await button.click();
+ const noteID=await page.locator('[data-record]').first().getAttribute('data-record');
+ await composeOnCard(page,noteID);
  await input.fill('Draft before the first message');
  if(mac)await pane.locator('.discussion-close').click();
  else await pane.getByRole('button',{name:'Back to note',exact:true}).click();
@@ -2075,7 +2078,7 @@ for(const mac of [false,true])test((mac?'Mac':'Web')+' card session restores his
  const contextPath='**/conversations/card-context?*';
  await page.route(contextPath,async route=>{await delay;await route.continue().catch(()=>{});});
  try{
-  await button.click();
+  await composeOnCard(page,noteID);
   await input.waitFor({timeout:5000});
   assert.equal(await input.inputValue(),'Draft before the first message');
   assert.equal(calls,0);
@@ -2100,7 +2103,7 @@ for(const mac of [false,true])test((mac?'Mac':'Web')+' card session restores his
   await route.continue().catch(()=>{});
  });
  try{
-  await button.click();
+  await composeOnCard(page,noteID);
   await input.waitFor({timeout:5000});
   assert.equal(await input.inputValue(),'Keep this next draft');
   await pane.getByText('Synthetic local reply 1',{exact:true}).first().waitFor({timeout:3000});
@@ -2134,7 +2137,7 @@ for(const stale of [false,true])test('Web inline edit '+(stale?'rejects changes 
  const {page,app,user}=await fixture(t,chromium,{provider,needCapture:false,beforeNavigation:({app,user})=>{
   note=app.store.createRecord(user.id,{text:initial},randomUUID());
  }});
- await page.locator('[data-open-discussion="'+note.id+'"]').first().click();
+ await composeOnCard(page,note.id);
  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
  const input=pane.locator('textarea[name=message]:enabled');
  await input.fill('Append a Simplified Chinese version.');
