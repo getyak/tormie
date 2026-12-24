@@ -5593,6 +5593,35 @@ enum InterfaceMessage: CaseIterable {
   case captureprefBuiltIn
   case captureprefAccountAgent
   case captureprefThatAgentUnavailable
+  case chattoolFrom
+  case chattoolTo
+  case chattoolCc
+  case chattoolBcc
+  case chattoolSubject
+  case chattoolReplyThread
+  case chattoolInReplyTo
+  case chattoolNoAttachments
+  case chattoolExactEmail
+  case chattoolRequest
+  case chattoolExactArguments
+  case chattoolRawResult
+  case chattoolCheckService
+  case chattoolSaveNoteAllow
+  case chattoolSendEmail
+  case chattoolSendEmailOnce
+  case chattoolAllowRun
+  case chattoolThisAgent
+  case chattoolCancelSend
+  case chattoolDifferentRun
+  case chattoolSavedNoteFailed
+  case chattoolEmailPreviewUnavailable
+  case chattoolResultSources
+  case chattoolInspectSourceVersion
+  case chattoolResultUnconfirmed
+  case chattoolReviewEmail
+  case chattoolConnectedService
+  case chattoolSourceFailed
+  case chattoolExcerpt
 
   var values: [String] {
     switch self {
@@ -11189,6 +11218,35 @@ enum InterfaceMessage: CaseIterable {
     case .captureprefBuiltIn: return ["(Built-in)","（内置）","（內建）","（組み込み）"]
     case .captureprefAccountAgent: return ["Account Agent","账号 Agent","帳號 Agent","アカウント Agent"]
     case .captureprefThatAgentUnavailable: return ["That Agent is unavailable. Choose an available Agent or Save only.","该 Agent 不可用。请选择可用的 Agent 或仅保存。","該 Agent 無法使用。請選擇可用的 Agent 或僅儲存。","その Agent は利用できません。利用可能な Agent を選ぶか、保存のみを選択してください。"]
+    case .chattoolFrom: return ["From","发件人","寄件人","差出人"]
+    case .chattoolTo: return ["To","收件人","收件人","宛先"]
+    case .chattoolCc: return ["Cc","抄送","副本","Cc"]
+    case .chattoolBcc: return ["Bcc","密送","密件副本","Bcc"]
+    case .chattoolSubject: return ["Subject","主题","主旨","件名"]
+    case .chattoolReplyThread: return ["Reply thread","回复线程","回覆串","返信スレッド"]
+    case .chattoolInReplyTo: return ["In reply to","回复给","回覆給","返信先"]
+    case .chattoolNoAttachments: return ["No attachments","无附件","無附件","添付ファイルなし"]
+    case .chattoolExactEmail: return ["Exact email to send","即将发送的邮件内容","即將寄出的郵件內容","送信するメールの内容"]
+    case .chattoolRequest: return ["Request","请求","請求","リクエスト"]
+    case .chattoolExactArguments: return ["Exact arguments","确切参数","確切參數","正確な引数"]
+    case .chattoolRawResult: return ["Raw result","原始结果","原始結果","生の結果"]
+    case .chattoolCheckService: return ["Check the connected service before trying again.","重试前请检查已连接的服务。","重試前請檢查已連接的服務。","再試行する前に接続済みのサービスを確認してください。"]
+    case .chattoolSaveNoteAllow: return ["Save this note and allow this agent to create future notes","保存此笔记，并允许此 Agent 以后创建笔记","儲存此筆記，並允許此 Agent 以後建立筆記","このノートを保存し、この Agent が今後ノートを作成することを許可する"]
+    case .chattoolSendEmail: return ["Send email","发送邮件","傳送郵件","メールを送信"]
+    case .chattoolSendEmailOnce: return ["Send this exact email once. Changing its content requires a new review.","此邮件将按当前内容发送一次。修改内容需要重新审核。","此郵件將按目前內容寄送一次。修改內容需要重新審核。","このメールをこの内容のまま 1 回送信します。内容を変更するには再度確認が必要です。"]
+    case .chattoolAllowRun: return ["Allow {agent} to run this action on {service}?","允许 {agent} 在 {service} 上执行此操作？","允許 {agent} 在 {service} 上執行此操作？","{agent} が {service} でこの操作を実行することを許可しますか？"]
+    case .chattoolThisAgent: return ["this agent","此 Agent","此 Agent","このエージェント"]
+    case .chattoolCancelSend: return ["Cancel send","取消发送","取消寄送","送信をキャンセル"]
+    case .chattoolDifferentRun: return ["The service returned a different tool run. Refresh before deciding again.","服务返回了不同的工具运行记录。请刷新后再做决定。","服務傳回了不同的工具執行記錄。請重新整理後再做決定。","サービスが別のツール実行を返しました。再度判断する前に更新してください。"]
+    case .chattoolSavedNoteFailed: return ["The saved note did not open.","已保存的笔记未能打开。","已儲存的筆記未能開啟。","保存済みのノートを開けませんでした。"]
+    case .chattoolEmailPreviewUnavailable: return ["The email preview is unavailable. Refresh this request before sending.","邮件预览不可用。发送前请刷新此请求。","郵件預覽無法使用。寄送前請重新整理此請求。","メールのプレビューを表示できません。送信する前にこのリクエストを更新してください。"]
+    case .chattoolResultSources: return ["Tool result sources","工具结果来源","工具結果來源","ツール結果の出典"]
+    case .chattoolInspectSourceVersion: return ["Inspect source · version {version}","查看来源 · 版本 {version}","查看來源 · 版本 {version}","出典を確認 · バージョン {version}"]
+    case .chattoolResultUnconfirmed: return ["The service could not confirm this tool result.","服务无法确认此工具结果。","服務無法確認此工具結果。","サービスがこのツール結果を確認できませんでした。"]
+    case .chattoolReviewEmail: return ["Review email","审核邮件","審核郵件","メールを確認"]
+    case .chattoolConnectedService: return ["Connected service","已连接的服务","已連接的服務","接続済みのサービス"]
+    case .chattoolSourceFailed: return ["The source did not open.","来源未能打开。","來源未能開啟。","出典を開けませんでした。"]
+    case .chattoolExcerpt: return ["excerpt","摘录","摘錄","抜粋"]
     }
   }
 }

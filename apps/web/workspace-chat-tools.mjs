@@ -1,4 +1,5 @@
-import { translator } from './interface-language.mjs';
+import { translator, activeTranslator } from './interface-language.mjs';
+const say = (key, args) => activeTranslator()(key, args);
 import { webArguments } from './saved-permissions.mjs';
 import { icon } from './desktop-icons.mjs';
 import { agentNoteCard, mountNoteReview, validNote } from './agent-note-card.mjs';
@@ -19,7 +20,7 @@ export function emailReview(value) {
  if(value?.type!=='email'||typeof value.from!=='string'||!value.from||typeof value.subject!=='string'||typeof value.body!=='string'||!Array.isArray(value.to)||!value.to.length||!Array.isArray(value.attachments)||value.attachments.length)return null;
  if(['to','cc','bcc'].some(key=>(!Array.isArray(value[key])||value[key].some(item=>typeof item!=='string'))))return null;
  const row=(label,text)=>`<dt>${esc(label)}</dt><dd>${esc(text)}</dd>`;
- return `<section class="email-send-review" aria-label="Exact email to send"><dl>${row('From',value.from)}${row('To',value.to.join(', '))}${value.cc?.length?row('Cc',value.cc.join(', ')):''}${value.bcc?.length?row('Bcc',value.bcc.join(', ')):''}${row('Subject',value.subject)}${value.thread_id?row('Reply thread',value.thread_id):''}${value.in_reply_to?row('In reply to',value.in_reply_to):''}${value.references?row('References',value.references):''}</dl><pre class="email-send-body" data-email-body>${esc(value.body)}</pre><p class="dialog-note">No attachments</p></section>`;
+ return `<section class="email-send-review" aria-label="${say('chattool.exactEmail')}"><dl>${row(say('chattool.from'),value.from)}${row(say('chattool.to'),value.to.join(', '))}${value.cc?.length?row(say('chattool.cc'),value.cc.join(', ')):''}${value.bcc?.length?row(say('chattool.bcc'),value.bcc.join(', ')):''}${row(say('chattool.subject'),value.subject)}${value.thread_id?row(say('chattool.replyThread'),value.thread_id):''}${value.in_reply_to?row(say('chattool.inReplyTo'),value.in_reply_to):''}${value.references?row(say('wr.references'),value.references):''}</dl><pre class="email-send-body" data-email-body>${esc(value.body)}</pre><p class="dialog-note">${say('chattool.noAttachments')}</p></section>`;
 }
 function resultSources(value) {
  const containers=[value,value?.structuredContent].filter(value=>value&&typeof value==='object');
@@ -164,8 +165,8 @@ function reviewArguments(args, pending) {
         (typeof value === 'string' && value.length && value.trim() === value && !/[\r\n]/.test(value)))) &&
     JSON.stringify(args).length <= 240;
   if (!simple) return '';
-  const label = pending ? '' : '<span class="chat-detail-label">Request</span>';
-  return '<summary class="chat-argument-preview" title="Exact arguments">' + label + fields.map(([key,value]) =>
+  const label = pending ? '' : '<span class="chat-detail-label">'+say('chattool.request')+'</span>';
+  return '<summary class="chat-argument-preview" title="'+say('chattool.exactArguments')+'">' + label + fields.map(([key,value]) =>
     '<span><span class="chat-field-name">' + esc(key.replace(/_/g,' ')) + '</span> <bdi>' + esc(value) + '</bdi></span>'
   ).join('') + '<span class="chat-trace-chevron">' + icon('right', 13) + '</span></summary>';
 }
@@ -187,7 +188,7 @@ function webApproval(item, review, t, actions, error, raw, agent) {
   const scope=webScope(item)
     ? t(search?'approval.searchScope':'approval.siteScope',{agent:agent||'Tormie',site:item.permission_target})
     : t(search?'approval.sameSearch':'approval.samePage');
-  return `<header class="chat-trace-heading web-approval" data-state="approval" aria-label="Approval needed">
+  return `<header class="chat-trace-heading web-approval" data-state="approval" aria-label="${t('chat.approvalNeeded')}">
     <span class="chat-trace-icon">${icon('shield',17)}</span>
     <strong>${t(search?'approval.search':'approval.fetch')}</strong>
   </header><div class="chat-trace-body web-review">
@@ -206,21 +207,21 @@ function webApproval(item, review, t, actions, error, raw, agent) {
 
 function toolTrace(item, { pending, argumentsMarkup, actions, sources, error, step }) {
   const { state, title, caption } = step;
-  if (pending) return '<header class="chat-trace-heading" data-state="approval" aria-label="Approval needed">' +
+  if (pending) return '<header class="chat-trace-heading" data-state="approval" aria-label="'+say('chat.approvalNeeded')+'">' +
     '<span class="chat-trace-icon">' + icon('shield', 16) + '</span><strong>' + esc(title) + '</strong>' +
     '<span class="chat-trace-service">' + esc(caption) + '</span></header>' +
     '<div class="chat-trace-body">' + argumentsMarkup + actions + error + '</div>';
 
   const text = item.result?.structuredContent?.summary ?? item.result?.summary ?? item.result?.content?.[0]?.text ?? item.result?.text;
   const concise = state === 'complete' && typeof text === 'string' && text.trim() && text.length <= 180 && !/^(?:\{|\[)/.test(text.trim());
-  const outcome = concise ? '<span class="chat-detail-label">Result</span><span class="chat-trace-result">' +
-    esc(text) + '</span><span class="chat-trace-chevron">' + icon('right', 13) + '</span>' : 'Raw result';
+  const outcome = concise ? '<span class="chat-detail-label">'+say('wr.resultLabel')+'</span><span class="chat-trace-result">' +
+    esc(text) + '</span><span class="chat-trace-chevron">' + icon('right', 13) + '</span>' : say('chattool.rawResult');
   const rawResult = item.result === undefined ? '' : '<details class="chat-tool-result"><summary>' + outcome + '</summary><pre tabindex="0">' +
     esc(JSON.stringify(item.result, null, 2)) + '</pre></details>';
   return '<details class="chat-trace-disclosure" data-state="' + esc(state) + '"><summary class="chat-trace-heading">' +
     traceHeading(step) + '</summary><div class="chat-trace-body">' + error + sources +
     '<div class="chat-trace-inspect">' + argumentsMarkup + rawResult + '</div></div></details>' +
-    (state === 'uncertain' ? '<p class="chat-outcome-warning">Check the connected service before trying again.</p>' : '');
+    (state === 'uncertain' ? '<p class="chat-outcome-warning">'+say('chattool.checkService')+'</p>' : '');
 }
 
 // External events are separate from messages and record sources. No secrets or
@@ -235,7 +236,7 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
   const runs = new Map(), sections = new Map(), keys = new Map(), busy = new Set(), errors = new Map(), decisions = new Map();
   const reviews = new Map(), submittedNotes = new Map(), confirmedNotes = new Map();
   let disposed = false;
-  const labels = { waiting_for_agent:'Waiting for delegated Agent…', pending: 'Permission needed', awaiting_approval: 'Permission needed', dispatching: 'Running on connected service…', approved: 'Allowed · waiting for service', running: 'Running on connected service…', complete: 'External result', cancelled: 'Cancelled · no further tool will run', denied: 'Declined · no tool was run', failed: 'Tool failed', uncertain: 'Outcome unconfirmed · check the external service before trying again' };
+  const labels = { waiting_for_agent:t('ios.toolStatusDelegated'), pending: t('ios.toolStatusPermission'), awaiting_approval: t('ios.toolStatusPermission'), dispatching: t('ios.toolStatusRunning'), approved: t('ios.toolStatusAllowed'), running: t('ios.toolStatusRunning'), complete: t('ios.toolStatusExternal'), cancelled: t('ios.toolStatusCancelled'), denied: t('ios.toolStatusDeclined'), failed: t('ios.toolStatusFailed'), uncertain: t('ios.toolStatusUncertain') };
   const scopes=new Map();
   // Each button commits one explicit scope, never a previously selected default.
   function allowButton(run, item, id, scope, valid = true) {
@@ -244,9 +245,9 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
     const retained = scopes.get(id) || getRetainedScope?.(run, item);
     const disabled = busy.has(id) || !valid || (retained && scope !== retained);
     const once = scope === 'once';
-    const label = once ? note ? 'Save note' : mail ? 'Send email' : t('approval.once')
+    const label = once ? note ? t('capture.saveNote') : mail ? say('chattool.sendEmail') : t('approval.once')
       : scope.endsWith('task') ? t('approval.task') : t('approval.always');
-    const hint = once || scope.startsWith('tool_') ? '' : note ? 'Save this note and allow this agent to create future notes'
+    const hint = once || scope.startsWith('tool_') ? '' : note ? say('chattool.saveNoteAllow')
       : t(scope === 'task' ? 'approval.taskHint' : 'approval.alwaysHint');
     return `<button type="button" data-decision="allow" data-scope="${scope}" class="${once ? 'solid-button' : 'quiet-button'}"
       ${note && once ? 'data-note-save' : ''} ${hint ? `title="${hint}" aria-description="${hint}"` : ''}
@@ -254,12 +255,12 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
   }
   function reviewActions(run, item, id, { preview, valid = true, locked = false } = {}) {
     const note = noteReview(item), mail = item.tool === 'gmail_send_message';
-    const help = mail ? '<p>Send this exact email once. Changing its content requires a new review.</p>'
-      : inlineActivity || note || trustedWeb(item) ? '' : `<p>Allow ${esc(run.agent_name || 'this agent')} to run this action on ${esc(item.service)}?</p>`;
+    const help = mail ? '<p>'+say('chattool.sendEmailOnce')+'</p>'
+      : inlineActivity || note || trustedWeb(item) ? '' : `<p>${esc(say('chattool.allowRun',{agent:run.agent_name||say('chattool.thisAgent'),service:item.service}))}</p>`;
     if (note) return `<div class="chat-tool-actions">
       ${allowButton(run,item,id,'always',valid)}
       <button type="button" class="quiet-button" data-decision="decline" data-note-cancel
-        ${busy.has(id) || locked ? 'disabled' : ''}>Cancel</button>
+        ${busy.has(id) || locked ? 'disabled' : ''}>${t('auth.cancel')}</button>
       ${allowButton(run,item,id,'once',valid)}</div>`;
     const wide = webScope(item);
     return `${help}<div class="chat-tool-actions">
@@ -267,7 +268,7 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
       ${allowButton(run,item,id,wide?'tool_task':'task',valid)}
       ${allowButton(run,item,id,wide?'tool_always':'always',valid)}
       <button type="button" class="quiet-button" data-decision="decline"
-        ${busy.has(id) ? 'disabled' : ''}>${mail ? 'Cancel send' : t('approval.decline')}</button></div>`;
+        ${busy.has(id) ? 'disabled' : ''}>${mail ? say('chattool.cancelSend') : t('approval.decline')}</button></div>`;
   }
   function bindDecisions(card, id) {
     for (const button of card.querySelectorAll('[data-decision]')) {
@@ -302,7 +303,7 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
       if(disposed||!isCurrent())return;
       const result=await request('/runs/'+encodeURIComponent(run.id)+'/tools/'+encodeURIComponent(item.id)+'/decision',{method:'POST',body:{approved,...(permission?{permission}:{}),...(confirmation?{confirmation}:{})},idempotencyKey:keys.get(identity)});
       if(!disposed&&isCurrent()) {
-        if(result.run?.id!==run.id)throw new Error('The service returned a different tool run. Refresh before deciding again.');
+        if(result.run?.id!==run.id)throw new Error(say('chattool.differentRun'));
         if (approved && note && result.run.tool_requests?.some(entry => entry.id === item.id && entry.status === 'complete')) {
           confirmedNotes.set(id, confirmation.text);
         }
@@ -409,10 +410,10 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
       if(noteReview(item)){
         const retained=submittedNotes.get(id)??getRetainedNote?.(run,item),locked=retained!==undefined;
         const value=retained??(typeof item.arguments?.text === 'string' ? item.arguments.text : '');
-        const status=item.status==='complete'?'Saved to Notes':item.status==='denied'?'Note cancelled':labels[item.status];
+        const status=item.status==='complete'?t('ios.guideSaved'):item.status==='denied'?t('ios.noteCancelled'):labels[item.status];
         const decisions = pending && !readOnly ? reviewActions(run,item,id,{valid:validNote(value),locked}) : '';
         const openButton = item.status==='complete' && onOriginal && sources.length
-          ? '<button type="button" class="quiet-button" data-open-saved-note>Open saved note</button>' : '';
+          ? '<button type="button" class="quiet-button" data-open-saved-note>'+t('ios.noteOpen')+'</button>' : '';
         // The original proposal may differ from the committed text. Historical
         // receipts without a confirmed local decision link to the exact version.
         const saved = item.status === 'complete' && !item.evidence_withheld && sources.length && confirmedNotes.get(id);
@@ -430,7 +431,7 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
         } else if (saved) {
           card.replaceChildren(agentNoteCard(saved, status, {symbol:'check', actions:openButton}));
         } else {
-          card.innerHTML = `<p class="chat-tool-state" role="status">${esc(status||'Status unavailable')}</p>` + openButton;
+          card.innerHTML = `<p class="chat-tool-state" role="status">${esc(status||t('chat.statusUnavailable'))}</p>` + openButton;
         }
         if (errors.has(id)) {
           const alert = root.ownerDocument.createElement('p');
@@ -443,29 +444,29 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
         }
         const open=card.querySelector('[data-open-saved-note]');if(open)open.onclick=async()=>{
           if(disposed||!isCurrent())return;
-          try{await onOriginal(structuredClone(sources[0]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||'The saved note did not open.');render();}}
+          try{await onOriginal(structuredClone(sources[0]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||say('chattool.savedNoteFailed'));render();}}
         };
         continue;
       }
       const raw = mail ? '' : JSON.stringify(item.arguments, null, 2);
       const fields = !web && useTrace && !mail && !step?.sources ? reviewArguments(item.arguments, pending) : '';
-      const argumentsMarkup = web ? '' : mail ? (preview || '<p class="inline-error">The email preview is unavailable. Refresh this request before sending.</p>')
+      const argumentsMarkup = web ? '' : mail ? (preview || '<p class="inline-error">'+say('chattool.emailPreviewUnavailable')+'</p>')
         : `<details class="chat-tool-arguments" ${pending && !fields ? 'open' : ''}>
-          ${fields || (useTrace ? '<summary>Exact arguments</summary>' : '<summary>Arguments</summary>')}
+          ${fields || (useTrace ? '<summary>'+say('chattool.exactArguments')+'</summary>' : '<summary>'+say('ios.toolArguments')+'</summary>')}
           ${useTrace ? `<p class="chat-trace-service">${esc(item.service)} · ${esc(item.tool)}</p>` : ''}
           <pre${useTrace ? ' tabindex="0"' : ''}>${esc(raw)}</pre>
           </details>`;
-      const resultMarkup = useTrace || item.result === undefined ? '' : `<details${quietRead ? '' : ' open'} class="chat-tool-result"><summary>Result from ${esc(item.service)}</summary><pre>${esc(JSON.stringify(item.result, null, 2))}</pre></details>`;
+      const resultMarkup = useTrace || item.result === undefined ? '' : `<details${quietRead ? '' : ' open'} class="chat-tool-result"><summary>${esc(say('ios.toolResultFrom',{service:item.service}))}</summary><pre>${esc(JSON.stringify(item.result, null, 2))}</pre></details>`;
       const actions = pending && !readOnly ? reviewActions(run,item,id,{preview}) : '';
-      const sourceMarkup = onOriginal&&sources.length?`<div class="chat-tool-sources" aria-label="Tool result sources">${sources.map((source,index)=>{
+      const sourceMarkup = onOriginal&&sources.length?`<div class="chat-tool-sources" aria-label="${say('chattool.resultSources')}">${sources.map((source,index)=>{
         const excerpt=step?.sources && source.quote?.trim().replace(/\s+/g,' ');
-        const label=excerpt ? esc([...excerpt].slice(0,70).join(''))+' · v'+source.version : 'Inspect source · version '+source.version;
+        const label=excerpt ? esc([...excerpt].slice(0,70).join(''))+' · v'+source.version : say('chattool.inspectSourceVersion',{version:source.version});
         return `<button type="button" class="quiet-button" data-tool-source="${index}">${label}</button>`;
       }).join('')}</div>`:'';
-      const error = (item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || 'The service could not confirm this tool result.')}</p>` : '') +
+      const error = (item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || say('chattool.resultUnconfirmed'))}</p>` : '') +
         (errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : '');
       const markup = web ? webApproval(item,web,t,actions,error,raw,run.agent_name) : useTrace ? toolTrace(item, { pending, step: step || describeTool(item, t), argumentsMarkup, actions, sources: sourceMarkup, error }) :
-        `<p class="chat-tool-eyebrow">Connected service · ${esc(item.service)}</p><h3>${esc(mail?'Review email':item.tool)}</h3><p class="chat-tool-state" role="status">${esc(item.waiting_for_mac?'Approved · Waiting for Mac':labels[item.status] || 'Status unavailable')}</p>${argumentsMarkup}${actions}${resultMarkup}${sourceMarkup}${error}`;
+        `<p class="chat-tool-eyebrow">${esc(say('chattool.connectedService'))} · ${esc(item.service)}</p><h3>${esc(mail?say('chattool.reviewEmail'):item.tool)}</h3><p class="chat-tool-state" role="status">${esc(item.waiting_for_mac?t('chat.waitingForMac'):labels[item.status] || t('chat.statusUnavailable'))}</p>${argumentsMarkup}${actions}${resultMarkup}${sourceMarkup}${error}`;
       if (card._markup === markup && card._reviewDigest === item.review_digest) continue;
       changed = true;
       card._reviewDigest = item.review_digest;
@@ -489,8 +490,8 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
           const target = disclosure.querySelector('.chat-trace-body') || disclosure;
           for (const ref of collectInspectedSources([], [item])) {
             if (!ref.quote?.trim()) continue;
-            const layer = ref.coordinate === 'derived_transcript' ? 'Transcript' : 'Note';
-            const label = layer + (ref.quote_truncated ? ' excerpt' : '') + ' · Version ' + ref.version;
+            const layer = ref.coordinate === 'derived_transcript' ? say('view.transcript') : say('ios.placesNoteTitle');
+            const label = layer + (ref.quote_truncated ? ' '+say('chattool.excerpt') : '') + ' · ' + say('record.versionLabel',{version:ref.version});
             target.insertBefore(agentNoteCard(ref.quote, label), target.querySelector(':scope > .chat-trace-inspect, :scope > pre'));
           }
         };
@@ -501,7 +502,7 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
       if (resultOpen !== undefined && card.querySelector('.chat-tool-result')) card.querySelector('.chat-tool-result').open = resultOpen;
       if (focusedSummary) card.querySelector(focusedSummary)?.focus({preventScroll:true});
       bindDecisions(card,id);
-      card.querySelectorAll('[data-tool-source]').forEach(button=>button.onclick=async()=>{if(disposed||!isCurrent())return;try{await onOriginal(structuredClone(sources[Number(button.dataset.toolSource)]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||'The source did not open.');render();}}});
+      card.querySelectorAll('[data-tool-source]').forEach(button=>button.onclick=async()=>{if(disposed||!isCurrent())return;try{await onOriginal(structuredClone(sources[Number(button.dataset.toolSource)]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||say('chattool.sourceFailed'));render();}}});
     }
     for (const [id, card] of cards) if (!ids.has(id)) {
       reviews.get(id)?.dispose();
