@@ -9,6 +9,9 @@ xcrun swiftc SystemCaptureCore.swift Tests/SystemCaptureTests.swift -o "$TORMIE_
 xcrun swiftc SystemCaptureCore.swift SystemRecordingCore.swift Tests/SystemRecordingTests.swift -o "${TORMIE_SYSTEM_TEST_OUT}-recording"
 "${TORMIE_SYSTEM_TEST_OUT}-recording"
 
+xcrun swiftc SystemCaptureCore.swift AgentGlance.swift Tests/AgentGlanceTests.swift -o "${TORMIE_SYSTEM_TEST_OUT}-updates"
+"${TORMIE_SYSTEM_TEST_OUT}-updates"
+
 xcrun swiftc SystemCaptureCore.swift RecordReminderCore.swift Tests/RecordReminderTests.swift -o "${TORMIE_SYSTEM_TEST_OUT}-reminders"
 "${TORMIE_SYSTEM_TEST_OUT}-reminders"
 

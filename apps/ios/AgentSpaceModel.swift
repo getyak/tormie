@@ -308,3 +308,7 @@ func localizedAgentSpaceError(_ error: String?, _ language: InterfaceLanguage) -
     return error
   }
 }
+
+extension Notification.Name {
+  static let agentPlansChanged = Notification.Name("TormieAgentPlansChanged")
+}

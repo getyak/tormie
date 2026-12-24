@@ -78,46 +78,71 @@ struct RecordReminderEditor: View {
 }
 
 struct RecordReminderSettings: View {
-  @Bindable var store: WorkspaceStore
   @Environment(\.interfaceLanguage) private var language
+  @State private var updates = AgentUpdates.shared
   @State private var reminders = RecordReminders.shared
   @State private var editing: ReminderEditorTarget?
+  private func option(_ key: AgentUpdates.Option, _ title: LocalizedStringKey, _ symbol: String) -> some View {
+    Toggle(isOn: Binding(get: { updates.enabled.contains(key) }, set: { value in
+      Task { await updates.set(key, value) }
+    })) { Label(title, systemImage: symbol) }
+  }
   var body: some View {
-    Section(language.text(.iosReminderNotifications)) {
-      NavigationLink {
-        List {
-          Section {
-            LabeledContent(language.text(.iosReminderSystemPermission), value: reminders.localizedAuthorization(language: language))
-            Text(language.text(.iosReminderSettingsNote))
-              .font(.footnote).foregroundStyle(.secondary)
-            Link(language.text(.iosReminderOpenSettings), destination: URL(string: UIApplication.openSettingsURLString)!)
-          }
-          if !reminders.reminders.isEmpty {
-            Section(language.text(.iosReminderYourReminders)) {
-              ForEach(reminders.reminders.filter { $0.phase != .completed }.sorted { $0.fireAt < $1.fireAt }) { reminder in
-                VStack(alignment: .leading, spacing: 8) {
-                  Text(reminder.fireAt, format: .dateTime.year().month().day().hour().minute())
-                  Text(language.text(.iosReminderVersionState).replacingOccurrences(of: "{version}", with: String(reminder.version)).replacingOccurrences(of: "{state}", with: reminder.phase == .scheduled ? language.text(.iosReminderScheduled) : language.text(.iosReminderNotScheduled)))
-                    .font(.caption).foregroundStyle(.secondary)
-                  if reminder.phase == .scheduled { Button(language.text(.iosReminderViewRecord)) { reminders.open(reminder) } }
-                  Button(language.text(.iosReminderChangeTime)) {
-                    editing = ReminderEditorTarget(id: reminder.id, account: reminder.account, recordID: reminder.recordID,
-                      version: reminder.version, fireAt: max(Date().addingTimeInterval(3600), reminder.fireAt), sound: reminder.sound)
-                  }
-                  Button(language.text(.iosReminderCancel), role: .destructive) {
-                    do { try reminders.complete(reminder) } catch { reminders.error = error.localizedDescription }
-                  }
-                }.padding(.vertical, 6)
-              }
+    List {
+      Section {
+        option(.schedules, "Scheduled plans", "calendar")
+        if updates.enabled.contains(.schedules), let date = updates.nextDate {
+          LabeledContent("Next", value: date.formatted(date: .abbreviated, time: .shortened))
+        }
+        option(.replies, "Record replies", "bubble.left")
+        option(.live, "Live Activities", "waveform.path")
+      } header: { Text("Agent updates") } footer: {
+        Text("Live Activities can show the next plan 5 minutes early. Reply alerts need Tormie running in the background.")
+      }
+      Section {
+        option(.titles, "Show plan titles", "text.alignleft")
+      } header: { Text("Home Screen") } footer: {
+        Text("Hold the Agent updates widget to choose plans or replies. Record and reply text stays hidden.")
+      }
+      if updates.issue != nil || reminders.authorization != "Not requested" {
+        Section {
+          if let issue = updates.issue { Text(issue).font(.footnote).foregroundStyle(.secondary) }
+          Link(destination: URL(string: UIApplication.openSettingsURLString)!) {
+            HStack(spacing: 6) {
+              Text("System permission").foregroundStyle(.primary)
+              Spacer(minLength: 8)
+              Text(reminders.localizedAuthorization(language: language)).foregroundStyle(.secondary)
+              Image(systemName: "arrow.up.right").font(.footnote.weight(.medium))
+                .accessibilityLabel(Text("Open System Settings"))
             }
           }
-          if let notice = reminders.notice { Section { Text(language.reminderMessageText(notice)).foregroundStyle(.secondary) } }
-          if let error = reminders.error { Section { Text(language.reminderMessageText(error)).foregroundStyle(.red) } }
-        }.navigationTitle(language.text(.iosReminderPageTitle)).settingsDone()
-          .sheet(item: $editing) { RecordReminderEditor(target: $0) }
-          .task { await reminders.bind(SystemCaptureBridge.shared.context?.account) }
-      } label: { Label(language.text(.iosReminderPageTitle), systemImage: "bell") }
-    }
+        }
+      }
+      if !reminders.reminders.isEmpty {
+        Section(language.text(.iosReminderYourReminders)) {
+          ForEach(reminders.reminders.filter { $0.phase != .completed }.sorted { $0.fireAt < $1.fireAt }) { reminder in
+            VStack(alignment: .leading, spacing: 8) {
+              Text(reminder.fireAt, format: .dateTime.year().month().day().hour().minute())
+              Text(language.text(.iosReminderVersionState).replacingOccurrences(of: "{version}", with: String(reminder.version)).replacingOccurrences(of: "{state}", with: reminder.phase == .scheduled ? language.text(.iosReminderScheduled) : language.text(.iosReminderNotScheduled)))
+                .font(.caption).foregroundStyle(.secondary)
+              if reminder.phase == .scheduled { Button(language.text(.iosReminderViewRecord)) { reminders.open(reminder) } }
+              Button(language.text(.iosReminderChangeTime)) {
+                editing = ReminderEditorTarget(id: reminder.id, account: reminder.account, recordID: reminder.recordID,
+                  version: reminder.version, fireAt: max(Date().addingTimeInterval(3600), reminder.fireAt), sound: reminder.sound)
+              }
+              Button(language.text(.iosReminderCancel), role: .destructive) {
+                do { try reminders.complete(reminder) } catch { reminders.error = error.localizedDescription }
+              }
+            }.padding(.vertical, 6)
+          }
+        }
+      }
+      if let notice = reminders.notice { Section { Text(language.reminderMessageText(notice)).foregroundStyle(.secondary) } }
+      if let error = reminders.error { Section { Text(language.reminderMessageText(error)).foregroundStyle(.red) } }
+    }.navigationTitle(String(localized: "Reminders & replies", locale: Locale(identifier: language.rawValue))).settingsDone()
+      .environment(\.locale, Locale(identifier: language.rawValue))
+      .sheet(item: $editing) { RecordReminderEditor(target: $0) }
+      .task { await reminders.bind(SystemCaptureBridge.shared.context?.account) }
   }
 }
 

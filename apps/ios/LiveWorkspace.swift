@@ -263,7 +263,8 @@ struct LiveWorkspace: View {
           SystemCaptureBridge.shared.invalidate(keepingColdQuickAction: expected != nil && store?.restoringSession == true)
         }
       }
-      store.onSyncCycle = { SystemCaptureBridge.shared.retryPending() }
+      store.onSyncCycle = { SystemCaptureBridge.shared.retryPending(); AgentUpdates.shared.refresh() }
+      store.onReplyChange = { AgentUpdates.shared.updateReplies() }
       store.onRecordDeletion = { RecordReminders.shared.cancelRecords($0) }
       await store.configure(); await SystemCaptureBridge.shared.resume(store); await RecordReminders.shared.bind(SystemCaptureBridge.shared.context?.account)
       await WatchPhoneBridge.shared.resume()
@@ -272,10 +273,13 @@ struct LiveWorkspace: View {
       if store.identity != nil { await SystemCaptureBridge.shared.resume(store) }
     }
     .onOpenURL { url in
-      if let mode = SystemCaptureMode(url: url) { SystemCaptureBridge.shared.open(mode) }
+      if url.absoluteString == "tormie://plans" || AgentDestination(url: url) != nil { AgentUpdates.shared.open(url) }
+      else if let mode = SystemCaptureMode(url: url) { SystemCaptureBridge.shared.open(mode) }
       else if let id = SystemRecordingLink.sessionID(url: url) { SystemCaptureBridge.shared.openRecording(id) }
       else { Task { await store.receiveConversationEntry(url) } }
     }
+    .onReceive(NotificationCenter.default.publisher(for: .agentPlansChanged)) { _ in AgentUpdates.shared.refresh(force: true) }
+    .onChange(of: store.onboarding.progress?.proactive?.enabled) { _, _ in AgentUpdates.shared.refresh(force: true) }
     .onReceive(NotificationCenter.default.publisher(for: .tormieSystemCapture)) { _ in
       Task { await SystemCaptureBridge.shared.resume(store) }
     }
@@ -290,6 +294,7 @@ struct LiveWorkspace: View {
           await WatchPhoneBridge.shared.resume()
         }
       } else if next == .background {
+        AgentUpdates.shared.background()
         store.pause()
       }
     }
@@ -950,6 +955,8 @@ struct AccountWorkspace: View {
     .onChange(of: voiceOver) { _, _ in readingChrome.restoreHeader() }
     .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: systemCapture.route?.id) { _, _ in consumePendingEntry() }
+    .onChange(of: AgentUpdates.shared.pending) { _, _ in consumePendingEntry() }
+    .onChange(of: systemCapture.context?.generation) { _, _ in consumePendingEntry() }
     .onChange(of: reminders.pendingOpen?.id) { _, _ in consumePendingEntry() }
     .onChange(of: systemCaptureSheet?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onAppear { voiceCapture.language = language; chatVoice.language = language; chatVoice.capture.language = language; store.setChatVoiceActive(tab == 1 && discussion == nil && scenePhase == .active); consumePendingEntry() }
@@ -1026,6 +1033,13 @@ struct AccountWorkspace: View {
       NotePlaceEditor(access: NotePlacesAccess(store: store, epoch: epoch), recordID: recordID)
     case .library(let epoch):
       SharedLibrarySheet(access: LibraryAccess(store: store, epoch: epoch))
+    case .plans(let target):
+      NavigationStack {
+        if let target {
+          AutomationTasks(store: store, agentID: target.agentID, taskID: target.taskID).settingsDone()
+        } else { AutomationSettings(store: store).settingsDone() }
+      }
+      .environment(\.closeSettings, { sheet = nil })
     case .agentSpace(let agentID): TormieAgentSpace(store: store, agentID: agentID).environment(\.dynamicTypeSize, typeSize)
     case .conversationAgents:
       ConversationAgentPicker(store: store, onSelected: { changePage(1) }, onOpenSpace: { sheet = store.selectedAgentSettings })
@@ -1264,6 +1278,16 @@ struct AccountWorkspace: View {
   private func consumePendingEntry() {
     guard !showingMenu, menuAction == nil else { return }
     consumeConnectionSetup(); consumeReminder(); consumeSystemRoute()
+    guard let destination = AgentUpdates.shared.pending, let context = systemCapture.context,
+      destination.generation == context.generation, store.identity?.storageKey == context.account.key,
+      sheet == nil, editingRecord == nil, store.selectedRecord == nil, systemCaptureSheet == nil,
+      remindedRecord == nil, systemRecording == nil, !reviewVoice, !voiceActive else { return }
+    let route = AgentUpdates.shared.consume(destination)
+    if destination.kind == .plan { sheet = .plans(route) }
+    else if let record = store.records.first(where: {
+      AgentDestination(.reply, generation: context.generation, id: $0.id) == destination
+    }) { reference(record) }
+    else { changePage(0) }
   }
   private func consumeReminder() {
     guard let next = reminders.pendingOpen, store.identity?.storageKey == next.account.key,
