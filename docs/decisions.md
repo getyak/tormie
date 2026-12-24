@@ -1,5 +1,11 @@
 # Decisions
 
+## 2026-12-23 — Local mailbox for Mac chat history
+
+Treat the account-bound Mac cache as a local mailbox rather than a text-only preview. A full page read stores the visible messages with their authorized `answer_view`, `citation_sources` and `sync_tag`, plus the newest 20 terminal runs with their tool records and tags. Mount those messages and runs together when a conversation opens, with the local reading position, before the background refresh.
+
+The refresh advertises every cached tag. Only rows whose authorized representation changed come back, and a changed row replaces the cached row. The server already projects `answer_view` after visibility checks and stamps the result, so a removed or inaccessible source changes its tag; a read that loses access still deletes the local page. Live runs, pending tool decisions and approvals never enter the cache. Switching accounts or signing out clears the mailbox as before. Each page may use up to 4 MiB shared by whole messages and runs, with about 12 MiB for the cache file; older rows are dropped first. This supersedes the 256 KiB text-only latest page in the 2026-12-15 decision.
+
 ## 2026-12-22 — Tool priority and recall across a lifetime of notes
 
 The owner wants tools available across Main, note discussions and interactive search, with the entry point affecting which ones appear first. Keep Web Search and Web Fetch in the initial set whenever configured. The Agent should decide what would make a reply useful before choosing a period, a clue or a query. Silence remains an option for an automatic capture.
@@ -97,7 +103,7 @@ For the latest page, compare versions of visible messages and runs. An ordered l
 
 ## 2026-12-15 — Local-first Main chat on Mac
 
-Open Main from the current account’s recent messages, draft and pending sends. The Notes “Ask Tormie” panel and the full Chat page use the same local read. On a new Mac, show the panel immediately and enable typing once the shared conversation and its local draft are identified. Refresh history, available agents and context in the background. Keep up to 50 whole messages within 256 KiB for the latest page. Earlier history, live responses and tool approvals still require the service.
+Open Main from the current account’s recent messages, draft and pending sends. The Notes “Ask Tormie” panel and the full Chat page use the same local read. On a new Mac, show the panel immediately and enable typing once the shared conversation and its local draft are identified. Refresh history, available agents and context in the background. Keep up to 50 whole messages for the latest page; the [2026-12-23 mailbox](#2026-12-23--local-mailbox-for-mac-chat-history) raises the budget and retains authorized views and terminal runs. Earlier history, live responses and tool approvals still require the service.
 
 Plain text sent to Tormie in Main goes into the device outbox before delivery. Reuse the original message ID, context revision and idempotency key on reconnect. Prior AI consent only permits local staging. Check permission with the service before delivering queued AI requests. Keep routine retries quiet and surface decisions such as revoked consent or a changed context.
 

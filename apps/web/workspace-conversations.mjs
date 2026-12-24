@@ -1613,7 +1613,7 @@ export function createConversationWorkspace(options) {
       assertLive(token);
       const head=cached && cardHead(path,cached,owner.userId);
       let local=head?.conversation && cached.latest?.conversation_id===head.conversation.id &&
-        recentChatRows(cached.latest.messages,head.conversation.id,owner.userId);
+        (options.readLocalChat ? cached.latest : recentChatRows(cached.latest.messages,head.conversation.id,owner.userId));
       const warm=!!local || head?.conversation===null;
       let previousAI=cached?.previousAI;
       let verified=head;
