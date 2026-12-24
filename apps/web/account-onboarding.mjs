@@ -1,5 +1,6 @@
 import {mountNoteImport} from './note-import.mjs';
-import {presentation} from './interface-language.mjs';
+import {presentation,activeTranslator} from './interface-language.mjs';
+const say=(key,args)=>activeTranslator()(key,args);
 import { escapeHTML as esc } from './api.mjs';
 import { identityKey, workspaceIdentity } from './workspace-drafts.mjs';
 
@@ -84,7 +85,7 @@ export function createAccountOnboarding({root,request,getIdentity,drafts,account
       else if(action==='connections'){await update({step:'connections'},token);if(valid(token))onNavigate('agent',{tab:'connections'});}
       else if(action==='settings')onNavigate('settings');
       else{await update({status:action==='skip'?'skipped':'completed',step:'finish'},token);if(valid(token))onNavigate(action==='records'?'records':'conversation',action==='records'?{record:progress.first_record_id}:{});}
-    }catch(error){if(valid(token)){message=error.status===409?'Your guide changed on another device. The latest progress is shown; try again.':error.message;try{const result=await request('/onboarding',options());if(valid(token))progress=result.onboarding;}catch{}}}
+    }catch(error){if(valid(token)){message=error.status===409?say('onboarding.guideChangedProgress'):error.message;try{const result=await request('/onboarding',options());if(valid(token))progress=result.onboarding;}catch{}}}
     finally{if(valid(token)){busy=false;render();}}
   }
   return {async open({importNotes=false}={}){identity=workspaceIdentity(getIdentity());storage=drafts.forIdentity?.(identity)||drafts;const token=++revision;progress=null;message='';render();try{const result=await request('/onboarding',options());if(valid(token)){
