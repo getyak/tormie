@@ -5480,6 +5480,48 @@ enum InterfaceMessage: CaseIterable {
   case cardsBriefReply
   case cardsDeviceActionMac
   case cardsActionUnavailable
+  case workspaceAppearanceFailed
+  case workspacePreviousAria
+  case workspaceBackAgentSpace
+  case workspacePreviousTitle
+  case workspaceReadOnly
+  case workspacePreviousUnavailable
+  case workspaceConversationMismatch
+  case workspaceNoEarlier
+  case workspaceEarlier
+  case workspacePreviousFailed
+  case workspaceCloseAgentSpace
+  case workspaceSignIn
+  case workspaceExactSource
+  case workspaceAccountWorkspace
+  case workspaceMoreSettings
+  case workspaceCloseWorkspace
+  case workspaceAccountChanged
+  case workspaceUnavailable
+  case appOpeningWorkspace
+  case appOpenFailed
+  case appUseNotesInChat
+  case appReviewDuplicates
+  case appQuickNote
+  case appExpandWorkspace
+  case appHideRepositorySearch
+  case appQuickNoteFromLink
+  case appKeepDraftClose
+  case appTagOperation
+  case appSearchBeforeAnalysis
+  case appConnectVerifyAnalysis
+  case appNoMatchedNotes
+  case appReviewDuplicatesTitle
+  case appCheckingNotes
+  case appConnectVerifyDuplicates
+  case appKeep
+  case appConfirmMoveTrash
+  case appNoteChanged
+  case appDuplicateMoved
+  case appMatchingPinned
+  case appCheckedNotes
+  case appNoExactDuplicates
+  case appAdditionalMatching
 
   var values: [String] {
     switch self {
@@ -10963,6 +11005,48 @@ enum InterfaceMessage: CaseIterable {
     case .cardsBriefReply: return ["Brief reply","简短回复","簡短回覆","短い返信"]
     case .cardsDeviceActionMac: return ["This device action is available in the Mac app.","此设备操作仅在 Mac 应用提供。","此裝置操作僅在 Mac 應用程式提供。","このデバイス操作は Mac アプリで利用できます。"]
     case .cardsActionUnavailable: return ["This action is unavailable in this workspace.","此操作在此工作空间中不可用。","此操作在此工作空間中無法使用。","この操作はこのワークスペースでは利用できません。"]
+    case .workspaceAppearanceFailed: return ["The workspace appearance did not load. Try opening it again.","工作空间外观未加载。请再次打开重试。","工作空間外觀未載入。請再次開啟重試。","ワークスペースの外観を読み込めませんでした。もう一度開いてお試しください。"]
+    case .workspacePreviousAria: return ["{name} previous conversation","{name} 的上一段对话","{name} 的上一段對話","{name} の前回の会話"]
+    case .workspaceBackAgentSpace: return ["Back to Agent space","返回 Agent 空间","返回 Agent 空間","Agent スペースに戻る"]
+    case .workspacePreviousTitle: return ["{name} · Previous conversation","{name} · 上一段对话","{name} · 上一段對話","{name} · 前回の会話"]
+    case .workspaceReadOnly: return ["Earlier messages · read only","更早的消息 · 只读","更早的訊息 · 唯讀","以前のメッセージ · 読み取り専用"]
+    case .workspacePreviousUnavailable: return ["Previous conversation is unavailable.","上一段对话不可用。","上一段對話無法使用。","前回の会話は利用できません。"]
+    case .workspaceConversationMismatch: return ["A different conversation was returned.","返回的是另一段对话。","傳回的是另一段對話。","別の会話が返されました。"]
+    case .workspaceNoEarlier: return ["No earlier messages for this Agent.","此 Agent 没有更早的消息。","此 Agent 沒有更早的訊息。","この Agent には以前のメッセージがありません。"]
+    case .workspaceEarlier: return ["Earlier messages","更早的消息","更早的訊息","以前のメッセージ"]
+    case .workspacePreviousFailed: return ["Previous conversation did not load.","上一段对话未加载。","上一段對話未載入。","前回の会話を読み込めませんでした。"]
+    case .workspaceCloseAgentSpace: return ["Close Agent space","关闭 Agent 空间","關閉 Agent 空間","Agent スペースを閉じる"]
+    case .workspaceSignIn: return ["Sign in to open your shared workspace.","请登录以打开你的共享工作空间。","請登入以開啟你的共用工作空間。","共有ワークスペースを開くにはサインインしてください。"]
+    case .workspaceExactSource: return ["Choose an exact saved source for this annotation.","请为此批注选择一个确切的已保存来源。","請為此註解選擇一個確切的已儲存來源。","この注釈には保存済みの正確な出典を選択してください。"]
+    case .workspaceAccountWorkspace: return ["Account workspace","账号工作空间","帳號工作空間","アカウントワークスペース"]
+    case .workspaceMoreSettings: return ["More settings","更多设置","更多設定","その他の設定"]
+    case .workspaceCloseWorkspace: return ["Close workspace","关闭工作空间","關閉工作空間","ワークスペースを閉じる"]
+    case .workspaceAccountChanged: return ["The account changed. Reopen your workspace.","账号已更改。请重新打开工作空间。","帳號已變更。請重新開啟工作空間。","アカウントが変更されました。ワークスペースを開き直してください。"]
+    case .workspaceUnavailable: return ["Choose an available workspace.","请选择可用的工作空间。","請選擇可用的工作空間。","利用可能なワークスペースを選択してください。"]
+    case .appOpeningWorkspace: return ["Opening workspace…","正在打开工作空间…","正在開啟工作空間…","ワークスペースを開いています…"]
+    case .appOpenFailed: return ["The workspace could not open. Try again.","工作空间无法打开。请重试。","工作空間無法開啟。請重試。","ワークスペースを開けませんでした。もう一度お試しください。"]
+    case .appUseNotesInChat: return ["Use notes in chat","在对话中使用笔记","在對話中使用筆記","チャットでノートを使う"]
+    case .appReviewDuplicates: return ["Review duplicates","检查重复笔记","檢查重複筆記","重複を確認"]
+    case .appQuickNote: return ["Quick note","速记","速記","クイックメモ"]
+    case .appExpandWorkspace: return ["Expand workspace","展开工作空间","展開工作空間","ワークスペースを広げる"]
+    case .appHideRepositorySearch: return ["Hide repository search","隐藏资料库搜索","隱藏資料庫搜尋","リポジトリ検索を隠す"]
+    case .appQuickNoteFromLink: return ["Quick note from a link","从链接创建速记","從連結建立速記","リンクからクイックメモ"]
+    case .appKeepDraftClose: return ["Keep draft and close","保留草稿并关闭","保留草稿並關閉","下書きを保持して閉じる"]
+    case .appTagOperation: return ["Choose a tag operation.","请选择标签操作。","請選擇標籤操作。","タグ操作を選択してください。"]
+    case .appSearchBeforeAnalysis: return ["Search or filter Notes before selecting sources for analysis.","选择分析来源前，请先搜索或筛选笔记。","選擇分析來源前，請先搜尋或篩選筆記。","分析する出典を選ぶ前に、ノートを検索するか絞り込んでください。"]
+    case .appConnectVerifyAnalysis: return ["Connect to verify the saved note versions for analysis.","请连接以验证用于分析的已保存笔记版本。","請連線以驗證用於分析的已儲存筆記版本。","分析用の保存済みノートのバージョンを確認するには接続してください。"]
+    case .appNoMatchedNotes: return ["No saved notes matched this search.","没有已保存的笔记匹配此搜索。","沒有已儲存的筆記符合此搜尋。","この検索に一致する保存済みノートはありません。"]
+    case .appReviewDuplicatesTitle: return ["Review duplicate notes","检查重复笔记","檢查重複筆記","重複ノートを確認"]
+    case .appCheckingNotes: return ["Checking saved notes…","正在检查已保存的笔记…","正在檢查已儲存的筆記…","保存済みのノートを確認しています…"]
+    case .appConnectVerifyDuplicates: return ["Connect to check current note versions before reviewing duplicates.","请连接以在检查重复前核对当前笔记版本。","請連線以在檢查重複前核對目前筆記版本。","重複を確認する前に、接続して現在のノートのバージョンを確認してください。"]
+    case .appKeep: return ["Keep","保留","保留","残す"]
+    case .appConfirmMoveTrash: return ["Confirm move to Trash","确认移到回收站","確認移到垃圾桶","ゴミ箱への移動を確認"]
+    case .appNoteChanged: return ["A note changed. Close this review and check the latest versions.","有笔记已更改。请关闭此检查并核对最新版本。","有筆記已變更。請關閉此檢查並核對最新版本。","ノートが変更されました。この確認を閉じて最新のバージョンを確認してください。"]
+    case .appDuplicateMoved: return ["Duplicate moved to Trash.","重复笔记已移到回收站。","重複筆記已移到垃圾桶。","重複ノートをゴミ箱へ移動しました。"]
+    case .appMatchingPinned: return ["Matching notes are pinned. No moves suggested.","匹配的笔记已置顶。不建议移动。","符合的筆記已置頂。不建議移動。","一致するノートは固定されています。移動は提案されません。"]
+    case .appCheckedNotes: return ["Checked {count} saved notes. Review each proposed move to Trash.","已检查 {count} 条已保存的笔记。请检查每一个建议移到回收站的操作。","已檢查 {count} 條已儲存的筆記。請檢查每一個建議移到垃圾桶的操作。","{count} 件の保存済みノートを確認しました。ゴミ箱への移動案をそれぞれ確認してください。"]
+    case .appNoExactDuplicates: return ["No exact duplicates among the {count} notes checked.","检查的 {count} 条笔记中没有完全重复项。","檢查的 {count} 條筆記中沒有完全重複項。","確認した {count} 件のノートに完全な重複はありませんでした。"]
+    case .appAdditionalMatching: return ["Additional matching notes were outside this review.","还有其他匹配的笔记不在此次检查范围内。","還有其他符合的筆記不在此次檢查範圍內。","他にも一致するノートがこの確認の範囲外にあります。"]
     }
   }
 }

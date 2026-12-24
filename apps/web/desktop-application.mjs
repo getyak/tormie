@@ -1,5 +1,6 @@
 import {createNavigation} from './desktop-navigation.mjs';
-import {mountLanguage,presentation} from './interface-language.mjs';
+import {mountLanguage,presentation,activeTranslator} from './interface-language.mjs';
+const say=(key,args)=>activeTranslator()(key,args);
 import {createCapturePreferences} from './capture-preferences.mjs';
 import {renderAccountAvatar,readProfile} from './account-profile.mjs';
 import {desktopMarkdown,desktopSidebar,desktopAccountContents,standaloneNoteURL} from './desktop-view.mjs';
@@ -39,8 +40,8 @@ export function createDesktopApplication(options){
  const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});void ready.catch(()=>{});
  const branded=host.source==='web';
  const opening=document.createElement(branded?'div':'p');
- if(branded)opening.innerHTML=openingScreen('Opening workspace…');
- else{opening.setAttribute('role','status');opening.textContent='Opening workspace…';}
+ if(branded)opening.innerHTML=openingScreen(say('app.openingWorkspace'));
+ else{opening.setAttribute('role','status');opening.textContent=say('app.openingWorkspace');}
  const current=()=>!disposed&&bound===identityKey(workspaceIdentity(host.getIdentity()));
  function start(){
   displayed=opening;root.replaceChildren(opening);
@@ -53,8 +54,8 @@ export function createDesktopApplication(options){
   }).catch(error=>{
    if(!current()){resolveMounted();resolveReady();return;}if(app){rejectReady(error);host.onError?.(error);return;}
    const note=document.createElement(branded?'div':'p');let retry;
-   if(branded){note.innerHTML=openingScreen('The workspace could not open. Try again.','<button type="button" class="solid-button">Try again</button>',{failed:true});retry=note.querySelector('button');}
-   else{note.setAttribute('role','alert');note.textContent='The workspace could not open. Try again.';retry=document.createElement('button');retry.type='button';retry.textContent='Try again';}
+   if(branded){note.innerHTML=openingScreen(say('app.openFailed'),'<button type="button" class="solid-button">'+say('prefs.tryAgain')+'</button>',{failed:true});retry=note.querySelector('button');}
+   else{note.setAttribute('role','alert');note.textContent=say('app.openFailed');retry=document.createElement('button');retry.type='button';retry.textContent=say('prefs.tryAgain');}
    retry.onclick=()=>{if(current())start();};displayed=note;root.replaceChildren(...(branded?[note]:[note,retry]));host.onError?.(error);
   });
  }
@@ -104,10 +105,10 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
     <div class="desktop-notes-search" role="search" data-interface-label="nav.notes" aria-label="${esc(shellT('nav.notes'))}"></div>
     <button type="button" class="icon-button desktop-writing-ai" data-writing-ai data-interface-label="notes.ask" hidden aria-label="${esc(shellT('notes.ask'))}" title="${esc(shellT('notes.ask'))}" aria-expanded="false" aria-controls="notes-companion-slot">${icon(mac?'conversation':'insight',17)}<span>${esc(shellT('notes.ask'))}</span></button>
     <div data-desktop-drafts></div>
-    ${host.onLocalNoteScope?'<div data-local-notes-actions hidden><button type="button" class="text-button" data-use-local-notes>Use notes in chat</button><button type="button" class="text-button" data-review-duplicates>Review duplicates</button></div>':''}
+    ${host.onLocalNoteScope?`<div data-local-notes-actions hidden><button type="button" class="text-button" data-use-local-notes>${say('app.useNotesInChat')}</button><button type="button" class="text-button" data-review-duplicates>${say('app.reviewDuplicates')}</button></div>`:''}
    </div>
   </header>
-  ${mac?`<header class="desktop-quick-heading" data-quick-note-heading hidden><h1>Quick note</h1>${host.onExpandQuickNote?'<button type="button" class="text-button" data-expand-quick-note>Expand workspace</button>':''}</header>`:''}
+  ${mac?`<header class="desktop-quick-heading" data-quick-note-heading hidden><h1>${say('app.quickNote')}</h1>${host.onExpandQuickNote?`<button type="button" class="text-button" data-expand-quick-note>${say('app.expandWorkspace')}</button>`:''}</header>`:''}
   <div class="capture-dock" data-mac-notes-capture>
   <div id="mac-note-search-slot"></div>
   <div class="mac-capture-rest">
@@ -214,7 +215,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   const dismiss=document.createElement('button');
   dismiss.type='button';
   dismiss.className='icon-button';
-  dismiss.setAttribute('aria-label','Hide repository search');
+  dismiss.setAttribute('aria-label',say('app.hideRepositorySearch'));
   dismiss.innerHTML=icon('close',16);
   dismiss.onclick=()=>{referencesRoot.hidden=true;references.reset();capture.focus();};
   referencesRoot.querySelector('.writing-references-entry').append(dismiss);
@@ -326,8 +327,8 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   const dialog=document.createElement('dialog');
   dialog.className='mac-imported-capture';
   dialog.setAttribute('aria-labelledby','mac-imported-capture-heading');
-  dialog.innerHTML=`<header><h2 id="mac-imported-capture-heading">Quick note from a link</h2>
-   <button type="button" class="icon-button" aria-label="Keep draft and close" title="Keep draft and close">${icon('close',16)}</button></header>
+  dialog.innerHTML=`<header><h2 id="mac-imported-capture-heading">${say('app.quickNoteFromLink')}</h2>
+   <button type="button" class="icon-button" aria-label="${say('app.keepDraftClose')}" title="${say('app.keepDraftClose')}">${icon('close',16)}</button></header>
    <div data-imported-writer></div><div data-imported-drafts hidden></div>`;
   const slot=dialog.querySelector('[data-imported-writer]');
   const close=dialog.querySelector('header button');
@@ -378,7 +379,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  },eventOptions);
 
  capture.setAgents(host.captureAgents?.(agents)||[]);
- const tags=createTagNavigation({getOwner:()=>owner,getQuery:()=>notes.snapshot().query,icon,escape:esc,request:path=>{if(path!=='records/tags')throw Error('Choose a tag operation.');return host.request('/tags');},onSelect:async path=>{await navigate('notes');await notes.selectTag(path);layout.dismiss();},onChange:()=>renderNavigation()});
+ const tags=createTagNavigation({getOwner:()=>owner,getQuery:()=>notes.snapshot().query,icon,escape:esc,request:path=>{if(path!=='records/tags')throw Error(say('app.tagOperation'));return host.request('/tags');},onSelect:async path=>{await navigate('notes');await notes.selectTag(path);layout.dismiss();},onChange:()=>renderNavigation()});
  let profileRevision=0;
  function applyProfile(profile){
   if(!current())return;
@@ -547,7 +548,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   const devices=shortcuts();
   contacts.closest('.agent-group').hidden=!devices.length;
   const next=devices.map(agent=>{
-   const caption=agent.local?'On this Mac':(agent.host_name||'Mac')+' · '+agent.status;
+   const caption=agent.local?say('nav.local'):(agent.host_name||'Mac')+' · '+agent.status;
    const showCaption=!mac||(!agent.local&&agent.location==='mac'&&agent.status!=='online');
    const label=browserHost?' title="'+esc(agent.name)+'"':' aria-label="'+esc(agent.name)+'"';
    const tooltip=mac?' title="'+esc(agent.name+' · '+caption)+'"':'';
@@ -804,13 +805,13 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   useNotesButton.disabled=true;
   try{
    const scope=notes.searchScope();
-   if(!scope.query&&!scope.tag&&!scope.from&&!scope.before)throw Error('Search or filter Notes before selecting sources for analysis.');
+   if(!scope.query&&!scope.tag&&!scope.from&&!scope.before)throw Error(say('app.searchBeforeAnalysis'));
    const result=await host.readNotes({...scope,signal:AbortSignal.timeout(20_000)});
    if(!current()||search!==chatNotesSearch)return;
-   if(result.cached)throw Error('Connect to verify the saved note versions for analysis.');
+   if(result.cached)throw Error(say('app.connectVerifyAnalysis'));
    const refs=(result.records||[]).filter(note=>Number.isSafeInteger(note.version)&&note.version>0).slice(0,24)
     .map(note=>({record_id:note.id,version:note.version}));
-   if(!refs.length)throw Error('No saved notes matched this search.');
+   if(!refs.length)throw Error(say('app.noMatchedNotes'));
    await host.onLocalNoteScope(refs);
    if(current()&&search===chatNotesSearch){await prepareChatNotesSearch(true);localPane.querySelector('#reply')?.focus();}
   }catch(error){if(current()&&search===chatNotesSearch)report(error);}
@@ -823,8 +824,8 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  async function reviewDuplicates(){
   if(!host.readNotes||!current()||root.querySelector('.desktop-cleanup'))return;
   const dialog=document.createElement('dialog');
-  dialog.className='desktop-cleanup';dialog.setAttribute('aria-label','Review duplicate notes');
-  dialog.innerHTML='<header><h2>Review duplicate notes</h2><form method="dialog"><button>Close</button></form></header><p role="status">Checking saved notes…</p><div data-duplicate-results></div>';
+  dialog.className='desktop-cleanup';dialog.setAttribute('aria-label',say('app.reviewDuplicatesTitle'));
+  dialog.innerHTML=`<header><h2>${say('app.reviewDuplicatesTitle')}</h2><form method="dialog"><button>${say('notes.close')}</button></form></header><p role="status">${say('app.checkingNotes')}</p><div data-duplicate-results></div>`;
   const status=dialog.querySelector('[role=status]'),results=dialog.querySelector('[data-duplicate-results]'),groups=new Map();
   const controller=new AbortController();
   const activeReview=()=>current()&&dialog.isConnected&&!controller.signal.aborted;
@@ -835,7 +836,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    for(let pageNumber=0;pageNumber<3;pageNumber++){
     const page=await host.readNotes({...scope,cursor,signal:AbortSignal.any([controller.signal,AbortSignal.timeout(20_000)])});
     if(!activeReview())return;
-    if(page.cached)throw Error('Connect to check current note versions before reviewing duplicates.');
+    if(page.cached)throw Error(say('app.connectVerifyDuplicates'));
     count+=page.records.length;
     for(const note of page.records.filter(comparable)){
      const key=duplicateKey(note),group=groups.get(key)||new Map();
@@ -845,14 +846,14 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
     if(!cursor)break;
    }
    const duplicates=[...groups.values()].filter(group=>group.size>1);
-   status.textContent=duplicates.length?`Checked \${count} saved notes. Review each proposed move to Trash.`:`No exact duplicates among the \${count} notes checked.`;
-   if(cursor)status.textContent+=' Additional matching notes were outside this review.';
+   status.textContent=duplicates.length?say('app.checkedNotes',{count}):say('app.noExactDuplicates',{count});
+   if(cursor)status.textContent+=' '+say('app.additionalMatching');
    for(const group of duplicates){
     const [keep,...others]=[...group.values()].sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||captured(a).localeCompare(captured(b)));
     for(const note of others){
      if(note.pinned)continue;
      const item=document.createElement('article');
-     item.innerHTML='<p></p><dl><dt>Keep</dt><dd></dd><dt>Move to Trash</dt><dd></dd></dl><button type="button">Confirm move to Trash</button>';
+     item.innerHTML=`<p></p><dl><dt>${say('app.keep')}</dt><dd></dd><dt>${say('library.moveToTrash')}</dt><dd></dd></dl><button type="button">${say('app.confirmMoveTrash')}</button>`;
      item.querySelector('p').textContent=note.text;
      const [kept,removed]=item.querySelectorAll('dd');
      kept.textContent=captured(keep)+' · v'+keep.version;removed.textContent=captured(note)+' · v'+note.version;
@@ -864,15 +865,15 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
        const pair=await Promise.all([keep,note].map(row=>host.request('/records/'+encodeURIComponent(row.id),{signal:controller.signal})));
        if(!activeReview())return;
        if(!pair.every(({record},i)=>comparable(record)&&record.id===[keep,note][i].id&&record.version===[keep,note][i].version&&duplicateKey(record)===duplicateKey(note)))
-        throw Error('A note changed. Close this review and check the latest versions.');
+        throw Error(say('app.noteChanged'));
        await trash.remove(note);
-       if(activeReview()){item.remove();status.textContent='Duplicate moved to Trash.';}
+       if(activeReview()){item.remove();status.textContent=say('app.duplicateMoved');}
       }catch(error){if(activeReview()){status.textContent=error.message;confirm.disabled=false;}}
      });
      results.append(item);
     }
    }
-   if(duplicates.length&&!results.childElementCount)status.textContent='Matching notes are pinned. No moves suggested.';
+   if(duplicates.length&&!results.childElementCount)status.textContent=say('app.matchingPinned');
   }catch(error){if(activeReview())status.textContent=error.message;}
  }
  const notesKeydown=event=>{
@@ -939,7 +940,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   }catch{notesRefresh.background('delivery',true);}
   finally{checkingDelivery=false;}
  }
- const offlineNotice='Cannot reach Tormie. Your unsaved words are still in this open tab.';
+ const offlineNotice=say('api.cannotReach');
  const resume=()=>{if(current()){const status=root.querySelector('[data-desktop-status]');if(status?.textContent===offlineNotice)status.textContent='';void notes.refresh();library.refresh();calendar.reconnect();void refreshAgents();void capture.flush();resumeDelivery();}};
  function refreshVisibleNotes(){
   if(current()&&!notesPane.hidden&&!document.hidden)void notes.refresh({background:true,maxAge:1_500});
