@@ -23,7 +23,7 @@ function evaluate(value,read,depth=0){
 }
 
 // No evaluation of model code, remote resources, event names or markup.
-export function renderAnswerView(message,{onSource,onDraft,lang=resolveLanguage(),translate=translator(lang)}){
+export function renderAnswerView(message,{onSource,onDraft,onOption,answered=false,lang=resolveLanguage(),translate=translator(lang)}){
   const view=message?.answer_view;
   if(message?.role!=='assistant'||message.evidence_withheld||view?.version!==1)return null;
   try {
@@ -136,6 +136,35 @@ export function renderAnswerView(message,{onSource,onDraft,lang=resolveLanguage(
           el.append(button(t('ask'),()=>appendDraft(handles(p.from),false),'av-ask'),
             button(t('correct'),()=>appendDraft(handles(p.from),true),'av-correct'));
           break;
+        case 'Replies':{
+          // A bounded reply is the reader's own message, sent only by their tap.
+          if(typeof onOption!=='function'||answered){el.hidden=true;break;}
+          if(p.style==='prominent')el.dataset.style='prominent';
+          if(p.label)el.append(make('span','av-caption',p.label));
+          let busy=false,done=false,chosen=null;
+          const replies=make('div','av-replylist');
+          replies.setAttribute('role','group');replies.setAttribute('aria-label',p.label||t('replies'));
+          for(const option of p.options){
+            const control=button(option.text,()=>{},'av-reply');
+            control.onclick=async()=>{
+              if(busy||done)return;
+              busy=true;chosen=option.id;refresh();
+              let sent=false;
+              try{sent=await onOption(option.text);}catch{sent=false;}
+              if(!sent){busy=false;chosen=null;refresh();return;}
+              busy=false;done=true;refresh();
+            };
+            updates.push(()=>{
+              control.disabled=busy||done;
+              control.setAttribute('aria-pressed',String(chosen===option.id));
+              if(busy&&chosen===option.id)control.setAttribute('aria-busy','true');
+              else control.removeAttribute('aria-busy');
+              el.hidden=done;
+            });
+            replies.append(control);
+          }
+          el.append(replies);break;
+        }
         default:throw Error('Unsupported view');
       }
       return el;

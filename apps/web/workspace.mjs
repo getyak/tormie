@@ -975,6 +975,11 @@ async function mountLegacyAssistant(epoch) {
       input.setSelectionRange(input.value.length, input.value.length);
     },
     onSend: sendMessage, onBrowse: () => document.dispatchEvent(new CustomEvent('tormie:browse-records')),
+    onOption: async text => {
+      if (!isCurrent() || state.sending || $('#chatInput')?.matches(':disabled')) return false;
+      if (state.contexts.length || chatAttachments?.items?.length) { notice('Clear the current references or attachments before choosing a reply.'); return false; }
+      return sendMessage(text);
+    },
     onDecision: (id, approved) => chatTools?.decide(id, approved)
   });
   renderMessages();
@@ -1761,10 +1766,10 @@ async function saveCapture() {
   if (queued && state.epoch === epoch && navigator.onLine) await flushOutbox();
 }
 async function sendMessage(automaticText) {
-  if (state.sending || !state.user || chatKeyboard?.composing || $('#chatInput')?.matches(':disabled')) return;
+  if (state.sending || !state.user || chatKeyboard?.composing || $('#chatInput')?.matches(':disabled')) return false;
   const input = automaticText || $('#chatInput').value;
   const attachments = chatAttachments?.items || [];
-  if (!input.trim() && !attachments.length) { notice('Write a message before sending your references.'); return; }
+  if (!input.trim() && !attachments.length) { notice('Write a message before sending your references.'); return false; }
   const owner = state.user.id, epoch = state.epoch;
   let queued = false;
   state.sending = true; companionPose('liveConversationCompanion', 'thinking', { motion: 'once' }); $('#sendButton').disabled = true; $('#chatStatus').textContent = wtext('Saving on this device…');
@@ -1772,7 +1777,7 @@ async function sendMessage(automaticText) {
   composerControls?.update();
   const sources = [...state.contexts.map(({ recordId, version, text, coordinate }) => ({ record_id: recordId, version, quote: text, coordinate })),
     ...attachments.map(item => ({ record_id: item.recordId, version: 1, quote: '', coordinate: 'original_text', purpose: 'attachment' }))];
-  if (sources.length > 20) { state.sending = false; composerControls?.update(); notice('Use at most 20 attachments and source references.'); return; }
+  if (sources.length > 20) { state.sending = false; composerControls?.update(); notice('Use at most 20 attachments and source references.'); return false; }
   try {
     const conversation = { ...(state.conversationID ? { conversation_id: state.conversationID } : {}), ...(state.conversationAgentID !== 'tormie' ? { agent_id: state.conversationAgentID } : {}) };
     const fingerprint = JSON.stringify({ input, sources, conversation });
@@ -1784,7 +1789,7 @@ async function sendMessage(automaticText) {
     const pendingMessage = { id: mutation.id, key: mutation.key, kind: 'message', body: { id: mutation.id, text: input, sources, request_ai: true, ...conversation } };
     if (originals.length) await outbox.enqueueBatch(owner, [...originals, pendingMessage]);
     else await outbox.enqueue(owner, pendingMessage);
-    if (!state.user || state.epoch !== epoch) return;
+    if (!state.user || state.epoch !== epoch) return false;
     state.lastMessageId = mutation.id; state.messageAnchor = null; state.messageCursor = null;
     chatAttachments?.clear(attachments.map(item => item.id));
     if ($('#chatInput').value === input) $('#chatInput').value = '';
@@ -1801,6 +1806,7 @@ async function sendMessage(automaticText) {
     if (navigator.onLine) await flushOutbox();
     if (state.epoch === epoch && $('#messageScroller')) $('#messageScroller').scrollTop = $('#messageScroller').scrollHeight;
   }
+  return queued;
 }
 async function sha256(blob) {
   const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());

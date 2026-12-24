@@ -2644,7 +2644,9 @@ struct LiveMessageBubble: View {
       AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
         allowsTextSelection: false, onSource: onSource)
       if message.answerView != nil {
-        AnswerView(message: message, onSource: onSource, draft: $store.messageDraft).id(message.id)
+        AnswerView(message: message, onSource: onSource, draft: $store.messageDraft,
+          onReply: { await store.sendReplyOption($0) },
+          settled: store.hasLaterUserMessage(after: message)).id(message.id)
       }
       ForEach(message.scheduleCards ?? []) { card in
         ChatScheduleButton(store:store,card:card)
@@ -2742,7 +2744,9 @@ struct LiveAssistantBubble: View {
             @Bindable var discussion = discussion
             AnswerView(message: message, onSource: onSource, draft: $discussion.draft).id(message.id)
           } else {
-            AnswerView(message: message, onSource: onSource, draft: $store.messageDraft).id(message.id)
+            AnswerView(message: message, onSource: onSource, draft: $store.messageDraft,
+              onReply: { await store.sendReplyOption($0) },
+              settled: store.hasLaterUserMessage(after: message)).id(message.id)
           }
         }
         ForEach(message.scheduleCards ?? []) { card in

@@ -72,6 +72,30 @@ test('the Web and Swift fixture matches the deployed catalog',()=>{
   assert.deepEqual(validateAnswer(view.spec,view.refs),candidate);
 });
 
+test('bounded replies send text only and enforce two to four unique entries',()=>{
+  const view=props=>({root:'main',elements:{main:{type:'Replies',props}}});
+  const pair=[{id:'keep',text:'Keep my original wording'},{id:'revise',text:'Use the revised wording'}];
+  assert.ok(validateAnswer(view({options:pair}),{}));
+  assert.ok(validateAnswer(view({options:pair,style:'prominent',label:'Which wording should stay?'}),{}));
+  for(const options of [
+    [pair[0]],
+    [...pair,{id:'a',text:'A'},{id:'b',text:'B'},{id:'c',text:'C'}],
+    [{id:'same',text:'Yes'},{id:'same',text:'No'}],
+    [{id:'a',text:'Yes'},{id:'b',text:'Yes'}],
+    [{id:'a',text:'   '},{id:'b',text:'No'}],
+    [{id:'a',text:'x'.repeat(121)},{id:'b',text:'No'}],
+    [{id:'a',text:'Yes',send:true},{id:'b',text:'No'}]
+  ])assert.throws(()=>validateAnswer(view({options}),{}));
+  for(const props of [{options:pair,style:'filled'},{options:pair,action:'send'},{options:pair,label:''}])
+    assert.throws(()=>validateAnswer(view(props),{}));
+});
+
+test('the shared replies fixture matches the deployed catalog',()=>{
+  const {answer_view:view}=JSON.parse(readFileSync(new URL('../fixtures/answer-view-replies.json',import.meta.url),'utf8'));
+  const {dates,...candidate}=view;
+  assert.deepEqual(validateAnswer(view.spec,view.refs),candidate);
+});
+
 test('large inspected sets stay pageable and a view-only citation keeps its scoped range',()=>{
   const inspected=Array.from({length:41},()=>({record_id:randomUUID(),version:1,coordinate:'original_text',range_codepoints:[3,9]}));
   const turn={scoped_analysis:{inspected}};

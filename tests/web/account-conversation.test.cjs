@@ -2974,3 +2974,50 @@ test('json-render conversation keeps notes quiet, filters locally and only appen
   assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages'||c.path==='/card-tools/call')),false);
   assert.deepEqual(errors,[]);
 });
+
+test('bounded replies send the chosen text without borrowing the composer draft',async t=>{
+  const {page,setup}=await fixture(t);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.setViewportSize({width:375,height:860});
+  const sample=JSON.parse(await readFile(join(rootPath,'tests/fixtures/answer-view-replies.json'),'utf8'));
+  const capabilities={ai:true,message_reactions:true,typed_replies:true,shared_agent_conversation:true};
+  await page.evaluate(async({message,capabilities})=>{
+    syntheticMessages=[{...message,sources:[]}];
+    await makeChat({chatPage:true,capabilities}).open();
+  },{message:sample,capabilities});
+  const root=page.locator('.answer-view');
+  await root.waitFor({timeout:5000});
+  const input=page.locator('.conversation-composer textarea').first();
+  await input.fill('Keep my draft here');
+  const replies=root.locator('.av-reply');
+  assert.equal(await replies.count(),2);
+  assert.equal(await root.locator('.av-replylist').getAttribute('role'),'group');
+  assert.ok(await root.evaluate(el=>el.clientWidth>240&&el.scrollWidth<=el.clientWidth));
+  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({animations:'disabled',path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'answer-replies-quiet.png')});
+  await replies.first().click();
+  await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'),{},{timeout:4000});
+  const sent=await page.evaluate(()=>calls.filter(call=>call.path==='/messages').map(call=>call.body));
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].text,'Draft an opening from the three questions');
+  assert.equal(sent[0].request_ai,true);
+  assert.equal(sent[0].sources.length,0);
+  assert.equal(await input.inputValue(),'Keep my draft here');
+  assert.equal(await root.locator('.av-replies').isVisible(),false);
+  await page.evaluate(async()=>{
+    syntheticMessages[0].answer_view.spec.elements.options.props.style='prominent';
+    await chat.refresh();
+  });
+  await page.locator('.av-replies').waitFor({state:'visible',timeout:5000});
+  assert.equal(await page.locator('.av-replies').getAttribute('data-style'),'prominent');
+  assert.equal(await page.locator('.av-replylist').evaluate(el=>getComputedStyle(el).flexDirection),'column');
+  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({animations:'disabled',path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'answer-replies-prominent.png')});
+  assert.deepEqual(errors,[]);
+  await page.reload();await setup();
+  await page.evaluate(async({message,capabilities})=>{
+    syntheticMessages=[{...message,sources:[]},{id:crypto.randomUUID(),role:'user',text:'Draft an opening from the three questions'}];
+    await makeChat({chatPage:true,capabilities}).open();
+  },{message:sample,capabilities});
+  await page.locator('.answer-view').waitFor({state:'attached',timeout:5000});
+  assert.equal(await page.locator('.av-replies').isVisible(),false);
+});
