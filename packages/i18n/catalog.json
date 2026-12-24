@@ -5520,5 +5520,20 @@
   "app.matchingPinned": ["Matching notes are pinned. No moves suggested.", "匹配的笔记已置顶。不建议移动。", "符合的筆記已置頂。不建議移動。", "一致するノートは固定されています。移動は提案されません。"],
   "app.checkedNotes": ["Checked {count} saved notes. Review each proposed move to Trash.", "已检查 {count} 条已保存的笔记。请检查每一个建议移到回收站的操作。", "已檢查 {count} 條已儲存的筆記。請檢查每一個建議移到垃圾桶的操作。", "{count} 件の保存済みノートを確認しました。ゴミ箱への移動案をそれぞれ確認してください。"],
   "app.noExactDuplicates": ["No exact duplicates among the {count} notes checked.", "检查的 {count} 条笔记中没有完全重复项。", "檢查的 {count} 條筆記中沒有完全重複項。", "確認した {count} 件のノートに完全な重複はありませんでした。"],
-  "app.additionalMatching": ["Additional matching notes were outside this review.", "还有其他匹配的笔记不在此次检查范围内。", "還有其他符合的筆記不在此次檢查範圍內。", "他にも一致するノートがこの確認の範囲外にあります。"]
+  "app.additionalMatching": ["Additional matching notes were outside this review.", "还有其他匹配的笔记不在此次检查范围内。", "還有其他符合的筆記不在此次檢查範圍內。", "他にも一致するノートがこの確認の範囲外にあります。"],
+  "mcp.refreshConnection": ["Refresh to check the connection.", "请刷新以检查连接。", "請重新整理以檢查連線。", "更新して接続を確認してください。"],
+  "mcp.invalidHandoff": ["Invalid sign-in handoff.", "登录交接无效。", "登入交接無效。", "サインインの引き継ぎが無効です。"],
+  "mcp.signInService": ["Sign in with the service", "登录该服务", "登入該服務", "サービスにサインイン"],
+  "mcp.reviewUnavailable": ["Review unavailable.", "检查不可用。", "檢查無法使用。", "確認を利用できません。"],
+  "mcp.existingConnection": ["Existing connection", "现有连接", "現有連線", "既存の接続"],
+  "mcp.inspectHint": ["Connect to inspect available tools. No tools are granted yet.", "连接后可查看可用工具。目前尚未授予任何工具。", "連線後可查看可用工具。目前尚未授予任何工具。", "接続すると利用可能なツールを確認できます。まだツールは許可されていません。"],
+  "mcp.serviceToken": ["Service token", "服务令牌", "服務權杖", "サービストークン"],
+  "mcp.grantPrompt": ["Choose the full set of tools for {name}. This replaces access for this service and requires approval for each call.", "为 {name} 选择完整的工具集合。这会替换此服务的访问权限，并且每次调用都需要批准。", "為 {name} 選擇完整的工具集合。這會替換此服務的存取權限，並且每次呼叫都需要核准。", "{name} に使わせるツールのセットを選びます。このサービスのアクセス権が置き換わり、呼び出しごとに承認が必要です。"],
+  "mcp.grantSelected": ["Grant selected tools", "授予所选工具", "授予所選工具", "選択したツールを許可"],
+  "mcp.selectTool": ["Select at least one tool.", "请至少选择一个工具。", "請至少選擇一個工具。", "ツールを 1 つ以上選択してください。"],
+  "mcp.continueConnection": ["Continue connection", "继续连接", "繼續連線", "接続を続ける"],
+  "mcp.accessSaved": ["Access saved. You can continue in chat.", "访问权限已保存。你可以继续对话。", "存取權限已儲存。你可以繼續對話。", "アクセス権を保存しました。チャットを続けられます。"],
+  "mcp.addServer": ["Add an MCP server", "添加 MCP 服务器", "新增 MCP 伺服器", "MCP サーバーを追加"],
+  "mcp.publicEndpoint": ["Public HTTPS endpoint", "公共 HTTPS 端点", "公開 HTTPS 端點", "公開 HTTPS エンドポイント"],
+  "mcp.keepCredentialsHint": ["Keep credentials out of chat and URLs. Enter any required token during review.", "请不要把凭据放在对话或 URL 中。审核时再输入需要的令牌。", "請不要把憑證放在對話或 URL 中。審核時再輸入需要的權杖。", "認証情報はチャットや URL に含めないでください。必要なトークンは確認時に入力します。"]
 }
