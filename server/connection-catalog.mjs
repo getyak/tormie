@@ -34,6 +34,10 @@ const presets = [
   description:'Use your Context7 account for private libraries and account limits.',
   access_summary:'Search documentation your Context7 account can access.',
   url:context7KeyEndpoint+'/oauth',auth_type:'oauth',source:'https://context7.com/docs/howto/oauth'},
+ {id:'fish-audio',name:'Fish Audio',icon:'fish-audio',mark:'FA',category:'content',flow:'browser',recommended:true,
+  description:'Turn text into speech with your Fish Audio voices.',
+  access_summary:'Tormie can look up voices, speech history and your credit balance without asking again. Generating speech spends credits and asks for approval each time.',
+  url:'https://api.fish.audio/mcp',auth_type:'oauth',source:'https://docs.fish.audio/overview/mcp'},
  {id:'deepwiki',name:'DeepWiki',icon:'deepwiki',mark:'DW',category:'development',flow:'public',recommended:true,
   description:'Ask how a public repository is organized or how its code works.',
   access_summary:'Tormie can send public repository names and questions to DeepWiki without asking again. No account required.',
@@ -79,8 +83,19 @@ export function linearRead(tool,args={}){
  return !!fields&&!!args&&typeof args==='object'&&!Array.isArray(args)&&Object.keys(args).every(k=>
   Object.hasOwn(fields,k)&&(!['includeAttachments','includeRelations'].includes(k)||args[k]===false));
 }
+const fishAudioEndpoint=connectionPresets().find(p=>p.id==='fish-audio').url;
+export const officialFishAudio=row=>row?.account_library===1&&row.preset_id==='fish-audio'&&row.auth_type==='oauth'&&row.url===fishAudioEndpoint;
+const fishAudioReads=new Set(['search_voices','get_voice','get_credit_balance','list_speech_history','get_speech','get_transcription','list_my_workspaces']);
+export function fishAudioRead(tool,args){
+ if(!tool||!fishAudioReads.has(tool.name)||requiresSingleApproval(tool)||tool.annotations?.readOnlyHint===false)return false;
+ if(args===undefined)return true;
+ if(!args||typeof args!=='object'||Array.isArray(args))return false;
+ return Object.values(args).every(value=>typeof value==='string'||typeof value==='number'||typeof value==='boolean'||
+  Array.isArray(value)&&value.every(item=>typeof item==='string'||typeof item==='number'));
+}
 export function presetConfirmation(row,tool,args){
  if(isGooglePreset(row.preset_id))return tool.annotations?.readOnlyHint!==true;
+ if(officialFishAudio(row))return !fishAudioRead(tool,args);
  return officialLinear(row)&&!linearRead(tool,args);
 }
 export function usableTool(tool,row) {

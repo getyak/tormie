@@ -37,6 +37,7 @@ const concepts = [
   [/统计|数量|多少|总数/u, ['count', 'stats', 'statistics', 'total']],
   [/计算|运算|算一下|算个|算数|算算/u, ['calculate', 'compute', 'eval']],
   [/翻译/u, ['translate', 'translation']],
+  [/语音|朗读|配音|播报|发声|读出来|读给我听|念出来|念给我听|文字转语音/u, ['speech', 'voice', 'audio', 'tts', 'narrate', 'aloud', 'speak']],
   [/摘要|总结|概括/u, ['summarize', 'summary']],
   [/联网|上网|互联网|网上|在线|网络上/u, ['web', 'internet', 'online']],
   [/抓取|爬取/u, ['fetch', 'crawl', 'scrape']],

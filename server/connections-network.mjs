@@ -58,7 +58,7 @@ export function connectionNetwork(options = {}, fetchImpl) {
   if(!Array.isArray(addresses)||!addresses.length||addresses.length>32||addresses.some(x=>!publicAddress(x.address)&&!(testNetwork?.allow_loopback&&loopback(x.address))))blocked();
   return {url,addresses};
  }
- async function fetchSafe(value,init={},budget=timeout) {
+ async function fetchSafe(value,init={},budget=timeout,limit=1024*1024) {
   const {url,addresses}=await validate(value);
   const signal=init.signal?AbortSignal.any([init.signal,AbortSignal.timeout(budget)]):AbortSignal.timeout(budget);
   const headers=new Headers(init.headers);
@@ -79,9 +79,9 @@ export function connectionNetwork(options = {}, fetchImpl) {
    request.on('error',reject);if(init.body!==undefined&&init.body!==null)request.write(init.body instanceof URLSearchParams?init.body.toString():init.body);request.end();
   });
   if(response.status>=300&&response.status<400) {await response.body?.cancel();fail(502,'connection_redirect_denied','The service redirected this request. Enter its final public HTTPS endpoint.');}
-  if(Number(response.headers.get('content-length'))>1024*1024){await response.body?.cancel();fail(502,'connection_response_too_large','The service response exceeds the connection limit.');}
-  if(response.body){let received=0;const limited=response.body.pipeThrough(new TransformStream({transform(chunk,controller){received+=chunk.byteLength;if(received>1024*1024)throw new Error('Remote response exceeds budget');controller.enqueue(chunk);}}));const bounded=new Response(limited,{status:response.status,headers:response.headers});Object.defineProperty(bounded,'url',{value:url.href});return bounded;}
+  if(Number(response.headers.get('content-length'))>limit){await response.body?.cancel();fail(502,'connection_response_too_large','The service response exceeds the connection limit.');}
+  if(response.body){let received=0;const limited=response.body.pipeThrough(new TransformStream({transform(chunk,controller){received+=chunk.byteLength;if(received>limit)throw new Error('Remote response exceeds budget');controller.enqueue(chunk);}}));const bounded=new Response(limited,{status:response.status,headers:response.headers});Object.defineProperty(bounded,'url',{value:url.href});return bounded;}
   return response;
  }
- return {parse,validate,fetch:fetchSafe,fetchCall:(value,init)=>fetchSafe(value,init,callTimeout),timeout,callTimeout};
+ return {parse,validate,fetch:fetchSafe,fetchCall:(value,init)=>fetchSafe(value,init,callTimeout),fetchAudio:(value,init,limit=16*1024*1024)=>fetchSafe(value,init,callTimeout,limit),timeout,callTimeout};
 }

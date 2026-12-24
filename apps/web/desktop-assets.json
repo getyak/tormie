@@ -43,6 +43,7 @@
   "card-citations.css",
   "card-citations.mjs",
   "chat-attachment.mjs",
+  "chat-voice-reply.mjs",
   "chat-keyboard.mjs",
   "conversation-timeline.mjs",
   "chat-mcp.mjs",

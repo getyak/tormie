@@ -29,6 +29,17 @@ test('a Chinese request reaches connected tools that describe themselves in Engl
   assert.equal(names(english, '查一查页面')[0], 'search_pages');
 });
 
+test('Chinese speech requests reach a connected text-to-speech tool', () => {
+  const voice=[row('conn-fish','Fish Audio',[{
+    name:'text_to_speech',
+    description:'Generate speech audio from text using Fish Audio.',
+    inputSchema:{type:'object',properties:{text:{type:'string'}},required:['text']},
+  }])];
+  assert.deepEqual(names(voice,'用语音回复我'),['text_to_speech']);
+  assert.deepEqual(names(voice,'把这段文字读出来'),['text_to_speech']);
+  assert.deepEqual(names(voice,'朗读这段'),['text_to_speech']);
+});
+
 test('English discovery, Chinese descriptions and bounded queries stay unchanged', () => {
   assert.deepEqual(names(english, 'search pages'), ['search_pages']);
   assert.deepEqual(names(english, 'does-not-match'), []);

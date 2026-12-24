@@ -10,7 +10,8 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Fault, fail, sha, validateID } from './store.mjs';
 import {resourceOperation,resourceOperations,fetchResource} from './dsh-mcp.mjs';
-import { officialLinear, linearRead, presetConfirmation, catalogLimit, isGooglePreset, canonicalJSON, connectionPresets, context7KeyEndpoint, selectTools, toolIdentity, usableTool } from './connection-catalog.mjs';
+import { officialLinear, linearRead, officialFishAudio, fishAudioRead, presetConfirmation, catalogLimit, isGooglePreset, canonicalJSON, connectionPresets, context7KeyEndpoint, selectTools, toolIdentity, usableTool } from './connection-catalog.mjs';
+import { fishSpeech, speechExtension, maxVoiceReplyBytes } from './fish-audio.mjs';
 import { connectionNetwork } from './connections-network.mjs';
 import { hasEncryptedConnectionData } from './connection-key-state.mjs';
 import { GMAIL_TOOLS, gmailConfigured, gmailAuthorization, gmailExchange, gmailCall, gmailReview, emailReviewDigest, confirmEmailReview } from './gmail.mjs';
@@ -66,7 +67,7 @@ function documentRead(keys,tool,args={}){
 }
 
 function presetReview(row,agent,tool,args){
- if(isGooglePreset(row.preset_id)||officialLinear(row))return presetConfirmation(row,tool,args);
+ if(isGooglePreset(row.preset_id)||officialLinear(row)||officialFishAudio(row))return presetConfirmation(row,tool,args);
  if(agent!=='tormie')return false;
  const keys=publicOperations(row)?.get(tool?.name);
  if(keys)return !documentRead(keys,tool,args);
@@ -275,7 +276,8 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
   const google=row.initial_access==='google-tools'&&googleServices.get(row.preset_id)?.url===row.url&&
    row.account_library===1&&row.auth_type==='oauth'&&credentials.account?.email&&credentials.tokens?.access_token;
   const linear=row.initial_access==='linear-issues'&&officialLinear(row)&&(credentials.tokens?.access_token||credentials.nango?.remote||credentials.bearer);
-  if(!notion&&!docs&&!google&&!linear)return;
+  const fish=row.initial_access==='fish-audio-voice'&&officialFishAudio(row)&&(credentials.tokens?.access_token||credentials.nango?.remote);
+  if(!notion&&!docs&&!google&&!linear&&!fish)return;
   const previous=capabilities.rawAgent(row.user_id,'tormie');
   if(previous.mode!=='custom'||previous.setup.connections.some(c=>c.id===row.id))return;
   const names=[...new Set(tools.map(t=>t.name))];
@@ -283,6 +285,7 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
   const automatic=tools.filter(tool=>{
    if(google)return tool.annotations?.readOnlyHint===true&&!requiresSingleApproval(tool);
    if(linear)return linearRead(tool);
+   if(fish)return fishAudioRead(tool);
    return notion?ordinaryPageRead(tool):documentRead(docs.get(tool.name),tool);
   }).map(t=>t.name);
   store.db.prepare('INSERT INTO connection_grants(connection_id,user_id,agent_id,enabled,tools,auto_approved_tools,revision,legacy_full) VALUES(?,?,?,1,?,?,0,0)')
@@ -445,12 +448,31 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
   validateID(task_id);const result=store.db.prepare("UPDATE connection_calls SET status='cancelled' WHERE user_id=? AND status='prepared' AND json_extract(remote_binding,'$.task_id')=?").run(user,task_id);
   return {cancelled:result.changes};
  }
+ /** Keep generated speech as an owned asset instead of linking the provider's
+  * temporary CDN URL from a chat message. The original tool result stays
+  * unchanged for the model; this only records the playable reply. */
+ async function captureFishSpeech({user,agent,connection_id,result}){
+  const row=accountOwned(user,connection_id);
+  if(!officialFishAudio(row)||row.status!=='connected')return null;
+  if(agent!=='tormie'&&!grant(user,agent,connection_id))fail(404,'not_found','Connection not found for this agent.');
+  const speech=fishSpeech(result);
+  if(!speech)return null;
+  const response=await network.fetchAudio(speech.audio_url,{headers:{accept:'audio/*'}},maxVoiceReplyBytes);
+  if(!response.ok){await response.body?.cancel();fail(502,'connection_audio_unavailable','Fish Audio did not return the generated speech.');}
+  const mime=String(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+  if(!/^audio\/[a-z0-9][a-z0-9.+-]*$/.test(mime)){await response.body?.cancel();fail(502,'connection_audio_invalid','Fish Audio returned a response that is not audio.');}
+  const bytes=Buffer.from(await response.arrayBuffer());
+  if(!bytes.length)fail(502,'connection_audio_empty','Fish Audio returned empty audio.');
+  const name=new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);
+  const asset=store.createAsset(user,{filename:`voice-reply-${name}-${randomUUID().slice(0,6)}.${speechExtension(mime)}`,mimeType:mime,bytes});
+  return {asset_id:asset.id,filename:asset.filename,mime_type:asset.mime_type,size_bytes:asset.size_bytes,...(speech.text?{text:speech.text}:{}),...(speech.voice_id?{voice_id:speech.voice_id}:{}),...(speech.model?{model:speech.model}:{})};
+ }
  const api = {
   accountPresets:()=>presetCatalog(true),
   setCapabilityLibrary(value){capabilities=value;},
   reconcileBrokerCleanup:()=>{expireHandshakes();return nango.reconcile();},
   prepareRemoteToolCall,decideRemoteToolCall,cancelRemoteToolCall,closeRemoteCalls,
-  previewTools,callWithReceipt,serviceOrigin,
+  previewTools,callWithReceipt,serviceOrigin,captureFishSpeech,
   /** The endpoint a connection was saved with. A caller that already resolved
    * the connection through this user's grants may read it to name where
    * material came from; it never carries a credential. */
@@ -542,7 +564,7 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
      const row={id:randomUUID(),user_id:user,agent_id:agent,name:scrub(effective.name.trim(),[effective.auth.token,effective.auth.client_secret]),url:addNetwork.parse(effective.url,{endpoint:true}).href,auth_type:effective.auth.type,generation:0};
      const credentials=effective.auth.type==='bearer'?{bearer:effective.auth.token}:effective.auth.type==='oauth'&&effective.auth.client_id?{client:{client_id:effective.auth.client_id,...(effective.auth.client_secret?{client_secret:effective.auth.client_secret}:{})}}:effective.auth.type==='oauth'&&broker?{nango:{}}:{};
      const initialAccess=setup_request?null:preset?.id==='notion'?'notion-pages':
-      preset?.id==='linear'?'linear-issues':publicReads.has(preset?.id)?'public-docs':null;
+      preset?.id==='linear'?'linear-issues':preset?.id==='fish-audio'?'fish-audio-voice':publicReads.has(preset?.id)?'public-docs':null;
      store.transaction(()=>{store.db.prepare("INSERT INTO agent_connections(id,user_id,agent_id,name,url,auth_type,status,credentials,updated_at,account_library,preset_id,initial_access) VALUES(?,?,?,?,?,?,'connecting',?,?,1,?,?)").run(row.id,user,agent,row.name,row.url,row.auth_type,seal(row,credentials),stamp(),preset?.id||null,initialAccess);remember(row,'library-add',idempotency,input);});
      const result=await discover(accountOwned(user,row.id),session,origin);return respond(201,{...result,connection:accountView(accountOwned(user,row.id))});
     }
