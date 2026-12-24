@@ -14,6 +14,14 @@ import Foundation
       check(refs["s2"] == .string(saved.citationSources![1].citationKey), "The transcript keeps its exact version and layer")
       check(props["value"] == .object(["$bindState":.string("/topic")]), "The service decoder keeps control bindings")
     } else { check(false, "The interactive answer fixture must decode") }
+    let repliesFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/answer-view-replies.json")
+    let replyMessage = try! decoder.decode(ServiceMessage.self, from: Data(contentsOf: repliesFixture))
+    if case .object(let view) = replyMessage.answerView, case .object(let spec) = view["spec"],
+       case .object(let nodes) = spec["elements"], case .object(let options) = nodes["options"],
+       case .object(let props) = options["props"], case .array(let entries) = props["options"],
+       case .object(let first) = entries.first, case .string(let text) = first["text"] {
+      check(text == "Draft an opening from the three questions", "Replies keep the exact text to send")
+    } else { check(false, "The bounded replies fixture must decode") }
     let firstID = UUID(), secondID = UUID(), answerID = UUID()
     let first = ServiceMessage(id: firstID.uuidString.lowercased(), role: "user", text: "Synthetic first",
       createdAt: "2026-11-04T01:00:00Z")

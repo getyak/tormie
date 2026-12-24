@@ -6,7 +6,7 @@
 
 The hosted built-in Agent can choose ordinary text, inspect the component catalog and eligible passage handles, replace a complete candidate, or clear it. It can link multiple components through message-local state. The server uses `@json-render/core` for its schema, catalog and tree validation, with strict Zod props. The [Web and Mac renderer](../../../apps/web/answer-view.mjs) reuses the host's citation and composer paths, including the alternate assistant-ui thread. The [iPhone renderer](../../../apps/ios/AnswerView.swift) uses native SwiftUI controls and the existing service JSON decoder. Both clients consume the same flat spec. Neither runs generated scripts.
 
-The implemented vocabulary is Stack, Columns, Disclosure, Heading, Text, Passage, PassageList, Timeline, Chart, Choice, Range, Toggle, Estimate and Draft. The host supplies the passage text, capture date and transcript label. Tap the whole passage to open the cited revision. Version identifiers remain in metadata. Charts count distinct cited records per group. The first profile has no generic table, arbitrary chart series, review actions, remote Agent support or streaming partial views.
+The implemented vocabulary is Stack, Columns, Disclosure, Heading, Text, Passage, PassageList, Timeline, Chart, Choice, Range, Toggle, Estimate, Draft and Replies. The host supplies the passage text, capture date and transcript label. Tap the whole passage to open the cited revision. Version identifiers remain in metadata. Charts count distinct cited records per group. The first profile has no generic table, arbitrary chart series, review actions, remote Agent support or streaming partial views.
 
 An individual candidate may use 32 KiB of JSON, 16 levels of layout and 20 levels of arithmetic to bound per-message parsing and rendering. The existing 20-source window also applies to views. Catalog pages expose 40 handles at a time via `offset` and `next_offset`. An invalid replacement clears the pending candidate. The Agent can repair it or use text. A restarted worker must prepare its own candidate. Only committed answers appear on the client. Reopening starts from the saved defaults. Local choices and unsent drafts are separate from the saved answer.
 
@@ -23,13 +23,26 @@ An answer should work when read aloud or reopened on a text-only client. When th
 
 These are examples of choices, never routing rules. A user may ask for just the answer, a table, an adjustable model or a particular arrangement. Respect that preference where supported. If the evidence is thin, show what is known and what remains uncertain. A quiet capture acknowledgement stays quiet.
 
+## Bounded replies
+
+Replies works when the next step is closed and one tap saves typing. The reader taps an option; the client sends that exact text as their next ordinary message. Write options in the reader's voice, as a reply they would send, not as a command to the Agent.
+
+| Situation | Replies | Why |
+| --- | --- | --- |
+| Two versions conflict and the difference is already explained | Prominent: “Keep my original wording” / “Use the revised wording” | One consequential choice, no typing. |
+| A comparison ends with two reasonable ways to continue | Quiet: “Draft an opening from the three questions” / “Compare both versions side by side” | Closed next steps of equal weight. |
+| The reader's goal is still open: “What should I write about next?” | None; ask in prose. | Options would narrow an open question. |
+| An estimate changes as a slider moves | None next to the result, or options independent of the slider value. | A fixed reply must not carry a stale number. |
+
+The host enforces the boundary. The Agent declares Replies through `ui_present` with 2–4 unique options of 1–120 characters and chooses `quiet` (the default dotted-outline replies) or `prominent` (centered filled buttons for one consequential choice). The client owns layout, contrast, focus and touch targets, and hides the offer once a later user message exists after reopening. A tap goes through the ordinary conversation path, so unsent drafts, attachments, quoted references, privacy consent, run limits and permissions stay in force. Presentation still cannot approve or execute actions; any effect follows the normal review flow on the next turn.
+
 ## What the Agent controls
 
 The Agent chooses whether to show a view, what to emphasize, which eligible data to use, the number and order of sections, nesting, linked controls, initial values, grouping, chart encodings, local calculations and follow-up opportunities. Several independent or linked explorations can share the same message. The client picks the layout for the available width, typography, native controls, accessibility, localization and focus. Tormie owns data access, reference identity, permission prompts and all claims about saved effects.
 
 Offer the following guidance to the model, with catalog details available on demand.
 
-> Answer the question directly. You may compose a view when it helps the reader inspect evidence, understand a relationship, try an assumption or make a choice. Choose any supported combination. Use the smallest useful interaction. Keep the text meaningful on its own. Use returned references for personal facts. Show the basis of counts, distinguish assumptions from observations, and keep actions separate from results. If the view cannot express an idea accurately, explain it in words.
+> Answer the question directly. You may compose a view when it helps the reader inspect evidence, understand a relationship, try an assumption or make a choice. Choose any supported combination. Use the smallest useful interaction. Keep the text meaningful on its own. Use returned references for personal facts. Show the basis of counts, distinguish assumptions from observations, and keep actions separate from results. If the view cannot express an idea accurately, explain it in words. When a closed next step would save the reader typing, offer two to four Replies in their voice; keep open questions in prose.
 
 No keyword-to-layout map, required first tool, fixed card sequence, UI quota or extra task-wide retry limit. A view is optional even when tools ran. Purely explanatory interactions can use user-provided values without reading Notes. Preserve the current tool and context restrictions in every mode.
 

@@ -560,9 +560,14 @@ private struct NoteResearchConversation: View {
     guard let id = research.runID else { return false }
     return run?.id != id || ["pending", "running", "awaiting_approval", "waiting_for_agent"].contains(run?.status ?? "")
   }
-  private var canSend: Bool {
+  private func canSubmit(_ text: String) -> Bool {
     ownsResearch && !sending && !awaitingReply && store.aiProcessingAllowed && store.separateNoteResearchAvailable
-      && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+  private var canSend: Bool { canSubmit(draft) }
+  private func hasLaterUserMessage(after message: ServiceMessage) -> Bool {
+    guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return false }
+    return messages[(index + 1)...].contains { $0.role == "user" }
   }
 
   var body: some View {
@@ -576,7 +581,8 @@ private struct NoteResearchConversation: View {
               } else {
                 AssistantMarkdown(text: message.text, sources: message.inlineCitationSources, onSource: { source = $0 })
                 if message.answerView != nil {
-                  AnswerView(message: message, onSource: { source = $0 }, draft: $draft).id(message.id)
+                  AnswerView(message: message, onSource: { source = $0 }, draft: $draft,
+                    onReply: { await submit($0) }, settled: hasLaterUserMessage(after: message)).id(message.id)
                 }
                 ForEach(message.replySourceList.filter { !message.answerViewHandles.contains($0.citationKey) }) { reference in
                   Button { source = reference } label: {
@@ -666,23 +672,26 @@ private struct NoteResearchConversation: View {
     .task(id: updateRevision) { await readConversation() }
   }
 
-  private func submit() async {
-    guard canSend else { return }
+  @discardableResult private func submit(_ chosen: String? = nil) async -> Bool {
+    let text = chosen ?? draft
+    guard canSubmit(text) else { return false }
     sending = true
     sendIssue = nil
     defer { sending = false }
     do {
-      research = try await store.submitNoteResearch(research, text: draft, epoch: epoch)
-      draft = ""
+      research = try await store.submitNoteResearch(research, text: text, epoch: epoch)
+      if chosen == nil { draft = "" }
       updateRevision += 1
+      return true
     } catch is CancellationError {
-      return
+      return false
     } catch {
-      guard ownsResearch else { return }
+      guard ownsResearch else { return false }
       if let saved = store.restoredNoteResearch(scope: scope, epoch: epoch), saved.id == research.id {
         research = saved
       }
       sendIssue = error.localizedDescription
+      return false
     }
   }
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Offer bounded Replies in interactive answers: two to four reader-voice options send one tapped reply as a normal message, keep drafts and references untouched, and stay quiet once answered.
 - Preserve accepted metadata labels during tag navigation and immediately index explicit voice transcripts inside their existing transaction.
 - Pin patched collection validation so oversized bounded MCP arguments are rejected before element parsing.
 - Separate Notes gestures: swipe left from a closed card to reach the conversation, or right to reveal or fully invoke Reference while preserving the unsent source and draft.

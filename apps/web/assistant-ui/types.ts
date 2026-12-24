@@ -13,6 +13,7 @@ export type Host = {
   onShare: (id: string) => void;
   onSelect: (id: string) => void;
   onDraft?: (text: string) => void;
+  onOption?: (text: string) => boolean | Promise<boolean>;
   onReply: (text: string) => void;
   onSend: (text: string) => Promise<void>;
   onBrowse: () => void;

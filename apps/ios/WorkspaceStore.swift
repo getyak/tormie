@@ -2868,6 +2868,38 @@ private struct SavedVoiceTextKey: Hashable {
     if deliveryInBackground { Task { await flush() } }
     else { await flush() }
   }
+  // A chosen reply is the reader's own message. Keep the typed draft,
+  // references and attachments exactly where they are.
+  func sendReplyOption(_ text: String) async -> Bool {
+    updateConversationPresence()
+    let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !savingMessage, !preparingChatMedia, hasCurrentComposer, usesSharedConversation,
+      selectedConversationAgentID == "tormie", selectedConversationCanReply,
+      !conversationWaitingForReply, conversationActiveRuns.isEmpty, pendingMessages.isEmpty,
+      text.utf8.count <= 256_000, !words.isEmpty else { return false }
+    guard aiProcessingAllowed else { requestedProcessingPrivacy = true; return false }
+    let stamp = generation
+    let item = QueuedMessage(text: text, sources: [], requestAI: true, createdAt: Self.timestamp(),
+      agentID: selectedConversationAgentID, conversationID: selectedConversationID)
+    savingMessage = true
+    do {
+      guard try await persistChatAdmission(item, generation: stamp) else { savingMessage = false; return false }
+    } catch {
+      guard generation == stamp else { return false }
+      savingMessage = false
+      self.error = error.localizedDescription
+      return false
+    }
+    committingMessages.remove(item.id)
+    savingMessage = false
+    notice = nil
+    Task { await flush() }
+    return true
+  }
+  func hasLaterUserMessage(after message: ServiceMessage) -> Bool {
+    guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return false }
+    return messages[(index + 1)...].contains { $0.role == "user" }
+  }
   func undoMessage(_ id: UUID, at now: Date = Date()) async -> QueuedMessage? {
     guard let message = pendingMessages.first(where: { $0.id == id }), message.canUndo(at: now) else { return nil }
     let stamp = generation

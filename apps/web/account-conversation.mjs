@@ -1890,7 +1890,9 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       }
     };
     let turnDate;
-    for(const message of displayMessages){
+    const lastUserIndex=displayMessages.findLastIndex(message=>message.role==='user');
+    for(let messageIndex=0;messageIndex<displayMessages.length;messageIndex++){
+      const message=displayMessages[messageIndex];
       appendPending(message.id);
       const timestamp = followsTrigger(message) ? turnDate || message.created_at : message.created_at;
       if(message.role==='user')turnDate=message.created_at;
@@ -1969,6 +1971,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
         const owner=copy(bound),token=epoch;
         const panel=renderAnswerView(message,{
           lang:interfaceLang,translate:translateUI,
+          answered:message.role==='assistant'&&messageIndex<lastUserIndex,
           onSource:(source,anchor)=>{
             if(current(owner,token))Promise.resolve(onOriginal({...copy(source),identity:copy(owner)},anchor))
               .catch(error=>{if(current(owner,token))announce(error.message,true);});
@@ -1978,7 +1981,8 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
             ui.input.value+=(ui.input.value?'\n':'')+text;
             ui.input.dispatchEvent(new Event('input',{bubbles:true}));
             ui.input.focus();
-          }
+          },
+          onOption:target?.researchHistory||research?undefined:text=>replyWithOption(text)
         });
         if(panel)row.append(panel);
       }
@@ -3519,6 +3523,41 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     composer.text = presentation(getIdentity()).t('notes.draftUpdate');
     ui.input.value = composer.text; resizeInput(); renderContexts();
     await saveDraft();
+  }
+  // A chosen reply is the reader's own message. It stays separate from the
+  // typed draft, attachments, references and note-update state.
+  async function replyWithOption(text){
+    if(typeof text!=='string'||!text.trim()||text.length>240)return false;
+    const eligible=()=>current()&&opened&&!research&&!target?.researchHistory&&!sending&&!stagedMessage&&
+      !activeReply()&&canSend()&&replyAvailable()&&!captureBusy&&!chatKeyboard.composing&&
+      !ui.input.disabled&&!ui.fields?.disabled&&!composer.noteEditTarget&&!!conversationID;
+    if(!eligible())return false;
+    const owner=bound,token=epoch;
+    if(capability('privacy_consent')===true&&Date.now()>=aiAllowedUntil&&!await askPermission(()=>replyWithOption(text)))return false;
+    if(!current()||!eligible())return false;
+    const key=crypto.randomUUID(),id=crypto.randomUUID(),orderAt=pendingOrderTime();
+    const item={id,orderAt,createdAt:new Date().toISOString(),status:'sending',body:{text}};
+    let queued=false;
+    sending=true;updateSendAvailability();announce('');
+    try{
+      const body={id,text,agent_id:agentID,conversation_id:conversationID,sources:[],request_ai:true,allow_reaction:true,
+        ...(target?.revision?{context_revision:target.revision}:{}),
+        ...(agentID==='tormie'&&capability('dsh_interactions')===true?{dsh_interactive:true}:{}),
+        ...(agentID==='tormie'?{context_timezone:Intl.DateTimeFormat().resolvedOptions().timeZone}:{})};
+      stagedMessage={item,row:pendingMessage(item)};
+      renderMessages();ui.scroller.scrollTop=ui.scroller.scrollHeight;
+      queued=!!await delivery.enqueueMessage({body,orderAt,draftScope:target?.draftScope,media:[],key,automaticRetry:true});
+    }catch(error){
+      if(current(owner,token))announce(error.message||'Could not send this reply.',true);
+    }finally{
+      if(current(owner,token)){
+        if(!queued){stagedMessage=null;renderMessages();}
+        else void refreshDelivery();
+        sending=false;updateSendAvailability();
+        if(queued)deliverMessage(queued,null,null,owner,token,undefined);
+      }
+    }
+    return queued;
   }
   // A search click sends a separate immutable intent. Never borrow the
   // follow-up composer, its prepared ID, attachments or any restored draft.

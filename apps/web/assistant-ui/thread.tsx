@@ -11,11 +11,16 @@ import { collectMessageCitationSources } from '../insight-sources.mjs';
 function Answer({ original }: { original: SavedMessage }) {
   const node = useRef<HTMLDivElement>(null);
   const { host } = useContext(ConversationContext);
+  const answered = useAuiState(s => {
+    const list = s.thread.messages;
+    const index = list.findIndex(message => (message.metadata?.custom as { original?: SavedMessage } | undefined)?.original?.id === original.id);
+    return index >= 0 && list.slice(index + 1).some(message => message.role === 'user');
+  });
   useLayoutEffect(() => {
-    const panel = renderAnswerView(original, { onSource:host.onCitationSource, onDraft:host.onDraft });
+    const panel = renderAnswerView(original, { onSource:host.onCitationSource, onDraft:host.onDraft, onOption:host.onOption, answered });
     if (panel) node.current?.replaceChildren(panel);
     return () => panel?.remove();
-  }, [original,host]);
+  }, [original,host,answered]);
   return <div ref={node} />;
 }
 

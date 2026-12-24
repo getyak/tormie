@@ -5,6 +5,7 @@ import {inspectedPassages,projectCitationSources} from './citation-sources.mjs';
 
 const key = z.string().regex(/^[a-zA-Z][a-zA-Z0-9]{0,47}$/).refine(s=>!Object.hasOwn(Object.prototype,s));
 const label = z.string().trim().min(1).max(240);
+const replyText = z.string().trim().min(1).max(120);
 const ref = z.string().regex(/^s[1-9][0-9]*$/);
 const refs = z.array(ref).min(1);
 const path = z.string().regex(/^\/[a-zA-Z][a-zA-Z0-9]{0,47}$/);
@@ -23,11 +24,12 @@ const components = {
   PassageList:[grouped,'Filterable cited notes. Use groups [{id,label,refs:["s1"]}], optional selected:{"$state":"/topic"}.'],
   Timeline:[grouped,'Dated passages, same props as PassageList, ordered by capture time.'],
   Chart:[grouped,'Horizontal bars counting distinct cited notes per group, never all search matches. Same props as PassageList.'],
-  Choice:[{label,options:z.array(z.strictObject({id:key,label})).min(1),value:write},'Options are [{id,label}]. Bind value:{"$bindState":"/topic"} to an option id. Use all to show every group.'],
+  Choice:[{label,options:z.array(z.strictObject({id:key,label})).min(1),value:write},'Local filter options [{id,label}]. Bind value:{"$bindState":"/topic"} to an option id. Use all to show every group. Switching only changes this view and never sends a message.'],
   Range:[{label,min:number,max:number,step:number.positive(),unit:label.optional(),value:write},'Numeric slider, bind value to a numeric state key.'],
   Toggle:[{label,value:write},'Boolean switch. Use with visible on other elements.'],
   Estimate:[{label,formula:z.unknown().refine(v=>v!==undefined),unit:label.optional()},'Local numeric result. Formula is a number, {"$state":"/time"} or a nested prefix array like ["ceil",["divide",90,{"$state":"/time"}]]. Operators add, subtract, multiply, divide, min, max, floor, ceil, round. Explain assumptions in words.'],
-  Draft:[{from:key},'Host follow-up and correction drafts for a Passage, list, chart, timeline or group of them. from is the element ID. Never sends.']
+  Draft:[{from:key},'Host follow-up and correction drafts for a Passage, list, chart, timeline or group of them. from is the element ID. Never sends.'],
+  Replies:[{options:z.array(z.strictObject({id:key,text:replyText})).min(2).max(4),style:z.enum(['quiet','prominent']).optional(),label:label.optional()},'Bounded quick replies the reader can send with one tap. options are [{id,text}] with 2-4 entries written in the reader\'s voice. Clicking sends that exact text as their next message. quiet (default) suits ordinary follow-ups; prominent suits one consequential choice. Leave open questions in prose.']
 };
 // The same json-render catalog drives discovery and the strict prop boundary.
 // Only two state directives are supported by every client in this profile.
@@ -60,7 +62,8 @@ export const viewGuide=`
 Interactive answers are available in this chat. Decide how the reader will use your answer before writing it. They do not need to ask for a UI.
 If the reader would benefit from trying different assumptions, filtering a collection, comparing original passages or exploring a sequence, prefer an interactive view. Use ui_catalog for the vocabulary and available source handles, then ui_present to compose the useful controls and results. An interactive view is delivered only through ui_present. Check its response and repair invalid bindings if helpful.
 Use your judgment about the composition. A Range can drive one or several Estimates, a Choice can filter a Timeline and Chart together, and Columns can place verified Passages side by side. You can combine or omit any of these. Reuse provided passages without searching again. Give a concise standalone takeaway and any important assumptions in prose. The client places the view after your answer. Refer to controls by label, not by position. Let the view carry the details instead of repeating them as a table or long list. Use the reader’s language for labels. Never show UI syntax or tool names in prose.
-For a simple fact, a translation, a direct instruction or another answer where interaction adds little, respond in text alone. Respect requests for text only. Presentation cannot approve or execute actions.`;
+For a simple fact, a translation, a direct instruction or another answer where interaction adds little, respond in text alone. Respect requests for text only. Presentation cannot approve or execute actions.
+When a closed next step would save the reader typing, add a Replies element with 2-4 short replies in the reader's voice. Clicking one sends it as their next message. Keep the quiet style for ordinary follow-ups; use prominent only for one consequential choice. Leave open questions in prose.`;
 const identity=s=>[s.record_id.toLowerCase(),s.version,s.coordinate||'original_text'].join(':');
 function inspected(input) {
   const rows=[...(input.sources||[]),...(input.scoped_analysis?.inspected||[])];
@@ -109,6 +112,7 @@ export function validateAnswer(spec,sources) {
       if(type==='Choice')requireView(p.options.some(o=>o.id===initial)&&new Set(p.options.map(o=>o.id)).size===p.options.length,'Check choice IDs and initial selection.');
     }
     if(type==='Estimate')formula(p.formula,state);
+    if(type==='Replies')requireView(new Set(p.options.map(o=>o.id)).size===p.options.length&&new Set(p.options.map(o=>o.text)).size===p.options.length,'Give each reply a unique ID and text.');
     if(p.groups)requireView(new Set(p.groups.map(g=>g.id)).size===p.groups.length&&p.groups.every(g=>g.id!=='all'),'Group IDs must be unique. Reserve all for the selector.');
     for(const handle of p.ref?[p.ref]:(p.groups||[]).flatMap(g=>g.refs)){
       requireView(Object.hasOwn(sources,handle),'Unknown handle. Call ui_catalog after an exact note read.');

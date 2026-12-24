@@ -492,6 +492,7 @@ enum InterfaceMessage: CaseIterable {
   case viewBasis
   case viewReset
   case viewEstimate
+  case viewReplies
   case chatScanCoverage
   case chatScanMissing
   case chatPhaseReviewingNotes
@@ -6106,6 +6107,7 @@ enum InterfaceMessage: CaseIterable {
     case .viewBasis: return ["Cited notes per topic · Topics may overlap","各主题引用的笔记数，主题可能重叠","各主題引用的筆記數，主題可能重疊","テーマ別の引用メモ数。重複を含む場合があります"]
     case .viewReset: return ["Reset","重置","重設","リセット"]
     case .viewEstimate: return ["Estimate","估算","估算","概算"]
+    case .viewReplies: return ["Quick replies","快捷回复","快捷回覆","クイック返信"]
     case .chatScanCoverage: return ["Checked {inspected} of {matched} notes","已检查 {inspected} / {matched} 条笔记","已檢查 {inspected} / {matched} 則筆記","ノート {matched} 件中 {inspected} 件を確認"]
     case .chatScanMissing: return ["{missing} without text","其中 {missing} 条没有可读文字","其中 {missing} 則沒有可讀文字","本文なし {missing} 件"]
     case .chatPhaseReviewingNotes: return ["Reviewing matching notes…","正在梳理匹配的笔记…","正在梳理符合的筆記…","該当ノートを確認中…"]

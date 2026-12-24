@@ -23,14 +23,18 @@ struct AnswerView: View {
   let message: ServiceMessage
   let onSource: (SourceReference) -> Void
   @Binding var draft: String
+  var onReply: ((String) async -> Bool)? = nil
+  var settled = false
   @State private var changes: [String: MCPJSON] = [:]
+  @State private var replyPending = false
+  @State private var replySent = false
   private var envelope: MCPJSON { message.answerView ?? .null }
   private var spec: MCPJSON { envelope["spec"] }
   private var elements: [String: MCPJSON] { spec["elements"].fields }
   private var allowed: Bool {
     guard message.role == "assistant", envelope["version"].amount == 1,
           message.answerViewHandles.isSubset(of: Set((message.citationSources ?? []).map(\.citationKey))) else { return false }
-    let supported = ["Stack","Columns","Heading","Text","Disclosure","Passage","PassageList","Timeline","Chart","Choice","Range","Toggle","Estimate","Draft"]
+    let supported = ["Stack","Columns","Heading","Text","Disclosure","Passage","PassageList","Timeline","Chart","Choice","Range","Toggle","Estimate","Draft","Replies"]
     var seen = Set<String>()
     func valid(_ id: String, _ depth: Int) -> Bool {
       guard depth <= 16, seen.insert(id).inserted, let node = elements[id],
@@ -205,7 +209,68 @@ struct AnswerView: View {
         HStack(spacing:16) { draftButtons(keys) }.fixedSize()
         VStack(alignment:.leading) { draftButtons(keys) }
       })
+    case "Replies": return AnyView(replies(p))
     default: return AnyView(control(kind,p))
+    }
+  }
+  private func sendReply(_ text: String) {
+    guard let onReply, !replyPending else { return }
+    replyPending = true
+    Task { @MainActor in
+      let sent = await onReply(text)
+      replyPending = false
+      if sent { replySent = true }
+    }
+  }
+  @ViewBuilder private func replyButton(_ text: String, prominent: Bool) -> some View {
+    Button { sendReply(text) } label: {
+      Text(verbatim: text)
+        .font(.subheadline.weight(prominent ? .semibold : .medium))
+        .lineSpacing(2)
+        .multilineTextAlignment(prominent ? .center : .leading)
+        .foregroundStyle(prominent ? livePaper : liveGreen)
+        .padding(.horizontal, prominent ? 20 : 15)
+        .padding(.vertical, prominent ? 10 : 8)
+        .frame(maxWidth: prominent ? .infinity : nil, minHeight: 44)
+        .background(prominent ? liveGreen : Color.clear, in: RoundedRectangle(cornerRadius: prominent ? 12 : 11, style: .continuous))
+        .overlay {
+          if !prominent {
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+              .strokeBorder(liveGreen.opacity(0.38), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+          }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+    }
+    .buttonStyle(TormiePressStyle())
+    .disabled(replyPending)
+    .accessibilityIdentifier("answer-reply")
+  }
+  @ViewBuilder private func replies(_ p: MCPJSON) -> some View {
+    let options = p["options"].items
+    let prominent = p["style"].word == "prominent"
+    let label = p["label"].word
+    if onReply != nil, !settled, !replySent {
+      VStack(alignment: prominent ? .center : .leading, spacing: 8) {
+        if !label.isEmpty {
+          Text(label).font(.caption).foregroundStyle(.secondary)
+        }
+        if prominent {
+          VStack(spacing: 8) {
+            ForEach(options.indices, id: \.self) { index in
+              replyButton(options[index]["text"].word, prominent: true)
+            }
+          }
+          .frame(maxWidth: 340)
+        } else {
+          ReplyRows {
+            ForEach(options.indices, id: \.self) { index in
+              replyButton(options[index]["text"].word, prominent: false)
+            }
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: prominent ? .center : .leading)
+      .accessibilityElement(children: .contain)
     }
   }
   @ViewBuilder private func draftButtons(_ keys:[String]) -> some View {
@@ -224,5 +289,34 @@ struct AnswerView: View {
         }
       }.tint(liveGreen).padding(.vertical,6).frame(maxWidth:.infinity,alignment:.leading)
     }
+  }
+}
+
+// Wrap whole replies so long text stays readable without sideways scrolling.
+private struct ReplyRows: Layout {
+  var spacing: CGFloat = 8
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    arrange(width: proposal.width, subviews: subviews).size
+  }
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    for (view, frame) in zip(subviews, arrange(width: bounds.width, subviews: subviews).frames) {
+      view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+        anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+    }
+  }
+  private func arrange(width: CGFloat?, subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+    let limit = width ?? .infinity
+    var frames: [CGRect] = []
+    var x: CGFloat = 0, y: CGFloat = 0, bottom: CGFloat = 0, right: CGFloat = 0
+    for view in subviews {
+      let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+      if x > 0 && x + size.width > limit { x = 0; y = bottom + spacing }
+      let frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
+      frames.append(frame)
+      bottom = max(bottom, frame.maxY)
+      right = max(right, frame.maxX)
+      x = frame.maxX + spacing
+    }
+    return (CGSize(width: width ?? right, height: bottom), frames)
   }
 }
