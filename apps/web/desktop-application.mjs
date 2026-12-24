@@ -143,7 +143,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  const trash=createRecordTrash({request:host.request,getOwner:host.getIdentity,onDeleted:id=>notes.remove(id),onRestored:()=>notes.restored(),onError:report});
  const placeRecords=()=>notes.placeRecords();
  const notesHost={...host,trash,placeRecords,onNotesRead:result=>notesRefresh.read(result),correctPendingVoice:(...args)=>capture.correctPendingVoice(...args)};
- const month=createNoteMonth({root,request:host.request,current,signal:events.signal,
+ const month=createNoteMonth({root,request:host.request,current,signal:events.signal,reveal:layout.revealRail,
   schedule:host.capabilities?.()?.agenda?async()=>{const {openAgenda}=await import('./agenda.mjs');if(current())await openAgenda({request:host.request,getIdentity:host.getIdentity,openCalendar:host.platformActions?.openCalendar});}:undefined,
   jump:id=>navigate('notes',{monthRecord:id}),choose:day=>navigate('notes',{monthDay:day})});
  const notes=createDesktopNotes({onMonthChange:month.update,scrollPort:notesScroll,root:root.querySelector('[data-desktop-notes]'),titleRoot:root.querySelector('[data-desktop-note-heading]'),searchRoot:root.querySelector('.desktop-notes-search'),getDraftRoot:()=>root.querySelector('[data-inline-edit-drafts]'),host:notesHost,onDiscuss:async(source,{explore=false,transcriptReview}={})=>{

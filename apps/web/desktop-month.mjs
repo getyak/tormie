@@ -4,7 +4,7 @@ import {icon} from './desktop-icons.mjs';
 const key = date => [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
 const first = (date,offset=0) => new Date(date.getFullYear(),date.getMonth()+offset,1);
 
-export function createNoteMonth({root,request,current,choose,jump,signal,schedule}){
+export function createNoteMonth({root,request,current,choose,jump,signal,schedule,reveal}){
  const element=document.createElement('section');
  element.className='note-month';
  let month=first(new Date()),today=key(new Date()),selected='',counts=null,serial=0,revision,failed=false;
@@ -51,7 +51,7 @@ export function createNoteMonth({root,request,current,choose,jump,signal,schedul
   });
   element.setAttribute('aria-label',t('calendar.title'));
   element.toggleAttribute('data-folded',collapsed);
-  element.innerHTML=`<div class="month-title">
+  element.innerHTML=`<button type="button" class="month-rail" data-action-key="rail" aria-label="${t('nav.calendar')}" title="${t('nav.calendar')}">${icon('calendar',18)}</button><div class="month-title">
    <button type="button" data-action-key="fold" aria-label="${t('calendar.title')}" aria-expanded="${!collapsed}">${icon(collapsed?'right':'down',13)}</button>
    <strong aria-live="polite">${title}</strong>
    ${control('previous',t('calendar.previous'),icon('left',14))}
@@ -99,6 +99,7 @@ export function createNoteMonth({root,request,current,choose,jump,signal,schedul
  element.onclick=event=>{
   const action=event.target.closest('button')?.dataset.actionKey;
   if(!action||action==='fold')return;
+  if(action==='rail'){reveal?.();return;}
   if(action==='previous'||action==='next')return move(first(month,action==='next'?1:-1));
   if(action==='today'){
    if(+month!==+first(new Date()))move(first(new Date()));

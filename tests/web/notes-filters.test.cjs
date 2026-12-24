@@ -116,6 +116,25 @@ test('hover keeps the rail collapsed and one Tags click opens or reopens the dir
  }
 });
 
+test('the collapsed rail keeps a Calendar entrance that opens the month filter',async t=>{
+ const {page,reads}=await notes(t);
+ const railButton=page.locator('.note-month .month-rail');
+ assert.equal(await railButton.isVisible(),false);
+ await page.locator('#sidebar-toggle').click();
+ await page.locator('.shell[data-sidebar-state=rail]').waitFor();
+ assert.equal(await railButton.isVisible(),true);
+ assert.equal(await page.locator('.note-month .month-grid').isVisible(),false);
+ await railButton.click();
+ await page.locator('.shell[data-sidebar-state=peek]').waitFor();
+ await page.locator('.note-month .month-grid button').first().waitFor();
+ assert.equal(await page.locator('.note-month .month-grid').isVisible(),true);
+ await page.locator('.note-month .month-title [data-action-key=today]').click();
+ await page.locator('.shell[data-sidebar-state=rail]').waitFor();
+ const today=await page.evaluate(()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),d.getDate()).toISOString();});
+ assert.equal(reads.at(-1).captured_from,today);
+ assert.equal(await railButton.isVisible(),true);
+});
+
 test('Tags stays open in a touch drawer until selection and a long tag can be cleared directly',async t=>{
  const {page,context}=await notes(t,{width:390,hasTouch:true});
  const path='#Trips/China/LongSyntheticTagForSmallWindows';
