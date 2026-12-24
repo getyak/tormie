@@ -386,3 +386,7 @@ The built-in Tormie overview puts a task count, nearest run and paused count bes
 [Muse](https://www.meta.com/en-gb/help/superintelligence/1484325780075655/) informed the assistant-level entry and upcoming list. Tormie uses its existing workspace so a person can check the account switch and a single task independently. See [Main schedules](docs/dsh-schedules.md).
 
 Automations in Settings groups work by when it happens. Show the account-wide Proactive Mode and its pause effects, the device-specific reply preference, Library organization and work on new notes, then schedules. An Agent opens this same view filtered to its own work. Preserve independent access and provider approvals. Keep one-note overrides in the composer and voice transcription with recording preferences. Task creation saves a paused draft for review. A missing task list needs a retry action, never a false empty state.
+
+## Progress updates in Chat
+
+While a run is working, text the companion says before or between its tools is the companion speaking. Show it as an ordinary assistant reply bubble in order, not as a side-ruled excerpt; keep side rules for quoting someone else's words. The moving portrait, plan and Activity rows already say the run is working, so the bubble needs no provisional styling. Once the turn settles, the same updates fold into the Activity row beside the saved answer. See [progress decisions](docs/decisions.md).
