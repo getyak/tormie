@@ -549,3 +549,7 @@ The owner requested visible updates during longer tasks and a review that follow
 An explicit full read in Draft chat can use the existing resumable Notes scanner. It freezes eligible versions, checkpoints batches and completes text coverage before synthesis. Speak about coverage from receipts. Keep internal batch findings private. A question about this year's experiences may require older and later notes. A request for this year's notes constrains capture dates instead. Photos and original audio receive no additional processing. Ordinary queries keep relevance search. The automatic Writing Companion never opts into a scan.
 
 [DSH integration tests](../tests/server/dsh-insights.test.mjs) use a synthetic provider to verify the last source across 2,638 synthetic notes and recovery after a restart. This proves text delivery and citation identity, not model recall.
+
+## 2026-12-25 — Progress updates speak as reply bubbles
+
+The owner asked that text the companion says while a run is working arrive as a normal chat bubble rather than a side-ruled excerpt. On Mac and Web desktop turns, live `run.commentary` and scan scope updates use the same assistant bubble as a reply. The moving portrait, plan and Activity rows still show the run is working. Once a turn settles, the updates keep folding into the Activity row beside the saved answer, so neither provisional text nor the final reply changes meaning.

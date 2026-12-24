@@ -2331,6 +2331,39 @@ dialog.chat-source-reader {
     }
   }
   & .message.assistant.partial-reply { margin: 0; }
+  /* While a run is working, what the companion says is still its own voice.
+     Live progress updates use the same reply bubble; the folded Activity row
+     keeps receipts and the saved answer separate once the turn settles. */
+  & .message div.chat-commentary {
+    display: grid;
+    gap: 5px;
+    justify-items: start;
+    max-width: 100%;
+    margin: 0 0 5px;
+    color: var(--conversation-ink);
+    font-size: var(--writing-size, 15px);
+    line-height: 1.65;
+  }
+  & .message details.chat-commentary[open] {
+    display: grid;
+    gap: 5px;
+    justify-items: start;
+  }
+  & .message details.chat-commentary summary { margin-block-end: 2px; }
+  & .message .chat-commentary p {
+    box-sizing: border-box;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0;
+    padding: 7px 13px;
+    border: 0;
+    border-radius: 17px 17px 17px 6px;
+    background: var(--bubble-incoming);
+    box-shadow: var(--reply-edge);
+    color: var(--conversation-ink);
+    line-height: 1.65;
+    white-space: pre-wrap;
+  }
   /* A saved card can follow a short acknowledgement in a tool receipt. */
   & .message.assistant:is([data-message-id],.partial-reply):has(.agent-note-surface) {
     width: 100%;
