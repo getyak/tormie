@@ -1,5 +1,6 @@
 import {recentTags} from './record-tags.mjs';
-import {translator} from './interface-language.mjs';
+import {translator,activeTranslator} from './interface-language.mjs';
+const say=(key,args)=>activeTranslator()(key,args);
 
 function menuTranslator(){
  const lang=globalThis.document?.documentElement?.lang;
@@ -27,9 +28,9 @@ export function createTagNavigation({request,getOwner,getQuery,onChange,icon,esc
       do{
         const params=new URLSearchParams({tag:scope,q:query});if(cursor)params.set('cursor',cursor);
         result=await request('records/tag-page?'+params);if(!current())return;
-        if(result.tag_scope!==scope)throw new Error('This service could not verify the tag filter.');
+        if(result.tag_scope!==scope)throw new Error(say('tags.scopeUnverified'));
         records.push(...result.records);cursor=result.next_cursor||null;
-        if(cursor&&seen.has(cursor))throw new Error('The next page could not be verified. Try again.');if(cursor)seen.add(cursor);
+        if(cursor&&seen.has(cursor))throw new Error(say('tags.nextPageUnverified'));if(cursor)seen.add(cursor);
       }while(refresh&&cursor&&records.length<target);
       if(!current())return;
       state.records=[...new Map([...(more?state.records:[]),...records].map(item=>[item.id,item])).values()];state.total=result.total;state.cursor=cursor;state.pageSource=result.source==='local'?'local':'service';state.pageComplete=result.complete!==false;

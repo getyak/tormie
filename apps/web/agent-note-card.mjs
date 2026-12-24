@@ -1,4 +1,6 @@
 import {desktopCard, desktopMarkdown, desktopNoteLink, standaloneNoteURL} from './desktop-view.mjs';
+import { activeTranslator } from './interface-language.mjs';
+const say = (key, args) => activeTranslator()(key, args);
 import {icon} from './desktop-icons.mjs';
 import {createCaptureEditor, canRenderNoteLive, writingAnchor} from './writing-editor.mjs';
 import {mountNoteFormatting} from './note-tools.mjs';
@@ -66,7 +68,7 @@ export function mountNoteReview(host, {value, locked, decisions, isCurrent}) {
   }
   function change(text) {
     const valid = validNote(text);
-    status.textContent = valid || composing ? '' : text.trim() ? 'Shorten this note to 16 KiB or less.' : 'Add text to save this note.';
+    status.textContent = valid || composing ? '' : text.trim() ? say('notecard.tooLong') : say('notecard.addText');
     for (const button of card.querySelectorAll('[data-decision="allow"]:not([data-locked])')) {
       button.disabled = !valid || composing;
     }
@@ -92,13 +94,13 @@ export function mountNoteReview(host, {value, locked, decisions, isCurrent}) {
       const source = mountNoteFormatting(tools, () => writer, {sourceToggle: true});
       writer = createCaptureEditor({
         owner: () => isCurrent() ? identity : null, inputID: 'review-' + identity.key,
-        accessibilityName: 'Note text', placeholder: 'Write a note…',
+        accessibilityName: say('notecard.noteText'), placeholder: say('capture.write'),
         canRenderLive: canRenderNoteLive, losslessSource: true, loadRuntime: loadEditor,
         change, save: preview,
         modeChanged(raw, ready, switchable) {
           source.setAttribute('aria-pressed', String(raw));
           source.disabled = !switchable;
-          source.title = ready && !switchable ? 'Using Markdown source to preserve formatting' : 'Markdown source';
+          source.title = ready && !switchable ? say('notecard.markdownNotice') : say('notes.markdown');
           grow();
         },
       });
