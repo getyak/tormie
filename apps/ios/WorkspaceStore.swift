@@ -23,6 +23,11 @@ struct WorkspaceSessionAccess {
 
 private struct RecordTrashSyncRestart: Error {}
 
+struct AgentPlanRoute: Hashable {
+  let agentID: String
+  let taskID: String
+}
+
 enum WorkspaceSheet: Hashable, Identifiable {
   case capture, attachment, photos, voice, video, settings, syncSettings, privacy, search, conversationAgents, captureDrafts, connections, trash
   case recentPhoto(UUID)
@@ -30,6 +35,7 @@ enum WorkspaceSheet: Hashable, Identifiable {
   case places(UUID)
   case placeEditor(recordID: String, epoch: UUID)
   case agentSpace(String)
+  case plans(AgentPlanRoute?)
   case personalReplies
   var id: Self { self }
   static func identityButton(onChat: Bool, agentID: String = "tormie") -> Self { .agentSpace(onChat ? agentID : "tormie") }
@@ -747,6 +753,17 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private let sessionVault: (String) -> any SessionPersistence
   @ObservationIgnored private let cache: WorkspaceDisk
   @ObservationIgnored var onIdentityChange: ((WorkspaceIdentity?) -> Void)?
+  @ObservationIgnored var onReplyChange: (() -> Void)?
+  var admittedFeedback: [String: String] { recordFeedbackQueue.compactMapValues { $0.issue == nil ? $0.runID : nil } }
+  var awaitingFeedback: Bool { recordFeedbackQueue.values.contains { $0.issue == nil } }
+  func completedFeedback(_ id: String, run: String) -> Bool {
+    guard let result = recordFeedbackWork[id], result.runID == run, result.indicator == .ready,
+      let message = result.messageID, recordReplyReadIDs[id] != message else { return false }
+    return !recordTrashTombstones.contains(id)
+  }
+  func checkBackgroundFeedback() async {
+    await refreshRecordFeedbackWork(Array(admittedFeedback.keys))
+  }
   @ObservationIgnored var onSyncCycle: (() -> Void)?
   @ObservationIgnored var onRecordDeletion: ((Set<String>) -> Void)?
   @ObservationIgnored private let recordFeedBuilder = RecordFeedBuilder()
@@ -834,7 +851,8 @@ private struct SavedVoiceTextKey: Hashable {
     if previous?.records != next?.records { records = next?.records ?? [] }
     if pendingVoiceTranscriptions != (next?.pendingTranscriptions ?? []) { pendingVoiceTranscriptions = next?.pendingTranscriptions ?? [] }
     if pendingVoiceFeedback != next?.pendingVoiceFeedback ?? [] { pendingVoiceFeedback = next?.pendingVoiceFeedback ?? [] }
-    if recordFeedbackQueue != next?.recordFeedbackQueue ?? [:] { recordFeedbackQueue = next?.recordFeedbackQueue ?? [:] }
+    let feedbackChanged = recordFeedbackQueue != next?.recordFeedbackQueue ?? [:]
+    if feedbackChanged { recordFeedbackQueue = next?.recordFeedbackQueue ?? [:] }
     if recordFeedbackWork != next?.recordFeedbackWork ?? [:] {
       recordFeedbackWork = next?.recordFeedbackWork ?? [:]
       replyInputsChanged = true
@@ -862,6 +880,9 @@ private struct SavedVoiceTextKey: Hashable {
     }
     if recordReplyReadIDs != next?.recordReplyReadIDs ?? [:] { recordReplyReadIDs = next?.recordReplyReadIDs ?? [:] }
     if replyInputsChanged { publishRecordReplyIndex(primary: primary) }
+    if feedbackChanged || previous?.recordReplyReadIDs != next?.recordReplyReadIDs || previous?.records != next?.records {
+      onReplyChange?()
+    }
     let agentMessages = (next?.agentChats ?? [:]).mapValues(\.messages)
     if agentMessageSnapshots != agentMessages { agentMessageSnapshots = agentMessages }
     if previous?.pending.items != next?.pending.items { pending = next?.pending.items ?? [] }
@@ -882,7 +903,7 @@ private struct SavedVoiceTextKey: Hashable {
         latestMessageID: isLatest ? messageID : (previous?.latestMessageID ?? messageID),
         latestCreatedAt: isLatest ? work.updatedAt : previous?.latestCreatedAt)
     }
-    if recordReplyIndex != index { recordReplyIndex = index }
+    if recordReplyIndex != index { recordReplyIndex = index; onReplyChange?() }
   }
   func recordFeedbackIndicator(_ recordID: String, local: QueuedCapture? = nil) -> ReplyIndicatorState? {
     if let local, local.askFeedback == true { return local.syncBlocked == true ? .attention : .queued }

@@ -11,3 +11,13 @@ struct RecordingActivityAttributes: ActivityAttributes {
   }
   let sessionID: String
 }
+
+struct AgentActivityAttributes: ActivityAttributes {
+  enum Phase: String, Codable { case scheduled, working, ready }
+  struct ContentState: Codable, Hashable {
+    let phase: Phase
+    let date: Date
+  }
+  let destination: AgentDestination
+  let eventID: String
+}

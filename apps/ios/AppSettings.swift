@@ -86,6 +86,9 @@ private struct SettingsHome: View {
         NavigationLink { AutomationSettings(store: store) } label: {
           SettingsRow(language.text(.settingsCapture), symbol: "clock.arrow.circlepath")
         }.accessibilityIdentifier("settings-automations")
+        NavigationLink { RecordReminderSettings() } label: {
+          SettingsRow(String(localized: "Reminders & replies", locale: Locale(identifier: language.rawValue)), symbol: "bell")
+        }.accessibilityIdentifier("settings-reminders")
         NavigationLink { AISettings(store: store) } label: {
           SettingsRow(language.text(.iosAi), symbol: "sparkles")
             .accessibilityHint(language.text(.iosAiDetail))
@@ -222,7 +225,6 @@ struct CaptureSettings: View {
         Text(language.text(.iosCaptureTranscribeFooter))
       }
       SystemCaptureSettings(store: store)
-      RecordReminderSettings(store: store)
       Section {
         NavigationLink { PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false) } label: {
           SettingsRow(language.text(.iosCaptureAudioTranscription), detail: language.text(.iosCaptureAudioTranscriptionDetail), symbol: "waveform")
@@ -563,7 +565,7 @@ struct AutomationSettings: View {
   }
 }
 
-private struct AutomationTasks: View {
+struct AutomationTasks: View {
   let store: WorkspaceStore
   let agentID: String
   var taskID: String? = nil
