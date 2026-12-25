@@ -5535,6 +5535,7 @@
   "mcp.reviewUnavailable": ["Review unavailable.", "检查不可用。", "檢查無法使用。", "確認を利用できません。"],
   "mcp.existingConnection": ["Existing connection", "现有连接", "現有連線", "既存の接続"],
   "mcp.inspectHint": ["Connect to inspect available tools. No tools are granted yet.", "连接后可查看可用工具。目前尚未授予任何工具。", "連線後可查看可用工具。目前尚未授予任何工具。", "接続すると利用可能なツールを確認できます。まだツールは許可されていません。"],
+  "mcp.defaultAccessHint": ["Connecting turns on standard access for {name} to this service. Everyday reads work right away; other actions still ask for approval.", "连接后会为 {name} 开启该服务的标准访问权限。日常读取可直接使用，其他操作仍需审批。", "連線後會為 {name} 開啟該服務的標準存取權限。日常讀取可直接使用，其他操作仍需核准。", "接続すると {name} にこのサービスの標準アクセスが有効になります。通常の読み取りはすぐに使え、その他の操作は承認が必要です。"],
   "mcp.serviceToken": ["Service token", "服务令牌", "服務權杖", "サービストークン"],
   "mcp.grantPrompt": ["Choose the full set of tools for {name}. This replaces access for this service and requires approval for each call.", "为 {name} 选择完整的工具集合。这会替换此服务的访问权限，并且每次调用都需要批准。", "為 {name} 選擇完整的工具集合。這會替換此服務的存取權限，並且每次呼叫都需要核准。", "{name} に使わせるツールのセットを選びます。このサービスのアクセス権が置き換わり、呼び出しごとに承認が必要です。"],
   "mcp.grantSelected": ["Grant selected tools", "授予所选工具", "授予所選工具", "選択したツールを許可"],

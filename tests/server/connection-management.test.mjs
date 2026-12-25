@@ -46,7 +46,7 @@ test('connection discovery and setup requests preserve tenant, scope and human a
  const catalog=await f.request('GET','/connection-tools/catalog',null,f.api);assert.equal(catalog.status,200);assert.ok(catalog.body.presets.some(x=>x.id==='notion'));
  const input={agent_id:'tormie',name:'Synthetic service',url:f.remoteURL,auth_type:'none'};
  const proposed=await f.request('POST','/connection-requests',input,f.api,'setup');assert.equal(proposed.status,201);
- const receipt=proposed.body.request;assert.equal(receipt.status,'awaiting_review');assert.match(receipt.review_url,/\/review$/);
+ const receipt=proposed.body.request;assert.equal(receipt.status,'awaiting_review');assert.equal(receipt.auth_type,'none');assert.equal(receipt.default_access,false);assert.match(receipt.review_url,/\/review$/);
  assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM agent_connections').get().n,0);
  assert.equal((await f.request('POST','/connection-requests',input,f.api,'setup')).body.request.id,receipt.id);
  assert.equal((await f.request('POST','/connection-requests',{...input,name:'Changed'},f.api,'setup')).status,409);
