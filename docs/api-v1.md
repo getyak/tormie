@@ -443,7 +443,9 @@ and honor Agent source exclusions. The grant only submits proposals.
 
 `POST /tokens` with `{purpose:"connector",name,expires_in_days}` creates a
 dedicated conversation and returns its `conversation_id` with a scoped token.
-The earlier `purpose:"agentroom"` value remains accepted for existing callers.
+`/config.capabilities.connector_credentials_v1` advertises this canonical value;
+clients talking to an earlier service send `purpose:"agentroom"` instead. Both
+values remain accepted and issue the same `agentroom:connector` scope.
 The credential can run Tormie and read replies within that conversation, read
 the connector profile, and submit or read its own reviewed note requests.
 Other workspace conversations, direct record writes and account settings are

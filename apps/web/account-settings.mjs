@@ -93,6 +93,7 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
   const webCapability=name=>developerPage&&(config?.capabilities?.[name]===true||(!config&&capabilities?.[name]===true));
   const knowledgeCredentialAvailable=()=>webCapability('cli_knowledge_read');
   const connectorCredentialAvailable=()=>webCapability('external_note_actions');
+  const connectorCredentialPurpose=()=>webCapability('connector_credentials_v1')?'connector':'agentroom';
   const cliDeviceAvailable=()=>webCapability('cli_device_login');
   const developerAvailable=()=>knowledgeCredentialAvailable()||connectorCredentialAvailable()||cliDeviceAvailable();
   let developerTokens=null,developerLoading=false,developerPending='',developerConfirmation=null,developerSecret='',developerFocus='';
@@ -507,7 +508,7 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
       return act(async token=>{
         setDeveloperPending(name);
         try {
-          const grant=capability==='connector'?{purpose:'connector'}:{scopes};
+          const grant=capability==='connector'?{purpose:connectorCredentialPurpose()}:{scopes};
           const created=await call('/tokens',{method:'POST',body:{name,...grant,expires_in_days:days},signal:AbortSignal.timeout(12000)},token);
           if(!tokenID(created.id)||!matchesScopes(created.scopes,scopes)||!timestamp(created.expires_at)||typeof created.token!=='string'||!/^tmk_[\w-]{43}$/.test(created.token))throw new Error('Credential response was incomplete.');
           developerSecret=created.token;developerCreate=false;developerDraft={name:'',capability:'',days:DEVELOPER_DAYS};developerError='';setDeveloperPending('');

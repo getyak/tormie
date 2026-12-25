@@ -743,7 +743,8 @@ private struct DeveloperCredentialSheet: View {
     defer { busy = false }
     do {
       let created = try await client.createDeveloperCredential(
-        name: requestName, capability: capability, days: days)
+        name: requestName, capability: capability, days: days,
+        connectorPurpose: store.config?.capabilities.connectorCredentialPurpose ?? "agentroom")
       guard store.connectionOwnerEpoch == session else { return }
       onFinish(.created(created, name: requestName, capability: capability))
       dismiss()

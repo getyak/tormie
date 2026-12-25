@@ -98,6 +98,7 @@ struct ServiceConfig: Decodable, Sendable {
     var cliKnowledgeRead: Bool? = nil
     var cliDeviceLogin: Bool? = nil
     var externalNoteActions: Bool? = nil
+    var connectorCredentialsV1: Bool? = nil
   }
   var product: String? = nil
   var apiVersion: String? = nil

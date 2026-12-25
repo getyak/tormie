@@ -151,6 +151,8 @@ enum DeveloperWire {
 extension ServiceConfig.Capabilities {
   var knowledgeCredentialAvailable: Bool { cliKnowledgeRead == true }
   var connectorCredentialAvailable: Bool { externalNoteActions == true }
+  /// Older services accept the connector credential only as `purpose:"agentroom"`.
+  var connectorCredentialPurpose: String { connectorCredentialsV1 == true ? "connector" : "agentroom" }
   var cliDeviceLoginAvailable: Bool { cliDeviceLogin == true }
   var developerAccessAvailable: Bool {
     knowledgeCredentialAvailable || connectorCredentialAvailable || cliDeviceLoginAvailable
@@ -165,13 +167,14 @@ extension ServiceClient {
   }
 
   func createDeveloperCredential(
-    name: String, capability: DeveloperCapability, days: Int
+    name: String, capability: DeveloperCapability, days: Int, connectorPurpose: String = "connector"
   ) async throws -> DeveloperCredentialCreation {
+    let purpose = connectorPurpose == "agentroom" ? "agentroom" : "connector"
     var body: [String: Any] = [
       "name": name,
       "expires_in_days": DeveloperCredentialRules.days(days, capability: capability),
     ]
-    if capability == .connector { body["purpose"] = "connector" } else { body["scopes"] = capability.scopes }
+    if capability == .connector { body["purpose"] = purpose } else { body["scopes"] = capability.scopes }
     let payload = try json(body)
     let created: DeveloperCredentialCreation = try await request(
       "tokens", method: "POST", body: payload, timeout: 15)
