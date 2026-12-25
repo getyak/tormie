@@ -49,7 +49,10 @@ test('external note requests require separate grants and only an interactive rev
     assert.equal(result.status, 201);
     return result.data.token;
   });
-  const connector = await call(human, '/tokens', { purpose: 'agentroom', name: 'Bound AgentRoom' });
+  const legacyConnector = await call(human, '/tokens', { purpose: 'agentroom', name: 'Legacy connector' });
+  assert.equal(legacyConnector.status, 201);
+  assert.deepEqual(legacyConnector.data.scopes, ['agentroom:connector']);
+  const connector = await call(human, '/tokens', { purpose: 'connector', name: 'Bound AgentRoom' });
   assert.equal(connector.status, 201);
   const dedicatedId = connector.data.conversation_id;
   assert.match(dedicatedId, /^[a-f0-9-]{36}$/u);

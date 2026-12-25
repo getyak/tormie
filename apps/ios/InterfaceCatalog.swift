@@ -849,7 +849,6 @@ enum InterfaceMessage: CaseIterable {
   case prefsGrantActive
   case prefsGrantEmpty
   case prefsGrantHistory
-  case prefsGrantCreate
   case prefsCliAccountMismatch
   case prefsCliSignIn
   case prefsSignedInWorkspace
@@ -885,9 +884,7 @@ enum InterfaceMessage: CaseIterable {
   case prefsCliAccess
   case prefsCredentialName
   case prefsReadOnlyScope
-  case prefsCreateReadOnlyCredential
   case prefsAgentRoomScope
-  case prefsCreateAgentroomCredential
   case prefsDeveloperCredentials
   case prefsCliCredentials
   case prefsRefresh
@@ -5548,6 +5545,7 @@ enum InterfaceMessage: CaseIterable {
   case mcpReviewUnavailable
   case mcpExistingConnection
   case mcpInspectHint
+  case mcpDefaultAccessHint
   case mcpServiceToken
   case mcpGrantPrompt
   case mcpGrantSelected
@@ -5642,6 +5640,20 @@ enum InterfaceMessage: CaseIterable {
   case chattoolConnectedService
   case chattoolSourceFailed
   case chattoolExcerpt
+  case prefsNewCredential
+  case prefsDeveloperIntro
+  case prefsNewCredentialIntro
+  case prefsWhatItCanDo
+  case prefsChooseOne
+  case prefsCapabilityReadNotes
+  case prefsCapabilityConnectAssistant
+  case prefsMaxThirtyDays
+  case prefsExpiresAfter
+  case prefsDays
+  case prefsConnectorExpiryHint
+  case prefsCreateCredential
+  case prefsCreating
+  case prefsNameRequired
 
   var values: [String] {
     switch self {
@@ -6482,7 +6494,7 @@ enum InterfaceMessage: CaseIterable {
     case .prefsGrantNotes: return ["Read notes only","只读笔记","唯讀筆記","ノートの閲覧のみ"]
     case .prefsGrantWrite: return ["Read, create, edit and delete notes","读取、新建、编辑和删除笔记","讀取、新增、編輯和刪除筆記","ノートの閲覧、作成、編集、削除"]
     case .prefsGrantKnowledge: return ["Read notes and transcripts","读取笔记和转写文本","讀取筆記和轉寫文字","ノートと文字起こしの閲覧"]
-    case .prefsGrantAgentRoom: return ["AgentRoom connector","AgentRoom 连接器","AgentRoom 連接器","AgentRoom コネクタ"]
+    case .prefsGrantAgentRoom: return ["Assistant connector","助手连接器","助手連接器","アシスタントコネクタ"]
     case .prefsGrantChat: return ["Chat with the Agent","与 Agent 聊天","與 Agent 聊天","エージェントとチャット"]
     case .prefsGrantChatTools: return ["Chat with the Agent · Read notes and Space","与 Agent 聊天 · 读取笔记和空间","與 Agent 聊天 · 讀取筆記和空間","エージェントとチャット · ノートとスペースの閲覧"]
     case .prefsGrantMacRead: return ["Read notes, messages and Space","读取笔记、消息和空间","讀取筆記、訊息和空間","ノート、メッセージ、スペースの閲覧"]
@@ -6491,10 +6503,9 @@ enum InterfaceMessage: CaseIterable {
     case .prefsGrantLastUsed: return ["Last used","最近使用","上次使用","最終使用日時"]
     case .prefsGrantNoActivity: return ["No usage recorded","暂无使用记录","尚無使用記錄","使用記録なし"]
     case .prefsGrantIdentifier: return ["Grant ID","授权 ID","授權 ID","許可 ID"]
-    case .prefsGrantActive: return ["Active authorizations","当前授权","目前的授權","有効な許可"]
-    case .prefsGrantEmpty: return ["No active authorizations.","暂无有效授权。","目前沒有有效的授權。","有効な許可はありません。"]
+    case .prefsGrantActive: return ["Active credentials","有效凭据","有效憑證","有効な認証情報"]
+    case .prefsGrantEmpty: return ["No active credentials.","暂无有效凭据。","目前沒有有效的憑證。","有効な認証情報はありません。"]
     case .prefsGrantHistory: return ["Expired and revoked","已过期和已撤销","已過期和已撤銷","期限切れと取り消し済み"]
-    case .prefsGrantCreate: return ["Create an API credential","创建 API 凭据","建立 API 憑證","API 認証情報を作成"]
     case .prefsCliAccountMismatch: return ["This code is for a different account. Sign in to the workspace selected in your terminal.","验证码对应另一个账号。请登录终端指定的工作空间。","驗證碼對應另一個帳號。請登入終端機指定的工作區。","別のアカウント用のコードです。端末で指定したワークスペースにログインしてください。"]
     case .prefsCliSignIn: return ["CLI sign-in","命令行登录","命令列登入","CLI ログイン"]
     case .prefsSignedInWorkspace: return ["Signed-in workspace","当前工作空间","目前工作區","ログイン中のワークスペース"]
@@ -6522,17 +6533,15 @@ enum InterfaceMessage: CaseIterable {
     case .prefsDismissAttempt: return ["Dismiss attempt","忽略此次请求","忽略此次請求","この試行を閉じる"]
     case .prefsNewDeveloperCredential: return ["New developer credential","新的开发者凭据","新的開發者憑證","新しい開発者認証情報"]
     case .prefsSaveThisTokenNow: return ["Save this token now","请立即保存令牌","請立即儲存權杖","今すぐトークンを保存"]
-    case .prefsItIsShownOnceStoreItIn: return ["It is shown once. Store it in your terminal or MCP host’s secret store.","令牌只显示一次。请存入终端或 MCP 主机的密钥存储区。","權杖只顯示一次。請存入終端或 MCP 主機的金鑰儲存區。","一度だけ表示されます。端末または MCP ホストのシークレットストアに保存してください。"]
+    case .prefsItIsShownOnceStoreItIn: return ["The token is shown once. Store it in your host’s secret manager.","令牌只显示一次，请存入宿主的密钥管理。","權杖只顯示一次，請存入主機的密鑰管理。","トークンは一度だけ表示されます。ホストのシークレット管理に保存してください。"]
     case .prefsToken: return ["Token","令牌","權杖","トークン"]
     case .prefsUseAReadOnlyCliTokenAs: return ["Use a read-only CLI token as ","将只读命令行令牌设为","將只讀命令列權杖設為","読み取り専用 CLI トークンの設定先："]
     case .prefsCopyToken: return ["Copy token","复制令牌","複製權杖","トークンをコピー"]
     case .prefsDone: return ["Done","完成","完成","完了"]
     case .prefsCliAccess: return ["CLI access","命令行访问","命令列訪問","CLI アクセス"]
     case .prefsCredentialName: return ["Credential name","凭据名称","憑證名稱","認証情報の名前"]
-    case .prefsReadOnlyScope: return ["Read-only access covers eligible notes and transcripts. Each credential lasts 30 days.","只读权限涵盖允许访问的笔记和转写文本。每份凭据有效期为 30 天。","只讀權限涵蓋允許訪問的筆記和轉寫文字。每份憑證有效期為 30 天。","対象のノートと文字起こしを閲覧できます。認証情報は30日間有効です。"]
-    case .prefsCreateReadOnlyCredential: return ["Create read-only credential","创建只读凭据","建立只讀憑證","読み取り専用の認証情報を作成"]
-    case .prefsAgentRoomScope: return ["AgentRoom can chat with Tormie in a dedicated conversation, ask about eligible notes and submit note drafts for your review. This credential lasts 30 days.","AgentRoom 可以在专属对话中与 Tormie 聊天、询问允许访问的笔记，并提交笔记草稿供你审核。凭据有效期为 30 天。","AgentRoom 可以在專屬對話中與 Tormie 聊天、詢問允許訪問的筆記，並提交筆記草稿供你稽核。憑證有效期為 30 天。","AgentRoom は専用の会話で Tormie とチャットし、対象のノートについて質問し、確認用の下書きを提出できます。認証情報は30日間有効です。"]
-    case .prefsCreateAgentroomCredential: return ["Create AgentRoom credential","创建 AgentRoom 凭据","建立 AgentRoom 憑證","AgentRoom の認証情報を作成"]
+    case .prefsReadOnlyScope: return ["Search and read original text of eligible notes and transcripts. No writes, no model requests. Library exclusions apply.","搜索并读取允许访问的笔记和转写文本的原始文本。不能写入，也不会触发模型请求。资料库中排除的内容仍不可访问。","搜尋並讀取允許訪問的筆記和轉寫文字的原始文字。不能寫入，也不會觸發模型請求。資料庫中排除的內容仍不可訪問。","対象のノートと文字起こしの原文を検索・閲覧できます。書き込みやモデル要求は行いません。ライブラリの除外設定が適用されます。"]
+    case .prefsAgentRoomScope: return ["Let an assistant chat with Tormie in a dedicated conversation, ask about eligible notes and submit note drafts for your review. Works with AgentRoom and other A2A connectors. This credential lasts up to 30 days.","让外部助手在专属对话中与 Tormie 聊天、询问允许访问的笔记，并提交笔记草稿供你审核。适用于 AgentRoom 及其他 A2A 连接器。凭据最长有效期为 30 天。","讓外部助手在專屬對話中與 Tormie 聊天、詢問允許訪問的筆記，並提交筆記草稿供你稽核。適用於 AgentRoom 及其他 A2A 連接器。憑證最長有效期為 30 天。","アシスタントが専用の会話で Tormie とチャットし、対象のノートについて質問し、確認用の下書きを提出できます。AgentRoom や他の A2A コネクタに対応しています。認証情報は最長 30 日間有効です。"]
     case .prefsDeveloperCredentials: return ["Developer credentials","开发者凭据","開發者憑證","開発者認証情報"]
     case .prefsCliCredentials: return ["CLI credentials","命令行凭据","命令列憑證","CLI 認証情報"]
     case .prefsRefresh: return ["Refresh","刷新","重新整理","更新"]
@@ -6700,7 +6709,7 @@ enum InterfaceMessage: CaseIterable {
     case .prefsRevokeImpact: return ["This credential will immediately lose access to this workspace.","该凭据将立即失去此工作空间的访问权限。","此憑證將立即失去此工作區的存取權。","この認証情報は直ちにワークスペースにアクセスできなくなります。"]
     case .prefsRevokeLabel: return ["Revoke ","撤销 ","撤銷 ","取り消す："]
     case .prefsUseAs: return ["Use as ","用作 ","用作 ","設定先："]
-    case .prefsUseAnAgentroomCredentialAs: return ["Use an AgentRoom credential as ","将 AgentRoom 凭据设为连接器的 ","將 AgentRoom 憑證設為聯結器的 ","AgentRoom 認証情報のコネクタでの設定先："]
+    case .prefsUseAnAgentroomCredentialAs: return ["Use an assistant connector credential as ","将助手连接器凭据设为 ","將助手連接器憑證設為 ","アシスタントコネクタの認証情報の設定先："]
     case .prefsInTheConnector: return [" in the connector.","。","。","。"]
     case .prefsMissingCredential: return ["No credential named {name} appeared in the latest list. Refresh again if the request may still be in progress.","最新列表中没有名为 {name} 的凭据。如果请求仍在处理中，请再次刷新。","最新列表中沒有名為 {name} 的憑證。如果請求仍在處理中，請再次重新整理。","最新の一覧に {name} はありません。処理中の場合は再度更新してください。"]
     case .prefsEGMyTerminal: return ["e.g. My terminal","例如：我的终端","例如：我的終端","例：自分の端末"]
@@ -6720,7 +6729,7 @@ enum InterfaceMessage: CaseIterable {
     case .prefsDisclosureSession: return ["For follow-up replies, Tormie saves a private session with conversation history and tool results. The selected provider may summarize earlier turns to keep the conversation going. Revoking AI access clears saved sessions.","为便于继续对话，Tormie 会保存包含对话历史和工具结果的私人会话。所选服务商可能会总结较早的对话。撤销 AI 权限会清除已保存的会话。","為便於繼續對話，Tormie 會儲存包含對話歷史和工具結果的私人會話。所選服務商可能會總結較早的對話。撤銷 AI 權限會清除已儲存的會話。","会話を続けるため、Tormie は履歴とツールの結果を含む非公開セッションを保存します。選択した事業者が以前の会話を要約する場合があります。AI の権限を取り消すと保存したセッションは消去されます。"]
     case .prefsDisclosureChat: return ["Your selected model receives built-in chat and note insights, including eligible prior messages and tool results. Other AI features and web search use DeepSeek.","所选模型会接收内置对话和笔记分析的内容，包括符合条件的历史消息和工具结果。其他 AI 功能和网页搜索使用 DeepSeek。","所選模型會接收內建對話和筆記分析的內容，包括符合條件的歷史訊息和工具結果。其他 AI 功能和網頁搜尋使用 DeepSeek。","選択したモデルには、対象となる過去のメッセージやツールの結果を含む内蔵チャットとノート分析の内容が送られます。その他の AI 機能とウェブ検索は DeepSeek を使います。"]
     case .prefsDeletionFailed: return ["Account deletion was not confirmed. Try again.","未能确认账号是否已删除，请重试。","未能確認賬號是否已刪除，請重試。","アカウントの削除を確認できません。再試行してください。"]
-    case .prefsAgentroomCredentialCreated: return ["AgentRoom credential created.","已创建 AgentRoom 凭据。","已建立 AgentRoom 憑證。","AgentRoom の認証情報を作成しました。"]
+    case .prefsAgentroomCredentialCreated: return ["Assistant connector credential created.","已创建助手连接器凭据。","已建立助手連接器憑證。","アシスタントコネクタの認証情報を作成しました。"]
     case .prefsApprovalUnconfirmed: return ["Approval was not confirmed. Check your terminal before trying again.","未能确认批准结果，请先检查终端再重试。","未能確認批准結果，請先檢查終端再重試。","承認を確認できません。端末を確認してから再試行してください。"]
     case .prefsCliSignInApprovedReturnTo: return ["CLI sign-in approved. Return to your terminal.","已批准命令行登录，请返回终端。","已批准命令列登入，請返回終端。","CLI ログインを承認しました。端末に戻ってください。"]
     case .prefsCaptureSettingsCouldNotBeRead: return ["Capture settings could not be read. Reload to try again.","无法读取记录设置，请重新加载。","無法讀取記錄設定，請重新載入。","記録設定を取得できません。再読み込みしてください。"]
@@ -11193,6 +11202,7 @@ enum InterfaceMessage: CaseIterable {
     case .mcpReviewUnavailable: return ["Review unavailable.","检查不可用。","檢查無法使用。","確認を利用できません。"]
     case .mcpExistingConnection: return ["Existing connection","现有连接","現有連線","既存の接続"]
     case .mcpInspectHint: return ["Connect to inspect available tools. No tools are granted yet.","连接后可查看可用工具。目前尚未授予任何工具。","連線後可查看可用工具。目前尚未授予任何工具。","接続すると利用可能なツールを確認できます。まだツールは許可されていません。"]
+    case .mcpDefaultAccessHint: return ["Connecting turns on standard access for {name} to this service. Everyday reads work right away; other actions still ask for approval.","连接后会为 {name} 开启该服务的标准访问权限。日常读取可直接使用，其他操作仍需审批。","連線後會為 {name} 開啟該服務的標準存取權限。日常讀取可直接使用，其他操作仍需核准。","接続すると {name} にこのサービスの標準アクセスが有効になります。通常の読み取りはすぐに使え、その他の操作は承認が必要です。"]
     case .mcpServiceToken: return ["Service token","服务令牌","服務權杖","サービストークン"]
     case .mcpGrantPrompt: return ["Choose the full set of tools for {name}. This replaces access for this service and requires approval for each call.","为 {name} 选择完整的工具集合。这会替换此服务的访问权限，并且每次调用都需要批准。","為 {name} 選擇完整的工具集合。這會替換此服務的存取權限，並且每次呼叫都需要核准。","{name} に使わせるツールのセットを選びます。このサービスのアクセス権が置き換わり、呼び出しごとに承認が必要です。"]
     case .mcpGrantSelected: return ["Grant selected tools","授予所选工具","授予所選工具","選択したツールを許可"]
@@ -11287,6 +11297,20 @@ enum InterfaceMessage: CaseIterable {
     case .chattoolConnectedService: return ["Connected service","已连接的服务","已連接的服務","接続済みのサービス"]
     case .chattoolSourceFailed: return ["The source did not open.","来源未能打开。","來源未能開啟。","出典を開けませんでした。"]
     case .chattoolExcerpt: return ["excerpt","摘录","摘錄","抜粋"]
+    case .prefsNewCredential: return ["New credential","新建凭据","新建憑證","新しい認証情報"]
+    case .prefsDeveloperIntro: return ["Credentials for terminals, MCP hosts and assistants.","为终端、MCP 主机和助手发放访问凭据。","為終端機、MCP 主機和助手發放存取憑證。","端末、MCP ホスト、アシスタント用の認証情報を発行します。"]
+    case .prefsNewCredentialIntro: return ["Issue a separate credential for one terminal, MCP host or assistant.","为单个终端、MCP 主机或助手发放独立凭据。","為單一終端機、MCP 主機或助手發放獨立憑證。","1 つの端末、MCP ホスト、アシスタント用に個別の認証情報を発行します。"]
+    case .prefsWhatItCanDo: return ["What it can do","权限范围","權限範圍","できること"]
+    case .prefsChooseOne: return ["Choose one","单选","單選","1 つ選択"]
+    case .prefsCapabilityReadNotes: return ["Read notes","读取笔记","讀取筆記","ノートを閲覧"]
+    case .prefsCapabilityConnectAssistant: return ["Connect an assistant","连接外部助手","連接外部助手","アシスタントを接続"]
+    case .prefsMaxThirtyDays: return ["Up to 30 days","最多 30 天","最多 30 天","最大 30 日"]
+    case .prefsExpiresAfter: return ["Expires after","有效期","有效期","有効期間"]
+    case .prefsDays: return ["{count} days","{count} 天","{count} 天","{count} 日"]
+    case .prefsConnectorExpiryHint: return ["Assistant connector credentials last up to 30 days.","助手连接器凭据最长有效期为 30 天。","助手連接器憑證最長有效期為 30 天。","アシスタントコネクタの認証情報は最長 30 日間有効です。"]
+    case .prefsCreateCredential: return ["Create credential","创建凭据","建立憑證","認証情報を作成"]
+    case .prefsCreating: return ["Creating…","正在创建…","正在建立…","作成中…"]
+    case .prefsNameRequired: return ["Enter a name for this terminal, MCP host or assistant.","请填写终端、MCP 主机或助手的名称。","請填寫終端機、MCP 主機或助手的名稱。","端末、MCP ホスト、アシスタントの名前を入力してください。"]
     }
   }
 }

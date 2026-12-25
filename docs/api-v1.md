@@ -142,11 +142,14 @@ The review URL opens a dedicated Tormie page that signs in, verifies the current
 account and reads the durable request. Only an active interactive owner session
 may post `/connection-requests/:id/decision`, `/connect` or `/grant`. The review
 uses expected request revisions and connection generations. Creation reuses
-`/connections`, and the person separately selects exact current tool schemas
-for the named Agent. This saves a Custom Agent setup while preserving its other
-selected connections, Skills and links; it does not change workspace defaults
-or add automatic approvals. API tokens cannot provide `approved:true` as a
-substitute for this human action.
+`/connections`. Official presets proposed for the main Tormie Agent apply the
+same one-time default access as direct Plugins additions and complete after
+discovery; review responses expose `auth_type` and `default_access` for that
+entrance. Custom servers and requests for other Agents still require the person
+to select exact current tool schemas. This saves a Custom Agent setup while
+preserving its other selected connections, Skills and links; it does not change
+workspace defaults or add automatic approvals outside the preset. API tokens
+cannot provide `approved:true` as a substitute for this human action.
 
 External tool proposals require an existing exact Agent tool selection. Human
 approval uses the existing session-bound durable `connection_calls` executor;
@@ -439,8 +442,11 @@ and honor Agent source exclusions. The grant only submits proposals.
   requester prevents a new save. Replaying the same decision returns its
   receipt.
 
-`POST /tokens` with `{purpose:"agentroom",name,expires_in_days}` creates a
+`POST /tokens` with `{purpose:"connector",name,expires_in_days}` creates a
 dedicated conversation and returns its `conversation_id` with a scoped token.
+`/config.capabilities.connector_credentials_v1` advertises this canonical value;
+clients talking to an earlier service send `purpose:"agentroom"` instead. Both
+values remain accepted and issue the same `agentroom:connector` scope.
 The credential can run Tormie and read replies within that conversation, read
 the connector profile, and submit or read its own reviewed note requests.
 Other workspace conversations, direct record writes and account settings are

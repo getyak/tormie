@@ -18,6 +18,7 @@ struct NoteMenuCalendar: View {
   @State private var failed = false
   @State private var retry = 0
   @State private var fitsMonth = false
+  @State private var dayCache = NoteCalendarDayCache()
 
   init(store: WorkspaceStore, epoch: UUID, expanded: Binding<Bool>, available: CGFloat,
        singleHeight: Bool, choose: @escaping (DateInterval) -> Void) {
@@ -51,6 +52,14 @@ struct NoteMenuCalendar: View {
     let height = Self.previewHeight + max(available, travel * progress)
     let open = progress >= 0.995
     let detail = max(0, (progress - 0.6) / 0.4)
+    // Grid dates, day numbers and localized labels only change with the month
+    // or language. Recomputing 42 date formats inside every animation frame
+    // was the main cost of the calendar morph.
+    let now = Date.now
+    let todayStart = month.calendar.startOfDay(for: now)
+    let todayText = language.text(.calendarToday)
+    let cache = dayCache
+    cache.prepare(month: month, language: language.rawValue)
     return GeometryReader { geometry in
       let width = geometry.size.width
       let inset = min(78, max(54, width - 7 * 44)) * (1 - progress)
@@ -59,40 +68,36 @@ struct NoteMenuCalendar: View {
       let focusRow = (week.lowerBound + month.offset) / 7
       let firstCenter = CGFloat(31 - focusRow * 18) * (1 - progress) + (80 + max(46, pitch) / 2) * progress
       let spacing = 18 + (max(46, pitch) - 18) * progress
-      let weekdays = min(1, max(0, (firstCenter - 94) / 9))
+      let weekdayFade = min(1, max(0, (firstCenter - 94) / 9))
+      let weekdayLabels = cache.weekdays(for: month, language: language.rawValue, locale: locale)
       ZStack(alignment: .topLeading) {
         HStack(spacing: 0) {
           ForEach(0..<7, id: \.self) { column in
-            Text(month.boundaries[(column + 7 - month.offset) % 7],
-              format: .dateTime.weekday(.abbreviated).locale(locale))
+            Text(weekdayLabels[column])
               .font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
               .frame(maxWidth: .infinity)
           }
-        }.frame(height: 24).offset(y: 52).opacity(weekdays).accessibilityHidden(true)
+        }.frame(height: 24).offset(y: 52).opacity(weekdayFade).accessibilityHidden(true)
         ForEach(0..<month.weekCount, id: \.self) { row in
           let focused = row == focusRow
           let peek = row == focusRow - 1
           let center = firstCenter + CGFloat(row) * spacing
           let clearOfTitle = min(1, max(0, (center - 55) / 22))
           let glimpse = peek ? max(0, 0.48 - progress * 1.4) : 0
+          // Every week stays mounted so the first detent animation does not
+          // pay for creating hidden rows; the cache keeps per-frame cost low.
           HStack(spacing: 0) {
             ForEach(0..<7, id: \.self) { col in
-              let index = row * 7 + col - month.offset
-              let outside = index < 0 || index >= month.dayCount
-              if !outside || focused {
-                dayButton(index, outside: outside, column: column, progress: progress)
-                  .opacity(outside ? 1 - progress : 1)
-                  .disabled(outside && open)
-                  .accessibilityHidden(outside && open)
-              } else { Color.clear.frame(width: column, height: 44).accessibilityHidden(true) }
+              let cell = cache.cell(row * 7 + col - month.offset, month: month,
+                language: language.rawValue, locale: locale)
+              dayButton(cell, column: column, progress: progress,
+                todayText: todayText, todayStart: todayStart, now: now)
+                .opacity(cell.outside ? 1 - progress : 1)
+                .disabled(cell.outside && open)
+                .accessibilityHidden(cell.outside && open)
             }
           }
-          .mask {
-            if peek {
-              LinearGradient(colors: [.clear, .white], startPoint: UnitPoint(x: 0, y: 0.46 - progress),
-                endPoint: UnitPoint(x: 0, y: 0.63 - progress))
-            } else { Color.white }
-          }
+          .modifier(NoteCalendarPeekMask(progress: peek && glimpse > 0 ? progress : nil))
           .position(x: (width + inset) / 2, y: center)
           .opacity(focused ? 1 : max(glimpse, progress * clearOfTitle))
           .allowsHitTesting(open || focused)
@@ -172,13 +177,13 @@ struct NoteMenuCalendar: View {
       .accessibilityIdentifier(direction < 0 ? "calendar-previous" : "calendar-next")
   }
 
-  private func dayButton(_ index: Int, outside: Bool, column: CGFloat, progress: CGFloat) -> some View {
-    let day = month.gridDay(index)
+  private func dayButton(_ cell: NoteCalendarCell, column: CGFloat, progress: CGFloat,
+    todayText: String, todayStart: Date, now: Date) -> some View {
+    let day = cell.day
     let active = selected == day
-    let today = month.calendar.isDateInToday(day.start)
-    let number = outside ? adjacent[index] : counts?[index]
-    let date = day.start.formatted(.dateTime.year().month().day().weekday().locale(locale))
-    let future = day.start > .now && (number ?? 0) == 0
+    let today = day.start == todayStart
+    let number = cell.outside ? adjacent[cell.index] : counts?[cell.index]
+    let future = day.start > now && (number ?? 0) == 0
     let size = 12 + (min(38, column - 7) - 12) * progress
     let shape = RoundedRectangle(cornerRadius: 5 + 6 * progress, style: .continuous)
     let strength: Double = switch number ?? 0 {
@@ -204,7 +209,7 @@ struct NoteMenuCalendar: View {
             }
           }
           .frame(width: size, height: size)
-        Text(String(month.calendar.component(.day, from: day.start)))
+        Text(cell.dayNumber)
           .font(.body.monospacedDigit().weight(active || today ? .semibold : .regular))
           .foregroundStyle(high ? livePaper : liveInk.opacity(future ? 0.45 : 1))
           .lineLimit(1).minimumScaleFactor(0.65)
@@ -212,10 +217,10 @@ struct NoteMenuCalendar: View {
       }.frame(width: column, height: 44).contentShape(Rectangle())
     }
     .buttonStyle(CalendarDayPress())
-    .accessibilityLabel((today ? language.text(.calendarToday) + ", " : "") + date)
+    .accessibilityLabel((today ? todayText + ", " : "") + cell.dateLabel)
     .accessibilityValue(number.map(noteCount) ?? "")
     .accessibilityAddTraits(active ? .isSelected : [])
-    .accessibilityIdentifier(outside ? "calendar-adjacent-\(index)" : "calendar-day-\(index + 1)")
+    .accessibilityIdentifier(cell.identifier)
   }
 
   private func select(_ day: DateInterval) {
@@ -268,6 +273,75 @@ struct NoteMenuCalendar: View {
       guard current, !Task.isCancelled, requested == month else { return }
       failed = true
     }
+  }
+}
+
+private struct NoteCalendarCell {
+  let index: Int
+  let day: DateInterval
+  let dayNumber: String
+  let dateLabel: String
+  let outside: Bool
+  let identifier: String
+}
+
+/// Reuses date math and localized strings across animation frames; only the
+/// month or interface language invalidates them. Rows stay mounted, so the
+/// cache is filled when the menu appears and reused by every detent frame.
+private final class NoteCalendarDayCache {
+  private var key = ""
+  private var cells: [Int: NoteCalendarCell] = [:]
+  private var weekdayLabels: [String] = []
+
+  private func key(for month: NoteMonth, language: String) -> String {
+    "\(Int(month.start.timeIntervalSince1970))|\(language)"
+  }
+
+  func prepare(month: NoteMonth, language: String) {
+    let next = key(for: month, language: language)
+    if next != key {
+      key = next
+      cells = [:]
+      weekdayLabels = []
+    }
+  }
+
+  func cell(_ index: Int, month: NoteMonth, language: String, locale: Locale) -> NoteCalendarCell {
+    prepare(month: month, language: language)
+    if let existing = cells[index] { return existing }
+    let day = month.gridDay(index)
+    let outside = index < 0 || index >= month.dayCount
+    let cell = NoteCalendarCell(index: index, day: day,
+      dayNumber: String(month.calendar.component(.day, from: day.start)),
+      dateLabel: day.start.formatted(.dateTime.year().month().day().weekday().locale(locale)),
+      outside: outside,
+      identifier: outside ? "calendar-adjacent-\(index)" : "calendar-day-\(index + 1)")
+    cells[index] = cell
+    return cell
+  }
+
+  func weekdays(for month: NoteMonth, language: String, locale: Locale) -> [String] {
+    prepare(month: month, language: language)
+    if !weekdayLabels.isEmpty { return weekdayLabels }
+    weekdayLabels = (0..<7).map { column in
+      month.boundaries[(column + 7 - month.offset) % 7]
+        .formatted(.dateTime.weekday(.abbreviated).locale(locale))
+    }
+    return weekdayLabels
+  }
+}
+
+/// Only the fading peek row needs a gradient mask. Masking every week row
+/// added an offscreen pass per row on every frame of the detent animation.
+private struct NoteCalendarPeekMask: ViewModifier {
+  let progress: CGFloat?
+  @ViewBuilder func body(content: Content) -> some View {
+    if let progress {
+      content.mask {
+        LinearGradient(colors: [.clear, .white], startPoint: UnitPoint(x: 0, y: 0.46 - progress),
+          endPoint: UnitPoint(x: 0, y: 0.63 - progress))
+      }
+    } else { content }
   }
 }
 

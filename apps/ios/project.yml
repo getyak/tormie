@@ -82,6 +82,8 @@ targets:
       - path: AgentMarkdownWorkspaceModel.swift
       - path: DeviceSettings.swift
       - path: ServiceClient.swift
+      - path: DeveloperAccessCore.swift
+      - path: DeveloperAccess.swift
       - path: SecureSession.swift
       - path: WorkspaceStore.swift
       - path: WorkspaceCleanup.swift

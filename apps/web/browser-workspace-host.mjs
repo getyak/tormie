@@ -3,6 +3,7 @@ import { createCaptionTransport } from './live-caption-host.mjs';
 import { acknowledgeFirstRecord } from './account-onboarding.mjs';
 import { createLiveCaptionBridge } from './capture-media.mjs';
 import { WorkspaceDrafts } from './workspace-drafts.mjs';
+import { createPendingRecordEdits } from './pending-record-edits.mjs';
 import { createDesktopWorkspace } from './desktop-workspace.mjs';
 import { openShareStudio } from './share-studio.mjs';
 import { noteDocument, conversationDocument } from './share-core.mjs';
@@ -21,6 +22,7 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
     return result;
   };
   const drafts=new WorkspaceDrafts({getIdentity});
+  const pendingEdits=createPendingRecordEdits({drafts,request,getIdentity,onError,onChange:event=>{if(event?.type==='synced'){try{onSaved?.();}catch{}}}});
   let writingQueue=Promise.resolve(),writingRevision=0,writingLease=null;
   function keepWritingDraft(text){const owner=stamp(getIdentity()),token=++writingRevision,value={text,key:crypto.randomUUID()};writingLease={...value,owner};writingQueue=writingQueue.catch(()=>{}).then(async()=>{if(!owner||owner!==stamp(getIdentity())||token!==writingRevision)return;await drafts.save('desktop-inline-record',value);}).catch(onError);return writingQueue;}
   function writingDraftLease(text){return writingLease?.owner===stamp(getIdentity())&&(text===undefined||writingLease.text===text)?{...writingLease}:null;}
@@ -45,7 +47,7 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
   };
   const liveCaptions=createLiveCaptionBridge({connect:createCaptionTransport({getIdentity})});
   const availableCaptions=()=>getState().config?.voice?.live_captions===true?{...liveCaptions,enabled:true,leadFrames:getState().config.voice.live_lead_frames}:null;
-  const desktop=createDesktopWorkspace({accountEmail:()=>getState()?.user?.email,request,getIdentity,drafts,sharing,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onNotes,onError,linkProvider,source:'web',
+  const desktop=createDesktopWorkspace({accountEmail:()=>getState()?.user?.email,request,getIdentity,drafts,sharing,saveLocalEdit:pendingEdits.saveLocalEdit,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onNotes,onError,linkProvider,source:'web',
     liveCaptions:()=>availableCaptions(),capabilities:()=>({...getState().config?.capabilities,liveCaptions:availableCaptions()}),openExternal:url=>window.open(url,'_blank','noopener,noreferrer')});
   return {
     voiceDrafts:drafts,
@@ -57,7 +59,7 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
     reference:source=>desktop.reference(source),
     shareNote:sharing.shareNote,shareMessages:sharing.shareMessages,
     async prepareBoundary(){await desktop.close();},
-    async flush(){await backgroundDelivery.flush();},
-    async dispose(){backgroundDelivery.dispose();writingRevision++;clearStudio();await desktop.dispose();await writingQueue;await drafts.close();},
+    async flush(){await backgroundDelivery.flush();await pendingEdits.flush();},
+    async dispose(){backgroundDelivery.dispose();pendingEdits.dispose();writingRevision++;clearStudio();await desktop.dispose();await writingQueue;await drafts.close();},
   };
 }

@@ -53,6 +53,10 @@ const routes = [
   ['GET', /^auth\/devices$/],
   ['POST', /^auth\/devices\/sign-out-others$/],
   ['DELETE', new RegExp(`^auth/devices/${uuid}$`, 'i')],
+  ['GET', /^tokens$/, ['history'], { values: { history: value => value === '1' }, error: 'Refresh developer credentials without a history filter.' }],
+  ['POST', /^tokens$/, [], { checkBody: validateDeveloperCredential }],
+  ['DELETE', /^tokens\/[a-f0-9]{24}$/],
+  ['POST', /^auth\/cli\/device\/(?:inspect|approve)$/, [], { checkBody: validateCLIDeviceCode }],
   ['GET', /^(config|auth\/session|tags|conversation|conversation-agents|agents|onboarding)$/],
   ['GET', /^agenda$/, ['record_id'], {values:placeRecord,error:'Choose a saved note.'}],
   ['PUT', /^agenda$/],
@@ -184,6 +188,28 @@ function validateCitationRead(body) {
   }
 }
 
+// Developer access on the shared Mac panel can issue a read-only notes
+// credential or an assistant connector credential, and approve one CLI code.
+function validateDeveloperCredential(body) {
+  if (!onlyKeys(body, ['name', 'scopes', 'purpose', 'expires_in_days']) ||
+      typeof body.name !== 'string' || !body.name.trim() || body.name.length > 100) {
+    throw fail('Choose a credential name, capability and expiry.');
+  }
+  const days = body.expires_in_days;
+  const connector = (body.purpose === 'connector' || body.purpose === 'agentroom') && !Object.hasOwn(body, 'scopes');
+  const knowledge = !Object.hasOwn(body, 'purpose') && Array.isArray(body.scopes) &&
+    body.scopes.length === 1 && body.scopes[0] === 'knowledge:read';
+  if ((connector || knowledge) && Number.isInteger(days) && days >= 1 && days <= (connector ? 30 : 90)) return;
+  throw fail('Choose a credential name, capability and expiry.');
+}
+
+function validateCLIDeviceCode(body) {
+  if (!onlyKeys(body, ['user_code']) || typeof body.user_code !== 'string' ||
+      !/^[A-HJ-NP-Z2-9 -]{8,24}$/i.test(body.user_code.trim())) {
+    throw fail('Enter the code from your terminal.');
+  }
+}
+
 export async function handleAccountAPI({ account, store, epoch, path, method = 'GET', body, headers = {}, signal, onEvent }) {
   const session = account.session;
   const pinned = () => session && account.session === session && account.current(epoch, store) && account.store === store;
@@ -264,11 +290,20 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
     if (!pinned()) throw fail('The account changed before linking finished.', 409);
   }
   // The owner needs the one-time recipient credential from this exact issuance route.
-  // The bridge never returns interactive account credentials to the renderer.
+  // Developer access shows a new credential once; the bridge never returns
+  // interactive account credentials to the renderer.
   if (result && (Object.hasOwn(result,'access_token') || Object.hasOwn(result,'token'))) {
     const issuedWorkspaceGrant = method === 'POST' && /^agents\/(?:tormie|[0-9a-f-]{36})\/workspace\/grants$/i.test(pathname) &&
       !Object.hasOwn(result,'access_token') && /^[0-9a-f-]{36}$/i.test(result.grant?.id ?? '') && /^tmk_[A-Za-z0-9_-]{43}$/.test(result.token ?? '');
-    if (!issuedWorkspaceGrant) throw fail('The service returned an unexpected credential.', 502);
+    const issuedDeveloperCredential = method === 'POST' && pathname === 'tokens' &&
+      !Object.hasOwn(result,'access_token') && /^[a-f0-9]{24}$/.test(result.id ?? '') &&
+      /^tmk_[A-Za-z0-9_-]{43}$/.test(result.token ?? '') &&
+      typeof result.expires_at === 'string' && Number.isFinite(Date.parse(result.expires_at)) &&
+      (result.created_at === undefined || (typeof result.created_at === 'string' && Number.isFinite(Date.parse(result.created_at)))) &&
+      Array.isArray(result.scopes) && (((body.purpose === 'connector' || body.purpose === 'agentroom') &&
+        result.scopes.length === 1 && result.scopes[0] === 'agentroom:connector') ||
+        (Array.isArray(body.scopes) && result.scopes.length === body.scopes.length && body.scopes.every(scope => result.scopes.includes(scope))));
+    if (!issuedWorkspaceGrant && !issuedDeveloperCredential) throw fail('The service returned an unexpected credential.', 502);
   }
   if (result?.authorization_url) validateHandoff(result.authorization_url, account.origin, '/api/v1/connections/oauth/start', 'state');
   if (pathname === 'auth/link/native' && result?.url) validateHandoff(result.url, account.origin, '/api/v1/auth/link/native/start', 'ticket');

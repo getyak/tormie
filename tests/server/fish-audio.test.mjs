@@ -17,6 +17,7 @@ import { ConversationTools } from '../../server/conversation-tools.mjs';
 import { RunService } from '../../server/runs.mjs';
 import { RunTools } from '../../server/run-tools.mjs';
 import { fishSpeech } from '../../server/fish-audio.mjs';
+import { ConnectionManagement } from '../../server/connection-management.mjs';
 
 const secret='synthetic-only-fish-token-8431';
 const audio=Buffer.from('ID3synthetic-fish-audio-bytes-001');
@@ -59,12 +60,15 @@ async function fixture(t){
   }
   throw new Error('Unexpected synthetic request: '+target.href);
  };
- const routes=createConnectionRoutes({store,agents,config:{directory,connections:{timeout_ms:2000,call_timeout_ms:2000,test_network:{allow_loopback:true,lookup:async()=>[{address:'127.0.0.1',family:4}]}}},fetchImpl});
+ const config={directory,connections:{timeout_ms:2000,call_timeout_ms:2000,test_network:{allow_loopback:true,lookup:async()=>[{address:'127.0.0.1',family:4}]}}};
+ const routes=createConnectionRoutes({store,agents,config,fetchImpl});
  const library=new CapabilityLibrary({store,agents,connections:routes,cardTools:new CardToolRoutes({store,agents}),conversationTools:new ConversationTools(store,agents)});
+ const management=new ConnectionManagement({store,agents,connections:routes,capabilities:library,config});
  const local=createServer(async(req,res)=>{
   try{
    const url=new URL(req.url,'http://localhost');const supplied=req.headers.authorization?.slice(7);const session=supplied?store.authenticate(supplied):null;
-   const handled=await routes.handle(req,res,{path:url.pathname.replace(/^\/api\/v1/,''),method:req.method,session,origin:base,url,json:(r,s,b)=>{r.writeHead(s,{'content-type':'application/json'}).end(JSON.stringify(b));},data:async r=>{let raw='';for await(const c of r)raw+=c;return JSON.parse(raw||'{}');},key:r=>r.headers['idempotency-key']});
+   const context={path:url.pathname.replace(/^\/api\/v1/,''),method:req.method,session,origin:base,url,json:(r,s,b)=>{r.writeHead(s,{'content-type':'application/json'}).end(JSON.stringify(b));},data:async r=>{let raw='';for await(const c of r)raw+=c;return JSON.parse(raw||'{}');},key:r=>r.headers['idempotency-key']};
+   const handled=await routes.handle(req,res,context)||await management.handle(req,res,context);
    if(!handled)res.writeHead(404).end();
   }catch(error){res.writeHead(error.status||500,{'content-type':'application/json'}).end(JSON.stringify({error:{code:error.code||'internal',message:error.status?error.message:'Internal error'}}));}
  });
@@ -86,7 +90,7 @@ async function fixture(t){
  function service(){
   return new RunService({store,agents,connections:routes,cardTools:new CardToolRoutes({store,agents}),config:{ai:{enabled:false,input_budget:36000}}});
  }
- return {directory,store,agents,owner,token,routes,library,request,install,state,service,base};
+ return {directory,store,agents,owner,token,routes,library,management,request,install,state,service,base};
 }
 
 test('Fish Audio preset is an OAuth entrance with explicit voice permissions',async t=>{
@@ -211,3 +215,64 @@ test('any connected MCP audio content block becomes an owned playable voice repl
  assert.equal(await f.routes.captureMcpSpeech({user:f.owner,agent:'tormie',connection_id:connected.id,tool:'speak',result:{content:[{type:'audio',data:'***',mimeType:'audio/wav'}]}}),null);
 });
 
+
+test('a Fish Audio setup proposal applies default voice reads and completes after OAuth',async t=>{
+ const f=await fixture(t);
+ const proposed=await f.request('POST','/connection-requests',{preset_id:'fish-audio'});
+ assert.equal(proposed.status,201);
+ const id=proposed.body.request.id;
+ assert.equal(proposed.body.request.status,'awaiting_review');
+ assert.equal(proposed.body.request.auth_type,'oauth');
+ assert.equal(proposed.body.request.default_access,true);
+ assert.equal(proposed.body.request.requires_credential,undefined);
+ const review=await f.request('GET','/connection-requests/'+id);
+ assert.equal(review.body.request.default_access,true);
+ assert.equal(review.body.request.requires_credential,false);
+ const decided=await f.request('POST','/connection-requests/'+id+'/decision',{approved:true,expected_revision:0});
+ assert.equal(decided.status,200);
+ assert.ok(decided.body.authorization_url);
+ assert.equal(decided.body.request.status,'connection_created');
+ assert.equal(decided.body.request.connection.status,'authorization_required');
+ const started=await fetch(decided.body.authorization_url,{redirect:'manual'});assert.equal(started.status,302);
+ const authorization=new URL(started.headers.get('location'));
+ const cookie=started.headers.get('set-cookie').split(';')[0],state=authorization.searchParams.get('state');
+ const callback=f.base+'/api/v1/connections/oauth/callback?state='+state+'&code=synthetic-code&iss='+encodeURIComponent(fishOrigin);
+ const completed=await fetch(callback,{headers:{cookie}});assert.equal(completed.status,200);
+ const done=await f.request('GET','/connection-requests/'+id);
+ assert.equal(done.body.request.status,'complete');
+ assert.equal(done.body.request.connection.status,'connected');
+ const connection=done.body.request.connection;
+ assert.equal(connection.tools.find(tool=>tool.name==='text_to_speech').requiresConfirmation,true);
+ const listed=await f.request('GET','/connections');
+ const saved=listed.body.connections.find(item=>item.id===connection.id);
+ assert.deepEqual(saved.grants.map(item=>item.agent_id),['tormie']);
+ assert.deepEqual([...saved.grants[0].auto_approved_tools].sort(),['get_credit_balance','search_voices']);
+ assert.deepEqual(saved.grants[0].tools.slice().sort(),['get_credit_balance','search_voices','text_to_speech']);
+ assert.equal(f.routes.toolPolicy(f.owner,'tormie',connection.id,'search_voices',{query:'ad'}).auto_approved,true);
+ assert.equal(f.routes.toolPolicy(f.owner,'tormie',connection.id,'text_to_speech',{text:'hello'}).auto_approved,false);
+});
+
+
+test('a Fish Audio setup proposal for another Agent keeps explicit tool selection',async t=>{
+ const f=await fixture(t);
+ const other=f.agents.create(f.owner,{name:'Other Agent'},'other-fish-agent');
+ const proposed=await f.request('POST','/connection-requests',{agent_id:other.id,preset_id:'fish-audio'});
+ assert.equal(proposed.status,201);
+ const id=proposed.body.request.id;
+ assert.equal(proposed.body.request.agent_id,other.id);
+ assert.equal(proposed.body.request.default_access,false);
+ const decided=await f.request('POST','/connection-requests/'+id+'/decision',{approved:true,expected_revision:0});
+ assert.equal(decided.status,200);
+ assert.ok(decided.body.authorization_url);
+ const started=await fetch(decided.body.authorization_url,{redirect:'manual'});assert.equal(started.status,302);
+ const authorization=new URL(started.headers.get('location'));
+ const cookie=started.headers.get('set-cookie').split(';')[0],state=authorization.searchParams.get('state');
+ const callback=f.base+'/api/v1/connections/oauth/callback?state='+state+'&code=synthetic-code&iss='+encodeURIComponent(fishOrigin);
+ const completed=await fetch(callback,{headers:{cookie}});assert.equal(completed.status,200);
+ const done=await f.request('GET','/connection-requests/'+id);
+ assert.equal(done.body.request.status,'connection_created');
+ assert.equal(done.body.request.connection.status,'connected');
+ const listed=await f.request('GET','/connections');
+ const saved=listed.body.connections.find(item=>item.id===done.body.request.connection.id);
+ assert.deepEqual(saved.grants,[]);
+});

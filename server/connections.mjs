@@ -66,6 +66,15 @@ function documentRead(keys,tool,args={}){
   (typeof value==='string'||tool.name==='ask_wiki_question'&&k==='repoName'&&Array.isArray(value)&&value.every(v=>typeof v==='string')));
 }
 
+function presetInitialAccess(preset){
+ if(!preset)return null;
+ if(isGooglePreset(preset.id))return 'google-tools';
+ if(preset.id==='notion')return 'notion-pages';
+ if(preset.id==='linear')return 'linear-issues';
+ if(preset.id==='fish-audio')return 'fish-audio-voice';
+ return publicReads.has(preset.id)?'public-docs':null;
+}
+
 function presetReview(row,agent,tool,args){
  if(isGooglePreset(row.preset_id)||officialLinear(row)||officialFishAudio(row))return presetConfirmation(row,tool,args);
  if(agent!=='tormie')return false;
@@ -291,6 +300,8 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
   store.db.prepare('INSERT INTO connection_grants(connection_id,user_id,agent_id,enabled,tools,auto_approved_tools,revision,legacy_full) VALUES(?,?,?,1,?,?,0,0)')
    .run(row.id,row.user_id,'tormie',JSON.stringify(names),JSON.stringify(automatic));
   capabilities.legacyOverride(row.user_id,'tormie',row.id,previous);
+  if(store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='connection_setup_requests'").get())
+   store.db.prepare("UPDATE connection_setup_requests SET status='complete',revision=revision+1 WHERE connection_id=? AND user_id=? AND agent_id='tormie' AND kind='setup' AND status='connection_created' AND EXISTS(SELECT 1 FROM sessions WHERE sessions.user_id=connection_setup_requests.user_id AND sessions.hash=connection_setup_requests.requester_hash AND sessions.expires_at>?)").run(row.id,row.user_id,stamp());
  }
  async function discoverActive(row,session,origin,options={}) {
   const pending=await nango.prepare(row,session,origin,options);if(pending)return pending;row=accountOwned(row.user_id,row.id);
@@ -508,6 +519,7 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
  }
  const api = {
   accountPresets:()=>presetCatalog(true),
+  presetDefaultAccess:presetId=>!!presetInitialAccess(presetCatalog(true).find(p=>p.id===presetId)),
   setCapabilityLibrary(value){capabilities=value;},
   reconcileBrokerCleanup:()=>{expireHandshakes();return nango.reconcile();},
   prepareRemoteToolCall,decideRemoteToolCall,cancelRemoteToolCall,closeRemoteCalls,
@@ -517,7 +529,7 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
    * material came from; it never carries a credential. */
   endpoint(user,id){let row;try{row=store.db.prepare('SELECT url FROM agent_connections WHERE user_id=? AND id=?').get(user,validateID(id));}catch{return '';}return row?.url??'';},
   searchTools(user,agent,query,limit=5,options){agents.resolve(user,agent);const rows=store.db.prepare("SELECT c.*,g.tools AS grant_tools,g.auto_approved_tools AS grant_auto,g.legacy_full AS grant_legacy_full FROM agent_connections c JOIN connection_grants g ON c.id=g.connection_id AND c.user_id=g.user_id WHERE c.user_id=? AND g.agent_id=? AND g.enabled=1 AND c.status='connected' ORDER BY c.id").all(user,agent).map(row=>({...row,tools:JSON.stringify(JSON.parse(row.tools).filter(t=>row.account_library===0&&row.agent_id===agent&&row.grant_legacy_full===1||JSON.parse(row.grant_tools).some(x=>(typeof x==='string'?x:x.name)===t.name))),auto_approved_tools:row.grant_auto}));return selectTools(rows,query,limit,options);},toolPolicy,invokeTool,reviewTool,
-  async handle(request,response,{path,method,session,origin,url,json,data,key,check_context,on_confirmed,remote_binding,reviewExpiry,setup_request=false}) {
+  async handle(request,response,{path,method,session,origin,url,json,data,key,check_context,on_confirmed,remote_binding,reviewExpiry,setup_agent=null}) {
    check_context?.();
    const contextInvoke=args=>invokeTool({...args,on_confirmed:value=>{args.on_confirmed?.(value);on_confirmed?.(value);},check_context:()=>{check_context?.();args.check_context?.();}});
    if(path==='/connection-catalog'&&method==='GET'){requireSession(session);json(response,200,{presets:presetCatalog(true)});return true;}
@@ -578,9 +590,10 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
       const preset=presetCatalog(true).find(p=>p.id===input.preset_id);
       const row={id:randomUUID(),user_id:user,agent_id:agent,name:input.name?.trim()||preset.name,
        url:googleServices.get(preset.id).url,auth_type:'oauth',generation:0};
+      const initialAccess=setup_agent===null||setup_agent==='tormie'?presetInitialAccess(preset):null;
       store.transaction(()=>{
        store.db.prepare("INSERT INTO agent_connections(id,user_id,agent_id,name,url,auth_type,status,credentials,updated_at,account_library,preset_id,initial_access) VALUES(?,?,?,?,?,?,'connecting',?,?,1,?,?)")
-        .run(row.id,user,agent,row.name,row.url,row.auth_type,seal(row,{}),stamp(),preset.id,setup_request?null:'google-tools');
+        .run(row.id,user,agent,row.name,row.url,row.auth_type,seal(row,{}),stamp(),preset.id,initialAccess);
        remember(row,'library-add',idempotency,input);
       });
       return respond(201,googleStart(accountOwned(user,row.id),session,origin));
@@ -602,8 +615,7 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
      }
      const row={id:randomUUID(),user_id:user,agent_id:agent,name:scrub(effective.name.trim(),[effective.auth.token,effective.auth.client_secret]),url:addNetwork.parse(effective.url,{endpoint:true}).href,auth_type:effective.auth.type,generation:0};
      const credentials=effective.auth.type==='bearer'?{bearer:effective.auth.token}:effective.auth.type==='oauth'&&effective.auth.client_id?{client:{client_id:effective.auth.client_id,...(effective.auth.client_secret?{client_secret:effective.auth.client_secret}:{})}}:effective.auth.type==='oauth'&&broker?{nango:{}}:{};
-     const initialAccess=setup_request?null:preset?.id==='notion'?'notion-pages':
-      preset?.id==='linear'?'linear-issues':preset?.id==='fish-audio'?'fish-audio-voice':publicReads.has(preset?.id)?'public-docs':null;
+     const initialAccess=setup_agent===null||setup_agent==='tormie'?presetInitialAccess(preset):null;
      store.transaction(()=>{store.db.prepare("INSERT INTO agent_connections(id,user_id,agent_id,name,url,auth_type,status,credentials,updated_at,account_library,preset_id,initial_access) VALUES(?,?,?,?,?,?,'connecting',?,?,1,?,?)").run(row.id,user,agent,row.name,row.url,row.auth_type,seal(row,credentials),stamp(),preset?.id||null,initialAccess);remember(row,'library-add',idempotency,input);});
      const result=await discover(accountOwned(user,row.id),session,origin);return respond(201,{...result,connection:accountView(accountOwned(user,row.id))});
     }

@@ -488,11 +488,25 @@ private struct WorkspaceMenuSheet<Content: View>: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   @Environment(\.verticalSizeClass) private var verticalSize
-  @State private var rowsHeight: CGFloat = 350
+  @State private var rowsHeight: CGFloat
   @State private var expanded = false
   let store: WorkspaceStore
   let choose: (UUID, DateInterval) -> Void
   @ViewBuilder let content: () -> Content
+
+  init(store: WorkspaceStore, estimatedRowsHeight: CGFloat,
+       choose: @escaping (UUID, DateInterval) -> Void,
+       @ViewBuilder content: @escaping () -> Content) {
+    self.store = store
+    self.choose = choose
+    self.content = content
+    // The menu rows are fixed-height at standard text sizes. Starting at a
+    // measured-looking default (350) made a seven-row menu grow the compact
+    // detent by nearly 100 pt right after presentation, which read as a jump.
+    // Measure onGeometryChange still corrects rare wrapping or accessibility
+    // sizes; this estimate only removes the visible first-frame resize.
+    _rowsHeight = State(initialValue: estimatedRowsHeight)
+  }
 
   var body: some View {
     let needsBar = typeSize.isAccessibilitySize || voiceOver
@@ -1142,8 +1156,29 @@ struct AccountWorkspace: View {
       }
     }.padding(.horizontal, 16)
   }
+  private var menuEstimatedRowsHeight: CGFloat {
+    let canOpenLibrary = store.config?.capabilities.sharedLibrary == true
+    let canOpenPlaces = store.config?.capabilities.notePlaces == true
+    let epoch = store.connectionOwnerEpoch
+    let stack = typeSize.isAccessibilitySize || epoch == nil || !(canOpenLibrary || canOpenPlaces)
+    let destinationRows = 1 + (epoch != nil && canOpenLibrary ? 1 : 0) + (epoch != nil && canOpenPlaces ? 1 : 0)
+    var noteRows = 1 + (tab == 1 ? 1 : 0)
+    if !SystemRecordingCoordinator.shared.drafts.isEmpty { noteRows += 1 }
+    if !store.recoverableCaptures.isEmpty { noteRows += 1 }
+    if store.supportsRecordTrash { noteRows += 1 }
+    var preferenceRows = 1
+    if tab == 0 { preferenceRows += 1 }
+    else if store.config?.capabilities.setupSuggestions == true, store.setupAssistantContext != nil { preferenceRows += 1 }
+    if hasSyncNotice { preferenceRows += 1 }
+    let dividerHeight: CGFloat = 17
+    let bottomPadding: CGFloat = 12
+    if stack {
+      return CGFloat(destinationRows + noteRows + preferenceRows) * 52 + 2 * dividerHeight + bottomPadding
+    }
+    return 90 + 2 * dividerHeight + CGFloat(noteRows + preferenceRows) * 52 + bottomPadding
+  }
   private var workspaceMenuSheet: some View {
-    WorkspaceMenuSheet(store: store, choose: { epoch, day in
+    WorkspaceMenuSheet(store: store, estimatedRowsHeight: menuEstimatedRowsHeight, choose: { epoch, day in
       closeMenu {
         guard store.connectionOwnerEpoch == epoch else { return }
         changePage(0)

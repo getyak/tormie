@@ -4364,6 +4364,33 @@ private struct SavedVoiceTextKey: Hashable {
     await releaseUnreferencedCopies(media, owner: owner)
   }
 
+  /// Tags from local notes first, then the newest cached originals, for
+  /// editor highlighting and the caret's suggestion rail.
+  var writingTagCatalog: [String] {
+    var tags: [String] = []
+    var seen = Set<Data>()
+    func append(_ raw: String) {
+      guard let value = RecordTags.normalize(raw), seen.insert(Data(value.utf8)).inserted else { return }
+      tags.append(value)
+    }
+    let local = localNoteCaptures.map(\.localRecord)
+    for record in local + records.prefix(300) {
+      if tags.count >= 120 { break }
+      let known = record.tags ?? []
+      for tag in known { append(tag) }
+      for span in RecordTags.spans(record.text, catalog: known) { append(span.tag) }
+    }
+    return tags
+  }
+  /// A connectivity failure keeps a text-only edit on this device as a pending
+  /// local revision, so later offline edits can stack instead of being refused.
+  private static func isOfflineEditFailure(_ error: Error) -> Bool {
+    if error is URLError { return true }
+    if let request = error as? ServiceRequestError {
+      return request.status == 408 || request.status == 429 || request.status >= 500
+    }
+    return false
+  }
   func edit(record: ServiceRecord, text: String, removingImages: Set<String> = [],
     addingMedia: [ChatMediaDraft] = [], requestID: UUID = UUID(), sessionID: UUID? = nil) async -> Bool {
     let assets = record.assets ?? []
@@ -4428,6 +4455,11 @@ private struct SavedVoiceTextKey: Hashable {
       return true
     } catch {
       guard stamp == generation else { return false }
+      if addingMedia.isEmpty, Self.isOfflineEditFailure(error),
+        record.kind == "text" || record.kind == "image",
+        await editPendingRecord(record, text: text, removingImages: removingImages, acknowledged: record) {
+        return true
+      }
       self.error = friendly(error)
       return false
     }
