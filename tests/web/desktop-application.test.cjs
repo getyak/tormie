@@ -2306,6 +2306,33 @@ test('sidebar choices survive reload, drag without navigating, and reset even wh
  assert.equal(await more.getAttribute('aria-expanded'),'false');
 });
 
+test('rail navigation treats slight click drift as a click while a deliberate drag still reorders',async t=>{
+ const {page}=await current(t,{count:0,capabilities:{shared_library:true}});
+ await page.locator('#sidebar-toggle').click();
+ await page.locator('[data-sidebar-state=rail]').waitFor();
+ const visible=()=>page.locator('[data-sidebar-item]:visible').evaluateAll(nodes=>nodes.map(n=>n.dataset.sidebarItem));
+ const item=id=>page.locator('#workspace-sidebar [data-sidebar-item="'+id+'"]');
+ const libraryBox=await item('library').boundingBox();
+ // A trackpad click can slide a few pixels: it must still navigate instead of
+ // starting a reorder that swallows the click.
+ await page.mouse.move(libraryBox.x+libraryBox.width/2,libraryBox.y+libraryBox.height/2);
+ await page.mouse.down();
+ await page.mouse.move(libraryBox.x+libraryBox.width/2,libraryBox.y+libraryBox.height/2+6,{steps:3});
+ await page.mouse.up();
+ await page.locator('.library-title').waitFor();
+ assert.equal(await item('library').evaluate(node=>node.classList.contains('selected')),true);
+ assert.deepEqual((await visible()).slice(0,5),['notes','conversation','calendar-page','library','tags']);
+ // A deliberate vertical drag still reorders the rail and keeps the page.
+ const notesBox=await item('notes').boundingBox();
+ await page.mouse.move(libraryBox.x+libraryBox.width/2,libraryBox.y+libraryBox.height/2);
+ await page.mouse.down();
+ await page.mouse.move(libraryBox.x+libraryBox.width/2,notesBox.y+5,{steps:8});
+ await page.mouse.up();
+ assert.equal((await visible())[0],'library');
+ assert.equal(await item('library').evaluate(node=>node.classList.contains('selected')),true);
+ assert.equal(await page.locator('.library-title').isVisible(),true);
+});
+
 test('writing Main keeps earlier timeouts with their prompts, separates inherited notes and jumps to the requested turn',async t=>{
  const {page,context,user}=await current(t,{count:0,viewport:{width:1340,height:820},capabilities:{
   conversation_context_management:true,shared_agent_conversation:true,focused_card_discussions:true,ai:true,conversation_run_retry:true}});
