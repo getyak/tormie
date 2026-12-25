@@ -41,6 +41,7 @@ const inline=createInlineCardEditor({
  onSaved(saved){
   if(!current())return;
   pending=saved.pendingEdit??saved;
+  if(pending&&record)record={...record,pendingEdit:pending};
   $('notice').textContent='Saved on this Mac. Waiting to sync.';
   renderCard();
   void checkSavedVersion();
@@ -94,9 +95,8 @@ function edit(point){
  if(!record||inline.isEditing(recordID))return;
  if(account.status!=='signed_in')throw Error('Sign in to edit this account note.');
  if(earlier)throw Error('Open the latest version in Notes to edit it.');
- if(pending)throw Error(receipt?'Wait for the saved change to sync before editing again.':'Open the updated card in Notes.');
  const range=point?document.caretRangeFromPoint?.(point.clientX,point.clientY):document.getSelection()?.rangeCount?document.getSelection().getRangeAt(0):null;
- return inline.start(record,0,writingAnchor($('original'),range));
+ return inline.start(pending?{...record,pendingEdit:pending}:record,0,writingAnchor($('original'),range));
 }
 $('card').addEventListener('dblclick',event=>{
  if(!event.target.closest('.record-body')||event.target.closest('a,button,input,textarea,[contenteditable],audio,video,summary'))return;

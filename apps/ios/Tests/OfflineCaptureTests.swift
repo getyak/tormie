@@ -121,6 +121,42 @@ extension WorkspaceDisk {
       "PRODUCT-01 an independent record read sees one ID with the original and both revisions")
     reopenedEditing.pause()
 
+    let synced = makeStore("synced-offline-edit")
+    synced.recordDraft = "Synthetic synced original"
+    check(await synced.saveRecord(), "PRODUCT-01 saves an original before the synced offline edits")
+    check(try await eventually { synced.pending.isEmpty && synced.records.contains { $0.text == "Synthetic synced original" } },
+      "PRODUCT-01 the original syncs before the connection drops")
+    if let syncedBase = synced.records.first(where: { $0.text == "Synthetic synced original" }) {
+      let syncedID = syncedBase.id
+      _ = try await control("synced-offline-on")
+      check(await synced.edit(record: syncedBase, text: "Synthetic synced offline edit one"),
+        "PRODUCT-01 an unreachable network keeps a synced note edit on this device")
+      let firstLocal = synced.pending.first { $0.id.uuidString.lowercased() == syncedID }?.localRecord
+      check(firstLocal?.text == "Synthetic synced offline edit one"
+        && synced.localNoteCaptures.contains { $0.localRecord.text == "Synthetic synced offline edit one" },
+        "PRODUCT-01 the pending synced edit shows its new words locally")
+      if let firstLocal {
+        check(await synced.edit(record: firstLocal, text: "Synthetic synced offline edit two"),
+          "PRODUCT-01 a second offline edit of the synced note saves locally")
+        check(synced.pending.first { $0.id.uuidString.lowercased() == syncedID }?.localRecord.text == "Synthetic synced offline edit two",
+          "PRODUCT-01 the local note shows the second offline revision")
+        check(synced.records.first { $0.id == syncedID }?.version == syncedBase.version,
+          "PRODUCT-01 the saved server version stays unchanged while offline")
+      }
+      _ = try await control("synced-offline-off")
+      synced.syncing = false
+      await synced.flush()
+      check(try await eventually { synced.pending.isEmpty }, "PRODUCT-01 reconnecting drains both synced-note revisions")
+      let syncedRead = try await synced.client!.record(syncedID)
+      check(syncedRead.record.version == 3 && syncedRead.record.text == "Synthetic synced offline edit two"
+        && syncedRead.versions?.map(\.text) == [syncedBase.text, "Synthetic synced offline edit one", "Synthetic synced offline edit two"],
+        "PRODUCT-01 both offline edits become ordered versions on the original note")
+      check(synced.localNoteCaptures.isEmpty, "PRODUCT-01 the local overlay clears after sync")
+    } else {
+      check(false, "PRODUCT-01 the synced original is available for offline editing")
+    }
+    synced.pause()
+
     let conflict = makeStore("offline-edit-conflict")
     conflict.syncing = true
     conflict.recordDraft = "Synthetic original for cross-device conflict"

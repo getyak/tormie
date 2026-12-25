@@ -22,25 +22,70 @@ private struct RecordWritingSurface<Content: View, Footer: View>: View {
 
 struct RecordWritingToolbar<ExtraTools: View>: View {
   let control: WritingEditorControl
-  @Binding var sourceMode: Bool
+  var tagCatalog: [String] = []
   @ViewBuilder let extraTools: () -> ExtraTools
+  @Environment(\.interfaceLanguage) private var language
 
   var body: some View {
-    Divider()
-    ViewThatFits(in: .horizontal) {
+    VStack(alignment: .leading, spacing: 0) {
+      if let completion = control.tagCompletion { tagRail(completion) }
+      Divider()
       HStack(spacing: 0) {
-        formatting
-        extraTools()
-      }
-      VStack(alignment: .leading, spacing: 0) {
-        formatting
-        HStack(spacing: 0) { extraTools() }
-      }
-    }.frame(maxWidth: .infinity, alignment: .leading)
-      .buttonStyle(.plain).padding(.horizontal, 12)
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 0) {
+            WritingTools(control: control, tint: liveGreen)
+            extraTools()
+          }
+        }.scrollClipDisabled()
+        WritingHistoryTools(control: control, tint: liveGreen)
+      }.frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(.plain).padding(.horizontal, 8)
+    }
   }
 
-  private var formatting: some View { WritingTools(control: control, sourceMode: $sourceMode, tint: liveGreen) }
+  private struct TagChoice: Identifiable {
+    let tag: String
+    let create: Bool
+    var id: String { (create ? "create:" : "tag:") + tag }
+  }
+
+  @ViewBuilder private func tagRail(_ completion: RecordTagCompletion) -> some View {
+    let choices = Self.tagChoices(RecordTags.rankedTags(tagCatalog, query: completion.query), query: completion.query)
+    if !choices.isEmpty {
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
+            Button { control.completeTag(choice.tag) } label: {
+              HStack(spacing: 4) {
+                if choice.create { Image(systemName: "plus").font(.caption.weight(.semibold)) }
+                Text(choice.tag).font(.subheadline.weight(.medium)).lineLimit(1)
+              }
+              .foregroundStyle(liveGreen)
+              .padding(.horizontal, 12).frame(minHeight: 34)
+              .background(liveGreen.opacity(choice.create ? 0.05 : 0.11), in: Capsule())
+              .overlay(Capsule().stroke(liveGreen.opacity(choice.create ? 0.35 : 0), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+              .frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+              .accessibilityLabel(choice.create
+                ? language.text(.captureUseTag).replacingOccurrences(of: "{path}", with: choice.tag)
+                : choice.tag)
+              .accessibilityIdentifier("writing-tag-suggestion-" + String(index))
+          }
+        }.padding(.horizontal, 12).padding(.vertical, 4)
+      }
+      .scrollClipDisabled()
+      .accessibilityElement(children: .contain)
+      .accessibilityLabel(language.text(.captureSuggestedTags))
+    }
+  }
+
+  private static func tagChoices(_ matches: [String], query: String) -> [TagChoice] {
+    let existing = matches.map { TagChoice(tag: $0, create: false) }
+    guard !query.isEmpty, let path = RecordTags.normalize("#" + query),
+      query.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }),
+      !matches.contains(where: { RecordTags.same($0, path) }) else { return existing }
+    return Array(existing.prefix(5)) + [TagChoice(tag: path, create: true)]
+  }
 }
 
 private struct RecordAttachmentRail<Content: View>: View {
@@ -207,8 +252,8 @@ struct LiveCaptureSheet: View {
   @State private var chooseFile = false
   @State private var localError: String?
   @State private var focused = false
-  @State private var sourceMode = false
   @State private var editorControl = WritingEditorControl()
+  @State private var tagCatalog: [String] = []
   @State private var location = CaptureLocation()
   @State private var choosingPlace = false
   @Environment(\.scenePhase) private var scenePhase
@@ -267,6 +312,7 @@ struct LiveCaptureSheet: View {
         started = true
         pickerOwner = store.identity
         writingSession = store.writingSessionID
+        tagCatalog = store.writingTagCatalog
         store.beginWriting()
         if startWithPhotos {
           focused = !canChoosePhotos
@@ -290,6 +336,7 @@ struct LiveCaptureSheet: View {
           }
         }
         .onChange(of: store.connectionOwnerEpoch) { _, _ in cancelImport(); location.cancel(); dismiss() }
+        .onChange(of: store.records.count) { _, _ in tagCatalog = store.writingTagCatalog }
         .onChange(of: scenePhase) { _, next in if next == .background { location.cancel() } }
         .interactiveDismissDisabled(saving || removingAttachment)
         .onChange(of: store.recordDraft) { _, value in
@@ -344,7 +391,8 @@ struct LiveCaptureSheet: View {
     }
   }
   private func writingContent(height: CGFloat) -> some View {
-    MarkdownEditor(text: $store.recordDraft, focused: $focused, sourceMode: sourceMode, control: editorControl, tagTint: liveVoiceTint)
+    MarkdownEditor(text: $store.recordDraft, focused: $focused, control: editorControl, tagTint: liveVoiceTint,
+      tagCatalog: tagCatalog)
       .padding(.horizontal, 4)
       .overlay(alignment: .topLeading) {
         if store.recordDraft.isEmpty {
@@ -379,7 +427,7 @@ struct LiveCaptureSheet: View {
     }
     if importing { ProgressView(language.text(.iosPreparingAttachments)).font(.footnote).padding(.horizontal, 20).padding(.top, 6) }
     placeRow.padding(.horizontal, 20)
-    RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
+    RecordWritingToolbar(control: editorControl, tagCatalog: tagCatalog) {
       RecordAttachmentTool(symbol: "photo", label: language.text(.iosInsertImage), identifier: "record-insert-image") {
         focused = false; choosePhoto = true
       }.disabled(!canChoosePhotos)
@@ -761,6 +809,10 @@ struct LiveRecordDetail: View {
   @State private var editingBasis: ServiceRecord?
   @State private var transcriptBasis: ServiceRecord?
   var current: ServiceRecord {
+    // An unsynced edit outranks the server version it was based on.
+    if let local = store.localNoteCaptures.first(where: { $0.id.uuidString.lowercased() == record.id }) {
+      return local.localRecord
+    }
     let detail = store.inspectedRecord?.record ?? record
     guard let synced = store.records.first(where: { $0.id == detail.id }) else { return detail }
     return RecordMerge.apply(existing: [detail], incoming: [synced]).first ?? detail
@@ -1471,8 +1523,8 @@ struct LiveRecordEditor: View {
   @State private var failure: String?
   @State private var confirmDiscard = false
   @State private var focused = false
-  @State private var sourceMode = false
   @State private var editorControl = WritingEditorControl()
+  @State private var tagCatalog: [String] = []
   @Environment(\.dismiss) private var dismiss
   @Environment(\.interfaceLanguage) private var language
   init(store: WorkspaceStore, record: ServiceRecord) {
@@ -1539,7 +1591,8 @@ struct LiveRecordEditor: View {
   }
 
   private func writingContent(height: CGFloat) -> some View {
-    MarkdownEditor(text: $draft, focused: $focused, sourceMode: sourceMode, control: editorControl, tagTint: liveVoiceTint,
+    MarkdownEditor(text: $draft, focused: $focused, control: editorControl, tagTint: liveVoiceTint,
+      tagCatalog: tagCatalog,
       accessibilityName: language.text(.iosEditOriginalRecord), accessibilityID: "record-edit-draft")
       .padding(.horizontal, 4)
       .frame(height: max(88, height - 16))
@@ -1616,7 +1669,7 @@ struct LiveRecordEditor: View {
         if importing { ProgressView(language.text(.iosPreparingAttachments)).font(.footnote).padding(.horizontal, 20).padding(.top, 6) }
         if let importError { Text(importError).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.top, 6) }
         editStatus
-        RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
+        RecordWritingToolbar(control: editorControl, tagCatalog: tagCatalog) {
           RecordAttachmentTool(symbol: "photo", label: language.text(.iosInsertImage), identifier: "record-insert-image") {
             focused = false; choosePhoto = true
           }.disabled(!canAppend || remainingPhotos == 0)
@@ -1738,6 +1791,7 @@ struct LiveRecordEditor: View {
         .onChange(of: store.connectionOwnerEpoch) { closeEditor() }
         .interactiveDismissDisabled(changed || saving || importing)
         .task {
+          tagCatalog = store.writingTagCatalog
           if store.pendingTextEditNeedsComparison(base) {
             failure = language.text(.iosNoteChangedElsewhere)
           }
@@ -1887,8 +1941,8 @@ struct NewNoteReviewEditor: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.interfaceLanguage) private var language
   @State private var focused = false
-  @State private var sourceMode = false
   @State private var control = WritingEditorControl()
+  @State private var tagCatalog: [String] = []
   @State private var submitting = false
   private var key: String { runID + ":" + requestID }
   private var locked: Bool { store.submittedNoteReviews[key] != nil }
@@ -1905,8 +1959,9 @@ struct NewNoteReviewEditor: View {
     let text = draft.wrappedValue
     NavigationStack {
       RecordWritingSurface { height in
-        MarkdownEditor(text: draft, focused: $focused, sourceMode: sourceMode, control: control,
-          tagTint: liveVoiceTint, accessibilityName: language.text(.iosNoteDraft), accessibilityID: "chat-note-review-text")
+        MarkdownEditor(text: draft, focused: $focused, control: control,
+          tagTint: liveVoiceTint, tagCatalog: tagCatalog,
+          accessibilityName: language.text(.iosNoteDraft), accessibilityID: "chat-note-review-text")
           .padding(.horizontal, 4).frame(height: max(88, height - 16))
           .padding(.horizontal, 20).padding(.vertical, 8)
           .disabled(locked || busy || !current)
@@ -1916,7 +1971,7 @@ struct NewNoteReviewEditor: View {
         } else if locked && !busy {
           Text(language.text(.iosNoteUnknown)).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 20)
         }
-        RecordWritingToolbar(control: control, sourceMode: $sourceMode) { EmptyView() }
+        RecordWritingToolbar(control: control, tagCatalog: tagCatalog) { EmptyView() }
           .disabled(locked || busy)
       }
       .navigationTitle(language.text(.notesNew)).navigationBarTitleDisplayMode(.inline)
@@ -1947,7 +2002,7 @@ struct NewNoteReviewEditor: View {
     }
     .interactiveDismissDisabled(busy)
     .presentationBackground(Color(.systemBackground))
-    .task { await Task.yield(); if current && !locked { focused = true } }
+    .task { tagCatalog = store.writingTagCatalog; await Task.yield(); if current && !locked { focused = true } }
     .onChange(of: current) { _, active in if !active { dismiss() } }
   }
 }

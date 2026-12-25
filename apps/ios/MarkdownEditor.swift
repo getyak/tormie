@@ -10,6 +10,7 @@ struct MarkdownEditor: UIViewRepresentable {
   var sourceMode = false
   var control: WritingEditorControl? = nil
   var tagTint = Color.accentColor
+  var tagCatalog: [String] = []
   var accessibilityName = "Original record"
   var accessibilityID = "record-draft"
   func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -34,6 +35,7 @@ struct MarkdownEditor: UIViewRepresentable {
   }
   func updateUIView(_ view: UITextView, context: Context) {
     let oldMode = context.coordinator.parent.sourceMode
+    let oldCatalog = context.coordinator.parent.tagCatalog
     let sizeChanged = context.coordinator.typeSize != typeSize
     context.coordinator.typeSize = typeSize
     context.coordinator.parent = self
@@ -44,7 +46,7 @@ struct MarkdownEditor: UIViewRepresentable {
       view.text = text
       view.selectedRange = NSRange(location: min(selection.location, (text as NSString).length), length: 0)
       context.coordinator.decorate(view)
-    } else if oldMode != sourceMode || sizeChanged { context.coordinator.decorate(view) }
+    } else if oldMode != sourceMode || sizeChanged || oldCatalog != tagCatalog { context.coordinator.decorate(view) }
     if focused, !view.isFirstResponder, view.window != nil { view.becomeFirstResponder() }
     else if !focused, view.isFirstResponder { view.resignFirstResponder() }
   }
@@ -74,13 +76,14 @@ struct MarkdownEditor: UIViewRepresentable {
       pendingDecoration?.cancel()
       guard view.markedTextRange == nil else { return }
       parent.control?.refresh()
-      let source = view.text ?? "", sourceMode = parent.sourceMode
+      let source = view.text ?? "", sourceMode = parent.sourceMode, catalog = parent.tagCatalog
       pendingDecoration = Task { [weak self, weak view] in
         do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-        let parse = Task.detached(priority: .userInitiated) { Self.styleRanges(source, sourceMode: sourceMode) }
+        let parse = Task.detached(priority: .userInitiated) { Self.styleRanges(source, sourceMode: sourceMode, catalog: catalog) }
         let (spans, tags) = await withTaskCancellationHandler { await parse.value } onCancel: { parse.cancel() }
         guard let self, let view, !Task.isCancelled, view.text == source,
-          view.markedTextRange == nil, self.parent.sourceMode == sourceMode else { return }
+          view.markedTextRange == nil, self.parent.sourceMode == sourceMode,
+          self.parent.tagCatalog == catalog else { return }
         let needsStyle = !self.styledSpans.isEmpty || !spans.isEmpty || !self.styledTags.isEmpty || !tags.isEmpty
         self.styledSource = source
         self.styledSpans = spans
@@ -99,15 +102,15 @@ struct MarkdownEditor: UIViewRepresentable {
       guard !styling, view.markedTextRange == nil else { return }
       pendingDecoration?.cancel()
       styledSource = view.text
-      (styledSpans, styledTags) = Self.styleRanges(view.text, sourceMode: parent.sourceMode)
+      (styledSpans, styledTags) = Self.styleRanges(view.text, sourceMode: parent.sourceMode, catalog: parent.tagCatalog)
       apply(to: view)
     }
-    private nonisolated static func styleRanges(_ text: String, sourceMode: Bool) -> ([WritingSpan], [RecordTagSpan]) {
+    private nonisolated static func styleRanges(_ text: String, sourceMode: Bool, catalog: [String]) -> ([WritingSpan], [RecordTagSpan]) {
       guard !sourceMode else { return ([], []) }
       let spans = MarkdownWriting.spans(text)
       let code = spans.filter { $0.kind == .code }
       var index = code.startIndex
-      let tags = RecordTags.spans(text).filter { tag in
+      let tags = RecordTags.spans(text, catalog: catalog).filter { tag in
         while index < code.endIndex, NSMaxRange(code[index].range) <= tag.range.location { index += 1 }
         return index == code.endIndex || NSIntersectionRange(code[index].range, tag.range).length == 0
       }
@@ -149,8 +152,13 @@ struct MarkdownEditor: UIViewRepresentable {
       }
       let tagInk = UIColor(parent.tagTint)
       for tag in styledTags {
+        // Tags read as one tappable token: accent ink, semibold and a soft tint.
+        let existing = (view.textStorage.attribute(.font, at: tag.range.location, effectiveRange: nil) as? UIFont) ?? font
+        let descriptor = existing.fontDescriptor.withSymbolicTraits(
+          existing.fontDescriptor.symbolicTraits.union(.traitBold)) ?? existing.fontDescriptor
         view.textStorage.addAttributes([.foregroundColor: tagInk,
-          .backgroundColor: tagInk.withAlphaComponent(0.14)], range: tag.range)
+          .backgroundColor: tagInk.withAlphaComponent(0.16),
+          .font: UIFont(descriptor: descriptor, size: existing.pointSize)], range: tag.range)
       }
       view.textStorage.endEditing()
       if undoEnabled { undo?.enableUndoRegistration() }
@@ -168,6 +176,10 @@ struct MarkdownEditor: UIViewRepresentable {
   private(set) var canRedo = false
   /// Markup already wrapping the caret or selection, so a control can show it and tap again to undo it.
   private(set) var formats: Set<Format> = []
+  /// The unfinished "#query" at the caret, driving the tag suggestion rail.
+  private(set) var tagCompletion: RecordTagCompletion? = nil
+  /// A completed tag keeps its caret on the same text; do not reopen the rail there.
+  private var mutedCompletion: (text: String, caret: Int)?
   private static let linePatterns: [Format: NSRegularExpression] = [
     .heading: try! NSRegularExpression(pattern: "^ {0,3}(#{1,6}[ \\t])"),
     .quote: try! NSRegularExpression(pattern: "^ {0,3}(>[ \\t]?)"),
@@ -178,6 +190,47 @@ struct MarkdownEditor: UIViewRepresentable {
     canUndo = view?.undoManager?.canUndo ?? false
     canRedo = view?.undoManager?.canRedo ?? false
     formats = view.map { WritingEditorControl.active(in: $0) } ?? []
+    guard let view, view.isFirstResponder else { tagCompletion = nil; return }
+    let text = view.text ?? ""
+    let selection = view.selectedRange
+    guard selection.length == 0 else {
+      mutedCompletion = nil
+      tagCompletion = nil
+      return
+    }
+    if let mute = mutedCompletion {
+      if mute.text == text && mute.caret == selection.location { tagCompletion = nil; return }
+      mutedCompletion = nil
+    }
+    tagCompletion = RecordTags.completion(in: text, caret: selection.location)
+  }
+  /// Inserts "#" at the caret, starting a boundary-anchored tag and its suggestions.
+  func insertTag() {
+    guard let view, view.markedTextRange == nil else { return }
+    view.becomeFirstResponder()
+    let ns = (view.text ?? "") as NSString
+    let selection = WritingEditorControl.clamped(view.selectedRange, in: ns)
+    let caret = NSMaxRange(selection)
+    let previous = caret > 0 ? ns.substring(with: NSRange(location: caret - 1, length: 1)) : ""
+    let separator = previous.isEmpty || previous == "\n" || previous == " " || previous == "\t" ? "" : " "
+    let insertion = separator + "#"
+    replace(NSRange(location: caret, length: 0), with: insertion,
+      selecting: NSRange(location: caret + insertion.utf16.count, length: 0))
+  }
+  /// Replaces the active "#query" with the chosen tag and closes the Rail.
+  func completeTag(_ tag: String) {
+    guard let view, view.markedTextRange == nil, let completion = tagCompletion,
+      let path = RecordTags.normalize(tag) else { return }
+    let ns = (view.text ?? "") as NSString
+    let range = completion.range
+    guard range.location >= 0, NSMaxRange(range) <= ns.length else { return }
+    let after = NSMaxRange(range)
+    let following = after < ns.length ? ns.substring(with: NSRange(location: after, length: 1)) : "\n"
+    let insertion = path + (following == "\n" || following == "\r" ? " " : "")
+    let target = NSRange(location: range.location + insertion.utf16.count, length: 0)
+    replace(range, with: insertion, selecting: target)
+    mutedCompletion = (view.text ?? "", target.location)
+    refresh()
   }
   func undo() { view?.undoManager?.undo(); refresh() }
   func redo() { view?.undoManager?.redo(); refresh() }
@@ -350,51 +403,47 @@ struct MarkdownEditor: UIViewRepresentable {
 
 /// Apple Notes keeps its writing tools one tap away and shows which ones are already
 /// applied; a lit circle is that state, and tapping a lit control removes the markup.
+/// Formatting collapses into the Aa menu so the whole bar stays on one row.
 struct WritingTools: View {
   let control: WritingEditorControl
-  @Binding var sourceMode: Bool
   let tint: Color
   @Environment(\.interfaceLanguage) private var language
-  private var blockFormats: Set<WritingEditorControl.Format> { [.heading, .list, .quote, .code] }
+  private var formatting: Set<WritingEditorControl.Format> { [.bold, .italic, .heading, .list, .quote, .code] }
   var body: some View {
     HStack(spacing: 0) {
-      toggle("bold", .bold, language.text(.captureBold), "writing-bold")
-      toggle("italic", .italic, language.text(.desktopItalic), "writing-italic")
       Menu {
+        Toggle(language.text(.captureBold), systemImage: "bold", isOn: binding(.bold))
+        Toggle(language.text(.desktopItalic), systemImage: "italic", isOn: binding(.italic))
+        Divider()
         Toggle(language.text(.captureHeading), systemImage: "textformat.size.larger", isOn: binding(.heading))
         Toggle(language.text(.captureList), systemImage: "list.bullet", isOn: binding(.list))
         Toggle(language.text(.captureQuote), systemImage: "text.quote", isOn: binding(.quote))
         Toggle(language.text(.captureCode), systemImage: "chevron.left.forwardslash.chevron.right", isOn: binding(.code))
-      } label: { glyph("textformat", on: !control.formats.isDisjoint(with: blockFormats)) }
+      } label: { WritingToolGlyph(symbol: "textformat", on: !control.formats.isDisjoint(with: formatting), tint: tint) }
         .menuOrder(.fixed)
         .accessibilityLabel(language.text(.iosFormattingLabel)).accessibilityIdentifier("writing-format")
-      separator
-      action("arrow.uturn.backward", language.text(.trashUndo), control.canUndo, "writing-undo") { control.undo() }
-      action("arrow.uturn.forward", language.text(.iosRedo), control.canRedo, "writing-redo") { control.redo() }
-      separator
-      Button { sourceMode.toggle() } label: { glyph("curlybraces", on: sourceMode) }
-        .accessibilityLabel(language.text(sourceMode ? .iosUseLiveFormatting : .captureShowSource))
-        .accessibilityValue(language.text(sourceMode ? .librarySource : .captureLiveFormatting))
-        .accessibilityIdentifier("writing-source-mode")
+      Button { control.insertTag() } label: {
+        WritingToolGlyph(symbol: "number", on: control.tagCompletion != nil, tint: tint)
+      }
+        .accessibilityLabel(language.text(.desktopAddTag))
+        .accessibilityIdentifier("writing-tag")
     }.buttonStyle(.plain)
   }
   private func binding(_ format: WritingEditorControl.Format) -> Binding<Bool> {
     Binding(get: { control.formats.contains(format) }, set: { _ in control.toggle(format) })
   }
-  private func glyph(_ symbol: String, on: Bool) -> some View {
-    Image(systemName: symbol)
-      .font(.system(size: 17, weight: .medium))
-      .foregroundStyle(on ? Color(.systemBackground) : Color.primary)
-      .frame(width: 30, height: 30)
-      .background(on ? tint : Color.clear, in: Circle())
-      .frame(width: 44, height: 44)
-      .contentShape(Rectangle())
-  }
-  private func toggle(_ symbol: String, _ format: WritingEditorControl.Format, _ label: String, _ id: String) -> some View {
-    let on = control.formats.contains(format)
-    return Button { control.toggle(format) } label: { glyph(symbol, on: on) }
-      .accessibilityLabel(label).accessibilityIdentifier(id)
-      .accessibilityAddTraits(on ? .isSelected : [])
+}
+
+/// Undo and redo stay pinned at the trailing edge of the single-row toolbar.
+struct WritingHistoryTools: View {
+  let control: WritingEditorControl
+  let tint: Color
+  @Environment(\.interfaceLanguage) private var language
+  var body: some View {
+    HStack(spacing: 0) {
+      action("arrow.uturn.backward", language.text(.trashUndo), control.canUndo, "writing-undo") { control.undo() }
+      action("arrow.uturn.forward", language.text(.iosRedo), control.canRedo, "writing-redo") { control.redo() }
+    }.buttonStyle(.plain)
   }
   private func action(_ symbol: String, _ label: String, _ enabled: Bool, _ id: String, perform: @escaping () -> Void) -> some View {
     Button(action: perform) {
@@ -403,5 +452,19 @@ struct WritingTools: View {
         .frame(width: 44, height: 44).contentShape(Rectangle())
     }.disabled(!enabled).accessibilityLabel(label).accessibilityIdentifier(id)
   }
-  private var separator: some View { Divider().frame(height: 20).padding(.horizontal, 4) }
+}
+
+private struct WritingToolGlyph: View {
+  let symbol: String
+  let on: Bool
+  let tint: Color
+  var body: some View {
+    Image(systemName: symbol)
+      .font(.system(size: 17, weight: .medium))
+      .foregroundStyle(on ? Color(.systemBackground) : Color.primary)
+      .frame(width: 30, height: 30)
+      .background(on ? tint : Color.clear, in: Circle())
+      .frame(width: 44, height: 44)
+      .contentShape(Rectangle())
+  }
 }

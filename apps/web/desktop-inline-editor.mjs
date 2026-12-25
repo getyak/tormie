@@ -28,6 +28,7 @@ export function createInlineCardEditor({
   const canSaveContent=draft=>hasEdits(draft)&&hasContent(draft,getRecord(draft.id));
   const saveBlocked=draft=>draft.saving||draft.closing||draft.loading||draft.restoreError||draft.pasting||draft.recording||draft.pendingPermission;
   const originalUnavailable=record=>!record||record.remoteDeleted||record.inlineUnavailable;
+  const pendingConflict=record=>record?.pendingEdit?.status==='conflict';
   function correction(draft,record) {
     if (!record.version || !draft.record.captureVoicePreview || record.text || record.meta?.transcript ||
         draft.text===draft.original || !noteToolsHost?.capabilities?.()?.note_voice_edits) return {};
@@ -163,7 +164,7 @@ export function createInlineCardEditor({
     }
     const changed=!unavailable&&record.version!==draft.expectedVersion;
     draft.host.querySelector('[data-inline-save]').disabled=saveBlocked(draft)||unavailable
-      ||hasEdits(draft)&&(!hasContent(draft,record)||changed||!!record.pendingEdit);
+      ||hasEdits(draft)&&(!hasContent(draft,record)||changed||pendingConflict(record));
     draft.host.querySelector('[data-inline-cancel]').disabled=draft.saving||draft.closing||draft.recording||draft.pendingPermission;
     const readOnly=!!(draft.closing||draft.loading||draft.restoreError||draft.savingMedia);
     const input=field(draft);
@@ -203,7 +204,7 @@ export function createInlineCardEditor({
     const html=changed?'<p>'+(firstTranscript?copy('edit.transcriptCompare'):copy('edit.noteChanged'))+'</p><details><summary>'+escape(copy('edit.viewVersion',{version:record.version}))+'</summary><div class="inline-latest">'+escape(record.text)+'</div></details><button type="button" data-inline-rebase>'+escape(copy('edit.saveAsNew'))+'</button>':'';
     if(draft.conflictSignature!==signature){draft.conflictSignature=signature;conflict.innerHTML=html;}
     const retry=draft.host.querySelector('[data-inline-retry]');retry.hidden=!draft.restoreError;
-    const rebase=draft.host.querySelector('[data-inline-rebase]');if(rebase)rebase.disabled=!!(draft.loading||draft.restoreError||draft.saving||draft.composing||draft.closing||draft.pasting||!canSaveContent(draft)||record?.pendingEdit);
+    const rebase=draft.host.querySelector('[data-inline-rebase]');if(rebase)rebase.disabled=!!(draft.loading||draft.restoreError||draft.saving||draft.composing||draft.closing||draft.pasting||!canSaveContent(draft)||pendingConflict(record));
   }
   function keep(draft){
     if(!current(draft))return;
@@ -503,8 +504,8 @@ export function createInlineCardEditor({
     }
     if(!hasEdits(draft))return closeEditor(draft,{onlyUnchanged:true});
     if(!hasContent(draft,record))return;
-    if(record.pendingEdit){
-      draft.error=copy('edit.syncing');
+    if(pendingConflict(record)){
+      draft.error=copy('edit.noteChanged');
       refresh(draft);
       return;
     }

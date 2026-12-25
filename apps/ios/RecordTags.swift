@@ -5,12 +5,18 @@ struct RecordTagSpan: Equatable, Sendable {
   let tag: String
 }
 
+/// The unfinished "#query" at the caret, once it starts at a tag boundary.
+struct RecordTagCompletion: Equatable, Sendable {
+  let range: NSRange
+  let query: String
+}
+
 /// Presentation-only ranges. Saved source strings and imported labels are never rewritten.
 enum RecordTags {
   private static let delimiters = Set(" \t\r\n#.,;:!?，。、；：！？…()（）【】[]{}<>《》「」“”\"'")
   private static let urlPattern = try! NSRegularExpression(
     pattern: "(?:[a-z][a-z0-9+.-]{0,31}://|mailto:|www\\.)\\S*", options: .caseInsensitive)
-  private static func boundary(_ character: Character) -> Bool {
+  static func boundary(_ character: Character) -> Bool {
     character.isWhitespace || delimiters.contains(character)
   }
   static func normalize(_ value: String) -> String? {
@@ -20,6 +26,84 @@ enum RecordTags {
       tag.dropFirst().split(separator: "/", omittingEmptySubsequences: false).allSatisfy({ !$0.trimmingCharacters(in: .whitespaces).isEmpty })
     else { return nil }
     return tag
+  }
+  /// Mirrors the Web picker: a boundary-anchored "#", up to 80 query units
+  /// made of letters, numbers, marks, "_", "/" and "-", outside URL tokens.
+  static func completion(in text: String, caret: Int) -> RecordTagCompletion? {
+    guard caret >= 0, caret <= text.utf16.count else { return nil }
+    let index = String.Index(utf16Offset: caret, in: text)
+    if index < text.endIndex, !boundary(text[index]) { return nil }
+    var cursor = index
+    while cursor > text.startIndex {
+      let previous = text.index(before: cursor)
+      let character = text[previous]
+      if character == "#" {
+        if previous > text.startIndex, !boundary(text[text.index(before: previous)]) { return nil }
+        let query = String(text[text.index(after: previous)..<index])
+        guard query.utf16.count <= 80, query.allSatisfy(isTagQueryCharacter) else { return nil }
+        let token = text[..<previous].split(whereSeparator: { $0.isWhitespace }).last.map(String.init) ?? ""
+        if !token.isEmpty, urlPattern.firstMatch(in: token, range: NSRange(token.startIndex..<token.endIndex, in: token)) != nil {
+          return nil
+        }
+        return RecordTagCompletion(range: NSRange(previous..<index, in: text), query: query)
+      }
+      guard isTagQueryCharacter(character) else { return nil }
+      cursor = previous
+    }
+    return nil
+  }
+  private static func isTagQueryCharacter(_ character: Character) -> Bool {
+    if character == "_" || character == "/" || character == "-" { return true }
+    if character.isLetter || character.isNumber { return true }
+    return character.unicodeScalars.allSatisfy { scalar in
+      switch scalar.properties.generalCategory {
+      case .nonspacingMark, .spacingMark, .enclosingMark: return true
+      default: return false
+      }
+    }
+  }
+  /// Ranks existing tags for the caret query. With an empty query the
+  /// caller's order (newest notes first) is kept, like the Web recent tags.
+  static func rankedTags(_ tags: [String], query: String, limit: Int = 6) -> [String] {
+    func fold(_ value: String) -> String { value.precomposedStringWithCompatibilityMapping.lowercased() }
+    let needle = fold(query)
+    var ranked: [(tag: String, rank: Int, order: Int)] = []
+    var seen = Set<Data>()
+    for (order, raw) in tags.enumerated() {
+      guard let path = normalize(raw), seen.insert(Data(path.utf8)).inserted else { continue }
+      let name = fold(String(path.dropFirst()))
+      guard !name.isEmpty else { continue }
+      var rank = 0
+      if !needle.isEmpty {
+        let leaf = name.split(separator: "/").last.map(String.init) ?? name
+        if name == needle { rank = 0 }
+        else if name.hasPrefix(needle) { rank = 1 }
+        else if leaf.hasPrefix(needle) { rank = 2 }
+        else if name.contains(needle) { rank = 3 }
+        else if needle.utf8.count >= 3,
+          needle.utf8.allSatisfy({ $0 >= 97 && $0 <= 122 }),
+          oneTagEdit(needle, leaf) { rank = 4 }
+        else { continue }
+      }
+      ranked.append((path, rank, order))
+    }
+    return ranked.sorted { $0.rank == $1.rank ? $0.order < $1.order : $0.rank < $1.rank }
+      .prefix(limit).map(\.tag)
+  }
+  private static func oneTagEdit(_ a: String, _ b: String) -> Bool {
+    let left = Array(a), right = Array(b)
+    guard !right.isEmpty, right.allSatisfy({ $0 >= "a" && $0 <= "z" }),
+      abs(left.count - right.count) <= 1 else { return false }
+    let mismatch = zip(left, right).enumerated().first { $0.element.0 != $0.element.1 }?.offset
+    guard let mismatch else { return right.count == left.count + 1 }
+    if left.count != right.count {
+      let (short, long) = left.count < right.count ? (left, right) : (right, left)
+      return Array(short[mismatch...]) == Array(long[(mismatch + 1)...])
+    }
+    if Array(left[(mismatch + 1)...]) == Array(right[(mismatch + 1)...]) { return true }
+    guard mismatch + 1 < left.count else { return false }
+    return left[mismatch] == right[mismatch + 1] && left[mismatch + 1] == right[mismatch]
+      && Array(left[(mismatch + 2)...]) == Array(right[(mismatch + 2)...])
   }
   static func spans(_ text: String, catalog: [String] = []) -> [RecordTagSpan] {
     guard text.utf8.contains(UInt8(ascii: "#")) else { return [] }

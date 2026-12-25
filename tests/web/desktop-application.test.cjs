@@ -2538,3 +2538,43 @@ test('a silent refresh failure keeps the current notes and reports recovery in t
  assert.equal(await page.locator('.desktop-note-filters').isVisible(),false);
  assert.equal(await original.isVisible(),true);
 });
+test('a browser note edited twice offline keeps one pending draft and syncs the latest text',async t=>{
+ const {page,context,records,user}=await current(t,{count:1});
+ const note=records[0],card=page.locator('[data-record="'+note.id+'"]');
+ let offline=true;
+ t.after(()=>{offline=false;});
+ await context.route('**/api/v1/records/'+note.id,route=>offline&&route.request().method()==='PATCH'?route.abort('internetdisconnected'):route.fallback());
+ const readDraft=()=>page.evaluate(async({id,user})=>{
+  const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+  const drafts=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:user.id,generation:1})});
+  try{return (await drafts.read('record-pending-edits-v1'))?.edits?.[id]??null;}finally{void drafts.close();}
+ },{id:note.id,user});
+ await card.locator('.record-body').dblclick();
+ let edit=await editSource(card);
+ await edit.fill('Synthetic offline edit one');
+ await card.getByRole('button',{name:'Save changes',exact:true}).click();
+ await card.locator('.record-body').getByText('Synthetic offline edit one',{exact:true}).waitFor();
+ await card.locator('.record-sync').waitFor();
+ assert.equal((await readDraft()).text,'Synthetic offline edit one');
+ await card.locator('.record-body').dblclick();
+ edit=await editSource(card);
+ await edit.waitFor();
+ assert.equal(await edit.inputValue(),'Synthetic offline edit one');
+ await edit.fill('Synthetic offline edit two');
+ await card.getByRole('button',{name:'Save changes',exact:true}).click();
+ await card.locator('.record-body').getByText('Synthetic offline edit two',{exact:true}).waitFor();
+ assert.equal((await readDraft()).text,'Synthetic offline edit two');
+ assert.equal(note.version,1);
+ offline=false;
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await page.waitForFunction(async({id,user})=>{
+  const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+  const drafts=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:user.id,generation:1})});
+  try{return !((await drafts.read('record-pending-edits-v1'))?.edits?.[id]);}finally{void drafts.close();}
+ },{id:note.id,user});
+ await page.waitForFunction(()=>!document.querySelector('.record-sync'));
+ await page.waitForFunction(id=>document.querySelector('[data-record="'+id+'"] .record-body')?.textContent.includes('Synthetic offline edit two'),note.id);
+ assert.equal(note.text,'Synthetic offline edit two');
+ assert.equal(note.version,2);
+});
+
