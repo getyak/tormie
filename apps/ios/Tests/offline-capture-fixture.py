@@ -11,6 +11,7 @@ ack_release = threading.Event()
 message_ack_release = threading.Event()
 offline_edit_release = threading.Event()
 offline_handoff_release = threading.Event()
+synced_offline = threading.Event()
 record_edits = {}
 edit_receipts = {}
 records = {}
@@ -57,6 +58,12 @@ class Handler(BaseHTTPRequestHandler):
         if route == '/qa/release-offline-handoff':
             offline_handoff_release.set()
             return self.reply(200, {})
+        if route == '/qa/synced-offline-on':
+            synced_offline.set()
+            return self.reply(200, {})
+        if route == '/qa/synced-offline-off':
+            synced_offline.clear()
+            return self.reply(200, {})
         if route == '/qa/status':
             with lock:
                 return self.reply(200, {'attempts': list(attempts), 'capture_routes': list(capture_routes), 'upload_attempts': list(upload_attempts), 'upload_keys': list(upload_keys), 'feedback_record_ids': list(feedback_record_ids), 'records': len(records), 'messages': len(messages)})
@@ -96,6 +103,8 @@ class Handler(BaseHTTPRequestHandler):
         route = urlsplit(self.path).path
         value = json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))))
         if route.startswith('/api/v1/records/'):
+            if synced_offline.is_set():
+                return self.reply(503, {'error': {'message': 'Synthetic synced edit unavailable.'}})
             if value.get('text') == 'Synthetic draft saved after reconnect' and not offline_handoff_release.is_set():
                 return self.reply(503, {'error': {'message': 'Synthetic edit delivery unavailable.'}})
             record_id = route.split('/')[-1]

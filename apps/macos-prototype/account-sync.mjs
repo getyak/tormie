@@ -453,15 +453,25 @@ export class AccountSync {
       return record;
     }
     if (record.version!==expectedVersion) throw failure('This record changed. Review the current version before editing.',409);
-    if (store.data.outbox.some(item => item.recordId === record.id)) throw failure('Finish syncing this record before editing it again.', 409);
-    const previousEdit=record.pendingEdit;
-    const payload={text,expected_version:expectedVersion,...(voiceCorrection?{voice_correction_asset_id:voiceCorrection}:{}),...(!preserveTags?{tags:record.tags||[]}:{}),...(capturePlace!==undefined?{capture_place:capturePlace}:{}),...(removed.length?{remove_image_asset_ids:removed}:{})};
-    const entry={id:randomUUID(),kind:'edit',recordId:record.id,receipt,payload,status:'pending',...(uploads.length?{uploads}:{})};
-    record.pendingEdit={text,expectedVersion,status:'pending',...(uploads.length?{uploads}:{}),...(removed.length?{removed}:{}),...(capturePlace!==undefined?{capturePlace}:{})};
-    store.data.outbox.push(entry);
+    // Offline-first: a later edit replaces this note's unsent pending edit so
+    // repeated local edits keep one durable draft. An edit already on the wire
+    // or awaiting conflict review still requires that attempt to settle.
+    const pending=store.data.outbox.filter(item => item.recordId === record.id);
+    if (pending.length > 1 || pending.some(item => item.kind !== 'edit' || item.status !== 'pending' || item.sending))
+      throw failure('Finish syncing this record before editing it again.', 409);
+    const prior=pending[0];
+    const previousEdit=record.pendingEdit?structuredClone(record.pendingEdit):null;
+    const place=capturePlace!==undefined?capturePlace:prior?.payload.capture_place;
+    const payload={text,expected_version:expectedVersion,...(voiceCorrection?{voice_correction_asset_id:voiceCorrection}:{}),...(!preserveTags?{tags:record.tags||[]}:{}),...(place!==undefined?{capture_place:place}:{}),...(removed.length?{remove_image_asset_ids:removed}:{})};
+    const entry={...(prior || {id:randomUUID(),kind:'edit',recordId:record.id}),receipt,payload,status:'pending',...(uploads.length?{uploads}:{})};
+    delete entry.sending; delete entry.error;
+    record.pendingEdit={text,expectedVersion,status:'pending',receipt,...(uploads.length?{uploads}:{}),...(removed.length?{removed}:{}),...(place!==undefined?{capturePlace:place}:{})};
+    const index=prior?store.data.outbox.indexOf(prior):-1;
+    if(prior)store.data.outbox[index]=entry;else store.data.outbox.push(entry);
     edits[receipt]={signature,recordId:record.id};
     try{store.save();}catch(error){
-      store.data.outbox.pop();delete edits[receipt];
+      if(prior)store.data.outbox[index]=prior;else store.data.outbox.pop();
+      delete edits[receipt];
       if(previousEdit)record.pendingEdit=previousEdit;else delete record.pendingEdit;
       throw error;
     }
@@ -523,19 +533,25 @@ export class AccountSync {
   async flushOutbox(store, epoch) {
     for (const item of [...store.data.outbox]) {
       if (!this.current(epoch, store) || item.status === 'conflict') continue;
+      // A later offline edit can replace an unsent entry while this pass waits.
+      if (!store.data.outbox.includes(item)) continue;
       try {
         const path = item.kind === 'edit' ? 'records/' + item.recordId : item.organizeInLibrary ? 'library/captures' : 'records';
         const {payload,transcriptionAssets}=await this.stagedEditPayload(store,epoch,item);
         if(!this.current(epoch,store))return;
         let result;
+        if(item.kind==='edit')item.sending=true;
         try {
           result = await this.signedInRequest(path, { method: item.kind === 'create' ? 'POST' : 'PATCH', body: payload, receipt: item.receipt }, epoch);
         } catch (error) {
           if (!error.authenticationLost && error.name !== 'AbortError' &&
               ([408, 429].includes(error.status) || error.status >= 500)) return true;
           throw error;
+        } finally {
+          delete item.sending;
         }
         if (!this.current(epoch, store)) return;
+        if(!store.data.outbox.includes(item))continue;
         if(result.record?.id!==item.recordId)throw failure('The saved record identity could not be verified.',502);
         if(item.kind==='edit'&&transcriptionAssets.length){
           if(result.record.version!==item.payload.expected_version+1

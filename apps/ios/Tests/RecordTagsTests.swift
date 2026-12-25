@@ -51,6 +51,29 @@ import Foundation
     check(mapped.first.map { (rendered as NSString).substring(with: $0.range) } == "#Work/reading", "Rendered tag ranges resolve against the displayed Unicode text")
     let cut = "## Heading\n#Complete/Long"
     check(RecordTags.renderedSpans(original: cut, preview: "## Heading\n#Complete", rendered: "Heading\n#Complete").isEmpty, "Formatting cannot turn a truncated source tag into a shorter action")
+    let completion = RecordTags.completion(in: "Synthetic #wo", caret: 13)
+    check(completion?.range == NSRange(location: 10, length: 3) && completion?.query == "wo",
+      "Tag completion recognizes an unfinished boundary tag at the caret")
+    check(RecordTags.completion(in: "#wo next", caret: 3)?.query == "wo",
+      "Completion keeps working before the boundary that follows the caret")
+    check(RecordTags.completion(in: "设计 #阅读/书", caret: ("设计 #阅读/书" as NSString).length)?.query == "阅读/书",
+      "Completion accepts Unicode paths")
+    check(RecordTags.completion(in: "word#joined", caret: 11) == nil
+      && RecordTags.completion(in: "word#joined ", caret: 12) == nil
+      && RecordTags.completion(in: "#Work ", caret: 6) == nil,
+      "Joined words and finished tags do not reopen completion")
+    check(RecordTags.completion(in: "https://example.test/#frag", caret: 26) == nil
+      && RecordTags.completion(in: "https://ex#amp", caret: 14) == nil,
+      "URL schemes and fragments stay outside tag completion")
+    check(RecordTags.rankedTags(["#Work/Project", "#Workbook", "#Work", "#personal"], query: "work")
+      == ["#Work", "#Work/Project", "#Workbook"],
+      "Exact tag names rank before shared prefixes while keeping catalog order")
+    check(RecordTags.rankedTags(["#Work/Project", "#Workbook"], query: "pro") == ["#Work/Project"],
+      "A leaf prefix matches a nested tag")
+    check(RecordTags.rankedTags(["#Work", "#Other"], query: "wrok") == ["#Work"],
+      "A single ASCII transposition still finds the intended tag")
+    check(RecordTags.rankedTags(["#One", "#Two", "#Three"], query: "", limit: 2) == ["#One", "#Two"],
+      "An empty query keeps the newest tags and respects the limit")
     print("\(checks) record tag checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

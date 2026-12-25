@@ -461,7 +461,6 @@ struct RecordingDraftReview: View {
   @State private var retained: String
   @State private var provisional: Bool
   @State private var focused = false
-  @State private var sourceMode = false
   @State private var control = WritingEditorControl()
   @State private var writeFailed = false
   @State private var finishing = false
@@ -509,7 +508,7 @@ struct RecordingDraftReview: View {
           }
         }.accessibilityIdentifier(focused ? "recording-draft-hide-keyboard" : "recording-draft-edit-transcript")
       }.padding(.top, focused ? 0 : 8)
-      MarkdownEditor(text: $words, focused: $focused, sourceMode: sourceMode, control: control, tagTint: liveVoiceTint,
+      MarkdownEditor(text: $words, focused: $focused, control: control, tagTint: liveVoiceTint,
         accessibilityName: language.text(.iosRecText), accessibilityID: "recording-draft-text")
         .padding(.horizontal, -4)
         .overlay(alignment: .topLeading) {
@@ -526,7 +525,7 @@ struct RecordingDraftReview: View {
     .padding(.horizontal, 24).frame(maxWidth: 560).frame(maxWidth: .infinity)
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if focused {
-        RecordWritingToolbar(control: control, sourceMode: $sourceMode) { EmptyView() }
+        RecordWritingToolbar(control: control) { EmptyView() }
           .background(notesCanvas)
       }
     }
@@ -567,7 +566,7 @@ struct RecordingDraftReview: View {
       if !Task.isCancelled && !busy && control.view?.markedTextRange == nil { _ = persist() }
     }
     .onChange(of: focused) { _, active in
-      if !active { sourceMode = false; if !busy { _ = persist() } }
+      if !active { if !busy { _ = persist() } }
     }
     .onChange(of: scene) { _, state in
       if state == .background && !busy { _ = flush() }

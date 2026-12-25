@@ -184,6 +184,29 @@ test('conflicts retain a separate draft until the person explicitly saves anothe
   assert.equal(f.account.store.data.editHistory[0].text, 'My unsent edit');
 });
 
+test('a second offline edit replaces the same pending draft instead of asking to finish syncing', async t => {
+  const f = fixture(t); const user = f.users['a@example.test']; const value = f.record(user, 'Original words'); f.add(user, value);
+  await f.account.login({ email: user.email, password: 'synthetic' }); await settled(f.account);
+  f.offline(true);
+  const record = f.account.store.data.records[0];
+  f.account.queueEdit(record, 'First offline edit', { capturePlace: { place_text: 'Synthetic place' } }); await settled(f.account);
+  assert.equal(record.pendingEdit.text, 'First offline edit');
+  assert.equal(f.account.store.data.outbox.length, 1);
+  f.account.queueEdit(record, 'Second offline edit'); await settled(f.account);
+  assert.equal(record.pendingEdit.text, 'Second offline edit');
+  assert.equal(record.pendingEdit.capturePlace.place_text, 'Synthetic place');
+  assert.equal(f.account.store.data.outbox.length, 1);
+  assert.equal(f.account.store.data.outbox[0].payload.text, 'Second offline edit');
+  assert.equal(f.account.store.data.outbox[0].payload.capture_place.place_text, 'Synthetic place');
+  assert.equal(record.pendingEdit.status, 'pending');
+  f.offline(false);
+  await f.account.synchronize(); await settled(f.account);
+  assert.equal(f.account.store.data.outbox.length, 0);
+  assert.equal(f.account.store.data.records[0].text, 'Second offline edit');
+  assert.equal(f.account.store.data.records[0].version, 2);
+  assert.equal(f.account.store.data.records[0].pendingEdit, undefined);
+});
+
 test('offline restoration uses only a verified unexpired owner; sign-out stays durable if Keychain clear fails', async t => {
   const f = fixture(t); const user = f.users['a@example.test']; f.add(user, f.record(user, 'Synthetic cached original'));
   await f.account.login({ email: user.email, password: 'synthetic' }); await settled(f.account); f.account.close(); f.offline(true);

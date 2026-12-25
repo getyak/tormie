@@ -61,7 +61,7 @@ const dateInput = value => { const date = new Date(value); return new Date(date 
 
 /** Unchanged shared Web/WKWebView surface. Requests and callbacks carry the
  * captured account; importing or inspecting a source never authorizes a run. */
-export function createAccountRecords({ root, request, assetURL, readLocalOriginal, saveLocalEdit, getIdentity, drafts, sharing, onReference = () => {}, onChanged = () => {}, scheduleReminder, cancelReminder, openExternal, reminders: reminderManager, desktopMarkdown, icon=()=>'', onNoteAction, onClose, onTag,capabilities={} }) {
+export function createAccountRecords({ root, request, assetURL, readLocalOriginal, saveLocalEdit, getIdentity, drafts, sharing, onReference = () => {}, onChanged = () => {}, scheduleReminder, cancelReminder, openExternal, reminders: reminderManager, desktopMarkdown, icon=()=>'', onNoteAction, onClose, onTag,capabilities={},localSaveNotice='record.editSavedWaiting' }) {
   let disposed = false, revision = 0, identity = null, storage = drafts, args = {}, mode = '', result = null, selected = null, selectedVersion = null;
   let edit = null, latest = null, busy = false, message = '', records = [], catalog = [], cursor = null, total = 0, reminders = [], reminderDate = '', editingReminder = null;
   let writeQueue = Promise.resolve(), reminderTimer = null, transcription = null, reviewedTranscriptVersion = null, loadRevision = 0;
@@ -622,12 +622,12 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     try {
       const path = recordPath(id) + (restoreFromVersion ? '/text-restoration' : '');
       const saved = saveLocalEdit && !restoreFromVersion
-        ? await saveLocalEdit(id,{text:edit.text,expectedVersion:edit.expectedVersion,receipt:edit.key,identity})
+        ? await saveLocalEdit(id,{text:edit.text,expectedVersion:edit.expectedVersion,receipt:edit.key,identity,record:result.record})
         : await call(path, { method: restoreFromVersion ? 'POST' : 'PATCH', body, idempotencyKey: edit.key }, token);
       if(!valid(token))return;
       if(saved.queued && saved.record?.id===id && saved.record.pendingEdit?.text===edit.text){
         await storage.remove(draftKey,{expectedKey:edit.key});if(!valid(token))return;
-        edit=null;latest=null;render();status(say('record.editSavedWaiting'));onChanged(saved.record);return;
+        edit=null;latest=null;render();status(say(localSaveNotice));onChanged(saved.record);return;
       }
       const restoration = saved.record?.meta?.text_restoration;
       if (saved.record?.id !== id || saved.record.version !== edit.expectedVersion + 1 || saved.record.text !== edit.text

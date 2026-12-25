@@ -531,7 +531,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(expectedVersion===0)return host.correctPendingVoice(id,baseline,text);
   const signature=JSON.stringify([id,text,expectedVersion,voiceCorrection]);if(!editIntents.has(signature))editIntents.set(signature,crypto.randomUUID());
   if(host.saveLocalEdit){
-   const value=await host.saveLocalEdit(id,{text,expectedVersion,voiceCorrection,receipt:editIntents.get(signature)});
+   const value=await host.saveLocalEdit(id,{text,expectedVersion,voiceCorrection,receipt:editIntents.get(signature),record:record(id)});
    if(value.record?.id!==id||value.queued&&value.record.pendingEdit?.text!==text)throw Error(t('notes.localEditUnconfirmed'));
    editIntents.delete(signature);return value.record;
   }

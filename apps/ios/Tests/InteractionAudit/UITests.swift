@@ -3969,7 +3969,8 @@ import XCTest
     let draft = "## SYNTHETIC writing\n\n**A thought** to keep\n- Original item"
     editor.tap(); editor.typeText(draft)
     XCTAssertTrue(app.buttons["record-save"].isEnabled)
-    app.buttons["writing-bold"].tap()
+    app.buttons["writing-format"].tap()
+    app.buttons["Bold"].tap()
     XCTAssertEqual(editor.value as? String, draft + "****")
     app.buttons["writing-undo"].tap()
     XCTAssertEqual(editor.value as? String, draft, "One undo removes the formatting without changing the original words")
@@ -3988,9 +3989,11 @@ import XCTest
     if deny.waitForExistence(timeout: 5) { deny.tap() }
     XCTAssertTrue(app.staticTexts["record-location-error"].waitForExistence(timeout: 25), "Denied/unavailable location offers recovery without losing writing")
     XCTAssertEqual(editor.value as? String, draft, "Location permission failure never changes the original")
-    app.buttons["writing-source-mode"].tap()
-    XCTAssertEqual(editor.value as? String, draft, "Source toggle preserves exact Markdown")
-    app.buttons["writing-source-mode"].tap()
+    XCTAssertFalse(app.buttons["writing-source-mode"].exists, "One row keeps only writing controls, not a source toggle")
+    XCTAssertTrue(app.buttons["writing-tag"].isHittable)
+    app.buttons["writing-tag"].tap()
+    XCTAssertEqual(editor.value as? String, draft + "#", "Tag button inserts a boundary-anchored tag at the caret")
+    app.buttons["writing-undo"].tap()
     XCTAssertEqual(editor.value as? String, draft)
     snapshot("capture-text-editor")
     app.buttons["Close"].tap()
@@ -4391,7 +4394,8 @@ import XCTest
     XCTAssertTrue(photo.waitForExistence(timeout: 8))
     XCTAssertFalse(app.buttons["capture-edit-send"].exists)
     XCTAssertFalse((editor.value as? String ?? "").contains(note))
-    XCTAssertTrue(app.buttons["writing-bold"].isHittable)
+    XCTAssertTrue(app.buttons["writing-format"].isHittable)
+    XCTAssertTrue(app.buttons["writing-tag"].isHittable)
     XCTAssertTrue(app.buttons["record-insert-location"].isHittable)
     XCTAssertTrue(save.isEnabled)
     let loaded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -4693,21 +4697,23 @@ import XCTest
     XCTAssertTrue((editor.value as? String)?.contains("明天上午去看展") == true)
     XCTAssertFalse(app.buttons["recording-draft-transcribe"].exists)
     XCTAssertFalse(app.buttons["Save to Notes"].exists)
-    XCTAssertFalse(app.buttons["writing-bold"].exists)
+    XCTAssertFalse(app.buttons["writing-format"].exists)
     snapshot("recording-review-preview")
     app.buttons["recording-draft-edit-transcript"].tap()
-    let bold = app.buttons["writing-bold"]
-    XCTAssertTrue(bold.waitForExistence(timeout: 5))
-    for id in ["writing-italic", "writing-format", "writing-undo", "writing-redo", "writing-source-mode"] {
+    let format = app.buttons["writing-format"]
+    XCTAssertTrue(format.waitForExistence(timeout: 5))
+    for id in ["writing-tag", "writing-undo", "writing-redo"] {
       XCTAssertTrue(app.buttons[id].exists, id)
     }
+    XCTAssertFalse(app.buttons["writing-source-mode"].exists)
     editor.typeText("\nFriday - ")
-    bold.tap()
+    format.tap()
+    app.buttons["Bold"].tap()
     editor.typeText("Design review")
     XCTAssertTrue((editor.value as? String)?.contains("**Design review**") == true)
     snapshot("recording-review-editing")
     app.buttons["recording-draft-hide-keyboard"].tap()
-    XCTAssertTrue(bold.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(format.waitForNonExistence(timeout: 5))
     XCTAssertTrue((editor.value as? String)?.contains("Friday") == true)
     snapshot("recording-review-transcript")
 
@@ -4750,7 +4756,7 @@ import XCTest
     let original = try Data(contentsOf: audio)
     snapshot("recording-review-dark")
     editor.tap()
-    XCTAssertTrue(app.buttons["writing-bold"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["writing-format"].waitForExistence(timeout: 5))
     editor.typeText("Updated")
     app.buttons["system-recording-save"].tap()
     XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
@@ -4781,15 +4787,15 @@ import XCTest
     XCTAssertTrue(photo.waitForExistence(timeout: 8))
     let caption = app.textViews["record-edit-draft"]
     XCTAssertTrue(caption.waitForExistence(timeout: 5))
-    let source = app.buttons["writing-source-mode"]
-    XCTAssertTrue(source.isHittable)
-    XCTAssertGreaterThan(source.frame.minY, caption.frame.midY, "Both writing screens keep formatting tools below the text")
+    let format = app.buttons["writing-format"]
+    XCTAssertTrue(format.isHittable)
+    XCTAssertGreaterThan(format.frame.minY, caption.frame.midY, "Both writing screens keep formatting tools below the text")
+    XCTAssertFalse(app.buttons["writing-source-mode"].exists)
+    XCTAssertTrue(app.buttons["writing-tag"].isHittable)
+    XCTAssertEqual(format.frame.minY, app.buttons["writing-tag"].frame.minY, accuracy: 1, "Writing tools stay on one row")
+    XCTAssertEqual(format.frame.minY, app.buttons["writing-undo"].frame.minY, accuracy: 1)
     let original = caption.value as? String
-    source.tap()
-    XCTAssertEqual(caption.value as? String, original)
-    source.tap()
-    XCTAssertEqual(caption.value as? String, original)
-    XCTAssertFalse(app.buttons["record-edit-save"].isEnabled, "Switching Markdown modes does not create a change")
+    XCTAssertFalse(app.buttons["record-edit-save"].isEnabled, "Opening the toolbar does not create a change")
     caption.tap()
     caption.typeText(" Edited.")
     XCTAssertTrue(photo.isHittable)

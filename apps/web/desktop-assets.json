@@ -102,6 +102,7 @@
   "note-location.mjs",
   "note-tools.mjs",
   "opening-screen.mjs",
+  "pending-record-edits.mjs",
   "place-editor.mjs",
   "place-search.mjs",
   "places-map.mjs",
