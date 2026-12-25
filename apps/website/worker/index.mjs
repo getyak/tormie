@@ -137,7 +137,7 @@ async function limiterKey(ip, bucket, secret) {
 
 const windowsReleaseBase = "https://github.com/getyak/tormie/releases";
 // Change the cache key when the website ships a newly verified fallback.
-const windowsFallback = "windows-v0.1.2";
+const windowsFallback = "windows-v0.1.3";
 const windowsChannel = `https://raw.githubusercontent.com/getyak/tormie/windows-downloads/windows-x64.json?preview=${windowsFallback}`;
 const windowsTagPattern = /^windows-v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/;
 const windowsDownloadFiles = new Map([
