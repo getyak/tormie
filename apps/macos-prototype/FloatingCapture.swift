@@ -23,11 +23,11 @@ struct CaptureAnchor: Codable, Equatable {
     }
 }
 
-// A click on Finish or Cancel should not need a preliminary activation click.
+// A click on Finish or Cancel, navigation, a link or a field should act on the
+// first click instead of only activating Tormie, including while it floats above
+// another app. Nonactivating capture panels keep the same behavior.
 final class WorkspaceWebView: WKWebView {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-        window?.styleMask.contains(.nonactivatingPanel) == true || super.acceptsFirstMouse(for: event)
-    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 private final class ReceiptBadge: NSImageView {

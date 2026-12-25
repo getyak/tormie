@@ -1404,11 +1404,12 @@
 
 /* Keep destinations and their visibility controls independent. */
 #workspace-sidebar [data-desktop-navigation] [hidden] { display:none !important }
+/* Navigation is a click first; only a started reorder drag shows grabbing. */
 #workspace-sidebar [data-sidebar-item] {
  position:relative;
  user-select:none;
  -webkit-user-select:none;
- cursor:grab;
+ cursor:pointer;
 }
 #workspace-sidebar [data-sidebar-item]::after {
  content:"";
@@ -1432,7 +1433,7 @@
 #workspace-sidebar [data-drop=after]::before { bottom:-2px }
 #workspace-sidebar .note-month { position:relative; border-bottom:0 }
 #workspace-sidebar .month-title strong {
- cursor:grab; user-select:none; -webkit-user-select:none;
+ cursor:pointer; user-select:none; -webkit-user-select:none;
 }
 #workspace-sidebar .note-month:focus-visible { outline:2px solid var(--desktop-focus); outline-offset:2px }
 #workspace-sidebar [data-desktop-tag-directory]:empty { display:none }

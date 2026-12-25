@@ -2313,6 +2313,7 @@ test('rail navigation treats slight click drift as a click while a deliberate dr
  const visible=()=>page.locator('[data-sidebar-item]:visible').evaluateAll(nodes=>nodes.map(n=>n.dataset.sidebarItem));
  const item=id=>page.locator('#workspace-sidebar [data-sidebar-item="'+id+'"]');
  const libraryBox=await item('library').boundingBox();
+ assert.equal(await item('library').evaluate(node=>getComputedStyle(node).cursor),'pointer');
  // A trackpad click can slide a few pixels: it must still navigate instead of
  // starting a reorder that swallows the click.
  await page.mouse.move(libraryBox.x+libraryBox.width/2,libraryBox.y+libraryBox.height/2);
