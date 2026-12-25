@@ -23,7 +23,7 @@ const providerName=provider=>({email:'Email',google:'Google',apple:'Apple'})[pro
 const button=(text,attributes='',kind='')=>`<button type="button" class="${kind}" ${attributes}>${text}</button>`;
 const row=(label,value='',description='',action='',descriptionAttribute='')=>`<div class="as-row"><div class="as-copy"><strong>${esc(label)}</strong>${description?`<p ${descriptionAttribute}>${esc(description)}</p>`:''}</div>${value||action?`<div class="as-control">${value?`<div class="as-value">${value}</div>`:''}${action}</div>`:''}</div>`;
 const syncMarkup=(device,t,lang)=>row(t('prefs.synchronization'),`<span data-device-sync>${esc(syncText(t,device.syncLabel,lang)||t('prefs.statusUnavailable'))}</span>`,Number.isFinite(device.total)?noteCount(t,device.total,lang):'',button(t('prefs.syncNow'),'data-device-sync-now'),'data-device-total')+`<p class="as-note as-error" data-device-error ${device.error?'':'hidden'}>${esc(device.error)}</p>`+button(noteCount(t,device.needsReview||0,lang,true),'data-device-review '+(device.needsReview?'':'hidden'));
-const descriptions=t=>({privacy:t('prefs.youDecideWhatTormieCanProcess'),advanced:t('prefs.advancedIntro')});
+const descriptions=t=>({privacy:t('prefs.youDecideWhatTormieCanProcess'),developer:t('prefs.developerIntro'),advanced:t('prefs.advancedIntro')});
 
 const switchFace=(checked,t)=>`<span class="as-switch" aria-hidden="true"></span><span class="as-switch-text">${checked?t('prefs.on'):t('prefs.off')}</span>`;
 const sectionIcons={
@@ -100,11 +100,10 @@ function developerWorkspace(t,user){
  </div>`;
 }
 
-function cliDeviceMarkup(t,user,{review,pending,message,error,approved}){
+function cliDeviceMarkup(t,{review,pending,message,error,approved}){
  const status=`<p id="as-cli-status" class="as-status ${error?'as-error':''}" role="status" aria-live="polite" tabindex="-1">${esc(settingText(t,message))}</p>`;
  const checking=pending==='inspect',approving=pending==='approve';
  return `<section class="as-group as-cli-pair" aria-labelledby="as-cli-title">
-  ${developerWorkspace(t,user)}
   <h3 id="as-cli-title">${t('prefs.cliSignIn')}</h3>
   ${approved?button(t('prefs.anotherTerminal'),'data-cli-again'):review?`<form data-cli-approve-form class="as-developer-form" aria-labelledby="as-cli-review-title" aria-busy="${approving}">
     <strong id="as-cli-review-title" tabindex="-1">${review.access==='write'?t('prefs.readAndWriteAccess'):t('prefs.readOnlyAccess')}</strong>
@@ -154,6 +153,7 @@ function grantList(t,lang,{tokens,loading}){
    const name=esc(grantName(token)),id=token.id;
    const state=token.revokedAt?t('prefs.grantRevoked'):ended?t('prefs.expired'):t('prefs.expires');
    const endedAt=token.revokedAt||token.expiresAt;
+   const soon=!ended&&time(token.expiresAt)>now&&time(token.expiresAt)-now<=3*86400000;
    const line=(label,content)=>`<div><dt>${label}</dt><dd>${content}</dd></div>`;
    return `<div class="as-grant-row" data-grant-row="${id}">
     <details data-settings-disclosure="grant-${id}-${ended?'past':'current'}">
@@ -161,7 +161,7 @@ function grantList(t,lang,{tokens,loading}){
       <span class="as-grant-mark">${icon(ended?'history':token.scopes.includes('agent:run')?'laptop':'code',17)}</span>
       <span class="as-grant-copy"><span><strong>${name}</strong> <code class="as-grant-short">…${id.slice(-6)}</code></span>
        <span class="as-grant-scope">${esc(grantScope(t,token.scopes))}</span>
-       <span class="as-grant-date">${state} ${date(endedAt)}</span>
+       <span class="as-grant-date${soon?' as-grant-soon':''}">${state} ${date(endedAt)}</span>
       </span>
      </summary>
      <dl>
@@ -182,29 +182,56 @@ function grantList(t,lang,{tokens,loading}){
  </section>`;
 }
 
-function developerMarkup(t,lang,user,state){
- const {available,knowledgeAvailable,agentRoomAvailable,tokens,loading,pending,issued,confirming,cliDevice}=state;
- const signIn=cliDevice?cliDeviceMarkup(t,user,cliDevice):'';
- if(!available)return `<p class="as-note">${t('prefs.developerUnavailable')}</p>`;
- const unknown=tokens?.find(item=>!item.revokedAt&&item.name===pending);
+function credentialDialog(t,state){
+ const {knowledgeAvailable,connectorAvailable,tokens,loading,pending,issued,creating,draft,error,busy}=state;
+ if(!knowledgeAvailable&&!connectorAvailable)return '';
+ const defaultCapability=knowledgeAvailable?'knowledge':'connector';
+ const capability=['knowledge','connector'].includes(draft?.capability)?draft.capability:defaultCapability;
+ const requested=Number(draft?.days);
+ const days=[7,30,90].includes(requested)?requested:30;
+ const validDays=capability==='connector'?Math.min(days,30):days;
+ const locked=loading||tokens===null||pending||issued||busy;
+ const expiry=[7,30,90].map(value=>`<option value="${value}" ${value===validDays?'selected':''} ${capability==='connector'&&value>30?'disabled':''}>${esc(t('prefs.days',{count:value}))}</option>`).join('');
+ return `<dialog class="as-credential-dialog" data-developer-create-dialog aria-labelledby="as-developer-create-title">
+  <form data-developer-form class="as-credential-form">
+   <div class="as-credential-head">
+    <h3 id="as-developer-create-title">${t('prefs.newCredential')}</h3>
+    ${button('×',`data-developer-create-close aria-label="${esc(t('settings.close'))}"`,'as-dialog-close')}
+   </div>
+   <p class="as-note">${t('prefs.newCredentialIntro')}</p>
+   <label class="as-field">${t('prefs.credentialName')}<input id="as-developer-name" name="label" required maxlength="60" autocomplete="off" placeholder="${esc(t('prefs.eGMyTerminal'))}" value="${esc(draft?.name||'')}"></label>
+   <fieldset class="as-capability-group">
+    <legend>${t('prefs.whatItCanDo')}<span>${t('prefs.chooseOne')}</span></legend>
+    ${knowledgeAvailable?`<label class="as-capability-option">
+     <input type="radio" id="as-capability-knowledge" name="capability" value="knowledge" ${capability==='knowledge'?'checked':''}>
+     <span class="as-capability-copy"><strong>${t('prefs.capabilityReadNotes')}</strong><span class="as-note">${t('prefs.readOnlyScope')}</span></span>
+    </label>`:''}
+    ${connectorAvailable?`<label class="as-capability-option">
+     <input type="radio" id="as-capability-connector" name="capability" value="connector" ${capability==='connector'?'checked':''}>
+     <span class="as-capability-copy"><strong>${t('prefs.capabilityConnectAssistant')} <span class="as-tag">${t('prefs.maxThirtyDays')}</span></strong><span class="as-note">${t('prefs.agentRoomScope')}</span></span>
+    </label>`:''}
+   </fieldset>
+   <label class="as-field">${t('prefs.expiresAfter')}<select id="as-developer-days" name="days" aria-label="${esc(t('prefs.expiresAfter'))}">${expiry}</select></label>
+   <p class="as-note" data-developer-expiry-hint ${capability==='connector'?'':'hidden'}>${t('prefs.connectorExpiryHint')}</p>
+   ${error?`<p class="as-note as-error" role="alert" data-developer-error>${esc(settingText(t,error))}</p>`:''}
+   <p class="as-note as-credential-hint">${t('prefs.itIsShownOnceStoreItIn')}</p>
+   <div class="as-form-actions">${button(t('prefs.cancel'),'data-developer-create-close')}<button id="as-developer-create" class="as-primary" type="submit" ${locked?'disabled':''}>${busy?t('prefs.creating'):t('prefs.createCredential')}</button></div>
+  </form>
+ </dialog>`;
+}
 
- const recovery=pending?`<div class="as-developer-notice"><strong>${t('prefs.creationWasNotConfirmed')}</strong><p class="as-note">${unknown?t('prefs.credentialHidden'):tokens===null?t('prefs.credentialRefreshHint'):`${t('prefs.missingCredential',{name:esc(pending)})}`}</p>
+function developerMarkup(t,lang,user,state){
+ const {available,tokens,loading,pending,issued,confirming,cliDevice}=state;
+ if(!available)return `<p class="as-note">${t('prefs.developerUnavailable')}</p>`;
+ const signIn=cliDevice?cliDeviceMarkup(t,cliDevice):'';
+ const unknown=tokens?.find(item=>!item.revokedAt&&item.name===pending);
+ const recovery=pending?`<div class="as-developer-notice" role="status"><strong>${t('prefs.creationWasNotConfirmed')}</strong><p class="as-note">${unknown?t('prefs.credentialHidden'):tokens===null?t('prefs.credentialRefreshHint'):`${t('prefs.missingCredential',{name:esc(pending)})}`}</p>
    ${unknown?'':button(t('prefs.refreshCredentials'),'data-developer-refresh')}${tokens!==null&&!unknown?button(t('prefs.dismissAttempt'),'data-developer-dismiss'):''}</div>`:'';
- const newCredential=issued?`<div class="as-developer-notice" aria-label="${t('prefs.newDeveloperCredential')}"><strong>${t('prefs.saveThisTokenNow')}</strong><p class="as-note">${t('prefs.itIsShownOnceStoreItIn')}</p>
+ const newCredential=issued?`<div class="as-developer-notice" role="region" aria-label="${t('prefs.newDeveloperCredential')}"><strong>${t('prefs.saveThisTokenNow')}</strong><p class="as-note">${t('prefs.itIsShownOnceStoreItIn')}</p>
    <label class="as-field">${t('prefs.token')}<input id="as-developer-token" data-developer-token readonly autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="as-developer-token-help"></label>
    <p class="as-note" id="as-developer-token-help">${t('prefs.useAReadOnlyCliTokenAs')}<code>TORMIE_TOKEN</code>. ${t('prefs.useAnAgentroomCredentialAs')}<code>api_token</code>${t('prefs.inTheConnector')}</p>
    <div class="as-form-actions">${button(t('prefs.copyToken'),'id="as-developer-copy-token" data-developer-copy="token"')}${button(t('prefs.done'),'id="as-developer-done" data-developer-done','as-primary')}</div></div>`:'';
- const creation=knowledgeAvailable||agentRoomAvailable?`<details class="as-grant-create" data-settings-disclosure="developer-create" ${!cliDevice||pending||issued?'open':''}>
-   <summary>${t('prefs.grantCreate')}</summary>
-   <form data-developer-form class="as-developer-form">
-     <label class="as-field">${t('prefs.credentialName')}<input id="as-developer-name" name="label" required maxlength="60" autocomplete="off" placeholder="${t('prefs.eGMyTerminal')}"></label>
-     ${knowledgeAvailable?`<p class="as-note">${t('prefs.readOnlyScope')}</p>
-     <button id="as-developer-create" class="as-primary" type="submit" value="knowledge" ${loading||tokens===null||pending||issued?'disabled':''}>${t('prefs.createReadOnlyCredential')}</button>`:''}
-     ${agentRoomAvailable?`<p class="as-note">${t('prefs.agentRoomScope')}</p>
-     <button id="as-developer-create-agentroom" class="as-primary" type="submit" value="agentroom" ${loading||tokens===null||pending||issued?'disabled':''}>${t('prefs.createAgentroomCredential')}</button>`:''}
-   </form>${recovery}${newCredential}
- </details>`:'';
- return `${signIn||developerWorkspace(t,user)}${grantList(t,lang,state)}${creation}
+ return `${developerWorkspace(t,user)}${recovery}${newCredential}${grantList(t,lang,state)}${signIn}${credentialDialog(t,state)}
  ${confirming?`<dialog class="as-delete-dialog" data-developer-confirm aria-labelledby="as-developer-confirm-title"><h3 id="as-developer-confirm-title">${t('prefs.revokeThisCredential')}</h3><p><strong>${esc(grantName(confirming))}</strong> · ${confirming.id.slice(-6)}<br>${esc(grantScope(t,confirming.scopes))}</p><p>${t('prefs.revokeImpact')}</p><div class="as-form-actions">${button(t('prefs.cancel'),'id="as-developer-cancel" data-developer-cancel')}${button(t('prefs.revokeCredential'),'data-developer-confirm-revoke','as-text-danger')}</div></dialog>`:''}`;
 }
 
@@ -265,5 +292,7 @@ export function accountSettingsMarkup({profile=profileValue(),accountEmail,previ
    <section class="as-group" aria-label="${t('prefs.guideDetails')}"><h3>${t('prefs.guideDetails')}</h3>${row(t('prefs.guideStatus'),`<span>${esc(settingText(t,onboarding?.status)||t('prefs.unavailable'))}</span>`)}${onboarding?row(t('prefs.progress'),`<span>${esc(settingText(t,onboarding.step))} · ${t('prefs.version')} ${esc(onboarding.version)}</span>`):''}</section>
    ${hasDeviceTools?`<section class="as-group"><h3>${t('prefs.dataAndSupport')}</h3>${row(t('prefs.dataOnThisDevice'),'',t('prefs.recoveryHint'),button(t('prefs.open'),`data-device-tools aria-label="${t('prefs.dataAndRecovery')}"`))}</section>`:''}`;
  }
- return `${embedded?'':`<header class="as-titlebar"><strong>${esc(t('nav.settings'))}</strong>${button(esc(t('settings.close')),`data-close-settings aria-label="${lang==='en'?'Close settings':esc(t('settings.close'))}"`)}</header>`}<div class="as-layout"><nav class="as-nav" aria-label="${esc(t('settings.sections'))}">${sections.map(([id,label])=>navItem(id,label)).join('')}</nav><div class="as-panel"><header class="as-header"><h2 id="as-section-title" tabindex="-1">${esc(title)}</h2>${description[section]?`<p>${description[section]}</p>`:''}</header>${body}<p class="as-status ${messageKind==='error'?'as-error':''}" role="status" aria-live="polite" data-settings-status>${localAccount&&message===loadError?'':esc(settingText(t,message))}</p>${!localAccount&&!loading&&loadError?retry():''}${deletionState?accountDeletionMarkup(deletionState,t):''}</div></div>`;
+ const developerLocked=!developerState||developerState.loading||developerState.tokens===null||developerState.pending||developerState.issued||busy;
+ const developerAction=section==='developer'&&developerState?.available&&(developerState.knowledgeAvailable||developerState.connectorAvailable)?button(t('prefs.newCredential'),`id="as-developer-new" data-developer-create-open ${developerLocked?'disabled':''}`,'as-primary'):'';
+ return `${embedded?'':`<header class="as-titlebar"><strong>${esc(t('nav.settings'))}</strong>${button(esc(t('settings.close')),`data-close-settings aria-label="${lang==='en'?'Close settings':esc(t('settings.close'))}"`)}</header>`}<div class="as-layout"><nav class="as-nav" aria-label="${esc(t('settings.sections'))}">${sections.map(([id,label])=>navItem(id,label)).join('')}</nav><div class="as-panel"><header class="as-header${developerAction?' as-header-action':''}"><h2 id="as-section-title" tabindex="-1">${esc(title)}</h2>${description[section]?`<p>${description[section]}</p>`:''}${developerAction}</header>${body}<p class="as-status ${messageKind==='error'?'as-error':''}" role="status" aria-live="polite" data-settings-status>${localAccount&&message===loadError?'':esc(settingText(t,message))}</p>${!localAccount&&!loading&&loadError?retry():''}${deletionState?accountDeletionMarkup(deletionState,t):''}</div></div>`;
 }

@@ -814,7 +814,7 @@ function assembleApplication({
     }
     if (path === '/tokens' && method === 'POST') {
       sessionOnly(session); const input = await data(request);
-      if (input.purpose === 'agentroom') {
+      if (input.purpose === 'connector' || input.purpose === 'agentroom') {
         const reviewer = store.authenticate(supplied);
         sessionOnly(reviewer);
         return json(response, 201, agentRoom.create(reviewer.user_id, input));

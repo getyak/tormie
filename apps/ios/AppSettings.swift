@@ -114,6 +114,12 @@ private struct SettingsHome: View {
           SettingsRow(language.text(.iosDevices), symbol: "iphone.and.arrow.forward")
             .accessibilityHint(language.text(.iosDeviceDetail))
         }.accessibilityIdentifier("settings-devices")
+        if store.config?.capabilities.developerAccessAvailable == true {
+          NavigationLink { DeveloperAccessSettings(store: store) } label: {
+            SettingsRow(language.text(.settingsDeveloper), symbol: "chevron.left.forwardslash.chevron.right")
+              .accessibilityHint(language.text(.prefsDeveloperIntro))
+          }.accessibilityIdentifier("settings-developer")
+        }
         NavigationLink { PrivacyAccountSettings(store: store, showsDone: false) } label: {
           SettingsRow(language.text(.iosPrivacy), symbol: "hand.raised")
             .accessibilityHint(language.text(.iosPrivacyDetail))
