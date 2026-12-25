@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {workspace} = require('./helpers/workspace.cjs');
 
-async function setup(t, {lost = false, signedIn = true, legacy = false, device, deviceOnly = false, agentroom = false, history = false} = {}) {
+async function setup(t, {lost = false, signedIn = true, legacy = false, device, deviceOnly = false, agentroom = false, history = false, legacyPurpose = false} = {}) {
   const fixture = await workspace(t, {count: 0, signedIn});
   const {context, page, user} = fixture;
   const expiry = '2031-01-01T00:00:00Z';
@@ -26,7 +26,7 @@ async function setup(t, {lost = false, signedIn = true, legacy = false, device, 
   const issued = [];
   await context.route('**/api/v1/config', route => route.fulfill({json: {
     auth: {providers: {email: true}},
-    capabilities: {desktop_application: !legacy, shared_workspace: !legacy, cli_knowledge_read: !deviceOnly, cli_device_login: !!device, external_note_actions: agentroom}
+    capabilities: {desktop_application: !legacy, shared_workspace: !legacy, cli_knowledge_read: !deviceOnly, cli_device_login: !!device, external_note_actions: agentroom, connector_credentials_v1: agentroom && !legacyPurpose}
   }}));
   await context.route('**/api/v1/onboarding', route => route.fulfill({json: {onboarding: {status: 'complete'}}}));
   await context.route('**/api/v1/conversation-agents', route => route.fulfill({json: {agents: []}}));
@@ -278,6 +278,21 @@ test('New credential issues an assistant connector review grant without granting
   assert.equal(Object.hasOwn(issued[0], 'scopes'), false);
   assert.equal(issued[0].expires_in_days, 7);
   assert.equal(await page.getByRole('button', { name: 'Create AgentRoom credential', exact: true }).count(), 0);
+});
+
+test('New credential falls back to the legacy agentroom purpose on a service without the new capability', async t => {
+  const { page, issued, secret } = await setup(t, { agentroom: true, legacyPurpose: true });
+  await page.getByRole('button', { name: 'New credential', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'New credential', exact: true });
+  await form.getByLabel('Credential name', { exact: true }).fill('Synthetic older host');
+  await form.getByRole('radio', { name: /Connect an assistant/ }).check();
+  await form.getByRole('button', { name: 'Create credential', exact: true }).click();
+  const token = page.getByLabel('Token', { exact: true });
+  await token.waitFor();
+  assert.equal(await token.inputValue(), secret);
+  assert.equal(issued.length, 1);
+  assert.equal(issued[0].purpose, 'agentroom');
+  assert.equal(Object.hasOwn(issued[0], 'scopes'), false);
 });
 
 test('Mac settings panel mounts Developer access with the same credential dialog', async t => {

@@ -418,6 +418,7 @@ function assembleApplication({
         ...(phone ? { phone_code_v1: true } : {}),
         answer_view_v1:true, chat_timeline:true, chat_run_events:true, card_reflection:true, proactive_mode:true, agenda:true, agent_task_triggers:true, note_words:true,
         note_voice_edits: true, transcript_review: true, transcript_chat: true, writing_companion:true, writing_sessions:true, note_import:true,
+        connector_credentials_v1:true,
       },
     };
   }

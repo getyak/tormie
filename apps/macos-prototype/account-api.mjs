@@ -196,7 +196,7 @@ function validateDeveloperCredential(body) {
     throw fail('Choose a credential name, capability and expiry.');
   }
   const days = body.expires_in_days;
-  const connector = body.purpose === 'connector' && !Object.hasOwn(body, 'scopes');
+  const connector = (body.purpose === 'connector' || body.purpose === 'agentroom') && !Object.hasOwn(body, 'scopes');
   const knowledge = !Object.hasOwn(body, 'purpose') && Array.isArray(body.scopes) &&
     body.scopes.length === 1 && body.scopes[0] === 'knowledge:read';
   if ((connector || knowledge) && Number.isInteger(days) && days >= 1 && days <= (connector ? 30 : 90)) return;
@@ -300,7 +300,7 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
       /^tmk_[A-Za-z0-9_-]{43}$/.test(result.token ?? '') &&
       typeof result.expires_at === 'string' && Number.isFinite(Date.parse(result.expires_at)) &&
       (result.created_at === undefined || (typeof result.created_at === 'string' && Number.isFinite(Date.parse(result.created_at)))) &&
-      Array.isArray(result.scopes) && ((body.purpose === 'connector' &&
+      Array.isArray(result.scopes) && (((body.purpose === 'connector' || body.purpose === 'agentroom') &&
         result.scopes.length === 1 && result.scopes[0] === 'agentroom:connector') ||
         (Array.isArray(body.scopes) && result.scopes.length === body.scopes.length && body.scopes.every(scope => result.scopes.includes(scope))));
     if (!issuedWorkspaceGrant && !issuedDeveloperCredential) throw fail('The service returned an unexpected credential.', 502);

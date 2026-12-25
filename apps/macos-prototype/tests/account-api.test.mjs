@@ -318,17 +318,19 @@ test('developer credentials and CLI approval cross the pinned Mac bridge with ex
   await handleAccountAPI({ ...f, path: '/tokens?history=1', method: 'GET' });
   await handleAccountAPI({ ...f, path: '/tokens', method: 'POST', body: { name: 'Mac terminal · ' + id, scopes: ['knowledge:read'], expires_in_days: 90 } });
   await handleAccountAPI({ ...f, path: '/tokens', method: 'POST', body: { name: 'Mac assistant · ' + id, purpose: 'connector', expires_in_days: 30 } });
+  await handleAccountAPI({ ...f, path: '/tokens', method: 'POST', body: { name: 'Legacy assistant · ' + id, purpose: 'agentroom', expires_in_days: 30 } });
   await handleAccountAPI({ ...f, path: '/tokens/1234567890abcdef12345678', method: 'DELETE' });
   await handleAccountAPI({ ...f, path: '/auth/cli/device/inspect', method: 'POST', body: { user_code: 'ABCD-EFGH' } });
   await handleAccountAPI({ ...f, path: '/auth/cli/device/approve', method: 'POST', body: { user_code: 'ABCD-EFGH' } });
-  assert.equal(f.calls.length, 6);
+  assert.equal(f.calls.length, 7);
   assert.equal(f.calls[0].path, 'tokens?history=1');
-  assert.equal(f.calls[3].path, 'tokens/1234567890abcdef12345678');
+  assert.equal(f.calls[4].path, 'tokens/1234567890abcdef12345678');
   for (const bad of [
     { ...f, path: '/tokens?history=0', method: 'GET' },
     { ...f, path: '/tokens', method: 'POST', body: { name: 'Synthetic', scopes: ['records:write'], expires_in_days: 30 } },
     { ...f, path: '/tokens', method: 'POST', body: { name: 'Synthetic', purpose: 'connector', scopes: ['knowledge:read'], expires_in_days: 30 } },
     { ...f, path: '/tokens', method: 'POST', body: { name: 'Synthetic', purpose: 'connector', expires_in_days: 31 } },
+    { ...f, path: '/tokens', method: 'POST', body: { name: 'Synthetic', purpose: 'agentroom', expires_in_days: 31 } },
     { ...f, path: '/tokens', method: 'POST', body: { name: 'Synthetic', scopes: ['knowledge:read'], expires_in_days: 91 } },
     { ...f, path: '/tokens', method: 'POST', body: { name: 'Synthetic', scopes: ['knowledge:read'], user_id: id, expires_in_days: 30 } },
     { ...f, path: '/tokens', method: 'POST', body: { name: ' ', scopes: ['knowledge:read'], expires_in_days: 30 } },
@@ -338,5 +340,5 @@ test('developer credentials and CLI approval cross the pinned Mac bridge with ex
     { ...f, path: '/auth/cli/device/inspect', method: 'POST', body: { user_code: 'bad' } },
     { ...f, path: '/auth/cli/device/inspect', method: 'POST', body: { user_code: 'ABCD-EFGH', extra: true } },
   ]) await assert.rejects(handleAccountAPI(bad));
-  assert.equal(f.calls.length, 6);
+  assert.equal(f.calls.length, 7);
 });

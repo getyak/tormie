@@ -44,9 +44,12 @@ test('shared Mac panel issues, lists, revokes and approves developer access thro
   const connector = await request('/tokens', 'POST', {name: 'Mac assistant' + suffix, purpose: 'connector', expires_in_days: 30});
   assert.match(connector.token, /^tmk_[A-Za-z0-9_-]{43}$/);
   assert.deepEqual(connector.scopes, ['agentroom:connector']);
+  const legacy = await request('/tokens', 'POST', {name: 'Legacy assistant' + suffix, purpose: 'agentroom', expires_in_days: 30});
+  assert.match(legacy.token, /^tmk_[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual(legacy.scopes, ['agentroom:connector']);
 
   const listed = await request('/tokens?history=1');
-  assert.equal(listed.tokens.length, 2);
+  assert.equal(listed.tokens.length, 3);
   assert.equal(listed.tokens.some(row => row.id === knowledge.id && row.scopes.length === 1 && row.scopes[0] === 'knowledge:read'), true);
   assert.equal(listed.tokens.some(row => row.id === connector.id && row.scopes[0] === 'agentroom:connector'), true);
 

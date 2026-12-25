@@ -75,6 +75,9 @@ import Foundation
     precondition(!legacy.developerAccessAvailable)
     let enabled = try decoder.decode(ServiceConfig.Capabilities.self, from: Data(#"{"ai":false,"voice":false,"sync":false,"cli_knowledge_read":true,"cli_device_login":true,"external_note_actions":true}"#.utf8))
     precondition(enabled.developerAccessAvailable && enabled.knowledgeCredentialAvailable && enabled.connectorCredentialAvailable && enabled.cliDeviceLoginAvailable)
+    precondition(enabled.connectorCredentialPurpose == "agentroom")
+    let current = try decoder.decode(ServiceConfig.Capabilities.self, from: Data(#"{"ai":false,"voice":false,"sync":false,"external_note_actions":true,"connector_credentials_v1":true}"#.utf8))
+    precondition(current.connectorCredentialPurpose == "connector")
     let knowledgeOnly = try decoder.decode(ServiceConfig.Capabilities.self, from: Data(#"{"ai":false,"voice":false,"sync":false,"cli_knowledge_read":true}"#.utf8))
     precondition(knowledgeOnly.developerAccessAvailable && knowledgeOnly.knowledgeCredentialAvailable && !knowledgeOnly.connectorCredentialAvailable && !knowledgeOnly.cliDeviceLoginAvailable)
     print("Developer credential decoding, scope/lifetime validation, CLI review rules and capability gates passed")
@@ -93,9 +96,12 @@ import Foundation
       let connectorName = DeveloperCredentialRules.requestName(label: "Synthetic assistant")
       let connector = try await client.createDeveloperCredential(name: connectorName, capability: .connector, days: 90)
       precondition(connector.scopes == ["agentroom:connector"])
+      let legacyName = DeveloperCredentialRules.requestName(label: "Legacy assistant")
+      let legacy = try await client.createDeveloperCredential(name: legacyName, capability: .connector, days: 30, connectorPurpose: "agentroom")
+      precondition(legacy.scopes == ["agentroom:connector"])
 
       let listed = try await client.developerGrants()
-      precondition(listed.count == 2)
+      precondition(listed.count == 3)
       let storedKnowledge = listed.first { $0.id == knowledge.id }!
       let storedConnector = listed.first { $0.id == connector.id }!
       precondition(storedKnowledge.scopes == ["knowledge:read"] && storedKnowledge.name == knowledgeName)
