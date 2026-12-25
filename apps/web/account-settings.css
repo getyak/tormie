@@ -289,6 +289,35 @@
 .account-settings .as-grant-create {border-top:1px solid var(--as-line);margin-top:6px;}
 .account-settings :is(.as-grant-history[open],.as-grants>.as-note) {margin-bottom:14px;}
 .account-settings .as-grant-create form {margin-top:0;}
+.account-settings .as-header.as-header-action {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;column-gap:14px;}
+.account-settings .as-header.as-header-action h2 {grid-column:1;grid-row:1;}
+.account-settings .as-header.as-header-action>p {grid-column:1;grid-row:2;}
+.account-settings .as-header.as-header-action>.as-primary {grid-column:2;grid-row:1 / span 2;align-self:start;}
+.account-settings .as-developer-notice {margin:0 0 16px;border-color:#d6e5cf;background:#f5faf2;}
+.account-settings .as-grant-scope {display:inline-block;width:fit-content;padding:2px 9px;border-radius:999px;background:#eff4eb;color:#37583c;font-size:calc(12 / 14 * 1rem);font-weight:550;}
+.account-settings .as-grant-soon {color:#946128;}
+.account-settings .as-credential-dialog {box-sizing:border-box;width:min(520px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);margin:auto;padding:22px 24px 24px;border:1px solid #e3e6df;border-radius:16px;background:#fff;color:var(--as-ink);font:inherit;overflow:auto;box-shadow:0 24px 75px #1f291e30;}
+.account-settings .as-credential-dialog::backdrop {background:#1d261d45;}
+.account-settings .as-credential-head {display:flex;align-items:flex-start;justify-content:space-between;gap:12px;}
+.account-settings .as-credential-head h3 {margin:0;font-size:calc(17 / 14 * 1rem);font-weight:600;letter-spacing:-.02em;}
+.account-settings .as-dialog-close {width:30px;height:30px;min-height:0;padding:0;border:0;border-radius:50%;background:transparent;color:var(--as-muted);font-size:1.3rem;line-height:1;}
+.account-settings .as-dialog-close:hover {background:var(--as-field);color:var(--as-ink);}
+.account-settings .as-credential-form {display:grid;gap:14px;}
+.account-settings .as-credential-form>.as-note {margin:0;}
+.account-settings .as-credential-form select {width:100%;max-width:100%;min-height:42px;border:1px solid #d6ded0;border-radius:8px;padding:9px 12px;font:inherit;color:var(--as-ink);background:#fff;box-sizing:border-box;}
+.account-settings .as-capability-group {margin:0;padding:0;border:0;display:grid;gap:8px;min-width:0;}
+.account-settings .as-capability-group legend {display:flex;align-items:baseline;justify-content:space-between;gap:10px;width:100%;padding:0;margin:0 0 8px;font-size:calc(13 / 14 * 1rem);color:#434f3c;font-weight:500;}
+.account-settings .as-capability-group legend span {font-weight:400;color:var(--as-muted);font-size:calc(12 / 14 * 1rem);}
+.account-settings .as-capability-option {display:flex;align-items:flex-start;gap:10px;padding:11px 12px;border:1px solid var(--as-line);border-radius:10px;background:#fff;cursor:pointer;}
+.account-settings .as-capability-option:has(input:checked) {border-color:var(--as-accent);background:#f5faf2;}
+.account-settings .as-capability-option input {margin:3px 0 0;flex:none;accent-color:var(--as-accent);}
+.account-settings .as-capability-copy {display:grid;gap:3px;min-width:0;}
+.account-settings .as-capability-copy strong {display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-weight:600;font-size:calc(13 / 14 * 1rem);color:var(--as-ink);}
+.account-settings .as-capability-copy .as-note {margin:0;font-size:calc(12 / 14 * 1rem);line-height:1.55;}
+.account-settings .as-tag {display:inline-block;padding:1px 7px;border-radius:999px;background:#f4ecd9;color:#7b6337;font-size:calc(11 / 14 * 1rem);font-weight:550;}
+.account-settings .as-credential-hint {color:#5f6b60;}
+.account-settings .as-credential-form .as-form-actions {display:flex;justify-content:flex-end;gap:8px;margin-top:4px;}
+.account-settings .as-credential-form [data-developer-error] {color:var(--as-danger);}
 .account-settings .as-panel:has(.as-grants)>[data-settings-status]:not(:empty) {position:sticky;bottom:0;padding:9px 12px;background:#f2f7ee;border-radius:8px;}
 .account-settings .as-panel:has(.as-grants)>[data-settings-status].as-error {background:#fcf2ef;}
 @media(max-width:560px) {
@@ -299,6 +328,9 @@
  .account-settings .as-grant-row dl div {display:block;}
  .account-settings .as-grant-guide {gap:10px;}
  .account-settings .as-grant-guide>div {display:grid;}
+ .account-settings .as-header.as-header-action {grid-template-columns:minmax(0,1fr);row-gap:12px;}
+ .account-settings .as-header.as-header-action>.as-primary {grid-column:1;grid-row:auto;justify-self:start;}
+ .account-settings .as-credential-dialog {padding:18px;}
 }
 
 :is(.account-settings,.agent-workspace) .proactive-mode label {

@@ -10,6 +10,8 @@ import {createCapabilitySettings} from './capability-settings.mjs';
 
 const DEVELOPER_SCOPE = 'knowledge:read';
 const DEVELOPER_DAYS = 30;
+const DEVELOPER_DAY_CHOICES = [7, 30, 90];
+const CONNECTOR_DAYS = 30;
 const tokenID = value => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
 const agentRoomScopes = ['agentroom:connector'];
 const matchesScopes = (actual, expected) => Array.isArray(actual) && actual.length === expected.length && expected.every(scope => actual.includes(scope));
@@ -87,12 +89,14 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
   }
   let libraryState={enabled:null,loading:false,error:''};
   const libraryAvailable=()=>config?.capabilities?.shared_library===true||(!config&&capabilities?.shared_library===true);
-  const webCapability=name=>source==='web'&&(config?.capabilities?.[name]===true||(!config&&capabilities?.[name]===true));
+  const developerPage=source==='web'||source==='macos';
+  const webCapability=name=>developerPage&&(config?.capabilities?.[name]===true||(!config&&capabilities?.[name]===true));
   const knowledgeCredentialAvailable=()=>webCapability('cli_knowledge_read');
-  const agentRoomCredentialAvailable=()=>webCapability('external_note_actions');
+  const connectorCredentialAvailable=()=>webCapability('external_note_actions');
   const cliDeviceAvailable=()=>webCapability('cli_device_login');
-  const developerAvailable=()=>knowledgeCredentialAvailable()||agentRoomCredentialAvailable()||cliDeviceAvailable();
+  const developerAvailable=()=>knowledgeCredentialAvailable()||connectorCredentialAvailable()||cliDeviceAvailable();
   let developerTokens=null,developerLoading=false,developerPending='',developerConfirmation=null,developerSecret='',developerFocus='';
+  let developerCreate=false,developerDraft={name:'',capability:'',days:DEVELOPER_DAYS},developerError='';
   let cliDevice=newCliDevice();
   let devices=null,devicesLoading=false,devicesError='',confirmation=null,devicesVersion=0,lastDeviceAttempt=0,confirmationFocus='';
   const capabilitySettings=createCapabilitySettings({request:(path,extra)=>call(path,extra),getIdentity,openExternal});
@@ -110,8 +114,8 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     clearDeveloperSecret();clearCliDevice();
     if(visible&&!root.hidden&&section==='developer')render();
   };
-  if(source==='web')window.addEventListener('pagehide',clearPageSecret);
-  function clearTransient(){previousLanguage=null;privacyDraft=null;deleteOpen=false;deleteError='';developerConfirmation=null;clearDeveloperSecret();clearCliDevice();navigationObserver?.disconnect();navigationObserver=null;}
+  if(developerPage)window.addEventListener('pagehide',clearPageSecret);
+  function clearTransient(){previousLanguage=null;privacyDraft=null;deleteOpen=false;deleteError='';developerConfirmation=null;clearDeveloperSecret();clearCliDevice();developerCreate=false;developerDraft={name:'',capability:'',days:DEVELOPER_DAYS};developerError='';navigationObserver?.disconnect();navigationObserver=null;}
   function privacyDirty(){return !!privacy&&!!privacyDraft&&privacyDraft.version===privacy.disclosure.version&&(privacyDraft.ai!==privacy.ai_processing||privacyDraft.voice!==privacy.voice_transcription||(privacyDraft.model??privacy.chat_model)!==privacy.chat_model);}
   function revealCategory(){
     const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);
@@ -176,7 +180,7 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
   }
   function renderBackground(){
     // Independent reads must not replace a form the user has already started.
-    if(root.querySelector('.ac-editor')||busy||passwordOpen||deleteOpen||(section==='privacy'&&privacyDirty())||confirmation||developerConfirmation||developerSecret||cliDevice.code||cliDevice.pending||[...root.querySelectorAll('input:not([type=checkbox]):not([type=radio])')].some(input=>input.value))return;
+    if(root.querySelector('.ac-editor')||busy||passwordOpen||deleteOpen||(section==='privacy'&&privacyDirty())||confirmation||developerConfirmation||developerSecret||developerCreate||cliDevice.code||cliDevice.pending||[...root.querySelectorAll('input:not([type=checkbox]):not([type=radio])')].some(input=>input.value))return;
     render();
   }
   function render() {
@@ -186,7 +190,11 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     const sameSection=root.querySelector('#as-nav-'+section)?.getAttribute('aria-current')==='page';
     const panelScroll=sameSection?(root.querySelector('.as-panel')?.scrollTop||0):0;
     const priorNav=sameSection&&root.querySelector('.as-nav');
-    const grantName=sameSection&&section==='developer'&&!developerSecret&&root.querySelector('#as-developer-name')?.value;
+    const createForm=sameSection&&developerCreate?root.querySelector('[data-developer-form]'):null;
+    if(createForm){
+      const checked=createForm.querySelector('input[name="capability"]:checked');
+      developerDraft={name:createForm.elements.label?.value||'',capability:checked?.value||developerDraft.capability,days:Number(createForm.elements.days?.value)||developerDraft.days};
+    }
     const navScroll=priorNav&&{left:priorNav.scrollLeft,top:priorNav.scrollTop};
     const historyOpen=sameSection&&root.querySelector('.ad-history details')?.open;
     const disclosureOpen=sameSection?[...root.querySelectorAll('details[data-settings-disclosure][open]')].map(node=>node.dataset.settingsDisclosure):[];
@@ -212,27 +220,28 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
       }
     }
     const saved=sameSection&&root.querySelector('[data-saved-permissions]');
-    root.innerHTML=accountSettingsMarkup({profile,accountEmail:localEmail(),previousLanguage,hasPluginsPage:!!onPlugins,hasKeyboardShortcuts,captureState:capturePreferences?{value:capturePreferences.read(),options:capturePreferences.choices(),error:captureError,automation}:null,libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerAvailable(),knowledgeAvailable:knowledgeCredentialAvailable(),agentRoomAvailable:agentRoomCredentialAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
+    root.innerHTML=accountSettingsMarkup({profile,accountEmail:localEmail(),previousLanguage,hasPluginsPage:!!onPlugins,hasKeyboardShortcuts,captureState:capturePreferences?{value:capturePreferences.read(),options:capturePreferences.choices(),error:captureError,automation}:null,libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerAvailable(),knowledgeAvailable:knowledgeCredentialAvailable(),connectorAvailable:connectorCredentialAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,creating:developerCreate,draft:{...developerDraft},error:developerError,busy,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
     const permissions=root.querySelector('[data-saved-permissions]');
     if(permissions){
       const owner=revision;
       if(saved)permissions.replaceWith(saved);
       else void mountPermissions(permissions,(path,opts)=>call(path,opts,owner),t);
     }
-    const nameField=root.querySelector('#as-developer-name');
-    if(grantName&&nameField)nameField.value=grantName;
     const credentialField=root.querySelector('[data-developer-token]');
     if(credentialField)credentialField.value=developerSecret;
     const cliCodeField=root.querySelector('#as-cli-code');
     if(cliCodeField)cliCodeField.value=cliDevice.code;
+    const createDialog=root.querySelector('[data-developer-create-dialog]');
+    if(createDialog&&developerCreate&&!createDialog.open)createDialog.showModal();
     if(focus)root.querySelector('#'+CSS.escape(focus))?.focus({preventScroll:true});
+    if(createDialog?.open&&!createDialog.contains(document.activeElement))root.querySelector('#as-developer-name')?.focus({preventScroll:true});
     if(historyOpen&&root.querySelector('.ad-history details'))root.querySelector('.ad-history details').open=true;
     for(const id of disclosureOpen){const detail=root.querySelector('[data-settings-disclosure="'+CSS.escape(id)+'"]');if(detail)detail.open=true;}
     root.querySelector('.as-panel')?.scrollTo({top:panelScroll,behavior:'instant'});
     const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);
     navigationObserver?.disconnect();
     if(navigation&&selected){if(navScroll)navigation.scrollTo(navScroll);else revealCategory();let width=navigation.clientWidth,height=navigation.clientHeight;navigationObserver=new ResizeObserver(()=>{if(width!==navigation.clientWidth||height!==navigation.clientHeight){width=navigation.clientWidth;height=navigation.clientHeight;revealCategory();}});navigationObserver.observe(navigation);}
-    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device,libraryAvailable(),developerAvailable(),!!capturePreferences,config?.capabilities?.action_permissions===true).some(([id])=>id===next))return;if(next!==section){clearDeveloperSecret();clearCliDevice();}section=next;passwordOpen=false;guideOpen=false;confirmation=null;developerConfirmation=null;deleteOpen=false;deleteError='';message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});void loadSection();});
+    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device,libraryAvailable(),developerAvailable(),!!capturePreferences,config?.capabilities?.action_permissions===true).some(([id])=>id===next))return;if(next!==section){clearDeveloperSecret();clearCliDevice();developerCreate=false;developerDraft={name:'',capability:'',days:DEVELOPER_DAYS};developerError='';}section=next;passwordOpen=false;guideOpen=false;confirmation=null;developerConfirmation=null;deleteOpen=false;deleteError='';message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});void loadSection();});
     if(hasKeyboardShortcuts)bind('[data-keyboard-settings]','click',()=>window.dispatchEvent(new Event('tormie-open-keyboard-shortcuts')));
     bind('[data-open-automations]','click',()=>root.querySelector('#as-nav-capture')?.click());
     bind('[data-auto-filter]','change',(_,node)=>{automation.filter=node.value;render();});
@@ -445,35 +454,83 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
       try {await navigator.clipboard.writeText(value);if(valid(token))status(copyingToken?'Token copied.':'Workspace ID copied.');}
       catch {if(valid(token)){if(copyingToken)root.querySelector('[data-developer-token]')?.select();status(copyingToken?'Select and copy the token manually.':'Select and copy the workspace ID above.');}}
     });
-    bind('[data-developer-done]','click',()=>{clearDeveloperSecret();status('Store the token in your host before using it.');render();root.querySelector('#as-developer-name')?.focus({preventScroll:true});});
+    const closeDeveloperCreate=()=>{
+      if(busy)return;
+      developerCreate=false;developerError='';
+      developerDraft={name:'',capability:'',days:DEVELOPER_DAYS};
+      render();root.querySelector('#as-developer-new')?.focus({preventScroll:true});
+    };
+    bind('[data-developer-create-open]','click',()=>{
+      if(busy||developerLoading||developerPending||developerSecret||developerTokens===null)return;
+      if(!knowledgeCredentialAvailable()&&!connectorCredentialAvailable())return;
+      developerError='';
+      developerDraft={name:'',capability:knowledgeCredentialAvailable()?'knowledge':'connector',days:DEVELOPER_DAYS};
+      developerCreate=true;render();
+      const dialog=root.querySelector('[data-developer-create-dialog]');
+      if(dialog&&!dialog.open)dialog.showModal();
+      root.querySelector('#as-developer-name')?.focus({preventScroll:true});
+    });
+    bind('[data-developer-create-close]','click',closeDeveloperCreate);
+    bind('input[name="capability"]','change',(_,node)=>{
+      const capability=node.value;
+      if(capability==='knowledge'&&!knowledgeCredentialAvailable()||capability==='connector'&&!connectorCredentialAvailable())return;
+      developerDraft={...developerDraft,capability};
+      const select=root.querySelector('#as-developer-days');
+      const hint=root.querySelector('[data-developer-expiry-hint]');
+      const max=capability==='connector'?CONNECTOR_DAYS:Math.max(...DEVELOPER_DAY_CHOICES);
+      if(select){
+        [...select.options].forEach(option=>{option.disabled=Number(option.value)>max;});
+        if(Number(select.value)>max)select.value=String(CONNECTOR_DAYS);
+        developerDraft={...developerDraft,days:Number(select.value)||DEVELOPER_DAYS};
+      }
+      if(hint)hint.hidden=capability!=='connector';
+    });
+    bind('#as-developer-days','change',(_,node)=>{developerDraft={...developerDraft,days:Number(node.value)||DEVELOPER_DAYS};});
+    bind('#as-developer-name','input',(_,node)=>{developerDraft={...developerDraft,name:node.value};});
+    bind('[data-developer-done]','click',()=>{clearDeveloperSecret();status('Store the token in your host before using it.');render();root.querySelector('#as-developer-new')?.focus({preventScroll:true});});
     bind('[data-developer-form]','submit',(event,form)=>{
       event.preventDefault();
       if(busy||developerLoading||developerPending||developerSecret||developerTokens===null)return;
-      const forAgentRoom=event.submitter?.value==='agentroom'||!knowledgeCredentialAvailable();
-      if(forAgentRoom&&!agentRoomCredentialAvailable())return;
-      const scopes=forAgentRoom?agentRoomScopes:[DEVELOPER_SCOPE];
+      const capability=form.querySelector('input[name="capability"]:checked')?.value;
+      if(capability!=='knowledge'&&capability!=='connector')return;
+      if(capability==='knowledge'&&!knowledgeCredentialAvailable()||capability==='connector'&&!connectorCredentialAvailable())return;
+      const scopes=capability==='connector'?agentRoomScopes:[DEVELOPER_SCOPE];
+      const requested=Number(form.elements.days?.value);
+      const days=DEVELOPER_DAY_CHOICES.includes(requested)?Math.min(requested,capability==='connector'?CONNECTOR_DAYS:90):DEVELOPER_DAYS;
       const label=form.elements.label.value.trim();
-      if(!label||label.length>60){status('Enter a name for this terminal or MCP host.','error');return;}
+      if(!label||label.length>60){
+        developerError='Enter a name for this terminal, MCP host or assistant.';
+        render();root.querySelector('#as-developer-name')?.focus({preventScroll:true});return;
+      }
       const name=label+' · '+crypto.randomUUID();
+      developerError='';
       return act(async token=>{
         setDeveloperPending(name);
         try {
-          const grant=forAgentRoom?{purpose:'agentroom'}:{scopes};
-          const created=await call('/tokens',{method:'POST',body:{name,...grant,expires_in_days:DEVELOPER_DAYS},signal:AbortSignal.timeout(12000)},token);
+          const grant=capability==='connector'?{purpose:'connector'}:{scopes};
+          const created=await call('/tokens',{method:'POST',body:{name,...grant,expires_in_days:days},signal:AbortSignal.timeout(12000)},token);
           if(!tokenID(created.id)||!matchesScopes(created.scopes,scopes)||!timestamp(created.expires_at)||typeof created.token!=='string'||!/^tmk_[\w-]{43}$/.test(created.token))throw new Error('Credential response was incomplete.');
-          developerSecret=created.token;setDeveloperPending('');
+          developerSecret=created.token;developerCreate=false;developerDraft={name:'',capability:'',days:DEVELOPER_DAYS};developerError='';setDeveloperPending('');
           const createdAt=timestamp(created.created_at)?created.created_at:null;
           developerTokens=[{id:created.id,name,scopes:created.scopes,createdAt,expiresAt:created.expires_at},...developerTokens.filter(value=>value.id!==created.id||value.revokedAt)];
-          status(forAgentRoom?'AgentRoom credential created.':'Read-only credential created.');
+          status(capability==='connector'?'Assistant connector credential created.':'Read-only credential created.');
         } catch(error) {
           if(!valid(token))return;
-          if(error.status>=400&&error.status<500&&error.status!==408){setDeveloperPending('');status('The service declined this credential request. Check your sign-in and try again.','error');return;}
+          if(error.status>=400&&error.status<500&&error.status!==408){
+            setDeveloperPending('');
+            developerError='The service declined this credential request. Check your sign-in and try again.';
+            status(developerError,'error');return;
+          }
           developerTokens=null;
           try {await readDeveloperTokens(token);}catch{}
-          if(valid(token))status('Review the credential list before issuing a replacement.','error');
+          if(!valid(token))return;
+          developerCreate=false;developerError='';
+          status('Review the credential list before issuing a replacement.','error');
         }
       });
     });
+    const createDialog=root.querySelector('[data-developer-create-dialog]');
+    if(createDialog)createDialog.addEventListener('cancel',event=>{event.preventDefault();closeDeveloperCreate();});
     bind('[data-developer-revoke]','click',(_,node)=>{
       if(developerLoading||busy)return;
       developerConfirmation=developerTokens?.find(value=>!value.revokedAt&&value.id===node.dataset.developerRevoke);
@@ -679,7 +736,7 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
       libraryState={enabled:null,loading:false,error:''};
       devicesVersion++;devices=null;devicesLoading=false;devicesError='';confirmation=null;
       developerTokens=null;developerPending='';developerLoading=false;
-      if(source==='web')try{const pending=sessionStorage.getItem('tormie.web.developer-pending.'+identity.userId);if(pending?.length<=99&&/ · [a-f0-9-]{36}$/.test(pending))developerPending=pending;}catch{}
+      if(developerPage)try{const pending=sessionStorage.getItem('tormie.web.developer-pending.'+identity.userId);if(pending?.length<=99&&/ · [a-f0-9-]{36}$/.test(pending))developerPending=pending;}catch{}
       passwordOpen=false;guideOpen=false;busy=false;message='';messageKind='';loadError='';
       storage=drafts.forIdentity?.(identity)||drafts;
       profile=profileValue();
@@ -691,9 +748,9 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
       automation={...emptyAutomation(),filter:agent.id,agents:[agent]};
     }
     const next=detail.section||section;
-    const selected=settingsSections(deviceSettings,libraryAvailable()||next==='library',source==='web'&&(developerAvailable()||next==='developer'),!!capturePreferences,config?.capabilities?.action_permissions===true).some(([id])=>id===next)?next:'account';
+    const selected=settingsSections(deviceSettings,libraryAvailable()||next==='library',developerPage&&(developerAvailable()||next==='developer'),!!capturePreferences,config?.capabilities?.action_permissions===true).some(([id])=>id===next)?next:'account';
     const sectionChanged=selected!==section;
-    if(sectionChanged){clearSecrets();passwordOpen=false;guideOpen=false;confirmation=null;deleteOpen=false;developerConfirmation=null;clearDeveloperSecret();clearCliDevice();section=selected;message='';}
+    if(sectionChanged){clearSecrets();passwordOpen=false;guideOpen=false;confirmation=null;deleteOpen=false;developerConfirmation=null;developerCreate=false;developerDraft={name:'',capability:'',days:DEVELOPER_DAYS};developerError='';clearDeveloperSecret();clearCliDevice();section=selected;message='';}
     const token=revision;
     const load=!basicLoad||detail.refresh||basicDirty||!basicLoad.pending?loadBasics(reuse&&!detail.refresh):basicLoad;
     if(!reuse||sectionChanged)render();else renderBackground();
@@ -701,5 +758,5 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     await Promise.all([load.session,sectionLoad,section==='capture'?load.capture:undefined]);
     if(!valid(token))return;
   }
-  return { open, refresh: (detail={})=>open({...detail,refresh:true}), dispose() { if (disposed) return;capabilitySettings.dispose(); disposed = true; revision++; window.removeEventListener('focus',refreshProfile);window.removeEventListener('online',refreshProfile);clearInterval(monitor);clearInterval(deviceMonitor);if(source==='web')window.removeEventListener('pagehide',clearPageSecret);clearTransient();clearSecrets(); root.replaceChildren(); } };
+  return { open, refresh: (detail={})=>open({...detail,refresh:true}), dispose() { if (disposed) return;capabilitySettings.dispose(); disposed = true; revision++; window.removeEventListener('focus',refreshProfile);window.removeEventListener('online',refreshProfile);clearInterval(monitor);clearInterval(deviceMonitor);if(developerPage)window.removeEventListener('pagehide',clearPageSecret);clearTransient();clearSecrets(); root.replaceChildren(); } };
 }

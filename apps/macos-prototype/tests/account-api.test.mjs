@@ -51,7 +51,7 @@ test('the verified Mac bridge returns only the one-time external workspace grant
  await assert.rejects(handleAccountAPI({...f,path:prefix+'/grants',method:'POST',body:{name:'Synthetic recipient'}}),{status:502});
 });
 test('adapter rejects traversal, authority overrides, auth/token administration and invalid methods before dispatch',async()=>{
- const f=fixture();for(const path of ['https://evil.test/messages','//evil.test/messages','/records/../tokens','/records/%2e%2e/tokens','/tokens','/auth/refresh','/auth/exchange','/messages?owner='+id,'/messages?access_token=secret','/messages?limit=1&limit=2','/messages#x'])await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
+ const f=fixture();for(const path of ['https://evil.test/messages','//evil.test/messages','/records/../tokens','/records/%2e%2e/tokens','/tokens/../auth/refresh','/auth/refresh','/auth/exchange','/messages?owner='+id,'/messages?access_token=secret','/messages?limit=1&limit=2','/messages#x'])await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
  await assert.rejects(handleAccountAPI({...f,path:'/messages',method:'PUT',body:{}}));
  await assert.rejects(handleAccountAPI({...f,path:'/messages',method:'POST',body:{},headers:{authorization:'Bearer caller'}}));
  await assert.rejects(handleAccountAPI({...f,path:'/messages',method:'POST',body:{user_id:id}}));
@@ -312,4 +312,31 @@ test('account avatar reads and updates stay on the pinned Mac session',async()=>
  assert.deepEqual(f.calls[1].options.body,body);
  await assert.rejects(handleAccountAPI({...f,path,epoch:6,method:'PUT',body}));
  await assert.rejects(handleAccountAPI({...f,path,method:'DELETE'}));
+});
+test('developer credentials and CLI approval cross the pinned Mac bridge with exact bounds', async () => {
+  const f = fixture();
+  await handleAccountAPI({ ...f, path: '/tokens?history=1', method: 'GET' });
+  await handleAccountAPI({ ...f, path: '/tokens', method: 'POST', body: { name: 'Mac terminal · ' + id, scopes: ['knowledge:read'], expires_in_days: 90 } });
+  await handleAccountAPI({ ...f, path: '/tokens', method: 'POST', body: { name: 'Mac assistant · ' + id, purpose: 'connector', expires_in_days: 30 } });
+  await handleAccountAPI({ ...f, path: '/tokens/1234567890abcdef12345678', method: 'DELETE' });
+  await handleAccountAPI({ ...f, path: '/auth/cli/device/inspect', method: 'POST', body: { user_code: 'ABCD-EFGH' } });
+  await handleAccountAPI({ ...f, path: '/auth/cli/device/approve', method: 'POST', body: { user_code: 'ABCD-EFGH' } });
+  assert.equal(f.calls.length, 6);
+  assert.equal(f.calls[0].path, 'tokens?history=1');
+  assert.equal(f.calls[3].path, 'tokens/1234567890abcdef12345678');
+  for (const bad of [
+    { ...f, path: '/tokens?history=0', method: 'GET' },
+    { ...f, path: '/tokens', method: 'POST', body: { name: 'Synthetic', scopes: ['records:write'], expires_in_days: 30 } },
+    { ...f, path: '/tokens', method: 'POST', body: { name: 'Synthetic', purpose: 'connector', scopes: ['knowledge:read'], expires_in_days: 30 } },
+    { ...f, path: '/tokens', method: 'POST', body: { name: 'Synthetic', purpose: 'connector', expires_in_days: 31 } },
+    { ...f, path: '/tokens', method: 'POST', body: { name: 'Synthetic', scopes: ['knowledge:read'], expires_in_days: 91 } },
+    { ...f, path: '/tokens', method: 'POST', body: { name: 'Synthetic', scopes: ['knowledge:read'], user_id: id, expires_in_days: 30 } },
+    { ...f, path: '/tokens', method: 'POST', body: { name: ' ', scopes: ['knowledge:read'], expires_in_days: 30 } },
+    { ...f, path: '/tokens/not-an-id', method: 'DELETE' },
+    { ...f, path: '/tokens/' + id, method: 'PATCH', body: {} },
+    { ...f, path: '/auth/cli/device/start', method: 'POST', body: { user_code: 'ABCD-EFGH' } },
+    { ...f, path: '/auth/cli/device/inspect', method: 'POST', body: { user_code: 'bad' } },
+    { ...f, path: '/auth/cli/device/inspect', method: 'POST', body: { user_code: 'ABCD-EFGH', extra: true } },
+  ]) await assert.rejects(handleAccountAPI(bad));
+  assert.equal(f.calls.length, 6);
 });

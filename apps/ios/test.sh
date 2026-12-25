@@ -72,6 +72,7 @@ test_storage
 python3 Tests/reliability_eval_tests.py
 bash test-capabilities.sh
 bash test-devices.sh
+bash test-developer.sh
 bash test-watch-privacy.sh
 bash test-record-trash.sh
 bash test-shared-voice.sh
