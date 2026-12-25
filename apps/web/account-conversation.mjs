@@ -4,7 +4,7 @@ import {ruleParts,scheduleDate} from './task-schedule.mjs';
 import {presentation,translator,activeTranslator} from './interface-language.mjs';
 const tx=(key,args)=>activeTranslator()(key,args);
 const findRetryConnectionMessage=()=>tx('chat.retryConnectFailed');
-import {openMcpReview} from './chat-mcp.mjs';
+import {openMcpReview,connectionReviewID} from './chat-mcp.mjs';
 import {agentSwitcher} from './agent-switcher.mjs';
 import {validatePrivacy} from './account-privacy.mjs';
 import {agentPortrait} from './agent-identity.mjs';
@@ -1075,6 +1075,16 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     ui.retryPage = button(translateUI('chat.tryMessagesAgain'), runAction(() => failedPage && loadMessages(failedPage.cursor)));
     ui.paging.append(ui.earlier, ui.latest, ui.pageError, ui.retryPage);
     ui.list = node('div',undefined,'conversation-messages'); ui.list.dataset.accountMessages = '';
+    // A review link the companion mentions keeps the person inside the signed-in
+    // app; the standalone page stays a fallback for external Agent callers.
+    ui.list.addEventListener('click',event=>{
+      if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||!current()||agentID!=='tormie')return;
+      const anchor=event.target?.closest?.('a[href]');
+      if(!anchor||!anchor.closest('.message-body'))return;
+      const id=connectionReviewID(anchor.href,bound?.origin||getIdentity()?.origin);
+      if(!id)return;
+      event.preventDefault();event.stopPropagation();reviewMcp(id);
+    },{capture:true,signal:messageMenuEvents.signal});
     ui.pending = node('div',undefined,'conversation-messages conversation-pending-messages');
     ui.replyActivity=node('div',undefined,'conversation-reply-activity');
     ui.replyActivity.hidden=true;

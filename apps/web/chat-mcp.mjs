@@ -1,5 +1,16 @@
 import { activeTranslator } from './interface-language.mjs';
 const say = (key, args) => activeTranslator()(key, args);
+// Recognise the server's own review link so an in-app click can open the signed-in
+// review dialog instead of sending the person to the standalone browser page.
+const reviewPath=/^\/api\/v1\/connection-requests\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/review$/i;
+export function connectionReviewID(href,origin){
+  let url,base;
+  try{url=new URL(href);base=new URL(origin);}catch{return null;}
+  if(url.origin!==base.origin||url.username||url.password||url.search||url.hash)return null;
+  const match=url.pathname.match(reviewPath);
+  return match?match[1].toLowerCase():null;
+}
+
 // Only service receipts can open an existing review. Chat text never supplies a credential.
 export function openMcpReview({call,origin,id,openExternal,agent='tormie'}){
   const dialog=document.createElement('dialog');
