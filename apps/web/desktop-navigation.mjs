@@ -134,7 +134,10 @@ export function createNavigation({nav,host,mac,tags,identity,calendar,signal,cur
   if(target)move(source,target,down);
  },{signal});
 
- // Pointer capture also works in the embedded Mac web view.
+ // Pointer capture also works in the embedded Mac web view. A press stays a
+ // click until a deliberate, mainly vertical drag starts, so trackpad drift
+ // neither reorders rows nor swallows navigation.
+ const DRAG_DISTANCE=10;
  let drag;
  function cancel(){
   if(!drag)return;
@@ -147,13 +150,16 @@ export function createNavigation({nav,host,mac,tags,identity,calendar,signal,cur
   const source=handle(event.target);
   if(!source||event.target===month||event.button!==0||!event.isPrimary||event.pointerType==='touch')return;
   const handleNode=source===month?event.target.closest('button'):source;
-  handleNode.setPointerCapture(event.pointerId);
-  drag={source,x:event.clientX,y:event.clientY,id:event.pointerId,top:source.getBoundingClientRect().top};
+  drag={source,handleNode,x:event.clientX,y:event.clientY,id:event.pointerId,top:source.getBoundingClientRect().top};
  },{signal});
  nav.addEventListener('pointermove',event=>{
   if(!drag||drag.cancelled||event.pointerId!==drag.id)return;
   const {source,x,y}=drag;
-  if(!source.hasAttribute('data-moving')&&Math.hypot(event.clientX-x,event.clientY-y)<5)return;
+  if(!source.hasAttribute('data-moving')){
+   const dx=event.clientX-x,dy=event.clientY-y;
+   if(Math.abs(dy)<DRAG_DISTANCE||Math.abs(dy)<Math.abs(dx))return;
+   try{drag.handleNode.setPointerCapture(event.pointerId)}catch{ /* Capture is optional for reordering. */ }
+  }
   source.setAttribute('data-moving','');
   const scroll=nav.closest('.sidebar-scroll'),port=scroll.getBoundingClientRect();
   if(event.clientY<port.top+20)scroll.scrollTop-=10;
