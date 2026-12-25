@@ -1,1 +1,7 @@
-Open Settings and try the Automations filter when you have more than one Agent. In Capture & voice, open a recording shortcut and check that the current action has both its icon and a checkmark. Try switching map styles and live captions. Check that dismissing a menu keeps your previous choice.
+Tormie 1.0.38 — Voice messages, live progress and smoother navigation
+
+• Send and receive voice messages in Chat: pending voice notes show the shared bubble while transcribing, and finished voice notes and replies use one player with transcript text and 1×/1.5×/2× playback speed. Drag the waveform to seek.
+• Watch live progress updates arrive as normal assistant bubbles while a task runs, then fold into Activity beside the saved answer.
+• Open Developer access and check the redesigned permission screens, and try connecting Fish Audio for voice replies.
+• Try the smoother workspace menu and calendar sheets, and check that dismissing a menu keeps your previous choice.
+• Edit tags and repeat captures offline in Notes, then check Agent plans, replies and Live Activities.
