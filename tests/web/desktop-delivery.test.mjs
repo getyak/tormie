@@ -466,3 +466,111 @@ test('Ask Agent rechecks capabilities after a failed admission and preserves the
  assert.equal((await drafts.read(researchKey)).conversationID,topic);
  assert.deepEqual(await delivery.list(),[]);
 });
+
+test('a voice message waits for its record transcription and sends the derived transcript source', async t => {
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ const conversation=crypto.randomUUID(),assetID=crypto.randomUUID(),jobID=crypto.randomUUID();
+ let queue,complete=false,messages=0,admissions=0,polls=0,recordID=null,sentBody=null;
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async()=>structuredClone(queue),save:async(_,value)=>{queue=structuredClone(value);}}});
+ const sha=async blob=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))].map(n=>n.toString(16).padStart(2,'0')).join('');
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{method='GET',body}={})=>{
+  if(path==='/assets'){
+   assert.equal(method,'POST');
+   return {asset:{id:assetID,filename:'voice-1.webm',mime_type:body.type,size_bytes:body.size,sha256:await sha(body),url:'/api/v1/assets/'+assetID}};
+  }
+  if(path==='/records'){
+   recordID=body.id;
+   return {record:{id:body.id,version:1,text:body.text||'',meta:body.meta||{},user_id:identity.userId}};
+  }
+  if(path==='/records/'+recordID+'/transcription'){
+   if(method==='POST'){
+    admissions++;
+    return {record:{id:recordID,version:1,text:'',meta:{},user_id:identity.userId},
+     job:{id:jobID,record_id:recordID,expected_version:1,asset_id:assetID,asset_ids:[assetID],status:'processing'}};
+   }
+   polls++;
+   return complete
+    ? {record:{id:recordID,version:2,text:'Spoken words.',meta:{text_layer:'derived_transcript',transcript:{provider:'doubao',derived:true,original_asset_id:assetID}},user_id:identity.userId},
+       job:{id:jobID,record_id:recordID,expected_version:1,asset_id:assetID,asset_ids:[assetID],status:'complete'}}
+    : {record:{id:recordID,version:1,text:'',meta:{},user_id:identity.userId},
+       job:{id:jobID,record_id:recordID,expected_version:1,asset_id:assetID,asset_ids:[assetID],status:'processing'}};
+  }
+  if(path==='/messages'){
+   messages++;sentBody=structuredClone(body);
+   return {message:{...body,id:body.id,user_id:identity.userId,role:'user',conversation_id:conversation},run:null};
+  }
+  throw new Error('Unexpected synthetic request: '+path);
+ }});
+ t.after(()=>delivery.dispose());
+ const attachment={id:crypto.randomUUID(),filename:'voice-1.webm',mime:'audio/webm',blob:new Blob(['synthetic voice bytes'],{type:'audio/webm'}),transcriptionRequested:true,automaticTranscription:true,duration:2.4};
+ const queued=await delivery.enqueueMessage({body:{id:crypto.randomUUID(),text:'',conversation_id:conversation,request_ai:true,allow_reaction:true},media:[attachment]});
+ await delivery.flushMessages(queued.id);
+ assert.equal(messages,0);
+ assert.equal(admissions,1);
+ const waiting=(await delivery.list())[0];
+ assert.equal(waiting.stage,'voice_wait');
+ assert.equal(waiting.status,'queued');
+ assert.equal(waiting.media[0].voiceJobID,jobID);
+ assert.equal(waiting.deliveryBody,undefined);
+ complete=true;
+ await delivery.flush();
+ assert.equal(messages,1);
+ assert.ok(polls>=2);
+ assert.deepEqual(sentBody.sources,[{record_id:recordID,version:2,quote:'Spoken words.',purpose:'attachment',coordinate:'derived_transcript'}]);
+ assert.equal(sentBody.request_ai,true);
+ assert.equal(sentBody.allow_reaction,true);
+ assert.deepEqual(await delivery.list(),[]);
+});
+
+test('a failed voice transcription still sends the original audio without asking the model to answer', async t => {
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ const conversation=crypto.randomUUID(),assetID=crypto.randomUUID(),jobID=crypto.randomUUID();
+ let queue,recordID=null,sentBody=null;
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async()=>structuredClone(queue),save:async(_,value)=>{queue=structuredClone(value);}}});
+ const sha=async blob=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))].map(n=>n.toString(16).padStart(2,'0')).join('');
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{method='GET',body}={})=>{
+  if(path==='/assets')return {asset:{id:assetID,filename:'voice-2.webm',mime_type:body.type,size_bytes:body.size,sha256:await sha(body),url:'/api/v1/assets/'+assetID}};
+  if(path==='/records'){recordID=body.id;return {record:{id:body.id,version:1,text:'',meta:body.meta||{},user_id:identity.userId}};}
+  if(path==='/records/'+recordID+'/transcription'){
+   if(method==='POST')return {record:{id:recordID,version:1,text:'',meta:{},user_id:identity.userId},job:{id:jobID,record_id:recordID,expected_version:1,asset_id:assetID,asset_ids:[assetID],status:'queued'}};
+   return {record:{id:recordID,version:1,text:'',meta:{},user_id:identity.userId},job:{id:jobID,record_id:recordID,expected_version:1,asset_id:assetID,asset_ids:[assetID],status:'failed',error:{code:'transcription_failed'}}};
+  }
+  if(path==='/messages'){sentBody=structuredClone(body);return {message:{...body,id:body.id,user_id:identity.userId,role:'user',conversation_id:conversation},run:null};}
+  throw new Error('Unexpected synthetic request: '+path);
+ }});
+ t.after(()=>delivery.dispose());
+ const attachment={id:crypto.randomUUID(),filename:'voice-2.webm',mime:'audio/webm',blob:new Blob(['synthetic untranscribed voice'],{type:'audio/webm'}),transcriptionRequested:true,automaticTranscription:true};
+ const queued=await delivery.enqueueMessage({body:{id:crypto.randomUUID(),text:'',conversation_id:conversation,request_ai:true,allow_reaction:true,dsh_interactive:true,accept_while_replying:true},media:[attachment]});
+ await delivery.flush();
+ assert.equal(sentBody.request_ai,false);
+ assert.equal(sentBody.allow_reaction,false);
+ assert.equal(sentBody.dsh_interactive,undefined);
+ assert.equal(sentBody.accept_while_replying,undefined);
+ assert.deepEqual(sentBody.sources,[{record_id:recordID,version:1,quote:'',purpose:'attachment',coordinate:'original_text'}]);
+ assert.deepEqual(await delivery.list(),[]);
+});
+
+test('a finished live transcript becomes the derived text layer when the audio record is created', async t => {
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ const conversation=crypto.randomUUID(),assetID=crypto.randomUUID();
+ let queue,recordBody=null,sentBody=null,transcriptions=0,recordID=null;
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async()=>structuredClone(queue),save:async(_,value)=>{queue=structuredClone(value);}}});
+ const sha=async blob=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))].map(n=>n.toString(16).padStart(2,'0')).join('');
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{body}={})=>{
+  if(path==='/assets')return {asset:{id:assetID,filename:'voice-3.webm',mime_type:body.type,size_bytes:body.size,sha256:await sha(body),url:'/api/v1/assets/'+assetID}};
+  if(path==='/records'){recordBody=structuredClone(body);recordID=body.id;return {record:{id:body.id,version:1,text:body.text,meta:body.meta,user_id:identity.userId}};}
+  if(path.includes('/transcription'))transcriptions++;
+  if(path==='/messages'){sentBody=structuredClone(body);return {message:{...body,id:body.id,user_id:identity.userId,role:'user',conversation_id:conversation},run:null};}
+  throw new Error('Unexpected synthetic request: '+path);
+ }});
+ t.after(()=>delivery.dispose());
+ const attachment={id:crypto.randomUUID(),filename:'voice-3.webm',mime:'audio/webm',blob:new Blob(['synthetic live voice'],{type:'audio/webm'}),transcript:{text:'Already spoken.',provider:'doubao',derived:true,stream:true},transcriptionRequested:false};
+ const queued=await delivery.enqueueMessage({body:{id:crypto.randomUUID(),text:'',conversation_id:conversation,request_ai:true},media:[attachment]});
+ await delivery.flush();
+ assert.equal(transcriptions,0);
+ assert.equal(recordBody.text,'Already spoken.');
+ assert.equal(recordBody.meta.text_layer,'derived_transcript');
+ assert.deepEqual(sentBody.sources,[{record_id:recordID,version:1,quote:'Already spoken.',purpose:'attachment',coordinate:'derived_transcript'}]);
+ assert.equal(sentBody.request_ai,true);
+});
+
