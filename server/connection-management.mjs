@@ -89,7 +89,8 @@ export class ConnectionManagement{
   if(row.expires_at<=stamp()&&!['complete','declined','uncertain'].includes(status))status='expired';
   const call=row.prepared_call_id&&this.store.db.prepare('SELECT status,result FROM connection_calls WHERE id=? AND user_id=?').get(row.prepared_call_id,row.user_id);
   if(call)status=call.status==='prepared'?(!active?'revoked':row.expires_at<=stamp()?'expired':'awaiting_review'):call.status;
-  const view={id:row.id,kind:row.kind,agent_id:row.agent_id,agent_name:this.agents.resolve(row.user_id,row.agent_id).name,service_name:connection?.name||(row.kind==='setup'?(payload.name||preset?.name||payload.preset_id):this.capabilities.catalog(row.user_id).find(c=>c.id===payload.connection_id)?.name),requested_by:row.requester_name,status,revision:row.revision,created_at:row.created_at,expires_at:row.expires_at,review_url:row.origin+'/api/v1/connection-requests/'+row.id+'/review',proposal:row.kind==='setup'?payload:{connection_id:payload.connection_id,name:payload.name,arguments:payload.arguments},...(human&&row.kind==='setup'?{requires_credential:(payload.auth_type||preset?.auth_type)==='bearer'}:{}),...(connection?{connection:{id:connection.id,name:connection.name,status:connection.status,generation:connection.generation,tools:human?connection.tools:connection.tools.map(t=>({name:t.name,schema_hash:t.schemaHash}))}}:{})};
+  const authType=payload.auth_type||preset?.auth_type||'none';
+  const view={id:row.id,kind:row.kind,agent_id:row.agent_id,agent_name:this.agents.resolve(row.user_id,row.agent_id).name,service_name:connection?.name||(row.kind==='setup'?(payload.name||preset?.name||payload.preset_id):this.capabilities.catalog(row.user_id).find(c=>c.id===payload.connection_id)?.name),requested_by:row.requester_name,status,revision:row.revision,created_at:row.created_at,expires_at:row.expires_at,review_url:row.origin+'/api/v1/connection-requests/'+row.id+'/review',auth_type:authType,default_access:row.kind==='setup'&&row.agent_id==='tormie'&&!payload.connection_id&&this.connections.presetDefaultAccess?.(payload.preset_id)===true,proposal:row.kind==='setup'?payload:{connection_id:payload.connection_id,name:payload.name,arguments:payload.arguments},...(human&&row.kind==='setup'?{requires_credential:authType==='bearer'}:{}),...(connection?{connection:{id:connection.id,name:connection.name,status:connection.status,generation:connection.generation,tools:human?connection.tools:connection.tools.map(t=>({name:t.name,schema_hash:t.schemaHash}))}}:{})};
   if(human)view.agent_revision=this.capabilities.rawAgent(row.user_id,row.agent_id).revision;
   if(row.kind==='tool'&&human&&['awaiting_review','creating'].includes(status)){try{view.review=this.connections.reviewTool(row.user_id,row.agent_id,payload.connection_id,payload.name,payload.arguments);if(view.review)view.review_digest=emailReviewDigest(view.review);}catch{view.review_unavailable=true;}}
   // Confirmed results require an active requester and a still-current exact grant.
@@ -146,9 +147,9 @@ export class ConnectionManagement{
   if(name==='tormie_connection_status'){fields(args,['id']);const row=this.owned(user,args.id);if(row.agent_id!==agent)fail(404,'not_found','Connection request not found for this Agent.');return {request:this.view(row)};}
   fail(404,'not_found','Connection management tool not found.');
  }
- async existing(path,input,session,origin,key,method='POST',check_context){
+ async existing(path,input,session,origin,key,method='POST',check_context,setupAgent=null){
   let result;const request={headers:{origin,'idempotency-key':key}},response={};
-  const handled=await this.connections.handle(request,response,{path,method,session,origin,setup_request:true,url:new URL(path,origin),key:()=>key,data:async()=>input,check_context,json:(_response,_status,body)=>{result=body;}});
+  const handled=await this.connections.handle(request,response,{path,method,session,origin,setup_agent:setupAgent,url:new URL(path,origin),key:()=>key,data:async()=>input,check_context,json:(_response,_status,body)=>{result=body;}});
   if(!handled)fail(404,'not_found','Connection operation unavailable.');return result;
  }
  async decide(row,input,session,origin){
@@ -188,8 +189,9 @@ export class ConnectionManagement{
     if(typeof input.credential!=='string'||input.credential.length<16)fail(400,'invalid_connection_token','Enter the service token in the dedicated credential field.');
     connectionInput.auth={type:'bearer',token:input.credential};
    }else if(input.credential!==undefined)fail(400,'invalid_connection_request','This setup does not accept a token.');
-   const result=await this.existing('/connections',connectionInput,session,origin,'management:'+row.id);check();
-   this.store.db.prepare("UPDATE connection_setup_requests SET status='connection_created',connection_id=?,reviewer_hash=?,revision=revision+1 WHERE id=?").run(result.connection.id,session.hash,row.id);
+   const result=await this.existing('/connections',connectionInput,session,origin,'management:'+row.id,'POST',undefined,row.agent_id);check();
+   const granted=row.agent_id==='tormie'&&result.connection?.status==='connected'&&this.store.db.prepare('SELECT 1 FROM connection_grants WHERE connection_id=? AND user_id=? AND agent_id=?').get(result.connection.id,row.user_id,'tormie');
+   this.store.db.prepare("UPDATE connection_setup_requests SET status=?,connection_id=?,reviewer_hash=?,revision=revision+1 WHERE id=?").run(granted?'complete':'connection_created',result.connection.id,session.hash,row.id);
    return {request:this.view(this.owned(row.user_id,row.id),{human:true}),...(result.authorization_url?{authorization_url:result.authorization_url}:{})};
   }finally{this.active.delete(row.id);}
  }

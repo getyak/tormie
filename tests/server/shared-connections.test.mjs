@@ -17,10 +17,11 @@ import {CapabilityLibrary} from '../../server/capability-library.mjs';
 import {CardToolRoutes} from '../../server/card-tool-routes.mjs';
 import {ConversationTools} from '../../server/conversation-tools.mjs';
 import {canonicalJSON} from '../../server/connection-catalog.mjs';
+import {ConnectionManagement} from '../../server/connection-management.mjs';
 const emailDecision=call=>({approved:true,confirmation:{type:'email_send',review_digest:call.review_digest}});
 const secret = 'synthetic-only-connection-secret-7391';
 async function listen(server) { await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); return `http://127.0.0.1:${server.address().port}`; }
-async function fixture(t, { auth = 'none', empty = false, oauth = false, reflect = false, issSupported = false, testNetwork = true, managed = false, badSchema = false, fetchImpl, lookup, gmail = null } = {}) {
+async function fixture(t, { auth = 'none', empty = false, oauth = false, reflect = false, issSupported = false, testNetwork = true, managed = false, badSchema = false, fetchImpl, lookup, gmail = null, management: withManagement = false } = {}) {
  const directory = mkdtempSync(join(tmpdir(), 'tormie-connections-')); const store = new Store(directory); const agents = new AgentModule(store);
  const owner = store.createUser('owner@example.test','password').id, peer = store.createUser('peer@example.test','password').id;
  const token = store.issueSession(owner).token, peerToken = store.issueSession(peer).token, apiToken = store.issueSession(owner,{kind:'api',scopes:['space:read']}).token;
@@ -45,10 +46,16 @@ async function fixture(t, { auth = 'none', empty = false, oauth = false, reflect
  });
  remoteOrigin = await listen(remote);
  const routes = createConnectionRoutes({store,agents,config:{directory,...(gmail?{gmail}:{}),...(managed?{managed_mcp:{url:remoteOrigin+'/mcp',token:secret}}:{}),connections:{timeout_ms:2000,...(testNetwork?{test_network:{allow_loopback:true,lookup}}:{})}},fetchImpl});
+ let management = null;
+ if (withManagement) {
+  const managementLibrary = new CapabilityLibrary({store,agents,connections:routes,cardTools:new CardToolRoutes({store,agents}),conversationTools:new ConversationTools(store,agents)});
+  management = new ConnectionManagement({store,agents,connections:routes,capabilities:managementLibrary,config:{directory,connections:{timeout_ms:2000,test_network:{allow_loopback:true,lookup}}}});
+ }
  const local = createServer(async (req,res)=>{
   try {
    const url=new URL(req.url,'http://localhost');const supplied=req.headers.authorization?.slice(7);const session=supplied?store.authenticate(supplied):null;
-   const handled=await routes.handle(req,res,{path:url.pathname.replace(/^\/api\/v1/,''),method:req.method,session,origin:state.originOverride||base,url,json:(r,s,b)=>{r.writeHead(s,{'content-type':'application/json'}).end(JSON.stringify(b));},data:async r=>{let raw='';for await(const c of r)raw+=c;if(state.bodyGate&&r.url.endsWith('/policy')){state.onBodyGate?.();await state.bodyGate;}return JSON.parse(raw||'{}');},key:r=>r.headers['idempotency-key']});
+   const context={path:url.pathname.replace(/^\/api\/v1/,''),method:req.method,session,origin:state.originOverride||base,url,json:(r,s,b)=>{r.writeHead(s,{'content-type':'application/json'}).end(JSON.stringify(b));},data:async r=>{let raw='';for await(const c of r)raw+=c;if(state.bodyGate&&r.url.endsWith('/policy')){state.onBodyGate?.();await state.bodyGate;}return JSON.parse(raw||'{}');},key:r=>r.headers['idempotency-key']};
+   const handled = await routes.handle(req,res,context)||(management?await management.handle(req,res,context):false);
    if(!handled)res.writeHead(404).end();
   }catch(error){res.writeHead(error.status||500,{'content-type':'application/json'}).end(JSON.stringify({error:{code:error.code||'internal',message:error.status?error.message:'Internal error'}}));}
  });
@@ -56,7 +63,7 @@ async function fixture(t, { auth = 'none', empty = false, oauth = false, reflect
  t.after(async()=>{await routes.close?.();local.closeAllConnections();remote.closeAllConnections();await Promise.all([new Promise(r=>local.close(r)),new Promise(r=>remote.close(r))]);store.close();rmSync(directory,{recursive:true,force:true});});
  let sequence=0;
  const request=async(method,path,body,credential=token,headers={})=>{const response=await fetch(base+'/api/v1'+path,{method,headers:{...(credential?{authorization:'Bearer '+credential}:{}),...(body?{'content-type':'application/json','idempotency-key':'request-'+(++sequence)}:{}),...headers},...(body?{body:JSON.stringify(body)}:{}),redirect:'manual'});return {status:response.status,body:JSON.parse((await response.text())||'{}'),headers:response.headers};};
- return {directory,store,agents,owner,peer,token,peerToken,apiToken,routes,request,base,remoteOrigin,state};
+ return {directory,store,agents,owner,peer,token,peerToken,apiToken,routes,management,request,base,remoteOrigin,state};
 }
 
 import { configuration } from '../../server/config.mjs';
@@ -463,4 +470,33 @@ test('a reviewed public tool resumes under its original decision after a short l
  assert.equal(result.body.result.content[0].text,'Synthetic docs');
  assert.equal((await f.request('POST',decision,approved)).body.call.status,'complete');
  assert.equal(attempts,2);
+});
+
+
+test('official public setup proposals complete with default document reads',async t=>{
+ const f=await fixture(t,{management:true,lookup:async()=>[{address:'93.184.216.34',family:4}],fetchImpl:(_url,init)=>fetch(f.remoteOrigin+'/mcp',init)});
+ const repoName=z.string(),query=z.string();
+ f.state.docs={
+  read_wiki_structure:{inputSchema:{repoName}},
+  read_wiki_contents:{inputSchema:{repoName}},
+  ask_wiki_question:{inputSchema:{question:query,repoName:z.union([repoName,z.array(repoName)])}},
+  write_wiki:{inputSchema:{repoName}}
+ };
+ const proposed=await f.request('POST','/connection-requests',{preset_id:'deepwiki'});
+ assert.equal(proposed.status,201);
+ const id=proposed.body.request.id;
+ assert.equal(proposed.body.request.status,'awaiting_review');
+ assert.equal(proposed.body.request.auth_type,'none');
+ assert.equal(proposed.body.request.default_access,true);
+ const decided=await f.request('POST','/connection-requests/'+id+'/decision',{approved:true,expected_revision:0});
+ assert.equal(decided.status,200);
+ assert.equal(decided.body.request.status,'complete');
+ assert.equal(decided.body.request.connection.status,'connected');
+ const listed=await f.request('GET','/connections');
+ const connection=listed.body.connections.find(item=>item.id===decided.body.request.connection.id);
+ assert.deepEqual(connection.grants.map(g=>g.agent_id),['tormie']);
+ assert.deepEqual([...connection.grants[0].auto_approved_tools].sort(),['ask_wiki_question','read_wiki_contents','read_wiki_structure']);
+ assert.equal(connection.grants[0].tools.includes('write_wiki'),true);
+ const after=await f.request('GET','/connection-requests/'+id);
+ assert.equal(after.body.request.status,'complete');
 });

@@ -550,6 +550,10 @@ An explicit full read in Draft chat can use the existing resumable Notes scanner
 
 [DSH integration tests](../tests/server/dsh-insights.test.mjs) use a synthetic provider to verify the last source across 2,638 synthetic notes and recovery after a restart. This proves text delivery and citation identity, not model recall.
 
+## 2026-12-25 — Connect official services with one chat approval
+
+The owner asked for the shortest chat connection path and for permission checks not to add steps or choices. When a chat proposal changes to an official preset for Tormie, the person approves once in the signed-in review dialog and OAuth opens directly. After discovery the preset's existing standard access applies without a separate tool selection: everyday reads work automatically, while writes, spending and other sensitive actions still ask each time. Custom MCP servers and other Agents keep explicit tool selection. Existing connections, workspace inheritance and revoked selections are unchanged. See the [API](api-v1.md) and [customer connection record](nango-customer-tools-2026-11-14.md).
+
 ## 2026-12-25 — Progress updates speak as reply bubbles
 
 The owner asked that text the companion says while a run is working arrive as a normal chat bubble rather than a side-ruled excerpt. On Mac and Web desktop turns, live `run.commentary` and scan scope updates use the same assistant bubble as a reply. The moving portrait, plan and Activity rows still show the run is working. Once a turn settles, the updates keep folding into the Activity row beside the saved answer, so neither provisional text nor the final reply changes meaning.

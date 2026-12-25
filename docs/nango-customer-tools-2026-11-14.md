@@ -18,7 +18,7 @@ Disconnect immediately removes local access and queues encrypted credential/sess
 
 For new direct setups from Plugins, the official Notion preset gives the main Tormie Agent access to the current tool catalog after successful OAuth and discovery. Tormie pins the tool schemas. Ordinary page search, listing and reading can run without a prompt. Searching users or requesting transcripts, discussions or file URLs needs review. Changes and deletions require confirmation. Other Agents receive no access.
 
-The default is applied once. Reconnecting does not restore revoked selections. Existing connections, Agent setup proposals, workspace inheritance and conversation-only settings retain their choices. A custom endpoint named Notion does not qualify. To check the default, search for a synthetic page and verify the result without approving a call. Verify that a proposed edit pauses before the provider receives it.
+The default is applied once. Reconnecting does not restore revoked selections. New official-preset setup proposals for Tormie follow the same one-time default; existing connections, proposals for other Agents, workspace inheritance and conversation-only settings retain their choices. A custom endpoint named Notion does not qualify. To check the default, search for a synthetic page and verify the result without approving a call. Verify that a proposed edit pauses before the provider receives it.
 
 ## Public documentation for the main Agent
 

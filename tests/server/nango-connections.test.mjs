@@ -266,12 +266,27 @@ test('Notion offers all discovered tools to Tormie with only ordinary page reads
  assert.equal(policy('notion-new',{}).enabled,false);
 });
 
-for(const mode of ['none','workspace','proposal'])test('Notion connection respects '+mode+' setup',async t=>{
+for(const mode of ['none','workspace'])test('Notion connection respects '+mode+' setup',async t=>{
  const f=await fixture(t),library=notionLibrary(f);
- if(mode!=='proposal')library.saveAgent(f.user,'tormie',{expected_revision:0,expected_workspace_revision:0,mode});
- const c=await finishNotion(f,{setup_request:mode==='proposal'});
+ library.saveAgent(f.user,'tormie',{expected_revision:0,expected_workspace_revision:0,mode});
+ const c=await finishNotion(f);
  assert.deepEqual(c.grants,[]);
- assert.equal(library.rawAgent(f.user,'tormie').mode,mode==='proposal'?'custom':mode);
+ assert.equal(library.rawAgent(f.user,'tormie').mode,mode);
+});
+
+test('Notion setup proposal for Tormie applies the default page reads',async t=>{
+ const f=await fixture(t),library=notionLibrary(f);
+ const c=await finishNotion(f,{setup_agent:'tormie'});
+ assert.deepEqual(c.grants.map(g=>g.agent_id),['tormie']);
+ assert.deepEqual([...c.grants[0].auto_approved_tools].sort(),['notion-fetch','notion-list-pages','notion-search']);
+ assert.equal(library.rawAgent(f.user,'tormie').mode,'custom');
+});
+
+test('Notion setup proposal for another Agent does not grant Tormie',async t=>{
+ const f=await fixture(t),library=notionLibrary(f);
+ const c=await finishNotion(f,{setup_agent:'other-agent'});
+ assert.deepEqual(c.grants,[]);
+ assert.equal(library.rawAgent(f.user,'tormie').mode,'custom');
 });
 
 test('an existing official Nango session retains its authorization path',async t=>{
