@@ -44,6 +44,15 @@ import Foundation
     check(try await stats()["prefetch-success"] == nil, "A complete sync-filled cache avoids redundant network pages")
     success.totalRecords = 120
     success.networkPathChanged(available: false, epoch: success.writingSessionID)
+    let readingEpoch = success.connectionOwnerEpoch
+    func reminder(_ version: Int, key: String? = nil, epoch: UUID? = nil) -> ServiceRecord? {
+      success.cachedReminderOriginal("prefetch-0", version: version,
+        accountKey: key ?? identity.storageKey, epoch: epoch ?? readingEpoch)
+    }
+    check(reminder(1)?.text == "Synthetic cached 0", "Read the version named by a reminder while offline")
+    check(reminder(2) == nil && reminder(0) == nil, "Do not present another version or a pending draft")
+    check(reminder(1, key: "different") == nil && reminder(1, epoch: UUID()) == nil,
+      "Do not reuse a reminder across accounts or sign-ins")
     for _ in 0..<3 { await success.prefetchRecords(near: "prefetch-59", isActive: true) }
     check(try await stats()["prefetch-success"] == nil && success.networkPathOffline && success.hasEarlierRecords
       && success.nextRecordCursor == "prefetch-success" && success.records.count == 60 && success.recordPageError == nil,

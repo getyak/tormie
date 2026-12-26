@@ -3710,6 +3710,7 @@ enum InterfaceMessage: CaseIterable {
   case iosReminderCancel
   case iosReminderPageTitle
   case iosReminderOpeningOriginal
+  case iosReminderLocalVersion
   case iosReminderVersion
   case iosReminderViewCurrent
   case iosReminderMarkReviewed
@@ -9571,6 +9572,7 @@ enum InterfaceMessage: CaseIterable {
     case .iosReminderCancel: return ["Cancel reminder","取消提醒","取消提醒","リマインダーをキャンセル"]
     case .iosReminderPageTitle: return ["Record reminders","记录提醒","記錄提醒","記録のリマインダー"]
     case .iosReminderOpeningOriginal: return ["Opening original…","正在打开原文件…","正在開啟原檔…","元ファイルを開いています…"]
+    case .iosReminderLocalVersion: return ["Saved on this iPhone","已存于此 iPhone","已存於此 iPhone","このiPhoneに保存済み"]
     case .iosReminderVersion: return ["Version {version}","版本 {version}","版本 {version}","バージョン {version}"]
     case .iosReminderViewCurrent: return ["View current version ({version})","查看当前版本（{version}）","檢視目前版本（{version}）","現在のバージョンを表示（{version}）"]
     case .iosReminderMarkReviewed: return ["Mark reviewed","标记为已查看","標記為已檢視","確認済みにする"]

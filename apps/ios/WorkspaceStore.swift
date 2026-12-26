@@ -6270,6 +6270,16 @@ private struct SavedVoiceTextKey: Hashable {
   // Detail, search, place links and reminders can all start with an offline
   // snapshot. Only a denial from this owner's current record endpoint can
   // evict it. An unavailable network or a bad response leaves it readable.
+  // A reminder names a committed version. Pending edits and a newer version
+  // of the same note cannot stand in for what the reader chose to revisit.
+  func cachedReminderOriginal(_ id: String, version: Int, accountKey: String, epoch: UUID?) -> ServiceRecord? {
+    guard version > 0, let epoch, epoch == connectionOwnerEpoch, let owner = identity,
+      owner.storageKey == accountKey, hasCurrentConversationOwner(owner),
+      !recordTrashBusy.contains(id), let saved = currentSavedRecord(id, owner: owner),
+      saved.version == version else { return nil }
+    return saved
+  }
+
   func readRecordForDisplay(_ id: String, epoch: UUID?) async throws -> RecordResponse {
     guard let epoch, epoch == connectionOwnerEpoch, let owner = identity,
       hasCurrentConversationOwner(owner), let client, !recordTrashTombstones.contains(id)
