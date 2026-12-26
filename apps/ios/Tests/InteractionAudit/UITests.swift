@@ -5773,6 +5773,29 @@ import XCTest
     return current
   }
 
+  func testBackgroundPreviewCoversPresentedEditorAndKeepsTheDraft() throws {
+    _ = beginEdgeEdit(photos: 1)
+    let editor = app.textViews["record-edit-draft"]
+    editor.tap()
+    editor.typeText("ynthetic local words")
+    let original = try XCTUnwrap(editor.value as? String)
+    let count = try currentRunEvents().filter { $0["event"] as? String == "private-preview" }.count
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 6) || app.state == .runningBackgroundSuspended)
+    app.activate()
+    XCTAssertTrue(editor.waitForExistence(timeout: 6))
+    let events = try currentRunEvents().filter { $0["event"] as? String == "private-preview" }
+    XCTAssertGreaterThan(events.count, count)
+    let evidence = try XCTUnwrap(events.last)
+    for field in ["opaque", "full", "separate"] { XCTAssertEqual(evidence[field] as? Bool, true, field) }
+    XCTAssertEqual(editor.value as? String, original)
+    XCTAssertTrue(editor.isHittable)
+    editor.tap()
+    editor.typeText(" after return")
+    XCTAssertTrue((editor.value as? String)?.contains("after return") == true)
+    snapshot("background-private-editor-return")
+  }
+
   func testPhotoViewerDoesNotEndTheEditorCheckpoint() async throws {
     let id = beginEdgeEdit(photos: 1)
     let photo = app.descendants(matching: .any).matching(

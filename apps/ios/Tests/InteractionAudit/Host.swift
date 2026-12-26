@@ -219,7 +219,29 @@ extension UIApplication {
     self.qa_sendEvent(event)
   }
 }
+// Reuse the production scene delegate without starting the Watch bridge in
+// this disposable app. Capture only surface properties, never system images.
+@MainActor final class QASceneConfiguration: NSObject, UIApplicationDelegate {
+  func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+    options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+    let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
+    configuration.delegateClass = TormieSystemSceneDelegate.self
+    NotificationCenter.default.removeObserver(self)
+    NotificationCenter.default.addObserver(self, selector: #selector(didBackground(_:)),
+      name: UIScene.didEnterBackgroundNotification, object: nil)
+    return configuration
+  }
+  @objc private func didBackground(_ notification: Notification) {
+    guard let scene = notification.object as? UIWindowScene else { return }
+    let cover = scene.windows.first { $0.accessibilityIdentifier == "private-workspace-preview" && !$0.isHidden }
+    let opaque = cover?.isOpaque == true && cover?.alpha == 1 && cover?.backgroundColor?.cgColor.alpha == 1
+    let coversScene = cover?.frame.contains(scene.coordinateSpace.bounds) == true
+    let separate = cover?.isKeyWindow == false && (cover?.windowLevel.rawValue ?? 0) > UIWindow.Level.alert.rawValue
+    QAMetrics.mark("private-preview", ["opaque": opaque, "full": coversScene, "separate": separate])
+  }
+}
 @main struct QAHost: App {
+  @UIApplicationDelegateAdaptor(QASceneConfiguration.self) private var sceneSetup
   init() {
     try? Data("__AUDIT_PHASE__".utf8).write(
       to: URL(fileURLWithPath: QAMetrics.root + "/__AUDIT_PHASE__-host.txt"), options: .atomic)
