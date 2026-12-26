@@ -1425,6 +1425,50 @@ private extension WorkspaceDisk {
         "G-09 failed withdrawal of B leaves A, B and C in the original order")
     }
     try await checkWithdrawMiddleMessage()
+    @MainActor func checkInterviewChoices() async throws {
+      let folder = root.appendingPathComponent("interview")
+      let phone = makeStore(cacheRoot: folder)
+      phone.config = try await control.config()
+      phone.syncing = true
+      phone.aiAfterCapture = false
+      let before: Counts = try await control.request("qa-counts")
+      let identifiers = [UUID(), UUID(), UUID()]
+      for (index, id) in identifiers.enumerated() {
+        let sound = folder.deletingLastPathComponent().appendingPathComponent(id.uuidString + ".wav")
+        var bytes = try Data(contentsOf: input)
+        bytes.append(UInt8(index))
+        try bytes.write(to: sound)
+        check(await phone.queueMediaCapture(sound, owner: owner, mime: "audio/wav", id: id,
+          createdAt: "2026-12-27T01:02:0\(index)Z", timezone: "UTC", transcribe: index != 0, duration: 12),
+          "J-02 an interview recording has its own local receipt")
+      }
+      guard let privateTake = phone.pending.first(where: { $0.id == identifiers[2] }),
+        let media = privateTake.localMedia, let authorized = phone.pending.first(where: { $0.id == identifiers[1] })?.localMedia
+      else { throw WorkspaceError.invalidResponse }
+      check(await phone.setVoiceHold(true, capture: privateTake, sessionID: phone.writingSessionID),
+        "J-02 keep the third interview as an unsent draft before any upload")
+      let retained = try await files.bytes(media, owner: owner)
+      guard let snapshot = try WorkspaceCache(root: folder).load(identity: owner) else { throw WorkspaceError.invalidResponse }
+      check(snapshot.pending.items.count == 3 && snapshot.pending.items.first?.localMedia?.transcribeOnSend == false &&
+        snapshot.pending.items.last?.isHeldVoiceDraft == true, "J-02 all three choices survive the offline checkpoint")
+      phone.pause()
+      let fresh = makeStore(cacheRoot: folder)
+      fresh.state = snapshot
+      fresh.config = try await control.config()
+      fresh.aiAfterCapture = false
+      await fresh.flush()
+      await fresh.flush()
+      let after: Counts = try await control.request("qa-counts")
+      let admitted = after.keys.dropFirst(before.keys.count).map { $0.lowercased() }
+      check(after.creates == before.creates + 2 && admitted == [authorized.id.uuidString.lowercased()] &&
+        after.feedback == before.feedback && after.legacy == before.legacy,
+        "J-02 only the selected interview is transcribed and no AI feedback is dispatched")
+      check(fresh.pending.count == 1 && fresh.pending.first?.id == privateTake.id &&
+        fresh.pending.first?.isHeldVoiceDraft == true && fresh.pending.first?.asset == nil &&
+        fresh.messages.isEmpty, "J-02 the third interview remains on this device after two reconnects")
+      check(try await files.bytes(media, owner: owner) == retained, "J-02 the private interview remains byte-identical")
+    }
+    try await checkInterviewChoices()
     print("\(checks) shared voice model checks, 0 failures")
   }
 }
