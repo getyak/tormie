@@ -4500,6 +4500,7 @@ enum InterfaceMessage: CaseIterable {
   case iosVoiceNoSpeech
   case iosVoiceOneUnclear
   case iosVoiceAddCaption
+  case iosVoiceReviewAccess
   case iosVoicePermissionOff
   case iosVoiceRequestWaiting
   case iosVoiceSyncProcessing
@@ -10239,6 +10240,7 @@ enum InterfaceMessage: CaseIterable {
     case .iosVoiceNoSpeech: return ["No clear speech detected. Recording saved.","未听清人声，已保留原录音。","未聽清人聲，已保留原錄音。","音声を聞き取れませんでした。元の録音は保存済みです。"]
     case .iosVoiceOneUnclear: return ["One recording had no clear speech. Originals saved.","有一段录音未听清人声，已保留全部原音。","有一段錄音未聽清人聲，已保留全部原音。","聞き取れない録音がありました。元の録音はすべて保存済みです。"]
     case .iosVoiceAddCaption: return ["Add a caption","添加说明","加入說明","説明を追加"]
+    case .iosVoiceReviewAccess: return ["Review transcription access","查看转写权限","查看轉寫權限","文字起こしの権限を確認"]
     case .iosVoicePermissionOff: return ["Recording synced · Transcription is off","录音已同步 · 转写已关闭","錄音已同步 · 轉寫已關閉","録音を同期済み · 文字起こしはオフです"]
     case .iosVoiceRequestWaiting: return ["Recording synced · Waiting to transcribe","录音已同步 · 等待转写","錄音已同步 · 等待轉寫","録音を同期済み · 文字起こし待ち"]
     case .iosVoiceSyncProcessing: return ["Recording synced · Transcribing…","录音已同步 · 正在转写…","錄音已同步 · 正在轉寫…","録音を同期済み · 文字起こし中…"]

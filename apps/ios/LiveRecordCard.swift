@@ -108,6 +108,15 @@ private struct NoteVoiceStatus: View {
             .accessibilityIdentifier("record-check-transcription")
         } else if status == .review {
           Button(language.text(.iosCardReview), action: review).frame(minHeight: 44)
+        } else if status == .original || status == .failed,
+          access == .off || access == .unverified, request != nil, let store {
+          Button {
+            store.requestedProcessingPrivacy = true
+          } label: {
+            Text(language.text(.iosVoiceReviewAccess)).font(.footnote.weight(.medium))
+              .fixedSize(horizontal: false, vertical: true)
+              .frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+          }.layoutPriority(1).accessibilityIdentifier("record-transcription-permissions")
         } else if status == .noSpeech {
           let actions = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             : AnyLayout(HStackLayout(spacing: 22))

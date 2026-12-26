@@ -1082,6 +1082,56 @@ import Foundation
         "T-03 recovering the first result reuses the original request key")
       phone.pause()
     }
+    do {
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": ""]))
+      let before: Counts = try await control.request("qa-counts")
+      let coldRoot = root.appendingPathComponent("no-prior-voice-permission")
+      let phone = makeStore(cacheRoot: coldRoot)
+      phone.processingPrivacy = nil
+      phone.state = CachedWorkspace(identity: owner)
+      phone.transcribeNewVoice = true; phone.aiAfterCapture = true; phone.syncing = true
+      let id = UUID()
+      check(!phone.canQueueVoiceTranscription && !phone.shouldTranscribeNewVoice,
+        "V-06 a device preference alone cannot authorize the first offline recording")
+      check(await phone.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: id,
+        createdAt: "2026-12-26T12:00:00Z", timezone: "UTC", recordingID: id),
+        "V-06 saving the original is independent of permission verification")
+      let snapshot = try WorkspaceCache(root: coldRoot).load(identity: owner)!
+      check(snapshot.pending.items.first?.localMedia?.transcribeOnSend == false &&
+        snapshot.pending.items.first?.requestsCaptureFeedback == false,
+        "V-06 both choices remain off at the durable checkpoint")
+      phone.pause()
+      let fresh = makeStore(cacheRoot: coldRoot)
+      fresh.processingPrivacy = nil
+      fresh.state = snapshot
+      fresh.config = try await control.config()
+      await fresh.flush()
+      guard let original = fresh.records.first(where: { $0.id == id.uuidString.lowercased() }) else {
+        fatalError("V-06 reconnect must deliver an original without a processing permission")
+      }
+      check(fresh.pending.isEmpty && fresh.voiceCardAccess(for: original) == .unverified,
+        "V-06 an unverified account sees a permissions route, not an enabled transcription action")
+      grantSyntheticProcessing(fresh)
+      fresh.processingPrivacy?.voiceTranscription = false
+      let denied = await fresh.transcribeSavedVoice(original, requestID: UUID())
+      check(fresh.voiceCardAccess(for: original) == .off && !denied,
+        "V-06 a disabled account cannot submit through an old transcription action")
+      grantSyntheticProcessing(fresh)
+      await fresh.flush()
+      let after: Counts = try await control.request("qa-counts")
+      check(after.creates == before.creates + 1 && after.admissions == before.admissions &&
+        after.legacy == before.legacy && after.feedback == before.feedback &&
+        fresh.voiceCardAccess(for: original) == .available,
+        "V-06 enabling permission later never processes the backlog")
+      let request = UUID()
+      check(await fresh.transcribeSavedVoice(original, requestID: request),
+        "V-06 the saved original can still be transcribed explicitly")
+      let explicit: Counts = try await control.request("qa-counts")
+      check(explicit.admissions == before.admissions + 1 && explicit.feedback == before.feedback &&
+        explicit.keys.last?.lowercased() == request.uuidString.lowercased(),
+        "V-06 only the selected recording is admitted once and no reply is requested")
+      fresh.pause()
+    }
     print("\(checks) shared voice model checks, 0 failures")
   }
 }

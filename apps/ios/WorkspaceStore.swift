@@ -109,7 +109,7 @@ enum VoiceCardStatus: Equatable {
   }
 }
 
-enum VoiceCardAccess: Equatable { case available, choose, off, unavailable }
+enum VoiceCardAccess: Equatable { case available, choose, off, unverified, unavailable }
 
 // The outbox and the saved recording share one row. Only the source queues
 // own work. Opening this list must never submit or retry a request.
@@ -866,7 +866,13 @@ private struct SavedVoiceTextKey: Hashable {
   func voiceCardAccess(for record: ServiceRecord) -> VoiceCardAccess {
     guard record.version > 0, record.hasOriginalAudio, config?.voice?.recordTranscript == true,
       config?.capabilities.voiceJobs == true || record.canTranscribeOriginalAudio else { return .unavailable }
-    if let choices = processingPrivacy, choices.userId == session?.user.id, !choices.voiceTranscription { return .off }
+    guard let owner = voiceTranscriptionOwner, config?.capabilities.voice == true,
+      config?.voice?.provider == "doubao" else { return .unavailable }
+    guard let choices = processingPrivacy else {
+      return state?.lastVerifiedVoiceTranscriptionAvailability == nil ? .unverified : .unavailable
+    }
+    guard choices.userId == owner.userID else { return .unavailable }
+    if !choices.voiceTranscription { return .off }
     guard canTranscribeVoice else { return .unavailable }
     if singleVoiceTarget(record) == nil {
       return config?.capabilities.voiceJobs == true ? .choose : .unavailable
