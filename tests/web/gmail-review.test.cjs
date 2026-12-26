@@ -78,6 +78,27 @@ test('shared connection settings bind exact tools independently to Tormie and Pi
  assert.ok(writes.every(x=>x.body.expected_generation===1));
 });
 
+test('late discovery adds connections to the open account without resetting its details',async t=>{
+ const {page}=await workspace(t);
+ const gate=Promise.withResolvers();
+ await page.route('**/api/v1/config',async route=>{
+  await gate.promise;
+  await route.fulfill({json:{auth:{mode:'server'},capabilities:{sync:true,mcp_connections:true,shared_connections:true}}});
+ });
+ const details=page.locator('#accountDetails');
+ const entrance=page.getByRole('button',{name:'Tormie’s connections',exact:true});
+ try{
+  await page.reload();
+  await page.getByRole('button',{name:'Open account',exact:true}).click();
+  await details.locator('summary').first().click();
+  await details.locator('summary').first().focus();
+  assert.equal(await entrance.count(),0);
+ }finally{gate.resolve();}
+ await entrance.waitFor();
+ assert.equal(await entrance.count(),1);
+ assert.equal(await details.evaluate(el=>el.open&&el.contains(document.activeElement)),true);
+});
+
 async function openConnections(page,shared=true,unified=false){
  await page.route('**/api/v1/config',r=>r.fulfill({json:{auth:{mode:'server',providers:{email:true}},capabilities:{ai:true,sync:true,mcp_connections:true,shared_connections:shared,unified_capabilities:unified}}}));
  await page.reload();await page.locator('#recordList').waitFor();
