@@ -70,6 +70,25 @@ import Foundation
       let shortSilence = try recording(frames: 47999, signal: 0, name: "short-silence")
       let boundary = try recording(frames: 240000, signal: 0, name: "five-seconds")
       let shortSound = try recording(frames: 96000, signal: 0.05, name: "short-signal")
+      let quiet = try recording(frames: 192000, signal: 0.00006, name: "quiet-unavailable")
+      let under = try recording(frames: 239520, signal: 0.01, name: "under-five")
+      let over = try recording(frames: 240480, signal: 0.01, name: "over-five")
+      let keptBytes = try Data(contentsOf: quiet)
+      check(await FinishedVoiceRecording.inspect(quiet) { _ in nil } == .needsReview,
+        "K-02 a low-gain four-second recording survives unavailable speech detection")
+      let afterCheck = try Data(contentsOf: quiet)
+      check(afterCheck == keptBytes, "K-02 local inspection keeps the original bytes")
+      check(await FinishedVoiceRecording.inspect(under) { _ in nil } == .needsReview,
+        "K-04 4.99 seconds of audio remains available when the model is unavailable")
+      check(await FinishedVoiceRecording.inspect(over) { _ in fatalError("Long recordings bypass short checks") }
+        == .ready(duration: 5.01, text: nil), "K-04 5.01 seconds qualifies without on-device text")
+      let cancelled = await Task {
+        await FinishedVoiceRecording.inspect(shortSound) { _ in
+          withUnsafeCurrentTask { $0?.cancel() }
+          return ""
+        }
+      }.value
+      check(cancelled == .needsReview, "K-02 cancellation racing an empty callback cannot discard speech")
       check(await FinishedVoiceRecording.inspect(shortSilence) { _ in fatalError("Silence needs no recognition") } == .noWords,
         "A short empty recording is rejected before upload")
       check(await FinishedVoiceRecording.inspect(boundary) { _ in fatalError("Five seconds qualifies for the ordinary outbox") }

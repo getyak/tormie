@@ -36,6 +36,7 @@ enum FinishedVoiceRecording: Equatable {
   static func inspect(_ url: URL,
     recognize: (AVAudioFile) async throws -> String? = transcribeOnDevice) async -> Self {
     do {
+      try Task.checkCancellation()
       let file = try AVAudioFile(forReading: url)
       let rate = file.processingFormat.sampleRate
       guard rate.isFinite, rate > 0, file.length >= 0 else { return .needsReview }
@@ -50,12 +51,17 @@ enum FinishedVoiceRecording: Equatable {
         guard buffer.frameLength > 0, let channels = buffer.floatChannelData else { return .needsReview }
         for channel in 0..<Int(buffer.format.channelCount) {
           let samples = UnsafeBufferPointer(start: channels[channel], count: Int(buffer.frameLength))
-          if samples.contains(where: { abs($0) > 0.0001 }) { hasSignal = true; break }
+          // Quiet speech and low input gain are not proof of silence. Only
+          // digital silence skips the device check altogether.
+          guard samples.allSatisfy(\.isFinite) else { return .needsReview }
+          if samples.contains(where: { $0 != 0 }) { hasSignal = true; break }
         }
       }
+      try Task.checkCancellation()
       guard hasSignal else { return .noWords }
       file.framePosition = 0
       guard let result = try await recognize(file) else { return .needsReview }
+      try Task.checkCancellation()
       guard let words = usableWords(result) else { return .noWords }
       return .ready(duration: duration, text: words)
     } catch { return .needsReview }
