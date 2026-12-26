@@ -4250,6 +4250,9 @@ private struct SavedVoiceTextKey: Hashable {
           state?.pending.items[index].unreadableRecordingID = (error as? RecordingReadFailure)?.mediaID
           try await persist()
           guard stamp == generation else { return }
+          if !recordingOnly {
+            released += startLanes(readyChatRoutes(), client: client, owner: owner, generation: stamp)
+          }
         }
       }
     }
@@ -4287,7 +4290,16 @@ private struct SavedVoiceTextKey: Hashable {
       let item = pendingMessages.first(where: { chatDeliveryRoute($0) == route }), chatHeadReady(item, on: route) {
       defer { if generation == stamp { messageDeliveryStages[item.id] = nil } }
       do {
-        try await deliverMessage(item, client: client, generation: stamp)
+        do {
+          try await deliverMessage(item, client: client, generation: stamp)
+        } catch let review as LocalQuoteReview {
+          try await retainMessageForReview(review.message, owner: owner, generation: stamp)
+          guard generation == stamp else { return }
+          if messageBelongsToSelection(item) {
+            composerError = "Review this question in Unsent captures before sending."
+          }
+          // The original question is durable in recovery. Continue the lane.
+        }
       } catch {
         guard generation == stamp, hasCurrentConversationOwner(owner), !Task.isCancelled, !(error is CancellationError) else { return }
         if Self.isAccountWideDeliveryFailure(error) {
@@ -4693,11 +4705,21 @@ private struct SavedVoiceTextKey: Hashable {
     rebased[0].comparisonSource = compared
     return rebased
   }
-  private func checkChatRequest(owner: WorkspaceIdentity, generation stamp: UUID) throws {
+  private struct LocalQuoteReview: Error { let message: QueuedMessage }
+  private func confirmedChatSources(_ item: QueuedMessage) throws -> [SourceReference] {
+    guard item.sources.contains(where: { $0.localOperation != nil || $0.version <= 0 }) else { return item.sources }
+    let exact = item.sources.compactMap { confirmedReference($0) }
+    guard exact.count == item.sources.count, !item.requestAI || aiProcessingAllowed,
+      !exact.contains(where: { recordTrashTombstones.contains($0.recordID) })
+    else { throw LocalQuoteReview(message: item) }
+    return exact
+  }
+  private func checkChatRequest(_ item: QueuedMessage, owner: WorkspaceIdentity, generation stamp: UUID) throws {
     guard !recordingOnly, stamp == generation, hasCurrentConversationOwner(owner), deliveryPass?.stopped == false else {
       throw CancellationError()
     }
     try Task.checkCancellation()
+    _ = try confirmedChatSources(item)
   }
   private func deliverMessage(_ queued: QueuedMessage, client: ServiceClient, generation stamp: UUID) async throws {
     var item = queued
@@ -4705,14 +4727,9 @@ private struct SavedVoiceTextKey: Hashable {
     // Resolve every dependency before uploading even the first attachment.
     // An absent receipt (discard, conflict or missing history) keeps the
     // question private and recoverable instead of targeting the latest note.
-    if item.sources.contains(where: { $0.localOperation != nil || $0.version <= 0 }) {
-      let exact = item.sources.compactMap { confirmedReference($0) }
-      guard item.wireBody == nil, exact.count == item.sources.count else {
-        try await retainMessageForReview(item, owner: owner, generation: stamp)
-        throw WorkspaceError.server("This local version can’t be confirmed. Remove the quote and choose the note again.")
-      }
-      item.sources = exact
-    }
+    // Keep local identities through every checkpoint, including retries of
+    // a frozen request. Convert only the copy used to construct the wire body.
+    _ = try confirmedChatSources(item)
     if let text = item.messageOnlyText {
       guard item.text.isEmpty, item.wireBody == nil, item.requestAI, item.agentID == "tormie",
         let conversationID = item.conversationID, conversationID == state?.sharedConversationID,
@@ -4770,7 +4787,7 @@ private struct SavedVoiceTextKey: Hashable {
       if media.asset == nil {
         messageDeliveryStages[item.id] = .uploading
         let bytes = try await chatFiles.bytes(media, owner: owner)
-        try checkChatRequest(owner: owner, generation: stamp)
+        try checkChatRequest(item, owner: owner, generation: stamp)
         media.asset = try await client.upload(data: bytes, filename: media.filename, contentType: media.mime, sha256: media.sha256, id: media.id)
         guard stamp == generation else { return }
         item.attachments![index] = media
@@ -4779,7 +4796,7 @@ private struct SavedVoiceTextKey: Hashable {
       if media.kind == "image", media.viewingMime != nil, media.visionAsset == nil {
         messageDeliveryStages[item.id] = .uploading
         let bytes = try await chatFiles.viewingBytes(media, owner: owner)
-        try checkChatRequest(owner: owner, generation: stamp)
+        try checkChatRequest(item, owner: owner, generation: stamp)
         media.visionAsset = try await client.upload(data: bytes,
           filename: media.id.uuidString.lowercased() + "-view." + (media.viewingMime == "image/png" ? "png" : "jpg"),
           contentType: media.viewingMime!, sha256: media.viewingSHA!, id: media.id)
@@ -4794,7 +4811,7 @@ private struct SavedVoiceTextKey: Hashable {
         }
         if media.transcribeOnSend == true, media.recordBody == nil, config?.capabilities.voiceJobs != true {
           messageDeliveryStages[item.id] = .transcribing
-          try checkChatRequest(owner: owner, generation: stamp)
+          try checkChatRequest(item, owner: owner, generation: stamp)
           media = try await prepareVoiceTranscript(media, client: client)
           guard stamp == generation, state?.identity == owner else { return }
           item.attachments![index] = media
@@ -4807,7 +4824,7 @@ private struct SavedVoiceTextKey: Hashable {
           item.attachments![index] = media; try await checkpointChatMessage(item)
         }
         try await checkpointChatMessage(item)
-        try checkChatRequest(owner: owner, generation: stamp)
+        try checkChatRequest(item, owner: owner, generation: stamp)
         let original: RecordResponse
         do {
           original = try await client.create(capture, frozenBody: media.recordBody)
@@ -4836,7 +4853,7 @@ private struct SavedVoiceTextKey: Hashable {
         messageDeliveryStages[item.id] = .transcribing
         let result: VoiceJobResponse
         do {
-          try checkChatRequest(owner: owner, generation: stamp)
+          try checkChatRequest(item, owner: owner, generation: stamp)
           if media.voiceJobID == nil {
             result = try await client.requestTranscription(recordID: source.recordID,
               expectedVersion: media.voiceJobExpectedVersion!, assetID: media.voiceJobAssetID, id: media.id,
@@ -4893,7 +4910,7 @@ private struct SavedVoiceTextKey: Hashable {
         item.attachments![index] = media; try await checkpointChatMessage(item)
       }
     }
-    let sources = item.sources + (item.attachments ?? []).compactMap(\.source)
+    let sources = try confirmedChatSources(item) + (item.attachments ?? []).compactMap(\.source)
     if item.wireBody == nil, item.messageOnlyText == nil {
       // Failed ASR never pretends that a model heard an empty original.
       if item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, item.sources.isEmpty, item.analyzeImages != true,
@@ -4911,7 +4928,7 @@ private struct SavedVoiceTextKey: Hashable {
     let firstMessageOnlyAttempt = item.messageOnlyText != nil && item.messageOnlyDeliveryAttempted != true
     if firstMessageOnlyAttempt { item.messageOnlyDeliveryAttempted = true }
     try await checkpointChatMessage(item)
-    try checkChatRequest(owner: owner, generation: stamp)
+    try checkChatRequest(item, owner: owner, generation: stamp)
     messageDeliveryStages[item.id] = .sending
     let response: SendResponse
     if let text = item.messageOnlyText {
@@ -5909,9 +5926,11 @@ private struct SavedVoiceTextKey: Hashable {
       !pending.contains(where: { $0.recordID == source.recordID }) else { return nil }
     return state?.confirmedQuote(source)
   }
-  private func canQueueQuote(_ source: SourceReference) -> Bool {
+  func canQueueQuote(_ source: SourceReference) -> Bool {
+    guard !recordTrashTombstones.contains(source.recordID) else { return false }
     guard let operation = source.localOperation else { return source.version > 0 }
     guard source.version == 0, !recordTrashTombstones.contains(source.recordID) else { return false }
+    if pending.contains(where: { $0.recordID == source.recordID && $0.syncBlocked == true }) { return false }
     if state?.confirmedQuote(source) != nil { return true }
     guard let capture = pending.first(where: { $0.recordID == source.recordID }),
       capture.syncBlocked != true, capture.originalUnavailable != true else { return false }
@@ -5921,6 +5940,37 @@ private struct SavedVoiceTextKey: Hashable {
     return capture.textRevisions?.contains {
       $0.id == operation && $0.text.utf8.elementsEqual(source.quote.utf8)
     } == true
+  }
+  func changeRecoveredQuote(_ source: SourceReference, in draft: QueuedMessage,
+    to replacement: ServiceRecord?, epoch: UUID) async throws {
+    guard epoch == connectionOwnerEpoch, source.localOperation != nil,
+      let saved = conversationUnsentMessageDrafts.first(where: { $0.id == draft.id }),
+      saved.sources == draft.sources, saved.noteEditTarget == nil, saved.messageOnlyText == nil,
+      saved.wireBody == nil, saved.noteResearch != true, !committingMessages.contains(saved.id),
+      let index = state?.messageDrafts?.firstIndex(where: { $0.id == saved.id }),
+      let position = saved.sources.firstIndex(of: source) else { throw CancellationError() }
+    var next = saved.sources
+    if let record = replacement {
+      guard record.version > 0, !recordTrashTombstones.contains(record.id),
+        !pending.contains(where: { $0.recordID == record.id }),
+        !next.contains(where: { $0.citationKey == record.reference.citationKey }) else {
+        throw WorkspaceError.server("This version changed. Open the note to quote it again.")
+      }
+      next[position] = record.reference
+    } else { next.remove(at: position) }
+    committingMessages.insert(saved.id)
+    defer { if generation == epoch { committingMessages.remove(saved.id) } }
+    state?.messageDrafts?[index].sources = next
+    if next.isEmpty { state?.messageDrafts?[index].referenceDay = nil }
+    do { try await persist() }
+    catch {
+      if generation == epoch, let i = state?.messageDrafts?.firstIndex(where: { $0.id == saved.id }),
+        state?.messageDrafts?[i].sources == next {
+        state?.messageDrafts?[i].sources = saved.sources
+        state?.messageDrafts?[i].referenceDay = saved.referenceDay
+      }
+      throw error
+    }
   }
   func localQuote(for capture: QueuedCapture) -> SourceReference? {
     guard hasCurrentComposer, !savingMessage, noteEditTarget == nil, !selectingMessages,
@@ -7517,6 +7567,7 @@ private struct SavedVoiceTextKey: Hashable {
         }
         workspace.records = prepared.records
         if !deleting.isEmpty {
+          workspace.noteQuoteReceipts?.removeAll { deleting.contains($0.recordID) }
           workspace.recordSearchHistory?.openedIDs.removeAll { deleting.contains($0) }
           for index in workspace.pending.items.indices {
             let item = workspace.pending.items[index]

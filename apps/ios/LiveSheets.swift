@@ -1687,7 +1687,7 @@ struct LiveSourceSheet: View {
   @State private var draftError: String?
   @State private var loading = true
   @State private var showCurrent = false
-  private var unavailable: Bool { store.searchDeletedRecordIDs.contains(source.recordID) }
+  private var unavailable: Bool { !store.canQueueQuote(source) }
   private var currentOriginal: ServiceRecord? {
     !unavailable && originalOwner == store.identity ? original : nil
   }

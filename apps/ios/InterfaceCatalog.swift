@@ -650,6 +650,9 @@ enum InterfaceMessage: CaseIterable {
   case iosInsight
   case iosDiscussNote
   case iosReference
+  case iosReferenceLocalReview
+  case iosReferenceLocalReplace
+  case iosReferenceLocalUnavailable
   case iosReferenceLocal
   case iosReferenceLocalDraft
   case iosReferenceLocalWaiting
@@ -6479,6 +6482,9 @@ enum InterfaceMessage: CaseIterable {
     case .iosInsight: return ["Insight","洞察","洞察","インサイト"]
     case .iosDiscussNote: return ["Discuss this note","讨论这条笔记","討論這則筆記","このノートについて話す"]
     case .iosReference: return ["Reference","引用","引用","引用"]
+    case .iosReferenceLocalReview: return ["Review this question in Unsent captures before sending.","这条提问已放回“未发送”，请确认后再发送。","這個問題已放回「未傳送」，請確認後再傳送。","この質問を「未送信」で確認してから送信してください。"]
+    case .iosReferenceLocalReplace: return ["Choose another note","重新选择笔记","重新選擇筆記","ノートを選び直す"]
+    case .iosReferenceLocalUnavailable: return ["This version couldn’t sync. Your question is still here.","这版笔记未能同步，提问还在这里。","這版筆記未能同步，問題還在這裡。","この版を同期できませんでした。質問はここに保存されています。"]
     case .iosReferenceLocal: return ["Quote in Chat","引用到对话","引用到對話","チャットに引用"]
     case .iosReferenceLocalDraft: return ["On this device · Not sent","仅在本机 · 未发送","僅在本機 · 未傳送","この端末のみ・未送信"]
     case .iosReferenceLocalWaiting: return ["Waiting for this version to sync","等待这版笔记同步","等待這版筆記同步","この版の同期を待っています"]

@@ -508,6 +508,17 @@ extension WorkspaceDisk {
     check(revisions?.record.version == 3 && revisions?.record.text == "Synthetic offline edit final revision"
       && revisions?.versions?.map(\.text) == [original.text, "Synthetic offline edit first revision", "Synthetic offline edit final revision"],
       "PRODUCT-01 an independent record read sees one ID with the original and both revisions")
+    if let firstQuote {
+      _ = try await control("withdraw-record/" + firstQuote.recordID)
+      _ = try? await reopenedEditing.readRecordForDisplay(firstQuote.recordID, epoch: reopenedEditing.connectionOwnerEpoch)
+      check(!reopenedEditing.canQueueQuote(firstQuote), "G-02 withdrawal hides the local quote")
+      let cold = makeStore("offline-edit", disk: WorkspaceDisk(cache: editCache))
+      cold.state = try await WorkspaceDisk(cache: editCache).load(identity: owner)
+      check(cold.confirmedReference(firstQuote) == nil && !cold.canQueueQuote(firstQuote),
+        "G-02 withdrawal removes prior receipts even after the view tombstone is gone")
+      _ = try await control("restore-record/" + firstQuote.recordID)
+      cold.pause()
+    }
     reopenedEditing.pause()
 
     let synced = makeStore("synced-offline-edit")
@@ -965,6 +976,48 @@ extension WorkspaceDisk {
       mixed.pause()
     }
     try await checkRecordIDSpelling()
+    @MainActor func checkBlockedQuote() async throws {
+      let disk = WorkspaceCache(root: root.appendingPathComponent("quote-recovery"))
+      let phone = makeStore("quote-recovery", disk: WorkspaceDisk(cache: disk),
+        files: ChatMediaStore(root: root.appendingPathComponent("quote-recovery-files")))
+      let original = try await peer.create(QueuedCapture(text: "Synthetic base for a question",
+        createdAt: "2026-11-18T00:00:00Z", kind: "text", askFeedback: false, route: .records)).record
+      phone.state?.records = [original]
+      phone.syncing = true
+      check(await phone.edit(record: original, text: "Synthetic local for a question"), "G-02 buffer local version B")
+      guard let capture = phone.pending.first, let quote = phone.localQuote(for: capture) else {
+        check(false, "G-02 missing local quote for recovery"); return
+      }
+      phone.selectLocalQuote(quote, epoch: phone.connectionOwnerEpoch)
+      let question = "Synthetic question on conflicting B"
+      phone.messageDraft = question
+      await phone.sendMessage(deliveryInBackground: true)
+      let later = "Synthetic unrelated question after conflict"
+      phone.messageDraft = later
+      await phone.sendMessage(deliveryInBackground: true)
+      _ = try await peer.edit(original, text: "Synthetic remote instead of B")
+      await Task.yield()
+      phone.syncing = false
+      await phone.flush()
+      check(try await eventually {
+        phone.pendingMessages.isEmpty && phone.messages.contains { $0.text == later }
+      }, "G-07 a blocked local dependency cannot strand later questions")
+      let attempts = try await control("status")["attempts"] as? [String] ?? []
+      check(!attempts.contains(question) && attempts.contains(later), "G-02 no stale quote reached the service")
+      guard let saved = phone.conversationUnsentMessageDrafts.first, let epoch = phone.connectionOwnerEpoch else {
+        check(false, "G-02 retain the unsent question"); return
+      }
+      check(saved.text == question && saved.sources == [quote] && saved.wireBody == nil,
+        "G-02 unresolved source remains editable with its exact question")
+      let alternative = try await peer.create(QueuedCapture(text: "Synthetic selected replacement",
+        createdAt: "2026-11-18T00:00:00Z", kind: "text", askFeedback: false, route: .records)).record
+      try await phone.changeRecoveredQuote(quote, in: saved, to: alternative, epoch: epoch)
+      let recovered = try await WorkspaceDisk(cache: disk).load(identity: owner)?.messageDrafts?.first
+      check(recovered?.sources == [alternative.reference] && recovered?.text == question &&
+        phone.pendingMessages.isEmpty, "G-02 replacing the source does not send a message")
+      phone.pause()
+    }
+    try await checkBlockedQuote()
     @MainActor func checkComparedVoiceCaption() async throws {
       let name = "compared-voice-caption"
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))

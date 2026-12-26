@@ -2591,7 +2591,8 @@ struct LiveConversation: View {
     let resolved = store.confirmedReference(ref) ?? ref
     let title = resolved.localOperation == nil ? language.text(.iosLiveOpenPendingSource)
       .replacingOccurrences(of: "{version}", with: String(resolved.version)) : language.text(.iosReferenceLocalWaiting)
-    let label = title + " " + ref.quote
+    let available = store.canQueueQuote(ref)
+    let label = available ? title + " " + ref.quote : language.text(.iosSearchNoteUnavailable)
     return Button {
       beforeOriginalPresentation()
       source = SourcePresentation(reference: resolved, originID: originID)
@@ -2601,6 +2602,7 @@ struct LiveConversation: View {
     }
     .buttonStyle(TormiePressStyle())
     .matchedTransitionSource(id: originID, in: sourceZoom)
+    .disabled(!available)
     .accessibilityLabel(label)
   }
   private func conversationList(_ proxy: ScrollViewProxy, displayRows: [ChatTimelineRow], replyOwner: WorkspaceIdentity?, timeGroups: [String: Date]) -> some View {
@@ -2968,7 +2970,8 @@ struct ReferencePreviewContent: View {
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
   private var referenceWords: some View {
-    Text(reference.quote.isEmpty ? (assets.first?.filename ?? language.text(.chatOriginalAttachment)) : reference.quote)
+    Text(!store.canQueueQuote(reference) ? language.text(.iosSearchNoteUnavailable)
+      : reference.quote.isEmpty ? (assets.first?.filename ?? language.text(.chatOriginalAttachment)) : reference.quote)
       .font(.footnote).lineSpacing(3).lineLimit(compact ? 2 : 3)
       .foregroundStyle(liveInk).frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -3371,6 +3374,7 @@ extension InterfaceLanguage {
   case "Saved and synced.": return text(.iosSystemNoticeSynced)
   case "This note is no longer available.": return text(.iosPlacesNoteGone)
   case "This version changed. Open the note to quote it again.": return text(.iosReferenceLocalChanged)
+  case "Review this question in Unsent captures before sending.": return text(.iosReferenceLocalReview)
   case "This local version can’t be confirmed. Remove the quote and choose the note again.": return text(.iosReferenceLocalMissing)
   case "Saved on this device. Waiting to sync.": return text(.iosSystemNoticeWaiting)
   case "This device could not save the record. Keep your draft and try again.": return text(.iosErrStorage)

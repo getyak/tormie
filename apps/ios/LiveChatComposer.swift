@@ -383,7 +383,8 @@ struct LiveMessageComposer: View {
       ? language.text(store.noteEditTarget?.matches(reference) == true ? .iosReferenceEdit : .iosReferenceOpen)
         .replacingOccurrences(of: "{version}", with: String(resolved.version))
       : language.text(.iosReferenceLocalDraft)
-    let preview = reference.quote.isEmpty
+    let available = store.canQueueQuote(reference)
+    let preview = !available ? language.text(.iosSearchNoteUnavailable) : reference.quote.isEmpty
       ? (store.referenceAssets(for: reference).first?.filename ?? language.text(.chatOriginalAttachment))
       : String(reference.quote.prefix(100))
     return HStack(alignment: .center, spacing: 4) {
@@ -397,7 +398,8 @@ struct LiveMessageComposer: View {
       }
       .buttonStyle(.plain)
       .matchedTransitionSource(id: "draft:" + reference.citationKey, in: sourceZoom)
-      .accessibilityLabel(action)
+      .disabled(!available)
+      .accessibilityLabel(available ? action : language.text(.iosSearchNoteUnavailable))
       .accessibilityValue(preview)
       Button { store.removeReference(reference) } label: { icon("xmark", size: 44) }
         .buttonStyle(.plain).accessibilityLabel(language.text(.iosReferenceRemove))

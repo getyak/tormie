@@ -76,13 +76,19 @@ struct CaptureDraftEditor: View {
   @State private var sending = false
   @State private var error: String?
   @State private var noteEditSource: SourceReference?
+  @State private var replacingQuote: SourceReference?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var checkingNoteVersion = false
   private let noteEditEpoch: UUID?
   @Environment(\.dismiss) private var dismiss
   @Environment(\.interfaceLanguage) private var language
   private var sendDisabledReason: String? {
     guard case .message(let message) = selection else { return nil }
-    return store.messageRecoveryDisabledReason(message, text: text)
+    guard let draft = store.conversationUnsentMessageDrafts.first(where: { $0.id == message.id }),
+      noteEditEpoch == store.connectionOwnerEpoch else { return language.text(.iosSearchNoteUnavailable) }
+    if draft.sources.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      draft.attachments?.isEmpty != false { return language.text(.iosDraftCapture) }
+    return store.messageRecoveryDisabledReason(draft, text: text).map { language.workspaceMessageText($0) }
   }
   private var sendTitle: String {
     if case .message(let message) = selection, message.messageOnlyText != nil { return language.text(.chatOnly) }
@@ -120,8 +126,9 @@ struct CaptureDraftEditor: View {
               if draft.noteEditTargetChanged == true, let epoch = noteEditEpoch, epoch == store.connectionOwnerEpoch {
                 noteEditRecovery(draft, epoch: epoch)
               }
-            } else if !message.sources.isEmpty {
-              Text(language.text(.iosDraftReferencesKept)).font(.footnote).foregroundStyle(.secondary)
+            } else if let draft = store.conversationUnsentMessageDrafts.first(where: { $0.id == message.id }),
+              !draft.sources.isEmpty {
+              recoveryQuotes(draft)
             }
           }
           TextEditor(text: $text).font(.body).frame(minHeight: 160).scrollContentBackground(.hidden)
@@ -154,7 +161,63 @@ struct CaptureDraftEditor: View {
         if capture.kind == "video", let file { player = AVPlayer(url: file) }
       }
     }.onChange(of: text) { _, value in store.updateUnsentCapture(selection.id, text: value) }
+      .onChange(of: store.connectionOwnerEpoch) { dismiss() }
+      .sheet(item: $replacingQuote) { source in
+        LiveSearch(store: store, epoch: noteEditEpoch, destination: .choose { replacement in
+          replacingQuote = nil
+          if case .message(let message) = selection,
+            let draft = store.conversationUnsentMessageDrafts.first(where: { $0.id == message.id }) {
+            updateQuote(source, in: draft, to: replacement)
+          }
+        })
+      }
       .onDisappear { player?.pause(); store.updateUnsentCapture(selection.id, text: text, immediate: true) }.interactiveDismissDisabled(sending)
+  }
+
+  @ViewBuilder private func recoveryQuotes(_ draft: QueuedMessage) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      ForEach(draft.sources, id: \.citationKey) { source in
+        if source.localOperation != nil {
+          VStack(alignment: .leading, spacing: 6) {
+            if store.canQueueQuote(source) {
+              Text(source.quote).lineLimit(3).font(.subheadline)
+            } else {
+              Label(language.text(.iosReferenceLocalUnavailable), systemImage: "quote.bubble")
+                .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            ViewThatFits(in: .horizontal) {
+              HStack { quoteActions(source, draft: draft) }.fixedSize(horizontal: true, vertical: false)
+              VStack(alignment: .leading) { quoteActions(source, draft: draft) }
+            }.font(.subheadline)
+          }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
+            .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
+        } else if store.canQueueQuote(source) {
+          Text(source.quote.isEmpty ? language.text(.iosDraftReferencesKept) : source.quote)
+            .font(.footnote).lineLimit(3).foregroundStyle(.secondary)
+        }
+      }
+    }.animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: draft.sources.map(\.citationKey))
+  }
+
+  @ViewBuilder private func quoteActions(_ source: SourceReference, draft: QueuedMessage) -> some View {
+    Button { replacingQuote = source } label: {
+      Text(language.text(.iosReferenceLocalReplace)).frame(minHeight: 44)
+    }.accessibilityIdentifier("draft-replace-quote")
+    Button { updateQuote(source, in: draft, to: nil) } label: {
+      Text(language.text(.iosReferenceRemove)).frame(minHeight: 44)
+    }.accessibilityIdentifier("draft-remove-quote")
+  }
+
+  private func updateQuote(_ source: SourceReference, in draft: QueuedMessage, to record: ServiceRecord?) {
+    guard !sending, let epoch = noteEditEpoch, epoch == store.connectionOwnerEpoch else { return }
+    sending = true
+    Task {
+      defer { sending = false }
+      do {
+        try await store.changeRecoveredQuote(source, in: draft, to: record, epoch: epoch)
+        error = nil
+      } catch { self.error = language.workspaceMessageText(error.localizedDescription) }
+    }
   }
 
   @ViewBuilder private func noteEditRecovery(_ draft: QueuedMessage, epoch: UUID) -> some View {

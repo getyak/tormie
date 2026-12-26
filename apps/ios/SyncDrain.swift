@@ -71,11 +71,18 @@ enum DeliveryLane: Hashable {
   static func canSend(_ message: QueuedMessage, now: Date, committing: Set<UUID>,
     pending: [QueuedCapture], awaitingReceipt: Set<UUID>) -> Bool {
     guard !committing.contains(message.id), message.notBefore.map({ $0 <= now }) ?? true else { return false }
-    let dependencies = message.sources.map(\.recordID) + [message.noteEditTarget?.recordID].compactMap { $0 }
-    return !dependencies.contains { key in
+    func waiting(_ key: String, local: Bool) -> Bool {
       guard let id = UUID(uuidString: key) else { return false }
-      return awaitingReceipt.contains(id) || pending.contains { $0.id == id }
+      if awaitingReceipt.contains(id) { return true }
+      return pending.contains {
+        guard $0.recordID == key || $0.id == id else { return false }
+        // A terminally blocked local dependency must enter recovery. It
+        // cannot be delivered or hold every later message indefinitely.
+        return awaitingReceipt.contains($0.id) || !local || $0.syncBlocked != true
+      }
     }
+    if let target = message.noteEditTarget, waiting(target.recordID, local: false) { return false }
+    return !message.sources.contains { waiting($0.recordID, local: $0.localOperation != nil) }
   }
 }
 
