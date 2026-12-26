@@ -38,7 +38,7 @@ extension WorkspaceDisk {
     let other = try await files.stage(url, owner: owner, mime: "audio/mp4", createdAt: stamp, timezone: "UTC")
     let second = QueuedCapture(text: "Synthetic other audio", createdAt: stamp, kind: "audio", localMedia: other)
     let writing = QueuedCapture(text: "Synthetic independent note", createdAt: stamp)
-    @MainActor func fixture(_ name: String, _ rows: [QueuedCapture]) throws -> WorkspaceStore {
+    @MainActor func fixture(_ name: String, _ rows: [QueuedCapture], offline: Bool = true) throws -> WorkspaceStore {
       let cache = WorkspaceCache(root: root.appendingPathComponent("background-" + name))
       let state = CachedWorkspace(identity: owner, pending: CaptureOutbox(items: rows))
       try cache.save(state)
@@ -47,7 +47,7 @@ extension WorkspaceDisk {
       store.session = session
       store.aiAfterCapture = false
       store.state = state
-      store.networkPathChanged(available: false, epoch: store.writingSessionID)
+      if offline { store.networkPathChanged(available: false, epoch: store.writingSessionID) }
       return store
     }
     var released = 0
@@ -56,9 +56,9 @@ extension WorkspaceDisk {
     held.syncBlocked = true
     var backoff = note
     backoff.retryAfter = Date().addingTimeInterval(120)
-    let cooling = try fixture("cooldown", [second, backoff])
-    check(!cooling.canRetryCapture(second) && cooling.captureWaitReason(second) == .rateLimited &&
-      cooling.beginRecordingWindow(release: {}) == nil,
+    let cooling = try fixture("cooldown", [second, backoff], offline: false)
+    let cooldownWindow = cooling.beginRecordingWindow(release: {})
+    check(!cooling.canRetryCapture(second) && cooling.captureWaitReason(second) == .rateLimited && cooldownWindow == nil,
       "L-07 a delayed fresh turn blocks misleading retries and background grants for the earlier recording")
     for (index, row) in [held, backoff, writing].enumerated() {
       let phone = try fixture("excluded-\(index)", [row])
