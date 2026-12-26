@@ -148,6 +148,7 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var voiceResultRead: Task<Void, Never>?
   @ObservationIgnored private var voiceResultReadID: UUID?
   @ObservationIgnored private var nextVoiceRead: [String: ContinuousClock.Instant] = [:]
+  @ObservationIgnored private var voiceReadBackoff: [String: (job: String, until: Date)] = [:]
   @ObservationIgnored private var reconnectDuringVoiceRead = false
   private var pendingVoiceFeedback: [QueuedVoiceFeedback] = []
   private var recordFeedbackQueue: [String: QueuedRecordFeedback] = [:]
@@ -935,6 +936,7 @@ private struct SavedVoiceTextKey: Hashable {
       }
       let active = Set(activeVoiceJobs.map(\.recordID))
       nextVoiceRead = nextVoiceRead.filter { active.contains($0.key) }
+      voiceReadBackoff = voiceReadBackoff.filter { active.contains($0.key) }
     }
     if pendingVoiceTranscriptions != (next?.pendingTranscriptions ?? []) { pendingVoiceTranscriptions = next?.pendingTranscriptions ?? [] }
     if pendingVoiceFeedback != next?.pendingVoiceFeedback ?? [] { pendingVoiceFeedback = next?.pendingVoiceFeedback ?? [] }
@@ -1798,6 +1800,7 @@ private struct SavedVoiceTextKey: Hashable {
   /// and retire request state in one actor turn before touching disk or network.
   private func retireWorkspace(openingAnotherSession: Bool) -> UUID {
     generation = UUID()
+    voiceReadBackoff.removeAll()
     activation = openingAnotherSession ? generation : nil
     storageRecoveryRequired = false
     openingConversationDraft = openingAnotherSession
@@ -3183,7 +3186,10 @@ private struct SavedVoiceTextKey: Hashable {
         case .voice:
           try await flushVoiceAdmissions(client: client, generation: stamp)
           guard stamp == generation, !Task.isCancelled else { return }
+          let wasDrained = recoveryHead(.voice) == nil
           await flushVoiceFeedback(client: client, generation: stamp)
+          // An explicit request or new upload can join during feedback.
+          if wasDrained, recoveryHead(.voice) != nil { continue }
         case .feedback:
           await flushRecordFeedback(client: client, generation: stamp)
         case .text, .media:
@@ -3945,11 +3951,14 @@ private struct SavedVoiceTextKey: Hashable {
     guard config?.capabilities.voiceJobs == true else {
       throw WorkspaceError.server("Audio saved. Its shared transcription request is waiting for the service.")
     }
-    for obligation in state?.pendingTranscriptions ?? [] where obligation.blocked != true {
-      guard generation == stamp, state?.identity == owner else { throw CancellationError() }
+    while let obligation = state?.pendingTranscriptions?.first(where: { $0.blocked != true }) {
+      guard generation == stamp, state?.identity == owner, !Task.isCancelled,
+        deliveryPass?.stopped != true else { throw CancellationError() }
       if let deadline = obligation.retryAfter, deadline > Date() { return }
       // Reaffirm durability even after a previous failed checkpoint.
       try await persist()
+      guard generation == stamp, state?.identity == owner, !Task.isCancelled,
+        deliveryPass?.stopped != true else { throw CancellationError() }
       do {
         let response = try await client.requestTranscription(recordID: obligation.recordID,
           expectedVersion: obligation.expectedVersion, assetID: obligation.assetID, id: obligation.id)
@@ -4072,10 +4081,13 @@ private struct SavedVoiceTextKey: Hashable {
         // This is the same primary audio rendered by LiveRecordRow's waveform.
         let selected = record.assets?.first { $0.mimeType?.lowercased().hasPrefix("audio/") == true }
         guard let selected else { throw WorkspaceError.invalidResponse }
-        enqueueVoiceAdmission(record, assetID: selected.id, id: requestID)
+        enqueueVoiceAdmission(record, assetID: selected.id, id: stableID)
+        // Manual and automatic work share one writer. Join without inheriting
+        // cancellation from an inspector that the user has already dismissed.
+        let writer = deliveryPass?.voiceWork ?? startDelivery(only: .voice).first
         try await persist()
         guard generation == stamp, state?.identity == owner else { return false }
-        try await flushVoiceAdmissions(client: client, generation: stamp)
+        await writer?.value
         guard generation == stamp, state?.identity == owner else { return false }
         savedVoiceTextStates.removeValue(forKey: key); savedVoiceRequestIDs.removeValue(forKey: key)
         return state?.pendingTranscriptions?.contains(where: { $0.recordID == record.id && $0.expectedVersion == record.version }) != true
@@ -4994,7 +5006,8 @@ private struct SavedVoiceTextKey: Hashable {
     }
     let now = ContinuousClock.now
     let due = activeVoiceJobs.filter { job in
-      reconnected || nextVoiceRead[job.recordID].map { $0 <= now } ?? true
+      if let wait = voiceReadBackoff[job.recordID], wait.job == job.id, wait.until > Date() { return false }
+      return reconnected || nextVoiceRead[job.recordID].map { $0 <= now } ?? true
     }.sorted { lhs, rhs in
       (nextVoiceRead[lhs.recordID] ?? now) < (nextVoiceRead[rhs.recordID] ?? now)
     }.prefix(3)
@@ -5039,7 +5052,14 @@ private struct SavedVoiceTextKey: Hashable {
         } catch {
           // A missed read leaves the existing card and its job untouched.
           // Authentication and feed errors are handled by normal sync.
-          if let request = error as? ServiceRequestError, [401, 429].contains(request.status) { return }
+          guard generation == stamp, voiceResultReadID == readID, !Task.isCancelled else { return }
+          if let request = error as? ServiceRequestError {
+            if let deadline = request.retryAfter {
+              voiceReadBackoff[job.recordID] = (job.id, deadline)
+              return
+            }
+            if [401, 429].contains(request.status) { return }
+          }
         }
       }
     }
