@@ -21,6 +21,18 @@ for value in records.values(): value['tags'] = ['synthetic/trash']
 deleted = {'synthetic-expired': '2026-11-01T00:00:00.000Z'}
 receipts, restored, delete_keys, restore_keys, stale_delete_keys = {}, {}, [], [], []
 sync_requests = {}
+histories = {}
+word_receipts = {}
+voice_id = '6acb2936-01af-4d7c-af99-a38c724cf9fe'
+
+def word_history(record_id):
+    def snapshot(version, caption, speech):
+        transcript = dict(derived=True, original_asset_id=voice_id, provider='whisper', text=speech)
+        return dict(id=record_id, kind='audio', version=version, text=caption, captured_at='2026-11-10T15:00:00.000Z',
+                    updated_at='2026-11-10T15:0%d:00.000Z' % version,
+                    assets=[dict(id=voice_id, mime_type='audio/mp4'),dict(id='synthetic-photo', mime_type='image/jpeg')],
+                    meta=dict(text_layer='original_text', transcript=transcript))
+    return [snapshot(1,'Earlier words\n港口 ','Gate 12'),snapshot(2,'Current words','Gate 10')]
 audit = dict(delete_retry_stable='false', restore_retry_stable='false', delete_cycle_new='false', expected_cycle_exact='false')
 
 class Handler(BaseHTTPRequestHandler):
@@ -37,7 +49,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path.endswith('/config'):
-            self.answer(200, {'auth': {'mode': 'email', 'providers': {}}, 'capabilities': {'ai': False, 'voice': False, 'sync': True, 'record_trash': True}})
+            self.answer(200, {'auth': {'mode': 'email', 'providers': {}}, 'capabilities': {'ai': False, 'voice': False, 'sync': True, 'record_trash': True, 'record_layer_restoration': True}})
         elif path.endswith('/records'):
             if parse_qs(urlparse(self.path).query).get('cursor') == ['stale']:
                 return self.answer(200, {'records': [records['synthetic-a']], 'next_cursor': None, 'total': 3})
@@ -149,6 +161,9 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(200, {'ok': True})
         elif '/records/' in path:
             record_id = path.rsplit('/', 1)[-1]
+            if record_id.startswith('synthetic-history-'):
+                history = histories.setdefault(record_id,word_history(record_id))
+                return self.answer(200,dict(record=history[-1],versions=history))
             if record_id == 'synthetic-deferred-proxy': return self.answer(404, {})
             if record_id.startswith('synthetic-deferred-') and record_id not in records:
                 item = dict(id=record_id, text='Synthetic original', kind='text', captured_at='2026-11-11T00:00:00Z',
@@ -264,6 +279,37 @@ class Handler(BaseHTTPRequestHandler):
         key = self.headers.get('Idempotency-Key', '')
         cycle = body.get('expected_deleted_at')
         if not key or not self.headers.get('X-Tormie-User-ID'): return self.failure(409, 'missing_owner')
+        if record_id.startswith('synthetic-history-'):
+            layer = urlparse(self.path).path.split('/')[-1].split('-')[0]
+            history = histories[record_id]
+            if key in word_receipts:
+                previous, response = word_receipts[key]
+                if previous != body: return self.failure(409,'retry_changed')
+                return self.answer(200, response)
+            source, current = history[0],history[-1]
+            expected = {'expected_version':current['version'],'expected_updated_at':current['updated_at'],
+                        'restore_'+layer+'_from_version':1}
+            if layer == 'transcript': expected['original_asset_id'] = voice_id
+            if expected != body: return self.failure(409,'version_conflict')
+            if record_id == 'synthetic-history-changed':
+                history.append(dict(current,version=3,text='Other device',updated_at='2026-11-10T15:03:20.000Z'))
+                return self.failure(409,'version_conflict')
+            version = current['version'] + 1
+            restored = dict(current,version=version,updated_at='2026-11-10T15:0%d:00.000Z' % version,meta=dict(current['meta']))
+            marker = dict(from_version=1,to_version=version)
+            if layer == 'transcript':
+                marker['original_asset_id'] = voice_id
+                restored['meta']['transcript'] = source['meta']['transcript']
+            else: restored['text'] = source['text']
+            restored['meta'][layer+'_restoration'] = marker
+            if record_id == 'synthetic-history-forged':
+                marker['from_version'] = 0
+                return self.answer(200,dict(record=restored))
+            history.append(restored)
+            response = dict(record=restored)
+            word_receipts[key] = body,response
+            if record_id == 'synthetic-history-lost' and version == 3: return self.failure(503,'lost_receipt')
+            return self.answer(200,response)
         if record_id == 'synthetic-b':
             (root / 'restore-started').write_text('ready')
             deadline = time.monotonic() + 15

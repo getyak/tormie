@@ -388,6 +388,7 @@ private struct SavedVoiceTextKey: Hashable {
   private(set) var recordTrashError: String?
   private(set) var recordTrashNotice: RecordTrashNotice?
   private(set) var recordTrashBusy: Set<String> = []
+  @ObservationIgnored private var restoringWords: Set<String> = []
   @ObservationIgnored private var trashLoadID: UUID?
   @ObservationIgnored private var recordTrashMutation = UUID()
   private var recordTrashTombstones: Set<String> = []
@@ -5162,6 +5163,7 @@ private struct SavedVoiceTextKey: Hashable {
     invalidateTrashLoad()
     trashRecords = []; nextTrashCursor = nil; hasLoadedRecordTrash = false
     recordTrashError = nil; recordTrashNotice = nil; recordTrashBusy = []
+    restoringWords.removeAll()
     recordDeleteKeys = [:]; recordRestoreKeys = [:]; recordTrashTombstones = []; recordTrashMutation = UUID()
   }
   private func invalidateTrashLoad(reload: Bool = false) {
@@ -5254,7 +5256,7 @@ private struct SavedVoiceTextKey: Hashable {
   func expireDeferredTrashNotice(_ id: UUID) {
     if deferredTrashNotice == id { deferredTrashNotice = nil }
   }
-  private func mayTrashWithoutLosingEdits(_ id: String, owner: WorkspaceIdentity, stamp: UUID) async -> Bool {
+  private func hasNoLocalRecordEdits(_ id: String, owner: WorkspaceIdentity, stamp: UUID) async -> Bool {
     let slots = [RecordEditDraft.Field.body, .transcript].map {
       RecordEditDraft.Slot(owner: owner, recordID: id, field: $0)
     }
@@ -5341,7 +5343,7 @@ private struct SavedVoiceTextKey: Hashable {
       guard generation == stamp, ownsRecordTrash(owner), !Task.isCancelled, !syncPaused,
         !networkPathOffline, supportsRecordTrash else { return }
       let id = item.recordID
-      guard deferredDeletions.contains(item), !recordTrashBusy.contains(id) else { continue }
+      guard deferredDeletions.contains(item), !recordTrashBusy.contains(id), !restoringWords.contains(id) else { continue }
       let remote: ServiceRecord
       do { remote = try await client.record(id).record }
       catch {
@@ -5352,7 +5354,7 @@ private struct SavedVoiceTextKey: Hashable {
           // Never offer "keep" while the server may already have moved it.
           if error.status == 404, item.phase == .submitted,
             let saved = currentSavedRecord(id, owner: owner), item.matches(saved),
-            await mayTrashWithoutLosingEdits(id, owner: owner, stamp: stamp),
+            await hasNoLocalRecordEdits(id, owner: owner, stamp: stamp),
             generation == stamp, ownsRecordTrash(owner), !syncPaused, !networkPathOffline,
             !Task.isCancelled, supportsRecordTrash, deferredDeletions.contains(item),
             !recordTrashBusy.contains(id), !recordTrashTombstones.contains(id),
@@ -5368,7 +5370,7 @@ private struct SavedVoiceTextKey: Hashable {
         !recordTrashBusy.contains(id) else { continue }
       guard item.matches(remote), !recordTrashTombstones.contains(id),
         currentSavedRecord(id, owner: owner).map(item.matches) != false,
-        await mayTrashWithoutLosingEdits(id, owner: owner, stamp: stamp) else {
+        await hasNoLocalRecordEdits(id, owner: owner, stamp: stamp) else {
         if generation == stamp, ownsRecordTrash(owner) { await requireTrashReview(item) }
         continue
       }
@@ -5379,19 +5381,19 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   @discardableResult func deleteRecord(_ record: ServiceRecord, owner: WorkspaceIdentity) async -> Bool {
-    guard canRequestRecordTrash, ownsRecordTrash(owner), let client,
+    guard canRequestRecordTrash, ownsRecordTrash(owner), let client, !restoringWords.contains(record.id),
       (records.contains(where: { $0.id == record.id })
         || (recordTagScope.snapshot.identity == owner
           && recordTagScope.snapshot.rows.contains(where: { $0.id == record.id }))),
       !recordTrashBusy.contains(record.id), !deferredDeletions.contains(where: { $0.recordID == record.id }) else { return false }
     let epoch = generation
-    guard await mayTrashWithoutLosingEdits(record.id, owner: owner, stamp: epoch) else {
+    guard await hasNoLocalRecordEdits(record.id, owner: owner, stamp: epoch) else {
       if generation == epoch, ownsRecordTrash(owner) {
         recordTrashError = "Finish or keep your local edits before deleting this note."
       }
       return false
     }
-    guard generation == epoch, ownsRecordTrash(owner), !recordTrashBusy.contains(record.id),
+    guard generation == epoch, ownsRecordTrash(owner), !recordTrashBusy.contains(record.id), !restoringWords.contains(record.id),
       !deferredDeletions.contains(where: { $0.recordID == record.id }) else { return false }
     if networkPathOffline { return await queueDeletion(record, owner: owner) }
     guard supportsRecordTrash else { return false }
@@ -5428,7 +5430,7 @@ private struct SavedVoiceTextKey: Hashable {
           }
           throw error
         }
-        guard await mayTrashWithoutLosingEdits(record.id, owner: owner, stamp: stamp),
+        guard await hasNoLocalRecordEdits(record.id, owner: owner, stamp: stamp),
           generation == stamp, ownsRecordTrash(owner), !Task.isCancelled, supportsRecordTrash,
           !syncPaused, !networkPathOffline,
           deferredDeletions.contains(where: { $0.id == deferred.id && $0.phase == .submitted }) else { return false }
@@ -5687,6 +5689,76 @@ private struct SavedVoiceTextKey: Hashable {
       throw failure
     }
   }
+  enum WordRestoreResult: Equatable {
+    case applied, offline, localWork, reviewLatest, unconfirmed, unavailable
+  }
+  var supportsWordRestoration: Bool { config?.capabilities.recordLayerRestoration == true }
+
+  func restoreWords(_ plan: WordRestoration, owner: WorkspaceIdentity, epoch: UUID) async -> WordRestoreResult {
+    let id = plan.basis.id
+    guard !networkPathOffline else { return .offline }
+    guard supportsWordRestoration, let client, !restoringWords.contains(id),
+      generation == epoch, ownsRecordTrash(owner), selectedRecord?.id == id else { return .unavailable }
+    let barrier = state?.recordTrashSyncBarriers?[id]
+    func canRead() -> Bool {
+      generation == epoch && ownsRecordTrash(owner) && !syncPaused && !Task.isCancelled
+        && !recordTrashTombstones.contains(id) && !recordTrashBusy.contains(id)
+        && state?.recordTrashSyncBarriers?[id] == barrier
+        && !deferredDeletions.contains { $0.recordID == id }
+    }
+    func stillReviewing() -> Bool {
+      guard canRead(), selectedRecord?.id == id, let detail = inspectedRecord,
+        plan.matches(detail.record), let snapshot = detail.versions?.first(where: { $0.version == plan.fromVersion }),
+        let checked = WordRestoration(plan.layer, current: detail.record, source: snapshot),
+        plan.previous.utf8.elementsEqual(checked.previous.utf8), plan.current.utf8.elementsEqual(checked.current.utf8),
+        plan.audioID == checked.audioID else { return false }
+      if let saved = currentSavedRecord(id, owner: owner), saved.version >= plan.basis.version {
+        return plan.matches(saved)
+      }
+      return true
+    }
+    guard stillReviewing() else { return .reviewLatest }
+    restoringWords.insert(id)
+    defer { if generation == epoch { restoringWords.remove(id) } }
+    guard await hasNoLocalRecordEdits(id, owner: owner, stamp: epoch),
+      !pendingVoiceTranscriptions.contains(where: { $0.recordID == id }),
+      !activeVoiceJobs.contains(where: { $0.recordID == id }) else { return .localWork }
+    guard stillReviewing(), supportsWordRestoration else { return .reviewLatest }
+    guard !networkPathOffline else { return .offline }
+    do {
+      let receipt = try await client.restoreWords(plan).record
+      guard canRead(), plan.confirms(receipt) else { return .unconfirmed }
+      // An idempotent reply may belong to an earlier delivery. Read current
+      // visibility and version before exposing it or changing the local feed.
+      let result = try await readRecordForDisplay(id, epoch: epoch)
+      let latest = result.record
+      guard canRead(), latest.version >= receipt.version else { return .unconfirmed }
+      guard latest.version > receipt.version || plan.confirms(latest) else { return .unconfirmed }
+      func canAccept() -> Bool {
+        guard canRead() else { return false }
+        guard let saved = currentSavedRecord(id, owner: owner) else { return true }
+        return saved.version < latest.version ||
+          (saved.version == latest.version && saved.updatedAt == latest.updatedAt)
+      }
+      guard canAccept() else { return .reviewLatest }
+      try await applyRecords([latest], accepting: canAccept)
+      guard canAccept() else { return .reviewLatest }
+      if selectedRecord?.id == id {
+        detailRequestID = UUID()
+        detailLoading = false
+        inspectedRecord = result
+        detailError = nil
+      }
+      try await persist()
+      guard canAccept(), latest.version == receipt.version,
+        latest.updatedAt == receipt.updatedAt else { return .reviewLatest }
+      return .applied
+    } catch let failure as ServiceRequestError where failure.status == 409 || failure.recordReadUnavailable {
+      if canRead() { await refreshDisplayedRecord(id, epoch: epoch) }
+      return failure.status == 409 ? .reviewLatest : .unavailable
+    } catch { return .unconfirmed }
+  }
+
   func refreshDisplayedRecord(_ id: String, epoch: UUID) async {
     let requestID = detailRequestID
     guard selectedRecord?.id == id, epoch == connectionOwnerEpoch,

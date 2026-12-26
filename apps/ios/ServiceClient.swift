@@ -76,6 +76,7 @@ struct ServiceConfig: Decodable, Sendable {
     var notePlaces: Bool? = nil
     var noteAttachmentEdits: Bool? = nil
     var voiceCaptionEdits: Bool? = nil
+    var recordLayerRestoration: Bool? = nil
     var voiceJobs: Bool? = nil
     var voiceWaveforms: Bool? = nil
     var sharedLibrary: Bool? = nil
@@ -137,7 +138,10 @@ struct RecordMetadata: Codable, Equatable, Sendable {
   var transcriptionFailed: Bool? = nil
   var audioDurationSeconds: Double? = nil
   var noteEdit: NoteEditProvenance? = nil
+  var textRestoration: RestoredWords? = nil
+  var transcriptRestoration: RestoredWords? = nil
   enum CodingKeys: String, CodingKey {
+    case textRestoration, transcriptRestoration
     case source, sourceHash, schemaVersion, textSha256, transcript, textLayer, systemCapture, transcriptionFailed, audioDurationSeconds, captureContext, noteEdit
     case sourceID = "sourceId"
     case timezone
@@ -175,8 +179,15 @@ extension RecordMetadata {
       textLayer: try values.decodeIfPresent(String.self, forKey: .textLayer),
       transcriptionFailed: try values.decodeIfPresent(Bool.self, forKey: .transcriptionFailed),
       audioDurationSeconds: try values.decodeIfPresent(Double.self, forKey: .audioDurationSeconds),
-      noteEdit: try? values.decodeIfPresent(NoteEditProvenance.self, forKey: .noteEdit))
+      noteEdit: try? values.decodeIfPresent(NoteEditProvenance.self, forKey: .noteEdit),
+      textRestoration: try? values.decodeIfPresent(RestoredWords.self, forKey: .textRestoration),
+      transcriptRestoration: try? values.decodeIfPresent(RestoredWords.self, forKey: .transcriptRestoration))
   }
+}
+struct RestoredWords: Codable, Equatable, Sendable {
+  let fromVersion: Int
+  let toVersion: Int
+  var originalAssetId: String? = nil
 }
 struct NoteEditProvenance: Codable, Equatable, Sendable {
   let messageId: String
@@ -525,9 +536,15 @@ struct RecordVersion: Decodable, Identifiable, Sendable {
   var version: Int
   var text: String
   var createdAt: String?
+  var updatedAt: String? = nil
   var assets: [ServiceAsset]? = nil
   var meta: RecordMetadata? = nil
   var kind: String? = nil
+  var recordID: String? = nil
+  enum CodingKeys: String, CodingKey {
+    case version, text, createdAt, updatedAt, assets, meta, kind
+    case recordID = "id"
+  }
   var id: Int { version }
   func text(for source: SourceReference) -> String {
     guard version == source.version else { return source.quote }
@@ -536,6 +553,81 @@ struct RecordVersion: Decodable, Identifiable, Sendable {
     case "derived_transcript": return bodyIsTranscript ? text : (meta?.transcript?.text ?? source.quote)
     case "original_text": return bodyIsTranscript ? source.quote : text
     default: return text
+    }
+  }
+}
+
+/// Freezes the exact pair of revisions on display. Only revision identifiers
+/// cross the wire. The service supplies the words from its immutable snapshot.
+struct WordRestoration: Identifiable, Sendable {
+  enum Layer: String, Sendable { case text, transcript }
+  let id = UUID()
+  let basis: ServiceRecord
+  let updatedAt: String
+  let fromVersion: Int
+  let layer: Layer
+  let current: String
+  let previous: String
+  let audioID: String?
+
+  init?(_ layer: Layer, current note: ServiceRecord, source: RecordVersion) {
+    guard source.recordID == note.id, source.version > 0, source.version < note.version,
+      note.version < Int.max, let stamp = note.updatedAt, RecordTimestamp.date(stamp) != nil,
+      note.voiceProcessing?.isActive != true else { return nil }
+    let derived = source.meta?.bodyIsDerived(kind: source.kind ?? note.kind, text: source.text) == true
+    switch layer {
+    case .text:
+      guard !derived, !note.bodyIsDerivedTranscript,
+        !source.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || note.assets?.isEmpty == false else { return nil }
+      current = note.text
+      previous = source.text
+      audioID = nil
+    case .transcript:
+      guard let earlier = source.meta?.transcript, earlier.derived, earlier.originalAssetIDs == nil,
+        let latest = note.meta?.transcript, latest.derived, latest.originalAssetIDs == nil,
+        let asset = earlier.originalAssetID, UUID(uuidString: asset) != nil, latest.originalAssetID == asset,
+        Self.singleAudio(source.assets) == asset, Self.singleAudio(note.assets) == asset,
+        let before = derived ? source.text : earlier.text,
+        let now = note.bodyIsDerivedTranscript ? note.text : latest.text else { return nil }
+      current = now
+      previous = before
+      audioID = asset
+    }
+    guard !current.utf8.elementsEqual(previous.utf8) else { return nil }
+    basis = note
+    updatedAt = stamp
+    fromVersion = source.version
+    self.layer = layer
+  }
+
+  private static func singleAudio(_ assets: [ServiceAsset]?) -> String? {
+    let media = (assets ?? []).filter { asset in
+      let mime = asset.mimeType ?? ""
+      return mime.hasPrefix("audio/") || mime.hasPrefix("video/")
+    }
+    guard media.count == 1, media[0].mimeType?.hasPrefix("audio/") == true else { return nil }
+    return media[0].id
+  }
+
+  func matches(_ record: ServiceRecord) -> Bool {
+    record.id == basis.id && record.version == basis.version && record.updatedAt == updatedAt
+      && record.capturedAt == basis.capturedAt && record.voiceProcessing?.isActive != true
+  }
+
+  func confirms(_ record: ServiceRecord) -> Bool {
+    guard record.id == basis.id, record.version == basis.version + 1, record.capturedAt == basis.capturedAt,
+      record.kind == basis.kind, (record.assets ?? []).map(\.id) == (basis.assets ?? []).map(\.id),
+      record.bodyIsDerivedTranscript == basis.bodyIsDerivedTranscript else { return false }
+    let marker = RestoredWords(fromVersion: fromVersion, toVersion: record.version, originalAssetId: audioID)
+    switch layer {
+    case .text:
+      return record.meta?.textRestoration == marker && record.text.utf8.elementsEqual(previous.utf8)
+        && record.meta?.transcript == basis.meta?.transcript
+    case .transcript:
+      guard record.meta?.transcriptRestoration == marker, let audioID,
+        record.transcriptSourceIDs == [audioID], record.meta?.transcript?.derived == true,
+        record.meta?.transcript?.text?.utf8.elementsEqual(previous.utf8) == true else { return false }
+      return record.text.utf8.elementsEqual(basis.bodyIsDerivedTranscript ? previous.utf8 : basis.text.utf8)
     }
   }
 }
@@ -1204,6 +1296,16 @@ struct ServiceClient: Sendable {
   func restoreRecord(_ receipt: RecordDeletionReceipt, requestID: UUID) async throws -> RecordRestoreResponse {
     try await request("records/" + receipt.recordID + "/restore", method: "POST",
       body: json(["expected_deleted_at": receipt.deletedAt]), idempotency: requestID.uuidString.lowercased())
+  }
+  func restoreWords(_ plan: WordRestoration) async throws -> RecordResponse {
+    let name = plan.layer.rawValue
+    var fields: [String: Any] = [
+      "restore_" + name + "_from_version": plan.fromVersion,
+      "expected_version": plan.basis.version, "expected_updated_at": plan.updatedAt
+    ]
+    if let asset = plan.audioID { fields["original_asset_id"] = asset }
+    return try await request("records/" + plan.basis.id + "/" + name + "-restoration", method: "POST",
+      body: json(fields), idempotency: plan.id.uuidString.lowercased())
   }
   func record(_ id: String, version: Int? = nil) async throws -> RecordResponse {
     try await request("records/" + id + (version.map { "/versions/\($0)" } ?? ""))

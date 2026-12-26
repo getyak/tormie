@@ -486,6 +486,76 @@ import Foundation
         older.records.first?.updatedAt == restoredStamp && older.records.first?.voiceProcessing == nil,
         "T-10 a hint of a later restore cannot preserve a pre-delete request")
     }
+    @MainActor func checkRestoration(_ action: String) async throws {
+      let name = "synthetic-history-" + action
+      let phone = try await raceStore(name)
+      defer { phone.pause() }
+      let epoch = phone.writingSessionID
+      let seed = try await phone.client!.record(name).record
+      phone.state?.records = [seed]
+      await phone.open(seed)
+      guard let detail = phone.inspectedRecord, let first = detail.versions?.first,
+        let text = WordRestoration(.text, current: seed, source: first),
+        let speech = WordRestoration(.transcript, current: seed, source: first) else {
+        check(false, "D-05/06 both layers can be inspected from the selected version")
+        return
+      }
+      check(text.current == "Current words" && text.previous == "Earlier words\n港口 " &&
+        speech.current == "Gate 10" && speech.previous == "Gate 12", "D-05 compare only the selected layer")
+      var other = first
+      other.recordID = "other"
+      check(WordRestoration(.text, current: seed, source: other) == nil, "D-05 reject a different note")
+      other = first
+      other.meta?.transcript?.originalAssetID = UUID().uuidString
+      check(WordRestoration(.transcript, current: seed, source: other) == nil, "D-06 ignore a different recording")
+      other = first
+      other.assets?.append(ServiceAsset(id: UUID().uuidString, mimeType: "audio/mp4"))
+      check(WordRestoration(.transcript, current: seed, source: other) == nil, "D-06 ambiguous recording stays read-only")
+      check(await phone.restoreWords(text, owner: owner, epoch: UUID()) == .unavailable,
+        "D-05 an old workspace cannot request a restoration")
+      if action == "offline" {
+        phone.networkPathChanged(available: false, epoch: epoch)
+        check(await phone.restoreWords(text, owner: owner, epoch: epoch) == .offline, "D-05 never silently schedule a restoration")
+        check(phone.records == [seed] && phone.pending.isEmpty, "D-05 offline keeps the current version")
+        return
+      }
+      if action == "draft" {
+        let slot = RecordEditDraft.Slot(owner: owner, recordID: name, field: .transcript)
+        let draft = RecordEditDraft(slot: slot, base: seed, text: "Synthetic local correction", operation: UUID())
+        let disk = WorkspaceCache(root: root.appendingPathComponent(name))
+        try disk.writeEditorDraft(draft, in: slot)
+        check(await phone.restoreWords(text, owner: owner, epoch: epoch) == .localWork, "D-08 protect the other layer's draft")
+        check(try disk.editorDraft(slot)?.text == draft.text && phone.records == [seed], "D-08 retain both versions")
+        return
+      }
+      if action == "changed" {
+        check(await phone.restoreWords(text, owner: owner, epoch: epoch) == .reviewLatest,
+          "D-05 a remote change needs another review")
+        check(phone.inspectedRecord?.record.text == "Other device", "D-05 refresh the latest words")
+        return
+      }
+      if action == "lost" || action == "forged" {
+        check(await phone.restoreWords(speech, owner: owner, epoch: epoch) == .unconfirmed && phone.records == [seed],
+          "D-06 a missing or mismatched receipt does not claim success")
+        if action == "forged" { return }
+      }
+      check(await phone.restoreWords(speech, owner: owner, epoch: epoch) == .applied, "D-06 same request resolves to one speech revision")
+      guard let third = phone.records.first, let useText = WordRestoration(.text, current: third, source: first)
+        else { throw WorkspaceError.invalidResponse }
+      check(third.version == 3 && speech.confirms(third) && third.editableTranscript == "Gate 12"
+        && third.text == seed.text && third.assets == seed.assets, "D-06 restore speech while retaining the caption and originals")
+      check(await phone.restoreWords(text, owner: owner, epoch: epoch) == .reviewLatest,
+        "D-05 stale compare cannot update a newer version")
+      check(await phone.restoreWords(useText, owner: owner, epoch: epoch) == .applied, "D-05 restore after reviewing the current words")
+      let stored = try WorkspaceCache(root: root.appendingPathComponent(name)).load(identity: owner)
+      let current = stored?.records.first
+      check(current?.version == 4 && current?.text == text.previous && current?.editableTranscript == speech.previous
+        && current?.assets == seed.assets && phone.inspectedRecord?.versions?.count == 4,
+        "D-05 new version and full history survive readback without reprocessing")
+    }
+    for scenario in ["offline", "draft", "changed", "forged", "lost", "normal"] {
+      try await checkRestoration(scenario)
+    }
     @MainActor func checkDeferred(_ path: String) async throws {
       let name = "synthetic-deferred-" + path
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))

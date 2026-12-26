@@ -798,6 +798,221 @@ struct LiveVoiceSheet: View {
   func close() { release?(); release = nil }
 }
 
+private struct RecordWordHistory: View {
+  let store: WorkspaceStore
+  let current: ServiceRecord
+  let versions: [RecordVersion]
+  let owner: WorkspaceIdentity?
+  let epoch: UUID?
+  let editing: Bool
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.timeZone) private var timeZone
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @State private var expanded: Int?
+  @State private var review: WordRestoration?
+  @State private var confirmed: Int?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(language.text(.iosPreviousVersions)).font(.headline).accessibilityAddTraits(.isHeader)
+      if let confirmed, current.version == confirmed {
+        Label(language.text(.iosSavedAsVersion).replacingOccurrences(of: "{version}", with: String(confirmed)),
+          systemImage: "checkmark.circle").font(.footnote).foregroundStyle(liveGreen)
+          .accessibilityIdentifier("record-history-restored")
+      }
+      ForEach(versions.reversed()) { snapshot in
+        row(snapshot)
+        if snapshot.id != versions.first?.id { Divider() }
+      }
+    }
+    .sheet(item: $review) { plan in
+      if let owner, let epoch, epoch == store.connectionOwnerEpoch, owner == store.identity {
+        WordRestoreReview(store: store, plan: plan, owner: owner, epoch: epoch) {
+          confirmed = plan.basis.version + 1
+          expanded = nil
+          review = nil
+        }.presentationDragIndicator(.visible)
+      }
+    }
+    .onChange(of: store.connectionOwnerEpoch) { review = nil }
+  }
+
+  @ViewBuilder private func row(_ snapshot: RecordVersion) -> some View {
+    let open = expanded == snapshot.version
+    let derived = snapshot.meta?.bodyIsDerived(kind: snapshot.kind ?? current.kind, text: snapshot.text) == true
+    let speech = derived ? snapshot.text : snapshot.meta?.transcript?.text
+    let summary = snapshot.text.isEmpty ? speech ?? language.text(.iosNoWrittenText) : snapshot.text
+    let label = language.text(.iosVersionNumber).replacingOccurrences(of: "{version}", with: String(snapshot.version))
+    VStack(alignment: .leading, spacing: 4) {
+      Button {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+          expanded = open ? nil : snapshot.version
+        }
+      } label: {
+        HStack(alignment: .center, spacing: 12) {
+          VStack(alignment: .leading, spacing: 4) {
+            let layout = typeSize.isAccessibilitySize
+              ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+              : AnyLayout(HStackLayout(spacing: 10))
+            layout {
+              Text(label).font(.subheadline.weight(.medium))
+              if let stamp = snapshot.updatedAt, let date = RecordTimestamp.date(stamp) {
+                Text(dateLabel(date)).font(.caption).foregroundStyle(.secondary)
+              }
+            }
+            if !open {
+              Text(verbatim: summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+          }.frame(maxWidth: .infinity, alignment: .leading)
+          Image(systemName: "chevron.down").font(.footnote.weight(.medium))
+            .foregroundStyle(.secondary).rotationEffect(.degrees(open ? -180 : 0)).accessibilityHidden(true)
+        }
+        .multilineTextAlignment(.leading).padding(.vertical, 6)
+        .frame(minHeight: 44).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("record-history-" + String(snapshot.version))
+      .accessibilityAddTraits(open ? .isSelected : [])
+      if open {
+        VStack(alignment: .leading, spacing: 8) {
+          if !derived {
+            Text(verbatim: snapshot.text.isEmpty ? language.text(.iosNoWrittenText) : snapshot.text)
+              .font(.body).textSelection(.enabled)
+            action(.text, source: snapshot)
+          }
+          if let speech {
+            Text(language.text(snapshot.meta?.transcript?.edited == true ? .iosCorrectedFromAudio : .iosFromAudio))
+              .font(.caption).foregroundStyle(.secondary)
+            Text(verbatim: speech).font(.body).textSelection(.enabled)
+            action(.transcript, source: snapshot)
+          }
+        }.fixedSize(horizontal: false, vertical: true)
+          .transition(reduceMotion ? .identity : .opacity)
+      }
+    }
+  }
+
+  private func dateLabel(_ date: Date) -> String {
+    var format = Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: language.rawValue))
+    format.timeZone = timeZone
+    return date.formatted(format)
+  }
+
+  @ViewBuilder private func action(_ layer: WordRestoration.Layer, source: RecordVersion) -> some View {
+    if store.supportsWordRestoration, owner != nil, epoch != nil,
+      let plan = WordRestoration(layer, current: current, source: source) {
+      Button { review = plan } label: {
+        Label(language.text(layer == .text ? .iosReviewEarlierText : .iosReviewEarlierSpeech),
+          systemImage: "rectangle.on.rectangle")
+          .font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
+          .frame(minHeight: 44).contentShape(Rectangle())
+      }.buttonStyle(.plain).foregroundStyle(liveGreen)
+        .disabled(editing).opacity(editing ? 0.5 : 1)
+        .accessibilityIdentifier("record-history-compare-" + layer.rawValue)
+    }
+  }
+}
+
+private struct WordRestoreReview: View {
+  let store: WorkspaceStore
+  let plan: WordRestoration
+  let owner: WorkspaceIdentity
+  let epoch: UUID
+  let onSaved: () -> Void
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var saving = false
+  @State private var result: WorkspaceStore.WordRestoreResult?
+  @AccessibilityFocusState private var focusNotice: Bool
+  private var speech: Bool { plan.layer == .transcript }
+  private var message: String? {
+    switch result {
+    case .reviewLatest: return language.text(.iosHistoryCheckLatest)
+    case .localWork: return language.text(.iosHistoryResolveLocal)
+    case .unconfirmed: return language.text(.iosHistoryCheckReceipt)
+    case .unavailable: return language.text(.iosHistoryUnavailable)
+    default: return store.networkPathOffline ? language.text(.iosHistoryOnlineNeeded) : nil
+    }
+  }
+  private var requiresDismissal: Bool {
+    result == .localWork || result == .reviewLatest || result == .unavailable
+  }
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 18) {
+          Text(language.text(speech ? .iosRestoringSpeechHint : .iosRestoringTextHint))
+            .font(.subheadline).foregroundStyle(.secondary)
+          section(.iosReviewCurrentWords, version: plan.basis.version, words: plan.current, earlier: false)
+          Divider()
+          section(.iosReviewEarlierWords, version: plan.fromVersion, words: plan.previous, earlier: true)
+          if let message {
+            Text(message).font(.callout).foregroundStyle(.secondary)
+              .accessibilityIdentifier("word-restore-status").accessibilityFocused($focusNotice)
+              .transition(reduceMotion ? .identity : .opacity)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20)
+      }
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        if !requiresDismissal {
+          Button(action: submit) {
+            HStack(spacing: 10) {
+              if saving { ProgressView().controlSize(.small).accessibilityHidden(true) }
+              Text(language.text(saving ? .iosSavingVersion : result == .unconfirmed ? .iosRetrySave :
+                (speech ? .iosUseEarlierSpeech : .iosUseEarlierText)))
+                .font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, minHeight: 44)
+          }.buttonStyle(.borderedProminent).tint(liveGreen)
+            .disabled(saving || store.networkPathOffline)
+            .accessibilityIdentifier("word-restore-confirm")
+            .padding(.horizontal, 20).padding(.vertical, 10)
+            .background(.regularMaterial)
+        }
+      }
+      .navigationTitle(language.text(speech ? .iosReviewEarlierSpeech : .iosReviewEarlierText))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(language.text(requiresDismissal || result == .unconfirmed ? .iosDone : .iosCancel)) { dismiss() }
+            .disabled(saving)
+        }
+      }
+      .interactiveDismissDisabled(saving)
+      .onChange(of: store.connectionOwnerEpoch) { dismiss() }
+    }
+  }
+
+  private func section(_ title: InterfaceMessage, version: Int, words: String, earlier: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(language.text(title).replacingOccurrences(of: "{version}", with: String(version)))
+        .font(.subheadline.weight(.medium)).foregroundStyle(earlier ? liveGreen : Color.secondary)
+        .accessibilityAddTraits(.isHeader)
+      Text(verbatim: words.isEmpty ? language.text(.iosNoWrittenText) : words)
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier(earlier ? "word-restore-earlier" : "word-restore-current")
+    }
+  }
+
+  private func submit() {
+    guard !saving, !requiresDismissal, !store.networkPathOffline else { return }
+    saving = true
+    Task {
+      let outcome = await store.restoreWords(plan, owner: owner, epoch: epoch)
+      guard epoch == store.connectionOwnerEpoch else { return }
+      saving = false
+      if outcome == .applied { onSaved(); return }
+      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { result = outcome }
+      focusNotice = true
+    }
+  }
+}
+
 struct LiveRecordDetail: View {
   let registration: RecordEditorRegistration
   @State private var bodyRegistration = RecordEditorRegistration()
@@ -1119,17 +1334,8 @@ struct LiveRecordDetail: View {
           let versions = previousVersions
           if !versions.isEmpty {
             Divider()
-            Text(language.text(.iosPreviousVersions)).font(.headline)
-            ForEach(versions) { version in
-              VStack(alignment: .leading, spacing: 7) {
-                Text(language.text(.iosVersionNumber).replacingOccurrences(of: "{version}", with: String(version.version))).font(.caption.weight(.semibold))
-                Text(version.text).font(.body).textSelection(.enabled)
-                if version.meta?.bodyIsDerived(kind: version.kind ?? current.kind, text: version.text) != true, let words = version.meta?.transcript?.text {
-                  Text(language.text(version.meta?.transcript?.edited == true ? .iosCorrectedFromAudio : .iosFromAudio)).font(.caption).foregroundStyle(.secondary)
-                  Text(words).font(.body).textSelection(.enabled)
-                }
-              }
-            }
+            RecordWordHistory(store: store, current: current, versions: versions, owner: detailOwner,
+              epoch: detailSession, editing: saving || transcribing || editingTranscript || editingBasis != nil)
           }
           if store.detailLoading {
             ProgressView().accessibilityLabel(language.text(.iosLoadingPreviousVersions))

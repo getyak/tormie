@@ -3073,6 +3073,19 @@ enum InterfaceMessage: CaseIterable {
   case iosVersionNumber
   case iosFeedbackRecordChanged
   case iosPreviousVersions
+  case iosReviewEarlierText
+  case iosReviewEarlierSpeech
+  case iosUseEarlierText
+  case iosUseEarlierSpeech
+  case iosRestoringTextHint
+  case iosRestoringSpeechHint
+  case iosReviewCurrentWords
+  case iosReviewEarlierWords
+  case iosHistoryOnlineNeeded
+  case iosHistoryResolveLocal
+  case iosHistoryCheckLatest
+  case iosHistoryCheckReceipt
+  case iosHistoryUnavailable
   case iosLoadingPreviousVersions
   case iosRetryVersionHistory
   case iosActionIncomplete
@@ -8857,6 +8870,19 @@ enum InterfaceMessage: CaseIterable {
     case .iosVersionNumber: return ["Version {version}","版本 {version}","版本 {version}","バージョン {version}"]
     case .iosFeedbackRecordChanged: return ["The record changed before your requested AI feedback. Review it and ask again when ready.","你请求 AI 反馈后记录发生了变化。请先查看，准备好后再问一次。","你要求 AI 回饋後記錄發生了變更。請先檢視，準備好後再詢問一次。","AI のフィードバックを依頼した後に記録が変更されました。確認してからもう一度依頼してください。"]
     case .iosPreviousVersions: return ["Previous versions","历史版本","歷史版本","以前のバージョン"]
+    case .iosReviewEarlierText: return ["Compare written text","对比正文","比較正文","本文を比較"]
+    case .iosReviewEarlierSpeech: return ["Compare transcripts","对比转录稿","比較逐字稿","文字起こしを比較"]
+    case .iosUseEarlierText: return ["Restore written text","恢复这版正文","復原這版正文","この本文を復元"]
+    case .iosUseEarlierSpeech: return ["Restore transcript","恢复这版转录稿","復原這版逐字稿","この文字起こしを復元"]
+    case .iosRestoringTextHint: return ["Only the written text will change. Attachments, transcripts and earlier versions will stay.","只更新正文，附件、转录稿和历史版本都会保留。","只更新正文，附件、逐字稿和歷史版本都會保留。","本文だけを更新します。添付ファイル、文字起こし、以前のバージョンは残ります。"]
+    case .iosRestoringSpeechHint: return ["Only the transcript will change. Your recording, written notes and earlier versions will stay.","只更新转录稿，原录音、手写的说明和历史版本都会保留。","只更新逐字稿，原錄音、手寫的說明和歷史版本都會保留。","文字起こしだけを更新します。録音、書き添えたメモ、以前のバージョンは残ります。"]
+    case .iosReviewCurrentWords: return ["Current · Version {version}","当前 · 版本 {version}","目前 · 版本 {version}","現在 · バージョン {version}"]
+    case .iosReviewEarlierWords: return ["Earlier · Version {version}","选中 · 版本 {version}","選取 · 版本 {version}","選択中 · バージョン {version}"]
+    case .iosHistoryOnlineNeeded: return ["Reconnect to restore. Nothing will change automatically.","联网后再确认恢复。不会自动更改。","連線後再確認復原。不會自動變更。","再接続後に復元を確定してください。自動では変更されません。"]
+    case .iosHistoryResolveLocal: return ["Finish your local edits or wait for the recording to sync first.","请先完成本地编辑，或等录音同步完毕。","請先完成本機編輯，或等錄音同步完成。","端末での編集を終えるか、録音の同期が完了するまでお待ちください。"]
+    case .iosHistoryCheckLatest: return ["This note changed. Open the latest version and compare again.","笔记有更新，请打开最新版重新对比。","筆記有更新，請開啟最新版重新比較。","ノートが更新されました。最新版を開いてもう一度比較してください。"]
+    case .iosHistoryCheckReceipt: return ["Waiting for confirmation. Retry to check this same request.","还没收到确认。重试会核对同一次恢复请求。","還沒收到確認。重試會核對同一次復原請求。","まだ確認できていません。再試行すると同じ復元リクエストを確認します。"]
+    case .iosHistoryUnavailable: return ["Reopen this note to check which versions are available.","请重新打开笔记，查看可用的历史版本。","請重新開啟筆記，查看可用的歷史版本。","ノートを開き直し、利用できるバージョンを確認してください。"]
     case .iosLoadingPreviousVersions: return ["Loading previous versions","正在加载历史版本","正在載入歷史版本","以前のバージョンを読み込み中"]
     case .iosRetryVersionHistory: return ["Retry version history","重试加载历史版本","重試載入歷史版本","バージョン履歴を再読み込み"]
     case .iosActionIncomplete: return ["This action didn’t finish","操作未完成","操作未完成","操作が完了しませんでした"]
