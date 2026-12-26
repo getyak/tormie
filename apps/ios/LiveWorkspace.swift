@@ -748,7 +748,7 @@ struct AccountWorkspace: View {
         headerClearance: voiceOver ? 0 : workspaceHeaderHeight, readingChrome: readingChrome,
         captureDockClearance: captureDockClearance,
         screenshotSharingEnabled: canSuggestScreenshotShare && focusedRecord == nil,
-        onReference: reference,
+        onReference: discussRecord,
         onDiscuss: { context in
           guard let session = store.cardSession(context) else { return }
           discussion = session
@@ -996,7 +996,7 @@ struct AccountWorkspace: View {
       guard let context = store.requestedNoteChat else { return }
       store.requestedNoteChat = nil
       guard store.isCurrentRecordReplyContext(context) else { return }
-      reference(context.record)
+      discussRecord(context.record)
     }
     .onChange(of: store.referenceSelectionRevision) { _, _ in discussion = nil; changePage(1) }
     .onChange(of: store.conversationEntryRevision) { _, _ in discussion = nil }
@@ -1064,7 +1064,9 @@ struct AccountWorkspace: View {
     case .search:
       LiveSearch(store: store, epoch: store.connectionOwnerEpoch, destination: .browse { record in
         sheet = nil
-        reference(record)
+        // Search explicitly quotes into the current draft. Its selection
+        // revision opens Chat without starting a separate card discussion.
+        store.referenceRecord(record)
       }, onSearchQuestionSent: {
         sheet = nil
         chatLatestRequest &+= 1
@@ -1077,7 +1079,7 @@ struct AccountWorkspace: View {
         let session = store.writingSessionID
         FocusedRecordView(item: item, client: store.client, identity: owner,
           onClose: closeFocusedRecord,
-          onReference: { closeFocusedRecord(); reference(item.record) },
+          onReference: { closeFocusedRecord(); discussRecord(item.record) },
           onOpen: { closeFocusedRecord(); Task { await store.open(item.record) } },
           onEdit: { closeFocusedRecord(); editingRecord = item.record },
           onRetryTranscription: { request in
@@ -1321,7 +1323,7 @@ struct AccountWorkspace: View {
     if destination.kind == .plan { sheet = .plans(route) }
     else if let record = store.records.first(where: {
       AgentDestination(.reply, generation: context.generation, id: $0.id) == destination
-    }) { reference(record) }
+    }) { discussRecord(record) }
     else { changePage(0) }
   }
   private func consumeReminder() {
@@ -1488,7 +1490,7 @@ struct AccountWorkspace: View {
     store.setChatVoiceActive(next == 1 && discussion == nil && scenePhase == .active)
     store.onboarding.choosePage(next)
   }
-  private func reference(_ record: ServiceRecord) {
+  private func discussRecord(_ record: ServiceRecord) {
     guard let owner = store.identity,
       let session = store.cardSession(RecordReplyContext(record: record, owner: owner, sessionID: store.writingSessionID))
     else { return }
