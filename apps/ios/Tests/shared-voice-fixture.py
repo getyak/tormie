@@ -97,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
                     'terms': 'Synthetic permission', 'policy_url': 'https://example.invalid/privacy'}})
         if self.path.endswith('/config'):
             if latest_mode in ('config-unavailable', 'offline-capture'): return self.reply(503, {'error': 'synthetic_config_unavailable'})
-            return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': True, 'voice': True, 'sync': True, 'voice_jobs': True, 'voice_waveforms': True}, 'voice': {'provider': 'doubao', 'record_transcript': True}})
+            return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': True, 'voice': True, 'sync': True, 'voice_jobs': latest_mode != 'replay-without-jobs', 'voice_waveforms': True}, 'voice': {'provider': 'doubao', 'record_transcript': True}})
         if self.path.endswith('/qa-counts'): return self.reply(200, state)
         if self.path.endswith('/qa-receipt-ready'):
             return self.reply(200, {'ok': receipt_started.wait(6)})
@@ -202,7 +202,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {'asset': {'id': body['asset_id'], 'mime_type': 'audio/wav'},
                 'transcript': {'text': 'SYNTHETIC approved transcript', 'provider': 'doubao', 'derived': True}})
         if self.path.endswith('/records'):
-            if latest_mode == 'hold-original-receipt':
+            if latest_mode in ('hold-original-receipt', 'replay-without-jobs'):
                 key = self.headers.get('Idempotency-Key', '').lower()
                 digest = hashlib.sha256(raw).hexdigest()
                 if not key or key != body['id'].lower() or receipt_requests.setdefault(key, digest) != digest:

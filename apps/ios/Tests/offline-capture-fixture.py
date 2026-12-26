@@ -15,6 +15,7 @@ network_transition_release = threading.Event()
 fast_note_connected = threading.Event()
 long_upload_release = threading.Event()
 next_note_release = threading.Event()
+second_reconnect = threading.Event()
 offline_edit_release = threading.Event()
 offline_handoff_release = threading.Event()
 synced_offline = threading.Event()
@@ -155,6 +156,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {})
         if route == '/qa/release-next-note':
             next_note_release.set()
+            return self.reply(200, {})
+        if route == '/qa/release-next-retry':
+            second_reconnect.set()
             return self.reply(200, {})
         if route == '/qa/release-offline-edit':
             offline_edit_release.set()
@@ -348,7 +352,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(422, {'error': {'message': 'Synthetic media rejected; independent items remain valid.'}})
         value = json.loads(raw)
         is_capture = route in ('/api/v1/records', '/api/v1/library/captures')
-        wait_for_path_change = value.get('text') == 'Synthetic second short note' and not next_note_release.is_set()
+        wait_for_path_change = None
+        if value.get('text') == 'Synthetic second short note' and not second_reconnect.is_set():
+            wait_for_path_change = second_reconnect if next_note_release.is_set() else next_note_release
         with lock:
             attempts.append(value.get('text', ''))
             if is_capture:
@@ -362,7 +368,7 @@ class Handler(BaseHTTPRequestHandler):
         if value.get('text') == 'Synthetic short note between recordings' and not fast_note_connected.is_set():
             return self.reply(503, {'error': {'message': 'Synthetic path interrupted before text delivery.'}})
         if wait_for_path_change:
-            next_note_release.wait(12)
+            wait_for_path_change.wait(12)
             return self.reply(503, {'error': {'message': 'Synthetic second request lost after the next reconnect.'}})
         if value.get('text') == 'Synthetic old connection' and not network_transition_release.is_set():
             network_transition_release.wait(10)

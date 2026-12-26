@@ -1261,6 +1261,13 @@ extension WorkspaceDisk {
       queue.networkPathChanged(available: true, epoch: epoch)
       _ = try await control("release-next-note")
       check(try await eventually {
+        (try await control("status")["attempts"] as! [String]).filter { $0 == nextWords }.count == 2
+      }, "V-09 the interrupted second note resumes before the held recording")
+      queue.networkPathChanged(available: false, epoch: epoch)
+      queue.networkPathChanged(available: true, epoch: epoch)
+      queue.networkPathChanged(available: true, epoch: epoch)
+      _ = try await control("release-next-retry")
+      check(try await eventually {
         queue.records.contains { $0.id == following.recordID } && queue.pending.map(\.id) == [firstID, lastID]
       }, "V-09 the second note owns its own recovery event even within the same drain")
       _ = try await control("release-long-upload")
@@ -1269,7 +1276,7 @@ extension WorkspaceDisk {
       let receipts = try await control("status")
       check((receipts["upload_keys"] as! [String]).filter { keys.contains($0) } == keys &&
         (receipts["attempts"] as! [String]).filter { $0 == words }.count == 2 &&
-        (receipts["attempts"] as! [String]).filter { $0 == nextWords }.count == 2,
+        (receipts["attempts"] as! [String]).filter { $0 == nextWords }.count == 3,
         "V-09 no duplicate uploads or retries after a repeated path event")
       check(queue.records.count == 4 && queue.syncDeliveryIssue == nil && original.allSatisfy { item in
         queue.records.contains { $0.id == item.recordID && $0.capturedAt == item.createdAt }

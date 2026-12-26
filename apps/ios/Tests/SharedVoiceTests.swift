@@ -966,14 +966,31 @@ import Foundation
       try FileManager.default.removeItem(at: folder)
       try FileManager.default.moveItem(at: backup, to: folder)
       let retry: WorkspaceStore
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "replay-without-jobs"]))
       if relaunch {
         capture.pause()
         retry = makeStore(cacheRoot: folder)
         retry.state = try cache.load(identity: owner)
-        retry.config = try await retry.client!.config()
       } else { retry = capture }
+      retry.config = try await retry.client!.config()
+      check(retry.config?.capabilities.voiceJobs == false, "S-03 the service temporarily withdrew shared jobs")
       await retry.flush()
       check(try await waitForReconnect { !retry.syncing }, "S-03 replay settles after restoring storage")
+      let paused: ReceiptCounts = try await control.request("qa-counts")
+      let waitingLedger = try cache.load(identity: owner)
+      check(paused.admissions == held.admissions && retry.pending.isEmpty &&
+        waitingLedger?.pendingTranscriptions?.count == 1 && waitingLedger?.pendingTranscriptions?.first?.id == media.id &&
+        waitingLedger?.pendingTranscriptions?.first?.assetID == sent.asset?.id,
+        "S-03 a service downgrade cannot erase the frozen choice or silently fall back to another recognizer")
+      guard let waiting = retry.records.first, case .waiting = retry.voiceTextState(for: waiting) else {
+        throw WorkspaceError.invalidResponse
+      }
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "shared-restored"]))
+      let epoch = retry.connectionOwnerEpoch!
+      retry.networkPathChanged(available: false, epoch: epoch)
+      retry.networkPathChanged(available: true, epoch: epoch)
+      check(try await waitForReconnect { !retry.syncing && retry.records.first?.voiceProcessing?.isActive == true },
+        "S-03 reconnect discovers that shared jobs are available without another launch or upload")
       let settled: ReceiptCounts = try await control.request("qa-counts")
       check(settled.creates == held.creates && settled.uploads == before.uploads + 1 &&
         (settled.receiptReplays ?? 0) == (before.receiptReplays ?? 0) + 1 &&

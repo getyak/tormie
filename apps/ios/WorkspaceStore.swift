@@ -194,6 +194,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   @ObservationIgnored private var voiceReads: [VoiceReadKey: (id: UUID, task: Task<VoiceJobResponse, Error>)] = [:]
   @ObservationIgnored private var voiceReadBackoff: [VoiceReadKey: Date] = [:]
+  private var voiceCapabilityProbe: (until: Date, path: UUID?)?
   @ObservationIgnored private var retiredVoiceReads: Set<VoiceReadKey> = []
   @ObservationIgnored private var voiceRetirements: [String: UUID] = [:]
   @ObservationIgnored private var voiceFeedbackRetirements: [String: UUID] = [:]
@@ -965,6 +966,9 @@ private struct SavedVoiceTextKey: Hashable {
     }) { return .inProgress }
     if let obligation = pendingVoiceTranscriptions.first(where: { $0.recordID == record.id && $0.blocked != true }) {
       if let deadline = obligation.retryAfter, deadline > Date() { return .waiting(deadline) }
+      if config?.capabilities.voiceJobs != true, let probe = voiceCapabilityProbe, probe.until > Date() {
+        return .waiting(probe.until)
+      }
       return .inProgress
     }
     if let job = current.voiceProcessing {
@@ -1987,6 +1991,7 @@ private struct SavedVoiceTextKey: Hashable {
     voiceReads.values.forEach { $0.task.cancel() }
     voiceReads.removeAll()
     voiceReadBackoff.removeAll()
+    voiceCapabilityProbe = nil
     retiredVoiceReads.removeAll()
     voiceRetirements.removeAll()
     voiceFeedbackRetirements.removeAll()
@@ -3392,7 +3397,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private func drainLane(_ lane: DeliveryLane, client: ServiceClient, owner: WorkspaceIdentity,
     generation stamp: UUID, released: inout [DeliveryPass.Work]) async {
-    var resumed: Set<UUID> = []
+    var usedRecovery: UUID?
     while generation == stamp, hasCurrentConversationOwner(owner), deliveryPass?.stopped == false, !Task.isCancelled {
       var attempt: DeliveryAttempt?
       do {
@@ -3416,8 +3421,9 @@ private struct SavedVoiceTextKey: Hashable {
         guard stamp == generation, !Task.isCancelled, !(error is CancellationError) else { return }
         // A path can recover while the old request is still holding its lane.
         // Consume at most one such wake-up, only for the same failed receipt.
-        if let attempt, attempt.path != pathRecovery, !syncPaused, availableNetworkPath == true,
-          attempt.id == recoveryHead(lane), Self.canResumeAfterReconnect(error), resumed.insert(attempt.id).inserted {
+        if let attempt, attempt.path != pathRecovery, usedRecovery != pathRecovery, !syncPaused,
+          availableNetworkPath == true, attempt.id == recoveryHead(lane), Self.canResumeAfterReconnect(error) {
+          usedRecovery = pathRecovery
           continue
         }
         recordDeliveryIssue(error, lane: lane, attempted: attempt?.id)
@@ -3508,12 +3514,15 @@ private struct SavedVoiceTextKey: Hashable {
             guard stamp == generation else { return }
           }
           if media.transcribeOnSend == true {
-            if config == nil, state?.lastVerifiedSharedVoiceJobs != true {
+            if capture.frozenBody == nil, config == nil, state?.lastVerifiedSharedVoiceJobs != true {
               await discoverConfiguration()
               guard stamp == generation else { return }
             }
-            sharedVoiceAdmission = config.map { $0.capabilities.voiceJobs == true }
-              ?? (state?.lastVerifiedSharedVoiceJobs == true)
+            // Legacy recognition clears transcribeOnSend before freezing.
+            // An already frozen original still carrying that choice owns a
+            // separate admission, even during a service downgrade.
+            sharedVoiceAdmission = capture.frozenBody != nil || (config.map { $0.capabilities.voiceJobs == true }
+              ?? (state?.lastVerifiedSharedVoiceJobs == true))
             if capture.frozenBody == nil, config == nil, !sharedVoiceAdmission {
               throw WorkspaceError.server("The recording is saved here. Try syncing again to finish transcription.")
             }
@@ -4518,12 +4527,39 @@ private struct SavedVoiceTextKey: Hashable {
       return true
     }
   }
+  private func refreshSharedVoiceCapability(_ client: ServiceClient, owner: WorkspaceIdentity, stamp: UUID) async throws {
+    if config == nil {
+      await discoverConfiguration()
+      return
+    }
+    guard config?.capabilities.voiceJobs != true else { voiceCapabilityProbe = nil; return }
+    if let gate = voiceCapabilityProbe, gate.until > Date(), gate.path == nil || gate.path == pathRecovery { return }
+    // Probe a temporarily unavailable feature only for queued work. A new
+    // connection may wake the probe early, except for a server retry deadline.
+    voiceCapabilityProbe = (Date().addingTimeInterval(60), pathRecovery)
+    do {
+      let current = try await client.config()
+      guard generation == stamp, state?.identity == owner, !Task.isCancelled else { throw CancellationError() }
+      guard current.capabilities.voiceJobs == true,
+        config?.capabilities.phoneCodeV1 != true || current.capabilities.phoneCodeV1 == true else { return }
+      if config?.capabilities.voiceJobs != true { config = current }
+      voiceCapabilityProbe = nil
+    } catch {
+      if generation == stamp, state?.identity == owner, let deadline = (error as? ServiceRequestError)?.retryAfter {
+        voiceCapabilityProbe = (deadline, nil)
+      }
+      throw error
+    }
+  }
   private func flushVoiceAdmissions(client: ServiceClient, generation stamp: UUID, attempt: inout DeliveryAttempt?) async throws {
-    guard let owner = state?.identity,
-      nextVoiceAdmission != nil else { return }
-    if config == nil { await discoverConfiguration() }
+    guard let owner = state?.identity, let first = nextVoiceAdmission else { return }
+    attempt = DeliveryAttempt(id: first.id, path: pathRecovery)
+    try await refreshSharedVoiceCapability(client, owner: owner, stamp: stamp)
     guard generation == stamp, state?.identity == owner else { throw CancellationError() }
     guard config?.capabilities.voiceJobs == true else {
+      // Leave this lane available to the next probe, including during an
+      // unrelated long upload. The card exposes the next check time.
+      if voiceCapabilityProbe != nil { return }
       throw WorkspaceError.server("Audio saved. Its shared transcription request is waiting for the service.")
     }
     while let obligation = nextVoiceAdmission {
