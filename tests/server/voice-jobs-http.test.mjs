@@ -550,6 +550,52 @@ test('reviewing one recording keeps the others in order and cannot be confirmed 
   assert.equal(count,3);
 });
 
+test('T-11 editing during the first comparison never sends the later revision without a fresh check',async t=>{
+  const started=deferred(),release=deferred(),passes=[];
+  let speech=0;
+  const f=await fixture(t,async(url,options)=>{
+    if(String(url).endsWith('/chat/completions')){
+      const input=JSON.parse(JSON.parse(options.body).messages[1].content);
+      passes.push(input.saved_transcript);
+      if(passes.length===1){started.resolve();await release.promise;}
+      const text=input.saved_transcript+' New speech.';
+      return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({text})}}]});
+    }
+    return Response.json({result:{text:++speech===1?'Earlier speech.':'New speech.'}},{headers:{'X-Api-Status-Code':'20000000'}});
+  },{DEEPSEEK_API_KEY:'synthetic'});
+  const record=await f.save(''),base='/records/'+record.id,path=base+'/transcript-review';
+  await f.request(base+'/transcription',{expected_version:1},f.token,'initial');
+  await settle(()=>f.request(base+'/transcription',null,f.token),'complete');
+  const edit=(text,expected_version)=>f.request(base,{text,expected_version},f.token,'correct-'+expected_version,'PATCH');
+  assert.equal((await edit('First correction.',2)).status,200);
+  const {body:turn}=await f.request(path,{action:'chat',asset_id:f.asset.id,expected_version:3},f.token,'new-chat');
+  const job_id=turn.job.id;
+  const check=(action,key,extra={})=>f.request(path,{action,job_id,...extra},f.token,key);
+  try{
+    let timer;
+    try {
+      await Promise.race([started.promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Missing comparison')),3000);})]);
+    } finally {clearTimeout(timer);}
+    assert.equal((await edit('Changed while checking.',3)).status,200);
+  } finally {release.resolve();}
+  const until=Date.now()+3000;
+  let opened;
+  do {
+    opened=await check('inspect','inspect');
+    if(opened.status===200)break;
+    await new Promise(resolve=>setTimeout(resolve,10));
+  } while(Date.now()<until);
+  assert.equal(opened.status,200);
+  assert.deepEqual(passes,['First correction.']);
+  assert.equal(opened.body.record.text,'Changed while checking.');
+  assert.equal(opened.body.proposal,null);
+  const requested=await check('prepare','manual',{expected_updated_at:opened.body.record.updated_at});
+  assert.equal(requested.body.proposal.text,'Changed while checking. New speech.');
+  assert.deepEqual(passes,['First correction.','Changed while checking.','Changed while checking.']);
+  assert.equal(f.app.store.getCurrentRecord(f.user.id,record.id).version,4);
+  assert.equal(speech,2);
+});
+
 test('card Chat admits one real turn, auto-publishes unedited words and verifies later edits before accepting',async t=>{
   let calls=0;
   const passes=[],gate=deferred();
@@ -594,13 +640,15 @@ test('card Chat admits one real turn, auto-publishes unedited words and verifies
       else if(Date.now()>until)reject(Error('Missing review message'));else setTimeout(wait,10);};
     void wait();
   });
+  const job_id=again.body.job.id;
+  const post=(body,key)=>f.request(base+'/transcript-review',{job_id,...body},f.token,key);
+  assert.equal(passes.length,0,'The change during recognition is outside the original request');
+  assert.equal((await post({action:'inspect'},'inspect')).body.proposal,null);
+  const prepare=async()=> (await post({action:'prepare'},'prepare')).body.proposal;
+  const proposal=await prepare();
   assert.equal(passes.length,2);
   assert.equal(passes[0].previous_selected_words,'Recognition 2');
   assert.equal(passes[1].candidate,'Unverified candidate.');
-  const job_id=again.body.job.id;
-  const post=(body,key)=>f.request(base+'/transcript-review',{job_id,...body},f.token,key);
-  const prepare=async()=> (await post({action:'prepare'},'prepare')).body.proposal;
-  const proposal=await prepare();
   assert.equal(proposal.text,'Corrected name. New.');
   assert.equal((await poll()).body.record.text,'Corrected name.');
   await edit('Latest name.',4);

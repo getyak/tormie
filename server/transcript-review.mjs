@@ -170,36 +170,40 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
     WHERE id=? AND chat_request_id IS NOT NULL AND chat_reply_id IS NULL AND status IN ('needs_review','failed')`).get(jobID);
   const running=new Set();
   async function finish(jobID) {
-    while(!shutdown.aborted){
-      const row=pending(jobID);
-      if(!row)return;
-      const {user_id:user,record_id:id}=row;
-      if(row.status==='failed'){
-        store.transaction(()=>reply(row,'I couldn’t transcribe this recording. Your saved words are unchanged.'));
-        return;
+    if(shutdown.aborted)return;
+    const row=pending(jobID);
+    if(!row)return;
+    const {user_id:user,record_id:id}=row;
+    if(row.status==='failed'){
+      store.transaction(()=>reply(row,'I couldn’t transcribe this recording. Your saved words are unchanged.'));
+      return;
+    }
+    try{
+      if(voiceJobs.latest(user,id)?.id!==jobID)fail(409,'review_unavailable','A newer transcription has started.');
+      // A Chat action can reuse an older pending recognition. Its message
+      // pins the exact revision the reader selected, including after restart.
+      const message=store.db.prepare("SELECT sources FROM messages WHERE user_id=? AND id=? AND role='user'")
+        .get(user,row.chat_request_id);
+      const [source]=JSON.parse(message?.sources || '[]');
+      const record=store.getCurrentRecord(user,id);
+      if(source?.record_id!==id || source.version!==record.version)
+        fail(409,'version_conflict','The note changed before comparison.');
+      const {proposal}=await service.request(user,id,{action:'prepare',job_id:jobID,expected_updated_at:record.updated_at});
+      if(shutdown.aborted||!pending(jobID))return;
+      if(proposal.unchanged || !proposal.merged){
+        decide(user,id,{job_id:jobID,proposal_id:proposal.id,action:'apply'},'auto:'+jobID+':'+proposal.id);
+      }else{
+        store.transaction(()=>{
+          if(read(user,id,jobID).record.version!==proposal.version)fail(409,'version_conflict','The note changed.');
+          reply(row,'I checked the new transcript against your edits.');
+        });
       }
-      try{
-        if(voiceJobs.latest(user,id)?.id!==jobID)fail(409,'review_unavailable','A newer transcription has started.');
-        // A pending bound request blocks deletion until its reply. The
-        // startup migration already retired any older interrupted bindings.
-        const {proposal}=await service.request(user,id,{action:'prepare',job_id:jobID,
-          expected_updated_at:store.getCurrentRecord(user,id).updated_at});
-        if(shutdown.aborted||!pending(jobID))return;
-        if(proposal.unchanged || !proposal.merged){
-          decide(user,id,{job_id:jobID,proposal_id:proposal.id,action:'apply'},'auto:'+jobID+':'+proposal.id);
-        }else{
-          store.transaction(()=>{
-            if(read(user,id,jobID).record.version!==proposal.version)fail(409,'version_conflict','The note changed.');
-            reply(row,'I checked the new transcript against your edits.');
-          });
-        }
-        return;
-      }catch(error){
-        if(shutdown.aborted)return;
-        if(error.code==='version_conflict')continue;
-        if(pending(jobID))store.transaction(()=>reply(row,'I couldn’t finish checking the transcript. Your saved words are unchanged.'));
-        return;
-      }
+    }catch(error){
+      if(shutdown.aborted||!pending(jobID))return;
+      const changed=error.code==='version_conflict'||error.code==='voice_source_changed';
+      store.transaction(()=>reply(row,changed
+        ? 'The saved text changed. Check the latest edits to compare them with the recording.'
+        : 'I couldn’t finish checking the transcript. Your saved words are unchanged.'));
     }
   }
   function schedule(jobID) {
