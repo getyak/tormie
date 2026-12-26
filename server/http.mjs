@@ -1017,9 +1017,10 @@ function assembleApplication({
       const input = await data(request);
       return json(response, 200, await reviews.request(user, validateID(reviewPath[1]), input, key(request)));
     }
-    const transcriptionPath = path.match(/^\/records\/([0-9a-f-]+)\/(transcription|timed-transcription)$/i);
+    const transcriptionPath = path.match(/^\/records\/([0-9a-f-]+)\/(transcription|timed-transcription|attachment-transcription)$/i);
     const includeTimestamps = transcriptionPath?.[2].toLowerCase() === 'timed-transcription';
-    if (transcriptionPath && (method === 'POST' || method === 'GET' && !includeTimestamps)) {
+    const attachmentOnly = transcriptionPath?.[2].toLowerCase() === 'attachment-transcription';
+    if (transcriptionPath && (method === 'POST' || method === 'GET' && !includeTimestamps && !attachmentOnly)) {
       scope(session, 'records:read');
       const id = validateID(transcriptionPath[1]);
       agentSource(id);
@@ -1028,6 +1029,20 @@ function assembleApplication({
       const input = await data(request);
       agentSource(id);
       if (!includeTimestamps) privacy.require(user, 'voice_transcription');
+      // A client can retain yesterday's capabilities while offline. This
+      // endpoint must never be interpreted as a body-writing job by an older
+      // service. The stable job key, permission checks and poll URL are shared.
+      if (attachmentOnly) {
+        let original;
+        try { original = store.getRecord(user, id).record; }
+        catch (error) {
+          if (error.status === 404) fail(404, 'attachment_original_missing', 'Recording unavailable.');
+          throw error;
+        }
+        if (original.meta?.transcript_placement !== 'attachment') {
+          fail(409, 'voice_source_changed', 'Review this recording before transcribing.');
+        }
+      }
       const authorizeTimedAdmission = () => {
         if (!supportsSentenceTiming(config.voice)) fail(503, 'voice_sentence_timing_unavailable', 'Sentence timing is unavailable for the configured transcription service.');
         privacy.require(user, 'voice_transcription');

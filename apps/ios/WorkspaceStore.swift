@@ -5147,7 +5147,7 @@ private struct SavedVoiceTextKey: Hashable {
         attempt = DeliveryAttempt(id: obligation.id, path: pathRecovery)
         let response = try await client.requestTranscription(recordID: obligation.recordID,
           expectedVersion: obligation.expectedVersion, assetID: obligation.assetID, id: obligation.id,
-          expectedUpdatedAt: obligation.expectedUpdatedAt)
+          expectedUpdatedAt: obligation.expectedUpdatedAt, attachmentOnly: needsAttachmentPlacement(obligation))
         guard generation == stamp, state?.identity == owner else { throw CancellationError() }
         guard retirement == voiceRetirements[obligation.recordID] else { continue }
         guard response.record.id == obligation.recordID, let admitted = response.job,
@@ -5190,6 +5190,17 @@ private struct SavedVoiceTextKey: Hashable {
         // The recording is already acknowledged. Do not pause independent
         // original uploads while the speech service is rate limited.
         return
+      } catch let error as ServiceRequestError where error.status == 404 &&
+        error.code != "attachment_original_missing" && needsAttachmentPlacement(obligation) {
+        guard generation == stamp, state?.identity == owner else { throw CancellationError() }
+        guard retirement == voiceRetirements[obligation.recordID] else { continue }
+        // A stale capability after reconnect must never fall back to a
+        // body-writing endpoint. Keep the original request and let other
+        // recordings pass while the attachment endpoint is unavailable.
+        config?.capabilities.voiceAttachmentTranscripts = false
+        voiceCapabilityProbe = (Date().addingTimeInterval(60), pathRecovery)
+        scheduleCaptureDelivery()
+        continue
       } catch let error as ServiceRequestError where [400, 404, 409, 415, 422].contains(error.status) ||
         (error.status == 403 && error.code == "voice_consent_required") {
         guard generation == stamp, state?.identity == owner else { throw CancellationError() }

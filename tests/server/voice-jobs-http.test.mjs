@@ -74,6 +74,31 @@ test('V-10 two intentional recordings in one second keep independent receipts, j
   assert.deepEqual(Buffer.from(await bytes.arrayBuffer()),f.audio);
 });
 
+test('K-10 attachment-only admission fails closed and replays one recording without replacing empty writing', async t => {
+  let calls = 0;
+  const f = await fixture(t, async () => {
+    calls++;
+    return Response.json({ result: { text: 'Synthetic attachment words.' } }, { headers: { 'X-Api-Status-Code': '20000000' } });
+  });
+  const standalone = await f.save('');
+  const input = { expected_version: 1, asset_id: f.asset.id };
+  const refused = await f.request('/records/' + standalone.id + '/attachment-transcription', input, f.token, 'wrong-layer');
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.error.code, 'voice_source_changed');
+  assert.equal(calls, 0);
+  const saved = await f.request('/records', { kind: 'audio', text: '', assets: [f.asset.id],
+    meta: { source: 'ios', text_layer: 'original_text', transcript_placement: 'attachment' } }, f.token, 'writer-original');
+  const base = '/records/' + saved.body.record.id;
+  const admit = () => f.request(base + '/attachment-transcription', input, f.token, 'writer-admit');
+  const admission = await admit();
+  assert.equal(admission.status, 202);
+  const done = await settle(() => f.request(base + '/transcription', null, f.token), 'complete');
+  assert.equal(done.body.record.text, '');
+  assert.equal(done.body.record.meta.transcript.text, 'Synthetic attachment words.');
+  assert.equal((await admit()).body.job.id, admission.body.job.id);
+  assert.equal(calls, 1);
+});
+
 test('HTTP job admission returns before ASR, shares progress with a peer and replays one completed operation',async t=>{
   const began=deferred(),complete=deferred();let calls=0;
   const f=await fixture(t,async()=>{calls++;began.resolve();await complete.promise;return Response.json({result:{text:'Synthetic finished words.'}},{headers:{'X-Api-Status-Code':'20000000'}});});

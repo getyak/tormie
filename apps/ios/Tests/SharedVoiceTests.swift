@@ -993,6 +993,26 @@ import Foundation
       check(after.creates == before.creates + 1 && after.legacy == before.legacy + 1 &&
         after.admissions == before.admissions && phone.state?.pendingTranscriptions?.count == 1,
         "K-10 no shared admission can leak through either retry path")
+      struct AttachmentCalls: Decodable, Sendable { var attachmentKeys: [String]? }
+      guard let requestID = phone.state?.pendingTranscriptions?.first?.id.uuidString.lowercased(),
+        let epoch = phone.connectionOwnerEpoch else { fatalError("K-10 pending receipt") }
+      // Simulate a reconnect with yesterday's capabilities still in memory.
+      phone.config?.capabilities.voiceAttachmentTranscripts = true
+      await phone.flush()
+      check(try await waitForReconnect { !phone.syncing }, "K-10 settle the unavailable attachment endpoint")
+      let stale: AttachmentCalls = try await control.request("qa-counts")
+      let ordinary: Counts = try await control.request("qa-counts")
+      check(stale.attachmentKeys == [requestID] && ordinary.admissions == after.admissions &&
+        phone.state?.pendingTranscriptions?.first?.blocked != true && phone.config?.capabilities.voiceAttachmentTranscripts == false,
+        "K-10 even a stale capability cannot route an attachment to a body-writing service")
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "writer-supported"]))
+      phone.networkPathChanged(available: false, epoch: epoch)
+      phone.networkPathChanged(available: true, epoch: epoch)
+      check(try await waitForReconnect { !phone.syncing && phone.state?.pendingTranscriptions?.isEmpty == true },
+        "K-10 the pending attachment resumes on a compatible service")
+      let resumed: AttachmentCalls = try await control.request("qa-counts")
+      check(resumed.attachmentKeys == [requestID, requestID] && phone.records.first?.text == "",
+        "K-10 the dedicated endpoint receives the original key and preserves the empty caption")
       phone.pause()
     }
     try await checkWritingOnOlderSharedService()

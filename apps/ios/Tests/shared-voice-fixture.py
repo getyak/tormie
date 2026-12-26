@@ -101,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
             if latest_mode == 'configuration-hold-upload': return self.reply(503, {'error': {'message': 'Synthetic limits'}}, retry=3)
             if latest_mode == 'config-throttled': return self.reply(503, {'error': {'message': 'Temporary limit'}}, retry=30)
             if latest_mode in ('config-unavailable', 'offline-capture'): return self.reply(503, {'error': 'synthetic_config_unavailable'})
-            return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': True, 'voice': True, 'sync': True, 'voice_jobs': latest_mode != 'replay-without-jobs', 'voice_waveforms': True}, 'voice': {'provider': 'doubao', 'record_transcript': True}})
+            return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': True, 'voice': True, 'sync': True, 'voice_jobs': latest_mode != 'replay-without-jobs', **({'voice_attachment_transcripts': True} if latest_mode == 'writer-supported' else {}), 'voice_waveforms': True}, 'voice': {'provider': 'doubao', 'record_transcript': True}})
         if self.path.endswith('/qa-counts'): return self.reply(200, state)
         if self.path.endswith('/qa-receipt-ready'):
             return self.reply(200, {'ok': receipt_started.wait(6)})
@@ -233,7 +233,12 @@ class Handler(BaseHTTPRequestHandler):
                 receipt_started.set()
                 receipt_release.wait(12)
             return self.reply(201, {'record': record})
-        if self.path.endswith('/transcription'):
+        attachment = self.path.endswith('/attachment-transcription')
+        if attachment:
+            state.setdefault('attachment_keys', []).append(self.headers.get('Idempotency-Key', '').lower())
+            if latest_mode != 'writer-supported':
+                return self.reply(404, {'error': {'code': 'not_found', 'message': 'Synthetic old endpoint'}})
+        if self.path.endswith('/transcription') or attachment:
             record_id = self.path.split('/')[4]
             state['admissions'] += 1; state['keys'].append(self.headers.get('Idempotency-Key', ''))
             state['selected_assets'].append(body.get('asset_id'))

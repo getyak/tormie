@@ -1820,13 +1820,14 @@ struct ServiceClient: Sendable {
       body: json(["expected_version": record.version]), idempotency: id.uuidString)
   }
   func requestTranscription(recordID: String, expectedVersion: Int, assetID: String?, id: UUID,
-    expectedUpdatedAt: String? = nil) async throws -> VoiceJobResponse {
+    expectedUpdatedAt: String? = nil, attachmentOnly: Bool = false) async throws -> VoiceJobResponse {
     guard UUID(uuidString: recordID) != nil, expectedVersion > 0,
       assetID == nil || UUID(uuidString: assetID!) != nil else { throw WorkspaceError.invalidResponse }
     var payload: [String: Any] = ["expected_version": expectedVersion]
     if let assetID { payload["asset_id"] = assetID }
     if let expectedUpdatedAt { payload["expected_updated_at"] = expectedUpdatedAt }
-    return try await request("records/" + recordID + "/transcription", method: "POST",
+    let operation = attachmentOnly ? "/attachment-transcription" : "/transcription"
+    return try await request("records/" + recordID + operation, method: "POST",
       body: json(payload), idempotency: id.uuidString, requireUnrestored: expectedUpdatedAt == nil)
   }
   func transcription(_ recordID: String) async throws -> VoiceJobResponse {
