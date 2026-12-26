@@ -312,6 +312,7 @@ private struct SavedVoiceTextKey: Hashable {
   private struct RecordDeleteKey: Equatable {
     let id: UUID
     let voiceJob: String?
+    let updatedAt: String?
   }
   @ObservationIgnored private var recordDeleteKeys: [String: RecordDeleteKey] = [:]
   @ObservationIgnored private var recordRestoreKeys: [String: UUID] = [:]
@@ -4679,10 +4680,11 @@ private struct SavedVoiceTextKey: Hashable {
       !recordTrashBusy.contains(record.id) else { return false }
     let stamp = generation, key = record.id + ":" + String(record.version)
     let request: RecordDeleteKey
-    if let previous = recordDeleteKeys[key], previous.voiceJob == record.voiceJobToRetire {
+    if let previous = recordDeleteKeys[key], previous.voiceJob == record.voiceJobToRetire,
+      previous.updatedAt == record.updatedAt {
       request = previous
     } else {
-      request = RecordDeleteKey(id: UUID(), voiceJob: record.voiceJobToRetire)
+      request = RecordDeleteKey(id: UUID(), voiceJob: record.voiceJobToRetire, updatedAt: record.updatedAt)
     }
     recordDeleteKeys[key] = request
     beginRecordTrashMutation(record.id)

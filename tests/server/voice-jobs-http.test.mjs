@@ -339,7 +339,20 @@ test('T-10 an in-flight transcript comparison blocks ordinary deletion only unti
     assert.equal(blocked.status,409);assert.equal(blocked.body.error.code,'record_busy');
   } finally { release.resolve(); await comparison; }
   assert.equal((await comparison).status,200);
-  assert.equal((await remove()).status,200);
+  const proposal=(await comparison).body.proposal;
+  const deleted=await remove();
+  assert.equal(deleted.status,200);
+  const undo=await f.request(base+'/restore',{expected_deleted_at:deleted.body.deleted_at},f.token,'undo');
+  assert.equal(undo.status,200);
+  const job_id=admission.body.job.id;
+  const stale=await f.request(path,{action:'apply',job_id,proposal_id:proposal.id},f.token,'obsolete');
+  assert.equal(stale.status,409);
+  assert.equal((await poll()).body.record.text,'Manual correction.');
+  const current=await f.request(path,{action:'prepare',job_id},f.token,'reopened');
+  assert.notEqual(current.body.proposal.id,proposal.id);
+  assert.equal(current.body.proposal.text,proposal.text);
+  assert.equal((await f.request(path,{action:'apply',job_id,proposal_id:current.body.proposal.id},f.token,'confirmed')).status,200);
+  assert.equal((await poll()).body.record.version,4);
 });
 
 test('sidebar review respects AI consent, resumes an existing result and protects written captions',async t=>{

@@ -1146,6 +1146,7 @@ struct ServiceClient: Sendable {
   }
   func deleteRecord(_ record: ServiceRecord, requestID: UUID) async throws -> RecordDeletionReceipt {
     var input: [String: Any] = ["expected_version": record.version]
+    if let updatedAt = record.updatedAt { input["expected_updated_at"] = updatedAt }
     if let job = record.voiceJobToRetire { input["cancel_voice_job_id"] = job }
     return try await request("records/" + record.id, method: "DELETE",
       body: json(input), idempotency: requestID.uuidString.lowercased())

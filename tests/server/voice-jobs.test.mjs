@@ -312,6 +312,50 @@ test('T-10 a delayed cancellation cannot consume an intervening review or chat b
   assert.equal(f.store.deleteRecord(user, note.id, removal, 'trash').deleted, true);
 });
 
+test('T-10 upgrading prior trash history retires only jobs predating the restoration', async t => {
+  const f = fixture(t, async () => transcript('Synthetic')), user = f.user.id, db = f.store.db;
+  const history = [];
+  for (const state of ['trashed', 'restored', 'fresh']) {
+    const note = f.save();
+    const job = f.jobs.submit(user, note.id, { expected_version: 1 }, 'job-' + state).job;
+    db.prepare("UPDATE record_voice_jobs SET status='failed' WHERE id=?").run(job.id);
+    const deletion = f.store.deleteRecord(user, note.id, { expected_version: 1 }, 'delete-' + state);
+    if (state !== 'trashed') {
+      const { record } = f.store.restoreRecord(user, note.id, { expected_deleted_at: deletion.deleted_at }, 'undo-' + state);
+      const when = new Date(Date.parse(record.updated_at) + (state === 'fresh' ? 1000 : -1000)).toISOString();
+      db.prepare('UPDATE record_voice_jobs SET created_at=?,updated_at=? WHERE id=?').run(when, when, job.id);
+    }
+    history.push({ state, note, job, deletion });
+  }
+  await f.jobs.close();
+  db.exec('ALTER TABLE record_voice_jobs DROP COLUMN detached');
+  f.replace(new VoiceJobService({store:f.store, recognize:async () => transcript('Synthetic')}));
+  for (const { state, note, job, deletion } of history) {
+    if (state === 'trashed') f.store.restoreRecord(user, note.id, { expected_deleted_at: deletion.deleted_at }, 'undo-' + state);
+    const send = () => f.jobs.requireMessageJobs(user, job.id, [{ record_id: note.id }]);
+    if (state === 'fresh') { assert.equal(f.jobs.latest(user, note.id)?.id, job.id); send(); }
+    else { assert.equal(f.jobs.latest(user, note.id), null); assert.throws(send, { code: 'voice_source_changed' }); }
+  }
+});
+
+test('T-10 a delayed first DELETE cannot remove the recovered note using a failed pre-Undo job', t => {
+  const f = fixture(t, async () => transcript('Synthetic'));
+  const note = f.save(), user = f.user.id;
+  const job = f.jobs.submit(user, note.id, { expected_version: 1 }, 'enqueue').job;
+  f.store.db.prepare("UPDATE record_voice_jobs SET status='failed' WHERE id=?").run(job.id);
+  const deletion = f.store.deleteRecord(user, note.id, { expected_version: 1 }, 'peer');
+  const { record, sync_seq } = f.store.restoreRecord(user, note.id, { expected_deleted_at: deletion.deleted_at }, 'undo');
+  assert.throws(() => f.store.deleteRecord(user, note.id, { expected_version: 1, cancel_voice_job_id: job.id }, 'old-job'),
+    { code: 'record_busy' });
+  assert.throws(() => f.store.deleteRecord(user, note.id, { expected_version: 1, expected_updated_at: note.updated_at }, 'old-note'),
+    { code: 'stale_deletion' });
+  assert.equal(f.store.getRecord(user, note.id).record.updated_at, record.updated_at);
+  assert.equal(f.store.recordChangeSequence(user, note.id), sync_seq);
+  const confirmed = { expected_version: 1, expected_updated_at: record.updated_at };
+  const next = f.store.deleteRecord(user, note.id, confirmed, 'new');
+  assert.deepEqual(f.store.deleteRecord(user, note.id, confirmed, 'new'), next);
+});
+
 test('T-10 a pending request predating Undo cannot start recognition even within the same millisecond', async t => {
   let dispatches = 0;
   const f = fixture(t, async () => { dispatches++; return transcript('Synthetic'); });

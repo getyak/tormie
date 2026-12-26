@@ -46,7 +46,16 @@ export class VoiceJobService {
     const columns = new Set(store.db.prepare('PRAGMA table_info(record_voice_jobs)').all().map(column => column.name));
     for (const name of ['asset_ids', 'partial_results', 'review_state', 'chat_request_id', 'chat_reply_id']) if (!columns.has(name)) store.db.exec(`ALTER TABLE record_voice_jobs ADD COLUMN ${name} TEXT`);
     if (!columns.has('include_timestamps')) store.db.exec('ALTER TABLE record_voice_jobs ADD COLUMN include_timestamps INTEGER NOT NULL DEFAULT 0');
-    if (!columns.has('detached')) store.db.exec('ALTER TABLE record_voice_jobs ADD COLUMN detached INTEGER NOT NULL DEFAULT 0');
+    if (!columns.has('detached')) store.transaction(() => {
+      store.db.exec('ALTER TABLE record_voice_jobs ADD COLUMN detached INTEGER NOT NULL DEFAULT 0');
+      // Older clients could move settled jobs through Trash. A later request
+      // created after the last restore is a separate choice and stays live.
+      const history = store.db.prepare(`SELECT j.id,j.status,j.review_state FROM record_voice_jobs j
+        JOIN record_trash t ON t.user_id=j.user_id AND t.record_id=j.record_id
+        WHERE j.status IN ('complete','failed','needs_review')
+          AND (t.restored_at IS NULL OR julianday(j.created_at)<=julianday(t.restored_at))`).all();
+      for (const job of history) this.detachJob(job);
+    });
     store.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS voice_chat_request ON record_voice_jobs(chat_request_id) WHERE chat_request_id IS NOT NULL;
       CREATE UNIQUE INDEX IF NOT EXISTS voice_chat_reply ON record_voice_jobs(chat_reply_id) WHERE chat_reply_id IS NOT NULL;`);
     store.voiceJobs = this;
@@ -80,7 +89,7 @@ export class VoiceJobService {
     if (!jobs.length) {
       if (selected) {
         const latest = this.store.db.prepare('SELECT * FROM record_voice_jobs WHERE user_id=? AND record_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1').get(user, id);
-        if (latest?.id !== selected || latest.expected_version !== version ||
+        if (latest?.id !== selected || latest.detached || latest.expected_version !== version ||
             !['failed', 'complete'].includes(latest.status) || latest.review_state || latest.chat_request_id || latest.chat_reply_id) {
           fail(409, 'record_busy', 'The transcription changed. Refresh this note before deleting it.');
         }
@@ -97,10 +106,24 @@ export class VoiceJobService {
     this.store.proactive?.cancelVoice(user, id);
     return true;
   }
+  detachJob(job) {
+    if (job.status === 'needs_review') {
+      // Preserve both texts for comparison. A pre-deletion confirmation
+      // must not apply the proposal to the restored original.
+      if (job.review_state && JSON.parse(job.review_state).id) {
+        this.store.db.prepare("UPDATE record_voice_jobs SET review_state=json_set(review_state,'$.id',?) WHERE id=?")
+          .run(randomUUID(), job.id);
+      }
+      return;
+    }
+    this.store.db.prepare('UPDATE record_voice_jobs SET detached=1,partial_results=NULL WHERE id=?').run(job.id);
+  }
   detachTerminalJobs(user, id) {
     // Keep completed wording and the original history, but never let a
     // pre-deletion result authorize a new message after Undo.
-    this.store.db.prepare("UPDATE record_voice_jobs SET detached=1,partial_results=NULL WHERE user_id=? AND record_id=? AND status IN ('complete','failed') AND detached=0").run(user, id);
+    const jobs = this.store.db.prepare(`SELECT id,status,review_state FROM record_voice_jobs
+      WHERE user_id=? AND record_id=? AND status IN ('complete','failed','needs_review') AND detached=0`).all(user, id);
+    for (const job of jobs) this.detachJob(job);
   }
   requireMessageJobs(user, header, sources) {
     if (header === undefined) return;

@@ -894,6 +894,8 @@ export class Store {
   }
   deleteRecord(user, id, input = {}, key) {
     const payload = Object.hasOwn(input, 'expected_version') ? { expected_version: input.expected_version } : {};
+    const expectedUpdate = expectedRecordUpdate(input);
+    if (expectedUpdate) payload.expected_updated_at = expectedUpdate;
     if (Object.hasOwn(input, 'cancel_voice_job_id')) {
       if (payload.expected_version == null || typeof input.cancel_voice_job_id !== 'string' ||
           !/^[a-f0-9-]{36}$/i.test(input.cancel_voice_job_id)) {
@@ -906,6 +908,7 @@ export class Store {
     const result=this.receipt(user, 'records:delete:' + id, key, payload, () => {
       const record = this.getCurrentRecord(user, id);
       if (Object.hasOwn(payload, 'expected_version') && payload.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before deleting.');
+      if (expectedUpdate && record.updated_at !== expectedUpdate) fail(409, 'stale_deletion', 'This original was restored. Review it before deleting.');
       if (this.activeRecordTranscriptions?.has(user + ':' + id)) fail(409, 'record_busy', 'Finish transcription of this original before deleting it.');
       if (this.voiceJobs?.retireForTrash) {
         retired = this.voiceJobs.retireForTrash(user, id, payload.expected_version, payload.cancel_voice_job_id);

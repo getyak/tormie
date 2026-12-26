@@ -300,6 +300,7 @@ import Foundation
       recording.voiceProcessing?.expectedVersion = 2
       check(recording.voiceJobToRetire == nil, "T-10 never cancel an unobserved newer job")
       recording.voiceProcessing = job
+      recording.updatedAt = "2026-11-11T00:01:59.999Z"
       phone.state?.records = [recording]
       let unrelated = QueuedVoiceTranscription(id: UUID(), recordID: "synthetic-other", expectedVersion: 1, blocked: true)
       phone.state?.pendingTranscriptions = [.init(id: UUID(), recordID: job.recordID, expectedVersion: 1), unrelated]
@@ -316,7 +317,6 @@ import Foundation
         check(phone.records.first?.text == recording.text && phone.records.first?.voiceProcessing == nil &&
           phone.state?.pendingTranscriptions == [unrelated], "T-10 Undo cannot enroll a new speech request")
       } else { check(false, "T-10 a successful move to Trash offers Undo") }
-      recording.updatedAt = "2026-11-11T00:01:59.999Z"
       let peer = try await raceStore("voice-undo")
       peer.state?.records = [recording]
       peer.state?.pendingTranscriptions = [.init(id: UUID(), recordID: job.recordID, expectedVersion: 1, blocked: true,
