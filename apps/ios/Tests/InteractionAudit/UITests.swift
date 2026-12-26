@@ -1332,10 +1332,18 @@ import XCTest
     XCTAssertTrue(card.waitForExistence(timeout: 20))
     XCTAssertTrue(card.buttons["voice-play"].firstMatch.exists)
     snapshot("voice-saved-card")
-    card.press(forDuration: 0.7)
+    // The center of a short audio card can be the seek control. Keep
+    // seeking and the caption's long-press menu independently testable.
+    let caption = card.staticTexts.matching(NSPredicate(format: "label == %@", "Synthetic caption retained after restart")).firstMatch
+    XCTAssertTrue(caption.waitForExistence(timeout: 5))
+    caption.press(forDuration: 0.7)
     XCTAssertTrue(app.buttons["record-focus-original"].waitForExistence(timeout: 5))
-    XCTAssertFalse(app.buttons["record-focus-transcribe"].exists, "An original written caption must not offer replacement by ASR")
+    let attach = app.buttons["record-focus-transcribe"]
+    XCTAssertTrue(attach.exists && attach.isEnabled)
+    XCTAssertTrue(attach.label.contains("Transcribe") && !attach.label.contains("again"),
+      "A caption can receive a separate first transcript. Opening actions never requests it.")
     app.buttons["record-focus-close"].tap()
+    XCTAssertTrue(caption.waitForExistence(timeout: 5))
 
     try await assertSyncedVoiceBytes(recordID: "deead372-0000-4000-8000-000000000001", fixtureName: "SYNTHETIC-recovery.wav", expectTranscription: false)
     try await verifyFreshOfflineVoiceCapture()
