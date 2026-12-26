@@ -5799,6 +5799,7 @@ private struct SavedVoiceTextKey: Hashable {
       var cursor = state!.syncCursor
       while true {
         var pageMutation = recordTrashMutation
+        var beforeRequest = records
         let progress: SyncDrainProgress
         do {
           progress = try await SyncDrain.pass(
@@ -5807,12 +5808,26 @@ private struct SavedVoiceTextKey: Hashable {
               self.generation == stamp && !self.syncPaused && self.session != nil
             }, fetch: { cursor in
               let mutation = self.recordTrashMutation
+              // Arrays share storage until another read publishes a snapshot.
+              beforeRequest = self.records
               let page = try await client.sync(cursor: cursor)
               try self.checkRecordTrashSync(stamp, mutation: mutation)
               pageMutation = mutation
               return page
             }, apply: { page in
               do {
+                // A server may have serialized a deletion before another
+                // device restored the note. A newer record read can win the
+                // race back to this phone. Refetch at the same cursor before
+                // retiring that record's work, never discard unrelated pages.
+                let deletions = Set(page.changes.lazy.filter {
+                  $0.entity == "record" && $0.operation == "delete"
+                }.map(\.id))
+                if !deletions.isEmpty {
+                  let prior = beforeRequest.filter { deletions.contains($0.id) }
+                  let current = self.records.filter { deletions.contains($0.id) }
+                  if prior != current { throw RecordTrashSyncRestart() }
+                }
                 try await self.applySyncPage(page, client: client, generation: stamp, mutation: pageMutation)
               } catch {
                 if error is CancellationError { try self.checkRecordTrashSync(stamp, mutation: pageMutation) }

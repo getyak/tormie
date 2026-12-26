@@ -367,6 +367,17 @@ import Foundation
       await active.synchronize()
       check(active.state?.syncCursor == "15" && active.records.first?.voiceProcessing?.id == newer.id,
         "T-10 an active job observed after restore stays visible through a late deletion page")
+      let flight = try await raceStore("voice-flight")
+      flight.state?.records = [recording]
+      let delayedPage = Task { await flight.synchronize() }
+      try await waitFor("flight-held")
+      flight.state?.records = peer.records
+      flight.state?.pendingTranscriptions = [choice]
+      try Data().write(to: markers.appendingPathComponent("flight-release"))
+      await delayedPage.value
+      check(FileManager.default.fileExists(atPath: markers.appendingPathComponent("flight-refetched").path) &&
+        flight.state?.syncCursor == "15" && flight.state?.pendingTranscriptions == [choice],
+        "T-10 re-read a deletion page issued before this phone first saw the restored recording")
       let older = try await raceStore("voice-older")
       older.state?.records = [recording]
       older.state?.pendingTranscriptions = [.init(id: UUID(), recordID: job.recordID, expectedVersion: 1,

@@ -55,17 +55,23 @@ class Handler(BaseHTTPRequestHandler):
         elif path.endswith('/sync'):
             token = self.headers.get('Authorization', '').removeprefix('Bearer ')
             if token in ('synthetic-hold-voice-undo', 'synthetic-hold-voice-fresh', 'synthetic-hold-voice-split',
-                         'synthetic-hold-voice-older', 'synthetic-hold-voice-live'):
+                         'synthetic-hold-voice-older', 'synthetic-hold-voice-live', 'synthetic-hold-voice-flight'):
                 item = dict(id='synthetic-voice', text='Synthetic caption', kind='audio', version=1,
                     captured_at='2026-11-11T00:00:00Z', updated_at='2026-11-11T00:02:00.001Z',
                     assets=[{'id': 'test-wav', 'mime_type': 'audio/wav'}])
                 changes = [
                     dict(seq=14, entity='record', id=item['id'], operation='delete'),
                     dict(seq=15, entity='record', id=item['id'], operation='upsert', data=item)]
-                if token.endswith(('-split', '-older', '-live')):
+                if token.endswith('-flight') and not (root / 'flight-held').exists():
+                    (root / 'flight-held').touch()
+                    deadline = time.monotonic() + 8
+                    while not (root / 'flight-release').exists() and time.monotonic() < deadline: time.sleep(.01)
+                    return self.answer(200, {'changes': changes[:1], 'cursor': '14', 'has_more': True})
+                if token.endswith(('-split', '-older', '-live', '-flight')):
                     changes[0]['data'] = dict(id=item['id'], deleted_at='2026-11-11T00:02:00.000Z', restored_at=item['updated_at'])
                     cursor = parse_qs(urlparse(self.path).query).get('cursor', ['0'])[0]
                     if cursor == '0':
+                        if token.endswith('-flight'): (root / 'flight-refetched').touch()
                         return self.answer(200, {'changes': changes[:1], 'cursor': '14', 'has_more': True})
                     if cursor != '14':
                         return self.answer(200, {'changes': [], 'cursor': cursor, 'has_more': False})
