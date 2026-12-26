@@ -1168,6 +1168,12 @@ struct LiveRecordDetail: View {
         }
         .onAppear { isReadingDetail = true }
         .onDisappear { isReadingDetail = false }
+        .onChange(of: store.networkPathOffline) { _, offline in
+          guard !offline, isReadingDetail, !editingTranscript, editingBasis == nil,
+            record.version > 0, store.selectedRecord?.id == record.id,
+            let session = detailSession, session == store.connectionOwnerEpoch else { return }
+          Task { await store.refreshDisplayedRecord(record.id, epoch: session) }
+        }
         .sheet(item: $editingBasis) { basis in
           LiveRecordEditor(store: store, record: basis).presentationDragIndicator(.visible)
         }
@@ -1348,15 +1354,18 @@ struct LiveSourceSheet: View {
   @State private var draftError: String?
   @State private var loading = true
   @State private var showCurrent = false
+  private var unavailable: Bool { store.searchDeletedRecordIDs.contains(source.recordID) }
   private var currentOriginal: ServiceRecord? {
-    originalOwner == store.identity ? original : nil
+    !unavailable && originalOwner == store.identity ? original : nil
   }
   private var exactAssets: [ServiceAsset] {
+    guard !unavailable else { return [] }
     if originalOwner == store.identity, let citedVersion, let assets = citedVersion.assets { return assets }
     if !referencedAssets.isEmpty { return referencedAssets }
     return currentOriginal?.version == source.version ? (currentOriginal?.assets ?? []) : []
   }
   private var exactText: String {
+    guard !unavailable else { return "" }
     guard originalOwner == store.identity, let citedVersion else { return source.quote }
     return citedVersion.text(for: source)
   }
@@ -1406,7 +1415,11 @@ struct LiveSourceSheet: View {
               Text(language.text(.iosCurrentOriginalVersion).replacingOccurrences(of: "{version}", with: String(original.version))).foregroundStyle(.secondary)
             }
           }
-          if loading {
+          if unavailable {
+            Label(language.text(.iosPlacesNoteGone), systemImage: "doc")
+              .font(.subheadline).foregroundStyle(.secondary)
+              .accessibilityIdentifier("source-unavailable")
+          } else if loading {
             ProgressView().accessibilityLabel(language.text(.iosLoadingCitedVersion))
           } else if let error {
             WorkspaceStateView(kind: .error, title: language.text(.iosLoadCitedVersionFailed), message: language.workspaceMessageText(error),
@@ -1424,7 +1437,9 @@ struct LiveSourceSheet: View {
         }
       }
     }.tint(.primary)
-      .task(id: source.citationKey + "|" + (store.identity?.storageKey ?? "")) { await loadOriginal() }
+      .task(id: source.citationKey + "|" + (store.identity?.storageKey ?? "") + (store.networkPathOffline ? ".offline" : "")) {
+        await loadOriginal()
+      }
   }
   private func loadOriginal() async {
     let owner = store.identity
@@ -1434,8 +1449,7 @@ struct LiveSourceSheet: View {
     error = nil
     defer { if store.identity == owner { loading = false } }
     do {
-      guard let client = store.client else { throw WorkspaceError.notAuthenticated }
-      let result = try await client.record(source.recordID)
+      let result = try await store.readRecordForDisplay(source.recordID, epoch: store.connectionOwnerEpoch)
       try Task.checkCancellation()
       guard store.identity == owner else { return }
       guard result.record.id.caseInsensitiveCompare(source.recordID) == .orderedSame else { throw WorkspaceError.invalidResponse }
@@ -1450,6 +1464,7 @@ struct LiveSourceSheet: View {
       }
     } catch {
       if !Task.isCancelled, store.identity == owner {
+        if unavailable { original = nil; citedVersion = nil; showCurrent = false }
         self.error = language.text(.iosQuotedVersionStays)
       }
     }

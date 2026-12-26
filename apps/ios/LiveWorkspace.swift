@@ -3252,6 +3252,7 @@ extension InterfaceLanguage {
  func workspaceMessageText(_ message:String)->String {
   switch message {
   case "Saved and synced.": return text(.iosSystemNoticeSynced)
+  case "This note is no longer available.": return text(.iosPlacesNoteGone)
   case "Saved on this device. Waiting to sync.": return text(.iosSystemNoticeWaiting)
   case "This device could not save the record. Keep your draft and try again.": return text(.iosErrStorage)
   case "The service returned an unreadable response. Try again.": return text(.iosErrResponse)

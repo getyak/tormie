@@ -77,6 +77,7 @@ let spaceQAAgent;
 let setupBaseline;
 let captureGate = false;
 let captureOffline = false;
+let rejectShortNoteRead = 0;
 const offlineAudioUploads = new Map();
 let watchedOfflineAsset;
 let watchedOfflineReads = 0;
@@ -247,6 +248,7 @@ const server = createServer(async (req, res) => {
       delay = 0;
       captureGate = false;
       captureOffline = false;
+      rejectShortNoteRead = 0;
       captureOfflineIOSOnly = false;
       captureTexts = [];
       voiceGate = false;
@@ -372,6 +374,11 @@ const server = createServer(async (req, res) => {
         editProbe.other = other;
       }
       res.writeHead(200).end('{}'); return;
+    }
+    if (req.url === '/qa/short-note-read') {
+      let body = ''; for await (const chunk of req) body += chunk;
+      const { status } = JSON.parse(body);
+      rejectShortNoteRead = [403, 503].includes(status) ? status : 0;
     }
     if (req.url === '/qa/capture-gate') {
       let body = ''; for await (const chunk of req) body += chunk;
@@ -522,6 +529,13 @@ const server = createServer(async (req, res) => {
       store.insertMessage(user.id, message, 'assistant');
     }
     res.writeHead(200, {'Content-Type': 'application/json'}).end('{"ok":true}'); return;
+  }
+  if (rejectShortNoteRead && req.method === 'GET'
+      && req.url === '/api/v1/records/' + fixtures.find(item => item.index === 2)?.id) {
+    const code = rejectShortNoteRead === 403 ? 'forbidden' : 'unavailable';
+    res.writeHead(rejectShortNoteRead, {'Content-Type': 'application/json'});
+    res.end(JSON.stringify({ error: { code, message: 'Synthetic read failure.' } }));
+    return;
   }
   if (heldPhotoAsset && req.url.startsWith('/api/v1/assets/' + heldPhotoAsset)) {
     await new Promise(resolve => {

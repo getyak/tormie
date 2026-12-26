@@ -920,6 +920,38 @@ import XCTest
     XCTAssertTrue(current.contains { $0["event"] as? String == "press-state" && $0["pressed"] as? Bool == true }, "Explicit expansion must use its Button press feedback")
     XCTAssertFalse(current.contains { $0["event"] as? String == "single-tap" }, "Explicit button must not wait for the card double-tap recognizer")
   }
+  func testSearchReaderRetainsOfflineTextUntilExplicitDenial() throws {
+    launch(reduced: true, large: true, dark: true, requireFirstFixture: false)
+    let rows = try XCTUnwrap(config["fixtures"] as? [[String: Any]])
+    let id = try XCTUnwrap(rows.first { $0["index"] as? Int == 2 }?["id"] as? String)
+    control("short-note-read", ["status": 503])
+    defer { control("short-note-read", ["status": 0]) }
+    let query = app.textFields["record-search-query"]
+    tapAndWait(app.buttons["workspace-search"], for: query)
+    query.tap()
+    query.typeText("SYNTHETIC GET-366 SHORT")
+    let hit = app.buttons["record-search-hit-" + id]
+    let reference = app.buttons["record-search-reference"]
+    tapAndWait(hit, for: reference)
+    let copy = app.buttons["record-search-copy"]
+    XCTAssertTrue(copy.waitForExistence(timeout: 5))
+    let words = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC GET-366 SHORT.")).firstMatch
+    XCTAssertTrue(words.waitForExistence(timeout: 5))
+    snapshot("search-reader-offline")
+    XCUIDevice.shared.press(.home)
+    control("short-note-read", ["status": 403])
+    app.activate()
+    let unavailable = app.staticTexts["record-search-unavailable"]
+    XCTAssertTrue(unavailable.waitForExistence(timeout: 10))
+    XCTAssertTrue(copy.waitForNonExistence(timeout: 4))
+    XCTAssertFalse(reference.exists)
+    XCTAssertFalse(words.exists)
+    snapshot("search-reader-revoked")
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(query.waitForExistence(timeout: 6))
+    XCTAssertFalse(hit.exists, "The old remote result cannot repopulate the inaccessible row")
+  }
+
   func testNotesSearchControlsReflowAtAccessibilitySize() {
     launch(reduced: true, dark: true, accessibility: true, requireFirstFixture: false)
     let query = app.textFields["record-search-query"]

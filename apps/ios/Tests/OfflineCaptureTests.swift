@@ -1457,7 +1457,7 @@ extension WorkspaceDisk {
         let first = a.assets?.first, let second = b.assets?.first else { throw WorkspaceError.invalidResponse }
       let preview = await cold.savedAudioPreview(recordID: a.id, asset: first, owner: owner, session: epoch)
       let other = await cold.savedAudioPreview(recordID: b.id, asset: second, owner: owner, session: epoch)
-      check(cold.audioPathOffline && preview != nil && other != nil && preview?.file != other?.file,
+      check(cold.networkPathOffline && preview != nil && other != nil && preview?.file != other?.file,
         "S-07 reconnect followed by offline relaunch recovers the two exact staged originals")
       check(preview?.matches(session: epoch, owner: owner, recordID: a.id, asset: first) == true &&
         preview?.matches(session: epoch, owner: owner, recordID: a.id, asset: second) == false,

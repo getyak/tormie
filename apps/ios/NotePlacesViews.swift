@@ -391,10 +391,10 @@ private struct PlaceOriginalReader: View {
   }
 
   private func load() async {
-    guard let client = access.client else { return }
+    guard access.isCurrent else { return }
     issue = nil
     do {
-      let result = try await client.record(note.id).record
+      let result = try await access.store.readRecordForDisplay(note.id, epoch: access.epoch).record
       try access.checkCurrent()
       guard result.id.caseInsensitiveCompare(note.id) == .orderedSame else {
         throw WorkspaceError.invalidResponse
@@ -402,7 +402,7 @@ private struct PlaceOriginalReader: View {
       record = result
     } catch {
       if access.isCurrent && !Task.isCancelled {
-        if (error as? ServiceRequestError)?.status == 404 {
+        if access.store.searchDeletedRecordIDs.contains(note.id) || (error as? ServiceRequestError)?.recordReadUnavailable == true {
           issue = language.text(.iosPlacesDeletedNote)
         } else {
           issue = language.text(.iosPlacesConnectionError)

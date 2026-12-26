@@ -149,6 +149,16 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(200, {'ok': True})
         elif '/records/' in path:
             record_id = path.rsplit('/', 1)[-1]
+            if record_id == 'synthetic-access-denied': return self.failure(403, 'forbidden')
+            if record_id == 'synthetic-access-gone': return self.failure(410, 'gone')
+            if record_id == 'synthetic-access-outage': return self.failure(503, 'unavailable')
+            if record_id == 'synthetic-access-proxy': return self.answer(404, {})
+            if record_id == 'synthetic-access-mismatch': return self.answer(200, {'record': records['synthetic-a']})
+            if record_id == 'synthetic-access-delayed':
+                (root / 'access-started').write_text('ready')
+                deadline = time.monotonic() + 15
+                while not (root / 'access-release').exists() and time.monotonic() < deadline: time.sleep(.01)
+                return self.failure(403, 'forbidden')
             status = 404 if record_id not in records or record_id in deleted else 200
             response = {'error': {'code': 'not_found', 'message': 'Synthetic not_found'}} if status == 404 else {'record': dict(records[record_id])}
             if record_id.startswith('synthetic-readback-'):

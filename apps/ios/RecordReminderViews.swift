@@ -163,7 +163,10 @@ struct ReminderOriginalView<AssetContent: View>: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           if loading { ProgressView(language.text(.iosReminderOpeningOriginal)) }
-          if let text, store.identity?.storageKey == reminder.account.key {
+          if store.searchDeletedRecordIDs.contains(reminder.recordID) {
+            Label(language.text(.iosPlacesNoteGone), systemImage: "doc")
+              .font(.subheadline).foregroundStyle(.secondary)
+          } else if let text, store.identity?.storageKey == reminder.account.key {
             Text(language.text(.iosReminderVersion).replacingOccurrences(of: "{version}", with: String(visibleVersion ?? reminder.version))).font(.caption).foregroundStyle(.secondary)
             Text(text).font(.body).lineSpacing(5).textSelection(.enabled)
             ForEach(assets) { assetContent($0) }
@@ -174,7 +177,10 @@ struct ReminderOriginalView<AssetContent: View>: View {
               do { try RecordReminders.shared.complete(reminder); dismiss() } catch { self.error = error.localizedDescription }
             }.frame(minHeight: 44)
           }
-          if let error { Text(language.reminderMessageText(error)).foregroundStyle(.secondary); Button(language.text(.authRetry)) { Task { await load() } } }
+          if let error, !store.searchDeletedRecordIDs.contains(reminder.recordID) {
+            Text(language.reminderMessageText(error)).foregroundStyle(.secondary)
+            Button(language.text(.authRetry)) { Task { await load() } }
+          }
         }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
       }.navigationTitle(language.text(.iosReminderTitleRecord)).navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button(language.text(.iosDone)) { dismiss() } } }
@@ -184,12 +190,12 @@ struct ReminderOriginalView<AssetContent: View>: View {
   private func load() async {
     text = nil; assets = []; original = nil; error = nil; loading = true
     defer { loading = false }
-    guard let owner = store.identity, owner.storageKey == reminder.account.key, let client = store.client else {
+    guard let owner = store.identity, owner.storageKey == reminder.account.key, let epoch = store.connectionOwnerEpoch else {
       error = "This reminder belongs to another signed-in account."; return
     }
     do {
-      let response = try await client.record(reminder.recordID)
-      guard !Task.isCancelled, store.identity == owner, response.record.id == reminder.recordID else { return }
+      let response = try await store.readRecordForDisplay(reminder.recordID, epoch: epoch)
+      guard !Task.isCancelled, store.connectionOwnerEpoch == epoch, response.record.id == reminder.recordID else { return }
       original = response.record
       if response.record.version == reminder.version { text = response.record.text; assets = response.record.assets ?? [] }
       else if let exact = response.versions?.first(where: { $0.version == reminder.version }) { text = exact.text; assets = exact.assets ?? [] }

@@ -672,7 +672,7 @@ private struct SavedVoiceTextKey: Hashable {
     return file
   }
 
-  var audioPathOffline: Bool { availableNetworkPath == false }
+  var networkPathOffline: Bool { availableNetworkPath == false }
 
   // A locator is never a grant. The current account must still be allowed
   // to see this particular recording, before and after asynchronous I/O.
@@ -1137,6 +1137,7 @@ private struct SavedVoiceTextKey: Hashable {
   private(set) var storageRecoveryRequired = false
   @ObservationIgnored private var configuring = false
   @ObservationIgnored private var detailRequestID = UUID()
+  @ObservationIgnored private var latestRecordRead: [String: UUID] = [:]
   @ObservationIgnored private var syncTask: Task<Void, Never>?
   @ObservationIgnored private var pollingGeneration: UUID?
   // Pending rows observe these through deliveryStatus. A local commit must
@@ -1157,7 +1158,7 @@ private struct SavedVoiceTextKey: Hashable {
   func rememberSearch(query: String? = nil, openedID: String? = nil, epoch: UUID?) async {
     guard let epoch, connectionOwnerEpoch == epoch else { return }
     var next = searchHistory
-    next.remember(query: query, openedID: openedID)
+    next.remember(query: query, openedID: openedID.flatMap { recordTrashTombstones.contains($0) ? nil : $0 })
     guard next != searchHistory else { return }
     state?.recordSearchHistory = next
     try? await persist()
@@ -4934,7 +4935,7 @@ private struct SavedVoiceTextKey: Hashable {
     let supportsJobs = config?.capabilities.voiceJobs == true
     func eligible(_ value: ServiceRecord) -> Bool { supportsJobs ? value.hasOriginalAudio : value.canTranscribeOriginalAudio }
     guard let owner = state?.identity, eligible(record) else { return false }
-    let cached = currentVoiceRecord(record.id, owner: owner)
+    let cached = currentSavedRecord(record.id, owner: owner)
     let inspected = selectedRecord?.id == record.id && inspectedRecord?.record.id == record.id ? inspectedRecord?.record : nil
     guard !recordTrashTombstones.contains(record.id),
       let current = RecordMerge.apply(existing: [cached].compactMap({ $0 }), incoming: [inspected].compactMap({ $0 })).first,
@@ -5014,6 +5015,7 @@ private struct SavedVoiceTextKey: Hashable {
     return (try? WorkspaceIdentity(baseURL: url, userID: session.user.id)) == owner
   }
   private func resetRecordTrash() {
+    latestRecordRead.removeAll()
     invalidateTrashLoad()
     trashRecords = []; nextTrashCursor = nil; hasLoadedRecordTrash = false
     recordTrashError = nil; recordTrashNotice = nil; recordTrashBusy = []
@@ -5027,6 +5029,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   private func beginRecordTrashMutation(_ id: String) {
+    latestRecordRead[id] = nil
     recordTrashMutation = UUID()
     resetRecordPaging()
   }
@@ -5285,6 +5288,7 @@ private struct SavedVoiceTextKey: Hashable {
     scheduleChatDraftSave(immediate: true)
   }
   func referenceAssets(for source: SourceReference) -> [ServiceAsset] {
+    guard !recordTrashTombstones.contains(source.recordID) else { return [] }
     let linked = references + messages.flatMap { $0.sources ?? [] }
       + pendingMessages.flatMap { $0.sources + ($0.attachments ?? []).compactMap(\.source) }
     if let owner = state?.identity, session?.user.id == owner.userID,
@@ -5316,22 +5320,82 @@ private struct SavedVoiceTextKey: Hashable {
     sentReferenceAssets = [:]
     sentReferenceOrder = []
   }
+  // Detail, search, place links and reminders can all start with an offline
+  // snapshot. Only a denial from this owner's current record endpoint can
+  // evict it. An unavailable network or a bad response leaves it readable.
+  func readRecordForDisplay(_ id: String, epoch: UUID?) async throws -> RecordResponse {
+    guard let epoch, epoch == connectionOwnerEpoch, let owner = identity,
+      hasCurrentConversationOwner(owner), let client, !recordTrashTombstones.contains(id)
+      else { throw CancellationError() }
+    let barrier = state?.recordTrashSyncBarriers?[id]
+    let previous = currentSavedRecord(id, owner: owner)
+    let request = UUID()
+    latestRecordRead[id] = request
+    defer { if latestRecordRead[id] == request { latestRecordRead[id] = nil } }
+    do {
+      let result = try await client.record(id)
+      guard !Task.isCancelled, epoch == connectionOwnerEpoch, hasCurrentConversationOwner(owner),
+        barrier == state?.recordTrashSyncBarriers?[id], !recordTrashTombstones.contains(id)
+        else { throw CancellationError() }
+      guard result.record.id.caseInsensitiveCompare(id) == .orderedSame, result.record.version > 0
+        else { throw WorkspaceError.invalidResponse }
+      return result
+    } catch let failure as ServiceRequestError where failure.recordReadUnavailable {
+      // Removing a search result can cancel its SwiftUI task. Complete the
+      // accepted cache mutation independently, still bound to the login.
+      await Task { @MainActor in
+        guard self.latestRecordRead[id] == request, epoch == self.connectionOwnerEpoch,
+          self.hasCurrentConversationOwner(owner), !self.recordTrashTombstones.contains(id),
+          self.state?.recordTrashSyncBarriers?[id] == barrier,
+          self.currentSavedRecord(id, owner: owner) == previous else { return }
+        self.beginRecordTrashMutation(id)
+        self.recordTrashTombstones.insert(id)
+        if self.selectedRecord?.id == id && self.selectedRecord?.version != 0 {
+          self.resetRecordDetail()
+          if self.error == nil { self.error = "This note is no longer available." }
+        }
+        self.state?.recordSearchHistory?.openedIDs.removeAll { $0 == id }
+        do {
+          try await self.applyRecords([], deleting: [id], accepting: {
+            self.connectionOwnerEpoch == epoch && self.hasCurrentConversationOwner(owner)
+              && self.recordTrashTombstones.contains(id)
+          })
+          if self.connectionOwnerEpoch == epoch && self.hasCurrentConversationOwner(owner) { try await self.persist() }
+        } catch is CancellationError { return }
+        catch {
+          if self.connectionOwnerEpoch == epoch && self.hasCurrentConversationOwner(owner) {
+            self.error = "This device could not save the record. Keep your draft and try again."
+          }
+        }
+      }.value
+      throw failure
+    }
+  }
+  func refreshDisplayedRecord(_ id: String, epoch: UUID) async {
+    let requestID = detailRequestID
+    guard selectedRecord?.id == id, epoch == connectionOwnerEpoch,
+      let result = try? await readRecordForDisplay(id, epoch: epoch),
+      detailRequestID == requestID, selectedRecord?.id == id,
+      epoch == connectionOwnerEpoch, !recordTrashTombstones.contains(id) else { return }
+    inspectedRecord = result
+    detailError = nil
+  }
   func open(_ record: ServiceRecord) async {
+    guard let epoch = connectionOwnerEpoch, record.version == 0 || !recordTrashTombstones.contains(record.id) else { return }
     let stamp = generation
     let requestID = UUID()
     detailRequestID = requestID
     selectedRecord = record
     inspectedRecord = nil
     detailError = nil
-    detailLoading = true
-    if record.version > 0, let epoch = connectionOwnerEpoch {
-      Task { await rememberSearch(openedID: record.id, epoch: epoch) }
-    }
+    detailLoading = record.version > 0
+    guard record.version > 0 else { return }
+    Task { await rememberSearch(openedID: record.id, epoch: epoch) }
     defer {
       if generation == stamp, detailRequestID == requestID { detailLoading = false }
     }
     do {
-      let result = try await client?.record(record.id)
+      let result = try await readRecordForDisplay(record.id, epoch: epoch)
       guard generation == stamp, detailRequestID == requestID else { return }
       inspectedRecord = result
     } catch {
@@ -6080,7 +6144,7 @@ private struct SavedVoiceTextKey: Hashable {
       refreshActiveVoiceResults(reconnected: true)
     }
   }
-  private func currentVoiceRecord(_ id: String, owner: WorkspaceIdentity) -> ServiceRecord? {
+  private func currentSavedRecord(_ id: String, owner: WorkspaceIdentity) -> ServiceRecord? {
     guard state?.identity == owner, !recordTrashTombstones.contains(id) else { return nil }
     let cached = records.first { $0.id == id }
     guard recordTagScope.isActive, recordTagScope.snapshot.identity == owner,
@@ -6092,7 +6156,7 @@ private struct SavedVoiceTextKey: Hashable {
       !recordTrashTombstones.contains(job.recordID),
       !retiredVoiceReads.contains(.init(record: job.recordID, job: job.id)) else { return false }
     if !recordTagScope.isActive { return activeVoiceJobs.contains(job) }
-    return currentVoiceRecord(job.recordID, owner: owner)?.voiceProcessing == job
+    return currentSavedRecord(job.recordID, owner: owner)?.voiceProcessing == job
   }
 
   // A completed job can outlive its lost change event. Read the existing

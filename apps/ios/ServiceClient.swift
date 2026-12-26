@@ -931,6 +931,18 @@ private struct FailureResponse: Decodable {
 // Preserve status for delivery decisions; product copy remains the service's
 // bounded message. Authentication is handled before this error is constructed.
 struct ServiceRequestError: LocalizedError {
+  // Applies only to a direct GET of an individual, unversioned record.
+  // A proxy error page, a missing historical version and a rejected write
+  // are not evidence that access to the original has been withdrawn.
+  var recordReadUnavailable: Bool {
+    guard let code, !code.isEmpty else { return false }
+    switch status {
+    case 403: return !voiceDenied
+    case 404: return ["not_found", "record_not_found"].contains(code)
+    case 410: return ["gone", "not_found", "record_gone", "record_not_found"].contains(code)
+    default: return false
+    }
+  }
   var voiceDenied: Bool { status == 403 && code == "voice_consent_required" }
   var rejectedOriginal: Bool {
     (status == 409 && code == "asset_mismatch") ||

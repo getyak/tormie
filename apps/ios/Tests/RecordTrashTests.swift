@@ -154,6 +154,59 @@ import Foundation
       }
       check(false, "Fixture reached " + marker)
     }
+    // A signed-in, per-record read can revoke a cached result. A network
+    // outage, a captive portal or a different note cannot authorize removal.
+    func checkRecordAccess() async throws {
+      func item(_ suffix: String, version: Int = 1) -> ServiceRecord {
+        ServiceRecord(id: "synthetic-access-" + suffix, text: "SYNTHETIC " + suffix,
+          kind: "text", capturedAt: first.capturedAt, version: version)
+      }
+      for suffix in ["denied", "missing", "gone", "outage", "proxy", "mismatch"] {
+        let restricted = item(suffix)
+        let folder = "display-" + suffix
+        let reader = try await raceStore(folder)
+        reader.state?.records = [restricted, second]
+        reader.state?.pending.enqueue(pending)
+        reader.recordDraft = "SYNTHETIC private words"
+        let epoch = reader.connectionOwnerEpoch
+        await reader.rememberSearch(query: "synthetic", openedID: restricted.id, epoch: epoch)
+        await reader.open(restricted)
+        if ["outage", "proxy", "mismatch"].contains(suffix) {
+          check(reader.selectedRecord == restricted && reader.inspectedRecord == nil && reader.detailError != nil,
+            "Transient or untrusted replies never replace the cached note: " + suffix)
+          check(reader.records.contains(restricted) && !reader.searchDeletedRecordIDs.contains(restricted.id),
+            "Transient failures preserve offline reading: " + suffix)
+          continue
+        }
+        check(reader.selectedRecord == nil && reader.inspectedRecord == nil && !reader.detailLoading,
+          "A revoked note cannot remain open: " + suffix)
+        check(reader.searchDeletedRecordIDs.contains(restricted.id) && !reader.records.contains(restricted)
+          && reader.records.contains(second) && !reader.searchHistory.openedIDs.contains(restricted.id),
+          "Old search, history and feed results retire only the unavailable note: " + suffix)
+        let disk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent(folder)))
+        let persisted = try await disk.load(identity: owner)
+        check(persisted?.records == [second] && persisted?.pending.items.contains(pending) == true
+          && reader.recordDraft == "SYNTHETIC private words",
+          "Cold recovery retains the owner's pending originals without a denied cache entry: " + suffix)
+        await reader.open(restricted)
+        check(reader.selectedRecord == nil && reader.recordTrashNotice == nil,
+          "A stale tap cannot reopen the snapshot or manufacture an Undo: " + suffix)
+      }
+      let delayedReader = try await raceStore("access-race")
+      let stale = item("delayed"), replacement = item("delayed", version: 2)
+      delayedReader.state?.records = [stale]
+      let loading = Task { await delayedReader.open(stale) }
+      try await waitFor("access-started")
+      delayedReader.state?.records = [replacement]
+      let next = item("outage")
+      await delayedReader.open(next)
+      try Data().write(to: markers.appendingPathComponent("access-release"))
+      await loading.value
+      check(delayedReader.records.contains(replacement) && delayedReader.selectedRecord == next
+        && !delayedReader.searchDeletedRecordIDs.contains(stale.id),
+        "An old failure cannot revoke a newer revision or dismiss a different selection")
+    }
+    try await checkRecordAccess()
     let deleting = try await raceStore("delete")
     let raceDelete = ServiceRecord(id: "synthetic-race-delete", text: "SYNTHETIC race-delete", kind: "text", capturedAt: first.capturedAt, version: 1)
     deleting.state?.records = [raceDelete]

@@ -303,7 +303,7 @@ struct NoteRecordingPlayer: View {
         VStack(alignment: .leading, spacing: 4) {
           ChatAudioPlayer(localURL: file, client: client, asset: canStream ? asset : nil,
             owner: owner, durationHint: duration, style: pending == nil ? .note : .standard, showLocalWaveform: usePreview)
-          if pending == nil, store?.audioPathOffline == true, usePreview || canStream {
+          if pending == nil, store?.networkPathOffline == true, usePreview || canStream {
             Label(language.text(usePreview ? .iosAudioOnDevice : .iosAudioNeedsConnection),
               systemImage: usePreview ? "checkmark.circle" : "icloud.slash")
               .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

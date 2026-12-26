@@ -459,11 +459,11 @@ struct LiveSearch: View {
   }
 
   private func loadRecentlyOpened() async {
-    guard ownsSearch, let client = store.client else { return }
+    guard ownsSearch, !store.networkPathOffline else { return }
     let alreadyCached = Set(store.records.map(\.id) + queuedRecords.map(\.id))
     for id in store.searchHistory.openedIDs where !alreadyCached.contains(id) && !store.searchDeletedRecordIDs.contains(id) {
       guard !Task.isCancelled, ownsSearch, store.searchHistory.openedIDs.contains(id) else { return }
-      guard let detail = try? await client.record(id), detail.record.id == id else { continue }
+      guard let detail = try? await store.readRecordForDisplay(id, epoch: epoch), detail.record.id == id else { continue }
       guard !Task.isCancelled, ownsSearch, store.searchHistory.openedIDs.contains(id) else { return }
       recentRemote[id] = detail.record
     }
@@ -1019,6 +1019,9 @@ struct RecordSearchReader: View {
   var onManagePlaces: (() -> Void)? = nil
   var onTag: ((String) -> Void)? = nil
   var searchTerm = ""
+  @State private var refreshed: ServiceRecord?
+  @State private var opened = false
+  @Environment(\.scenePhase) private var scene
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.timeZone) private var timeZone
   @Environment(\.calendar) private var calendar
@@ -1028,9 +1031,11 @@ struct RecordSearchReader: View {
   }
   private var current: ServiceRecord? {
     guard let epoch, epoch == store.connectionOwnerEpoch, !store.searchDeletedRecordIDs.contains(snapshot.id) else { return nil }
-    return pending?.localRecord ?? searchSystemNotes(in: store).first { $0.id == snapshot.id }
-      ?? store.records.first { $0.id == snapshot.id && $0.version >= snapshot.version }
-      ?? (snapshot.version > 0 ? snapshot : nil)
+    if let local = pending?.localRecord ?? searchSystemNotes(in: store).first(where: { $0.id == snapshot.id }) { return local }
+    let cached = store.records.first { $0.id == snapshot.id && $0.version >= snapshot.version }
+    let basis = cached ?? (snapshot.version > 0 ? snapshot : nil)
+    guard let refreshed, refreshed.id == snapshot.id else { return basis }
+    return RecordMerge.apply(existing: [basis].compactMap { $0 }, incoming: [refreshed]).first
   }
 
   var body: some View {
@@ -1067,8 +1072,11 @@ struct RecordSearchReader: View {
         }.padding(22).frame(maxWidth: 680, alignment: .leading)
           .frame(maxWidth: .infinity, alignment: .center)
       } else {
-        Label(language.text(.iosSearchNoteUnavailable), systemImage: "doc")
-          .font(.subheadline).foregroundStyle(.secondary).padding(32)
+        VStack(spacing: 12) {
+          Image(systemName: "doc").font(.title2).foregroundStyle(.secondary).accessibilityHidden(true)
+          Text(language.text(.iosPlacesNoteGone)).font(.body)
+            .multilineTextAlignment(.center).accessibilityIdentifier("record-search-unavailable")
+        }.padding(32).frame(maxWidth: .infinity)
       }
     }.navigationTitle(language.text(.iosPlacesNoteTitle)).navigationBarTitleDisplayMode(.inline)
       .toolbar(.visible, for: .navigationBar)
@@ -1097,5 +1105,16 @@ struct RecordSearchReader: View {
           }
         }
       }.accessibilityIdentifier("record-search-reader")
+      .task(id: scene == .active && !store.networkPathOffline) {
+        guard scene == .active, !store.networkPathOffline, let epoch, epoch == store.connectionOwnerEpoch,
+          snapshot.version > 0, pending == nil else { return }
+        // Places has just read this record. Recheck it only on subsequent
+        // foreground or network transitions, as for a search result.
+        let justLoaded = !opened && onManagePlaces != nil
+        opened = true
+        guard !justLoaded, let result = try? await store.readRecordForDisplay(snapshot.id, epoch: epoch),
+          !Task.isCancelled, epoch == store.connectionOwnerEpoch else { return }
+        refreshed = result.record
+      }
   }
 }
