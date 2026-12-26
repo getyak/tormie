@@ -190,7 +190,7 @@ test(`a delayed local ${kind} completion cannot lock the next account (${syncFir
     const waiting = new Promise(resolve => { window.releaseSyntheticEnqueue = resolve; });
     Outbox.prototype.enqueue = async function (...args) {
       const result = await enqueue.apply(this, args);
-      if (hold) { hold = false; window.syntheticEnqueueCommitted = true; await waiting; window.syntheticEnqueueReleased = true; }
+      if (hold) { hold = false; window.syntheticEnqueueCommitted = result.id; await waiting; window.syntheticEnqueueReleased = true; }
       return result;
     };
   });
@@ -198,15 +198,42 @@ test(`a delayed local ${kind} completion cannot lock the next account (${syncFir
   const action = kind === 'record' ? '#saveCapture' : '#sendButton';
   if (kind === 'message') await chooseView(page, 'chat');
   await page.locator(input).fill('Synthetic delayed account A original.');
+  if (syncFirst) {
+    // Enter the real refresh before the editor is busy. Later refresh events
+    // intentionally skip an in-progress save, even after IndexedDB commits.
+    await page.evaluate(async () => {
+      const { Outbox } = await import('/outbox.mjs');
+      const list = Outbox.prototype.list;
+      const waiting = new Promise(resolve => { window.releaseSyntheticList = resolve; });
+      Outbox.prototype.list = async function (...args) {
+        Outbox.prototype.list = list;
+        window.syntheticListEntered = true;
+        await waiting;
+        return list.apply(this, args);
+      };
+      window.dispatchEvent(new Event('online'));
+    });
+    await page.waitForFunction(() => window.syntheticListEntered);
+  }
   await page.locator(action).click();
   await page.waitForFunction(() => window.syntheticEnqueueCommitted);
   try {
     if(syncFirst){
-      await page.evaluate(()=>window.dispatchEvent(new Event('online')));
-      await page.waitForFunction(async owner=>{
-        const {Outbox}=await import('/outbox.mjs');
-        return !(await new Outbox().list(owner)).length;
-      },a.id);
+      // waitForFunction treats the Promise itself as truthy. Wait for the
+      // actual IndexedDB transaction and the matching server receipt instead.
+      const receipt = await page.evaluate(async owner => {
+        const { Outbox } = await import('/outbox.mjs');
+        const outbox = new Outbox(), id = window.syntheticEnqueueCommitted;
+        window.releaseSyntheticList();
+        const deadline = performance.now() + 10_000;
+        while ((await outbox.list(owner)).some(item => item.id === id)) {
+          if (performance.now() > deadline) throw new Error('The first account did not finish delivery');
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }
+        return id;
+      }, a.id);
+      const received = kind === 'record' ? app.store.listRecords(a.id).records : app.store.listMessages(a.id).messages;
+      assert.deepEqual(received.map(item => [item.id, item.text]), [[receipt, 'Synthetic delayed account A original.']]);
     }
     if (kind === 'message') await chooseView(page, 'records');
     await signOut(); await signIn(b);
