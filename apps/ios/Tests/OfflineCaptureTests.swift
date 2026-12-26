@@ -1209,6 +1209,49 @@ extension WorkspaceDisk {
       "N-07 relaunch reuses the exact key and bytes after the original was stored but the receipt was lost")
     timeoutRecovery.pause()
 
+    // Two taps on separate recordings are independent even with the same
+    // filename, time and bytes. Only a retry of the same save may coalesce.
+    do {
+      let cache = WorkspaceCache(root: root.appendingPathComponent("twin-cache"))
+      let disk = WorkspaceDisk(cache: cache)
+      let files = ChatMediaStore(root: root.appendingPathComponent("twin-files"))
+      let phone = makeStore("twin", disk: disk, files: files)
+      let ids = [UUID(), UUID()]
+      let stamp = "2026-12-26T11:22:00Z"
+      let source = root.appendingPathComponent("synthetic-twin-take.m4a")
+      let original = Data(repeating: 15, count: 1024)
+      try original.write(to: source)
+      phone.syncing = true
+      for id in ids + ids {
+        check(await phone.queueMediaCapture(source, owner: owner, mime: "audio/mp4", id: id,
+          createdAt: stamp, timezone: "UTC", transcribe: false), "V-10 originals and their retries have durable receipts")
+      }
+      let staged = phone.pending.compactMap(\.localMedia)
+      check(phone.pending.map(\.id) == ids && staged.count == 2 && Set(staged.map(\.id)).count == 2 &&
+        Set(staged.map(\.sha256)).count == 1, "V-10 equal bytes never collapse deliberate recordings")
+      phone.pause()
+      try FileManager.default.removeItem(at: source)
+      let reopened = makeStore("twin", disk: disk, files: files)
+      reopened.state = try await disk.load(identity: owner)
+      check(reopened.pending.map(\.id) == ids && reopened.pending.compactMap(\.localMedia) == staged,
+        "V-10 both independent copies survive a cold offline launch")
+      for draft in staged {
+        check(try await files.bytes(draft, owner: owner) == original, "V-10 the full recording remains readable")
+      }
+      await reopened.flush()
+      let recordIDs = ids.map { $0.uuidString.lowercased() }
+      let delivered = reopened.records
+      check(reopened.pending.isEmpty && delivered.count == 2 &&
+        delivered.map(\.id) == recordIDs.sorted(by: >) && delivered.allSatisfy { $0.capturedAt == stamp },
+        "V-10 same-second records retain their identities, timestamp and stable tie order after upload")
+      let receipts = try await control("status")
+      let keys = staged.map { $0.id.uuidString.lowercased() }
+      let attempts = (receipts["capture_routes"] as! [[String: String]]).filter { recordIDs.contains($0["id"] ?? "") }
+      check((receipts["upload_keys"] as! [String]).filter { keys.contains($0) } == keys &&
+        attempts.compactMap { $0["key"] } == recordIDs, "V-10 send exactly two independent files and saves")
+      reopened.pause()
+    }
+
     // Keep one HTTP upload open through both a failed text request and the
     // network transition. Neither a new pass nor a poll may be required.
     do {

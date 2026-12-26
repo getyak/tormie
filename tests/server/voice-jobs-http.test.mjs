@@ -33,6 +33,47 @@ async function settle(read, status) {
   assert.fail('Shared transcription did not settle.');
 }
 
+test('V-10 two intentional recordings in one second keep independent receipts, jobs and originals',async t=>{
+  let calls=0;
+  const f=await fixture(t,async()=>{
+    calls++;
+    return Response.json({result:{text:'Synthetic take '+calls}},{headers:{'X-Api-Status-Code':'20000000'}});
+  });
+  const ids=['193425a6-1656-47d0-8c67-77a1dfabc001','193425a6-1656-47d0-8c67-77a1dfabc002'];
+  const jobs=new Set();
+  for(const id of ids) {
+    // Even restoring two files with the same name may reuse a stored asset.
+    // The recording identity is defined by the user's save, never the bytes.
+    const uploaded=await f.request('/assets',f.audio,f.token,'upload-'+id);
+    const input={id,kind:'audio',text:'',captured_at:'2026-12-26T11:22:00.000Z',assets:[uploaded.body.asset.id]};
+    const save=()=>f.request('/records',input,f.token,id);
+    const first=await save();
+    assert.equal(first.body.record.id,id);
+    assert.equal(first.body.record.captured_at,input.captured_at);
+    assert.deepEqual(first.body.record.assets.map(asset=>asset.id),input.assets);
+    assert.equal((await save()).body.record.id,id);
+    const path='/records/'+id+'/transcription';
+    const request=()=>f.request(path,{expected_version:1},f.token,'transcribe-'+id);
+    const admitted=await request();
+    jobs.add(admitted.body.job.id);
+    const done=await settle(()=>f.request(path,null,f.token),'complete');
+    assert.equal(done.body.record.id,id);
+    assert.equal(done.body.record.text,'Synthetic take '+jobs.size);
+    assert.equal((await request()).body.job.id,admitted.body.job.id);
+  }
+  assert.equal(calls,2);
+  assert.equal(jobs.size,2);
+  const list=await f.request('/records',null,f.token);
+  assert.deepEqual(list.body.records.map(note=>note.id).sort(),ids);
+  assert.equal((await f.request('/records/'+ids[0],{expected_version:2},f.token,'remove-first','DELETE')).status,200);
+  assert.equal((await f.request('/records/'+ids[0],null,f.token)).status,404);
+  const retained=(await f.request('/records/'+ids[1],null,f.token)).body.record;
+  assert.equal(retained.text,'Synthetic take 2');
+  const bytes=await fetch(f.origin+'/api/v1/assets/'+retained.assets[0].id,{headers:{Authorization:'Bearer '+f.token}});
+  assert.equal(bytes.status,200);
+  assert.deepEqual(Buffer.from(await bytes.arrayBuffer()),f.audio);
+});
+
 test('HTTP job admission returns before ASR, shares progress with a peer and replays one completed operation',async t=>{
   const began=deferred(),complete=deferred();let calls=0;
   const f=await fixture(t,async()=>{calls++;began.resolve();await complete.promise;return Response.json({result:{text:'Synthetic finished words.'}},{headers:{'X-Api-Status-Code':'20000000'}});});

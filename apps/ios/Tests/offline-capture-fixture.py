@@ -336,7 +336,7 @@ class Handler(BaseHTTPRequestHandler):
             name = self.headers.get('X-Filename', '')
             if name == 'synthetic-interleaved-long.m4a':
                 long_upload_release.wait(30)
-            if name.startswith(('synthetic-timeout-', 'synthetic-reappeared-', 'synthetic-interleaved-')):
+            if name.startswith(('synthetic-timeout-', 'synthetic-reappeared-', 'synthetic-interleaved-', 'synthetic-twin-')):
                 key = self.headers.get('Idempotency-Key', '').lower()
                 digest = hashlib.sha256(raw).hexdigest()
                 if not key or digest != self.headers.get('X-Content-SHA256'):
