@@ -463,6 +463,38 @@ import Foundation
     check(nextCounts.admissions == afterDenial.admissions && nextCounts.creates == afterDenial.creates + 1,
       "PRODUCT-02 new recordings remain original-only after authoritative denial")
     resumedVoice.pause()
+
+    // Older services perform recognition before creating the record. A path
+    // can become available before the account permission read has returned.
+    struct LegacyCounts: Decodable, Sendable { var uploads: Int; var creates: Int; var legacy: Int }
+    let legacyRoot = root.appendingPathComponent("legacy-reconnect")
+    let legacy = makeStore(cacheRoot: legacyRoot)
+    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "legacy-approved"]))
+    legacy.config = try await control.config()
+    legacy.config?.capabilities.voiceJobs = false
+    let legacyID = UUID()
+    let beforeLegacyReconnect: LegacyCounts = try await control.request("qa-counts")
+    legacy.syncing = true
+    check(await legacy.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: legacyID,
+      createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: legacyID, transcribe: true),
+      "V-05 a legacy capture retains its authorized choice")
+    legacy.processingPrivacy = nil
+    legacy.syncing = false
+    await legacy.flush()
+    let waitingLegacy: LegacyCounts = try await control.request("qa-counts")
+    let savedLegacy = try await WorkspaceDisk(cache: WorkspaceCache(root: legacyRoot)).load(identity: owner)
+    check(waitingLegacy.legacy == beforeLegacyReconnect.legacy && waitingLegacy.creates == beforeLegacyReconnect.creates
+      && savedLegacy?.pending.items.first?.localMedia?.transcribeOnSend == true
+      && savedLegacy?.pending.items.first?.asset?.id == audio.id,
+      "V-05 a slow permission read cannot consume the intent or lose the original upload receipt")
+    grantSyntheticProcessing(legacy)
+    await legacy.flush()
+    let completedLegacy: LegacyCounts = try await control.request("qa-counts")
+    check(completedLegacy.legacy == beforeLegacyReconnect.legacy + 1 && completedLegacy.uploads == beforeLegacyReconnect.uploads + 1
+      && completedLegacy.creates == beforeLegacyReconnect.creates + 1 && legacy.pending.isEmpty
+      && legacy.records.first?.text == "SYNTHETIC approved transcript",
+      "V-05 once permission is known the legacy recording finishes without a second upload")
+    legacy.pause()
     print("\(checks) shared voice model checks, 0 failures")
   }
 }

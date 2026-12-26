@@ -311,7 +311,7 @@ struct ChatAudioPlayer: View {
               start: detail?.start ?? 0, end: detail?.end ?? playback.duration,
               compact: note, advancing: playback.advancing && phase == .active,
               playbackTime: playbackClock, seekLabel: language.text(.iosWaveformPosition), onPreview: preview, onCommit: seekAndPlay,
-              onDetail: waveformsEnabled && phase == .active ? showDetail : nil)
+              onDetail: waveformsEnabled && asset != nil && phase == .active ? showDetail : nil)
               .id(key)
               .frame(minHeight: 44)
               .task(id: detail) {
@@ -322,7 +322,9 @@ struct ChatAudioPlayer: View {
                 detailedWaveform = result
               }
             if !compact { HStack {
-              Text(clock(previewing ? seekPosition : playback.position)); Spacer(minLength: 8); Text(clock(playback.duration))
+              Text(clock(previewing ? seekPosition : playback.position)); Spacer(minLength: 8)
+              Text(clock(max(1, playback.duration.rounded())))
+                .accessibilityIdentifier("voice-duration")
             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
           } else if note {
             // Reserve the seek lane without suggesting that unknown audio is seekable.
@@ -342,7 +344,7 @@ struct ChatAudioPlayer: View {
             // Reserve room for two minute digits so time updates cannot resize the waveform.
             Text(clock(max(playback.duration, 600))).hidden().accessibilityHidden(true)
             if playback.duration > 0 {
-              Text(clock(previewing ? seekPosition : max(0, playback.duration - playback.position)))
+              Text(clock(previewing ? seekPosition : max(0, playback.duration - playback.position).rounded(.up)))
                 .accessibilityLabel(language.text(previewing ? .iosAudioTimePreview : .iosAudioTimeRemaining))
             } else if playback.loading {
               ProgressView().controlSize(.mini)
@@ -438,9 +440,14 @@ struct LocalVoicePlayer: View {
   @State private var file: URL?
   var body: some View {
     Group {
-      if store.identity == media.owner { ChatAudioPlayer(localURL: file, durationHint: media.durationSeconds) }
+      if store.identity == media.owner {
+        ChatAudioPlayer(localURL: file, durationHint: media.durationSeconds, showLocalWaveform: true)
+      }
     }.task(id: media.id) {
-      file = try? await store.chatMediaURL(media)
+      file = nil
+      let resolved = try? await store.chatMediaURL(media)
+      guard !Task.isCancelled, store.identity == media.owner else { return }
+      file = resolved
     }
   }
 }

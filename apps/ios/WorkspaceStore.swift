@@ -469,6 +469,7 @@ private struct SavedVoiceTextKey: Hashable {
   private var lastCaptureFailure: [UUID: CaptureWaitReason] = [:]
   private(set) var lastCaptureAttempt: [UUID: Date] = [:]
   private var availableNetworkPath: Bool?
+  @ObservationIgnored private var pathRecovery = UUID()
   private var messageDeliveryStages: [UUID: VoiceDeliveryStage] = [:]
   private(set) var deliveryFailures: [UUID: String] = [:]
   var localNoteCaptures: [QueuedCapture] {
@@ -3141,24 +3142,51 @@ private struct SavedVoiceTextKey: Hashable {
 
   private func drainLane(_ lane: DeliveryLane, client: ServiceClient, owner: WorkspaceIdentity,
     generation stamp: UUID, released: inout [DeliveryPass.Work]) async {
-    guard generation == stamp, hasCurrentConversationOwner(owner), deliveryPass?.stopped == false, !Task.isCancelled else { return }
-    do {
-      switch lane {
-      case .primary, .conversation:
-        await flushChatRoute(lane, client: client, owner: owner, generation: stamp)
-      case .voice:
-        try await flushVoiceAdmissions(client: client, generation: stamp)
-        guard stamp == generation, !Task.isCancelled else { return }
-        await flushVoiceFeedback(client: client, generation: stamp)
-      case .feedback:
-        await flushRecordFeedback(client: client, generation: stamp)
-      case .text, .media:
-        try await flushCaptures(lane, client: client, owner: owner, generation: stamp, released: &released)
+    var resumed = false
+    while generation == stamp, hasCurrentConversationOwner(owner), deliveryPass?.stopped == false, !Task.isCancelled {
+      let path = pathRecovery
+      let head = recoveryHead(lane)
+      do {
+        switch lane {
+        case .primary, .conversation:
+          await flushChatRoute(lane, client: client, owner: owner, generation: stamp)
+        case .voice:
+          try await flushVoiceAdmissions(client: client, generation: stamp)
+          guard stamp == generation, !Task.isCancelled else { return }
+          await flushVoiceFeedback(client: client, generation: stamp)
+        case .feedback:
+          await flushRecordFeedback(client: client, generation: stamp)
+        case .text, .media:
+          try await flushCaptures(lane, client: client, owner: owner, generation: stamp, released: &released)
+        }
+        return
+      } catch {
+        guard stamp == generation, !Task.isCancelled, !(error is CancellationError) else { return }
+        // A path can recover while the old request is still holding its lane.
+        // Consume at most one such wake-up, only for the same failed receipt.
+        if !resumed, path != pathRecovery, !syncPaused, availableNetworkPath == true,
+          let head, head == recoveryHead(lane), Self.canResumeAfterReconnect(error) {
+          resumed = true
+          continue
+        }
+        recordDeliveryIssue(error, lane: lane)
+        return
       }
-    } catch {
-      guard stamp == generation, !Task.isCancelled, !(error is CancellationError) else { return }
-      recordDeliveryIssue(error, lane: lane)
     }
+  }
+
+  private func recoveryHead(_ lane: DeliveryLane) -> UUID? {
+    switch lane {
+    case .text, .media: nextCapture(lane)?.id
+    case .voice: pendingVoiceTranscriptions.first { $0.blocked != true }?.id
+    default: nil
+    }
+  }
+  private static func canResumeAfterReconnect(_ error: Error) -> Bool {
+    if let error = error as? ServiceRequestError { return error.status == 408 || (500...599).contains(error.status) }
+    guard let error = error as? URLError else { return false }
+    return [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost,
+      .cannotConnectToHost, .dnsLookupFailed, .dataNotAllowed].contains(error.code)
   }
 
   private func recordDeliveryIssue(_ error: Error, lane: DeliveryLane) {
@@ -3784,9 +3812,10 @@ private struct SavedVoiceTextKey: Hashable {
     let stamp = generation
     if config == nil { await discoverConfiguration() }
     guard stamp == generation else { throw CancellationError() }
-    // Unknown capabilities are a retryable startup state, not a provider
-    // rejection. Keep the explicit transcription intent in its durable queue.
-    guard config != nil else {
+    // Foreground recovery may run before this account's permission refresh.
+    // Retain the uploaded asset and its choice until support and permission
+    // are known. An explicit denial still delivers only the original.
+    guard config != nil, knownVoiceTranscriptionAvailability != nil else {
       throw WorkspaceError.server("The recording is saved here. Try syncing again to finish transcription.")
     }
     var result = media
@@ -4835,7 +4864,10 @@ private struct SavedVoiceTextKey: Hashable {
     guard connectionOwnerEpoch == epoch else { return }
     let restored = available && availableNetworkPath == false
     availableNetworkPath = available
-    if restored { resumePendingDelivery() }
+    if restored {
+      pathRecovery = UUID()
+      resumePendingDelivery()
+    }
   }
   private func resumePendingDelivery() {
     guard !syncPaused, !Task.isCancelled,

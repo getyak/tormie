@@ -557,6 +557,22 @@ extension WorkspaceDisk {
     check(reconnectedAttempts.filter { uploadIDs.contains($0) } == Array(repeating: uploadIDs[0], count: 3),
       "One offline-to-online edge makes one more attempt with the same upload key")
 
+    let transitioning = makeStore("interrupted-pass")
+    let transitionEpoch = transitioning.connectionOwnerEpoch!
+    transitioning.recordDraft = "Synthetic old connection"
+    check(await transitioning.saveRecord(), "U-02 the first request starts on the old connection")
+    check(try await eventually { (try await control("status")["attempts"] as? [String])?.contains("Synthetic old connection") == true },
+      "U-02 the old request is still waiting for the service")
+    transitioning.networkPathChanged(available: false, epoch: transitionEpoch)
+    transitioning.networkPathChanged(available: true, epoch: transitionEpoch)
+    transitioning.networkPathChanged(available: true, epoch: transitionEpoch)
+    _ = try await control("release-transition")
+    check(try await eventually { !transitioning.syncing }, "U-02 overlapping path changes settle")
+    let transitionAttempts = try await control("status")["attempts"] as! [String]
+    check(transitioning.pending.isEmpty && transitionAttempts.filter { $0 == "Synthetic old connection" }.count == 2,
+      "OFFLINE-U02 a reconnect during an old request yields a single immediate retry after its failure")
+    transitioning.pause()
+
     let orderedChat = makeStore("ordered-chat")
     orderedChat.syncing = true
     orderedChat.messageDraft = "Synthetic rejected first message"; await orderedChat.sendMessage(deliveryInBackground: true)

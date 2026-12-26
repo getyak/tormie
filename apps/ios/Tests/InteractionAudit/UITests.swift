@@ -1,3 +1,4 @@
+import AVFoundation
 import ImageIO
 import UIKit
 import XCTest
@@ -1370,6 +1371,21 @@ import XCTest
     launch(requireFirstFixture: false, offlineRecorder: true)
     XCTAssertTrue(pending.waitForExistence(timeout: 8), "The same audio record must reopen without the network")
     assertOfflineVoicePlayback(in: pending)
+    let fixture = URL(fileURLWithPath: root + "/SYNTHETIC-offline-original.m4a")
+    let seconds = try await AVURLAsset(url: fixture).load(.duration).seconds
+    let expectedTotal = Int(seconds.rounded())
+    let total = pending.staticTexts["voice-duration"].firstMatch
+    XCTAssertEqual(total.label, String(format: "%d:%02d", expectedTotal / 60, expectedTotal % 60))
+    let seek = pending.descendants(matching: .any)["voice-seek"].firstMatch
+    if seconds > 30 {
+      seek.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+      let nearEnd = NSPredicate { object, _ in
+        guard let value = (object as? XCUIElement)?.value as? String,
+          let head = value.split(separator: " ").first, let position = Int(head) else { return false }
+        return position > expectedTotal * 9 / 10 && value.hasSuffix("of \(expectedTotal) seconds")
+      }
+      await fulfillment(of: [XCTNSPredicateExpectation(predicate: nearEnd, object: seek)], timeout: 6)
+    }
     let details = pending.buttons["capture-delivery-status"].firstMatch
     let retry = pending.buttons["pending-capture-retry"].firstMatch
     XCTAssertTrue(details.waitForExistence(timeout: 5))
@@ -1383,7 +1399,16 @@ import XCTest
     let original = pending.descendants(matching: .any)["pending-share-original"].firstMatch
     XCTAssertTrue(original.waitForExistence(timeout: 5), "An offline, verified original is available to share")
     snapshot("voice-offline-details")
+    let beforeRetry = try await sharedVoiceStatus()
+    let previousAttempts = try XCTUnwrap(beforeRetry["offline_uploads"] as? Int)
     retry.tap()
+    var attempted = try await sharedVoiceStatus()
+    for _ in 0..<20 where (attempted["offline_uploads"] as? Int ?? 0) <= previousAttempts {
+      try await Task.sleep(for: .milliseconds(100))
+      attempted = try await sharedVoiceStatus()
+    }
+    XCTAssertGreaterThan(attempted["offline_uploads"] as? Int ?? 0, previousAttempts)
+    XCTAssertEqual(attempted["offline_upload_keys"] as? Int, 1, "Retries reuse the original upload identity")
     XCTAssertTrue(retry.waitForExistence(timeout: 8))
     XCTAssertTrue(original.exists, "A failed retry must preserve the expanded card and original")
     details.tap()

@@ -75,6 +75,7 @@ let spaceQAAgent;
 let setupBaseline;
 let captureGate = false;
 let captureOffline = false;
+const offlineAudioUploads = new Map();
 let captureOfflineIOSOnly = false;
 let captureTexts = [];
 let heldCaptures = [];
@@ -243,7 +244,12 @@ const server = createServer(async (req, res) => {
     if (req.url === '/qa/shared-voice-status') {
       const record = store.getRecord(user.id, voiceRecord.id).record;
       const waveformStatus = store.db.prepare('SELECT status FROM audio_waveforms WHERE user_id=? AND asset_sha256=?').get(user.id, voiceSHA)?.status || null;
-      res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({ ranges: voiceRangeRequests, waveforms: voiceWaveformRequests, waveform_status: waveformStatus, provider: voiceProviderRequests, job: record.voice_processing || null, version: record.version })); return;
+      res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+        ranges: voiceRangeRequests, waveforms: voiceWaveformRequests, waveform_status: waveformStatus,
+        provider: voiceProviderRequests, job: record.voice_processing || null, version: record.version,
+        offline_uploads: [...offlineAudioUploads.values()].reduce((total, n) => total + n, 0),
+        offline_upload_keys: offlineAudioUploads.size,
+      })); return;
     }
     if (req.url === '/qa/shared-voice-gate') {
       let body = ''; for await (const chunk of req) body += chunk;
@@ -313,6 +319,7 @@ const server = createServer(async (req, res) => {
       let body = ''; for await (const chunk of req) body += chunk;
       const value = JSON.parse(body);
       captureGate = value.hold === true;
+      if (value.offline === true && !captureOffline) offlineAudioUploads.clear();
       captureOffline = value.offline === true;
       captureOfflineIOSOnly = value.iosOnly === true;
       if (Array.isArray(value.texts)) captureTexts = value.texts.filter(text => typeof text === 'string' && text.startsWith('SYNTHETIC ')).slice(0, 2);
@@ -466,6 +473,10 @@ const server = createServer(async (req, res) => {
   const isTextCapture = req.method === 'POST' && ['/api/v1/records', '/api/v1/library/captures'].includes(req.url);
   const client = req.headers['x-tormie-client'];
   if (captureOffline && req.url.startsWith('/api/v1/') && (!captureOfflineIOSOnly || client === 'ios' || client === 'ipados')) {
+    const key = req.headers['idempotency-key'];
+    if (req.method === 'POST' && req.url === '/api/v1/assets' && key && req.headers['content-type']?.startsWith('audio/')) {
+      offlineAudioUploads.set(key, (offlineAudioUploads.get(key) ?? 0) + 1);
+    }
     req.socket.destroy(); return;
   }
   if (captureGate && isTextCapture) await new Promise(resolve => heldCaptures.push(resolve));

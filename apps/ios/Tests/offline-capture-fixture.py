@@ -9,6 +9,7 @@ from fixture_server import LoopbackHTTPServer
 release = threading.Event()
 ack_release = threading.Event()
 message_ack_release = threading.Event()
+network_transition_release = threading.Event()
 offline_edit_release = threading.Event()
 offline_handoff_release = threading.Event()
 synced_offline = threading.Event()
@@ -51,6 +52,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {})
         if route == '/qa/release-message-ack':
             message_ack_release.set()
+            return self.reply(200, {})
+        if route == '/qa/release-transition':
+            network_transition_release.set()
             return self.reply(200, {})
         if route == '/qa/release-offline-edit':
             offline_edit_release.set()
@@ -174,6 +178,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(503, {'error': {'message': 'Synthetic record delivery unavailable.'}})
         if value.get('text') == 'Synthetic held original':
             release.wait(10)
+        if value.get('text') == 'Synthetic old connection' and not network_transition_release.is_set():
+            network_transition_release.wait(10)
+            return self.reply(503, {'error': {'message': 'Synthetic old path returned after reconnect.'}})
         if value.get('text') == 'Synthetic ack checkpoint original':
             ack_release.wait(10)
         if value.get('text') == 'Synthetic ack checkpoint message':

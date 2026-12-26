@@ -319,7 +319,11 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     let inset = playhead.bounds.width / 2
     playhead.position = CGPoint(x: max(inset, min(bounds.width - inset, bounds.width * fraction)), y: bounds.midY)
     CATransaction.commit()
-    if updatesAccessibility { accessibilityValue = "\(Int(value)) of \(Int(duration)) seconds" }
+    if updatesAccessibility {
+      // Match the visible total for AAC durations just below a whole second.
+      let total = duration > 0 ? max(1, Int(duration.rounded())) : 0
+      accessibilityValue = "\(value >= duration ? total : Int(value)) of \(total) seconds"
+    }
   }
   private func seconds(at point: CGPoint) -> Double {
     start + min(1, max(0, Double(point.x / max(1, bounds.width)))) * max(0, end - start)

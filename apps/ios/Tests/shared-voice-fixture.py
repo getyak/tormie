@@ -88,6 +88,7 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get('Content-Length', '0')))
         if self.path.endswith('/assets'):
             if latest_mode == 'offline-capture': return self.reply(503, {'error': 'synthetic_transport_unavailable'})
+            state['uploads'] = state.get('uploads', 0) + 1
             state['last_upload_digest'] = hashlib.sha256(raw).hexdigest()
             return self.reply(201, {'asset': {'id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'mime_type': 'audio/wav'}})
         body = json.loads(raw or '{}')
@@ -103,6 +104,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.endswith('/qa-mode'):
             latest_mode = body.get('mode', '')
             return self.reply(200, {'ok': True})
+        if self.path.endswith('/voice/transcribe') and latest_mode == 'legacy-approved':
+            state['legacy'] += 1
+            return self.reply(200, {'asset': {'id': body['asset_id'], 'mime_type': 'audio/wav'},
+                'transcript': {'text': 'SYNTHETIC approved transcript', 'provider': 'doubao', 'derived': True}})
         if self.path.endswith('/records'):
             state['creates'] += 1
             assets = body.get('assets') or [{'id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'mime_type': 'audio/wav'}]
