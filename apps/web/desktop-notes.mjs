@@ -172,7 +172,7 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
 }
 
 export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>null,host,onDiscuss=()=>{},onAskAI=()=>{},onReference=onDiscuss,onOriginal=()=>{},onShare=()=>{},onLibrary=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onTagScope=()=>{},onError=()=>{}}){
- const owner=identityKey(workspaceIdentity(host.getIdentity())),identity=()=>identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,composing=false,pendingRender=false,pins={},searchTimer,scopeReturn=null,workSerial=0,workFlight=false,localRecords=new Map(),work=[];
+ const owner=identityKey(workspaceIdentity(host.getIdentity())),identity=()=>identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,composing=false,pendingRender=false,pins={},searchTimer,workSerial=0,workFlight=false,localRecords=new Map(),work=[];
  const current=()=>!disposed&&identity()===owner;
  searchRoot.innerHTML=`
   <div class="desktop-search-field">
@@ -192,8 +192,8 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  </section>`;
  const heading=titleRoot||document.createElement('div'),panelID='note-filters-'+crypto.randomUUID();
  heading.classList.add('desktop-note-heading');
- heading.innerHTML=`<h1><button type="button" class="desktop-feed-title" data-note-filter-toggle aria-label="Tormie, filter notes" aria-haspopup="dialog" aria-controls="${panelID}" aria-expanded="false"><span class="wordmark">Tormie</span>${icon('down',14)}</button></h1><span class="desktop-filter-status" data-note-filter-status hidden></span>
-  <section id="${panelID}" class="desktop-note-filters" role="dialog" aria-label="Filter notes" hidden>
+ heading.innerHTML=`<h1><button type="button" class="desktop-feed-title" data-note-filter-toggle aria-label="Tormie, filter notes" aria-haspopup="dialog" aria-controls="${panelID}" aria-describedby="${panelID}-scope" aria-expanded="false"><span class="wordmark">Tormie</span>${icon('down',14)}</button></h1><span id="${panelID}-scope" class="desktop-filter-status" data-note-filter-status hidden></span>
+  <section id="${panelID}" class="desktop-note-filters" popover="manual" role="dialog" aria-label="Filter notes" hidden>
    <button type="button" class="desktop-all-notes" data-all-notes>All notes<span data-all-check aria-hidden="true">${icon('check',14)}</span></button>
    <div class="desktop-note-scope"><span data-note-scope role="status"></span><button data-clear-scope type="button" hidden>Clear tag filter</button></div>
    <p class="desktop-note-order">Newest first · Pinned notes first</p>
@@ -212,7 +212,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  const filterEvents=new AbortController();
  function closeFilters(restoreFocus=false){
   if(filters.hidden)return;
-  filters.hidden=true;filterToggle.setAttribute('aria-expanded','false');
+  filters.hidePopover();filters.hidden=true;filterToggle.setAttribute('aria-expanded','false');
   if(restoreFocus&&current())filterToggle.focus({preventScroll:true});
  }
  function positionFilters(){
@@ -224,7 +224,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  function openFilterMenu(focusFirst=false){
   if(!current())return;
   dateForm.elements.start.value=dates.start;dateForm.elements.end.value=dates.end;dateError.hidden=true;
-  filters.hidden=false;filterToggle.setAttribute('aria-expanded','true');positionFilters();
+  filters.hidden=false;filters.showPopover();filterToggle.setAttribute('aria-expanded','true');positionFilters();
   if(focusFirst)allNotes.focus({preventScroll:true});
  }
  filterToggle.onclick=event=>filters.hidden?openFilterMenu(event.detail===0):closeFilters();
@@ -233,7 +233,9 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   if(event.key==='Escape'&&!filters.hidden){event.preventDefault();event.stopPropagation();closeFilters(true);}
   else if(event.target===filterToggle&&event.key==='ArrowDown'){event.preventDefault();openFilterMenu(true);}
  });
- document.addEventListener('click',event=>{if(!heading.contains(event.target))closeFilters();},{signal:filterEvents.signal});
+ document.addEventListener('click',event=>{if(!heading.contains(event.target))closeFilters();},{capture:true,signal:filterEvents.signal});
+ const sidebar=root.closest('.common-desktop-root')?.querySelector('.sidebar');
+ document.addEventListener('pointerover',event=>{if(sidebar?.contains(event.target))closeFilters();},{signal:filterEvents.signal});
  document.addEventListener('focusin',event=>{if(!heading.contains(event.target))closeFilters();},{signal:filterEvents.signal});
  window.addEventListener('resize',positionFilters,{signal:filterEvents.signal});
  const ask=root.querySelector('[data-ask-note-search]');
@@ -677,20 +679,19 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  allNotes.onclick=()=>{
   closeFilters(true);
   if(!dates.start&&!dates.end&&!feed.snapshot().tag)return;
-  clearTimeout(searchTimer);dates={start:'',end:''};scopeReturn=null;updateDates();onTagScope(null);void openFilters('');
+  clearTimeout(searchTimer);dates={start:'',end:''};updateDates();onTagScope(null);void openFilters('');
  };
  ask.onclick=()=>{const query=searchQuery();if(query)onAskAI(query);};
  const selectTag=async tag=>{
   if(!current())return;
   clearTimeout(searchTimer);
-  if(!feed.snapshot().tag)scopeReturn={query:searchQuery()};
   onTagScope(tag);
   await openFilters(tag);
  };
  clear.onclick=async()=>{
-  scopeReturn=null;
+  closeFilters(true);
+
   clearTimeout(searchTimer);
-  if(document.activeElement===clear)focusSearch();
   onTagScope(null);
   await openFilters('');
  };
@@ -712,7 +713,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   if(!note.pendingSync){onOriginal(source(note));render();return;}
   clearTimeout(searchTimer);
   if(search){search.value='';searchClear.hidden=true;}
-  scopeReturn=null;
+
   onTagScope(null);
   dates={start:'',end:''};updateDates();
   const opening=feed.open();

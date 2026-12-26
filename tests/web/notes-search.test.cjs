@@ -114,6 +114,7 @@ for (const width of [600, 390]) {
     assert.equal(await page.title(),'Tormie');
     assert.equal(await page.locator('.desktop-date-filter').count(),0);
     assert.equal(await page.locator('.desktop-filter-bar').isVisible(),false);
+    assert.equal(await page.locator('.desktop-save-context').isVisible(),false);
     await editor.fill('Synthetic retained writing draft.');
     await editor.evaluate(node=>window.keptFilterEditor=node);
     const order=await cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.record));
@@ -136,6 +137,11 @@ for (const width of [600, 390]) {
     await trigger.click();
     await editor.click();
     await panel.waitFor({state:'hidden'});
+    await trigger.click();
+    await cards.first().getByRole('button',{name:'Note actions',exact:true}).click();
+    await panel.waitFor({state:'hidden'});
+    await page.getByRole('menuitem',{name:'Edit',exact:true}).waitFor();
+    await page.keyboard.press('Escape');
     assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.record)),order);
     await trigger.click();
     await panel.getByLabel('From',{exact:true}).fill('2026-10-31');
