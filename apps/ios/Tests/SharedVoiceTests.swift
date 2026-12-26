@@ -650,7 +650,7 @@ import Foundation
 
     // No refresh or periodic polling. The foreground path event alone must
     // wake the saved capture and then its uncertain transcription receipt.
-    @MainActor func checkForegroundReconnect() async throws {
+    @MainActor func checkForegroundReconnect() async throws -> (ServiceRecord, VoiceProcessing) {
       let hot = makeStore(cacheRoot: root.appendingPathComponent("hot-reconnect"))
       hot.config = try await control.config()
       hot.transcribeNewVoice = true
@@ -753,8 +753,9 @@ import Foundation
         reconnectedCounts.creates == hotCounts.creates && reconnectedCounts.legacy == hotCounts.legacy,
         "T-02 a result refresh only reads the active job, never submitting or processing twice")
       hot.pause()
+      return (awaitingResult, activeJob)
     }
-    try await checkForegroundReconnect()
+    let (awaitingResult, activeJob) = try await checkForegroundReconnect()
     check(syncedVoice.lastUploadDigest == offlineMedia.sha256, "PRODUCT-02 the uploaded original and offline file have the same digest")
 
     @MainActor func checkRevokedVoicePermission() async throws {
