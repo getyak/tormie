@@ -1164,11 +1164,13 @@ async function route(method, path, input, query, context) {
   if (method==='DELETE' && recordMatch) {
     const id=recordMatch[1];
     const replay=deletionReceipt(store,id,input);
+    const deletionBody = intent => ({expected_version:input.expectedVersion,
+      ...(intent.expectedUpdatedAt?{expected_updated_at:intent.expectedUpdatedAt}:{})});
     if(replay){
       if(account.status==='local_archive')return {...replay,state:snapshot(),deleted:true,record_id:id};
       // A remote restore can precede local sync. Revalidate replayed service
       // acknowledgements instead of claiming a stale cached deletion succeeded.
-      const result=await account.signedInRequest('records/'+id,{method:'DELETE',body:{expected_version:input.expectedVersion},receipt:input.receipt},context.epoch);
+      const result=await account.signedInRequest('records/'+id,{method:'DELETE',body:deletionBody(replay),receipt:input.receipt},context.epoch);
       if(!account.current(context.epoch,store))throw error('The workspace changed before deletion was confirmed.',409);
       if(result.deleted!==true||result.record_id!==id||result.deleted_at!==replay.deleted_at||result.version!==input.expectedVersion)throw error('Deletion is not confirmed. Retry the same deletion request.',502);
       await verifyMissingMutationSeq(store,id,result,context.epoch,'delete');
@@ -1188,8 +1190,9 @@ async function route(method, path, input, query, context) {
     let confirmed;
     try {
       if (account.status==='signed_in') {
-        state.deleteIntents[input.receipt]={id,version:input.expectedVersion};store.save();
-        const result=await account.signedInRequest('records/'+id,{method:'DELETE',body:{expected_version:input.expectedVersion},receipt:input.receipt},context.epoch);
+        if(previous)input={...input,expectedUpdatedAt:previous.expectedUpdatedAt};
+        state.deleteIntents[input.receipt]={id,version:input.expectedVersion,...(input.expectedUpdatedAt?{expectedUpdatedAt:input.expectedUpdatedAt}:{})};store.save();
+        const result=await account.signedInRequest('records/'+id,{method:'DELETE',body:deletionBody(input),receipt:input.receipt},context.epoch);
         if (!current()) throw error('The workspace changed before deletion was confirmed.',409);
         if (result.deleted!==true || result.record_id!==id || result.version!==input.expectedVersion) throw error('The service did not confirm this deletion. Retry with the same deletion identity.',502);
         if(!Number.isFinite(Date.parse(result.deleted_at))||!Number.isFinite(Date.parse(result.expires_at)))throw error('The service did not confirm a recovery deadline. Retry the same deletion request.',502);
@@ -1436,12 +1439,12 @@ const server = http.createServer(async (req, res) => {
       const maximum=binary?32*1024*1024:path.startsWith('/api/shared/library/pages/')?12_001_024:2*1024*1024;
       for await(const chunk of req){size+=chunk.length;if(size>maximum)throw error('This account request is too large.',413);chunks.push(chunk);}
       let input;if(size){if(binary)input=Buffer.concat(chunks);else{try{input=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This account request could not be read.');}}}
-      const headers=Object.fromEntries(['content-type','x-filename','x-content-sha256','idempotency-key','x-tormie-chat-tools'].filter(name=>req.headers[name]!==undefined).map(name=>[name,req.headers[name]]));
+      const headers=Object.fromEntries(['content-type','x-filename','x-content-sha256','idempotency-key','x-tormie-chat-tools','x-tormie-require-unrestored','x-tormie-voice-jobs'].filter(name=>req.headers[name]!==undefined).map(name=>[name,req.headers[name]]));
       const sharedRecord=path.match(/^\/api\/shared\/records\/([a-f\d-]{36})(?:\/(feedback|transcript|transcription|timed-transcription|text-restoration|note-edit|transcript-review))?$/i);
       // The shared inspector uses the same local pending-original boundary as
       // card menus; direct proxy writes cannot bypass an in-flight deletion.
       if (sharedRecord && req.method==='DELETE' && !sharedRecord[2]) {
-        const result=await route('DELETE','/api/records/'+sharedRecord[1],{expectedVersion:input?.expected_version,receipt:headers['idempotency-key']},requestURL.searchParams,{store:requestStore,epoch:requestEpoch});
+        const result=await route('DELETE','/api/records/'+sharedRecord[1],{expectedVersion:input?.expected_version,expectedUpdatedAt:input?.expected_updated_at,receipt:headers['idempotency-key']},requestURL.searchParams,{store:requestStore,epoch:requestEpoch});
         if(expected!==account.workspaceKey||requestEpoch!==account.epoch||requestStore!==store)throw error('The workspace changed before this request finished.',409);
         res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));return;
       }

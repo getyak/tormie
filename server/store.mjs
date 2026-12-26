@@ -960,8 +960,8 @@ export class Store {
     if (record.text && record.meta.text_layer !== 'derived_transcript') fail(409, 'original_caption', 'Keep the original written caption. Transcription cannot replace it.');
     return record;
   }
-  saveRecordTranscript(user, id, expectedVersion, transcript, assetID, key) {
-    return this.receipt(user, 'records:transcript:' + id, key, { expected_version: expectedVersion }, () => {
+  saveRecordTranscript(user, id, expectedVersion, transcript, assetID, key, expectedUpdate) {
+    return this.receipt(user, 'records:transcript:' + id, key, { expected_version: expectedVersion, ...(expectedUpdate ? { expected_updated_at: expectedUpdate } : {}) }, () => {
       const record = this.voiceRecord(user, id, expectedVersion);
       if (!record.assets.some(asset => asset.id === assetID)) fail(422, 'invalid_asset', 'The transcript must belong to this recording.');
       if (transcript?.derived !== true || typeof transcript.text !== 'string' || !transcript.text.trim() || !['doubao', 'whisper'].includes(transcript.provider)) fail(422, 'voice_no_speech', 'No speech was found. The original recording is saved.');

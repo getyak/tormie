@@ -289,7 +289,7 @@ test('automatic voice transcription keeps live previews local and sends a typed 
   calls.push({path,body});
   if(path==='/assets')return {asset:{id:crypto.randomUUID(),filename:'original.wav',mime_type:body.type,size_bytes:body.size,sha256:headers['X-Content-SHA256']}};
   if(path==='/records'){
-   saved={...body,version:1,user_id:identity.userId};
+   saved={...body,version:1,user_id:identity.userId,updated_at:'2026-12-25T05:15:27.004Z'};
    return {record:saved};
   }
   if(path.endsWith('/feedback'))return {run:{id:crypto.randomUUID()}};
@@ -308,6 +308,8 @@ test('automatic voice transcription keeps live previews local and sends a typed 
  assert.equal(JSON.stringify(calls).includes('Live words.'),false);
  assert.equal(calls[2].body.include_transcript,undefined);
  assert.equal(calls[2].body.expected_version,1);
+ assert.equal(calls[2].body.expected_updated_at,saved.updated_at);
+ assert.equal(calls[4].body.expected_updated_at,saved.updated_at);
  assert.equal(events.find(event=>event.type==='saved').item.voicePreview,'Live words.');
  assert.deepEqual(await delivery.list(),[]);
 });
@@ -467,13 +469,60 @@ test('Ask Agent rechecks capabilities after a failed admission and preserves the
  assert.deepEqual(await delivery.list(),[]);
 });
 
+test('T-10 losing the exact voice job keeps the whole mixed draft local without blocking another chat', async t => {
+ for(const state of ['missing','not-found','different','cancelled','needs_review','newer']){
+  const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+  const conversation=crypto.randomUUID(),assetID=crypto.randomUUID(),jobID=crypto.randomUUID();
+  const stamp='2026-12-25T05:12:43.002Z', messages=[];
+  let queue,recordID,admission;
+  const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async()=>structuredClone(queue),save:async(_,value)=>{queue=structuredClone(value);}}});
+  const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{method='GET',body})=>{
+   if(path==='/assets'){
+    const sha256=Buffer.from(await crypto.subtle.digest('SHA-256',await body.arrayBuffer())).toString('hex');
+    return {asset:{id:assetID,filename:'voice.webm',mime_type:body.type,size_bytes:body.size,sha256,url:'/api/v1/assets/'+assetID}};
+   }
+   if(path==='/records'){recordID=body.id;return {record:{id:body.id,version:1,updated_at:stamp,user_id:identity.userId}};}
+   if(path==='/records/'+recordID+'/transcription'){
+    const record={id:recordID,version:1,user_id:identity.userId,updated_at:stamp};
+    const job={id:jobID,record_id:recordID,asset_id:assetID,asset_ids:[assetID],expected_version:1,status:'processing'};
+    if(method==='POST'){admission=body;return {record,job};}
+    if(state==='not-found')throw Object.assign(Error('Unlinked'),{status:404});
+    if(state==='different')job.id=crypto.randomUUID();
+    if(state==='newer')record.version++;
+    if(['cancelled','needs_review'].includes(state))job.status=state;
+    return {record,job:state==='missing'?null:job};
+   }
+   if(path==='/messages'){
+    messages.push(body.text);
+    return {message:{...body,user_id:identity.userId,role:'user'},run:null};
+   }
+   throw Error('Unexpected request');
+  }});
+  t.after(()=>delivery.dispose());
+  const attachment={id:crypto.randomUUID(),filename:'voice.webm',mime:'audio/webm',blob:new Blob(['synthetic voice'],{type:'audio/webm'}),transcriptionRequested:true,automaticTranscription:true,duration:2};
+  const original=await delivery.enqueueMessage({body:{id:crypto.randomUUID(),text:'Keep locally',conversation_id:conversation,request_ai:true},media:[attachment]});
+  await delivery.flushMessages(original.id);
+  assert.deepEqual(messages,[],state);
+  assert.deepEqual(admission,{expected_version:1,expected_updated_at:stamp,asset_id:assetID});
+  const [preserved]=await delivery.list();
+  assert.equal(preserved.error?.code,'voice_source_changed');
+  assert.equal(preserved.error?.permanent,true);
+  assert.equal(preserved.media[0].voiceJobID,jobID);
+  assert.equal(preserved.body.text,'Keep locally');
+  const other=await delivery.enqueueMessage({body:{text:'Independent',conversation_id:crypto.randomUUID()}});
+  await delivery.flushMessages(other.id);
+  assert.deepEqual(messages,['Independent'],state);
+  assert.equal((await delivery.list()).length,1);
+ }
+});
+
 test('a voice message waits for its record transcription and sends the derived transcript source', async t => {
  const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
  const conversation=crypto.randomUUID(),assetID=crypto.randomUUID(),jobID=crypto.randomUUID();
- let queue,complete=false,messages=0,admissions=0,polls=0,recordID=null,sentBody=null;
+ let queue,complete=false,messages=0,admissions=0,polls=0,recordID=null,sentBody=null,jobHeader,legacyGuard;
  const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async()=>structuredClone(queue),save:async(_,value)=>{queue=structuredClone(value);}}});
  const sha=async blob=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))].map(n=>n.toString(16).padStart(2,'0')).join('');
- const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{method='GET',body}={})=>{
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{method='GET',body,headers}={})=>{
   if(path==='/assets'){
    assert.equal(method,'POST');
    return {asset:{id:assetID,filename:'voice-1.webm',mime_type:body.type,size_bytes:body.size,sha256:await sha(body),url:'/api/v1/assets/'+assetID}};
@@ -485,6 +534,7 @@ test('a voice message waits for its record transcription and sends the derived t
   if(path==='/records/'+recordID+'/transcription'){
    if(method==='POST'){
     admissions++;
+    legacyGuard=headers?.['X-Tormie-Require-Unrestored'];
     return {record:{id:recordID,version:1,text:'',meta:{},user_id:identity.userId},
      job:{id:jobID,record_id:recordID,expected_version:1,asset_id:assetID,asset_ids:[assetID],status:'processing'}};
    }
@@ -496,7 +546,7 @@ test('a voice message waits for its record transcription and sends the derived t
        job:{id:jobID,record_id:recordID,expected_version:1,asset_id:assetID,asset_ids:[assetID],status:'processing'}};
   }
   if(path==='/messages'){
-   messages++;sentBody=structuredClone(body);
+   messages++;sentBody=structuredClone(body);jobHeader=headers?.['X-Tormie-Voice-Jobs'];
    return {message:{...body,id:body.id,user_id:identity.userId,role:'user',conversation_id:conversation},run:null};
   }
   throw new Error('Unexpected synthetic request: '+path);
@@ -516,6 +566,8 @@ test('a voice message waits for its record transcription and sends the derived t
  await delivery.flush();
  assert.equal(messages,1);
  assert.ok(polls>=2);
+ assert.equal(jobHeader,jobID);
+ assert.equal(legacyGuard,'1');
  assert.deepEqual(sentBody.sources,[{record_id:recordID,version:2,quote:'Spoken words.',purpose:'attachment',coordinate:'derived_transcript'}]);
  assert.equal(sentBody.request_ai,true);
  assert.equal(sentBody.allow_reaction,true);

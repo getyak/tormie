@@ -1,7 +1,7 @@
 import {voiceStateLabel} from './voice-player.mjs';
 import { escapeHTML as esc, supportsImagePreview } from './api.mjs';
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
-import { derivedRecordBody } from './record-text-layer.mjs';
+import { derivedRecordBody, observedSource, guardUnstampedSource } from './record-text-layer.mjs';
 import {activeTranslator} from './interface-language.mjs';
 const say=(key,args)=>activeTranslator()(key,args);
 
@@ -655,7 +655,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     const shared = capabilities.voice_jobs === true;
     if (!transcription) {
       if (includeTimestamps && capabilities.voice_sentence_timing !== true) throw new Error(say('record.timedTranscriptionUnavailable'));
-      transcription = { expected_version: result.record.version, key: crypto.randomUUID(), ...(shared ? { asset_id: assetID } : {}), ...(includeTimestamps ? { include_timestamps: true } : {}) };
+      transcription = { expected_version: result.record.version, ...observedSource(result.record), key: crypto.randomUUID(), ...(shared ? { asset_id: assetID } : {}), ...(includeTimestamps ? { include_timestamps: true } : {}) };
     }
     if (shared && !transcription.asset_id) throw new Error(say('record.chooseExactRecording'));
     const intent = transcription;
@@ -665,7 +665,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     let saved;
     try {
       const route = intent.include_timestamps ? '/timed-transcription' : shared ? '/transcription' : '/transcript';
-      saved = await call('/records/' + encodeURIComponent(id) + route, { method: 'POST', body: { expected_version: intent.expected_version, ...(shared ? { asset_id: intent.asset_id } : {}) }, idempotencyKey: intent.key }, token);
+      saved = await call('/records/' + encodeURIComponent(id) + route, { method: 'POST', ...guardUnstampedSource(intent), body: { expected_version: intent.expected_version, ...observedSource({ updated_at: intent.expected_updated_at }), ...(shared ? { asset_id: intent.asset_id } : {}) }, idempotencyKey: intent.key }, token);
     } catch (error) {
       if (error.status !== 409 || !valid(token)) throw error;
       // A definitive rejection differs from a lost acknowledgement. Persist it

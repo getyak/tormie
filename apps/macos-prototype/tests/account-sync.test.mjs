@@ -365,9 +365,14 @@ test('an edited recording retries consent against its acknowledged note version 
   await account.flushEditTranscriptions(store,epoch);
   assert.ok(store.data.noteEditTranscriptions[receipt]);
   await account.flushEditTranscriptions(store,epoch);
-  const expected={path:'records/'+recordId+'/transcription',options:{method:'POST',body:{expected_version:2,asset_ids:[assetId]},receipt:'edit-transcription-'+receipt}};
+  const expected={path:'records/'+recordId+'/transcription',options:{method:'POST',body:{expected_version:2,asset_ids:[assetId]},requireUnrestored:true,receipt:'edit-transcription-'+receipt}};
   assert.deepEqual(attempts,[expected,expected]);
   assert.deepEqual(store.data.noteEditTranscriptions,{});
+  const expected_updated_at='2026-12-25T05:16:26.024Z', second=randomUUID();
+  store.data.noteEditTranscriptions={[second]:{recordId,version:2,expected_updated_at,assetIds:[assetId]}};
+  await account.flushEditTranscriptions(store,epoch);
+  assert.deepEqual(attempts[2].options,{method:'POST',body:{expected_version:2,asset_ids:[assetId],expected_updated_at},
+    receipt:'edit-transcription-'+second});
 });
 
 test('only a fresh reviewed capture carries the task intent through the durable Mac outbox',async t=>{

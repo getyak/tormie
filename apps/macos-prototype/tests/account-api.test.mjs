@@ -3,6 +3,22 @@ import assert from 'node:assert/strict';
 import {handleAccountAPI} from '../account-api.mjs';
 const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 function fixture(){const store={},calls=[];const account={epoch:7,store,session:{user:{id,email:'synthetic@example.test'}},current(epoch,s){return epoch===this.epoch&&s===this.store;},async signedInRequest(path,options,epoch){calls.push({path,options,epoch});return {synthetic:true};}};return {account,store,epoch:7,calls};}
+test('T-10 the Mac bridge carries original guards only on their intended routes',async()=>{
+ const f=fixture(),body={text:'Synthetic',sources:[{record_id:id,version:1}]};
+ const voice={'X-Tormie-Voice-Jobs':id},guard={'X-Tormie-Require-Unrestored':'1'};
+ await handleAccountAPI({...f,path:'/messages',method:'POST',headers:voice,body});
+ assert.equal(f.calls[0].options.voiceJobs,id);
+ for(const action of ['transcription','feedback','timed-transcription','transcript']){
+  await handleAccountAPI({...f,path:'/records/'+id+'/'+action,method:'POST',headers:guard,body:{expected_version:1}});
+  assert.equal(f.calls.at(-1).options.requireUnrestored,true);
+ }
+ for(const [path,headers] of [['/messages',guard],['/messages',{'X-Tormie-Voice-Jobs':id+'\n'}],
+    ['/records/'+id+'/feedback',voice],['/messages/message-only',voice]]){
+  await assert.rejects(handleAccountAPI({...f,path,method:'POST',headers,body}));
+ }
+ assert.equal(f.calls.length,5);
+});
+
 test('allowlisted common account routes retain exact payload, receipt and pinned epoch',async()=>{
  const f=fixture(),body={text:'  Exact\n',sources:[{record_id:id,version:3,quote:'  Original\n'}],request_ai:false};
  assert.deepEqual(await handleAccountAPI({...f,path:'/messages',method:'POST',body,headers:{'idempotency-key':'fixed-request'}}),{synthetic:true});

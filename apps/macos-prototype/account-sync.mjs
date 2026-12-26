@@ -8,7 +8,7 @@ import { ClientDraftStore } from './client-drafts.mjs';
 import { clearLibraryBrowseCache, hasLibraryBrowseCache } from './library-browse-cache.mjs';
 // Packaged builds put the shared desktop assets inside prototype/web.
 const desktopRoot = existsSync(new URL('./web/desktop-assets.json', import.meta.url)) ? './web/' : '../web/';
-const { derivedRecordBody } = await import(new URL(desktopRoot + 'record-text-layer.mjs', import.meta.url));
+const { derivedRecordBody, observedSource } = await import(new URL(desktopRoot + 'record-text-layer.mjs', import.meta.url));
 
 const normalizedEmail = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const equalIdentity = (a, b) => a?.id === b?.id && normalizedEmail(a?.email) && normalizedEmail(a?.email) === normalizedEmail(b?.email);
@@ -557,7 +557,7 @@ export class AccountSync {
           if(result.record.version!==item.payload.expected_version+1
             ||transcriptionAssets.some(id=>!result.record.assets?.some(asset=>asset.id===id)))throw failure('The saved recording could not be verified.',502);
           store.data.noteEditTranscriptions ||= {};
-          store.data.noteEditTranscriptions[item.receipt]={recordId:item.recordId,version:result.record.version,assetIds:transcriptionAssets};
+          store.data.noteEditTranscriptions[item.receipt]={recordId:item.recordId,version:result.record.version,...observedSource(result.record),assetIds:transcriptionAssets};
         }
         mergeRemoteRecord(store, result.organization ? { ...result.record, library_organization:result.organization } : result.record);
         const record = store.data.records.find(record => record.id === item.recordId); if (record) { delete record.pendingEdit; record.syncState = 'synced'; }
@@ -582,7 +582,8 @@ export class AccountSync {
       if(job.needsReview)continue;
       try{
         await this.signedInRequest('records/'+job.recordId+'/transcription',{
-          method:'POST',body:{expected_version:job.version,asset_ids:job.assetIds},receipt:'edit-transcription-'+receipt,
+          method:'POST',body:{expected_version:job.version,...observedSource({updated_at:job.expected_updated_at}),asset_ids:job.assetIds},
+          ...(!job.expected_updated_at?{requireUnrestored:true}:{}),receipt:'edit-transcription-'+receipt,
         },epoch);
         if(!this.current(epoch,store))return;
         delete requests[receipt];

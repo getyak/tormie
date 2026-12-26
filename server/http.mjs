@@ -1037,16 +1037,18 @@ function assembleApplication({
       scope(session, 'records:read'); scope(session, 'records:write'); scope(session, 'agent:run');
       const id = validateID(transcriptPath[1]), input = await data(request);
       agentSource(id);
-      const payload = { expected_version: input.expected_version };
+      const expectedUpdate = expectedRecordUpdate(input);
+      const payload = { expected_version: input.expected_version, ...(expectedUpdate ? { expected_updated_at: expectedUpdate } : {}) };
       const prior = store.lookupReceipt(user, 'records:transcript:' + id, key(request), payload);
       if (prior) return json(response, 200, { record: prior });
+      store.requireObservedSource(user,id,expectedUpdate,request.headers['x-tormie-require-unrestored']==='1','voice_source_changed');
       const {record, release} = store.beginRecordTranscription(user, id, input.expected_version);
       try {
         const asset = record.assets.find(item => item.mime_type?.startsWith('audio/'));
         if (!asset) fail(422, 'voice_required', 'Choose an original audio recording.');
         const transcript = await recognize(user, asset);
         agentSource(id);
-        return json(response, 200, { record: store.saveRecordTranscript(user, id, input.expected_version, transcript, asset.id, key(request)) });
+        return json(response, 200, { record: store.saveRecordTranscript(user, id, input.expected_version, transcript, asset.id, key(request), expectedUpdate) });
       } finally { release(); }
     }
     const recordReplyPath=path.match(/^\/records\/([0-9a-f-]+)\/replies$/i);

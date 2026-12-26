@@ -15,6 +15,23 @@ async function fixture(t){
   document.querySelector('#delete').onclick=()=>trash.remove(note).catch(error=>errors.push(error.message));document.querySelector('#trash').onclick=()=>trash.open();
  });return page;
 }
+test('T-10 deletion retries the observed snapshot and a restored version gets a separate intent',async t=>{
+ const page=await fixture(t);
+ const attempts=await page.evaluate(async()=>{
+  fail='Synthetic offline';
+  const first={...note,updated_at:'2026-12-25T05:12:43.002Z'};
+  await trash.remove(first).catch(()=>{});
+  await trash.remove(first).catch(()=>{});
+  const latest={...note,updatedAt:'2026-12-25T05:12:44.008Z'};
+  await trash.remove(latest).catch(()=>{});
+  return calls.map(call=>call.options);
+ });
+ assert.equal(attempts.length,3);
+ assert.deepEqual(attempts[0].body,{expected_version:2,expected_updated_at:'2026-12-25T05:12:43.002Z'});
+ assert.deepEqual(attempts[1],attempts[0]);
+ assert.equal(attempts[2].body.expected_updated_at,'2026-12-25T05:12:44.008Z');
+ assert.notEqual(attempts[2].idempotencyKey,attempts[0].idempotencyKey);
+});
 test('Delete is immediate, confirmed bottom Undo lasts exactly six seconds, preserves draft/focus and restores exact deletion',async t=>{
  const page=await fixture(t);await page.locator('#draft').focus();await page.locator('#delete').evaluate(node=>node.click());const notice=page.locator('.record-trash-notice');await notice.waitFor();assert.equal(await page.getByRole('dialog').count(),0);assert.match(await notice.innerText(),/Deleted\. Recover from Trash within 7 days\./);assert.equal(await page.locator('#draft').inputValue(),'Synthetic unsent words');assert.equal(await page.locator('#draft').evaluate(node=>node===document.activeElement),true);const box=await notice.boundingBox();assert.ok(box.y>600);
  await page.evaluate(()=>advance(5999));assert.equal(await notice.count(),1);await page.getByRole('button',{name:'Undo deletion'}).click();assert.equal(await notice.count(),0);const calls=await page.evaluate(()=>calls);assert.equal(calls[1].path,'/records/'+(await page.evaluate(()=>note.id))+'/restore');assert.equal(calls[1].options.body.expected_deleted_at,'2026-11-11T00:00:00.000Z');assert.equal((await page.evaluate(()=>restored))[0].version,2);

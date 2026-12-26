@@ -442,7 +442,7 @@ async function readInsightSource(source,{signal,offset=0,length=1600}={}) {
 const cardCitations=createCardCitations({root:document,getOwner:()=>!workspaceGate&&['local_archive','signed_in'].includes(app.state?.account?.status)?cardOwner():null,
   resolveSource:anchor=>resolveInsightCitation(anchor,citationSources(anchor)),loadSource:readInsightSource,onOpenSource:source=>openResearchSource(source)});
 const recordTrash=createRecordTrash({getOwner:cardOwner,request:(path,options={})=>{
-  if(options.method==='DELETE')return api(path.slice(1),{expectedVersion:options.body.expected_version,receipt:options.idempotencyKey},'DELETE');
+  if(options.method==='DELETE')return api(path.slice(1),{expectedVersion:options.body.expected_version,expectedUpdatedAt:options.body.expected_updated_at,receipt:options.idempotencyKey},'DELETE');
   if(path.endsWith('/restore'))return api(path.slice(1),{...options.body,receipt:options.idempotencyKey},'POST');
   return api(path.slice(1));
 },onDeleted:async(id,result)=>{

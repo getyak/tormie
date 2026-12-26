@@ -1,4 +1,4 @@
-import {derivedRecordBody,spokenParagraphs} from './record-text-layer.mjs';
+import {derivedRecordBody,spokenParagraphs,observedSource,guardUnstampedSource} from './record-text-layer.mjs';
 import {activeTranslator} from './interface-language.mjs';
 const langText=(key,args={})=>activeTranslator()(key,args);
 // Shared Web/WebKit voice controls. Rendering never decodes or downloads originals.
@@ -288,8 +288,8 @@ export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),lo
     }
     if(entry.busy||!current(bound))return;entry.busy=true;entry.error='';sync(root,records);const saved=structuredClone(entry.record),storage=drafts?.forIdentity?.(getIdentity())||drafts,storageKey='voice-job:'+saved.id+':'+asset.id;try{
     let intent=await storage?.read(storageKey);if(!current(bound))return;
-    if(!intent){intent={expected_version:saved.version,asset_id:asset.id,key:crypto.randomUUID()};await storage?.save(storageKey,intent);}entry.key=intent.key;
-    const result=await request('/records/'+encodeURIComponent(saved.id)+(values.voice_jobs===true?'/transcription':'/transcript'),{method:'POST',body:{expected_version:intent.expected_version,asset_id:intent.asset_id},idempotencyKey:intent.key});if(!current(bound))return;
+    if(!intent){intent={expected_version:saved.version,...observedSource(saved),asset_id:asset.id,key:crypto.randomUUID()};await storage?.save(storageKey,intent);}entry.key=intent.key;
+    const result=await request('/records/'+encodeURIComponent(saved.id)+(values.voice_jobs===true?'/transcription':'/transcript'),{method:'POST',...guardUnstampedSource(intent),body:{expected_version:intent.expected_version,...observedSource({updated_at:intent.expected_updated_at}),asset_id:intent.asset_id},idempotencyKey:intent.key});if(!current(bound))return;
     if(result.record?.id!==saved.id||result.record.version<intent.expected_version||values.voice_jobs===true&&!result.job?.id)throw new Error(langText('desktop.transcriptionUnconfirmed'));
     await storage?.remove(storageKey);if(!current(bound))return;entry.key=null;entry.record=result.record;const index=records.findIndex(item=>item.id===saved.id);if(index>=0&&records[index].version<=result.record.version)records[index]=result.record;onRecord(result.record);
    }catch(error){if(current(bound)){entry.error=error.status===409?langText('desktop.transcriptionConflict'):langText('desktop.transcriptionDidNotFinish');if(error.status===409)await storage?.remove(storageKey);onError(error);}}finally{if(current(bound)){entry.busy=false;sync(root,records);}}};

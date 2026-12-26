@@ -3,7 +3,7 @@ import {presentation, activeTranslator} from './interface-language.mjs';
 import {createRecordTrash} from './record-trash.mjs';
 import {openingScreen} from './opening-screen.mjs';
 import {workTarget} from './work-target.mjs';
-import {derivedRecordBody} from './record-text-layer.mjs';
+import {derivedRecordBody,guardUnstampedSource} from './record-text-layer.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import { createCaptureMedia, createLiveCaptionBridge } from './capture-media.mjs';
 import { createCaptionTransport } from './live-caption-host.mjs';
@@ -1971,7 +1971,7 @@ async function flushOutbox() {
         }
         if(waiting?.stage==='transcription'){
           if(!waiting.transcriptionBody?.asset_ids?.length)throw new APIError('Original saved. Review the selected recordings before transcription.',409,'sync_transcription_selection');
-          const admitted=await request('/records/'+encodeURIComponent(waiting.id)+'/transcription',{method:'POST',body:waiting.transcriptionBody,idempotencyKey:waiting.transcriptionKey,signal:flight.controller.signal,expectedUserID:owner});
+          const admitted=await request('/records/'+encodeURIComponent(waiting.id)+'/transcription',{method:'POST',...guardUnstampedSource(waiting.transcriptionBody),body:waiting.transcriptionBody,idempotencyKey:waiting.transcriptionKey,signal:flight.controller.signal,expectedUserID:owner});
           if(admitted.record?.id!==waiting.id||!admitted.job?.id)throw new APIError('Original saved. Transcription request was not confirmed.',502,'sync_transcription_ack_invalid');
           waiting=await outbox.transcriptionAdmitted(owner,waiting.id,admitted);recordsChanged=true;
           continue;
@@ -1984,7 +1984,7 @@ async function flushOutbox() {
         if (waiting?.stage === 'feedback') {
           if (!state.user || state.epoch !== epoch) break;
           const eventVersion = waiting.feedbackBody?.expected_version ?? waiting.feedbackVersion ?? 1;
-          const feedback = await request('/records/' + encodeURIComponent(waiting.id) + '/feedback', { method: 'POST', body: { ...(waiting.feedbackBody || {}), expected_version: eventVersion, trigger: 'note.created' }, idempotencyKey: waiting.key + ':feedback', signal: flight.controller.signal, expectedUserID: owner });
+          const feedback = await request('/records/' + encodeURIComponent(waiting.id) + '/feedback', { method: 'POST', ...guardUnstampedSource(waiting.feedbackBody), body: { ...(waiting.feedbackBody || {}), expected_version: eventVersion, trigger: 'note.created' }, idempotencyKey: waiting.key + ':feedback', signal: flight.controller.signal, expectedUserID: owner });
           if (!feedback.run?.id) throw new APIError('The original is saved. The brief response request was not confirmed.', 502, 'sync_feedback_ack_invalid');
           await outbox.remove(owner, waiting.id);
           if (!state.user || state.epoch !== epoch) break;

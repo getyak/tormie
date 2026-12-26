@@ -1,4 +1,5 @@
 // Shared saved-note deletion, exact-cycle Undo and Trash presentation.
+import {observedSource} from './record-text-layer.mjs';
 import {activeTranslator,documentLanguage} from './interface-language.mjs';
 const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const stamp=value=>typeof value==='string'?value:JSON.stringify(value);
@@ -54,11 +55,12 @@ export function createRecordTrash({request,getOwner,onDeleted=()=>{},onRestored=
   async function remove(record){
     const expected=identity();ensure(expected);
     const id=record.id||record.record_id,version=record.pendingDeletion?.expectedVersion||record.version;
-    const key=expected+'/'+id+'/'+version;
+    const proof=record.pendingDeletion ? observedSource({updated_at:record.pendingDeletion.expectedUpdatedAt}) : observedSource(record);
+    const key=expected+'/'+id+'/'+version+'/'+(proof.expected_updated_at||'');
     let intent=deletions.get(key);if(!intent){intent={key:record.pendingDeletion?.receipt||crypto.randomUUID()};deletions.set(key,intent);}
     if(intent.pending)return intent.pending;
     intent.pending=(async()=>{
-      const result=await request('/records/'+encodeURIComponent(id),{method:'DELETE',body:{expected_version:version},idempotencyKey:intent.key});ensure(expected);
+      const result=await request('/records/'+encodeURIComponent(id),{method:'DELETE',body:{expected_version:version,...proof},idempotencyKey:intent.key});ensure(expected);
       if(result?.deleted!==true||result.record_id!==id||result.version!==version||!Number.isFinite(Date.parse(result.deleted_at))||!Number.isFinite(Date.parse(result.expires_at)))throw new Error('Deletion is not confirmed. Retry this Delete action.');
       await onDeleted(id,result);ensure(expected);deletions.delete(key);
       const item={id,deleted_at:result.deleted_at,expires_at:result.expires_at};deletedNotice(item,expected);

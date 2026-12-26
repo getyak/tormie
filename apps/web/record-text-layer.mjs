@@ -1,3 +1,13 @@
+// An undo can restore the same version. Pin the time on the first receipt,
+// never on a retry. Older saved requests must retain their exact JSON.
+export function observedSource(record) {
+  const stamp = record?.updated_at ?? record?.updatedAt;
+  return typeof stamp === 'string' && stamp ? { expected_updated_at: stamp } : {};
+}
+export function guardUnstampedSource(body) {
+  return body?.expected_updated_at ? {} : { headers: { 'X-Tormie-Require-Unrestored': '1' } };
+}
+
 // One provenance rule for stored notes, shared by the service and every client
 // view. Keep DOM and presentation code out of this module. Accepted explicit meta.text_layer values are original_text and
 // derived_transcript. Missing, null or empty values are legacy unlabeled

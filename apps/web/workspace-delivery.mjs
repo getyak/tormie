@@ -1,3 +1,4 @@
+import { observedSource, guardUnstampedSource } from './record-text-layer.mjs';
 import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 import {activeTranslator} from './interface-language.mjs';
 
@@ -62,7 +63,7 @@ export function transcriptionFeedbackCheckpoint(intent, receipt) {
   const job = receipt?.job, record = receipt?.record;
   const sources = job?.asset_ids || (job?.asset_id ? [job.asset_id] : []);
   if (!intent || job?.id !== intent.job_id || job.record_id !== intent.record_id || record?.id !== intent.record_id || job.expected_version !== intent.expected_version || !sameSources(intent.asset_ids, sources)) return { stage: 'transcription_review' };
-  if (job.status === 'complete' && record.version === intent.expected_version + 1) return { stage: 'feedback', feedbackBody: { expected_version: record.version, include_transcript: true } };
+  if (job.status === 'complete' && record.version === intent.expected_version + 1) return { stage: 'feedback', feedbackBody: { expected_version: record.version, ...observedSource(record), include_transcript: true } };
   if (['queued', 'processing'].includes(job.status) && record.version === intent.expected_version) return { stage: 'transcription_wait' };
   return { stage: 'transcription_review' };
 }
@@ -382,7 +383,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
         const result = await call(bound, controller, '/records', { method: 'POST', body: prepared.recordBody, idempotencyKey: original.recordKey });
         const record = checkRecord(result.record, original.recordID, bound);
         const readyCoordinate = prepared.recordBody.meta?.text_layer === 'derived_transcript' ? 'derived_transcript' : 'original_text';
-        item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? { ...m, record: { id: record.id, version: record.version, text: record.text || prepared.recordBody.text || '', coordinate: readyCoordinate } } : m) }));
+        item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? { ...m, record: { id: record.id, version: record.version, ...observedSource(record), text: record.text || prepared.recordBody.text || '', coordinate: readyCoordinate } } : m) }));
         notify(bound, { type: 'originalSaved', item, receipt: result });
       }
     }
@@ -397,7 +398,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
             if (privacy.voice_transcription !== true)
               throw fail('voice_consent_required', 'Enable transcription in Settings → Privacy.');
           }
-          admitted = await call(bound, controller, '/records/' + original.record.id + '/transcription', { method: 'POST', body: { expected_version: original.record.version, asset_id: original.asset.id }, idempotencyKey: original.transcriptionKey });
+          admitted = await call(bound, controller, '/records/' + original.record.id + '/transcription', { method: 'POST', ...guardUnstampedSource(original.record), body: { expected_version: original.record.version, ...(original.record.expected_updated_at ? { expected_updated_at: original.record.expected_updated_at } : {}), asset_id: original.asset.id }, idempotencyKey: original.transcriptionKey });
           if (admitted.record?.id !== original.record.id || !admitted.job?.id || admitted.job.record_id !== original.record.id || admitted.job.expected_version !== original.record.version)
             throw fail('delivery_transcription_ack', 'Original saved. Transcription admission was not confirmed.');
         } catch (error) {
@@ -411,32 +412,25 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       }
       // A voice message waits for its own transcription before it is sent, so
       // the frozen source carries the transcript as a derived layer. The
-      // original audio asset stays the same and a failure still delivers it.
+      // A confirmed provider failure still permits the original audio.
+      // A retired or mismatched source never authorizes a new message.
+      const changed = () => Object.assign(fail('voice_source_changed','The service did not confirm this note version.'),{status:409});
       let waitingVoice = false;
       for (const original of item.media.filter(m => m.transcriptionAdmitted && m.voiceJobID && !m.transcriptionFailed && !m.transcriptSettled)) {
         let receipt;
         try {
           receipt = await call(bound, controller, '/records/' + original.record.id + '/transcription', {});
         } catch (error) {
-          if ([404, 409, 422].includes(Number(error?.status))) {
-            item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? { ...m, transcriptionFailed: true } : m) }));
-            continue;
-          }
+          if ([404, 409, 422].includes(Number(error?.status))) throw changed();
           throw error;
         }
         const record = checkRecord(receipt.record, original.record.id, bound);
         const job = receipt.job, expected = original.voiceExpectedVersion;
         const sameSource = job?.id === original.voiceJobID && job.record_id === original.record.id && job.expected_version === expected &&
           (Array.isArray(job.asset_ids) ? job.asset_ids.length === 1 && job.asset_ids[0] === original.asset.id : job.asset_id === original.asset.id);
-        if (!sameSource || job.status === 'needs_review') {
-          item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? { ...m, transcriptionFailed: true } : m) }));
-          continue;
-        }
+        if (!sameSource || !['queued','processing','complete','failed'].includes(job.status)) throw changed();
         if (['queued', 'processing'].includes(job.status)) {
-          if (record.version !== expected) {
-            item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? { ...m, transcriptionFailed: true } : m) }));
-            continue;
-          }
+          if (record.version !== expected) throw changed();
           waitingVoice = true;
           continue;
         }
@@ -444,6 +438,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
           record.meta?.transcript?.original_asset_id === original.asset.id &&
           typeof record.text === 'string' && record.text.trim()
           ? { text: record.text, provider: String(record.meta?.transcript?.provider || 'speech-to-text'), derived: true, stream: true } : null;
+        if (!transcript && (job.status !== 'failed' || record.version !== expected)) throw changed();
         item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? (transcript
           ? { ...m, transcript, transcriptSettled: true, record: { id: record.id, version: record.version, text: record.text, coordinate: 'derived_transcript' } }
           : { ...m, transcriptionFailed: true }) : m) }));
@@ -498,7 +493,13 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
           ...(item.restrictedMessage.accept_while_replying === true ? { accept_while_replying: true } : {}) }
         : { ...item.deliveryBody };
       if (libraryCapture) delete body.assets;
-      result = await call(bound, controller, path, { method: 'POST', body, idempotencyKey: item.key });
+      const jobs = path === '/messages' ? item.media.filter(m => m.transcriptionAdmitted).map(m => m.voiceJobID) : [];
+      if (jobs.some(id => typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)))
+        throw fail('voice_source_changed','The service did not confirm this note version.');
+      // Keep proof on retries, including a frozen body whose first reply was
+      // lost. The server checks it atomically only for a new delivery.
+      result = await call(bound, controller, path, { method: 'POST', body, idempotencyKey: item.key,
+        ...(jobs.length ? {headers:{'X-Tormie-Voice-Jobs':jobs.join(',')}} : {}) });
       if (item.kind === 'record') checkRecord(result.record, item.id, bound);
       else if (result.message?.id !== item.id || (result.message.user_id && result.message.user_id !== bound.userId)) throw fail('delivery_ack', 'The service did not confirm this message. Its device copy is retained.');
       if (item.kind === 'message') {
@@ -523,10 +524,10 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
         // Default voice capture grants transcription only. An explicit typed reply
         // still uses the saved original version and cannot inherit automatic voice text.
         const transcriptionAfterFeedback = item.askFeedback && selected.some(original => original.automaticTranscription);
-        const transcriptionBody = selected.length ? { expected_version: result.record.version, asset_ids: [...new Set(selected.map(original => original.asset.id))] } : null;
+        const transcriptionBody = selected.length ? { expected_version: result.record.version, ...observedSource(result.record), asset_ids: [...new Set(selected.map(original => original.asset.id))] } : null;
         item = await update(bound, item.id, value => ({ ...value,
           stage: transcriptionBody && !transcriptionAfterFeedback ? 'transcription' : 'feedback', status: 'queued', media:[],
-          transcriptionBody, ...(transcriptionAfterFeedback ? { transcriptionAfterFeedback } : {}),
+          transcriptionBody, ...(item.askFeedback ? {feedbackBody: observedSource(result.record)} : {}), ...(transcriptionAfterFeedback ? { transcriptionAfterFeedback } : {}),
           ...(selected.length && selected.every(original => original.automaticTranscription) ? { automaticVoiceRequest: true } : {}),
           ...(selected.some(original => original.transcriptionConsentPending) ? { transcriptionConsentPending: true } : {}),
           receipt: result, error: null,
@@ -546,7 +547,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
           if (privacy?.user_id !== bound.userId || privacy.voice_transcription !== true)
             throw fail('voice_consent_required','Enable transcription in Settings → Privacy.');
         }
-        admitted=await call(bound,controller,'/records/'+item.id+'/transcription',{method:'POST',body:item.transcriptionBody,idempotencyKey:item.transcriptionKey});
+        admitted=await call(bound,controller,'/records/'+item.id+'/transcription',{method:'POST',...guardUnstampedSource(item.transcriptionBody),body:item.transcriptionBody,idempotencyKey:item.transcriptionKey});
       } catch (error) {
         // The service still owns the consent decision if authorization was slow
         // or changed between recording and Save. The original is already saved.
@@ -574,7 +575,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     const eventVersion = item.feedbackBody?.expected_version ?? item.receipt?.record?.version ?? 1;
     for(const agent of item.feedbackAgents?.length?item.feedbackAgents:['tormie']){
       if(item.feedbackDone?.includes(agent))continue;
-      const feedback = await call(bound, controller, '/records/' + item.id + '/feedback', { method: 'POST', body: {...(item.feedbackBody||{}),...(item.feedbackAgents?.length?{agent_id:agent}:{}),expected_version:eventVersion,trigger:'note.created'}, idempotencyKey: item.feedbackAgents?.length?item.feedbackKey+':'+agent:item.feedbackKey });
+      const feedback = await call(bound, controller, '/records/' + item.id + '/feedback', { method: 'POST', ...guardUnstampedSource(item.feedbackBody), body: {...(item.feedbackBody||{}),...(item.feedbackAgents?.length?{agent_id:agent}:{}),expected_version:eventVersion,trigger:'note.created'}, idempotencyKey: item.feedbackAgents?.length?item.feedbackKey+':'+agent:item.feedbackKey });
       if(!feedback.run?.id)throw fail('delivery_feedback_ack','Original saved. The brief response acknowledgement was not confirmed.');
       if(item.feedbackAgents?.length)item=await update(bound,item.id,value=>({...value,feedbackDone:[...(value.feedbackDone||[]),agent]}));
       notify(bound, { type: 'feedback', item, receipt: feedback });
@@ -585,7 +586,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     } else await update(bound, item.id, () => null);
   }
   const confirmedBusy = error => Number(error?.status)===409 && error?.code==='conversation_busy';
-  const permanent = error => confirmedBusy(error) || [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','card_version_choice_required','context_revision_conflict','space_version_conflict','ai_consent_required','reply_unavailable','typed_reply_unsupported','writing_draft_unsupported','invalid_sources','invalid_source_quote','source_version_missing','note_edit_target_changed','note_edit_unsupported','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
+  const permanent = error => ['voice_source_changed','feedback_source_changed','transcription_receipt_missing'].includes(error?.code) || confirmedBusy(error) || [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','card_version_choice_required','context_revision_conflict','space_version_conflict','ai_consent_required','reply_unavailable','typed_reply_unsupported','writing_draft_unsupported','invalid_sources','invalid_source_quote','source_version_missing','note_edit_target_changed','note_edit_unsupported','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
   const transient = error => {
     const status = Number(error?.status || 0);
     return !permanent(error) && error?.retryable !== false && error?.name !== 'AbortError' &&

@@ -66,7 +66,7 @@ export function serviceRequest(origin,path,options={}){
   return Promise.race([first,backup]).finally(()=>{clearTimeout(timer);stop.abort();});
 }
 
-function requestOnce(origin, path, { method = 'GET', body, token, owner, receipt, signal, binary = false, streaming = false, events = false, range, ifNoneMatch, chatTools = false, filename, contentType, sha256, timeout } = {}, fresh=false) {
+function requestOnce(origin, path, { method = 'GET', body, token, owner, receipt, signal, binary = false, streaming = false, events = false, range, ifNoneMatch, chatTools = false, requireUnrestored = false, voiceJobs, filename, contentType, sha256, timeout } = {}, fresh=false) {
   if (!/^[a-z][a-z0-9_/-]*(?:\?[^#]*)?$/i.test(path)) return Promise.reject(new Error('Invalid service path.'));
   const url = new URL('/api/v1/' + path, serviceOrigin(origin));
   const raw = Buffer.isBuffer(body) || body instanceof Uint8Array;
@@ -87,6 +87,8 @@ function requestOnce(origin, path, { method = 'GET', body, token, owner, receipt
     if (ifNoneMatch && /^\"[a-f0-9]{64}\"$/i.test(ifNoneMatch)) headers['If-None-Match'] = ifNoneMatch;
     if (chatTools === true && method === 'POST' && url.pathname.endsWith('/messages')) headers['X-Tormie-Answer-View'] = '1';
     if (chatTools === true) headers['X-Tormie-Chat-Tools'] = '1';
+    if (requireUnrestored === true) headers['X-Tormie-Require-Unrestored'] = '1';
+    if (voiceJobs) headers['X-Tormie-Voice-Jobs'] = voiceJobs;
     const transport = url.protocol === 'https:' ? https : http;
     const request = transport.request(url, { method, headers, signal, ...(fresh?{agent:false}:{}) }, response => {
       if(events && response.statusCode===200){
