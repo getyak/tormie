@@ -401,6 +401,14 @@ def prepare(root, revision, phase, *, product04=False):
                 'case .cancelled, .failed:\n      QAMetrics.mark("waveform-cancelled")\n      pendingPosition')
 
         if name == 'WorkspaceStore.swift':
+            point = '    let file = try await chatFiles.url(media, owner: owner)\n    guard !Task.isCancelled, epoch == connectionOwnerEpoch'
+            if text.count(point) != 1:
+                raise RuntimeError('Expected a single verified pending audio URL boundary.')
+            text = text.replace(point, '''    let file = try await chatFiles.url(media, owner: owner)
+    if ProcessInfo.processInfo.environment["TORMIE_QA_OFFLINE_RECORDER"] == "1" {
+      QAMetrics.mark("verified-local-recording", ["id": id.uuidString.lowercased(), "file": file.path])
+    }
+    guard !Task.isCancelled, epoch == connectionOwnerEpoch''', 1)
             if product04:
                 checkpoint = 'try await cache.save(state, revision: diskRevision)\n'
                 if text.count(checkpoint) != 1:

@@ -1387,6 +1387,56 @@ import XCTest
     return (recordID, providerBefore)
   }
 
+  func testOfflinePlaybackRecoversWhenTheSameFileReturns() async throws {
+    let (id, providerBefore) = try await saveFreshOfflineVoice()
+    defer { control("capture-gate", ["offline": false]) }
+    let card = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let local = NSPredicate { _, _ in
+      (try? self.sharedVoiceEvents())?.contains {
+        $0["event"] as? String == "verified-local-recording" && $0["id"] as? String == id
+      } == true
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: local, object: nil)], timeout: 8)
+    let event = try XCTUnwrap(sharedVoiceEvents().last {
+      $0["event"] as? String == "verified-local-recording" && $0["id"] as? String == id
+    })
+    let file = URL(fileURLWithPath: try XCTUnwrap(event["file"] as? String))
+    let original = try Data(contentsOf: URL(fileURLWithPath: root + "/SYNTHETIC-offline-original-445.m4a"))
+    let held = file.appendingPathExtension("qa-held")
+    let files = FileManager.default
+    guard !original.isEmpty, try Data(contentsOf: file) == original,
+      !files.fileExists(atPath: held.path) else { XCTFail("Expected the isolated 445-second fixture"); return }
+    let reopen = card.buttons["pending-audio-open"].firstMatch
+    let share = card.descendants(matching: .any)["pending-share-original"].firstMatch
+    for automatic in [false, true] {
+      app.terminate()
+      try files.moveItem(at: file, to: held)
+      defer { if files.fileExists(atPath: held.path) { try? files.moveItem(at: held, to: file) } }
+      launch(requireFirstFixture: false, offlineRecorder: true)
+      XCTAssertTrue(reopen.waitForExistence(timeout: 8))
+      XCTAssertFalse(card.buttons["voice-play"].exists)
+      let details = card.buttons["capture-delivery-status"].firstMatch
+      details.tap()
+      XCTAssertTrue(card.staticTexts["pending-transcription-intent"].firstMatch.waitForExistence(timeout: 4))
+      XCTAssertFalse(share.exists, "Missing files cannot be shared")
+      if !automatic { snapshot("pending-recording-file-unavailable") }
+      let before = try await sharedVoiceStatus()
+      if automatic { XCUIDevice.shared.press(.home) }
+      try files.moveItem(at: held, to: file)
+      if automatic { app.activate() } else { reopen.tap() }
+      XCTAssertTrue(reopen.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(share.waitForExistence(timeout: 6))
+      assertOfflineVoicePlayback(in: card)
+      XCTAssertTrue(try Data(contentsOf: file) == original)
+      let after = try await sharedVoiceStatus()
+      XCTAssertEqual(after["provider"] as? Int, providerBefore)
+      if !automatic {
+        XCTAssertEqual(after["offline_uploads"] as? Int, before["offline_uploads"] as? Int,
+          "Opening a local recording must not request a network retry")
+      } else { snapshot("pending-recording-recovered-on-return") }
+    }
+  }
+
   private func verifyFreshOfflineVoiceCapture() async throws {
     let (recordID, providerBefore) = try await saveFreshOfflineVoice()
     let pending = app.descendants(matching: .any)["pending-record-" + recordID].firstMatch

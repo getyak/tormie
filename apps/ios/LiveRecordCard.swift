@@ -147,6 +147,12 @@ struct LocalRecordActions {
   var review: (() -> Void)? = nil
 }
 
+struct PendingAudioReadKey: Hashable {
+  let session: UUID?
+  let media: UUID?
+  let attempt: UInt
+}
+
 private struct NoteRecordingPlayer: View {
   let store: WorkspaceStore?
   let recordID: String
@@ -155,21 +161,57 @@ private struct NoteRecordingPlayer: View {
   let duration: Double?
   let owner: WorkspaceIdentity?
   let client: ServiceClient?
+  @Binding var readAttempt: UInt
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var preview: NoteAudioPreview?
+  @State private var readFailure: InterfaceMessage?
   var body: some View {
-    let session = store?.writingSessionID
+    let session = store?.connectionOwnerEpoch
     let usePreview = preview?.matches(session: session, owner: owner, recordID: recordID, asset: asset) == true
     let file = usePreview ? preview?.file : nil
-    ChatAudioPlayer(localURL: file, client: client, asset: pending == nil && !usePreview ? asset : nil,
-      owner: owner, durationHint: duration, style: pending == nil ? .note : .standard, showLocalWaveform: usePreview)
-      .task(id: pending?.localMedia?.id) {
-        if !usePreview { preview = nil }
-        guard let pending, let store, let session, let media = pending.localMedia,
-          media.owner == owner, !usePreview else { return }
-        guard let file = try? await store.pendingAudioURL(pending.id), !Task.isCancelled,
-          session == store.writingSessionID, store.identity == owner else { return }
-        preview = NoteAudioPreview(session: session, recordID: recordID, media: media, file: file)
+    let key = PendingAudioReadKey(session: session, media: pending?.localMedia?.id, attempt: readAttempt)
+    Group {
+      if pending != nil, !usePreview, let readFailure {
+        VStack(alignment: .leading, spacing: 2) {
+          Label(language.text(readFailure), systemImage: "waveform")
+            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("pending-audio-unavailable")
+          Button { readAttempt &+= 1 } label: {
+            Label(language.text(.iosOutboxOpenAudio), systemImage: "arrow.clockwise")
+              .foregroundStyle(liveVoiceTint).multilineTextAlignment(.leading)
+              .frame(minHeight: 44).contentShape(Rectangle())
+          }.buttonStyle(TormiePressStyle()).accessibilityIdentifier("pending-audio-open")
+        }.font(.footnote).transition(reduceMotion ? .identity : .opacity)
+      } else {
+        ChatAudioPlayer(localURL: file, client: client, asset: pending == nil && !usePreview ? asset : nil,
+          owner: owner, durationHint: duration, style: pending == nil ? .note : .standard, showLocalWaveform: usePreview)
       }
+    }
+    .task(id: key) {
+      if !usePreview { preview = nil }
+      guard let pending, let store, let session, let media = pending.localMedia,
+        media.owner == owner, !usePreview else { return }
+      do {
+        let url = try await store.pendingAudioURL(pending.id)
+        guard !Task.isCancelled, session == store.connectionOwnerEpoch, store.identity == owner else { return }
+        let verified = NoteAudioPreview(session: session, recordID: recordID, media: media, file: url)
+        guard verified.matches(session: session, owner: owner, recordID: recordID, asset: asset) else {
+          throw ChatMediaError.missing
+        }
+        withAnimation(reduceMotion || readFailure == nil ? nil : .easeOut(duration: 0.16)) {
+          readFailure = nil; preview = verified
+        }
+      } catch is CancellationError { return }
+      catch {
+        guard !Task.isCancelled, session == store.connectionOwnerEpoch, store.identity == owner else { return }
+        if !UIApplication.shared.isProtectedDataAvailable { readFailure = .iosOutboxAudioLocked }
+        else if let file = error as? CocoaError, [.fileReadNoSuchFile, .fileNoSuchFile].contains(file.code) {
+          readFailure = .iosOutboxAudioMissing
+        } else if case ChatMediaError.missing = error { readFailure = .iosOutboxAudioMismatch }
+        else { readFailure = .iosOutboxUnavailable }
+      }
+    }
   }
 }
 
@@ -195,6 +237,8 @@ struct LiveRecordRow: View {
   var localActions: LocalRecordActions? = nil
   var audioStore: WorkspaceStore? = nil
   var pendingRecording: QueuedCapture? = nil
+  @State private var audioReadAttempt: UInt = 0
+  @Environment(\.scenePhase) private var scenePhase
   var onRecordAnchor: ((SwipePriorityView) -> Void)? = nil
   @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.noteLineSpacing
   @State private var expanded = false
@@ -286,7 +330,7 @@ struct LiveRecordRow: View {
         RecordPlaceLabel(label: location).padding(.top, 4)
       }
       if let pendingRecording, let audioStore {
-        PendingMediaStatus(store: audioStore, capture: pendingRecording)
+        PendingMediaStatus(store: audioStore, capture: pendingRecording, audioReadAttempt: audioReadAttempt)
       } else if let localActions, replyState == nil {
         if let review = localActions.review {
           Button(action: review) {
@@ -332,6 +376,12 @@ struct LiveRecordRow: View {
           Button(language.text(.iosCardCopyOriginal)) { UIPasteboard.general.string = record.text }
         }
       }
+      .onChange(of: scenePhase) { _, phase in
+        if phase == .active && pendingRecording != nil { audioReadAttempt &+= 1 }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+        if pendingRecording != nil { audioReadAttempt &+= 1 }
+      }
       .onChange(of: record.version) { previous, next in
         // Saving locally and receiving its acknowledgement are the same note.
         if previous > 0 && next > 0 && !record.hasOriginalAudio { expanded = false }
@@ -366,7 +416,7 @@ struct LiveRecordRow: View {
       }
       if let audioAsset {
         NoteRecordingPlayer(store: audioStore, recordID: record.id, pending: pendingRecording, asset: audioAsset,
-          duration: record.meta?.audioDurationSeconds, owner: identity, client: client)
+          duration: record.meta?.audioDurationSeconds, owner: identity, client: client, readAttempt: $audioReadAttempt)
           .id(audioStore?.writingSessionID)
         if localActions == nil {
           let status = VoiceCardStatus(record, state: transcriptionState)

@@ -2024,6 +2024,7 @@ private struct PendingRecordSection: View {
 struct PendingMediaStatus: View {
   let store: WorkspaceStore
   let capture: QueuedCapture
+  var audioReadAttempt: UInt = 0
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -2104,12 +2105,12 @@ struct PendingMediaStatus: View {
       }
     }.font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       .padding(.bottom, 8)
-      .task(id: store.connectionOwnerEpoch) {
+      .task(id: PendingAudioReadKey(session: store.connectionOwnerEpoch, media: capture.localMedia?.id, attempt: audioReadAttempt)) {
         original = nil; unavailable = false
         guard capture.kind == "audio", capture.localMedia != nil else { return }
         do { original = try await store.pendingAudioURL(capture.id) }
         catch is CancellationError { return }
-        catch { unavailable = true }
+        catch { if !Task.isCancelled { unavailable = true } }
       }
   }
 }

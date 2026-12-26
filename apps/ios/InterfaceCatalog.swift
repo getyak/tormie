@@ -4322,6 +4322,10 @@ enum InterfaceMessage: CaseIterable {
   case iosOutboxOriginal
   case iosOutboxLastAttempt
   case iosOutboxUnavailable
+  case iosOutboxOpenAudio
+  case iosOutboxAudioLocked
+  case iosOutboxAudioMissing
+  case iosOutboxAudioMismatch
   case iosLiveShareNote
   case iosLiveChooseNote
   case iosLiveDismissShareSuggestion
@@ -10024,6 +10028,10 @@ enum InterfaceMessage: CaseIterable {
     case .iosOutboxOriginal: return ["No automatic transcription for this recording.","这条录音不会自动转写。","這段錄音不會自動轉寫。","この録音は自動で文字起こしされません。"]
     case .iosOutboxLastAttempt: return ["Last attempt · {time}","上次尝试 · {time}","上次嘗試 · {time}","前回の試行 · {time}"]
     case .iosOutboxUnavailable: return ["The local audio can’t be opened right now.","暂时无法打开本机录音。","暫時無法開啟本機錄音。","今はこの端末の録音を開けません。"]
+    case .iosOutboxOpenAudio: return ["Try opening again","重新打开录音","重新打開錄音","もう一度開く"]
+    case .iosOutboxAudioLocked: return ["Unlock this iPhone to listen.","解锁 iPhone 后即可收听。","解鎖 iPhone 後即可收聽。","iPhone のロックを解除すると再生できます。"]
+    case .iosOutboxAudioMissing: return ["This recording can’t be found on this device.","在这台设备上找不到录音文件。","在這台裝置上找不到錄音檔。","この端末に録音ファイルが見つかりません。"]
+    case .iosOutboxAudioMismatch: return ["The local file doesn’t match the saved recording.","本机文件和保存时的录音不一致。","本機檔案和儲存時的錄音不一致。","この端末のファイルが保存時の録音と一致しません。"]
     case .iosLiveShareNote: return ["Share a note","分享一条笔记","分享一則筆記","メモを共有"]
     case .iosLiveChooseNote: return ["Choose a note","选择一条笔记","選擇一則筆記","メモを選択"]
     case .iosLiveDismissShareSuggestion: return ["Dismiss sharing suggestion","关闭分享建议","關閉分享建議","共有の提案を閉じる"]
