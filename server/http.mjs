@@ -386,7 +386,7 @@ function assembleApplication({
       voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled, live_lead_frames: voiceBridge.enabled ? LIVE_LEAD_FRAMES : 0 },
       // Older status clients retain the first 64 capability flags. Append new flags.
       capabilities: {
-        shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, voice_caption_edits: true,
+        shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true,
         desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true,
         setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true,
         conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true,
@@ -419,6 +419,7 @@ function assembleApplication({
         answer_view_v1:true, chat_timeline:true, chat_run_events:true, card_reflection:true, proactive_mode:true, agenda:true, agent_task_triggers:true, note_words:true,
         note_voice_edits: true, transcript_review: true, transcript_chat: true, writing_companion:true, writing_sessions:true, note_import:true,
         connector_credentials_v1:true,
+        voice_caption_edits: true,
       },
     };
   }

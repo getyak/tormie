@@ -726,7 +726,8 @@ export class Store {
     if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
     // Restore changes updated_at without incrementing the version. A previous
     // receipt above still wins, including for an unstamped legacy request.
-    this.requireObservedSource(user, id, expectedRecordUpdate(input), requireUnrestored, 'version_conflict');
+    const addingCaption = Object.hasOwn(input, 'audio_caption');
+    this.requireObservedSource(user, id, expectedRecordUpdate(input), requireUnrestored || addingCaption, 'version_conflict');
     const replacesMetadataTags = Object.hasOwn(input, 'metadata_tags');
     if (replacesMetadataTags && (!Object.hasOwn(input, 'text') || Object.hasOwn(input, 'tags') || !Array.isArray(input.metadata_tags))) {
       fail(400, 'invalid_metadata_tags', 'Supply replacement metadata tags with edited text.');
@@ -734,7 +735,6 @@ export class Store {
     const isRestoration = Object.hasOwn(input, 'restore_text_from_version');
     const appliesNoteEdit = Object.hasOwn(input, 'apply_note_edit_message_id');
     const bodyDerived = !isRestoration && !appliesNoteEdit && hasDerivedBody(record);
-    const addingCaption = Object.hasOwn(input, 'audio_caption');
     if (addingCaption) {
       const { asset_id: source, text } = input.audio_caption ?? {};
       const allowed = ['audio_caption','expected_version','expected_updated_at','remove_image_asset_ids','append_asset_ids'];
