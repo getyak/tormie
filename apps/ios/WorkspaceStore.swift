@@ -452,7 +452,10 @@ private struct SavedVoiceTextKey: Hashable {
   private var messageDeliveryStages: [UUID: VoiceDeliveryStage] = [:]
   private(set) var deliveryFailures: [UUID: String] = [:]
   var localNoteCaptures: [QueuedCapture] {
-    pending.filter { $0.presentsInRecordFeed && !committingCaptures.contains($0.id) }
+    pending.compactMap { capture in
+      guard capture.presentsInRecordFeed else { return nil }
+      return committingCaptures.contains(capture.id) ? previousLocalEdits[capture.id] : capture
+    }
   }
   func deliveryStatus(_ id: UUID) -> String {
     if committingCaptures.contains(id) || committingMessages.contains(id) { return "Saving on this device…" }
@@ -805,6 +808,9 @@ private struct SavedVoiceTextKey: Hashable {
   // Pending rows observe these through deliveryStatus. A local commit must
   // refresh its receipt even when an earlier network operation is still held.
   private var committingCaptures: Set<UUID> = []
+  // Keep the last durable overlay on screen while its next edit is writing.
+  // Exposing the unsaved revision or flashing the older server copy is unsafe.
+  private var previousLocalEdits: [UUID: QueuedCapture] = [:]
   @ObservationIgnored private let mediaReceipts = MediaReceipts()
   private var committingMessages: Set<UUID> = []
   @ObservationIgnored private var undoneDraftTask: Task<Void, Never>?
@@ -1727,7 +1733,7 @@ private struct SavedVoiceTextKey: Hashable {
     retireDeliveryPass()
     mediaReceipts.retire()
     submittingRevision = nil
-    committingCaptures = []; committingMessages = []
+    committingCaptures = []; committingMessages = []; previousLocalEdits = [:]
     savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; reactingMessages = []; deliveryFailures = [:]
     recordReplyRefreshIDs = []; recordReplyRefreshSession = nil
     retireReplyActivity()
@@ -4224,6 +4230,12 @@ private struct SavedVoiceTextKey: Hashable {
     }
     return (capture.kind == nil || capture.kind == "text") && capture.recordOriginals.isEmpty && capture.asset == nil
   }
+  func recordForEditing(_ record: ServiceRecord) -> ServiceRecord {
+    guard let id = UUID(uuidString: record.id),
+      let capture = localNoteCaptures.first(where: { $0.id == id }),
+      canEditPendingRecord(capture) else { return record }
+    return capture.localRecord
+  }
   func pendingTextEditNeedsComparison(_ record: ServiceRecord) -> Bool {
     record.version == 0 && pending.contains {
       $0.id.uuidString.lowercased() == record.id && $0.conflictedTextRevision != nil
@@ -4235,7 +4247,7 @@ private struct SavedVoiceTextKey: Hashable {
     return await editPendingRecord(record, text: text, removingImages: removingImages, compared: compared)
   }
   private func editPendingRecord(_ record: ServiceRecord, text: String, removingImages: Set<String>, compared: ServiceRecord? = nil,
-    acknowledged: ServiceRecord? = nil) async -> Bool {
+    acknowledged: ServiceRecord? = nil, requestID: UUID = UUID()) async -> Bool {
     let assets = record.assets ?? []
     guard removingImages.isSubset(of: Set(assets.filter(\.isImage).map(\.id))),
       OriginalText.canSaveEdit(text, hasSavedAttachment: assets.contains { !removingImages.contains($0.id) }) else { return false }
@@ -4252,12 +4264,19 @@ private struct SavedVoiceTextKey: Hashable {
       error = "A record can have at most 200 tags."
       return false
     }
-    guard let owner = state?.identity, let id = UUID(uuidString: record.id),
+    guard let owner = state?.identity, hasCurrentConversationOwner(owner), let id = UUID(uuidString: record.id),
       !committingCaptures.contains(id) else { return false }
     let index = pending.firstIndex { $0.id == id }
     let original: QueuedCapture
     if let index, canEditPendingRecord(pending[index]) {
       original = pending[index]
+      if let prior = original.textRevisions?.first(where: { $0.id == requestID }) {
+        return prior.text.utf8.elementsEqual(text.utf8) && Set(prior.removedImageIDs ?? []) == removingImages
+      }
+      guard record.version == 0 else {
+        error = "This note already has a newer local edit. Reopen it before editing."
+        return false
+      }
     } else if index == nil, let acknowledged {
       original = QueuedCapture(id: id, text: record.text, createdAt: record.capturedAt,
         kind: acknowledged.kind, timezone: record.meta?.timezone, askFeedback: false, captureContext: record.meta?.captureContext,
@@ -4305,9 +4324,10 @@ private struct SavedVoiceTextKey: Hashable {
       return false
     }
     if !rebasedPhotos, !local.text.utf8.elementsEqual(text.utf8) || !removed.isEmpty {
-      revisions.append(QueuedCaptureRevision(id: UUID(), text: text, removedImageIDs: removed.isEmpty ? nil : removed))
+      revisions.append(QueuedCaptureRevision(id: requestID, text: text, removedImageIDs: removed.isEmpty ? nil : removed))
     }
     let stamp = generation
+    if index != nil { previousLocalEdits[id] = original }
     committingCaptures.insert(id)
     if let index {
       state?.pending.items[index].textRevisions = revisions
@@ -4323,6 +4343,7 @@ private struct SavedVoiceTextKey: Hashable {
     defer {
       if generation == stamp, state?.identity == owner {
         committingCaptures.remove(id)
+        previousLocalEdits[id] = nil
         Task { [weak self] in
           guard let self, self.generation == stamp else { return }
           await self.flush()
@@ -4384,13 +4405,6 @@ private struct SavedVoiceTextKey: Hashable {
   }
   /// A connectivity failure keeps a text-only edit on this device as a pending
   /// local revision, so later offline edits can stack instead of being refused.
-  private static func isOfflineEditFailure(_ error: Error) -> Bool {
-    if error is URLError { return true }
-    if let request = error as? ServiceRequestError {
-      return request.status == 408 || request.status == 429 || request.status >= 500
-    }
-    return false
-  }
   func edit(record: ServiceRecord, text: String, removingImages: Set<String> = [],
     addingMedia: [ChatMediaDraft] = [], requestID: UUID = UUID(), sessionID: UUID? = nil) async -> Bool {
     let assets = record.assets ?? []
@@ -4401,7 +4415,7 @@ private struct SavedVoiceTextKey: Hashable {
     if record.version == 0 {
       guard addingMedia.isEmpty else { return false }
       if let id = UUID(uuidString: record.id), pending.contains(where: { $0.id == id }) {
-        return await editPendingRecord(record, text: text, removingImages: removingImages)
+        return await editPendingRecord(record, text: text, removingImages: removingImages, requestID: requestID)
       }
       // Delivery can finish while the local editor is open. An unchanged
       // acknowledgement supplies its version without discarding the draft.
@@ -4412,7 +4426,22 @@ private struct SavedVoiceTextKey: Hashable {
         error = "This note changed while you were editing. Compare the latest version before saving."
         return false
       }
-      return await editPendingRecord(record, text: text, removingImages: removingImages, acknowledged: synced)
+      return await editPendingRecord(record, text: text, removingImages: removingImages,
+        acknowledged: synced, requestID: requestID)
+    }
+    if let newer = records.first(where: { $0.id == record.id }), newer.version > record.version {
+      error = "This note changed while you were editing. Compare the latest version before saving."
+      return false
+    }
+    if addingMedia.isEmpty, record.kind == "text" || record.kind == "image" {
+      // One persisted operation owns the first PATCH and every retry. A lost
+      // response can be replayed without inventing a second identity or body.
+      return await editPendingRecord(record, text: text, removingImages: removingImages,
+        acknowledged: record, requestID: requestID)
+    }
+    guard !pending.contains(where: { $0.id.uuidString.lowercased() == record.id }) else {
+      error = "This note already has a newer local edit. Reopen it before editing."
+      return false
     }
     guard let client else { return false }
     let stamp = generation
@@ -4455,11 +4484,6 @@ private struct SavedVoiceTextKey: Hashable {
       return true
     } catch {
       guard stamp == generation else { return false }
-      if addingMedia.isEmpty, Self.isOfflineEditFailure(error),
-        record.kind == "text" || record.kind == "image",
-        await editPendingRecord(record, text: text, removingImages: removingImages, acknowledged: record) {
-        return true
-      }
       self.error = friendly(error)
       return false
     }

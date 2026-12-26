@@ -12,6 +12,9 @@ message_ack_release = threading.Event()
 offline_edit_release = threading.Event()
 offline_handoff_release = threading.Event()
 synced_offline = threading.Event()
+synced_patch_applied = threading.Event()
+synced_patch_release = threading.Event()
+synced_patch_keys = []
 record_edits = {}
 edit_receipts = {}
 records = {}
@@ -64,6 +67,11 @@ class Handler(BaseHTTPRequestHandler):
         if route == '/qa/synced-offline-off':
             synced_offline.clear()
             return self.reply(200, {})
+        if route == '/qa/synced-patch':
+            return self.reply(200, {'applied': synced_patch_applied.is_set(), 'keys': list(synced_patch_keys)})
+        if route == '/qa/synced-patch-release':
+            synced_patch_release.set()
+            return self.reply(200, {})
         if route == '/qa/status':
             with lock:
                 return self.reply(200, {'attempts': list(attempts), 'capture_routes': list(capture_routes), 'upload_attempts': list(upload_attempts), 'upload_keys': list(upload_keys), 'feedback_record_ids': list(feedback_record_ids), 'records': len(records), 'messages': len(messages)})
@@ -114,6 +122,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400, {})
             with lock:
                 key = (owner, record_id, request_id)
+                if value.get('text') == 'Synthetic committed edit B':
+                    synced_patch_keys.append(request_id.lower())
                 if key in edit_receipts:
                     supplied, receipt = edit_receipts[key]
                     return self.reply(200, receipt) if supplied == value else self.reply(409, {})
@@ -138,7 +148,13 @@ class Handler(BaseHTTPRequestHandler):
                 edit_receipts[key] = (value, receipt)
                 if edited['text'] == 'Synthetic offline edit first revision':
                     return self.reply(503, {'error': {'message': 'Synthetic edit committed before response was lost.'}})
-                return self.reply(200, receipt)
+            if edited['text'] == 'Synthetic committed edit B':
+                # The server has already committed. Other requests (including
+                # a retry after relaunch) must still be able to read the receipt.
+                synced_patch_applied.set()
+                synced_patch_release.wait(60)
+                return self.reply(503, {'error': {'message': 'Synthetic lost edit response.'}})
+            return self.reply(200, receipt)
         if route != '/api/v1/library/settings':
             return self.reply(404, {})
         if len(value) != 1 or any(field not in library_preferences or type(enabled) is not bool for field, enabled in value.items()):

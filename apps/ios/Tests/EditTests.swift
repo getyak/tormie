@@ -8,12 +8,20 @@ import Foundation
   let root=FileManager.default.temporaryDirectory.appendingPathComponent("edit-test-"+UUID().uuidString)
   defer{try? FileManager.default.removeItem(at:root)}
   let store=WorkspaceStore(cache:WorkspaceDisk(cache:WorkspaceCache(root:root)))
+  func waitForDelivery() async throws -> Bool {
+    for _ in 0..<250 {
+      if store.pending.isEmpty && !store.syncing { return true }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    return false
+  }
   store.serverAddress=url.absoluteString;store.session=ServiceSession(user:user,accessToken:"synthetic-session")
   let identity=try WorkspaceIdentity(baseURL:url,userID:user.id)
   let original=ServiceRecord(id:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",text:"  Original words\n",kind:"text",capturedAt:"2026-10-30T01:02:03Z",version:2)
   store.state=CachedWorkspace(identity:identity,records:[original]);store.referenceRecord(original)
   let text="  完整 edit 🌿\nwith whitespace\n"
   check(await store.edit(record:original,text:text),"Version save succeeds")
+  check(try await waitForDelivery(),"The saved text revision reaches the server")
   check(store.records.first?.text==text && store.records.first?.version==3,"Complete Unicode text and whitespace survive version save")
   check(store.selectedRecord==nil,"Saving from the dedicated editor cannot open the detail sheet")
   check(store.reference?.quote==original.text && store.reference?.version==2,"An old unsent reference remains its selected exact version")
@@ -26,6 +34,7 @@ import Foundation
   var photoRecord = original
   photoRecord.id = "aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaaa"; photoRecord.assets = [photo]
   check(await store.edit(record:photoRecord,text:"",sessionID:store.writingSessionID),"An attachment-backed record can save a cleared caption")
+  check(try await waitForDelivery(),"The cleared caption is acknowledged")
   let savedPhoto = store.records.first { $0.id == photoRecord.id }
   check(savedPhoto?.text == "" && savedPhoto?.assets == [photo] && savedPhoto?.version == 3,"Caption removal preserves the exact attachment")
   let fixture = root.appendingPathComponent("synthetic-edit-attachment.png")

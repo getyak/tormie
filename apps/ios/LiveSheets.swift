@@ -1528,11 +1528,12 @@ struct LiveRecordEditor: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.interfaceLanguage) private var language
   init(store: WorkspaceStore, record: ServiceRecord) {
-    self.store = store; self.record = record
+    let editable = store.recordForEditing(record)
+    self.store = store; self.record = editable
     _owner = State(initialValue: store.identity)
     _editorSession = State(initialValue: store.writingSessionID)
-    _draft = State(initialValue: record.text)
-    _base = State(initialValue: record)
+    _draft = State(initialValue: editable.text)
+    _base = State(initialValue: editable)
   }
   private var changed: Bool { !draft.utf8.elementsEqual(base.text.utf8) || !removedPhotos.isEmpty || !addedMedia.isEmpty }
   private var isCurrent: Bool { owner != nil && store.identity == owner && store.writingSessionID == editorSession }
@@ -1690,10 +1691,19 @@ struct LiveRecordEditor: View {
           }
           ToolbarItem(placement: .confirmationAction) {
             Button {
+              guard !saving, !importing, isCurrent else { return }
+              guard let final = editorControl.finishInput(fallback: draft) else {
+                failure = language.text(.iosChangesNotSaved)
+                return
+              }
+              if !draft.utf8.elementsEqual(final.utf8) { draft = final; requestID = UUID() }
+              guard changed, OriginalText.canSaveEdit(final,
+                hasSavedAttachment: !attachments.isEmpty || !addedMedia.isEmpty) else { return }
+              let operation = requestID
               saving = true; failure = nil
               Task {
-                if await store.edit(record: base, text: draft, removingImages: removedPhotos,
-                  addingMedia: addedMedia, requestID: requestID, sessionID: editorSession) { closeEditor() }
+                if await store.edit(record: base, text: final, removingImages: removedPhotos,
+                  addingMedia: addedMedia, requestID: operation, sessionID: editorSession) { closeEditor() }
                 else { failure = store.error ?? language.text(.iosVersionSaveFailed) }
                 saving = false
               }

@@ -157,6 +157,57 @@ extension WorkspaceDisk {
     }
     synced.pause()
 
+    let lagCache = WorkspaceCache(root: root.appendingPathComponent("edit-ack-lag"))
+    let lag = makeStore("edit-ack-lag", disk: WorkspaceDisk(cache: lagCache))
+    lag.recordDraft = "Synthetic synced A"
+    check(await lag.saveRecord(), "E-03 an acknowledged note is available before the service stalls")
+    check(try await eventually { !lag.syncing && lag.pending.isEmpty && !lag.records.isEmpty },
+      "E-03 the original is acknowledged")
+    let confirmedA = lag.records[0]
+    let requestB = UUID(), requestC = UUID()
+    let start = ContinuousClock.now
+    var savedAfter: Duration?
+    let firstSave = Task { @MainActor in
+      let accepted = await lag.edit(record: confirmedA, text: "Synthetic committed edit B", requestID: requestB)
+      savedAfter = start.duration(to: .now)
+      return accepted
+    }
+    check(try await eventually { try await control("synced-patch")["applied"] as? Bool == true },
+      "E-03 the server committed B but has not responded")
+    let journalB = try await WorkspaceDisk(cache: lagCache).load(identity: owner)
+    check(savedAfter.map { $0 < .seconds(1) } == true && journalB?.pending.items.first?.textRevisions?.first?.id == requestB,
+      "OFFLINE-E03 B returns from durable local storage before the held network response")
+    if let editableB = lag.pending.first?.localRecord {
+      check(lag.recordForEditing(confirmedA).text == editableB.text,
+        "E-05 opening the outdated detail again starts with the local edit")
+      check(await lag.edit(record: confirmedA, text: "Synthetic committed edit B", requestID: requestB),
+        "E-10 a duplicate tap with the same receipt is already satisfied locally")
+      check(await lag.edit(record: editableB, text: "Synthetic subsequent C", requestID: requestC),
+        "E-03 the second edit can save while B is still in flight")
+      check(!(await lag.edit(record: confirmedA, text: "Synthetic stale overwrite")),
+        "E-05 an editor opened on the old server version cannot replace C")
+    } else {
+      check(false, "E-03 the saved local revision can be reopened immediately")
+    }
+    let journalC = try await WorkspaceDisk(cache: lagCache).load(identity: owner)
+    check(journalC?.pending.items.first?.textRevisions?.map(\.id) == [requestB, requestC],
+      "E-04 two distinct receipts are durable before the server releases B")
+    _ = try await control("synced-patch-release")
+    check(await firstSave.value, "E-04 the first local save succeeded despite a lost response")
+    check(try await eventually { !lag.syncing }, "E-04 the original pass ended")
+    lag.pause(); lag.session = nil
+    let resumeEdits = makeStore("edit-ack-lag", disk: WorkspaceDisk(cache: lagCache))
+    resumeEdits.state = try await WorkspaceDisk(cache: lagCache).load(identity: owner)
+    await resumeEdits.flush()
+    let receiptKeys = try await control("synced-patch")["keys"] as? [String] ?? []
+    let remoteEdits = try await resumeEdits.client!.record(confirmedA.id)
+    check(receiptKeys.count >= 2 && Set(receiptKeys) == [requestB.uuidString.lowercased()],
+      "OFFLINE-E04 a lost edit acknowledgement is retried with the first request identity")
+    check(resumeEdits.pending.isEmpty && remoteEdits.versions?.map(\.text)
+      == [confirmedA.text, "Synthetic committed edit B", "Synthetic subsequent C"],
+      "OFFLINE-E04 replay after relaunch creates exactly A, B, C without a spurious conflict")
+    resumeEdits.pause()
+
     let conflict = makeStore("offline-edit-conflict")
     conflict.syncing = true
     conflict.recordDraft = "Synthetic original for cross-device conflict"

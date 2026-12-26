@@ -43,7 +43,10 @@ import XCTest
     let back = bar.buttons["source-return-to-chat"]
     (back.exists ? back : bar.buttons["Done"]).tap()
   }
-  override func setUpWithError() throws { continueAfterFailure = false }
+  override func setUpWithError() throws {
+    continueAfterFailure = false
+    print("Audit harness phase: \(phase)")
+  }
   func openSettingsHome() {
     app.buttons["workspace-menu"].tap(); app.buttons["workspace-menu-settings"].tap()
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
@@ -425,7 +428,6 @@ import XCTest
   }
 
   func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, recordingDraft: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false, waitForInitialRecordsLayout: Bool = false, editPhoto: Bool = false) {
-    print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_EDIT_PHOTO"] = editPhoto ? "1" : "0"
@@ -2321,6 +2323,64 @@ import XCTest
       readback.fulfill()
     }.resume()
     wait(for: [readback], timeout: 5)
+  }
+
+  func testOfflineEditWhileCommittedReplyIsMissing() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("edit-probe", ["id": id])
+    launch(requireFirstFixture: false)
+    let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    let local = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let editor = app.textViews["record-edit-draft"]
+    let probe = URL(string: (config["origin"] as! String) + "/qa/edit-probe")!
+    func status() async throws -> [String: Any] {
+      let (data, _) = try await URLSession.shared.data(from: probe)
+      return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+    func edit(from: String, to: String) throws {
+      let more = app.buttons["record-more-" + id].firstMatch
+      XCTAssertTrue(more.waitForExistence(timeout: 6))
+      more.tap()
+      let action = app.buttons["Edit record"].firstMatch
+      XCTAssertTrue(action.waitForExistence(timeout: 5))
+      action.tap()
+      XCTAssertTrue(editor.waitForExistence(timeout: 5))
+      XCTAssertEqual(editor.value as? String, from)
+      editor.press(forDuration: 0.05)
+      editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: from.count) + to)
+      XCTAssertEqual(editor.value as? String, to)
+      app.buttons["record-edit-save"].tap()
+      XCTAssertTrue(editor.waitForNonExistence(timeout: 3), "Done closes after local storage while the PATCH reply is held")
+      XCTAssertTrue(local.waitForExistence(timeout: 5))
+    }
+    XCTAssertTrue(saved.waitForExistence(timeout: 10))
+    try edit(from: "SYNTHETIC A", to: "SYNTHETIC B")
+    var snapshotB = try await status()
+    for _ in 0..<30 where snapshotB["held"] as? Int != 1 {
+      try await Task.sleep(for: .milliseconds(100))
+      snapshotB = try await status()
+    }
+    XCTAssertEqual(snapshotB["held"] as? Int, 1)
+    XCTAssertEqual(snapshotB["versions"] as? [String], ["SYNTHETIC A","SYNTHETIC B"])
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["hold": false]) }
+    try edit(from: "SYNTHETIC B", to: "SYNTHETIC C")
+    let showingC = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC C")).firstMatch
+    XCTAssertTrue(showingC.waitForExistence(timeout: 5))
+    snapshot("offline-edit-held-reply")
+    app.terminate()
+    launch(requireFirstFixture: false)
+    XCTAssertTrue(local.waitForExistence(timeout: 5))
+    XCTAssertTrue(showingC.waitForExistence(timeout: 5))
+    XCTAssertFalse(saved.exists)
+    snapshot("offline-edit-restored")
+    control("capture-gate", ["hold": false])
+    XCTAssertTrue(saved.waitForExistence(timeout: 25))
+    XCTAssertFalse(local.exists)
+    let after = try await status()
+    XCTAssertEqual(after["committed"] as? Int, 1)
+    XCTAssertEqual(after["versions"] as? [String], ["SYNTHETIC A","SYNTHETIC B","SYNTHETIC C"])
+    XCTAssertTrue(showingC.exists)
   }
 
   func test28PartialInsightAndOpeningChatStayUnsent() async throws {

@@ -20,6 +20,36 @@ class StopAtPreparation(Exception):
 
 
 class RunnerBoundaryTests(unittest.TestCase):
+    def test_reusing_a_previous_runner_or_host_cannot_validate_the_new_phase(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            log = root / 'ui-second.log'
+            log.write_text('Audit harness phase: second\n')
+            with self.assertRaises(ValueError):
+                audit.validate_test_phase(root, 'second')
+            (root / 'second-host.txt').write_text('second')
+            audit.validate_test_phase(root, 'second')
+            for contents in ['', 'Audit harness phase: first\n',
+                             'Audit harness phase: first\nAudit harness phase: second\n']:
+                log.write_text(contents)
+                with self.assertRaises(ValueError):
+                    audit.validate_test_phase(root, 'second')
+
+    def test_chat_recorder_substitution_preserves_language_preparation(self):
+        source = '''case .voice: openRecorder()
+tap: { prepareVoiceLanguage(); focused = false; openRecorder() }, activation: .hold
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            with mock.patch.object(audit, 'source_names', return_value=['LiveChatComposer.swift']), \
+                 mock.patch.object(audit, 'source_text', return_value=source), \
+                 mock.patch.object(audit, 'command'):
+                audit.prepare(root, None, 'language')
+            generated = (root / 'qa-src-language/LiveChatComposer.swift').read_text()
+            self.assertIn('prepareVoiceLanguage(); focused = false; if QAMetrics.chatVoiceStandIn', generated)
+            self.assertEqual(generated.count('chatVoice.handsFree(store)'), 1)
+            self.assertEqual(generated.count('else { openRecorder() }'), 2)
+
     @unittest.skipUnless(shutil.which('swiftc'), 'Swift compiler is unavailable on this host')
     def test_reference_instrumentation_only_targets_record_selection(self):
         source = '''struct ServiceRecord { let id: String; let version: Int }
