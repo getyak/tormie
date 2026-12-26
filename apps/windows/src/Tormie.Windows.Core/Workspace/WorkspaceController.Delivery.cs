@@ -786,6 +786,7 @@ public sealed partial class WorkspaceController
                     var current = await store.GetNoteAsync(payload.RecordId, token).ConfigureAwait(false);
                     if (current is null || (!current.IsDeleted && current.Version < record.Version))
                         await store.UpsertNotesAsync(new[] { record }, token).ConfigureAwait(false);
+                    return 0;
                 }, ct).ConfigureAwait(false);
                 return "{\"record\":{\"id\":\"" + record.Id + "\",\"version\":" + record.Version + "}}";
             }
