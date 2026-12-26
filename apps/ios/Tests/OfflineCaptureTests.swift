@@ -707,6 +707,46 @@ extension WorkspaceDisk {
       store.pause()
     }
 
+    for source in ["qa-mixed-file", "qa-voice-attached"] {
+      let name = "missing-" + source
+      let cache = WorkspaceCache(root: root.appendingPathComponent(name))
+      let store = makeStore(name, disk: WorkspaceDisk(cache: cache))
+      let seeded: RecordResponse = try await peer.request(source)
+      let original = seeded.record
+      store.state?.records = [original]
+      store.syncing = true
+      check(await store.edit(record: original, text: phoneWords), "C-03 stage a \(source) edit before withdrawal")
+      _ = try await control("withdraw-record/" + original.id)
+      await Task.yield()
+      store.syncing = false
+      await store.flush()
+      guard let local = store.pending.first?.localRecord else { throw WorkspaceError.invalidResponse }
+      let missing = try? await store.reloadMissingOriginal(local, sessionID: store.writingSessionID)
+      check(missing == nil && store.noteEditComparison(local)?.unavailable == true,
+        "C-03 a second missing response keeps \(source) blocked and recoverable")
+      _ = try await control("restore-record/" + original.id)
+      let latest = try await peer.edit(original, text: webWords).record
+      let stale = try? await store.reloadMissingOriginal(local, sessionID: UUID())
+      check(stale == nil && store.pending.first?.originalUnavailable == true, "C-03 ignore an old account sheet")
+      let restored = try await store.reloadMissingOriginal(local, sessionID: store.writingSessionID)
+      check(restored == latest && restored.assets == original.assets && store.noteEditComparison(local)?.unavailable == false,
+        "C-03 an explicit lookup shows the restored \(source) without replacing the draft")
+      store.pause()
+      let cold = makeStore(name, disk: WorkspaceDisk(cache: cache))
+      cold.state = try await WorkspaceDisk(cache: cache).load(identity: owner)
+      await cold.flush()
+      let untouched = try await peer.record(original.id)
+      check(cold.pending.first?.syncBlocked == true && untouched.record == latest && cold.pending.first?.localRecord == local,
+        "C-03 neither relaunch nor a successful read authorizes replay")
+      check(await cold.rebasePendingText(local, after: restored, text: phoneWords, sessionID: cold.writingSessionID),
+        "C-03 explicit confirmation resumes the \(source) edit")
+      check(try await eventually { cold.pending.isEmpty }, "C-03 the confirmed edit reaches its original")
+      let saved = try await peer.record(original.id)
+      check(saved.record.text == phoneWords && saved.record.assets == original.assets && saved.versions?.count == 3,
+        "C-03 preserve original media and both edits exactly once")
+      cold.pause()
+    }
+
     for (needsCaption, clearsCaption) in [(false, false), (true, false), (true, true)] {
       let photoStore = makeStore(clearsCaption ? "photo-conflict-caption" : needsCaption ? "photo-conflict-last" : "photo-conflict-chain")
       let stamp = "2026-11-30T00:00:00Z"

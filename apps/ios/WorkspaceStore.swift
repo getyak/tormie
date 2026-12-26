@@ -5052,6 +5052,48 @@ private struct SavedVoiceTextKey: Hashable {
       unavailable: capture.originalUnavailable == true,
       rejectedTagsText: changes[first].id == capture.rejectedTagsRevision ? changes[first].text : nil)
   }
+  // A 404 establishes unavailability at that moment. Only an explicit read
+  // from the same account may reopen comparison after Trash or access changes.
+  // The conflict stays blocked until a person confirms the new basis.
+  func reloadMissingOriginal(_ local: ServiceRecord, sessionID: UUID) async throws -> ServiceRecord {
+    guard generation == sessionID, let owner = identity, hasCurrentConversationOwner(owner),
+      let client, let item = pending.first(where: { $0.recordID == local.id }),
+      item.originalUnavailable == true, item.syncBlocked == true, item.conflictedTextRevision != nil,
+      item.localRecord == local, !committingCaptures.contains(item.id) else { throw CancellationError() }
+    let mutation = recordTrashMutation
+    let barrier = state?.recordTrashSyncBarriers?[local.id]
+    let restored = try await client.record(local.id).record
+    guard restored.id == local.id, restored.version > 0, restored.version >= (item.acknowledgedOriginal?.version ?? 1),
+      !Task.isCancelled, generation == sessionID, hasCurrentConversationOwner(owner),
+      recordTrashMutation == mutation, state?.recordTrashSyncBarriers?[local.id] == barrier,
+      pending.contains(item), !committingCaptures.contains(item.id) else { throw CancellationError() }
+    beginRecordTrashMutation(local.id)
+    let readback = recordTrashMutation
+    recordTrashTombstones.remove(local.id)
+    try await applyRecords([restored], restoring: [local.id], accepting: {
+      self.recordTrashMutation == readback && self.state?.recordTrashSyncBarriers?[local.id] == barrier
+    })
+    guard generation == sessionID, hasCurrentConversationOwner(owner), !Task.isCancelled,
+      recordTrashMutation == readback, state?.recordTrashSyncBarriers?[local.id] == barrier,
+      let index = state?.pending.items.firstIndex(of: item), !committingCaptures.contains(item.id),
+      let current = records.first(where: { $0.id == local.id }), current.version == restored.version,
+      current.updatedAt == restored.updatedAt else { throw CancellationError() }
+    state?.pending.items[index].originalUnavailable = nil
+    trashRecords.removeAll { $0.id == local.id }
+    if recordTrashNotice?.receipt.recordID == local.id { recordTrashNotice = nil }
+    do { try await persist() }
+    catch {
+      if generation == sessionID, state?.identity == owner,
+        let ix = pending.firstIndex(where: { $0.id == item.id && $0.conflictedTextRevision == item.conflictedTextRevision }) {
+        state?.pending.items[ix].originalUnavailable = true
+      }
+      throw error
+    }
+    guard generation == sessionID, hasCurrentConversationOwner(owner), !Task.isCancelled,
+      pending.contains(where: { $0.id == item.id && $0.conflictedTextRevision == item.conflictedTextRevision }),
+      !recordTrashTombstones.contains(local.id) else { throw CancellationError() }
+    return current
+  }
   func keepDraftAsSeparateNote(_ record: ServiceRecord, text: String, sessionID: UUID, requestID: UUID = UUID()) async -> Bool {
     guard generation == sessionID, let owner = state?.identity, hasCurrentConversationOwner(owner),
       let review = noteEditComparison(record), review.canCopyText, review.local.utf8.elementsEqual(record.text.utf8),

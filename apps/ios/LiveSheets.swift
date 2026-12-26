@@ -1706,6 +1706,7 @@ struct LiveRecordEditor: View {
   @State private var showingBase = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var loadingLatest = false
+  @State private var originalCheckMessage: InterfaceMessage?
   @State private var draft: String
   @State private var removedPhotos: Set<String> = []
   @State private var addedMedia: [ChatMediaDraft] = []
@@ -1899,6 +1900,7 @@ struct LiveRecordEditor: View {
 
   private func presentComparison() {
     focused = false
+    originalCheckMessage = nil
     let snapshot = store.noteEditComparison(base)
     review = snapshot; latest = nil; proposal = nil; showingBase = false
     if snapshot?.unavailable == true { comparing = true; return }
@@ -1924,6 +1926,28 @@ struct LiveRecordEditor: View {
         failure = language.text(.iosLatestLoadFailed)
         // Reviewing or copying local text never requires a new remote read.
         comparing = snapshot != nil
+      }
+    }
+  }
+
+  private func checkForOriginal() {
+    guard !saving, !loadingLatest, isCurrent, comparing else { return }
+    loadingLatest = true
+    originalCheckMessage = nil
+    Task {
+      defer { loadingLatest = false }
+      do {
+        let loaded = try await store.reloadMissingOriginal(base, sessionID: editorSession)
+        guard isCurrent, comparing else { return }
+        review = store.noteEditComparison(base)
+        latest = loaded
+        if let review, review.canCopyText, loaded.kind == "text", loaded.assets?.isEmpty != false, addedMedia.isEmpty {
+          proposal = NoteEditComparison.proposal(base: review.base, local: draft, latest: loaded.text)
+        }
+        failure = nil
+      } catch {
+        guard isCurrent, comparing else { return }
+        originalCheckMessage = (error as? ServiceRequestError)?.status == 404 ? .iosOriginalStillMissing : .iosLatestLoadFailed
       }
     }
   }
@@ -1999,8 +2023,14 @@ struct LiveRecordEditor: View {
           recordID: latest.id)
       }
     } else {
-      Text(language.text(review?.unavailable == true ? .iosRemoteOriginalMissing : .iosLatestLoadFailed))
+      Text(language.text(originalCheckMessage ?? (review?.unavailable == true ? .iosRemoteOriginalMissing : .iosLatestLoadFailed)))
         .font(.subheadline).foregroundStyle(.secondary)
+      if review?.unavailable == true {
+        Button(action: checkForOriginal) {
+          Label(language.text(loadingLatest ? .iosLoadingLatestVersion : .iosCheckForOriginal), systemImage: "arrow.clockwise")
+            .frame(minHeight: 44, alignment: .leading)
+        }.disabled(loadingLatest || saving).accessibilityIdentifier("record-review-check-original")
+      }
     }
     Divider()
     VStack(alignment: .leading, spacing: 8) {
@@ -2086,7 +2116,7 @@ struct LiveRecordEditor: View {
           VStack(alignment: .leading, spacing: 18) {
             reviewContent
             Divider()
-            reviewActions
+            reviewActions.disabled(loadingLatest)
             if saving { ProgressView().accessibilityLabel(language.text(.captureSaving)) }
           }.disabled(saving).frame(maxWidth: 608, alignment: .leading).padding(20)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showingBase)

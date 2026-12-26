@@ -146,6 +146,9 @@ class Handler(BaseHTTPRequestHandler):
         if route.startswith('/qa/withdraw-record/'):
             unavailable_records.add(route.rsplit('/', 1)[1])
             return self.reply(200, {})
+        if route.startswith('/qa/restore-record/'):
+            unavailable_records.discard(route.rsplit('/', 1)[1])
+            return self.reply(200, {})
         if route == '/qa/status':
             with lock:
                 return self.reply(200, {'attempts': list(attempts), 'capture_routes': list(capture_routes), 'upload_attempts': list(upload_attempts), 'upload_keys': list(upload_keys), 'feedback_record_ids': list(feedback_record_ids), 'records': len(records), 'messages': len(messages)})

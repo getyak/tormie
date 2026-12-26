@@ -3097,6 +3097,8 @@ enum InterfaceMessage: CaseIterable {
   case iosEditCombinedDraft
   case iosKeepTextAsCopy
   case iosRemoteOriginalMissing
+  case iosCheckForOriginal
+  case iosOriginalStillMissing
   case iosReviewLocalDraft
   case iosNoteChangedElsewhere
   case iosRecentPlaces
@@ -8813,6 +8815,8 @@ enum InterfaceMessage: CaseIterable {
     case .iosEditCombinedDraft: return ["Edit combined draft","编辑合并稿","編輯合併稿","統合案を編集"]
     case .iosKeepTextAsCopy: return ["Save my draft as a new note","将本机稿另存为新笔记","將本機草稿另存為新筆記","この下書きを新しいノートに保存"]
     case .iosRemoteOriginalMissing: return ["The original is unavailable. Your draft is still on this device.","原笔记已无法访问，草稿仍在本机。","原筆記已無法存取，草稿仍在本機。","元のノートにアクセスできません。下書きはこの端末に残っています。"]
+    case .iosCheckForOriginal: return ["Check for the original","重新查找原笔记","重新尋找原筆記","元のノートを再確認"]
+    case .iosOriginalStillMissing: return ["Still unavailable. Your draft is safe on this device.","仍然无法访问，草稿已保存在本机。","仍無法存取，草稿已儲存在本機。","まだ利用できません。下書きはこの端末に保存されています。"]
     case .iosReviewLocalDraft: return ["Review saved draft","查看本机稿","檢視本機草稿","保存した下書きを確認"]
     case .iosNoteChangedElsewhere: return ["This note changed on another device. Compare the latest version before syncing your edits.","这条笔记已在其他设备上更改。同步你的修改前请先对比最新版本。","這則筆記已在其他裝置上變更。同步你的修改前請先比對最新版本。","このノートは別のデバイスで変更されました。変更を同期する前に最新バージョンを比較してください。"]
     case .iosRecentPlaces: return ["Recent places","最近地点","最近地點","最近の場所"]
