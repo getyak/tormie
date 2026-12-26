@@ -2189,7 +2189,7 @@ private struct PendingRecordSection: View {
         ForEach(recordings) { capture in
           VStack(alignment: .leading, spacing: 8) {
             if let date = RecordTimestamp.date(capture.createdAt) {
-              Text(RecordTimestamp.cardLabel(date, timeZone: timeZone))
+              Text(RecordTimestamp.noteLabel(date, timeZone: timeZone))
                 .monospacedDigit().font(.caption).foregroundStyle(.secondary)
                 .accessibilityIdentifier("record-timestamp-" + capture.id.uuidString.lowercased())
             }

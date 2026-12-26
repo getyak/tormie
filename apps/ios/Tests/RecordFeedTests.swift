@@ -110,6 +110,40 @@ import Foundation
     check(RecordTimestamp.cardLabel(RecordCardItem(short).capturedDate!, timeZone: shanghai) == "2026-10-30 08:30"
       && short.capturedAt == "2026-10-30T00:30:00.123Z",
       "Minute-only presentation leaves the original fractional timestamp untouched")
+    let firstHour = RecordTimestamp.date("2026-11-01T08:30:00Z")!
+    let secondHour = RecordTimestamp.date("2026-11-01T09:30:00Z")!
+    check(RecordTimestamp.cardLabel(firstHour, timeZone: losAngeles) == "2026-11-01 01:30"
+      && RecordTimestamp.cardLabel(secondHour, timeZone: losAngeles) == "2026-11-01 01:30"
+      && RecordTimestamp.noteLabel(firstHour, timeZone: losAngeles) == "2026-11-01 01:30 UTC−07:00"
+      && RecordTimestamp.repeatedOffset(secondHour, timeZone: losAngeles) == "UTC−08:00",
+      "Both occurrences of a repeated hour carry the correct offset")
+    check(RecordTimestamp.repeatedOffset(firstHour.addingTimeInterval(-3600), timeZone: losAngeles) == nil
+      && RecordTimestamp.repeatedOffset(secondHour.addingTimeInterval(3600), timeZone: losAngeles) == nil
+      && RecordTimestamp.repeatedOffset(afterDST, timeZone: losAngeles) == nil,
+      "Ordinary hours and a forward transition do not get extra labels")
+    let lordHowe = TimeZone(identifier: "Australia/Lord_Howe")!
+    check(RecordTimestamp.repeatedOffset(RecordTimestamp.date("2026-04-04T14:45:00Z")!, timeZone: lordHowe) == "UTC+11:00"
+      && RecordTimestamp.repeatedOffset(RecordTimestamp.date("2026-04-04T15:15:00Z")!, timeZone: lordHowe) == "UTC+10:30",
+      "A thirty-minute repeated interval is disambiguated without assuming whole hours")
+    var earlier = short, later = short
+    earlier.id = "z-early"; earlier.capturedAt = "2026-11-01T01:30:00-07:00"
+    later.id = "a-late"; later.capturedAt = "2026-11-01T01:30:00-08:00"
+    let repeated = await RecordFeedBuilder().merge(existing: [], incoming: [earlier, later, earlier],
+      deleting: [], identity: owner).snapshot
+    check(repeated.rows.map(\.id) == [later.id, earlier.id],
+      "The two notes retain their identities in instant order after repeated delivery")
+    let flight = QueuedCapture(text: "Synthetic flight", createdAt: "2026-10-30T00:30:00.123Z",
+      kind: "audio", timezone: shanghai.identifier)
+    let arrival = TimeZone(secondsFromGMT: -5 * 3600)!
+    let landed = try JSONDecoder().decode(QueuedCapture.self, from: JSONEncoder().encode(flight)).localRecord
+    let saved = RecordTimestamp.date(landed.capturedAt)!
+    check(RecordTimestamp.cardLabel(saved, timeZone: arrival) == "2026-10-29 19:30"
+      && RecordTimestamp.captureLabel(saved, original: landed.meta?.timezone, viewing: arrival) == "2026-10-30 08:30 UTC+08:00"
+      && landed.capturedAt == flight.createdAt, "An offline note keeps its capture day and shows the viewer's local day")
+    check(RecordTimestamp.captureLabel(saved, original: shanghai.identifier, viewing: shanghai) == nil
+      && RecordTimestamp.captureLabel(saved, original: "not-a-real-zone", viewing: arrival) == nil
+      && RecordTimestamp.captureLabel(saved, original: nil, viewing: arrival) == nil,
+      "Do not infer unknown capture zones or repeat identical local times")
     var whitespace = short
     whitespace.text = "  Leading words\nSecond line\n\n"
     let reading = RecordCardItem(whitespace)

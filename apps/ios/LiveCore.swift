@@ -1784,6 +1784,32 @@ enum RecordTimestamp {
   static func date(_ timestamp: String) -> Date? {
     (try? fractional.parse(timestamp)) ?? (try? whole.parse(timestamp))
   }
+  // A local clock can show the same minute twice during a backwards
+  // transition. Test the actual offset on either side, including half-hour
+  // changes, without changing the instant that sorts and groups the record.
+  static func noteLabel(_ date: Date, timeZone: TimeZone) -> String {
+    cardLabel(date, timeZone: timeZone) + (repeatedOffset(date, timeZone: timeZone).map { " " + $0 } ?? "")
+  }
+  static func repeatedOffset(_ date: Date, timeZone: TimeZone) -> String? {
+    let offset = timeZone.secondsFromGMT(for: date)
+    for delta in [-86_400.0, 86_400.0] {
+      let other = timeZone.secondsFromGMT(for: date.addingTimeInterval(delta))
+      guard other != offset,
+        timeZone.secondsFromGMT(for: date.addingTimeInterval(Double(offset - other))) == other else { continue }
+      return offsetLabel(offset)
+    }
+    return nil
+  }
+  private static func offsetLabel(_ seconds: Int) -> String {
+    let minutes = abs(seconds / 60)
+    return String(format: "UTC%@%02d:%02d", seconds < 0 ? "−" : "+", minutes / 60, minutes % 60)
+  }
+  static func captureLabel(_ date: Date, original: String?, viewing: TimeZone) -> String? {
+    guard let original, let source = TimeZone(identifier: original) else { return nil }
+    let offset = source.secondsFromGMT(for: date)
+    guard offset != viewing.secondsFromGMT(for: date) else { return nil }
+    return cardLabel(date, timeZone: source) + " " + offsetLabel(offset)
+  }
   static func cardLabel(_ date: Date, timeZone: TimeZone) -> String {
     date.formatted(Date.VerbatimFormatStyle(
       format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",

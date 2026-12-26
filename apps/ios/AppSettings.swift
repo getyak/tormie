@@ -297,7 +297,7 @@ private struct SyncNoteRow: View {
       }
       VStack(alignment: .leading, spacing: 4) {
         if let date = RecordTimestamp.date(item.record.capturedAt) {
-          Text(RecordTimestamp.cardLabel(date, timeZone: timeZone))
+          Text(RecordTimestamp.noteLabel(date, timeZone: timeZone))
             .font(.caption).monospacedDigit().foregroundStyle(.secondary)
         }
         Text(title).font(.body).lineLimit(typeSize.isAccessibilitySize ? 3 : 2).foregroundStyle(liveInk)

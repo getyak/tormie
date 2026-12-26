@@ -438,10 +438,17 @@ struct LiveRecordRow: View {
       HStack(spacing: 8) {
         VStack(alignment: .leading, spacing: 4) {
           if let date = item.capturedDate {
-            Text(RecordTimestamp.cardLabel(date, timeZone: timeZone))
+            let offset = RecordTimestamp.repeatedOffset(date, timeZone: timeZone).map { " " + $0 } ?? ""
+            Text(RecordTimestamp.cardLabel(date, timeZone: timeZone) + offset)
               .monospacedDigit().fixedSize(horizontal: false, vertical: true)
               .accessibilityLabel(Text(date.formatted(Date.FormatStyle(date: .long, time: .shortened,
-                locale: Locale(identifier: language.rawValue), calendar: calendar, timeZone: timeZone))))
+                locale: Locale(identifier: language.rawValue), calendar: calendar, timeZone: timeZone)) + offset))
+            if showsFullText, let source = RecordTimestamp.captureLabel(date,
+              original: record.meta?.timezone, viewing: timeZone) {
+              Text(language.text(.iosCardCaptureTime).replacingOccurrences(of: "{time}", with: source))
+                .monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("record-capture-zone-" + record.id)
+            }
           } else { Text(language.text(.iosCardTimeUnavailable)) }
         }.accessibilityIdentifier("record-timestamp-" + record.id)
         Spacer(minLength: 0)

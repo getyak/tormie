@@ -1303,6 +1303,7 @@ export default {
   "ios.cardRetrySpeech": ["Retry speech to text with Doubao","用豆包重试语音转文字","用豆包重試語音轉文字","Doubao で音声文字起こしを再試行"],
   "ios.cardCollapse": ["Collapse record","收起笔记","收合筆記","記録を折りたたむ"],
   "ios.cardTimeUnavailable": ["Time unavailable","时间不可用","時間不可用","時刻を取得できません"],
+  "ios.cardCaptureTime": ["At capture · {time}", "记录时当地时间 · {time}", "記錄時當地時間 · {time}", "記録時の現地時刻 · {time}"],
   "ios.attachOriginalFile": ["Original attachment","原始附件","原始附件","元の添付ファイル"],
   "ios.attachOriginalAudio": ["Original audio","原始录音","原始錄音","元の音声"],
   "ios.attachOriginalPhoto": ["Original photo","原始照片","原始照片","元の写真"],
