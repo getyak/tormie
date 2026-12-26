@@ -228,6 +228,17 @@ struct SystemRecordingDraftStore: Sendable {
     if let voice { next.voice = voice }
     try write(next)
   }
+  // A writer receipt is authoritative even if the second manifest write
+  // fails repeatedly. Never offer the original again as an independent note.
+  func unclaimedDrafts(_ candidates: [SystemRecordingDraft], active: UUID?,
+    claimed: (SystemRecordingDraft) -> Bool, retire: (SystemRecordingDraft) -> Void) -> [SystemRecordingDraft] {
+    candidates.filter { draft in
+      guard draft.id != active else { return false }
+      guard claimed(draft) else { return true }
+      retire(draft)
+      return false
+    }
+  }
   func markStaged(_ draft: SystemRecordingDraft) throws {
     var next = draft
     next.phase = "staged"

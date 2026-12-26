@@ -224,6 +224,8 @@ class Handler(BaseHTTPRequestHandler):
             assets = body.get('assets') or [{'id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'mime_type': 'audio/wav'}]
             assets = [{'id': value, 'mime_type': 'audio/wav'} if isinstance(value, str) else value for value in assets]
             record = {'id': body['id'], 'text': body.get('text', ''), 'kind': 'audio', 'captured_at': '2026-11-11T00:00:00Z', 'version': 1, 'assets': assets}
+            if latest_mode == 'legacy-approved' and body.get('meta', {}).get('transcript_placement') == 'attachment':
+                record['meta'] = body['meta']
             if latest_mode == 'restored-without-job':
                 record['updated_at'] = '2026-11-11T00:00:00.010Z'
             records[record['id']] = record

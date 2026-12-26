@@ -896,6 +896,21 @@ private struct SavedVoiceTextKey: Hashable {
   private var writingDocumentID = UUID()
   // The live coordinator owns this binding. A dismissed sheet cannot release
   // a recording that is still in progress or awaiting review.
+  func ownsWritingRecording(_ id: UUID, origin: String, userID: UUID) -> Bool {
+    guard let owner = state?.identity, owner.origin == origin, owner.userID == userID else { return false }
+    if state?.writingRecordingClaims?.contains(id) == true { return true }
+    // Also recognize receipts written by the first writer-capable build.
+    if captureDrafts.contains(where: { $0.id == id && $0.recordedWhileWriting == true }) ||
+      pending.contains(where: { $0.id == id && $0.recordedWhileWriting == true }) { return true }
+    return records.contains { $0.meta?.transcriptPlacement == "attachment" && UUID(uuidString: $0.id) == id }
+  }
+  func finishWritingRecordingClaim(_ id: UUID, origin: String, userID: UUID) {
+    guard state?.identity.origin == origin, state?.identity.userID == userID,
+      state?.writingRecordingClaims?.contains(id) == true else { return }
+    // The manifest has been retired. A crash before the next regular save
+    // can leave a redundant ID, never a second saveable original.
+    state?.writingRecordingClaims?.remove(id)
+  }
   @ObservationIgnored var currentWritingRecorder: (() -> WritingRecordingTarget?)?
   var hasActiveWritingRecording: Bool {
     guard let target = currentWritingRecorder?() else { return false }
@@ -956,7 +971,8 @@ private struct SavedVoiceTextKey: Hashable {
   var canTranscribeVoice: Bool { voiceProcessingAllowed && config?.capabilities.voice == true && config?.voice?.provider == "doubao" }
   func voiceCardAccess(for record: ServiceRecord) -> VoiceCardAccess {
     guard record.version > 0, record.hasOriginalAudio, config?.voice?.recordTranscript == true,
-      config?.capabilities.voiceJobs == true || record.canTranscribeOriginalAudio else { return .unavailable }
+      config?.capabilities.supportsVoiceJob(forAttachment: record.meta?.transcriptPlacement == "attachment") == true ||
+        record.canTranscribeOriginalAudio else { return .unavailable }
     guard let owner = voiceTranscriptionOwner, config?.capabilities.voice == true,
       config?.voice?.provider == "doubao" else { return .unavailable }
     guard let choices = processingPrivacy else {
@@ -2847,6 +2863,7 @@ private struct SavedVoiceTextKey: Hashable {
         attached.localMedia?.owner == target.owner
     }
     guard recording.duration.isFinite, recording.duration > 0, writingRecordingTarget == target,
+      state?.writingRecordingClaims?.contains(recording.id) != true,
       !isolatedCaptureIDs.contains(recording.id), !committingCaptures.contains(recording.id),
       !captureDrafts.contains(where: { $0.id == recording.id }), !pending.contains(where: { $0.id == recording.id }),
       !records.contains(where: { $0.id.lowercased() == recording.id.uuidString.lowercased() }) else { return false }
@@ -2921,8 +2938,13 @@ private struct SavedVoiceTextKey: Hashable {
         state?.mediaDrafts = captureDrafts + [draft]
       }
       if writingSession != nil { recordAttachmentID = draft.id }
+      if let recording {
+        if state?.writingRecordingClaims == nil { state?.writingRecordingClaims = [] }
+        state?.writingRecordingClaims?.insert(recording.id)
+      }
       do { try await persist() } catch {
         if generation == stamp {
+          if let recording { state?.writingRecordingClaims?.remove(recording.id) }
           if var previous {
             previous.text = recordDraft
             previous.captureContext = recordContext
@@ -3968,15 +3990,19 @@ private struct SavedVoiceTextKey: Hashable {
             guard stamp == generation else { return }
           }
           if media.transcribeOnSend == true {
-            if capture.frozenBody == nil, config == nil, state?.lastVerifiedSharedVoiceJobs != true {
+            let attached = capture.recordedWhileWriting == true
+            let knownJobs = !attached && state?.lastVerifiedSharedVoiceJobs == true
+            if capture.frozenBody == nil, config == nil, !knownJobs {
               await discoverConfiguration()
               guard stamp == generation else { return }
             }
             // Legacy recognition clears transcribeOnSend before freezing.
             // An already frozen original still carrying that choice owns a
             // separate admission, even during a service downgrade.
-            sharedVoiceAdmission = capture.frozenBody != nil || (config.map { $0.capabilities.voiceJobs == true }
-              ?? (state?.lastVerifiedSharedVoiceJobs == true))
+            // Older shared services derive even a deliberately empty body
+            // from speech. Prepare a separate transcript before creation there.
+            sharedVoiceAdmission = capture.frozenBody != nil ||
+              (config?.capabilities.supportsVoiceJob(forAttachment: attached) ?? knownJobs)
             if capture.frozenBody == nil, config == nil, !sharedVoiceAdmission {
               throw WorkspaceError.server("The recording is saved here. Try syncing again to finish transcription.")
             }
@@ -4064,7 +4090,8 @@ private struct SavedVoiceTextKey: Hashable {
           capture.textRevisions?.isEmpty != false
         if sharedVoiceAdmission {
           guard let selectedAssetID = capture.asset?.id else { throw WorkspaceError.invalidResponse }
-          enqueueVoiceAdmission(savedRecord, assetID: selectedAssetID, id: capture.localMedia!.id)
+          enqueueVoiceAdmission(savedRecord, assetID: selectedAssetID, id: capture.localMedia!.id,
+            writingAttachment: capture.recordedWhileWriting == true)
           if newNoteFeedback {
             if state?.pendingVoiceFeedback == nil { state?.pendingVoiceFeedback = [] }
             if state?.pendingVoiceFeedback?.contains(where: { $0.id == capture.id }) != true {
@@ -5033,23 +5060,36 @@ private struct SavedVoiceTextKey: Hashable {
     }
     return result
   }
-  private func enqueueVoiceAdmission(_ record: ServiceRecord, assetID: String, id: UUID) {
+  private func enqueueVoiceAdmission(_ record: ServiceRecord, assetID: String, id: UUID, writingAttachment: Bool = false) {
     if state?.pendingTranscriptions == nil { state?.pendingTranscriptions = [] }
     state?.pendingTranscriptions?.removeAll { $0.recordID == record.id && $0.expectedVersion == record.version && $0.blocked == true }
     guard state?.pendingTranscriptions?.contains(where: { $0.recordID == record.id && $0.expectedVersion == record.version }) != true else { return }
     state?.pendingTranscriptions?.append(.init(id: id, recordID: record.id, expectedVersion: record.version,
-      assetID: assetID, expectedUpdatedAt: record.updatedAt))
+      assetID: assetID, requiresAttachmentPlacement: (writingAttachment || record.meta?.transcriptPlacement == "attachment") ? true : nil,
+      expectedUpdatedAt: record.updatedAt))
+  }
+  private func needsAttachmentPlacement(_ request: QueuedVoiceTranscription) -> Bool {
+    request.requiresAttachmentPlacement == true ||
+      records.contains { $0.id == request.recordID && $0.meta?.transcriptPlacement == "attachment" }
   }
   private var nextVoiceAdmission: QueuedVoiceTranscription? {
-    pendingVoiceTranscriptions.first { request in
+    let candidates = pendingVoiceTranscriptions.filter { request in
       guard request.blocked != true else { return false }
       if let original = UUID(uuidString: request.recordID), deliveryPass?.awaitingReceipt.contains(original) == true { return false }
       return true
     }
+    // A queued writing attachment awaiting a service upgrade must not block
+    // unrelated voice cards. Return it last so its own probe is still armed.
+    if config?.capabilities.voiceAttachmentTranscripts != true,
+      let first = candidates.first, needsAttachmentPlacement(first) {
+      return candidates.first { !needsAttachmentPlacement($0) } ?? first
+    }
+    return candidates.first
   }
   private func refreshSharedVoiceCapability(_ client: ServiceClient, owner: WorkspaceIdentity, stamp: UUID) async throws {
     if let gate = voiceCapabilityProbe, gate.until > Date(), gate.path == nil { return }
-    guard config?.capabilities.voiceJobs != true else { voiceCapabilityProbe = nil; return }
+    let attached = nextVoiceAdmission.map { needsAttachmentPlacement($0) } ?? false
+    guard config?.capabilities.supportsVoiceJob(forAttachment: attached) != true else { voiceCapabilityProbe = nil; return }
     if let gate = voiceCapabilityProbe, gate.until > Date(), gate.path == pathRecovery { return }
     // Missing configuration is not an observed downgrade. Propagate transport
     // failures to the delivery lane so manual retry and reconnect can act now.
@@ -5058,11 +5098,11 @@ private struct SavedVoiceTextKey: Hashable {
     do {
       let current = try await readServiceConfiguration(client)
       guard generation == stamp, state?.identity == owner, !Task.isCancelled else { throw CancellationError() }
-      if config == nil || (config?.capabilities.voiceJobs != true && current.capabilities.voiceJobs == true &&
+      if config == nil || (current.capabilities.supportsVoiceJob(forAttachment: attached) &&
         (config?.capabilities.phoneCodeV1 != true || current.capabilities.phoneCodeV1 == true)) {
         config = current
       }
-      if config?.capabilities.voiceJobs != true, voiceCapabilityProbe == nil {
+      if config?.capabilities.supportsVoiceJob(forAttachment: attached) != true, voiceCapabilityProbe == nil {
         voiceCapabilityProbe = (Date().addingTimeInterval(60), path)
         scheduleCaptureDelivery()
       }
@@ -5097,6 +5137,12 @@ private struct SavedVoiceTextKey: Hashable {
         deliveryPass?.stopped != true else { throw CancellationError() }
       guard retirement == voiceRetirements[obligation.recordID], state?.pendingTranscriptions?.contains(obligation) == true
       else { continue }
+      if config?.capabilities.supportsVoiceJob(forAttachment: needsAttachmentPlacement(obligation)) != true {
+        try await refreshSharedVoiceCapability(client, owner: owner, stamp: stamp)
+        guard generation == stamp, state?.identity == owner else { throw CancellationError() }
+        guard config?.capabilities.supportsVoiceJob(forAttachment: needsAttachmentPlacement(obligation)) == true else { return }
+        continue // Recheck the owner, retirement and selected request after suspension.
+      }
       do {
         attempt = DeliveryAttempt(id: obligation.id, path: pathRecovery)
         let response = try await client.requestTranscription(recordID: obligation.recordID,
@@ -5268,8 +5314,12 @@ private struct SavedVoiceTextKey: Hashable {
     detailError = "The record changed before your requested AI feedback. Review it and ask again when ready."
   }
   func transcribeSavedVoice(_ record: ServiceRecord, requestID: UUID, assetID: String? = nil) async -> Bool {
-    let supportsJobs = config?.capabilities.voiceJobs == true
-    func eligible(_ value: ServiceRecord) -> Bool { supportsJobs ? value.hasOriginalAudio : value.canTranscribeOriginalAudio }
+    let supportsJobs = config?.capabilities.supportsVoiceJob(forAttachment: record.meta?.transcriptPlacement == "attachment") == true
+    func eligible(_ value: ServiceRecord) -> Bool {
+      if !supportsJobs { return value.canTranscribeOriginalAudio }
+      return value.hasOriginalAudio &&
+        config?.capabilities.supportsVoiceJob(forAttachment: value.meta?.transcriptPlacement == "attachment") == true
+    }
     guard let owner = state?.identity, eligible(record) else { return false }
     let cached = currentSavedRecord(record.id, owner: owner)
     let inspected = selectedRecord?.id == record.id && inspectedRecord?.record.id == record.id ? inspectedRecord?.record : nil

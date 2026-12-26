@@ -2302,6 +2302,15 @@ extension WorkspaceDisk {
       let next = makeStore("writer-voice", disk: WorkspaceDisk(cache: cache), files: files)
       next.state = try cache.load(identity: owner)
       next.syncing = true
+      check(next.state?.writingRecordingClaims?.contains(recording.id) == true &&
+        next.ownsWritingRecording(recording.id, origin: owner.origin, userID: owner.userID) &&
+        !next.ownsWritingRecording(recording.id, origin: owner.origin, userID: UUID()) &&
+        !next.ownsWritingRecording(recording.id, origin: "https://other.example", userID: owner.userID),
+        "K-10 a crash before marking the recorder staged cannot reissue the same original")
+      next.finishWritingRecordingClaim(recording.id, origin: owner.origin, userID: owner.userID)
+      check(next.state?.writingRecordingClaims?.isEmpty == true &&
+        next.ownsWritingRecording(recording.id, origin: owner.origin, userID: owner.userID),
+        "K-10 a migrated writing draft is authoritative even without a claim marker")
       check(await next.openWritingDraft(recording.id, session: next.writingSessionID),
         "K-10 pick up both layers after an offline relaunch")
       let corrected = added + "\nA second edit"

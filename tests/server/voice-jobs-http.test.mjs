@@ -78,7 +78,7 @@ test('HTTP job admission returns before ASR, shares progress with a peer and rep
   const began=deferred(),complete=deferred();let calls=0;
   const f=await fixture(t,async()=>{calls++;began.resolve();await complete.promise;return Response.json({result:{text:'Synthetic finished words.'}},{headers:{'X-Api-Status-Code':'20000000'}});});
   const record=await f.save('');const path='/records/'+record.id+'/transcription';
-  const config=await f.request('/config');assert.equal(config.body.capabilities.voice_jobs,true);assert.equal(config.body.capabilities.voice_waveforms,true);
+  const config=await f.request('/config');assert.equal(config.body.capabilities.voice_jobs,true);assert.equal(config.body.capabilities.voice_attachment_transcripts,true);assert.equal(config.body.capabilities.voice_waveforms,true);
   const empty=await f.request(path,null,f.token);assert.equal(empty.body.job,null);assert.equal(calls,0);
   const admitted=await f.request(path,{expected_version:1},f.token,'admission');assert.equal(admitted.status,202);
   await began.promise;

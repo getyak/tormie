@@ -38,8 +38,8 @@ import UIKit
     AgentUpdates.shared.bind(store, owner: next)
   }
   func discoverRecordings() {
-    guard let active = context, accepts(active) else { return }
-    SystemRecordingCoordinator.shared.discoverDrafts(in: active) { [weak self] in
+    guard let active = context, accepts(active), let store else { return }
+    SystemRecordingCoordinator.shared.discoverDrafts(in: active, store: store) { [weak self] in
       self?.accepts(active) == true
     }
   }

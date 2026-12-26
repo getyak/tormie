@@ -393,7 +393,7 @@ function assembleApplication({
         card_handoff: true, terminal_read_tools: true, deepseek_harness: !!config.ai.dsh,
         conversation_run_retry: true, feedback_quotation: true, conversation_tools: true, message_evidence: true,
         typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true,
-        session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true,
+        session_devices: true, record_trash: true, voice_jobs: true, voice_attachment_transcripts: true, voice_waveforms: true, record_deletion: true,
         capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true,
         agent_module: true, scheduled_tasks: true, scheduled_note_watch: true, identity_context: true,
         record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true,

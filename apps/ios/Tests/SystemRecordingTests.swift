@@ -204,6 +204,26 @@ import Foundation
     let originalAfterHandoff = try Data(contentsOf: store.audioURL(handedOff))
     precondition(afterHandoff.drafts.isEmpty && afterHandoff.unreadable == 0 && originalAfterHandoff == retainedBytes)
     print("S-01 a full volume after durable handoff does not re-offer the recording as unsaved.")
+    let claimed = try store.begin(account: a)
+    try retainedBytes.write(to: store.audioURL(claimed))
+    try store.ready(claimed)
+    var unavailable = store
+    unavailable.writeManifest = { _, _ in throw CocoaError(.fileWriteNoPermission) }
+    let restart = SystemRecordingDraftStore(root: root)
+    let candidates = try restart.recover(account: a)
+    precondition(candidates.map(\.id) == [claimed.id])
+    let invisible = restart.unclaimedDrafts(candidates, active: nil,
+      claimed: { $0.account == a && $0.id == claimed.id }, retire: { try? unavailable.markStaged($0) })
+    let retryCandidates = try restart.recover(account: a)
+    precondition(invisible.isEmpty && retryCandidates.map(\.id) == [claimed.id])
+    let unrelated = restart.unclaimedDrafts(retryCandidates, active: nil,
+      claimed: { $0.account == b }, retire: { _ in preconditionFailure("wrong account") })
+    precondition(unrelated.map(\.id) == [claimed.id])
+    let hidden = restart.unclaimedDrafts(retryCandidates, active: nil,
+      claimed: { $0.account == a && $0.id == claimed.id }, retire: { try? restart.markStaged($0) })
+    let afterRetirement = try restart.recover(account: a)
+    precondition(hidden.isEmpty && afterRetirement.isEmpty)
+    print("K-10 a committed writing receipt survives a failed manifest write and a second launch")
     let empty = try store.begin(account: a)
     try Data([1, 2, 3, 4]).write(to: store.audioURL(empty))
     try store.ready(empty)

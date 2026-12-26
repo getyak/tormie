@@ -101,7 +101,7 @@ struct SystemRecordingView: View {
       }
       .task {
         recording.language = language
-        recording.reloadDrafts()
+        recording.reloadDrafts(store: store)
         if sessionID == nil { sessionID = recording.state.id ?? (recording.result?.isSaved == false ? recording.result?.id : nil) }
         startIfRequested()
       }

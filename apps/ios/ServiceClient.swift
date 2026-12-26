@@ -78,6 +78,10 @@ struct ServiceConfig: Decodable, Sendable {
     var voiceCaptionEdits: Bool? = nil
     var recordLayerRestoration: Bool? = nil
     var voiceJobs: Bool? = nil
+    var voiceAttachmentTranscripts: Bool? = nil
+    func supportsVoiceJob(forAttachment: Bool) -> Bool {
+      voiceJobs == true && (!forAttachment || voiceAttachmentTranscripts == true)
+    }
     var voiceWaveforms: Bool? = nil
     var sharedLibrary: Bool? = nil
     var recordActivity: Bool? = nil

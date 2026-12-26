@@ -697,6 +697,8 @@ struct QueuedVoiceTranscription: Codable, Equatable, Identifiable, Sendable {
   // Nil belongs only to an older admitted/retry body which omitted selection.
   var assetID: String? = nil
   var retryAfter: Date? = nil
+  // Local admission gate only. Do not change replay request bodies.
+  var requiresAttachmentPlacement: Bool? = nil
   // Keep a pre-upgrade retry byte-compatible. Never infer this from a later read.
   var expectedUpdatedAt: String? = nil
 }
@@ -1012,6 +1014,9 @@ struct CachedWorkspace: Codable, Sendable {
   var pendingVoiceFeedback: [QueuedVoiceFeedback]? = nil
   var pendingMessages: [QueuedMessage] = []
   var mediaDrafts: [QueuedCapture]? = nil
+  // Written in the same snapshot as the original. A recorder manifest can
+  // outlive the writer, including after the user removes the attachment.
+  var writingRecordingClaims: Set<UUID>? = nil
   var messageDrafts: [QueuedMessage]? = nil
   var writingDraft: RecordWritingDraft? = nil
   // Written in the same atomic commit as the edit. A crash between that

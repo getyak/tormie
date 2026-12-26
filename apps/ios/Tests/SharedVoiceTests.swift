@@ -958,6 +958,44 @@ import Foundation
       revoked.pause()
     }
     try await checkLegacyVoiceDelivery()
+    @MainActor func checkWritingOnOlderSharedService() async throws {
+      let phone = makeStore(cacheRoot: root.appendingPathComponent("writing-old-service"))
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "legacy-approved"]))
+      phone.config = try await control.config()
+      check(phone.config?.capabilities.voiceJobs == true &&
+        phone.config?.capabilities.voiceAttachmentTranscripts == nil, "K-10 service predates attachment-only jobs")
+      let before: Counts = try await control.request("qa-counts")
+      phone.syncing = true
+      let id = UUID()
+      check(await phone.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: id,
+        createdAt: "2026-11-30T00:02:00Z", timezone: "UTC", recordingID: id, transcribe: true),
+        "K-10 stage a synthetic voice while offline")
+      phone.state?.pending.items[0].recordedWhileWriting = true
+      phone.state?.pending.items[0].text = ""
+      phone.syncing = false
+      await phone.flush()
+      check(try await waitForReconnect { !phone.syncing && phone.pending.isEmpty },
+        "K-10 an older shared service still accepts the original")
+      guard let saved = phone.records.first(where: { UUID(uuidString: $0.id) == id }) else {
+        fatalError("K-10 missing writing receipt")
+      }
+      check(saved.text.isEmpty && saved.meta?.transcriptPlacement == "attachment" &&
+        saved.meta?.transcript?.text == "SYNTHETIC approved transcript" &&
+        saved.meta?.textLayer == "original_text",
+        "K-10 a cleared caption stays empty when legacy recognition finishes")
+      check(!(await phone.transcribeSavedVoice(saved, requestID: UUID())),
+        "K-10 manual retry cannot ask an older job to replace the written body")
+      phone.state?.pendingTranscriptions = [.init(id: UUID(), recordID: saved.id, expectedVersion: saved.version,
+        assetID: audio.id, requiresAttachmentPlacement: true)]
+      await phone.flush()
+      check(try await waitForReconnect { !phone.syncing }, "K-10 defer an already-frozen request on downgrade")
+      let after: Counts = try await control.request("qa-counts")
+      check(after.creates == before.creates + 1 && after.legacy == before.legacy + 1 &&
+        after.admissions == before.admissions && phone.state?.pendingTranscriptions?.count == 1,
+        "K-10 no shared admission can leak through either retry path")
+      phone.pause()
+    }
+    try await checkWritingOnOlderSharedService()
     @MainActor func checkFilteredRecordings() async throws {
       let scoped = makeStore(cacheRoot: root.appendingPathComponent("filtered-job"))
       scoped.config = try await scoped.client!.config()

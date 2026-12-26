@@ -79,6 +79,7 @@ struct SystemRecordingResult: Identifiable {
   var preview: String { LiveCaptionWindow.continued(prefix: captions.words, stream: devicePreview.text) }
   var deviceUnavailable: Bool { devicePreview.unavailable }
   @ObservationIgnored private weak var captionStore: WorkspaceStore?
+  @ObservationIgnored private weak var recoveryStore: WorkspaceStore?
   @ObservationIgnored private var captionSession: LiveCaptionSession?
   @ObservationIgnored private var captionTask: Task<Void, Never>?
   @ObservationIgnored private let captionClientID = UUID()
@@ -138,6 +139,7 @@ struct SystemRecordingResult: Identifiable {
         target.owner.origin == expected.account.origin, target.owner.userID == expected.account.userID else {
         throw SystemRecordingError.inactive
       }
+      recoveryStore = captionStore
       captionStore.currentWritingRecorder = { [weak self] in self?.writingTarget }
     }
     if let id = state.id, state.account == expected.account, isRecording || isPaused {
@@ -502,7 +504,7 @@ struct SystemRecordingResult: Identifiable {
     // marking this local draft. It cannot upload or attach the recording twice.
     guard state.id == request.id, context == expected,
       try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.inactive }
-    try storage.markStaged(draft)
+    try retireManifest(draft)
     if state.completeFinish(id: request.id, account: expected.account) {
       result = SystemRecordingResult(draft: draft, duration: voice.duration,
         destination: destination, transcript: voice.onDeviceText)
@@ -512,7 +514,15 @@ struct SystemRecordingResult: Identifiable {
       NotificationCenter.default.post(name: .tormieSystemCapture, object: nil)
     }
   }
+  private func claimedByWriter(_ draft: SystemRecordingDraft) -> Bool {
+    recoveryStore?.ownsWritingRecording(draft.id, origin: draft.account.origin, userID: draft.account.userID) == true
+  }
+  private func retireManifest(_ draft: SystemRecordingDraft) throws {
+    try storage.markStaged(draft)
+    recoveryStore?.finishWritingRecordingClaim(draft.id, origin: draft.account.origin, userID: draft.account.userID)
+  }
   func openDraft(_ draft: SystemRecordingDraft) {
+    guard !claimedByWriter(draft) else { reloadDrafts(); return }
     guard !isActive, !savingDraft, result?.isSaved != false, drafts.contains(where: { $0.id == draft.id }),
       let expected = try? SystemCaptureJournal.live().currentContext(), expected.account == draft.account else { return }
     let file = try? AVAudioFile(forReading: storage.audioURL(draft))
@@ -550,8 +560,9 @@ struct SystemRecordingResult: Identifiable {
           review.draft.shouldTranscribeOnSave(fresh: review.allowsTranscriptionOnSave, requested: transcribe) && transcript == nil) else {
           throw SystemRecordingError.failed
         }
-        try? storage.markStaged(review.draft)
+        try? retireManifest(review.draft)
       } else {
+        guard !claimedByWriter(review.draft) else { throw SystemRecordingError.inactive }
         let voice = review.duration > 0
           ? SystemVoiceCapture(duration: review.duration, onDeviceText: review.transcript, transcribe: false, reviewed: review.draft.voice?.reviewed, streamFinal: review.draft.voice?.streamFinal) : nil
         try await stage(review.draft, context: expected, voice: voice, recovering: true)
@@ -614,8 +625,10 @@ struct SystemRecordingResult: Identifiable {
         capturedAt: draft.createdAt, timezone: draft.timezone, voice: voice, recoveringVoice: recovering)
     }.value
   }
-  func discoverDrafts(in expected: SystemCaptureContext, isCurrent: @escaping @MainActor () -> Bool) {
-    guard scanning?.context != expected, isCurrent() else { return }
+  func discoverDrafts(in expected: SystemCaptureContext, store: WorkspaceStore, isCurrent: @escaping @MainActor () -> Bool) {
+    guard isCurrent() else { return }
+    recoveryStore = store
+    guard scanning?.context != expected else { return }
     let request = UUID(), storage = storage
     scanning = (expected, request)
     Task { [weak self] in
@@ -630,7 +643,8 @@ struct SystemRecordingResult: Identifiable {
       self.publishDrafts(result)
     }
   }
-  func reloadDrafts() {
+  func reloadDrafts(store: WorkspaceStore? = nil) {
+    if let store { recoveryStore = store }
     scanning = nil
     guard UIApplication.shared.isProtectedDataAvailable else { return }
     guard let current = try? SystemCaptureJournal.live().currentContext() else {
@@ -642,7 +656,11 @@ struct SystemRecordingResult: Identifiable {
     switch result {
     case .success(let scan):
       draftScanFailed = false
-      drafts = scan.drafts.filter { $0.id != state.id }
+      drafts = storage.unclaimedDrafts(scan.drafts, active: state.id,
+        claimed: { claimedByWriter($0) }, retire: { draft in
+          // Never retire on the strength of an in-flight writer snapshot.
+          if !savingDraft && !isActive { try? retireManifest(draft) }
+        })
       unreadableDrafts = scan.unreadable
       if error == language.text(.iosSysRecListFailed) { error = nil }
     case .failure:
@@ -653,6 +671,7 @@ struct SystemRecordingResult: Identifiable {
   }
   func accountWillChange() {
     interrupt(nil, cancelFinish: true)
+    recoveryStore = nil
     scanning = nil
     draftScanFailed = false
     unreadableDrafts = 0
