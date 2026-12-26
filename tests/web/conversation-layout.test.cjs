@@ -142,9 +142,17 @@ test('Cambodia search answers in its own topic while the main and note drafts st
 });
 
 test('Mac waits for native search ownership before painting a fallback Search field',async t=>{
- // Let each document finish the Notes and account reads before navigating WebKit away.
- const startupReads=page=>Promise.all(['**/api/shared/onboarding','**/api/local-calendar?*']
-  .map(async path=>(await page.waitForResponse(path)).finished()));
+ // The card is visible before its related-work request finishes. Replacing
+ // that document mid-read makes WebKit reject the old page's fetch.
+ const startupReads=page=>Promise.all(['**/api/shared/onboarding','**/api/local-calendar?*',
+  '**/api/shared/record-work?record_ids=*'].map(async path=>{
+   const response=await page.waitForResponse(path);
+   await response.finished();
+   if(path.includes('record-work')){
+    assert.ok(response.ok());
+    assert.ok(Array.isArray((await response.json()).work));
+   }
+  }));
  const startup=Promise.withResolvers();
  const {page,origin}=await fixture(t,webkit,{mac:true,needCapture:false,beforeNavigation:({page})=>{
   startupReads(page).then(startup.resolve,startup.reject);
