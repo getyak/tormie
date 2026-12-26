@@ -33,6 +33,18 @@ import Foundation
         "U-05 retain the actual backoff instead of asking for another upload")
       check(VoiceCardStatus(note, state: .failed) == .failed && VoiceCardStatus(note, state: .needsReview) == .review,
         "U-05 keep review and failed recognition separate")
+      note.voiceProcessing = record.voiceProcessing
+      note.voiceProcessing?.status = "failed"
+      note.voiceProcessing?.error = VoiceServiceError(code: "voice_no_speech", message: "Synthetic silence", retryable: false)
+      check(VoiceCardStatus(note, state: .failed) == .noSpeech,
+        "T-06 a quiet recording is not a server or connection error")
+      note.voiceProcessing?.expectedVersion = 2
+      check(VoiceCardStatus(note, state: .failed) == .failed,
+        "T-06 ignore silence reports about a different recording version")
+      note.voiceProcessing?.expectedVersion = 1
+      note.voiceProcessing?.assetID = "unrelated"
+      check(VoiceCardStatus(note, state: .failed) == .failed,
+        "T-06 a result for a different asset cannot describe this recording")
       note.version = 0
       check(VoiceCardStatus(note, state: .failed) == .none, "U-05 a local original never claims to have synced")
     }

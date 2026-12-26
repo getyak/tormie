@@ -55,12 +55,13 @@ const voicePath = join(voiceFolder, voiceSHA); writeFileSync(voicePath, voiceByt
 store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(voiceAssetID, user.id, voiceSHA, 'SYNTHETIC-waveform.wav', 'audio/wav', voiceBytes.length, voicePath, new Date().toISOString());
 const voiceRecord = store.insertRecord(user.id, { id: '51100000-0000-4000-8000-000000000001', kind: 'audio', text: 'SYNTHETIC typed voice caption.', captured_at: '2026-01-01T00:00:00Z', assets: [voiceAssetID], meta: { source: 'synthetic-audit', text_layer: 'original_text', audio_duration_seconds: 12 } });
 let voiceGate = true, heldVoice = [], voiceProviderRequests = 0, voiceRangeRequests = 0, voiceWaveformRequests = 0;
-let voiceStatusReads = 0, voiceSubmissions = 0;
+let voiceStatusReads = 0, voiceSubmissions = 0, noSpeech = false;
 const releaseVoice = () => { for (const release of heldVoice.splice(0)) release(); };
 const app = createApplication({ config, store, fetchImpl: async (url, options) => {
   if (String(url).startsWith('https://openspeech.bytedance.com/')) {
     voiceProviderRequests++;
     if (voiceGate) await new Promise(resolve => heldVoice.push(resolve));
+    if (noSpeech) return Response.json({}, {headers: {'X-Api-Status-Code': '20000003'}});
     return new Response(JSON.stringify({ result: { text: 'SYNTHETIC shared recognized words.' } }), { status: 200, headers: { 'Content-Type': 'application/json', 'X-Api-Status-Code': '20000000' } });
   }
   return fetch(url, options);
@@ -247,6 +248,7 @@ const server = createServer(async (req, res) => {
       captureOfflineIOSOnly = false;
       captureTexts = [];
       voiceGate = false;
+      noSpeech = false;
       releaseCaptures();
       releaseVoice();
       releasePhotos();
@@ -266,7 +268,9 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === '/qa/shared-voice-gate') {
       let body = ''; for await (const chunk of req) body += chunk;
-      voiceGate = JSON.parse(body).hold === true; if (!voiceGate) releaseVoice();
+      const mode = JSON.parse(body);
+      noSpeech = mode.no_speech === true;
+      voiceGate = mode.hold === true; if (!voiceGate) releaseVoice();
     }
     if (req.url === '/qa/setup-status') {
       const count = table => store.db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE user_id=?`).get(user.id).count;

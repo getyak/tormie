@@ -21,6 +21,7 @@ private struct NoteVoiceStatus: View {
   let store: WorkspaceStore?
   let review: () -> Void
   let request: ((UUID) async -> Bool)?
+  let addCaption: (() -> Void)?
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.dynamicTypeSize) private var size
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -66,6 +67,7 @@ private struct NoteVoiceStatus: View {
     case .processing: return language.text(.iosVoiceSyncProcessing)
     case .waiting(let date): return language.retryMessage(at: date, speech: true)
     case .review: return language.text(.iosCardReviewReady)
+    case .noSpeech: return language.text((job?.sourceAssetIDs.count ?? 0) > 1 ? .iosVoiceOneUnclear : .iosVoiceNoSpeech)
     case .failed: return language.text(access == .off ? .iosVoicePermissionOff : .iosVoiceSyncFailed)
     }
   }
@@ -75,13 +77,14 @@ private struct NoteVoiceStatus: View {
     case .processing: "waveform"
     case .requested, .waiting: "clock"
     case .review: "text.bubble"
+    case .noSpeech: "waveform.slash"
     case .failed: access == .off ? "checkmark.icloud" : "exclamationmark.circle"
     }
   }
   private var waiting: Bool { if case .waiting = status { return true }; return false }
   var body: some View {
     let stacked = size.isAccessibilitySize || size >= .xxLarge
-    let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) :
+    let layout = stacked || status == .noSpeech ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) :
       AnyLayout(HStackLayout(alignment: .center, spacing: 10))
     VStack(alignment: .leading, spacing: 0) {
       layout {
@@ -105,26 +108,28 @@ private struct NoteVoiceStatus: View {
             .accessibilityIdentifier("record-check-transcription")
         } else if status == .review {
           Button(language.text(.iosCardReview), action: review).frame(minHeight: 44)
+        } else if status == .noSpeech {
+          let actions = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 22))
+          actions {
+            if !hasText, let addCaption {
+              Button(action: addCaption) {
+                Label(language.text(.iosVoiceAddCaption), systemImage: "square.and.pencil")
+                  .frame(minHeight: 44).contentShape(Rectangle())
+              }.accessibilityIdentifier("record-add-caption")
+            }
+            if access == .available, let request {
+              transcriptionButton(request)
+            } else if access == .choose, request != nil {
+              Button(language.text(.iosChooseRecording), action: review).frame(minHeight: 44)
+                .accessibilityIdentifier("record-choose-transcription")
+            }
+          }.font(.subheadline.weight(.medium))
         } else if status == .original || status == .failed, access == .choose, request != nil {
           Button(language.text(.iosChooseRecording), action: review).frame(minHeight: 44)
             .accessibilityIdentifier("record-choose-transcription")
         } else if status == .original || status == .failed, access == .available, let request {
-          Button {
-            guard !requesting else { return }
-            requesting = true
-            Task { @MainActor in
-              defer { requesting = false }
-              _ = await request(UUID())
-            }
-          } label: {
-            Text(language.text(status == .original ? .iosRecTranscribe : .iosVoiceRetryText))
-              .font(.subheadline.weight(.medium))
-              .fixedSize(horizontal: false, vertical: true)
-              .frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-          }
-          .disabled(requesting).layoutPriority(1)
-          .accessibilityLabel(language.text(status == .original ? .iosTranscribeDoubao : .iosCardRetrySpeech))
-          .accessibilityIdentifier(status == .original ? "record-start-transcription" : "record-retry-transcription")
+          transcriptionButton(request)
         }
       }
       if let current = observedJob {
@@ -160,6 +165,24 @@ private struct NoteVoiceStatus: View {
       }
     }
     .font(.caption).buttonStyle(TormiePressStyle()).tint(liveVoiceTint)
+  }
+  private func transcriptionButton(_ action: @escaping (UUID) async -> Bool) -> some View {
+    Button {
+      guard !requesting else { return }
+      requesting = true
+      Task { @MainActor in
+        defer { requesting = false }
+        _ = await action(UUID())
+      }
+    } label: {
+      Text(language.text(status == .original ? .iosRecTranscribe : .iosVoiceRetryText))
+        .font(.subheadline.weight(.medium))
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+    }
+    .disabled(requesting).layoutPriority(1)
+    .accessibilityLabel(language.text(status == .original ? .iosTranscribeDoubao : .iosCardRetrySpeech))
+    .accessibilityIdentifier(status == .original ? "record-start-transcription" : "record-retry-transcription")
   }
 }
 
@@ -494,7 +517,8 @@ struct LiveRecordRow: View {
           if status != .none && !(showsFullText && status == .original) {
             NoteVoiceStatus(status: status, access: voiceAccess, hasText: !record.text.isEmpty,
               job: record.voiceProcessing, store: audioStore,
-              review: onOpen, request: showsFullText ? nil : onRetryTranscription)
+              review: onOpen, request: showsFullText ? nil : onRetryTranscription,
+              addCaption: showsFullText || record.bodyIsDerivedTranscript ? nil : onEdit)
               .id([record.voiceProcessing?.id, record.voiceProcessing?.updatedAt])
           }
         }

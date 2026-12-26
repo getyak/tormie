@@ -1458,6 +1458,43 @@ import XCTest
     snapshot("pending-recording-restored-and-synced")
   }
 
+  func testNoClearSpeechPreservesAudioAndOffersCaptionOrExplicitRetry() async throws {
+    let (id, baseline) = try await saveFreshOfflineVoice()
+    defer {
+      control("shared-voice-gate", ["hold": false])
+      control("capture-gate", ["offline": false])
+    }
+    control("shared-voice-gate", ["no_speech": true])
+    control("capture-gate", ["offline": false])
+    let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 25))
+    let caption = card.buttons["record-add-caption"].firstMatch
+    let retry = card.buttons["record-retry-transcription"].firstMatch
+    XCTAssertTrue(caption.waitForExistence(timeout: 25))
+    XCTAssertTrue(retry.exists && retry.isEnabled)
+    let message = card.staticTexts["record-transcription-status"].firstMatch
+    XCTAssertEqual(message.label, "No clear speech detected. Recording saved.")
+    XCTAssertFalse(card.buttons["record-check-transcription"].exists)
+    snapshot("silent-recording-ready")
+    assertOfflineVoicePlayback(in: card)
+    caption.tap()
+    let editor = app.textViews["record-edit-draft"].firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["record-edit-save"].isEnabled)
+    app.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(retry.waitForExistence(timeout: 5))
+    let waiting = try await sharedVoiceStatus()
+    XCTAssertEqual(waiting["provider"] as? Int, baseline + 1, "Listening and starting a caption must not retry transcription")
+    control("shared-voice-gate", ["hold": false])
+    retry.tap()
+    XCTAssertTrue(card.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 30))
+    XCTAssertFalse(caption.exists || retry.exists)
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["provider"] as? Int, baseline + 2)
+    try await assertSyncedVoiceBytes(recordID: id, fixtureName: "SYNTHETIC-offline-original-445.m4a", expectTranscription: true)
+    snapshot("silent-recording-explicit-retry")
+  }
+
   func testFreshOfflineVoiceAndProgressWithoutLeavingNotes() async throws {
     let (recordID, providerBefore) = try await saveFreshOfflineVoice()
     let pending = app.descendants(matching: .any)["pending-record-" + recordID].firstMatch

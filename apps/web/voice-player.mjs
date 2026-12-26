@@ -19,7 +19,13 @@ export function voiceRecordMarkup(record,{matchLocalOriginals=false}={}){
  }
  return (transcript?'<section class="voice-transcript" aria-label="'+esc(langText('capture.derivedTranscript'))+'"><span class="voice-layer">'+esc(langText('desktop.transcript'))+'</span><div>'+esc(spokenParagraphs(transcript,record.meta.transcript))+'</div></section>':'')+[...slots].map(([key,asset])=>'<div data-voice-slot="'+esc(record.id+'/'+key)+'" data-voice-record="'+esc(record.id)+'" data-voice-asset="'+esc(asset.id)+'"></div>').join('');
 }
-export function voiceStateLabel(job){const key={queued:'desktop.transcriptionQueued',processing:'desktop.transcribing',complete:'',failed:'desktop.transcriptionIncomplete',needs_review:'desktop.transcriptReview'}[job?.status];return key?langText(key):'';}
+export function voiceStateLabel(job){
+ if(job?.status==='failed'&&job.error?.code==='voice_no_speech'){
+  return langText(job.asset_ids?.length>1?'ios.voiceOneUnclear':'ios.voiceNoSpeech');
+ }
+ const key={queued:'desktop.transcriptionQueued',processing:'desktop.transcribing',complete:'',failed:'desktop.transcriptionIncomplete',needs_review:'desktop.transcriptReview'}[job?.status];
+ return key?langText(key):'';
+}
 
 const nodeKey=node=>node.nodeType===1?(node.hasAttribute('data-inline-editor')?'inline:'+node.dataset.inlineEditor:node.hasAttribute('data-inline-slot')?'inline:'+node.dataset.inlineSlot:node.classList.contains('capture-editor')?'id:capture-slot':node.id?'id:'+node.id:node.hasAttribute('data-record')?'record:'+node.dataset.record:node.hasAttribute('data-voice-slot')?'voice:'+node.dataset.voiceSlot:node.hasAttribute('data-asset')?'asset:'+node.dataset.asset:''):'';
 function patchChildren(current,next){

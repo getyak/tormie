@@ -106,6 +106,7 @@ function checkHTTP(response) {
 }
 function transcript(text, provider) {
   if (typeof text !== 'string' || text.length > 100000) throw voiceFault(502, 'voice_provider_protocol', 'The transcription response could not be verified.');
+  if (!text.trim()) throw voiceFault(422, 'voice_no_speech', 'No clear speech was detected in this recording.');
   return { text, provider, derived: true };
 }
 

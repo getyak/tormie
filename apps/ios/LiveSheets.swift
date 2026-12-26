@@ -1019,6 +1019,11 @@ struct LiveRecordDetail: View {
           }
           let voiceSource = current
           let access = store.voiceCardAccess(for: voiceSource)
+          if VoiceCardStatus(voiceSource, state: store.voiceTextState(for: voiceSource)) == .noSpeech {
+            Label(language.text((voiceSource.voiceProcessing?.sourceAssetIDs.count ?? 0) > 1
+              ? .iosVoiceOneUnclear : .iosVoiceNoSpeech), systemImage: "waveform.slash")
+              .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          }
           ForEach((voiceSource.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") != true }) { asset in
             LiveAssetView(client: store.client, asset: asset, identity: detailOwner)
             if access == .choose, let index = voiceSource.recordingIDs.firstIndex(of: asset.id) {

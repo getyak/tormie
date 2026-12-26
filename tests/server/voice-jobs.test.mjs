@@ -248,6 +248,37 @@ test('an explicit attached-transcript correction retains typed words and its exa
   assert.throws(() => f.store.validateSources(f.user.id, [{ record_id: record.id, version: 2, quote: 'Synthetic misheard words.' }]), { code: 'invalid_source_quote' });
 });
 
+test('T-06 no clear speech keeps the recording and caption without a blank revision or automatic retry', async t => {
+  for (const empty of [false, true]) {
+    let calls = 0;
+    const f = fixture(t, async () => {
+      if (++calls > 1) return transcript('Synthetic explicit retry.');
+      if (empty) return transcript(' \n\u3000');
+      throw Object.assign(new Error('DO_NOT_DISCLOSE_RAW_PROVIDER_REPLY'), {code:'voice_no_speech'});
+    });
+    const record = f.save('Synthetic typed caption.');
+    const request = {expected_version:1, asset_id:f.asset.id};
+    const first = f.jobs.submit(f.user.id, record.id, request, 'initial');
+    f.jobs.start();
+    const settled = await eventually(() => f.jobs.get(f.user.id, record.id), value => value.job?.status === 'failed');
+    assert.equal(settled.job.error.code, 'voice_no_speech');
+    assert.equal(settled.job.error.retryable, false);
+    assert.equal(JSON.stringify(settled).includes('DO_NOT_DISCLOSE'), false);
+    assert.equal(settled.record.text, record.text);
+    assert.equal(settled.record.version, 1);
+    assert.deepEqual(settled.record.assets, record.assets);
+    assert.equal(settled.record.meta?.transcript, undefined);
+    assert.equal(f.jobs.submit(f.user.id, record.id, request, 'initial').job.id, first.job.id);
+    assert.equal(calls, 1);
+    const explicit = f.jobs.submit(f.user.id, record.id, request, 'another-explicit-attempt');
+    assert.notEqual(explicit.job.id, first.job.id);
+    const done = await eventually(() => f.jobs.get(f.user.id, record.id), value => value.job?.status === 'complete');
+    assert.equal(calls, 2);
+    assert.equal(done.record.text, record.text);
+    assert.equal(done.record.meta.transcript.text, 'Synthetic explicit retry.');
+  }
+});
+
 test('failure keeps originals, redacts provider errors and a fresh retry joins one new attempt', async t => {
   let calls = 0;
   const f = fixture(t, async () => { if (++calls === 1) throw new Error('DO_NOT_EXPOSE_PROVIDER_PRIVATE_BODY'); return transcript('Recovered synthetic text.'); });

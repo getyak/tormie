@@ -699,6 +699,11 @@ private struct RecordingReview: View {
 
   @ViewBuilder private func transcript(for record: ServiceRecord, store: WorkspaceStore) -> some View {
     let displayedText = record.bodyIsDerivedTranscript ? record.text : record.attachedTranscriptText
+    if !working && VoiceCardStatus(record, state: store.voiceTextState(for: record)) == .noSpeech {
+      Label(language.text((record.voiceProcessing?.sourceAssetIDs.count ?? 0) > 1
+        ? .iosVoiceOneUnclear : .iosVoiceNoSpeech), systemImage: "waveform.slash")
+        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
     if let text = displayedText, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       HStack {
         Text(language.text(.viewTranscript)).font(.headline)

@@ -10,6 +10,7 @@ const active = new Set(['queued', 'processing']);
 const publicFailure = (code = 'transcription_failed', retryable = true) => ({
   code, message: code === 'transcription_interrupted'
     ? 'Audio is saved. Transcription was interrupted. Retry when ready.'
+    : code === 'voice_no_speech' ? 'No clear speech was detected. The original recording is saved.'
     : code === 'version_conflict' ? 'Newer words are kept. Review the recording before trying again.'
       : code === 'edited_transcript' ? 'Your corrected transcript is kept. Review the new words before replacing it.'
       : code === 'original_unavailable' ? 'The original is no longer available.'
@@ -261,6 +262,10 @@ export class VoiceJobService {
             this.original(job.user_id, job.record_id, job.expected_version, sourceIDs(job), !!job.review_state);
             const result = await this.recognize(job.user_id, asset, { signal, includeTimestamps: !!job.include_timestamps });
             if (this.closed || signal.aborted || !this.processing(job)) break;
+            if (result?.derived === true && ['doubao', 'whisper'].includes(result.provider) &&
+              typeof result.text === 'string' && !result.text.trim()) {
+              fail(422, 'voice_no_speech', 'No clear speech was detected in this recording.');
+            }
             if (!validResult(result)) throw new Error('Invalid recognition result.');
             results[asset.id] = { text: result.text, provider: result.provider, derived: true, original_asset_id: asset.id };
             if (job.include_timestamps && result.cues?.length) results[asset.id].cues = result.cues;
@@ -283,6 +288,7 @@ export class VoiceJobService {
           }
           const partial = assets.map(asset => results[asset.id]?.text).filter(Boolean).join('\n\n');
           if (error?.code === 'version_conflict' && partial) this.change(job, 'needs_review', publicFailure('version_conflict', false), partial);
+          else if (error?.code === 'voice_no_speech') this.change(job, 'failed', publicFailure('voice_no_speech', false));
           else this.change(job, 'failed', publicFailure());
         } finally {
           this.inflight = null;

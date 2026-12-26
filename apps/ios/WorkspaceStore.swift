@@ -68,14 +68,19 @@ enum SavedVoiceTextState: Equatable {
 // A sync receipt and permission to start a transcript are separate facts.
 // Only show processing once the shared service reports an active job.
 enum VoiceCardStatus: Equatable {
-  case none, original, requested, processing, waiting(Date), failed, review
+  case none, original, requested, processing, waiting(Date), failed, noSpeech, review
   init(_ record: ServiceRecord, state: SavedVoiceTextState) {
     guard record.version > 0, record.hasOriginalAudio else { self = .none; return }
     switch state {
     case .waiting(let date): self = .waiting(date)
     case .inProgress: self = record.voiceProcessing?.status == "processing" ? .processing : .requested
     case .needsReview: self = .review
-    case .failed: self = .failed
+    case .failed:
+      if let job = record.voiceProcessing, job.recordID == record.id, job.expectedVersion == record.version,
+        job.status == "failed", job.error?.code == "voice_no_speech", !job.sourceAssetIDs.isEmpty,
+        Set(job.sourceAssetIDs).isSubset(of: Set(record.recordingIDs)) {
+        self = .noSpeech
+      } else { self = .failed }
     case .idle:
       if record.meta?.transcriptionFailed == true { self = .failed }
       else if !record.bodyIsDerivedTranscript, record.meta?.transcript == nil, record.voiceProcessing == nil { self = .original }
