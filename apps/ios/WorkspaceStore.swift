@@ -3851,6 +3851,7 @@ private struct SavedVoiceTextKey: Hashable {
     var rebased: [QueuedCaptureRevision] = []
     var caption = compared.text
     var localIDs = Set<String>()
+    var usedReviewedCaption = false
     func append(_ revision: QueuedCaptureRevision) throws {
       let version = compared.version + rebased.count
       if let words = revision.transcriptText {
@@ -3886,7 +3887,14 @@ private struct SavedVoiceTextKey: Hashable {
         localIDs.formUnion(additions.map(\.id))
       }
       // A peer's intervening removal can make a photo-only revision empty.
-      caption = OriginalText.canSaveEdit(revision.text, hasSavedAttachment: !remaining.isEmpty) ? revision.text : text
+      if OriginalText.canSaveEdit(revision.text, hasSavedAttachment: !remaining.isEmpty) {
+        caption = revision.text
+      } else {
+        caption = text
+        // The reviewed words already complete this final photo removal.
+        // Appending them again would create a second identical version.
+        usedReviewedCaption = revision.id == revisions.last?.id
+      }
       guard OriginalText.canSaveEdit(caption, hasSavedAttachment: !remaining.isEmpty) else {
         throw WorkspaceError.server("Add text before saving a version without attachments.")
       }
@@ -3894,7 +3902,6 @@ private struct SavedVoiceTextKey: Hashable {
         removedImageIDs: revision.removedImageIDs, comparedRemovedImageIDs: local.isEmpty ? removed : nil,
         comparedRemainingAssets: remaining, appendedMedia: revision.appendedMedia))
     }
-    var corrected = false
     for revision in revisions {
       if revision.id == capture.rejectedTagsRevision {
         // A confirmed rejection created no version. Replace its invalid
@@ -3902,7 +3909,7 @@ private struct SavedVoiceTextKey: Hashable {
         if revisions.count == 1 {
           try append(QueuedCaptureRevision(id: UUID(), text: text, removedImageIDs: revision.removedImageIDs,
             appendedMedia: revision.appendedMedia))
-          corrected = true
+          usedReviewedCaption = true
         } else if revision.removedImageIDs != nil || revision.appendedMedia != nil {
           try append(QueuedCaptureRevision(id: UUID(), text: caption, removedImageIDs: revision.removedImageIDs,
             appendedMedia: revision.appendedMedia))
@@ -3911,7 +3918,7 @@ private struct SavedVoiceTextKey: Hashable {
       }
       try append(revision)
     }
-    if (!corrected && !capture.localRecord.text.utf8.elementsEqual(text.utf8)) || !removingImages.isEmpty || !addingMedia.isEmpty {
+    if (!usedReviewedCaption && !capture.localRecord.text.utf8.elementsEqual(text.utf8)) || !removingImages.isEmpty || !addingMedia.isEmpty {
       try append(QueuedCaptureRevision(id: UUID(), text: text, removedImageIDs: removingImages.isEmpty ? nil : removingImages,
         appendedMedia: addingMedia.isEmpty ? nil : addingMedia))
     }

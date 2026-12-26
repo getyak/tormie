@@ -758,6 +758,8 @@ extension WorkspaceDisk {
       check(await photoStore.rebasePendingText(local, after: peerPhoto, text: lastCaption, sessionID: photoStore.writingSessionID),
         "PRODUCT-03 explicitly replays the photo edits against the compared attachment set")
       let expected = needsCaption ? [] : Array(originals.dropFirst(2)).compactMap { $0.asset?.id }
+      check(photoStore.pending.first?.textRevisions?.count == (needsCaption ? 1 : 2),
+        "PRODUCT-03 reviewed text that repairs a final photo removal is queued just once")
       if let reviewed = photoStore.pending.first?.localRecord {
         check(reviewed.assets?.map(\.id) == expected, "PRODUCT-03 pending comparison shows only attachments that survive the peer and local changes")
         if needsCaption {
