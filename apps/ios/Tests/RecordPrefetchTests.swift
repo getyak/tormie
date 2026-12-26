@@ -70,6 +70,21 @@ import Foundation
     await returning.loadMoreRecords(automatically: true)
     check(try await stats()["prefetch-return"] == 2 && returning.records.count == 90,
       "The visible footer can fetch the same page after a transient manual failure")
+    let delayed = try await workspace("late")
+    delayed.networkPathChanged(available: false, epoch: delayed.writingSessionID)
+    let oldRequest = Task { await delayed.loadMoreRecords() }
+    try await waitFor("prefetch-late", greaterThan: 0)
+    delayed.networkPathChanged(available: true, epoch: delayed.writingSessionID)
+    let originalWake = delayed.recordPageRecovery
+    await delayed.loadMoreRecords(automatically: true)
+    check(delayed.loadingRecords, "Only one request holds a cursor even if the path returns first")
+    let _: [String: Int] = try await probe.request("prefetch-release")
+    await oldRequest.value
+    check(delayed.recordPageRecovery != originalWake && !delayed.loadingRecords && delayed.recordPageError == nil,
+      "A late transient miss wakes the visible footer after releasing the original request")
+    await delayed.loadMoreRecords(automatically: true)
+    check(try await stats()["prefetch-late"] == 2 && delayed.records.count == 90,
+      "Reconnection before the failure can resume the exact page once")
     let failure = try await workspace("failure")
     await failure.prefetchRecords(near: "prefetch-59", isActive: true)
     check(failure.records.count == 60 && failure.error == nil && failure.recordPageError != nil,

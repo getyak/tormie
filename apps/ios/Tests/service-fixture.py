@@ -4,6 +4,7 @@ import hashlib
 import json
 import sys
 import time
+from threading import Event
 import uuid
 from http.server import BaseHTTPRequestHandler
 from fixture_server import LoopbackHTTPServer
@@ -240,16 +241,23 @@ class Handler(BaseHTTPRequestHandler):
                 id="22222222-2222-4222-8222-222222222222", text="Synthetic latest original"), "versions": []})
         if path.startswith("/api/v1/records/"):
             return self.reply(200, {"record": RECORD, "versions": [{"version": 1, "text": "Earlier synthetic original."}]})
+        if path == "/api/v1/prefetch-release":
+            self.server.page_release.set()
+            return self.reply(200, {"released": 1})
         if path == "/api/v1/prefetch-stats":
             return self.reply(200, getattr(self.server, "prefetch_counts", {}))
         if path == "/api/v1/records":
             query = parse_qs(parsed.query)
             cursor = query.get("cursor", [""])[0]
-            if cursor in ["prefetch-success", "prefetch-failure", "prefetch-slow", "prefetch-return"]:
+            if cursor in ["prefetch-success", "prefetch-failure", "prefetch-slow", "prefetch-return", "prefetch-late"]:
                 if not hasattr(self.server, "prefetch_counts"):
                     self.server.prefetch_counts = {}
                 counts = self.server.prefetch_counts
                 counts[cursor] = counts.get(cursor, 0) + 1
+                if cursor == "prefetch-late" and counts[cursor] == 1:
+                    if not self.server.page_release.wait(timeout=10):
+                        return self.reply(500, {"error": {"code": "timeout", "message": "Fixture was not released."}})
+                    return self.reply(503, {"error": {"code": "offline", "message": "Synthetic late page failure."}})
                 if cursor == "prefetch-slow":
                     time.sleep(0.2)
                 if cursor in ["prefetch-failure", "prefetch-return"] and counts[cursor] == 1:
@@ -370,6 +378,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(404, {"error": {"message": "Synthetic photo route unavailable."}})
 print("Native HTTP fixture: imports ready; binding loopback.", file=sys.stderr, flush=True)
 server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
+server.page_release = Event()
 with open(sys.argv[1], "w") as handle:
     handle.write(str(server.server_port))
 print("Native HTTP fixture: ready.", file=sys.stderr, flush=True)

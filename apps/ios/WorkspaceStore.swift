@@ -510,6 +510,7 @@ private struct SavedVoiceTextKey: Hashable {
   var busy = false
   var loadingRecords = false
   var recordPageError: String?
+  private(set) var recordPageRecovery = UUID()
   @ObservationIgnored private var recordLoadID: UUID?
   @ObservationIgnored private var notesRefreshID: UUID?
   @ObservationIgnored private var lastRecordPageAttempt: RecordPageAttempt?
@@ -2694,6 +2695,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard session != nil, !refreshing, notesRefreshID == nil, !loadingRecords, let cursor = nextRecordCursor, let client,
       let identity = state?.identity else { return }
     let stamp = generation
+    let startPath = pathRecovery
     let attempt = RecordPageAttempt(generation: stamp, cursor: cursor, query: query)
     guard !automatically || (!networkPathOffline && !syncPaused && !recordTagScope.isActive && hasEarlierRecords
       && lastRecordPageAttempt != attempt) else { return }
@@ -2736,7 +2738,16 @@ private struct SavedVoiceTextKey: Hashable {
         // visible row is allowed to resume; cancellation is not a load error.
         if lastRecordPageAttempt == attempt { lastRecordPageAttempt = nil }
       } else {
-        if Self.canResumeAfterReconnect(error) { interruptedRecordPage = attempt }
+        if Self.canResumeAfterReconnect(error) {
+          if startPath != pathRecovery, availableNetworkPath == true {
+            // The path came back while the old request still held the page.
+            // Notify the visible footer again after releasing this attempt.
+            lastRecordPageAttempt = nil
+            recordPageRecovery = UUID()
+            return
+          }
+          interruptedRecordPage = attempt
+        }
         recordPageError = friendly(error)
       }
     }
@@ -7229,6 +7240,7 @@ private struct SavedVoiceTextKey: Hashable {
     availableNetworkPath = available
     if restored {
       pathRecovery = UUID()
+      recordPageRecovery = UUID()
       // Release only a transient miss on this exact page, once per path
       // recovery. Storage failures and explicit service waits stay manual.
       if let interrupted = interruptedRecordPage, interrupted == lastRecordPageAttempt,

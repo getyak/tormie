@@ -1839,8 +1839,8 @@ struct LiveRecords: View {
               }.frame(minHeight: 48)
             }.disabled(store.loadingRecords)
           }.onScrollVisibilityChange(threshold: 0.1) { earlierPageVisible = $0 }
-          .onChange(of: store.networkPathOffline) { wasOffline, offline in
-            guard wasOffline, !offline, earlierPageVisible, isActive, !scope.isActive, store.recordPageError == nil,
+          .onChange(of: store.recordPageRecovery) { _, _ in
+            guard !store.networkPathOffline, earlierPageVisible, isActive, !scope.isActive, store.recordPageError == nil,
               let cursor = store.nextRecordCursor, let owner = store.connectionOwnerEpoch else { return }
             Task {
               guard earlierPageVisible, isActive, owner == store.connectionOwnerEpoch, cursor == store.nextRecordCursor else { return }
