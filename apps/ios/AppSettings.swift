@@ -502,6 +502,7 @@ struct AutomationSettings: View {
     }
     .navigationTitle(language.text(.settingsCapture)).navigationBarTitleDisplayMode(.inline)
     .accessibilityIdentifier("automation-settings")
+    .settingsDone()
     .onChange(of: store.connectionOwnerEpoch) { _, _ in agents = []; rows = []; filter = "" }
     .task(id: store.connectionOwnerEpoch) { await refresh() }
     .refreshable { await refresh() }

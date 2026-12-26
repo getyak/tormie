@@ -68,6 +68,8 @@ test('Calendar is a full desktop page with month previews, scoped reading and a 
  await page.locator('[data-filter-date]').first().waitFor();
  await page.locator('.month-title strong').click();
  await cell('2026-12-22').locator('.cal-copy').waitFor();
+ // Cached text can paint before the full month has been read.
+ await root.locator('.cal-month img').nth(2).waitFor({state:'attached'});
  assert.equal(await nav.getAttribute('aria-current'),'page');
  assert.equal(await page.locator('dialog[open]').count(),0);
  assert.equal(await root.locator('.cal-month img').count(),3);

@@ -27,10 +27,19 @@ private final class ChatTextView: UITextView {
     } else { super.insertText(text) }
   }
   override var keyCommands: [UIKeyCommand]? {
-    [.init(input: "\r", modifierFlags: .shift, action: #selector(newLine)),
-     .init(input: "\r", modifierFlags: .command, action: #selector(sendDraft))]
+    let line = UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(newLine))
+    let send = UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(sendDraft))
+    // Resolve modified Return before UITextView's default hardware shortcuts.
+    // An active input method keeps control of all composition keystrokes.
+    line.wantsPriorityOverSystemBehavior = markedTextRange == nil
+    send.wantsPriorityOverSystemBehavior = markedTextRange == nil
+    return [line, send]
   }
-  @objc func newLine() { if markedTextRange == nil { super.insertText("\n") } }
+  @objc func newLine() {
+    guard markedTextRange == nil, let range = selectedTextRange else { return }
+    replace(range, withText: "\n")
+    scrollRangeToVisible(selectedRange)
+  }
   @objc private func sendDraft() { if markedTextRange == nil { submit?() } }
 }
 
@@ -100,7 +109,9 @@ private struct ChatDraftField: UIViewRepresentable {
       let newline = UIAction(title: field.language.text(.iosNewLine), image: UIImage(systemName: "return")) { [weak view] _ in
         view?.newLine()
       }
-      return UIMenu(children: [newline] + suggestedActions)
+      // Keep Select and Select All in the system's first group even at the
+      // largest text sizes. A new line is an additional editing action.
+      return UIMenu(children: suggestedActions + [newline])
     }
     func textViewDidBeginEditing(_ textView: UITextView) {
       if !field.focused { field.focused = true }
@@ -626,7 +637,9 @@ struct ChatInputBar: View {
     }
   }
   private var offersInputVoice: Bool {
-    draftBody.isEmpty && allowsHold && !focused && canRecord
+    // Once the user has picked a source or attachment, keep the native
+    // text field available for a question. The attachment menu still offers voice.
+    primary == .voice && draftBody.isEmpty && allowsHold && !focused && canRecord
       && (!chatVoice.active || inputVoiceHeld)
   }
   private var messageLabel: String {

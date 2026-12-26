@@ -143,8 +143,11 @@ import XCTest
       XCTAssertTrue(app.staticTexts["calendar-summary"].waitForExistence(timeout: 8))
     }
     openCalendar(drag: true)
-    XCTAssertTrue(app.buttons["calendar-day-1"].isHittable)
-    XCTAssertTrue(app.buttons["calendar-day-28"].isHittable)
+    for day in [1, 28] {
+      let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
+        object: app.buttons["calendar-day-\(day)"])
+      XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed, "Day \(day) must be reachable after the sheet expands")
+    }
     snapshot("note-calendar")
     let title = app.buttons["workspace-calendar"]
     let handle = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -500,6 +503,14 @@ import XCTest
     let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: target)
     XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 8), .completed, "\(page) controls must be reachable")
   }
+  private func assertChatKeyboardAction(file: StaticString = #filePath, line: UInt = #line) {
+    // The native composer now requests UIReturnKeyType.send. Inspect the
+    // software keyboard itself, never the separate in-app send button.
+    let action = app.keyboards.firstMatch.descendants(matching: .any)
+      .matching(NSPredicate(format: "label ==[c] %@ OR identifier ==[c] %@", "Send", "Send")).firstMatch
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: action)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 4), .completed, "Keyboard Send must be reachable", file: file, line: line)
+  }
   func assertFirstDragTrackedBeforeRelease() {
     do {
       let text = try String(contentsOfFile: root + "/events-" + runName + ".jsonl", encoding: .utf8)
@@ -842,7 +853,8 @@ import XCTest
     snapshot("baseline-keyboard")
     app.swipeDown(velocity: .slow)
     snapshot("baseline-history-with-draft")
-    app.buttons["Expand draft"].tap()
+    XCTAssertEqual(input.value as? String, "SYNTHETIC GET-366 draft\nSecond line\nThird line")
+    app.buttons["chat-expand-draft"].tap()
     XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 5))
     snapshot("baseline-full-draft")
     app.buttons["Done"].tap()
@@ -1260,7 +1272,7 @@ import XCTest
     let input = app.textViews["message-draft"]
     input.typeText("x")
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
-    XCTAssertTrue(app.keyboards.buttons["Return"].isHittable)
+    assertChatKeyboardAction()
     input.typeText(XCUIKeyboardKey.delete.rawValue)
     browseChatHistory()
     snapshot("chat-return-arrow")
@@ -1586,7 +1598,7 @@ import XCTest
     XCTAssertEqual(input.value as? String, typed, "Removing a quote must preserve the typed reply")
     showReplyActions(actions)
     actions.press(forDuration: 0.65); app.buttons["Reply"].tap()
-    app.buttons["Expand draft"].tap()
+    app.buttons["chat-expand-draft"].tap()
     let editor = app.textViews["Complete message draft"]
     XCTAssertTrue(editor.waitForExistence(timeout: 5))
     XCTAssertFalse((editor.value as? String ?? "").contains("tormie://"))
@@ -1617,7 +1629,7 @@ import XCTest
       let keyboard = app.keyboards.firstMatch
       XCTAssertGreaterThan(keyboard.frame.intersection(app.frame).height, 160)
       XCTAssertLessThanOrEqual(keyboard.frame.maxY, app.frame.maxY + 2)
-      XCTAssertTrue(app.keyboards.buttons["Return"].firstMatch.isHittable)
+      assertChatKeyboardAction()
       XCTAssertTrue(app.buttons["message-send"].exists)
       snapshot("keyboard-focus-\(index)")
       input.typeText(XCUIKeyboardKey.delete.rawValue)
@@ -2004,7 +2016,7 @@ import XCTest
       input.typeText("x")
       XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
       XCTAssertGreaterThan(app.keyboards.firstMatch.frame.intersection(app.frame).height, 160)
-      XCTAssertTrue(app.keyboards.buttons["Return"].isHittable)
+      assertChatKeyboardAction()
       snapshot("repeated-keyboard-focus-\(round)")
       input.typeText(XCUIKeyboardKey.delete.rawValue)
       browseChatHistory()
@@ -2238,7 +2250,7 @@ import XCTest
     try await assertNoReferenceDispatch(since: before)
   }
 
-  func test27LocalCaptureWhileAcknowledgementIsHeld() {
+  func test27LocalCaptureWhileAcknowledgementIsHeld() async throws {
     launch(resetCaptureShortcuts: true)
     let token = UUID().uuidString
     let first = "SYNTHETIC GET-334 first retained original " + token
@@ -2248,7 +2260,9 @@ import XCTest
     let editor = app.textViews["record-draft"]
     for text in [first, second] {
       write.tap(); XCTAssertTrue(editor.waitForExistence(timeout: 5))
-      editor.tap(); editor.typeText(text); app.buttons["record-save"].tap()
+      editor.tap(); editor.typeText(text)
+      XCTAssertEqual(editor.value as? String, text)
+      app.buttons["record-save"].tap()
       let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: editor)
       XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, "Local commit must dismiss its editor without HTTP")
       let available = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: write)
@@ -2277,25 +2291,31 @@ import XCTest
       XCTAssertEqual((result?["records"] as? [[String: String]] ?? []).count, 0)
       held.fulfill()
     }.resume()
-    wait(for: [held], timeout: 10)
+    await fulfillment(of: [held], timeout: 10)
     snapshot("local-captures-held-network")
     app.terminate(); launch(requireFirstFixture: false)
     XCTAssertEqual(Set(pending.allElementsBoundByIndex.map(\.identifier)), capturedIDs, "Relaunch must restore the same two local obligations")
     snapshot("local-captures-reopened")
     control("capture-gate", ["hold": false])
     let synced = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in pending.count == 0 }, object: nil)
-    XCTAssertEqual(XCTWaiter.wait(for: [synced], timeout: 15), .completed)
-    let checked = expectation(description: "Read actual synthetic originals after recovery")
-    URLSession.shared.dataTask(with: URL(string: (config["origin"] as! String) + "/qa/capture-status")!) { data, _, error in
-      XCTAssertNil(error)
-      let result = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-      let records = result?["records"] as? [[String: String]] ?? []
-      XCTAssertEqual(records.count, 2, "Recovered retries must not duplicate either original")
-      XCTAssertEqual(Set(records.compactMap { $0["text"] }), Set([first, second]))
-      XCTAssertEqual(Set(records.compactMap { $0["id"] }).count, 2)
-      checked.fulfill()
-    }.resume()
-    wait(for: [checked], timeout: 10)
+    await fulfillment(of: [synced], timeout: 15)
+    // A lazy list can briefly remove both wrappers while replacing just one
+    // card. Verify the same two IDs against the actual service journal too.
+    let statusURL = URL(string: (config["origin"] as! String) + "/qa/capture-status")!
+    let deadline = ContinuousClock.now + .seconds(12)
+    var records = [[String: String]]()
+    repeat {
+      let (data, response) = try await URLSession.shared.data(from: statusURL)
+      XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+      let result = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+      records = try XCTUnwrap(result["records"] as? [[String: String]])
+      if records.count >= 2 { break }
+      try await Task.sleep(for: .milliseconds(150))
+    } while ContinuousClock.now < deadline
+    XCTAssertEqual(records.count, 2, "Recovered retries must not duplicate either original")
+    XCTAssertEqual(Set(records.compactMap { $0["text"] }), Set([first, second]))
+    XCTAssertEqual(Set(records.compactMap { $0["id"] }.map { "pending-record-" + $0 }), capturedIDs)
+    XCTAssertEqual(pending.count, 0)
     snapshot("local-captures-synced")
   }
 
@@ -3986,7 +4006,8 @@ import XCTest
     let soul = app.buttons["agent-soul"]
     XCTAssertTrue(soul.waitForExistence(timeout: 10))
     XCTAssertTrue(soul.isHittable, "Space content is reachable on entry")
-    let tasks = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Scheduled tasks")).firstMatch
+    let tasks = app.buttons["agent-automations"]
+    XCTAssertTrue(tasks.waitForExistence(timeout: 5))
     XCTAssertTrue(tasks.isHittable)
     XCTAssertLessThan(tasks.frame.minY, app.frame.height * 0.52, "The overview starts in the upper half without a duplicate roster or blank inset")
     XCTAssertTrue(app.buttons["agent-space-continue"].isEnabled, "Loaded Space must leave the opening state")
@@ -4317,7 +4338,7 @@ import XCTest
     XCTAssertFalse(app.buttons["writing-source-mode"].exists, "One row keeps only writing controls, not a source toggle")
     XCTAssertTrue(app.buttons["writing-tag"].isHittable)
     app.buttons["writing-tag"].tap()
-    XCTAssertEqual(editor.value as? String, draft + "#", "Tag button inserts a boundary-anchored tag at the caret")
+    XCTAssertEqual(editor.value as? String, draft + " #", "A tag after a word starts at a whitespace boundary")
     app.buttons["writing-undo"].tap()
     XCTAssertEqual(editor.value as? String, draft)
     snapshot("capture-text-editor")
@@ -5133,6 +5154,46 @@ import XCTest
     request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
     let (_, response) = try await URLSession.shared.data(for: request)
     XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404)
+  }
+
+  func testInterruptedOriginalIsOfferedAfterColdLaunch() async throws {
+    try Data().write(to: URL(fileURLWithPath: root + "/seed-interrupted-voice"))
+    launch(requireFirstFixture: false, systemJournal: true)
+    let written = NSPredicate { _, _ in
+      (try? self.currentRunEvents())?.contains { $0["event"] as? String == "interrupted-original" } == true
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: written, object: nil)], timeout: 10)
+    let event = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "interrupted-original" })
+    let id = try XCTUnwrap(event["id"] as? String)
+    let audio = URL(fileURLWithPath: try XCTUnwrap(event["url"] as? String))
+    let manifest = audio.deletingPathExtension().appendingPathExtension("json")
+    let before = try Data(contentsOf: audio)
+    let original = try Data(contentsOf: manifest)
+    XCTAssertFalse(before.isEmpty)
+    app.terminate()
+    let status = try await sharedVoiceStatus()
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["offline": false]) }
+    launch(requireFirstFixture: false, systemJournal: true)
+    let recordings = app.buttons["workspace-menu-recordings"]
+    tapAndWait(app.buttons["workspace-menu"], for: recordings, atCenter: true)
+    let review = app.buttons["review-recording-" + id]
+    tapAndWait(recordings, for: review)
+    XCTAssertEqual(try Data(contentsOf: manifest), original)
+    snapshot("interrupted-recording-found")
+    let save = app.buttons["system-recording-save"]
+    tapAndWait(review, for: save)
+    assertOfflineVoicePlayback(in: app)
+    XCTAssertEqual(try Data(contentsOf: audio), before)
+    snapshot("interrupted-recording-recovered")
+    let held = try await sharedVoiceStatus()
+    XCTAssertEqual(held["offline_uploads"] as? Int, 0)
+    XCTAssertEqual(held["provider"] as? Int, status["provider"] as? Int)
+    save.tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    let receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+    XCTAssertEqual(receipt["phase"] as? String, "staged")
+    XCTAssertEqual(try Data(contentsOf: audio), before)
   }
 
   func testOfflineRecordingStorageFailureKeepsReviewAndOriginal() throws {

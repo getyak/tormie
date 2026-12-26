@@ -42,6 +42,9 @@ struct SystemRecordingResult: Identifiable {
   private(set) var hasLiveActivity = false
   private(set) var drafts: [SystemRecordingDraft] = []
   private(set) var unreadableDrafts = 0
+  private(set) var draftScanFailed = false
+  var hasDraftsToReview: Bool { !drafts.isEmpty || unreadableDrafts > 0 || draftScanFailed }
+  @ObservationIgnored private var scanning: (context: SystemCaptureContext, id: UUID)?
   var error: String?
   var notice: String?
   var language: InterfaceLanguage = .english
@@ -349,7 +352,11 @@ struct SystemRecordingResult: Identifiable {
   }
 
   private func resumeAfterUnlock() async {
-    guard UIApplication.shared.isProtectedDataAvailable, state.waitingForUnlock != nil else { return }
+    guard UIApplication.shared.isProtectedDataAvailable else { return }
+    // A call or route change can leave a closed original without a pending
+    // finish request. Discover it even when there is nothing to auto-resume.
+    SystemCaptureBridge.shared.discoverRecordings()
+    guard state.waitingForUnlock != nil else { return }
     let current = try? SystemCaptureJournal.live().currentContext()
     guard let draft = activeDraft, draft.id == state.id, draft.account == state.account,
       current == context, let request = state.takeAfterUnlock(current: current) else {
@@ -570,21 +577,47 @@ struct SystemRecordingResult: Identifiable {
         capturedAt: draft.createdAt, timezone: draft.timezone, voice: voice, recoveringVoice: recovering)
     }.value
   }
+  func discoverDrafts(in expected: SystemCaptureContext, isCurrent: @escaping @MainActor () -> Bool) {
+    guard scanning?.context != expected, isCurrent() else { return }
+    let request = UUID(), storage = storage
+    scanning = (expected, request)
+    Task { [weak self] in
+      let result = await Task.detached(priority: .utility) {
+        try storage.inspect(account: expected.account)
+      }.result
+      // A more recent save, discard, owner transition or explicit reload
+      // supersedes this directory snapshot, even for the same account.
+      guard let self, self.scanning?.id == request else { return }
+      self.scanning = nil
+      guard isCurrent() else { return }
+      self.publishDrafts(result)
+    }
+  }
   func reloadDrafts() {
+    scanning = nil
     guard UIApplication.shared.isProtectedDataAvailable else { return }
-    guard let current = try? SystemCaptureJournal.live().currentContext() else { drafts = []; unreadableDrafts = 0; return }
-    do {
-      let scan = try storage.inspect(account: current.account)
+    guard let current = try? SystemCaptureJournal.live().currentContext() else {
+      drafts = []; unreadableDrafts = 0; draftScanFailed = false; return
+    }
+    publishDrafts(Result { try storage.inspect(account: current.account) })
+  }
+  private func publishDrafts(_ result: Result<(drafts: [SystemRecordingDraft], unreadable: Int), Error>) {
+    switch result {
+    case .success(let scan):
+      draftScanFailed = false
       drafts = scan.drafts.filter { $0.id != state.id }
       unreadableDrafts = scan.unreadable
       if error == language.text(.iosSysRecListFailed) { error = nil }
-    } catch {
-      drafts = []; unreadableDrafts = 0
+    case .failure:
+      // Keep a way to retry the scan when the directory itself is unavailable.
+      drafts = []; unreadableDrafts = 0; draftScanFailed = true
       self.error = language.text(.iosSysRecListFailed)
     }
   }
   func accountWillChange() {
     interrupt(nil, cancelFinish: true)
+    scanning = nil
+    draftScanFailed = false
     unreadableDrafts = 0
     drafts = []; result = nil; reviewDelivery = nil; reviewContext = nil; error = nil; notice = nil
   }

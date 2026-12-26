@@ -33,8 +33,15 @@ import UIKit
     }
     routeQueue.retain(context: next)
     context = next
+    discoverRecordings()
     WatchPhoneBridge.shared.bind(store, context: next)
     AgentUpdates.shared.bind(store, owner: next)
+  }
+  func discoverRecordings() {
+    guard let active = context, accepts(active) else { return }
+    SystemRecordingCoordinator.shared.discoverDrafts(in: active) { [weak self] in
+      self?.accepts(active) == true
+    }
   }
   func invalidate(keepingColdQuickAction: Bool = false) {
     WatchPhoneBridge.shared.invalidate()

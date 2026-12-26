@@ -15,5 +15,5 @@ xcrun swiftc SystemCaptureCore.swift AgentGlance.swift Tests/AgentGlanceTests.sw
 xcrun swiftc SystemCaptureCore.swift RecordReminderCore.swift Tests/RecordReminderTests.swift -o "${TORMIE_SYSTEM_TEST_OUT}-reminders"
 "${TORMIE_SYSTEM_TEST_OUT}-reminders"
 
-xcrun swiftc NativeCaptureCore.swift LiveCaptionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/SystemCaptureServiceTests.swift -o "${TORMIE_SYSTEM_TEST_OUT}-service"
+xcrun swiftc InterfaceLanguage.swift InterfaceCatalog.swift NativeCaptureCore.swift LiveCaptionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/SystemCaptureServiceTests.swift -o "${TORMIE_SYSTEM_TEST_OUT}-service"
 "${TORMIE_SYSTEM_TEST_OUT}-service"

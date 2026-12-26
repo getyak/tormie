@@ -133,9 +133,9 @@ struct SystemRecordingView: View {
         else if recording.isActive || startRequestID != nil { pending(language.text(.iosStartingMicrophone)) }
         else if !visibleDrafts.isEmpty { recoveredOriginals }
         else { message(language.text(sessionID == nil ? .iosReadyToRecord : .iosRecordingEnded), symbol: "mic") }
-        if review == nil && recording.unreadableDrafts > 0 {
+        if review == nil && (recording.unreadableDrafts > 0 || recording.draftScanFailed) {
           VStack(spacing: 2) {
-            Text(language.text(.iosRecordingRecoveryPartial))
+            Text(language.text(recording.draftScanFailed ? .iosSysRecListFailed : .iosRecordingRecoveryPartial))
               .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Button(language.text(.authRetry)) { recording.reloadDrafts() }.frame(minHeight: 44)
           }.accessibilityIdentifier("recording-recovery-partial")
@@ -294,6 +294,7 @@ struct SystemRecordingView: View {
               recording.openDraft(draft)
               if recording.result?.id == draft.id { sessionID = draft.id }
             }.frame(minHeight: 44)
+              .accessibilityIdentifier("review-recording-" + draft.id.uuidString.lowercased())
             Spacer()
             Button(language.text(.iosDiscard), role: .destructive) { askToDiscard(draft.id) }.frame(minHeight: 44)
           }.disabled(recording.savingDraft || recording.isActive)

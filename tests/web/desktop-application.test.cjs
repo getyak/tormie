@@ -2140,6 +2140,7 @@ for(const draftContext of [true,false])test(draftContext
  const pane=page.getByRole('dialog',{name:'Main chat',exact:true});
  const first='Synthetic outline, composed before the panel opens.';
  const latest='Synthetic second opening, revised after opening AI.';
+ await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
  await note.fill(first);
  await ask.click();
  const question=pane.getByRole('textbox',{name:'Message',exact:true});
@@ -2153,7 +2154,12 @@ for(const draftContext of [true,false])test(draftContext
  assert.equal(topicCount,0);
  assert.deepEqual(sent,[]);
  assert.equal(await note.isVisible(),true);
- await note.fill(latest);
+ // Focus the rich editor before replacing its selection. On first focus it
+ // restores the draft caret, which can collapse fill's implicit selection.
+ await note.click();
+ await note.press('ControlOrMeta+a');
+ await page.keyboard.insertText(latest);
+ assert.equal(await note.innerText(),latest);
  await question.fill('How could I open this?');
  if(draftContext){
   const divider=page.getByRole('separator',{name:'Discussion width'});
