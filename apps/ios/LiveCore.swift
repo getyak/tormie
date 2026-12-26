@@ -715,6 +715,9 @@ struct CachedWorkspace: Codable, Sendable {
   var mediaDrafts: [QueuedCapture]? = nil
   var messageDrafts: [QueuedMessage]? = nil
   var writingDraft: RecordWritingDraft? = nil
+  // Written in the same atomic commit as the edit. A crash between that
+  // commit and closing the editor must not resurrect an accepted draft.
+  var acceptedEditorDrafts: [String: UUID]? = nil
   var recordSearchHistory: RecordSearchHistory? = nil
   var noteResearchSession: NoteResearchSession? = nil
   var recordTrashSyncBarriers: [String: Int]? = nil

@@ -4770,7 +4770,7 @@ private struct SavedVoiceTextKey: Hashable {
       unavailable: capture.originalUnavailable == true,
       rejectedTagsText: changes[first].id == capture.rejectedTagsRevision ? changes[first].text : nil)
   }
-  func keepDraftAsSeparateNote(_ record: ServiceRecord, text: String, sessionID: UUID) async -> Bool {
+  func keepDraftAsSeparateNote(_ record: ServiceRecord, text: String, sessionID: UUID, requestID: UUID = UUID()) async -> Bool {
     guard generation == sessionID, let owner = state?.identity, hasCurrentConversationOwner(owner),
       let review = noteEditComparison(record), review.canCopyText, review.local.utf8.elementsEqual(record.text.utf8),
       let index = pending.firstIndex(where: { $0.recordID == record.id && $0.syncBlocked == true }),
@@ -4802,7 +4802,7 @@ private struct SavedVoiceTextKey: Hashable {
       }
     }
     do {
-      try await persist()
+      try await persistEditorAcceptance(record.id, field: .body, requestID: requestID)
     } catch {
       if generation == sessionID, let current = pending.firstIndex(where: { $0.id == copy.id }) {
         state?.pending.items[current] = existing
@@ -4820,13 +4820,14 @@ private struct SavedVoiceTextKey: Hashable {
     return true
   }
   func rebasePendingText(_ record: ServiceRecord, after compared: ServiceRecord, text: String,
-    removingImages: Set<String> = [], addingMedia: [ChatMediaDraft] = [], sessionID: UUID) async -> Bool {
+    removingImages: Set<String> = [], addingMedia: [ChatMediaDraft] = [], sessionID: UUID, requestID: UUID = UUID()) async -> Bool {
     guard sessionID == generation, record.id == compared.id, compared.version > 0 else { return false }
     if let newer = records.first(where: { $0.id == record.id }), newer.version > compared.version {
       error = "This note changed on another device. Compare the latest version before syncing your edits."
       return false
     }
-    return await editPendingRecord(record, text: text, removingImages: removingImages, compared: compared, addingMedia: addingMedia)
+    return await editPendingRecord(record, text: text, removingImages: removingImages, compared: compared,
+      requestID: requestID, addingMedia: addingMedia)
   }
   private func canAppend(_ additions: [ChatMediaDraft], to retained: [ServiceAsset]) -> Bool {
     guard !additions.isEmpty else { return true }
@@ -4955,7 +4956,7 @@ private struct SavedVoiceTextKey: Hashable {
       }
     }
     do {
-      try await persist()
+      try await persistEditorAcceptance(record.id, field: transcriptText == nil ? .body : .transcript, requestID: requestID)
       guard generation == stamp, state?.identity == owner else { return false }
       notice = "Changes saved on this device. Waiting to sync."
       return true
@@ -5061,7 +5062,7 @@ private struct SavedVoiceTextKey: Hashable {
     return await editPendingRecord(record, text: text, removingImages: removingImages,
       acknowledged: record, requestID: requestID, addingMedia: addingMedia)
   }
-  func editTranscript(record: ServiceRecord, text: String, sessionID: UUID? = nil) async -> Bool {
+  func editTranscript(record: ServiceRecord, text: String, sessionID: UUID? = nil, requestID: UUID = UUID()) async -> Bool {
     guard sessionID == nil || sessionID == generation,
       text.utf8.count <= 256_000, record.editableTranscript != nil else { return false }
     let latest = records.first(where: { $0.id == record.id })
@@ -5077,7 +5078,7 @@ private struct SavedVoiceTextKey: Hashable {
       acknowledged = latest
     }
     return await editPendingRecord(record, text: record.text, removingImages: [],
-      acknowledged: acknowledged, transcriptText: text)
+      acknowledged: acknowledged, requestID: requestID, transcriptText: text)
   }
   func setPassword(_ password: String) async -> Bool {
     guard let client else { return false }
@@ -5798,12 +5799,28 @@ private struct SavedVoiceTextKey: Hashable {
       }
     }
   }
+  private func persistEditorAcceptance(_ id: String, field: RecordEditDraft.Field, requestID: UUID) async throws {
+    guard let owner = identity else { throw CancellationError() }
+    let key = RecordEditDraft.Slot(owner: owner, recordID: id, field: field).key
+    guard openEditors[key] != nil else { try await persist(); return }
+    let stamp = generation, previous = state?.acceptedEditorDrafts?[key]
+    if state?.acceptedEditorDrafts == nil { state?.acceptedEditorDrafts = [:] }
+    state?.acceptedEditorDrafts?[key] = requestID
+    do { try await persist() }
+    catch {
+      if generation == stamp, state?.acceptedEditorDrafts?[key] == requestID {
+        state?.acceptedEditorDrafts?[key] = previous
+      }
+      throw error
+    }
+  }
   // Draft writes are serialized by the same disk actor as account erasure.
   // Replacing a keystroke cancels the older delayed write. Signing out drains
   // the last accepted snapshot, but invalidates all future editor callbacks.
   private func enqueueEditorWrite(_ draft: RecordEditDraft?, slot: RecordEditDraft.Slot,
     retiring: [ChatMediaDraft], immediate: Bool) -> Task<Bool, Never> {
     let key = slot.key, ticket = UUID(), stamp = generation
+    let accepted = state?.acceptedEditorDrafts?[key]
     let prior = editorWrites[key]
     prior?.task.cancel()
     let media = (prior?.retiring ?? []) + retiring
@@ -5815,6 +5832,10 @@ private struct SavedVoiceTextKey: Hashable {
         if !immediate { try await Task.sleep(for: .milliseconds(180)) }
         try Task.checkCancellation()
         try await cache.writeEditorDraft(draft, in: slot)
+        if let self, self.generation == stamp, self.editorWrites[key]?.ticket == ticket,
+          let accepted, self.state?.acceptedEditorDrafts?[key] == accepted, draft?.operation != accepted {
+          self.state?.acceptedEditorDrafts?[key] = nil
+        }
         if !media.isEmpty {
           let keep = Set((draft?.additions ?? []).map(\.id))
           let retired = media.filter { $0.owner == slot.owner && !keep.contains($0.id) }
@@ -5848,7 +5869,7 @@ private struct SavedVoiceTextKey: Hashable {
     else { throw CancellationError() }
     // An acknowledged local save may have been interrupted immediately before
     // retiring the checkpoint. Never offer it again as an additional edit.
-    if let saved, pending.contains(where: {
+    if let saved, state?.acceptedEditorDrafts?[key] == saved.operation || pending.contains(where: {
       $0.recordID == slot.recordID && $0.textRevisions?.contains(where: { $0.id == saved.operation }) == true
     }) {
       _ = enqueueEditorWrite(nil, slot: slot, retiring: [], immediate: true)

@@ -1618,7 +1618,10 @@ struct LiveRecordEditor: View {
             .frame(width: 78, height: 60)
             .accessibilityIdentifier("record-edit-photo-" + photo.id)
             .overlay(alignment: .topTrailing) {
-              RecordAttachmentRemove(label: language.text(.iosRemovePhotoNumber).replacingOccurrences(of: "{number}", with: String(index + 1))) { removedPhotos.insert(photo.id) }
+              RecordAttachmentRemove(label: language.text(.iosRemovePhotoNumber).replacingOccurrences(of: "{number}", with: String(index + 1))) {
+                removedPhotos.insert(photo.id)
+                checkpoint(immediate: true)
+              }
                 .disabled(saving || importing)
             }
         }
@@ -1637,6 +1640,7 @@ struct LiveRecordEditor: View {
           }.overlay(alignment: .topTrailing) {
             RecordAttachmentRemove(label: language.text(.iosRemoveNamed).replacingOccurrences(of: "{name}", with: media.filename)) {
               addedMedia.removeAll { $0.id == media.id }
+              checkpoint(retiring: [media], immediate: true)
             }.disabled(saving || importing)
           }
         }
@@ -1732,6 +1736,7 @@ struct LiveRecordEditor: View {
       throw ChatMediaError.unsupported
     }
     addedMedia.append(media)
+    checkpoint(immediate: true)
   }
 
   private func showComparison() {
@@ -1739,7 +1744,11 @@ struct LiveRecordEditor: View {
     guard let final = editorControl.finishInput(fallback: draft) else {
       failure = language.text(.iosChangesNotSaved); return
     }
-    if !draft.utf8.elementsEqual(final.utf8) { draft = final; requestID = UUID() }
+    if !draft.utf8.elementsEqual(final.utf8) { draft = final; checkpoint(immediate: true) }
+    presentComparison()
+  }
+
+  private func presentComparison() {
     focused = false
     let snapshot = store.noteEditComparison(base)
     review = snapshot; latest = nil; proposal = nil; showingBase = false
@@ -1776,10 +1785,10 @@ struct LiveRecordEditor: View {
     Task {
       let saved: Bool
       if copy {
-        saved = await store.keepDraftAsSeparateNote(base, text: draft, sessionID: editorSession)
+        saved = await store.keepDraftAsSeparateNote(base, text: draft, sessionID: editorSession, requestID: requestID)
       } else if let latest {
         saved = await store.rebasePendingText(base, after: latest, text: draft,
-          removingImages: removedPhotos, addingMedia: addedMedia, sessionID: editorSession)
+          removingImages: removedPhotos, addingMedia: addedMedia, sessionID: editorSession, requestID: requestID)
       } else { saved = false }
       saving = false
       comparing = false
@@ -1894,6 +1903,7 @@ struct LiveRecordEditor: View {
             photo.isImage && selected.contains { $0.id == photo.id || (base.version == 0 && $0.representsSameUpload(as: photo)) }
           }.map(\.id))
           base = latest; failure = nil; comparing = false
+          checkpoint(immediate: true)
         }.buttonStyle(.borderedProminent)
       }
     }
@@ -1922,6 +1932,7 @@ struct LiveRecordEditor: View {
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
             Button(language.text(.libraryBack)) { comparing = false }.disabled(saving)
+              .accessibilityIdentifier("record-review-back")
           }
         }
     }.tint(liveGreen).interactiveDismissDisabled(saving)
@@ -1962,10 +1973,10 @@ struct LiveRecordEditor: View {
                 failure = language.text(.iosChangesNotSaved)
                 return
               }
-              if !draft.utf8.elementsEqual(final.utf8) { draft = final; requestID = UUID() }
+              if !draft.utf8.elementsEqual(final.utf8) { draft = final; checkpoint(immediate: true) }
               guard changed, OriginalText.canSaveEdit(final,
                 hasSavedAttachment: !attachments.isEmpty || !addedMedia.isEmpty) else { return }
-              if store.pendingTextEditNeedsComparison(base) { showComparison(); return }
+              if store.pendingTextEditNeedsComparison(base) { presentComparison(); return }
               let operation = requestID
               saving = true; failure = nil
               Task {
@@ -2022,12 +2033,6 @@ struct LiveRecordEditor: View {
           else { return }
           base = next; draft = next.text
         }
-        .onChange(of: removedPhotos) { checkpoint(immediate: true) }
-        .onChange(of: addedMedia) { old, new in
-          let kept = Set(new.map(\.id))
-          checkpoint(retiring: old.filter { !kept.contains($0.id) }, immediate: true)
-        }
-        .onChange(of: base.version) { checkpoint() }
         .onChange(of: store.connectionOwnerEpoch) {
           importTask?.cancel()
           dismiss()
@@ -2038,7 +2043,9 @@ struct LiveRecordEditor: View {
           guard ready, isCurrent, !comparing, !closing, !Task.isCancelled else { return }
           tagCatalog = store.writingTagCatalog
           if store.pendingTextEditNeedsComparison(base) {
-            showComparison()
+            // UIKit can still display the pre-restoration text until the
+            // next update. Compare the recovered model without reading it back.
+            presentComparison()
             return
           }
           // Focus requested while the sheet is still being presented is dropped,

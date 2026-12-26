@@ -197,6 +197,16 @@ def prepare(root, revision, phase, *, product04=False):
         }.accessibilityIdentifier("qa-recent")
       } else if allowed, !recent.isEmpty {""", 1)
         if name == 'LiveSheets.swift':
+            # A durable checkpoint, not a fixed delay, permits interruption.
+            text = text.replace('let success = await write.value\n      if isCurrent, !closing, ticket == requestID, !write.isCancelled { checkpointFailed = !success }',
+                '''let success = await write.value
+      if isCurrent, !closing, ticket == requestID, !write.isCancelled {
+        checkpointFailed = !success
+        if success, let value {
+          QAMetrics.mark("record-editor-checkpoint", ["id": value.slot.recordID, "bytes": value.text.utf8.count,
+            "additions": value.additions.count])
+        }
+      }''', 1)
             # Feed the generated photo to the same staging path as Files/Photos.
             text = text.replace('if startWithPhotos {\n', """let fixture = ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"]
           ?? (QAMetrics.product04PhotoImport ? "synthetic" : nil)
@@ -527,6 +537,7 @@ def run(args):
         'testOfflineEditWhileCommittedReplyIsMissing',
         'testOfflineCorrectAttachedVoiceWithoutChangingCaption',
         'testOfflineCityWalkRestoresVoicePhotosAndEditsTogether',
+        'testOfflineInterruptedComparisonRecoversUnsavedWordsAndPhoto',
         'testNoteCalendar', 'testNoteViewOptions', 'testProduct22CitationsReturnToSameReadingPosition',
         'testProduct23MainReferenceUsesGrantedTodayAndSpaceContext',
         'testProduct24ReviewsEditsAndSavesOneNote',

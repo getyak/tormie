@@ -2484,6 +2484,53 @@ import XCTest
     XCTAssertEqual(after["versions"] as? [String], ["SYNTHETIC A", "SYNTHETIC C", "SYNTHETIC B"])
   }
 
+  func testOfflineInterruptedComparisonRecoversUnsavedWordsAndPhoto() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("edit-probe", ["id": id, "action": "compare"])
+    launch(reduced: true, requireFirstFixture: false, editPhoto: true)
+    let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 12))
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["offline": false]) }
+    editWhileDisconnected(id, from: "SYNTHETIC A", to: "SYNTHETIC B")
+    control("edit-probe", ["id": id, "action": "peer"])
+    control("capture-gate", ["offline": false])
+    let compare = app.buttons["record-review-edits"].firstMatch
+    XCTAssertTrue(compare.waitForExistence(timeout: 30))
+    let back = app.buttons["record-review-back"]
+    let editor = app.textViews["record-edit-draft"]
+    tapAndWait(compare, for: back)
+    tapAndWait(back, for: editor)
+    tapAndWait(app.buttons["record-insert-image"], for: app.buttons["Remove synthetic-portrait.png"])
+    editor.press(forDuration: 0.05)
+    let final = "SYNTHETIC bridge"
+    editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "SYNTHETIC B".count) + final)
+    XCTAssertEqual(editor.value as? String, final)
+    let saved = NSPredicate { _, _ in
+      (try? self.currentRunEvents())?.contains {
+        $0["event"] as? String == "record-editor-checkpoint" && $0["id"] as? String == id &&
+          $0["bytes"] as? Int == final.utf8.count && $0["additions"] as? Int == 1
+      } == true
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: saved, object: nil)], timeout: 8)
+    app.terminate()
+    launch(reduced: true, requireFirstFixture: false)
+    XCTAssertTrue(compare.waitForExistence(timeout: 10))
+    tapAndWait(compare, for: back)
+    XCTAssertEqual(app.staticTexts["record-review-local"].firstMatch.label, final)
+    XCTAssertEqual(app.staticTexts["record-review-latest"].firstMatch.label, "SYNTHETIC C")
+    snapshot("reopened-conflict-checkpoint")
+    tapAndWait(back, for: editor)
+    XCTAssertEqual(editor.value as? String, final)
+    XCTAssertTrue(app.buttons["Remove synthetic-portrait.png"].exists)
+    XCTAssertTrue(app.descendants(matching: .any)["record-edit-recovered"].firstMatch.exists)
+    snapshot("reopened-editor-checkpoint")
+    let untouched = try await serviceRecord(id)
+    XCTAssertEqual(untouched["text"] as? String, "SYNTHETIC C")
+    XCTAssertEqual(untouched["version"] as? Int, 2)
+    XCTAssertTrue((untouched["assets"] as? [[String: Any]] ?? []).isEmpty)
+  }
+
   private func editWhileDisconnected(_ id: String, from: String, to: String, addPhoto: Bool = false) {
     let editor = app.textViews["record-edit-draft"]
     let local = app.descendants(matching: .any)["pending-record-" + id].firstMatch

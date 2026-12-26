@@ -118,7 +118,17 @@ extension WorkspaceDisk {
       let expired = open(origin)
       try await expired.activate(ServiceSession(user: owner, accessToken: "synthetic-queue-expired"))
       expired.syncing = true // Keep both changes local until the first reconnect.
-      check(await expired.edit(record: before, text: "Synthetic owner edit"), "An offline owner edit is durable before reauthentication")
+      let interrupted = RecordEditDraft.Slot(owner: identity, recordID: before.id, field: .body)
+      let editor = UUID(), savedOperation = UUID()
+      _ = try await expired.openEditorDraft(in: interrupted, editor: editor, sessionID: expired.writingSessionID)
+      let checkpoint = RecordEditDraft(slot: interrupted, base: before, text: "Synthetic owner edit", operation: savedOperation)
+      let writing = expired.checkpointEditorDraft(checkpoint, in: interrupted,
+        editor: editor, sessionID: expired.writingSessionID, immediate: true)
+      check(await writing?.value == true, "E-08 the draft file is durable before committing the edit")
+      check(await expired.edit(record: before, text: "Synthetic owner edit", requestID: savedOperation),
+        "An offline owner edit is durable before reauthentication")
+      // Intentionally skip editor dismissal. The first open after saving
+      // will happen after reauthentication and successful delivery.
       let input = root.appendingPathComponent("synthetic.m4a"), audioID = UUID()
       let original = Data("Synthetic owner audio, preserved before session expiry.".utf8)
       try original.write(to: input)
@@ -161,6 +171,8 @@ extension WorkspaceDisk {
       check(fresh.pending.isEmpty && fresh.records.contains { $0.id == before.id && $0.version == 2 }
         && fresh.records.contains { $0.id == audioID.uuidString.lowercased() && $0.assets?.count == 1 },
         "Opening new disk actors recovers both receipts without outstanding work")
+      let resumed = try await fresh.openEditorDraft(in: interrupted, editor: UUID(), sessionID: fresh.writingSessionID)
+      check(resumed == nil, "E-08 an accepted edit cannot return as an unsaved draft after the queue drains")
       await fresh.flush()
       let counts: QueueCounts = try await fixture.request("__test__/queue")
       check(counts.rejected > 0 && counts.wrongOwner == 0 && counts.edits == 1 && counts.uploads == 1 && counts.creates == 1,
