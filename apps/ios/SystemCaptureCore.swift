@@ -301,6 +301,18 @@ struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
     }
     return true
   }
+  // A pre-checkpoint Watch uploader could consume a captioned request before
+  // recording .staged. A replay with no caption can recognize the existing
+  // record by the Watch capture and the complete original, never by ID alone.
+  func matchesEarlierWatchDelivery(id: String, kind: String, source: String?, channel: String?,
+    assets: [(sha256: String?, size: Int?, owner: String?)]) -> Bool {
+    guard self.channel == "watch", text.isEmpty, voice == nil, UUID(uuidString: id) == self.id,
+      kind == "audio", source == "watchos", channel == "watch",
+      files.count == 1, let file = files.first, file.mime == "audio/mp4",
+      assets.count == 1, let asset = assets.first, asset.sha256 == file.sha256,
+      asset.size == file.size else { return false }
+    return asset.owner == nil || asset.owner.flatMap(UUID.init(uuidString:)) == account.userID
+  }
   func validateCheckpoint() throws {
     let ids = Set(files.map(\.id))
     guard ids.count == files.count, Set(uploadedAssets.keys).isSubset(of: ids) else { throw SystemCaptureError.damaged }
@@ -450,7 +462,8 @@ struct SystemCaptureJournal: Sendable {
   func stage(id: UUID = UUID(), context: SystemCaptureContext, text: String,
     suppliedText: String? = nil, sourceURLs: [String] = [], channel: String = "shortcut",
     files: [SystemCaptureFileInput] = [], capturedAt: Date = Date(), timezone: String = TimeZone.current.identifier,
-    voice: SystemVoiceCapture? = nil, recoveringVoice: Bool = false) throws -> SystemCaptureReceipt {
+    voice: SystemVoiceCapture? = nil, recoveringVoice: Bool = false,
+    expectedWatchAudio: (bytes: Int, sha256: String)? = nil) throws -> SystemCaptureReceipt {
     guard text.utf8.count <= 256_000, (suppliedText?.utf8.count ?? 0) <= 256_000,
       files.count <= 20, sourceURLs.count <= 20 else { throw SystemCaptureError.tooLarge }
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty else { throw SystemCaptureError.empty }
@@ -496,6 +509,10 @@ struct SystemCaptureJournal: Sendable {
         total += size; guard total <= Self.maximumBytes else { throw SystemCaptureError.tooLarge }
         let fingerprint = try hash(input.url)
         guard fingerprint.size == size else { throw SystemCaptureError.damaged }
+        if let expectedWatchAudio {
+          guard channel == "watch", files.count == 1, fingerprint.size == expectedWatchAudio.bytes,
+            fingerprint.sha == expectedWatchAudio.sha256 else { throw SystemCaptureError.damaged }
+        }
         let file = SystemCaptureFile(filename: String(input.filename.prefix(200)), mime: input.mime, size: size, sha256: fingerprint.sha)
         let copy = temporary.appendingPathComponent(file.id.uuidString.lowercased())
         try Self.copyOriginal(input.url, to: copy, maximumBytes: Self.maximumBytes)

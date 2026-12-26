@@ -137,10 +137,11 @@ import WatchConnectivity
           }
           let voice = final.map { SystemVoiceCapture(duration: measured, onDeviceText: $0, transcribe: false, streamFinal: true) }
           let receiver = inbox
-          try await Task.detached(priority: .utility) {
-            try receiver.stageForDelivery(id: item.id, context: expected, journal: journal, voice: voice)
+          let staged = try await Task.detached(priority: .utility) {
+            try receiver.stageIfReadable(id: item.id, context: expected, journal: journal, voice: voice)
           }.value
           guard accepts(expected) else { return }
+          guard staged else { needsRecovery = true; continue }
           if completedCaption?.capture.id == item.id { completedCaption = nil }
           sendReceipt(item, context: expected)
         }
@@ -154,12 +155,16 @@ import WatchConnectivity
         if item.phase == .synced && [.off, .ready, .failed].contains(item.textPhase) { sendReceipt(item, context: expected); continue }
         let record: ServiceRecord
         do { record = try await client.record(item.id.uuidString.lowercased()).record }
-        catch let failure as ServiceRequestError where failure.status == 404 {
+        catch let failure as ServiceRequestError where failure.status == 404 || failure.recordReadUnavailable {
           awaitingReceipt = true; continue
         }
         guard accepts(expected) else { return }
         guard record.id == item.id.uuidString.lowercased(), record.kind == "audio",
-          record.assets?.contains(where: { $0.sha256 == item.capture.sha256 && $0.sizeBytes == item.capture.bytes }) == true else { needsRecovery = true; continue }
+          record.meta?.source == "watchos", record.meta?.systemCapture?.channel == "watch",
+          record.assets?.count == 1, let original = record.assets?.first,
+          original.sha256 == item.capture.sha256, original.sizeBytes == item.capture.bytes,
+          original.userID == nil || original.userID.flatMap(UUID.init(uuidString:)) == expected.account.userID
+        else { needsRecovery = true; continue }
         try inbox.markSynced(id: item.id, context: expected, version: record.version)
         sendReceipt(item, context: expected)
         guard item.capture.liveText, !item.capture.wasRecovered else { continue }

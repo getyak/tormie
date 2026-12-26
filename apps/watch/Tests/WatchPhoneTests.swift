@@ -30,6 +30,50 @@ import Foundation
     check(WatchPhoneConnectionState(supported: true, activated: true, paired: true, installed: true, signedIn: true, reachable: false) == .offline)
     check(WatchPhoneConnectionState(supported: true, activated: true, paired: true, installed: true, signedIn: true, reachable: true) == .ready)
     let binding = try phone.approve(context: context, liveTextAllowed: true)
+    do {
+      let isolated = WatchPhoneStore(root: root.appendingPathComponent("other-phone"))
+      let queue = SystemCaptureJournal(root: root.appendingPathComponent("other-outbox"))
+      let epoch = try queue.activate(account)
+      let testWatch = WatchJournal(root: root.appendingPathComponent("other-watch"))
+      try testWatch.activate(isolated.approve(context: epoch, liveTextAllowed: false))
+      func receive(_ value: UInt8) throws -> WatchPhoneOriginal {
+        let original = try testWatch.begin(liveText: false)
+        let audio = testWatch.audioURL(original)
+        try Data(repeating: value, count: 32).write(to: audio)
+        let finished = try testWatch.finish(id: original.id, duration: 1)
+        return try isolated.receive(file: audio, envelope: WatchAudioEnvelope(capture: finished),
+          context: epoch, isCurrent: { true })
+      }
+      let a = try receive(1), b = try receive(2), c = try receive(3)
+      let receipt = try queue.stage(id: a.id, context: epoch, text: "", channel: "watch",
+        files: [.init(url: isolated.audioURL(a), filename: "a.m4a", mime: "audio/mp4")])
+      let manifest = queue.root.appendingPathComponent(account.key)
+        .appendingPathComponent(a.id.uuidString.lowercased()).appendingPathComponent("receipt.json")
+      try Data("broken".utf8).write(to: manifest)
+      try Data(repeating: 4, count: 32).write(to: isolated.audioURL(b))
+      let results = try [a, b, c].map {
+        try isolated.stageIfReadable(id: $0.id, context: epoch, journal: queue, voice: nil)
+      }
+      check(results == [false, false, true])
+      let scan = try queue.inspectPending(account: account)
+      check(scan.unreadable == 1 && scan.receipts.map(\.id) == [c.id])
+      check(try isolated.receipt(id: c.id, context: epoch).scope == .phone)
+      rejects { _ = try isolated.receipt(id: a.id, context: epoch) }
+      rejects { _ = try isolated.receipt(id: b.id, context: epoch) }
+      rejects { _ = try isolated.stageIfReadable(id: a.id, context: context, journal: queue, voice: nil) }
+      func recognizes(_ id: UUID, _ hash: String, _ bytes: Int, _ owner: UUID, _ source: String) -> Bool {
+        receipt.matchesEarlierWatchDelivery(id: id.uuidString, kind: "audio", source: source, channel: "watch",
+          assets: [(hash, bytes, owner.uuidString)])
+      }
+      let sha = a.capture.sha256
+      check(recognizes(a.id, sha, 32, account.userID, "watchos"))
+      check(!recognizes(a.id, sha, 32, UUID(), "watchos"))
+      check(!recognizes(a.id, sha, 32, account.userID, "ios"))
+      check(!recognizes(b.id, sha, 32, account.userID, "watchos"))
+      check(!recognizes(a.id, b.capture.sha256, 32, account.userID, "watchos"))
+      check(!recognizes(a.id, sha, 31, account.userID, "watchos"))
+      print("X-01 damage stays isolated. X-02 legacy delivery needs the same Watch original and account.")
+    }
     check(try phone.binding(context: context)?.id == binding.id)
     check(try phone.approve(context: context, liveTextAllowed: true).id == binding.id)
     try watch.activate(binding)

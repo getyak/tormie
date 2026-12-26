@@ -257,13 +257,29 @@ import UIKit
         guard accepts(expected), !Task.isCancelled else { return }
         let input = QueuedCapture(id: receipt.id, text: receipt.text, createdAt: ISO8601DateFormatter().string(from: receipt.createdAt))
         let response: RecordResponse
+        var recoveredWatchReceipt = false
         do {
           response = try await client.create(input, frozenBody: receipt.frozenBody)
+        } catch let failure as ServiceRequestError where receipt.channel == "watch" &&
+          failure.status == 409 && failure.code == "idempotency_mismatch" {
+          guard accepts(expected), !Task.isCancelled else { return }
+          do {
+            response = try await client.record(receipt.id.uuidString.lowercased())
+          } catch let read as ServiceRequestError where read.recordReadUnavailable {
+            throw SystemCaptureError.damaged
+          }
+          guard accepts(expected), !Task.isCancelled else { return }
+          let earlier = response.record
+          guard receipt.matchesEarlierWatchDelivery(id: earlier.id, kind: earlier.kind,
+            source: earlier.meta?.source, channel: earlier.meta?.systemCapture?.channel,
+            assets: (earlier.assets ?? []).map { ($0.sha256, $0.sizeBytes, $0.userID) })
+          else { throw SystemCaptureError.damaged }
+          recoveredWatchReceipt = true
         } catch let failure as ServiceRequestError where !receipt.files.isEmpty && failure.rejectedOriginal {
           throw SystemCaptureError.damaged
         }
         guard accepts(expected), !Task.isCancelled else { return }
-        guard receipt.matchesDelivery(id: response.record.id, text: response.record.text,
+        guard recoveredWatchReceipt || receipt.matchesDelivery(id: response.record.id, text: response.record.text,
           assets: (response.record.assets ?? []).map { ($0.id, $0.sha256, $0.sizeBytes, $0.userID) })
         else { throw SystemCaptureError.damaged }
         try await store.acceptSystemRecord(response.record, owner: owner,

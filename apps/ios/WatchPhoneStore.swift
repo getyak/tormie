@@ -328,6 +328,21 @@ struct WatchPhoneStore: Sendable {
     try update(&item); try write(item, to: manifestURL(id))
     }
   }
+  // An invalid item can wait for recovery. Session, lock and shared I/O
+  // failures, including a protected device, must still stop the batch.
+  func stageIfReadable(id: UUID, context: SystemCaptureContext, journal: SystemCaptureJournal,
+    voice: SystemVoiceCapture?) throws -> Bool {
+    do {
+      try stageForDelivery(id: id, context: context, journal: journal, voice: voice)
+      return true
+    } catch SystemCaptureError.damaged, SystemCaptureError.conflict,
+      SystemCaptureError.unsupported, SystemCaptureError.tooLarge,
+      WatchCaptureError.damaged, WatchCaptureError.conflict, is DecodingError {
+      return false
+    } catch let error as CocoaError where [.fileReadNoSuchFile, .fileNoSuchFile].contains(error.code) {
+      return false
+    }
+  }
   // Either the receiver or the shared uploader may resume first. Recover the
   // exact durable receipt, including any live caption lost during restart.
   func stageForDelivery(id: UUID, context: SystemCaptureContext, journal: SystemCaptureJournal,
@@ -344,7 +359,8 @@ struct WatchPhoneStore: Sendable {
       }
       let receipt = try journal.stage(id: id, context: context, text: voice?.onDeviceText ?? "", channel: "watch",
         files: [.init(url: audioURL(item), filename: id.uuidString.lowercased() + ".m4a", mime: "audio/mp4")],
-        capturedAt: item.capture.createdAt, timezone: item.capture.timezone, voice: voice)
+        capturedAt: item.capture.createdAt, timezone: item.capture.timezone, voice: voice,
+        expectedWatchAudio: (item.capture.bytes, item.capture.sha256))
       try confirmStaging(receipt, context: context)
     }
   }
