@@ -61,7 +61,7 @@ import Foundation
       rejects { _ = try isolated.receipt(id: a.id, context: epoch) }
       rejects { _ = try isolated.receipt(id: b.id, context: epoch) }
       rejects { _ = try isolated.stageIfReadable(id: a.id, context: context, journal: queue, voice: nil) }
-      func recognizes(_ id: UUID, _ hash: String, _ bytes: Int, _ owner: UUID, _ source: String) -> Bool {
+      func recognizes(_ id: UUID, _ hash: String?, _ bytes: Int, _ owner: UUID, _ source: String) -> Bool {
         receipt.matchesEarlierWatchDelivery(id: id.uuidString, kind: "audio", source: source, channel: "watch",
           assets: [(hash, bytes, owner.uuidString)])
       }

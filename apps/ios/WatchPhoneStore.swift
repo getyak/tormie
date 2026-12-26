@@ -353,6 +353,7 @@ struct WatchPhoneStore: Sendable {
       let item = try original(id)
       guard item.capture.binding.account == context.account else { throw WatchCaptureError.connect }
       guard item.phase == .received else { return }
+      guard let digest = item.capture.sha256 else { throw WatchCaptureError.damaged }
       if let existing = try journal.watchReceipt(id: id, context: context) {
         try confirmStaging(existing, context: context)
         return
@@ -360,7 +361,7 @@ struct WatchPhoneStore: Sendable {
       let receipt = try journal.stage(id: id, context: context, text: voice?.onDeviceText ?? "", channel: "watch",
         files: [.init(url: audioURL(item), filename: id.uuidString.lowercased() + ".m4a", mime: "audio/mp4")],
         capturedAt: item.capture.createdAt, timezone: item.capture.timezone, voice: voice,
-        expectedWatchAudio: (item.capture.bytes, item.capture.sha256))
+        expectedWatchAudio: (item.capture.bytes, digest))
       try confirmStaging(receipt, context: context)
     }
   }
