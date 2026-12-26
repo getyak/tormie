@@ -1228,7 +1228,7 @@ extension WorkspaceDisk {
           check(await queue.saveRecord(), "V-09 writing between recordings needs no network")
         }
       }
-      let original = queue.pending
+      var original = queue.pending
       let keys = original.compactMap { $0.localMedia?.id.uuidString.lowercased() }
       let text = original.first { $0.text == words }!
       await Task.yield()
@@ -1240,22 +1240,38 @@ extension WorkspaceDisk {
         return queue.syncDeliveryIssue != nil && queue.canRetryCapture(text) &&
           attempted.filter { keys.contains($0) } == Array(keys.prefix(1))
       }, "V-09 the failed text lane settles while the first recording is still uploading")
+      let nextWords = "Synthetic second short note"
+      queue.recordDraft = nextWords
+      check(await queue.saveRecord(), "V-09 another note commits while the text lane awaits reconnection")
+      original = queue.pending
+      let following = original.first { $0.text == nextWords }!
       _ = try await control("reconnect-text")
       queue.networkPathChanged(available: true, epoch: UUID())
       await queue.flush()
       check(queue.records.isEmpty, "V-09 unrelated wake-ups cannot replay a failed note")
       queue.networkPathChanged(available: true, epoch: epoch)
       queue.networkPathChanged(available: true, epoch: epoch)
-      check(try await eventually { queue.records.first?.id == text.recordID && queue.pending.map(\.id) == [firstID, lastID] },
+      check(try await eventually {
+        let attempts = try await control("status")["attempts"] as! [String]
+        return attempts.contains(nextWords) && queue.records.first?.id == text.recordID &&
+          queue.pending.map(\.id) == [firstID, lastID, following.id]
+      },
         "V-09 reconnection delivers short text while both recordings remain pending")
+      queue.networkPathChanged(available: false, epoch: epoch)
+      queue.networkPathChanged(available: true, epoch: epoch)
+      _ = try await control("release-next-note")
+      check(try await eventually {
+        queue.records.contains { $0.id == following.recordID } && queue.pending.map(\.id) == [firstID, lastID]
+      }, "V-09 the second note owns its own recovery event even within the same drain")
       _ = try await control("release-long-upload")
       await draining.value
       check(try await eventually { !queue.syncing && queue.pending.isEmpty }, "V-09 the audio queue finishes without a manual retry")
       let receipts = try await control("status")
       check((receipts["upload_keys"] as! [String]).filter { keys.contains($0) } == keys &&
-        (receipts["attempts"] as! [String]).filter { $0 == words }.count == 2,
+        (receipts["attempts"] as! [String]).filter { $0 == words }.count == 2 &&
+        (receipts["attempts"] as! [String]).filter { $0 == nextWords }.count == 2,
         "V-09 no duplicate uploads or retries after a repeated path event")
-      check(queue.records.count == 3 && queue.syncDeliveryIssue == nil && original.allSatisfy { item in
+      check(queue.records.count == 4 && queue.syncDeliveryIssue == nil && original.allSatisfy { item in
         queue.records.contains { $0.id == item.recordID && $0.capturedAt == item.createdAt }
       }, "V-09 each original retains its capture time and recovery clears the obsolete error")
       queue.pause()

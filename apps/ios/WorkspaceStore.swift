@@ -3386,18 +3386,21 @@ private struct SavedVoiceTextKey: Hashable {
     } ?? []
   }
 
+  private struct DeliveryAttempt {
+    let id: UUID
+    let path: UUID
+  }
   private func drainLane(_ lane: DeliveryLane, client: ServiceClient, owner: WorkspaceIdentity,
     generation stamp: UUID, released: inout [DeliveryPass.Work]) async {
-    var resumed = false
+    var resumed: Set<UUID> = []
     while generation == stamp, hasCurrentConversationOwner(owner), deliveryPass?.stopped == false, !Task.isCancelled {
-      let path = pathRecovery
-      let head = recoveryHead(lane)
+      var attempt: DeliveryAttempt?
       do {
         switch lane {
         case .primary, .conversation:
           await flushChatRoute(lane, client: client, owner: owner, generation: stamp)
         case .voice:
-          try await flushVoiceAdmissions(client: client, generation: stamp)
+          try await flushVoiceAdmissions(client: client, generation: stamp, attempt: &attempt)
           guard stamp == generation, !Task.isCancelled else { return }
           let wasDrained = recoveryHead(.voice) == nil
           await flushVoiceFeedback(client: client, generation: stamp)
@@ -3406,19 +3409,18 @@ private struct SavedVoiceTextKey: Hashable {
         case .feedback:
           await flushRecordFeedback(client: client, generation: stamp)
         case .text, .media:
-          try await flushCaptures(lane, client: client, owner: owner, generation: stamp, released: &released)
+          try await flushCaptures(lane, client: client, owner: owner, generation: stamp, released: &released, attempt: &attempt)
         }
         return
       } catch {
         guard stamp == generation, !Task.isCancelled, !(error is CancellationError) else { return }
         // A path can recover while the old request is still holding its lane.
         // Consume at most one such wake-up, only for the same failed receipt.
-        if !resumed, path != pathRecovery, !syncPaused, availableNetworkPath == true,
-          let head, head == recoveryHead(lane), Self.canResumeAfterReconnect(error) {
-          resumed = true
+        if let attempt, attempt.path != pathRecovery, !syncPaused, availableNetworkPath == true,
+          attempt.id == recoveryHead(lane), Self.canResumeAfterReconnect(error), resumed.insert(attempt.id).inserted {
           continue
         }
-        recordDeliveryIssue(error, lane: lane)
+        recordDeliveryIssue(error, lane: lane, attempted: attempt?.id)
         return
       }
     }
@@ -3440,14 +3442,14 @@ private struct SavedVoiceTextKey: Hashable {
       .cannotConnectToHost, .dnsLookupFailed, .dataNotAllowed].contains(error.code)
   }
 
-  private func recordDeliveryIssue(_ error: Error, lane: DeliveryLane) {
+  private func recordDeliveryIssue(_ error: Error, lane: DeliveryLane, attempted: UUID? = nil) {
     syncDeliveryIssue = friendly(error)
     // An endpoint's 5xx is not evidence that the account lost authority.
     let endpointFailure = (error as? ServiceRequestError).map { $0.status >= 500 } ?? false
     let recoverable = Self.canResumeAfterReconnect(error)
     deliveryPass?.fail(lane, reportIssue: true,
       stopAll: !recoverable && !endpointFailure && Self.isAccountWideDeliveryFailure(error),
-      reconnectHead: recoverable ? recoveryHead(lane) : nil)
+      reconnectHead: recoverable && attempted == recoveryHead(lane) ? attempted : nil)
   }
 
   private func nextCapture(_ lane: DeliveryLane) -> QueuedCapture? {
@@ -3456,13 +3458,14 @@ private struct SavedVoiceTextKey: Hashable {
   }
 
   private func flushCaptures(_ lane: DeliveryLane, client: ServiceClient, owner: WorkspaceIdentity,
-    generation stamp: UUID, released: inout [DeliveryPass.Work]) async throws {
+    generation stamp: UUID, released: inout [DeliveryPass.Work], attempt: inout DeliveryAttempt?) async throws {
     while stamp == generation, hasCurrentConversationOwner(owner), deliveryPass?.stopped == false,
       !Task.isCancelled, var capture = nextCapture(lane) {
       if committingCaptures.contains(capture.id) { break }
       if let deadline = capture.notBefore, Date() < deadline { break }
       if let deadline = capture.retryAfter, Date() < deadline { break }
       let id = capture.id
+      attempt = DeliveryAttempt(id: id, path: pathRecovery)
       deliveryPass?.activeCaptures.insert(id)
       defer {
         if stamp == generation {
@@ -4484,7 +4487,7 @@ private struct SavedVoiceTextKey: Hashable {
     state?.pendingTranscriptions?.append(.init(id: id, recordID: record.id, expectedVersion: record.version,
       assetID: assetID, expectedUpdatedAt: record.updatedAt))
   }
-  private func flushVoiceAdmissions(client: ServiceClient, generation stamp: UUID) async throws {
+  private func flushVoiceAdmissions(client: ServiceClient, generation stamp: UUID, attempt: inout DeliveryAttempt?) async throws {
     guard let owner = state?.identity,
       state?.pendingTranscriptions?.contains(where: { $0.blocked != true }) == true else { return }
     if config == nil { await discoverConfiguration() }
@@ -4504,6 +4507,7 @@ private struct SavedVoiceTextKey: Hashable {
       guard retirement == voiceRetirements[obligation.recordID], state?.pendingTranscriptions?.contains(obligation) == true
       else { continue }
       do {
+        attempt = DeliveryAttempt(id: obligation.id, path: pathRecovery)
         let response = try await client.requestTranscription(recordID: obligation.recordID,
           expectedVersion: obligation.expectedVersion, assetID: obligation.assetID, id: obligation.id,
           expectedUpdatedAt: obligation.expectedUpdatedAt)
