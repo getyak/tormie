@@ -34,7 +34,7 @@ import AVFoundation
   }
   static func writeOfflineVoiceFixture(to target: URL, chatID: UUID? = nil) throws {
     let original = chatID.map { chatVoiceFixture($0.uuidString) }
-      ?? URL(fileURLWithPath: root + "/SYNTHETIC-offline-original.m4a")
+      ?? URL(fileURLWithPath: root + "/SYNTHETIC-offline-original-445.m4a")
     let offset = chatID.map { Double($0.uuid.0) + Double($0.uuid.1) / 256 } ?? 0
     if !FileManager.default.fileExists(atPath: original.path) {
       guard let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
@@ -51,6 +51,12 @@ import AVFoundation
         let file = try AVAudioFile(forWriting: staging, settings: [
           AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: format.sampleRate, AVNumberOfChannelsKey: 1,
         ], commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+        if chatID == nil {
+          // Reproduce a 7:25 offline capture without waiting seven minutes
+          // or allocating a full-duration PCM buffer. Keep chat checks short.
+          for _ in 0..<74 { try file.write(from: buffer) }
+          buffer.frameLength = 16_000
+        }
         try file.write(from: buffer)
       }
       try FileManager.default.moveItem(at: staging, to: original)

@@ -162,7 +162,6 @@ private struct NoteRecordingPlayer: View {
     let file = usePreview ? preview?.file : nil
     ChatAudioPlayer(localURL: file, client: client, asset: pending == nil && !usePreview ? asset : nil,
       owner: owner, durationHint: duration, style: pending == nil ? .note : .standard, showLocalWaveform: usePreview)
-      .id(session)
       .task(id: pending?.localMedia?.id) {
         if !usePreview { preview = nil }
         guard let pending, let store, let session, let media = pending.localMedia,
@@ -171,7 +170,6 @@ private struct NoteRecordingPlayer: View {
           session == store.writingSessionID, store.identity == owner else { return }
         preview = NoteAudioPreview(session: session, recordID: recordID, media: media, file: file)
       }
-      .onChange(of: session) { _, _ in preview = nil }
   }
 }
 
@@ -369,6 +367,7 @@ struct LiveRecordRow: View {
       if let audioAsset {
         NoteRecordingPlayer(store: audioStore, recordID: record.id, pending: pendingRecording, asset: audioAsset,
           duration: record.meta?.audioDurationSeconds, owner: identity, client: client)
+          .id(audioStore?.writingSessionID)
         if localActions == nil {
           let status = VoiceCardStatus(record, state: transcriptionState)
           if status != .none && !(showsFullText && status == .original) {

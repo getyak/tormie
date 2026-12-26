@@ -70,6 +70,36 @@ import Foundation
     }
     let store = makeStore(); store.config = try await store.client!.config()
     let audio = record.assets!.first!
+    do {
+      let session = store.writingSessionID
+      let media = ChatMediaDraft(owner: owner, filename: "Synthetic.wav", fileExtension: "wav",
+        mime: "audio/wav", size: 4096, sha256: String(repeating: "a", count: 64),
+        createdAt: "2026-12-25T23:59:59Z", timezone: "UTC", durationSeconds: 445)
+      let pending = QueuedCapture(text: "", createdAt: media.createdAt, kind: "audio", localMedia: media)
+      let item = pending.localRecord
+      let preview = NoteAudioPreview(session: session, recordID: item.id, media: media, file: root.appendingPathComponent("Synthetic.wav"))
+      var delivered = media.previewAsset
+      delivered.id = UUID().uuidString.lowercased()
+      check(item.meta?.audioDurationSeconds == 445 && pending.hasPendingVoicePlayer,
+        "U-07 pending audio carries its duration across midnight")
+      check(preview.matches(session: session, owner: owner, recordID: item.id, asset: delivered),
+        "T-12 a new asset ID keeps the verified bytes on the same playback timeline")
+      check(!preview.matches(session: UUID(), owner: owner, recordID: item.id, asset: delivered) &&
+        !preview.matches(session: session, owner: nil, recordID: item.id, asset: delivered) &&
+        !preview.matches(session: session, owner: owner, recordID: item.id.uppercased() + "X", asset: delivered),
+        "Q-05 playback cannot move between records or sessions")
+      var wrong = delivered
+      wrong.sha256 = String(repeating: "b", count: 64)
+      check(!preview.matches(session: session, owner: owner, recordID: item.id, asset: wrong),
+        "T-12 an equally sized replacement must not inherit playback")
+      var receipt = item; receipt.version = 1; receipt.assets = [delivered]
+      var newer = record; newer.id = "new"; newer.capturedAt = "2026-12-26T00:01:00Z"
+      let feed = RecordFeedSnapshot(identity: owner, rows: [newer, receipt, record].map(RecordCardItem.init))
+      let before = feed.rows(including: [RecordCardItem(item)], replacingWithLocal: [item.id])
+      check(before.map(\.id) == feed.rows.map(\.id) && before.count == 3 &&
+        before[1].record.version == 0 && feed.rows[1].record.version == 1,
+        "U-08 a simultaneous sync receipt and local copy share the same position and a single ID")
+    }
     var voice = QueuedCapture(text: "Spoken note", createdAt: "2026-12-20T00:00:00Z", kind: "audio",
       asset: audio, transcriptProvider: "doubao", askFeedback: false)
     func reviewIntent(_ value: QueuedCapture) throws -> String? {

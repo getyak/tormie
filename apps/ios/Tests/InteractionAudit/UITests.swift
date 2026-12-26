@@ -1394,9 +1394,10 @@ import XCTest
     launch(requireFirstFixture: false, offlineRecorder: true)
     XCTAssertTrue(pending.waitForExistence(timeout: 8), "The same audio record must reopen without the network")
     assertOfflineVoicePlayback(in: pending)
-    let fixture = URL(fileURLWithPath: root + "/SYNTHETIC-offline-original.m4a")
+    let fixture = URL(fileURLWithPath: root + "/SYNTHETIC-offline-original-445.m4a")
     let seconds = try await AVURLAsset(url: fixture).load(.duration).seconds
     let expectedTotal = Int(seconds.rounded())
+    XCTAssertEqual(expectedTotal, 445)
     let total = pending.staticTexts["voice-duration"].firstMatch
     XCTAssertEqual(total.label, String(format: "%d:%02d", expectedTotal / 60, expectedTotal % 60))
     let seek = pending.descendants(matching: .any)["voice-seek"].firstMatch
@@ -1439,6 +1440,16 @@ import XCTest
     let disconnected = try await sharedVoiceStatus()
     XCTAssertEqual(disconnected["provider"] as? Int, providerBefore)
 
+    // Keep the real player running across both receipts. Moving to the
+    // middle leaves headroom for slow devices after the near-end check.
+    seek.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5)).tap()
+    let middle = NSPredicate { element, _ in
+      guard let raw = (element as? XCUIElement)?.value as? String, let word = raw.split(separator: " ").first,
+        let value = Int(word) else { return false }
+      return value > expectedTotal / 3 && value < expectedTotal * 2 / 3
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: middle, object: seek)], timeout: 6)
+    let atReceipt = try XCTUnwrap((seek.value as? String)?.split(separator: " ").first.flatMap { Int($0) })
     control("shared-voice-gate", ["hold": true])
     control("capture-gate", ["offline": false])
     let synced = app.descendants(matching: .any)["record-card-" + recordID].firstMatch
@@ -1448,13 +1459,25 @@ import XCTest
     let result = XCTWaiter.wait(for: [active], timeout: 20)
     XCTAssertEqual(result, .completed, "The synced card reports actual processing while text is held")
     XCTAssertFalse(pending.exists, "The pending version must leave after acknowledgement")
+    let resumed = synced.descendants(matching: .any)["voice-seek"].firstMatch
+    let playing = synced.buttons["voice-play"].firstMatch
+    XCTAssertTrue(playing.label.hasPrefix("Pause"), "Upload acknowledgement must not pause local playback")
+    let afterUpload = try XCTUnwrap((resumed.value as? String)?.split(separator: " ").first.flatMap { Int($0) })
+    XCTAssertGreaterThanOrEqual(afterUpload, atReceipt, "Upload acknowledgement must not reset the playhead")
     snapshot("voice-offline-synced-processing")
     control("shared-voice-gate", ["hold": false])
     XCTAssertTrue(synced.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 30),
       "The transcription must appear on the same note without a second action")
+    XCTAssertTrue(playing.label.hasPrefix("Pause"), "Recognition must leave the same player running")
+    let advancing = NSPredicate { element, _ in
+      guard let raw = (element as? XCUIElement)?.value as? String, let word = raw.split(separator: " ").first,
+        let value = Int(word) else { return false }
+      return value > afterUpload
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: advancing, object: resumed)], timeout: 5)
     let reconnected = try await sharedVoiceStatus()
     XCTAssertEqual(reconnected["provider"] as? Int, providerBefore + 1)
-    try await assertSyncedVoiceBytes(recordID: recordID, fixtureName: "SYNTHETIC-offline-original.m4a", expectTranscription: true)
+    try await assertSyncedVoiceBytes(recordID: recordID, fixtureName: "SYNTHETIC-offline-original-445.m4a", expectTranscription: true)
     snapshot("voice-offline-capture-transcribed")
   }
 
@@ -5062,7 +5085,7 @@ import XCTest
     // Read the actual shared service independently of the app's local store.
     let after = try await sharedVoiceStatus()
     XCTAssertEqual(after["provider"] as? Int, providerBefore + 1)
-    try await assertSyncedVoiceBytes(recordID: audioID, fixtureName: "SYNTHETIC-offline-original.m4a", expectTranscription: true)
+    try await assertSyncedVoiceBytes(recordID: audioID, fixtureName: "SYNTHETIC-offline-original-445.m4a", expectTranscription: true)
     let original = try await serviceRecord(photoID, version: 1)
     let current = try await serviceRecord(photoID)
     XCTAssertEqual(original["text"] as? String, first)

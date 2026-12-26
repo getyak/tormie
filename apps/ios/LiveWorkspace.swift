@@ -1653,7 +1653,7 @@ struct LiveRecords: View {
           RecordTagScopeHeader(scope: scope)
             .noteCardListRow()
         }
-        if !scope.isActive { PendingRecordSection(store: store, onEdit: onEdit) }
+        if !scope.isActive { PendingRecordSection(store: store) }
         ForEach(rows) { item in
           let pending = item.record.version == 0 && localIDs.contains(item.id)
           let local = pending ? localNotes.first { $0.recordID == item.id } : nil
@@ -1986,7 +1986,6 @@ struct ScreenshotShareSuggestion: ViewModifier {
 
 private struct PendingRecordSection: View {
   @Bindable var store: WorkspaceStore
-  let onEdit: (ServiceRecord) -> Void
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.timeZone) private var timeZone
   var body: some View {
