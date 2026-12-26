@@ -286,6 +286,7 @@ struct ChatLocalImage: View {
 /// Keep the original selectable text intact and expand timings on request.
 private struct RecordingPassagePicker: View {
   let passages: [RecordingPassage]
+  let interactionGeneration: Int
   let position: Double
   let clock: (Double) -> String
   let choose: (Double) -> Void
@@ -337,6 +338,8 @@ private struct RecordingPassagePicker: View {
               + ", " + passage.text)
             .accessibilityAddTraits(active ? .isSelected : [])
             .accessibilityIdentifier("recording-passage-" + String(passage.id))
+            // Expire an in-flight press, retaining expansion and paging.
+            .id(String(passage.id) + "-" + String(interactionGeneration))
         }
         if visible < passages.count {
           Button { visible += 12 } label: {
@@ -501,10 +504,11 @@ struct ChatAudioPlayer: View {
       }
       if let last = passages.last, last.end <= playback.duration,
         localURL != nil || asset != nil {
-        RecordingPassagePicker(passages: passages, position: playback.position, clock: clock) { [seekGeneration] seconds in
+        RecordingPassagePicker(passages: passages, interactionGeneration: seekGeneration,
+          position: playback.position, clock: clock) { [seekGeneration] seconds in
           guard phase == .active, seekGeneration == self.seekGeneration else { return }
           seekAndPlay(seconds)
-        }.id(key + "@sentences-" + String(passageVersion) + "-" + String(seekGeneration))
+        }.id(key + "@sentences-" + String(passageVersion))
       }
       if waveformUnavailable {
         Text(language.text(playback.duration > 0 ? .iosAudioWaveformUnavailable : .iosAudioWaveformUnavailableShort))
