@@ -254,6 +254,9 @@ struct QueuedCaptureRevision: Codable, Equatable, Sendable {
   // An explicit comparison pins the subset still present on that version.
   var comparedRemovedImageIDs: [String]? = nil
   var comparedRemainingAssets: [ServiceAsset]? = nil
+  // Keep the original create unchanged. Each addition has its own local
+  // bytes and upload receipt, even if a later edit removes it again.
+  var appendedMedia: [ChatMediaDraft]? = nil
 }
 struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   static let maximumRecordPhotos = 9
@@ -293,6 +296,8 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
       additionalMedia = newValue.count > 1 ? Array(newValue.dropFirst()) : nil
     }
   }
+  var revisionMedia: [ChatMediaDraft] { (textRevisions ?? []).flatMap { $0.appendedMedia ?? [] } }
+  var retainedMedia: [ChatMediaDraft] { recordOriginals + revisionMedia }
   func canUndo(at now: Date) -> Bool { localMedia != nil && notBefore.map { $0 != .distantFuture && now < $0 } == true }
 }
 struct MediaSubmission: Equatable {

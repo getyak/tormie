@@ -46,6 +46,7 @@ import Foundation
   guard let base=savedPhoto else { throw WorkspaceError.invalidResponse }
   check(await store.edit(record:base,text:"  Revised caption\n",addingMedia:[attached],requestID:key,sessionID:store.writingSessionID),
     "An added original and caption save together")
+  check(try await waitForDelivery(),"The caption and new original reach the same version")
   let revised=store.records.first { $0.id == photoRecord.id }
   check(revised?.text == "  Revised caption\n" && revised?.version == 4 && revised?.assets?.count == 2 && revised?.assets?.first == photo,
     "The revision retains the previous photo and appends the uploaded original")

@@ -1579,7 +1579,7 @@ struct LiveRecordEditor: View {
   private var isCurrent: Bool { owner != nil && store.identity == owner && store.writingSessionID == editorSession }
   private var attachments: [ServiceAsset] { (base.assets ?? []).filter { !removedPhotos.contains($0.id) } }
   private var photos: [ServiceAsset] { attachments.filter(\.isImage) }
-  private var canAppend: Bool { isCurrent && base.version > 0 && store.config?.capabilities.noteAttachmentEdits == true }
+  private var canAppend: Bool { isCurrent && store.config?.capabilities.noteAttachmentEdits == true }
   private var remainingAttachments: Int { max(0, min(20, 100 - attachments.count) - addedMedia.count) }
   private var remainingPhotos: Int {
     max(0, min(remainingAttachments, QueuedCapture.maximumRecordPhotos - photos.count - addedMedia.filter { $0.kind == "image" }.count))
@@ -1717,7 +1717,7 @@ struct LiveRecordEditor: View {
           RecordAttachmentTool(symbol: "paperclip", label: language.text(.iosInsertFile), identifier: "record-attach") {
             focused = false; chooseFile = true
           }.disabled(!canAppend || remainingAttachments == 0)
-          if base.version == 0 {
+          if base.version == 0 && !canAppend {
             Text(language.text(.notesOnThisDevice)).font(.caption).foregroundStyle(.secondary).padding(.leading, 8)
               .accessibilityHint(language.text(.iosMoreAttachmentsAfterSync))
           }
@@ -1774,6 +1774,16 @@ struct LiveRecordEditor: View {
                   Divider()
                   Text(language.text(.agentYourDraft)).font(.headline)
                   Text(draft).textSelection(.enabled)
+                  RecordPhotoGroup(client: store.client, identity: owner, assets: photos,
+                    recordID: base.id)
+                  if !addedMedia.isEmpty {
+                    RecordAttachmentRail {
+                      ForEach(addedMedia) { media in
+                        Label(media.filename, systemImage: media.kind == "image" ? "photo" : "paperclip")
+                          .font(.caption).lineLimit(2).frame(maxWidth: 180)
+                      }
+                    }
+                  }
                   if let words = base.editableTranscript {
                     Text(language.text(.iosCorrectedFromAudio)).font(.caption).foregroundStyle(.secondary)
                     Text(words).textSelection(.enabled)
@@ -1783,10 +1793,10 @@ struct LiveRecordEditor: View {
                       saving = true
                       Task {
                         let saved = await store.rebasePendingText(base, after: latest, text: draft,
-                          removingImages: removedPhotos, sessionID: editorSession)
+                          removingImages: removedPhotos, addingMedia: addedMedia, sessionID: editorSession)
                         saving = false
                         comparing = false
-                        if saved { dismiss() }
+                        if saved { closeEditor() }
                         else { failure = store.error ?? language.text(.iosChangesNotSaved) }
                       }
                     }.buttonStyle(.borderedProminent).disabled(saving || !isCurrent)

@@ -41,9 +41,19 @@ extension QueuedCapture {
   var presentsInRecordFeed: Bool { acknowledgedOriginal != nil || (kind != "audio" && kind != "video") }
   var localRecord: ServiceRecord {
     let originals = recordOriginals.isEmpty ? acknowledgedOriginal?.assets ?? asset.map { [$0] } : recordOriginals.map(\.previewAsset)
-    let reviewed = textRevisions?.last(where: { $0.comparedRemainingAssets != nil })?.comparedRemainingAssets
-    let removed = Set((textRevisions ?? []).flatMap { $0.removedImageIDs ?? [] })
-    let visible = (reviewed ?? originals)?.filter { !$0.isImage || !removed.contains($0.id) }
+    var visible = originals
+    for revision in textRevisions ?? [] {
+      if let compared = revision.comparedRemainingAssets {
+        visible = compared
+        continue
+      }
+      if let removed = revision.removedImageIDs {
+        visible?.removeAll { $0.isImage && removed.contains($0.id) }
+      }
+      if let additions = revision.appendedMedia {
+        visible = (visible ?? []) + additions.map(\.previewAsset)
+      }
+    }
     let body = textRevisions?.last?.text ?? text
     var metadata = acknowledgedOriginal?.meta ?? RecordMetadata(captureContext: captureContext, timezone: timezone)
     if let original = acknowledgedOriginal, original.meta?.transcript?.derived == true {
@@ -54,7 +64,7 @@ extension QueuedCapture {
       if let correction = textRevisions?.last(where: { $0.transcriptText != nil })?.transcriptText {
         metadata.transcript?.text = correction
         metadata.transcript?.edited = true
-      } else if derived, textRevisions?.isEmpty == false {
+      } else if derived, !original.text.utf8.elementsEqual(body.utf8) {
         metadata.transcript?.text = body
         metadata.transcript?.edited = true
       }

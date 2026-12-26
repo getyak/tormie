@@ -256,6 +256,63 @@ extension WorkspaceDisk {
       restored.pause()
     }
 
+    let attachmentCache = WorkspaceCache(root: root.appendingPathComponent("offline-add-media"))
+    let attachmentFiles = ChatMediaStore(root: root.appendingPathComponent("offline-add-media-files"))
+    let addMedia = makeStore("offline-add-media", disk: WorkspaceDisk(cache: attachmentCache), files: attachmentFiles)
+    addMedia.config = ServiceConfig(auth: .init(mode: "email", providers: [:]),
+      capabilities: .init(ai: false, voice: false, sync: true, noteAttachmentEdits: true))
+    addMedia.recordDraft = "Synthetic attachment anchor"
+    check(await addMedia.saveRecord(), "M-03 seed a saved text note")
+    check(try await eventually { addMedia.pending.isEmpty && !addMedia.syncing },
+      "M-03 the text original finishes before staging photos")
+    guard let anchor = addMedia.records.first else { throw WorkspaceError.invalidResponse }
+    var images: [ChatMediaDraft] = []
+    for n in 1...3 {
+      let photo = root.appendingPathComponent("synthetic-revision-\(n).png")
+      try Data([0x89, 0x50, 0x4e, 0x47, UInt8(n)]).write(to: photo)
+      images.append(try await addMedia.stageEditAttachment(photo, mime: "image/png",
+        owner: owner, sessionID: addMedia.writingSessionID))
+    }
+    let operation = UUID()
+    let withImages = "Synthetic caption and three photos"
+    check(await addMedia.edit(record: anchor, text: withImages, addingMedia: images,
+      requestID: operation, sessionID: addMedia.writingSessionID),
+      "M-03 a caption and attached photos commit to one local revision")
+    await addMedia.releaseEditAttachments(images, owner: owner)
+    check(try await eventually { !addMedia.syncing }, "M-07 an interrupted transfer returns control")
+    if let local = addMedia.localNoteCaptures.first?.localRecord {
+      check(local.text == withImages && local.assets?.map(\.id) == images.map { $0.previewAsset.id },
+        "M-03 local previews preserve attachment order and stable identity")
+      for image in images {
+        check((try? await addMedia.recordPhotoBytes(image.previewAsset, owner: owner))?.count == image.size,
+          "M-03 closing the editor keeps each pending original available")
+      }
+      let firstAttempts = try await control("revision-uploads")
+      check(firstAttempts[images[0].previewAsset.id] as? Int == 1 &&
+        firstAttempts[images[1].previewAsset.id] != nil && firstAttempts[images[2].previewAsset.id] == nil,
+        "M-07 the second upload was interrupted after the first receipt")
+      check(await addMedia.edit(record: local, text: "Synthetic caption removing middle",
+        removingImages: [images[1].previewAsset.id]), "M-06 a later revision removes only the middle photo")
+      check(try await eventually { !addMedia.syncing }, "M-06 the revised pending layer remains durable")
+      addMedia.pause(); addMedia.session = nil
+      let restored = makeStore("offline-add-media", disk: WorkspaceDisk(cache: attachmentCache), files: attachmentFiles)
+      restored.config = addMedia.config
+      restored.state = try await WorkspaceDisk(cache: attachmentCache).load(identity: owner)
+      check(restored.localNoteCaptures.first?.localRecord.assets?.map(\.id) == [images[0].previewAsset.id, images[2].previewAsset.id],
+        "M-06 the local removal survives an offline restart")
+      _ = try await control("revision-continue")
+      await restored.flush()
+      let after = try await control("revision-uploads")
+      let result = try await restored.client!.record(anchor.id)
+      check(after[images[0].previewAsset.id] as? Int == 1 && after[images[2].previewAsset.id] as? Int == 1,
+        "M-07 reopen skips the completed upload and resumes the missing originals only")
+      check(restored.pending.isEmpty && result.versions?.count == 3 && result.versions?[1].text == withImages &&
+        result.versions?[1].assets?.compactMap(\.sha256) == images.map(\.sha256) &&
+        result.record.assets?.compactMap(\.sha256) == [images[0].sha256, images[2].sha256],
+        "M-03 M-06 M-07 replay keeps all originals in their versions and removes one by uploaded identity")
+      restored.pause()
+    } else { check(false, "M-03 the pending photo revision must stay in Notes") }
+
     let conflict = makeStore("offline-edit-conflict")
     conflict.syncing = true
     conflict.recordDraft = "Synthetic original for cross-device conflict"

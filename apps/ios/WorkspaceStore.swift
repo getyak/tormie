@@ -3029,7 +3029,7 @@ private struct SavedVoiceTextKey: Hashable {
     do { saved = try await cache.load(identity: owner) } catch { return }
     let messages = (saved?.pendingMessages ?? []) + (saved?.messageDrafts ?? [])
     let captures = (saved?.pending.items ?? []) + (saved?.mediaDrafts ?? [])
-    let retained = Set(messages.flatMap { $0.attachments ?? [] }.map(\.id) + captures.flatMap(\.recordOriginals).map(\.id))
+    let retained = Set(messages.flatMap { $0.attachments ?? [] }.map(\.id) + captures.flatMap(\.retainedMedia).map(\.id))
     for copy in copies where !retained.contains(copy.id) {
       if state?.identity == owner, retainsLocalMedia(copy.id) { continue }
       try? await chatFiles.remove(copy, owner: owner)
@@ -3107,7 +3107,8 @@ private struct SavedVoiceTextKey: Hashable {
   }
 
   private func nextCapture(_ lane: DeliveryLane) -> QueuedCapture? {
-    pending.first { $0.syncBlocked != true && DeliveryLane.capture($0) == lane }
+    pending.first { $0.syncBlocked != true && DeliveryLane.capture($0) == lane
+      && deliveryPass?.activeCaptures.contains($0.id) != true }
   }
 
   private func flushCaptures(_ lane: DeliveryLane, client: ServiceClient, owner: WorkspaceIdentity,
@@ -3117,8 +3118,10 @@ private struct SavedVoiceTextKey: Hashable {
       if committingCaptures.contains(capture.id) { break }
       if let deadline = capture.notBefore, Date() < deadline { break }
       let id = capture.id
+      deliveryPass?.activeCaptures.insert(id)
       defer {
         if stamp == generation {
+          deliveryPass?.activeCaptures.remove(id)
           captureDeliveryStages[id] = nil
           deliveryPass?.awaitingReceipt.remove(id)
         }
@@ -3204,7 +3207,14 @@ private struct SavedVoiceTextKey: Hashable {
         guard stamp == generation else { return }
         guard original.id.lowercased() == capture.id.uuidString.lowercased() else { throw WorkspaceError.invalidResponse }
         guard let completed = try await finishCaptureRevisions(original, for: capture.id,
-          client: client, generation: stamp) else { return }
+          lane: lane, client: client, generation: stamp) else {
+          // An edit added files while a text request was already in flight.
+          // Release the text lane and replay the unchanged receipt on media.
+          guard generation == stamp, lane == .text, !committingCaptures.contains(id),
+            let current = pending.first(where: { $0.id == id }), DeliveryLane.capture(current) == .media else { return }
+          released += startLanes([.media], client: client, owner: owner, generation: stamp)
+          continue
+        }
         let savedRecord = completed.record
         guard stamp == generation, !committingCaptures.contains(capture.id) else { return }
         guard let acknowledgedIndex = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
@@ -3241,6 +3251,10 @@ private struct SavedVoiceTextKey: Hashable {
         if tracksReply { ready.append(.feedback) }
         released += startLanes(ready, client: client, owner: owner, generation: stamp)
         deliveryFailures[capture.id] = nil
+        if !capture.revisionMedia.isEmpty {
+          await releaseUnreferencedCopies(capture.revisionMedia, owner: owner)
+          guard stamp == generation else { return }
+        }
         if let media = capture.localMedia, let owner = state?.identity {
           if let id = media.recordingID { try? AudioDraftStore().confirmLinked(identity: owner, id: id, recordID: savedRecord.id) }
           if let id = media.videoDiaryID { try? await VideoDiaryStore.shared.confirmQueued(id, recordID: savedRecord.id, owner: owner) }
@@ -3340,15 +3354,51 @@ private struct SavedVoiceTextKey: Hashable {
     state?.pending.items[index] = checkpoint
     try await persist()
   }
+  private func uploadRevisionMedia(_ revision: QueuedCaptureRevision, for id: UUID,
+    client: ServiceClient, generation stamp: UUID) async throws -> QueuedCaptureRevision {
+    guard let owner = state?.identity, var additions = revision.appendedMedia else { throw CancellationError() }
+    for (offset, media) in additions.enumerated() {
+      guard media.owner == owner else { throw ChatMediaError.wrongOwner }
+      guard media.asset == nil else { continue }
+      try Task.checkCancellation()
+      guard generation == stamp, hasCurrentConversationOwner(owner) else { throw CancellationError() }
+      captureDeliveryStages[id] = .uploading
+      let data = try await chatFiles.bytes(media, owner: owner)
+      if media.kind == "image" { try await chatFiles.retainRecordPhoto(media, owner: owner) }
+      guard generation == stamp, hasCurrentConversationOwner(owner), !Task.isCancelled else { throw CancellationError() }
+      let receipt = try await client.upload(data: data, filename: media.filename,
+        contentType: media.mime, sha256: media.sha256, id: media.id)
+      guard !receipt.id.isEmpty, receipt.sha256 == media.sha256, receipt.sizeBytes == media.size,
+        receipt.userID.map({ UUID(uuidString: $0) == owner.userID }) ?? true else { throw WorkspaceError.invalidResponse }
+      // An editor may have appended more revisions during the request. Only
+      // checkpoint this one receipt, preserving the current tail verbatim.
+      guard generation == stamp, hasCurrentConversationOwner(owner), !committingCaptures.contains(id),
+        let item = pending.firstIndex(where: { $0.id == id }),
+        let index = pending[item].textRevisions?.firstIndex(where: { $0.id == revision.id }),
+        let current = pending[item].textRevisions?[index].appendedMedia,
+        current.indices.contains(offset), current[offset].id == media.id else { throw CancellationError() }
+      additions[offset].asset = receipt
+      state?.pending.items[item].textRevisions?[index].appendedMedia = additions
+      try await persist()
+    }
+    var ready = revision
+    ready.appendedMedia = additions
+    return ready
+  }
   private func finishCaptureRevisions(_ original: ServiceRecord, for id: UUID,
-    client: ServiceClient, generation stamp: UUID) async throws -> (record: ServiceRecord, lastRevision: UUID?)? {
+    lane: DeliveryLane, client: ServiceClient, generation stamp: UUID) async throws -> (record: ServiceRecord, lastRevision: UUID?)? {
     var latest = original
     var applied = 0
     while generation == stamp, !committingCaptures.contains(id),
       let capture = pending.first(where: { $0.id == id }) {
       let revisions = capture.textRevisions ?? []
       if applied < revisions.count {
-        let revision = revisions[applied]
+        guard DeliveryLane.capture(capture) == lane else { return nil }
+        var revision = revisions[applied]
+        if revision.appendedMedia != nil {
+          revision = try await uploadRevisionMedia(revision, for: id, client: client, generation: stamp)
+          guard generation == stamp, !committingCaptures.contains(id) else { return nil }
+        }
         do {
           captureDeliveryStages[id] = .sending
           let removed = try uploadedImageIDs(for: Set(revision.removedImageIDs ?? []), in: capture)
@@ -3373,7 +3423,7 @@ private struct SavedVoiceTextKey: Hashable {
     return nil
   }
   private func uploadedImageIDs(for selected: Set<String>, in capture: QueuedCapture) throws -> Set<String> {
-    let originals = capture.recordOriginals
+    let originals = capture.retainedMedia
     return try Set(selected.map { id in
       if let local = originals.first(where: { $0.kind == "image" && $0.id.uuidString.lowercased() == id }),
         let uploaded = local.asset ?? (capture.localMedia?.id == local.id ? capture.asset : nil), uploaded.isImage {
@@ -3386,28 +3436,57 @@ private struct SavedVoiceTextKey: Hashable {
       throw WorkspaceError.invalidResponse
     })
   }
-  private func rebasePhotoRevisions(_ revisions: ArraySlice<QueuedCaptureRevision>, on compared: ServiceRecord,
-    in capture: QueuedCapture, text: String, removingImages: [String]) throws -> [QueuedCaptureRevision] {
+  private func rebaseRevisions(_ revisions: ArraySlice<QueuedCaptureRevision>, on compared: ServiceRecord,
+    in capture: QueuedCapture, text: String, removingImages: [String], addingMedia: [ChatMediaDraft]) throws -> [QueuedCaptureRevision] {
     var remaining = compared.assets ?? []
     var rebased: [QueuedCaptureRevision] = []
-    func append(text words: String, removing selected: [String]) throws {
-      let uploaded = try uploadedImageIDs(for: Set(selected), in: capture)
+    var caption = compared.text
+    var localIDs = Set<String>()
+    func append(_ revision: QueuedCaptureRevision) throws {
+      let version = compared.version + rebased.count
+      if let words = revision.transcriptText {
+        // Keep a peer's caption and other attachments. A correction can
+        // only be replayed against its own original recording.
+        guard let source = revision.transcriptAssetID, compared.editableTranscript != nil,
+          compared.meta?.transcript?.originalAssetID == source,
+          remaining.contains(where: { $0.id == source }) else {
+          throw WorkspaceError.server("This note changed on another device. Compare the latest version before syncing your edits.")
+        }
+        rebased.append(QueuedCaptureRevision(id: UUID(), text: caption, transcriptText: words,
+          transcriptAssetID: source, comparedVersion: version, comparedRemainingAssets: remaining))
+        return
+      }
+      let selected = Set(revision.removedImageIDs ?? [])
+      // A photo introduced by an earlier unsent revision still has a
+      // preview ID. Resolve that ID at delivery after its upload completes.
+      let local = selected.intersection(localIDs)
+      let uploaded = try uploadedImageIDs(for: selected.subtracting(local), in: capture)
       let removed = remaining.filter { $0.isImage && uploaded.contains($0.id) }.map(\.id)
-      let removedIDs = Set(removed)
+      let removedIDs = Set(removed).union(local)
       remaining.removeAll { removedIDs.contains($0.id) }
-      // A peer's intervening removal can make a previously valid, photo-only
-      // revision empty. Use the reviewed caption only for those revisions.
-      let body = OriginalText.canSaveEdit(words, hasSavedAttachment: !remaining.isEmpty) ? words : text
-      guard OriginalText.canSaveEdit(body, hasSavedAttachment: !remaining.isEmpty) else {
+      if let media = revision.appendedMedia {
+        let additions = media.map(\.previewAsset)
+        guard remaining.count + additions.count <= 100,
+          (remaining + additions).filter(\.isImage).count <= QueuedCapture.maximumRecordPhotos,
+          Set(remaining.compactMap(\.sha256)).isDisjoint(with: media.map(\.sha256)) else {
+          throw WorkspaceError.server("Remove an attachment before adding more to this record.")
+        }
+        remaining += additions
+        localIDs.formUnion(additions.map(\.id))
+      }
+      // A peer's intervening removal can make a photo-only revision empty.
+      caption = OriginalText.canSaveEdit(revision.text, hasSavedAttachment: !remaining.isEmpty) ? revision.text : text
+      guard OriginalText.canSaveEdit(caption, hasSavedAttachment: !remaining.isEmpty) else {
         throw WorkspaceError.server("Add text before saving a version without attachments.")
       }
-      rebased.append(QueuedCaptureRevision(id: UUID(), text: body, comparedVersion: compared.version + rebased.count,
-        removedImageIDs: selected.isEmpty ? nil : selected, comparedRemovedImageIDs: removed,
-        comparedRemainingAssets: remaining))
+      rebased.append(QueuedCaptureRevision(id: UUID(), text: caption, comparedVersion: version,
+        removedImageIDs: revision.removedImageIDs, comparedRemovedImageIDs: local.isEmpty ? removed : nil,
+        comparedRemainingAssets: remaining, appendedMedia: revision.appendedMedia))
     }
-    for revision in revisions { try append(text: revision.text, removing: revision.removedImageIDs ?? []) }
-    if rebased.last?.text.utf8.elementsEqual(text.utf8) != true || !removingImages.isEmpty {
-      try append(text: text, removing: removingImages)
+    for revision in revisions { try append(revision) }
+    if !capture.localRecord.text.utf8.elementsEqual(text.utf8) || !removingImages.isEmpty || !addingMedia.isEmpty {
+      try append(QueuedCaptureRevision(id: UUID(), text: text, removedImageIDs: removingImages.isEmpty ? nil : removingImages,
+        appendedMedia: addingMedia.isEmpty ? nil : addingMedia))
     }
     return rebased
   }
@@ -4245,15 +4324,32 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func rebasePendingText(_ record: ServiceRecord, after compared: ServiceRecord, text: String,
-    removingImages: Set<String> = [], sessionID: UUID) async -> Bool {
+    removingImages: Set<String> = [], addingMedia: [ChatMediaDraft] = [], sessionID: UUID) async -> Bool {
     guard sessionID == generation, record.id == compared.id, compared.version > 0 else { return false }
-    return await editPendingRecord(record, text: text, removingImages: removingImages, compared: compared)
+    return await editPendingRecord(record, text: text, removingImages: removingImages, compared: compared, addingMedia: addingMedia)
+  }
+  private func canAppend(_ additions: [ChatMediaDraft], to retained: [ServiceAsset]) -> Bool {
+    guard !additions.isEmpty else { return true }
+    guard config?.capabilities.noteAttachmentEdits == true, let owner = identity,
+      additions.count <= 20, additions.allSatisfy({ $0.owner == owner && $0.asset == nil }),
+      Set(additions.map(\.id)).count == additions.count,
+      Set(additions.map(\.sha256)).count == additions.count,
+      Set(retained.compactMap(\.sha256)).isDisjoint(with: additions.map(\.sha256)) else { return false }
+    let photos = additions.filter { $0.kind == "image" }.count
+    guard retained.count + additions.count <= 100,
+      photos == 0 || retained.filter(\.isImage).count + photos <= QueuedCapture.maximumRecordPhotos else {
+      error = "Remove an attachment before adding more to this record."
+      return false
+    }
+    return true
   }
   private func editPendingRecord(_ record: ServiceRecord, text: String, removingImages: Set<String>, compared: ServiceRecord? = nil,
-    acknowledged: ServiceRecord? = nil, requestID: UUID = UUID(), transcriptText: String? = nil) async -> Bool {
+    acknowledged: ServiceRecord? = nil, requestID: UUID = UUID(), transcriptText: String? = nil,
+    addingMedia: [ChatMediaDraft] = []) async -> Bool {
     let assets = record.assets ?? []
+    let retained = assets.filter { !removingImages.contains($0.id) }
     guard removingImages.isSubset(of: Set(assets.filter(\.isImage).map(\.id))),
-      OriginalText.canSaveEdit(text, hasSavedAttachment: assets.contains { !removingImages.contains($0.id) }) else { return false }
+      OriginalText.canSaveEdit(text, hasSavedAttachment: !retained.isEmpty || !addingMedia.isEmpty) else { return false }
     guard text.utf8.count <= 1024 * 1024 else {
       error = "Record text must be at most 1 MiB."
       return false
@@ -4277,6 +4373,8 @@ private struct SavedVoiceTextKey: Hashable {
         let sameTranscript = prior.transcriptText.map { Data($0.utf8) } == transcriptText.map { Data($0.utf8) }
         return sameTranscript && prior.text.utf8.elementsEqual(text.utf8)
           && Set(prior.removedImageIDs ?? []) == removingImages
+          && (prior.appendedMedia ?? []).map(\.previewAsset) == addingMedia.map(\.previewAsset)
+          && addingMedia.allSatisfy { $0.owner == owner }
       }
       guard record.version == 0 else {
         error = "This note already has a newer local edit. Reopen it before editing."
@@ -4290,9 +4388,11 @@ private struct SavedVoiceTextKey: Hashable {
       error = "This note is no longer waiting to sync. Reopen it before editing."
       return false
     }
+    guard canAppend(addingMedia, to: retained),
+      Set(original.retainedMedia.map(\.id)).isDisjoint(with: addingMedia.map(\.id)) else { return false }
     let local = original.localRecord
     if let transcriptText {
-      guard transcriptText.utf8.count <= 256_000, removingImages.isEmpty, let basis = record.editableTranscript,
+      guard transcriptText.utf8.count <= 256_000, removingImages.isEmpty, addingMedia.isEmpty, let basis = record.editableTranscript,
         local.editableTranscript?.utf8.elementsEqual(basis.utf8) == true,
         record.meta?.transcript?.originalAssetID == local.meta?.transcript?.originalAssetID else {
         error = "This note already has a newer local edit. Reopen it before editing."
@@ -4311,42 +4411,18 @@ private struct SavedVoiceTextKey: Hashable {
     }
     let removed = paired.compactMap { first, second in removingImages.contains(first.id) ? second.id : nil }
     var revisions = original.textRevisions ?? []
-    var rebasedPhotos = false
     if let compared {
       guard let conflict = revisions.firstIndex(where: { $0.id == original.conflictedTextRevision }) else {
         error = "This note’s sync status changed. Reopen it before saving."
         return false
       }
-      let pendingRemovals = Set(revisions[conflict...].flatMap { $0.removedImageIDs ?? [] }).union(removed)
-      if revisions[conflict...].contains(where: { $0.transcriptText != nil }) {
-        // A correction must remain attached to the exact recording. Preserve
-        // a peer's caption unless the user has also queued a body edit.
-        guard let source = original.acknowledgedOriginal, compared.editableTranscript != nil,
-          source.meta?.transcript?.originalAssetID == compared.meta?.transcript?.originalAssetID,
-          source.assets?.map(\.id) == compared.assets?.map(\.id), pendingRemovals.isEmpty else {
-          error = "This note changed on another device. Compare the latest version before syncing your edits."
-          return false
-        }
-        var body = compared.text
-        for index in conflict..<revisions.count {
-          let old = revisions[index]
-          if old.transcriptText == nil { body = old.text }
-          revisions[index] = QueuedCaptureRevision(id: UUID(), text: body, transcriptText: old.transcriptText,
-            transcriptAssetID: old.transcriptAssetID, comparedVersion: compared.version + index - conflict)
-        }
-      } else if original.kind != "image" && pendingRemovals.isEmpty {
-        revisions[conflict] = QueuedCaptureRevision(id: UUID(), text: revisions[conflict].text,
-          comparedVersion: compared.version)
-      } else {
-        do {
-          let replay = try rebasePhotoRevisions(revisions[conflict...], on: compared, in: original,
-            text: text, removingImages: removed)
-          revisions.replaceSubrange(conflict..., with: replay)
-          rebasedPhotos = true
-        } catch {
-          self.error = friendly(error)
-          return false
-        }
+      do {
+        let replay = try rebaseRevisions(revisions[conflict...], on: compared, in: original,
+          text: text, removingImages: removed, addingMedia: addingMedia)
+        revisions.replaceSubrange(conflict..., with: replay)
+      } catch {
+        self.error = friendly(error)
+        return false
       }
     } else if original.conflictedTextRevision != nil {
       error = "This note changed on another device. Compare the latest version before syncing your edits."
@@ -4356,8 +4432,9 @@ private struct SavedVoiceTextKey: Hashable {
       if local.editableTranscript?.utf8.elementsEqual(words.utf8) == true { return true }
       revisions.append(QueuedCaptureRevision(id: requestID, text: local.text, transcriptText: words,
         transcriptAssetID: local.meta?.transcript?.originalAssetID))
-    } else if !rebasedPhotos, !local.text.utf8.elementsEqual(text.utf8) || !removed.isEmpty {
-      revisions.append(QueuedCaptureRevision(id: requestID, text: text, removedImageIDs: removed.isEmpty ? nil : removed))
+    } else if compared == nil, !local.text.utf8.elementsEqual(text.utf8) || !removed.isEmpty || !addingMedia.isEmpty {
+      revisions.append(QueuedCaptureRevision(id: requestID, text: text, removedImageIDs: removed.isEmpty ? nil : removed,
+        appendedMedia: addingMedia.isEmpty ? nil : addingMedia))
     }
     let stamp = generation
     if index != nil { previousLocalEdits[id] = original }
@@ -4446,9 +4523,9 @@ private struct SavedVoiceTextKey: Hashable {
       removed.count == removingImages.count,
       OriginalText.canSaveEdit(text, hasSavedAttachment: !addingMedia.isEmpty || assets.contains { !removingImages.contains($0.id) }) else { return false }
     if record.version == 0 {
-      guard addingMedia.isEmpty else { return false }
       if let id = UUID(uuidString: record.id), pending.contains(where: { $0.id == id }) {
-        return await editPendingRecord(record, text: text, removingImages: removingImages, requestID: requestID)
+        return await editPendingRecord(record, text: text, removingImages: removingImages, requestID: requestID,
+          addingMedia: addingMedia)
       }
       // Delivery can finish while the local editor is open. An unchanged
       // acknowledgement supplies its version without discarding the draft.
@@ -4460,17 +4537,17 @@ private struct SavedVoiceTextKey: Hashable {
         return false
       }
       return await editPendingRecord(record, text: text, removingImages: removingImages,
-        acknowledged: synced, requestID: requestID)
+        acknowledged: synced, requestID: requestID, addingMedia: addingMedia)
     }
     if let newer = records.first(where: { $0.id == record.id }), newer.version > record.version {
       error = "This note changed while you were editing. Compare the latest version before saving."
       return false
     }
-    if addingMedia.isEmpty, record.kind == "text" || record.kind == "image" || record.kind == "audio" {
+    if record.kind == "text" || record.kind == "image" || record.kind == "audio" {
       // One persisted operation owns the first PATCH and every retry. A lost
       // response can be replayed without inventing a second identity or body.
       return await editPendingRecord(record, text: text, removingImages: removingImages,
-        acknowledged: record, requestID: requestID)
+        acknowledged: record, requestID: requestID, addingMedia: addingMedia)
     }
     guard !pending.contains(where: { $0.id.uuidString.lowercased() == record.id }) else {
       error = "This note already has a newer local edit. Reopen it before editing."
@@ -4481,15 +4558,7 @@ private struct SavedVoiceTextKey: Hashable {
     do {
       var appended: [String] = []
       if !addingMedia.isEmpty {
-        guard config?.capabilities.noteAttachmentEdits == true, let owner = identity,
-          addingMedia.count <= 20, addingMedia.allSatisfy({ $0.owner == owner }) else { return false }
-        let retained = assets.filter { !removingImages.contains($0.id) }
-        let addedPhotos = addingMedia.filter { $0.kind == "image" }.count
-        guard retained.count + addingMedia.count <= 100,
-          addedPhotos == 0 || retained.filter(\.isImage).count + addedPhotos <= QueuedCapture.maximumRecordPhotos else {
-          error = "Remove an attachment before adding more to this record."
-          return false
-        }
+        guard let owner = identity, canAppend(addingMedia, to: assets.filter { !removingImages.contains($0.id) }) else { return false }
         for media in addingMedia {
           let bytes = try await chatFiles.bytes(media, owner: owner)
           guard generation == stamp, identity == owner, !Task.isCancelled else { return false }
@@ -5450,8 +5519,8 @@ private struct SavedVoiceTextKey: Hashable {
       || agentDraftMedia.values.contains { $0.contains { $0.id == id } }
       || pendingMessages.contains { ($0.attachments ?? []).contains { $0.id == id } }
       || unsentMessageDrafts.contains { ($0.attachments ?? []).contains { $0.id == id } }
-      || pending.contains { $0.recordOriginals.contains { $0.id == id } }
-      || captureDrafts.contains { $0.recordOriginals.contains { $0.id == id } }
+      || pending.contains { $0.retainedMedia.contains { $0.id == id } }
+      || captureDrafts.contains { $0.retainedMedia.contains { $0.id == id } }
   }
   func removeChatMedia(_ id: UUID) {
     guard let owner = state?.identity, let media = chatMedia.first(where: { $0.id == id }) else { return }
@@ -5465,7 +5534,7 @@ private struct SavedVoiceTextKey: Hashable {
   func recordPhotoBytes(_ asset: ServiceAsset, owner: WorkspaceIdentity) async throws -> Data? {
     guard state?.identity == owner, activation == nil else { throw CancellationError() }
     let stamp = generation
-    let localDraft = pending.lazy.flatMap(\.recordOriginals).first {
+    let localDraft = pending.lazy.flatMap(\.retainedMedia).first {
       $0.id.uuidString.lowercased() == asset.id && $0.sha256 == asset.sha256 && $0.size == asset.sizeBytes
     }
     let data: Data?

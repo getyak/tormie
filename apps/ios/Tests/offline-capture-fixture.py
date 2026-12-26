@@ -1,5 +1,6 @@
 """Disposable, synthetic-only service for local-first delivery boundaries."""
 import json
+import hashlib
 import sys
 import threading
 import uuid
@@ -26,6 +27,9 @@ library_enabled = threading.Event()
 library_preferences = {'enabled': True, 'agent_read_enabled': False}
 upload_attempts = []
 upload_keys = []
+revision_uploads = {}
+revision_attempts = {}
+revision_continue = threading.Event()
 feedback_record_ids = []
 lock = threading.Lock()
 
@@ -47,6 +51,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         route = urlsplit(self.path).path
+        if route == '/qa/revision-uploads':
+            with lock:
+                return self.reply(200, dict(revision_attempts))
+        if route == '/qa/revision-continue':
+            revision_continue.set()
+            return self.reply(200, {})
         if route in ('/api/v1/qa-voice-body', '/api/v1/qa-voice-attached'):
             separate = route.endswith('attached')
             record_id, asset_id = str(uuid.uuid4()), str(uuid.uuid4())
@@ -157,8 +167,13 @@ class Handler(BaseHTTPRequestHandler):
                     if not removed <= images:
                         return self.reply(400, {'error': {'code': 'invalid_assets', 'message': 'Choose an original photo.'}})
                     assets = [item for item in assets if item['id'] not in removed]
-                    if not assets and not value['text'].strip():
+                    if not assets and not value.get('append_asset_ids') and not value['text'].strip():
                         return self.reply(400, {'error': {'message': 'A note needs text or an attachment.'}})
+                if 'append_asset_ids' in value:
+                    ids = value['append_asset_ids']
+                    if any(key not in revision_uploads for key in ids):
+                        return self.reply(422, {'error': {'message': 'Missing synthetic attachment.'}})
+                    assets = [*assets, *(revision_uploads[key] for key in ids)]
                 if 'text' in value and 'transcript_text' in value:
                     return self.reply(400, {'error': {'code': 'invalid_edit'}})
                 edited = dict(current, text=value.get('text', current['text']), assets=assets, version=current['version'] + 1)
@@ -195,6 +210,22 @@ class Handler(BaseHTTPRequestHandler):
             # Count dispatch intent without a model, provider or asynchronous run.
             return self.reply(200, {'run': {'status': 'complete'}})
         if route.endswith('/assets'):
+            name = self.headers.get('X-Filename', '')
+            if name.startswith('synthetic-revision-'):
+                key = self.headers.get('Idempotency-Key', '').lower()
+                checksum = hashlib.sha256(raw).hexdigest()
+                if not key or self.headers.get('X-Content-SHA256') != checksum:
+                    return self.reply(422, {'error': {'message': 'Missing receipt or byte mismatch.'}})
+                with lock:
+                    revision_attempts[key] = revision_attempts.get(key, 0) + 1
+                    if name == 'synthetic-revision-2.png' and not revision_continue.is_set():
+                        return self.reply(503, {'error': {'message': 'Second attachment interrupted.'}})
+                    identifier = str(uuid.uuid5(uuid.NAMESPACE_URL, 'synthetic-asset/' + key))
+                    item = {'id': identifier, 'mime_type': self.headers.get('Content-Type'),
+                            'sha256': checksum, 'size_bytes': len(raw), 'filename': name}
+                    if revision_uploads.setdefault(identifier, item) != item:
+                        return self.reply(409, {'error': {'message': 'Changed synthetic retry.'}})
+                    return self.reply(201, {'asset': item})
             with lock:
                 upload_attempts.append(self.headers.get('X-Filename', ''))
                 upload_keys.append(self.headers.get('Idempotency-Key', '').lower())

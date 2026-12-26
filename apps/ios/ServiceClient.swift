@@ -1302,7 +1302,8 @@ struct ServiceClient: Sendable {
     removingImages: Set<String>) async throws -> RecordResponse {
     if let words = revision.transcriptText {
       guard record.editableTranscript != nil, record.meta?.transcript?.originalAssetID == revision.transcriptAssetID,
-        removingImages.isEmpty, revision.comparedRemovedImageIDs == nil else { throw WorkspaceError.invalidResponse }
+        removingImages.isEmpty, revision.comparedRemovedImageIDs == nil,
+        revision.appendedMedia == nil else { throw WorkspaceError.invalidResponse }
       var basis = record
       basis.version = revision.comparedVersion ?? record.version
       return try await editTranscript(basis, text: words, idempotency: revision.id)
@@ -1313,6 +1314,11 @@ struct ServiceClient: Sendable {
     let images = revision.comparedRemovedImageIDs
       ?? (record.assets ?? []).filter { $0.isImage && removingImages.contains($0.id) }.map(\.id)
     if !images.isEmpty { input["remove_image_asset_ids"] = images }
+    if let media = revision.appendedMedia, !media.isEmpty {
+      let receipts = media.compactMap { $0.asset?.id }
+      guard receipts.count == media.count, Set(receipts).count == receipts.count else { throw WorkspaceError.invalidResponse }
+      input["append_asset_ids"] = receipts
+    }
     let body = try JSONSerialization.data(withJSONObject: input, options: .sortedKeys)
     return try await request("records/" + record.id, method: "PATCH", body: body, idempotency: revision.id.uuidString)
   }
