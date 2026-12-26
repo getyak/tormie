@@ -260,7 +260,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {'record': edited, 'versions': [original, edited]})
         if route.startswith('/api/v1/records/'):
             with lock:
-                versions = self.record_versions(route.split('/')[-1])
+                record_id = route.split('/')[-1]
+                # A confirmed withdrawal uses the service's typed reply.
+                # An unknown route still returns a bare 404 below.
+                if record_id in unavailable_records:
+                    return self.reply(404, {'error': {'code': 'not_found', 'message': 'Record not found.'}})
+                versions = self.record_versions(record_id)
                 if versions:
                     return self.reply(200, {'record': versions[-1], 'versions': versions})
         return self.reply(404, {})
