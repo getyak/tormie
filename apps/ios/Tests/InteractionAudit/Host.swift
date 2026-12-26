@@ -229,7 +229,17 @@ extension UIApplication {
     NotificationCenter.default.removeObserver(self)
     NotificationCenter.default.addObserver(self, selector: #selector(didBackground(_:)),
       name: UIScene.didEnterBackgroundNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(didActivate(_:)),
+      name: UIScene.didActivateNotification, object: nil)
     return configuration
+  }
+  @objc private func didActivate(_ notification: Notification) {
+    guard let scene = notification.object as? UIWindowScene else { return }
+    Task { @MainActor [weak scene] in
+      guard let scene, scene.activationState == .foregroundActive, UIApplication.shared.isProtectedDataAvailable else { return }
+      let uncovered = !scene.windows.contains { $0.accessibilityIdentifier == "private-workspace-preview" && !$0.isHidden }
+      QAMetrics.mark("private-preview-return", ["uncovered": uncovered])
+    }
   }
   @objc private func didBackground(_ notification: Notification) {
     guard let scene = notification.object as? UIWindowScene else { return }

@@ -507,6 +507,64 @@ private struct CaptureRecoveryDetail: View {
   }
 }
 
+private struct SyncReportPreview: View {
+  let report: PrivateSyncReport
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          Label(language.text(.iosSyncReportPrivacy), systemImage: "lock")
+            .font(.subheadline).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+          Text(verbatim: report.text)
+            .font(.footnote.monospaced()).textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+            .accessibilityIdentifier("sync-report-contents")
+          Text(language.text(.iosSyncReportTime)).font(.footnote).foregroundStyle(.secondary)
+        }.padding(20)
+      }
+      .background(Color(.systemGroupedBackground))
+      .navigationTitle(language.text(.iosSyncReport)).navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(language.text(.iosDone)) { dismiss() }.accessibilityIdentifier("sync-report-close")
+        }
+      }
+      .safeAreaInset(edge: .bottom) {
+        ShareLink(item: report.text) {
+          Label(language.text(.iosSyncReportExport), systemImage: "square.and.arrow.up")
+            .font(.body.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
+        }.buttonStyle(.borderedProminent).tint(liveGreen)
+          .accessibilityIdentifier("sync-report-share")
+          .padding(.horizontal, 20).padding(.vertical, 10).background(.regularMaterial)
+      }
+    }
+    .presentationDragIndicator(.visible)
+  }
+}
+
+private struct SyncReportAction: View {
+  let store: WorkspaceStore
+  let epoch: UUID
+  @Environment(\.interfaceLanguage) private var language
+  @State private var report: PrivateSyncReport?
+
+  var body: some View {
+    Button { report = store.privateSyncReport(epoch: epoch) } label: {
+      Label(language.text(.iosSyncReportReview), systemImage: "doc.text.magnifyingglass")
+        .frame(minHeight: 44)
+    }.accessibilityIdentifier("sync-report-preview")
+      .sheet(item: $report) { value in
+        if epoch == store.connectionOwnerEpoch { SyncReportPreview(report: value) }
+      }
+      .onChange(of: store.connectionOwnerEpoch) { report = nil }
+  }
+}
+
 struct DevicesSyncSettings: View {
   @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
@@ -573,6 +631,9 @@ struct DevicesSyncSettings: View {
               Text(timeline.date.timeIntervalSince(date) < 60 ? language.text(.iosJustNow) : date.formatted(.relative(presentation: .numeric)))
             }
           }
+        }
+        if let epoch = store.connectionOwnerEpoch {
+          SyncReportAction(store: store, epoch: epoch).id(epoch)
         }
       } header: { Text(language.text(.iosSyncThisIphone)) }
 

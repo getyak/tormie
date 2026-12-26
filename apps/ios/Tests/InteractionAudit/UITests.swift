@@ -5788,12 +5788,45 @@ import XCTest
     XCTAssertGreaterThan(events.count, count)
     let evidence = try XCTUnwrap(events.last)
     for field in ["opaque", "full", "separate"] { XCTAssertEqual(evidence[field] as? Bool, true, field) }
+    let all = try currentRunEvents()
+    let background = try XCTUnwrap(all.lastIndex { $0["event"] as? String == "private-preview" })
+    let active = all.dropFirst(background + 1).first { $0["event"] as? String == "private-preview-return" }
+    XCTAssertEqual(active?["uncovered"] as? Bool, true, "The privacy layer was removed on activation")
     XCTAssertEqual(editor.value as? String, original)
     XCTAssertTrue(editor.isHittable)
     editor.tap()
     editor.typeText(" after return")
     XCTAssertTrue((editor.value as? String)?.contains("after return") == true)
     snapshot("background-private-editor-return")
+  }
+
+  func testSyncReportContainsNoOriginalOrDeviceIdentity() async throws {
+    let (id, _) = try await saveFreshOfflineVoice()
+    defer { control("capture-gate", ["offline": false]) }
+    let waiting = openSyncNote(id)
+    XCTAssertTrue(waiting.label.contains("7:25"))
+    let contents = app.staticTexts["sync-report-contents"]
+    func read() -> String {
+      let entry = settingsControl("sync-report-preview")
+      tapAndWait(entry, for: contents)
+      XCTAssertTrue(app.buttons["sync-report-share"].exists)
+      let text = contents.label
+      XCTAssertTrue(text.hasPrefix("Tormie Sync 1"))
+      XCTAssertTrue(text.contains("delivery."))
+      XCTAssertFalse(text.localizedCaseInsensitiveContains(id))
+      XCTAssertFalse(text.localizedCaseInsensitiveContains("SYNTHETIC"))
+      XCTAssertFalse(text.contains("7:25"))
+      XCTAssertFalse(text.contains("http"))
+      XCTAssertFalse(text.contains("@"))
+      return text
+    }
+    let initial = read()
+    snapshot("private-report-preview")
+    tapAndWait(app.buttons["sync-report-close"], for: contents, toAppear: false)
+    let next = read()
+    XCTAssertNotEqual(initial.split(separator: "\n").dropFirst().first, next.split(separator: "\n").dropFirst().first)
+    tapAndWait(app.buttons["sync-report-close"], for: contents, toAppear: false)
+    XCTAssertTrue(waiting.exists)
   }
 
   func testPhotoViewerDoesNotEndTheEditorCheckpoint() async throws {

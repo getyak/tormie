@@ -155,6 +155,37 @@ struct SyncNoteItem: Identifiable, Equatable {
   }
 }
 
+/// Only closed categories, counts, clock values and a fresh ticket can enter
+/// the shareable text. Never hold a note, URL, queue ID, free-form error or
+/// account identifier in this value, even temporarily.
+struct PrivateSyncReport: Identifiable, Sendable {
+  enum Category: String, Sendable, CaseIterable {
+    case pathOffline = "path.offline", pathAvailable = "path.available", pathUnknown = "path.unknown"
+    case refreshIssue = "refresh.unconfirmed", feedIssue = "feed.unconfirmed", deliveryIssue = "delivery.unconfirmed"
+    case localWrite = "local.saving", damaged = "local.needs_recovery", missingFile = "local.missing_file"
+    case waiting = "delivery.waiting", uploading = "delivery.uploading", sending = "delivery.sending"
+    case connection = "delivery.connection", restricted = "delivery.data_restricted"
+    case unverified = "delivery.unverified_connection", service = "delivery.service", limited = "delivery.rate_limited"
+    case earlier = "delivery.earlier_operation", retry = "delivery.retry", blocked = "delivery.blocked"
+    case conflict = "edit.compare", speechWaiting = "speech.waiting", speechProcessing = "speech.processing"
+    case speechFailed = "speech.failed", noSpeech = "speech.no_words", speechReview = "speech.review"
+    case trashWaiting = "trash.waiting", trashChecking = "trash.checking", trashReview = "trash.review"
+    case messages = "messages.pending"
+  }
+  let id = UUID()
+  let generated: Date
+  let lastSync: Date?
+  let counts: [Category: Int]
+  var text: String {
+    var rows = ["Tormie Sync 1", "report " + id.uuidString.lowercased(), "generated " + generated.ISO8601Format()]
+    if let lastSync { rows.append("last_sync " + lastSync.ISO8601Format()) }
+    for key in Category.allCases {
+      if let count = counts[key], count > 0 { rows.append(key.rawValue + " " + String(count)) }
+    }
+    return rows.joined(separator: "\n")
+  }
+}
+
 enum VoiceProgressCheck: Equatable, Sendable {
   case unchanged, updated, waiting(Date), unavailable, retired
 }
@@ -1625,6 +1656,70 @@ private struct SavedVoiceTextKey: Hashable {
     }
     return items
   }
+  func privateSyncReport(epoch: UUID, now: Date = Date()) -> PrivateSyncReport? {
+    guard epoch == connectionOwnerEpoch, let owner = identity, hasCurrentConversationOwner(owner) else { return nil }
+    typealias Category = PrivateSyncReport.Category
+    var counts: [Category: Int] = [:]
+    func add(_ key: Category, _ count: Int = 1) {
+      if count > 0 { counts[key, default: 0] += count }
+    }
+    switch availableNetworkPath {
+    case .some(true): add(.pathAvailable)
+    case .some(false): add(.pathOffline)
+    case nil: add(.pathUnknown)
+    }
+    if workspaceRefreshIssue != nil { add(.refreshIssue) }
+    if syncFeedIssue != nil { add(.feedIssue) }
+    if syncDeliveryIssue != nil { add(.deliveryIssue) }
+    add(.damaged, isolatedCaptures.count)
+    add(.messages, pendingMessages.count)
+    var seen = Set<String>()
+    for item in pending where !item.isHeldVoiceDraft {
+      seen.insert(item.recordID)
+      if committingCaptures.contains(item.id) { add(.localWrite); continue }
+      if item.conflictedTextRevision != nil { add(.conflict); continue }
+      if item.waitingForLocalRecording { add(.missingFile); continue }
+      if item.syncBlocked == true { add(.blocked); continue }
+      if let stage = captureDeliveryStages[item.id] {
+        switch stage {
+        case .uploading: add(.uploading)
+        case .transcribing: add(.speechProcessing)
+        case .sending: add(.sending)
+        }
+        continue
+      }
+      if let retry = item.retryAfter, retry > now { add(.limited); continue }
+      switch lastCaptureFailure[item.id] {
+      case .connection: add(.connection)
+      case .dataRestricted: add(.restricted)
+      case .unverifiedConnection: add(.unverified)
+      case .service: add(.service)
+      case .rateLimited: add(.limited)
+      case .earlierCapture: add(.earlier)
+      case .unconfirmed: add(.retry)
+      case nil: add(.waiting)
+      }
+    }
+    for note in syncVoiceItems(excluding: seen) {
+      switch note.status {
+      case .requested: add(.speechWaiting)
+      case .processing: add(.speechProcessing)
+      case .failed: add(.speechFailed)
+      case .noSpeech: add(.noSpeech)
+      case .review: add(.speechReview)
+      case .compare, .unavailable, .blocked, .sending: break
+      }
+    }
+    for deletion in deferredDeletions {
+      switch deletion.phase {
+      case .waiting: add(.trashWaiting)
+      case .submitted: add(.trashChecking)
+      case .review: add(.trashReview)
+      }
+    }
+    return PrivateSyncReport(generated: now, lastSync: lastSuccessfulSync, counts: counts)
+  }
+
   var hasLocalWork: Bool {
     !isolatedCaptures.isEmpty || !pending.isEmpty || !pendingMessages.isEmpty || !captureDrafts.isEmpty ||
       !unsentMessageDrafts.isEmpty || !pendingVoiceTranscriptions.isEmpty || !pendingVoiceFeedback.isEmpty ||

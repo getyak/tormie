@@ -235,6 +235,40 @@ extension WorkspaceDisk {
       result.aiAfterCapture = false
       return result
     }
+    do {
+      let marker = "SYNTHETIC_PRIVATE_中文"
+      let files = ChatMediaStore(root: root.appendingPathComponent("private-report-files"))
+      let workspace = makeStore("private-report", files: files)
+      let audio = root.appendingPathComponent(marker + ".m4a")
+      try Data(marker.utf8).write(to: audio)
+      let captured = "2022-03-04T01:02:03Z"
+      let media = try await files.stage(audio, owner: owner, mime: "audio/mp4", createdAt: captured, timezone: "UTC")
+      let held = QueuedCapture(text: marker, createdAt: captured, kind: "audio", localMedia: media,
+        frozenBody: Data(marker.utf8), syncBlocked: true)
+      let text = QueuedCapture(text: marker + " #private", createdAt: captured)
+      workspace.state?.pending = CaptureOutbox(items: [held, text])
+      workspace.error = marker + " https://synthetic.invalid/private"
+      let epoch = workspace.writingSessionID
+      let now = Date(timeIntervalSince1970: 1_700_000_000)
+      guard let report = workspace.privateSyncReport(epoch: epoch, now: now),
+        let another = workspace.privateSyncReport(epoch: epoch, now: now) else { throw WorkspaceError.invalidResponse }
+      let allowed = ["Tormie Sync 1", "report " + report.id.uuidString.lowercased(),
+        "generated 2023-11-14T22:13:20Z", "path.unknown 1", "delivery.waiting 1", "delivery.blocked 1"]
+      check(report.text.components(separatedBy: "\n") == allowed,
+        "Q-08 only allowlisted status counts, a new ID and report time are shared")
+      workspace.networkPathChanged(available: false, epoch: epoch)
+      let offline = workspace.privateSyncReport(epoch: epoch, now: now)
+      check(report.id != another.id && report.text.components(separatedBy: "\n") == allowed &&
+        offline?.counts[.pathOffline] == 1 && report.counts[.pathOffline] == nil,
+        "Q-08 one preview is stable, reopening makes an unrelated ticket")
+      let forbidden = [marker, captured, media.filename, user.id.uuidString, origin.absoluteString,
+        held.id.uuidString, text.id.uuidString, "synthetic-offline", "synthetic.invalid", "private"]
+      check(!forbidden.contains(where: { report.text.localizedCaseInsensitiveContains($0) }),
+        "Q-08 no recording name, service address, original, error message, credentials or workspace identifiers")
+      check(workspace.privateSyncReport(epoch: UUID()) == nil && workspace.pending.count == 2,
+        "Q-08 a stale session cannot export or mutate local work")
+      workspace.pause()
+    }
     func control(_ path: String) async throws -> [String: Any] {
       let data = try await URLSession.shared.data(from: origin.appendingPathComponent("qa/" + path)).0
       return try JSONSerialization.jsonObject(with: data) as! [String: Any]
