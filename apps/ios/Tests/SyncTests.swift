@@ -897,7 +897,17 @@ private final class FeedInvalidation: @unchecked Sendable {
       phone.state = CachedWorkspace(identity: identity, syncCursor: "4516")
       let epoch = phone.writingSessionID
       var cycles = 0
-      phone.onSyncCycle = { cycles += 1 }
+      phone.onSyncCycle = { [weak phone] in
+        cycles += 1
+        if cycles == 2 {
+          // No sleep exists while performSync owns its request. Several
+          // path transitions should leave just one follow-up read.
+          for _ in 0..<2 {
+            phone?.networkPathChanged(available: false, epoch: epoch)
+            phone?.networkPathChanged(available: true, epoch: epoch)
+          }
+        }
+      }
       phone.networkPathChanged(available: false, epoch: epoch)
       phone.startSync()
       phone.startSync()
@@ -909,11 +919,17 @@ private final class FeedInvalidation: @unchecked Sendable {
       let until = ContinuousClock.now.advanced(by: .seconds(1))
       while cycles == 0 && ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(20)) }
       check(cycles == 1, "L-05 one restored path wakes the current account before the normal polling interval")
+      phone.networkPathChanged(available: false, epoch: epoch)
+      phone.networkPathChanged(available: true, epoch: epoch)
+      let followUp = ContinuousClock.now.advanced(by: .milliseconds(1_800))
+      while cycles < 3 && ContinuousClock.now < followUp { try await Task.sleep(for: .milliseconds(20)) }
+      try await Task.sleep(for: .milliseconds(80))
+      check(cycles == 3, "L-05 recovery during an in-flight read coalesces into one immediate follow-up")
       phone.pause()
       phone.networkPathChanged(available: false, epoch: epoch)
       phone.networkPathChanged(available: true, epoch: epoch)
       try await Task.sleep(for: .milliseconds(80))
-      check(cycles == 1, "L-05 an inactive workspace never restarts the foreground loop")
+      check(cycles == 3, "L-05 an inactive workspace never restarts the foreground loop")
       phone.onSyncCycle = nil
     }
     print("\(checks) sync drain checks, \(failures) failures")
