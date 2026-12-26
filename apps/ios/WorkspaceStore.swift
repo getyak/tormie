@@ -704,6 +704,7 @@ private struct SavedVoiceTextKey: Hashable {
   private(set) var lastCaptureAttempt: [UUID: Date] = [:]
   private var availableNetworkPath: Bool?
   @ObservationIgnored private var pathRecovery = UUID()
+  @ObservationIgnored private var resumedDeliveryPath: UUID?
   private var messageDeliveryStages: [UUID: VoiceDeliveryStage] = [:]
   private(set) var deliveryFailures: [UUID: String] = [:]
   var localNoteCaptures: [QueuedCapture] {
@@ -2532,9 +2533,10 @@ private struct SavedVoiceTextKey: Hashable {
       workspaceRefreshIssue = friendly(error)
     }
   }
-  func refresh() async {
+  func refresh() async { await refreshWorkspace(deliver: true) }
+  private func refreshWorkspace(deliver: Bool) async {
     guard let client, session != nil, !refreshing else { return }
-    let stamp = generation, trashMutation = recordTrashMutation
+    let stamp = generation, trashMutation = recordTrashMutation, startPath = pathRecovery
     resetRecordPaging()
     refreshing = true
     defer {
@@ -2642,14 +2644,15 @@ private struct SavedVoiceTextKey: Hashable {
         else if onboarding.page == nil { onboarding.allowOfflineEntry() }
       }
       guard stamp == generation, !Task.isCancelled else { return }
-      await synchronize()
     } catch {
       guard stamp == generation, !Task.isCancelled, !(error is CancellationError) else { return }
       workspaceRefreshIssue = friendly(error)
       onboarding.allowOfflineEntry()
-      // Read-side failures must never block the durable outbox or change feed.
-      await synchronize()
     }
+    // Both outcomes still pull the feed. A recovery during the proof may
+    // already have tried the write, even if its pass has since finished.
+    let resumed = startPath != pathRecovery && resumedDeliveryPath == pathRecovery
+    await performSync(waitForWrites: true, deliver: deliver && !resumed)
   }
   func receiveConversationEntry(_ url: URL) async {
     guard let entry = ConversationEntryIntent(url: url) else { return }
@@ -7171,29 +7174,34 @@ private struct SavedVoiceTextKey: Hashable {
   func startSync() {
     guard syncTask == nil, !syncPaused, session != nil, state != nil else { return }
     recheckUnavailableRecordings()
+    let initialPath = pathRecovery
     syncTask = Task { @MainActor [weak self] in
       var cadence = ForegroundSyncCadence()
+      var observedPath = initialPath
       while !Task.isCancelled {
-        guard let delay = self?.nextSyncDelay(cadence) else { return }
-        let wait = Task<Void, Never> {
-          do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+        // A restoration during a pending read has no sleeper to cancel.
+        // Observe its generation here and repoll once before backing off.
+        guard let current = self?.pathRecovery else { return }
+        if current == observedPath {
+          guard let delay = self?.nextSyncDelay(cadence) else { return }
+          let wait = Task<Void, Never> {
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+          }
+          self?.syncWait = wait
+          await wait.value
         }
-        self?.syncWait = wait
-        await wait.value
         guard let self, !Task.isCancelled, !self.syncPaused, self.session != nil else { return }
         self.syncWait = nil
-        // A known offline path needs no periodic HTTP request. The path
-        // callback wakes this sleep without cancelling a request in flight.
+        let restored = observedPath != self.pathRecovery
+        observedPath = self.pathRecovery
         guard !self.networkPathOffline else { continue }
-        let restored = wait.isCancelled
         if restored { cadence = ForegroundSyncCadence() }
         let before = self.state?.syncCursor
+        let deliver = !restored || self.resumedDeliveryPath != observedPath
         if self.workspaceRefreshIssue != nil {
-          await self.refresh()
+          await self.refreshWorkspace(deliver: deliver)
         } else {
-          // Network restoration already resumed the outbox. Avoid a second
-          // automatic submission when that first attempt fails immediately.
-          await self.performSync(waitForWrites: false, deliver: !restored)
+          await self.performSync(waitForWrites: false, deliver: deliver)
         }
         cadence.observe(progressed: before != self.state?.syncCursor, failed: self.syncIssue != nil)
       }
@@ -7277,9 +7285,9 @@ private struct SavedVoiceTextKey: Hashable {
     endRecordingWindow()
     recordingRestriction = false
     syncPaused = false
-    resumePendingDelivery()
+    let resumed = resumePendingDelivery()
     refreshActiveVoiceResults(reconnected: true)
-    await refresh()
+    await refreshWorkspace(deliver: !resumed)
   }
   func networkPathChanged(available: Bool, epoch: UUID) {
     guard connectionOwnerEpoch == epoch else { return }
@@ -7297,7 +7305,7 @@ private struct SavedVoiceTextKey: Hashable {
       }
       if syncPaused { continueBackgroundRecording(); return }
       syncWait?.cancel()
-      resumePendingDelivery()
+      resumedDeliveryPath = resumePendingDelivery() ? pathRecovery : nil
       refreshActiveVoiceResults(reconnected: true)
     }
   }
@@ -7436,7 +7444,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
     recordingRecheck = (token, task)
   }
-  private func resumePendingDelivery() {
+  private func resumePendingDelivery() -> Bool {
     recheckUnavailableRecordings()
     if !deferredDeletions.isEmpty, !syncPaused, !networkPathOffline {
       let epoch = generation
@@ -7448,7 +7456,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard !syncPaused, !Task.isCancelled,
       pending.contains(where: { $0.syncBlocked != true }) ||
       pendingVoiceTranscriptions.contains(where: { $0.blocked != true }) ||
-      !pendingVoiceFeedback.isEmpty || !pendingMessages.isEmpty else { return }
+      !pendingVoiceFeedback.isEmpty || !pendingMessages.isEmpty else { return false }
     // Don't wait behind a slow first page, session refresh, or sync cursor.
     // The pass already coalesces overlapping automatic and manual attempts.
     if let pass = deliveryPass {
@@ -7456,7 +7464,9 @@ private struct SavedVoiceTextKey: Hashable {
         pass.reconnect(lane, head: recoveryHead(lane))
       }
     }
-    _ = startDelivery()
+    let activePass = deliveryPass != nil
+    let started = startDelivery()
+    return activePass || !started.isEmpty
   }
   func synchronize(waitForWrites: Bool = true) async {
     await performSync(waitForWrites: waitForWrites, deliver: true)
