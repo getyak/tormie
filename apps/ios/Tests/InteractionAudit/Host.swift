@@ -250,7 +250,78 @@ extension UIApplication {
     QAMetrics.mark("private-preview", ["opaque": opaque, "full": coversScene, "separate": separate])
   }
 }
+#if TORMIE_QA_SHARE
+private final class QAShareAttempt: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+  func next() -> Int { lock.withLock { count += 1; return count } }
+}
+
+private struct QAOrderedShare: View {
+  @StateObject private var model = SharedCaptureModel()
+  @State private var result: String?
+  @State private var owner: SystemCaptureAccount?
+  private var urls: [URL] {
+    ["synthetic-image.png", "synthetic-portrait.png", "synthetic-system.HEIC"].map {
+      URL(fileURLWithPath: QAMetrics.root + "/" + $0)
+    }
+  }
+  var body: some View {
+    if let result { Text(result).accessibilityIdentifier("qa-share-result") }
+    else {
+      SharedCaptureView(model: model, cancel: { result = "Cancelled" }, complete: verify)
+        .task {
+          guard owner == nil else { return }
+          do {
+            let account = try SystemCaptureAccount(origin: "https://share.example.invalid", userID: UUID())
+            _ = try SystemCaptureJournal.live().activate(account)
+            owner = account
+            let input = NSExtensionItem()
+            input.attributedContentText = NSAttributedString(string: "Synthetic source description")
+            let second = QAShareAttempt()
+            input.attachments = urls.enumerated().map { index, file in
+              let provider = NSItemProvider()
+              let type = index == 2 ? "public.heic" : "public.png"
+              provider.registerFileRepresentation(forTypeIdentifier: type, fileOptions: [], visibility: .all) { complete in
+                if index == 1, second.next() == 1 {
+                  DispatchQueue.global().asyncAfter(deadline: .now() + 4) {
+                    complete(nil, false, URLError(.notConnectedToInternet))
+                  }
+                } else { complete(file, false, nil) }
+                return nil
+              }
+              return provider
+            }
+            model.load([input])
+          } catch { result = "Cannot open synthetic journal" }
+        }
+    }
+  }
+  private func verify() {
+    do {
+      guard let owner else { throw SystemCaptureError.signIn }
+      let journal = try SystemCaptureJournal.live()
+      let entries = try journal.pending(account: owner)
+      guard entries.count == 1, let share = entries.first, share.channel == "share", share.voice == nil,
+        share.suppliedText == "Synthetic source description",
+        share.text == "Synthetic caption\n\nSynthetic source description" else { throw SystemCaptureError.damaged }
+      let expected = try urls.map { try Data(contentsOf: $0) }
+      let received = try share.files.map { try journal.bytes($0, receipt: share) }
+      guard expected == received else { throw SystemCaptureError.damaged }
+      result = "One share, three ordered originals, caption preserved"
+    } catch { result = "Incomplete synthetic receipt" }
+  }
+}
+#endif
+
 @main struct QAHost: App {
+  @ViewBuilder private var shareFixture: some View {
+    #if TORMIE_QA_SHARE
+    QAOrderedShare()
+    #else
+    Text("Share fixture unavailable for this revision")
+    #endif
+  }
   @UIApplicationDelegateAdaptor(QASceneConfiguration.self) private var sceneSetup
   init() {
     try? Data("__AUDIT_PHASE__".utf8).write(
@@ -303,7 +374,8 @@ extension UIApplication {
   var body: some Scene {
     WindowGroup {
       Group {
-        if ProcessInfo.processInfo.environment["TORMIE_QA_SHARED_VOICE"] == "1" { QASharedVoiceScene() }
+        if ProcessInfo.processInfo.environment["TORMIE_QA_SHARE"] == "1" { shareFixture }
+        else if ProcessInfo.processInfo.environment["TORMIE_QA_SHARED_VOICE"] == "1" { QASharedVoiceScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_RECORD_TRANSCRIPTION"] == "1" { QARecordTranscriptionScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_VOICE_FOCUS"] == "1" { QAVoiceFocusScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureRecoveryScene() }

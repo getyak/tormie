@@ -180,12 +180,20 @@ def prepare(root, revision, phase, *, product04=False):
     sources = root / f'qa-src-{phase}'
     sources.mkdir(exist_ok=True)
     names = source_names(revision)
+    share = False
     for name in names:
         text = source_text(name, revision)
         text = text.replace('@Environment(\\.accessibilityReduceMotion) private var reduceMotion', 'private var reduceMotion: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_REDUCE_MOTION"] == "1" || UIAccessibility.isReduceMotionEnabled }')
         text = text.replace('@Environment(\\.accessibilityReduceTransparency) private var reduceTransparency', 'private var reduceTransparency: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_REDUCE_TRANSPARENCY"] == "1" || UIAccessibility.isReduceTransparencyEnabled }')
         if name == 'SystemCaptureCore.swift':
+            if 'struct SystemShareSelection:' in text:
+                share = True
+                extension = source_text('Extensions/Share/ShareViewController.swift', revision)
+                write_changed(sources / 'ShareViewController.swift', extension)
             text = text.replace('  static func live() throws -> Self {', """  static func live() throws -> Self {
+    if ProcessInfo.processInfo.environment["TORMIE_QA_SHARE"] == "1" {
+      return Self(root: URL(fileURLWithPath: QAMetrics.root).appendingPathComponent("synthetic-share-journal"))
+    }
     if ProcessInfo.processInfo.environment["TORMIE_QA_SYSTEM_JOURNAL"] == "1" {
       return Self(root: URL(fileURLWithPath: QAMetrics.root).appendingPathComponent("synthetic-system-journal"))
     }""", 1)
@@ -537,6 +545,7 @@ def prepare(root, revision, phase, *, product04=False):
         'settings': {'base': {'SWIFT_VERSION': '5.0', 'CODE_SIGNING_ALLOWED': 'NO', 'SWIFT_OPTIMIZATION_LEVEL': '-O', 'SWIFT_COMPILATION_MODE': 'wholemodule'}},
         'targets': {
             'InteractionQA': {'type': 'application', 'platform': 'iOS', 'sources': [sources.name, 'QAHost.swift', {'path': 'ConnectApps', 'type': 'folder', 'buildPhase': 'resources'}, {'path': 'TormieAssets', 'type': 'folder', 'buildPhase': 'resources'}], 'settings': {'base': {
+                'SWIFT_ACTIVE_COMPILATION_CONDITIONS': '$(inherited) TORMIE_QA_SHARE' if share else '$(inherited)',
                 'PRODUCT_BUNDLE_IDENTIFIER': QA_BUNDLE, 'INFOPLIST_FILE': 'Info.plist', 'GENERATE_INFOPLIST_FILE': 'NO', 'TARGETED_DEVICE_FAMILY': '1', 'MARKETING_VERSION': '0.1.0', 'CURRENT_PROJECT_VERSION': '1',
                 'OTHER_LDFLAGS': f'$(inherited) -Wl,-sectcreate,__TEXT,__entitlements,{root}/qa-entitlements.plist'}}},
             'InteractionQATests': {'type': 'bundle.ui-testing', 'platform': 'iOS', 'sources': ['UITests.swift'], 'dependencies': [{'target': 'InteractionQA'}], 'settings': {'base': {'PRODUCT_BUNDLE_IDENTIFIER': QA_BUNDLE + '.tests', 'GENERATE_INFOPLIST_FILE': 'YES', 'TEST_TARGET_NAME': 'InteractionQA'}}},

@@ -18,7 +18,7 @@ enum SystemCaptureError: LocalizedError {
   }
 }
 
-struct SystemShareTextItem {
+struct SystemShareTextItem: Sendable {
   let attributedText: String?
   var providerTexts: [String] = []
 }
@@ -125,7 +125,67 @@ struct SystemCaptureFileInput: Sendable {
   let filename: String
   let mime: String
 }
-enum SystemSharedContent {
+// A share is one ordered selection. A provider can be slow, disappear or
+// supply a cloud placeholder. Advance only after a verified private copy.
+struct SystemShareSelection: Sendable {
+  let context: SystemCaptureContext
+  private var items: [SystemShareTextItem]
+  private let order: [Int]
+  private var totalBytes = 0
+  private(set) var completed = 0
+  private(set) var files: [SystemCaptureFileInput] = []
+  private(set) var urls: [String] = []
+  private(set) var supplied = ""
+  var count: Int { order.count }
+  var ready: Bool { completed == count }
+
+  init(context: SystemCaptureContext, descriptions: [String?], providerCounts: [Int]) throws {
+    guard descriptions.count == providerCounts.count, descriptions.count <= 20,
+      providerCounts.allSatisfy({ (0...20).contains($0) }), providerCounts.reduce(0, +) <= 20
+      else { throw SystemCaptureError.tooLarge }
+    self.context = context
+    items = descriptions.map { SystemShareTextItem(attributedText: $0) }
+    order = providerCounts.indices.flatMap { Array(repeating: $0, count: providerCounts[$0]) }
+    supplied = try SystemShareText.assemble(items)
+    guard !order.isEmpty || !supplied.isEmpty else { throw SystemCaptureError.empty }
+  }
+
+  mutating func accept(_ content: SystemSharedContent, slot: Int, link: Bool,
+    current: SystemCaptureContext) throws {
+    guard current == context else { throw SystemCaptureError.signIn }
+    guard !ready, completed == slot else { throw SystemCaptureError.conflict }
+    switch content {
+    case .text(let value):
+      var next = items, sources = urls
+      if link {
+        guard value.utf8.count <= 8192, let url = URLComponents(string: value),
+          ["http", "https"].contains(url.scheme ?? ""), url.host != nil,
+          url.user == nil, url.password == nil else { throw SystemCaptureError.unsupported }
+        sources.append(value)
+      } else { next[order[slot]].providerTexts.append(value) }
+      supplied = try SystemShareText.assemble(next, sourceURLs: sources)
+      items = next; urls = sources
+    case .file(let original):
+      let info = try original.url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+      guard info.isRegularFile == true, info.isSymbolicLink != true, let bytes = info.fileSize, bytes > 0
+        else { throw SystemCaptureError.unsupported }
+      guard bytes <= SystemCaptureJournal.maximumBytes - totalBytes else { throw SystemCaptureError.tooLarge }
+      files.append(original); totalBytes += bytes
+    }
+    completed += 1
+  }
+
+  // The editable annotation is never assigned from a provider callback.
+  // Keep the untouched source in provenance even if its visible copy changes.
+  func stage(in journal: SystemCaptureJournal, id: UUID, annotation: String, visibleSource: String) throws -> SystemCaptureReceipt {
+    guard ready else { throw SystemCaptureError.unavailable }
+    let body = [annotation, visibleSource].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    return try journal.stage(id: id, context: context, text: body, suppliedText: supplied, sourceURLs: urls,
+      channel: "share", files: files)
+  }
+}
+
+enum SystemSharedContent: Sendable {
   case text(String), file(SystemCaptureFileInput)
   /// Item-provider file URLs can expire as soon as their callback returns.
   static func decode(_ value: Any?, mime: String, into folder: URL) throws -> Self {

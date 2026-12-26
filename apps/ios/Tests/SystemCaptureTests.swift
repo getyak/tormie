@@ -46,7 +46,51 @@ import Foundation
       FileHandle.standardError.write(Data("FAIL shared text: oversized provider accepted\n".utf8)); exit(1)
     } catch SystemCaptureError.tooLarge {}
   }
+  static func orderedShareAfterCloudRetry() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let journal = SystemCaptureJournal(root: root.appendingPathComponent("journal"))
+    let account = try SystemCaptureAccount(origin: "https://example.org", userID: UUID())
+    let context = try journal.activate(account)
+    let other = SystemCaptureContext(account: account, generation: UUID(), expiresAt: context.expiresAt)
+    let folder = root.appendingPathComponent("provider")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let originals = (0..<3).map { Data(repeating: UInt8(4 + $0), count: 110 + $0) }
+    func copy(_ index: Int, available: Bool = true) throws -> SystemSharedContent {
+      let file = folder.appendingPathComponent("synthetic-\(index).jpg")
+      try (available ? originals[index] : Data()).write(to: file)
+      return .file(.init(url: file, filename: file.lastPathComponent, mime: "image/jpeg"))
+    }
+    let annotation = "  Synthetic photo notes\n第二次编辑  "
+    var batch = try SystemShareSelection(context: context, descriptions: ["source", nil], providerCounts: [2, 1])
+    try batch.accept(copy(0), slot: 0, link: false, current: context)
+    do { try batch.accept(copy(1, available: false), slot: 1, link: false, current: context)
+      fatalError("A cloud placeholder is not a prepared original") } catch SystemCaptureError.unsupported {}
+    let id = UUID()
+    do { _ = try batch.stage(in: journal, id: id, annotation: annotation, visibleSource: batch.supplied)
+      fatalError("Partial share accepted") } catch SystemCaptureError.unavailable {}
+    check(try journal.pending(account: account).isEmpty)
+    do { try batch.accept(copy(1), slot: 1, link: false, current: other)
+      fatalError("A later login cannot inherit a selection") } catch SystemCaptureError.signIn {}
+    do { try batch.accept(copy(2), slot: 2, link: false, current: context)
+      fatalError("Cannot skip an unavailable slot") } catch SystemCaptureError.conflict {}
+    check(batch.completed == 1 && batch.files.count == 1 && !batch.ready)
+    try batch.accept(copy(1), slot: 1, link: false, current: context)
+    try batch.accept(copy(2), slot: 2, link: false, current: context)
+    let receipt = try batch.stage(in: journal, id: id, annotation: annotation, visibleSource: "edited source")
+    let replay = try batch.stage(in: journal, id: id, annotation: annotation, visibleSource: "edited source")
+    check(receipt.id == replay.id && batch.ready)
+    try FileManager.default.removeItem(at: folder)
+    let reopened = SystemCaptureJournal(root: root.appendingPathComponent("journal"))
+    let pending = try reopened.pending(account: account)
+    check(pending.count == 1 && pending[0].id == id && pending[0].text == annotation + "\n\nedited source")
+    check(pending[0].suppliedText == "source" && pending[0].channel == "share" && pending[0].voice == nil)
+    let contents = try pending[0].files.map { try reopened.bytes($0, receipt: pending[0]) }
+    check(contents == originals)
+    print("X-06 X-10 three originals survive provider cleanup in order, with one receipt and both text layers")
+  }
   static func main() throws {
+    try orderedShareAfterCloudRetry()
     try sharedTextPreservesOriginalOccurrences()
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

@@ -6044,6 +6044,34 @@ import XCTest
     XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404)
   }
 
+  func testShareRecoversTheSecondOriginalWithoutReplacingWriting() throws {
+    app.launchEnvironment = ["TORMIE_QA_RUN": runName, "TORMIE_QA_SYSTEM_JOURNAL": "1", "TORMIE_QA_SHARE": "1"]
+    app.launch()
+    let note = app.textViews["share-annotation"]
+    let save = app.buttons["share-save"]
+    XCTAssertTrue(note.waitForExistence(timeout: 12))
+    note.tap()
+    note.typeText("Synthetic caption")
+    let retry = app.buttons["share-provider-retry"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 12))
+    XCTAssertFalse(save.isEnabled)
+    XCTAssertEqual(note.value as? String, "Synthetic caption")
+    XCTAssertTrue(app.buttons["share-provider-replace"].exists)
+    snapshot("share-cloud-retry")
+    if !retry.isHittable { app.swipeUp() }
+    retry.tap()
+    let source = app.textViews["share-source"]
+    XCTAssertTrue(source.waitForExistence(timeout: 12))
+    XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+    XCTAssertEqual(source.value as? String, "Synthetic source description")
+    XCTAssertEqual(note.value as? String, "Synthetic caption")
+    snapshot("share-originals-ready")
+    save.tap()
+    let result = app.staticTexts["qa-share-result"]
+    XCTAssertTrue(result.waitForExistence(timeout: 10))
+    XCTAssertEqual(result.label, "One share, three ordered originals, caption preserved")
+  }
+
   func testWriterKeepsOneRecordingAndTheLatestWordsWhileOffline() async throws {
     launch(requireFirstFixture: false, resetCaptureShortcuts: true, systemJournal: true, recordingDraft: true)
     control("capture-gate", ["offline": true])
