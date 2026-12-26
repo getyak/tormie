@@ -33,6 +33,20 @@ struct SystemRecordingFinish {
   // A finished continuous stream may arrive just as the device locks.
   // Preserve it only in this account's in-memory finish request.
   var terminalCaption: String?
+  private var captionPermission: (@MainActor () -> Bool)?
+  // The microphone owner is detached on stop. The in-memory finish request
+  // keeps only a weak permission check, including while waiting for unlock.
+  mutating func bindCaptionOwner<Owner: AnyObject>(_ owner: Owner,
+    authorized: @escaping @MainActor (Owner) -> Bool) {
+    captionPermission = { [weak owner] in
+      guard let owner else { return false }
+      return authorized(owner)
+    }
+  }
+  @MainActor var permittedFinal: String? {
+    guard let terminalCaption, captionPermission?() == true else { return nil }
+    return terminalCaption
+  }
   var sealed: SystemVoiceCapture?
   var handedOff = false
 
@@ -46,7 +60,7 @@ struct SystemRecordingFinish {
   mutating func seal(duration: Double, text: String?, streamFinal: Bool) {
     guard !forReview, sealed == nil else { return }
     sealed = SystemVoiceCapture(duration: duration, onDeviceText: text,
-      transcribe: allowsFileTranscription && text == nil, streamFinal: streamFinal)
+      transcribe: allowsFileTranscription && text == nil && terminalCaption == nil, streamFinal: streamFinal)
   }
 }
 

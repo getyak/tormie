@@ -1,7 +1,8 @@
 import Foundation
 
 @main struct SystemRecordingTests {
-  static func main() throws {
+  @MainActor final class CaptionOwner { var permitted = true }
+  @MainActor static func main() throws {
     let a = try SystemCaptureAccount(origin: "https://example.com", userID: UUID())
     let b = try SystemCaptureAccount(origin: "https://example.com", userID: UUID())
     var entry = SystemRecordingEntry(startImmediately: true)
@@ -43,6 +44,10 @@ import Foundation
     var lockedFinish = SystemRecordingFinish(id: id, context: lockedContext, forReview: true,
       preview: "Synthetic fragment", usedCloud: true, deviceOnly: false, requested: false, accountAllows: true)
     lockedFinish.terminalCaption = "Synthetic final words"
+    var signedIn: CaptionOwner? = CaptionOwner()
+    weak var microphoneOwner = signedIn
+    lockedFinish.bindCaptionOwner(microphoneOwner!) { $0.permitted }
+    microphoneOwner = nil
     precondition(state.waitForUnlock(lockedFinish))
     precondition(!state.waitForUnlock(lockedFinish))
     precondition(!state.completeFinish(id: id, account: a))
@@ -51,6 +56,17 @@ import Foundation
     precondition(state.takeAfterUnlock(current: .init(account: b, generation: lockedContext.generation, expiresAt: .distantFuture)) == nil)
     let resumedFinish = state.takeAfterUnlock(current: lockedContext)
     precondition(resumedFinish?.terminalCaption == "Synthetic final words" && resumedFinish?.sealed == nil)
+    precondition(resumedFinish?.permittedFinal == "Synthetic final words")
+    signedIn?.permitted = false
+    precondition(resumedFinish?.permittedFinal == nil)
+    signedIn?.permitted = true
+    var noDuplicate = SystemRecordingFinish(id: id, context: lockedContext, forReview: false, preview: "",
+      usedCloud: true, deviceOnly: false, requested: true, accountAllows: true)
+    noDuplicate.terminalCaption = resumedFinish?.permittedFinal
+    noDuplicate.seal(duration: 445, text: nil, streamFinal: false)
+    precondition(noDuplicate.sealed?.transcribe == false)
+    signedIn = nil
+    precondition(resumedFinish?.permittedFinal == nil)
     precondition(resumedFinish?.id == id && resumedFinish?.forReview == true && resumedFinish?.allowsFileTranscription == false)
     for _ in 0..<10 { precondition(state.takeAfterUnlock(current: lockedContext) == nil) }
     // A second lock between inspection and handoff must not outlive sign-out.

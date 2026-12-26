@@ -330,18 +330,24 @@ struct SystemRecordingResult: Identifiable {
     clock.pause(at: ProcessInfo.processInfo.systemUptime)
     let accountAllows = captionStore?.shouldTranscribeNewVoice ??
       SystemCaptureBridge.shared.canRequestTranscription(expected)
-    let request = SystemRecordingFinish(id: id, context: expected, forReview: forReview,
+    var request = SystemRecordingFinish(id: id, context: expected, forReview: forReview,
       preview: preview, usedCloud: captionSource == .doubao, deviceOnly: deviceOnlyTake,
       requested: WorkspaceStore.storedVoiceTranscriptionPreference, accountAllows: accountAllows)
     let stream = continuousStream && canStream && sink?.failed == false ? captionSession : nil
-    let ownerStore = captionStore
+    if stream != nil, let ownerStore = captionStore, let epoch = ownerStore.connectionOwnerEpoch {
+      request.bindCaptionOwner(ownerStore) { store in
+        guard WorkspaceSessionAccess(store: store, epoch: epoch).isCurrent, let owner = store.identity,
+          owner.userID == expected.account.userID, owner.origin == expected.account.origin else { return false }
+        return store.canUseLiveCaptions && store.config?.voice?.provider == "doubao"
+      }
+    }
     if stream != nil {
       sink?.detachCaptions()
       captionTask = nil; captionSession = nil
     }
     stopAudio()
     CaptureMicrophoneGate.release(id)
-    try await finishStopped(request, draft: draft, stream: stream, ownerStore: ownerStore)
+    try await finishStopped(request, draft: draft, stream: stream)
   }
 
   private func deferWhileLocked(_ request: SystemRecordingFinish) -> Bool {
@@ -365,11 +371,11 @@ struct SystemRecordingResult: Identifiable {
     }
     // The interrupted stream is gone. Reinspect the closed original and never
     // substitute a partial preview for the missing final transcript.
-    try? await finishStopped(request, draft: draft, stream: nil, ownerStore: nil)
+    try? await finishStopped(request, draft: draft, stream: nil)
   }
 
   private func finishStopped(_ request: SystemRecordingFinish, draft: SystemRecordingDraft,
-    stream: LiveCaptionSession?, ownerStore: WorkspaceStore?) async throws {
+    stream: LiveCaptionSession?) async throws {
     defer { stream?.cancel() }
     let id = request.id, expected = request.context
     let forReview = request.forReview, preview = request.preview, usedCloud = request.usedCloud
@@ -377,6 +383,9 @@ struct SystemRecordingResult: Identifiable {
     var request = request
     do {
       if deferWhileLocked(request) { return }
+      if !request.handedOff, request.sealed?.streamFinal == true, request.permittedFinal == nil {
+        request.sealed = nil
+      }
       if request.sealed != nil {
         try await handoffStopped(&request, draft: draft)
         return
@@ -396,8 +405,10 @@ struct SystemRecordingResult: Identifiable {
         request.terminalCaption = received
       }
       if deferWhileLocked(request) { return }
-      let admission = inspection.preservingCaptions(final: request.terminalCaption, preview: preview)
-      let final = (ownerStore ?? captionStore)?.canUseLiveCaptions == true ? request.terminalCaption : nil
+      let final = request.permittedFinal
+      let lostPermission = request.terminalCaption != nil && final == nil
+      let admission: FinishedVoiceRecording = lostPermission ? .needsReview :
+        inspection.preservingCaptions(final: request.terminalCaption, preview: preview)
       guard state.id == id, try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.inactive }
       if forReview {
         let duration: TimeInterval
@@ -416,7 +427,7 @@ struct SystemRecordingResult: Identifiable {
           result = SystemRecordingResult(draft: ready, duration: duration, destination: destination,
             transcript: ready.voice?.onDeviceText, isSaved: false,
             needsReviewCheckpoint: checkpoint == .needsSpace,
-            allowsTranscriptionOnSave: delivery != nil && allowsFileTranscription)
+            allowsTranscriptionOnSave: delivery != nil && allowsFileTranscription && request.terminalCaption == nil)
           reviewDelivery = delivery; reviewContext = expected
           activeDraft = nil; context = nil; delivery = nil; error = nil; notice = nil
           endActivity(phase: "draft"); reloadDrafts()
