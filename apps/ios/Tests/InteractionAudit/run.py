@@ -526,6 +526,7 @@ def run(args):
         PRODUCT04_TEST, 'testPRODUCT05CaptureRetriesAreIdempotent', 'testPRODUCT07OfflineLocalSharing',
         'testOfflineEditWhileCommittedReplyIsMissing',
         'testOfflineCorrectAttachedVoiceWithoutChangingCaption',
+        'testOfflineCityWalkRestoresVoicePhotosAndEditsTogether',
         'testNoteCalendar', 'testNoteViewOptions', 'testProduct22CitationsReturnToSameReadingPosition',
         'testProduct23MainReferenceUsesGrantedTodayAndSpaceContext',
         'testProduct24ReviewsEditsAndSavesOneNote',

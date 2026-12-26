@@ -1329,9 +1329,12 @@ import XCTest
     try await verifyFreshOfflineVoiceCapture()
   }
 
-  private func verifyFreshOfflineVoiceCapture() async throws {
+  private func saveFreshOfflineVoice(alongside companion: String? = nil) async throws -> (String, Int) {
     app.terminate()
-    launch(resetCaptureShortcuts: true, offlineRecorder: true)
+    launch(requireFirstFixture: companion == nil, resetCaptureShortcuts: true, offlineRecorder: true, editPhoto: companion != nil)
+    if let companion {
+      XCTAssertTrue(app.buttons["record-more-" + companion].waitForExistence(timeout: 20))
+    }
     let recordVoice = app.buttons["capture-direct-voice"]
     let finish = app.buttons["capture-voice-finish"]
     let cancel = app.buttons["capture-voice-cancel"]
@@ -1352,7 +1355,7 @@ import XCTest
     let providerBefore = try XCTUnwrap(before["provider"] as? Int)
     control("capture-gate", ["offline": true])
     app.terminate()
-    launch(resetCaptureShortcuts: true, offlineRecorder: true)
+    launch(requireFirstFixture: companion == nil, resetCaptureShortcuts: true, offlineRecorder: true, editPhoto: companion != nil)
     recordVoice.tap()
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: recording, object: finish)], timeout: 8)
     revealVoiceOptions()
@@ -1369,6 +1372,12 @@ import XCTest
     saveDraft.tap()
     let pending = app.descendants(matching: .any)["pending-record-" + recordID].firstMatch
     XCTAssertTrue(pending.waitForExistence(timeout: 8))
+    return (recordID, providerBefore)
+  }
+
+  private func verifyFreshOfflineVoiceCapture() async throws {
+    let (recordID, providerBefore) = try await saveFreshOfflineVoice()
+    let pending = app.descendants(matching: .any)["pending-record-" + recordID].firstMatch
     app.terminate()
     launch(requireFirstFixture: false, offlineRecorder: true)
     XCTAssertTrue(pending.waitForExistence(timeout: 8), "The same audio record must reopen without the network")
@@ -2475,39 +2484,44 @@ import XCTest
     XCTAssertEqual(after["versions"] as? [String], ["SYNTHETIC A", "SYNTHETIC C", "SYNTHETIC B"])
   }
 
+  private func editWhileDisconnected(_ id: String, from: String, to: String, addPhoto: Bool = false) {
+    let editor = app.textViews["record-edit-draft"]
+    let local = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let more = app.buttons["record-more-" + id].firstMatch
+    XCTAssertTrue(more.waitForExistence(timeout: 6))
+    let pending = local.exists
+    more.tap()
+    let action = app.buttons[pending ? "Edit record" : "record-focus-edit"].firstMatch
+    XCTAssertTrue(action.waitForExistence(timeout: 5))
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "hittable == true"), object: action)], timeout: 5), .completed)
+    action.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, from)
+    if addPhoto {
+      tapAndWait(app.buttons["record-insert-image"], for: app.buttons["Remove synthetic-portrait.png"])
+    }
+    editor.press(forDuration: 0.05)
+    editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: from.count) + to)
+    XCTAssertEqual(editor.value as? String, to)
+    app.buttons["record-edit-save"].tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 3), "Done closes after local storage before a PATCH reply is available")
+    XCTAssertTrue(local.waitForExistence(timeout: 5))
+  }
+
   func testOfflineEditWhileCommittedReplyIsMissing() async throws {
     let id = UUID().uuidString.lowercased()
     control("edit-probe", ["id": id])
     launch(requireFirstFixture: false)
     let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
     let local = app.descendants(matching: .any)["pending-record-" + id].firstMatch
-    let editor = app.textViews["record-edit-draft"]
     let probe = URL(string: (config["origin"] as! String) + "/qa/edit-probe")!
     func status() async throws -> [String: Any] {
       let (data, _) = try await URLSession.shared.data(from: probe)
       return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
-    func edit(from: String, to: String) throws {
-      let more = app.buttons["record-more-" + id].firstMatch
-      XCTAssertTrue(more.waitForExistence(timeout: 6))
-      let pending = local.exists
-      more.tap()
-      let action = app.buttons[pending ? "Edit record" : "record-focus-edit"].firstMatch
-      XCTAssertTrue(action.waitForExistence(timeout: 5))
-      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
-        predicate: NSPredicate(format: "hittable == true"), object: action)], timeout: 5), .completed)
-      action.tap()
-      XCTAssertTrue(editor.waitForExistence(timeout: 5))
-      XCTAssertEqual(editor.value as? String, from)
-      editor.press(forDuration: 0.05)
-      editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: from.count) + to)
-      XCTAssertEqual(editor.value as? String, to)
-      app.buttons["record-edit-save"].tap()
-      XCTAssertTrue(editor.waitForNonExistence(timeout: 3), "Done closes after local storage while the PATCH reply is held")
-      XCTAssertTrue(local.waitForExistence(timeout: 5))
-    }
     XCTAssertTrue(saved.waitForExistence(timeout: 10))
-    try edit(from: "SYNTHETIC A", to: "SYNTHETIC B")
+    editWhileDisconnected(id, from: "SYNTHETIC A", to: "SYNTHETIC B")
     var snapshotB = try await status()
     for _ in 0..<30 where snapshotB["held"] as? Int != 1 {
       try await Task.sleep(for: .milliseconds(100))
@@ -2517,7 +2531,7 @@ import XCTest
     XCTAssertEqual(snapshotB["versions"] as? [String], ["SYNTHETIC A","SYNTHETIC B"])
     control("capture-gate", ["offline": true])
     defer { control("capture-gate", ["hold": false]) }
-    try edit(from: "SYNTHETIC B", to: "SYNTHETIC C")
+    editWhileDisconnected(id, from: "SYNTHETIC B", to: "SYNTHETIC C")
     let showingC = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC C")).firstMatch
     XCTAssertTrue(showingC.waitForExistence(timeout: 5))
     snapshot("offline-edit-held-reply")
@@ -4880,6 +4894,85 @@ import XCTest
     app.buttons["Any App"].tap()
   }
 
+  private func serviceRecord(_ id: String, version: Int? = nil) async throws -> [String: Any] {
+    let auth = try XCTUnwrap(JSONSerialization.jsonObject(with:
+      Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))) as? [String: Any])
+    let token = try XCTUnwrap(auth["access_token"] as? String)
+    let origin = try XCTUnwrap(config["origin"] as? String)
+    let suffix = version.map { "/versions/" + String($0) } ?? ""
+    var request = URLRequest(url: try XCTUnwrap(URL(string: origin + "/api/v1/records/" + id + suffix)))
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    let (bytes, response) = try await URLSession.shared.data(for: request)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    let result = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    return try XCTUnwrap(result["record"] as? [String: Any])
+  }
+
+  func testOfflineCityWalkRestoresVoicePhotosAndEditsTogether() async throws {
+    let photoID = UUID().uuidString.lowercased()
+    let first = "SYNTHETIC walk", middle = "SYNTHETIC cafe", latest = "SYNTHETIC courtyard"
+    control("share-photo", ["id": photoID, "caption": first])
+    control("share-photo", [:])
+    defer {
+      control("shared-voice-gate", ["hold": false])
+      control("capture-gate", ["offline": false])
+    }
+    let (audioID, providerBefore) = try await saveFreshOfflineVoice(alongside: photoID)
+    editWhileDisconnected(photoID, from: first, to: middle, addPhoto: true)
+    editWhileDisconnected(photoID, from: middle, to: latest)
+    app.terminate()
+    launch(requireFirstFixture: false, offlineRecorder: true)
+    let voice = app.descendants(matching: .any)["pending-record-" + audioID].firstMatch
+    let photos = app.descendants(matching: .any)["pending-record-" + photoID].firstMatch
+    XCTAssertTrue(voice.waitForExistence(timeout: 10))
+    XCTAssertTrue(photos.waitForExistence(timeout: 10))
+    XCTAssertTrue(photos.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", latest)).firstMatch.exists)
+    XCTAssertTrue(voice.staticTexts["record-timestamp-" + audioID].exists)
+    XCTAssertTrue(photos.staticTexts["record-timestamp-" + photoID].exists)
+    snapshot("walk-reopened-offline")
+    let search = app.textFields["record-search-query"]
+    tapAndWait(app.buttons["workspace-search"], for: search)
+    search.tap()
+    search.typeText("courtyard")
+    let hits = app.buttons.matching(identifier: "record-search-hit-" + photoID)
+    XCTAssertTrue(hits.firstMatch.waitForExistence(timeout: 6))
+    XCTAssertEqual(hits.count, 1)
+    XCTAssertTrue(hits.firstMatch.label.contains("Not synced yet"))
+    snapshot("walk-local-search")
+    app.buttons["record-search-done"].tap()
+    XCTAssertTrue(voice.waitForExistence(timeout: 6))
+    let before = try await sharedVoiceStatus()
+    XCTAssertEqual(before["provider"] as? Int, providerBefore)
+
+    // Lift the network failure without foregrounding, refreshing or tapping Retry.
+    control("shared-voice-gate", ["hold": false])
+    control("capture-gate", ["offline": false])
+    let syncedVoice = app.descendants(matching: .any)["record-card-" + audioID].firstMatch
+    let syncedPhotos = app.descendants(matching: .any)["record-card-" + photoID].firstMatch
+    XCTAssertTrue(syncedVoice.waitForExistence(timeout: 30))
+    XCTAssertTrue(syncedPhotos.waitForExistence(timeout: 30))
+    XCTAssertTrue(syncedVoice.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 30))
+    XCTAssertTrue(syncedPhotos.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", latest)).firstMatch.waitForExistence(timeout: 8))
+    XCTAssertFalse(voice.exists || photos.exists)
+    snapshot("walk-both-synced")
+
+    // Read the actual shared service independently of the app's local store.
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["provider"] as? Int, providerBefore + 1)
+    try await assertSyncedVoiceBytes(recordID: audioID, fixtureName: "SYNTHETIC-offline-original.m4a", expectTranscription: true)
+    let original = try await serviceRecord(photoID, version: 1)
+    let current = try await serviceRecord(photoID)
+    XCTAssertEqual(original["text"] as? String, first)
+    XCTAssertEqual(current["text"] as? String, latest)
+    XCTAssertEqual(current["captured_at"] as? String, try XCTUnwrap(original["captured_at"] as? String))
+    let oldAssets = try XCTUnwrap(original["assets"] as? [[String: Any]])
+    let newAssets = try XCTUnwrap(current["assets"] as? [[String: Any]])
+    XCTAssertEqual(oldAssets.count, 1)
+    XCTAssertEqual(newAssets.count, 2)
+    XCTAssertEqual(newAssets.first?["id"] as? String, try XCTUnwrap(oldAssets.first?["id"] as? String))
+    XCTAssertEqual(newAssets.last?["filename"] as? String, "synthetic-portrait.png")
+  }
+
   func test53RecordEditorCanAddPhotosToTheSameVersionedNote() async throws {
     let id = UUID().uuidString.lowercased()
     control("share-photo", ["id": id, "caption": "SYNTHETIC photo edit original."])
@@ -4905,20 +4998,8 @@ import XCTest
     save.tap()
     XCTAssertTrue(app.navigationBars["Edit record"].waitForNonExistence(timeout: 12))
 
-    let auth = try XCTUnwrap(JSONSerialization.jsonObject(with:
-      Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))) as? [String: Any])
-    let token = try XCTUnwrap(auth["access_token"] as? String)
-    let origin = try XCTUnwrap(config["origin"] as? String)
-    func read(_ suffix: String) async throws -> [String: Any] {
-      var request = URLRequest(url: try XCTUnwrap(URL(string: origin + "/api/v1/records/" + id + suffix)))
-      request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-      let (bytes, response) = try await URLSession.shared.data(for: request)
-      XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-      let result = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
-      return try XCTUnwrap(result["record"] as? [String: Any])
-    }
-    let latest = try await read("")
-    let original = try await read("/versions/1")
+    let latest = try await serviceRecord(id)
+    let original = try await serviceRecord(id, version: 1)
     let latestAssets = try XCTUnwrap(latest["assets"] as? [[String: Any]])
     let originalAssets = try XCTUnwrap(original["assets"] as? [[String: Any]])
     XCTAssertEqual(latest["version"] as? Int, 2)
