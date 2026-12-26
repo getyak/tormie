@@ -3218,6 +3218,39 @@ import XCTest
     XCTAssertTrue(local.waitForExistence(timeout: 5))
   }
 
+  func testLocalQuoteResolvesAfterSyncWithoutSending() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("edit-probe", ["id": id, "action": "compare"])
+    launch(reduced: true, dark: true, requireFirstFixture: false)
+    let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["hold": false]) }
+    let words = "SYNTHETIC private revision"
+    editWhileDisconnected(id, from: "SYNTHETIC A", to: words)
+    let before = try await referenceStatus()
+    let menu = app.buttons["record-more-" + id].firstMatch
+    let action = app.buttons["record-quote-local"]
+    tapAndWait(menu, for: action)
+    let quote = app.buttons["On this device · Not sent"]
+    tapAndWait(action, for: quote)
+    XCTAssertEqual(quote.value as? String, words)
+    snapshot("chat-quote-local")
+    tapAndWait(quote, for: app.buttons["source-return-to-chat"])
+    XCTAssertTrue(app.staticTexts[words].waitForExistence(timeout: 5))
+    app.buttons["source-return-to-chat"].tap()
+    try await assertNoReferenceDispatch(since: before)
+    control("capture-gate", ["hold": false])
+    let confirmed = app.buttons["Open unsent reference, version 2"]
+    XCTAssertTrue(confirmed.waitForExistence(timeout: 35))
+    XCTAssertEqual(confirmed.value as? String, words)
+    XCTAssertFalse(quote.exists)
+    snapshot("chat-quote-confirmed")
+    try await assertNoReferenceDispatch(since: before)
+    app.buttons["Remove unsent reference"].tap()
+    XCTAssertTrue(confirmed.waitForNonExistence(timeout: 5))
+  }
+
   func testEditLatestOfflineVersionFromSearch() async throws {
     let id = UUID().uuidString.lowercased()
     control("edit-probe", ["id": id, "action": "compare"])

@@ -378,22 +378,26 @@ struct LiveMessageComposer: View {
     }
   }
   private func referenceCard(_ reference: SourceReference) -> some View {
+    let resolved = store.confirmedReference(reference) ?? reference
+    let action = resolved.localOperation == nil
+      ? language.text(store.noteEditTarget?.matches(reference) == true ? .iosReferenceEdit : .iosReferenceOpen)
+        .replacingOccurrences(of: "{version}", with: String(resolved.version))
+      : language.text(.iosReferenceLocalDraft)
     let preview = reference.quote.isEmpty
       ? (store.referenceAssets(for: reference).first?.filename ?? language.text(.chatOriginalAttachment))
       : String(reference.quote.prefix(100))
     return HStack(alignment: .center, spacing: 4) {
       Button {
         stopForPresentation()
-        source = SourcePresentation(reference: reference, originID: "draft:" + reference.citationKey,
+        source = SourcePresentation(reference: resolved, originID: "draft:" + reference.citationKey,
           noteEditEpoch: store.connectionOwnerEpoch)
       } label: {
-        ReferencePreviewContent(store: store, reference: reference, draft: true, compact: true,
+        ReferencePreviewContent(store: store, reference: resolved, draft: true, compact: true,
           noteUpdate: store.noteEditTarget?.matches(reference) == true)
       }
       .buttonStyle(.plain)
       .matchedTransitionSource(id: "draft:" + reference.citationKey, in: sourceZoom)
-      .accessibilityLabel(language.text(store.noteEditTarget?.matches(reference) == true ? .iosReferenceEdit : .iosReferenceOpen)
-        .replacingOccurrences(of: "{version}", with: String(reference.version)))
+      .accessibilityLabel(action)
       .accessibilityValue(preview)
       Button { store.removeReference(reference) } label: { icon("xmark", size: 44) }
         .buttonStyle(.plain).accessibilityLabel(language.text(.iosReferenceRemove))

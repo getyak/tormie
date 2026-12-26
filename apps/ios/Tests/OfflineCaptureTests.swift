@@ -452,6 +452,16 @@ extension WorkspaceDisk {
     check(await editing.saveRecord(), "PRODUCT-01 original saves while record delivery is unavailable")
     let editID = editing.pending[0].id
     let original = editing.pending[0].localRecord
+    let firstQuote = editing.localQuote(for: editing.pending[0])
+    if let firstQuote {
+      editing.selectLocalQuote(firstQuote, epoch: UUID())
+      check(editing.references.isEmpty, "G-01 an old menu cannot quote into the current login")
+      editing.selectLocalQuote(firstQuote, epoch: editing.connectionOwnerEpoch)
+      check(editing.references == [firstQuote] && editing.pendingMessages.isEmpty && editing.messages.isEmpty,
+        "G-01 choosing a local note creates context without admitting any question")
+      let candidate = try? editing.client?.messageBody(text: "Synthetic", sources: [firstQuote], requestAI: true, id: UUID())
+      check(candidate == nil, "G-01 the service encoder refuses an unresolved local reference")
+    } else { check(false, "G-01 a new text capture can be selected offline") }
     check(try await eventually {
       (try await control("status")["attempts"] as? [String])?.contains(original.text) == true && !editing.syncing
     }, "PRODUCT-01 records a transport failure against the original frozen request")
@@ -483,6 +493,17 @@ extension WorkspaceDisk {
     check(!reopenedEditing.pending.isEmpty, "PRODUCT-01 a lost edit acknowledgement keeps the delivery queued")
     await reopenedEditing.flush()
     check(reopenedEditing.pending.isEmpty, "PRODUCT-01 reconnecting drains the locally edited capture")
+    if let firstQuote {
+      let exact = reopenedEditing.confirmedReference(firstQuote)
+      check(exact?.version == 1 && exact?.quote == original.text && reopenedEditing.messages.isEmpty &&
+        reopenedEditing.pendingMessages.isEmpty, "G-01 reconnecting resolves a quote without sending it")
+      var wrongBytes = firstQuote
+      wrongBytes.quote += " "
+      var wrongSave = firstQuote
+      wrongSave.localOperation = UUID()
+      check(reopenedEditing.confirmedReference(wrongBytes) == nil && reopenedEditing.confirmedReference(wrongSave) == nil,
+        "G-02 matching just a record ID does not authorize a different save or excerpt")
+    }
     let revisions = try? await reopenedEditing.client?.record(editID.uuidString.lowercased())
     check(revisions?.record.version == 3 && revisions?.record.text == "Synthetic offline edit final revision"
       && revisions?.versions?.map(\.text) == [original.text, "Synthetic offline edit first revision", "Synthetic offline edit final revision"],
@@ -504,6 +525,14 @@ extension WorkspaceDisk {
         && synced.localNoteCaptures.contains { $0.localRecord.text == "Synthetic synced offline edit one" },
         "PRODUCT-01 the pending synced edit shows its new words locally")
       if let firstLocal {
+        if let capture = synced.pending.first(where: { $0.recordID == syncedID }),
+          let local = synced.localQuote(for: capture) {
+          synced.selectLocalQuote(local, epoch: synced.connectionOwnerEpoch)
+          synced.messageDraft = "Synthetic question pinned to revision B"
+          await synced.sendMessage(deliveryInBackground: true)
+          check(synced.pendingMessages.first?.sources.first == local && synced.pendingMessages.first?.wireBody == nil,
+            "G-02 explicitly sending offline keeps the dependency without freezing a stale service request")
+        } else { check(false, "G-02 editing a synced text note can pin the local version") }
         check(await synced.edit(record: firstLocal, text: "Synthetic synced offline edit two"),
           "PRODUCT-01 a second offline edit of the synced note saves locally")
         check(synced.pending.first { $0.id.uuidString.lowercased() == syncedID }?.localRecord.text == "Synthetic synced offline edit two",
@@ -511,10 +540,18 @@ extension WorkspaceDisk {
         check(synced.records.first { $0.id == syncedID }?.version == syncedBase.version,
           "PRODUCT-01 the saved server version stays unchanged while offline")
       }
+      check(try await control("pinned-versions")["versions"] as? [Int] == [],
+        "G-02 the question did not reach the service against the old version")
       _ = try await control("synced-offline-off")
       synced.syncing = false
       await synced.flush()
       check(try await eventually { synced.pending.isEmpty }, "PRODUCT-01 reconnecting drains both synced-note revisions")
+      check(try await eventually { synced.pendingMessages.isEmpty && synced.messages.contains {
+        $0.text == "Synthetic question pinned to revision B" && $0.sources?.first?.version == 2 &&
+          $0.sources?.first?.quote == "Synthetic synced offline edit one"
+      } }, "G-02 a subsequent edit cannot retarget the question to C")
+      check(try await control("pinned-versions")["versions"] as? [Int] == [2],
+        "G-02 service readback sees one question on B, never A or C")
       let syncedRead = try await synced.client!.record(syncedID)
       check(syncedRead.record.version == 3 && syncedRead.record.text == "Synthetic synced offline edit two"
         && syncedRead.versions?.map(\.text) == [syncedBase.text, "Synthetic synced offline edit one", "Synthetic synced offline edit two"],

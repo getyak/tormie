@@ -1713,6 +1713,9 @@ struct ServiceClient: Sendable {
     return result.message
   }
   func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false, referenceDay: ChatReferenceDay? = nil, noteCreateReview: Bool = false, noteEditTarget: NoteEditTarget? = nil, contextRevision: Int? = nil) throws -> Data {
+    guard sources.allSatisfy({ $0.version > 0 && $0.localOperation == nil }) else {
+      throw WorkspaceError.invalidResponse
+    }
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }

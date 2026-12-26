@@ -554,6 +554,9 @@ private struct SavedVoiceTextKey: Hashable {
       hasAttachments: !chatMedia.isEmpty, analyzeImages: analyzeChatImages)
   }
   private func conversationMessageDisabledReason(text: String, sources: [SourceReference], hasAttachments: Bool, analyzeImages: Bool) -> String? {
+    if sources.contains(where: { !canQueueQuote($0) }) {
+      return "This local version can’t be confirmed. Remove the quote and choose the note again."
+    }
     if selectedConversationAgentIsMac {
       if !selectedMacCanReply { return selectedConversationAvailability.reason }
       if text.utf8.count > 8_000 { return "This Mac message is too long. Split it into smaller messages." }
@@ -3357,7 +3360,7 @@ private struct SavedVoiceTextKey: Hashable {
   private func macTextReferences(_ sources: [SourceReference]) -> [SourceReference] {
     sources.map {
       SourceReference(recordID: $0.recordID, version: $0.version, quote: $0.quote,
-        coordinate: $0.coordinate, sourceHash: $0.sourceHash)
+        coordinate: $0.coordinate, sourceHash: $0.sourceHash, localOperation: $0.localOperation)
     }
   }
   var noteResearchAvailable: Bool {
@@ -4094,6 +4097,9 @@ private struct SavedVoiceTextKey: Hashable {
         }
         guard stamp == generation else { return }
         guard original.id == capture.recordID else { throw WorkspaceError.invalidResponse }
+        if capture.acknowledgedOriginal == nil, original.version == 1 {
+          confirmLocalQuote(capture.id, text: capture.text, record: original)
+        }
         guard let completed = try await finishCaptureRevisions(original, for: capture.id,
           lane: lane, client: client, generation: stamp) else {
           // An edit added files while a text request was already in flight.
@@ -4471,6 +4477,8 @@ private struct SavedVoiceTextKey: Hashable {
           // attachment fields. Keep the only local bytes until every ID matches.
           guard revision.confirmsAttachments(result, from: latest, uploadedIDs: removed)
           else { throw AttachmentDeliveryError.incomplete }
+          guard generation == stamp else { throw CancellationError() }
+          confirmLocalQuote(revision.id, text: revision.text, record: result)
           latest = result
         } catch AttachmentDeliveryError.differentTranscript {
           if generation == stamp, let index = pending.firstIndex(where: { $0.id == id }) {
@@ -4694,6 +4702,17 @@ private struct SavedVoiceTextKey: Hashable {
   private func deliverMessage(_ queued: QueuedMessage, client: ServiceClient, generation stamp: UUID) async throws {
     var item = queued
     guard let owner = state?.identity else { throw WorkspaceError.notAuthenticated }
+    // Resolve every dependency before uploading even the first attachment.
+    // An absent receipt (discard, conflict or missing history) keeps the
+    // question private and recoverable instead of targeting the latest note.
+    if item.sources.contains(where: { $0.localOperation != nil || $0.version <= 0 }) {
+      let exact = item.sources.compactMap { confirmedReference($0) }
+      guard item.wireBody == nil, exact.count == item.sources.count else {
+        try await retainMessageForReview(item, owner: owner, generation: stamp)
+        throw WorkspaceError.server("This local version can’t be confirmed. Remove the quote and choose the note again.")
+      }
+      item.sources = exact
+    }
     if let text = item.messageOnlyText {
       guard item.text.isEmpty, item.wireBody == nil, item.requestAI, item.agentID == "tormie",
         let conversationID = item.conversationID, conversationID == state?.sharedConversationID,
@@ -5879,6 +5898,62 @@ private struct SavedVoiceTextKey: Hashable {
     guard let owner = identity else { return }
     requestedNoteChat = RecordReplyContext(record: record, owner: owner, sessionID: writingSessionID)
   }
+  private func confirmLocalQuote(_ operation: UUID, text: String, record: ServiceRecord) {
+    guard let receipt = NoteQuoteReceipt(operation: operation, record: record, text: text) else { return }
+    let active = references
+    state?.rememberQuote(receipt, protecting: active)
+  }
+  func confirmedReference(_ source: SourceReference) -> SourceReference? {
+    guard source.localOperation != nil else { return source.version > 0 ? source : nil }
+    guard !recordTrashTombstones.contains(source.recordID),
+      !pending.contains(where: { $0.recordID == source.recordID }) else { return nil }
+    return state?.confirmedQuote(source)
+  }
+  private func canQueueQuote(_ source: SourceReference) -> Bool {
+    guard let operation = source.localOperation else { return source.version > 0 }
+    guard source.version == 0, !recordTrashTombstones.contains(source.recordID) else { return false }
+    if state?.confirmedQuote(source) != nil { return true }
+    guard let capture = pending.first(where: { $0.recordID == source.recordID }),
+      capture.syncBlocked != true, capture.originalUnavailable != true else { return false }
+    if capture.id == operation, capture.acknowledgedOriginal == nil {
+      return capture.text.utf8.elementsEqual(source.quote.utf8)
+    }
+    return capture.textRevisions?.contains {
+      $0.id == operation && $0.text.utf8.elementsEqual(source.quote.utf8)
+    } == true
+  }
+  func localQuote(for capture: QueuedCapture) -> SourceReference? {
+    guard hasCurrentComposer, !savingMessage, noteEditTarget == nil, !selectingMessages,
+      !recordTrashTombstones.contains(capture.recordID), capture.syncBlocked != true,
+      capture.id.uuidString.lowercased() == capture.recordID, capture.originalUnavailable != true,
+      capture.conflictedTextRevision == nil, !committingCaptures.contains(capture.id),
+      capture.asset == nil, capture.retainedMedia.isEmpty,
+      capture.acknowledgedOriginal == nil || capture.textRevisions?.last != nil,
+      capture.textRevisions?.last?.acceptsComparisonOnly != true,
+      references.isEmpty || (config?.capabilities.focusedCardDiscussions == true && references.count < 20),
+      !references.contains(where: { $0.recordID == capture.recordID }) else { return nil }
+    let record = capture.localRecord
+    guard record.kind == "text", record.assets?.isEmpty != false, record.meta?.transcript == nil,
+      !record.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      record.text.utf8.count <= 16_000 else { return nil }
+    return SourceReference(recordID: capture.recordID, version: 0, quote: record.text,
+      localOperation: capture.textRevisions?.last?.id ?? capture.id)
+  }
+  func selectLocalQuote(_ source: SourceReference, epoch: UUID?) {
+    guard let epoch, epoch == connectionOwnerEpoch else { return }
+    guard let current = pending.first(where: { $0.recordID == source.recordID }),
+      let live = localQuote(for: current), live == source, live.quote.utf8.elementsEqual(source.quote.utf8)
+    else {
+      error = "This version changed. Open the note to quote it again."
+      return
+    }
+    if reference == nil {
+      reference = live
+      referenceRecordSnapshot = nil
+    } else { additionalReferences.append(live) }
+    referenceSelectionRevision &+= 1
+    scheduleChatDraftSave(immediate: true)
+  }
   func referenceRecord(_ record: ServiceRecord) {
     guard record.version > 0 else { return }
     referenceSelectionRevision &+= 1
@@ -5922,7 +5997,7 @@ private struct SavedVoiceTextKey: Hashable {
     scheduleChatDraftSave(immediate: true)
   }
   func referenceAssets(for source: SourceReference) -> [ServiceAsset] {
-    guard !recordTrashTombstones.contains(source.recordID) else { return [] }
+    guard source.localOperation == nil, !recordTrashTombstones.contains(source.recordID) else { return [] }
     let linked = references + messages.flatMap { $0.sources ?? [] }
       + pendingMessages.flatMap { $0.sources + ($0.attachments ?? []).compactMap(\.source) }
     if let owner = state?.identity, session?.user.id == owner.userID,

@@ -245,6 +245,7 @@ struct LocalRecordActions {
   var edit: (() -> Void)? = nil
   var original: (() -> Void)? = nil
   var review: (() -> Void)? = nil
+  var quote: (() -> Void)? = nil
 }
 
 struct PendingAudioReadKey: Hashable {
@@ -444,10 +445,14 @@ struct LiveRecordRow: View {
         }
         if !showsFullText {
           if let localActions {
-            if localActions.share != nil || localActions.retry != nil || localActions.edit != nil || localActions.original != nil {
+            if localActions.share != nil || localActions.retry != nil || localActions.edit != nil || localActions.original != nil || localActions.quote != nil {
               Menu {
                 if let edit = localActions.edit {
                   Button(language.text(canAddCaption ? .iosVoiceAddCaption : .iosCardEditRecord), systemImage: "pencil", action: edit)
+                }
+                if let quote = localActions.quote {
+                  Button(language.text(.iosReferenceLocal), systemImage: "quote.bubble", action: quote)
+                    .accessibilityIdentifier("record-quote-local")
                 }
                 if let original = localActions.original { Button(language.text(.iosCardOriginal), systemImage: "doc.text", action: original) }
                 if let share = localActions.share { Button(language.text(.iosCardSharePlain), systemImage: "square.and.arrow.up", action: share) }
@@ -513,6 +518,7 @@ struct LiveRecordRow: View {
         }
         if let localActions {
           if let edit = localActions.edit { Button(language.text(.iosCardEditRecord), action: edit) }
+          if let quote = localActions.quote { Button(language.text(.iosReferenceLocal), action: quote) }
           if let original = localActions.original { Button(language.text(.iosCardOriginal), action: original) }
           if let share = localActions.share { Button(language.text(.iosCardSharePlain), action: share) }
           if let retry = localActions.retry { Button(language.text(.iosCardRetrySync), action: retry) }

@@ -2003,9 +2003,13 @@ struct LiveRecords: View {
       }
       let retry: (() -> Void)? = store.canRetryCapture(capture)
         ? { Task { await store.retryCapture(id) } } : nil
+      let epoch = store.connectionOwnerEpoch
+      let quote: (() -> Void)? = store.localQuote(for: capture).map { source in
+        { store.selectLocalQuote(source, epoch: epoch) }
+      }
       return LocalRecordActions(status: store.pendingStatus(capture, language), share: share, retry: retry,
         edit: store.canEditPendingRecord(capture) ? { onEdit(item.record) } : nil,
-        original: capture.acknowledgedOriginal.map { original in { onOpen(original) } })
+        original: capture.acknowledgedOriginal.map { original in { onOpen(original) } }, quote: quote)
     }
     let failed = systemCapture.failedID == id || systemCapture.damagedOriginals.contains(id)
     let status = systemCapture.deliveringID == id ? language.text(.iosSyncing) :
@@ -2584,12 +2588,15 @@ struct LiveConversation: View {
   }
   private func pendingSourceButton(_ ref: SourceReference, message: QueuedMessage) -> some View {
     let originID = "pending:" + message.id.uuidString + ":" + ref.contextKey
-    let label = language.text(.iosLiveOpenPendingSource).replacingOccurrences(of: "{version}", with: String(ref.version)) + " " + ref.quote
+    let resolved = store.confirmedReference(ref) ?? ref
+    let title = resolved.localOperation == nil ? language.text(.iosLiveOpenPendingSource)
+      .replacingOccurrences(of: "{version}", with: String(resolved.version)) : language.text(.iosReferenceLocalWaiting)
+    let label = title + " " + ref.quote
     return Button {
       beforeOriginalPresentation()
-      source = SourcePresentation(reference: ref, originID: originID)
+      source = SourcePresentation(reference: resolved, originID: originID)
     } label: {
-      ReferencePreviewContent(store: store, reference: ref)
+      ReferencePreviewContent(store: store, reference: resolved)
         .padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 13))
     }
     .buttonStyle(TormiePressStyle())
@@ -2933,7 +2940,10 @@ struct ReferencePreviewContent: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       let label: InterfaceMessage = noteUpdate ? .iosReferenceUpdate : draft ? .iosReferenceDraft : .iosReferenceSent
-      Text(language.text(label).replacingOccurrences(of: "{version}", with: String(reference.version)))
+      let title = reference.localOperation == nil
+        ? language.text(label).replacingOccurrences(of: "{version}", with: String(reference.version))
+        : language.text(draft ? .iosReferenceLocalDraft : .iosReferenceLocalWaiting)
+      Text(title)
         .font(.caption.weight(.medium)).foregroundStyle(.secondary)
       if compact {
         HStack(alignment: .center, spacing: 12) {
@@ -3360,6 +3370,8 @@ extension InterfaceLanguage {
   switch message {
   case "Saved and synced.": return text(.iosSystemNoticeSynced)
   case "This note is no longer available.": return text(.iosPlacesNoteGone)
+  case "This version changed. Open the note to quote it again.": return text(.iosReferenceLocalChanged)
+  case "This local version can’t be confirmed. Remove the quote and choose the note again.": return text(.iosReferenceLocalMissing)
   case "Saved on this device. Waiting to sync.": return text(.iosSystemNoticeWaiting)
   case "This device could not save the record. Keep your draft and try again.": return text(.iosErrStorage)
   case "The service returned an unreadable response. Try again.": return text(.iosErrResponse)

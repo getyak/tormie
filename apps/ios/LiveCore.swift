@@ -98,11 +98,14 @@ struct SourceReference: Codable, Equatable, Sendable {
   // Only an attachment carries this local observation. A quoted version
   // remains an ordinary citation after its original is restored.
   var attachmentUpdatedAt: String? = nil
-  var contextKey: String { recordID + ":" + String(version) }
+  // Local-only identity for a particular save. A record can be edited again
+  // while the question is waiting. Zero is never a service version.
+  var localOperation: UUID? = nil
+  var contextKey: String { recordID + ":" + (localOperation?.uuidString ?? String(version)) }
   var citationKey: String { contextKey.lowercased() + ":" + (coordinate ?? "original_text") }
   enum CodingKeys: String, CodingKey {
     case recordID = "recordId"
-    case version, quote, purpose, kind, assets, coordinate, viewingAsset, sourceHash, attachmentUpdatedAt
+    case version, quote, purpose, kind, assets, coordinate, viewingAsset, sourceHash, attachmentUpdatedAt, localOperation
   }
   static func citationKey(_ url: URL) -> String? {
     guard url.scheme == nil, url.path.isEmpty, let fragment = url.fragment else { return nil }
@@ -119,6 +122,33 @@ struct SourceReference: Codable, Equatable, Sendable {
     return matches.first
   }
 }
+// Only the POST/PATCH response to this specific operation is evidence. Neither
+// the newest feed item nor a matching excerpt proves the intended version.
+struct NoteQuoteReceipt: Codable, Equatable, Sendable {
+  let operation: UUID
+  let recordID: String
+  let version: Int
+  private let digest: Data
+
+  init?(operation: UUID, record: ServiceRecord, text: String) {
+    guard record.version > 0, record.kind == "text", record.assets?.isEmpty != false,
+      record.meta?.transcript == nil, !text.isEmpty, text.utf8.count <= 16_000,
+      text.utf8.elementsEqual(record.text.utf8) else { return nil }
+    self.operation = operation
+    recordID = record.id
+    version = record.version
+    digest = Data(SHA256.hash(data: Data(text.utf8)))
+  }
+
+  func resolve(_ source: SourceReference) -> SourceReference? {
+    guard version > 0, source.version == 0, source.localOperation == operation,
+      source.recordID == recordID, source.assets == nil, source.purpose == nil,
+      source.coordinate == nil, source.viewingAsset == nil, source.sourceHash == nil,
+      SHA256.hash(data: Data(source.quote.utf8)).elementsEqual(digest) else { return nil }
+    return SourceReference(recordID: recordID, version: version, quote: source.quote)
+  }
+}
+
 struct CaptureLocationSnapshot: Codable, Equatable, Sendable {
   var latitude: Double
   var longitude: Double
@@ -1013,6 +1043,28 @@ struct CachedWorkspace: Codable, Sendable {
   var lastVerifiedNoteAttachmentEdits: Bool? = nil
   var pendingVoiceFeedback: [QueuedVoiceFeedback]? = nil
   var pendingMessages: [QueuedMessage] = []
+  // Bounded and scoped to this account cache. Retain receipts needed by
+  // accepted sends and recovered messages even if the account writes heavily.
+  var noteQuoteReceipts: [NoteQuoteReceipt]? = nil
+  mutating func rememberQuote(_ receipt: NoteQuoteReceipt, protecting drafts: [SourceReference]) {
+    var recent = noteQuoteReceipts ?? []
+    if let known = recent.last(where: { $0.operation == receipt.operation }) {
+      // A retry cannot redirect a previously confirmed question.
+      guard known == receipt else { return }
+      recent.removeAll { $0.operation == receipt.operation }
+    }
+    recent.append(receipt)
+    if recent.count > 256 {
+      let saved = (pendingMessages + (messageDrafts ?? [])).flatMap(\.sources)
+      let needed = Set((drafts + saved).compactMap(\.localOperation))
+      recent = recent.dropLast(256).filter { needed.contains($0.operation) } + recent.suffix(256)
+    }
+    noteQuoteReceipts = recent
+  }
+  func confirmedQuote(_ source: SourceReference) -> SourceReference? {
+    guard let op = source.localOperation else { return source.version > 0 ? source : nil }
+    return noteQuoteReceipts?.last { $0.operation == op }?.resolve(source)
+  }
   var mediaDrafts: [QueuedCapture]? = nil
   // Written in the same snapshot as the original. A recorder manifest can
   // outlive the writer, including after the user removes the attachment.

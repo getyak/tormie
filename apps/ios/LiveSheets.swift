@@ -1709,7 +1709,9 @@ struct LiveSourceSheet: View {
   }
   private var citationHeader: some View {
     let layer = source.coordinate == "derived_transcript" ? language.text(.viewTranscript) : language.text(.chatOriginalText)
-    let version = language.text(.chatSourceVersion).replacingOccurrences(of: "{n}", with: String(source.version))
+    let version = source.localOperation == nil
+      ? language.text(.chatSourceVersion).replacingOccurrences(of: "{n}", with: String(source.version))
+      : language.text(.notesOnThisDevice)
     return HStack {
       Text(layer + " · " + version)
       Spacer(minLength: 4)
@@ -1785,6 +1787,7 @@ struct LiveSourceSheet: View {
       }
   }
   private func loadOriginal() async {
+    guard source.localOperation == nil, source.version > 0 else { loading = false; return }
     let owner = store.identity
     if originalOwner != owner { original = nil; citedVersion = nil; showCurrent = false }
     originalOwner = owner

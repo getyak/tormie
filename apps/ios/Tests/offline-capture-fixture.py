@@ -228,6 +228,12 @@ class Handler(BaseHTTPRequestHandler):
         if route.startswith('/qa/restore-record/'):
             unavailable_records.discard(route.rsplit('/', 1)[1])
             return self.reply(200, {})
+        if route == '/qa/pinned-versions':
+            with lock:
+                versions = [source.get('version') for _, receipt in messages.values()
+                            if receipt['message'].get('text') == 'Synthetic question pinned to revision B'
+                            for source in receipt['message'].get('sources', [])]
+            return self.reply(200, {'versions': versions})
         if route == '/qa/status':
             with lock:
                 return self.reply(200, {'attempts': list(attempts), 'capture_routes': list(capture_routes), 'upload_attempts': list(upload_attempts), 'upload_keys': list(upload_keys), 'feedback_record_ids': list(feedback_record_ids), 'records': len(records), 'messages': len(messages)})
