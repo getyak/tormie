@@ -34,6 +34,9 @@ resume_interrupted = threading.Event()
 revision_uploads = {}
 revision_attempts = {}
 revision_continue = threading.Event()
+config_entered = threading.Event()
+config_release = threading.Event()
+config_release.set()
 feedback_record_ids = []
 lock = threading.Lock()
 
@@ -55,6 +58,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         route = urlsplit(self.path).path
+        if route == '/qa/revision-config-hold':
+            config_entered.clear()
+            config_release.clear()
+            return self.reply(200, {})
+        if route == '/qa/revision-config-status':
+            return self.reply(200, {'entered': config_entered.is_set()})
+        if route == '/qa/revision-config-resume':
+            config_release.set()
+            return self.reply(200, {})
         if route == '/qa/revision-uploads':
             with lock:
                 return self.reply(200, dict(revision_attempts))
@@ -143,6 +155,10 @@ class Handler(BaseHTTPRequestHandler):
         if route.endswith('/sync') or route.endswith('/auth/session'):
             return self.reply(503, {'error': {'message': 'Synthetic pull unavailable; independent writes work.'}})
         if route.endswith('/config'):
+            if not config_release.is_set():
+                config_entered.set()
+                if not config_release.wait(10):
+                    return self.reply(503, {})
             return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {
                 'ai': False, 'voice': False, 'sync': True, 'note_attachment_edits': True,
                 'shared_library': library_enabled.is_set()}})

@@ -2512,30 +2512,36 @@ private struct SavedVoiceTextKey: Hashable {
       return
     }
     let stamp = generation
-    if !capture.revisionMedia.isEmpty, let previous = config, previous.capabilities.noteAttachmentEdits != true {
-      // The server may have been upgraded since we stopped this particular
-      // revision. Recheck before unblocking it, without dropping other lanes.
+    do {
+      previousLocalEdits[id] = capture
       committingCaptures.insert(id)
-      defer { if generation == stamp { committingCaptures.remove(id) } }
-      guard let service = client, let current = try? await service.config(),
-        generation == stamp, hasCurrentConversationOwner(owner), !Task.isCancelled else { return }
-      config = current
-      guard current.capabilities.noteAttachmentEdits == true else { return }
-    }
-    guard let current = state?.pending.items.firstIndex(where: { $0.id == id }),
-      state?.pending.items[current].syncBlocked == true else { return }
-    committingCaptures.insert(id)
-    state?.pending.items[current].syncBlocked = nil
-    do { try await persist() } catch {
+      defer {
+        if generation == stamp {
+          committingCaptures.remove(id)
+          previousLocalEdits[id] = nil
+        }
+      }
+      if !capture.revisionMedia.isEmpty, let previous = config, previous.capabilities.noteAttachmentEdits != true {
+        // An upgrade may have restored support since the last attempt.
+        // The committed card stays in Notes and search throughout this read.
+        guard let service = client, let current = try? await service.config(),
+          generation == stamp, hasCurrentConversationOwner(owner), !Task.isCancelled else { return }
+        config = current
+        guard current.capabilities.noteAttachmentEdits == true else { return }
+      }
+      guard let current = state?.pending.items.firstIndex(where: { $0.id == id }),
+        state?.pending.items[current].syncBlocked == true else { return }
+      state?.pending.items[current].syncBlocked = nil
+      try await persist()
+    } catch {
       if generation == stamp, state?.identity == owner {
         if let current = state?.pending.items.firstIndex(where: { $0.id == id }) { state?.pending.items[current].syncBlocked = true }
-        committingCaptures.remove(id)
         self.error = WorkspaceError.storage.localizedDescription
       }
       return
     }
     guard generation == stamp, state?.identity == owner else { return }
-    committingCaptures.remove(id); deliveryFailures[id] = nil
+    deliveryFailures[id] = nil
     await DeliveryPass.wait(for: startDelivery(only: .capture(capture)))
   }
   func undoCapture(_ id: UUID, at now: Date = Date()) async -> QueuedCapture? {

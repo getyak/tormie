@@ -330,7 +330,15 @@ extension WorkspaceDisk {
         "J-01 current server support takes precedence over cached availability before upload")
       check(!cold.canQueueAttachmentEdits, "J-01 a fresh capability withdrawal supersedes old support")
       if let operation = cold.pending.first?.id {
-        await cold.retryCapture(operation)
+        _ = try await control("revision-config-hold")
+        let retry = Task { await cold.retryCapture(operation) }
+        check(try await eventually { (try await control("revision-config-status"))["entered"] as? Bool == true },
+          "J-01 manual retry rechecks support after the service changes")
+        check(cold.localNoteCaptures.first?.localRecord.text == "Synthetic incomplete photo acknowledgement" &&
+          cold.searchPendingCaptures.first?.localRecord.assets?.last?.id == added.previewAsset.id,
+          "E-07 a held capability read keeps the committed text and photo in Notes and Search")
+        _ = try await control("revision-config-resume")
+        await retry.value
         check(cold.pending.first?.syncBlocked == true && cold.pending.first?.revisionMedia.first?.asset != nil,
           "M-07 a newer version with a missing attachment is not a receipt")
         check(try await attachmentFiles.bytes(added, owner: owner) == bytes, "M-07 a partial receipt cannot release the original")
