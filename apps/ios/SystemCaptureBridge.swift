@@ -193,50 +193,58 @@ import Observation
     receipts: for var receipt in saved.receipts {
       guard accepts(expected), !Task.isCancelled else { return }
       deliveringID = receipt.id
-      for file in receipt.files {
-        let needsUpload = receipt.uploadedAssets[file.id] == nil
-        let photo = file.localAsset.mimeType?.hasPrefix("image/") == true
-        if !needsUpload && !photo { continue }
-        let original = receipt
-        let bytes: Data
-        do {
-          bytes = try await Task.detached { try journal.bytes(file, receipt: original) }.value
-        } catch {
+      do {
+        for file in receipt.files {
+          let needsUpload = receipt.uploadedAssets[file.id] == nil
+          let photo = file.localAsset.mimeType?.hasPrefix("image/") == true
+          if !needsUpload && !photo { continue }
+          let original = receipt
+          let bytes: Data
+          do {
+            bytes = try await Task.detached { try journal.bytes(file, receipt: original) }.value
+          } catch {
+            guard accepts(expected), !Task.isCancelled else { return }
+            // Only a local original is unavailable. Preserve the receipt and
+            // let unrelated notes continue. No partial capture is submitted.
+            damagedOriginals.insert(original.id)
+            continue receipts
+          }
           guard accepts(expected), !Task.isCancelled else { return }
-          // Only a local original is unavailable. Preserve the receipt and
-          // let unrelated notes continue. No partial capture is submitted.
-          damagedOriginals.insert(original.id)
-          continue receipts
+          if photo { try await store.retainSystemPhoto(bytes, asset: file.localAsset, owner: owner) }
+          guard accepts(expected), !Task.isCancelled else { return }
+          if !needsUpload { continue }
+          let asset = try await client.upload(data: bytes, filename: file.filename, contentType: file.mime, sha256: file.sha256, id: file.id)
+          guard accepts(expected), !Task.isCancelled else { return }
+          guard asset.sha256 == file.sha256, asset.sizeBytes == file.size else { throw SystemCaptureError.damaged }
+          let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
+          receipt.uploadedAssets[file.id] = try encoder.encode(asset)
+          try receipt.validateCheckpoint()
+          try journal.checkpoint(receipt, context: expected)
+        }
+        damagedOriginals.remove(receipt.id)
+        if receipt.frozenBody == nil {
+          receipt.frozenBody = try receipt.recordBody()
+          try journal.checkpoint(receipt, context: expected)
         }
         guard accepts(expected), !Task.isCancelled else { return }
-        if photo { try await store.retainSystemPhoto(bytes, asset: file.localAsset, owner: owner) }
+        let input = QueuedCapture(id: receipt.id, text: receipt.text, createdAt: ISO8601DateFormatter().string(from: receipt.createdAt))
+        let response = try await client.create(input, frozenBody: receipt.frozenBody)
         guard accepts(expected), !Task.isCancelled else { return }
-        if !needsUpload { continue }
-        let asset = try await client.upload(data: bytes, filename: file.filename, contentType: file.mime, sha256: file.sha256, id: file.id)
+        guard response.record.id.lowercased() == receipt.id.uuidString.lowercased(), response.record.text == receipt.text,
+          Set(response.record.assets?.map(\.id) ?? []) == Set(try receipt.uploadedAssets.values.map { try JSONDecoder.systemCaptureAsset.decode(ServiceAsset.self, from: $0).id })
+        else { throw SystemCaptureError.damaged }
+        try await store.acceptSystemRecord(response.record, owner: owner,
+          transcribeOriginal: receipt.voice?.transcribe == true ? receipt.id : nil)
         guard accepts(expected), !Task.isCancelled else { return }
-        guard asset.sha256 == file.sha256, asset.sizeBytes == file.size else { throw SystemCaptureError.damaged }
-        let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
-        receipt.uploadedAssets[file.id] = try encoder.encode(asset)
-        try journal.checkpoint(receipt, context: expected)
+        try journal.acknowledge(receipt, context: expected)
+        replacePending(pending.filter { $0.id != receipt.id })
+        notice = "Saved and synced."
+      } catch SystemCaptureError.damaged {
+        guard accepts(expected), !Task.isCancelled else { return }
+        // Isolate one unverifiable checkpoint. Account, transport and storage
+        // errors still stop the pass and use the normal retry policy.
+        damagedOriginals.insert(receipt.id)
       }
-      damagedOriginals.remove(receipt.id)
-      if receipt.frozenBody == nil {
-        receipt.frozenBody = try receipt.recordBody()
-        try journal.checkpoint(receipt, context: expected)
-      }
-      guard accepts(expected), !Task.isCancelled else { return }
-      let input = QueuedCapture(id: receipt.id, text: receipt.text, createdAt: ISO8601DateFormatter().string(from: receipt.createdAt))
-      let response = try await client.create(input, frozenBody: receipt.frozenBody)
-      guard accepts(expected), !Task.isCancelled else { return }
-      guard response.record.id.lowercased() == receipt.id.uuidString.lowercased(), response.record.text == receipt.text,
-        Set(response.record.assets?.map(\.id) ?? []) == Set(try receipt.uploadedAssets.values.map { try JSONDecoder.systemCaptureAsset.decode(ServiceAsset.self, from: $0).id })
-      else { throw SystemCaptureError.damaged }
-      try await store.acceptSystemRecord(response.record, owner: owner,
-        transcribeOriginal: receipt.voice?.transcribe == true ? receipt.id : nil)
-      guard accepts(expected), !Task.isCancelled else { return }
-      try journal.acknowledge(receipt, context: expected)
-      replacePending(pending.filter { $0.id != receipt.id })
-      notice = "Saved and synced."
     }
   }
 

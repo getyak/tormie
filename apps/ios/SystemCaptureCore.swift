@@ -188,13 +188,43 @@ struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
     if mime.hasPrefix("video/") { return "video" }
     return "file"
   }
-  func recordBody() throws -> Data {
-    let assets: [Any] = try files.map { file in
-      guard let data = uploadedAssets[file.id], let asset = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-        let assetID = asset["id"] as? String, UUID(uuidString: assetID) != nil,
-        asset["sha256"] as? String == file.sha256, asset["size_bytes"] as? Int == file.size else { throw SystemCaptureError.damaged }
-      return asset
+  private func verifiedAsset(_ file: SystemCaptureFile) throws -> [String: Any] {
+    // Check the encoded asset *inside* the Codable journal too. A valid
+    // outer manifest need not contain a valid upload acknowledgment.
+    struct Upload: Decodable {
+      let id: UUID
+      let sha256: String
+      let sizeBytes: Int
+      let filename, mimeType, url: String?
+      let userId: UUID?
     }
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    guard let data = uploadedAssets[file.id], let upload = try? decoder.decode(Upload.self, from: data),
+      upload.sha256 == file.sha256, upload.sizeBytes == file.size,
+      upload.userId == nil || upload.userId == account.userID,
+      let asset = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+      throw SystemCaptureError.damaged
+    }
+    return asset
+  }
+  func validateCheckpoint() throws {
+    let ids = Set(files.map(\.id))
+    guard ids.count == files.count, Set(uploadedAssets.keys).isSubset(of: ids) else { throw SystemCaptureError.damaged }
+    guard let frozenBody else {
+      for file in files where uploadedAssets[file.id] != nil { _ = try verifiedAsset(file) }
+      return
+    }
+    // Never reconstruct a different request under the original idempotency
+    // key. Normalize key order but keep the original replay bytes untouched.
+    let expected = try recordBody()
+    if frozenBody == expected { return }
+    guard let object = (try? JSONSerialization.jsonObject(with: frozenBody)) as? [String: Any],
+      try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) == expected
+      else { throw SystemCaptureError.damaged }
+  }
+  func recordBody() throws -> Data {
+    let assets: [Any] = try files.map { try verifiedAsset($0) }
     var metadata = Self.metadata(channel: channel, suppliedText: suppliedText, sourceURLs: sourceURLs, timezone: timezone)
     if let voice, let asset = assets.first as? [String: Any], let assetID = asset["id"] as? String {
       metadata["audio_duration_seconds"] = voice.duration
@@ -414,6 +444,7 @@ struct SystemCaptureJournal: Sendable {
           let value = try read(SystemCaptureReceipt.self, at: directory.appendingPathComponent("receipt.json"))
           guard value.account == account, directory.lastPathComponent == value.id.uuidString.lowercased()
             else { throw SystemCaptureError.damaged }
+          try value.validateCheckpoint()
           healthy.append(value)
         } catch { unreadable += 1 }
       }
