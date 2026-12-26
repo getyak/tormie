@@ -3922,7 +3922,8 @@ private struct SavedVoiceTextKey: Hashable {
     })
   }
   private func rebaseRevisions(_ revisions: ArraySlice<QueuedCaptureRevision>, on compared: ServiceRecord,
-    in capture: QueuedCapture, text: String, removingImages: [String], addingMedia: [ChatMediaDraft]) throws -> [QueuedCaptureRevision] {
+    in capture: QueuedCapture, text: String, removingImages: [String], addingMedia: [ChatMediaDraft],
+    omittingAdditions: Set<String>) throws -> [QueuedCaptureRevision] {
     var remaining = compared.assets ?? []
     var rebased: [QueuedCaptureRevision] = []
     var caption = compared.text
@@ -3930,8 +3931,21 @@ private struct SavedVoiceTextKey: Hashable {
     var previousLocalText = capture.comparisonBaseText ?? preceding ?? capture.acknowledgedOriginal?.text ?? capture.text
     // Remove only local previews explicitly deselected in the editor.
     // A matching digest or upload receipt may also belong to a peer photo.
-    let pendingPhotos = revisions.flatMap { $0.appendedMedia ?? [] }.filter { $0.kind == "image" }
-    let dropped = Set(removingImages).intersection(pendingPhotos.map { $0.previewAsset.id })
+    let pendingMedia = revisions.flatMap { $0.appendedMedia ?? [] }
+    let pendingIDs = Set(pendingMedia.map { $0.previewAsset.id })
+    guard omittingAdditions.isSubset(of: pendingIDs) else { throw WorkspaceError.invalidResponse }
+    var dropped = omittingAdditions.union(Set(removingImages).intersection(pendingIDs))
+    // A second offline save may already have removed the addition. Preserve
+    // each revision where possible, but collapse a cancelled pair when the
+    // intermediate addition can no longer fit or now duplicates a peer asset.
+    let removedLater = Set(revisions.flatMap { $0.removedImageIDs ?? [] })
+    let hashes = Set(remaining.compactMap(\.sha256))
+    let overLimit = remaining.count + pendingMedia.count > 100 ||
+      remaining.filter(\.isImage).count + pendingMedia.filter { $0.kind == "image" }.count > QueuedCapture.maximumRecordPhotos
+    for media in pendingMedia where removedLater.contains(media.previewAsset.id) &&
+      (overLimit || hashes.contains(media.sha256)) {
+      dropped.insert(media.previewAsset.id)
+    }
     let remoteRemovals = removingImages.filter { !dropped.contains($0) }
     var localIDs = Set<String>()
     var usedReviewedCaption = false
@@ -3997,8 +4011,12 @@ private struct SavedVoiceTextKey: Hashable {
       if let media = revision.appendedMedia, !dropped.isEmpty {
         let kept = media.filter { !dropped.contains($0.previewAsset.id) }
         revision.appendedMedia = kept.isEmpty ? nil : kept
-        if kept.isEmpty && mediaOnly && revision.removedImageIDs == nil && revision.transcriptText == nil { continue }
       }
+      if let images = revision.removedImageIDs, !dropped.isEmpty {
+        let kept = images.filter { !dropped.contains($0) }
+        revision.removedImageIDs = kept.isEmpty ? nil : kept
+      }
+      if mediaOnly && revision.appendedMedia == nil && revision.removedImageIDs == nil && revision.transcriptText == nil { continue }
       if revision.id == capture.rejectedTagsRevision {
         // A confirmed rejection created no version. Replace its invalid
         // words only after explicit review, preserving its attachment work.
@@ -5181,9 +5199,18 @@ private struct SavedVoiceTextKey: Hashable {
     }
     return true
   }
+  func reviewableAdditions(_ record: ServiceRecord) -> [ChatMediaDraft] {
+    guard record.version == 0, let capture = pending.first(where: { $0.recordID == record.id }),
+      capture.syncBlocked == true, let revisions = capture.textRevisions,
+      let first = revisions.firstIndex(where: { $0.id == capture.conflictedTextRevision }) else { return [] }
+    let visible = Set((record.assets ?? []).map(\.id))
+    return revisions[first...].flatMap { $0.appendedMedia ?? [] }.filter { visible.contains($0.previewAsset.id) }
+  }
   func rebasePendingText(_ record: ServiceRecord, after compared: ServiceRecord, text: String,
-    removingImages: Set<String> = [], addingMedia: [ChatMediaDraft] = [], sessionID: UUID, requestID: UUID = UUID()) async -> Bool {
+    removingImages: Set<String> = [], addingMedia: [ChatMediaDraft] = [], omittingAdditions: Set<String> = [],
+    sessionID: UUID, requestID: UUID = UUID()) async -> Bool {
     guard sessionID == generation, record.id == compared.id, compared.version > 0 else { return false }
+    guard omittingAdditions.isSubset(of: Set(reviewableAdditions(record).map { $0.previewAsset.id })) else { return false }
     // A conflict saved by an older app is intentionally skipped by the
     // delivery lane. Recover its sources only on explicit comparison.
     if let queued = pending.first(where: { $0.recordID == record.id && $0.syncBlocked == true }),
@@ -5209,7 +5236,7 @@ private struct SavedVoiceTextKey: Hashable {
       return false
     }
     return await editPendingRecord(record, text: text, removingImages: removingImages, compared: compared,
-      requestID: requestID, addingMedia: addingMedia)
+      requestID: requestID, addingMedia: addingMedia, omittingAdditions: omittingAdditions)
   }
   private func canAppend(_ additions: [ChatMediaDraft], to retained: [ServiceAsset]) -> Bool {
     guard !additions.isEmpty else { return true }
@@ -5228,11 +5255,11 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private func editPendingRecord(_ record: ServiceRecord, text: String, removingImages: Set<String>, compared: ServiceRecord? = nil,
     acknowledged: ServiceRecord? = nil, requestID: UUID = UUID(), transcriptText: String? = nil,
-    addingMedia: [ChatMediaDraft] = []) async -> Bool {
+    addingMedia: [ChatMediaDraft] = [], omittingAdditions: Set<String> = []) async -> Bool {
     let assets = record.assets ?? []
-    let retained = assets.filter { !removingImages.contains($0.id) }
+    let retained = assets.filter { !removingImages.contains($0.id) && !omittingAdditions.contains($0.id) }
     guard removingImages.isSubset(of: Set(assets.filter(\.isImage).map(\.id))),
-      OriginalText.canSaveEdit(text, hasSavedAttachment: !retained.isEmpty || !addingMedia.isEmpty) else { return false }
+      compared != nil || OriginalText.canSaveEdit(text, hasSavedAttachment: !retained.isEmpty || !addingMedia.isEmpty) else { return false }
     guard validRevisionBody(text, checkingTags: transcriptText == nil, basis: compared ?? acknowledged ?? record) else { return false }
     guard let owner = state?.identity, hasCurrentConversationOwner(owner),
       let parsed = UUID(uuidString: record.id) else { return false }
@@ -5293,7 +5320,7 @@ private struct SavedVoiceTextKey: Hashable {
       }
       do {
         let replay = try rebaseRevisions(revisions[conflict...], on: compared, in: original,
-          text: text, removingImages: removed, addingMedia: addingMedia)
+          text: text, removingImages: removed, addingMedia: addingMedia, omittingAdditions: omittingAdditions)
         revisions.replaceSubrange(conflict..., with: replay)
       } catch {
         self.error = friendly(error)

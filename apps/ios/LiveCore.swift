@@ -291,6 +291,13 @@ struct RecordEditDraft: Codable, Sendable {
   var checkpointID: UUID? = nil
   var localID: UUID { checkpointID ?? operation }
 
+  // Compare the actual editor bytes. A blank pre-transcription caption
+  // sent with a photo is different from deliberately clearing a caption.
+  static func reviewedBody(_ draft: String, from base: ServiceRecord, on latest: ServiceRecord) -> String {
+    guard base.id == latest.id, draft.utf8.elementsEqual(base.text.utf8) else { return draft }
+    return latest.text
+  }
+
   func validates(_ target: Slot) -> Bool {
     guard slot == target, base.id.utf8.elementsEqual(target.recordID.utf8),
       slot.recordID.utf8.elementsEqual(base.id.utf8), !base.id.isEmpty,

@@ -707,22 +707,77 @@ extension WorkspaceDisk {
       store.pause()
     }
 
-    for scenario in ["peer-caption", "explicit-clear", "new-transcript", "review-caption", "duplicate", "limit", "limit-edit"] {
+    for reopen in [false, true] {
+      let name = reopen ? "media-before-first-transcript" : "media-before-caption"
+      let cache = WorkspaceCache(root: root.appendingPathComponent(name))
+      let files = ChatMediaStore(root: root.appendingPathComponent(name + "-files"))
+      let store = makeStore(name, disk: WorkspaceDisk(cache: cache), files: files)
+      let seeded: RecordResponse = try await peer.request(reopen ? "qa-voice-arrives" : "qa-voice-attached")
+      let original = seeded.record
+      let url = root.appendingPathComponent("synthetic-revision-" + name + ".png")
+      try Data([0x89, 0x50, 0x4e, 0x47, 0x12]).write(to: url)
+      let photo = try await store.stageEditAttachment(url, mime: "image/png", owner: owner, sessionID: store.writingSessionID)
+      let slot = RecordEditDraft.Slot(owner: owner, recordID: original.id, field: .body)
+      var draft = RecordEditDraft(slot: slot, base: original, text: original.text, additions: [photo], operation: UUID())
+      let latest: ServiceRecord
+      if reopen {
+        let editor = UUID(), stamp = store.writingSessionID
+        _ = try await store.openEditorDraft(in: slot, editor: editor, sessionID: stamp)
+        let write = store.checkpointEditorDraft(draft, in: slot, editor: editor, sessionID: stamp, immediate: true)
+        check(await write?.value == true, "M-03 checkpoint a photo without any words before ASR")
+        store.pause()
+        let cold = makeStore(name, disk: WorkspaceDisk(cache: cache), files: files)
+        guard let saved = try await cold.openEditorDraft(in: slot, editor: UUID(), sessionID: cold.writingSessionID) else {
+          throw WorkspaceError.invalidResponse
+        }
+        draft = saved
+        latest = try await peer.record(original.id).record
+        cold.pause()
+      } else {
+        latest = try await peer.edit(original, text: webWords).record
+        store.pause()
+      }
+      let final = RecordEditDraft.reviewedBody(draft.text, from: draft.base, on: latest)
+      check(!draft.sameBasis(as: latest) && final == latest.text && !final.isEmpty,
+        "M-03 reviewing an attachment-only draft adopts the current words (\(name))")
+      check(RecordEditDraft.reviewedBody(phoneWords, from: original, on: latest) == phoneWords &&
+        (reopen || RecordEditDraft.reviewedBody("", from: original, on: latest) == ""),
+        "M-03 a typed change, including a deliberate clear, stays explicit")
+      let resumed = makeStore(name, disk: WorkspaceDisk(cache: cache), files: files)
+      resumed.state?.lastVerifiedNoteAttachmentEdits = true
+      resumed.state?.records = [latest]
+      check(await resumed.edit(record: latest, text: final, addingMedia: draft.additions), "M-03 accept the reviewed words")
+      check(try await eventually { resumed.pending.isEmpty }, "M-03 deliver the saved attachment")
+      let saved = try await peer.record(original.id).record
+      check(saved.text == latest.text && saved.meta?.transcript == latest.meta?.transcript && saved.assets?.last?.sha256 == photo.sha256,
+        "M-03 no false human correction when a photo reaches the server")
+      resumed.pause()
+    }
+
+    for scenario in ["peer-caption", "explicit-clear", "new-transcript", "review-caption", "duplicate", "limit", "limit-edit",
+      "limit-withdrawn", "duplicate-withdrawn", "document"] {
       let name = "media-only-" + scenario
       let store = makeStore(name, files: ChatMediaStore(root: root.appendingPathComponent(name + "-files")))
-      let withdrawPhoto = scenario == "duplicate" || scenario.hasPrefix("limit")
-      let seed = withdrawPhoto ? (scenario == "duplicate" ? "qa-voice-duplicate" : "qa-voice-limit")
+      let document = scenario == "document", cancelled = scenario.hasSuffix("withdrawn")
+      let withdrawPhoto = document || scenario.hasPrefix("duplicate") || scenario.hasPrefix("limit")
+      let seed = document ? "qa-voice-document" : withdrawPhoto ? (scenario.hasPrefix("duplicate") ? "qa-voice-duplicate" : "qa-voice-limit")
         : scenario == "new-transcript" ? "qa-voice-arrives" : "qa-voice-attached"
       let seeded: RecordResponse = try await peer.request(seed)
       let initial = seeded.record
       store.state?.records = [initial]
       store.state?.lastVerifiedNoteAttachmentEdits = true
       store.syncing = true
-      let url = root.appendingPathComponent("synthetic-revision-" + name + ".png")
-      try Data([0x89, 0x50, 0x4e, 0x47, 6]).write(to: url)
-      let photo = try await store.stageEditAttachment(url, mime: "image/png", owner: owner, sessionID: store.writingSessionID)
+      let url = root.appendingPathComponent("synthetic-revision-" + name + (document ? ".pdf" : ".png"))
+      let bytes = document ? Data("%PDF-1.4 synthetic".utf8) : Data([0x89, 0x50, 0x4e, 0x47, 6])
+      try bytes.write(to: url)
+      let photo = try await store.stageEditAttachment(url, mime: document ? "application/pdf" : "image/png",
+        owner: owner, sessionID: store.writingSessionID)
       let localText = scenario == "explicit-clear" ? "" : initial.text
       check(await store.edit(record: initial, text: localText, addingMedia: [photo]), "M-03 queue \(scenario) offline")
+      if cancelled, let first = store.pending.first?.localRecord {
+        check(await store.edit(record: first, text: first.text, removingImages: [photo.previewAsset.id]),
+          "M-03 a second save already withdrew the local photo")
+      }
       await store.releaseEditAttachments([photo], owner: owner)
       let latest: ServiceRecord
       if scenario == "new-transcript" || withdrawPhoto { latest = try await peer.record(initial.id).record }
@@ -734,11 +789,18 @@ extension WorkspaceDisk {
       check(store.pendingTextEditNeedsComparison(local), "M-03 \(scenario) waits for review")
       if withdrawPhoto {
         let stamp = store.writingSessionID
-        check(!(await store.rebasePendingText(local, after: latest, text: local.text, sessionID: stamp)),
-          "M-03 \(scenario) keeps invalid additions available for review")
+        if !cancelled {
+          check(!(await store.rebasePendingText(local, after: latest, text: local.text, sessionID: stamp)),
+            "M-03 \(scenario) keeps invalid additions available for review")
+        }
+        let available = store.reviewableAdditions(local).map { $0.previewAsset.id }
+        check(available == (cancelled ? [] : [photo.previewAsset.id]), "M-03 show only unconfirmed and visible files")
+        check(!(await store.rebasePendingText(local, after: latest, text: local.text,
+          omittingAdditions: [latest.assets!.last!.id], sessionID: stamp)), "M-03 a local omission cannot target peer media")
         let changed = scenario == "limit-edit"
         check(await store.rebasePendingText(local, after: latest, text: changed ? phoneWords : local.text,
-          removingImages: [photo.previewAsset.id], sessionID: stamp),
+          removingImages: document || cancelled ? [] : [photo.previewAsset.id],
+          omittingAdditions: document ? [photo.previewAsset.id] : [], sessionID: stamp),
           "M-03 a person can deselect a conflicting addition before validation")
         check(try await eventually { store.pending.isEmpty }, "M-03 \(scenario) can finish without duplicating a photo")
         let result = try await peer.record(initial.id)

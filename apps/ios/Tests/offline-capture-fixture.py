@@ -94,7 +94,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {'record': note})
         if route in ('/api/v1/qa-voice-body', '/api/v1/qa-voice-attached', '/api/v1/qa-voice-multiple',
                      '/api/v1/qa-voice-same-provider', '/api/v1/qa-voice-arrives',
-                     '/api/v1/qa-voice-duplicate', '/api/v1/qa-voice-limit'):
+                     '/api/v1/qa-voice-duplicate', '/api/v1/qa-voice-document', '/api/v1/qa-voice-limit'):
             separate = not route.endswith(('body', 'arrives'))
             record_id, asset_id = str(uuid.uuid4()), str(uuid.uuid4())
             words = 'Synthetic voice A'
@@ -117,11 +117,15 @@ class Handler(BaseHTTPRequestHandler):
                 # already attached the first machine transcript to v2.
                 record_edits[(self.headers.get('X-Tormie-User-ID'), record_id)] = [dict(record, version=2)]
                 record = dict(record, text='', meta={'source': 'ios', 'audio_duration_seconds': 445})
-            if route.endswith(('duplicate', 'limit')):
+            if route.endswith(('duplicate', 'document', 'limit')):
                 count = 1 if route.endswith('duplicate') else 9
                 images = [{'id': str(uuid.uuid4()), 'mime_type': 'image/png', 'size_bytes': 5,
                            'sha256': hashlib.sha256(bytes([0x89, 0x50, 0x4e, 0x47, index + 6 if count == 1 else index + 20])).hexdigest()}
                           for index in range(count)]
+                if route.endswith('document'):
+                    pdf = b'%PDF-1.4 synthetic'
+                    images = [{'id': str(uuid.uuid4()), 'mime_type': 'application/pdf', 'size_bytes': len(pdf),
+                               'sha256': hashlib.sha256(pdf).hexdigest()}]
                 peer = dict(record, version=2, text='Synthetic peer caption', assets=record['assets'] + images)
                 record_edits[(self.headers.get('X-Tormie-User-ID'), record_id)] = [peer]
             result = {'record': record, 'versions': [record]}

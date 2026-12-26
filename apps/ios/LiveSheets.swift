@@ -1702,6 +1702,7 @@ struct LiveRecordEditor: View {
   @State private var latest: ServiceRecord?
   @State private var comparing = false
   @State private var review: NoteEditComparison?
+  @State private var omittedAdditions: Set<String> = []
   @State private var proposal: String?
   @State private var showingBase = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1903,6 +1904,7 @@ struct LiveRecordEditor: View {
     originalCheckMessage = nil
     let snapshot = store.noteEditComparison(base)
     review = snapshot; latest = nil; proposal = nil; showingBase = false
+    omittedAdditions.removeAll()
     if snapshot?.unavailable == true { comparing = true; return }
     guard let client = store.client else {
       failure = language.text(.iosLatestLoadFailed)
@@ -1961,7 +1963,8 @@ struct LiveRecordEditor: View {
         saved = await store.keepDraftAsSeparateNote(base, text: draft, sessionID: editorSession, requestID: requestID)
       } else if let latest {
         saved = await store.rebasePendingText(base, after: latest, text: draft,
-          removingImages: removedPhotos, addingMedia: addedMedia, sessionID: editorSession, requestID: requestID)
+          removingImages: removedPhotos, addingMedia: addedMedia, omittingAdditions: omittedAdditions,
+          sessionID: editorSession, requestID: requestID)
       } else { saved = false }
       saving = false
       comparing = false
@@ -2035,13 +2038,23 @@ struct LiveRecordEditor: View {
     Divider()
     VStack(alignment: .leading, spacing: 8) {
       reviewTitle(language.text(.agentYourDraft))
-      Text(draft).textSelection(.enabled).accessibilityIdentifier("record-review-local")
+      if review == nil, let latest, draft.utf8.elementsEqual(base.text.utf8),
+        !draft.utf8.elementsEqual(latest.text.utf8) {
+        Label(language.text(.iosKeepLatestWords), systemImage: "text.alignleft")
+          .font(.subheadline).foregroundStyle(.secondary)
+          .accessibilityIdentifier("record-review-keeps-words")
+      } else {
+        Text(draft).textSelection(.enabled).accessibilityIdentifier("record-review-local")
+      }
       if let words = base.editableTranscript {
         Text(language.text(.iosCorrectedFromAudio)).font(.caption).foregroundStyle(.secondary)
         Text(words).textSelection(.enabled)
       }
       if review?.unavailable != true {
-        RecordPhotoGroup(client: store.client, identity: owner, assets: photos, recordID: base.id)
+        let pending = store.reviewableAdditions(base).filter { !removedPhotos.contains($0.previewAsset.id) }
+        let previews = Set(pending.map { $0.previewAsset.id })
+        RecordPhotoGroup(client: store.client, identity: owner, assets: photos.filter { !previews.contains($0.id) }, recordID: base.id)
+        if !pending.isEmpty { pendingFiles(pending) }
       }
       ForEach(addedMedia) { media in
         Label(media.filename, systemImage: media.kind == "image" ? "photo" : "paperclip")
@@ -2084,6 +2097,43 @@ struct LiveRecordEditor: View {
     }
   }
 
+  private func pendingFiles(_ files: [ChatMediaDraft]) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      reviewTitle(language.text(.iosIncludePendingFiles))
+      Text(language.text(.iosOmitPendingFilesHint))
+        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      ForEach(files) { file in
+        let id = file.previewAsset.id
+        let include = !omittedAdditions.contains(id)
+        HStack(spacing: 12) {
+          if file.kind == "image" {
+            ChatLocalImage(store: store, media: file, height: 46, opensViewer: !saving)
+              .frame(width: 52, height: 46).clipShape(RoundedRectangle(cornerRadius: 9))
+          }
+          Button {
+            if include { omittedAdditions.insert(id) } else { omittedAdditions.remove(id) }
+          } label: {
+            HStack(spacing: 10) {
+              if file.kind != "image" {
+                Image(systemName: file.kind == "audio" ? "waveform" : file.kind == "video" ? "film" : "doc")
+                  .foregroundStyle(.secondary).frame(width: 26)
+              }
+              Text(file.filename).font(.subheadline).lineLimit(2).truncationMode(.middle)
+                .multilineTextAlignment(.leading).foregroundStyle(include ? Color.primary : Color.secondary)
+              Spacer(minLength: 2)
+              Image(systemName: include ? "checkmark.circle.fill" : "circle").font(.title3)
+                .foregroundStyle(include ? liveVoiceTint : Color.secondary).accessibilityHidden(true)
+            }.frame(minHeight: 46).contentShape(Rectangle())
+          }
+          .buttonStyle(TormiePressStyle()).disabled(saving || latest == nil)
+          .accessibilityLabel(file.filename)
+          .accessibilityAddTraits(include ? .isSelected : [])
+          .accessibilityIdentifier("record-review-include-" + id)
+        }.animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: include)
+      }
+    }
+  }
+
   @ViewBuilder private var reviewActions: some View {
     if let latest {
       if review != nil {
@@ -2095,9 +2145,10 @@ struct LiveRecordEditor: View {
           removedPhotos = Set((latest.assets ?? []).filter { photo in
             photo.isImage && selected.contains { $0.id == photo.id || (base.version == 0 && $0.representsSameUpload(as: photo)) }
           }.map(\.id))
+          draft = RecordEditDraft.reviewedBody(draft, from: base, on: latest)
           base = latest; failure = nil; comparing = false
           checkpoint(immediate: true)
-        }.buttonStyle(.borderedProminent)
+        }.buttonStyle(.borderedProminent).accessibilityIdentifier("record-review-use-draft")
       }
     }
     if review?.canCopyText == true && addedMedia.isEmpty && removedPhotos.isEmpty {
