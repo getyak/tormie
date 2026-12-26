@@ -281,6 +281,10 @@ extension WorkspaceDisk {
           : await voiceNote.edit(record: localB, text: c)
         check(savedC, "M-01 M-02 a second correction queues on the first (\(name))")
         if separate, let current = voiceNote.localNoteCaptures.first?.localRecord {
+          check(voiceNote.finishAcceptedEditor(in: transcriptSlot, editor: words, sessionID: voiceNote.writingSessionID,
+            operation: nextID), "E-08 the visible editor closes on receipt, before cleanup finishes")
+          check(voiceNote.checkpointEditorDraft(nil, in: transcriptSlot, editor: words,
+            sessionID: voiceNote.writingSessionID) == nil, "E-08 the old basis cannot accept callbacks after saving")
           check(!(await voiceNote.editTranscript(record: localB, text: "Stale correction")),
             "M-02 a stale transcript editor cannot replace C even if the caption still matches")
           check(await voiceNote.edit(record: current, text: d), "T-09 writing a caption preserves pending corrected words")

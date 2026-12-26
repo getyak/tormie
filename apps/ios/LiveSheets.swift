@@ -903,8 +903,11 @@ struct LiveRecordDetail: View {
         else { correctionError = language.text(.iosTranscriptUpdateFailed); return }
       }
       guard session == store.writingSessionID else { return }
-      let clearing = store.checkpointEditorDraft(nil, in: slot, editor: correctionEditor, sessionID: session, immediate: true)
-      guard await clearing?.value == true else { correctionError = language.text(.iosEditCheckpointFailed); return }
+      if !submit || !store.finishAcceptedEditor(in: slot, editor: correctionEditor,
+        sessionID: session, operation: operation) {
+        let clearing = store.checkpointEditorDraft(nil, in: slot, editor: correctionEditor, sessionID: session, immediate: true)
+        guard await clearing?.value == true else { correctionError = language.text(.iosEditCheckpointFailed); return }
+      }
       guard session == store.writingSessionID else { return }
       editingTranscript = false; transcriptBasis = nil; correctionError = nil
       if close || correctOnOpen { dismiss() }
@@ -1833,11 +1836,13 @@ struct LiveRecordEditor: View {
     }
   }
 
-  private func closeEditor() {
+  private func closeEditor(afterSave: Bool = false) {
     importTask?.cancel()
     guard !closing else { return }
     guard isCurrent, ready, let slot else { dismiss(); return }
     closing = true
+    if afterSave, store.finishAcceptedEditor(in: slot, editor: editorID, sessionID: editorSession,
+      operation: requestID, retiring: addedMedia) { dismiss(); return }
     guard let clearing = store.checkpointEditorDraft(nil, in: slot, editor: editorID, sessionID: editorSession,
       retiring: addedMedia, immediate: true) else { dismiss(); return }
     Task {
@@ -1914,7 +1919,7 @@ struct LiveRecordEditor: View {
       } else { saved = false }
       saving = false
       comparing = false
-      if saved { closeEditor() }
+      if saved { closeEditor(afterSave: true) }
       else { failure = store.error ?? language.text(.iosChangesNotSaved) }
     }
   }
@@ -2103,7 +2108,7 @@ struct LiveRecordEditor: View {
               saving = true; failure = nil
               Task {
                 if await store.edit(record: base, text: final, removingImages: removedPhotos,
-                  addingMedia: addedMedia, requestID: operation, sessionID: editorSession) { closeEditor() }
+                  addingMedia: addedMedia, requestID: operation, sessionID: editorSession) { closeEditor(afterSave: true) }
                 else { failure = store.error ?? language.text(.iosVersionSaveFailed) }
                 saving = false
               }
@@ -2115,7 +2120,7 @@ struct LiveRecordEditor: View {
               .accessibilityIdentifier("record-edit-save")
           }
         }.alert(language.text(.iosDiscardChangesTitle), isPresented: $confirmDiscard) {
-          Button(language.text(.iosDiscardChanges), role: .destructive, action: closeEditor)
+          Button(language.text(.iosDiscardChanges), role: .destructive) { closeEditor() }
           Button(language.text(.iosKeepEditing), role: .cancel) {}
         } message: {
           Text(language.text(.iosEditsNotSaved))

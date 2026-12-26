@@ -669,6 +669,7 @@ private struct SavedVoiceTextKey: Hashable {
     let id: UUID
     var checkpointID: UUID
     var operation: UUID?
+    var acceptedOperation: UUID?
   }
   @ObservationIgnored private var openEditors: [String: ActiveEditor] = [:]
   var messageDraft = "" {
@@ -5825,8 +5826,18 @@ private struct SavedVoiceTextKey: Hashable {
     // receipt covers only input up to the save, never subsequent typing.
     if generation == stamp, let current = openEditors[key], current.id == editor.id,
       current.operation == requestID, current.checkpointID == editor.checkpointID {
-      openEditors[key] = ActiveEditor(id: editor.id, checkpointID: UUID())
+      openEditors[key] = ActiveEditor(id: editor.id, checkpointID: UUID(), acceptedOperation: requestID)
     }
+  }
+  // The outbox receipt is durable. Close the editor against its old basis
+  // even if the obsolete file cannot be removed until the next open.
+  func finishAcceptedEditor(in slot: RecordEditDraft.Slot, editor: UUID, sessionID: UUID,
+    operation: UUID, retiring: [ChatMediaDraft] = []) -> Bool {
+    guard generation == sessionID, hasCurrentConversationOwner(slot.owner),
+      let access = openEditors[slot.key], access.id == editor, access.acceptedOperation == operation else { return false }
+    openEditors[slot.key] = nil
+    _ = enqueueEditorWrite(nil, slot: slot, retiring: retiring, immediate: true)
+    return true
   }
   // Draft writes are serialized by the same disk actor as account erasure.
   // Replacing a keystroke cancels the older delayed write. Signing out drains
@@ -5858,7 +5869,8 @@ private struct SavedVoiceTextKey: Hashable {
         return true
       } catch is CancellationError { return false }
       catch {
-        if let self, self.generation == stamp, self.editorWrites[key]?.ticket == ticket {
+        if let self, self.generation == stamp, self.editorWrites[key]?.ticket == ticket,
+          draft != nil || accepted == nil {
           self.error = "Your latest writing couldn’t be saved on this device."
         }
         return false
@@ -5901,6 +5913,7 @@ private struct SavedVoiceTextKey: Hashable {
     var scoped = draft
     scoped?.checkpointID = access.checkpointID
     openEditors[slot.key]?.operation = draft?.operation
+    openEditors[slot.key]?.acceptedOperation = nil
     return enqueueEditorWrite(scoped, slot: slot, retiring: retiring, immediate: immediate)
   }
   var writingSessionID: UUID { generation }
