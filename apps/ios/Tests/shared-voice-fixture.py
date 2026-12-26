@@ -18,6 +18,8 @@ uncertain_records = set()
 result_reads = {}
 stream_state = {'mode': '', 'requests': 0, 'waiting': '', 'closed': 0}
 stream_release = threading.Event()
+privacy_started = threading.Event()
+privacy_release = threading.Event()
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_): pass
@@ -61,8 +63,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.end_headers(); self.wfile.write(data)
     def do_GET(self):
-        if self.path.endswith('/privacy') and latest_mode.startswith('legacy-'):
+        if self.path.endswith('/qa-privacy-barrier'):
+            return self.reply(200, {'ok': privacy_started.wait(5)})
+        if self.path.endswith('/privacy') and (latest_mode.startswith('legacy-') or latest_mode == 'privacy-held'):
             state['privacy_reads'] = state.get('privacy_reads', 0) + 1
+            if latest_mode == 'privacy-held':
+                privacy_started.set()
+                privacy_release.wait(12)
             if latest_mode == 'legacy-unavailable':
                 return self.reply(503, {'error': 'synthetic_privacy_unavailable'})
             provider = {'provider': 'Synthetic', 'model': 'synthetic', 'description': 'Synthetic fixture only'}
@@ -127,6 +134,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {'ok': True})
         if self.path.endswith('/qa-stream-release'):
             stream_release.set()
+            return self.reply(200, {'ok': True})
+        if self.path.endswith('/qa-release-privacy'):
+            privacy_release.set()
             return self.reply(200, {'ok': True})
         if self.path.endswith('/qa-mode'):
             latest_mode = body.get('mode', '')
