@@ -71,6 +71,41 @@ test('A-07 frozen requests retain their text and receipt while the save-only hea
   }
 });
 
+test('A-07 system shares and quick-editor file receipts are save-only even on older phones', async t => {
+  const { store, user, send } = await fixture(t);
+  const asset = store.createAsset(user.id, {
+    filename:'synthetic.txt', mimeType:'text/plain', bytes:Buffer.from('Synthetic import')
+  });
+  const audio = store.createAsset(user.id, {
+    filename:'synthetic.wav', mimeType:'audio/wav', bytes:Buffer.from('Synthetic recording')
+  });
+  const calls = [];
+  store.taskInbox.capture = () => calls.push('task');
+  store.proactive.capture = () => calls.push('reply');
+  store.panels.enqueue = () => calls.push('panel');
+  for (const [channel,attached,imported] of [
+    ['share',false,true], ['share',true,true], ['quick-editor',true,true],
+    ['quick-editor',false,false], ['shortcut',false,false], ['watch',true,false], ['voice',true,false]
+  ]) {
+    const recording = channel === 'voice' || channel === 'watch';
+    const body = {
+      kind:recording ? 'audio' : attached ? 'file' : 'text', text:'Synthetic words',
+      assets:recording ? [audio] : attached ? [asset] : [],
+      meta:{ source:channel === 'watch' ? 'watchos' : 'ios', text_layer:'original_text',
+        system_capture:{channel, source_urls:[]} }
+    };
+    const post = () => send('/records',{method:'POST',body,receipt:channel + '-' + attached});
+    const response = await post();
+    assert.equal(response.status,201);
+    const { record } = await response.json();
+    assert.equal(record.meta.capture_mode === 'save_only',imported,channel);
+    assert.equal(record.assets.length,body.assets.length);
+    assert.deepEqual(calls.splice(0),imported ? [] : ['task','reply','panel']);
+    assert.equal((await (await post()).json()).record.id,record.id);
+    assert.deepEqual(calls,[]);
+  }
+});
+
 test('C-06 a queued PATCH cannot overwrite an unobserved Undo at the same version', async t => {
   const { store, user, send, setTime } = await fixture(t);
   const original = store.createRecord(user.id, { text: 'Synthetic original' }, 'create');

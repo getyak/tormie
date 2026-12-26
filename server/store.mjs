@@ -416,7 +416,12 @@ export class Store {
     const value = this.prepareRecord(input); const id = input.id ? validateID(input.id) : randomUUID();
     // Set this on the validated copy. A previously frozen request must retain
     // exactly the same input for its idempotency receipt after an upgrade.
-    if (saveOnly) value.meta.capture_mode = 'save_only';
+    // System extension journals (including older clients) freeze the
+    // importing channel in the body before the app receives the handoff.
+    const channel = value.meta.system_capture?.channel;
+    if (saveOnly || channel === 'share' || (channel === 'quick-editor' && value.assets.length > 0)) {
+      value.meta.capture_mode = 'save_only';
+    }
     if (this.db.prepare('SELECT id FROM records WHERE id=?').get(id)) fail(409, 'record_exists', 'This record ID already exists. Reuse the original idempotency key.');
     value.assets = this.resolveRecordAssets(user, value.assets);
     const date = now();
