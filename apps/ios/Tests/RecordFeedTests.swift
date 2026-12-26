@@ -144,6 +144,8 @@ import Foundation
       && RecordTimestamp.captureLabel(saved, original: "not-a-real-zone", viewing: arrival) == nil
       && RecordTimestamp.captureLabel(saved, original: nil, viewing: arrival) == nil,
       "Do not infer unknown capture zones or repeat identical local times")
+    check(RecordTimestamp.captureLabel(saved, original: "UTC", viewing: arrival) == "2026-10-30 00:30 UTC+00:00",
+      "A legacy default is a saved time zone, not evidence of the device location")
     var whitespace = short
     whitespace.text = "  Leading words\nSecond line\n\n"
     let reading = RecordCardItem(whitespace)
