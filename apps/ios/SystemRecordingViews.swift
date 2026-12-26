@@ -57,7 +57,13 @@ struct SystemRecordingView: View {
             complete: {
               let transcribe = finishedHere == review.id && store?.shouldTranscribeNewVoice == true
               await recording.saveReview(id: review.id, transcribe: transcribe)
-              if recording.result?.id == review.id, recording.result?.isSaved == true { dismiss() }
+              if recording.result?.id == review.id, recording.result?.isSaved == true {
+                if review.destination == .notes, finishedHere == review.id,
+                  store?.identity?.origin == review.draft.account.origin, store?.identity?.userID == review.draft.account.userID {
+                  store?.reviewedRecordingID = review.id.uuidString.lowercased()
+                }
+                dismiss()
+              }
             }, minimize: { dismiss() }, discard: { askToDiscard(review.id) })
             .id(review.id)
         } else {

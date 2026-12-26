@@ -1399,6 +1399,10 @@ import XCTest
     saveDraft.tap()
     let pending = app.descendants(matching: .any)["pending-record-" + recordID].firstMatch
     XCTAssertTrue(pending.waitForExistence(timeout: 8))
+    let foreground = NSPredicate { _, _ in
+      pending.exists && pending.frame.midY > self.app.frame.minY && pending.frame.midY < self.app.frame.maxY
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: foreground, object: pending)], timeout: 6)
     return (recordID, providerBefore)
   }
 

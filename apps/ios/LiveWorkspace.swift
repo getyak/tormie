@@ -1757,6 +1757,18 @@ struct LiveRecords: View {
         if scope.isActive { await scope.reload(pulling: true) }
         else { await store.refreshNotes() }
       }.scrollDismissesKeyboard(.interactively)
+      .onChange(of: store.reviewedRecordingID) { _, id in
+        guard let id else { return }
+        store.reviewedRecordingID = nil
+        guard isActive, owner == store.identity, rows.contains(where: { $0.id == id }) else { return }
+        // Saving from the middle of a long list otherwise preserves the old
+        // viewport, leaving even the local receipt outside the realized rows.
+        readingChrome.restoreHeader()
+        let first = rows.first?.id == id && !scope.isActive
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+          proxy.scrollTo(first ? "records-start" : id, anchor: first ? .top : .center)
+        }
+      }
       .onChange(of: scope.scopeKey) { _, next in
         readingChrome.restoreHeader()
         paging.policy = RecordPagingPolicy()

@@ -2013,6 +2013,7 @@ private struct SavedVoiceTextKey: Hashable {
     voiceReads.values.forEach { $0.task.cancel() }
     voiceReads.removeAll()
     voiceReadBackoff.removeAll()
+    reviewedRecordingID = nil
     voiceCapabilityProbe = nil
     retiredVoiceReads.removeAll()
     voiceRetirements.removeAll()
@@ -6606,6 +6607,9 @@ private struct SavedVoiceTextKey: Hashable {
     openEditors[slot.key]?.acceptedOperation = nil
     return enqueueEditorWrite(scoped, slot: slot, retiring: retiring, immediate: immediate)
   }
+  // Only completion of an explicit Notes recording review requests a reveal.
+  // Incoming sync, automatic retry, imports and Chat never move the reader.
+  var reviewedRecordingID: String?
   var writingSessionID: UUID { generation }
   private var currentWritingDraft: RecordWritingDraft? {
     guard !recordDraft.isEmpty || recordContext.savedLocationLabel != nil
