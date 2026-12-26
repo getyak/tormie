@@ -3651,7 +3651,8 @@ private struct SavedVoiceTextKey: Hashable {
   // Recover the exact historical version before sending even a preceding
   // caption. Any conflict must retain the sources for later comparison.
   private func migrateTranscriptGroup(_ revisions: [QueuedCaptureRevision], startingAt start: Int,
-    from basis: ServiceRecord, captureID: UUID, client: ServiceClient, generation stamp: UUID) async throws -> Bool {
+    from basis: ServiceRecord, captureID: UUID, client: ServiceClient, generation stamp: UUID,
+    comparing frozen: QueuedCapture? = nil) async throws -> Bool {
     guard basis.recordingIDs.count > 1 || basis.meta?.transcript?.provider == "multiple" else { return false }
     let end = revisions.dropFirst(start + 1).firstIndex { $0.comparisonSource != nil } ?? revisions.count
     let legacy = (start..<end).filter { index in
@@ -3662,6 +3663,7 @@ private struct SavedVoiceTextKey: Hashable {
     let detail = try await client.record(basis.id)
     guard stamp == generation, !Task.isCancelled, !committingCaptures.contains(captureID),
       let item = pending.firstIndex(where: { $0.id == captureID }) else { throw CancellationError() }
+    if let frozen, pending[item] != frozen { throw CancellationError() }
     guard pending[item].textRevisions == revisions else { return true }
     guard let ids = basis.verifiedTranscriptSources(in: detail) else {
       throw AttachmentDeliveryError.differentTranscript
@@ -3674,7 +3676,9 @@ private struct SavedVoiceTextKey: Hashable {
       state?.pending.items[item].acknowledgedOriginal?.meta?.transcript?.originalAssetIDs = ids
     }
     state?.pending.items[item].textRevisions = upgraded
+    let updated = pending[item]
     try await persist()
+    if frozen != nil, stamp != generation || !pending.contains(updated) { throw CancellationError() }
     return true
   }
   private func finishCaptureRevisions(_ original: ServiceRecord, for id: UUID,
@@ -4880,6 +4884,26 @@ private struct SavedVoiceTextKey: Hashable {
   func rebasePendingText(_ record: ServiceRecord, after compared: ServiceRecord, text: String,
     removingImages: Set<String> = [], addingMedia: [ChatMediaDraft] = [], sessionID: UUID, requestID: UUID = UUID()) async -> Bool {
     guard sessionID == generation, record.id == compared.id, compared.version > 0 else { return false }
+    // A conflict saved by an older app is intentionally skipped by the
+    // delivery lane. Recover its sources only on explicit comparison.
+    if let queued = pending.first(where: { $0.recordID == record.id && $0.syncBlocked == true }),
+      let revisions = queued.textRevisions,
+      let conflict = revisions.firstIndex(where: { $0.id == queued.conflictedTextRevision }),
+      revisions[conflict...].contains(where: {
+        $0.transcriptText != nil && $0.transcriptAssetID == nil && $0.transcriptAssetIDs == nil
+      }) {
+      let start = revisions[...conflict].lastIndex { $0.comparisonSource != nil } ?? 0
+      guard let client, let source = revisions[start].comparisonSource ?? queued.acknowledgedOriginal,
+        source.id == compared.id else { return false }
+      do {
+        _ = try await migrateTranscriptGroup(revisions, startingAt: start, from: source, captureID: queued.id,
+          client: client, generation: sessionID, comparing: queued)
+      } catch {
+        if sessionID == generation { self.error = friendly(error) }
+        return false
+      }
+      guard sessionID == generation, !Task.isCancelled else { return false }
+    }
     if let newer = records.first(where: { $0.id == record.id }), newer.version > compared.version {
       error = "This note changed on another device. Compare the latest version before syncing your edits."
       return false

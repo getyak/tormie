@@ -326,10 +326,10 @@ extension WorkspaceDisk {
       let phone = makeStore(name, disk: WorkspaceDisk(cache: cache))
       let client = phone.client!
       var old = CachedWorkspace(identity: owner)
-      for index in 0..<4 {
+      for index in 0..<5 {
         let source: RecordResponse = try await client.request(index == 0 ? "qa-voice-multiple" : "qa-voice-same-provider")
         var a = source.record
-        if index == 3 { _ = try await client.edit(a, text: "Synthetic remote caption") }
+        if index >= 3 { _ = try await client.edit(a, text: "Synthetic remote caption") }
         a.meta?.transcript?.originalAssetIDs = nil
         if index == 0 { a.assets = Array((a.assets ?? []).reversed()) }
         // Both the confirmed original and the revisions predate the
@@ -338,7 +338,8 @@ extension WorkspaceDisk {
         let c = QueuedCaptureRevision(id: UUID(), text: a.text, transcriptText: "Synthetic correction C")
         let edits = index == 2 ? [QueuedCaptureRevision(id: UUID(), text: "Synthetic later caption")] : [b, c]
         old.pending.enqueue(QueuedCapture(text: a.text, createdAt: a.capturedAt, kind: a.kind,
-          route: .records, textRevisions: edits, acknowledgedOriginal: a))
+          syncBlocked: index == 4 ? true : nil, route: .records, textRevisions: edits,
+          conflictedTextRevision: index == 4 ? b.id : nil, acknowledgedOriginal: a))
       }
       try cache.save(old)
       phone.state = try await WorkspaceDisk(cache: cache).load(identity: owner)
@@ -347,7 +348,7 @@ extension WorkspaceDisk {
       let later = try await client.record(old.pending.items[2].recordID).record
       check(received.version == 3 && received.editableTranscript == "Synthetic correction C" &&
         received.transcriptSourceIDs.count == 2, "M-02 both legacy corrections replay in order on the same audio")
-      check(phone.pending.count == 2 && phone.pending.first?.syncBlocked == true &&
+      check(phone.pending.count == 3 && phone.pending.first?.syncBlocked == true &&
         phone.pending.first?.conflictedTextRevision != nil && later.text == "Synthetic later caption",
         "U-06 a source mismatch is isolated and the next queued note can sync")
       phone.pause()
@@ -359,11 +360,22 @@ extension WorkspaceDisk {
           "C-06 a caption conflict retains both historical audio sources on disk")
         check(await resumed.rebasePendingText(conflict.localRecord, after: current, text: conflict.localRecord.text,
           sessionID: resumed.writingSessionID), "C-06 explicitly compare the two corrections against the peer caption")
-        check(try await eventually { !resumed.syncing && resumed.pending.count == 1 }, "C-06 replay both confirmed corrections")
+        check(try await eventually { !resumed.syncing && resumed.pending.count == 2 }, "C-06 replay both confirmed corrections")
         let remote = try await client.record(current.id).record
         check(remote.version == 4 && remote.text == current.text && remote.editableTranscript == "Synthetic correction C",
           "C-06 preserve the peer caption and both revisions through comparison")
       } else { check(false, "C-06 a changed remote version must require confirmation") }
+      let prior = try await client.record(old.pending.items[4].recordID).record
+      if let blocked = resumed.pending.first(where: { $0.recordID == prior.id }) {
+        check(blocked.textRevisions?.first?.transcriptSourceIDs.isEmpty == true,
+          "C-06 launching the app leaves previously blocked edits untouched")
+        check(await resumed.rebasePendingText(blocked.localRecord, after: prior, text: blocked.localRecord.text,
+          sessionID: resumed.writingSessionID), "C-06 explicit comparison can recover pre-upgrade conflicts")
+        check(try await eventually { !resumed.syncing && resumed.pending.count == 1 }, "C-06 replay the older conflict")
+        let final = try await client.record(prior.id).record
+        check(final.version == 4 && final.text == prior.text && final.editableTranscript == "Synthetic correction C",
+          "C-06 the older conflict preserves both corrections and the newer caption")
+      } else { check(false, "C-06 launching the app must keep a pre-existing conflict") }
       resumed.pause()
     }
 
