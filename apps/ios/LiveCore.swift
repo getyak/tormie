@@ -334,6 +334,10 @@ struct QueuedCaptureRevision: Codable, Equatable, Sendable {
   var transcriptAssetIDs: [String]? = nil
   var transcriptSourceIDs: [String] { transcriptAssetIDs ?? transcriptAssetID.map { [$0] } ?? [] }
   var comparedVersion: Int? = nil
+  // New edits pin the exact saved revision (or the prior edit receipt).
+  // Decoding an older queued row leaves this nil so its request bytes and
+  // idempotency key still match a possibly committed, unacknowledged edit.
+  var observesSourceUpdate: Bool? = true
   // Only the first revision after each explicit comparison holds the basis.
   // Independent captions, transcript corrections, tags and media start here.
   var comparisonSource: ServiceRecord? = nil

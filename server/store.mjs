@@ -704,13 +704,17 @@ export class Store {
     else this.proactive?.cancelVoice(user,record.id);
     this.proactive?.revised(user,record);
   }
-  updateRecord(user, id, input, key) {
-    return this.receipt(user, 'records:edit:' + id, key, input, () => this.updateRecordInTransaction(user,id,input));
+  updateRecord(user, id, input, key, { requireUnrestored = false } = {}) {
+    return this.receipt(user, 'records:edit:' + id, key, input, () =>
+      this.updateRecordInTransaction(user, id, input, null, requireUnrestored));
   }
-  updateRecordInTransaction(user, id, input, reviewedVoice = null) {
+  updateRecordInTransaction(user, id, input, reviewedVoice = null, requireUnrestored = false) {
     if (!this.db.isTransaction) throw new Error('Record updates require an active transaction.');
     const record = this.getCurrentRecord(user, id);
     if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
+    // Restore changes updated_at without incrementing the version. A previous
+    // receipt above still wins, including for an unstamped legacy request.
+    this.requireObservedSource(user, id, expectedRecordUpdate(input), requireUnrestored, 'version_conflict');
     const replacesMetadataTags = Object.hasOwn(input, 'metadata_tags');
     if (replacesMetadataTags && (!Object.hasOwn(input, 'text') || Object.hasOwn(input, 'tags') || !Array.isArray(input.metadata_tags))) {
       fail(400, 'invalid_metadata_tags', 'Supply replacement metadata tags with edited text.');

@@ -1416,17 +1416,24 @@ struct ServiceClient: Sendable {
   }
   func replayCaptureRevision(_ revision: QueuedCaptureRevision, of record: ServiceRecord,
     removingImages: Set<String>) async throws -> RecordResponse {
+    let source = revision.comparisonSource ?? record
+    guard source.id == record.id, revision.comparisonSource == nil || source.version == revision.comparedVersion else {
+      throw WorkspaceError.invalidResponse
+    }
+    let stamp = revision.observesSourceUpdate == true && source.version == (revision.comparedVersion ?? record.version)
+      ? source.updatedAt : nil
     if let words = revision.transcriptText {
       guard record.editableTranscript != nil, record.transcriptSourceIDs == revision.transcriptSourceIDs,
         removingImages.isEmpty, revision.comparedRemovedImageIDs == nil,
         revision.appendedMedia == nil else { throw WorkspaceError.invalidResponse }
       var basis = record
       basis.version = revision.comparedVersion ?? record.version
-      return try await editTranscript(basis, text: words, idempotency: revision.id)
+      return try await editTranscript(basis, text: words, idempotency: revision.id, observedUpdate: stamp)
     }
     var input: [String: Any] = [
       "text": revision.text, "expected_version": revision.comparedVersion ?? record.version,
     ]
+    if let stamp { input["expected_updated_at"] = stamp }
     let images = revision.removedImages(from: record, uploadedIDs: removingImages)
     if !images.isEmpty { input["remove_image_asset_ids"] = images }
     if let media = revision.appendedMedia, !media.isEmpty {
@@ -1435,12 +1442,16 @@ struct ServiceClient: Sendable {
       input["append_asset_ids"] = receipts
     }
     let body = try JSONSerialization.data(withJSONObject: input, options: .sortedKeys)
-    return try await request("records/" + record.id, method: "PATCH", body: body, idempotency: revision.id.uuidString)
+    return try await request("records/" + record.id, method: "PATCH", body: body, idempotency: revision.id.uuidString,
+      requireUnrestored: stamp == nil)
   }
-  func editTranscript(_ record: ServiceRecord, text: String, idempotency: UUID = UUID()) async throws -> RecordResponse {
-    let body = try JSONSerialization.data(withJSONObject: ["transcript_text": text,
-      "expected_version": record.version], options: .sortedKeys)
-    return try await request("records/" + record.id, method: "PATCH", body: body, idempotency: idempotency.uuidString)
+  func editTranscript(_ record: ServiceRecord, text: String, idempotency: UUID = UUID(),
+    observedUpdate: String? = nil) async throws -> RecordResponse {
+    var input: [String: Any] = ["transcript_text": text, "expected_version": record.version]
+    if let observedUpdate { input["expected_updated_at"] = observedUpdate }
+    let body = try JSONSerialization.data(withJSONObject: input, options: .sortedKeys)
+    return try await request("records/" + record.id, method: "PATCH", body: body, idempotency: idempotency.uuidString,
+      requireUnrestored: observedUpdate == nil)
   }
   func agentsForConversation() async throws -> [AgentIdentity] {
     do {

@@ -4111,12 +4111,14 @@ private struct SavedVoiceTextKey: Hashable {
           let missing = error.status == 404
           guard generation == stamp, !Task.isCancelled else { throw CancellationError() }
           if !missing, let peer = try? await client.record(latest.id).record,
-            peer.id == latest.id, peer.version > (revision.comparedVersion ?? latest.version) {
+            peer.id == latest.id, peer.version > (revision.comparedVersion ?? latest.version)
+              || (peer.version == latest.version && peer.updatedAt != latest.updatedAt && peer.updatedAt != nil) {
             guard generation == stamp, !Task.isCancelled else { throw CancellationError() }
             try await applyRecords([peer])
             guard generation == stamp, !committingCaptures.contains(id) else { return nil }
             // Equal words only settle a final, text-only correction.
             if latest.kind == "text", peer.kind == "text", latest.assets?.isEmpty != false,
+              peer.version > (revision.comparedVersion ?? latest.version),
               peer.assets?.isEmpty != false, revision.appendedMedia == nil, revision.transcriptText == nil,
               revision.removedImageIDs == nil, peer.text.utf8.elementsEqual(revision.text.utf8),
               pending.first(where: { $0.id == id })?.textRevisions?.last?.id == revision.id {

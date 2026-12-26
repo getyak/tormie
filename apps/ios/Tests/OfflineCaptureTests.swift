@@ -832,6 +832,8 @@ extension WorkspaceDisk {
         _ = try await control("withdraw-record/" + original.id)
         store.recordDraft = "Independent note after withdrawal"
         check(await store.saveRecord(), "C-03 independent text still saves")
+      } else if scenario == "same-version" {
+        latest = try await peer.edit(original, text: "Synthetic change before Undo").record
       } else {
         latest = try await peer.edit(original, text: scenario == "equal" ? phoneWords : webWords).record
       }
@@ -852,7 +854,31 @@ extension WorkspaceDisk {
       let review = store.noteEditComparison(local)
       check(review?.base == baseWords && review?.local == phoneWords && review?.canCopyText == true,
         "C-01 retain both the base and exact phone draft for review")
-      if scenario == "compare" {
+      if scenario == "same-version" {
+        store.syncing = true
+        check(await store.rebasePendingText(local, after: latest, text: phoneWords, sessionID: store.writingSessionID),
+          "C-06 the comparison can be accepted while offline")
+        let old = try JSONDecoder().decode(QueuedCaptureRevision.self, from: JSONSerialization.data(withJSONObject:
+          ["id": UUID().uuidString, "text": "Synthetic legacy edit"]))
+        check(old.observesSourceUpdate == nil && store.pending.first?.textRevisions?.last?.observesSourceUpdate == true,
+          "C-06 preserve old request hashes and stamp only newly queued writes")
+        _ = try await control("recover-same-version/" + original.id)
+        store.syncing = false
+        await store.flush()
+        let restored = try await peer.record(original.id).record
+        check(restored.version == latest.version && restored.updatedAt != latest.updatedAt && restored.text == latest.text &&
+          store.pending.first?.conflictedTextRevision != nil, "C-06 an unseen restore rejects the old comparison at delivery")
+        guard let queued = store.pending.first?.localRecord else {
+          check(false, "C-06 an unobserved restoration keeps the phone draft")
+          return
+        }
+        check(await store.rebasePendingText(queued, after: restored, text: phoneWords, sessionID: store.writingSessionID),
+          "C-06 confirming the current timestamp makes a new attempt")
+        check(try await eventually { store.pending.isEmpty }, "C-06 the fresh comparison can finish")
+        let result = try await peer.record(original.id)
+        check(result.record.text == phoneWords && result.record.version == restored.version + 1,
+          "C-06 only one new version follows the restored original")
+      } else if scenario == "compare" {
         var beforeUndo = latest, afterUndo = latest
         beforeUndo.updatedAt = "2026-11-06T00:01:00.000Z"
         afterUndo.updatedAt = "2026-11-06T00:02:00.000Z"
@@ -908,7 +934,7 @@ extension WorkspaceDisk {
       }
       store.pause()
     }
-    for scenario in ["compare", "equal", "copy", "withdraw"] { try await checkConflictAction(scenario) }
+    for scenario in ["compare", "equal", "copy", "withdraw", "same-version"] { try await checkConflictAction(scenario) }
 
     @MainActor func checkConflictReopen(_ reopen: Bool) async throws {
       let name = reopen ? "media-before-first-transcript" : "media-before-caption"

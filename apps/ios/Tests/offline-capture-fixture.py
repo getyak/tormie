@@ -193,6 +193,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {})
         if route == '/qa/synced-patch':
             return self.reply(200, {'applied': synced_patch_applied.is_set(), 'keys': list(synced_patch_keys)})
+        if route.startswith('/qa/recover-same-version/'):
+            record_id = route.rsplit('/', 1)[1]
+            with lock:
+                versions = next(items for (_, key), items in record_edits.items() if key == record_id)
+                versions[-1] = dict(versions[-1], updated_at='2026-11-18T00:00:02.000Z')
+                return self.reply(200, {})
         if route == '/qa/synced-patch-release':
             synced_patch_release.set()
             return self.reply(200, {})
@@ -276,6 +282,8 @@ class Handler(BaseHTTPRequestHandler):
                 current = versions[-1]
                 if value.get('expected_version') != current['version']:
                     return self.reply(409, {'error': {'code': 'version_conflict', 'message': 'Synthetic newer version.'}})
+                if (current.get('updated_at') and current['updated_at'] != value.get('expected_updated_at')):
+                    return self.reply(409, {'error': {'code': 'version_conflict', 'message': 'Synthetic Undo.'}})
                 removed = set(value.get('remove_image_asset_ids', []))
                 assets = current['assets']
                 if removed:
@@ -293,6 +301,8 @@ class Handler(BaseHTTPRequestHandler):
                 if 'text' in value and 'transcript_text' in value:
                     return self.reply(400, {'error': {'code': 'invalid_edit'}})
                 edited = dict(current, text=value.get('text', current['text']), assets=assets, version=current['version'] + 1)
+                if edited['text'] == 'Synthetic change before Undo':
+                    edited['updated_at'] = '2026-11-18T00:00:01.000Z'
                 if current['kind'] == 'audio' and current.get('meta', {}).get('transcript'):
                     if 'transcript_text' in value or (
                             current['meta']['text_layer'] == 'derived_transcript' and edited['text'] != current['text']):

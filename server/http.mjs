@@ -1202,7 +1202,8 @@ function assembleApplication({
         if (['restore_text_from_version', 'apply_note_edit_message_id'].some(field => Object.hasOwn(input, field))) fail(400, 'invalid_edit', 'Use the dedicated version update endpoint.');
         if (['transcript_text', 'voice_correction_asset_id', 'append_transcripts', 'append_asset_ids', 'remove_image_asset_ids', 'metadata_tags', 'capture_place'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
         if (Object.hasOwn(input, 'append_asset_ids')) checkAssetReferences([{ assets: input.append_asset_ids }]);
-        return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
+        const requireUnrestored = request.headers['x-tormie-require-unrestored'] === '1';
+        return json(response, 200, { record: store.updateRecord(user, id, input, key(request), { requireUnrestored }) });
       }
       if (method === 'DELETE' && !recordPath[2]) {
         scope(session, 'records:write'); const input = await data(request); agentSource(id);

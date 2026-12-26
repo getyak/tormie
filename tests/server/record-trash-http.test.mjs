@@ -17,7 +17,7 @@ async function fixture(t,prepare){
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});
   const token=store.issueSession(user.id).token,base='http://127.0.0.1:'+server.address().port+'/api/v1';
-  const send=(path,{method='GET',body,receipt='synthetic-receipt',auth=token}={})=>fetch(base+path,{method,headers:{Authorization:'Bearer '+auth,'X-Tormie-User-ID':user.id,'Content-Type':'application/json','Idempotency-Key':receipt},body:body===undefined?undefined:JSON.stringify(body)});
+  const send=(path,{method='GET',body,receipt='synthetic-receipt',auth=token,headers={}}={})=>fetch(base+path,{method,headers:{Authorization:'Bearer '+auth,'X-Tormie-User-ID':user.id,'Content-Type':'application/json','Idempotency-Key':receipt,...headers},body:body===undefined?undefined:JSON.stringify(body)});
   return {app,store,user,send,setTime:value=>{time=value;}};
 }
 
@@ -37,6 +37,36 @@ test('HTTP advertises Trash, guards read/write scopes and exact-cycle restore, a
   assert.equal((await send('/records/'+note.id+'/restore',{method:'POST',body:{}})).status,400);
   const response=await send('/records/'+note.id+'/restore',{method:'POST',body:{expected_deleted_at:receipt.deleted_at},receipt:'restore'});assert.equal(response.status,200);assert.equal((await response.json()).record.id,note.id);
   assert.equal((await (await send('/records')).json()).total,1);
+});
+
+test('C-06 a queued PATCH cannot overwrite an unobserved Undo at the same version', async t => {
+  const { store, user, send, setTime } = await fixture(t);
+  const original = store.createRecord(user.id, { text: 'Synthetic original' }, 'create');
+  const path = '/records/' + original.id;
+  const edit = (receipt, body, headers) => send(path, { method: 'PATCH', receipt, body, headers });
+  const review = { text: 'Synthetic reviewed version', expected_version: 1, expected_updated_at: original.updated_at };
+  const removed = await (await send(path, { method: 'DELETE', body: { expected_version: 1 } })).json();
+  setTime(Date.parse(removed.deleted_at) + 2_000);
+  const restored = (await (await send(path + '/restore', {
+    method: 'POST', body: { expected_deleted_at: removed.deleted_at }, receipt: 'undo',
+  })).json()).record;
+  assert.equal(restored.version, 1);
+  assert.notEqual(restored.updated_at, original.updated_at);
+  const rejected = await edit('stale', review);
+  assert.equal(rejected.status, 409);
+  assert.equal((await rejected.json()).error.code, 'version_conflict');
+  assert.equal((await edit('legacy', { text: 'Synthetic queued edit', expected_version: 1 },
+    { 'X-Tormie-Require-Unrestored': '1' })).status, 409);
+  assert.equal((await edit('invalid', { ...review, expected_updated_at: '' })).status, 400);
+  assert.equal(store.getCurrentRecord(user.id, original.id).text, original.text);
+  const next = { ...review, expected_updated_at: restored.updated_at };
+  const saved = await edit('confirmed', next);
+  assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).record.version, 2);
+  assert.equal((await edit('confirmed', next)).status, 200, 'a lost acknowledgement can replay its receipt');
+  assert.equal((await edit('confirmed', review)).status, 409, 'the observed basis belongs to the receipt');
+  assert.equal(store.getCurrentRecord(user.id, original.id).version, 2);
+  assert.equal((await edit('older-client', { text: 'Synthetic explicit edit', expected_version: 2 })).status, 200);
 });
 
 test('service startup cleans only due admitted records without a client, and its owned timer stops on close',async t=>{
