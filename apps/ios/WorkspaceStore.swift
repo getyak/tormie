@@ -3235,6 +3235,22 @@ private struct SavedVoiceTextKey: Hashable {
     capture.text = text
     if capture.separateVoiceTranscript != true, text != draft.text, let provider = capture.transcriptProvider,
       !provider.hasSuffix("-edited") { capture.transcriptProvider = provider + "-edited" }
+    // Original server asset IDs are assigned later. Preflight the payload
+    // with staged file metadata before consuming a long writing draft.
+    if text.utf8.count > 640_000 {
+      var preview = capture
+      preview.asset = capture.asset ?? capture.localMedia?.previewAsset
+      preview.additionalMedia = capture.additionalMedia?.map { original in
+        var copy = original
+        copy.asset = original.asset ?? original.previewAsset
+        return copy
+      }
+      guard let payload = try? ServiceClient.encodedCapture(preview),
+        payload.count <= 4 * 1024 * 1024 - 1_024 * capture.recordOriginals.count else {
+        error = "This note exceeds the sync request size limit."
+        return false
+      }
+    }
     capture.notBefore = nil
     committingCaptures.insert(draft.id)
     capture.frozenBody = nil
@@ -6757,8 +6773,12 @@ private struct SavedVoiceTextKey: Hashable {
     for record in local + records.prefix(300).filter({ !localIDs.contains($0.id) }) {
       if tags.count >= 120 { break }
       let known = record.tags ?? []
-      for tag in known { append(tag) }
-      for span in RecordTags.spans(record.text, catalog: known) { append(span.tag) }
+      for tag in known { append(tag); if tags.count == 120 { break } }
+      guard tags.count < 120, record.text.utf8.count <= 256_000 else { continue }
+      for span in RecordTags.spans(record.text, catalog: known, distinct: true) {
+        append(span.tag)
+        if tags.count == 120 { break }
+      }
     }
     return tags
   }

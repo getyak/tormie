@@ -51,6 +51,10 @@ import Foundation
     check(mapped.first.map { (rendered as NSString).substring(with: $0.range) } == "#Work/reading", "Rendered tag ranges resolve against the displayed Unicode text")
     let cut = "## Heading\n#Complete/Long"
     check(RecordTags.renderedSpans(original: cut, preview: "## Heading\n#Complete", rendered: "Heading\n#Complete").isEmpty, "Formatting cannot turn a truncated source tag into a shorter action")
+    let catalog200 = (1...200).map { "#topic\($0)" }
+    let dense = catalog200.joined(separator: " ") + " " + String(repeating: "#", count: 1_000_000)
+    check(RecordTags.edited(dense, original: dense, tags: catalog200) == catalog200,
+      "I-10 a long run of delimiters does not hide any of the 200 known paths")
     let afterURL = "https://example.invalid/#anchor #中文"
     check(RecordTags.completion(in: afterURL, caret: afterURL.utf16.count)?.query == "中文",
       "I-11 an earlier URL cannot suppress a later tag after a space")

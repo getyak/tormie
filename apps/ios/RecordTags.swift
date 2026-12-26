@@ -118,11 +118,36 @@ enum RecordTags {
     return left[mismatch] == right[mismatch + 1] && left[mismatch + 1] == right[mismatch]
       && Array(left[(mismatch + 2)...]) == Array(right[(mismatch + 2)...])
   }
-  static func spans(_ text: String, catalog: [String] = []) -> [RecordTagSpan] {
+  // A long note can contain far more hashes than actual labels. Match
+  // byte-exact catalog prefixes once, keeping the longest complete path.
+  private final class Prefix {
+    var next: [UInt8: Prefix] = [:]
+    var terminal = false
+    func insert(_ tag: String) {
+      var node = self
+      for byte in tag.utf8 {
+        if let child = node.next[byte] { node = child }
+        else { let child = Prefix(); node.next[byte] = child; node = child }
+      }
+      node.terminal = true
+    }
+    func longest(in text: String, at index: String.Index) -> String.Index? {
+      var cursor = index, node = self
+      var end: String.Index?
+      while cursor < text.endIndex, let child = node.next[text.utf8[cursor]] {
+        cursor = text.utf8.index(after: cursor)
+        node = child
+        if node.terminal, let candidate = String.Index(cursor, within: text),
+          candidate == text.endIndex || RecordTags.boundary(text[candidate]) { end = candidate }
+      }
+      return end
+    }
+  }
+  static func spans(_ text: String, catalog: [String] = [], distinct: Bool = false) -> [RecordTagSpan] {
     guard text.utf8.contains(UInt8(ascii: "#")) else { return [] }
-    var labels: [Data: String] = [:]
-    for tag in catalog.compactMap(normalize) { labels[Data(tag.utf8)] = tag }
-    let known = labels.values.sorted { $0.utf16.count > $1.utf16.count }
+    let known = Prefix()
+    for tag in catalog.compactMap(normalize) { known.insert(tag) }
+    var seen = Set<Data>()
     let urls = urlPattern.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text))
       .compactMap { Range($0.range, in: text) }
     var urlIndex = 0
@@ -135,20 +160,20 @@ enum RecordTags {
       if index > text.startIndex, !boundary(text[text.index(before: index)]) {
         index = text.index(after: index); continue
       }
-      var end: String.Index?
-      for tag in known where text[index...].utf8.starts(with: tag.utf8) {
-        let candidate = text.index(index, offsetBy: tag.count)
-        if same(String(text[index..<candidate]), tag), candidate == text.endIndex || boundary(text[candidate]) {
-          end = candidate; break
-        }
-      }
+      let next = text.index(after: index)
+      if next == text.endIndex || text[next] == "#" { index = next; continue }
+      var end = known.longest(in: text, at: index)
       if end == nil {
         var candidate = text.index(after: index)
         while candidate < text.endIndex, !boundary(text[candidate]) { candidate = text.index(after: candidate) }
         if normalize(String(text[index..<candidate])) != nil { end = candidate }
       }
       if let end, end > text.index(after: index) {
-        values.append(RecordTagSpan(range: NSRange(index..<end, in: text), tag: String(text[index..<end])))
+        let tag = String(text[index..<end])
+        if !distinct || seen.insert(Data(tag.utf8)).inserted {
+          values.append(RecordTagSpan(range: NSRange(index..<end, in: text), tag: tag))
+          if distinct, values.count > 200 { return values }
+        }
         index = end
       } else { index = text.index(after: index) }
     }
@@ -161,10 +186,10 @@ enum RecordTags {
   // Mirror the service edit rule. Retain separately supplied labels, discard
   // old inline labels, and recognize the ones in the new body only.
   static func edited(_ body: String, original: String, tags: [String]) -> [String] {
-    let inline = Set(spans(original, catalog: tags).map { Data($0.tag.utf8) })
+    let inline = Set(spans(original, catalog: tags, distinct: true).map { Data($0.tag.utf8) })
     var seen = Set<Data>()
     let retained = tags.compactMap(normalize).filter { !inline.contains(Data($0.utf8)) }
-    return (retained + spans(body, catalog: tags).map(\.tag)).filter { seen.insert(Data($0.utf8)).inserted }
+    return (retained + spans(body, catalog: tags, distinct: true).map(\.tag)).filter { seen.insert(Data($0.utf8)).inserted }
   }
   static func visibleSpans(original: String, displayed: String, catalog: [String] = []) -> [RecordTagSpan] {
     guard displayed.utf8.contains(UInt8(ascii: "#")), original.utf8.starts(with: displayed.utf8) else { return [] }
