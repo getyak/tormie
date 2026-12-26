@@ -111,7 +111,12 @@ import Foundation
     store.state = CachedWorkspace(identity: owner, records: [first])
     store.recordTagScope.bind(owner: owner, client: store.client)
     await store.recordTagScope.select("synthetic/trash")
+    store.selectedRecord = first
+    store.inspectedRecord = RecordResponse(record: first)
+    await store.rememberSearch(openedID: first.id, epoch: store.connectionOwnerEpoch)
     await store.synchronize()
+    check(store.selectedRecord == nil && store.inspectedRecord == nil && !store.searchHistory.openedIDs.contains(first.id),
+      "Q-07 a remote deletion closes the old inspector even if the same version is subsequently restored")
     check(store.records.contains(where: { $0.id == first.id && $0.version == first.version }) && store.recordFeed.rows.contains(where: { $0.id == first.id }),
       "Separate sync pages delete then restore the same version in normal feed")
     check(store.recordTagScope.snapshot.rows.contains(where: { $0.id == first.id }),

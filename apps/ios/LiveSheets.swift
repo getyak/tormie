@@ -788,6 +788,7 @@ struct LiveVoiceSheet: View {
 
 }
 struct LiveRecordDetail: View {
+  @Environment(\.scenePhase) private var scenePhase
   @Environment(\.interfaceLanguage) private var agendaLanguage
   @Environment(\.timeZone) private var deviceTimeZone
   private var language: InterfaceLanguage { agendaLanguage }
@@ -1168,8 +1169,8 @@ struct LiveRecordDetail: View {
         }
         .onAppear { isReadingDetail = true }
         .onDisappear { isReadingDetail = false }
-        .onChange(of: store.networkPathOffline) { _, offline in
-          guard !offline, isReadingDetail, !editingTranscript, editingBasis == nil,
+        .onChange(of: scenePhase == .active && !store.networkPathOffline) { _, ready in
+          guard ready, isReadingDetail, !editingTranscript, editingBasis == nil,
             record.version > 0, store.selectedRecord?.id == record.id,
             let session = detailSession, session == store.connectionOwnerEpoch else { return }
           Task { await store.refreshDisplayedRecord(record.id, epoch: session) }

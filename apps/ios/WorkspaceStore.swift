@@ -5350,11 +5350,6 @@ private struct SavedVoiceTextKey: Hashable {
           self.currentSavedRecord(id, owner: owner) == previous else { return }
         self.beginRecordTrashMutation(id)
         self.recordTrashTombstones.insert(id)
-        if self.selectedRecord?.id == id && self.selectedRecord?.version != 0 {
-          self.resetRecordDetail()
-          if self.error == nil { self.error = "This note is no longer available." }
-        }
-        self.state?.recordSearchHistory?.openedIDs.removeAll { $0 == id }
         do {
           try await self.applyRecords([], deleting: [id], accepting: {
             self.connectionOwnerEpoch == epoch && self.hasCurrentConversationOwner(owner)
@@ -6568,6 +6563,15 @@ private struct SavedVoiceTextKey: Hashable {
     guard let identity = state?.identity, accepting() else { throw CancellationError() }
     let stamp = generation
     recordTrashTombstones.formUnion(deleting)
+    // A sync deletion can beat the detail GET. Invalidate the read before
+    // suspending so a late response cannot reopen the captured snapshot.
+    // Device-only drafts have their own owner-scoped recovery path.
+    if let selectedRecord, selectedRecord.version > 0, deleting.contains(selectedRecord.id) {
+      resetRecordDetail()
+      if error == nil && !recordTrashBusy.contains(selectedRecord.id) {
+        error = "This note is no longer available."
+      }
+    }
     while true {
       guard generation == stamp, state?.identity == identity, accepting() else { throw CancellationError() }
       let original = records
@@ -6625,6 +6629,9 @@ private struct SavedVoiceTextKey: Hashable {
           retireVoiceWork(id, in: &workspace, keeping: after)
         }
         workspace.records = prepared.records
+        if !deleting.isEmpty {
+          workspace.recordSearchHistory?.openedIDs.removeAll { deleting.contains($0) }
+        }
         for id in deleting {
           // Keep only the staged-file locator through Trash. No URL resolves
           // without a visible note and its matching asset. Undo can then
