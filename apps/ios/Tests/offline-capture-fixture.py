@@ -132,7 +132,9 @@ class Handler(BaseHTTPRequestHandler):
         if route.endswith('/sync') or route.endswith('/auth/session'):
             return self.reply(503, {'error': {'message': 'Synthetic pull unavailable; independent writes work.'}})
         if route.endswith('/config'):
-            return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': False, 'voice': False, 'sync': True, 'shared_library': library_enabled.is_set()}})
+            return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {
+                'ai': False, 'voice': False, 'sync': True, 'note_attachment_edits': True,
+                'shared_library': library_enabled.is_set()}})
         if route == '/api/v1/library/settings':
             with lock:
                 return self.reply(200, dict(library_preferences))
@@ -209,6 +211,8 @@ class Handler(BaseHTTPRequestHandler):
                 record_edits.setdefault((owner, record_id), []).append(edited)
                 receipt = {'record': edited, 'versions': [*versions, edited]}
                 edit_receipts[key] = (value, receipt)
+                if edited['text'] == 'Synthetic incomplete photo acknowledgement':
+                    return self.reply(200, {'record': dict(edited, assets=current['assets'])})
                 if edited['text'] == 'Synthetic offline edit first revision':
                     return self.reply(503, {'error': {'message': 'Synthetic edit committed before response was lost.'}})
             if edited['text'] == 'Synthetic committed edit B':

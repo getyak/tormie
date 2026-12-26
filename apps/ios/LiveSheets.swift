@@ -1584,7 +1584,7 @@ struct LiveRecordEditor: View {
   private var attachments: [ServiceAsset] { (base.assets ?? []).filter { !removedPhotos.contains($0.id) } }
   private var photos: [ServiceAsset] { attachments.filter(\.isImage) }
   private var canAppend: Bool {
-    isCurrent && store.config?.capabilities.noteAttachmentEdits == true && store.noteEditComparison(base)?.unavailable != true
+    isCurrent && store.canQueueAttachmentEdits && store.noteEditComparison(base)?.unavailable != true
   }
   private var remainingAttachments: Int { max(0, min(20, 100 - attachments.count) - addedMedia.count) }
   private var remainingPhotos: Int {

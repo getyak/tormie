@@ -296,8 +296,9 @@ extension WorkspaceDisk {
       check(try await eventually { !addMedia.syncing }, "M-06 the revised pending layer remains durable")
       addMedia.pause(); addMedia.session = nil
       let restored = makeStore("offline-add-media", disk: WorkspaceDisk(cache: attachmentCache), files: attachmentFiles)
-      restored.config = addMedia.config
       restored.state = try await WorkspaceDisk(cache: attachmentCache).load(identity: owner)
+      check(restored.config == nil && restored.canQueueAttachmentEdits,
+        "J-01 a verified attachment editor remains available after reopening offline")
       check(restored.localNoteCaptures.first?.localRecord.assets?.map(\.id) == [images[0].previewAsset.id, images[2].previewAsset.id],
         "M-06 the local removal survives an offline restart")
       _ = try await control("revision-continue")
@@ -311,6 +312,36 @@ extension WorkspaceDisk {
         result.record.assets?.compactMap(\.sha256) == [images[0].sha256, images[2].sha256],
         "M-03 M-06 M-07 replay keeps all originals in their versions and removes one by uploaded identity")
       restored.pause()
+      let cold = makeStore("offline-add-media", disk: WorkspaceDisk(cache: attachmentCache), files: attachmentFiles)
+      cold.state = try await WorkspaceDisk(cache: attachmentCache).load(identity: owner)
+      cold.syncing = true
+      let another = root.appendingPathComponent("synthetic-revision-4.png")
+      let bytes = Data([0x89, 0x50, 0x4e, 0x47, 4])
+      try bytes.write(to: another)
+      let added = try await cold.stageEditAttachment(another, mime: "image/png", owner: owner, sessionID: cold.writingSessionID)
+      check(await cold.edit(record: result.record, text: "Synthetic incomplete photo acknowledgement", addingMedia: [added]),
+        "J-01 add a photo to a saved note after a cold offline launch")
+      cold.syncing = false
+      cold.config = ServiceConfig(auth: .init(mode: "email", providers: [:]),
+        capabilities: .init(ai: false, voice: false, sync: true))
+      await cold.flush()
+      let downgraded = try await control("revision-uploads")
+      check(!cold.canQueueAttachmentEdits && cold.pending.first?.syncBlocked == true && downgraded[added.previewAsset.id] == nil,
+        "J-01 current server support takes precedence over cached availability before upload")
+      cold.config = nil
+      check(!cold.canQueueAttachmentEdits, "J-01 a fresh capability withdrawal supersedes old support")
+      if let operation = cold.pending.first?.id {
+        await cold.retryCapture(operation)
+        check(cold.pending.first?.syncBlocked == true && cold.pending.first?.revisionMedia.first?.asset != nil,
+          "M-07 a newer version with a missing attachment is not a receipt")
+        check(try await attachmentFiles.bytes(added, owner: owner) == bytes, "M-07 a partial receipt cannot release the original")
+        await cold.retryCapture(operation)
+        let final = try await cold.client!.record(anchor.id)
+        let attempts = try await control("revision-uploads")
+        check(cold.pending.isEmpty && final.versions?.count == 4 && final.record.assets?.last?.sha256 == added.sha256 &&
+          attempts[added.previewAsset.id] as? Int == 1, "M-07 a full replay receipt confirms the same edit without uploading twice")
+      } else { check(false, "J-01 the queued photo must wait for a capable service") }
+      cold.pause()
     } else { check(false, "M-03 the pending photo revision must stay in Notes") }
 
     let conflict = makeStore("offline-edit-conflict")

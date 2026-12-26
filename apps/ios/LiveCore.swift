@@ -644,6 +644,9 @@ struct CachedWorkspace: Codable, Sendable {
   // permission remains authoritative when the durable job reaches the backend.
   var lastVerifiedVoiceTranscriptionAvailability: Bool? = nil
   var lastVerifiedSharedVoiceJobs: Bool? = nil
+  // An offline editor can stage local originals. Sending them still requires
+  // an up-to-date server capability and the matching account.
+  var lastVerifiedNoteAttachmentEdits: Bool? = nil
   var pendingVoiceFeedback: [QueuedVoiceFeedback]? = nil
   var pendingMessages: [QueuedMessage] = []
   var mediaDrafts: [QueuedCapture]? = nil

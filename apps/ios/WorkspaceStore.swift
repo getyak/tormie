@@ -97,7 +97,11 @@ private struct SavedVoiceTextKey: Hashable {
   var conversationTargetMessageID: String?
   var conversationEntryRevision = 0
   private var pendingConversationEntry: ConversationEntryIntent?
-  var serverAddress: String
+  var serverAddress: String {
+    didSet {
+      if oldValue != serverAddress, config != nil { config = nil }
+    }
+  }
   private let fixedService: Bool
   var welcomeOffersHostedLogin: Bool { !fixedService && session == nil }
   private var productionWorkspaceNoticePending = false
@@ -114,7 +118,7 @@ private struct SavedVoiceTextKey: Hashable {
       processingRevision = UUID()
       processingRead?.task.cancel()
       processingRead = nil
-      rememberVoiceTranscriptionAvailability(); onVoiceProcessingPermissionChange?()
+      rememberCaptureCapabilities(); onVoiceProcessingPermissionChange?()
       if let processingPrivacy, processingPrivacy.userId == state?.identity.userID {
         state?.lastVerifiedCardAI = processingPrivacy.aiProcessing
       }
@@ -124,7 +128,7 @@ private struct SavedVoiceTextKey: Hashable {
   var voiceProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.voiceTranscription == true }
   var canUseLiveCaptions: Bool { voiceProcessingAllowed && config?.voice?.liveCaptions == true }
   var config: ServiceConfig? {
-    didSet { rememberVoiceTranscriptionAvailability(); onVoiceProcessingPermissionChange?() }
+    didSet { rememberCaptureCapabilities(); onVoiceProcessingPermissionChange?() }
   }
   private(set) var discoveringConfiguration = false
   var session: ServiceSession?
@@ -700,16 +704,25 @@ private struct SavedVoiceTextKey: Hashable {
     voiceTranscriptionOwner != nil &&
       (knownVoiceTranscriptionAvailability ?? state?.lastVerifiedVoiceTranscriptionAvailability ?? false)
   }
-  private func rememberVoiceTranscriptionAvailability() {
-    guard voiceTranscriptionOwner != nil else { return }
+  var canQueueAttachmentEdits: Bool {
+    guard let owner = state?.identity, hasCurrentConversationOwner(owner) else { return false }
+    return config.map { $0.capabilities.noteAttachmentEdits == true }
+      ?? state?.lastVerifiedNoteAttachmentEdits ?? false
+  }
+  private func rememberCaptureCapabilities() {
+    guard let owner = state?.identity, hasCurrentConversationOwner(owner) else { return }
     let known = knownVoiceTranscriptionAvailability
     let shared = config.map { $0.capabilities.voiceJobs == true }
     let availability = known ?? state?.lastVerifiedVoiceTranscriptionAvailability
     let sharedJobs = shared ?? state?.lastVerifiedSharedVoiceJobs
+    let attachments = config.map { $0.capabilities.noteAttachmentEdits == true }
+      ?? state?.lastVerifiedNoteAttachmentEdits
     guard state?.lastVerifiedVoiceTranscriptionAvailability != availability ||
+      state?.lastVerifiedNoteAttachmentEdits != attachments ||
       state?.lastVerifiedSharedVoiceJobs != sharedJobs else { return }
     state?.lastVerifiedVoiceTranscriptionAvailability = availability
     state?.lastVerifiedSharedVoiceJobs = sharedJobs
+    state?.lastVerifiedNoteAttachmentEdits = attachments
     let stamp = generation
     Task { [weak self] in
       guard let self, self.generation == stamp else { return }
@@ -1720,6 +1733,7 @@ private struct SavedVoiceTextKey: Hashable {
     renewalKey = nil
     UserDefaults.standard.removeObject(forKey: offlineAccessKey(url) + ".expired")
     state = local
+    rememberCaptureCapabilities()
     conversationAgents += (local.agentChats ?? [:]).values.compactMap(\.agentIdentity).filter { $0.id != "tormie" }
     if let selected = local.selectedConversationAgentID, selected != "tormie", (local.sharedConversationID != nil || local.agentChats?[selected] != nil) {
       selectedConversationAgentID = selected
@@ -3549,9 +3563,22 @@ private struct SavedVoiceTextKey: Hashable {
     state?.pending.items[index] = checkpoint
     try await persist()
   }
+  private enum AttachmentDeliveryError: LocalizedError {
+    case unavailable, incomplete
+    var errorDescription: String? {
+      switch self {
+      case .unavailable: "This server cannot add attachments yet. Your edit is saved here."
+      case .incomplete: "The server did not confirm all attachments. Your edit is saved here."
+      }
+    }
+  }
   private func uploadRevisionMedia(_ revision: QueuedCaptureRevision, for id: UUID,
     client: ServiceClient, generation stamp: UUID) async throws -> QueuedCaptureRevision {
     guard let owner = state?.identity, var additions = revision.appendedMedia else { throw CancellationError() }
+    if config == nil { await discoverConfiguration() }
+    guard stamp == generation, hasCurrentConversationOwner(owner) else { throw CancellationError() }
+    guard let config else { throw WorkspaceError.invalidResponse }
+    guard config.capabilities.noteAttachmentEdits == true else { throw AttachmentDeliveryError.unavailable }
     for (offset, media) in additions.enumerated() {
       guard media.owner == owner else { throw ChatMediaError.wrongOwner }
       guard media.asset == nil else { continue }
@@ -3605,6 +3632,14 @@ private struct SavedVoiceTextKey: Hashable {
           let result = try await client.replayCaptureRevision(revision, of: latest, removingImages: removed).record
           let expected = revision.comparedVersion ?? latest.version
           guard result.id == latest.id, result.version == expected + 1 else { throw WorkspaceError.invalidResponse }
+          // Older servers can acknowledge a text PATCH while ignoring unknown
+          // attachment fields. Keep the only local bytes until every ID matches.
+          for media in revision.appendedMedia ?? [] {
+            guard let assetID = media.asset?.id,
+              result.assets?.contains(where: {
+                $0.id == assetID && $0.sha256 == media.sha256 && $0.sizeBytes == media.size
+              }) == true else { throw AttachmentDeliveryError.incomplete }
+          }
           latest = result
         } catch let error as ServiceRequestError where error.code == "version_conflict" ||
           (error.status == 400 && error.code == "invalid_tags") ||
@@ -4009,7 +4044,7 @@ private struct SavedVoiceTextKey: Hashable {
     return cocoa.domain == NSCocoaErrorDomain && cocoa.code != NSFileReadNoSuchFileError
   }
   private static func isIndependentCaptureFailure(_ error: Error) -> Bool {
-    if error is ChatMediaError { return true }
+    if error is ChatMediaError || error is AttachmentDeliveryError { return true }
     if let error = error as? ServiceRequestError {
       return error.rejectedOriginal || [400, 409, 413, 415, 422].contains(error.status)
     }
@@ -4767,7 +4802,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private func canAppend(_ additions: [ChatMediaDraft], to retained: [ServiceAsset]) -> Bool {
     guard !additions.isEmpty else { return true }
-    guard config?.capabilities.noteAttachmentEdits == true, let owner = identity,
+    guard canQueueAttachmentEdits, let owner = identity,
       additions.count <= 20, additions.allSatisfy({ $0.owner == owner && $0.asset == nil }),
       Set(additions.map(\.id)).count == additions.count,
       Set(additions.map(\.sha256)).count == additions.count,
