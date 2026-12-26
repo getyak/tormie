@@ -288,6 +288,23 @@ export class VoiceJobService {
       }
     } finally { this.running = false; }
   }
+  canAttachFirstTranscript(job, record, ids) {
+    // Recognition already ran on an immutable recording. A written caption
+    // can change independently, but a correction or a cleared body cannot.
+    const hasCaptionOnly = note => !!note.text?.trim() && !derivedRecordBody(note) &&
+      !note.meta.transcript && !note.meta.transcripts && !note.meta.transcription_failed;
+    if (ids.length !== 1 || record.version <= job.expected_version || !hasCaptionOnly(record)) return false;
+    const saved = this.store.db.prepare('SELECT snapshot FROM revisions WHERE user_id=? AND record_id=? AND version=?')
+      .get(job.user_id, job.record_id, job.expected_version);
+    if (!saved) return false;
+    const original = JSON.parse(saved.snapshot);
+    if (!hasCaptionOnly(original) || original.kind !== record.kind || original.assets.length !== record.assets.length) return false;
+    const media = mediaOriginals(original);
+    return media.length === 1 && media[0].id === ids[0] && original.assets.every((asset, index) => {
+      const current = record.assets[index];
+      return asset.id === current.id && asset.sha256 && asset.sha256 === current.sha256 && asset.mime_type === current.mime_type;
+    });
+  }
   finish(job, results) {
     let applied = false;
     this.store.transaction(() => {
@@ -308,7 +325,8 @@ export class VoiceJobService {
           .run(selectedText, stamp, job.id);
         this.emitRecord(job.user_id, job.record_id); return;
       }
-      if (record.version !== job.expected_version || !ids.every(id => record.assets.some(asset => asset.id === id))) {
+      if ((record.version !== job.expected_version && !this.canAttachFirstTranscript(job, record, ids)) ||
+          !ids.every(id => record.assets.some(asset => asset.id === id))) {
         this.store.db.prepare("UPDATE record_voice_jobs SET status='needs_review',result_text=?,error=?,updated_at=? WHERE id=?")
           .run(selectedText, JSON.stringify(publicFailure('version_conflict', false)), stamp, job.id);
         this.emitRecord(job.user_id, job.record_id); return;

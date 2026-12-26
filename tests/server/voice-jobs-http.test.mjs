@@ -49,6 +49,38 @@ test('HTTP job admission returns before ASR, shares progress with a peer and rep
   const original=await fetch(f.origin+'/api/v1/assets/'+f.asset.id,{headers:{Authorization:'Bearer '+f.token,Range:'bytes=4-11'}});assert.equal(original.status,206);assert.deepEqual(Buffer.from(await original.arrayBuffer()),f.audio.subarray(4,12));
 });
 
+test('T-09 a peer can revise an original caption twice while the only recording is being transcribed',async t=>{
+  const began=deferred(),release=deferred(); let calls=0;
+  const f=await fixture(t,async()=>{
+    calls++;began.resolve();await release.promise;
+    return Response.json({result:{text:'SYNTHETIC Kuala Lumpur 2026，站台 21。'}},{headers:{'X-Api-Status-Code':'20000000'}});
+  });
+  const record=await f.save('Synthetic A'),path='/records/'+record.id;
+  const peer=await f.request('/auth/email/login',{email:f.user.email,password:'synthetic-password',client:'native'});
+  const token=peer.body.access_token;
+  assert.equal(peer.body.user.id,f.user.id);
+  const body={expected_version:1,expected_updated_at:record.updated_at,asset_id:f.asset.id};
+  try {
+    const start=await f.request(path+'/transcription',body,f.token,'recognize');
+    assert.equal(start.status,202);await began.promise;
+    for(const [version,text] of [[1,'Synthetic B'],[2,'Synthetic C']]){
+      const edit=await f.request(path,{expected_version:version,text},token,'caption-'+version,'PATCH');
+      assert.equal(edit.status,200);assert.equal(edit.body.record.version,version+1);
+    }
+  } finally { release.resolve(); }
+  const {body:result}=await settle(()=>f.request(path+'/transcription',null,f.token),'complete');
+  assert.equal(result.record.text,'Synthetic C');assert.equal(result.record.version,4);
+  assert.equal(result.record.meta.transcript.original_asset_id,f.asset.id);
+  assert.equal(result.record.meta.transcript.text,'SYNTHETIC Kuala Lumpur 2026，站台 21。');
+  const sync=await f.request('/sync?cursor=0',null,token);
+  const latest=sync.body.changes.filter(c=>c.id===record.id).at(-1).data;
+  assert.equal(latest.text,result.record.text);assert.deepEqual(latest.meta.transcript,result.record.meta.transcript);
+  const replay=await f.request(path+'/transcription',body,f.token,'recognize');
+  assert.equal(replay.body.job.id,result.job.id);assert.equal(calls,1);
+  const fetched=await fetch(f.origin+'/api/v1/assets/'+f.asset.id,{headers:{Authorization:'Bearer '+token}});
+  assert.deepEqual(Buffer.from(await fetched.arrayBuffer()),f.audio);
+});
+
 test('job admission and waveform/range reads enforce scopes and account identity before any provider call',async t=>{
   let calls=0;const f=await fixture(t,async()=>{calls++;assert.fail('Unauthorized provider call');});const record=await f.save('');const path='/records/'+record.id+'/transcription';
   const {body:write}=await f.request('/tokens',{scopes:['records:write','agent:run']},f.token,'write-token');

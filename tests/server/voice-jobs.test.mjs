@@ -158,6 +158,67 @@ test('typed original caption and attached recognized words coexist and both rema
   assert.equal(f.store.getRecord(f.user.id, record.id).versions[0].text, 'Original written caption.');
 });
 
+test('T-09 a first transcript can join a changed written caption without replacing its words, tags or history', async t => {
+  const pending = deferred(), heard = [];
+  const f = fixture(t, (_user, asset) => { heard.push(asset.id); return pending.promise; });
+  const user = f.user.id, caption = 'SYNTHETIC 城市步行 A', final = 'SYNTHETIC 城市步行 B 👟';
+  const note = f.store.createRecord(user, {kind:'audio', text:caption, assets:[f.asset.id],
+    meta:{source:'ios', text_layer:'original_text'}}, randomUUID());
+  const body = { expected_version: 1, expected_updated_at: note.updated_at, asset_id: f.asset.id };
+  const admission = f.jobs.submit(user, note.id, body, 'first');
+  f.jobs.start();
+  await eventually(() => heard.length, n => n === 1);
+  f.store.updateRecord(user, note.id, { expected_version: 1, text: final, tags: ['citywalk'] }, 'edit');
+  pending.resolve(transcript('SYNTHETIC station 19, Jalan 2.'));
+  const result = await eventually(() => f.jobs.get(user, note.id), value => ['complete','needs_review','failed'].includes(value.job?.status));
+  assert.equal(result.job.status, 'complete');
+  assert.deepEqual(heard, [f.asset.id]);
+  assert.equal(result.job.id, admission.job.id);
+  assert.equal(result.job.expected_version, 1);
+  const record = result.record;
+  assert.equal(record.version, 3);
+  assert.equal(record.meta.parent_version, 2);
+  assert.equal(record.text, final);
+  assert.equal(record.meta.text_layer, 'original_text');
+  assert.deepEqual(record.tags, ['citywalk']);
+  assert.deepEqual(record.assets, note.assets);
+  assert.equal(record.meta.transcript.original_asset_id, f.asset.id);
+  assert.equal(record.meta.transcript.text, 'SYNTHETIC station 19, Jalan 2.');
+  const versions = f.store.getRecord(user, note.id).versions;
+  assert.deepEqual(versions.map(v => v.text), [caption, final, final]);
+  assert.equal(versions[1].meta.transcript, undefined);
+  assert.equal(f.jobs.submit(user, note.id, body, 'first').record.version, 3);
+  assert.equal(f.store.listRecords(user, { q: 'Jalan' }).records[0]?.id, note.id);
+});
+
+test('T-09 removing the written caption cannot promote in-flight words to the main body', async t => {
+  const pending = deferred();
+  const f = fixture(t, () => pending.promise), note = f.save('Caption A'), user = f.user.id;
+  f.jobs.submit(user, note.id, {expected_version:1}, 'ask'); f.jobs.start();
+  await eventually(() => f.jobs.latest(user, note.id), job => job?.status === 'processing');
+  f.store.updateRecord(user, note.id, {expected_version:1, text:''}, 'remove-caption');
+  pending.resolve(transcript('Synthetic late words.'));
+  const result = await eventually(() => f.jobs.get(user, note.id), value => value.job?.status === 'needs_review');
+  assert.equal(result.record.text, '');
+  assert.equal(result.record.version, 2);
+  assert.equal(result.record.meta.transcript, undefined);
+  assert.equal(result.job.result_text, 'Synthetic late words.');
+});
+
+test('T-09 a changed note with multiple recordings keeps new recognition for explicit review', async t => {
+  const pending = deferred(), f = fixture(t, () => pending.promise);
+  const note = multiSource(f), user = f.user.id;
+  f.jobs.submit(user, note.id, {expected_version:1, asset_id:note.assets[1].id}, 'ask'); f.jobs.start();
+  await eventually(() => f.jobs.latest(user, note.id), job => job?.status === 'processing');
+  f.store.updateRecord(user, note.id, {expected_version:1, text:'New multi-source caption'}, 'new-caption');
+  pending.resolve(transcript('Second original.'));
+  const value = await eventually(() => f.jobs.get(user, note.id), value => value.job?.status === 'needs_review');
+  assert.equal(value.record.text, 'New multi-source caption');
+  assert.equal(value.record.meta.transcript, undefined);
+  assert.equal(value.job.asset_id, note.assets[1].id);
+  assert.equal(value.job.result_text, 'Second original.');
+});
+
 test('a late provider result cannot overwrite a human edit and remains available for deliberate review', async t => {
   const pending = deferred();
   const f = fixture(t, () => pending.promise); const record = f.save();
