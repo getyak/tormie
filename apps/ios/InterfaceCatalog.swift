@@ -4343,6 +4343,10 @@ enum InterfaceMessage: CaseIterable {
   case iosLiveSavedWaitingSend
   case iosOutboxConnection
   case iosOutboxService
+  case iosOutboxSecure
+  case iosOutboxSecureDetail
+  case iosOutboxSizeLimit
+  case iosOutboxSizeLimitDetail
   case iosOutboxRateLimited
   case iosOutboxRetryAt
   case iosOutboxSpeechAt
@@ -10093,6 +10097,10 @@ enum InterfaceMessage: CaseIterable {
     case .iosLiveSavedWaitingSend: return ["Saved here · waiting to send","已保存在本机 · 等待发送","已儲存在本機 · 等待傳送","ここに保存済み · 送信待ち"]
     case .iosOutboxConnection: return ["Saved · Waiting for a connection","已保存 · 等待联网","已儲存 · 等待連線","保存済み · 接続待ち"]
     case .iosOutboxService: return ["Saved · Service unavailable","已保存 · 服务暂不可用","已儲存 · 服務暫時無法使用","保存済み · サービス一時停止中"]
+    case .iosOutboxSecure: return ["Saved · Secure connection failed","已保存 · 安全连接失败","已儲存 · 安全連線失敗","保存済み · 安全な接続に失敗"]
+    case .iosOutboxSecureDetail: return ["Could not verify a secure connection to this service.","无法确认与当前服务的连接是否安全。","無法確認與目前服務的連線是否安全。","このサービスへの接続の安全性を確認できません。"]
+    case .iosOutboxSizeLimit: return ["Saved · Over the upload limit","已保存 · 超出上传大小限制","已儲存 · 超過上傳大小限制","保存済み · アップロード上限を超過"]
+    case .iosOutboxSizeLimitDetail: return ["The service rejected this upload because of its size. The original stays on this device. Other notes can still sync.","这次上传超过了服务的大小限制。原件保留在本机，其他笔记仍可同步。","這次上傳超過服務的大小限制。原件保留在本機，其他筆記仍可同步。","アップロードがサービスのサイズ制限を超えました。元のデータは端末に残り、ほかのノートは同期できます。"]
     case .iosOutboxRateLimited: return ["Saved · Retrying later","已保存 · 稍后重试","已儲存 · 稍後重試","保存済み · 後で再試行"]
     case .iosOutboxRetryAt: return ["Saved · Retrying at {time}","已保存 · {time} 重试","已儲存 · {time} 重試","保存済み · {time} に再試行"]
     case .iosOutboxSpeechAt: return ["Audio saved · Retrying transcription at {time}","原音已保存 · {time} 重试转写","原始錄音已儲存 · {time} 重試轉錄","音声は保存済み · {time} に文字起こしを再試行"]

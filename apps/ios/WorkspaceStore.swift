@@ -163,7 +163,7 @@ enum VoiceProgressCheck: Equatable, Sendable {
 // sole authority for delivery. A network path is a wake-up hint, never proof
 // that the service is reachable or that an upload has been acknowledged.
 enum CaptureWaitReason: Equatable {
-  case connection, dataRestricted, service, rateLimited, earlierCapture, unconfirmed
+  case connection, dataRestricted, unverifiedConnection, service, rateLimited, earlierCapture, unconfirmed
   init(_ error: Error) {
     if let failure = error as? ServiceRequestError {
       self = failure.status == 429 ? .rateLimited : .service
@@ -171,7 +171,10 @@ enum CaptureWaitReason: Equatable {
       switch failure.code {
       case .dataNotAllowed, .internationalRoamingOff: self = .dataRestricted
       case .notConnectedToInternet, .networkConnectionLost: self = .connection
-      case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .secureConnectionFailed: self = .service
+      case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+        .serverCertificateHasUnknownRoot, .clientCertificateRequired, .clientCertificateRejected,
+        .secureConnectionFailed, .appTransportSecurityRequiresSecureConnection: self = .unverifiedConnection
+      case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed: self = .service
       default: self = .unconfirmed
       }
     } else {
@@ -2801,6 +2804,7 @@ private struct SavedVoiceTextKey: Hashable {
       capture.localMedia = media
       capture.frozenBody = request.recoveredBody ?? capture.frozenBody
       capture.syncBlocked = nil
+      capture.exceededServiceLimit = nil
       capture.unreadableRecordingID = nil
       state?.pending.enqueue(capture)
       do { try await persist() } catch {
@@ -2849,11 +2853,16 @@ private struct SavedVoiceTextKey: Hashable {
       guard let current = state?.pending.items.firstIndex(where: { $0.id == id }),
         state?.pending.items[current].syncBlocked == true else { return }
       state?.pending.items[current].syncBlocked = nil
+      state?.pending.items[current].exceededServiceLimit = nil
       state?.pending.items[current].unreadableRecordingID = nil
       try await persist()
     } catch {
       if generation == stamp, state?.identity == owner {
-        if let current = state?.pending.items.firstIndex(where: { $0.id == id }) { state?.pending.items[current].syncBlocked = true }
+        if let current = state?.pending.items.firstIndex(where: { $0.id == id }) {
+          state?.pending.items[current].syncBlocked = true
+          state?.pending.items[current].exceededServiceLimit = capture.exceededServiceLimit
+          state?.pending.items[current].unreadableRecordingID = capture.unreadableRecordingID
+        }
         self.error = WorkspaceError.storage.localizedDescription
       }
       return
@@ -3881,6 +3890,7 @@ private struct SavedVoiceTextKey: Hashable {
         deliveryFailures[capture.id] = friendly(error)
         if let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) {
           state?.pending.items[index].syncBlocked = true
+          state?.pending.items[index].exceededServiceLimit = (error as? ServiceRequestError)?.status == 413 ? true : nil
           state?.pending.items[index].unreadableRecordingID = (error as? RecordingReadFailure)?.mediaID
           try await persist()
           guard stamp == generation else { return }
@@ -5684,6 +5694,7 @@ private struct SavedVoiceTextKey: Hashable {
         state?.pending.items[index].conflictedTextRevision = nil
         state?.pending.items[index].rejectedTagsRevision = nil
         state?.pending.items[index].syncBlocked = nil
+        state?.pending.items[index].exceededServiceLimit = nil
       }
     } else {
       var queued = original
@@ -7228,6 +7239,9 @@ private struct SavedVoiceTextKey: Hashable {
     if !chatMedia.isEmpty { scheduleChatDraftSave(immediate: true) }
   }
   private func friendly(_ error: Error) -> String {
+    if CaptureWaitReason(error) == .unverifiedConnection {
+      return "Could not verify a secure connection to this service."
+    }
     if error is URLError {
       return
         "Cannot reach the service. Saved items remain on this device. Try again when connected."

@@ -390,6 +390,10 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   // A confirmed item validation failure needs an explicit retry. Global
   // connectivity and storage errors never set this durable per-item flag.
   var syncBlocked: Bool? = nil
+  // Keep a confirmed payload limit separate from device file availability.
+  // Never persist a server error body or change the frozen original.
+  var exceededServiceLimit: Bool? = nil
+  var blockedBySize: Bool { syncBlocked == true && exceededServiceLimit == true }
   // Only the exact local recording that failed its pre-upload read can
   // reopen automatically. Old and server-rejected items stay manual.
   var unreadableRecordingID: UUID? = nil

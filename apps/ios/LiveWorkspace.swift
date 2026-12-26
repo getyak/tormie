@@ -1968,10 +1968,12 @@ struct LiveRecords: View {
 
 private extension WorkspaceStore {
   func pendingStatus(_ capture: QueuedCapture, _ language: InterfaceLanguage) -> String {
+    if capture.blockedBySize { return language.text(.iosOutboxSizeLimit) }
     if capture.waitingForLocalRecording { return language.text(.iosOutboxWaitingForFile) }
     return switch captureWaitReason(capture) {
     case .connection: language.text(.iosOutboxConnection)
     case .dataRestricted: language.text(.iosOutboxDataRestricted)
+    case .unverifiedConnection: language.text(.iosOutboxSecure)
     case .service: language.text(.iosOutboxService)
     case .rateLimited: capture.retryAfter.map { language.retryMessage(at: $0) } ?? language.text(.iosOutboxRateLimited)
     case .earlierCapture: language.text(.iosOutboxEarlier)
@@ -2164,6 +2166,7 @@ struct PendingMediaStatus: View {
     switch store.captureWaitReason(capture) {
     case .connection: return "wifi.slash"
     case .dataRestricted: return "antenna.radiowaves.left.and.right.slash"
+    case .unverifiedConnection: return "lock.trianglebadge.exclamationmark"
     case .service, .unconfirmed: return "icloud.slash"
     case .rateLimited, .earlierCapture: return "clock"
     case nil: return store.lastCaptureAttempt[capture.id] == nil ? "clock" : "arrow.up.circle"
@@ -2203,7 +2206,8 @@ struct PendingMediaStatus: View {
             .accessibilityIdentifier("pending-capture-retry")
         }
       }
-      if capture.syncBlocked == true, !capture.waitingForLocalRecording, let failure = store.deliveryFailures[capture.id] {
+      if capture.syncBlocked == true, !capture.blockedBySize, !capture.waitingForLocalRecording,
+        let failure = store.deliveryFailures[capture.id] {
         Text(language.workspaceMessageText(failure)).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
       }
       if expanded {
@@ -2215,7 +2219,11 @@ struct PendingMediaStatus: View {
 
   private var details: some View {
     VStack(alignment: .leading, spacing: 6) {
-      if capture.syncBlocked != true { Text(language.text(.iosOutboxResume)) }
+      if capture.blockedBySize {
+        Text(language.text(.iosOutboxSizeLimitDetail))
+      } else if store.captureWaitReason(capture) == .unverifiedConnection {
+        Text(language.text(.iosOutboxSecureDetail))
+      } else if capture.syncBlocked != true { Text(language.text(.iosOutboxResume)) }
       if let attempt = store.lastCaptureAttempt[capture.id] {
         Text(language.text(.iosOutboxLastAttempt).replacingOccurrences(of: "{time}",
           with: attempt.formatted(date: .omitted, time: .standard))).monospacedDigit()
@@ -3280,6 +3288,7 @@ extension InterfaceLanguage {
   case "Audio saved. Review transcription permission before trying again.": return text(.iosStoreAudioCheckPermission)
   case "Audio saved. Your requested AI feedback is still waiting to sync.": return text(.iosStoreAudioFeedbackWaiting)
   case "Cannot reach the service. Saved items remain on this device. Try again when connected.": return text(.iosStoreOffline)
+  case "Could not verify a secure connection to this service.": return text(.iosOutboxSecureDetail)
   case "Changes saved on this device. Waiting to sync.": return text(.iosStoreSavedWaiting)
   case "Check your email to confirm your account, then sign in.": return text(.iosStoreConfirmEmail)
   case "Choose Tormie in Main to send this note update.": return text(.iosStoreChooseTormieMain)

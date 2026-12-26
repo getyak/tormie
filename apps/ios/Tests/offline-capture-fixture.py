@@ -19,6 +19,9 @@ second_reconnect = threading.Event()
 offline_edit_release = threading.Event()
 offline_handoff_release = threading.Event()
 synced_offline = threading.Event()
+hold_feed = threading.Event()
+feed_waiting = threading.Event()
+release_feed = threading.Event()
 synced_patch_applied = threading.Event()
 synced_patch_release = threading.Event()
 synced_patch_keys = []
@@ -62,6 +65,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         route = urlsplit(self.path).path
+        if route == '/qa/hold-feed':
+            release_feed.clear()
+            feed_waiting.clear()
+            hold_feed.set()
+            return self.reply(200, {})
+        if route == '/qa/feed-status':
+            return self.reply(200, {'waiting': feed_waiting.is_set(), 'released': release_feed.is_set()})
+        if route == '/qa/release-feed':
+            hold_feed.clear()
+            release_feed.set()
+            return self.reply(200, {})
+        if route.endswith('/sync') and hold_feed.is_set():
+            feed_waiting.set()
+            if not release_feed.wait(20):
+                feed_waiting.clear()
+            return self.reply(503, {'error': {'message': 'Synthetic paused feed.'}})
         if route == '/qa/revision-config-hold':
             config_entered.clear()
             config_release.clear()
@@ -334,6 +353,8 @@ class Handler(BaseHTTPRequestHandler):
             if 'outage' in self.headers.get('X-Filename', ''):
                 return self.reply(503, {'error': {'message': 'Synthetic service outage.'}})
             name = self.headers.get('X-Filename', '')
+            if name == 'synthetic-over-limit.m4a':
+                return self.reply(413, {'error': {'code': 'too_large', 'message': 'Synthetic payload limit.'}})
             if name == 'synthetic-interleaved-long.m4a':
                 long_upload_release.wait(30)
             if name.startswith(('synthetic-timeout-', 'synthetic-reappeared-', 'synthetic-interleaved-', 'synthetic-twin-')):

@@ -2044,6 +2044,67 @@ extension WorkspaceDisk {
     check(restoredWriting.pending.last?.text == "Synthetic writing after removing its place"
       && restoredWriting.pending.last?.captureContext?.place == nil, "A removed place is absent from the saved capture")
     writing.pause(); restoredWriting.pause()
+    @MainActor func checkDeliveryLimits() async throws {
+      let failures: [URLError.Code] = [.serverCertificateHasBadDate, .serverCertificateUntrusted,
+        .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot, .clientCertificateRequired,
+        .clientCertificateRejected, .secureConnectionFailed, .appTransportSecurityRequiresSecureConnection]
+      check(failures.allSatisfy { CaptureWaitReason(URLError($0)) == .unverifiedConnection },
+        "N-12 certificate and transport protection errors are distinct from an offline path")
+      check(CaptureWaitReason(URLError(.dataNotAllowed)) == .dataRestricted &&
+        CaptureWaitReason(URLError(.notConnectedToInternet)) == .connection,
+        "N-05 a cellular restriction is not presented as a trust failure")
+      let limitCache = WorkspaceCache(root: root.appendingPathComponent("service-limit"))
+      let files = ChatMediaStore(root: root.appendingPathComponent("service-limit-files"))
+      let phone = makeStore("limit", disk: WorkspaceDisk(cache: limitCache), files: files)
+      phone.syncing = true
+      let large = UUID(), small = UUID()
+      let bytes = Data(repeating: 19, count: 65_536)
+      for (id, filename, payload) in [(large, "synthetic-over-limit.m4a", bytes),
+        (small, "synthetic-reappeared-small-allowed.m4a", Data(repeating: 23, count: 512))] {
+        let url = root.appendingPathComponent(filename)
+        try payload.write(to: url)
+        check(await phone.queueMediaCapture(url, owner: owner, mime: "audio/mp4", id: id,
+          createdAt: "2026-11-06T00:00:00Z", timezone: "UTC", transcribe: false),
+          "N-08 both originals are saved before the server checks their sizes")
+      }
+      phone.syncing = false
+      await phone.flush()
+      check(phone.pending.count == 1 && phone.pending.first?.id == large &&
+        phone.pending.first?.blockedBySize == true && phone.pending.first?.waitingForLocalRecording == false &&
+        phone.records.contains(where: { $0.id == small.uuidString.lowercased() }),
+        "N-08 a 413 blocks just that original and permits the next recording to finish")
+      phone.pause()
+      let reopened = makeStore("limit", disk: WorkspaceDisk(cache: limitCache), files: files)
+      reopened.state = try await WorkspaceDisk(cache: limitCache).load(identity: owner)
+      await reopened.flush()
+      let original = try await reopened.pendingAudioURL(large)
+      let exported = try Data(contentsOf: original)
+      let attempts = try await control("status")["upload_attempts"] as? [String]
+      check(reopened.pending.first?.blockedBySize == true && exported == bytes &&
+        attempts?.filter { $0 == "synthetic-over-limit.m4a" }.count == 1,
+        "N-08 reopening preserves the reason and exact export bytes without a retry loop")
+      reopened.pause()
+
+      let writer = makeStore("feed-paused")
+      _ = try await control("hold-feed")
+      let pull = Task { await writer.synchronize() }
+      check(try await eventually { try await control("feed-status")["waiting"] as? Bool == true },
+        "N-10 sync GET is waiting while writes remain available")
+      let words = "SYNTHETIC write ahead of a stale feed"
+      writer.recordDraft = words
+      check(await writer.saveRecord(), "N-10 the note gets a local receipt before the feed returns")
+      check(try await eventually { writer.records.contains { $0.text == words } && writer.pending.isEmpty },
+        "N-10 the independent upload completes before the feed is released")
+      let status = try await control("feed-status")
+      check(status["waiting"] as? Bool == true && status["released"] as? Bool == false,
+        "N-10 the list was still unavailable at acknowledgment")
+      _ = try await control("release-feed")
+      await pull.value
+      check(writer.records.filter { $0.text == words }.count == 1,
+        "N-10 the delayed feed error cannot roll back the completed note")
+      writer.pause()
+    }
+    try await checkDeliveryLimits()
     try await checkDamagedQueue(root: root, owner: owner,
       session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)
     try await checkLongQueue(root: root, owner: owner,
