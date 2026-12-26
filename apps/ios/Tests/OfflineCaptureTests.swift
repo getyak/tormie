@@ -205,9 +205,19 @@ extension WorkspaceDisk {
 
   static func main() async throws {
     var checks = 0, failures = 0
+    var lastCheck = "fixture startup", finished = false
+    defer {
+      if !finished {
+        FileHandle.standardError.write(Data("Offline suite stopped after \(checks) checks. Last case: \(lastCheck)\n".utf8))
+      }
+    }
     func check(_ condition: Bool, _ title: String) {
       checks += 1
-      if !condition { failures += 1; print("FAIL \(title)") }
+      lastCheck = title
+      if !condition {
+        failures += 1
+        FileHandle.standardError.write(Data("FAIL \(title)\n".utf8))
+      }
       else if title.hasPrefix("OFFLINE-") { print("PASS " + title) }
     }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("tormie-offline-" + UUID().uuidString)
@@ -2573,6 +2583,7 @@ extension WorkspaceDisk {
       session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)
     try await checkLongQueue(root: root, owner: owner,
       session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)
+    finished = true
     print("\(checks) offline capture checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }
