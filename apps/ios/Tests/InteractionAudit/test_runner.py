@@ -20,6 +20,31 @@ class StopAtPreparation(Exception):
 
 
 class RunnerBoundaryTests(unittest.TestCase):
+    def test_product04_marks_only_durable_outbox_writes(self):
+        workspace = audit.source_text('WorkspaceStore.swift', None)
+        current = 'try await cache.save(state, revision: diskRevision, decisions: diskDecisions, confirming: decision)'
+        previous = 'try await cache.save(state, revision: diskRevision)'
+        mark = 'QAMetrics.saveProduct04Outbox(state.pending.items)'
+        self.assertEqual(workspace.count(current), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for phase, statement, enabled in [('current', current, True), ('baseline', previous, True),
+                                              ('normal', current, False), ('missing', '', True),
+                                              ('ambiguous', previous + '\n      ' + current, True)]:
+                with self.subTest(phase=phase), \
+                     mock.patch.object(audit, 'source_names', return_value=['WorkspaceStore.swift']), \
+                     mock.patch.object(audit, 'source_text', return_value=workspace.replace(current, statement)), \
+                     mock.patch.object(audit, 'command'):
+                    if phase in ('missing', 'ambiguous'):
+                        with self.assertRaisesRegex(RuntimeError, 'single durable workspace checkpoint'):
+                            audit.prepare(root, None, phase, product04=enabled)
+                        continue
+                    audit.prepare(root, None, phase, product04=enabled)
+                    generated = (root / f'qa-src-{phase}/WorkspaceStore.swift').read_text()
+                    self.assertEqual(generated.count(mark), int(enabled))
+                    if enabled:
+                        self.assertIn(statement + '\n      ' + mark, generated)
+
     def test_reusing_a_previous_runner_or_host_cannot_validate_the_new_phase(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
