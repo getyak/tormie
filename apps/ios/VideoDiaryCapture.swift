@@ -143,6 +143,7 @@ struct VideoDiarySheet: View {
     let lease = UUID()
     guard CaptureMicrophoneGate.acquire(lease) else { error = "Finish the active recording before opening the video camera."; return }
     cameraLease = lease
+    NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil)
     cameraOwner = current; player?.pause(); camera = true
   }
   private func retain(_ url: URL, for current: WorkspaceIdentity?) async {

@@ -77,6 +77,11 @@ struct ChatLocalImage: View {
 }
 
 @MainActor @Observable private final class VoicePlayback {
+  // The speed belongs to one player. It never changes the original file,
+  // the media timeline or another card's playback.
+  static let rates: [Float] = [0.75, 1, 1.25, 1.5, 2]
+  private(set) var speed: Float = 1
+  var intendsPlayback: Bool { playing || (seeking && resumeAfterSeek) }
   var player: AVPlayer?
   var loading = false
   var playing = false
@@ -98,6 +103,22 @@ struct ChatLocalImage: View {
   private var stateObserver: NSKeyValueObservation?
   private var itemObserver: NSKeyValueObservation?
   private var endObserver: NSObjectProtocol?
+  func chooseSpeed(_ value: Float) {
+    guard Self.rates.contains(value), speed != value else { return }
+    speed = value
+    guard let player else { return }
+    player.defaultRate = value
+    // Choosing a speed must never restart a paused or interrupted player.
+    if playing, !seeking, !CaptureMicrophoneGate.isHeld, player.rate > 0 {
+      player.rate = value
+    }
+  }
+  private func canStartPlayback() -> Bool {
+    guard CaptureMicrophoneGate.isHeld else { return true }
+    stop()
+    error = language.text(.iosAudioRecordingActive)
+    return false
+  }
   func stop() {
     requestID = UUID(); seekID = UUID(); task?.cancel(); task = nil
     player?.pause(); playing = false; advancing = false; loading = false; resumeAfterSeek = false; seeking = false
@@ -120,10 +141,10 @@ struct ChatLocalImage: View {
     duration = seconds
   }
   func toggle(localURL: URL?, client: ServiceClient?, asset: ServiceAsset?, owner: WorkspaceIdentity?, streaming: Bool = false) {
-    if loading { stop(); return }
+    if loading || intendsPlayback { stop(); return }
+    guard canStartPlayback() else { return }
     if let player {
-      if playing { player.pause(); playing = false; advancing = false }
-      else if needsRewind || (duration > 0 && position >= duration) {
+      if needsRewind || (duration > 0 && position >= duration) {
         beginSeek(); resumeAfterSeek = true; seek(to: 0)
       } else { play(player) }
       return
@@ -203,7 +224,7 @@ struct ChatLocalImage: View {
     seekID = UUID(); seeking = true; resumeAfterSeek = resume; advancing = false; player?.pause()
   }
   func seekAndPlay(to seconds: Double, localURL: URL?, client: ServiceClient?, asset: ServiceAsset?, owner: WorkspaceIdentity?, streaming: Bool) {
-    guard duration > 0, seconds.isFinite else { return }
+    guard duration > 0, seconds.isFinite, canStartPlayback() else { return }
     position = min(duration, max(0, seconds))
     if player != nil { beginSeek(); resumeAfterSeek = true; seek(to: position) }
     else if !loading { toggle(localURL: localURL, client: client, asset: asset, owner: owner, streaming: streaming) }
@@ -231,12 +252,14 @@ struct ChatLocalImage: View {
       release(); error = language.text(.iosAttAudioPlayFailed)
     }
   }
-  func pauseOther(_ notification: Notification) { if notification.object as? UUID != playbackID { stop() } }
+  func isOtherPlayer(_ notice: Notification) -> Bool { notice.object as? UUID != playbackID }
   private func play(_ player: AVPlayer) {
+    guard canStartPlayback() else { return }
     do {
       NotificationCenter.default.post(name: .tormiePauseChatAudio, object: playbackID)
       try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
       try AVAudioSession.sharedInstance().setActive(true)
+      player.defaultRate = speed
       player.play(); playing = true; advancing = player.timeControlStatus == .playing; error = nil
     } catch { self.error = language.text(.iosAttAudioOutputUnavailable); playing = false; advancing = false }
   }
@@ -261,6 +284,8 @@ struct ChatAudioPlayer: View {
     return title
   }
   @State private var playback = VoicePlayback()
+  @State private var seekGeneration = 0
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var seekPosition = 0.0
   @State private var previewing = false
   @State private var waveform: VoiceWaveform?
@@ -279,14 +304,18 @@ struct ChatAudioPlayer: View {
       }
       .onAppear { playback.language = language }
       .onChange(of: language) { _, next in playback.language = next }
-      .onChange(of: key) { _, _ in showDetail(nil); playback.release() }
-      .onChange(of: playback.position) { _, _ in playback.checkFailure() }
-      .onReceive(NotificationCenter.default.publisher(for: .tormiePauseChatAudio)) { playback.pauseOther($0) }
-      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in playback.stop() }
-      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notice in
-        if (notice.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { playback.stop() }
+      .onChange(of: key) { _, _ in
+        showDetail(nil); playback.release(); playback.chooseSpeed(1)
       }
-      .onChange(of: phase) { _, next in if next != .active { showDetail(nil); playback.stop() } }
+      .onChange(of: playback.position) { _, _ in playback.checkFailure() }
+      .onReceive(NotificationCenter.default.publisher(for: .tormiePauseChatAudio)) {
+        if playback.isOtherPlayer($0) { interrupt() }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in interrupt() }
+      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notice in
+        if (notice.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { interrupt() }
+      }
+      .onChange(of: phase) { _, next in if next != .active { interrupt() } }
       .onDisappear { showDetail(nil); playback.release() }
   }
   private var content: some View {
@@ -295,13 +324,13 @@ struct ChatAudioPlayer: View {
         Button { playback.toggle(localURL: localURL, client: client, asset: asset, owner: owner, streaming: waveformsEnabled) } label: {
           Group {
             if playback.loading { Image(systemName: "xmark") }
-            else { Image(systemName: playback.playing ? "pause.fill" : "play.fill") }
+            else { Image(systemName: playback.intendsPlayback ? "pause.fill" : "play.fill") }
           }.font(note ? .footnote.weight(.medium) : .body.weight(playback.loading ? .medium : .semibold))
             .frame(width: 44, height: 44).contentShape(Rectangle()).foregroundStyle(liveVoiceTint)
             .background(liveVoiceTint.opacity(compact ? 0 : 0.09), in: Circle())
         }.buttonStyle(.plain).disabled(localURL == nil && asset == nil)
           .accessibilityLabel(playback.loading ? language.text(.iosAudioCancelLoading)
-            : language.text(playback.playing ? .iosAudioPause : .iosAudioPlay)
+            : language.text(playback.intendsPlayback ? .iosAudioPause : .iosAudioPlay)
               .replacingOccurrences(of: "{title}", with: spokenTitle.lowercased()))
           .accessibilityValue(note && localURL != nil ? language.text(.iosAudioOnDevice) : "")
           .accessibilityIdentifier("voice-play")
@@ -311,9 +340,13 @@ struct ChatAudioPlayer: View {
               duration: playback.duration, position: playback.position,
               start: detail?.start ?? 0, end: detail?.end ?? playback.duration,
               compact: note, advancing: playback.advancing && phase == .active,
-              playbackTime: playbackClock, seekLabel: language.text(.iosWaveformPosition), onPreview: preview, onCommit: seekAndPlay,
+              playbackTime: playbackClock, seekLabel: language.text(.iosWaveformPosition), onPreview: preview,
+              onCommit: { [seekGeneration] seconds in
+                guard phase == .active, seekGeneration == self.seekGeneration else { return }
+                seekAndPlay(seconds)
+              },
               onDetail: waveformsEnabled && asset != nil && phase == .active ? showDetail : nil)
-              .id(key)
+              .id(key + "@" + String(seekGeneration))
               .frame(minHeight: 44)
               .task(id: detail) {
                 guard let detail, let client, let asset, let owner,
@@ -340,22 +373,7 @@ struct ChatAudioPlayer: View {
             }
           }
         }
-        if note || (compact && playback.duration > 0) {
-          ZStack(alignment: .trailing) {
-            // Reserve room for two minute digits so time updates cannot resize the waveform.
-            Text(clock(max(playback.duration, 600))).hidden().accessibilityHidden(true)
-            if playback.duration > 0 {
-              Text(clock(previewing ? seekPosition : max(0, playback.duration - playback.position).rounded(.up)))
-                .accessibilityLabel(language.text(previewing ? .iosAudioTimePreview : .iosAudioTimeRemaining))
-            } else if playback.loading {
-              ProgressView().controlSize(.mini)
-            } else {
-              Text("--:--").accessibilityHidden(true)
-            }
-          }
-          .font((note ? Font.caption2 : .caption).monospacedDigit()).foregroundStyle(.secondary).fixedSize()
-          .padding(.trailing, note ? 10 : 0)
-        }
+        if note || playback.duration > 0 { speedControl }
       }
       .frame(maxWidth: note ? .infinity : nil, alignment: .leading)
       .background {
@@ -376,6 +394,54 @@ struct ChatAudioPlayer: View {
     .frame(minHeight: compact ? 44 : 58)
     .background(style == .compact ? liveVoiceTint.opacity(0.055) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
     .accessibilityElement(children: .contain)
+  }
+  private func rateLabel(_ value: Float) -> String {
+    value.formatted(.number.precision(.fractionLength(0...2))
+      .locale(Locale(identifier: language.rawValue))) + "×"
+  }
+  private var speedControl: some View {
+    let value = rateLabel(playback.speed)
+    let stamp = playback.duration > 0
+      ? clock(previewing ? seekPosition : max(0, playback.duration - playback.position).rounded(.up)) : "--:--"
+    let timing = language.text(previewing ? .iosAudioTimePreview : .iosAudioTimeRemaining)
+    return Menu {
+      Picker(language.text(.chatVoiceSpeed), selection: Binding(
+        get: { playback.speed }, set: { playback.chooseSpeed($0) }
+      )) {
+        ForEach(VoicePlayback.rates, id: \.self) { option in Text(rateLabel(option)).tag(option) }
+      }
+    } label: {
+      VStack(spacing: 1) {
+        // Reserve the widest option before selection. A rate change must
+        // never resize the waveform or move a finger's intended time.
+        ZStack {
+          Text(rateLabel(1.25)).hidden().accessibilityHidden(true)
+          Text(value)
+            .contentTransition(reduceMotion ? .identity : .numericText(value: Double(playback.speed)))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: playback.speed)
+        }.font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(liveVoiceTint)
+        if compact {
+          ZStack {
+            Text(clock(max(playback.duration, 600))).hidden().accessibilityHidden(true)
+            Text(stamp)
+          }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+        }
+      }.fixedSize().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    }
+    .menuIndicator(.hidden).buttonStyle(.plain)
+    .accessibilityLabel(language.text(.chatVoiceSpeed))
+    .accessibilityValue(compact && playback.duration > 0 ? value + ", " + timing + " " + stamp : value)
+    .accessibilityIdentifier("voice-speed")
+    .padding(.trailing, note ? 4 : 0)
+  }
+  private func interrupt() {
+    // A drag that began before unplugging headphones must not start playback
+    // through the speaker on touch-up. Cancel the gesture and any in-flight seek.
+    if previewing || detail != nil {
+      seekGeneration &+= 1
+      showDetail(nil)
+    }
+    playback.stop()
   }
   private func showDetail(_ window: VoiceDetailWindow?) {
     detail = window

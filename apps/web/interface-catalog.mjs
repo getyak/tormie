@@ -761,6 +761,7 @@ export default {
   "ios.syncRecording": ["Recording", "录音", "錄音", "録音"],
   "ios.audioOnDevice": ["Available offline", "可离线播放", "可離線播放", "オフラインで再生できます"],
   "ios.audioNeedsConnection": ["Connect to play this recording", "联网后可播放这段录音", "連線後可播放這段錄音", "この録音の再生には接続が必要です"],
+  "ios.audioRecordingActive": ["Finish recording before playing audio.", "正在录音，结束后再播放。", "正在錄音，結束後再播放。", "録音を終了してから再生してください。"],
   "ios.syncFinished": ["Notes are up to date", "笔记已同步", "筆記已同步", "ノートは最新です"],
   "ios.syncShowNote": ["Find this note in Notes", "在笔记中定位这条内容", "在筆記中找出這則內容", "ノートでこの項目を表示"],
   "ios.syncTaskCount": ["Notes in progress · {count}", "待处理笔记 · {count}", "待處理筆記 · {count}", "処理中のノート · {count}"],

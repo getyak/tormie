@@ -127,6 +127,7 @@ struct SystemRecordingClock {
 
 @MainActor enum CaptureMicrophoneGate {
   private static var owner: UUID?
+  static var isHeld: Bool { owner != nil }
   static func acquire(_ id: UUID) -> Bool {
     guard owner == nil || owner == id else { return false }
     owner = id; return true

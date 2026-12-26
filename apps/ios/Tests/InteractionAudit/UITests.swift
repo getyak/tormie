@@ -1839,6 +1839,54 @@ import XCTest
     snapshot("silent-recording-explicit-retry")
   }
 
+  func testOfflineSpeedKeepsOriginalClockAndPausesOnBackground() async throws {
+    let (id, _) = try await saveFreshOfflineVoice()
+    let card = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let speed = card.buttons["voice-speed"].firstMatch
+    let play = card.buttons["voice-play"].firstMatch
+    let seek = card.descendants(matching: .any)["voice-seek"].firstMatch
+    XCTAssertTrue(speed.waitForExistence(timeout: 8))
+    XCTAssertGreaterThanOrEqual(speed.frame.height, 43)
+    XCTAssertGreaterThanOrEqual(speed.frame.width, 43)
+    let width = seek.frame.width
+    func selectSpeed(_ rate: String) {
+      let option = app.buttons.matching(NSPredicate(format: "label == %@", rate)).firstMatch
+      tapAndWait(speed, for: option)
+      option.tap()
+      XCTAssertTrue(option.waitForNonExistence(timeout: 5))
+    }
+    selectSpeed("1.5×")
+    XCTAssertFalse(play.label.hasPrefix("Pause"), "Changing speed alone cannot start playback")
+    XCTAssertEqual(width, seek.frame.width, accuracy: 1)
+    XCTAssertEqual(card.staticTexts["voice-duration"].firstMatch.label, "7:25")
+    snapshot("offline-speed-paused")
+    seek.coordinate(withNormalizedOffset: CGVector(dx: 120.0 / 445.0, dy: 0.5)).tap()
+    func observed(_ rate: Double) -> NSPredicate {
+      NSPredicate { _, _ in
+        (try? self.currentRunEvents())?.contains {
+          $0["event"] as? String == "voice-speed-observed" && $0["rate"] as? Double == rate &&
+            (110...135).contains($0["seconds"] as? Double ?? -1)
+        } == true
+      }
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: observed(1.5), object: nil)], timeout: 8)
+    XCTAssertTrue(play.label.hasPrefix("Pause"))
+    snapshot("offline-speed-playing")
+    play.tap()
+    XCTAssertFalse(play.label.hasPrefix("Pause"))
+    selectSpeed("0.75×")
+    XCTAssertFalse(play.label.hasPrefix("Pause"), "Selecting another speed cannot resume a paused player")
+    play.tap()
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: observed(0.75), object: nil)], timeout: 8)
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    XCTAssertTrue(play.waitForExistence(timeout: 8))
+    XCTAssertFalse(play.label.hasPrefix("Pause"), "Returning to Notes must not make private audio audible")
+    let stamp = try XCTUnwrap((seek.value as? String)?.split(separator: " ").first.flatMap { Int($0) })
+    XCTAssertTrue((110...145).contains(stamp), "An interruption must retain the media position")
+    snapshot("offline-speed-interrupted")
+  }
+
   func testFreshOfflineVoiceAndProgressWithoutLeavingNotes() async throws {
     let (recordID, providerBefore) = try await saveFreshOfflineVoice()
     let pending = app.descendants(matching: .any)["pending-record-" + recordID].firstMatch
