@@ -129,7 +129,10 @@ private struct SavedVoiceTextKey: Hashable {
   private var pendingConversationEntry: ConversationEntryIntent?
   var serverAddress: String {
     didSet {
-      if oldValue != serverAddress, config != nil { config = nil }
+      if oldValue != serverAddress {
+        voiceCapabilityProbe = nil
+        if config != nil { config = nil }
+      }
     }
   }
   private let fixedService: Bool
@@ -1628,6 +1631,25 @@ private struct SavedVoiceTextKey: Hashable {
     state?.agentChats?[agentID]?.messages = merged
     if updateCursor { state?.agentChats?[agentID]?.nextCursor = page.nextCursor }
   }
+  // Discovery, foreground refresh and queued work share the same origin.
+  // A server deadline applies to the endpoint, not just one pending job.
+  private func readServiceConfiguration(_ service: ServiceClient) async throws -> ServiceConfig {
+    let stamp = generation, address = serverAddress
+    if let gate = voiceCapabilityProbe, gate.path == nil, gate.until > Date(), session != nil {
+      throw ServiceRequestError(status: 503, message: "Configuration is temporarily unavailable.", retryAfter: gate.until)
+    }
+    do {
+      return try await service.config()
+    } catch {
+      if stamp == generation, serverAddress == address, session != nil,
+        let deadline = (error as? ServiceRequestError)?.retryAfter, deadline > Date() {
+        if let old = voiceCapabilityProbe, old.path == nil, old.until > deadline { throw error }
+        voiceCapabilityProbe = (deadline, nil)
+        scheduleCaptureDelivery()
+      }
+      throw error
+    }
+  }
   func discoverConfiguration() async {
     guard config == nil, !discoveringConfiguration else { return }
     let address = serverAddress
@@ -1638,7 +1660,7 @@ private struct SavedVoiceTextKey: Hashable {
     discoveringConfiguration = true
     defer { discoveringConfiguration = false }
     do {
-      let loaded = try await service.config()
+      let loaded = try await readServiceConfiguration(service)
       // Configuration is public and origin-bound, independent of the account
       // generation. Signing out during restoration must leave a usable entrance.
       guard serverAddress == address else { return }
@@ -1652,7 +1674,7 @@ private struct SavedVoiceTextKey: Hashable {
       throw WorkspaceError.invalidServer
     }
     let stamp = generation
-    let next = try await client.config()
+    let next = try await readServiceConfiguration(client)
     guard stamp == generation, owner == identity, next.capabilities.phoneCodeV1 == true else { throw CancellationError() }
     let privacy = try await readProcessingPermission(client)
     try Task.checkCancellation()
@@ -2139,7 +2161,7 @@ private struct SavedVoiceTextKey: Hashable {
         await discoverConfiguration()
         guard stamp == generation else { return }
       } else if config?.capabilities.phoneCodeV1 == true {
-        let next = try? await client.config()
+        let next = try? await readServiceConfiguration(client)
         guard stamp == generation else { return }
         if let next, next.capabilities.phoneCodeV1 == true { config = next }
       }
@@ -2664,7 +2686,7 @@ private struct SavedVoiceTextKey: Hashable {
       if !capture.revisionMedia.isEmpty, let previous = config, previous.capabilities.noteAttachmentEdits != true {
         // An upgrade may have restored support since the last attempt.
         // The committed card stays in Notes and search throughout this read.
-        guard let service = client, let current = try? await service.config(),
+        guard let service = client, let current = try? await readServiceConfiguration(service),
           generation == stamp, hasCurrentConversationOwner(owner), !Task.isCancelled else { return }
         config = current
         guard current.capabilities.noteAttachmentEdits == true else { return }
@@ -4537,20 +4559,21 @@ private struct SavedVoiceTextKey: Hashable {
     let path = pathRecovery
     voiceCapabilityProbe = nil
     do {
-      let current = try await client.config()
+      let current = try await readServiceConfiguration(client)
       guard generation == stamp, state?.identity == owner, !Task.isCancelled else { throw CancellationError() }
       if config == nil || (config?.capabilities.voiceJobs != true && current.capabilities.voiceJobs == true &&
         (config?.capabilities.phoneCodeV1 != true || current.capabilities.phoneCodeV1 == true)) {
         config = current
       }
-      if config?.capabilities.voiceJobs != true {
+      if config?.capabilities.voiceJobs != true, voiceCapabilityProbe == nil {
         voiceCapabilityProbe = (Date().addingTimeInterval(60), path)
-      }
-    } catch {
-      if generation == stamp, state?.identity == owner, let deadline = (error as? ServiceRequestError)?.retryAfter {
-        voiceCapabilityProbe = (deadline, nil)
         scheduleCaptureDelivery()
       }
+    } catch {
+      // A cooldown is not a failed lane. Its timer can fire while another
+      // attachment is still uploading in this same delivery pass.
+      if generation == stamp, state?.identity == owner, let gate = voiceCapabilityProbe,
+        gate.path == nil, gate.until > Date() { return }
       throw error
     }
   }
