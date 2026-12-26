@@ -1018,14 +1018,33 @@ struct LiveRecordDetail: View {
               }
             }
           }
-          ForEach((current.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") != true }) { asset in
+          let voiceSource = current
+          let access = store.voiceCardAccess(for: voiceSource)
+          ForEach((voiceSource.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") != true }) { asset in
             LiveAssetView(client: store.client, asset: asset, identity: detailOwner)
+            if access == .choose, let index = voiceSource.recordingIDs.firstIndex(of: asset.id) {
+              Button(language.text(.iosTranscribePart).replacingOccurrences(of: "{number}", with: String(index + 1)),
+                systemImage: "text.bubble") {
+                guard let session = detailSession, session == store.writingSessionID,
+                  detailOwner == store.identity, !transcribing else { return }
+                transcribing = true
+                Task {
+                  defer { transcribing = false }
+                  guard session == store.writingSessionID, detailOwner == store.identity else { return }
+                  _ = await store.transcribeSavedVoice(voiceSource, requestID: UUID(), assetID: asset.id)
+                }
+              }
+              .disabled(transcribing || saving || editingTranscript || store.voiceTextState(for: voiceSource).isPending)
+              .frame(minHeight: 44).accessibilityIdentifier("record-transcribe-" + asset.id)
+            }
           }
-          if current.version > 0, (store.config?.capabilities.voiceJobs == true ? current.hasOriginalAudio : current.canTranscribeOriginalAudio), store.canTranscribeVoice, store.config?.voice?.recordTranscript == true {
+          if access == .available {
             Button(language.text(transcribing ? .iosCardTranscribing : .iosTranscribeDoubao), systemImage: "text.bubble") {
-              let original = current
+              guard let session = detailSession, session == store.writingSessionID, detailOwner == store.identity else { return }
+              let original = voiceSource
               transcribing = true
               Task {
+                guard session == store.writingSessionID else { transcribing = false; return }
                 let completed = await store.transcribeSavedVoice(original, requestID: transcriptionRequest)
                 if completed { transcriptionRequest = UUID() }
                 transcribing = false

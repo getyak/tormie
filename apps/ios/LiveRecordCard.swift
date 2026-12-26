@@ -64,6 +64,9 @@ private struct NoteVoiceStatus: View {
         .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
         if status == .review {
           Button(language.text(.iosCardReview), action: review).frame(minHeight: 44)
+        } else if status == .original || status == .failed, access == .choose, request != nil {
+          Button(language.text(.iosChooseRecording), action: review).frame(minHeight: 44)
+            .accessibilityIdentifier("record-choose-transcription")
         } else if status == .original || status == .failed, access == .available, let request {
           Button {
             guard !requesting else { return }
@@ -547,7 +550,10 @@ struct FocusedRecordView: View {
           .accessibilityIdentifier("record-focus-edit")
       }.padding(.bottom, 4)
       Divider().padding(.horizontal, 12)
-      if voiceAccess == .available, (sharedJobs ? item.record.hasOriginalAudio : item.record.canTranscribeOriginalAudio),
+      if voiceAccess == .choose {
+        Button(action: onOpen) { actionLabel(language.text(.iosChooseRecording), symbol: "waveform") }
+          .accessibilityIdentifier("record-focus-choose-transcription")
+      } else if voiceAccess == .available, (sharedJobs ? item.record.hasOriginalAudio : item.record.canTranscribeOriginalAudio),
         let onRetryTranscription {
         Button {
           Task { @MainActor in _ = await onRetryTranscription(UUID()) }
@@ -582,7 +588,7 @@ struct FocusedRecordView: View {
     }.buttonStyle(TormiePressStyle())
   }
   private func actionHeight(_ height: CGFloat) -> CGFloat {
-    let hasTranscription = voiceAccess == .available && onRetryTranscription != nil &&
+    let hasTranscription = (voiceAccess == .available || voiceAccess == .choose) && onRetryTranscription != nil &&
       (sharedJobs ? item.record.hasOriginalAudio : item.record.canTranscribeOriginalAudio)
     let additionalActions: CGFloat = (onDelete == nil ? 0 : 48) + (onManagePlaces == nil ? 0 : 48)
     return min(typeSize.isAccessibilitySize ? 420 : (hasTranscription ? 280 : 220) + additionalActions, height * 0.55)

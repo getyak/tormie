@@ -22,6 +22,9 @@ import Foundation
       note.voiceProcessing = nil
       check(VoiceCardStatus(note, state: .idle) == .none, "U-04 a transcript already present needs no prompt")
       note.meta?.transcript = nil
+      note.meta?.textLayer = "derived_transcript"
+      check(VoiceCardStatus(note, state: .idle) == .none, "U-04 older derived bodies never ask for a first transcript")
+      note.meta?.textLayer = "original_text"
       check(VoiceCardStatus(note, state: .idle) == .original, "U-04 unrequested text stays still with an explicit action")
       check(VoiceCardStatus(note, state: .inProgress) == .requested, "U-03 missing admission is not proof of active speech")
       check(VoiceCardStatus(record, state: .inProgress) == .processing, "U-03 only a processing job animates")
@@ -333,7 +336,19 @@ import Foundation
       "id": multiID, "text": "", "kind": "audio", "assets": [chosenID, audio.id], "captured_at": "2026-11-11T00:00:00Z"]))
     recovered.state?.records.append(multi.record)
     let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": "admission-uncertain"]))
-    check(!(await recovered.transcribeSavedVoice(multi.record, requestID: UUID())), "A displayed saved-record original can retain an uncertain exact-source admission")
+    var failedSecond = multi.record
+    failedSecond.voiceProcessing = record.voiceProcessing
+    failedSecond.voiceProcessing?.status = "failed"; failedSecond.voiceProcessing?.recordID = multiID
+    failedSecond.voiceProcessing?.assetID = audio.id; failedSecond.voiceProcessing?.assetIDs = [audio.id]
+    let beforeSelection: Counts = try await recovered.client!.request("qa-counts")
+    check(!(await recovered.transcribeSavedVoice(failedSecond, requestID: UUID())),
+      "U-05 a failed second recording cannot authorize a first-file retry")
+    check(!(await recovered.transcribeSavedVoice(multi.record, requestID: UUID(), assetID: UUID().uuidString)),
+      "U-05 a selected original must belong to the displayed version")
+    let noSelection: Counts = try await recovered.client!.request("qa-counts")
+    check(noSelection.admissions == beforeSelection.admissions, "U-05 no speech admission without a confirmed recording")
+    check(!(await recovered.transcribeSavedVoice(multi.record, requestID: UUID(), assetID: chosenID)),
+      "A displayed saved-record original can retain an uncertain exact-source admission")
     var reordered = multi.record; reordered.assets?.reverse()
     recovered.state?.records.removeAll { $0.id == multiID }; recovered.state?.records.append(reordered)
     await recovered.flush()

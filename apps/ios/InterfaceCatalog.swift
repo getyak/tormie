@@ -4475,6 +4475,8 @@ enum InterfaceMessage: CaseIterable {
   case iosVoiceSyncProcessing
   case iosVoiceSyncFailed
   case iosVoiceRetryText
+  case iosChooseRecording
+  case iosTranscribePart
   case iosCardReviewReady
   case iosCardTextUnavailable
   case iosCardTextUpdateFailed
@@ -10175,6 +10177,8 @@ enum InterfaceMessage: CaseIterable {
     case .iosVoiceSyncProcessing: return ["Recording synced · Transcribing…","录音已同步 · 正在转写…","錄音已同步 · 正在轉寫…","録音を同期済み · 文字起こし中…"]
     case .iosVoiceSyncFailed: return ["Recording synced · Transcription failed","录音已同步 · 转写失败","錄音已同步 · 轉寫失敗","録音を同期済み · 文字起こしに失敗しました"]
     case .iosVoiceRetryText: return ["Retry transcription","重试转写","重試轉寫","文字起こしを再試行"]
+    case .iosChooseRecording: return ["Choose recording","选择原音","選擇原音","録音を選択"]
+    case .iosTranscribePart: return ["Transcribe recording {number} with Doubao","用豆包转写第 {number} 段","用豆包轉寫第 {number} 段","Doubao で録音 {number} を文字起こし"]
     case .iosCardReviewReady: return ["Recognized text is ready to review.","识别文字已准备好，可以核对。","辨識文字已準備好，可以核對。","認識されたテキストを確認できます。"]
     case .iosCardTextUnavailable: return ["Audio saved. Text unavailable.","音频已保存，文字不可用。","音訊已儲存，文字不可用。","音声は保存されました。テキストは利用できません。"]
     case .iosCardTextUpdateFailed: return ["Couldn’t update the text.","未能更新文字。","未能更新文字。","テキストを更新できませんでした。"]
