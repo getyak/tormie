@@ -399,6 +399,40 @@ import Foundation
     check(completedVoiceCapture.job?.status == "complete" && completedVoiceCapture.record.version == 2
       && completedVoiceCapture.record.assets?.first?.id == audio.id, "PRODUCT-02 cloud completion preserves the same original asset")
     check(try await files.bytes(offlineMedia, owner: owner) == originalBytes, "PRODUCT-02 original bytes remain intact after transcription")
+
+    // No refresh or periodic polling. The foreground path event alone must
+    // wake the saved capture and then its uncertain transcription receipt.
+    let hot = makeStore(cacheRoot: root.appendingPathComponent("hot-reconnect"))
+    hot.config = try await control.config()
+    hot.transcribeNewVoice = true
+    let epoch = hot.connectionOwnerEpoch!
+    let hotID = UUID()
+    let hotRecordID = hotID.uuidString.lowercased()
+    hot.networkPathChanged(available: false, epoch: epoch)
+    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "offline-capture"]))
+    check(await hot.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: hotID,
+      createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: hotID),
+      "V-01 a foreground recording saves during an outage")
+    check(try await waitForReconnect { !hot.syncing && hot.syncDeliveryIssue != nil },
+      "V-01 the original survives an interrupted upload")
+    let hotMedia = hot.pending.first!.localMedia!
+    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "admission-uncertain"]))
+    hot.networkPathChanged(available: true, epoch: epoch)
+    check(try await waitForReconnect {
+      !hot.syncing && hot.pending.isEmpty && hot.state?.pendingTranscriptions?.first?.recordID == hotRecordID
+    }, "T-01 an uncertain transcription stays attached to the acknowledged original")
+    hot.networkPathChanged(available: false, epoch: epoch)
+    hot.networkPathChanged(available: true, epoch: epoch)
+    hot.networkPathChanged(available: true, epoch: epoch)
+    check(try await waitForReconnect {
+      !hot.syncing && hot.records.contains { $0.id == hotRecordID && $0.voiceProcessing?.assetID == audio.id }
+    }, "T-01 the next connection resumes transcription without user action")
+    let hotCounts: Counts = try await control.request("qa-counts")
+    check(hotCounts.creates == syncedVoice.creates + 1 && hotCounts.admissions == syncedVoice.admissions + 2
+      && Set(hotCounts.keys.suffix(2).map { $0.lowercased() }) == [hotMedia.id.uuidString.lowercased()],
+      "V-01 the recording creates once and both transcription attempts use the original key")
+    check(try await files.bytes(hotMedia, owner: owner) == originalBytes, "V-01 reconnect retains the local audio unchanged")
+    hot.pause()
     check(syncedVoice.lastUploadDigest == offlineMedia.sha256, "PRODUCT-02 the uploaded original and offline file have the same digest")
 
     grantSyntheticProcessing(resumedVoice)

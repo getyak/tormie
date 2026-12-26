@@ -58,6 +58,23 @@ extension QueuedCapture {
 }
 
 enum SavedVoiceTextState: Equatable { case idle, inProgress, failed, needsReview }
+
+// Live diagnostics only. The durable capture and its frozen request remain the
+// sole authority for delivery. A network path is a wake-up hint, never proof
+// that the service is reachable or that an upload has been acknowledged.
+enum CaptureWaitReason: Equatable {
+  case connection, service, rateLimited, earlierCapture, unconfirmed
+  init(_ error: Error) {
+    if let failure = error as? ServiceRequestError {
+      self = failure.status == 429 ? .rateLimited : .service
+    } else if let failure = error as? URLError,
+      [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed].contains(failure.code) {
+      self = .connection
+    } else {
+      self = .unconfirmed
+    }
+  }
+}
 private struct SavedVoiceTextKey: Hashable {
   let origin: String
   let userID: UUID
@@ -449,6 +466,9 @@ private struct SavedVoiceTextKey: Hashable {
   private(set) var hasLoadedConversationPage = false
   var syncing = false
   private var captureDeliveryStages: [UUID: VoiceDeliveryStage] = [:]
+  private var lastCaptureFailure: [UUID: CaptureWaitReason] = [:]
+  private(set) var lastCaptureAttempt: [UUID: Date] = [:]
+  private var availableNetworkPath: Bool?
   private var messageDeliveryStages: [UUID: VoiceDeliveryStage] = [:]
   private(set) var deliveryFailures: [UUID: String] = [:]
   var localNoteCaptures: [QueuedCapture] {
@@ -460,6 +480,39 @@ private struct SavedVoiceTextKey: Hashable {
     if let stage = captureDeliveryStages[id] { return stage.label }
     return deliveryFailures[id] == nil && pending.first(where: { $0.id == id })?.syncBlocked != true
       ? "Saved here · waiting to send" : "Saved here · needs attention"
+  }
+  func captureWaitReason(_ capture: QueuedCapture) -> CaptureWaitReason? {
+    let id = capture.id
+    guard !committingCaptures.contains(id), captureDeliveryStages[id] == nil,
+      capture.syncBlocked != true else { return nil }
+    if availableNetworkPath == false { return .connection }
+    if nextCapture(.capture(capture))?.id != id { return .earlierCapture }
+    return lastCaptureFailure[id]
+  }
+  func canRetryCapture(_ capture: QueuedCapture, at now: Date = Date()) -> Bool {
+    guard capture.conflictedTextRevision == nil, !committingCaptures.contains(capture.id),
+      captureDeliveryStages[capture.id] == nil,
+      capture.notBefore.map({ $0 <= now }) ?? true else { return false }
+    let lane = DeliveryLane.capture(capture)
+    if capture.syncBlocked == true {
+      return !syncing && pending.first(where: {
+        ($0.id == capture.id || $0.syncBlocked != true) && DeliveryLane.capture($0) == lane
+      })?.id == capture.id
+    }
+    if lastCaptureFailure[capture.id] == .rateLimited { return false }
+    return nextCapture(lane)?.id == capture.id && (!syncing || deliveryPass?.canRetry(lane) == true)
+  }
+  func pendingAudioURL(_ id: UUID) async throws -> URL {
+    guard let epoch = connectionOwnerEpoch, let owner = identity, hasCurrentConversationOwner(owner),
+      let media = pending.first(where: { $0.id == id })?.localMedia, media.kind == "audio", media.owner == owner
+    else { throw ChatMediaError.wrongOwner }
+    // A URL alone does not prove that the original survived a disk write.
+    _ = try await chatFiles.bytes(media, owner: owner)
+    let file = try await chatFiles.url(media, owner: owner)
+    guard !Task.isCancelled, epoch == connectionOwnerEpoch, hasCurrentConversationOwner(owner),
+      pending.contains(where: { $0.id == id && $0.localMedia?.id == media.id })
+    else { throw CancellationError() }
+    return file
   }
   func queuedMessageReplyState(_ message: QueuedMessage) -> ReplyIndicatorState? {
     guard message.requestAI else { return nil }
@@ -1725,6 +1778,9 @@ private struct SavedVoiceTextKey: Hashable {
     captureDeliveryTask?.cancel(); captureDeliveryTask = nil
     undoneDraftTask?.cancel(); undoneDraftTask = nil
     retireDeliveryPass()
+    lastCaptureFailure = [:]
+    lastCaptureAttempt = [:]
+    availableNetworkPath = nil
     mediaReceipts.retire()
     submittingRevision = nil
     committingCaptures = []; committingMessages = []
@@ -2359,9 +2415,16 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func retryCapture(_ id: UUID) async {
-    guard !syncing, let owner = state?.identity,
+    guard !syncPaused, let owner = state?.identity, hasCurrentConversationOwner(owner),
       let index = state?.pending.items.firstIndex(where: { $0.id == id }),
-      state?.pending.items[index].syncBlocked == true else { return }
+      let capture = state?.pending.items[index], canRetryCapture(capture) else { return }
+    if capture.syncBlocked != true {
+      // An interrupted transfer still owns its original key. Don't clear a
+      // receipt or release any unrelated blocked record to start this pass.
+      deliveryPass?.retry(.capture(capture))
+      await DeliveryPass.wait(for: startDelivery(only: .capture(capture)))
+      return
+    }
     let stamp = generation
     committingCaptures.insert(id)
     state?.pending.items[index].syncBlocked = nil
@@ -2375,7 +2438,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
     guard generation == stamp, state?.identity == owner else { return }
     committingCaptures.remove(id); deliveryFailures[id] = nil
-    await flush()
+    await DeliveryPass.wait(for: startDelivery(only: .capture(capture)))
   }
   func undoCapture(_ id: UUID, at now: Date = Date()) async -> QueuedCapture? {
     guard let capture = pending.first(where: { $0.id == id }), capture.canUndo(at: now) else { return nil }
@@ -3033,11 +3096,16 @@ private struct SavedVoiceTextKey: Hashable {
     await DeliveryPass.wait(for: startDelivery())
   }
 
-  private func startDelivery() -> [DeliveryPass.Work] {
+  private func startDelivery(only requested: DeliveryLane? = nil) -> [DeliveryPass.Work] {
     guard let client, let owner = state?.identity, hasCurrentConversationOwner(owner),
       !Task.isCancelled, !syncing || deliveryPass != nil else { return [] }
     let stamp = generation
     if deliveryPass == nil { deliveryPass = DeliveryPass(); syncing = true }
+    if let requested {
+      let started = startLanes([requested], client: client, owner: owner, generation: stamp)
+      finishPassIfIdle()
+      return started
+    }
     // A crash between the original journal and receipt activation leaves an
     // unarmed legacy sentinel. Recover its original delivery deadline.
     for capture in pending where capture.notBefore == .distantFuture && !committingCaptures.contains(capture.id) {
@@ -3118,11 +3186,14 @@ private struct SavedVoiceTextKey: Hashable {
         }
       }
       deliveryFailures[capture.id] = nil
+      lastCaptureAttempt[id] = Date()
+      lastCaptureFailure[id] = nil
       do {
         var sharedVoiceAdmission = false
         if var media = capture.localMedia {
           guard let owner = state?.identity, media.owner == owner else { throw ChatMediaError.wrongOwner }
-          if capture.asset == nil {
+          let needsUpload = capture.asset == nil
+          if needsUpload {
             captureDeliveryStages[capture.id] = .uploading
             let bytes = try await chatFiles.bytes(media, owner: owner)
             if media.kind == "image" { try await chatFiles.retainRecordPhoto(media, owner: owner) }
@@ -3130,14 +3201,17 @@ private struct SavedVoiceTextKey: Hashable {
             let asset = try await client.upload(data: bytes, filename: media.filename, contentType: media.mime, sha256: media.sha256, id: media.id)
             guard stamp == generation else { return }
             media.asset = asset; capture.asset = asset; capture.localMedia = media
-            if capture.additionalMedia?.isEmpty == false {
-              try await checkpointUploadedCapture(capture)
-              guard stamp == generation else { return }
-            }
           } else if media.kind == "image" {
             // An older checkpoint may have uploaded before local retention
             // was introduced. Its acknowledged original can still deliver.
             try? await chatFiles.retainRecordPhoto(media, owner: owner)
+            guard stamp == generation else { return }
+          }
+          // Persist before discovery or recognition. A failed disk write may
+          // leave an in-memory receipt, so recheck on an unfrozen voice retry.
+          if (needsUpload && (media.kind == "audio" || media.kind == "video" || capture.additionalMedia?.isEmpty == false))
+            || (media.transcribeOnSend == true && capture.frozenBody == nil) {
+            try await checkpointUploadedCapture(capture)
             guard stamp == generation else { return }
           }
           if media.transcribeOnSend == true {
@@ -3152,9 +3226,6 @@ private struct SavedVoiceTextKey: Hashable {
             }
           }
           if media.transcribeOnSend == true, capture.frozenBody == nil, !sharedVoiceAdmission {
-            // Checkpoint the uploaded original before any provider request.
-            try await checkpointUploadedCapture(capture)
-            guard stamp == generation else { return }
             captureDeliveryStages[capture.id] = .transcribing
             media = try await prepareVoiceTranscript(media, client: client)
             guard stamp == generation, state?.identity == owner else { return }
@@ -3230,6 +3301,8 @@ private struct SavedVoiceTextKey: Hashable {
         }
         guard stamp == generation else { return }
         deliveryPass?.awaitingReceipt.remove(capture.id)
+        lastCaptureAttempt[id] = nil
+        lastCaptureFailure[id] = nil
         var ready = readyChatRoutes()
         if sharedVoiceAdmission { ready.append(.voice) }
         if tracksReply { ready.append(.feedback) }
@@ -3258,7 +3331,10 @@ private struct SavedVoiceTextKey: Hashable {
         guard stamp == generation, !Task.isCancelled else { return }
         // Only a known item-specific rejection may yield to independent
         // captures in this lane. Other endpoints keep their own receipts.
-        guard Self.isIndependentCaptureFailure(error) else { throw error }
+        guard Self.isIndependentCaptureFailure(error) else {
+          if pending.contains(where: { $0.id == id }) { lastCaptureFailure[id] = CaptureWaitReason(error) }
+          throw error
+        }
         deliveryFailures[capture.id] = friendly(error)
         if let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) {
           state?.pending.items[index].syncBlocked = true
@@ -4752,7 +4828,23 @@ private struct SavedVoiceTextKey: Hashable {
   }
   func resume() async {
     syncPaused = false
+    resumePendingDelivery()
     await refresh()
+  }
+  func networkPathChanged(available: Bool, epoch: UUID) {
+    guard connectionOwnerEpoch == epoch else { return }
+    let restored = available && availableNetworkPath == false
+    availableNetworkPath = available
+    if restored { resumePendingDelivery() }
+  }
+  private func resumePendingDelivery() {
+    guard !syncPaused, !Task.isCancelled,
+      pending.contains(where: { $0.syncBlocked != true }) ||
+      pendingVoiceTranscriptions.contains(where: { $0.blocked != true }) ||
+      !pendingVoiceFeedback.isEmpty || !pendingMessages.isEmpty else { return }
+    // Don't wait behind a slow first page, session refresh, or sync cursor.
+    // The pass already coalesces overlapping automatic and manual attempts.
+    _ = startDelivery()
   }
   func synchronize(waitForWrites: Bool = true) async {
     let stamp = generation

@@ -88,6 +88,9 @@ enum DeliveryLane: Hashable {
   private(set) var hadIssue = false
   var awaitingReceipt: Set<UUID> = []
   var isIdle: Bool { tasks.isEmpty }
+  func canRetry(_ lane: DeliveryLane) -> Bool {
+    !stopped && tasks[lane] == nil
+  }
 
   func fail(_ lane: DeliveryLane, reportIssue: Bool = false, stopAll: Bool = false) {
     failed.insert(lane)
@@ -101,7 +104,7 @@ enum DeliveryLane: Hashable {
     onIdle: @escaping @MainActor () -> Void) -> [Work] {
     guard !stopped else { return [] }
     var started: [Work] = []
-    for lane in lanes where tasks[lane] == nil && !failed.contains(lane) {
+    for lane in lanes where canRetry(lane) && !failed.contains(lane) {
       let task = Task { @MainActor in
         var released: [Work] = []
         await drain(lane, &released)

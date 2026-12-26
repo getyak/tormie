@@ -1,6 +1,7 @@
 import AuthenticationServices
 import AVKit
 import CryptoKit
+import Network
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -271,6 +272,15 @@ struct LiveWorkspace: View {
     }
     .task(id: store.identity?.storageKey) {
       if store.identity != nil { await SystemCaptureBridge.shared.resume(store) }
+    }
+    .task(id: store.connectionOwnerEpoch) {
+      guard let epoch = store.connectionOwnerEpoch else { return }
+      let monitor = NWPathMonitor()
+      defer { monitor.cancel() }
+      for await path in monitor {
+        guard !Task.isCancelled, store.connectionOwnerEpoch == epoch else { return }
+        store.networkPathChanged(available: path.status != .unsatisfied, epoch: epoch)
+      }
     }
     .onOpenURL { url in
       if url.absoluteString == "tormie://plans" || AgentDestination(url: url) != nil { AgentUpdates.shared.open(url) }
@@ -1767,15 +1777,28 @@ struct LiveRecords: View {
     let document = ShareCardDocument.record(item.record)
     let share: (() -> Void)? = document.hasContent ? { onShareLocal(document) } : nil
     if let capture = native.first(where: { $0.id == id }) {
-      let retry: (() -> Void)? = capture.syncBlocked == true && capture.conflictedTextRevision == nil && !store.syncing
+      let retry: (() -> Void)? = store.canRetryCapture(capture)
         ? { Task { await store.retryCapture(id) } } : nil
-      return LocalRecordActions(status: localizedDeliveryStatus(store.deliveryStatus(id), language), share: share, retry: retry,
+      return LocalRecordActions(status: store.pendingStatus(capture, language), share: share, retry: retry,
         edit: store.canEditPendingRecord(capture) ? { onEdit(item.record) } : nil)
     }
     let status = systemCapture.deliveringID == id ? language.text(.iosSyncing) :
       systemCapture.failedID == id ? language.text(.iosLiveSavedNeedsAttention) : language.text(.iosLiveSavedWaitingSync)
     return LocalRecordActions(status: status, share: share,
       retry: systemCapture.failedID == id ? { systemCapture.retryPending(immediately: true) } : nil)
+  }
+}
+
+private extension WorkspaceStore {
+  func pendingStatus(_ capture: QueuedCapture, _ language: InterfaceLanguage) -> String {
+    switch captureWaitReason(capture) {
+    case .connection: language.text(.iosOutboxConnection)
+    case .service: language.text(.iosOutboxService)
+    case .rateLimited: language.text(.iosOutboxRateLimited)
+    case .earlierCapture: language.text(.iosOutboxEarlier)
+    case .unconfirmed: language.text(.iosOutboxUnconfirmed)
+    case nil: localizedDeliveryStatus(deliveryStatus(capture.id), language)
+    }
   }
 }
 
@@ -1910,12 +1933,18 @@ private struct PendingRecordSection: View {
   @Bindable var store: WorkspaceStore
   let onEdit: (ServiceRecord) -> Void
   @Environment(\.interfaceLanguage) private var language
+  @Environment(\.timeZone) private var timeZone
   var body: some View {
     let recordings = store.pending.filter { !$0.presentsInRecordFeed }
     if !recordings.isEmpty {
       Section {
         ForEach(recordings) { capture in
           VStack(alignment: .leading, spacing: 8) {
+            if let date = RecordTimestamp.date(capture.createdAt) {
+              Text(RecordTimestamp.cardLabel(date, timeZone: timeZone))
+                .monospacedDigit().font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("record-timestamp-" + capture.id.uuidString.lowercased())
+            }
             if !capture.localRecord.text.isEmpty {
               Text(capture.localRecord.text).font(.body).foregroundStyle(liveInk).textSelection(.enabled)
             }
@@ -1931,17 +1960,9 @@ private struct PendingRecordSection: View {
                 .font(.body).foregroundStyle(liveInk)
             }
             if let label = capture.captureContext?.savedLocationLabel { RecordPlaceLabel(label: label) }
-            Label(localizedDeliveryStatus(store.deliveryStatus(capture.id), language), systemImage: "clock")
-              .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("capture-delivery-status")
-            if capture.syncBlocked == true {
-              if let failure = store.deliveryFailures[capture.id] {
-                Text(language.workspaceMessageText(failure)).font(.caption).foregroundStyle(.secondary)
-              }
-              Button(language.text(.iosCardRetrySync)) { Task { await store.retryCapture(capture.id) } }
-                .font(.footnote).frame(minHeight: 44).disabled(store.syncing)
-                .accessibilityIdentifier("pending-capture-retry")
-            }
-          }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            PendingMediaStatus(store: store, capture: capture)
+          }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pending-record-" + capture.id.uuidString.lowercased())
             .noteCardSurface()
@@ -1951,6 +1972,98 @@ private struct PendingRecordSection: View {
     }
   }
 }
+private struct PendingMediaStatus: View {
+  let store: WorkspaceStore
+  let capture: QueuedCapture
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @State private var expanded = false
+  @State private var original: URL?
+  @State private var unavailable = false
+
+  private var symbol: String {
+    if capture.syncBlocked == true { return "exclamationmark.circle" }
+    switch store.captureWaitReason(capture) {
+    case .connection: return "wifi.slash"
+    case .service, .unconfirmed: return "icloud.slash"
+    case .rateLimited, .earlierCapture: return "clock"
+    case nil: return store.lastCaptureAttempt[capture.id] == nil ? "clock" : "arrow.up.circle"
+    }
+  }
+
+  var body: some View {
+    let status = store.pendingStatus(capture, language)
+    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+      : AnyLayout(HStackLayout(spacing: 8))
+    VStack(alignment: .leading, spacing: 2) {
+      layout {
+        Button {
+          withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { expanded.toggle() }
+        } label: {
+          HStack(spacing: 7) {
+            Image(systemName: symbol).frame(minWidth: 16)
+            Text(status).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+              .rotationEffect(.degrees(expanded ? 90 : 0))
+          }.font(.caption).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(status + ", " + language.text(.iosSyncDetails))
+        .accessibilityValue(language.text(expanded ? .iosExpanded : .iosCollapsed))
+        .accessibilityIdentifier("capture-delivery-status")
+        if store.canRetryCapture(capture) {
+          Button { Task { await store.retryCapture(capture.id) } } label: {
+            Text(language.text(.iosCardRetry)).font(.footnote.weight(.medium))
+              .fixedSize().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).foregroundStyle(liveGreen)
+            .accessibilityLabel(language.text(.iosCardRetrySync))
+            .accessibilityIdentifier("pending-capture-retry")
+        }
+      }
+      if capture.syncBlocked == true, let failure = store.deliveryFailures[capture.id] {
+        Text(language.workspaceMessageText(failure)).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
+      }
+      if expanded {
+        details.transition(reduceMotion ? .identity : .opacity)
+      }
+    }
+  }
+
+  private var details: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if capture.syncBlocked != true { Text(language.text(.iosOutboxResume)) }
+      if let attempt = store.lastCaptureAttempt[capture.id] {
+        Text(language.text(.iosOutboxLastAttempt).replacingOccurrences(of: "{time}",
+          with: attempt.formatted(date: .omitted, time: .standard))).monospacedDigit()
+      }
+      if let media = capture.localMedia, media.kind == "audio", media.owner == store.identity {
+        if media.transcript == nil {
+          Text(language.text(media.transcribeOnSend == true ? .iosOutboxTranscribe : .iosOutboxOriginal))
+            .accessibilityIdentifier("pending-transcription-intent")
+        }
+        if let original {
+          ShareLink(item: original) {
+            Label(language.text(.iosRecShare), systemImage: "square.and.arrow.up")
+              .font(.footnote).foregroundStyle(liveGreen).frame(minHeight: 44)
+          }.buttonStyle(.borderless).accessibilityIdentifier("pending-share-original")
+        } else if unavailable {
+          Text(language.text(.iosOutboxUnavailable))
+        }
+      }
+    }.font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      .padding(.bottom, 8)
+      .task(id: store.connectionOwnerEpoch) {
+        original = nil; unavailable = false
+        guard capture.kind == "audio", capture.localMedia != nil else { return }
+        do { original = try await store.pendingAudioURL(capture.id) }
+        catch is CancellationError { return }
+        catch { unavailable = true }
+      }
+  }
+}
+
 struct PendingVideoPlayer: View {
   let store: WorkspaceStore
   let media: ChatMediaDraft

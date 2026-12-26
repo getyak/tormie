@@ -1370,6 +1370,24 @@ import XCTest
     launch(requireFirstFixture: false, offlineRecorder: true)
     XCTAssertTrue(pending.waitForExistence(timeout: 8), "The same audio record must reopen without the network")
     assertOfflineVoicePlayback(in: pending)
+    let details = pending.buttons["capture-delivery-status"].firstMatch
+    let retry = pending.buttons["pending-capture-retry"].firstMatch
+    XCTAssertTrue(details.waitForExistence(timeout: 5))
+    XCTAssertTrue(retry.waitForExistence(timeout: 8), "A transient failure leaves an actionable local card")
+    XCTAssertTrue(pending.staticTexts["record-timestamp-" + recordID].firstMatch.exists)
+    snapshot("voice-offline-waiting")
+    details.tap()
+    let intent = pending.staticTexts["pending-transcription-intent"].firstMatch
+    XCTAssertTrue(intent.waitForExistence(timeout: 5))
+    XCTAssertTrue(intent.label.contains("Transcription requested"))
+    let original = pending.descendants(matching: .any)["pending-share-original"].firstMatch
+    XCTAssertTrue(original.waitForExistence(timeout: 5), "An offline, verified original is available to share")
+    snapshot("voice-offline-details")
+    retry.tap()
+    XCTAssertTrue(retry.waitForExistence(timeout: 8))
+    XCTAssertTrue(original.exists, "A failed retry must preserve the expanded card and original")
+    details.tap()
+    XCTAssertTrue(intent.waitForNonExistence(timeout: 5))
     let disconnected = try await sharedVoiceStatus()
     XCTAssertEqual(disconnected["provider"] as? Int, providerBefore)
 

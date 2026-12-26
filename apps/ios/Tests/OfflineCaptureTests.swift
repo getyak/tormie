@@ -516,6 +516,47 @@ extension WorkspaceDisk {
       && outage.messages.contains { $0.text == "Synthetic later outage message" } && outage.pendingMessages.isEmpty,
       "An unavailable media endpoint cannot stall unrelated notes and chat")
 
+    // A transient error must not leave a recording without a recovery action.
+    await outage.retryCapture(outageIDs[0])
+    let manualAttempts = try await control("status")["upload_keys"] as! [String]
+    check(manualAttempts.filter { uploadIDs.contains($0) } == [uploadIDs[0], uploadIDs[0]],
+      "Retrying a waiting recording attempts its original upload key once, preserving media order")
+    check(outage.captureWaitReason(outage.pending[0]) == .service && outage.lastCaptureAttempt[outageIDs[0]] != nil,
+      "A retryable server outage has a visible reason and an attempt time")
+    check(!outage.canRetryCapture(outage.pending[1]) && outage.captureWaitReason(outage.pending[1]) == .earlierCapture,
+      "A recording behind another upload never offers a retry that would send a different recording")
+    let localAudio = try await outage.pendingAudioURL(outageIDs[0])
+    let expectedAudio = try Data(contentsOf: outageInput)
+    check(try Data(contentsOf: localAudio) == expectedAudio,
+      "U-02 a failed retry leaves a verified, exportable copy of the original")
+    check((try? await outage.pendingAudioURL(UUID())) == nil,
+      "U-02 an unrelated ID cannot resolve a pending original")
+    try Data(repeating: 0, count: expectedAudio.count).write(to: localAudio, options: .atomic)
+    check((try? await outage.pendingAudioURL(outageIDs[0])) == nil,
+      "U-02 a same-size damaged file is not offered as the original")
+    try expectedAudio.write(to: localAudio, options: .atomic)
+    let otherOwner = ServiceUser(id: UUID(), email: "second-synthetic@example.test")
+    outage.session = ServiceSession(user: otherOwner, accessToken: "synthetic-other")
+    check((try? await outage.pendingAudioURL(outageIDs[0])) == nil,
+      "Q-02 a different login cannot resolve the previous account's original")
+    outage.session = ServiceSession(user: user, accessToken: "synthetic-offline")
+    let outageEpoch = outage.connectionOwnerEpoch!
+    outage.networkPathChanged(available: false, epoch: outageEpoch)
+    outage.networkPathChanged(available: true, epoch: UUID())
+    check(!outage.syncing && outage.captureWaitReason(outage.pending[0]) == .connection,
+      "A retired connection cannot wake or relabel the active workspace")
+    outage.networkPathChanged(available: true, epoch: outageEpoch)
+    outage.networkPathChanged(available: true, epoch: outageEpoch)
+    check(try await eventually { !outage.syncing }, "Path recovery drains without waiting for the sync cursor")
+    outage.networkPathChanged(available: true, epoch: outageEpoch)
+    outage.pause()
+    outage.networkPathChanged(available: false, epoch: outageEpoch)
+    outage.networkPathChanged(available: true, epoch: outageEpoch)
+    check(!outage.syncing, "An unchanged path and a paused workspace never start another attempt")
+    let reconnectedAttempts = try await control("status")["upload_keys"] as! [String]
+    check(reconnectedAttempts.filter { uploadIDs.contains($0) } == Array(repeating: uploadIDs[0], count: 3),
+      "One offline-to-online edge makes one more attempt with the same upload key")
+
     let orderedChat = makeStore("ordered-chat")
     orderedChat.syncing = true
     orderedChat.messageDraft = "Synthetic rejected first message"; await orderedChat.sendMessage(deliveryInBackground: true)
