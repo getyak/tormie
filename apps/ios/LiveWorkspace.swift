@@ -1632,8 +1632,9 @@ struct LiveRecords: View {
   var body: some View {
     let replyIndex = store.recordReplyIndex
     let owner = feed.identity ?? store.identity
-    let voiceNotes = scope.isActive || owner != store.identity ? [] : store.pending.filter(\.hasPendingVoicePlayer)
-    let localNotes = owner == store.identity ? store.localNoteCaptures + voiceNotes : []
+    // Apply the same day, kind and tag tests to unsent recordings as to
+    // their receipts. The stable ID replaces a stale server row in either list.
+    let localNotes = owner == store.identity ? store.localNoteCaptures + store.pending.filter(\.hasPendingVoicePlayer) : []
     let systemNotes = owner != nil &&
       systemCapture.context?.account.key == owner?.storageKey ? systemCapture.pending : []
     let localRecords = localNotes.map(\.localRecord) + systemNotes.compactMap(\.localRecord)

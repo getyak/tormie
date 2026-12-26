@@ -1448,6 +1448,7 @@ import XCTest
       // store test separately asserts that the local read starts no request.
       if automatic { snapshot("pending-recording-recovered-on-return") }
     }
+    control("shared-voice-gate", ["hold": false])
     control("capture-gate", ["offline": false])
     let synced = app.descendants(matching: .any)["record-card-" + id].firstMatch
     XCTAssertTrue(synced.waitForExistence(timeout: 25))

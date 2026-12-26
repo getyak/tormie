@@ -106,6 +106,18 @@ import Foundation
     await scope.setKind(.audio)
     check(!scope.cachedOnly && scope.snapshot.isEmpty && scope.total == 0 && scope.nextCursor == nil,
       "A sparse media filter searches beyond page one and reports only confirmed matches")
+    do {
+      let at = "2026-10-30T23:59:59Z"
+      let media = ChatMediaDraft(owner: owner, filename: "Synthetic.wav", fileExtension: "wav", mime: "audio/wav",
+        size: 4096, sha256: String(repeating: "a", count: 64), createdAt: at, timezone: "UTC", durationSeconds: 445)
+      let pending = QueuedCapture(text: "#Work/walk", createdAt: at, kind: "audio", localMedia: media)
+      let wrongDay = QueuedCapture(text: "#Work", createdAt: "2026-10-31T00:00:00Z", kind: "audio", localMedia: media)
+      let wrongTag = QueuedCapture(text: "#Workbook", createdAt: at, kind: "audio", localMedia: media)
+      let local = [wrongDay, wrongTag, pending].filter(\.hasPendingVoicePlayer).map(\.localRecord)
+      let matching = scope.rows(including: local, replacing: Set(local.map(\.id)))
+      check(matching.map(\.id) == [pending.recordID] && matching.first?.record.meta?.audioDurationSeconds == 445,
+        "U-07 a pending player follows the active voice, local day and nested tag filters")
+    }
     await scope.clearFilters()
     check(scope.oldestFirst && scope.filterCount == 0 && scope.snapshot.rows.first?.capturedDate == month.day(29).start,
       "Clearing filters preserves oldest-first browsing")
@@ -118,6 +130,12 @@ import Foundation
     await scope.loadMore()
     check(scope.total == 1 && scope.snapshot.rows.first?.id == "sparse-3" && scope.nextCursor == nil,
       "A later voice note is reachable without carrying unrelated rows forward")
+    if var pending = scope.snapshot.rows.first?.record {
+      pending.version = 0
+      let rows = scope.rows(including: [pending], replacing: [pending.id])
+      check(rows.count == 1 && rows.first?.record.version == 0 && scope.snapshot.rows.first?.record.version != 0,
+        "U-07 the filtered local player and a racing receipt share one row without rewriting the remote page")
+    }
     await scope.setOldestFirst(true)
     check(scope.cachedOnly && scope.total == nil, "An unconfirmed sort cannot claim global coverage")
     scope.clear()
