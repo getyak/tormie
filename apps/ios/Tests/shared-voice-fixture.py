@@ -26,6 +26,7 @@ filtered_release = threading.Event()
 receipt_started = threading.Event()
 receipt_release = threading.Event()
 receipt_requests = {}
+upload_release = threading.Event()
 filtered_record = {}
 
 class Handler(BaseHTTPRequestHandler):
@@ -96,6 +97,8 @@ class Handler(BaseHTTPRequestHandler):
                 'disclosure': {'version': 'synthetic-v1', 'ai': provider, 'voice': provider,
                     'terms': 'Synthetic permission', 'policy_url': 'https://example.invalid/privacy'}})
         if self.path.endswith('/config'):
+            state['configuration_reads'] = state.get('configuration_reads', 0) + 1
+            if latest_mode == 'configuration-hold-upload': return self.reply(503, {'error': {'message': 'Synthetic limits'}}, retry=3)
             if latest_mode == 'config-throttled': return self.reply(503, {'error': {'message': 'Temporary limit'}}, retry=30)
             if latest_mode in ('config-unavailable', 'offline-capture'): return self.reply(503, {'error': 'synthetic_config_unavailable'})
             return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': True, 'voice': True, 'sync': True, 'voice_jobs': latest_mode != 'replay-without-jobs', 'voice_waveforms': True}, 'voice': {'provider': 'doubao', 'record_transcript': True}})
@@ -153,6 +156,9 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get('Content-Length', '0')))
         if self.path.endswith('/assets'):
             state['attempts'] = state.get('attempts', 0) + 1
+            if latest_mode == 'configuration-hold-upload':
+                upload_release.wait(15)
+                return self.reply(503, {'error': 'synthetic_hold_finished'})
             if latest_mode == 'portal':
                 page = b'<html><title>Synthetic guest access</title></html>'
                 self.send_response(200)
@@ -176,6 +182,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {'ok': True})
         if self.path.endswith('/qa-stream-release'):
             stream_release.set()
+            return self.reply(200, {'ok': True})
+        if self.path.endswith('/qa-release-upload'):
+            upload_release.set()
             return self.reply(200, {'ok': True})
         if self.path.endswith('/qa-release-privacy'):
             privacy_release.set()
