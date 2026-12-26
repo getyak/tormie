@@ -1158,30 +1158,52 @@ public sealed class NotesViewModel : ObservableObject
         }
 
         var review = RestoreReviewRequested;
-        if (review is not null)
+        var from = SelectedVersion.Value;
+        var generation = _editorGeneration;
+        if (review is null || from >= note.Version || note.Id != _selectedRecordId) return;
+        bool SameEditor() => _editorGeneration == generation && SelectedNote == note &&
+            !_hasDraft && !_deliveryPending && !ConflictVisible && EditorText == note.Text;
+        if (!SameEditor())
         {
-            var approved = await review(SelectedVersion.Value, SnapshotText ?? string.Empty);
+            StatusText = "Save or resolve your local edits before restoring earlier text.";
+            return;
+        }
+
+        try
+        {
+            var snapshot = await _controller.OpenVersionAsync(note.Id, from);
+            if (!SameEditor() || SelectedVersion != from || snapshot.Record.Id != note.Id || snapshot.Version != from ||
+                snapshot.Record.Version != from || snapshot.Record.UserId != note.UserId) return;
+            if (snapshot.Record.Text == note.Text)
+            {
+                StatusText = "The note already has these words.";
+                return;
+            }
+            var approved = await review(from, snapshot.Record.Text);
+            if (!SameEditor() || SelectedVersion != from) return;
             if (!approved)
             {
                 StatusText = "Restore was not applied.";
                 return;
             }
-        }
-
-        try
-        {
-            var updated = await _controller.RestoreVersionTextAsync(_selectedRecordId, SelectedVersion.Value, note.Version);
+            var updated = await _controller.RestoreVersionTextAsync(note.Id, from, note.Version, note.UpdatedAt);
+            if (!SameEditor()) return;
+            if (updated.Text != snapshot.Record.Text || updated.UserId != note.UserId)
+            {
+                StatusText = "The note changed again. Reopen it to review the current version.";
+                return;
+            }
             EditorText = updated.Text;
             SetSelectedNote(updated);
             SnapshotText = null;
             SetSaveStage(SaveStage.Acknowledged);
-            StatusText = "Version " + SelectedVersion.Value + " was restored as version " + updated.Version + ".";
+            StatusText = "Version " + from + " was restored as version " + updated.Version + ".";
             await ReloadAsync();
-            await LoadVersionsAsync();
+            if (_editorGeneration == generation) await LoadVersionsAsync();
         }
         catch (Exception ex)
         {
-            StatusText = ex.Message;
+            if (_editorGeneration == generation) StatusText = ex.Message;
         }
     }
 

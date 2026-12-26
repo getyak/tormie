@@ -401,6 +401,7 @@ export class VoiceJobService {
       const meta = { ...record.meta, text_layer: bodyDerived ? 'derived_transcript' : 'original_text', transcription_failed: false,
         transcript, ...(media.length > 1 ? { transcripts } : {}),
         text_sha256: sha(text), parent_version: record.version };
+      delete meta.transcript_restoration;
       if (job.include_timestamps && Buffer.byteLength(JSON.stringify(meta)) > 1024 * 1024) {
         delete transcript.cues;
         for (const id of ids) delete transcripts[id].cues;

@@ -541,7 +541,7 @@ test('historical restoration retries a lost acknowledgement and leaves a separat
  const { page, app, user, context, origin } = await fixture(t, { real: true });
  const capabilities = (await (await context.request.get(origin + '/api/v1/config')).json()).capabilities;
  const original = app.store.createRecord(user.id, { text: 'Synthetic first wording.' }, 'first');
- app.store.updateRecord(user.id, original.id, { expected_version: 1, text: 'Synthetic second wording.' }, 'second');
+ const reviewed = app.store.updateRecord(user.id, original.id, { expected_version: 1, text: 'Synthetic second wording.' }, 'second');
  await page.evaluate(async ({ id, capabilities }) => {
   window.recordCapabilities = capabilities;
   records.dispose(); makeRecords();
@@ -576,6 +576,8 @@ test('historical restoration retries a lost acknowledgement and leaves a separat
  const writes = await page.evaluate(() => calls.filter(call => call.path.endsWith('/text-restoration')));
  assert.equal(writes.length, 2);
  assert.equal(writes[0].options.idempotencyKey, writes[1].options.idempotencyKey);
+ assert.equal(writes[0].options.body.expected_updated_at, reviewed.updated_at);
+ assert.deepEqual(writes[0].options.body, writes[1].options.body);
  assert.equal(app.store.getRecord(user.id, original.id).versions.length, 3);
  assert.equal((await page.evaluate(key => drafts.read(key), manualKey)).text, 'Synthetic separate manual draft.');
 });

@@ -172,6 +172,26 @@ public sealed class ApiClientTests
     }
 
     [Fact]
+    public async Task Historical_restore_sends_only_the_reviewed_timestamp_and_preserves_legacy_retries()
+    {
+        string? body = null;
+        var client = Client(request =>
+        {
+            body = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return StubHandler.Json(HttpStatusCode.OK, """{"record":{"id":"r2","version":3,"text":"first","kind":"text","tags":[],"assets":[],"meta":{"schema_version":1}}}""");
+        }, out _);
+        var stamp = DateTimeOffset.Parse("2026-12-05T17:45:01.211Z", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        await client.RestoreTextAsync("r2", 1, 2, "restore-stamped", stamp);
+        using var current = JsonDocument.Parse(body!);
+        Assert.Equal("2026-12-05T17:45:01.211Z", current.RootElement.GetProperty("expected_updated_at").GetString());
+        Assert.Equal(1, current.RootElement.GetProperty("restore_text_from_version").GetInt32());
+        Assert.Equal(2, current.RootElement.GetProperty("expected_version").GetInt32());
+        await client.RestoreTextAsync("r2", 1, 2, "restore-legacy");
+        using var legacy = JsonDocument.Parse(body!);
+        Assert.False(legacy.RootElement.TryGetProperty("expected_updated_at", out _));
+    }
+
+    [Fact]
     public async Task Restore_sends_the_deletion_token_in_the_service_spelling()
     {
         string? body = null;

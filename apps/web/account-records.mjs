@@ -109,7 +109,9 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
   }
   function resumeEdit(draft) {
     edit = draft;
-    latest = edit && edit.expectedVersion !== result.record.version && !(edit.restoreFromVersion && edit.attempted) ? result.record : null;
+    const changed = edit && (edit.expectedVersion !== result.record.version ||
+      (edit.restoreFromVersion && edit.expectedUpdatedAt && edit.expectedUpdatedAt !== result.record.updated_at));
+    latest = changed && !(edit.restoreFromVersion && edit.attempted) ? result.record : null;
   }
   async function beginEdit(token = revision) {
     if (!selected || selected.version !== result.record.version) { status(say('record.reopenLatestToEdit')); return; }
@@ -131,7 +133,9 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
   }
   async function reviewRestoration(token) {
     if (!canRestoreText()) return;
-    edit = { text: selected.text, restoreFromVersion: selected.version, expectedVersion: result.record.version, draftID: crypto.randomUUID(), key: crypto.randomUUID() };
+    edit = { text: selected.text, restoreFromVersion: selected.version, expectedVersion: result.record.version,
+      expectedUpdatedAt: capabilities.record_layer_restoration === true ? result.record.updated_at : undefined,
+      draftID: crypto.randomUUID(), key: crypto.randomUUID() };
     await persist(activeEditKey(), edit);
     if (valid(token)) { render(); root.querySelector('[data-restore-title]')?.focus(); }
   }
@@ -564,6 +568,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     bind('[data-keep-draft]', 'click', () => act(async () => {
       const { attempted, ...draft } = edit;
       edit = { ...draft, expectedVersion: latest.version, key: crypto.randomUUID() };
+      if (edit.restoreFromVersion) edit.expectedUpdatedAt = capabilities.record_layer_restoration === true ? latest.updated_at : undefined;
       latest = null; await persist(activeEditKey(), edit);
     }));
     bind('[data-inspect-asset]', 'click', (_, node) => inspectAsset(selected.assets[Number(node.dataset.inspectAsset)]));
@@ -633,7 +638,8 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     const draftKey = activeEditKey();
     await persist(draftKey, edit); if (!valid(token)) return;
     const id = result.record.id, body = restoreFromVersion
-      ? { restore_text_from_version: restoreFromVersion, expected_version: edit.expectedVersion }
+      ? { restore_text_from_version: restoreFromVersion, expected_version: edit.expectedVersion,
+        ...(edit.expectedUpdatedAt ? { expected_updated_at: edit.expectedUpdatedAt } : {}) }
       : { text: edit.text, expected_version: edit.expectedVersion };
     try {
       const path = recordPath(id) + (restoreFromVersion ? '/text-restoration' : '');

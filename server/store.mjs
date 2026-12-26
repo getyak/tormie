@@ -728,12 +728,12 @@ export class Store {
     // Restore changes updated_at without incrementing the version. A previous
     // receipt above still wins, including for an unstamped legacy request.
     const addingCaption = Object.hasOwn(input, 'audio_caption');
-    this.requireObservedSource(user, id, expectedRecordUpdate(input), requireUnrestored || addingCaption, 'version_conflict');
+    const isRestoration = Object.hasOwn(input, 'restore_text_from_version');
+    this.requireObservedSource(user, id, expectedRecordUpdate(input), requireUnrestored || addingCaption || isRestoration, 'version_conflict');
     const replacesMetadataTags = Object.hasOwn(input, 'metadata_tags');
     if (replacesMetadataTags && (!Object.hasOwn(input, 'text') || Object.hasOwn(input, 'tags') || !Array.isArray(input.metadata_tags))) {
       fail(400, 'invalid_metadata_tags', 'Supply replacement metadata tags with edited text.');
     }
-    const isRestoration = Object.hasOwn(input, 'restore_text_from_version');
     const appliesNoteEdit = Object.hasOwn(input, 'apply_note_edit_message_id');
     const bodyDerived = !isRestoration && !appliesNoteEdit && hasDerivedBody(record);
     if (addingCaption) {
@@ -1034,6 +1034,7 @@ export class Store {
       if (!record.assets.some(asset => asset.id === assetID)) fail(422, 'invalid_asset', 'The transcript must belong to this recording.');
       if (transcript?.derived !== true || typeof transcript.text !== 'string' || !transcript.text.trim() || !['doubao', 'whisper'].includes(transcript.provider)) fail(422, 'voice_no_speech', 'No speech was found. The original recording is saved.');
       const meta = { ...record.meta, text_layer: 'derived_transcript', transcription_failed: false, transcript: { provider: transcript.provider, derived: true, original_asset_id: assetID }, text_sha256: sha(transcript.text), parent_version: record.version };
+      delete meta.transcript_restoration;
       const result = { ...record, text: transcript.text, meta, version: record.version + 1, updated_at: now() };
       this.db.prepare('UPDATE records SET text=?,meta=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(result.text, json(meta), result.version, result.updated_at, id, user);
       this.indexTags(result);

@@ -70,6 +70,7 @@ public sealed class FakeApiClient : ITormieApiClient
                 ["exact_record_versions"] = true,
                 ["record_version_pages"] = true,
                 ["record_text_restoration"] = true,
+                ["record_layer_restoration"] = true,
                 ["related_note_sources"] = true,
                 ["note_attachment_edits"] = true,
                 ["note_image_removal"] = true,
@@ -217,10 +218,12 @@ public sealed class FakeApiClient : ITormieApiClient
         return Task.FromResult(new RestoreReceipt(restored, restored.SyncSeq));
     }
 
-    public Task<NoteRecord> RestoreTextAsync(string id, int fromVersion, int expectedVersion, string idempotencyKey, CancellationToken ct = default)
+    public Task<NoteRecord> RestoreTextAsync(string id, int fromVersion, int expectedVersion, string idempotencyKey, DateTimeOffset? expectedUpdatedAt = null, CancellationToken ct = default)
     {
         EnsureReachable();
         var current = Server[id];
+        if (current.Version != expectedVersion || expectedUpdatedAt is not null && current.UpdatedAt != expectedUpdatedAt)
+            throw new ApiException(409, "version_conflict", "Review this note again.", false, null);
         var updated = current with { Version = current.Version + 1, UpdatedAt = DateTimeOffset.UtcNow };
         Server[id] = updated;
         return Task.FromResult(updated);

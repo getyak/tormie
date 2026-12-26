@@ -275,13 +275,14 @@ public sealed class TormieApiClient : ITormieApiClient, IDisposable
         return new RestoreReceipt(record, json.NullableLong("sync_seq"));
     }
 
-    public async Task<NoteRecord> RestoreTextAsync(string id, int fromVersion, int expectedVersion, string idempotencyKey, CancellationToken ct = default)
+    public async Task<NoteRecord> RestoreTextAsync(string id, int fromVersion, int expectedVersion, string idempotencyKey, DateTimeOffset? expectedUpdatedAt = null, CancellationToken ct = default)
     {
         var body = new Dictionary<string, object?>
         {
             ["restore_text_from_version"] = fromVersion,
             ["expected_version"] = expectedVersion
         };
+        if (expectedUpdatedAt is { } stamp) body["expected_updated_at"] = ServiceTime.Format(stamp);
         var json = await SendAsync(HttpMethod.Post, "records/" + Uri.EscapeDataString(id) + "/text-restoration", body, Idempotency(idempotencyKey), ct).ConfigureAwait(false);
         return json.Prop("record") is { } element ? Json.Note(element) : Json.Note(json);
     }

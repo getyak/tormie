@@ -384,12 +384,12 @@
                         AutomationProperties.Name="Open this version" />
                     <Button
                         Grid.Column="2"
-                        Content="Restore"
+                        Content="Restore text"
                         Style="{StaticResource TormieQuietButton}"
                         Tag="{Binding}"
                         Click="OnRestoreVersionClick"
                         AutomationProperties.AutomationId="Tormie.Notes.HistoryRestore"
-                        AutomationProperties.Name="Restore this version" />
+                        AutomationProperties.Name="Restore text from this version" />
                   </Grid>
                 </DataTemplate>
               </ListView.ItemTemplate>

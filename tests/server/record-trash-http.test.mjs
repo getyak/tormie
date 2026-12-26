@@ -185,6 +185,35 @@ test('D-05 restore only the selected words with the latest note timestamp and le
   assert.deepEqual(store.getRecord(user.id,note.id).versions.map(item=>item.text),[note.text,edited.text,note.text]);
 });
 
+test('D-05 a delayed restore must observe Trash Undo even when the version was retained', async t => {
+  const {store,user,send,setTime} = await fixture(t);
+  const first = store.createRecord(user.id,{text:'First words'},'first');
+  const next = store.updateRecord(user.id,first.id,{text:'Second words',expected_version:1},'next');
+  const path = '/records/'+first.id;
+  const revert = (receipt,expected_updated_at) => send(path+'/text-restoration',{method:'POST',receipt,
+    body:{restore_text_from_version:1,expected_version:2,expected_updated_at}});
+  const cycle = async version => {
+    const deletion = await (await send(path,{method:'DELETE',receipt:'trash-'+version,body:{expected_version:version}})).json();
+    setTime(Date.parse(deletion.deleted_at) + 2000);
+    return (await (await send(path+'/restore',{method:'POST',receipt:'undo-'+version,
+      body:{expected_deleted_at:deletion.deleted_at}})).json()).record;
+  };
+  const restored = await cycle(2);
+  assert.notEqual(restored.updated_at,next.updated_at);
+  for (const stamp of [undefined,next.updated_at]) {
+    const response = await revert(stamp ? 'old' : 'legacy',stamp);
+    assert.equal(response.status,409);
+    assert.equal((await response.json()).error.code,'version_conflict');
+  }
+  assert.equal(store.getCurrentRecord(user.id,first.id).text,next.text);
+  const saved = await revert('reviewed',restored.updated_at);
+  assert.equal(saved.status,200);
+  const value = (await saved.json()).record;
+  await cycle(3);
+  assert.deepEqual((await (await revert('reviewed',restored.updated_at)).json()).record,value);
+  assert.equal(store.getCurrentRecord(user.id,first.id).version,3);
+});
+
 test('D-06 restore speech from the exact earlier audio without restoring its caption, tags or photos', async t => {
   const {store,user,send} = await fixture(t);
   const audio = store.createAsset(user.id,{filename:'voice.m4a',mimeType:'audio/mp4',bytes:Buffer.from('Synthetic voice')});
@@ -218,8 +247,11 @@ test('D-06 restore speech from the exact earlier audio without restoring its cap
     assert.equal((await (await restore('accepted')).json()).record.version,4);
     assert.equal((await restore('late')).status,409);
     assert.equal(store.getRecordVersion(user.id,original.id,3).record.meta.transcript.text,'Synthetic human correction');
-    const next = store.updateRecord(user.id,original.id,{expected_version:4,transcript_text:'Next corrections'},'after');
+    const next = caption
+      ? store.updateRecord(user.id,original.id,{expected_version:4,transcript_text:'Next corrections'},'after')
+      : store.saveRecordTranscript(user.id,original.id,4,{provider:'whisper',derived:true,text:'New recognition'},audio.id,'again');
     assert.equal(next.meta.transcript_restoration,undefined);
+    assert.deepEqual(store.getRecordVersion(user.id,original.id,4).record.meta.transcript_restoration,current.meta.transcript_restoration);
   }
 });
 

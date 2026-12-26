@@ -34,6 +34,26 @@ function multiSource(f) {
   return f.store.createRecord(f.user.id, { kind: 'file', text: 'Original multi-source caption.', assets: [f.asset.id, id], meta: { source: 'web' } }, randomUUID());
 }
 
+test('D-06 a new recognition retires restoration metadata on the new version only', async t => {
+  const f = fixture(t);
+  const voice = f.store.createRecord(f.user.id,{kind:'audio',text:'Original speech',assets:[f.asset.id],
+    meta:{text_layer:'derived_transcript',transcript:{derived:true,text:'Original speech',provider:'doubao',
+      original_asset_id:f.asset.id}}},'initial');
+  const changed = f.store.updateRecord(f.user.id,voice.id,{expected_version:1,transcript_text:'Changed speech'},'correct');
+  const restored = f.store.updateRecord(f.user.id,voice.id,{expected_version:2,expected_updated_at:changed.updated_at,
+    original_asset_id:f.asset.id,restore_transcript_from_version:1},'restore');
+  assert.equal(restored.meta.transcript_restoration.from_version,1);
+  assert.equal(f.jobs.latest(f.user.id,voice.id),null);
+  f.jobs.submit(f.user.id,voice.id,{expected_version:3},'new-request');
+  f.jobs.start();
+  await eventually(() => f.jobs.latest(f.user.id,voice.id), job => job?.status === 'complete');
+  const current = f.store.getCurrentRecord(f.user.id,voice.id);
+  assert.equal(current.text,'Synthetic recognized words.');
+  assert.equal(current.meta.transcript_restoration,undefined);
+  assert.deepEqual(f.store.getRecordVersion(f.user.id,voice.id,3).record.meta.transcript_restoration,
+    restored.meta.transcript_restoration);
+});
+
 test('an explicit source selects only the attached original the person requested', async t => {
   const seen = [], f = fixture(t, async (_user, asset) => { seen.push(asset.id); return transcript('Selected second original.'); });
   const record = multiSource(f), second = record.assets[1].id;

@@ -514,7 +514,7 @@ public sealed class FakeWorkspaceController : IWorkspaceController
         return new NoteVersionSnapshot(snapshot, version, "original_text");
     }
 
-    public async Task<NoteRecord> RestoreVersionTextAsync(string recordId, int fromVersion, int expectedVersion, CancellationToken ct = default)
+    public async Task<NoteRecord> RestoreVersionTextAsync(string recordId, int fromVersion, int expectedVersion, DateTimeOffset expectedUpdatedAt, CancellationToken ct = default)
     {
         await DelayAsync(ct);
         var note = _notes.FirstOrDefault(n => n.Id == recordId);
@@ -523,6 +523,8 @@ public sealed class FakeWorkspaceController : IWorkspaceController
             throw new ApiException(404, "not_found", "The note is not available.", false, null);
         }
 
+        if (note.Version != expectedVersion || note.UpdatedAt != expectedUpdatedAt)
+            throw new ApiException(409, "version_conflict", "Review the current note before restoring.", false, null);
         var source = history.FirstOrDefault(h => h.Version == fromVersion);
         if (source is null)
         {
