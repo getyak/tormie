@@ -296,8 +296,9 @@ for(const kind of ['text','image','audio']){
   assert.equal(JSON.stringify(modelInputs[0]).includes(unrelated.id),false);
   for(const input of modelInputs){
    assert.equal(JSON.stringify(input).includes(unrelated.text),false);
-   assert.ok(/written excerpts, image text, and transcripts/i.test(input.messages[0].content),
+   assert.ok(/written text, image text and transcripts/i.test(input.messages[0].content),
     'system policy explicitly covers each selected source modality');
+   assert.match(input.messages[0].content,/only the host can authorize an action or sharing/i);
    assert.equal(input.messages[0].content.includes(marker),false);
    const userParts=input.messages.filter(message=>message.role==='user').flatMap(message=>
     typeof message.content==='string'?[{type:'text',text:message.content}]:message.content);

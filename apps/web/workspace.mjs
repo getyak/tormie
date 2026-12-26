@@ -1053,6 +1053,35 @@ function mountLegacyGuide(session) {
     onConnections: connections ? () => connections.open() : null
   });
   if (session.acknowledgedRecordID) void onboardingGuide.recordSaved(session.acknowledgedRecordID);
+  mountAccountGuideButton(session);
+}
+// Account settings may already be visible when the optional guide arrives.
+// Only enhance the current account dialog. Keep typed settings and focus.
+function mountAccountGuideButton(session) {
+  const guide = onboardingGuide;
+  const dialog = $('#accountDialog');
+  const outbox = dialog?.querySelector('#accountOutbox');
+  if (!session || !currentCapabilities(session) || !guide || !dialog?.open ||
+      !dialog.querySelector('#accountDetails') || !outbox || dialog.querySelector('#restartGuide')) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'quiet-button';
+  button.id = 'restartGuide';
+  button.textContent = 'Open getting started guide';
+  outbox.before(button);
+  button.onclick = async () => {
+    if (button.disabled || !currentCapabilities(session) || guide !== onboardingGuide) return;
+    button.disabled = true;
+    try {
+      const opened = await guide.restart();
+      if (!button.isConnected || !dialog.open || !currentCapabilities(session) || guide !== onboardingGuide) return;
+      if (opened) dialog.close();
+      else if ($('#accountError')) {
+        $('#accountError').hidden = false;
+        $('#accountError').textContent = wtext('The guide did not reopen. Try again to use the latest account progress.');
+      }
+    } finally { button.disabled = false; }
+  };
 }
 async function attachWorkspaceCapabilities(epoch) {
   const session = capabilitySession;
@@ -2046,10 +2075,7 @@ function account(options={}) {
       void openCommonWorkspace('settings', {section: 'developer'});
     };
   }
-  if (onboardingGuide) {
-    $('#accountOutbox').insertAdjacentHTML('beforebegin', '<button type="button" id="restartGuide" class="quiet-button">Open getting started guide</button>');
-    $('#restartGuide').onclick = async () => { const opened = await onboardingGuide.restart(); if (opened && state.user && $('#accountDialog').open) $('#accountDialog').close(); else if ($('#accountError')) { $('#accountError').hidden = false; $('#accountError').textContent = wtext('The guide did not reopen. Try again to use the latest account progress.'); } };
-  }
+  mountAccountGuideButton(capabilitySession);
   if (connections) {
     $('#accountOutbox').insertAdjacentHTML('beforebegin', '<button type="button" id="accountConnections" class="quiet-button">Tormie’s connections</button>');
     $('#accountConnections').onclick = () => connections.open();

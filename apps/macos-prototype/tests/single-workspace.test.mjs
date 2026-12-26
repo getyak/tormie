@@ -228,7 +228,12 @@ test('Mac sidebar and Agent settings open the same Plugins page with reviewed ac
  const notionMark=plugins.locator('img[src="/assets/plugins/notion.png"]');
  await notionMark.evaluate(node=>node.decode());
  const appImages=plugins.locator('[data-catalog-app] .unified-app-mark img');
- assert.equal(await plugins.locator('[data-catalog-app] .unified-app-mark :is(img,svg)').count(),10);
+ const expectedApps=connectionPresets({accountLibrary:true,gmailAvailable:true}).map(app=>app.id).sort();
+ const marks=await plugins.locator('[data-catalog-app]').evaluateAll(rows=>rows.map(row=>({
+  id:row.dataset.catalogApp,count:row.querySelectorAll('.unified-app-mark :is(img,svg)').length,
+ })));
+ assert.deepEqual(marks.map(mark=>mark.id).sort(),expectedApps);
+ for(const mark of marks)assert.equal(mark.count,1,mark.id);
  assert.equal(await appImages.count(),8);
  await appImages.evaluateAll(nodes=>Promise.all(nodes.map(node=>node.decode())));
  assert.equal(await context7.getByText('Connected · No Agent access',{exact:true}).count(),1);

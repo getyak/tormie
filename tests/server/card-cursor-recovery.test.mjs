@@ -157,11 +157,17 @@ test('card budget failures name the size problem instead of access limits', asyn
   grant(f);
   const { runtime, call, signal } = runtimeFor(f);
   await discover(runtime, call, signal);
-  // Leave only a little context so the search result budget clamps to its floor.
-  const used = 96000 - runtime.remainingInputBytes;
-  runtime.service.config.ai.input_budget = used + 700;
-  await runtime.accept(call('tormie_notes_search', { query: 'Synthetic budget target', mode: 'literal', limit: 10 }), '', signal);
+  // An ordinary hosted search reserves space for a card. An expanded note
+  // edit instead has to fit the result alongside the complete note.
+  runtime.context.expanded_note_edit = true;
+  const used = runtime.service.inputBudget(runtime.input) - runtime.remainingInputBytes;
+  runtime.service.config.ai.input_budget = used + 1800;
+  const calls = call('tormie_notes_search', { query: 'Synthetic budget target', mode: 'literal', limit: 10 });
+  const budget = runtime.noteResultBudget(calls, '');
+  assert.ok(budget >= 512 && budget < 800, 'small but admissible result budget: ' + budget);
+  await runtime.accept(calls, '', signal);
   const failed = runtime.state.requests.at(-1);
+  assert.equal(failed.result_budget, budget);
   assert.equal(failed.status, 'failed');
   assert.equal(failed.result.error.code, 'card_budget_too_small');
   assert.match(failed.result.error.message, /result size budget/);

@@ -189,6 +189,7 @@ test('a real synthetic MCP connection discovers tools, reviews one call and disc
 test('same-tab layout is scoped to the signed-in account and deliberate restart reopens the guide',async t=>{
  const {app,page,origin,context,user}=await fixture(t);
  await enterGuide(page,origin);await page.getByRole('button',{name:'Skip for now',exact:true}).click();
+ await page.locator('.onboarding-guide[hidden]').waitFor({state:'attached'});
  assert.equal(await page.locator('#workspace').getAttribute('data-view'),'chat');
  const other=app.store.createUser('synthetic-layout-peer@example.invalid','synthetic-peer-password');
  const signed=await context.request.post(origin+'/api/v1/auth/email/login',{data:{email:other.email,password:'synthetic-peer-password',client:'web'}});assert.equal(signed.status(),200);
@@ -196,8 +197,19 @@ test('same-tab layout is scoped to the signed-in account and deliberate restart 
  const skipped=await context.request.put(origin+'/api/v1/onboarding',{data:{expected_version:progress.version,status:'skipped'},headers:{'Idempotency-Key':crypto.randomUUID(),'X-Tormie-User-ID':other.id}});assert.equal(skipped.status(),200);
  await page.reload();await page.locator('#workspace[data-view="records"]').waitFor();
  const restored=await context.request.post(origin+'/api/v1/auth/email/login',{data:{email:user.email,password:'synthetic-password',client:'web'}});assert.equal(restored.status(),200);
+ const gate=Promise.withResolvers();
+ await page.route('**/api/v1/onboarding',async route=>{
+  if(route.request().method()==='GET')await gate.promise;
+  return route.continue();
+ });
  await page.reload();await page.locator('#workspace[data-view="chat"]').waitFor();
- await page.getByRole('button',{name:'Open account',exact:true}).click();await page.getByRole('button',{name:'Open getting started guide',exact:true}).click();
+ const restart=page.getByRole('button',{name:'Open getting started guide',exact:true});
+ try {
+  await page.getByRole('button',{name:'Open account',exact:true}).click();
+  await page.locator('#accountDialog[open] #accountDetails').waitFor({state:'attached'});
+  assert.equal(await restart.count(),0);
+ } finally { gate.resolve(); }
+ await restart.click();
  await page.locator('#accountDialog').waitFor({state:'hidden'});await page.locator('#onboardingGuide').waitFor();
  assert.equal((await(await context.request.get(origin+'/api/v1/onboarding',{headers:{'X-Tormie-User-ID':user.id}})).json()).onboarding.status,'active');
  assert.equal(app.store.listRecords(user.id).records.length,0);

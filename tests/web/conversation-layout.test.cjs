@@ -1948,7 +1948,9 @@ for(const mac of [false,true])test((mac?'Mac':'Web')+' note shortcut opens silen
  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
  const input=pane.locator('textarea[name=message]:enabled');
  await input.waitFor();
- await page.waitForFunction(()=>document.querySelector('.card-discussion-pane textarea[name=message]')?.getAttribute('enterkeyhint')==='send');
+ // The hint is assigned synchronously before insertion. Check the actual
+ // enabled composer in this dialog without waiting on a new animation frame.
+ assert.equal(await input.evaluate(el=>!!el.closest('.card-discussion-pane')),true);
  assert.equal(requests,0);
  assert.equal(await pane.locator('.message.user').count(),0);
  assert.equal(await input.getAttribute('enterkeyhint'),'send');

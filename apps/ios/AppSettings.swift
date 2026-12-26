@@ -344,11 +344,6 @@ struct HelpSettings: View {
   }
 }
 
-extension EnvironmentValues {
-  @Entry var interfaceLanguage = InterfaceLanguage.resolve("system")
-  @Entry var interfacePreference: Binding<String> = .constant("system")
-}
-
 struct WorkspaceLanguage: ViewModifier {
   @AppStorage private var choice: String
   @Environment(\.locale) private var systemLocale
@@ -507,6 +502,7 @@ struct AutomationSettings: View {
     }
     .navigationTitle(language.text(.settingsCapture)).navigationBarTitleDisplayMode(.inline)
     .accessibilityIdentifier("automation-settings")
+    .settingsDone()
     .onChange(of: store.connectionOwnerEpoch) { _, _ in agents = []; rows = []; filter = "" }
     .task(id: store.connectionOwnerEpoch) { await refresh() }
     .refreshable { await refresh() }

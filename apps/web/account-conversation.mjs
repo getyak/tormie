@@ -1123,7 +1123,9 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     const label = ui.messageLabel = node('label',translateUI('chat.input'),'conversation-input-label'); const inputID = 'conversation-'+crypto.randomUUID(); label.htmlFor = inputID;
     ui.input = node('textarea'); ui.input.id = inputID; ui.input.rows = 1; ui.input.name = 'message';
     if(macChat||deepSearch||!contextBar)ui.input.placeholder=translateUI(deepSearch?'notes.followUp':'chat.placeholder');
-    ui.input.enterKeyHint='send';
+    // Keep the DOM hint available even in a WebKit host that does not
+    // reflect the enterKeyHint property on text areas.
+    ui.input.setAttribute('enterkeyhint','send');
     ui.input.setAttribute('aria-keyshortcuts','Enter Meta+Enter Control+Enter');
     ui.input.addEventListener('input',()=>{
       if(!current()){resetForIdentity();return;}
