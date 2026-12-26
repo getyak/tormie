@@ -144,6 +144,34 @@ struct LocalRecordActions {
   var review: (() -> Void)? = nil
 }
 
+private struct NoteRecordingPlayer: View {
+  let store: WorkspaceStore?
+  let recordID: String
+  let pending: QueuedCapture?
+  let asset: ServiceAsset
+  let duration: Double?
+  let owner: WorkspaceIdentity?
+  let client: ServiceClient?
+  @State private var preview: NoteAudioPreview?
+  var body: some View {
+    let session = store?.writingSessionID
+    let usePreview = preview?.matches(session: session, owner: owner, recordID: recordID, asset: asset) == true
+    let file = usePreview ? preview?.file : nil
+    ChatAudioPlayer(localURL: file, client: client, asset: pending == nil && !usePreview ? asset : nil,
+      owner: owner, durationHint: duration, style: pending == nil ? .note : .standard, showLocalWaveform: usePreview)
+      .id(session)
+      .task(id: pending?.localMedia?.id) {
+        if !usePreview { preview = nil }
+        guard let pending, let store, let session, let media = pending.localMedia,
+          media.owner == owner, !usePreview else { return }
+        guard let file = try? await store.pendingAudioURL(pending.id), !Task.isCancelled,
+          session == store.writingSessionID, store.identity == owner else { return }
+        preview = NoteAudioPreview(session: session, recordID: recordID, media: media, file: file)
+      }
+      .onChange(of: session) { _, _ in preview = nil }
+  }
+}
+
 struct LiveRecordRow: View {
   @AppStorage(NoteDisplayPreference.showReplies) private var showReplies = true
   @Environment(\.interfaceLanguage) private var language
@@ -164,6 +192,8 @@ struct LiveRecordRow: View {
   var voiceAccess: VoiceCardAccess = .available
   var showsFullText = false
   var localActions: LocalRecordActions? = nil
+  var audioStore: WorkspaceStore? = nil
+  var pendingRecording: QueuedCapture? = nil
   var onRecordAnchor: ((SwipePriorityView) -> Void)? = nil
   @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.noteLineSpacing
   @State private var expanded = false
@@ -254,7 +284,9 @@ struct LiveRecordRow: View {
       if let location = record.meta?.captureContext?.savedLocationLabel {
         RecordPlaceLabel(label: location).padding(.top, 4)
       }
-      if let localActions, replyState == nil {
+      if let pendingRecording, let audioStore {
+        PendingMediaStatus(store: audioStore, capture: pendingRecording)
+      } else if let localActions, replyState == nil {
         if let review = localActions.review {
           Button(action: review) {
             HStack(spacing: 6) {
@@ -332,7 +364,8 @@ struct LiveRecordRow: View {
         }
       }
       if let audioAsset {
-        ChatAudioPlayer(client: client, asset: audioAsset, owner: identity, durationHint: record.meta?.audioDurationSeconds, style: .note)
+        NoteRecordingPlayer(store: audioStore, recordID: record.id, pending: pendingRecording, asset: audioAsset,
+          duration: record.meta?.audioDurationSeconds, owner: identity, client: client)
         if localActions == nil {
           let status = VoiceCardStatus(record, state: transcriptionState)
           if status != .none && !(showsFullText && status == .original) {

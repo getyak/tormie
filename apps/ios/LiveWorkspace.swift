@@ -1630,12 +1630,13 @@ struct LiveRecords: View {
   var body: some View {
     let replyIndex = store.recordReplyIndex
     let owner = feed.identity ?? store.identity
-    let localNotes = owner == store.identity ? store.localNoteCaptures : []
+    let voiceNotes = scope.isActive || owner != store.identity ? [] : store.pending.filter(\.hasPendingVoicePlayer)
+    let localNotes = owner == store.identity ? store.localNoteCaptures + voiceNotes : []
     let systemNotes = owner != nil &&
       systemCapture.context?.account.key == owner?.storageKey ? systemCapture.pending : []
     let localRecords = localNotes.map(\.localRecord) + systemNotes.compactMap(\.localRecord)
     let localIDs = Set(localRecords.map(\.id))
-    let replacements = Set(localNotes.filter { $0.acknowledgedOriginal != nil || store.canEditPendingRecord($0) }
+    let replacements = Set(localNotes.filter { $0.acknowledgedOriginal != nil || $0.hasPendingVoicePlayer || store.canEditPendingRecord($0) }
       .map(\.recordID))
     let rows = scope.isActive
       ? scope.rows(including: localRecords, replacing: replacements)
@@ -1775,6 +1776,7 @@ struct LiveRecords: View {
   }
   private func recordRow(_ item: RecordCardItem, owner: WorkspaceIdentity?, isLocal: Bool,
     localNotes: [QueuedCapture], replySummary: RecordReplySummary?) -> some View {
+    let recording = isLocal ? localNotes.first { $0.recordID == item.id && $0.hasPendingVoicePlayer } : nil
     let hasSyncedOriginal = isLocal && localNotes.contains {
       $0.acknowledgedOriginal?.id == item.id && $0.recordOriginals.isEmpty
     }
@@ -1797,6 +1799,7 @@ struct LiveRecords: View {
       transcriptionState: item.record.hasOriginalAudio ? store.voiceTextState(for: item.record) : .idle,
       voiceAccess: item.record.hasOriginalAudio ? store.voiceCardAccess(for: item.record) : .unavailable,
       localActions: isLocal ? localActions(for: item, native: localNotes) : nil,
+      audioStore: item.record.hasOriginalAudio ? store : nil, pendingRecording: recording,
       onRecordAnchor: { screenshotRows.setObject($0, forKey: item.id as NSString) })
     return row
       .onDisappear { screenshotRows.removeObject(forKey: item.id as NSString) }
@@ -1982,7 +1985,7 @@ private struct PendingRecordSection: View {
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.timeZone) private var timeZone
   var body: some View {
-    let recordings = store.pending.filter { !$0.presentsInRecordFeed }
+    let recordings = store.pending.filter { !$0.presentsInRecordFeed && !$0.hasPendingVoicePlayer }
     if !recordings.isEmpty {
       Section {
         ForEach(recordings) { capture in
@@ -1995,12 +1998,7 @@ private struct PendingRecordSection: View {
             if !capture.localRecord.text.isEmpty {
               Text(capture.localRecord.text).font(.body).foregroundStyle(liveInk).textSelection(.enabled)
             }
-            if capture.kind == "audio", let media = capture.localMedia {
-              LocalVoicePlayer(store: store, media: media)
-              if store.canEditPendingRecord(capture) {
-                Button(language.text(.iosCardEditRecord)) { onEdit(capture.localRecord) }.buttonStyle(.borderless)
-              }
-            } else if capture.kind == "video", let media = capture.localMedia {
+            if capture.kind == "video", let media = capture.localMedia {
               PendingVideoPlayer(store: store, media: media)
             } else if capture.text.isEmpty {
               Label(capture.localMedia?.filename ?? "Attachment", systemImage: "doc")
@@ -2019,7 +2017,7 @@ private struct PendingRecordSection: View {
     }
   }
 }
-private struct PendingMediaStatus: View {
+struct PendingMediaStatus: View {
   let store: WorkspaceStore
   let capture: QueuedCapture
   @Environment(\.interfaceLanguage) private var language

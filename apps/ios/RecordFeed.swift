@@ -39,6 +39,11 @@ extension ServiceRecord {
 
 extension QueuedCapture {
   var presentsInRecordFeed: Bool { acknowledgedOriginal != nil || (kind != "audio" && kind != "video") }
+  // The same stable record ID moves from local original to receipt, then
+  // to recognized text. This does not make a local file a server source.
+  var hasPendingVoicePlayer: Bool {
+    acknowledgedOriginal == nil && kind == "audio" && localMedia?.kind == "audio"
+  }
   var localRecord: ServiceRecord {
     let revisions = textRevisions ?? []
     let start = revisions.lastIndex { $0.comparisonSource != nil } ?? revisions.startIndex
@@ -60,6 +65,7 @@ extension QueuedCapture {
     }
     let body = active.last?.text ?? text
     var metadata = basis?.meta ?? RecordMetadata(captureContext: captureContext, timezone: timezone)
+    if hasPendingVoicePlayer { metadata.audioDurationSeconds = localMedia?.durationSeconds }
     if let original = basis, original.meta?.transcript?.derived == true {
       // Decide which layer was spoken before applying edits. A handwritten
       // caption can be identical to the transcript and still be independent.
@@ -79,6 +85,21 @@ extension QueuedCapture {
     let tags = RecordTags.edited(body, original: basis?.text ?? "", tags: basis?.tags ?? [])
     return ServiceRecord(id: recordID, text: body, kind: basis?.kind ?? kind ?? "text",
       capturedAt: createdAt, version: 0, tags: tags.isEmpty ? nil : tags, assets: visible, meta: metadata)
+  }
+}
+
+// Scoped to a single mounted row. A verified local original may outlive
+// the outbox receipt, but never a session change or a different recording.
+struct NoteAudioPreview: Sendable {
+  let session: UUID
+  let recordID: String
+  let media: ChatMediaDraft
+  let file: URL
+  func matches(session: UUID?, owner: WorkspaceIdentity?, recordID: String, asset: ServiceAsset) -> Bool {
+    guard session == self.session, owner == media.owner, recordID.utf8.elementsEqual(self.recordID.utf8),
+      media.kind == "audio", media.size > 0, media.size == asset.sizeBytes, !media.sha256.isEmpty,
+      media.sha256 == asset.sha256, asset.mimeType?.lowercased().hasPrefix("audio/") == true else { return false }
+    return asset.userID.map { UUID(uuidString: $0) == media.owner.userID } ?? true
   }
 }
 
