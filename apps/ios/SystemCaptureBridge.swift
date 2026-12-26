@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 @MainActor @Observable final class SystemCaptureBridge {
   static let shared = SystemCaptureBridge()
@@ -56,9 +57,17 @@ import Observation
     return true
   }
   private func accepts(_ expected: SystemCaptureContext) -> Bool {
-    guard context == expected, let identity = store?.state?.identity, store?.session != nil,
+    guard UIApplication.shared.isProtectedDataAvailable, context == expected,
+      let identity = store?.state?.identity, store?.session != nil,
       identity.origin == expected.account.origin, identity.userID == expected.account.userID else { return false }
     return (try? SystemCaptureJournal.live().currentContext()) == expected
+  }
+  // Read only the already-bound in-memory account while closing a recording.
+  // The protected manifest is checked again when the original is handed off.
+  func canRequestTranscription(_ expected: SystemCaptureContext) -> Bool {
+    guard context == expected, let store, let owner = store.identity,
+      owner.origin == expected.account.origin, owner.userID == expected.account.userID else { return false }
+    return store.shouldTranscribeNewVoice
   }
   private func replacePending(_ receipts: [SystemCaptureReceipt]) {
     pending = receipts
@@ -73,7 +82,10 @@ import Observation
   func resume(_ store: WorkspaceStore, awaitingDelivery: Bool = false) async {
     let owner = store.identity, session = store.writingSessionID
     for attempt in 0..<5 {
-      guard !Task.isCancelled, store.identity == owner, store.writingSessionID == session else { return }
+      // A protected manifest can look absent while the phone is locked.
+      // Never replace the owner generation or classify the queue in that state.
+      guard UIApplication.shared.isProtectedDataAvailable, !Task.isCancelled,
+        store.identity == owner, store.writingSessionID == session else { return }
       do {
         try bind(store)
         guard let active = context, accepts(active) else { return }

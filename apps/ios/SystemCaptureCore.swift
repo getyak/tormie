@@ -426,11 +426,16 @@ struct SystemCaptureJournal: Sendable {
       try validate(context)
       let receipt = SystemCaptureReceipt(id: id, account: context.account, text: text, suppliedText: suppliedText,
         sourceURLs: sourceURLs, channel: channel, createdAt: capturedAt, timezone: timezone, files: originals, voice: voice)
-      try write(receipt, to: temporary.appendingPathComponent("receipt.json"))
+      let stagedManifest = temporary.appendingPathComponent("receipt.json")
+      try write(receipt, to: stagedManifest)
+      // Validate the protected manifest before the atomic publication. A lock
+      // immediately after the move must not turn a durable save into an error.
+      let confirmed = try read(SystemCaptureReceipt.self, at: stagedManifest)
+      guard confirmed.id == id, confirmed.account == context.account, confirmed.files == originals
+        else { throw SystemCaptureError.damaged }
       try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try validate(context)
       try FileManager.default.moveItem(at: temporary, to: destination)
-      let confirmed = try read(SystemCaptureReceipt.self, at: finalManifest)
-      guard confirmed.id == id, confirmed.account == context.account else { throw SystemCaptureError.damaged }
       return confirmed
     }
   }

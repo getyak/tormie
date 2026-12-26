@@ -3015,6 +3015,7 @@ enum InterfaceMessage: CaseIterable {
   case iosTranscriptionUnavailable
   case iosRecordingStays
   case iosSavingRecording
+  case iosRecordingUnlock
   case iosRecordingAttention
   case iosRecordingReady
   case iosRetrySave
@@ -8701,6 +8702,7 @@ enum InterfaceMessage: CaseIterable {
     case .iosTranscriptionUnavailable: return ["Transcription is unavailable. You can still save or share the original audio.","转写不可用。你仍可保存或分享原始音频。","轉寫不可用。你仍可儲存或分享原始音訊。","文字起こしは利用できません。元の音声は保存・共有できます。"]
     case .iosRecordingStays: return ["Your recording stays here until it’s saved. If saving doesn’t finish, you can try again.","录音在保存前会一直保留在这里。如果保存未完成，可以重试。","錄音在儲存前會一直保留在這裡。如果儲存未完成，可以再試一次。","録音は保存されるまでここに残ります。保存が完了しない場合は再試行できます。"]
     case .iosSavingRecording: return ["Saving recording…","正在保存录音…","正在儲存錄音…","録音を保存中…"]
+    case .iosRecordingUnlock: return ["Recording stopped. Unlock to continue.","录音已停止，解锁后继续处理。","錄音已停止，解鎖後繼續處理。","録音は停止しました。ロックを解除すると処理を再開します。"]
     case .iosRecordingAttention: return ["Recording needs your attention","录音需要处理","錄音需要處理","録音の確認が必要です"]
     case .iosRecordingReady: return ["Recording ready","录音已完成","錄音已完成","録音の準備ができました"]
     case .iosRetrySave: return ["Retry save","重试保存","重試儲存","保存を再試行"]
