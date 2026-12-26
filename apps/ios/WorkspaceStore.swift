@@ -565,7 +565,7 @@ private struct SavedVoiceTextKey: Hashable {
     return lastCaptureFailure[id]
   }
   func canRetryCapture(_ capture: QueuedCapture, at now: Date = Date()) -> Bool {
-    guard capture.conflictedTextRevision == nil, !committingCaptures.contains(capture.id),
+    guard capture.conflictedTextRevision == nil, !capture.waitingForLocalRecording, !committingCaptures.contains(capture.id),
       captureDeliveryStages[capture.id] == nil,
       capture.notBefore.map({ $0 <= now }) ?? true else { return false }
     let lane = DeliveryLane.capture(capture)
@@ -585,9 +585,51 @@ private struct SavedVoiceTextKey: Hashable {
     _ = try await chatFiles.bytes(media, owner: owner)
     let file = try await chatFiles.url(media, owner: owner)
     guard !Task.isCancelled, epoch == connectionOwnerEpoch, hasCurrentConversationOwner(owner),
-      pending.contains(where: { $0.id == id && $0.localMedia?.id == media.id })
+      let current = pending.first(where: { $0.id == id }), current.localMedia?.id == media.id,
+      current.localMedia?.sha256 == media.sha256, current.localMedia?.size == media.size
     else { throw CancellationError() }
+    if current.waitingForLocalRecording {
+      await releaseVerifiedRecording(current, owner: owner, epoch: epoch)
+      guard !Task.isCancelled, epoch == connectionOwnerEpoch, hasCurrentConversationOwner(owner),
+        pending.contains(where: { $0.id == id && $0.localMedia?.id == media.id && $0.localMedia?.sha256 == media.sha256 })
+      else { throw CancellationError() }
+    }
     return file
+  }
+
+  private struct RecordingReadFailure: LocalizedError {
+    let mediaID: UUID
+    var errorDescription: String? { ChatMediaError.missing.localizedDescription }
+  }
+
+  // Opening a player or Share sheet can prove that the original has returned.
+  // Do not initiate a request here. The normal sync cycle owns delivery.
+  private func releaseVerifiedRecording(_ item: QueuedCapture, owner: WorkspaceIdentity, epoch: UUID) async {
+    let id = item.id
+    guard item.waitingForLocalRecording, !committingCaptures.contains(id),
+      let index = state?.pending.items.firstIndex(of: item) else { return }
+    committingCaptures.insert(id)
+    previousLocalEdits[id] = item
+    defer {
+      if generation == epoch {
+        committingCaptures.remove(id)
+        previousLocalEdits[id] = nil
+      }
+    }
+    state?.pending.items[index].unreadableRecordingID = nil
+    state?.pending.items[index].syncBlocked = nil
+    do {
+      try await persist()
+      guard generation == epoch, state?.identity == owner else { return }
+      deliveryFailures[id] = nil
+      lastCaptureFailure[id] = nil
+    } catch {
+      guard generation == epoch, state?.identity == owner,
+        let index = state?.pending.items.firstIndex(where: { $0.id == id }) else { return }
+      state?.pending.items[index].unreadableRecordingID = item.unreadableRecordingID
+      state?.pending.items[index].syncBlocked = true
+      self.error = WorkspaceError.storage.localizedDescription
+    }
   }
   func queuedMessageReplyState(_ message: QueuedMessage) -> ReplyIndicatorState? {
     guard message.requestAI else { return nil }
@@ -2564,6 +2606,7 @@ private struct SavedVoiceTextKey: Hashable {
       capture.localMedia = media
       capture.frozenBody = request.recoveredBody ?? capture.frozenBody
       capture.syncBlocked = nil
+      capture.unreadableRecordingID = nil
       state?.pending.enqueue(capture)
       do { try await persist() } catch {
         if stamp == generation { state?.pending.acknowledge(id) }
@@ -2611,6 +2654,7 @@ private struct SavedVoiceTextKey: Hashable {
       guard let current = state?.pending.items.firstIndex(where: { $0.id == id }),
         state?.pending.items[current].syncBlocked == true else { return }
       state?.pending.items[current].syncBlocked = nil
+      state?.pending.items[current].unreadableRecordingID = nil
       try await persist()
     } catch {
       if generation == stamp, state?.identity == owner {
@@ -3421,7 +3465,11 @@ private struct SavedVoiceTextKey: Hashable {
           let needsUpload = capture.asset == nil
           if needsUpload {
             captureDeliveryStages[capture.id] = .uploading
-            let bytes = try await chatFiles.bytes(media, owner: owner)
+            let bytes: Data
+            do { bytes = try await chatFiles.bytes(media, owner: owner) }
+            catch where media.kind == "audio" && !(error is CancellationError) {
+              throw RecordingReadFailure(mediaID: media.id)
+            }
             if media.kind == "image" { try await chatFiles.retainRecordPhoto(media, owner: owner) }
             guard stamp == generation else { return }
             let asset = try await client.upload(data: bytes, filename: media.filename, contentType: media.mime, sha256: media.sha256, id: media.id)
@@ -3591,6 +3639,7 @@ private struct SavedVoiceTextKey: Hashable {
         deliveryFailures[capture.id] = friendly(error)
         if let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) {
           state?.pending.items[index].syncBlocked = true
+          state?.pending.items[index].unreadableRecordingID = (error as? RecordingReadFailure)?.mediaID
           try await persist()
           guard stamp == generation else { return }
         }
@@ -4217,7 +4266,7 @@ private struct SavedVoiceTextKey: Hashable {
     return cocoa.domain == NSCocoaErrorDomain && cocoa.code != NSFileReadNoSuchFileError
   }
   private static func isIndependentCaptureFailure(_ error: Error) -> Bool {
-    if error is ChatMediaError || error is AttachmentDeliveryError { return true }
+    if error is ChatMediaError || error is AttachmentDeliveryError || error is RecordingReadFailure { return true }
     if let error = error as? ServiceRequestError {
       return error.rejectedOriginal || [400, 409, 413, 415, 422].contains(error.status)
     }
@@ -5549,6 +5598,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   func startSync() {
     guard syncTask == nil, !syncPaused, session != nil, state != nil else { return }
+    recheckUnavailableRecordings()
     syncTask = Task { @MainActor [weak self] in
       while !Task.isCancelled {
         do {
@@ -5574,6 +5624,8 @@ private struct SavedVoiceTextKey: Hashable {
   private func stopSyncPolling() {
     syncTask?.cancel()
     syncTask = nil
+    recordingRecheck?.task.cancel()
+    recordingRecheck = nil
     voiceResultRead?.cancel()
     voiceResultRead = nil
     voiceResultReadID = nil
@@ -5694,7 +5746,30 @@ private struct SavedVoiceTextKey: Hashable {
       }
     }
   }
+  @ObservationIgnored private var recordingRecheck: (id: UUID, task: Task<Void, Never>)?
+  private func recheckUnavailableRecordings() {
+    guard !syncPaused, !Task.isCancelled, recordingRecheck == nil, let epoch = connectionOwnerEpoch else { return }
+    let waiting = pending.filter(\.waitingForLocalRecording)
+    guard !waiting.isEmpty else { return }
+    let token = UUID()
+    let task = Task { @MainActor [weak self] in
+      guard let self else { return }
+      defer { if recordingRecheck?.id == token { recordingRecheck = nil } }
+      for item in waiting {
+        guard !Task.isCancelled, !syncPaused, connectionOwnerEpoch == epoch else { return }
+        guard pending.contains(where: { $0.id == item.id && $0.waitingForLocalRecording &&
+          $0.unreadableRecordingID == item.unreadableRecordingID }),
+          (try? await pendingAudioURL(item.id)) != nil else { continue }
+        guard !Task.isCancelled, !syncPaused, connectionOwnerEpoch == epoch else { return }
+        if pending.contains(where: { $0.id == item.id && $0.syncBlocked != true }) {
+          _ = startDelivery(only: .media)
+        }
+      }
+    }
+    recordingRecheck = (token, task)
+  }
   private func resumePendingDelivery() {
+    recheckUnavailableRecordings()
     guard !syncPaused, !Task.isCancelled,
       pending.contains(where: { $0.syncBlocked != true }) ||
       pendingVoiceTranscriptions.contains(where: { $0.blocked != true }) ||

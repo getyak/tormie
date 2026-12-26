@@ -236,7 +236,8 @@ private struct NoteRecordingPlayer: View {
   @State private var readFailure: InterfaceMessage?
   var body: some View {
     let session = store?.connectionOwnerEpoch
-    let usePreview = preview?.matches(session: session, owner: owner, recordID: recordID, asset: asset) == true
+    let usePreview = pending?.waitingForLocalRecording != true &&
+      preview?.matches(session: session, owner: owner, recordID: recordID, asset: asset) == true
     let file = usePreview ? preview?.file : nil
     let key = PendingAudioReadKey(session: session, media: pending?.localMedia?.id, attempt: readAttempt)
     Group {
@@ -449,6 +450,9 @@ struct LiveRecordRow: View {
       }
       .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
         if pendingRecording != nil { audioReadAttempt &+= 1 }
+      }
+      .onChange(of: pendingRecording?.waitingForLocalRecording) { previous, current in
+        if previous != nil, current != nil { audioReadAttempt &+= 1 }
       }
       .onChange(of: record.version) { previous, next in
         // Saving locally and receiving its acknowledgement are the same note.

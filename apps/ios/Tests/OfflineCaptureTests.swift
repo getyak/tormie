@@ -1052,6 +1052,62 @@ extension WorkspaceDisk {
       "N-07 relaunch reuses the exact key and bytes after the original was stored but the receipt was lost")
     timeoutRecovery.pause()
 
+    do {
+      let recovery = WorkspaceCache(root: root.appendingPathComponent("read-again"))
+      let files = ChatMediaStore(root: root.appendingPathComponent("read-again-files"))
+      let first = makeStore("read-again", disk: WorkspaceDisk(cache: recovery), files: files)
+      first.syncing = true
+      let id = UUID(), rejectedID = UUID(), laterID = UUID()
+      let bytes = Data(repeating: 42, count: 400)
+      for (captureID, name) in [(id, "reappeared-first"), (rejectedID, "deny"), (laterID, "reappeared-later")] {
+        let input = root.appendingPathComponent("synthetic-\(name).m4a")
+        try bytes.write(to: input)
+        check(await first.queueMediaCapture(input, owner: owner, mime: "audio/mp4", id: captureID,
+          createdAt: "2026-11-06T00:00:00Z", timezone: "UTC", transcribe: false),
+          "S-08 the saved recording owns a durable local original")
+      }
+      let original = first.pending[0].localMedia!
+      let denied = first.pending[1].localMedia!
+      let file = try await files.url(original, owner: owner)
+      try FileManager.default.removeItem(at: file)
+      first.recordDraft = "Synthetic text while the recording cannot be read"
+      check(await first.saveRecord(), "S-08 a missing recording does not prevent writing")
+      await Task.yield()
+      first.syncing = false
+      await first.flush()
+      check(first.pending.map(\.id) == [id, rejectedID] && first.pending.allSatisfy { $0.syncBlocked == true } &&
+        first.records.contains { $0.id == laterID.uuidString.lowercased() } &&
+        first.records.contains { $0.text == "Synthetic text while the recording cannot be read" },
+        "S-08 another recording and text pass the unreadable original and the server rejection")
+      check(first.deliveryFailures[id]?.contains(file.lastPathComponent) == false &&
+        first.deliveryFailures[id]?.contains(original.id.uuidString.lowercased()) == false,
+        "S-08 the failure summary does not expose a device filename or media identifier")
+      first.pause()
+      let resumed = makeStore("read-again", disk: WorkspaceDisk(cache: recovery), files: files)
+      resumed.state = try await WorkspaceDisk(cache: recovery).load(identity: owner)
+      try Data(repeating: 43, count: bytes.count).write(to: file)
+      check((try? await resumed.pendingAudioURL(id)) == nil && resumed.pending.first?.syncBlocked == true,
+        "S-08 matching size alone never releases a recording")
+      _ = try await resumed.pendingAudioURL(rejectedID)
+      check(resumed.pending.last?.syncBlocked == true,
+        "S-08 opening a playable file never clears a service rejection")
+      try bytes.write(to: file, options: .atomic)
+      let epoch = resumed.connectionOwnerEpoch!
+      resumed.networkPathChanged(available: false, epoch: epoch)
+      resumed.networkPathChanged(available: true, epoch: UUID())
+      check(resumed.pending.first?.syncBlocked == true, "S-08 an obsolete network event cannot repair this owner's queue")
+      resumed.networkPathChanged(available: true, epoch: epoch)
+      resumed.networkPathChanged(available: true, epoch: epoch)
+      check(try await eventually { resumed.pending.map(\.id) == [rejectedID] && !resumed.syncing },
+        "S-08 a reappearing original recovers on reconnect even when the card is offscreen")
+      let uploads = try await control("status")["upload_keys"] as! [String]
+      check(uploads.filter { $0 == original.id.uuidString.lowercased() }.count == 1 &&
+        uploads.filter { $0 == denied.id.uuidString.lowercased() }.count == 1 &&
+        resumed.records.first { $0.id == id.uuidString.lowercased() }?.assets?.first?.sha256 == original.sha256,
+        "S-08 only the restored recording is sent, once, with its saved identity and checksum")
+      resumed.pause()
+    }
+
     let outage = makeStore("outage")
     let outageInput = root.appendingPathComponent("synthetic-outage.m4a")
     try Data("Synthetic unavailable upload".utf8).write(to: outageInput)

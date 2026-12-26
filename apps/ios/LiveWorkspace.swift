@@ -1845,7 +1845,8 @@ struct LiveRecords: View {
 
 private extension WorkspaceStore {
   func pendingStatus(_ capture: QueuedCapture, _ language: InterfaceLanguage) -> String {
-    switch captureWaitReason(capture) {
+    if capture.waitingForLocalRecording { return language.text(.iosOutboxWaitingForFile) }
+    return switch captureWaitReason(capture) {
     case .connection: language.text(.iosOutboxConnection)
     case .dataRestricted: language.text(.iosOutboxDataRestricted)
     case .service: language.text(.iosOutboxService)
@@ -2073,7 +2074,7 @@ struct PendingMediaStatus: View {
             .accessibilityIdentifier("pending-capture-retry")
         }
       }
-      if capture.syncBlocked == true, let failure = store.deliveryFailures[capture.id] {
+      if capture.syncBlocked == true, !capture.waitingForLocalRecording, let failure = store.deliveryFailures[capture.id] {
         Text(language.workspaceMessageText(failure)).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
       }
       if expanded {
@@ -2099,7 +2100,7 @@ struct PendingMediaStatus: View {
             Label(language.text(.iosRecShare), systemImage: "square.and.arrow.up")
               .font(.footnote).foregroundStyle(liveGreen).frame(minHeight: 44)
           }.buttonStyle(.borderless).accessibilityIdentifier("pending-share-original")
-        } else if unavailable {
+        } else if unavailable && !capture.hasPendingVoicePlayer {
           Text(language.text(.iosOutboxUnavailable))
         }
       }

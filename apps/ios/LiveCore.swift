@@ -373,6 +373,15 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   // A confirmed item validation failure needs an explicit retry. Global
   // connectivity and storage errors never set this durable per-item flag.
   var syncBlocked: Bool? = nil
+  // Only the exact local recording that failed its pre-upload read can
+  // reopen automatically. Old and server-rejected items stay manual.
+  var unreadableRecordingID: UUID? = nil
+  var waitingForLocalRecording: Bool {
+    guard syncBlocked == true, let media = localMedia, media.kind == "audio",
+      media.id == unreadableRecordingID, media.asset == nil, asset == nil,
+      acknowledgedOriginal == nil, conflictedTextRevision == nil, originalUnavailable != true else { return false }
+    return true
+  }
   // Permission belongs to this capture, never the default at delivery time.
   // Older queues and recovered originals without a choice remain opt-out.
   var askFeedback: Bool? = nil

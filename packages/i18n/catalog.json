@@ -4320,6 +4320,7 @@
   "ios.outboxTranscribe": ["Transcription requested for this recording.", "已为这条录音选择转写。", "已為這段錄音選擇轉寫。", "この録音は文字起こしを希望しています。"],
   "ios.outboxOriginal": ["No automatic transcription for this recording.", "这条录音不会自动转写。", "這段錄音不會自動轉寫。", "この録音は自動で文字起こしされません。"],
   "ios.outboxLastAttempt": ["Last attempt · {time}", "上次尝试 · {time}", "上次嘗試 · {time}", "前回の試行 · {time}"],
+  "ios.outboxWaitingForFile": ["Sync paused until the recording is available", "原录音恢复后继续同步", "原錄音恢復後繼續同步", "録音が利用可能になると同期を再開します"],
   "ios.outboxUnavailable": ["The local audio can’t be opened right now.", "暂时无法打开本机录音。", "暫時無法開啟本機錄音。", "今はこの端末の録音を開けません。"],
   "ios.outboxOpenAudio": ["Try opening again", "重新打开录音", "重新打開錄音", "もう一度開く"],
   "ios.outboxAudioLocked": ["Unlock this iPhone to listen.", "解锁 iPhone 后即可收听。", "解鎖 iPhone 後即可收聽。", "iPhone のロックを解除すると再生できます。"],

@@ -296,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
             if 'outage' in self.headers.get('X-Filename', ''):
                 return self.reply(503, {'error': {'message': 'Synthetic service outage.'}})
             name = self.headers.get('X-Filename', '')
-            if name.startswith('synthetic-timeout-'):
+            if name.startswith(('synthetic-timeout-', 'synthetic-reappeared-')):
                 key = self.headers.get('Idempotency-Key', '').lower()
                 digest = hashlib.sha256(raw).hexdigest()
                 if not key or digest != self.headers.get('X-Content-SHA256'):

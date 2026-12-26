@@ -1427,6 +1427,11 @@ import XCTest
       details.tap()
       XCTAssertTrue(card.staticTexts["pending-transcription-intent"].firstMatch.waitForExistence(timeout: 4))
       XCTAssertFalse(share.exists, "Missing files cannot be shared")
+      let paused = NSPredicate(format: "label CONTAINS %@", "Sync paused until the recording is available")
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: paused, object: details)], timeout: 8), .completed)
+      XCTAssertFalse(card.buttons["pending-capture-retry"].exists)
+      XCTAssertFalse(card.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", file.lastPathComponent)).firstMatch.exists)
+      XCTAssertFalse(card.staticTexts["The local audio can’t be opened right now."].exists)
       if !automatic { snapshot("pending-recording-file-unavailable") }
       let before = try await sharedVoiceStatus()
       if automatic { XCUIDevice.shared.press(.home) }
@@ -1434,6 +1439,7 @@ import XCTest
       if automatic { app.activate() } else { reopen.tap() }
       XCTAssertTrue(reopen.waitForNonExistence(timeout: 5))
       XCTAssertTrue(share.waitForExistence(timeout: 6))
+      XCTAssertFalse(details.label.contains("needs attention") || details.label.contains("Sync paused"))
       assertOfflineVoicePlayback(in: card)
       XCTAssertTrue(try Data(contentsOf: file) == original)
       let after = try await sharedVoiceStatus()
@@ -1443,6 +1449,14 @@ import XCTest
           "Opening a local recording must not request a network retry")
       } else { snapshot("pending-recording-recovered-on-return") }
     }
+    control("capture-gate", ["offline": false])
+    let synced = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(synced.waitForExistence(timeout: 25))
+    XCTAssertTrue(synced.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 30))
+    let counts = try await sharedVoiceStatus()
+    XCTAssertEqual(counts["provider"] as? Int, providerBefore + 1)
+    try await assertSyncedVoiceBytes(recordID: id, fixtureName: "SYNTHETIC-offline-original-445.m4a", expectTranscription: true)
+    snapshot("pending-recording-restored-and-synced")
   }
 
   private func verifyFreshOfflineVoiceCapture() async throws {
