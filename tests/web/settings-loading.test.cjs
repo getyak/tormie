@@ -58,7 +58,13 @@ for(const engine of [chromium,webkit]){
   const page=await fixture(t,engine);await page.evaluate(()=>settings.open({section:'privacy'}));await page.getByRole('switch',{name:'Allow AI processing',exact:true}).check();await page.evaluate(()=>settings.open({section:'account'}));await page.locator('.as-profile').waitFor();await page.evaluate(()=>settings.open({section:'privacy'}));assert.equal(await page.getByRole('switch',{name:'Allow AI processing',exact:true}).isChecked(),true);
  });
  test(engine.name()+': explicit navigation leaves a typed developer name',async t=>{
-  const page=await fixture(t,engine);await page.evaluate(async()=>{values.config.capabilities={cli_knowledge_read:true};await settings.open({section:'developer'});});await page.locator('#as-developer-name').fill('Synthetic unsent terminal');await page.evaluate(()=>settings.open({section:'security'}));await page.getByRole('button',{name:'Change password',exact:true}).waitFor();
+  const page=await fixture(t,engine);
+  await page.evaluate(async()=>{values.config.capabilities={cli_knowledge_read:true};await settings.open({section:'developer'});});
+  await page.locator('[data-developer-create-open]').click();
+  await page.locator('[data-developer-create-dialog] #as-developer-name').fill('Synthetic unsent terminal');
+  await page.evaluate(()=>settings.open({section:'security'}));
+  await page.getByRole('button',{name:'Change password',exact:true}).waitFor();
+  assert.equal(await page.locator('[data-developer-create-dialog][open]').count(),0);
  });
 
  test(engine.name()+': account, origin, workspace and sign-out boundaries retire pending Privacy',async t=>{
