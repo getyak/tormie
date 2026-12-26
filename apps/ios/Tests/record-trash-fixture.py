@@ -295,18 +295,18 @@ class Handler(BaseHTTPRequestHandler):
                 history.append(dict(current,version=3,text='Other device',updated_at='2026-11-10T15:03:20.000Z'))
                 return self.failure(409,'version_conflict')
             version = current['version'] + 1
-            restored = dict(current,version=version,updated_at='2026-11-10T15:0%d:00.000Z' % version,meta=dict(current['meta']))
+            restored_snapshot = dict(current,version=version,updated_at='2026-11-10T15:0%d:00.000Z' % version,meta=dict(current['meta']))
             marker = dict(from_version=1,to_version=version)
             if layer == 'transcript':
                 marker['original_asset_id'] = voice_id
-                restored['meta']['transcript'] = source['meta']['transcript']
-            else: restored['text'] = source['text']
-            restored['meta'][layer+'_restoration'] = marker
+                restored_snapshot['meta']['transcript'] = source['meta']['transcript']
+            else: restored_snapshot['text'] = source['text']
+            restored_snapshot['meta'][layer+'_restoration'] = marker
             if record_id == 'synthetic-history-forged':
                 marker['from_version'] = 0
-                return self.answer(200,dict(record=restored))
-            history.append(restored)
-            response = dict(record=restored)
+                return self.answer(200,dict(record=restored_snapshot))
+            history.append(restored_snapshot)
+            response = dict(record=restored_snapshot)
             word_receipts[key] = body,response
             if record_id == 'synthetic-history-lost' and version == 3: return self.failure(503,'lost_receipt')
             return self.answer(200,response)
