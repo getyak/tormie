@@ -1253,6 +1253,17 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var captureDeliveryTask: Task<Void, Never>?
   @ObservationIgnored private var deliveryPass: DeliveryPass?
   @ObservationIgnored private var syncPaused = false
+  // A single foreground recording may finish during the time granted by
+  // iOS. The durable queue remains the only owner of bytes and request IDs.
+  private struct RecordingWindow {
+    let id = UUID()
+    let epoch: UUID
+    let capture: UUID
+    let media: UUID
+    let release: @MainActor () -> Void
+  }
+  @ObservationIgnored private var recordingWindow: RecordingWindow?
+  @ObservationIgnored private var recordingExpiry: Task<Void, Never>?
   @ObservationIgnored private var pollTasks: [String: Task<Void, Never>] = [:]
   private(set) var searchHistory = RecordSearchHistory()
   var searchDeletedRecordIDs: Set<String> { recordTrashTombstones }
@@ -2338,6 +2349,7 @@ private struct SavedVoiceTextKey: Hashable {
   /// Call after capturing immutable draft checkpoints. Revoke local authority
   /// and retire request state in one actor turn before touching disk or network.
   private func retireWorkspace(openingAnotherSession: Bool) -> UUID {
+    endRecordingWindow()
     expediteEditorWrites()
     openEditors.removeAll()
     generation = UUID()
@@ -3266,6 +3278,11 @@ private struct SavedVoiceTextKey: Hashable {
       do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }
       guard let self, self.generation == stamp, !Task.isCancelled else { return }
       self.captureDeliveryTask = nil
+      if self.syncPaused, self.recordingWindow != nil {
+        self.continueBackgroundRecording()
+        self.scheduleCaptureDelivery()
+        return
+      }
       if self.syncPaused && !undo.contains(deadline) { return }
       await self.flush()
     }
@@ -3819,13 +3836,13 @@ private struct SavedVoiceTextKey: Hashable {
     await DeliveryPass.wait(for: startDelivery())
   }
 
-  private func startDelivery(only requested: DeliveryLane? = nil) -> [DeliveryPass.Work] {
+  private func startDelivery(only requested: DeliveryLane? = nil, window: RecordingWindow? = nil) -> [DeliveryPass.Work] {
     guard let client, let owner = state?.identity, hasCurrentConversationOwner(owner),
       !Task.isCancelled, !syncing || deliveryPass != nil else { return [] }
     let stamp = generation
     if deliveryPass == nil { deliveryPass = DeliveryPass(); syncing = true }
     if let requested {
-      let started = startLanes([requested], client: client, owner: owner, generation: stamp)
+      let started = startLanes([requested], client: client, owner: owner, generation: stamp, window: window)
       finishPassIfIdle()
       return started
     }
@@ -3854,9 +3871,9 @@ private struct SavedVoiceTextKey: Hashable {
   }
 
   private func startLanes(_ lanes: [DeliveryLane], client: ServiceClient, owner: WorkspaceIdentity,
-    generation stamp: UUID) -> [DeliveryPass.Work] {
+    generation stamp: UUID, window: RecordingWindow? = nil) -> [DeliveryPass.Work] {
     deliveryPass?.start(lanes) { [self] lane, released in
-      await drainLane(lane, client: client, owner: owner, generation: stamp, released: &released)
+      await drainLane(lane, client: client, owner: owner, generation: stamp, released: &released, window: window)
     } onIdle: { [self] in
       if generation == stamp { finishPassIfIdle() }
     } ?? []
@@ -3867,7 +3884,7 @@ private struct SavedVoiceTextKey: Hashable {
     let path: UUID
   }
   private func drainLane(_ lane: DeliveryLane, client: ServiceClient, owner: WorkspaceIdentity,
-    generation stamp: UUID, released: inout [DeliveryPass.Work]) async {
+    generation stamp: UUID, released: inout [DeliveryPass.Work], window: RecordingWindow?) async {
     var usedRecovery: UUID?
     while generation == stamp, hasCurrentConversationOwner(owner), deliveryPass?.stopped == false, !Task.isCancelled {
       var attempt: DeliveryAttempt?
@@ -3876,7 +3893,8 @@ private struct SavedVoiceTextKey: Hashable {
         case .primary, .conversation:
           await flushChatRoute(lane, client: client, owner: owner, generation: stamp)
         case .voice:
-          try await flushVoiceAdmissions(client: client, generation: stamp, attempt: &attempt)
+          try await flushVoiceAdmissions(client: client, generation: stamp, attempt: &attempt, window: window)
+          if window != nil && syncPaused { return }
           guard stamp == generation, !Task.isCancelled else { return }
           let wasDrained = recoveryHead(.voice) == nil
           await flushVoiceFeedback(client: client, generation: stamp)
@@ -3885,14 +3903,15 @@ private struct SavedVoiceTextKey: Hashable {
         case .feedback:
           await flushRecordFeedback(client: client, generation: stamp)
         case .text, .media:
-          try await flushCaptures(lane, client: client, owner: owner, generation: stamp, released: &released, attempt: &attempt)
+          try await flushCaptures(lane, client: client, owner: owner, generation: stamp, released: &released, attempt: &attempt, window: window)
         }
         return
       } catch {
         guard stamp == generation, !Task.isCancelled, !(error is CancellationError) else { return }
         // A path can recover while the old request is still holding its lane.
         // Consume at most one such wake-up, only for the same failed receipt.
-        if let attempt, attempt.path != pathRecovery, usedRecovery != pathRecovery, !syncPaused,
+        if let attempt, attempt.path != pathRecovery, usedRecovery != pathRecovery,
+          !syncPaused || (window != nil && recordingWindow?.id == window?.id),
           availableNetworkPath == true, attempt.id == recoveryHead(lane), Self.canResumeAfterReconnect(error) {
           usedRecovery = pathRecovery
           continue
@@ -3935,9 +3954,12 @@ private struct SavedVoiceTextKey: Hashable {
   }
 
   private func flushCaptures(_ lane: DeliveryLane, client: ServiceClient, owner: WorkspaceIdentity,
-    generation stamp: UUID, released: inout [DeliveryPass.Work], attempt: inout DeliveryAttempt?) async throws {
+    generation stamp: UUID, released: inout [DeliveryPass.Work], attempt: inout DeliveryAttempt?, window: RecordingWindow?) async throws {
     while stamp == generation, hasCurrentConversationOwner(owner), deliveryPass?.stopped == false,
       !Task.isCancelled, var capture = nextCapture(lane) {
+      if let window, syncPaused {
+        guard window.id == recordingWindow?.id, capture.id == window.capture, capture.localMedia?.id == window.media else { return }
+      }
       if committingCaptures.contains(capture.id) { break }
       if let deadline = capture.notBefore, Date() < deadline { break }
       if let deadline = capture.retryAfter, Date() < deadline { break }
@@ -4137,10 +4159,16 @@ private struct SavedVoiceTextKey: Hashable {
         deliveryPass?.awaitingReceipt.remove(capture.id)
         lastCaptureAttempt[id] = nil
         lastCaptureFailure[id] = nil
-        var ready = readyChatRoutes()
-        if sharedVoiceAdmission { ready.append(.voice) }
-        if tracksReply { ready.append(.feedback) }
-        released += startLanes(ready, client: client, owner: owner, generation: stamp)
+        if let window, syncPaused {
+          if sharedVoiceAdmission, window.id == recordingWindow?.id, nextVoiceAdmission?.id == window.media {
+            released += startLanes([.voice], client: client, owner: owner, generation: stamp, window: window)
+          }
+        } else {
+          var ready = readyChatRoutes()
+          if sharedVoiceAdmission { ready.append(.voice) }
+          if tracksReply { ready.append(.feedback) }
+          released += startLanes(ready, client: client, owner: owner, generation: stamp)
+        }
         deliveryFailures[capture.id] = nil
         if !capture.revisionMedia.isEmpty {
           await releaseUnreferencedCopies(capture.revisionMedia, owner: owner)
@@ -5114,8 +5142,9 @@ private struct SavedVoiceTextKey: Hashable {
       throw error
     }
   }
-  private func flushVoiceAdmissions(client: ServiceClient, generation stamp: UUID, attempt: inout DeliveryAttempt?) async throws {
+  private func flushVoiceAdmissions(client: ServiceClient, generation stamp: UUID, attempt: inout DeliveryAttempt?, window: RecordingWindow?) async throws {
     guard let owner = state?.identity, let first = nextVoiceAdmission else { return }
+    if let window, syncPaused, window.id != recordingWindow?.id || first.id != window.media { return }
     attempt = DeliveryAttempt(id: first.id, path: pathRecovery)
     try await refreshSharedVoiceCapability(client, owner: owner, stamp: stamp)
     guard generation == stamp, state?.identity == owner else { throw CancellationError() }
@@ -5127,6 +5156,7 @@ private struct SavedVoiceTextKey: Hashable {
       throw WorkspaceError.server("Audio saved. Its shared transcription request is waiting for the service.")
     }
     while let obligation = nextVoiceAdmission {
+      if let window, syncPaused, window.id != recordingWindow?.id || obligation.id != window.media { return }
       guard generation == stamp, state?.identity == owner, !Task.isCancelled,
         deliveryPass?.stopped != true else { throw CancellationError() }
       if let deadline = obligation.retryAfter, deadline > Date() { return }
@@ -6780,12 +6810,61 @@ private struct SavedVoiceTextKey: Hashable {
       }
     }
   }
+  // Reserve a short opportunity while the scene is still leaving the
+  // foreground. Never skip a queued photo, a held draft or service backoff.
+  func beginRecordingWindow(release: @escaping @MainActor () -> Void) -> UUID? {
+    guard recordingWindow == nil, !syncPaused, let epoch = connectionOwnerEpoch,
+      let owner = identity, hasCurrentConversationOwner(owner),
+      let first = pending.first(where: { !$0.isHeldVoiceDraft && $0.syncBlocked != true &&
+        DeliveryLane.capture($0) == .media }),
+      let audio = first.localMedia, audio.owner == owner, audio.kind == "audio",
+      first.acknowledgedOriginal == nil, first.originalUnavailable != true,
+      first.retryAfter.map({ $0 <= Date() }) ?? true else { return nil }
+    let window = RecordingWindow(epoch: epoch, capture: first.id, media: audio.id, release: release)
+    recordingWindow = window
+    let id = window.id
+    recordingExpiry = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(20)) } catch { return }
+      self?.endRecordingWindow(id)
+    }
+    return id
+  }
+  func endRecordingWindow(_ id: UUID? = nil) {
+    guard let window = recordingWindow, id == nil || id == window.id else { return }
+    recordingWindow = nil
+    recordingExpiry?.cancel()
+    recordingExpiry = nil
+    window.release()
+  }
+  private func continueBackgroundRecording() {
+    guard syncPaused, let window = recordingWindow, connectionOwnerEpoch == window.epoch,
+      !networkPathOffline, !Task.isCancelled else { return }
+    guard let capture = pending.first(where: { $0.id == window.capture }),
+      capture.localMedia?.id == window.media, !capture.isHeldVoiceDraft, capture.syncBlocked != true else {
+      if !pendingVoiceTranscriptions.contains(where: { $0.id == window.media }) { endRecordingWindow(window.id) }
+      return
+    }
+    guard nextCapture(.media)?.id == capture.id, !committingCaptures.contains(capture.id),
+      capture.notBefore.map({ $0 <= Date() }) ?? true,
+      capture.retryAfter.map({ $0 <= Date() }) ?? true else { return }
+    deliveryPass?.reconnect(.media, head: window.capture)
+    let work = startDelivery(only: .media, window: window)
+    guard !work.isEmpty else { return }
+    Task { [weak self] in
+      // Observe completion without cancelling an upload that the foreground
+      // may already have joined. It owns its checkpoint and retry identity.
+      for task in work { await task.value }
+      guard let self, !self.networkPathOffline else { return }
+      self.endRecordingWindow(window.id)
+    }
+  }
   func pause() {
     expediteEditorWrites()
     checkpointWritingDraft()
     scheduleChatDraftSave(immediate: true)
     syncPaused = true
     stopSyncPolling()
+    continueBackgroundRecording()
   }
   private func stopSyncPolling() {
     syncTask?.cancel()
@@ -6799,6 +6878,7 @@ private struct SavedVoiceTextKey: Hashable {
     nextVoiceRead.removeAll()
   }
   func resume() async {
+    endRecordingWindow()
     syncPaused = false
     resumePendingDelivery()
     refreshActiveVoiceResults(reconnected: true)
@@ -6810,6 +6890,7 @@ private struct SavedVoiceTextKey: Hashable {
     availableNetworkPath = available
     if restored {
       pathRecovery = UUID()
+      if syncPaused { continueBackgroundRecording(); return }
       resumePendingDelivery()
       refreshActiveVoiceResults(reconnected: true)
     }

@@ -218,6 +218,29 @@ struct WorkspaceStateView: View {
   }
 }
 
+// UIKit may refuse the extension or expire it at any point. The recording
+// was saved before this request. Foreground recovery does not need a grant.
+@MainActor private final class RecordingBackgroundTime {
+  private var task = UIBackgroundTaskIdentifier.invalid
+
+  static func request(for store: WorkspaceStore) {
+    guard UIApplication.shared.isProtectedDataAvailable else { return }
+    let time = RecordingBackgroundTime()
+    guard let id = store.beginRecordingWindow(release: { time.finish() }) else { return }
+    time.task = UIApplication.shared.beginBackgroundTask(withName: "Finish saved recording") { [weak store] in
+      Task { @MainActor in store?.endRecordingWindow(id) }
+    }
+    if time.task == .invalid { store.endRecordingWindow(id) }
+  }
+
+  private func finish() {
+    guard task != .invalid else { return }
+    let current = task
+    task = .invalid
+    UIApplication.shared.endBackgroundTask(current)
+  }
+}
+
 struct LiveWorkspace: View {
   @State private var resumeID: UUID?
   @State private var store = WorkspaceStore(additionalStores: { owner in
@@ -305,9 +328,13 @@ struct LiveWorkspace: View {
       if phase == .active { resumeIfReady() }
       else if store.session != nil { Task { await SystemCaptureBridge.shared.resume(store) } }
     }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+      store.endRecordingWindow()
+    }
     .onChange(of: phase) { _, next in
-      if next == .active { resumeIfReady(); return }
+      if next == .active { store.endRecordingWindow(); resumeIfReady(); return }
       resumeID = nil
+      if next == .inactive { RecordingBackgroundTime.request(for: store) }
       if next == .background {
         AgentUpdates.shared.background()
         store.pause()

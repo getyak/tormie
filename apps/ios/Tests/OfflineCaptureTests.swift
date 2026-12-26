@@ -25,6 +25,83 @@ extension WorkspaceDisk {
 }
 
 @main @MainActor struct OfflineCaptureTests {
+  private static func checkBackgroundRecording(root: URL, owner: WorkspaceIdentity,
+    session: ServiceSession, check: (Bool, String) -> Void) async throws {
+    let files = ChatMediaStore(root: root.appendingPathComponent("background-originals"))
+    let stamp = "2026-12-26T19:20:00Z"
+    let url = root.appendingPathComponent("synthetic-background.m4a")
+    try Data(repeating: 26, count: 1024).write(to: url)
+    var media = try await files.stage(url, owner: owner, mime: "audio/mp4", createdAt: stamp, timezone: "UTC")
+    media.transcribeOnSend = false
+    let note = QueuedCapture(text: "Synthetic background caption", createdAt: stamp, kind: "audio",
+      localMedia: media, askFeedback: false)
+    let other = try await files.stage(url, owner: owner, mime: "audio/mp4", createdAt: stamp, timezone: "UTC")
+    let second = QueuedCapture(text: "Synthetic other audio", createdAt: stamp, kind: "audio", localMedia: other)
+    let writing = QueuedCapture(text: "Synthetic independent note", createdAt: stamp)
+    @MainActor func fixture(_ name: String, _ rows: [QueuedCapture]) throws -> WorkspaceStore {
+      let cache = WorkspaceCache(root: root.appendingPathComponent("background-" + name))
+      let state = CachedWorkspace(identity: owner, pending: CaptureOutbox(items: rows))
+      try cache.save(state)
+      let store = WorkspaceStore(cache: WorkspaceDisk(cache: cache), chatFiles: files)
+      store.serverAddress = owner.origin
+      store.session = session
+      store.aiAfterCapture = false
+      store.state = state
+      store.networkPathChanged(available: false, epoch: store.writingSessionID)
+      return store
+    }
+    var released = 0
+    var held = note
+    held.heldVoiceDraft = true
+    held.syncBlocked = true
+    var backoff = note
+    backoff.retryAfter = Date().addingTimeInterval(120)
+    for (index, row) in [held, backoff, writing].enumerated() {
+      let phone = try fixture("excluded-\(index)", [row])
+      check(phone.beginRecordingWindow(release: { released += 1 }) == nil,
+        "V-08 held recordings, service delays and unrelated writing never start background delivery")
+    }
+    let expired = try fixture("expired", [note])
+    guard let first = expired.beginRecordingWindow(release: { released += 1 }) else { throw WorkspaceError.invalidResponse }
+    expired.pause()
+    expired.endRecordingWindow(first)
+    expired.endRecordingWindow(first)
+    expired.networkPathChanged(available: true, epoch: expired.writingSessionID)
+    check(released == 1 && !expired.syncing && expired.pending == [note],
+      "V-08 OS expiry releases the grant once and keeps the original")
+    let saved = try await expired.pendingAudioURL(note.id)
+    check(try Data(contentsOf: saved) == Data(contentsOf: url), "V-08 expiration never deletes the audio")
+    let phone = try fixture("maps", [note, writing, second])
+    let epoch = phone.writingSessionID
+    let id = phone.beginRecordingWindow { released += 1 }
+    check(id != nil && phone.beginRecordingWindow(release: { released += 1 }) == nil,
+      "V-08 repeated deactivation grants only one window")
+    phone.pause()
+    phone.endRecordingWindow(first)
+    phone.networkPathChanged(available: true, epoch: UUID())
+    check(!phone.syncing && phone.pending.count == 3 && released == 1, "V-08 another account cannot wake the queue")
+    phone.networkPathChanged(available: true, epoch: epoch)
+    phone.networkPathChanged(available: true, epoch: epoch)
+    for _ in 0..<300 where phone.syncing || released < 2 { try await Task.sleep(for: .milliseconds(20)) }
+    check(released == 2 && phone.records.map(\.id) == [note.recordID] && phone.pending == [writing, second],
+      "V-08 a restored path only advances the saved recording, leaving other work for foreground")
+    check(phone.records.first?.text == note.text && phone.state?.pendingTranscriptions?.isEmpty != false,
+      "V-08 upload never implies a new request for speech")
+    await phone.resume()
+    for _ in 0..<300 where phone.syncing { try await Task.sleep(for: .milliseconds(20)) }
+    check(phone.pending.isEmpty && phone.records.filter { $0.id == note.recordID }.count == 1,
+      "V-08 return to Notes completes pending work without another copy or a manual refresh")
+    phone.pause()
+    var delayed = note
+    delayed.notBefore = Date().addingTimeInterval(60)
+    let undo = try fixture("undo", [delayed])
+    let undoID = undo.beginRecordingWindow { released += 1 }
+    undo.pause()
+    undo.networkPathChanged(available: true, epoch: undo.writingSessionID)
+    check(undoID != nil && !undo.syncing && undo.pending == [delayed], "V-08 reconnect respects the undo window")
+    undo.endRecordingWindow()
+    check(released == 3, "V-08 the protected-data boundary can retire a waiting recording")
+  }
   // Keep the corruption harness separate from the live delivery scenarios.
   private static func checkDamagedQueue(root: URL, owner: WorkspaceIdentity, session: ServiceSession,
     check: (Bool, String) -> Void) async throws {
@@ -2697,6 +2774,8 @@ extension WorkspaceDisk {
       writer.pause()
     }
     try await checkDeliveryLimits()
+    try await checkBackgroundRecording(root: root, owner: owner,
+      session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)
     try await checkDamagedQueue(root: root, owner: owner,
       session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)
     try await checkLongQueue(root: root, owner: owner,
