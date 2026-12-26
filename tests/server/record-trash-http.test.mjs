@@ -142,6 +142,31 @@ test('M-05 a caption after recognition preserves the original transcript even wh
   }
 });
 
+test('M-05 a caption cannot cross an unobserved restore even when the client omits its timestamp', async t => {
+  const {store,user,send,setTime} = await fixture(t);
+  const audio = store.createAsset(user.id, {filename:'original.wav',mimeType:'audio/wav',bytes:Buffer.from('Synthetic audio')});
+  const transcript = {provider:'doubao',original_asset_id:audio.id,derived:true,text:'Synthetic speech',edited:false};
+  const original = store.createRecord(user.id, {text:transcript.text,kind:'audio',assets:[audio],
+    meta:{source:'ios',text_layer:'derived_transcript',transcript}}, 'original');
+  const path = '/records/' + original.id;
+  const body = {expected_version:1,audio_caption:{asset_id:audio.id,text:'Written separately'}};
+  const removed = await (await send(path,{method:'DELETE',body:{expected_version:1}})).json();
+  setTime(Date.parse(removed.deleted_at) + 2000);
+  const restored = (await (await send(path+'/restore',{method:'POST',receipt:'undo',
+    body:{expected_deleted_at:removed.deleted_at}})).json()).record;
+  assert.equal(restored.version,1);
+  for (const stamp of [undefined,original.updated_at]) {
+    const response = await send(path,{method:'PATCH',receipt:stamp ? 'old' : 'unstamped',
+      body:{...body,expected_updated_at:stamp}});
+    assert.equal(response.status,409);
+    assert.equal((await response.json()).error.code,'version_conflict');
+  }
+  assert.equal(store.getCurrentRecord(user.id,original.id).text,transcript.text);
+  const reviewed = await send(path,{method:'PATCH',receipt:'reviewed',body:{...body,expected_updated_at:restored.updated_at}});
+  assert.equal(reviewed.status,200);
+  assert.deepEqual((await reviewed.json()).record.meta.transcript,transcript);
+});
+
 test('C-06 a queued PATCH cannot overwrite an unobserved Undo at the same version', async t => {
   const { store, user, send, setTime } = await fixture(t);
   const original = store.createRecord(user.id, { text: 'Synthetic original' }, 'create');

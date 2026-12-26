@@ -324,7 +324,9 @@ observed `expected_updated_at`, and `audio_caption` containing `asset_id`
 and `text`. Both record read and write access are required. The exact
 single source must still match. The response keeps the spoken words and
 their provenance in `meta.transcript`, with the caption in the original
-text layer. An outdated basis returns a conflict. Do not fall back to
+text layer. An outdated basis returns a conflict. After a restore the
+current timestamp is mandatory, even when the version has stayed the same.
+Do not fall back to
 editing transcript text on servers without this capability.
 
 On `POST /records` and `POST /library/captures`, clients saving imports or
