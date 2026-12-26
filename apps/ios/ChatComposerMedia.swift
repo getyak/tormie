@@ -93,7 +93,12 @@ struct ChatLocalImage: View {
   var seeking = false
   private var resumeAfterSeek = false
   private var needsRewind = false
+  private static let focus = VoicePlaybackFocus()
   private let playbackID = UUID()
+  private func claimOutput() {
+    Self.focus.claim(playbackID) { [weak self] in self?.stop() }
+    NotificationCenter.default.post(name: .tormiePauseChatAudio, object: playbackID)
+  }
   private var requestID = UUID()
   private var seekID = UUID()
   private var task: Task<Void, Never>?
@@ -120,6 +125,7 @@ struct ChatLocalImage: View {
     return false
   }
   func stop() {
+    Self.focus.release(playbackID)
     requestID = UUID(); seekID = UUID(); task?.cancel(); task = nil
     player?.pause(); playing = false; advancing = false; loading = false; resumeAfterSeek = false; seeking = false
   }
@@ -143,6 +149,7 @@ struct ChatLocalImage: View {
   func toggle(localURL: URL?, client: ServiceClient?, asset: ServiceAsset?, owner: WorkspaceIdentity?, streaming: Bool = false) {
     if loading || intendsPlayback { stop(); return }
     guard canStartPlayback() else { return }
+    claimOutput()
     if let player {
       if needsRewind || (duration > 0 && position >= duration) {
         beginSeek(); resumeAfterSeek = true; seek(to: 0)
@@ -150,7 +157,6 @@ struct ChatLocalImage: View {
       return
     }
     guard !loading else { return }
-    NotificationCenter.default.post(name: .tormiePauseChatAudio, object: playbackID)
     let request = UUID(); requestID = request
     loading = true; error = nil
     task = Task {
@@ -235,7 +241,7 @@ struct ChatLocalImage: View {
   func seekAndPlay(to seconds: Double, localURL: URL?, client: ServiceClient?, asset: ServiceAsset?, owner: WorkspaceIdentity?, streaming: Bool) {
     guard duration > 0, seconds.isFinite, canStartPlayback() else { return }
     position = min(duration, max(0, seconds))
-    if player != nil { beginSeek(); resumeAfterSeek = true; seek(to: position) }
+    if player != nil { claimOutput(); beginSeek(); resumeAfterSeek = true; seek(to: position) }
     else if !loading { toggle(localURL: localURL, client: client, asset: asset, owner: owner, streaming: streaming) }
   }
   func seek(to seconds: Double) {
@@ -261,11 +267,13 @@ struct ChatLocalImage: View {
       release(); error = language.text(.iosAttAudioPlayFailed)
     }
   }
-  func isOtherPlayer(_ notice: Notification) -> Bool { notice.object as? UUID != playbackID }
+  func isOtherPlayer(_ notice: Notification) -> Bool {
+    guard let id = notice.object as? UUID else { return true }
+    return id != playbackID && Self.focus.owns(id)
+  }
   private func play(_ player: AVPlayer) {
-    guard canStartPlayback() else { return }
+    guard Self.focus.owns(playbackID), canStartPlayback() else { return }
     do {
-      NotificationCenter.default.post(name: .tormiePauseChatAudio, object: playbackID)
       try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
       try AVAudioSession.sharedInstance().setActive(true)
       player.defaultRate = speed
