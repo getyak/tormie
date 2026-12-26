@@ -4429,9 +4429,8 @@ import XCTest
     let fallback = app.buttons["chat-voice-fallback"]
     XCTAssertTrue(fallback.isHittable)
     fallback.tap()
-    if app.buttons["Attach original recording"].waitForExistence(timeout: 1) {
-      app.buttons["Start recording"].tap()
-    }
+    XCTAssertTrue(app.buttons["Start recording"].waitForExistence(timeout: 5))
+    app.buttons["Start recording"].tap()
     XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
     app.buttons["capture-voice-cancel"].tap()
@@ -4650,6 +4649,43 @@ import XCTest
     XCTAssertEqual(state["phase"] as? String, "ready", "System presentation preserves recoverable original phase")
     XCTAssertEqual(state["bytesRetained"] as? Bool, true, "Original bytes remain after presentation stops the microphone")
   }
+  func testChatVoiceRecoveryManualChoiceWhenOnlyNotesHasAudio() async throws {
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, offlineRecorder: true)
+    let record = app.buttons["capture-direct-voice"]
+    XCTAssertTrue(record.waitForExistence(timeout: 8))
+    record.tap()
+    let finish = app.buttons["capture-voice-finish"]
+    let ready = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: ready, object: finish)], timeout: 8)
+    let event = try XCTUnwrap(sharedVoiceEvents().last { $0["event"] as? String == "offline-voice-started" })
+    let noteID = try XCTUnwrap(event["id"] as? String)
+    finish.tap()
+    XCTAssertTrue(app.buttons["voice-review-save"].waitForExistence(timeout: 8))
+    app.terminate()
+    launch(composerVoice: true, requireFirstFixture: false)
+    conversation()
+    let before = try await referenceStatus()
+    openChatAttachments()
+    let saved = app.buttons["chat-saved-recording"]
+    XCTAssertTrue(saved.waitForExistence(timeout: 6))
+    saved.tap()
+    let note = app.buttons["recording-choice-" + noteID.uppercased()]
+    if !note.waitForExistence(timeout: 3) {
+      // A shared simulator run may already contain a recording for this conversation.
+      app.buttons["Recordings on this device"].firstMatch.tap()
+    }
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    let entry = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "chat-voice-review-entry" })
+    XCTAssertNotEqual((entry["id"] as? String)?.lowercased(), noteID.lowercased())
+    if entry["hasOriginal"] as? Bool == false { XCTAssertFalse(app.buttons["Attach original recording"].exists) }
+    XCTAssertTrue(note.label.contains("Notes recording"))
+    note.tap()
+    XCTAssertTrue(app.buttons["Attach original recording"].waitForExistence(timeout: 5))
+    XCTAssertFalse(try currentRunEvents().contains { $0["event"] as? String == "chat-voice-permission" })
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("voice-explicit-source-choice")
+  }
+
   func testChatVoiceRecoverySkipsNewerNotesRecording() async throws {
     launch(composerVoice: true, requireFirstFixture: false)
     conversation()
@@ -4676,7 +4712,7 @@ import XCTest
     launch(composerVoice: true, requireFirstFixture: false)
     conversation()
     openChatAttachments()
-    app.buttons["chat-voice-fallback"].tap()
+    app.buttons["chat-saved-recording"].tap()
     XCTAssertTrue(app.buttons["Attach original recording"].waitForExistence(timeout: 8))
     let entry = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "chat-voice-review-entry" })
     XCTAssertEqual(entry["id"] as? String, chatID)
@@ -4716,7 +4752,7 @@ import XCTest
     let startsBeforeReview = try currentRunEvents().filter { $0["event"] as? String == "chat-voice-started" }.count
     let permissionsBeforeReview = try currentRunEvents().filter { $0["event"] as? String == "chat-voice-permission" }.count
     openChatAttachments()
-    app.buttons["chat-voice-fallback"].tap()
+    app.buttons["chat-saved-recording"].tap()
     XCTAssertTrue(app.buttons["Attach original recording"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["voice-play"].exists, "Recovered original is visible for review without starting another recording")
     XCTAssertTrue(app.buttons["Start recording"].isHittable, "Starting a replacement original requires an explicit action")

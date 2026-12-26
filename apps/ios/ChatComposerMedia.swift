@@ -706,7 +706,7 @@ struct ChatVoiceSheet: View {
   @Bindable var voice: ChatVoiceController
   @State private var recordingViewport: CGFloat = 560
   @State private var attaching = false
-  @State private var attemptedAutomaticStart = false
+  @State private var showRecordings = false
   @State private var work: Task<Void, Never>?
   @State private var attachedID: UUID?
   @Environment(\.dismiss) private var dismiss
@@ -742,7 +742,7 @@ struct ChatVoiceSheet: View {
           if let notice = voice.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
           if let error = capture.error ?? store.composerError { Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.red) }
           if !capture.drafts.isEmpty, !voice.active {
-            DisclosureGroup(language.text(.iosRecordingsOnDevice)) {
+            DisclosureGroup(language.text(.iosRecordingsOnDevice), isExpanded: $showRecordings) {
               LazyVStack(alignment: .leading, spacing: 8) {
                 ForEach(capture.drafts) { draft in
                   Button { attachedID = nil; capture.select(draft.id) } label: {
@@ -757,26 +757,28 @@ struct ChatVoiceSheet: View {
       }.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { recordingViewport = $0 }
         .navigationTitle(language.text(.iosAttVoiceMessage)).navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button(language.text(.settingsClose)) { work?.cancel(); voice.interrupt(); dismiss() } } }
-    }.task {
+    }.task(id: store.conversationPresentationKey) {
       voice.bind(store)
-      guard !attemptedAutomaticStart else { return }
-      attemptedAutomaticStart = true
-      // Recovery is an inspection intent. Keep the retained player visible;
-      // only a fresh entry with no recoverable original starts automatically.
-      if capture.drafts.isEmpty && capture.error == nil { voice.handsFree(store) }
+      // A linked original may disappear between opening the picker and
+      // presenting this sheet. Inspection never requests the microphone.
+      showRecordings = capture.selected == nil
     }
       .onChange(of: voice.sentRevision) { _, _ in dismiss() }
       .onDisappear { work?.cancel(); voice.interrupt(); capture.restoreSelection() }
   }
   private func attach(transcribe: Bool) async {
-    guard let url = capture.savedURL, let draft = capture.selected, draft.identity == store.chatVoiceContext?.owner else { return }
+    guard let url = capture.savedURL, let draft = capture.selected, let context = store.chatVoiceContext,
+      draft.identity == context.owner, !Task.isCancelled else { return }
     attaching = true
     defer { attaching = false }
     if attachedID == nil {
       guard await store.stageChatMedia(url, mime: "audio/mp4", createdAt: draft.createdAt, timezone: draft.timezone, recordingID: draft.id) else { return }
-      attachedID = store.chatMedia.last?.id
+      guard !Task.isCancelled, store.acceptsChatVoice(context), capture.selectedID == draft.id,
+        let media = store.chatMedia.first(where: { $0.recordingID == draft.id }) else { return }
+      attachedID = media.id
     }
-    if transcribe, let id = attachedID {
+    guard let id = attachedID, store.chatMedia.contains(where: { $0.id == id && $0.recordingID == draft.id }) else { return }
+    if transcribe {
       if await store.transcribeChatMedia(id) { dismiss() }
     } else { dismiss() }
   }

@@ -274,7 +274,9 @@ struct LiveMessageComposer: View {
       }
       .onChange(of: resignToken) { _, _ in focused = false }
       .onChange(of: isActive) { _, active in
-        if !active {
+        if active {
+          chatVoice.bind(store)
+        } else {
           focused = false
           chatVoice.interrupt()
           invalidateEmoji()
@@ -341,9 +343,9 @@ struct LiveMessageComposer: View {
       text: { attachmentDestination = .text; attachments = false },
       selectRecent: stageRecentImage, onPreparing: { importing = $0 }, requestsPhotoAccessOnOpen: !canSendMessageOnly,
       voice: canAttach ? { attachmentDestination = .voice; attachments = false } : nil,
-      savedRecording: chatVoice.capture.savedURL == nil ? nil : {
+      savedRecording: hasSavedRecordings ? {
         attachmentDestination = .savedVoice; attachments = false
-      }, contextLabel: setupAssistant.active ? nil : store.conversationContextLabel,
+      } : nil, contextLabel: setupAssistant.active ? nil : store.conversationContextLabel,
       showsAttachments: canAttach, sendMessageOnly: canSendMessageOnly ? {
         attachmentDestination = .messageOnly(store.messageDraft)
         attachments = false
@@ -422,15 +424,18 @@ struct LiveMessageComposer: View {
       isActive: isActive, busy: busy, canRecord: store.canRecordChatVoice, allowsHold: store.messageDraft.isEmpty,
       canEmoji: store.canUseChatEmoji, canSend: store.canSendChat, keyboardEnabled: keyboardEnabled,
       saving: store.savingMessage, waiting: store.conversationWaitingForReply,
-      showsActions: canAttach || canSendMessageOnly || chatVoice.capture.savedURL != nil || store.conversationContextLabel != nil,
+      showsActions: canAttach || canSendMessageOnly || hasSavedRecordings || store.conversationContextLabel != nil,
       attachments: attachments, canAttach: canAttach, canSendMessageOnly: canSendMessageOnly,
       maximumVoiceHeight: maximumVoiceHeight, reviewingVoice: voice, openActions: {
-        if !attachments { stopForPresentation() }
+        if !attachments { stopForPresentation(); chatVoice.bind(store) }
         pickerOwner = store.identity
         pickerConversationKey = store.conversationPresentationKey
         attachments.toggle()
       }, openEmoji: openEmoji, openEditor: openEditor, openRecorder: openRecorder,
       voiceAction: { chatVoice.handle($0, store: store) }, send: send)
+  }
+  private var hasSavedRecordings: Bool {
+    !chatVoice.capture.drafts.isEmpty || chatVoice.capture.error != nil
   }
   private var keyboardEnabled: Bool {
     isActive && emoji == nil && !editor && !attachments && !photos && !files && !voice && source == nil
