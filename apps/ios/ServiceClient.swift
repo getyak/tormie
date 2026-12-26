@@ -1346,8 +1346,7 @@ struct ServiceClient: Sendable {
     var input: [String: Any] = [
       "text": revision.text, "expected_version": revision.comparedVersion ?? record.version,
     ]
-    let images = revision.comparedRemovedImageIDs
-      ?? (record.assets ?? []).filter { $0.isImage && removingImages.contains($0.id) }.map(\.id)
+    let images = revision.removedImages(from: record, uploadedIDs: removingImages)
     if !images.isEmpty { input["remove_image_asset_ids"] = images }
     if let media = revision.appendedMedia, !media.isEmpty {
       let receipts = media.compactMap { $0.asset?.id }

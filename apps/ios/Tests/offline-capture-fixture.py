@@ -69,6 +69,17 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 records[(self.headers.get('X-Tormie-User-ID'), '/api/v1/records', record_id)] = ({}, {'record': note})
             return self.reply(200, {'record': note})
+        if route in ('/api/v1/qa-mixed-file', '/api/v1/qa-mixed-video'):
+            kind = route.split('-')[-1]
+            record_id = str(uuid.uuid4())
+            mime = 'video/mp4' if kind == 'video' else 'application/pdf'
+            note = {'id': record_id, 'kind': kind, 'version': 1, 'text': 'Synthetic mixed original',
+                    'captured_at': '2026-11-18T00:00:00Z',
+                    'assets': [{'id': str(uuid.uuid4()), 'mime_type': mime},
+                               {'id': str(uuid.uuid4()), 'mime_type': 'image/png'}]}
+            with lock:
+                records[(self.headers.get('X-Tormie-User-ID'), '/api/v1/records', record_id)] = ({}, {'record': note})
+            return self.reply(200, {'record': note})
         if route in ('/api/v1/qa-voice-body', '/api/v1/qa-voice-attached'):
             separate = route.endswith('attached')
             record_id, asset_id = str(uuid.uuid4()), str(uuid.uuid4())
@@ -213,6 +224,8 @@ class Handler(BaseHTTPRequestHandler):
                 edit_receipts[key] = (value, receipt)
                 if edited['text'] == 'Synthetic incomplete photo acknowledgement':
                     return self.reply(200, {'record': dict(edited, assets=current['assets'])})
+                if edited['text'] == 'Synthetic incomplete removal acknowledgement':
+                    return self.reply(200, {'record': dict(edited, assets=[*current['assets'], assets[-1]])})
                 if edited['text'] == 'Synthetic offline edit first revision':
                     return self.reply(503, {'error': {'message': 'Synthetic edit committed before response was lost.'}})
             if edited['text'] == 'Synthetic committed edit B':

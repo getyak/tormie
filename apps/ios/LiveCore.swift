@@ -285,6 +285,26 @@ struct QueuedCaptureRevision: Codable, Equatable, Sendable {
   // Keep the original create unchanged. Each addition has its own local
   // bytes and upload receipt, even if a later edit removes it again.
   var appendedMedia: [ChatMediaDraft]? = nil
+
+  func removedImages(from record: ServiceRecord, uploadedIDs: Set<String>) -> [String] {
+    comparedRemovedImageIDs
+      ?? (record.assets ?? []).filter { $0.isImage && uploadedIDs.contains($0.id) }.map(\.id)
+  }
+
+  func confirmsAttachments(_ result: ServiceRecord, from record: ServiceRecord, uploadedIDs: Set<String>) -> Bool {
+    let removed = Set(removedImages(from: record, uploadedIDs: uploadedIDs))
+    let additions = appendedMedia ?? []
+    guard !removed.isEmpty || !additions.isEmpty else { return true }
+    let retained = (record.assets ?? []).filter { !removed.contains($0.id) }
+    let received = result.assets ?? []
+    // Exact order also detects an ignored removal. Re-adding an original
+    // deliberately places its acknowledged ID at the end.
+    guard received.count == retained.count + additions.count,
+      received.prefix(retained.count).map(\.id) == retained.map(\.id) else { return false }
+    return zip(received.dropFirst(retained.count), additions).allSatisfy { asset, media in
+      asset.id == media.asset?.id && asset.sha256 == media.sha256 && asset.sizeBytes == media.size
+    }
+  }
 }
 struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   static let maximumRecordPhotos = 9

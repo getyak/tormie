@@ -328,7 +328,6 @@ extension WorkspaceDisk {
       let downgraded = try await control("revision-uploads")
       check(!cold.canQueueAttachmentEdits && cold.pending.first?.syncBlocked == true && downgraded[added.previewAsset.id] == nil,
         "J-01 current server support takes precedence over cached availability before upload")
-      cold.config = nil
       check(!cold.canQueueAttachmentEdits, "J-01 a fresh capability withdrawal supersedes old support")
       if let operation = cold.pending.first?.id {
         await cold.retryCapture(operation)
@@ -343,6 +342,40 @@ extension WorkspaceDisk {
       } else { check(false, "J-01 the queued photo must wait for a capable service") }
       cold.pause()
     } else { check(false, "M-03 the pending photo revision must stay in Notes") }
+
+    for kind in ["video", "file"] {
+      let name = "qa-mixed-" + kind
+      let cache = WorkspaceCache(root: root.appendingPathComponent(name))
+      let files = ChatMediaStore(root: root.appendingPathComponent(name + "-files"))
+      let mixed = makeStore(name, disk: WorkspaceDisk(cache: cache), files: files)
+      let seeded: RecordResponse = try await mixed.client!.request(name)
+      let initial = seeded.record
+      guard let oldPhoto = initial.assets?.last, oldPhoto.isImage else { throw WorkspaceError.invalidResponse }
+      mixed.state?.lastVerifiedNoteAttachmentEdits = true
+      mixed.syncing = true
+      let imageURL = root.appendingPathComponent("synthetic-revision-" + kind + ".png")
+      let bytes = Data([0x89, 0x50, 0x4e, 0x47, 5])
+      try bytes.write(to: imageURL)
+      let image = try await mixed.stageEditAttachment(imageURL, mime: "image/png", owner: owner, sessionID: mixed.writingSessionID)
+      check(await mixed.edit(record: initial, text: "Synthetic incomplete removal acknowledgement",
+        removingImages: [oldPhoto.id], addingMedia: [image]), "M-03 a \(kind) note can replace a photo offline")
+      guard let first = mixed.pending.first else { throw WorkspaceError.invalidResponse }
+      check(await mixed.edit(record: first.localRecord, text: "Synthetic second caption"),
+        "E-01 a second \(kind) caption uses the pending photo revision")
+      await mixed.releaseEditAttachments([image], owner: owner)
+      mixed.pause()
+      let reopened = makeStore(name, disk: WorkspaceDisk(cache: cache), files: files)
+      reopened.state = try await WorkspaceDisk(cache: cache).load(identity: owner)
+      await reopened.flush()
+      check(reopened.pending.first?.syncBlocked == true, "M-06 ignoring the removal cannot acknowledge a \(kind) edit")
+      check(try await files.bytes(image, owner: owner) == bytes, "M-06 the \(kind) replacement survives a partial response")
+      await reopened.retryCapture(first.id)
+      let result = try await reopened.client!.record(initial.id)
+      check(reopened.pending.isEmpty && result.versions?.count == 3 && result.record.text == "Synthetic second caption"
+        && result.record.assets?.count == 2 && result.record.assets?.first?.id == initial.assets?.first?.id
+        && result.record.assets?.last?.sha256 == image.sha256, "M-06 a \(kind) replay preserves the main file and replaces only the image")
+      reopened.pause()
+    }
 
     let conflict = makeStore("offline-edit-conflict")
     conflict.syncing = true

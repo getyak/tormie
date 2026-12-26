@@ -2512,8 +2512,20 @@ private struct SavedVoiceTextKey: Hashable {
       return
     }
     let stamp = generation
+    if !capture.revisionMedia.isEmpty, let previous = config, previous.capabilities.noteAttachmentEdits != true {
+      // The server may have been upgraded since we stopped this particular
+      // revision. Recheck before unblocking it, without dropping other lanes.
+      committingCaptures.insert(id)
+      defer { if generation == stamp { committingCaptures.remove(id) } }
+      guard let service = client, let current = try? await service.config(),
+        generation == stamp, hasCurrentConversationOwner(owner), !Task.isCancelled else { return }
+      config = current
+      guard current.capabilities.noteAttachmentEdits == true else { return }
+    }
+    guard let current = state?.pending.items.firstIndex(where: { $0.id == id }),
+      state?.pending.items[current].syncBlocked == true else { return }
     committingCaptures.insert(id)
-    state?.pending.items[index].syncBlocked = nil
+    state?.pending.items[current].syncBlocked = nil
     do { try await persist() } catch {
       if generation == stamp, state?.identity == owner {
         if let current = state?.pending.items.firstIndex(where: { $0.id == id }) { state?.pending.items[current].syncBlocked = true }
@@ -3634,12 +3646,8 @@ private struct SavedVoiceTextKey: Hashable {
           guard result.id == latest.id, result.version == expected + 1 else { throw WorkspaceError.invalidResponse }
           // Older servers can acknowledge a text PATCH while ignoring unknown
           // attachment fields. Keep the only local bytes until every ID matches.
-          for media in revision.appendedMedia ?? [] {
-            guard let assetID = media.asset?.id,
-              result.assets?.contains(where: {
-                $0.id == assetID && $0.sha256 == media.sha256 && $0.sizeBytes == media.size
-              }) == true else { throw AttachmentDeliveryError.incomplete }
-          }
+          guard revision.confirmsAttachments(result, from: latest, uploadedIDs: removed)
+          else { throw AttachmentDeliveryError.incomplete }
           latest = result
         } catch let error as ServiceRequestError where error.code == "version_conflict" ||
           (error.status == 400 && error.code == "invalid_tags") ||
@@ -4706,7 +4714,7 @@ private struct SavedVoiceTextKey: Hashable {
     detailLoading = false
   }
   func canEditPendingRecord(_ capture: QueuedCapture) -> Bool {
-    if let original = capture.acknowledgedOriginal, original.kind == "audio" || original.editableTranscript != nil {
+    if capture.acknowledgedOriginal != nil {
       return !committingCaptures.contains(capture.id)
     }
     if capture.kind == "audio" {
@@ -5028,52 +5036,10 @@ private struct SavedVoiceTextKey: Hashable {
       error = "This note changed while you were editing. Compare the latest version before saving."
       return false
     }
-    if record.kind == "text" || record.kind == "image" || record.kind == "audio" {
-      // One persisted operation owns the first PATCH and every retry. A lost
-      // response can be replayed without inventing a second identity or body.
-      return await editPendingRecord(record, text: text, removingImages: removingImages,
-        acknowledged: record, requestID: requestID, addingMedia: addingMedia)
-    }
-    guard !pending.contains(where: { $0.recordID == record.id }) else {
-      error = "This note already has a newer local edit. Reopen it before editing."
-      return false
-    }
-    guard let client else { return false }
-    let stamp = generation
-    do {
-      var appended: [String] = []
-      if !addingMedia.isEmpty {
-        guard let owner = identity, canAppend(addingMedia, to: assets.filter { !removingImages.contains($0.id) }) else { return false }
-        for media in addingMedia {
-          let bytes = try await chatFiles.bytes(media, owner: owner)
-          guard generation == stamp, identity == owner, !Task.isCancelled else { return false }
-          let asset = try await client.upload(data: bytes, filename: media.filename,
-            contentType: media.mime, sha256: media.sha256, id: media.id)
-          guard generation == stamp, identity == owner, !Task.isCancelled else { return false }
-          appended.append(asset.id)
-        }
-      }
-      let result = try await client.edit(record, text: text, removingImages: removed,
-        appendingAssets: appended, idempotency: requestID)
-      guard stamp == generation else { return false }
-      if let owner = identity {
-        for media in addingMedia where media.kind == "image" {
-          try? await chatFiles.retainRecordPhoto(media, owner: owner)
-        }
-      }
-      guard stamp == generation else { return false }
-      try await applyRecords([result.record])
-      guard stamp == generation else { return false }
-      if selectedRecord?.id == record.id { selectedRecord = result.record; inspectedRecord = result }
-      try await persist()
-      guard stamp == generation else { return false }
-      notice = "New version saved; previous versions retained."
-      return true
-    } catch {
-      guard stamp == generation else { return false }
-      self.error = friendly(error)
-      return false
-    }
+    // Every saved note, including videos and files, uses one durable
+    // operation for the first PATCH and every retry.
+    return await editPendingRecord(record, text: text, removingImages: removingImages,
+      acknowledged: record, requestID: requestID, addingMedia: addingMedia)
   }
   func editTranscript(record: ServiceRecord, text: String, sessionID: UUID? = nil) async -> Bool {
     guard sessionID == nil || sessionID == generation,
