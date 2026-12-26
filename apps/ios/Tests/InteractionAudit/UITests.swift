@@ -3101,7 +3101,9 @@ import XCTest
 
   private func typeDraft(_ text: String, into input: XCUIElement) {
     for (index, line) in text.components(separatedBy: "\n").enumerated() {
-      if index > 0 { input.typeKey(.return, modifierFlags: .shift) }
+      // iOS Simulator dispatches Shift + LF as the hardware Return press.
+      // XCUIKeyboardKey.return and CR can silently drop it between typeText calls.
+      if index > 0 { input.typeKey(XCUIKeyboardKey(rawValue: "\n"), modifierFlags: .shift) }
       if !line.isEmpty { input.typeText(line) }
     }
   }
