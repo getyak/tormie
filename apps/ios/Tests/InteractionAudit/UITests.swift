@@ -147,7 +147,13 @@ import XCTest
     for day in [1, 28] {
       let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
         object: app.buttons["calendar-day-\(day)"])
-      XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed, "Day \(day) must be reachable after the sheet expands")
+      let reached = XCTWaiter.wait(for: [visible], timeout: 8)
+      if reached != .completed {
+        snapshot("calendar-day-\(day)-unreachable")
+        try? app.debugDescription.write(toFile: root + "/" + phase + "-calendar-unreachable.txt",
+          atomically: true, encoding: .utf8)
+      }
+      XCTAssertEqual(reached, .completed, "Day \(day) must be reachable after the sheet expands")
     }
     snapshot("note-calendar")
     let title = app.buttons["workspace-calendar"]
@@ -3365,6 +3371,11 @@ import XCTest
     XCTAssertFalse(app.buttons["message-send"].exists)
     let before = try await referenceStatus()
     let text = "SYNTHETIC GET-412 first line\nSecond line 中文 🌿"
+    // Clearing an empty composer can leave the simulator's software
+    // keyboard unfocused. The first simulated modified Return then arrives
+    // as an ordinary Send. Establish the same editing target as test03.
+    input.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
     typeDraft(text, into: input)
     let complete = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: input)
     XCTAssertEqual(XCTWaiter.wait(for: [complete], timeout: 5), .completed,
