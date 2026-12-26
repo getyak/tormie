@@ -60,7 +60,7 @@ extension WorkspaceDisk {
     let epoch = phone.writingSessionID
     let entry = phone.isolatedCaptures[0]
     let contents = phone.recoveryContents(entry.id, epoch: epoch)
-    check(contents?.original == broken.text && contents?.edit == broken.textRevisions?.first?.text &&
+    check(contents?.original == broken.text && contents?.edit == .words("Synthetic latest caption") &&
       contents?.media == [audio], "S-04 readable original, edited words and recording remain separate")
     let other = try WorkspaceIdentity(baseURL: URL(string: owner.origin)!, userID: UUID())
     check(entry.contents(for: other) == nil && phone.recoveryContents(entry.id, epoch: UUID()) == nil,
@@ -93,6 +93,37 @@ extension WorkspaceDisk {
     let otherCache = WorkspaceCache(root: root.appendingPathComponent("invalid-envelope"))
     try otherCache.save(CachedWorkspace(identity: owner))
     let otherFile = otherCache.root.appendingPathComponent(owner.storageKey + ".json")
+    var missingOwner = rows[1]
+    var local = missingOwner["localMedia"] as! [String: Any]
+    local["owner"] = ["origin": owner.origin]
+    local["recordingID"] = broken.id.uuidString
+    missingOwner["localMedia"] = local
+    var collision = rows[0]; collision["id"] = broken.id.uuidString
+    var damagedOwner = wire
+    damagedOwner["pending"] = ["items": [missingOwner, collision, rows[2]]]
+    try JSONSerialization.data(withJSONObject: damagedOwner).write(to: otherFile, options: .atomic)
+    let locked = WorkspaceStore(cache: WorkspaceDisk(cache: otherCache), chatFiles: files)
+    locked.serverAddress = owner.origin
+    try await locked.activate(session)
+    locked.syncing = true
+    check(locked.pending == [b] && locked.isolatedCaptures.count == 2 &&
+      locked.isolatedCaptures.first?.contents(for: owner) == nil,
+      "S-04 damaged media ownership blocks both the unreadable item and any colliding queue identity")
+    check(!(await locked.queueMediaCapture(source, owner: owner, mime: audio.mime, id: broken.id,
+      createdAt: stamp, timezone: "UTC")), "S-04 recorder retry is blocked even when no preview may be shown")
+    locked.pause()
+    var editCases = rows[1]
+    let large = String(repeating: "y", count: 1024 * 1024)
+    for (word, expected) in [("", IsolatedCapture.Edit.cleared), (large, .words(large)),
+      (large + "1", .unreadable)] {
+      editCases["textRevisions"] = [["text": "older", "transcriptText": "previous"], ["text": word, "transcriptText": word]]
+      var modified = wire
+      modified["pending"] = ["items": [editCases]]
+      try JSONSerialization.data(withJSONObject: modified).write(to: otherFile, options: .atomic)
+      let recovered = try otherCache.load(identity: owner)?.pending.isolated?.first?.contents(for: owner)
+      check(recovered?.edit == expected && recovered?.transcriptEdit == expected,
+        "S-04 edits through one MiB, intentional clears and unreadable changes never revert to an earlier value")
+    }
     var invalid = wire
     invalid["pending"] = ["items": ["truncated": true]]
     var wrongOwner = wire

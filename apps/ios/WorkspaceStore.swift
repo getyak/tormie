@@ -1247,9 +1247,9 @@ private struct SavedVoiceTextKey: Hashable {
     if agentMessageSnapshots != agentMessages { agentMessageSnapshots = agentMessages }
     if previous?.pending.isolated != next?.pending.isolated {
       isolatedCaptures = next?.pending.isolated ?? []
-      let held = isolatedCaptures.compactMap { $0.contents(for: $0.owner) }
-      isolatedCaptureIDs = Set(held.compactMap(\.captureID))
-      isolatedMediaIDs = Set(held.flatMap { $0.media.map(\.id) })
+      let held = isolatedCaptures.map(\.reservedIDs)
+      isolatedCaptureIDs = Set(held.flatMap { $0.captures })
+      isolatedMediaIDs = Set(held.flatMap { $0.media })
     }
     if previous?.pending.items != next?.pending.items { pending = next?.pending.items ?? [] }
     if previous?.pendingMessages != next?.pendingMessages { pendingMessages = next?.pendingMessages ?? [] }

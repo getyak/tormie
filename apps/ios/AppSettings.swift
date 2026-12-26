@@ -470,6 +470,14 @@ private struct CaptureRecoveryDetail: View {
   let access: WorkspaceSessionAccess
   let id: UUID
   @Environment(\.interfaceLanguage) private var language
+
+  @ViewBuilder private func revision(_ edit: IsolatedCapture.Edit) -> some View {
+    switch edit {
+    case .words(let value): ReadableCaptureText(value: value, access: access)
+    case .cleared: Text(language.text(.iosRecoveryCleared)).foregroundStyle(.secondary)
+    case .unreadable: Text(language.text(.iosRecoveryUnreadable)).foregroundStyle(.secondary)
+    }
+  }
   var body: some View {
     Form {
       if access.isCurrent {
@@ -478,13 +486,13 @@ private struct CaptureRecoveryDetail: View {
         }
         let item = access.store.recoveryContents(id, epoch: access.epoch)
         if let edit = item?.edit {
-          Section(language.text(.iosRecoveryLatest)) { ReadableCaptureText(value: edit, access: access) }
+          Section(language.text(.iosRecoveryLatest)) { revision(edit) }
         }
         if let original = item?.original {
           Section(language.text(.chatOriginalText)) { ReadableCaptureText(value: original, access: access) }
         }
         if let transcript = item?.transcriptEdit {
-          Section(language.text(.iosRecText)) { ReadableCaptureText(value: transcript, access: access) }
+          Section(language.text(.iosRecText)) { revision(transcript) }
         }
         if let files = item?.media, !files.isEmpty {
           Section {

@@ -515,19 +515,39 @@ struct IsolatedCapture: Codable, Identifiable, Equatable, Sendable {
     self.owner = owner
     snapshot = try JSONSerialization.data(withJSONObject: row, options: [.fragmentsAllowed, .sortedKeys])
   }
+  // Blocking a duplicate needs only an identity. An unreadable media owner
+  // must never turn the same recorder submission into a brand-new capture.
+  var reservedIDs: (captures: Set<UUID>, media: Set<UUID>) {
+    guard let row = try? JSONSerialization.jsonObject(with: snapshot) as? [String: Any] else { return ([], []) }
+    let media = row["localMedia"] as? [String: Any]
+    let identifiers = [row["id"], media?["recordingID"], media?["videoDiaryID"]]
+    let captures = identifiers.compactMap { ($0 as? String).flatMap(UUID.init(uuidString:)) }
+    var files = [media].compactMap { $0 }
+    files += (row["additionalMedia"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+    for revision in row["textRevisions"] as? [Any] ?? [] {
+      let added = (revision as? [String: Any])?["appendedMedia"] as? [Any] ?? []
+      files += added.compactMap { $0 as? [String: Any] }
+    }
+    return (Set(captures), Set(files.compactMap { ($0["id"] as? String).flatMap(UUID.init(uuidString:)) }))
+  }
+  enum Edit: Equatable, Sendable {
+    case words(String), cleared, unreadable
+    init(_ value: Any?) {
+      guard let text = value as? String, text.utf8.count <= 1024 * 1024 else { self = .unreadable; return }
+      self = text.isEmpty ? .cleared : .words(text)
+    }
+  }
   struct Contents: Sendable {
-    var captureID: UUID?
-    var createdAt: String?
     var original: String?
-    var edit: String?
-    var transcriptEdit: String?
+    var edit: Edit?
+    var transcriptEdit: Edit?
     var media: [ChatMediaDraft] = []
   }
   func contents(for identity: WorkspaceIdentity) -> Contents? {
     guard identity == owner,
       let row = try? JSONSerialization.jsonObject(with: snapshot) as? [String: Any] else { return nil }
     func words(_ value: Any?) -> String? {
-      guard let text = value as? String, !text.isEmpty, text.utf8.count <= 256_000 else { return nil }
+      guard let text = value as? String, !text.isEmpty, text.utf8.count <= 1024 * 1024 else { return nil }
       return text
     }
     let revisions = (row["textRevisions"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
@@ -543,10 +563,11 @@ struct IsolatedCapture: Codable, Identifiable, Equatable, Sendable {
         file.owner == owner, !media.contains(where: { $0.id == file.id }) { media.append(file) }
     }
     let original = words(row["text"])
-    let latest = revisions.reversed().lazy.compactMap { words($0["text"]) }.first
-    return Contents(captureID: (row["id"] as? String).flatMap(UUID.init(uuidString:)),
-      createdAt: row["createdAt"] as? String, original: original, edit: latest == original ? nil : latest,
-      transcriptEdit: revisions.reversed().lazy.compactMap { words($0["transcriptText"]) }.first, media: media)
+    let all = row["textRevisions"] as? [Any] ?? []
+    let latest = all.last.map { Edit(($0 as? [String: Any])?["text"]) }
+    let transcript = revisions.reversed().first { $0.keys.contains("transcriptText") }.map { Edit($0["transcriptText"]) }
+    return Contents(original: original, edit: latest == original.map(Edit.words) ? nil : latest,
+      transcriptEdit: transcript, media: media)
   }
 }
 
@@ -590,7 +611,7 @@ struct CaptureOutbox: Codable, Sendable {
       guard !damaged.isEmpty else { throw error }
       // If damage introduced a duplicate identity, uploading its apparent
       // neighbor could consume the same idempotency key for a different body.
-      let held = Set(((isolated ?? []) + damaged).compactMap { $0.contents(for: source.owner)?.captureID })
+      let held = Set(((isolated ?? []) + damaged).flatMap { $0.reservedIDs.captures })
       if !held.isEmpty {
         for item in healthy where held.contains(item.id) {
           let row = try JSONSerialization.jsonObject(with: JSONEncoder().encode(item))

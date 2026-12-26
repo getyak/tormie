@@ -731,6 +731,8 @@ enum InterfaceMessage: CaseIterable {
   case iosRecoveryGuide
   case iosRecoveryHeld
   case iosRecoveryLatest
+  case iosRecoveryCleared
+  case iosRecoveryUnreadable
   case iosRecoveryEmpty
   case iosRecoveryFileMissing
   case iosSyncReview
@@ -6477,7 +6479,9 @@ enum InterfaceMessage: CaseIterable {
     case .iosRecoveryItem: return ["Saved item {number}","本机记录 {number}","本機記錄 {number}","保存済みの項目 {number}"]
     case .iosRecoveryGuide: return ["Part of this note couldn’t be read. Sync is paused for this copy. Check Notes before copying any missing text or saving the original file.","这条笔记有部分内容无法读取，本机副本已暂停同步。请先核对笔记列表，再复制缺少的文字或另存原文件。","這則筆記有部分內容無法讀取，已暫停同步本機副本。請先核對筆記列表，再複製缺少的文字或另存原始檔。","メモの一部を読み取れないため、このコピーの同期を停止しました。メモ一覧を確認してから、不足しているテキストをコピーするか、元のファイルを保存してください。"]
     case .iosRecoveryHeld: return ["Kept on this iPhone. Other notes can still sync.","副本保留在这台 iPhone 上，其他笔记仍可同步。","副本保留在這台 iPhone 上，其他筆記仍可同步。","この iPhone に保管しています。他のメモは引き続き同期できます。"]
-    case .iosRecoveryLatest: return ["Last readable edit","最后可读的修改","最後可讀的修改","読み取れた最後の編集"]
+    case .iosRecoveryLatest: return ["Latest edit","最后一次修改","最後一次修改","最後の編集"]
+    case .iosRecoveryCleared: return ["The text was cleared in this edit.","这次修改清空了文字。","這次修改清空了文字。","この編集でテキストは削除されました。"]
+    case .iosRecoveryUnreadable: return ["This edit couldn’t be read.","无法读取这次修改。","無法讀取這次修改。","この編集を読み取れませんでした。"]
     case .iosRecoveryEmpty: return ["No readable text or files in this copy. Keep the app installed and check the original device or another synced device.","这份副本没有可读的文字或文件。请保留应用，并在原设备或其他已同步的设备上查找。","這份副本沒有可讀的文字或檔案。請保留 App，並在原裝置或其他已同步的裝置上查找。","このコピーには読み取れるテキストやファイルがありません。アプリを削除せず、元の端末や他の同期済み端末を確認してください。"]
     case .iosRecoveryFileMissing: return ["This file couldn’t be verified. Check the original device.","无法核实这份文件，请在原设备上查找。","無法確認這份檔案，請在原裝置上查找。","このファイルを確認できません。元の端末を確認してください。"]
     case .iosSyncReview: return ["Needs attention","需要处理","需要處理","確認が必要"]
