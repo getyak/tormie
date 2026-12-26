@@ -1138,6 +1138,7 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var recordReplyRefreshIDs: Set<String> = []
   @ObservationIgnored private var recordReplyRefreshSession: UUID?
   @ObservationIgnored private var diskRevision = 0
+  @ObservationIgnored private var diskDecisions: [UUID: UncommittedWorkspaceDecision] = [:]
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private var activation: UUID?
   private(set) var storageRecoveryRequired = false
@@ -2173,6 +2174,7 @@ private struct SavedVoiceTextKey: Hashable {
     storageRecoveryRequired = false
     openingConversationDraft = openingAnotherSession
     resetRecordTrash()
+    diskDecisions.removeAll()
     resetConversationSelection()
     resetRecordPaging()
     recordTagScope.bind(owner: nil, client: nil)
@@ -2860,7 +2862,10 @@ private struct SavedVoiceTextKey: Hashable {
     }
     state?.pending.items[index].heldVoiceDraft = held ? true : nil
     state?.pending.items[index].syncBlocked = held ? true : nil
-    do { try await persist() } catch {
+    let token = UUID()
+    diskDecisions[token] = .voiceHold(id: id, held: previous.heldVoiceDraft, blocked: previous.syncBlocked)
+    defer { diskDecisions[token] = nil }
+    do { try await persist(confirming: token) } catch {
       if generation == sessionID, let position = pending.firstIndex(where: { $0.id == id }) {
         state?.pending.items[position] = previous
       }
@@ -6904,8 +6909,9 @@ private struct SavedVoiceTextKey: Hashable {
     guard activation == nil, let snapshot = state else { return nil }
     diskRevision += 1
     let revision = diskRevision, stamp = generation
+    let decisions = diskDecisions
     return Task { [cache, weak self] in
-      do { try await cache.save(snapshot, revision: revision) } catch {
+      do { try await cache.save(snapshot, revision: revision, decisions: decisions) } catch {
         guard let self, self.generation == stamp else { return }
         self.error = "Your latest writing couldn’t be saved on this device."
       }
@@ -7048,18 +7054,18 @@ private struct SavedVoiceTextKey: Hashable {
     guard let snapshot = state else { return false }
     diskRevision += 1
     do {
-      try await cache.saveWriting(snapshot, revision: diskRevision)
+      try await cache.saveWriting(snapshot, revision: diskRevision, decisions: diskDecisions)
       return stamp == generation
     } catch {
       if stamp == generation { self.error = "Your latest writing couldn’t be saved on this device. Keep the editor open and try again." }
       return false
     }
   }
-  private func persist() async throws {
+  private func persist(confirming decision: UUID? = nil) async throws {
     if let state {
       diskRevision += 1
-      try await cache.save(state, revision: diskRevision)
-    }
+      try await cache.save(state, revision: diskRevision, decisions: diskDecisions, confirming: decision)
+    } else if decision != nil { throw CancellationError() }
   }
   private var hasCurrentComposer: Bool {
     guard !openingConversationDraft, !changingConversationAgent, activation == nil,

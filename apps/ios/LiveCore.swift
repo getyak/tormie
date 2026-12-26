@@ -1430,6 +1430,22 @@ final class ChatTimeGroupCache {
 
 // Disk I/O and JSON encoding stay off the UI actor. Revision checks prevent a
 // delayed snapshot from overwriting a newer queue or sync cursor.
+// A workspace snapshot can be captured by a second writer before a local
+// decision reaches disk. Only the write owning that decision may commit it.
+// These tokens travel with in-memory writes and never enter the JSON cache.
+enum UncommittedWorkspaceDecision: Sendable {
+  case voiceHold(id: UUID, held: Bool?, blocked: Bool?)
+
+  func restorePrevious(in value: inout CachedWorkspace) {
+    switch self {
+    case let .voiceHold(id, held, blocked):
+      guard let index = value.pending.items.firstIndex(where: { $0.id == id }) else { return }
+      value.pending.items[index].heldVoiceDraft = held
+      value.pending.items[index].syncBlocked = blocked
+    }
+  }
+}
+
 actor WorkspaceDisk {
   private let cache: WorkspaceCache
   nonisolated let chatDraftRoot: URL
@@ -1438,6 +1454,7 @@ actor WorkspaceDisk {
   }
   private struct Commit {
     var revision = -1
+    var confirmedDecisions = Set<UUID>()
     var epoch: UUID?
     var draftRevision = -1
     var draft: RecordWritingDraft?
@@ -1481,7 +1498,8 @@ actor WorkspaceDisk {
       throw error
     }
   }
-  func saveWriting(_ value: CachedWorkspace, revision: Int) throws {
+  func saveWriting(_ value: CachedWorkspace, revision: Int,
+    decisions: [UUID: UncommittedWorkspaceDecision] = [:]) throws {
     let key = value.identity.storageKey
     guard !erased.contains(key), !unreadable.contains(key) else { throw WorkspaceError.storage }
     var current = commits[key] ?? Commit()
@@ -1489,7 +1507,7 @@ actor WorkspaceDisk {
     // A first write (including upgrade from a legacy file) establishes a
     // durable base. Subsequent keystrokes only replace the small checkpoint.
     guard let epoch = current.epoch else {
-      try save(value, revision: revision)
+      try save(value, revision: revision, decisions: decisions)
       return
     }
     try cache.saveWriting(value.writingDraft, owner: value.identity, epoch: epoch)
@@ -1497,15 +1515,32 @@ actor WorkspaceDisk {
     current.draft = value.writingDraft
     commits[key] = current
   }
-  func save(_ value: CachedWorkspace, revision: Int) throws {
+  func save(_ value: CachedWorkspace, revision: Int, decisions: [UUID: UncommittedWorkspaceDecision] = [:],
+    confirming decision: UUID? = nil) throws {
     let key = value.identity.storageKey
-    guard !erased.contains(key) else { return }
+    guard !erased.contains(key) else {
+      if decision != nil { throw CancellationError() }
+      return
+    }
     guard !unreadable.contains(key) else { throw WorkspaceError.storage }
     var current = commits[key] ?? Commit()
-    guard revision > current.revision else { return }
+    guard revision > current.revision else {
+      if decision != nil { throw WorkspaceError.storage }
+      return
+    }
     // A partial write must never suppress an older, still outstanding full
     // commit. Preserve the newer draft while accepting the queue changes.
     var snapshot = value
+    // If consent failed, any later snapshot taken during that wait still
+    // contains the previous decision. If it succeeded, keep the new one.
+    current.confirmedDecisions.formIntersection(decisions.keys)
+    if let decision {
+      guard decisions[decision] != nil else { throw WorkspaceError.storage }
+      current.confirmedDecisions.insert(decision)
+    }
+    for (token, decision) in decisions where !current.confirmedDecisions.contains(token) {
+      decision.restorePrevious(in: &snapshot)
+    }
     if current.draftRevision > revision { snapshot.writingDraft = current.draft }
     current.epoch = try cache.save(snapshot)
     current.revision = revision

@@ -1648,6 +1648,55 @@ extension WorkspaceDisk {
       "N-07 relaunch reuses the exact key and bytes after the original was stored but the receipt was lost")
     timeoutRecovery.pause()
 
+    @MainActor func checkInterruptedResume() async throws {
+      let folder = root.appendingPathComponent("interrupted-voice-resume")
+      let cache = WorkspaceCache(root: folder)
+      let disk = WorkspaceDisk(cache: cache)
+      let files = ChatMediaStore(root: root.appendingPathComponent("interrupted-voice-original"))
+      let source = root.appendingPathComponent("synthetic-caption-interrupted.m4a")
+      try Data(repeating: 21, count: 8192).write(to: source)
+      let media = try await files.stage(source, owner: owner, mime: "audio/mp4")
+      var capture = QueuedCapture(text: "", createdAt: "2026-12-26T11:22:00Z", kind: "audio", localMedia: media)
+      capture.heldVoiceDraft = true
+      capture.syncBlocked = true
+      let initial = CachedWorkspace(identity: owner, pending: CaptureOutbox(items: [capture]))
+      try await disk.save(initial, revision: 1)
+      var concurrent = initial
+      concurrent.pending.items[0].heldVoiceDraft = nil
+      concurrent.pending.items[0].syncBlocked = nil
+      let token = UUID()
+      let decisions = [token: UncommittedWorkspaceDecision.voiceHold(id: capture.id, held: true, blocked: true)]
+      // A failing release followed by a successful unrelated save of the
+      // same in-memory snapshot must not grant permission on next launch.
+      let file = folder.appendingPathComponent(owner.storageKey + ".json")
+      let backup = folder.appendingPathComponent("original")
+      try FileManager.default.moveItem(at: file, to: backup)
+      try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+      do {
+        try await disk.save(concurrent, revision: 2, decisions: decisions, confirming: token)
+        check(false, "D-01 the release write must fail")
+      } catch {}
+      try FileManager.default.removeItem(at: file)
+      try FileManager.default.moveItem(at: backup, to: file)
+      concurrent.syncCursor = "17"
+      try await disk.save(concurrent, revision: 3, decisions: decisions)
+      let reopened = makeStore("interrupted-voice", disk: WorkspaceDisk(cache: cache), files: files)
+      reopened.state = try cache.load(identity: owner)
+      await reopened.flush()
+      check(reopened.state?.syncCursor == "17" && reopened.pending.first?.isHeldVoiceDraft == true,
+        "D-01 concurrent sync commits while the failed resume stays held after relaunch")
+      let sent = try await control("voice-draft-requests")["uploads"] as! [String]
+      check(!sent.contains(media.id.uuidString.lowercased()), "D-01 no original leaves after a failed release")
+      let retry = UUID()
+      let retrying = [retry: UncommittedWorkspaceDecision.voiceHold(id: capture.id, held: true, blocked: true)]
+      try await disk.save(concurrent, revision: 4, decisions: retrying, confirming: retry)
+      try await disk.save(concurrent, revision: 5, decisions: retrying)
+      check(try cache.load(identity: owner)?.pending.items.first?.isHeldVoiceDraft == false,
+        "D-01 a successful resume survives the same concurrent save")
+      reopened.pause()
+    }
+    try await checkInterruptedResume()
+
     @MainActor func checkReturnToDraft(duringUpload: Bool) async throws {
       let id = UUID(), nextID = UUID()
       let name = duringUpload ? "synthetic-caption-in-flight" : "synthetic-caption-before-sync"
