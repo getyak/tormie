@@ -4772,6 +4772,7 @@ enum InterfaceMessage: CaseIterable {
   case transcriptUpdated
   case transcriptKept
   case transcriptChangedOrCheckFailed
+  case transcriptLatestSaved
   case transcriptCheckLatestEdits
   case transcriptAlreadyMatches
   case transcriptAccept
@@ -10493,6 +10494,7 @@ enum InterfaceMessage: CaseIterable {
     case .transcriptUpdated: return ["Transcript updated.","转写已更新。","轉錄已更新。","文字起こしを更新しました。"]
     case .transcriptKept: return ["Saved transcript kept.","已保留原转写。","已保留原轉錄。","保存済みの文字起こしを維持しました。"]
     case .transcriptChangedOrCheckFailed: return ["The saved text changed or the check didn’t finish.","已保存的文字有变化，或检查未完成。","已儲存的文字有變更，或檢查未完成。","保存済みのテキストが変わったか、確認が終わりませんでした。"]
+    case .transcriptLatestSaved: return ["Latest saved transcript","最新保存的转录文字","最新儲存的轉錄文字","最後に保存した文字起こし"]
     case .transcriptCheckLatestEdits: return ["Check latest edits","检查最新修改","檢查最新修改","最新の編集を確認"]
     case .transcriptAlreadyMatches: return ["Your saved transcript already matches.","已保存的转写与当前内容一致。","已儲存的轉錄與目前內容一致。","保存済みの文字起こしと一致しています。"]
     case .transcriptAccept: return ["Accept","采纳","採用","採用"]

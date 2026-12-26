@@ -1,4 +1,4 @@
-import {spokenParagraphs} from './record-text-layer.mjs';
+import {derivedRecordBody,spokenParagraphs} from './record-text-layer.mjs';
 import {activeTranslator} from './interface-language.mjs';
 
 // A saved assistant turn owns the decision. Opening history only reads the
@@ -20,6 +20,8 @@ export function reviewTranscript({view,action,current,request,onRecord,refresh,r
   function busy(text){
     status.textContent=text;
     preview.textContent='';
+    preview.removeAttribute('tabindex');
+    preview.scrollTop=0;
     actions.replaceChildren();
   }
   let observed, inspectedID;
@@ -31,6 +33,7 @@ export function reviewTranscript({view,action,current,request,onRecord,refresh,r
         ...(stamp && ['keep','prepare'].includes(command)?{expected_updated_at:stamp}:{})}});
       if(!current())return;
       if(command==='inspect'){
+        if(result.record?.id!==record_id)throw new Error(t('transcript.unconfirmed'));
         observed=result.record?.updated_at;
         inspectedID=result.proposal_id;
       }
@@ -43,7 +46,13 @@ export function reviewTranscript({view,action,current,request,onRecord,refresh,r
       const proposal=result.proposal;
       if(proposal?.id)inspectedID=proposal.id;
       if(!proposal){
-        busy(t('transcript.changedOrCheckFailed'));
+        const record=result.record;
+        const words=record?.id===record_id && (derivedRecordBody(record)?record.text:record.meta?.transcript?.text);
+        busy(t(words?'transcript.latestSaved':'transcript.changedOrCheckFailed'));
+        if(words){
+          preview.textContent=spokenParagraphs(words,{edited:true});
+          preview.tabIndex=0;
+        }
         button(t('transcript.checkLatestEdits'),()=>submit('prepare'));
       }else if(proposal.unchanged){
         busy(t('transcript.alreadyMatches'));
@@ -58,8 +67,12 @@ export function reviewTranscript({view,action,current,request,onRecord,refresh,r
     }catch(error){
       if(!current())return;
       if(error.code==='version_conflict'||error.code==='voice_source_changed'){
+        // Inspect once. Only an explicit action can send the newer version
+        // for comparison. A repeated conflict never starts a request loop.
+        if(command!=='inspect')return submit('inspect');
         busy(t('transcript.changedOrCheckFailed'));
         button(t('transcript.checkLatestEdits'),()=>submit('inspect'));
+        reveal();
         return;
       }
       if(error.code==='review_unavailable'){
