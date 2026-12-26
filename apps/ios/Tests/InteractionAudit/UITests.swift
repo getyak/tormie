@@ -1928,7 +1928,7 @@ import XCTest
     let timeline = card.descendants(matching: .any)["voice-seek"].firstMatch
     let speed = card.descendants(matching: .any)["voice-speed"].firstMatch
     let duration = card.staticTexts["voice-duration"].firstMatch
-    let ready = NSPredicate(format: "exists AND value CONTAINS '7 minutes' AND value CONTAINS '25 seconds'")
+    let ready = NSPredicate(format: "exists == true AND value CONTAINS '7 minutes' AND value CONTAINS '25 seconds'")
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: ready, object: status)], timeout: 12)
     XCTAssertTrue(retry.waitForExistence(timeout: 10))
     XCTAssertTrue(retry.label.contains("recording"))
