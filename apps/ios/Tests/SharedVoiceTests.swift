@@ -109,8 +109,21 @@ private extension WorkspaceDisk {
         "[[0,4,1,10],[2,4,11,20]]", "[[0,4,1,10],[5,8,8,30]]", "[[0,4,1,1000000000000]]"] {
         var invalid = note
         invalid.meta?.transcript?.cues = try timed(wire)
-        check(invalid.recordingPassages(for: audio, owner: owner).isEmpty && invalid.editableTranscript == words,
-          "P-08 partial, overlapping and non-character spans leave the original readable without seeking")
+        check(invalid.recordingPassages(for: audio, owner: owner).isEmpty,
+          "P-08 reject invalid sentence timing: \(wire)")
+        check(invalid.editableTranscript == words, "P-08 invalid timing leaves the original readable")
+      }
+      for word in ["e\u{301}", "👨‍👩‍👧‍👦", "👍🏽", "🇨🇳"] {
+        var partial = note
+        partial.meta?.transcript?.text = word + "。"
+        for offset in 1..<word.utf16.count {
+          partial.meta?.transcript?.cues = try timed("[[0,\(offset),0,120]]")
+          check(partial.recordingPassages(for: audio, owner: owner).isEmpty,
+            "P-08 skip a span ending inside a composed character")
+          partial.meta?.transcript?.cues = try timed("[[\(offset),\(word.utf16.count + 1),0,120]]")
+          check(partial.recordingPassages(for: audio, owner: owner).isEmpty,
+            "P-08 skip a span starting inside a composed character")
+        }
       }
       var edited = note
       edited.meta?.transcript?.edited = true
