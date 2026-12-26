@@ -611,6 +611,7 @@ private struct SavedVoiceTextKey: Hashable {
   // capability discovery. Network authority is checked separately below.
   var usesSharedConversation: Bool { state?.sharedConversationID != nil }
   private var chatDraftStorageID: String { usesSharedConversation ? "conversation:" + state!.sharedConversationID! : selectedConversationAgentID }
+  var chatRecordingSource: AudioDraftSource { .chat(chatDraftStorageID) }
   private var selectedConversationID: String? {
     if usesSharedConversation { return state?.sharedConversationID }
     return selectedConversationAgentID == "tormie" ? state?.primaryConversationID : state?.agentChats?[selectedConversationAgentID]?.conversationID
@@ -7961,7 +7962,7 @@ private struct SavedVoiceTextKey: Hashable {
   func finishChatVoice(_ handoff: ChatVoiceHandoff, original: URL, draft: AudioDraft,
     duration: Double, transcribe: Bool, transcript: ChatTranscript? = nil) async -> ChatVoiceFinishResult {
     let context = handoff.context
-    guard !Task.isCancelled, acceptsChatVoice(context),
+    guard !Task.isCancelled, acceptsChatVoice(context), draft.finishedCleanly, draft.source == chatRecordingSource,
       handoff.canFinish(recordingID: draft.id, owner: draft.identity) else { return .retained }
     guard await stageChatMedia(original, mime: "audio/mp4", createdAt: draft.createdAt, timezone: draft.timezone,
       recordingID: draft.id, transcript: transcript, transcribe: transcribe, duration: duration) else { return .retained }

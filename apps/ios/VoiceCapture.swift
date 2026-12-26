@@ -49,6 +49,7 @@ import Observation
   @ObservationIgnored private let captionClientID = UUID()
   @ObservationIgnored private var captionSequence = 0
   @ObservationIgnored private var identity: WorkspaceIdentity?
+  private(set) var source: AudioDraftSource = .notes
   @ObservationIgnored private let storage = AudioDraftStore()
   @ObservationIgnored private var engine: AVAudioEngine?
   @ObservationIgnored private var sink: VoiceAudioSink?
@@ -66,11 +67,13 @@ import Observation
     guard let identity, let selected else { return nil }
     return try? storage.audioURL(identity: identity, draft: selected)
   }
-  func bind(identity next: WorkspaceIdentity?, client: ServiceClient? = nil, liveCaptionsAvailable available: Bool = false) {
+  func bind(identity next: WorkspaceIdentity?, client: ServiceClient? = nil, liveCaptionsAvailable available: Bool = false,
+    source nextSource: AudioDraftSource = .notes) {
     let wasAvailable = liveCaptionsAvailable
-    if identity != next {
+    if identity != next || source != nextSource {
       stop()
       identity = next
+      source = nextSource
       selectedID = nil
       drafts = []
       error = nil
@@ -98,10 +101,15 @@ import Observation
       } else if error == language.text(.iosRecordingRecoveryPartial) || error == language.text(.iosRecListFailed) {
         error = nil
       }
-      if !drafts.contains(where: { $0.id == selectedID }) { selectedID = drafts.first?.id }
+      if !drafts.contains(where: { $0.id == selectedID }) { restoreSelection() }
     } catch {
       self.error = language.text(.iosRecListFailed)
     }
+  }
+  func restoreSelection() {
+    guard !recording, !starting else { return }
+    selectedID = source.preferred(in: drafts)
+    liveTranscript = selected?.transcript ?? ""
   }
   func select(_ id: UUID) {
     guard !recording, drafts.contains(where: { $0.id == id }) else { return }
@@ -141,7 +149,7 @@ import Observation
       return
     }
     do {
-      let draft = try storage.begin(identity: owner)
+      let draft = try storage.begin(identity: owner, source: source)
       let url = try storage.audioURL(identity: owner, draft: draft)
       NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil)
       try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)

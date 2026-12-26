@@ -4650,6 +4650,50 @@ import XCTest
     XCTAssertEqual(state["phase"] as? String, "ready", "System presentation preserves recoverable original phase")
     XCTAssertEqual(state["bytesRetained"] as? Bool, true, "Original bytes remain after presentation stops the microphone")
   }
+  func testChatVoiceRecoverySkipsNewerNotesRecording() async throws {
+    launch(composerVoice: true, requireFirstFixture: false)
+    conversation()
+    let before = try await referenceStatus()
+    app.buttons["chat-voice"].tap()
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 5))
+    let chatID = try latestSyntheticVoiceID()
+    records(requireFirstFixture: false)
+    try assertSyntheticVoicePreserved(chatID)
+    app.terminate()
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, offlineRecorder: true)
+    let record = app.buttons["capture-direct-voice"]
+    XCTAssertTrue(record.waitForExistence(timeout: 8))
+    record.tap()
+    let finish = app.buttons["capture-voice-finish"]
+    let ready = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: ready, object: finish)], timeout: 8)
+    let event = try XCTUnwrap(sharedVoiceEvents().last { $0["event"] as? String == "offline-voice-started" })
+    let noteID = try XCTUnwrap(event["id"] as? String)
+    XCTAssertNotEqual(chatID.lowercased(), noteID.lowercased())
+    finish.tap()
+    XCTAssertTrue(app.buttons["voice-review-save"].waitForExistence(timeout: 8))
+    app.terminate()
+    launch(composerVoice: true, requireFirstFixture: false)
+    conversation()
+    openChatAttachments()
+    app.buttons["chat-voice-fallback"].tap()
+    XCTAssertTrue(app.buttons["Attach original recording"].waitForExistence(timeout: 8))
+    let entry = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "chat-voice-review-entry" })
+    XCTAssertEqual(entry["id"] as? String, chatID)
+    XCTAssertEqual(entry["bytesRetained"] as? Bool, true)
+    XCTAssertFalse(try currentRunEvents().contains { $0["event"] as? String == "chat-voice-permission" })
+    let list = app.buttons["Recordings on this device"].firstMatch
+    XCTAssertTrue(list.waitForExistence(timeout: 6))
+    list.tap()
+    let note = app.buttons["recording-choice-" + noteID.uppercased()]
+    let chat = app.buttons["recording-choice-" + chatID.uppercased()]
+    XCTAssertTrue(note.waitForExistence(timeout: 6))
+    XCTAssertTrue(note.label.contains("Notes recording"))
+    XCTAssertTrue(chat.label.contains("This chat"))
+    snapshot("separate-recording-sources")
+    try await assertNoReferenceDispatch(since: before)
+  }
+
   func test36ComposerPresentationPreservesVoiceAndVisiblePrimaryFinishes() async throws {
     launch(composerVoice: true, requireFirstFixture: false); conversation()
     let input = app.textViews["message-draft"]

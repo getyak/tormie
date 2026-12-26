@@ -661,6 +661,46 @@ private struct ChatDraftPreviewSheet: View {
   }
 }
 
+struct LocalRecordingLabel: View {
+  let draft: AudioDraft
+  let source: AudioDraftSource
+  let selected: Bool
+  @Environment(\.interfaceLanguage) private var language
+  private var title: InterfaceMessage {
+    switch draft.source {
+    case .notes: return .iosRecordingNotes
+    case .discussion: return .iosRecordingDiscussion
+    case .chat:
+      if draft.source == source { return .iosRecordingHere }
+      if case .chat = source { return .iosRecordingOther }
+      return .iosRecordingChat
+    case nil: return .iosRecordingEarlier
+    }
+  }
+  var body: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 10) {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(language.text(title)).font(.subheadline.weight(.medium))
+        if draft.phase == "recording" || draft.interrupted == true || draft.pendingCapture != nil {
+          Text(language.text(draft.pendingCapture != nil ? .desktopPendingSave : .iosInterruptedRecording))
+            .font(.footnote).foregroundStyle(.secondary)
+        }
+        if let date = RecordTimestamp.date(draft.createdAt) {
+          Text(date, format: .dateTime.year().month(.abbreviated).day().hour().minute().second())
+            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+      }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 0)
+      if selected {
+        Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(liveVoiceTint)
+          .accessibilityHidden(true)
+      }
+    }.padding(.vertical, 5).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .contentShape(Rectangle()).accessibilityElement(children: .combine)
+      .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+}
+
 struct ChatVoiceSheet: View {
   @Bindable var store: WorkspaceStore
   @Bindable var voice: ChatVoiceController
@@ -706,13 +746,9 @@ struct ChatVoiceSheet: View {
               LazyVStack(alignment: .leading, spacing: 8) {
                 ForEach(capture.drafts) { draft in
                   Button { attachedID = nil; capture.select(draft.id) } label: {
-                    HStack {
-                      Text(language.text(draft.phase == "recording" || draft.interrupted == true ? .iosInterruptedRecording : .iosAttRecording))
-                      if let date = RecordTimestamp.date(draft.createdAt) { Text(date, style: .date).foregroundStyle(.secondary) }
-                      Spacer()
-                      if capture.selectedID == draft.id { Image(systemName: "checkmark") }
-                    }.font(.subheadline).frame(minHeight: 44)
-                  }.disabled(busy)
+                    LocalRecordingLabel(draft: draft, source: capture.source, selected: capture.selectedID == draft.id)
+                  }.buttonStyle(.plain).disabled(busy)
+                    .accessibilityIdentifier("recording-choice-" + draft.id.uuidString)
                 }
               }
             }
@@ -727,10 +763,10 @@ struct ChatVoiceSheet: View {
       attemptedAutomaticStart = true
       // Recovery is an inspection intent. Keep the retained player visible;
       // only a fresh entry with no recoverable original starts automatically.
-      if capture.savedURL == nil { voice.handsFree(store) }
+      if capture.drafts.isEmpty && capture.error == nil { voice.handsFree(store) }
     }
       .onChange(of: voice.sentRevision) { _, _ in dismiss() }
-      .onDisappear { work?.cancel(); voice.interrupt() }
+      .onDisappear { work?.cancel(); voice.interrupt(); capture.restoreSelection() }
   }
   private func attach(transcribe: Bool) async {
     guard let url = capture.savedURL, let draft = capture.selected, draft.identity == store.chatVoiceContext?.owner else { return }

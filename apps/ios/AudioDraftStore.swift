@@ -1,5 +1,17 @@
 import Foundation
 
+// Recording provenance is local. Recovery can always offer an explicit
+// picker, but may only preselect a take from this exact destination.
+enum AudioDraftSource: Codable, Equatable, Sendable {
+  case notes
+  case chat(String)
+  case discussion(String)
+
+  func preferred(in drafts: [AudioDraft]) -> UUID? {
+    drafts.first { $0.source == self }?.id
+  }
+}
+
 struct AudioDraft: Codable, Identifiable, Sendable {
   var id: UUID
   var identity: WorkspaceIdentity
@@ -13,6 +25,7 @@ struct AudioDraft: Codable, Identifiable, Sendable {
   var streamFinal: Bool? = nil
   var manuallyEdited: Bool? = nil
   var interrupted: Bool? = nil
+  var source: AudioDraftSource? = nil
 
   var finishedCleanly: Bool { phase == "ready" && interrupted != true }
 
@@ -51,10 +64,10 @@ struct AudioDraftStore: Sendable {
   func erase(identity: WorkspaceIdentity) throws {
     let directory=folder(identity);if FileManager.default.fileExists(atPath:directory.path) { try FileManager.default.removeItem(at:directory) }
   }
-  func begin(identity: WorkspaceIdentity) throws -> AudioDraft {
+  func begin(identity: WorkspaceIdentity, source: AudioDraftSource = .notes) throws -> AudioDraft {
     let draft = AudioDraft(
       id: UUID(), identity: identity, createdAt: ISO8601DateFormatter().string(from: Date()),
-      timezone: TimeZone.current.identifier, phase: "recording")
+      timezone: TimeZone.current.identifier, phase: "recording", source: source)
     try FileManager.default.createDirectory(at: folder(identity), withIntermediateDirectories: true)
     try write(draft)
     return draft

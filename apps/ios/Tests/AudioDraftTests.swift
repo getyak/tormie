@@ -164,6 +164,30 @@ import Foundation
       !retained.allowsAutomaticTranscription(freshRecordingID: partial.id) && retained.reviewedTranscript == nil,
       "B-04 stopping before the input monitor runs cannot send, auto-transcribe, finalize or skip an interrupted take")
     check(try Data(contentsOf: url) == bytes, "The interrupted take remains available for explicit review")
+    let sourceStore = AudioDraftStore(root: root.appendingPathComponent("G08"))
+    let sources: [AudioDraftSource] = [.chat("main"), .notes, .discussion("record-v1"), .chat("second")]
+    var identifiers: [UUID] = []
+    for source in sources {
+      let draft = try sourceStore.begin(identity: owner, source: source)
+      try Data([UInt8(identifiers.count)]).write(to: sourceStore.audioURL(identity: owner, draft: draft))
+      try sourceStore.finish(identity: owner, id: draft.id)
+      identifiers.append(draft.id)
+    }
+    let recoveredDrafts = try AudioDraftStore(root: sourceStore.root).recoverable(identity: owner)
+    check(recoveredDrafts.count == sources.count, "G-08 all originals remain accessible to their owner")
+    for (index, source) in sources.enumerated() {
+      let preferred = source.preferred(in: recoveredDrafts)
+      check(preferred == identifiers[index], "G-08 each destination recovers only its own original")
+      let saved = try sourceStore.load(identity: owner, id: identifiers[index])
+      check(try Data(contentsOf: sourceStore.audioURL(identity: owner, draft: saved)) == Data([UInt8(index)]),
+        "G-08 every selected take has its own unmodified bytes")
+    }
+    var unknownSource = recoveredDrafts[0]
+    unknownSource.source = nil
+    let decoded = try JSONDecoder().decode(AudioDraft.self, from: JSONEncoder().encode(unknownSource))
+    check(sources.allSatisfy { $0.preferred(in: [decoded]) == nil } &&
+      AudioDraftSource.chat("new").preferred(in: recoveredDrafts) == nil,
+      "Unknown and unrelated sources remain available only by explicit selection")
     print("\(checks) audio recovery checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

@@ -428,8 +428,8 @@ def prepare(root, revision, phase, *, product04=False):
                 'if let issue = player?.currentItem?.error ?? player?.error { let error = issue as NSError; QAMetrics.mark("voice-player-failure", ["domain": error.domain, "code": error.code]) }\n      release(); error = "This recording couldn’t play. Tap Play to retry."')
             text = text.replace('private func seekAndPlay(_ seconds: Double) {',
                 'private func seekAndPlay(_ seconds: Double) {\n    QAMetrics.mark("waveform-commit", ["seconds": seconds])')
-            text = text.replace('if capture.savedURL == nil { voice.handsFree(store) }',
-                'if capture.savedURL == nil { voice.handsFree(store) }\n      if QAMetrics.chatVoiceStandIn { QAMetrics.voiceReviewEntry(capture, active: voice.active) }')
+            text = text.replace('if capture.drafts.isEmpty && capture.error == nil { voice.handsFree(store) }',
+                'if capture.drafts.isEmpty && capture.error == nil { voice.handsFree(store) }\n      if QAMetrics.chatVoiceStandIn { QAMetrics.voiceReviewEntry(capture, active: voice.active) }')
         if name == 'VoiceWaveform.swift':
             text = text.replace('  @objc private func tapped(_ gesture: UITapGestureRecognizer) {', '''
   func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {

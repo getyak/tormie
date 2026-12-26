@@ -691,7 +691,7 @@ struct LiveVoiceSheet: View {
       }
       .onAppear { capture.language = language }
       .onChange(of: language) { _, next in capture.language = next }
-      .onDisappear { recordingTask?.cancel(); capture.stop() }
+      .onDisappear { recordingTask?.cancel(); capture.stop(); capture.restoreSelection() }
       .interactiveDismissDisabled(saving)
       .alert(language.text(.iosRecConfirm), isPresented: $confirmDiscard) {
         Button(language.text(.iosRecDiscard), role: .destructive) {
@@ -740,22 +740,9 @@ struct LiveVoiceSheet: View {
                   error = nil
                   capture.select(draft.id)
                 } label: {
-                  HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 5) {
-                      Text(
-                        draft.phase == "recording" || draft.interrupted == true
-                          ? language.text(.iosInterruptedRecording)
-                          : language.text(draft.pendingCapture == nil ? .iosOriginalRecording : .desktopPendingSave))
-                      Text(draft.createdAt).font(.caption.monospacedDigit()).foregroundStyle(
-                        .secondary)
-                    }
-                    Spacer()
-                    if capture.selectedID == draft.id {
-                      Image(systemName: "checkmark").accessibilityLabel(language.text(.iosPlacesSelected))
-                    }
-                  }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(
-                    .vertical, 5)
+                  LocalRecordingLabel(draft: draft, source: capture.source, selected: capture.selectedID == draft.id)
                 }.buttonStyle(.plain).disabled(saving)
+                  .accessibilityIdentifier("recording-choice-" + draft.id.uuidString)
               }
             }
           }

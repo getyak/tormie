@@ -86,7 +86,8 @@ extension ChatMediaStore {
     let bytes = Data("Synthetic transport bytes; not playable microphone audio".utf8)
     try bytes.write(to: original)
     func ownedRecording(_ identity: WorkspaceIdentity = owner) -> AudioDraft {
-      AudioDraft(id: UUID(), identity: identity, createdAt: "2026-11-06T00:00:00Z", timezone: "UTC", phase: "ready")
+      AudioDraft(id: UUID(), identity: identity, createdAt: "2026-11-06T00:00:00Z", timezone: "UTC", phase: "ready",
+        source: store.chatRecordingSource)
     }
     func finishing(_ draft: AudioDraft) -> ChatVoiceHandoff {
       let handoff = ChatVoiceHandoff(context: store.chatVoiceContext!)
@@ -96,6 +97,18 @@ extension ChatMediaStore {
       check(!handoff.beginFinish(recordingID: draft.id, owner: draft.identity), "Repeated release cannot claim a second finish")
       return handoff
     }
+    let otherSources: [AudioDraftSource?] = [.notes, .discussion("other"), .chat("other"), nil]
+    for source in otherSources {
+      var take = ownedRecording()
+      take.source = source
+      check(await store.finishChatVoice(finishing(take), original: original, draft: take, duration: 8, transcribe: true) == .retained,
+        "G-08 a recording from another destination cannot enter the message or speech queue")
+    }
+    var partial = ownedRecording()
+    partial.interrupted = true
+    check(await store.finishChatVoice(finishing(partial), original: original, draft: partial, duration: 9, transcribe: true) == .retained,
+      "B-04 a truncated recording cannot be sent when Finish beats the input monitor")
+    check(store.pendingMessages.isEmpty && store.chatMedia.isEmpty, "Unrelated and interrupted recordings stay out of the composer")
     let interruptedDraft = ownedRecording()
     let interrupted = ChatVoiceHandoff(context: context)
     _ = interrupted.didStart(interruptedDraft.id, owner: owner)
