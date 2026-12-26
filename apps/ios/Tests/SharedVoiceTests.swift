@@ -432,6 +432,36 @@ import Foundation
       && Set(hotCounts.keys.suffix(2).map { $0.lowercased() }) == [hotMedia.id.uuidString.lowercased()],
       "V-01 the recording creates once and both transcription attempts use the original key")
     check(try await files.bytes(hotMedia, owner: owner) == originalBytes, "V-01 reconnect retains the local audio unchanged")
+    // There is no active sync stream, feedback request, or pending upload.
+    // Only a read of this job may update the card after a dropped event.
+    guard let awaitingResult = hot.records.first(where: { $0.id == hotRecordID }),
+      awaitingResult.voiceProcessing?.isActive == true else { throw WorkspaceError.invalidResponse }
+    let beforeReads: [String: Int] = try await control.request("qa-result-reads")
+    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "result-ready"]))
+    hot.networkPathChanged(available: false, epoch: epoch)
+    hot.networkPathChanged(available: true, epoch: epoch)
+    hot.networkPathChanged(available: true, epoch: epoch)
+    let resultDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("hot-reconnect")))
+    for _ in 0..<200 {
+      if let saved = try await resultDisk.load(identity: owner),
+        saved.records.first(where: { $0.id == hotRecordID })?.voiceProcessing?.status == "complete" { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    let reloaded = try await resultDisk.load(identity: owner)
+    let finalCard = hot.recordFeed.rows.filter { $0.id == hotRecordID }
+    check(finalCard.count == 1 && finalCard.first?.record.version == 2 &&
+      finalCard.first?.record.text == "SYNTHETIC shared chat recognized words" &&
+      reloaded?.records.first(where: { $0.id == hotRecordID }) == finalCard.first?.record &&
+      hot.voiceTextState(for: awaitingResult) != .inProgress,
+      "T-02 a missing completion event reconciles the same card and disk without leaving Notes")
+    hot.networkPathChanged(available: false, epoch: epoch)
+    hot.networkPathChanged(available: true, epoch: epoch)
+    let afterReads: [String: Int] = try await control.request("qa-result-reads")
+    let finalCounts: Counts = try await control.request("qa-counts")
+    check(afterReads[hotRecordID] == (beforeReads[hotRecordID] ?? 0) + 1 &&
+      finalCounts.admissions == hotCounts.admissions && finalCounts.feedback == hotCounts.feedback &&
+      finalCounts.creates == hotCounts.creates && finalCounts.legacy == hotCounts.legacy,
+      "T-02 a result refresh only reads the active job, never submitting or processing twice")
     hot.pause()
     check(syncedVoice.lastUploadDigest == offlineMedia.sha256, "PRODUCT-02 the uploaded original and offline file have the same digest")
 

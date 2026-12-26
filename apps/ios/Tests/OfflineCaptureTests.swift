@@ -494,6 +494,45 @@ extension WorkspaceDisk {
     await isolated.flush()
     check((try await control("status")["upload_keys"] as! [String]).filter { mediaUploadIDs.contains($0) }.count == blockedUploadKeys.count, "Automatic drains do not repeat confirmed permanent media rejection")
 
+    let timeoutCache = WorkspaceCache(root: root.appendingPathComponent("timeout"))
+    let timeoutStore = makeStore("timeout", disk: WorkspaceDisk(cache: timeoutCache))
+    timeoutStore.syncing = true
+    let long = UUID(), short = UUID()
+    for (id, name, length) in [(long, "long", 65_536), (short, "short", 512)] {
+      let file = root.appendingPathComponent("synthetic-timeout-" + name + ".m4a")
+      try Data(repeating: 5, count: length).write(to: file)
+      check(await timeoutStore.queueMediaCapture(file, owner: owner, mime: "audio/mp4", id: id,
+        createdAt: "2026-11-06T00:00:00Z", timezone: "UTC", transcribe: false),
+        "N-06 independent recordings get individual durable keys")
+    }
+    let originalsForTimeout = timeoutStore.pending.compactMap(\.localMedia)
+    let timeoutKeys = originalsForTimeout.map { $0.id.uuidString.lowercased() }
+    timeoutStore.recordDraft = "Synthetic independent text after media timeout"
+    check(await timeoutStore.saveRecord(), "N-06 the later text saves locally")
+    await Task.yield()
+    timeoutStore.syncing = false
+    await timeoutStore.flush()
+    check(timeoutStore.pending.map(\.id) == [long] && timeoutStore.pending.first?.syncBlocked != true &&
+      timeoutStore.records.contains { $0.id == short.uuidString.lowercased() } &&
+      timeoutStore.records.contains { $0.text == "Synthetic independent text after media timeout" },
+      "N-06 a timed out transfer yields to the next recording and independent text")
+    let timeoutAttempts = try await control("status")["upload_keys"] as! [String]
+    check(timeoutAttempts.filter { timeoutKeys.contains($0) } == timeoutKeys && timeoutStore.syncDeliveryIssue != nil,
+      "N-06 the failed media stays visible without another automatic attempt during this pass")
+    timeoutStore.pause()
+    timeoutStore.session = nil
+    let timeoutRecovery = makeStore("timeout", disk: WorkspaceDisk(cache: timeoutCache))
+    timeoutRecovery.state = try await WorkspaceDisk(cache: timeoutCache).load(identity: owner)
+    let savedKeys = try await control("resume-interrupted")
+    await timeoutRecovery.flush()
+    let recoveryAttempts = try await control("status")["upload_keys"] as! [String]
+    check(savedKeys["receipts"] as? Int == 2 && timeoutRecovery.pending.isEmpty &&
+      recoveryAttempts.filter { timeoutKeys.contains($0) } == timeoutKeys + Array(timeoutKeys.prefix(1)) &&
+      timeoutRecovery.records.filter { $0.id == long.uuidString.lowercased() }.count == 1 &&
+      timeoutRecovery.records.first { $0.id == long.uuidString.lowercased() }?.assets?.first?.sha256 == originalsForTimeout.first?.sha256,
+      "N-07 relaunch reuses the exact key and bytes after the original was stored but the receipt was lost")
+    timeoutRecovery.pause()
+
     let outage = makeStore("outage")
     let outageInput = root.appendingPathComponent("synthetic-outage.m4a")
     try Data("Synthetic unavailable upload".utf8).write(to: outageInput)

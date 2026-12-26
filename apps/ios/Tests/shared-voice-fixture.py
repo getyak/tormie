@@ -15,6 +15,7 @@ records = {}
 jobs = {}
 latest_mode = ''
 uncertain_records = set()
+result_reads = {}
 stream_state = {'mode': '', 'requests': 0, 'waiting': '', 'closed': 0}
 stream_release = threading.Event()
 
@@ -63,10 +64,12 @@ class Handler(BaseHTTPRequestHandler):
             if latest_mode in ('config-unavailable', 'offline-capture'): return self.reply(503, {'error': 'synthetic_config_unavailable'})
             return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': True, 'voice': True, 'sync': True, 'voice_jobs': True, 'voice_waveforms': True}, 'voice': {'provider': 'doubao', 'record_transcript': True}})
         if self.path.endswith('/qa-counts'): return self.reply(200, state)
+        if self.path.endswith('/qa-result-reads'): return self.reply(200, result_reads)
         if self.path.endswith('/qa-stream-status'): return self.reply(200, stream_state)
         if self.path.endswith('/transcription'):
             if latest_mode == 'original-unavailable': return self.reply(404, {'error': {'code': 'not_found', 'message': 'SYNTHETIC original removed'}})
             record_id = self.path.split('/')[4]
+            result_reads[record_id] = result_reads.get(record_id, 0) + 1
             record = dict(records[record_id]); job = dict(jobs[record_id]); job['status'] = 'complete'; job['updated_at'] = '2026-11-11T00:00:05Z'
             record.update({'version': 2, 'text': 'SYNTHETIC shared chat recognized words', 'meta': {'text_layer': 'derived_transcript', 'transcript': {'provider': 'synthetic', 'derived': True, 'original_asset_id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}}, 'voice_processing': job})
             if latest_mode in ('other-job', 'human-edit'):

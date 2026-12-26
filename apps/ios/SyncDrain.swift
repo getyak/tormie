@@ -86,6 +86,15 @@ enum DeliveryLane: Hashable {
   private var failed: Set<DeliveryLane> = []
   private(set) var stopped = false
   private(set) var hadIssue = false
+  // At most one timed-out upload steps aside per pass. Its durable order
+  // and upload key remain unchanged for the next automatic retry.
+  private(set) var deferredUpload: UUID?
+  func deferUpload(_ id: UUID) -> Bool {
+    guard deferredUpload == nil, !stopped else { return false }
+    deferredUpload = id
+    hadIssue = true
+    return true
+  }
   var awaitingReceipt: Set<UUID> = []
   var isIdle: Bool { tasks.isEmpty }
   func canRetry(_ lane: DeliveryLane) -> Bool {

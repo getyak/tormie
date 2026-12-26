@@ -130,6 +130,11 @@ private struct SavedVoiceTextKey: Hashable {
   private(set) var records: [ServiceRecord] = []
   private var firstOnboardingOriginalSnapshot: ServiceRecord?
   private var pendingVoiceTranscriptions: [QueuedVoiceTranscription] = []
+  @ObservationIgnored private var activeVoiceJobs: [VoiceProcessing] = []
+  @ObservationIgnored private var voiceResultRead: Task<Void, Never>?
+  @ObservationIgnored private var voiceResultReadID: UUID?
+  @ObservationIgnored private var nextVoiceRead: [String: ContinuousClock.Instant] = [:]
+  @ObservationIgnored private var reconnectDuringVoiceRead = false
   private var pendingVoiceFeedback: [QueuedVoiceFeedback] = []
   private var recordFeedbackQueue: [String: QueuedRecordFeedback] = [:]
   private var recordFeedbackWork: [String: RecordFeedbackWork] = [:]
@@ -487,6 +492,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard !committingCaptures.contains(id), captureDeliveryStages[id] == nil,
       capture.syncBlocked != true else { return nil }
     if availableNetworkPath == false { return .connection }
+    if deliveryPass?.deferredUpload == id { return lastCaptureFailure[id] }
     if nextCapture(.capture(capture))?.id != id { return .earlierCapture }
     return lastCaptureFailure[id]
   }
@@ -902,7 +908,15 @@ private struct SavedVoiceTextKey: Hashable {
     if searchHistory != (next?.recordSearchHistory ?? RecordSearchHistory()) {
       searchHistory = next?.recordSearchHistory ?? RecordSearchHistory()
     }
-    if previous?.records != next?.records { records = next?.records ?? [] }
+    if previous?.records != next?.records {
+      records = next?.records ?? []
+      activeVoiceJobs = records.compactMap { record in
+        guard let job = record.voiceProcessing, job.isActive, job.recordID == record.id else { return nil }
+        return job
+      }
+      let active = Set(activeVoiceJobs.map(\.recordID))
+      nextVoiceRead = nextVoiceRead.filter { active.contains($0.key) }
+    }
     if pendingVoiceTranscriptions != (next?.pendingTranscriptions ?? []) { pendingVoiceTranscriptions = next?.pendingTranscriptions ?? [] }
     if pendingVoiceFeedback != next?.pendingVoiceFeedback ?? [] { pendingVoiceFeedback = next?.pendingVoiceFeedback ?? [] }
     let feedbackChanged = recordFeedbackQueue != next?.recordFeedbackQueue ?? [:]
@@ -3197,7 +3211,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
 
   private func nextCapture(_ lane: DeliveryLane) -> QueuedCapture? {
-    pending.first { $0.syncBlocked != true && DeliveryLane.capture($0) == lane }
+    pending.first { $0.syncBlocked != true && $0.id != deliveryPass?.deferredUpload && DeliveryLane.capture($0) == lane }
   }
 
   private func flushCaptures(_ lane: DeliveryLane, client: ServiceClient, owner: WorkspaceIdentity,
@@ -3357,10 +3371,19 @@ private struct SavedVoiceTextKey: Hashable {
         }
       } catch {
         guard stamp == generation, !Task.isCancelled else { return }
-        // Only a known item-specific rejection may yield to independent
-        // captures in this lane. Other endpoints keep their own receipts.
+        // A transfer timeout need not mean the whole media endpoint is
+        // unavailable. A 503, rate limit, or authority failure never yields.
         guard Self.isIndependentCaptureFailure(error) else {
           if pending.contains(where: { $0.id == id }) { lastCaptureFailure[id] = CaptureWaitReason(error) }
+          let timedOut = (error as? URLError)?.code == .timedOut ||
+            (error as? ServiceRequestError).map { [408, 504].contains($0.status) } == true
+          if timedOut, lane == .media, captureDeliveryStages[id] == .uploading,
+            availableNetworkPath != false,
+            pending.contains(where: { $0.id != id && $0.syncBlocked != true && DeliveryLane.capture($0) == .media }),
+            deliveryPass?.deferUpload(id) == true {
+            syncDeliveryIssue = friendly(error)
+            continue
+          }
           throw error
         }
         deliveryFailures[capture.id] = friendly(error)
@@ -4854,10 +4877,16 @@ private struct SavedVoiceTextKey: Hashable {
   private func stopSyncPolling() {
     syncTask?.cancel()
     syncTask = nil
+    voiceResultRead?.cancel()
+    voiceResultRead = nil
+    voiceResultReadID = nil
+    reconnectDuringVoiceRead = false
+    nextVoiceRead.removeAll()
   }
   func resume() async {
     syncPaused = false
     resumePendingDelivery()
+    refreshActiveVoiceResults(reconnected: true)
     await refresh()
   }
   func networkPathChanged(available: Bool, epoch: UUID) {
@@ -4867,6 +4896,68 @@ private struct SavedVoiceTextKey: Hashable {
     if restored {
       pathRecovery = UUID()
       resumePendingDelivery()
+      refreshActiveVoiceResults(reconnected: true)
+    }
+  }
+  // A completed job can outlive its lost change event. Read the existing
+  // job only. A read never enqueues transcription, feedback, or a new job.
+  private func refreshActiveVoiceResults(reconnected: Bool = false) {
+    guard !syncPaused, !Task.isCancelled, !activeVoiceJobs.isEmpty,
+      let owner = voiceTranscriptionOwner, let client else { return }
+    if voiceResultRead != nil {
+      if reconnected { reconnectDuringVoiceRead = true }
+      return
+    }
+    let now = ContinuousClock.now
+    let due = activeVoiceJobs.filter { job in
+      reconnected || nextVoiceRead[job.recordID].map { $0 <= now } ?? true
+    }.sorted { lhs, rhs in
+      (nextVoiceRead[lhs.recordID] ?? now) < (nextVoiceRead[rhs.recordID] ?? now)
+    }.prefix(3)
+    guard !due.isEmpty else { return }
+    let stamp = generation
+    let readID = UUID()
+    voiceResultReadID = readID
+    voiceResultRead = Task { [weak self] in
+      guard let self else { return }
+      defer {
+        if voiceResultReadID == readID {
+          voiceResultRead = nil
+          voiceResultReadID = nil
+          let missed = reconnectDuringVoiceRead
+          reconnectDuringVoiceRead = false
+          if missed { refreshActiveVoiceResults(reconnected: true) }
+        }
+      }
+      for job in due {
+        guard voiceResultReadID == readID, !Task.isCancelled, !syncPaused,
+          generation == stamp, voiceTranscriptionOwner == owner else { return }
+        guard activeVoiceJobs.contains(job) else { continue }
+        // The normal sync feed remains primary. Bound fallback traffic by
+        // record and keep requests off the write and feed tasks.
+        nextVoiceRead[job.recordID] = ContinuousClock.now + .seconds(20)
+        do {
+          let response = try await client.transcription(job.recordID)
+          guard let result = response.job, result.id == job.id, result.recordID == job.recordID,
+            result.expectedVersion == job.expectedVersion, result.sourceAssetIDs == job.sourceAssetIDs,
+            response.record.id == job.recordID, response.record.voiceProcessing == result,
+            response.record.version >= job.expectedVersion, result != job else { continue }
+          let sources = Set((response.record.assets ?? []).map(\.id))
+          guard !result.sourceAssetIDs.isEmpty, Set(result.sourceAssetIDs).isSubset(of: sources) else { continue }
+          try await applyRecords([response.record], accepting: {
+            self.generation == stamp && self.voiceTranscriptionOwner == owner && self.voiceResultReadID == readID
+              && !self.syncPaused && self.activeVoiceJobs.contains(job)
+          })
+          guard generation == stamp, voiceResultReadID == readID else { return }
+          try await persist()
+        } catch is CancellationError {
+          if Task.isCancelled { return }
+        } catch {
+          // A missed read leaves the existing card and its job untouched.
+          // Authentication and feed errors are handled by normal sync.
+          if let request = error as? ServiceRequestError, [401, 429].contains(request.status) { return }
+        }
+      }
     }
   }
   private func resumePendingDelivery() {
@@ -4889,6 +4980,7 @@ private struct SavedVoiceTextKey: Hashable {
     // started, never for a pre-existing upload or a different conversation.
     let started = startDelivery()
     await pullChanges(client, generation: stamp)
+    if stamp == generation { refreshActiveVoiceResults() }
     if pollingGeneration == stamp { pollingGeneration = nil }
     if waitForWrites { await DeliveryPass.wait(for: started) }
   }
