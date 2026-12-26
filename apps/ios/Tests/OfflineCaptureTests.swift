@@ -1153,8 +1153,9 @@ extension WorkspaceDisk {
         let history = try await peer.record(note.id)
         var expected = [note.text, "Synthetic B \(index) · 修订"]
         if index == 0 { expected.append(note.text) }
+        let local = cold.records.first(where: { $0.id == note.id })
         check(history.record.id == note.id && history.versions?.map(\.text) == expected &&
-          cold.records.first(where: { $0.id == note.id })?.text == expected.last,
+          local?.version == expected.count && local?.version == history.record.version && local?.text == expected.last,
           "E-11 distinct history and visible text for note \(index)")
         if index == 0, let op = operations[note.id] {
           let old = try await peer.replayCaptureRevision(
