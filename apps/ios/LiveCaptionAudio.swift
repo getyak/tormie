@@ -239,6 +239,52 @@ enum DeviceDictation {
 }
 #endif
 
+// The engine can keep reporting isRunning across a broken input route. Count
+// writes, never amplitude. A quiet room still supplies frames. Pausing must
+// not spend the grace period that belongs to a subsequent resume.
+struct VoiceInputProgress {
+  private var lastProgress: TimeInterval
+  private var frames: UInt64
+  init(at now: TimeInterval, frames: UInt64 = 0) {
+    lastProgress = now
+    self.frames = frames
+  }
+  mutating func receiving(_ written: UInt64, at now: TimeInterval) -> Bool {
+    if written != frames { frames = written; lastProgress = now }
+    return now - lastProgress < 4
+  }
+}
+
+#if os(iOS)
+// Bind notifications to one take. Events already copied to the main actor
+// are checked against the owner's lease again before they can stop recording.
+final class VoiceInputEvents {
+  private var observers: [NSObjectProtocol] = []
+  @MainActor init(interrupt: @escaping @MainActor @Sendable (InterfaceMessage) -> Void) {
+    let inputs = AVAudioSession.sharedInstance().currentRoute.inputs.map(\.uid)
+    let center = NotificationCenter.default
+    observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { event in
+      guard (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
+      Task { @MainActor in interrupt(.iosSysRecInterruptedAudio) }
+    })
+    observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { event in
+      let lost = (event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+      Task { @MainActor in
+        if lost || (!inputs.isEmpty && AVAudioSession.sharedInstance().currentRoute.inputs.map(\.uid) != inputs) {
+          interrupt(.iosRecInputChanged)
+        }
+      }
+    })
+    for name in [AVAudioSession.mediaServicesWereLostNotification, AVAudioSession.mediaServicesWereResetNotification] {
+      observers.append(center.addObserver(forName: name, object: nil, queue: nil) { _ in
+        Task { @MainActor in interrupt(.iosSysRecAudioReset) }
+      })
+    }
+  }
+  deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
+}
+#endif
+
 // One microphone stream feeds the preserved original and bounded previews.
 // The audio callback never performs UI work or waits for a recognizer.
 final class VoiceAudioSink: @unchecked Sendable {
@@ -248,6 +294,8 @@ final class VoiceAudioSink: @unchecked Sendable {
   private var devicePreview: LivePCMQueue?
   private var converter: AVAudioConverter?
   private var writeFailed = false
+  private var frames: UInt64 = 0
+  var writtenFrames: UInt64 { lock.withLock { frames } }
   private var measuredLevel = 0.0
   var level: Double { lock.withLock { measuredLevel } }
   var failed: Bool { lock.withLock { writeFailed } }
@@ -278,6 +326,10 @@ final class VoiceAudioSink: @unchecked Sendable {
   #endif
   func append(_ buffer: AVAudioPCMBuffer) {
     lock.withLock {
+      guard let file, !writeFailed, buffer.frameLength > 0 else { return }
+      // Never pass incompatible buffers to AVAudioFile or the old converter.
+      // A route change can alter rate, channel count or interleaving.
+      guard accepts(buffer.format, for: file) else { failWrite(); return }
       if let samples = buffer.floatChannelData?.pointee, buffer.frameLength > 0 {
         let stride = buffer.format.isInterleaved ? Int(buffer.format.channelCount) : 1
         var energy = 0.0
@@ -285,8 +337,8 @@ final class VoiceAudioSink: @unchecked Sendable {
         let decibels = 20 * log10(max(0.0000001, sqrt(energy / Double(buffer.frameLength))))
         measuredLevel = decibels.isFinite ? min(1, max(0, (decibels + 55) / 55)) : 0
       }
-      do { try file?.write(from: buffer) } catch { writeFailed = true; captions?.close(); devicePreview?.close() }
-      guard !writeFailed else { return }
+      do { try file.write(from: buffer); frames &+= UInt64(buffer.frameLength) }
+      catch { failWrite(); return }
       if let converter, captions?.isClosed == false || devicePreview?.isClosed == false,
         let output = AVAudioPCMBuffer(pcmFormat: converter.outputFormat,
           frameCapacity: AVAudioFrameCount(ceil(Double(buffer.frameLength) * 16000 / buffer.format.sampleRate)) + 32) {
@@ -304,6 +356,15 @@ final class VoiceAudioSink: @unchecked Sendable {
       }
     }
   }
+  private func accepts(_ format: AVAudioFormat, for file: AVAudioFile) -> Bool {
+    let expected = file.processingFormat
+    return format.commonFormat == expected.commonFormat && format.sampleRate == expected.sampleRate
+      && format.channelCount == expected.channelCount && format.isInterleaved == expected.isInterleaved
+  }
+  private func failWrite() {
+    writeFailed = true; measuredLevel = 0
+    captions?.close(); devicePreview?.close()
+  }
   func setCaptions(_ buffer: LivePCMQueue, format: AVAudioFormat) -> Bool {
     lock.withLock {
       // Never include samples buffered by the resampler before cloud consent.
@@ -319,7 +380,7 @@ final class VoiceAudioSink: @unchecked Sendable {
     }
   }
   private func prepareConverter(_ format: AVAudioFormat) -> Bool {
-    guard file != nil, !writeFailed else { return false }
+    guard let file, !writeFailed, accepts(format, for: file) else { return false }
     if let converter { return converter.inputFormat == format }
     guard let output = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false) else { return false }
     converter = AVAudioConverter(from: format, to: output)

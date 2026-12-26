@@ -55,16 +55,11 @@ import Observation
   @ObservationIgnored private var captionTask: Task<Void, Never>?
   @ObservationIgnored private var captionSession: LiveCaptionSession?
   @ObservationIgnored private var captionAttempt: UUID?
-  @ObservationIgnored private var interruption: NSObjectProtocol?
+  @ObservationIgnored private var inputEvents: VoiceInputEvents?
+  @ObservationIgnored private var recordingMonitor: Task<Void, Never>?
   @ObservationIgnored private var startAttempt = VoiceStartAttempt()
   @ObservationIgnored private var microphoneLease: UUID?
-  init() {
-    interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-      guard (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
-      Task { @MainActor in self?.stop() }
-    }
-  }
-  deinit { if let interruption { NotificationCenter.default.removeObserver(interruption) } }
+  deinit { recordingMonitor?.cancel() }
   var selected: AudioDraft? { drafts.first { $0.id == selectedID } }
   var savedURL: URL? {
     guard let identity, let selected else { return nil }
@@ -156,6 +151,7 @@ import Observation
       startedAt = Date()
       recording = true
       drafts.insert(draft, at: 0)
+      observeAudio(lease: attempt)
       FinishedVoiceRecording.prepareOnDeviceModel(language: dictationLanguage)
       liveCaptions = UserDefaults.standard.object(forKey: "tormie.voice.live-captions.doubao") as? Bool ?? true
       // The compact Notes and Chat recorders should not guess the opening
@@ -171,7 +167,32 @@ import Observation
       reload()
     }
   }
+  private func observeAudio(lease: UUID) {
+    inputEvents = VoiceInputEvents { [weak self] reason in
+      self?.interrupt(lease: lease, reason: reason)
+    }
+    recordingMonitor = Task { [weak self] in
+      var progress = VoiceInputProgress(at: ProcessInfo.processInfo.systemUptime)
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        guard let self, microphoneLease == lease, recording else { return }
+        guard let sink, !sink.failed, engine?.isRunning == true,
+          progress.receiving(sink.writtenFrames, at: ProcessInfo.processInfo.systemUptime) else {
+          interrupt(lease: lease, reason: .iosRecInputStopped)
+          return
+        }
+      }
+    }
+  }
+  private func interrupt(lease: UUID, reason: InterfaceMessage) {
+    guard microphoneLease == lease, recording else { return }
+    let captured = (sink?.writtenFrames ?? 0) > 0
+    stop()
+    if error == nil { error = language.text(captured ? reason : .iosRecStartFailed) }
+  }
   func stop() {
+    recordingMonitor?.cancel(); recordingMonitor = nil
+    inputEvents = nil
     requestingMicrophonePermission = false
     if let lease = microphoneLease { CaptureMicrophoneGate.release(lease); microphoneLease = nil }
     startAttempt.invalidate()

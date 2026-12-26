@@ -4540,6 +4540,8 @@
   "ios.recMicOff": ["Microphone access is off. Enable it in Settings, or write a record.", "麦克风权限已关闭。请在设置中开启，或改为写一条笔记。", "麥克風權限已關閉。請在設定中開啟，或改為寫一則筆記。", "マイクへのアクセスがオフです。設定で有効にするか、メモを書いてください。"],
   "ios.recStartFailed": ["Recording did not start. Existing originals remain available below.", "录音未能开始，已有原录音仍可在下方查看。", "錄音未能開始，已有原錄音仍可在下方檢視。", "録音を開始できませんでした。既存の元データは下に残っています。"],
   "ios.recInterrupted": ["Recording was interrupted. The audio captured so far remains on this device.", "录音被中断，已录到的音频仍保留在本机。", "錄音被中斷，已錄到的音訊仍保留在本機。", "録音が中断されました。ここまで録れた音声はこの端末に残っています。"],
+  "ios.recInputChanged": ["Audio source changed. Recording stopped. The part you recorded is on this device.", "音频设备已切换，录音已停止。已录片段保留在本机。", "音訊裝置已切換，錄音已停止。已錄片段保留在本機。", "音声入力が切り替わったため録音を停止しました。録音済みの音声はこの端末に残っています。"],
+  "ios.recInputStopped": ["Audio input stopped. Check the recording on this device before you continue.", "音频输入已中断。继续前，请先检查本机录音。", "音訊輸入已中斷。繼續前，請先檢查本機錄音。", "音声入力が中断されました。続ける前に、この端末の録音を確認してください。"],
   "ios.recStoppedStateFailed": ["Recording stopped, but its recovery state could not be updated. Existing audio has not been removed.", "录音已停止，但恢复状态未能更新。已有音频未被移除。", "錄音已停止，但復原狀態未能更新。已有音訊未被移除。", "録音は停止しましたが、復旧状態を更新できませんでした。既存の音声は削除されていません。"],
   "ios.recCancelFailed": ["Cancel didn’t finish. Your original is still available in saved recordings.", "取消未完成，你的原录音仍可在已保存的录音中找到。", "取消未完成，你的原錄音仍可在已儲存的錄音中找到。", "キャンセルが完了しませんでした。元の録音は保存済みの録音に残っています。"],
   "ios.recEmptyClearFailed": ["The empty recording couldn’t be cleared. It remains on this device.", "空录音未能清除，仍保留在本机。", "空錄音未能清除，仍保留在本機。", "空の録音を消去できませんでした。この端末に残っています。"],

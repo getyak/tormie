@@ -40,6 +40,40 @@ import Foundation
     check(!writer.setCaptions(LivePCMQueue(), format: format), "A closed original writer cannot restart cloud preview")
     let duration = try await AVURLAsset(url: url).load(.duration).seconds
     check(duration > 5 && duration < 5.6, "The complete original survives after caption overflow")
+    var startup = VoiceInputProgress(at: 10)
+    check(startup.receiving(0, at: 13.99), "Allow the first hardware buffer to arrive")
+    check(!startup.receiving(0, at: 14), "An engine without buffers does not record forever")
+    let partial = root.appendingPathComponent("SYNTHETIC-before-route-change.m4a")
+    let beforeChange = VoiceAudioSink(file: try AVAudioFile(forWriting: partial, settings: [
+      AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1
+    ], commonFormat: .pcmFormatFloat32, interleaved: false))
+    let live = LivePCMQueue(), preview = LivePCMQueue()
+    check(beforeChange.setDevicePreview(preview, format: format) && beforeChange.setCaptions(live, format: format),
+      "Both previews accept the same original format")
+    let quiet = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
+    quiet.frameLength = 1024
+    quiet.floatChannelData![0].update(repeating: 0, count: 1024)
+    var progress = VoiceInputProgress(at: 1)
+    for batch in 1...8 {
+      for _ in 0..<6 { beforeChange.append(quiet) }
+      check(progress.receiving(beforeChange.writtenFrames, at: Double(batch + 1)), "Silence still writes frames")
+    }
+    let count = beforeChange.writtenFrames
+    check(count == 49152 && beforeChange.level == 0, "The quiet original was written in full")
+    check(!progress.receiving(count, at: 13), "A stationary writer stops a running timer")
+    progress = VoiceInputProgress(at: 120, frames: count)
+    check(progress.receiving(count, at: 123) && !progress.receiving(count, at: 124),
+      "An intentional pause does not consume the next input deadline")
+    let otherRate = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+    let changed = AVAudioPCMBuffer(pcmFormat: otherRate, frameCapacity: 1024)!
+    changed.frameLength = 1024
+    beforeChange.append(changed)
+    check(beforeChange.failed && preview.isClosed && live.isClosed, "A new sample rate stops both preview paths")
+    beforeChange.append(input)
+    check(beforeChange.writtenFrames == count, "Late buffers cannot splice a second take into the original")
+    beforeChange.close()
+    let partialDuration = try await AVURLAsset(url: partial).load(.duration).seconds
+    check(partialDuration > 0.95 && partialDuration < 1.2, "The earlier frames still decode at their original speed")
     if #available(iOS 26.0, macOS 26.0, *) {
       check(FinishedVoiceRecording.dictationHint(keyboard: "en-US", interface: "zh-Hans") == "zh-Hans",
         "An English keyboard on a Chinese interface cannot force English dictation")

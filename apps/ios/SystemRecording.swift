@@ -94,6 +94,8 @@ struct SystemRecordingResult: Identifiable {
   @ObservationIgnored private var recorder: AVAudioEngine?
   @ObservationIgnored private var sink: VoiceAudioSink?
   @ObservationIgnored private var recordingMonitor: Task<Void, Never>?
+  @ObservationIgnored private var inputEvents: VoiceInputEvents?
+  @ObservationIgnored private var inputProgress = VoiceInputProgress(at: 0)
   @ObservationIgnored private var audioSessionActive = false
   @ObservationIgnored private var activeDraft: SystemRecordingDraft?
   @ObservationIgnored private var startRequestID: UUID?
@@ -109,17 +111,6 @@ struct SystemRecordingResult: Identifiable {
         Task { @MainActor in await self?.resumeAfterUnlock() }
       })
     }
-    observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] event in
-      guard (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
-      Task { @MainActor in guard let self else { return }; self.interrupt(self.language.text(.iosSysRecInterruptedAudio)) }
-    })
-    observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] event in
-      guard (event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
-      Task { @MainActor in guard let self else { return }; self.interrupt(self.language.text(.iosSysRecMicDisconnected)) }
-    })
-    observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
-      Task { @MainActor in guard let self else { return }; self.interrupt(self.language.text(.iosSysRecAudioReset)) }
-    })
     observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
       Task { @MainActor in
         guard let self, !self.hasLiveActivity, let id = self.state.id, self.isRecording || self.isPaused else { return }
@@ -277,6 +268,11 @@ struct SystemRecordingResult: Identifiable {
   // The engine has no AVAudioRecorder deadline or failure delegate. Observe the
   // active take only, including sessions started without a Live Activity.
   private func observeAudio(id: UUID) {
+    inputProgress = VoiceInputProgress(at: ProcessInfo.processInfo.systemUptime)
+    inputEvents = VoiceInputEvents { [weak self] reason in
+      guard let self, self.state.id == id else { return }
+      self.interrupt(self.language.text((self.sink?.writtenFrames ?? 0) > 0 ? reason : .iosRecStartFailed))
+    }
     recordingMonitor = Task { [weak self] in
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
@@ -286,8 +282,9 @@ struct SystemRecordingResult: Identifiable {
           endCaptions()
           captionSource = .off
         }
-        if sink?.failed != false || recorder?.isRunning != true {
-          interrupt(language.text(.iosSysRecStopped))
+        guard let sink, !sink.failed, recorder?.isRunning == true,
+          inputProgress.receiving(sink.writtenFrames, at: ProcessInfo.processInfo.systemUptime) else {
+          interrupt(language.text((self.sink?.writtenFrames ?? 0) > 0 ? .iosRecInputStopped : .iosRecStartFailed))
           return
         }
         if elapsedSeconds >= SystemRecordingState.maximumDuration {
@@ -308,6 +305,7 @@ struct SystemRecordingResult: Identifiable {
       guard remaining > 0 else { throw SystemRecordingError.failed }
       try recorder.start()
       guard state.resume(id: id) else { recorder.pause(); throw SystemRecordingError.inactive }
+      inputProgress = VoiceInputProgress(at: ProcessInfo.processInfo.systemUptime, frames: sink?.writtenFrames ?? 0)
       startedAt = Date().addingTimeInterval(-clock.accumulated)
       clock.resume(at: now)
       beginCaptions()
@@ -682,6 +680,7 @@ struct SystemRecordingResult: Identifiable {
   }
   private func stopAudio() {
     recordingMonitor?.cancel(); recordingMonitor = nil
+    inputEvents = nil
     endCaptions()
     captionStore = nil; captionSource = .off; cloudInterrupted = false
     captions = RecordingCaptionText()
