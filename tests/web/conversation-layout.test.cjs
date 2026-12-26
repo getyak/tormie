@@ -78,6 +78,24 @@ async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,ma
   await route.fulfill({response,json:config});
  });
  const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(e.message));
+ // WebKit reports an access-control error if navigation interrupts a host
+ // read. A previous networkidle event says nothing about a newly closed pane.
+ const noteReads=new Set();
+ if(mac){
+  page.on('request',r=>{
+   if(/^\/api\/(records\/page|shared\/record-work|shared\/records)$/.test(new URL(r.url()).pathname))noteReads.add(r);
+  });
+  page.on('requestfinished',r=>noteReads.delete(r));
+  page.on('requestfailed',r=>noteReads.delete(r));
+ }
+ async function finishNoteReads(){
+  const deadline=Date.now()+8000;
+  do{
+   await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+   if(!noteReads.size)return;
+  }while(Date.now()<deadline);
+  assert.fail('Mac Notes still reading: '+[...noteReads].map(r=>new URL(r.url()).pathname).join(', '));
+ }
  await beforeNavigation?.({page,app,user,serviceOrigin});
  await page.goto(origin);
  if(mac){
@@ -92,7 +110,7 @@ async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,ma
   await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic page: '+await page.locator('body').innerText());});
   await capture.waitFor();
  }
- return {page,context,app,user,capture,origin,serviceOrigin};
+ return {page,context,app,user,capture,origin,serviceOrigin,finishNoteReads};
 }
 async function openAgent(page,heading='With Tormie'){
  await page.locator('#sidebar-nav-conversation').click();
@@ -154,7 +172,7 @@ test('Mac waits for native search ownership before painting a fallback Search fi
    }
   }));
  const startup=Promise.withResolvers();
- const {page,origin}=await fixture(t,webkit,{mac:true,needCapture:false,beforeNavigation:({page})=>{
+ const {page,origin,finishNoteReads}=await fixture(t,webkit,{mac:true,needCapture:false,beforeNavigation:({page})=>{
   startupReads(page).then(startup.resolve,startup.reject);
  }});
  await startup.promise;
@@ -176,6 +194,7 @@ test('Mac waits for native search ownership before painting a fallback Search fi
  const field=page.locator('.desktop-notes-search');
  const search=field.locator('input');
  for(const available of [false,true]){
+  await finishNoteReads();
   const initialRead=startupReads(page);
   await page.goto(origin+'/?native=1');
   await page.waitForFunction(()=>!!window.finishToolbar);
@@ -334,7 +353,7 @@ test('Mac sparkle explores directly while proactive replies and Library reads ar
   calls.push(JSON.parse(body));
   return Response.json({choices:[{message:{content:'Synthetic Mac reflection.'}}]});
  };
- const {page,app,user}=await fixture(t,webkit,{mac:true,needCapture:false,provider});
+ const {page,app,user,finishNoteReads}=await fixture(t,webkit,{mac:true,needCapture:false,provider});
  const card=page.locator('#saved-notes [data-record]').first();
  await card.hover();
  await card.locator('[data-desktop-discuss]').click();
@@ -353,7 +372,7 @@ test('Mac sparkle explores directly while proactive replies and Library reads ar
  await pane.locator('.conversation-back').click();
  // The close transition restores Notes asynchronously. Reload only after it finishes.
  await pane.waitFor({state:'detached'});
- await page.waitForLoadState('networkidle');
+ await finishNoteReads();
  app.store.updateRecord(user.id,id,{expected_version:1,text:'Synthetic revision for the next turn.'},randomUUID());
  await page.reload();
  await card.getByText('Synthetic revision for the next turn.',{exact:true}).waitFor();
