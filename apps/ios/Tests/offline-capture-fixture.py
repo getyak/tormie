@@ -92,8 +92,9 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 records[(self.headers.get('X-Tormie-User-ID'), '/api/v1/records', record_id)] = ({}, {'record': note})
             return self.reply(200, {'record': note})
-        if route in ('/api/v1/qa-voice-body', '/api/v1/qa-voice-attached', '/api/v1/qa-voice-multiple', '/api/v1/qa-voice-same-provider'):
-            separate = not route.endswith('body')
+        if route in ('/api/v1/qa-voice-body', '/api/v1/qa-voice-attached', '/api/v1/qa-voice-multiple',
+                     '/api/v1/qa-voice-same-provider', '/api/v1/qa-voice-arrives'):
+            separate = not route.endswith(('body', 'arrives'))
             record_id, asset_id = str(uuid.uuid4()), str(uuid.uuid4())
             words = 'Synthetic voice A'
             record = {'id': record_id, 'kind': 'audio', 'version': 1,
@@ -110,6 +111,11 @@ class Handler(BaseHTTPRequestHandler):
                 provider = 'doubao' if route.endswith('same-provider') else 'multiple'
                 record['meta']['transcript'] = {'original_asset_ids': [asset_id, second], 'provider': provider,
                                                 'derived': True, 'text': words}
+            if route.endswith('arrives'):
+                # The phone still has the pre-ASR v1, while the server has
+                # already attached the first machine transcript to v2.
+                record_edits[(self.headers.get('X-Tormie-User-ID'), record_id)] = [dict(record, version=2)]
+                record = dict(record, text='', meta={'source': 'ios', 'audio_duration_seconds': 445})
             result = {'record': record, 'versions': [record]}
             with lock:
                 records[(self.headers.get('X-Tormie-User-ID'), '/api/v1/records', record_id)] = ({}, result)
@@ -241,7 +247,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(400, {'error': {'code': 'invalid_edit'}})
                 edited = dict(current, text=value.get('text', current['text']), assets=assets, version=current['version'] + 1)
                 if current['kind'] == 'audio' and current.get('meta', {}).get('transcript'):
-                    if 'transcript_text' in value or current['meta']['text_layer'] == 'derived_transcript':
+                    if 'transcript_text' in value or (
+                            current['meta']['text_layer'] == 'derived_transcript' and edited['text'] != current['text']):
                         words = value.get('transcript_text', edited['text'])
                         edited['meta'] = dict(current['meta'], transcript=dict(current['meta']['transcript'], text=words, edited=True))
                 record_edits.setdefault((owner, record_id), []).append(edited)

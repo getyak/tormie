@@ -3913,9 +3913,11 @@ private struct SavedVoiceTextKey: Hashable {
     var remaining = compared.assets ?? []
     var rebased: [QueuedCaptureRevision] = []
     var caption = compared.text
+    let preceding = revisions.startIndex > 0 ? capture.textRevisions?[revisions.startIndex - 1].text : nil
+    var previousLocalText = capture.comparisonBaseText ?? preceding ?? capture.acknowledgedOriginal?.text ?? capture.text
     var localIDs = Set<String>()
     var usedReviewedCaption = false
-    func append(_ revision: QueuedCaptureRevision) throws {
+    func append(_ revision: QueuedCaptureRevision, mediaOnly: Bool = false) throws {
       let version = compared.version + rebased.count
       if let words = revision.transcriptText {
         // Keep a peer's caption and other attachments. A correction can
@@ -3950,8 +3952,12 @@ private struct SavedVoiceTextKey: Hashable {
         localIDs.formUnion(additions.map(\.id))
       }
       // A peer's intervening removal can make a photo-only revision empty.
-      if OriginalText.canSaveEdit(revision.text, hasSavedAttachment: !remaining.isEmpty) {
-        caption = revision.text
+      // An attachment edit carries the then-visible body in its PATCH. If
+      // those bytes did not change locally, use the reviewed peer's body,
+      // including a transcript that arrived while the phone was offline.
+      let nextText = mediaOnly ? caption : revision.text
+      if OriginalText.canSaveEdit(nextText, hasSavedAttachment: !remaining.isEmpty) {
+        caption = nextText
       } else {
         caption = text
         // The reviewed words already complete this final photo removal.
@@ -3966,6 +3972,7 @@ private struct SavedVoiceTextKey: Hashable {
         comparedRemainingAssets: remaining, appendedMedia: revision.appendedMedia))
     }
     for revision in revisions {
+      defer { previousLocalText = revision.text }
       if revision.id == capture.rejectedTagsRevision {
         // A confirmed rejection created no version. Replace its invalid
         // words only after explicit review, preserving its attachment work.
@@ -3979,11 +3986,14 @@ private struct SavedVoiceTextKey: Hashable {
         }
         continue
       }
-      try append(revision)
+      let mediaOnly = (revision.appendedMedia != nil || revision.removedImageIDs != nil)
+        && revision.text.utf8.elementsEqual(previousLocalText.utf8)
+      try append(revision, mediaOnly: mediaOnly)
     }
-    if (!usedReviewedCaption && !capture.localRecord.text.utf8.elementsEqual(text.utf8)) || !removingImages.isEmpty || !addingMedia.isEmpty {
+    let editedBody = !capture.localRecord.text.utf8.elementsEqual(text.utf8)
+    if (!usedReviewedCaption && editedBody) || !removingImages.isEmpty || !addingMedia.isEmpty {
       try append(QueuedCaptureRevision(id: UUID(), text: text, removedImageIDs: removingImages.isEmpty ? nil : removingImages,
-        appendedMedia: addingMedia.isEmpty ? nil : addingMedia))
+        appendedMedia: addingMedia.isEmpty ? nil : addingMedia), mediaOnly: !editedBody)
     }
     guard !rebased.isEmpty else { throw WorkspaceError.invalidResponse }
     rebased[0].comparisonSource = compared
