@@ -1083,6 +1083,24 @@ function mountAccountGuideButton(session) {
     } finally { button.disabled = false; }
   };
 }
+// Discovery can finish after account settings opened. Add the entrance to
+// that dialog in place, without replacing typed settings or stealing focus.
+function mountAccountConnections(session) {
+  const panel = $('#accountDialog');
+  const outbox = panel?.querySelector('#accountOutbox');
+  const manager = connections;
+  if (!session || !currentCapabilities(session) || !manager || !panel?.open ||
+      !panel.querySelector('#accountDetails') || !outbox || panel.querySelector('#accountConnections')) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.id = 'accountConnections';
+  button.className = 'quiet-button';
+  button.textContent = 'Tormie’s connections';
+  button.onclick = () => {
+    if (currentCapabilities(session) && manager === connections && panel.open && panel.contains(button)) manager.open();
+  };
+  outbox.before(button);
+}
 async function attachWorkspaceCapabilities(epoch) {
   const session = capabilitySession;
   if (!currentCapabilities(session) || session.epoch !== epoch || !$('#workspace')) return;
@@ -1096,6 +1114,7 @@ async function attachWorkspaceCapabilities(epoch) {
     if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || state.onboarding?.status === 'active' || !!$('#chatToolEvents').children.length;
   }
   if (state.config.capabilities?.mcp_connections && !connections) connections = state.config.capabilities?.unified_capabilities?createCapabilitySettings({request,getIdentity:()=>isCurrent()?{userId:state.user?.id,epoch:state.epoch}:null}):createConnections({ request, dialog, sharedAdvertised: () => state.config.capabilities?.shared_connections === true, getDialogRevision: () => dialogRevision, isCurrent });
+  mountAccountConnections(session);
   if (!state.config.capabilities?.onboarding) return;
   if (session.pending) return session.pending;
   session.pending = (async () => {
@@ -2076,10 +2095,7 @@ function account(options={}) {
     };
   }
   mountAccountGuideButton(capabilitySession);
-  if (connections) {
-    $('#accountOutbox').insertAdjacentHTML('beforebegin', '<button type="button" id="accountConnections" class="quiet-button">Tormie’s connections</button>');
-    $('#accountConnections').onclick = () => connections.open();
-  }
+  mountAccountConnections(capabilitySession);
   $('#accountOutbox').onclick = showOutbox;
   $('#recoverUploads').onclick = () => recoverUploads();
   $('#recoverUploads').insertAdjacentHTML('afterend', '<button type="button" id="importInstructions" class="quiet-button">Import instructions</button><button type="button" id="accountDiagnostics" class="quiet-button">Connection details</button>');
