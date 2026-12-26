@@ -857,8 +857,12 @@ struct LiveVoiceSheet: View {
       timezone: draft.timezone, text: draft.reviewedTranscript ?? "",
       transcriptProvider: draft.reviewedTranscript.map { _ in draft.manuallyEdited == true ? "user-edited" : draft.streamFinal == true ? "doubao" : FinishedVoiceRecording.transcriptProvider },
       recordingID: draft.id, transcribe: draft.reviewedTranscript == nil ? transcribe : false, duration: capture.duration,
-      recoveredCapture: draft.pendingCapture) { dismiss() }
-    else { error = language.text(.iosOriginalStillHere) }
+      recoveredCapture: draft.pendingCapture) {
+      if freshRecordingID == draft.id, store.identity == draft.identity {
+        store.reviewedRecordingID = draft.id.uuidString.lowercased()
+      }
+      dismiss()
+    } else { error = language.text(.iosOriginalStillHere) }
   }
   private func transcribe(_ draft: AudioDraft, url _: URL) async {
     guard capture.selected?.id == draft.id else { return }

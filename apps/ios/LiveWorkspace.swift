@@ -1878,6 +1878,12 @@ struct LiveRecords: View {
         if !active { highlightID = nil; syncTarget = nil }
       }
       .onChange(of: syncTarget) { _, target in if target == nil { highlightID = nil } }
+      .onChange(of: store.reviewedRecordingID) { _, id in
+        guard let id else { return }
+        store.reviewedRecordingID = nil
+        guard isActive, let owner, owner == store.identity else { return }
+        syncTarget = SyncNoteTarget(recordID: id, session: store.writingSessionID)
+      }
       .onChange(of: scope.scopeKey) { _, next in
         readingChrome.restoreHeader()
         paging.policy = RecordPagingPolicy()

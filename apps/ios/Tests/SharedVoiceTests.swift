@@ -300,6 +300,28 @@ import Foundation
     check(((journalObject["pendingTranscriptions"] as? [[String: Any]])?.first?["assetID"] as? String) == audio.id, "The exact selected original is frozen in the durable admission receipt")
     check(journal.pending.items.isEmpty && journal.records.first?.assets?.count == 1, "A saved original is readable while job admission waits")
     store.pause()
+    @MainActor func checkColdConfigurationLimit() async throws {
+      let cooling = makeStore(cacheRoot: root.appendingPathComponent("configuration-limit"))
+      cooling.state = journal
+      guard let client = cooling.client, let epoch = cooling.connectionOwnerEpoch, let original = journal.records.first else {
+        throw WorkspaceError.invalidResponse
+      }
+      let _: Ack = try await client.request("qa-mode", method: "POST", body: client.json(["mode": "config-throttled"]))
+      await cooling.flush()
+      guard case .waiting(let deadline) = cooling.voiceTextState(for: original), deadline > Date() else {
+        fatalError("N-11 cold configuration Retry-After should stay visible on the original")
+      }
+      let _: Ack = try await client.request("qa-mode", method: "POST", body: client.json(["mode": ""]))
+      cooling.networkPathChanged(available: false, epoch: epoch)
+      cooling.networkPathChanged(available: true, epoch: epoch)
+      await cooling.flush()
+      let stillWaiting: Counts = try await client.request("qa-counts")
+      check(cooling.config == nil && stillWaiting.admissions == counts.admissions &&
+        cooling.state?.pendingTranscriptions?.count == 1,
+        "N-11 reconnect and manual retry both respect an explicit configuration deadline")
+      cooling.pause()
+    }
+    try await checkColdConfigurationLimit()
     let recovered = makeStore(); recovered.state = journal; recovered.config = nil
     let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": "config-unavailable"]))
     await recovered.flush()
@@ -1155,6 +1177,43 @@ import Foundation
       fresh.pause()
     }
     try await checkFirstOfflineRecording()
+    @MainActor func checkProbeWhileUploading() async throws {
+      struct ProbeCounts: Decodable, Sendable {
+        var attempts: Int; var admissions: Int; var configurationReads: Int; var creates: Int
+      }
+      let phone = makeStore(cacheRoot: root.appendingPathComponent("configuration-wakeup"))
+      phone.state = journal
+      let control = phone.client!, epoch = phone.connectionOwnerEpoch!
+      let original = journal.records.first!
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "configuration-hold-upload"]))
+      let before: ProbeCounts = try await control.request("qa-counts")
+      let other = UUID()
+      check(await phone.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: other,
+        createdAt: "2026-11-11T00:00:00Z", timezone: "UTC", transcribe: false), "N-11 stage an unrelated long upload")
+      check(try await waitForReconnect {
+        guard case .waiting = phone.voiceTextState(for: original) else { return false }
+        let during: ProbeCounts = try await control.request("qa-counts")
+        return during.attempts == before.attempts + 1
+      }, "N-11 the unrelated task owns the upload lane during configuration cooldown")
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": ""]))
+      phone.networkPathChanged(available: false, epoch: epoch)
+      phone.networkPathChanged(available: true, epoch: epoch)
+      await phone.discoverConfiguration()
+      await phone.flush()
+      let prior: ProbeCounts = try await control.request("qa-counts")
+      check(prior.configurationReads == before.configurationReads + 1 && prior.admissions == before.admissions,
+        "N-11 foreground discovery and path recovery honor the same server deadline")
+      check(try await waitForReconnect { phone.state?.pendingTranscriptions?.isEmpty == true },
+        "N-11 deadline wakes a second voice pass without waiting for upload or polling")
+      let after: ProbeCounts = try await control.request("qa-counts")
+      check(phone.syncing && phone.pending.first?.id == other && after.configurationReads == prior.configurationReads + 1 &&
+        after.creates == before.creates && after.admissions == before.admissions + 1,
+        "N-11 one configuration read and one admission recover the original independently")
+      let _: Ack = try await control.request("qa-release-upload", method: "POST", body: control.json([String:String]()))
+      check(try await waitForReconnect { !phone.syncing }, "N-11 finish the isolated upload")
+      phone.pause()
+    }
+    try await checkProbeWhileUploading()
     print("\(checks) shared voice model checks, 0 failures")
   }
 }
