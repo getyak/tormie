@@ -322,6 +322,90 @@ extension WorkspaceDisk {
     check(await conflict.edit(record: editBase, text: "Synthetic offline conflict edit"),
       "PRODUCT-01 journals the upcoming conflicting local edit")
     let peer = conflict.client!
+    do {
+      let upperPage: RecordResponse = try await peer.request("qa-id-upper")
+      let lowerPage: RecordResponse = try await peer.request("qa-id-lower")
+      let upper = upperPage.record, lower = lowerPage.record
+      let mixed = makeStore("mixed-case")
+      mixed.state?.records = [upper, lower]
+      mixed.syncing = true
+      let tooMany = (1...200).map { "#tag\($0)" }.joined(separator: " ")
+      check(!(await mixed.edit(record: upper, text: tooMany)) && mixed.pending.isEmpty,
+        "E-01 an independent saved tag counts against the server's 200-tag limit")
+      check(await mixed.edit(record: upper, text: "Synthetic uppercase correction"),
+        "C-06 preserve an uppercase service ID")
+      check(mixed.recordForEditing(lower) == lower,
+        "C-06 an edit on one record cannot shadow a distinct lowercase record")
+      check(await mixed.edit(record: lower, text: "Synthetic rejected tag count"),
+        "E-01 capture independent changes for the second exact ID")
+      check(mixed.pending.count == 2 && Set(mixed.pending.map(\.id)).count == 2 &&
+        Set(mixed.localNoteCaptures.map(\.localRecord.id)) == [lower.id, upper.id],
+        "C-06 independent queue receipts never collapse the two service IDs")
+      await Task.yield()
+      mixed.syncing = false
+      await mixed.flush()
+      check(try await eventually { !mixed.syncing && mixed.pending.count == 1 && mixed.pending.first?.rejectedTagsRevision != nil },
+        "E-01 a confirmed invalid tag response offers correction rather than endless replay")
+      let rejected = mixed.pending[0].localRecord
+      check(mixed.noteEditComparison(rejected)?.rejectedTagsText == rejected.text &&
+        rejected.id == lower.id, "C-06 the rejected words stay available for review on the right card")
+      check(!(await mixed.rebasePendingText(rejected, after: upper, text: "Wrong", sessionID: mixed.writingSessionID)),
+        "C-06 reject comparison against another spelling of the ID")
+      check(await mixed.rebasePendingText(rejected, after: lower, text: "Synthetic lowercase correction",
+        sessionID: mixed.writingSessionID), "E-01 explicitly correct the rejected body")
+      check(try await eventually { mixed.pending.isEmpty && !mixed.syncing },
+        "E-01 the invalid intermediate body does not block the corrected version")
+      let savedUpper = try await peer.record(upper.id).record
+      let savedLower = try await peer.record(lower.id).record
+      check(savedUpper.text == "Synthetic uppercase correction" && savedLower.text == "Synthetic lowercase correction" &&
+        savedUpper.version == 2 && savedLower.version == 2, "C-06 both independent records keep their own edit")
+      mixed.pause()
+    }
+    do {
+      let name = "compared-voice-caption"
+      let cache = WorkspaceCache(root: root.appendingPathComponent(name))
+      let phone = makeStore(name, disk: WorkspaceDisk(cache: cache))
+      let response: RecordResponse = try await peer.request("qa-voice-attached")
+      let original = response.record
+      check(!(await phone.editTranscript(record: original, text: "Stale recording session", sessionID: UUID())),
+        "Q-04 a recording review from another login cannot write a correction")
+      phone.state?.records = [original]
+      phone.syncing = true
+      check(await phone.edit(record: original, text: "Synthetic phone caption"),
+        "M-02 queue a handwritten caption while another device corrects the words")
+      let remote = try await peer.editTranscript(original, text: "Synthetic peer correction").record
+      await Task.yield()
+      phone.syncing = false
+      await phone.flush()
+      check(try await eventually { phone.pending.first?.conflictedTextRevision != nil && !phone.syncing },
+        "C-01 independent transcript and caption edits require comparison")
+      let stale = phone.pending[0].localRecord
+      _ = try await control("synced-offline-on")
+      check(await phone.rebasePendingText(stale, after: remote, text: stale.text, sessionID: phone.writingSessionID),
+        "C-02 accept a caption while preserving the compared transcript")
+      check(try await eventually { !phone.syncing && phone.pending[0].conflictedTextRevision == nil },
+        "C-02 retain the accepted comparison while PATCH remains unavailable")
+      phone.pause()
+      let reopened = makeStore(name, disk: WorkspaceDisk(cache: cache))
+      reopened.state = try await WorkspaceDisk(cache: cache).load(identity: owner)
+      let current = reopened.pending[0].localRecord
+      check(current.text == stale.text && current.editableTranscript == remote.editableTranscript &&
+        current.meta?.transcript?.originalAssetID == remote.meta?.transcript?.originalAssetID,
+        "M-02 reopening after comparison must retain the peer's corrected words and audio identity")
+      check(!(await reopened.editTranscript(record: stale, text: "Stale editor")),
+        "C-06 reject an editor based on the transcript from before comparison")
+      check(await reopened.editTranscript(record: current, text: "Synthetic reviewed correction"),
+        "M-02 a correction based on the compared transcript is safe to retain")
+      check(try await eventually { !reopened.syncing }, "M-02 wait for the interrupted correction")
+      _ = try await control("synced-offline-off")
+      await reopened.flush()
+      check(try await eventually { !reopened.syncing && reopened.pending.isEmpty },
+        "M-02 deliver both edits after the acknowledgement")
+      let final = try await peer.record(original.id).record
+      check(final.version == 4 && final.text == stale.text && final.editableTranscript == "Synthetic reviewed correction",
+        "M-02 one original, one peer correction, one caption and one later correction")
+      reopened.pause()
+    }
     var peerCapture = waiting
     peerCapture.route = .records
     let frozenCreate = try peer.captureBody(peerCapture)

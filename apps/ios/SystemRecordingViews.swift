@@ -644,12 +644,24 @@ private struct RecordingReview: View {
   @Environment(\.interfaceLanguage) private var language
   @State private var recording = SystemRecordingCoordinator.shared
   @State private var editText: String?
+  @State private var editSource: ServiceRecord?
+  @State private var editSession: UUID?
   @State private var working = false
   @State private var failed = false
   @State private var requestID = UUID()
 
   private var record: ServiceRecord? {
-    store?.records.first { $0.id.caseInsensitiveCompare(result.id.uuidString) == .orderedSame }
+    guard let store, store.identity?.storageKey == result.draft.account.key else { return nil }
+    if let editSource, editSession == store.writingSessionID { return editSource }
+    let id = result.id.uuidString.lowercased()
+    if let local = store.localNoteCaptures.first(where: { $0.recordID == id }) { return local.localRecord }
+    return store.records.first { $0.id == id }
+  }
+  private func endEditing() {
+    editText = nil
+    editSource = nil
+    editSession = nil
+    failed = false
   }
 
   var body: some View {
@@ -670,6 +682,7 @@ private struct RecordingReview: View {
         Text(text).font(.body).lineSpacing(5).textSelection(.enabled)
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
+      .onChange(of: store?.writingSessionID) { _, _ in endEditing() }
   }
 
   @ViewBuilder private func transcript(for record: ServiceRecord, store: WorkspaceStore) -> some View {
@@ -678,21 +691,35 @@ private struct RecordingReview: View {
       HStack {
         Text(language.text(.viewTranscript)).font(.headline)
         Spacer()
-        if editText == nil { Button(language.text(.iosRecEdit)) { editText = text }.frame(minHeight: 44) }
+        if editText == nil {
+          Button(language.text(.iosRecEdit)) {
+            editSource = record
+            editSession = store.writingSessionID
+            editText = text
+          }.frame(minHeight: 44)
+        }
       }
       if let current = editText {
         TextEditor(text: Binding(get: { editText ?? current }, set: { editText = $0 }))
+          .disabled(working)
           .scrollContentBackground(.hidden).frame(minHeight: 170).accessibilityLabel(language.text(.viewTranscript))
         HStack {
-          Button(language.text(.iosCancel)) { editText = nil; failed = false }.frame(minHeight: 44)
+          Button(language.text(.iosCancel)) { endEditing() }.frame(minHeight: 44).disabled(working)
           Spacer()
           Button(language.text(.iosSaveChanges)) {
+            guard let source = editSource, let session = editSession, !working,
+              session == store.writingSessionID else { return }
+            working = true
             Task {
-              working = true
-              if record.bodyIsDerivedTranscript { failed = !(await store.edit(record: record, text: current)) }
-              else { failed = !(await store.editTranscript(record: record, text: current)) }
-              if !failed { editText = nil }
-              working = false
+              defer { working = false }
+              let saved: Bool
+              if source.bodyIsDerivedTranscript {
+                saved = await store.edit(record: source, text: current, sessionID: session)
+              } else {
+                saved = await store.editTranscript(record: source, text: current, sessionID: session)
+              }
+              guard session == store.writingSessionID, editSession == session else { return }
+              if saved { endEditing() } else { failed = true }
             }
           }.frame(minHeight: 44).disabled(working || current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
