@@ -930,6 +930,7 @@ import XCTest
     launch(reduced: true, dark: true, requireFirstFixture: false)
     let rows = try XCTUnwrap(config["fixtures"] as? [[String: Any]])
     let id = try XCTUnwrap(rows.first { $0["index"] as? Int == 2 }?["id"] as? String)
+    let initial = try await serviceRecord(id)
     control("short-note-read", ["status": 403, "hold": true])
     defer { control("short-note-read", ["status": 0]) }
     let query = app.textFields["record-search-query"]
@@ -958,6 +959,10 @@ import XCTest
     XCTAssertTrue(app.staticTexts["record-search-unavailable"].waitForExistence(timeout: 5))
     XCTAssertFalse(save.exists || edit.exists || app.buttons["record-search-copy"].exists)
     snapshot("search-revoked-while-editing")
+    control("short-note-read", ["status": 0])
+    let unchanged = try await serviceRecord(id)
+    XCTAssertEqual(try XCTUnwrap(unchanged["version"] as? Int), try XCTUnwrap(initial["version"] as? Int))
+    XCTAssertEqual(unchanged["text"] as? String, initial["text"] as? String)
   }
 
   func testSearchReaderRetainsOfflineTextUntilExplicitDenial() throws {
