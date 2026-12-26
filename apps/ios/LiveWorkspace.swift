@@ -1141,7 +1141,7 @@ struct AccountWorkspace: View {
             guard store.identity == owner, session == store.writingSessionID else { return false }
             return await store.transcribeSavedVoice(item.record, requestID: request)
           }, transcriptionState: store.voiceTextState(for: item.record),
-          voiceAccess: store.voiceCardAccess(for: item.record),
+          voiceAccess: store.voiceCardAccess(for: item.record), audioStore: store,
           onShare: { presentShare($0, owner: owner, session: session) },
           onManagePlaces: item.record.version > 0 && store.config?.capabilities.notePlaces == true ? {
             guard let epoch = store.connectionOwnerEpoch, epoch == session else { return }

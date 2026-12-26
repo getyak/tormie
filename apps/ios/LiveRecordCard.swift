@@ -244,7 +244,13 @@ struct PendingAudioReadKey: Hashable {
   let attempt: UInt
 }
 
-private struct NoteRecordingPlayer: View {
+private struct NoteRecordingReadKey: Equatable {
+  let source: PendingAudioReadKey
+  let recordID: String
+  let asset: ServiceAsset
+}
+
+struct NoteRecordingPlayer: View {
   let store: WorkspaceStore?
   let recordID: String
   let pending: QueuedCapture?
@@ -256,13 +262,17 @@ private struct NoteRecordingPlayer: View {
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var preview: NoteAudioPreview?
+  @State private var remoteOnly: NoteRecordingReadKey?
   @State private var readFailure: InterfaceMessage?
   var body: some View {
     let session = store?.connectionOwnerEpoch
     let usePreview = pending?.waitingForLocalRecording != true &&
       preview?.matches(session: session, owner: owner, recordID: recordID, asset: asset) == true
     let file = usePreview ? preview?.file : nil
-    let key = PendingAudioReadKey(session: session, media: pending?.localMedia?.id, attempt: readAttempt)
+    let key = NoteRecordingReadKey(
+      source: PendingAudioReadKey(session: session, media: pending?.localMedia?.id, attempt: readAttempt),
+      recordID: recordID, asset: asset)
+    let canStream = pending == nil && !usePreview && (store == nil || remoteOnly == key)
     Group {
       if pending != nil, !usePreview, let readFailure {
         VStack(alignment: .leading, spacing: 2) {
@@ -276,12 +286,29 @@ private struct NoteRecordingPlayer: View {
           }.buttonStyle(TormiePressStyle()).accessibilityIdentifier("pending-audio-open")
         }.font(.footnote).transition(reduceMotion ? .identity : .opacity)
       } else {
-        ChatAudioPlayer(localURL: file, client: client, asset: pending == nil && !usePreview ? asset : nil,
-          owner: owner, durationHint: duration, style: pending == nil ? .note : .standard, showLocalWaveform: usePreview)
+        VStack(alignment: .leading, spacing: 4) {
+          ChatAudioPlayer(localURL: file, client: client, asset: canStream ? asset : nil,
+            owner: owner, durationHint: duration, style: pending == nil ? .note : .standard, showLocalWaveform: usePreview)
+          if pending == nil, store?.audioPathOffline == true, usePreview || canStream {
+            Label(language.text(usePreview ? .iosAudioOnDevice : .iosAudioNeedsConnection),
+              systemImage: usePreview ? "checkmark.circle" : "icloud.slash")
+              .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+              .accessibilityIdentifier(usePreview ? "record-audio-offline-ready" : "record-audio-needs-connection")
+              .transition(.opacity)
+          }
+        }
       }
     }
     .task(id: key) {
       if !usePreview { preview = nil }
+      if pending == nil {
+        guard let store, let session, let owner, store.identity == owner, !usePreview else { return }
+        let local = await store.savedAudioPreview(recordID: recordID, asset: asset, owner: owner, session: session)
+        guard !Task.isCancelled, session == store.connectionOwnerEpoch, store.identity == owner else { return }
+        preview = local
+        remoteOnly = local == nil ? key : nil
+        return
+      }
       guard let pending, let store, let session, let media = pending.localMedia,
         media.owner == owner, !usePreview else { return }
       do {
@@ -621,6 +648,7 @@ struct FocusedRecordView: View {
   let onRetryTranscription: ((UUID) async -> Bool)?
   var transcriptionState: SavedVoiceTextState = .idle
   var voiceAccess: VoiceCardAccess = .available
+  var audioStore: WorkspaceStore? = nil
   var onShare: (ShareCardDocument) -> Void
   var onManagePlaces: (() -> Void)? = nil
   var onDelete: (() -> Void)? = nil
@@ -655,7 +683,7 @@ struct FocusedRecordView: View {
             LiveRecordRow(item: item, client: client, identity: identity, isActive: false,
               onReference: onReference, onOpen: onOpen, onEdit: onEdit,
               onRetryTranscription: onRetryTranscription, transcriptionState: transcriptionState,
-              voiceAccess: voiceAccess, showsFullText: true)
+              voiceAccess: voiceAccess, showsFullText: true, audioStore: audioStore)
               .padding(1)
               .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
           }.scrollBounceBehavior(.basedOnSize)

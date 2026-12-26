@@ -716,6 +716,24 @@ struct CachedCardSession: Codable, Sendable {
   }
 }
 
+// Point at the existing account-scoped staged recording. Never persist an
+// absolute path, audio bytes, transcript, or another copy of a draft here.
+struct SavedNoteAudioLocation: Codable, Sendable, Equatable {
+  let mediaID: UUID
+  let fileExtension: String
+  let assetID: String
+  init?(media: ChatMediaDraft, asset: ServiceAsset, owner: WorkspaceIdentity) {
+    guard media.owner == owner, media.kind == "audio", media.asset?.id == asset.id,
+      asset.mimeType?.lowercased().hasPrefix("audio/") == true,
+      asset.userID.map({ UUID(uuidString: $0) == owner.userID }) ?? true,
+      media.size > 0, media.size == asset.sizeBytes, !media.sha256.isEmpty,
+      media.sha256 == asset.sha256 else { return nil }
+    mediaID = media.id
+    fileExtension = media.fileExtension
+    assetID = asset.id
+  }
+}
+
 struct CachedWorkspace: Codable, Sendable {
   var identity: WorkspaceIdentity
   var cardDiscussions: [String: CachedCardSession]? = nil
@@ -733,6 +751,7 @@ struct CachedWorkspace: Codable, Sendable {
   var recordFeedbackWork: [String: RecordFeedbackWork]? = nil
   var sentReplyStatuses: [String: SentReplyStatus]? = nil
   var pending = CaptureOutbox()
+  var savedNoteAudio: [String: SavedNoteAudioLocation]? = nil
   var pendingTranscriptions: [QueuedVoiceTranscription]? = nil
   // Lets already-enabled recording intent survive offline startup. Service
   // permission remains authoritative when the durable job reaches the backend.

@@ -1250,6 +1250,59 @@ extension WorkspaceDisk {
       check((receipts["upload_keys"] as! [String]).filter { keys.contains($0) } == keys &&
         attempts.compactMap { $0["key"] } == recordIDs, "V-10 send exactly two independent files and saves")
       reopened.pause()
+      let cold = makeStore("twin", disk: disk, files: files)
+      cold.state = try await disk.load(identity: owner)
+      let epoch = cold.writingSessionID
+      cold.networkPathChanged(available: false, epoch: epoch)
+      guard cold.state?.savedNoteAudio?.count == 2, let a = cold.records.first(where: { $0.id == recordIDs[0] }),
+        let b = cold.records.first(where: { $0.id == recordIDs[1] }),
+        let first = a.assets?.first, let second = b.assets?.first else { throw WorkspaceError.invalidResponse }
+      let preview = await cold.savedAudioPreview(recordID: a.id, asset: first, owner: owner, session: epoch)
+      let other = await cold.savedAudioPreview(recordID: b.id, asset: second, owner: owner, session: epoch)
+      check(cold.audioPathOffline && preview != nil && other != nil && preview?.file != other?.file,
+        "S-07 reconnect followed by offline relaunch recovers the two exact staged originals")
+      check(preview?.matches(session: epoch, owner: owner, recordID: a.id, asset: first) == true &&
+        preview?.matches(session: epoch, owner: owner, recordID: a.id, asset: second) == false,
+        "S-07 a retained recording cannot be substituted for a different asset with equal bytes")
+      check(await cold.savedAudioPreview(recordID: a.id, asset: second, owner: owner, session: epoch) == nil,
+        "S-07 another card's recording never resolves through an equal hash")
+      check(await cold.savedAudioPreview(recordID: a.id, asset: first, owner: owner, session: UUID()) == nil,
+        "S-07 an old session cannot reopen a local file")
+      let stranger = try WorkspaceIdentity(baseURL: origin, userID: UUID())
+      check(await cold.savedAudioPreview(recordID: a.id, asset: first, owner: stranger, session: epoch) == nil,
+        "S-07 a different login cannot resolve a retained recording")
+      if let preview {
+        try Data(repeating: 16, count: original.count).write(to: preview.file)
+        check(await cold.savedAudioPreview(recordID: a.id, asset: first, owner: owner, session: epoch) == nil,
+          "S-07 equal length is insufficient after a local file changes")
+        try original.write(to: preview.file)
+        cold.state?.records.removeAll { $0.id == a.id }
+        check(await cold.savedAudioPreview(recordID: a.id, asset: first, owner: owner, session: epoch) == nil,
+          "S-07 a locator is not an access grant after the record disappears")
+      }
+      cold.pause()
+    }
+
+    do {
+      let legacyRoot = root.appendingPathComponent("legacy-originals")
+      let linked = AudioDraftStore(root: legacyRoot.appendingPathComponent("Tormie-Account-Audio"))
+      let draft = try linked.begin(identity: owner)
+      let source = try linked.audioURL(identity: owner, draft: draft)
+      try Data(repeating: 17, count: 4096).write(to: source)
+      try linked.finish(identity: owner, id: draft.id)
+      let files = ChatMediaStore(root: root.appendingPathComponent("legacy-originals-staged"), originalsRoot: legacyRoot)
+      let staged = try await files.stage(source, owner: owner, mime: "audio/mp4")
+      let id = draft.id.uuidString.lowercased()
+      let note = ServiceRecord(id: id, text: "", kind: "audio", capturedAt: draft.createdAt, version: 1, assets: [staged.previewAsset])
+      let phone = makeStore("legacy-playback", files: files)
+      phone.state?.records = [note]
+      let epoch = phone.writingSessionID
+      check(await phone.savedAudioPreview(recordID: id, asset: staged.previewAsset, owner: owner, session: epoch) == nil,
+        "S-06 an older unlinked draft is not a synced recording")
+      try linked.confirmLinked(identity: owner, id: draft.id, recordID: id)
+      let local = await phone.savedAudioPreview(recordID: id, asset: staged.previewAsset, owner: owner, session: epoch)
+      check(local?.file == source, "S-07 pre-upgrade recordings can use the verified linked original")
+      phone.pause()
     }
 
     // Keep one HTTP upload open through both a failed text request and the

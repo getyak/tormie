@@ -1025,7 +1025,8 @@ struct LiveRecordDetail: View {
               .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           }
           ForEach((voiceSource.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") != true }) { asset in
-            LiveAssetView(client: store.client, asset: asset, identity: detailOwner)
+            LiveAssetView(client: store.client, asset: asset, identity: detailOwner, audioStore: store,
+              noteID: voiceSource.id, audioDuration: voiceSource.meta?.audioDurationSeconds)
             if access == .choose, let index = voiceSource.recordingIDs.firstIndex(of: asset.id) {
               Button(language.text(.iosTranscribePart).replacingOccurrences(of: "{number}", with: String(index + 1)),
                 systemImage: "text.bubble") {
@@ -1569,6 +1570,9 @@ struct LiveAssetView: View {
   let asset: ServiceAsset
   var identity: WorkspaceIdentity? = nil
   var showsImagePreview = true
+  var audioStore: WorkspaceStore? = nil
+  var noteID: String? = nil
+  var audioDuration: Double? = nil
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.recordPhotoLoader) private var recordPhotoLoader
   @State private var previewFailed = false
@@ -1604,7 +1608,11 @@ struct LiveAssetView: View {
         }.frame(height: 220).clipShape(RoundedRectangle(cornerRadius: 12))
           .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: readyPlayer != nil)
       } else if asset.mimeType?.hasPrefix("audio/") == true {
-        ChatAudioPlayer(client: client, asset: asset, owner: identity)
+        if let noteID, let audioStore {
+          NoteRecordingPlayer(store: audioStore, recordID: noteID, pending: nil, asset: asset,
+            duration: audioDuration, owner: identity, client: client, readAttempt: .constant(0))
+            .id(audioStore.writingSessionID)
+        } else { ChatAudioPlayer(client: client, asset: asset, owner: identity) }
       }
       if let url = readyURL {
         ShareLink(item: url) {
@@ -1755,8 +1763,9 @@ struct LiveRecordEditor: View {
         if base.version == 0, let media = store.pending.first(where: { $0.localRecord.id == base.id })?.localMedia {
           LocalVoicePlayer(store: store, media: media).padding(.horizontal, 20)
         } else {
-          ChatAudioPlayer(client: store.client, asset: audio, owner: owner,
-            durationHint: base.meta?.audioDurationSeconds, style: .note).frame(height: 58).padding(.horizontal, 20)
+          NoteRecordingPlayer(store: store, recordID: base.id, pending: nil, asset: audio,
+            duration: base.meta?.audioDurationSeconds, owner: owner, client: store.client, readAttempt: .constant(0))
+            .id(store.writingSessionID).frame(minHeight: 58).padding(.horizontal, 20)
         }
       }
       if attachments.count > 1 || !base.hasOriginalAudio || !addedMedia.isEmpty {

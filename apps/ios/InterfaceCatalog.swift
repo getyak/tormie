@@ -732,6 +732,8 @@ enum InterfaceMessage: CaseIterable {
   case iosSyncCompare
   case iosSyncReadAudio
   case iosSyncRecording
+  case iosAudioOnDevice
+  case iosAudioNeedsConnection
   case iosSyncFinished
   case iosSyncShowNote
   case iosSyncTaskCount
@@ -6463,6 +6465,8 @@ enum InterfaceMessage: CaseIterable {
     case .iosSyncCompare: return ["Compare edits","对比两处修改","比較兩處修改","変更を比較"]
     case .iosSyncReadAudio: return ["Waiting for the original recording","等待原录音可用","等待原錄音可用","元の録音を待っています"]
     case .iosSyncRecording: return ["Recording","录音","錄音","録音"]
+    case .iosAudioOnDevice: return ["Available offline","可离线播放","可離線播放","オフラインで再生できます"]
+    case .iosAudioNeedsConnection: return ["Connect to play this recording","联网后可播放这段录音","連線後可播放這段錄音","この録音の再生には接続が必要です"]
     case .iosSyncFinished: return ["Notes are up to date","笔记已同步","筆記已同步","ノートは最新です"]
     case .iosSyncShowNote: return ["Find this note in Notes","在笔记中定位这条内容","在筆記中找出這則內容","ノートでこの項目を表示"]
     case .iosSyncTaskCount: return ["Notes in progress · {count}","待处理笔记 · {count}","待處理筆記 · {count}","処理中のノート · {count}"]

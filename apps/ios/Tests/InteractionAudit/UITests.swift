@@ -1691,6 +1691,32 @@ import XCTest
     snapshot("voice-offline-capture-transcribed")
   }
 
+  func testAcknowledgedRecordingPlaysAfterAnOfflineRelaunch() async throws {
+    let (id, before) = try await saveFreshOfflineVoice()
+    defer {
+      control("capture-gate", ["offline": false])
+      control("shared-voice-gate", ["hold": false])
+    }
+    control("shared-voice-gate", ["hold": false])
+    control("capture-gate", ["offline": false])
+    let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(card.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 35))
+    try await assertSyncedVoiceBytes(recordID: id, fixtureName: "SYNTHETIC-offline-original-445.m4a", expectTranscription: true)
+    app.terminate()
+    control("capture-gate", ["offline": true, "watchRecording": id])
+    launch(requireFirstFixture: false, offlineRecorder: true)
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    let play = card.buttons["voice-play"].firstMatch
+    let local = NSPredicate(format: "value == %@", "Available offline")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: local, object: play)], timeout: 8)
+    assertOfflineVoicePlayback(in: card)
+    snapshot("synced-recording-playing-offline")
+    let status = try await sharedVoiceStatus()
+    XCTAssertEqual(status["observed_recording"] as? Bool, true)
+    XCTAssertEqual(status["offline_recording_reads"] as? Int, 0)
+    XCTAssertEqual(status["provider"] as? Int, before + 1)
+  }
+
   private func assertOfflineVoicePlayback(in card: XCUIElement) {
     let play = card.buttons["voice-play"].firstMatch
     let ready = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")

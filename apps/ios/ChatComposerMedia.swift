@@ -303,6 +303,7 @@ struct ChatAudioPlayer: View {
           .accessibilityLabel(playback.loading ? language.text(.iosAudioCancelLoading)
             : language.text(playback.playing ? .iosAudioPause : .iosAudioPlay)
               .replacingOccurrences(of: "{title}", with: spokenTitle.lowercased()))
+          .accessibilityValue(note && localURL != nil ? language.text(.iosAudioOnDevice) : "")
           .accessibilityIdentifier("voice-play")
         VStack(alignment: .leading, spacing: 2) {
           if playback.duration > 0 {

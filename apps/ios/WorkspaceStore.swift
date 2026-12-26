@@ -21,6 +21,24 @@ struct WorkspaceSessionAccess {
   }
 }
 
+private extension ChatMediaStore {
+  func recoverRecording(_ location: SavedNoteAudioLocation?, recordID: String, asset: ServiceAsset,
+    owner: WorkspaceIdentity) async -> URL? {
+    if let location {
+      guard location.assetID == asset.id else { return nil }
+      if let file = try? originalFile(location.mediaID, fileExtension: location.fileExtension, owner: owner),
+        let verified = try? await verifiedRecording(file, asset: asset, owner: owner) { return verified }
+    }
+    // Older releases retained linked recordings but did not index the
+    // staged copy. Do not search other files by name, timestamp or size.
+    guard !Task.isCancelled, let id = UUID(uuidString: recordID) else { return nil }
+    let drafts = AudioDraftStore(root: originalsRoot.appendingPathComponent("Tormie-Account-Audio"))
+    guard let draft = try? drafts.load(identity: owner, id: id), draft.phase == "linked",
+      draft.linkedRecordID == recordID, let file = try? drafts.audioURL(identity: owner, draft: draft) else { return nil }
+    return try? await verifiedRecording(file, asset: asset, owner: owner)
+  }
+}
+
 private struct RecordTrashSyncRestart: Error {}
 
 struct AgentPlanRoute: Hashable {
@@ -639,6 +657,26 @@ private struct SavedVoiceTextKey: Hashable {
       else { throw CancellationError() }
     }
     return file
+  }
+
+  var audioPathOffline: Bool { availableNetworkPath == false }
+
+  // A locator is never a grant. The current account must still be allowed
+  // to see this particular recording, before and after asynchronous I/O.
+  func savedAudioPreview(recordID: String, asset: ServiceAsset, owner: WorkspaceIdentity,
+    session: UUID) async -> NoteAudioPreview? {
+    func current() -> Bool {
+      guard !Task.isCancelled, connectionOwnerEpoch == session, hasCurrentConversationOwner(owner),
+        !recordTrashTombstones.contains(recordID), let note = records.first(where: { $0.id == recordID }),
+        let original = note.assets?.first(where: { $0.id == asset.id }) else { return false }
+      return original.sha256 == asset.sha256 && original.sizeBytes == asset.sizeBytes &&
+        original.mimeType == asset.mimeType && original.userID == asset.userID
+    }
+    guard current() else { return nil }
+    let location = state?.savedNoteAudio?[recordID]
+    guard let file = await chatFiles.recoverRecording(location, recordID: recordID, asset: asset, owner: owner),
+      current(), state?.savedNoteAudio?[recordID] == location else { return nil }
+    return NoteAudioPreview(session: session, recordID: recordID, owner: owner, verified: asset, file: file)
   }
 
   private struct RecordingReadFailure: LocalizedError {
@@ -3677,6 +3715,16 @@ private struct SavedVoiceTextKey: Hashable {
         } : []
         let priorVoiceFeedback = pendingVoiceFeedback.first { $0.id == capture.id }
         let priorFeedback = state?.recordFeedbackQueue?[savedRecord.id]
+        let priorAudio = state?.savedNoteAudio?[savedRecord.id]
+        let location = capture.localMedia.flatMap { media in
+          savedRecord.assets?.first(where: { $0.id == media.asset?.id }).flatMap { asset in
+            SavedNoteAudioLocation(media: media, asset: asset, owner: owner)
+          }
+        }
+        if let location, !recordTrashTombstones.contains(savedRecord.id) {
+          if state?.savedNoteAudio == nil { state?.savedNoteAudio = [:] }
+          state?.savedNoteAudio?[savedRecord.id] = location
+        }
         if sharedVoiceAdmission {
           guard let selectedAssetID = capture.asset?.id else { throw WorkspaceError.invalidResponse }
           enqueueVoiceAdmission(savedRecord, assetID: selectedAssetID, id: capture.localMedia!.id)
@@ -3699,6 +3747,9 @@ private struct SavedVoiceTextKey: Hashable {
           if generation == stamp, !pending.contains(where: { $0.id == capture.id }) {
             let restoreIndex = min(acknowledgedIndex, pending.count)
             state?.pending.items.insert(capture, at: restoreIndex)
+            if let location, state?.savedNoteAudio?[savedRecord.id] == location {
+              state?.savedNoteAudio?[savedRecord.id] = priorAudio
+            }
             // Do not erase a concurrent manual request, another capture's
             // work, or a later decision to retire this recording.
             if sharedVoiceAdmission, let mediaID = capture.localMedia?.id,
@@ -6457,6 +6508,7 @@ private struct SavedVoiceTextKey: Hashable {
         }
         workspace.records = prepared.records
         for id in deleting {
+          workspace.savedNoteAudio?[id] = nil
           retireVoiceWork(id, in: &workspace)
           workspace.recordReplySummaries?[id] = nil; workspace.recordReplyReadIDs?[id] = nil; workspace.recordReplyMessages?[id] = nil
           cardSessions = cardSessions.filter { $0.value.context.record.id != id }

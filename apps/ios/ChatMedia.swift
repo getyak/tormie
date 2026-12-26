@@ -146,7 +146,7 @@ actor ChatMediaStore {
   static let maximumBytes = 30 * 1024 * 1024
   static let maximumItems = 4
   private let root: URL
-  private let originalsRoot: URL
+  let originalsRoot: URL
   private var revisions: [String: Int] = [:]
   init(root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("Tormie-Chat-Drafts"),
@@ -203,10 +203,13 @@ actor ChatMediaStore {
   }
   func url(_ draft: ChatMediaDraft, owner: WorkspaceIdentity) throws -> URL {
     guard draft.owner == owner else { throw ChatMediaError.wrongOwner }
-    guard !draft.fileExtension.isEmpty, draft.fileExtension.count <= 10,
-      draft.fileExtension.utf8.allSatisfy({ (48...57).contains($0) || (97...122).contains($0) })
+    return try originalFile(draft.id, fileExtension: draft.fileExtension, owner: owner)
+  }
+  func originalFile(_ id: UUID, fileExtension: String, owner: WorkspaceIdentity) throws -> URL {
+    guard !fileExtension.isEmpty, fileExtension.count <= 10,
+      fileExtension.utf8.allSatisfy({ (48...57).contains($0) || (97...122).contains($0) })
     else { throw ChatMediaError.unsupported }
-    return folder(owner).appendingPathComponent(draft.id.uuidString.lowercased() + "." + draft.fileExtension)
+    return folder(owner).appendingPathComponent(id.uuidString.lowercased() + "." + fileExtension)
   }
   func bytes(_ draft: ChatMediaDraft, owner: WorkspaceIdentity) throws -> Data {
     let file = try url(draft, owner: owner)
@@ -215,6 +218,32 @@ actor ChatMediaStore {
     let data = try Data(contentsOf: file, options: .mappedIfSafe)
     guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == draft.sha256 else { throw ChatMediaError.missing }
     return data
+  }
+  // Verify off the UI actor, a bounded chunk at a time. Scrolling away
+  // cancels the read before it can block unrelated writes to this store.
+  func verifiedRecording(_ file: URL, asset: ServiceAsset, owner: WorkspaceIdentity) async throws -> URL? {
+    guard !erased.contains(owner.storageKey), let size = asset.sizeBytes, (1...Self.maximumBytes).contains(size),
+      let checksum = asset.sha256, checksum.utf8.count == 64, asset.mimeType?.lowercased().hasPrefix("audio/") == true,
+      asset.userID.map({ UUID(uuidString: $0) == owner.userID }) ?? true else { return nil }
+    let task = Task.detached(priority: .utility) { () throws -> URL? in
+      try Task.checkCancellation()
+      let info = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+      guard info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == size else { return nil }
+      let source = try FileHandle(forReadingFrom: file)
+      defer { try? source.close() }
+      var hash = SHA256(), received = 0
+      while let bytes = try source.read(upToCount: 256 * 1024), !bytes.isEmpty {
+        try Task.checkCancellation()
+        received += bytes.count
+        guard received <= size else { return nil }
+        hash.update(data: bytes)
+      }
+      guard received == size, hash.finalize().map({ String(format: "%02x", $0) }).joined() == checksum else { return nil }
+      return file
+    }
+    let verified = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    guard !erased.contains(owner.storageKey), !Task.isCancelled else { throw CancellationError() }
+    return verified
   }
   // Keep locally captured originals addressable after the server assigns a
   // different asset ID. The local and remote identities meet at the checksum.

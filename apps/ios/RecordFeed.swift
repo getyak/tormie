@@ -93,13 +93,25 @@ extension QueuedCapture {
 struct NoteAudioPreview: Sendable {
   let session: UUID
   let recordID: String
-  let media: ChatMediaDraft
+  private let owner: WorkspaceIdentity
+  private let expected: ServiceAsset
+  private let linked: Bool
   let file: URL
+  init(session: UUID, recordID: String, media: ChatMediaDraft, file: URL) {
+    self.session = session; self.recordID = recordID; self.file = file
+    owner = media.owner; expected = media.previewAsset; linked = false
+  }
+  init(session: UUID, recordID: String, owner: WorkspaceIdentity, verified: ServiceAsset, file: URL) {
+    self.session = session; self.recordID = recordID; self.file = file
+    self.owner = owner; expected = verified; linked = true
+  }
   func matches(session: UUID?, owner: WorkspaceIdentity?, recordID: String, asset: ServiceAsset) -> Bool {
-    guard session == self.session, owner == media.owner, recordID.utf8.elementsEqual(self.recordID.utf8),
-      media.kind == "audio", media.size > 0, media.size == asset.sizeBytes, !media.sha256.isEmpty,
-      media.sha256 == asset.sha256, asset.mimeType?.lowercased().hasPrefix("audio/") == true else { return false }
-    return asset.userID.map { UUID(uuidString: $0) == media.owner.userID } ?? true
+    guard session == self.session, owner == self.owner, recordID.utf8.elementsEqual(self.recordID.utf8),
+      !linked || expected.id == asset.id, let size = expected.sizeBytes, size > 0, size == asset.sizeBytes,
+      let checksum = expected.sha256, !checksum.isEmpty, checksum == asset.sha256,
+      expected.mimeType?.lowercased().hasPrefix("audio/") == true,
+      asset.mimeType?.lowercased().hasPrefix("audio/") == true else { return false }
+    return asset.userID.map { UUID(uuidString: $0) == self.owner.userID } ?? true
   }
 }
 

@@ -78,6 +78,8 @@ let setupBaseline;
 let captureGate = false;
 let captureOffline = false;
 const offlineAudioUploads = new Map();
+let watchedOfflineAsset;
+let watchedOfflineReads = 0;
 let captureOfflineIOSOnly = false;
 let captureTexts = [];
 let heldCaptures = [];
@@ -264,6 +266,7 @@ const server = createServer(async (req, res) => {
         job_reads: voiceStatusReads, job_submissions: voiceSubmissions,
         offline_uploads: [...offlineAudioUploads.values()].reduce((total, n) => total + n, 0),
         offline_upload_keys: offlineAudioUploads.size,
+        observed_recording: Boolean(watchedOfflineAsset), offline_recording_reads: watchedOfflineReads,
       })); return;
     }
     if (req.url === '/qa/shared-voice-gate') {
@@ -374,6 +377,10 @@ const server = createServer(async (req, res) => {
       let body = ''; for await (const chunk of req) body += chunk;
       const value = JSON.parse(body);
       captureGate = value.hold === true;
+      watchedOfflineReads = 0;
+      watchedOfflineAsset = value.offline && typeof value.watchRecording === 'string'
+        ? store.getRecord(user.id, value.watchRecording).record.assets.find(asset => asset.mime_type?.startsWith('audio/'))?.id
+        : undefined;
       if (value.offline === true && !captureOffline) offlineAudioUploads.clear();
       captureOffline = value.offline === true;
       captureOfflineIOSOnly = value.iosOnly === true;
@@ -528,6 +535,7 @@ const server = createServer(async (req, res) => {
   const isTextCapture = req.method === 'POST' && ['/api/v1/records', '/api/v1/library/captures'].includes(req.url);
   const client = req.headers['x-tormie-client'];
   if (captureOffline && req.url.startsWith('/api/v1/') && (!captureOfflineIOSOnly || client === 'ios' || client === 'ipados')) {
+    if (watchedOfflineAsset && req.url.startsWith('/api/v1/assets/' + watchedOfflineAsset)) watchedOfflineReads++;
     const key = req.headers['idempotency-key'];
     if (req.method === 'POST' && req.url === '/api/v1/assets' && key && req.headers['content-type']?.startsWith('audio/')) {
       offlineAudioUploads.set(key, (offlineAudioUploads.get(key) ?? 0) + 1);
