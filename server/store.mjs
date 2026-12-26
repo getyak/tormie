@@ -373,6 +373,7 @@ export class Store {
   prepareRecord(input) {
     const value = this.validateRecord(input);
     delete value.meta.text_restoration;
+    delete value.meta.transcript_restoration;
     delete value.meta.note_edit;
     if (Object.hasOwn(value.meta.transcript || {}, 'cues') || Object.hasOwn(value.meta.transcript || {}, 'review')) {
       const { cues, review, ...transcript } = value.meta.transcript;
@@ -750,10 +751,33 @@ export class Store {
       }
       input = { ...input, text };
     }
-    let textRestoration, noteEdit;
-    if (isRestoration) {
+    let textRestoration, restoredSpeech, noteEdit;
+    if (Object.hasOwn(input, 'restore_transcript_from_version')) {
+      const version = input.restore_transcript_from_version;
+      const assetID = input.original_asset_id;
+      if (!Number.isSafeInteger(version) || version < 1 || version >= record.version || !uuid(assetID) ||
+          !expectedRecordUpdate(input) || Object.keys(input).length !== 4) {
+        fail(400, 'invalid_restoration', 'Choose an earlier transcript and confirm the current recording.');
+      }
+      const source = this.#savedRecordVersion(user, id, version);
+      for (const snapshot of [source,record]) {
+        const media = snapshot.assets.filter(asset => /^(audio|video)\//.test(asset.mime_type));
+        const speech = snapshot.meta?.transcript;
+        if (!speech?.derived || speech.original_asset_id !== assetID || speech.original_asset_ids != null ||
+            media.length !== 1 || media[0].id !== assetID || !media[0].mime_type.startsWith('audio/')) {
+          fail(409, 'voice_source_changed', 'Both versions must refer to the same single recording.');
+        }
+      }
+      const {text} = recordTextLayer(source, 'derived_transcript');
+      if (text === recordTextLayer(record, 'derived_transcript').text) {
+        fail(400, 'unchanged_restoration', 'The current transcript already has these words.');
+      }
+      restoredSpeech = {version, assetID, transcript:{...source.meta.transcript,text}};
+      input = {transcript_text:text};
+    } else if (isRestoration) {
       const version = input.restore_text_from_version;
-      if (!Number.isSafeInteger(version) || version < 1 || version >= record.version || Object.keys(input).length !== 2) {
+      if (!Number.isSafeInteger(version) || version < 1 || version >= record.version ||
+          Object.keys(input).length !== (expectedRecordUpdate(input) ? 3 : 2)) {
         fail(400, 'invalid_restoration', 'Choose one earlier version to restore its written text.');
       }
       const source = this.#savedRecordVersion(user, id, version);
@@ -899,6 +923,13 @@ export class Store {
       } else {
         meta.text_layer = 'original_text';
       }
+    }
+    if (restoredSpeech) {
+      meta.transcript = restoredSpeech.transcript;
+      meta.transcript_restoration = {from_version:restoredSpeech.version, to_version:version, original_asset_id:restoredSpeech.assetID};
+    } else if (reviewedVoice || Object.hasOwn(input, 'transcript_text') || Object.hasOwn(input, 'append_transcripts') ||
+        (bodyDerived && value.text !== record.text && !addingCaption)) {
+      delete meta.transcript_restoration;
     }
     if (reviewedVoice) {
       meta.transcript = reviewedVoice.transcript;

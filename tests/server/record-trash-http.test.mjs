@@ -167,6 +167,62 @@ test('M-05 a caption cannot cross an unobserved restore even when the client omi
   assert.deepEqual((await reviewed.json()).record.meta.transcript,transcript);
 });
 
+test('D-05 restore only the selected words with the latest note timestamp and leave every later version available', async t => {
+  const {store,user,send} = await fixture(t);
+  const note = store.createRecord(user.id,{text:'  Synthetic original\n第二行  '},'start');
+  const edited = store.updateRecord(user.id,note.id,{expected_version:1,text:'Synthetic correction'},'edit');
+  const body = {restore_text_from_version:1,expected_version:2,expected_updated_at:edited.updated_at};
+  const restore = (receipt,extra={}) => send('/records/'+note.id+'/text-restoration',{
+    method:'POST',receipt,body:{...body,...extra}});
+  assert.equal((await restore('wrong-time',{expected_updated_at:'2020-01-01T00:00:00Z'})).status,409);
+  const first = await restore('confirmed');
+  assert.equal(first.status,200);
+  const saved = (await first.json()).record;
+  assert.equal(saved.text,note.text);
+  assert.deepEqual(saved.meta.text_restoration,{from_version:1,to_version:3});
+  assert.equal((await (await restore('confirmed')).json()).record.version,3);
+  assert.equal((await restore('old')).status,409);
+  assert.deepEqual(store.getRecord(user.id,note.id).versions.map(item=>item.text),[note.text,edited.text,note.text]);
+});
+
+test('D-06 restore speech from the exact earlier audio without restoring its caption, tags or photos', async t => {
+  const {store,user,send} = await fixture(t);
+  const audio = store.createAsset(user.id,{filename:'voice.m4a',mimeType:'audio/mp4',bytes:Buffer.from('Synthetic voice')});
+  const photo = store.createAsset(user.id,{filename:'old.png',mimeType:'image/png',bytes:Buffer.from('Synthetic photo')});
+  const speech = {provider:'doubao',original_asset_id:audio.id,derived:true,text:'Synthetic 你好\nGate 12',edited:false};
+  for (const caption of [true,false]) {
+    const original = store.createRecord(user.id,{kind:'audio',text:caption?'First caption':speech.text,assets:[audio,photo],
+      meta:{source:'ios',text_layer:caption?'original_text':'derived_transcript',transcript:speech,
+        transcript_restoration:{from_version:99,to_version:1}}},'voice-'+caption);
+    const path = '/records/'+original.id;
+    const currentText = caption ? 'Latest caption #keep' : 'Corrected voice';
+    const removed = store.updateRecord(user.id,original.id,{expected_version:1,text:currentText,remove_image_asset_ids:[photo.id]},'remove');
+    const latest = store.updateRecord(user.id,original.id,{expected_version:2,transcript_text:'Synthetic human correction'},'correct');
+    const body = {restore_transcript_from_version:1,original_asset_id:audio.id,expected_version:3,expected_updated_at:latest.updated_at};
+    const restore = (receipt,extra={},auth) => send(path+'/transcript-restoration',{method:'POST',receipt,auth,body:{...body,...extra}});
+    const write = store.issueSession(user.id,{kind:'api',scopes:['records:write']}).token;
+    assert.equal((await restore('no-read',{},write)).status,403);
+    assert.equal((await restore('missing-time',{expected_updated_at:undefined})).status,400);
+    assert.equal((await restore('mismatched',{original_asset_id:photo.id})).status,409);
+    assert.equal((await restore('inject',{text:'Replace caption'})).status,400);
+    assert.equal((await send(path,{method:'PATCH',receipt:'mixed',body})).status,400);
+    const result = await restore('accepted');
+    assert.equal(result.status,200);
+    const current = (await result.json()).record;
+    assert.equal(original.meta.transcript_restoration,undefined);
+    assert.equal(current.text,caption?currentText:speech.text);
+    assert.deepEqual(current.assets,removed.assets);
+    assert.deepEqual(current.tags,latest.tags);
+    assert.deepEqual(current.meta.transcript,speech);
+    assert.deepEqual(current.meta.transcript_restoration,{from_version:1,to_version:4,original_asset_id:audio.id});
+    assert.equal((await (await restore('accepted')).json()).record.version,4);
+    assert.equal((await restore('late')).status,409);
+    assert.equal(store.getRecordVersion(user.id,original.id,3).record.meta.transcript.text,'Synthetic human correction');
+    const next = store.updateRecord(user.id,original.id,{expected_version:4,transcript_text:'Next corrections'},'after');
+    assert.equal(next.meta.transcript_restoration,undefined);
+  }
+});
+
 test('C-06 a queued PATCH cannot overwrite an unobserved Undo at the same version', async t => {
   const { store, user, send, setTime } = await fixture(t);
   const original = store.createRecord(user.id, { text: 'Synthetic original' }, 'create');
