@@ -29,7 +29,7 @@ extension WorkspaceDisk {
     session: ServiceSession, check: (Bool, String) -> Void) async throws {
     let files = ChatMediaStore(root: root.appendingPathComponent("background-originals"))
     let stamp = "2026-12-26T19:20:00Z"
-    let url = root.appendingPathComponent("synthetic-background.m4a")
+    let url = root.appendingPathComponent("synthetic-background-queued.m4a")
     try Data(repeating: 26, count: 1024).write(to: url)
     var media = try await files.stage(url, owner: owner, mime: "audio/mp4", createdAt: stamp, timezone: "UTC")
     media.transcribeOnSend = false
@@ -101,6 +101,51 @@ extension WorkspaceDisk {
     check(undoID != nil && !undo.syncing && undo.pending == [delayed], "V-08 reconnect respects the undo window")
     undo.endRecordingWindow()
     check(released == 3, "V-08 the protected-data boundary can retire a waiting recording")
+    func gate(_ action: String) async throws -> Bool {
+      let endpoint = URL(string: owner.origin)!.appendingPathComponent("qa/background-" + action)
+      let (data, _) = try await URLSession.shared.data(from: endpoint)
+      return (try JSONSerialization.jsonObject(with: data) as? [String: Bool])?["waiting"] == true
+    }
+    for mode in ["expire", "continue", "reconnect"] {
+      let file = root.appendingPathComponent("synthetic-background-held-" + mode + ".m4a")
+      try Data(repeating: 19, count: 2048).write(to: file)
+      var voice = try await files.stage(file, owner: owner, mime: "audio/mp4", createdAt: stamp, timezone: "UTC")
+      voice.transcribeOnSend = mode == "expire"
+      let capture = QueuedCapture(text: "Synthetic \(mode) during upload", createdAt: stamp,
+        kind: "audio", localMedia: voice, askFeedback: false)
+      let active = try fixture(mode, [capture, second])
+      let generation = active.writingSessionID
+      let baseline = released
+      _ = try await gate("prepare")
+      active.networkPathChanged(available: true, epoch: generation)
+      var waiting = false
+      for _ in 0..<200 {
+        if try await gate("status") { waiting = true; break }
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      let task = active.beginRecordingWindow { released += 1 }
+      active.pause()
+      if mode == "expire" { active.endRecordingWindow(task) }
+      if mode == "reconnect" {
+        active.networkPathChanged(available: false, epoch: generation)
+        active.networkPathChanged(available: true, epoch: generation)
+      }
+      _ = try await gate("release")
+      check(waiting && task != nil, "V-08 foreground already owned the media lane before \(mode)")
+      for _ in 0..<300 where active.syncing { try await Task.sleep(for: .milliseconds(20)) }
+      check(!active.syncing && active.pending.last == second, "V-08 \(mode) never takes the next original")
+      if mode == "expire" {
+        let item = active.pending.first
+        check(item?.id == capture.id && item?.asset != nil && item?.frozenBody == nil &&
+          item?.localMedia?.transcribeOnSend == true && active.records.isEmpty && active.syncDeliveryIssue == nil,
+          "V-08 keep the late upload receipt and permission without starting discovery, speech or creation")
+      } else {
+        check(active.records.map(\.id) == [capture.recordID] && active.pending == [second],
+          "V-08 \(mode) delivers the same foreground recording without a second tap")
+      }
+      active.endRecordingWindow()
+      check(released == baseline + 1, "V-08 release each in-flight grant once")
+    }
   }
   // Keep the corruption harness separate from the live delivery scenarios.
   private static func checkDamagedQueue(root: URL, owner: WorkspaceIdentity, session: ServiceSession,

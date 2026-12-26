@@ -228,7 +228,10 @@ struct WorkspaceStateView: View {
     let time = RecordingBackgroundTime()
     guard let id = store.beginRecordingWindow(release: { time.finish() }) else { return }
     time.task = UIApplication.shared.beginBackgroundTask(withName: "Finish saved recording") { [weak store] in
-      Task { @MainActor in store?.endRecordingWindow(id) }
+      Task { @MainActor in
+        store?.endRecordingWindow(id)
+        time.finish()
+      }
     }
     if time.task == .invalid { store.endRecordingWindow(id) }
   }

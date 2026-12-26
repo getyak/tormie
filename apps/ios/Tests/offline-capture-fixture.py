@@ -14,6 +14,8 @@ message_ack_release = threading.Event()
 network_transition_release = threading.Event()
 fast_note_connected = threading.Event()
 long_upload_release = threading.Event()
+background_upload_waiting = threading.Event()
+background_upload_release = threading.Event()
 voice_draft_release = threading.Event()
 speech_requests = []
 next_note_release = threading.Event()
@@ -181,6 +183,15 @@ class Handler(BaseHTTPRequestHandler):
                                         'created': [item['id'] for item in capture_routes]})
         if route == '/qa/release-long-upload':
             long_upload_release.set()
+            return self.reply(200, {})
+        if route == '/qa/background-prepare':
+            background_upload_waiting.clear()
+            background_upload_release.clear()
+            return self.reply(200, {})
+        if route == '/qa/background-status':
+            return self.reply(200, {'waiting': background_upload_waiting.is_set()})
+        if route == '/qa/background-release':
+            background_upload_release.set()
             return self.reply(200, {})
         if route == '/qa/release-next-note':
             next_note_release.set()
@@ -386,7 +397,12 @@ class Handler(BaseHTTPRequestHandler):
                 voice_draft_release.wait(30)
             if name == 'synthetic-interleaved-long.m4a':
                 long_upload_release.wait(30)
-            if name.startswith(('synthetic-timeout-', 'synthetic-reappeared-', 'synthetic-interleaved-', 'synthetic-twin-', 'synthetic-caption-')):
+            if name.startswith('synthetic-background-held-') and not background_upload_release.is_set():
+                background_upload_waiting.set()
+                background_upload_release.wait(15)
+                if name == 'synthetic-background-held-reconnect.m4a':
+                    return self.reply(503, {'error': {'message': 'Old upload failed after a path change.'}})
+            if name.startswith(('synthetic-timeout-', 'synthetic-reappeared-', 'synthetic-interleaved-', 'synthetic-twin-', 'synthetic-caption-', 'synthetic-background-')):
                 key = self.headers.get('Idempotency-Key', '').lower()
                 digest = hashlib.sha256(raw).hexdigest()
                 if not key or digest != self.headers.get('X-Content-SHA256'):
