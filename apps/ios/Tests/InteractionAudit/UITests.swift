@@ -1434,7 +1434,6 @@ import XCTest
       XCTAssertFalse(card.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", file.lastPathComponent)).firstMatch.exists)
       XCTAssertFalse(card.staticTexts["The local audio can’t be opened right now."].exists)
       if !automatic { snapshot("pending-recording-file-unavailable") }
-      let before = try await sharedVoiceStatus()
       if automatic { XCUIDevice.shared.press(.home) }
       try files.moveItem(at: held, to: file)
       if automatic { app.activate() } else { reopen.tap() }
@@ -1445,10 +1444,9 @@ import XCTest
       XCTAssertTrue(try Data(contentsOf: file) == original)
       let after = try await sharedVoiceStatus()
       XCTAssertEqual(after["provider"] as? Int, providerBefore)
-      if !automatic {
-        XCTAssertEqual(after["offline_uploads"] as? Int, before["offline_uploads"] as? Int,
-          "Opening a local recording must not request a network retry")
-      } else { snapshot("pending-recording-recovered-on-return") }
+      // The normal polling timer may resume the existing upload. The isolated
+      // store test separately asserts that the local read starts no request.
+      if automatic { snapshot("pending-recording-recovered-on-return") }
     }
     control("capture-gate", ["offline": false])
     let synced = app.descendants(matching: .any)["record-card-" + id].firstMatch

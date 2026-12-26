@@ -1092,6 +1092,17 @@ extension WorkspaceDisk {
       check(resumed.pending.last?.syncBlocked == true,
         "S-08 opening a playable file never clears a service rejection")
       try bytes.write(to: file, options: .atomic)
+      // This isolated observer never starts polling. Unlike an app with a
+      // live timer, a transport attempt here could only come from the read.
+      let observer = makeStore("read-only-reopen", files: files)
+      observer.state = resumed.state
+      let beforeOpen = try await control("status")["upload_keys"] as! [String]
+      let opened = try await observer.pendingAudioURL(id)
+      let afterOpen = try await control("status")["upload_keys"] as! [String]
+      check(opened == file && beforeOpen == afterOpen && !observer.syncing &&
+        observer.pending.first?.syncBlocked != true && observer.pending.last?.syncBlocked == true,
+        "S-08 verifying a recording enables normal delivery but never starts an upload by itself")
+      observer.pause()
       let epoch = resumed.connectionOwnerEpoch!
       resumed.networkPathChanged(available: false, epoch: epoch)
       resumed.networkPathChanged(available: true, epoch: UUID())

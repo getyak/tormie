@@ -196,6 +196,7 @@ class Handler(BaseHTTPRequestHandler):
             if latest_mode == 'voice-consent-denied':
                 return self.reply(403, {'error': {'code': 'voice_consent_required', 'message': 'SYNTHETIC voice permission revoked'}})
             if latest_mode == 'admission-conflict': return self.reply(409, {'error': {'code': 'version_conflict', 'message': 'SYNTHETIC source changed before admission'}})
+            if latest_mode == 'admission-retired': return self.reply(409, {'error': {'code': 'voice_source_changed', 'message': 'Synthetic restore before transcription'}})
             if latest_mode == 'admission-uncertain' and record_id not in uncertain_records:
                 uncertain_records.add(record_id)
                 return self.reply(503, {'error': 'synthetic_uncertain_ack'})

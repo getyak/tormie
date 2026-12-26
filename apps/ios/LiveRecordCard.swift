@@ -39,7 +39,7 @@ private struct NoteVoiceStatus: View {
   }
 
   private var observedJob: VoiceProcessing? {
-    guard status == .processing || status == .requested, let job, job.isActive, store != nil else { return nil }
+    guard status == .processing || status == .requested, let job, store?.canReadVoiceProgress(job) == true else { return nil }
     return job
   }
 

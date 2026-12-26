@@ -192,6 +192,7 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var voiceReadBackoff: [VoiceReadKey: Date] = [:]
   @ObservationIgnored private var retiredVoiceReads: Set<VoiceReadKey> = []
   @ObservationIgnored private var voiceRetirements: [String: UUID] = [:]
+  @ObservationIgnored private var voiceFeedbackRetirements: [String: UUID] = [:]
   @ObservationIgnored private var reconnectDuringVoiceRead = false
   private var pendingVoiceFeedback: [QueuedVoiceFeedback] = []
   private var recordFeedbackQueue: [String: QueuedRecordFeedback] = [:]
@@ -946,6 +947,9 @@ private struct SavedVoiceTextKey: Hashable {
   var detailError: String?
   private var savedVoiceTextStates: [SavedVoiceTextKey: SavedVoiceTextState] = [:]
   @ObservationIgnored private var savedVoiceRequestIDs: [SavedVoiceTextKey: UUID] = [:]
+  // Removing a request also happens on rejection or Trash. Only a matching
+  // server receipt can dismiss the explicit transcription action as accepted.
+  @ObservationIgnored private var acceptedVoiceRequests: [SavedVoiceTextKey: UUID] = [:]
   func voiceTextState(for record: ServiceRecord) -> SavedVoiceTextState {
     guard let owner = identity else { return .idle }
     let current = records.first(where: { $0.id == record.id && $0.version >= record.version }) ?? record
@@ -1978,6 +1982,7 @@ private struct SavedVoiceTextKey: Hashable {
     voiceReadBackoff.removeAll()
     retiredVoiceReads.removeAll()
     voiceRetirements.removeAll()
+    voiceFeedbackRetirements.removeAll()
     activation = openingAnotherSession ? generation : nil
     storageRecoveryRequired = false
     openingConversationDraft = openingAnotherSession
@@ -1997,7 +2002,8 @@ private struct SavedVoiceTextKey: Hashable {
     mediaReceipts.retire()
     submittingRevision = nil
     committingCaptures = []; committingMessages = []; previousLocalEdits = [:]
-    savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; reactingMessages = []; deliveryFailures = [:]
+    savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; acceptedVoiceRequests = [:]
+    reactingMessages = []; deliveryFailures = [:]
     recordReplyRefreshIDs = []; recordReplyRefreshSession = nil
     retireReplyActivity()
     state = nil
@@ -4437,6 +4443,9 @@ private struct SavedVoiceTextKey: Hashable {
           expectedUpdatedAt: obligation.expectedUpdatedAt)
         guard generation == stamp, state?.identity == owner else { throw CancellationError() }
         guard retirement == voiceRetirements[obligation.recordID] else { continue }
+        guard response.record.id == obligation.recordID, let admitted = response.job,
+          admitted.recordID == obligation.recordID, admitted.expectedVersion == obligation.expectedVersion,
+          obligation.assetID.map({ admitted.sourceAssetIDs == [$0] }) ?? true else { throw WorkspaceError.invalidResponse }
         try await applyRecords([response.record], accepting: { self.voiceRetirements[obligation.recordID] == retirement })
         guard generation == stamp else { throw CancellationError() }
         guard retirement == voiceRetirements[obligation.recordID] else { continue }
@@ -4449,6 +4458,12 @@ private struct SavedVoiceTextKey: Hashable {
             state?.pendingTranscriptions?.append(obligation)
           }
           throw error
+        }
+        guard generation == stamp, state?.identity == owner else { throw CancellationError() }
+        let key = SavedVoiceTextKey(origin: owner.origin, userID: owner.userID, recordID: obligation.recordID,
+          version: obligation.expectedVersion, updatedAt: obligation.expectedUpdatedAt)
+        if retirement == voiceRetirements[obligation.recordID], savedVoiceRequestIDs[key] == obligation.id {
+          acceptedVoiceRequests[key] = obligation.id
         }
       } catch let error as ServiceRequestError where error.retryAfter != nil {
         guard generation == stamp, state?.identity == owner else { throw CancellationError() }
@@ -4516,12 +4531,12 @@ private struct SavedVoiceTextKey: Hashable {
     guard generation == stamp, state?.identity == owner, config?.capabilities.voiceJobs == true else { return }
     for request in state?.pendingVoiceFeedback ?? [] {
       guard request.needsReview != true, let jobID = request.jobID, generation == stamp, state?.identity == owner else { continue }
-      let retirement = voiceRetirements[request.recordID]
+      let retirement = voiceFeedbackRetirements[request.recordID]
       guard state?.pendingVoiceFeedback?.contains(request) == true else { continue }
       do {
         let result = try await readVoiceJob(request.recordID, job: jobID, client: client)
         guard generation == stamp, state?.identity == owner else { return }
-        guard retirement == voiceRetirements[request.recordID], state?.pendingVoiceFeedback?.contains(request) == true else { continue }
+        guard retirement == voiceFeedbackRetirements[request.recordID], state?.pendingVoiceFeedback?.contains(request) == true else { continue }
         guard let job = result.job else {
           state?.pendingVoiceFeedback?.removeAll { $0.id == request.id }
           try await persist()
@@ -4543,22 +4558,24 @@ private struct SavedVoiceTextKey: Hashable {
           } else {
             run = try await client.feedback(result.record, idempotency: request.id, includeTranscript: request.includeTranscript == true, captureEvent: true)
             guard generation == stamp, state?.identity == owner else { return }
+            guard retirement == voiceFeedbackRetirements[request.recordID],
+              state?.pendingVoiceFeedback?.contains(request) == true else { continue }
           }
         }
         state?.pendingVoiceFeedback?.removeAll { $0.id == request.id }
         do { try await persist() } catch {
-          if generation == stamp, state?.identity == owner, retirement == voiceRetirements[request.recordID] {
+          if generation == stamp, state?.identity == owner, retirement == voiceFeedbackRetirements[request.recordID] {
             state?.pendingVoiceFeedback?.append(request)
           }
           throw error
         }
         guard generation == stamp, state?.identity == owner, !Task.isCancelled else { return }
-        if let run, retirement == voiceRetirements[request.recordID] { watch(run) }
+        if let run, retirement == voiceFeedbackRetirements[request.recordID] { watch(run) }
       } catch let error as ServiceRequestError where error.status == 409 {
         await retainFeedbackForReview(request, owner: owner, generation: stamp)
       } catch {
         guard generation == stamp, state?.identity == owner else { return }
-        guard retirement == voiceRetirements[request.recordID] else { continue }
+        guard retirement == voiceFeedbackRetirements[request.recordID] else { continue }
         detailError = "Audio saved. Your requested AI feedback is still waiting to sync."
       }
     }
@@ -4578,9 +4595,10 @@ private struct SavedVoiceTextKey: Hashable {
     let supportsJobs = config?.capabilities.voiceJobs == true
     func eligible(_ value: ServiceRecord) -> Bool { supportsJobs ? value.hasOriginalAudio : value.canTranscribeOriginalAudio }
     guard let owner = state?.identity, eligible(record) else { return false }
-    let cached = state?.records.first(where: { $0.id == record.id })
+    let cached = currentVoiceRecord(record.id, owner: owner)
     let inspected = selectedRecord?.id == record.id && inspectedRecord?.record.id == record.id ? inspectedRecord?.record : nil
-    guard let current = [cached, inspected].compactMap({ $0 }).max(by: { $0.version < $1.version }),
+    guard !recordTrashTombstones.contains(record.id),
+      let current = RecordMerge.apply(existing: [cached].compactMap({ $0 }), incoming: [inspected].compactMap({ $0 })).first,
       current.version == record.version, current.updatedAt == record.updatedAt, eligible(current) else { return false }
     // A failed job can belong to another original (or several). Never
     // reinterpret "retry" as permission to send whichever file is first.
@@ -4606,6 +4624,9 @@ private struct SavedVoiceTextKey: Hashable {
     let stamp = generation
     do {
       if supportsJobs {
+        defer {
+          if generation == stamp, acceptedVoiceRequests[key] == stableID { acceptedVoiceRequests[key] = nil }
+        }
         enqueueVoiceAdmission(record, assetID: target, id: stableID)
         // Manual and automatic work share one writer. Join without inheriting
         // cancellation from an inspector that the user has already dismissed.
@@ -4615,7 +4636,7 @@ private struct SavedVoiceTextKey: Hashable {
         await writer?.value
         guard generation == stamp, state?.identity == owner, savedVoiceRequestIDs[key] == stableID else { return false }
         savedVoiceTextStates.removeValue(forKey: key); savedVoiceRequestIDs.removeValue(forKey: key)
-        return state?.pendingTranscriptions?.contains(where: { $0.recordID == record.id && $0.expectedVersion == record.version }) != true
+        return acceptedVoiceRequests[key] == stableID
       }
       let result = try await client.transcribe(record: record, id: stableID)
       guard generation == stamp, state?.identity == owner, savedVoiceRequestIDs[key] == stableID else { return false }
@@ -5648,15 +5669,30 @@ private struct SavedVoiceTextKey: Hashable {
       refreshActiveVoiceResults(reconnected: true)
     }
   }
+  private func currentVoiceRecord(_ id: String, owner: WorkspaceIdentity) -> ServiceRecord? {
+    guard state?.identity == owner, !recordTrashTombstones.contains(id) else { return nil }
+    let cached = records.first { $0.id == id }
+    guard recordTagScope.isActive, recordTagScope.snapshot.identity == owner,
+      let filtered = recordTagScope.snapshot.rows.first(where: { $0.id == id })?.record else { return cached }
+    return RecordMerge.apply(existing: [cached].compactMap { $0 }, incoming: [filtered]).first
+  }
+  func canReadVoiceProgress(_ job: VoiceProcessing) -> Bool {
+    guard job.isActive, let owner = voiceTranscriptionOwner,
+      !recordTrashTombstones.contains(job.recordID),
+      !retiredVoiceReads.contains(.init(record: job.recordID, job: job.id)) else { return false }
+    if !recordTagScope.isActive { return activeVoiceJobs.contains(job) }
+    return currentVoiceRecord(job.recordID, owner: owner)?.voiceProcessing == job
+  }
+
   // A completed job can outlive its lost change event. Read the existing
   // job only. A read never enqueues transcription, feedback, or a new job.
   // Both a manual check and a missed-event repair inspect the existing job.
   // Neither operation enters the admission or upload queues.
   private func inspectVoiceProgress(_ job: VoiceProcessing, client: ServiceClient,
     accepting: () -> Bool) async throws -> VoiceProgressCheck {
-    guard accepting(), activeVoiceJobs.contains(job) else { return .retired }
+    guard accepting(), canReadVoiceProgress(job) else { return .retired }
     let response = try await readVoiceJob(job.recordID, job: job.id, client: client)
-    guard accepting(), activeVoiceJobs.contains(job) else { return .retired }
+    guard accepting(), canReadVoiceProgress(job) else { return .retired }
     guard let result = response.job, result.id == job.id, result.recordID == job.recordID,
       result.expectedVersion == job.expectedVersion, result.sourceAssetIDs == job.sourceAssetIDs,
       response.record.id == job.recordID, response.record.voiceProcessing == result,
@@ -5665,7 +5701,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard !result.sourceAssetIDs.isEmpty, Set(result.sourceAssetIDs).isSubset(of: sources) else { return .unavailable }
     guard result != job else { return .unchanged }
     try await applyRecords([response.record], accepting: {
-      accepting() && self.activeVoiceJobs.contains(job)
+      accepting() && self.canReadVoiceProgress(job)
     })
     guard accepting() else { return .retired }
     try await persist()
@@ -5674,7 +5710,7 @@ private struct SavedVoiceTextKey: Hashable {
 
   func checkTranscriptionStatus(_ job: VoiceProcessing, sessionID: UUID) async -> VoiceProgressCheck {
     guard generation == sessionID, !syncPaused, !Task.isCancelled,
-      let owner = voiceTranscriptionOwner, let client, activeVoiceJobs.contains(job) else { return .retired }
+      let owner = voiceTranscriptionOwner, let client, canReadVoiceProgress(job) else { return .retired }
     do {
       let result = try await inspectVoiceProgress(job, client: client) {
         self.generation == sessionID && self.voiceTranscriptionOwner == owner && !self.syncPaused && !Task.isCancelled
@@ -5685,7 +5721,7 @@ private struct SavedVoiceTextKey: Hashable {
       return result
     } catch is CancellationError { return .retired }
     catch {
-      guard generation == sessionID, voiceTranscriptionOwner == owner, activeVoiceJobs.contains(job) else { return .retired }
+      guard generation == sessionID, voiceTranscriptionOwner == owner, canReadVoiceProgress(job) else { return .retired }
       if let retry = (error as? ServiceRequestError)?.retryAfter { return .waiting(retry) }
       return .unavailable
     }
@@ -6025,6 +6061,7 @@ private struct SavedVoiceTextKey: Hashable {
     // Undo may bring the same version back while a provider response is
     // still in flight. Only a fresh explicit request may start speech again.
     voiceRetirements[id] = UUID()
+    voiceFeedbackRetirements[id] = UUID()
     for job in activeVoiceJobs where job.recordID == id && job.id != restored?.voiceProcessing?.id {
       retiredVoiceReads.insert(.init(record: id, job: job.id))
     }
@@ -6035,6 +6072,7 @@ private struct SavedVoiceTextKey: Hashable {
     nextVoiceRead[id] = nil
     savedVoiceTextStates = savedVoiceTextStates.filter { $0.key.recordID != id }
     savedVoiceRequestIDs = savedVoiceRequestIDs.filter { $0.key.recordID != id }
+    acceptedVoiceRequests = acceptedVoiceRequests.filter { $0.key.recordID != id }
     workspace.pendingTranscriptions?.removeAll { request in
       guard request.recordID == id else { return false }
       return request.expectedUpdatedAt == nil || request.expectedUpdatedAt != restored?.updatedAt ||
@@ -6092,7 +6130,17 @@ private struct SavedVoiceTextKey: Hashable {
             let staleFeedback = (workspace.pendingVoiceFeedback ?? []).contains {
               $0.recordID == id && ($0.jobID == nil || $0.jobID != current.voiceProcessing?.id)
             }
-            if !staleSpeech && !staleFeedback { continue }
+            if !staleSpeech {
+              // Dropping an earlier feedback request must not invalidate the
+              // separate manual transcription already in flight after Undo.
+              if staleFeedback {
+                voiceFeedbackRetirements[id] = UUID()
+                workspace.pendingVoiceFeedback?.removeAll {
+                  $0.recordID == id && ($0.jobID == nil || $0.jobID != current.voiceProcessing?.id)
+                }
+              }
+              continue
+            }
           }
           retireVoiceWork(id, in: &workspace, keeping: after)
         }

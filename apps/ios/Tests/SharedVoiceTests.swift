@@ -792,6 +792,51 @@ import Foundation
       revokedCounts.uploads == completedLegacy.uploads + 1, "A-02 a denial syncs the original once")
     check(revokedCounts.legacy == completedLegacy.legacy, "A-02 a denial never attempts a provider request")
     revoked.pause()
+    do {
+      let scoped = makeStore(cacheRoot: root.appendingPathComponent("filtered-job"))
+      scoped.config = try await scoped.client!.config()
+      let scope = scoped.recordTagScope
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": ""]))
+      scope.bind(owner: owner, client: nil)
+      await scope.updateCache([awaitingResult])
+      await scope.setKind(.audio)
+      check(scoped.records.isEmpty && scoped.canReadVoiceProgress(activeJob),
+        "T-04 a filtered-only card is a real source for checking its job")
+      let read = await scoped.checkTranscriptionStatus(activeJob, sessionID: scoped.writingSessionID)
+      check(read == .updated && scope.snapshot.rows.first?.record.voiceProcessing?.status == "complete" &&
+        scoped.records.first?.voiceProcessing?.status == "complete",
+        "T-04 the filtered card receives the verified transcript without changing pages")
+      check(!scoped.canReadVoiceProgress(activeJob), "T-04 a superseded filtered job cannot request another read")
+      scoped.pause()
+
+      let manual = makeStore(cacheRoot: root.appendingPathComponent("manual-after-undo"))
+      manual.config = try await manual.client!.config()
+      let originalOnly = { () -> ServiceRecord in
+        var value = awaitingResult
+        value.voiceProcessing = nil
+        return value
+      }()
+      manual.recordTagScope.bind(owner: owner, client: nil)
+      await manual.recordTagScope.updateCache([originalOnly])
+      await manual.recordTagScope.setKind(.audio)
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "admission-retired"]))
+      let beforeUndo: Counts = try await control.request("qa-counts")
+      let staleRequest = UUID()
+      check(!(await manual.transcribeSavedVoice(originalOnly, requestID: staleRequest)),
+        "T-10 a rejected request that left the outbox is not a successful admission")
+      let rejected: Counts = try await control.request("qa-counts")
+      check(rejected.admissions == beforeUndo.admissions + 1 && rejected.keys.last?.lowercased() == staleRequest.uuidString.lowercased() &&
+        manual.state?.pendingTranscriptions?.isEmpty == true && manual.detailError != nil,
+        "T-10 changing the source cancels exactly the submitted request and asks for review")
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": ""]))
+      let freshRequest = UUID()
+      check(await manual.transcribeSavedVoice(originalOnly, requestID: freshRequest),
+        "T-04 an explicit action on a filtered-only recording receives a matching server receipt")
+      let accepted: Counts = try await control.request("qa-counts")
+      check(accepted.admissions == rejected.admissions + 1 && accepted.keys.last?.lowercased() == freshRequest.uuidString.lowercased(),
+        "T-10 a later explicit request has its own identity")
+      manual.pause()
+    }
     print("\(checks) shared voice model checks, 0 failures")
   }
 }
