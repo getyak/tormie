@@ -31,6 +31,7 @@ enum WatchRoute: Hashable, Identifiable {
   @ObservationIgnored private var previewAttempt: UUID?
   @ObservationIgnored private var previewCapture: WatchCaptureManifest?
   @ObservationIgnored private var lastTransfers: [UUID: Date] = [:]
+  @ObservationIgnored private var transferWake: Task<Void, Never>?
   @ObservationIgnored private var backgroundTasks: [WKWatchConnectivityRefreshBackgroundTask] = []
   @ObservationIgnored private var contextEpoch = 0
   @ObservationIgnored private var isForeground = false
@@ -87,7 +88,10 @@ enum WatchRoute: Hashable, Identifiable {
   func reload() {
     guard let binding else { recordings = []; return }
     do { recordings = try journal.records(binding: binding) }
-    catch { self.error = "Saved recordings could not be listed. Their originals are kept." }
+    catch {
+      recordings = recordings.filter { $0.binding.account == binding.account }
+      self.error = "Saved recordings could not be listed. Their originals are kept."
+    }
   }
   func foreground() {
     isForeground = true
@@ -103,6 +107,7 @@ enum WatchRoute: Hashable, Identifiable {
   }
   func background() {
     isForeground = false
+    transferWake?.cancel(); transferWake = nil
     recorder.cancelPreparation()
   }
   func refreshConnection() async {
@@ -126,11 +131,14 @@ enum WatchRoute: Hashable, Identifiable {
     guard envelope.version == 1 else { return }
     contextEpoch += 1
     guard let next = envelope.binding, next.isValid() else {
+      transferWake?.cancel(); transferWake = nil; lastTransfers.removeAll()
       recorder.accountWillChange(); stopPreview(); binding = nil; recordings = []
       route = nil; reminder = nil; pendingReminder = nil; selectedReminder = nil; try? journal.deactivate(); return
     }
     if let old = binding, old.account != next.account || old.generation != next.generation {
+      transferWake?.cancel(); transferWake = nil; lastTransfers.removeAll()
       recorder.accountWillChange(); stopPreview(); route = nil; reminder = nil; pendingReminder = nil; selectedReminder = nil
+      binding = nil; recordings = []
     }
     do {
       try journal.activate(next); binding = next; error = nil
@@ -164,6 +172,7 @@ enum WatchRoute: Hashable, Identifiable {
   }
   func openRecents() { guard recorder.policy.canNavigate else { return }; reload(); route = .recents }
   func queueOriginals() {
+    transferWake?.cancel(); transferWake = nil
     guard let binding, binding.isValid(), WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
     do {
       let session = WCSession.default
@@ -171,16 +180,31 @@ enum WatchRoute: Hashable, Identifiable {
         guard let data = item.file.metadata?["tormie.audio"] as? Data else { return nil }
         return (try? WatchWire.decode(WatchAudioEnvelope.self, data: data))?.capture.id
       })
-      var slots = max(0, 2 - outstanding.count)
-      for item in try journal.pending(binding: binding) where !outstanding.contains(item.id) {
-        if item.id == previewCapture?.id && previewTask != nil { continue }
-        guard slots > 0 else { break }
-        if Date().timeIntervalSince(lastTransfers[item.id] ?? .distantPast) < 15 { continue }
-        let file = journal.audioURL(item), actual = try WatchJournal.fingerprint(file)
-        guard actual.sha256 == item.sha256, actual.bytes == item.bytes else { throw WatchCaptureError.conflict }
-        _ = try AVAudioFile(forReading: file)
-        let metadata = try WatchWire.encode(WatchAudioEnvelope(capture: item))
-        session.transferFile(file, metadata: ["tormie.audio": metadata]); lastTransfers[item.id] = Date(); slots -= 1
+      let slots = max(0, 2 - outstanding.count)
+      var excluded = outstanding
+      if let preview = previewCapture, previewTask != nil { excluded.insert(preview.id) }
+      let batch = try journal.transferBatch(binding: binding, excluding: excluded, slots: slots,
+        sent: lastTransfers, verify: { _ = try AVAudioFile(forReading: $0) })
+      var hasIssue = !batch.damaged.isEmpty
+      for item in batch.items {
+        do {
+          let metadata = try WatchWire.encode(WatchAudioEnvelope(capture: item))
+          session.transferFile(journal.audioURL(item), metadata: ["tormie.audio": metadata])
+          lastTransfers[item.id] = Date()
+        } catch { hasIssue = true }
+      }
+      if hasIssue { error = watchLabel(.watchOriginalIssue) }
+      else if error == watchLabel(.watchOriginalIssue) { error = nil }
+      // A transport completion can arrive without a durable acknowledgement.
+      // Keep a bounded foreground wake, scoped to this binding. Foreground and
+      // reachability callbacks re-evaluate the journal after suspension.
+      if isForeground, let deadline = batch.wake, slots > batch.items.count {
+        let delay = max(1, deadline.timeIntervalSinceNow)
+        transferWake = Task { [weak self] in
+          try? await Task.sleep(for: .seconds(delay))
+          guard !Task.isCancelled, let self, isForeground, self.binding == binding else { return }
+          queueOriginals()
+        }
       }
     } catch { self.error = "Your original is still on Watch. Open Recents to check it." }
   }

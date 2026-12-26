@@ -81,6 +81,32 @@ struct WatchJournal: Sendable {
   func pending(binding: WatchBinding) throws -> [WatchCaptureManifest] {
     try records(binding: binding).filter { $0.hasOriginal && $0.phase.rank >= 1 && $0.phase != .synced }
   }
+  // Give originals without a phone receipt first access to the two transfer
+  // slots. Validate independently so an unreadable item never takes a slot.
+  func transferBatch(binding: WatchBinding, excluding: Set<UUID>, slots: Int,
+    sent: [UUID: Date], at now: Date = Date(), verify: (URL) throws -> Void) throws
+    -> (items: [WatchCaptureManifest], damaged: Set<UUID>, wake: Date?) {
+    guard binding.isValid(at: now), try self.binding(at: now) == binding else { throw WatchCaptureError.connect }
+    var items = [WatchCaptureManifest](), damaged = Set<UUID>(), wake: Date?
+    let candidates = try pending(binding: binding).sorted { lhs, rhs in
+      if lhs.phase.rank != rhs.phase.rank { return lhs.phase.rank < rhs.phase.rank }
+      return lhs.createdAt < rhs.createdAt
+    }
+    for item in candidates where !excluding.contains(item.id) {
+      guard items.count < slots else { break }
+      if let previous = sent[item.id] {
+        let next = previous.addingTimeInterval(item.phase == .onPhone ? 300 : 30)
+        if next > now { wake = min(wake ?? next, next); continue }
+      }
+      do {
+        let file = audioURL(item), actual = try Self.fingerprint(file)
+        guard actual.sha256 == item.sha256, actual.bytes == item.bytes else { throw WatchCaptureError.conflict }
+        try verify(file)
+        items.append(item)
+      } catch { damaged.insert(item.id) }
+    }
+    return (items, damaged, wake)
+  }
   func begin(id: UUID = UUID(), liveText: Bool, at now: Date = Date()) throws -> WatchCaptureManifest {
     try locked {
       let approved = try binding(at: now)

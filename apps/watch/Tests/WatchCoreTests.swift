@@ -42,6 +42,38 @@ import Foundation
     defer { try? FileManager.default.removeItem(at: root) }
     let now = Date(), account = try SystemCaptureAccount(origin: "https://example.com", userID: UUID())
     let binding = WatchBinding(id: UUID(), account: account, generation: UUID(), approvedAt: now, liveTextAllowed: true)
+    do {
+      let mirror = WatchJournal(root: root.appendingPathComponent("transfer-batch"))
+      try mirror.activate(binding)
+      func original(_ byte: UInt8) throws -> WatchCaptureManifest {
+        let start = try mirror.begin(liveText: false)
+        try Data([byte, 0, 1]).write(to: mirror.audioURL(start))
+        return try mirror.finish(id: start.id, duration: 1)
+      }
+      let acknowledged = try original(1), broken = try original(2), healthy = try original(3)
+      try mirror.apply(WatchReceipt(capture: acknowledged, scope: .phone))
+      try Data([22, 0, 1]).write(to: mirror.audioURL(broken))
+      let first = try mirror.transferBatch(binding: binding, excluding: [], slots: 1, sent: [:], verify: { _ in })
+      check(first.damaged == [broken.id] && first.items.map(\.id) == [healthy.id],
+        "X-01 a damaged predecessor and a phone receipt do not consume the first available slot")
+      let recent = [healthy.id: now, acknowledged.id: now]
+      let waiting = try mirror.transferBatch(binding: binding, excluding: [broken.id], slots: 2,
+        sent: recent, at: now.addingTimeInterval(29), verify: { _ in })
+      check(waiting.items.isEmpty && waiting.wake == now.addingTimeInterval(30))
+      let retry = try mirror.transferBatch(binding: binding, excluding: [broken.id], slots: 2,
+        sent: recent, at: now.addingTimeInterval(31), verify: { _ in })
+      check(retry.items.map(\.id) == [healthy.id] && retry.wake == now.addingTimeInterval(300),
+        "X-02 lost acknowledgement resends the same ID before an already received original")
+      let next = WatchBinding(id: UUID(), account: try SystemCaptureAccount(origin: account.origin, userID: UUID()),
+        generation: UUID(), approvedAt: now)
+      try mirror.activate(next)
+      rejects { _ = try mirror.transferBatch(binding: binding, excluding: [], slots: 2, sent: [:], verify: { _ in }) }
+      let other = try mirror.transferBatch(binding: next, excluding: [], slots: 2, sent: [:], verify: { _ in })
+      check(other.items.isEmpty && other.damaged.isEmpty && other.wake == nil,
+        "X-03 another account receives no original or recovery hint")
+      try mirror.activate(binding)
+      check(try mirror.pending(binding: binding).count == 3, "Account changes never discard pending originals")
+    }
     let precise = WatchBinding(id: UUID(), account: account, generation: UUID(),
       approvedAt: Date(timeIntervalSinceReferenceDate: 815364000.9876543))
     check(try WatchWire.decode(WatchBinding.self, data: WatchWire.encode(precise)) == precise,

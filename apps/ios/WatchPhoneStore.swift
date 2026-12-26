@@ -328,6 +328,43 @@ struct WatchPhoneStore: Sendable {
     try update(&item); try write(item, to: manifestURL(id))
     }
   }
+  // Either the receiver or the shared uploader may resume first. Recover the
+  // exact durable receipt, including any live caption lost during restart.
+  func stageForDelivery(id: UUID, context: SystemCaptureContext, journal: SystemCaptureJournal,
+    voice: SystemVoiceCapture?) throws {
+    try Self.originalLock.withLock {
+      _ = try current(context)
+      guard try journal.currentContext() == context else { throw WatchCaptureError.connect }
+      let item = try original(id)
+      guard item.capture.binding.account == context.account else { throw WatchCaptureError.connect }
+      guard item.phase == .received else { return }
+      if let existing = try journal.watchReceipt(id: id, context: context) {
+        try confirmStaging(existing, context: context)
+        return
+      }
+      let receipt = try journal.stage(id: id, context: context, text: voice?.onDeviceText ?? "", channel: "watch",
+        files: [.init(url: audioURL(item), filename: id.uuidString.lowercased() + ".m4a", mime: "audio/mp4")],
+        capturedAt: item.capture.createdAt, timezone: item.capture.timezone, voice: voice)
+      try confirmStaging(receipt, context: context)
+    }
+  }
+
+  // A pending system receipt was already authorized. An unavailable Watch
+  // must not prevent the phone from completing this local handoff.
+  func confirmStaging(_ receipt: SystemCaptureReceipt, context: SystemCaptureContext) throws {
+    try Self.originalLock.withLock {
+      guard receipt.account == context.account, receipt.channel == "watch", receipt.files.count == 1,
+        let file = receipt.files.first, let item = try? original(receipt.id),
+        item.capture.binding.account == context.account,
+        item.capture.sha256 == file.sha256, item.capture.bytes == file.size,
+        file.mime == "audio/mp4", item.phase != .receiving else { throw SystemCaptureError.damaged }
+      guard item.phase == .received else { return }
+      var confirmed = item
+      confirmed.phase = .staged
+      try write(confirmed, to: manifestURL(item.id))
+    }
+  }
+
   func markStaged(id: UUID, context: SystemCaptureContext) throws {
     try mutate(id, context: context) { item in
       guard item.phase != .receiving else { throw WatchCaptureError.damaged }

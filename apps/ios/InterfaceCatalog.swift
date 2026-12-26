@@ -366,6 +366,8 @@ enum InterfaceMessage: CaseIterable {
   case watchRetry
   case watchPhone
   case watchRecents
+  case watchAccountHint
+  case watchOriginalIssue
   case watchFinish
   case watchHint
   case watchAgain
@@ -6188,6 +6190,8 @@ enum InterfaceMessage: CaseIterable {
     case .watchRetry: return ["Retry live text","重试实时转写","重試即時轉錄","文字起こしを再試行"]
     case .watchPhone: return ["Open Tormie on iPhone.","请在 iPhone 上打开 Tormie。","請在 iPhone 上開啟 Tormie。","iPhone で Tormie を開いてください。"]
     case .watchRecents: return ["Recents","最近录音","最近錄音","最近の録音"]
+    case .watchAccountHint: return ["Missing a recording? Open Tormie on iPhone with the account that made it.","找不到录音？请在 iPhone 上用录音时的账号打开 Tormie。","找不到錄音？請在 iPhone 上用錄音時的帳號打開 Tormie。","録音が見つかりませんか？録音時のアカウントで iPhone の Tormie を開いてください。"]
+    case .watchOriginalIssue: return ["One recording needs attention. Others can still sync.","有一条录音需要检查，其他录音仍可同步。","有一則錄音需要檢查，其他錄音仍可同步。","確認が必要な録音があります。他の録音は同期できます。"]
     case .watchFinish: return ["Finish","结束","結束","終了"]
     case .watchHint: return ["Saves the original audio on this Watch.","将原始录音保存在这块手表上。","將原始錄音儲存在這支手錶上。","元の音声をこの Watch に保存します。"]
     case .watchAgain: return ["Record again","再录一条","再錄一段","もう一度録音"]

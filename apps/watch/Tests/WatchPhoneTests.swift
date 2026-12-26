@@ -57,13 +57,28 @@ import Foundation
     check(try Data(contentsOf: retained) == Data([4, 3, 2, 1]))
     check(try restarted.originals(context: context).first?.capture.id == capture.id)
     rejects { _ = try restarted.receipt(id: capture.id, context: context) }
-    let staged = try outbox.stage(id: capture.id, context: context, text: "", channel: "watch",
+    let speech = SystemVoiceCapture(duration: capture.duration, onDeviceText: "Synthetic live caption",
+      transcribe: false, streamFinal: true)
+    let staged = try outbox.stage(id: capture.id, context: context, text: "Synthetic live caption", channel: "watch",
       files: [.init(url: restarted.audioURL(received), filename: capture.id.uuidString.lowercased() + ".m4a", mime: "audio/mp4")],
-      capturedAt: capture.createdAt, timezone: capture.timezone)
+      capturedAt: capture.createdAt, timezone: capture.timezone, voice: speech)
     check(staged.id == capture.id && staged.account == account && staged.createdAt == capture.createdAt)
     check(try outbox.pending(account: account).count == 1)
     check(SystemCaptureReceipt.metadata(channel: "watch", suppliedText: nil, sourceURLs: [], timezone: "UTC")["source"] as? String == "watchos")
-    try restarted.markStaged(id: capture.id, context: context)
+    // Simulate termination after stage returned and before the phone wrote
+    // its own marker. There is no longer an in-memory final on restart.
+    let retry = try restarted.receive(file: watch.audioURL(capture), envelope: envelope, context: context, isCurrent: { true })
+    check(retry.phase == .received)
+    try restarted.stageForDelivery(id: retry.id, context: context, journal: outbox, voice: nil)
+    let recovered = try outbox.pending(account: account)
+    check(recovered.count == 1 && recovered.first?.voice == speech && recovered.first?.text == "Synthetic live caption")
+    // Exercise the opposite order: the phone uploader resumes first.
+    try JSONEncoder().encode(received).write(to: obligation, options: .atomic)
+    try restarted.confirmStaging(staged, context: context)
+    try outbox.acknowledge(staged, context: context)
+    try restarted.stageForDelivery(id: capture.id, context: context, journal: outbox, voice: nil)
+    check(try outbox.pending(account: account).isEmpty)
+    print("X-02 both restart orders keep one Watch handoff and never recreate a consumed request")
     check(try restarted.receipt(id: capture.id, context: context).scope == .phone)
     try restarted.markSynced(id: capture.id, context: context, version: 1)
     check(try restarted.receipt(id: capture.id, context: context).scope == .service)

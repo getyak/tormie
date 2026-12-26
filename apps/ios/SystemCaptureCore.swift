@@ -521,6 +521,21 @@ struct SystemCaptureJournal: Sendable {
       return confirmed
     }
   }
+  func watchReceipt(id: UUID, context: SystemCaptureContext) throws -> SystemCaptureReceipt? {
+    try locked {
+      try validate(context)
+      let directory = folder(context.account, id: id)
+      guard FileManager.default.fileExists(atPath: directory.path) else { return nil }
+      let info = try directory.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+      guard info.isDirectory == true, info.isSymbolicLink != true else { throw SystemCaptureError.damaged }
+      let receipt = try read(SystemCaptureReceipt.self, at: directory.appendingPathComponent("receipt.json"))
+      guard receipt.channel == "watch", receipt.account == context.account, receipt.id == id else {
+        throw SystemCaptureError.conflict
+      }
+      try receipt.validateCheckpoint()
+      return receipt
+    }
+  }
   func pending(account: SystemCaptureAccount) throws -> [SystemCaptureReceipt] {
     let scan = try inspectPending(account: account)
     guard scan.unreadable == 0 else { throw SystemCaptureError.damaged }

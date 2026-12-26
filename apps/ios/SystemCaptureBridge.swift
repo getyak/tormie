@@ -213,6 +213,15 @@ import UIKit
       guard accepts(expected), !Task.isCancelled else { return }
       deliveringID = receipt.id
       do {
+        if receipt.channel == "watch" {
+          // Never consume the shared receipt before the Watch inbox has
+          // acknowledged the same account and original.
+          let checkpoint = receipt
+          try await Task.detached(priority: .utility) {
+            try WatchPhoneStore().confirmStaging(checkpoint, context: expected)
+          }.value
+          guard accepts(expected), !Task.isCancelled else { return }
+        }
         for file in receipt.files {
           let needsUpload = receipt.uploadedAssets[file.id] == nil
           let photo = file.localAsset.mimeType?.hasPrefix("image/") == true
