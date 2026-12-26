@@ -1934,6 +1934,7 @@ import XCTest
     XCTAssertTrue(retry.label.contains("recording"))
     XCTAssertTrue((retry.value as? String)?.contains("7 minutes") == true)
     XCTAssertTrue(status.label.contains("Sync details"))
+    XCTAssertTrue(status.label.contains("Saved here") && status.label.contains("transcription") && status.label.contains("online"), status.label)
     XCTAssertEqual(duration.label, "7:25")
     let controls = [play, speed, timeline, status, retry]
     for (index, element) in controls.enumerated() {

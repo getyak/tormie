@@ -2027,7 +2027,7 @@ private extension WorkspaceStore {
     return switch captureWaitReason(capture) {
     case .connection:
       if capture.syncBlocked != true, let media = capture.localMedia, media.kind == "audio", media.owner == identity {
-        language.text(media.transcribeOnSend == true && media.transcript == nil
+        language.text(media.transcribeOnSend == true && media.transcript == nil && canQueueVoiceTranscription
           ? .iosOutboxSpeechConnection : .iosOutboxVoiceConnection)
       } else {
         language.text(.iosOutboxConnection)
