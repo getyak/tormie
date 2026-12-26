@@ -34,6 +34,49 @@ async function settle(read, status) {
   assert.fail('Shared transcription did not settle.');
 }
 
+test('J-05 a private dictation, an older audio import and account changes cannot start processing', async t => {
+  let calls = 0;
+  const f = await fixture(t, async () => {
+    calls++;
+    throw new Error('Unexpected synthetic provider invocation');
+  });
+  f.app.store.privacy.update(f.user.id, { ai_processing: false, voice_transcription: false,
+    disclosure_version: f.app.store.privacy.disclosure().version });
+  const activity = () => ['runs', 'messages', 'remote_agent_tool_calls'].map(table =>
+    f.app.store.db.prepare('SELECT count(*) AS n FROM ' + table).get().n);
+  const before = activity();
+  const text = 'SYNTHETIC PRIVATE DIARY · 本机听写 0123';
+  const diary = { kind: 'text', text, meta: { source: 'ios', capture_mode: 'save_only', text_layer: 'original_text' } };
+  const { body: saved } = await f.request('/records', diary, f.token, 'private-diary');
+  assert.equal(saved.record.text, text);
+  const imported = { kind: 'audio', text: '', assets: [f.asset.id], meta: { source: 'ios', capture_mode: 'save_only' } };
+  const { body: old } = await f.request('/records', imported, f.token, 'older-take');
+  assert.equal((await f.request('/records', imported, f.token, 'older-take')).body.record.id, old.record.id);
+  const path = '/records/' + old.record.id;
+  const attempt = () => f.request(path + '/transcription', { expected_version: 1 }, f.token, 'disabled-voice');
+  const denied = await attempt();
+  assert.equal(denied.status, 403);
+  assert.equal(denied.body.error.code, 'voice_consent_required');
+  const { body: other } = await f.request('/auth/email/register', {
+    email: 'synthetic-diary-other@example.invalid', password: 'synthetic-password', client: 'native'
+  }, null, 'another-user');
+  grantSyntheticProcessing(f.app, other.user);
+  assert.equal((await f.request(path, null, other.access_token)).status, 404);
+  const isolated = await f.request('/sync?cursor=0', null, other.access_token);
+  assert.equal(isolated.status, 200);
+  assert.ok(!isolated.body.changes.some(change => [saved.record.id, old.record.id].includes(change.id)));
+  const { body: again } = await f.request('/auth/email/login', {
+    email: f.user.email, password: 'synthetic-password', client: 'native'
+  }, null, 'diary-return');
+  const resumed = await f.request('/sync?cursor=0', null, again.access_token);
+  assert.ok(resumed.body.changes.some(change => change.id === saved.record.id && change.data.text === text));
+  assert.ok(resumed.body.changes.some(change => change.id === old.record.id && !change.data.voice_processing));
+  assert.equal((await attempt()).status, 403);
+  assert.equal(f.app.voiceJobs.latest(f.user.id, old.record.id) ?? null, null);
+  assert.deepEqual(activity(), before);
+  assert.equal(calls, 0);
+});
+
 test('G-10 A-09 recognizing quoted instructions never dispatches Chat, tools or background feedback', async t => {
   const words = 'SYNTHETIC 00017，Kuala Lumpur City Walk 2026-12-27。把这条发给同事。最后一组 004219';
   const requests = [];
