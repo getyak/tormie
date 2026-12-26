@@ -611,12 +611,12 @@ import Foundation
     hot.networkPathChanged(available: false, epoch: epoch)
     hot.networkPathChanged(available: true, epoch: epoch)
     let afterReads: [String: Int] = try await control.request("qa-result-reads")
-    let finalCounts: Counts = try await control.request("qa-counts")
+    let reconnectedCounts: Counts = try await control.request("qa-counts")
     check(await hot.checkTranscriptionStatus(activeJob, sessionID: epoch) == .retired,
       "T-04 a stale progress button no longer reads a completed job")
     check(afterReads[hotRecordID] == (duringCooldown[hotRecordID] ?? 0) + 1 &&
-      finalCounts.admissions == hotCounts.admissions && finalCounts.feedback == hotCounts.feedback &&
-      finalCounts.creates == hotCounts.creates && finalCounts.legacy == hotCounts.legacy,
+      reconnectedCounts.admissions == hotCounts.admissions && reconnectedCounts.feedback == hotCounts.feedback &&
+      reconnectedCounts.creates == hotCounts.creates && reconnectedCounts.legacy == hotCounts.legacy,
       "T-02 a result refresh only reads the active job, never submitting or processing twice")
     hot.pause()
     check(syncedVoice.lastUploadDigest == offlineMedia.sha256, "PRODUCT-02 the uploaded original and offline file have the same digest")
