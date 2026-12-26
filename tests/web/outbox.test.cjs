@@ -173,8 +173,16 @@ test('a slow message acknowledgement does not lock the next locally saved messag
   assert.deepEqual(app.store.listMessages(a.id).messages.filter(message => message.role === 'user').map(message => message.text).sort(), ['Synthetic first slow message.', 'Synthetic second message.']);
 });
 
-for (const kind of ['record', 'message']) test(`a delayed local ${kind} completion cannot lock the next account`, async t => {
+for (const kind of ['record', 'message']) for(const syncFirst of [false,true])
+test(`a delayed local ${kind} completion cannot lock the next account (${syncFirst?'delivered':'queued'})`, async t => {
   const { page, a, b, signOut, signIn, app } = await fixture(t, { serviceWorkers: 'block' });
+  // A startup/online flush may read IndexedDB while the editor still awaits
+  // the resolved enqueue promise. Exercise both outcomes deterministically.
+  if(!syncFirst)await page.route('**/api/v1/'+(kind==='record'?'records':'messages'),route=>{
+    const request=route.request();
+    return request.method()==='POST'&&request.postDataJSON()?.text==='Synthetic delayed account A original.'
+      ? route.abort('internetdisconnected') : route.continue();
+  });
   await page.evaluate(async () => {
     const { Outbox } = await import('/outbox.mjs');
     const enqueue = Outbox.prototype.enqueue;
@@ -193,6 +201,13 @@ for (const kind of ['record', 'message']) test(`a delayed local ${kind} completi
   await page.locator(action).click();
   await page.waitForFunction(() => window.syntheticEnqueueCommitted);
   try {
+    if(syncFirst){
+      await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+      await page.waitForFunction(async owner=>{
+        const {Outbox}=await import('/outbox.mjs');
+        return !(await new Outbox().list(owner)).length;
+      },a.id);
+    }
     if (kind === 'message') await chooseView(page, 'records');
     await signOut(); await signIn(b);
     if (kind === 'message') await chooseView(page, 'chat');
@@ -207,7 +222,9 @@ for (const kind of ['record', 'message']) test(`a delayed local ${kind} completi
     const { Outbox } = await import('/outbox.mjs');
     return (await new Outbox().list(owner)).map(item => item.body.text);
   }, a.id);
-  assert.deepEqual(queuedA, ['Synthetic delayed account A original.']);
+  const savedA = kind === 'record' ? app.store.listRecords(a.id).records : app.store.listMessages(a.id).messages;
+  assert.deepEqual(queuedA, syncFirst ? [] : ['Synthetic delayed account A original.']);
+  assert.deepEqual(savedA.map(item=>item.text), syncFirst ? ['Synthetic delayed account A original.'] : []);
   const savedB = kind === 'record' ? app.store.listRecords(b.id).records : app.store.listMessages(b.id).messages;
   assert.deepEqual(savedB.map(item => item.text), ['Synthetic account B original.']);
 });
