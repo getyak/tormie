@@ -167,11 +167,17 @@ actor ChatMediaStore {
     guard !erased.contains(owner.storageKey) else { throw ChatMediaError.wrongOwner }
     let access = input.startAccessingSecurityScopedResource()
     defer { if access { input.stopAccessingSecurityScopedResource() } }
-    let info = try input.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+    // A reviewed URL may still cache the length of its previous contents.
+    // Inspect the file as it exists at this handoff, before mapping any bytes.
+    var current = input
+    current.removeAllCachedResourceValues()
+    let info = try current.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+    if let expected = recordingBytes, expected != info.fileSize { throw ChatMediaError.missing }
     guard info.isRegularFile == true, let size = info.fileSize, size > 0 else { throw ChatMediaError.unsupported }
     guard size <= Self.maximumBytes else { throw ChatMediaError.tooLarge }
     let bytes = try Data(contentsOf: input, options: .mappedIfSafe)
-    guard bytes.count == size, bytes.count <= Self.maximumBytes else { throw ChatMediaError.tooLarge }
+    guard bytes.count <= Self.maximumBytes else { throw ChatMediaError.tooLarge }
+    guard bytes.count == size else { throw ChatMediaError.missing }
     let ext = input.pathExtension.lowercased()
     let safe = !ext.isEmpty && ext.count <= 10 && ext.utf8.allSatisfy { (48...57).contains($0) || (97...122).contains($0) }
     let draft = ChatMediaDraft(owner: owner, filename: String(input.lastPathComponent.prefix(200)),
