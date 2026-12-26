@@ -437,7 +437,7 @@ import XCTest
     case captureRetry = "capture-retry"
   }
 
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, recordingDraft: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false, waitForInitialRecordsLayout: Bool = false, editPhoto: Bool = false) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, recordingDraft: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false, pendingRecording: String? = nil, waitForInitialRecordsLayout: Bool = false, editPhoto: Bool = false) {
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_EDIT_PHOTO"] = editPhoto ? "1" : "0"
@@ -466,7 +466,13 @@ import XCTest
     else {
       XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 40))
       let fixture = requireFirstFixture ? firstCard : nil
-      if fixture?.exists != true {
+      if let pendingRecording {
+        // With the largest text the next synced note can be below the dock.
+        // Verify the controls of the actual pending take occupying the viewport.
+        let pending = app.descendants(matching: .any)["pending-record-" + pendingRecording].firstMatch
+        XCTAssertTrue(pending.waitForExistence(timeout: 40))
+        waitPage("Records", target: pending.buttons["voice-play"].firstMatch)
+      } else if fixture?.exists != true {
         let records = app.descendants(matching: .any)["workspace-records"].firstMatch
         let currentCard = records.descendants(matching: .any)
           .matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-card-")).firstMatch
@@ -1929,7 +1935,7 @@ import XCTest
     let (id, before) = try await saveFreshOfflineVoice()
     app.terminate()
     launch(reduced: true, dark: true, requireFirstFixture: false, offlineRecorder: true,
-      maximumText: true, reduceTransparency: true)
+      maximumText: true, reduceTransparency: true, pendingRecording: id)
     let card = app.descendants(matching: .any)["pending-record-" + id].firstMatch
     XCTAssertTrue(card.waitForExistence(timeout: 12))
     let status = card.buttons["capture-delivery-status"].firstMatch
@@ -1958,6 +1964,8 @@ import XCTest
       }
     }
     XCTAssertGreaterThan(timeline.frame.width, app.frame.width * 0.6)
+    XCTAssertLessThanOrEqual(timeline.frame.height, 60)
+    XCTAssertTrue(retry.isHittable, "Retry stays reachable without scrolling away from playback")
     snapshot("voice-accessible-offline")
     XCTAssertTrue(status.isHittable)
     status.tap()
