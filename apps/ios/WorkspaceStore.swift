@@ -88,6 +88,7 @@ struct WritingRecording {
   let duration: TimeInterval
   let transcript: ChatTranscript?
   let transcribe: Bool
+  var recordingBytes: Int? = nil
 }
 
 extension QueuedCapture {
@@ -2983,7 +2984,8 @@ private struct SavedVoiceTextKey: Hashable {
     let feedbackChoice = (input == .photoPicker || recording != nil) && requestCaptureFeedback
     do {
       var media = try await chatFiles.stage(url, owner: owner, mime: mime,
-        createdAt: recording?.createdAt ?? Self.timestamp(), timezone: recording?.timezone ?? TimeZone.current.identifier)
+        createdAt: recording?.createdAt ?? Self.timestamp(), timezone: recording?.timezone ?? TimeZone.current.identifier,
+        recordingBytes: recording?.recordingBytes)
       media.attachmentInput = input
       guard generation == stamp, state?.identity == owner, !Task.isCancelled,
         writingSession == nil || previousID == recordAttachmentID,

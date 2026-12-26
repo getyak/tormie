@@ -124,6 +124,7 @@ struct SystemCaptureFileInput: Sendable {
   let url: URL
   let filename: String
   let mime: String
+  var recordingBytes: Int? = nil
 }
 // Only the transition that wins may notify NSExtensionContext. Disabling a
 // button is insufficient when a second action is already on the main queue.
@@ -516,7 +517,14 @@ struct SystemCaptureJournal: Sendable {
         let file = SystemCaptureFile(filename: String(input.filename.prefix(200)), mime: input.mime, size: size, sha256: fingerprint.sha)
         let copy = temporary.appendingPathComponent(file.id.uuidString.lowercased())
         try Self.copyOriginal(input.url, to: copy, maximumBytes: Self.maximumBytes)
-        guard try hash(copy).sha == file.sha256 else { throw SystemCaptureError.damaged }
+        let result = try hash(copy)
+        guard result.sha == file.sha256, result.size == size else { throw SystemCaptureError.damaged }
+        if let expected = input.recordingBytes {
+          guard expected == result.size else { throw SystemCaptureError.damaged }
+          let output = try FileHandle(forWritingTo: copy)
+          defer { try? output.close() }
+          try output.synchronize()
+        }
         #if os(iOS)
         try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: copy.path)
         #endif

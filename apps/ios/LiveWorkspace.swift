@@ -1580,11 +1580,11 @@ struct AccountWorkspace: View {
       case .notes:
         return await store.queueMediaCapture(original, owner: owner, mime: "audio/mp4", id: draft.id,
           createdAt: capturedAt, timezone: draft.timezone, text: transcript?.text ?? "", transcriptProvider: transcript?.provider,
-          transcribe: transcribe && transcript == nil && store.shouldTranscribeNewVoice, duration: duration)
+          recordingBytes: draft.finishedBytes, transcribe: transcribe && transcript == nil && store.shouldTranscribeNewVoice, duration: duration)
       case .chat:
         guard store.conversationPresentationKey == conversation else { return false }
         return await store.stageChatMedia(original, mime: "audio/mp4", createdAt: capturedAt,
-          timezone: draft.timezone, recordingID: draft.id, transcript: transcript,
+          timezone: draft.timezone, recordingID: draft.id, recordingBytes: draft.finishedBytes, transcript: transcript,
           transcribe: transcribe && transcript == nil && store.shouldTranscribeNewVoice, duration: duration, keepDraft: true)
       }
     }

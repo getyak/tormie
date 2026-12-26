@@ -33,6 +33,7 @@ struct SystemRecordingFinish {
   // A finished continuous stream may arrive just as the device locks.
   // Preserve it only in this account's in-memory finish request.
   var terminalCaption: String?
+  var finishedBytes: Int? = nil
   private var captionPermission: (@MainActor () -> Bool)?
   // The microphone owner is detached on stop. The in-memory finish request
   // keeps only a weak permission check, including while waiting for unlock.
@@ -144,6 +145,7 @@ struct SystemRecordingDraft: Codable, Identifiable, Sendable {
   var voice: SystemVoiceCapture?
   // The provisional stream belongs to this local draft, never to the upload.
   var preview: String? = nil
+  var finishedBytes: Int? = nil
 
   mutating func prepareReview(duration: Double, terminal: String?, continuous: Bool,
     localText: String?, provisional: String) {
@@ -221,10 +223,17 @@ struct SystemRecordingDraftStore: Sendable {
       return .needsSpace
     }
   }
-  func ready(_ draft: SystemRecordingDraft, voice: SystemVoiceCapture? = nil) throws {
+  func measured(_ draft: SystemRecordingDraft, expecting prior: Int? = nil) throws -> SystemRecordingDraft {
     let info = try audioURL(draft).resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
-    guard info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? 0) > 0 else { throw SystemCaptureError.damaged }
+    guard info.isRegularFile == true, info.isSymbolicLink != true, let bytes = info.fileSize, bytes > 0,
+      prior == nil || prior == bytes, draft.finishedBytes == nil || draft.finishedBytes == bytes
+    else { throw SystemCaptureError.damaged }
     var next = draft
+    next.finishedBytes = bytes
+    return next
+  }
+  func ready(_ draft: SystemRecordingDraft, voice: SystemVoiceCapture? = nil) throws {
+    var next = try measured(draft)
     next.phase = "ready"
     if let voice { next.voice = voice }
     try write(next)

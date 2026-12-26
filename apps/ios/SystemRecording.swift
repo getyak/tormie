@@ -415,8 +415,13 @@ struct SystemRecordingResult: Identifiable {
     let forReview = request.forReview, preview = request.preview, usedCloud = request.usedCloud
     let allowsFileTranscription = request.allowsFileTranscription
     var request = request
+    var draft = draft
     do {
       if deferWhileLocked(request) { return }
+      if !request.handedOff {
+        draft = try storage.measured(draft, expecting: request.finishedBytes)
+        request.finishedBytes = draft.finishedBytes
+      }
       if !request.handedOff, request.sealed?.streamFinal == true, request.permittedFinal == nil {
         request.sealed = nil
       }
@@ -637,7 +642,7 @@ struct SystemRecordingResult: Identifiable {
     let journal = try SystemCaptureJournal.live(), url = storage.audioURL(draft)
     _ = try await Task.detached(priority: .userInitiated) {
       try journal.stage(id: draft.id, context: context, text: voice?.onDeviceText ?? "", channel: "voice",
-        files: [.init(url: url, filename: draft.id.uuidString.lowercased() + ".m4a", mime: "audio/mp4")],
+        files: [.init(url: url, filename: draft.id.uuidString.lowercased() + ".m4a", mime: "audio/mp4", recordingBytes: draft.finishedBytes)],
         capturedAt: draft.createdAt, timezone: draft.timezone, voice: voice, recoveringVoice: recovering)
     }.value
   }

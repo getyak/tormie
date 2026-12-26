@@ -121,7 +121,19 @@ import Foundation
     try store.ready(draft)
     let recovered = try store.recover(account: a)
     precondition(recovered.count == 1 && recovered[0].id == draft.id)
-    precondition(recovered[0].voice == nil)
+    precondition(recovered[0].voice == nil && recovered[0].finishedBytes == 4)
+    try Data([1,2]).write(to: url)
+    do {
+      try store.ready(recovered[0])
+      preconditionFailure("An open review must not recertify a shortened file")
+    } catch SystemCaptureError.damaged {}
+    do {
+      _ = try store.measured(draft, expecting: recovered[0].finishedBytes)
+      preconditionFailure("Unlock must not replace the measured length of a stopped file")
+    } catch SystemCaptureError.damaged {}
+    let surviving = try Data(contentsOf: url)
+    precondition(surviving == Data([1,2]))
+    try Data([1,2,3,4]).write(to: url)
     let voice = SystemVoiceCapture(duration: 2, onDeviceText: "Synthetic transcript", transcribe: false)
     try store.ready(draft, voice: voice)
     let prepared = try store.recover(account: a)

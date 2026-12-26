@@ -476,7 +476,7 @@ struct LiveCaptureSheet: View {
         guard let store, target.owner.origin == draft.account.origin, target.owner.userID == draft.account.userID else { return false }
         let recording = WritingRecording(target: target, id: draft.id,
           createdAt: ISO8601DateFormatter().string(from: draft.createdAt), timezone: draft.timezone,
-          duration: duration, transcript: speech, transcribe: transcribe)
+          duration: duration, transcript: speech, transcribe: transcribe, recordingBytes: draft.finishedBytes)
         return await store.stageWritingRecording(url, recording: recording)
       }
       let recorder = SystemRecordingCoordinator.shared
