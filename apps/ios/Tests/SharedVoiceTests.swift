@@ -21,6 +21,29 @@ private extension WorkspaceDisk {
   static func main() async throws {
     var checks = 0
     func check(_ value: Bool, _ name: String) { checks += 1; if !value { fatalError(name) } }
+    do {
+      let wall = Date(timeIntervalSince1970: 1_770_000_000), clock = ContinuousClock.now
+      let target = wall.addingTimeInterval(90)
+      let timer = DeliveryTimer(target, now: wall, clock: clock)!
+      for shift in [-3600.0, 3600.0] {
+        let changed = wall.addingTimeInterval(shift)
+        let projected = timer.projected(for: target, now: changed, clock: clock.advanced(by: .seconds(26)))!
+        check(abs(projected.timeIntervalSince(changed) - 64) < 0.001,
+          "Clock corrections cannot shorten or stretch the remaining wait")
+        check(timer.projected(for: target, now: changed, clock: clock.advanced(by: .seconds(90)))! <= changed,
+          "An elapsed retry can resume even after a backwards clock adjustment")
+      }
+      let future = Date().addingTimeInterval(3600)
+      let until = future.addingTimeInterval(30)
+      let stored = DeliveryTimer(until, now: future)!
+      let restored = try JSONDecoder().decode(DeliveryTimer.self, from: JSONEncoder().encode(stored))
+      check(restored == stored && abs(restored.projected(for: until)!.timeIntervalSinceNow - 30) < 1,
+        "After a restart a backwards adjustment can cost at most the original wait")
+      check(restored.projected(for: target) == target && restored.projected(for: nil) == nil,
+        "A stale timer cannot override a changed or cancelled deadline")
+      check(DeliveryTimer(.distantFuture) == nil && DeliveryTimer(.distantPast) == nil,
+        "An uncommitted operation cannot acquire an automatic delivery date")
+    }
     let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
     let payload = Data(#"{"id":"11111111-1111-4111-8111-111111111111","text":"Synthetic typed caption","kind":"audio","captured_at":"2026-11-11T00:00:00Z","version":1,"assets":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","mime_type":"audio/wav"}],"meta":{"text_layer":"original_text","transcript":{"provider":"synthetic","derived":true,"text":"Synthetic recognized words","original_asset_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}},"voice_processing":{"id":"job-1","record_id":"11111111-1111-4111-8111-111111111111","asset_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","expected_version":1,"status":"processing","attempt":1,"updated_at":"2026-11-11T00:00:01Z"}}"#.utf8)
     let record = try decoder.decode(ServiceRecord.self, from: payload)

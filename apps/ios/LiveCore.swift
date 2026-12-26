@@ -432,6 +432,45 @@ struct RecordAttachmentCapacity {
   }
 }
 
+/// Persist the original wait, never uptime. During this process a wall-clock
+/// correction cannot shorten a server delay or extend a short undo window.
+/// After a restart the remaining delay is bounded by the original interval.
+struct DeliveryTimer: Codable, Equatable, Sendable {
+  private let deadline: Date
+  private let interval: TimeInterval
+  private let end: ContinuousClock.Instant
+
+  init?(_ date: Date?, now: Date = .now, clock: ContinuousClock.Instant = .now) {
+    guard let date, date != .distantFuture else { return nil }
+    let wait = date.timeIntervalSince(now)
+    guard wait.isFinite, wait > 0, wait <= 7 * 86_400 else { return nil }
+    deadline = date
+    interval = wait
+    end = clock.advanced(by: .seconds(wait))
+  }
+  enum CodingKeys: String, CodingKey { case deadline, interval }
+  init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    deadline = try values.decode(Date.self, forKey: .deadline)
+    interval = try values.decode(TimeInterval.self, forKey: .interval)
+    let bounded = min(7 * 86_400, max(0, interval))
+    end = ContinuousClock.now.advanced(by: .seconds(min(bounded, max(0, deadline.timeIntervalSinceNow))))
+  }
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.deadline == rhs.deadline && lhs.interval == rhs.interval
+  }
+  func projected(for value: Date?, now: Date = .now, clock: ContinuousClock.Instant = .now) -> Date? {
+    guard value == deadline, interval > 0, interval <= 7 * 86_400, deadline != .distantFuture else { return value }
+    let elapsed = clock.duration(to: end).components
+    let remaining = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+    let wall = deadline.timeIntervalSince(now)
+    if remaining <= 0 { return wall <= 0 ? deadline : .distantPast }
+    // Stable dates keep displays and repeated status comparisons quiet.
+    if wall > 0, abs(wall - remaining) < 0.1 { return deadline }
+    return now.addingTimeInterval(remaining)
+  }
+}
+
 struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   static let maximumRecordPhotos = 9
   var id = UUID()
@@ -459,9 +498,13 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var timezone: String? = nil
   var viewingAsset: ServiceAsset? = nil
   var localMedia: ChatMediaDraft? = nil
-  var notBefore: Date? = nil
+  var notBefore: Date? = nil { didSet { undoTimer = DeliveryTimer(notBefore) } }
+  var undoTimer: DeliveryTimer? = nil
+  var undoDeadline: Date? { undoTimer?.projected(for: notBefore) ?? notBefore }
   // Service backoff is independent of the user's undo window.
-  var retryAfter: Date? = nil
+  var retryAfter: Date? = nil { didSet { retryTimer = DeliveryTimer(retryAfter) } }
+  var retryTimer: DeliveryTimer? = nil
+  var retryDeadline: Date? { retryTimer?.projected(for: retryAfter) ?? retryAfter }
   var frozenBody: Data? = nil
   // A confirmed item validation failure needs an explicit retry. Global
   // connectivity and storage errors never set this durable per-item flag.
@@ -545,7 +588,7 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   }
   var revisionMedia: [ChatMediaDraft] { (textRevisions ?? []).flatMap { $0.appendedMedia ?? [] } }
   var retainedMedia: [ChatMediaDraft] { recordOriginals + revisionMedia }
-  func canUndo(at now: Date) -> Bool { localMedia != nil && notBefore.map { $0 != .distantFuture && now < $0 } == true }
+  func canUndo(at now: Date) -> Bool { localMedia != nil && undoDeadline.map { $0 != .distantFuture && now < $0 } == true }
 }
 struct MediaSubmission: Equatable {
   let url: URL
@@ -729,7 +772,9 @@ struct QueuedVoiceTranscription: Codable, Equatable, Identifiable, Sendable {
   var blocked: Bool? = nil
   // Nil belongs only to an older admitted/retry body which omitted selection.
   var assetID: String? = nil
-  var retryAfter: Date? = nil
+  var retryAfter: Date? = nil { didSet { retryTimer = DeliveryTimer(retryAfter) } }
+  var retryTimer: DeliveryTimer? = nil
+  var retryDeadline: Date? { retryTimer?.projected(for: retryAfter) ?? retryAfter }
   // Local admission gate only. Do not change replay request bodies.
   var requiresAttachmentPlacement: Bool? = nil
   // Keep a pre-upgrade retry byte-compatible. Never infer this from a later read.
@@ -1315,7 +1360,9 @@ struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var attachments: [ChatMediaDraft]? = nil
   var wireBody: Data? = nil
   var analyzeImages: Bool? = nil
-  var notBefore: Date? = nil
+  var notBefore: Date? = nil { didSet { undoTimer = DeliveryTimer(notBefore) } }
+  var undoTimer: DeliveryTimer? = nil
+  var undoDeadline: Date? { undoTimer?.projected(for: notBefore) ?? notBefore }
   // Frozen at admission, before uploads or other network work. Nil preserves
   // the pre-Agent primary conversation contract for existing queued messages.
   var agentID: String? = nil
@@ -1344,7 +1391,7 @@ struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
     }
   }
   func canUndo(at now: Date) -> Bool {
-    notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil && messageOnlyDeliveryAttempted != true
+    undoDeadline.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil && messageOnlyDeliveryAttempted != true
   }
 }
 

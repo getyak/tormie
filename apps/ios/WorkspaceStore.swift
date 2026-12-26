@@ -318,8 +318,19 @@ private struct SavedVoiceTextKey: Hashable {
     let job: String
   }
   @ObservationIgnored private var voiceReads: [VoiceReadKey: (id: UUID, task: Task<VoiceJobResponse, Error>)] = [:]
-  @ObservationIgnored private var voiceReadBackoff: [VoiceReadKey: Date] = [:]
-  private var voiceCapabilityProbe: (until: Date, path: UUID?)?
+  private struct VoiceGate {
+    private let deadline: Date
+    private let timer: DeliveryTimer?
+    let path: UUID?
+    init(_ deadline: Date, path: UUID? = nil) {
+      self.deadline = deadline
+      self.path = path
+      timer = DeliveryTimer(deadline)
+    }
+    var until: Date { timer?.projected(for: deadline) ?? deadline }
+  }
+  @ObservationIgnored private var voiceReadBackoff: [VoiceReadKey: VoiceGate] = [:]
+  private var voiceCapabilityProbe: VoiceGate?
   @ObservationIgnored private var retiredVoiceReads: Set<VoiceReadKey> = []
   @ObservationIgnored private var voiceRetirements: [String: UUID] = [:]
   @ObservationIgnored private var voiceFeedbackRetirements: [String: UUID] = [:]
@@ -713,7 +724,7 @@ private struct SavedVoiceTextKey: Hashable {
       capture.syncBlocked != true else { return nil }
     if lastCaptureFailure[id] == .dataRestricted { return .dataRestricted }
     if availableNetworkPath == false { return .connection }
-    if let retry = capture.retryAfter, retry > Date() { return .rateLimited }
+    if let retry = capture.retryDeadline, retry > Date() { return .rateLimited }
     if deliveryPass?.deferredUpload == id { return lastCaptureFailure[id] }
     if nextCapture(.capture(capture))?.id != id { return .earlierCapture }
     return lastCaptureFailure[id]
@@ -721,14 +732,14 @@ private struct SavedVoiceTextKey: Hashable {
   func canRetryCapture(_ capture: QueuedCapture, at now: Date = Date()) -> Bool {
     guard !capture.isHeldVoiceDraft, capture.conflictedTextRevision == nil, !capture.waitingForLocalRecording, !committingCaptures.contains(capture.id),
       captureDeliveryStages[capture.id] == nil,
-      capture.notBefore.map({ $0 <= now }) ?? true else { return false }
+      capture.undoDeadline.map({ $0 <= now }) ?? true else { return false }
     let lane = DeliveryLane.capture(capture)
     if capture.syncBlocked == true {
       return !syncing && pending.first(where: {
         ($0.id == capture.id || $0.syncBlocked != true) && DeliveryLane.capture($0) == lane
       })?.id == capture.id
     }
-    if let deadline = capture.retryAfter, deadline > now { return false }
+    if let deadline = capture.retryDeadline, deadline > now { return false }
     return nextCapture(lane)?.id == capture.id && (!syncing || deliveryPass?.canRetry(lane) == true)
   }
   func pendingAudioURL(_ id: UUID) async throws -> URL {
@@ -1175,7 +1186,7 @@ private struct SavedVoiceTextKey: Hashable {
       phase == .inProgress && key.origin == owner.origin && key.userID == owner.userID && key.recordID == record.id
     }) { return .inProgress }
     if let obligation = pendingVoiceTranscriptions.first(where: { $0.recordID == record.id && $0.blocked != true }) {
-      if let deadline = obligation.retryAfter, deadline > Date() { return .waiting(deadline) }
+      if let deadline = obligation.retryDeadline, deadline > Date() { return .waiting(deadline) }
       if let probe = voiceCapabilityProbe, probe.until > Date(), probe.path == nil || config?.capabilities.voiceJobs != true {
         return .waiting(probe.until)
       }
@@ -1789,7 +1800,7 @@ private struct SavedVoiceTextKey: Hashable {
         }
         continue
       }
-      if let retry = item.retryAfter, retry > now { add(.limited); continue }
+      if let retry = item.retryDeadline, retry > now { add(.limited); continue }
       switch lastCaptureFailure[item.id] {
       case .connection: add(.connection)
       case .dataRestricted: add(.restricted)
@@ -2025,7 +2036,7 @@ private struct SavedVoiceTextKey: Hashable {
       if stamp == generation, serverAddress == address, session != nil,
         let deadline = (error as? ServiceRequestError)?.retryAfter, deadline > Date() {
         if let old = voiceCapabilityProbe, old.path == nil, old.until > deadline { throw error }
-        voiceCapabilityProbe = (deadline, nil)
+        voiceCapabilityProbe = VoiceGate(deadline)
         scheduleCaptureDelivery()
       }
       throw error
@@ -3335,14 +3346,15 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private func scheduleCaptureDelivery() {
     captureDeliveryTask?.cancel(); captureDeliveryTask = nil
-    let undo = pending.compactMap(\.notBefore) + pendingMessages.compactMap(\.notBefore)
-    let retries = pending.compactMap(\.retryAfter) + pendingVoiceTranscriptions.compactMap(\.retryAfter)
+    let undo = pending.compactMap(\.undoDeadline) + pendingMessages.compactMap(\.undoDeadline)
+    let retries = pending.compactMap(\.retryDeadline) + pendingVoiceTranscriptions.compactMap(\.retryDeadline)
     let now = Date()
     let probes = nextVoiceAdmission == nil ? [] : [voiceCapabilityProbe?.until].compactMap { $0 }
     guard let deadline = (undo + retries + probes).filter({ $0 > now && $0 < .distantFuture }).min() else { return }
     let stamp = generation
+    let wake = ContinuousClock.now.advanced(by: .seconds(max(0, deadline.timeIntervalSince(now))))
     captureDeliveryTask = Task { [weak self] in
-      do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }
+      do { try await Task.sleep(until: wake, clock: .continuous) } catch { return }
       guard let self, self.generation == stamp, !Task.isCancelled else { return }
       self.captureDeliveryTask = nil
       if self.recordingOnly {
@@ -3985,7 +3997,7 @@ private struct SavedVoiceTextKey: Hashable {
     var lanes: [DeliveryLane] = []
     for lane in [DeliveryLane.text, .media] {
       if let head = nextCapture(lane), !committingCaptures.contains(head.id),
-        head.notBefore.map({ $0 <= Date() }) ?? true { lanes.append(lane) }
+        head.undoDeadline.map({ $0 <= Date() }) ?? true { lanes.append(lane) }
     }
     if nextVoiceAdmission != nil || !pendingVoiceFeedback.isEmpty {
       lanes.append(.voice)
@@ -4087,8 +4099,8 @@ private struct SavedVoiceTextKey: Hashable {
       !Task.isCancelled, var capture = nextCapture(lane) {
       guard mayDeliverCapture(capture.id) else { return }
       if committingCaptures.contains(capture.id) { break }
-      if let deadline = capture.notBefore, Date() < deadline { break }
-      if let deadline = capture.retryAfter, Date() < deadline { break }
+      if let deadline = capture.undoDeadline, Date() < deadline { break }
+      if let deadline = capture.retryDeadline, Date() < deadline { break }
       let id = capture.id
       attempt = DeliveryAttempt(id: id, path: pathRecovery)
       deliveryPass?.activeCaptures.insert(id)
@@ -5342,7 +5354,7 @@ private struct SavedVoiceTextKey: Hashable {
         config = current
       }
       if config?.capabilities.supportsVoiceJob(forAttachment: attached) != true, voiceCapabilityProbe == nil {
-        voiceCapabilityProbe = (Date().addingTimeInterval(60), path)
+        voiceCapabilityProbe = VoiceGate(Date().addingTimeInterval(60), path: path)
         scheduleCaptureDelivery()
       }
     } catch {
@@ -5370,7 +5382,7 @@ private struct SavedVoiceTextKey: Hashable {
       guard maySubmitSpeech(obligation) else { return }
       guard generation == stamp, state?.identity == owner, !Task.isCancelled,
         deliveryPass?.stopped != true else { throw CancellationError() }
-      if let deadline = obligation.retryAfter, deadline > Date() { return }
+      if let deadline = obligation.retryDeadline, deadline > Date() { return }
       let retirement = voiceRetirements[obligation.recordID]
       // Reaffirm durability even after a previous failed checkpoint.
       try await persist()
@@ -5440,7 +5452,7 @@ private struct SavedVoiceTextKey: Hashable {
         // body-writing endpoint. Keep the original request and let other
         // recordings pass while the attachment endpoint is unavailable.
         config?.capabilities.voiceAttachmentTranscripts = false
-        voiceCapabilityProbe = (Date().addingTimeInterval(60), pathRecovery)
+        voiceCapabilityProbe = VoiceGate(Date().addingTimeInterval(60), path: pathRecovery)
         scheduleCaptureDelivery()
         continue
       } catch let error as ServiceRequestError where [400, 404, 409, 415, 422].contains(error.status) ||
@@ -5471,8 +5483,8 @@ private struct SavedVoiceTextKey: Hashable {
     guard let owner = voiceTranscriptionOwner, !Task.isCancelled else { throw CancellationError() }
     let key = VoiceReadKey(record: recordID, job: job), stamp = generation
     let now = Date()
-    voiceReadBackoff = voiceReadBackoff.filter { $0.value > now }
-    if let deadline = voiceReadBackoff[key] {
+    voiceReadBackoff = voiceReadBackoff.filter { $0.value.until > now }
+    if let deadline = voiceReadBackoff[key]?.until {
       throw ServiceRequestError(status: 429, message: "Waiting to check this recording.", retryAfter: deadline)
     }
     if voiceReads[key] == nil {
@@ -5484,7 +5496,7 @@ private struct SavedVoiceTextKey: Hashable {
     if voiceReads[key]?.id == read.id {
       voiceReads[key] = nil
       if case let .failure(error) = result {
-        if let deadline = (error as? ServiceRequestError)?.retryAfter { voiceReadBackoff[key] = deadline }
+        if let deadline = (error as? ServiceRequestError)?.retryAfter { voiceReadBackoff[key] = VoiceGate(deadline) }
         observeVoiceDenial(error, generation: stamp)
       }
     }
@@ -7142,7 +7154,7 @@ private struct SavedVoiceTextKey: Hashable {
         DeliveryLane.capture($0) == .media }),
       first.hasPendingVoicePlayer, let audio = first.localMedia, audio.owner == owner,
       first.originalUnavailable != true,
-      first.retryAfter.map({ $0 <= Date() }) ?? true else { return nil }
+      first.retryDeadline.map({ $0 <= Date() }) ?? true else { return nil }
     let window = RecordingWindow(epoch: epoch, capture: first.id, media: audio.id, release: release)
     recordingRestriction = true
     recordingWindow = window
@@ -7167,14 +7179,14 @@ private struct SavedVoiceTextKey: Hashable {
       // Creation and speech have separate durable receipts. A fresh path
       // can arrive after creation but before the speech request is admitted.
       guard let request = nextVoiceAdmission, maySubmitSpeech(request),
-        request.retryAfter.map({ $0 <= Date() }) ?? true else { return }
+        request.retryDeadline.map({ $0 <= Date() }) ?? true else { return }
       deliveryPass?.reconnect(.voice, head: request.id)
       _ = startDelivery(only: .voice)
       return
     }
     guard mayDeliverCapture(capture.id), nextCapture(.media)?.id == capture.id, !committingCaptures.contains(capture.id),
-      capture.notBefore.map({ $0 <= Date() }) ?? true,
-      capture.retryAfter.map({ $0 <= Date() }) ?? true else { return }
+      capture.undoDeadline.map({ $0 <= Date() }) ?? true,
+      capture.retryDeadline.map({ $0 <= Date() }) ?? true else { return }
     deliveryPass?.reconnect(.media, head: window.capture)
     _ = startDelivery(only: .media)
   }
@@ -7283,7 +7295,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
     let now = ContinuousClock.now
     let due = activeVoiceJobs.filter { job in
-      if let wait = voiceReadBackoff[.init(record: job.recordID, job: job.id)], wait > Date() { return false }
+      if let wait = voiceReadBackoff[.init(record: job.recordID, job: job.id)], wait.until > Date() { return false }
       return reconnected || nextVoiceRead[job.recordID].map { $0 <= now } ?? true
     }.sorted { lhs, rhs in
       (nextVoiceRead[lhs.recordID] ?? now) < (nextVoiceRead[rhs.recordID] ?? now)

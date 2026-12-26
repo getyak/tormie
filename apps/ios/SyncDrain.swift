@@ -70,7 +70,7 @@ enum DeliveryLane: Hashable {
 
   static func canSend(_ message: QueuedMessage, now: Date, committing: Set<UUID>,
     pending: [QueuedCapture], awaitingReceipt: Set<UUID>) -> Bool {
-    guard !committing.contains(message.id), message.notBefore.map({ $0 <= now }) ?? true else { return false }
+    guard !committing.contains(message.id), message.undoDeadline.map({ $0 <= now }) ?? true else { return false }
     func waiting(_ key: String, local: Bool) -> Bool {
       guard let id = UUID(uuidString: key) else { return false }
       if awaitingReceipt.contains(id) { return true }

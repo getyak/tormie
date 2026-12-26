@@ -2042,7 +2042,7 @@ private extension WorkspaceStore {
     case .dataRestricted: language.text(.iosOutboxDataRestricted)
     case .unverifiedConnection: language.text(.iosOutboxSecure)
     case .service: language.text(.iosOutboxService)
-    case .rateLimited: capture.retryAfter.map { language.retryMessage(at: $0) } ?? language.text(.iosOutboxRateLimited)
+    case .rateLimited: capture.retryDeadline.map { language.retryMessage(at: $0) } ?? language.text(.iosOutboxRateLimited)
     case .earlierCapture: language.text(.iosOutboxEarlier)
     case .unconfirmed: language.text(.iosOutboxUnconfirmed)
     case nil: localizedDeliveryStatus(deliveryStatus(capture.id), language)
