@@ -1198,6 +1198,7 @@ function assembleApplication({
       }
       if (method === 'DELETE' && !recordPath[2]) {
         scope(session, 'records:write'); const input = await data(request); agentSource(id);
+        if (Object.hasOwn(input, 'cancel_voice_job_id')) sessionOnly(session);
         return json(response, 200, store.deleteRecord(user, id, input, key(request)));
       }
     }

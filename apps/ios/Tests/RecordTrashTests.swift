@@ -286,6 +286,37 @@ import Foundation
     check(readbackMissing.records.contains(where: { $0.id == readbackMissingRecord.id })
       && readbackMissing.state?.recordTrashSyncBarriers?[readbackMissingRecord.id] == 13,
       "A late canonical 404 cannot hide a newer observed restoration")
+    do {
+      let phone = try await raceStore("voice")
+      let job = VoiceProcessing(id: "def00000-0000-4000-8000-000000000111", recordID: "synthetic-voice",
+        assetID: "test-wav", expectedVersion: 1, status: "processing", attempt: 1, updatedAt: first.capturedAt)
+      var recording = ServiceRecord(id: job.recordID, text: "Synthetic caption", kind: "audio",
+        capturedAt: first.capturedAt, version: 1, assets: [ServiceAsset(id: job.assetID, mimeType: "audio/wav")],
+        voiceProcessing: job)
+      check(recording.voiceJobToRetire == job.id, "T-10 delete pins the exact active transcript")
+      recording.voiceProcessing?.reviewOnly = true
+      check(recording.voiceJobToRetire == nil, "T-10 never retire a review from another surface")
+      recording.voiceProcessing = job
+      recording.voiceProcessing?.expectedVersion = 2
+      check(recording.voiceJobToRetire == nil, "T-10 never cancel an unobserved newer job")
+      recording.voiceProcessing = job
+      phone.state?.records = [recording]
+      let unrelated = QueuedVoiceTranscription(id: UUID(), recordID: "synthetic-other", expectedVersion: 1, blocked: true)
+      phone.state?.pendingTranscriptions = [.init(id: UUID(), recordID: job.recordID, expectedVersion: 1), unrelated]
+      phone.state?.pendingVoiceFeedback = [.init(id: UUID(), recordID: job.recordID, expectedVersion: 1, jobID: job.id)]
+      check(await phone.deleteRecord(recording, owner: owner), "T-10 a matching voice job can move to Trash")
+      check(phone.records.isEmpty && phone.searchDeletedRecordIDs.contains(job.recordID) &&
+        phone.trashRecords.first?.record.voiceProcessing == nil, "T-10 both Notes and Search hide the running job")
+      let disk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("voice")))
+      let persisted = try await disk.load(identity: owner)
+      check(persisted?.pendingTranscriptions == [unrelated] && persisted?.pendingVoiceFeedback?.isEmpty == true,
+        "T-10 delete retires just this record's feedback and speech work across launch")
+      if let receipt = phone.recordTrashNotice?.receipt {
+        check(await phone.restoreRecord(receipt, owner: owner), "T-10 Undo restores the original")
+        check(phone.records.first?.text == recording.text && phone.records.first?.voiceProcessing == nil &&
+          phone.state?.pendingTranscriptions == [unrelated], "T-10 Undo cannot enroll a new speech request")
+      } else { check(false, "T-10 a successful move to Trash offers Undo") }
+    }
     print("\(checks) native Trash checks, 0 failures")
   }
 }

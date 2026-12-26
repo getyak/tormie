@@ -215,6 +215,74 @@ test('queued admissions survive worker recreation and an interrupted provider di
   assert.equal(f.jobs.latest(f.user.id, second.id).error.code, 'transcription_interrupted');
 });
 
+test('T-10 deleting the exact running transcript suppresses late words even after immediate Undo', async t => {
+  const gate = deferred(), seen = [];
+  let signal;
+  const f = fixture(t, async (_user, asset, options) => {
+    seen.push(asset.id); signal = options.signal;
+    await gate.promise;
+    return transcript('Synthetic delayed words must not come back.');
+  });
+  const note = multiSource(f), user = f.user.id;
+  const input = { expected_version: 1, asset_ids: note.assets.map(asset => asset.id) };
+  const job = f.jobs.submit(user, note.id, input, 'before-trash').job;
+  const removal = { expected_version: 1, cancel_voice_job_id: job.id };
+  f.jobs.start();
+  await eventually(() => seen.length, count => count === 1);
+  assert.throws(() => f.store.deleteRecord(user, note.id, { expected_version: 1 }, 'old-client'), { code: 'record_busy' });
+  assert.throws(() => f.store.deleteRecord(user, note.id, { ...removal, cancel_voice_job_id: randomUUID() }, 'wrong-job'),
+    { code: 'record_busy' });
+  assert.throws(() => f.store.deleteRecord(user, note.id, { ...removal, expected_version: 2 }, 'wrong-version'),
+    { code: 'version_conflict' });
+  assert.equal(signal.aborted, false);
+  const deleted = f.store.deleteRecord(user, note.id, removal, 'trash');
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(f.store.deleteRecord(user, note.id, removal, 'trash'), deleted);
+  assert.throws(() => f.store.deleteRecord(user, note.id, { expected_version: 1 }, 'trash'), { code: 'idempotency_mismatch' });
+  assert.throws(() => f.store.getRecord(user, note.id), { code: 'not_found' });
+  assert.equal(f.store.listRecords(user).records.length, 0);
+  const restored = f.store.restoreRecord(user, note.id, { expected_deleted_at: deleted.deleted_at }, 'undo');
+  assert.equal(restored.record.id, note.id);
+  assert.equal(restored.record.voice_processing, undefined);
+  gate.resolve();
+  await eventually(() => f.jobs.running, value => !value);
+  const after = f.store.getRecord(user, note.id);
+  assert.equal(after.record.version, 1);
+  assert.equal(after.record.text, note.text);
+  assert.equal(after.record.meta.transcript, undefined);
+  assert.equal(after.versions.length, 1);
+  assert.deepEqual(seen, [note.assets[0].id]);
+  assert.equal(f.jobs.latest(user, note.id), null);
+  const row = f.store.db.prepare('SELECT * FROM record_voice_jobs WHERE id=?').get(job.id);
+  assert.equal(row.status, 'cancelled');
+  assert.equal(row.result_text, null);
+  assert.equal(row.partial_results, null);
+  assert.throws(() => f.jobs.submit(user, note.id, input, 'before-trash'), { code: 'transcription_receipt_missing' });
+  const fresh = f.jobs.submit(user, note.id, input, 'after-explicit-request').job;
+  assert.notEqual(fresh.id, job.id);
+  await eventually(() => f.jobs.latest(user, note.id), value => value?.status === 'complete');
+  assert.equal(seen.length, 3);
+});
+
+test('T-10 queued cancellation is transactional and never consumes work owned by a discussion', async t => {
+  let dispatches = 0;
+  const f = fixture(t, async () => { dispatches++; return transcript('Synthetic'); });
+  const note = f.save(), user = f.user.id;
+  const job = f.jobs.submit(user, note.id, { expected_version: 1 }, 'enqueue').job;
+  const removal = { expected_version: 1, cancel_voice_job_id: job.id };
+  f.store.db.exec("CREATE TRIGGER reject_trash BEFORE INSERT ON record_trash BEGIN SELECT RAISE(ABORT,'synthetic write failure'); END");
+  assert.throws(() => f.store.deleteRecord(user, note.id, removal, 'trash'), /synthetic write failure/);
+  assert.equal(f.jobs.latest(user, note.id).status, 'queued');
+  f.store.db.exec('DROP TRIGGER reject_trash');
+  f.store.db.prepare('UPDATE record_voice_jobs SET chat_request_id=? WHERE id=?').run(randomUUID(), job.id);
+  assert.throws(() => f.store.deleteRecord(user, note.id, removal, 'trash'), { code: 'record_busy' });
+  f.store.db.prepare('UPDATE record_voice_jobs SET chat_request_id=NULL WHERE id=?').run(job.id);
+  assert.equal(f.store.deleteRecord(user, note.id, removal, 'trash').deleted, true);
+  f.jobs.start(); await f.jobs.run();
+  assert.equal(dispatches, 0);
+  assert.equal(f.store.listRecords(user).records.length, 0);
+});
+
 test('ownership, input versions and deleted originals are checked before dispatch or result application', async t => {
   const pending = deferred();let calls = 0;
   const f = fixture(t, () => { calls++; return pending.promise; });const record = f.save();

@@ -55,7 +55,7 @@ export class VoiceJobService {
     for (const job of interrupted) this.change(job, 'failed', publicFailure('transcription_interrupted'));
   }
   view(row) {
-    if (!row) return null;
+    if (!row || row.status === 'cancelled') return null;
     return { id: row.id, record_id: row.record_id, asset_id: row.asset_id, asset_ids: sourceIDs(row),
       expected_version: row.expected_version, status: row.status, attempt: row.attempt,
       ...(row.review_state ? { review_only: true } : {}),
@@ -67,6 +67,35 @@ export class VoiceJobService {
     return this.view(this.store.db.prepare('SELECT * FROM record_voice_jobs WHERE user_id=? AND record_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1').get(user, id));
   }
   get(user, id) { const { record } = this.store.getRecord(user, id); return { job: this.latest(user, id), record }; }
+  // Called inside the DELETE receipt transaction. A background request or
+  // a different discussion cannot grant authority over an active job.
+  retireForTrash(user, id, version, selected) {
+    const jobs = this.store.db.prepare("SELECT * FROM record_voice_jobs WHERE user_id=? AND record_id=? AND status IN ('queued','processing')").all(user, id);
+    if (!jobs.length) {
+      if (selected) {
+        const latest = this.latest(user, id);
+        if (latest?.id !== selected || latest.expected_version !== version) {
+          fail(409, 'record_busy', 'The transcription changed. Refresh this note before deleting it.');
+        }
+      }
+      return false;
+    }
+    const [job] = jobs;
+    if (jobs.length !== 1 || !selected || selected !== job.id || job.expected_version !== version ||
+        job.review_state || job.chat_request_id || job.chat_reply_id) {
+      fail(409, 'record_busy', 'Finish transcription of this original before deleting it.');
+    }
+    this.store.db.prepare("UPDATE record_voice_jobs SET status='cancelled',updated_at=?,partial_results=NULL,result_text=NULL,error=NULL WHERE id=? AND user_id=?")
+      .run(now(job.updated_at), job.id, user);
+    this.store.proactive?.cancelVoice(user, id);
+    return true;
+  }
+  abortRetired(id) {
+    if (this.inflight?.id === id) this.inflight.controller.abort();
+  }
+  processing(job) {
+    return !!this.store.db.prepare("SELECT 1 FROM record_voice_jobs WHERE id=? AND user_id=? AND status='processing'").get(job.id, job.user_id);
+  }
   original(user, id, expectedVersion, requested, reviewOnly = false) {
     const { record } = this.store.getRecord(user, id);
     if (!reviewOnly && record.version !== expectedVersion) fail(409, 'version_conflict', 'This original has newer words. Review it before transcribing.');
@@ -130,14 +159,17 @@ export class VoiceJobService {
     if (row) this.store.event(user, 'record', id, this.store.record(row));
   }
   change(job, status, error = null, result = null) {
-    this.store.transaction(() => {
-      const previous = this.store.db.prepare('SELECT updated_at FROM record_voice_jobs WHERE id=? AND user_id=?').get(job.id, job.user_id);
+    const updated = this.store.transaction(() => {
+      const previous = this.store.db.prepare('SELECT updated_at,status FROM record_voice_jobs WHERE id=? AND user_id=?').get(job.id, job.user_id);
+      if (!active.has(previous?.status)) return false;
       this.store.db.prepare('UPDATE record_voice_jobs SET status=?,error=?,result_text=?,updated_at=? WHERE id=? AND user_id=?')
         .run(status, error ? JSON.stringify(error) : null, result, now(previous?.updated_at), job.id, job.user_id);
       if(status==='failed'||status==='needs_review')this.store.proactive?.cancelVoice(job.user_id,job.record_id);
       this.emitRecord(job.user_id, job.record_id);
+      return true;
     });
-    if (status==='failed'||status==='needs_review') this.onSettled?.(job.id);
+    if (updated && (status==='failed'||status==='needs_review')) this.onSettled?.(job.id);
+    return updated;
   }
   revokeConsent(user) {
     this.store.proactive?.cancelVoice(user);
@@ -163,25 +195,31 @@ export class VoiceJobService {
         let assets;
         try { assets = this.original(job.user_id, job.record_id, job.expected_version, sourceIDs(job), !!job.review_state).assets; }
         catch (error) { this.change(job, 'failed', publicFailure(error.code === 'version_conflict' ? 'version_conflict' : 'original_unavailable', false)); continue; }
-        this.change(job, 'processing');
+        if (!this.change(job, 'processing')) continue;
+        const controller = new AbortController();
+        const signal = AbortSignal.any([controller.signal, this.shutdown.signal]);
+        this.inflight = { id: job.id, controller };
         const results = job.partial_results ? JSON.parse(job.partial_results) : {};
         try {
           for (const asset of assets) {
             if (results[asset.id]) continue;
+            if (!this.processing(job)) break;
             this.original(job.user_id, job.record_id, job.expected_version, sourceIDs(job), !!job.review_state);
-            const result = await this.recognize(job.user_id, asset, { signal: this.shutdown.signal, includeTimestamps: !!job.include_timestamps });
-            if (this.closed) break;
+            const result = await this.recognize(job.user_id, asset, { signal, includeTimestamps: !!job.include_timestamps });
+            if (this.closed || signal.aborted || !this.processing(job)) break;
             if (!validResult(result)) throw new Error('Invalid recognition result.');
             results[asset.id] = { text: result.text, provider: result.provider, derived: true, original_asset_id: asset.id };
             if (job.include_timestamps && result.cues?.length) results[asset.id].cues = result.cues;
             const encoded = JSON.stringify(results);
             if (Buffer.byteLength(encoded) > 1024 * 1024) fail(413, 'transcript_too_large', 'The selected transcripts exceed this record’s limit.');
-            this.store.db.prepare('UPDATE record_voice_jobs SET partial_results=? WHERE id=? AND user_id=?').run(encoded, job.id, job.user_id);
+            this.store.db.prepare("UPDATE record_voice_jobs SET partial_results=? WHERE id=? AND user_id=? AND status='processing'").run(encoded, job.id, job.user_id);
           }
           if (this.closed) break;
+          if (signal.aborted || !this.processing(job)) continue;
           this.finish(job, results);
         } catch (error) {
           if (this.closed) break;
+          if (signal.aborted || !this.processing(job)) continue;
           if (error?.code === 'voice_busy') {
             // The shared legacy/live limiter rejected before provider dispatch.
             this.change(job, 'queued');
@@ -192,12 +230,17 @@ export class VoiceJobService {
           const partial = assets.map(asset => results[asset.id]?.text).filter(Boolean).join('\n\n');
           if (error?.code === 'version_conflict' && partial) this.change(job, 'needs_review', publicFailure('version_conflict', false), partial);
           else this.change(job, 'failed', publicFailure());
+        } finally {
+          this.inflight = null;
         }
       }
     } finally { this.running = false; }
   }
   finish(job, results) {
+    let applied = false;
     this.store.transaction(() => {
+      if (!this.processing(job)) return;
+      applied = true;
       const row = this.store.db.prepare('SELECT * FROM records WHERE user_id=? AND id=? AND deleted_at IS NULL').get(job.user_id, job.record_id);
       const record = row && contentOnly(this.store.record(row));
       const previous = this.store.db.prepare('SELECT updated_at FROM record_voice_jobs WHERE id=? AND user_id=?').get(job.id, job.user_id);
@@ -261,7 +304,7 @@ export class VoiceJobService {
       this.store.recordRevised(job.user_id,result,{voiceCompletion:true});
       this.emitRecord(job.user_id, record.id);
     });
-    this.onSettled?.(job.id);
+    if (applied) this.onSettled?.(job.id);
   }
   async close() {
     this.closed = true; this.shutdown.abort();

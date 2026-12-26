@@ -134,6 +134,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         record_id = urlparse(self.path).path.rsplit('/', 1)[-1]
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))) or '{}')
+        if record_id == 'synthetic-voice':
+            if body != {'expected_version': 1, 'cancel_voice_job_id': 'def00000-0000-4000-8000-000000000111'}:
+                return self.failure(409, 'record_busy')
+            records[record_id] = dict(id=record_id, text='Synthetic caption', kind='audio', version=1,
+                                      captured_at='2026-11-11T00:00:00Z', assets=[{'id': 'test-wav', 'mime_type': 'audio/wav'}])
         key = self.headers.get('Idempotency-Key', '')
         if not key or not self.headers.get('X-Tormie-User-ID'): return self.failure(409, 'missing_owner')
         if record_id == 'synthetic-readback-missing': return self.failure(409, 'stale_deletion')

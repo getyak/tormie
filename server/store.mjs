@@ -876,12 +876,25 @@ export class Store {
   }
   deleteRecord(user, id, input = {}, key) {
     const payload = Object.hasOwn(input, 'expected_version') ? { expected_version: input.expected_version } : {};
+    if (Object.hasOwn(input, 'cancel_voice_job_id')) {
+      if (payload.expected_version == null || typeof input.cancel_voice_job_id !== 'string' ||
+          !/^[a-f0-9-]{36}$/i.test(input.cancel_voice_job_id)) {
+        fail(400, 'invalid_voice_job', 'Choose the exact transcription and note version.');
+      }
+      payload.cancel_voice_job_id = input.cancel_voice_job_id;
+    }
+    let retired = false;
     if (Object.hasOwn(payload, 'expected_version') && (!Number.isSafeInteger(payload.expected_version) || payload.expected_version < 1)) fail(400, 'invalid_version', 'Choose a saved record version.');
     const result=this.receipt(user, 'records:delete:' + id, key, payload, () => {
       const record = this.getCurrentRecord(user, id);
       if (Object.hasOwn(payload, 'expected_version') && payload.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before deleting.');
       if (this.activeRecordTranscriptions?.has(user + ':' + id)) fail(409, 'record_busy', 'Finish transcription of this original before deleting it.');
-      if(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='record_voice_jobs'").get()&&this.db.prepare("SELECT 1 FROM record_voice_jobs WHERE user_id=? AND record_id=? AND status IN ('queued','processing')").get(user,id))fail(409,'record_busy','Finish transcription of this original before deleting it.');
+      if (this.voiceJobs?.retireForTrash) {
+        retired = this.voiceJobs.retireForTrash(user, id, payload.expected_version, payload.cancel_voice_job_id);
+      } else if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='record_voice_jobs'").get() &&
+          this.db.prepare("SELECT 1 FROM record_voice_jobs WHERE user_id=? AND record_id=? AND status IN ('queued','processing')").get(user,id)) {
+        fail(409, 'record_busy', 'Finish transcription of this original before deleting it.');
+      }
       const pending = this.db.prepare("SELECT input FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval')").all(user);
       for (const row of pending) {
         const value = parsed(row.input);
@@ -894,6 +907,8 @@ export class Store {
       const sync_seq=this.event(user, 'record', id, { id, deleted_at, version: record.version }, 'delete');
       return { deleted: true, record_id: id, version: record.version,...retention,sync_seq };
     });
+    // Do not interrupt recognition on a failed or rolled-back deletion.
+    if (retired) this.voiceJobs.abortRetired(payload.cancel_voice_job_id);
     const current=this.db.prepare('SELECT deleted_at FROM records WHERE id=? AND user_id=?').get(id,user);
     if(result.deleted_at&&current?.deleted_at!==result.deleted_at)fail(409,'stale_deletion','This deletion was already restored or replaced. Refresh your notes.');
     if(result.expires_at&&Date.parse(result.expires_at)<=this.recordTrash.clock().getTime())fail(410,'trash_expired','The seven-day recovery period has ended.');

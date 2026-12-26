@@ -254,6 +254,11 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
     return transcript.text
   }
   var transcriptSourceIDs: [String] { meta?.transcript?.sourceAssetIDs ?? [] }
+  var voiceJobToRetire: String? {
+    guard let job = voiceProcessing, job.isActive, job.recordID == id, job.expectedVersion == version,
+      job.reviewOnly != true, UUID(uuidString: job.id) != nil else { return nil }
+    return job.id
+  }
   var recordingIDs: [String] {
     (assets ?? []).filter {
       let mime = $0.mimeType?.lowercased() ?? ""
@@ -308,10 +313,11 @@ struct VoiceProcessing: Codable, Equatable, Identifiable, Sendable {
   var error: VoiceServiceError? = nil
   var resultText: String? = nil
   var assetIDs: [String]? = nil
+  var reviewOnly: Bool? = nil
   var sourceAssetIDs: [String] { assetIDs ?? [assetID] }
   var isActive: Bool { status == "queued" || status == "processing" }
   enum CodingKeys: String, CodingKey {
-    case id, expectedVersion, status, attempt, updatedAt, error, resultText
+    case id, expectedVersion, status, attempt, updatedAt, error, resultText, reviewOnly
     case recordID = "recordId", assetID = "assetId", assetIDs = "assetIds"
   }
 }
@@ -1131,8 +1137,10 @@ struct ServiceClient: Sendable {
     return try await request("records/trash", query: query)
   }
   func deleteRecord(_ record: ServiceRecord, requestID: UUID) async throws -> RecordDeletionReceipt {
-    try await request("records/" + record.id, method: "DELETE",
-      body: json(["expected_version": record.version]), idempotency: requestID.uuidString.lowercased())
+    var input: [String: Any] = ["expected_version": record.version]
+    if let job = record.voiceJobToRetire { input["cancel_voice_job_id"] = job }
+    return try await request("records/" + record.id, method: "DELETE",
+      body: json(input), idempotency: requestID.uuidString.lowercased())
   }
   func restoreRecord(_ receipt: RecordDeletionReceipt, requestID: UUID) async throws -> RecordRestoreResponse {
     try await request("records/" + receipt.recordID + "/restore", method: "POST",
