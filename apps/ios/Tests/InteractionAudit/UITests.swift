@@ -1487,7 +1487,7 @@ import XCTest
     conversation()
     let waiting = openSyncNote(id)
     XCTAssertTrue(waiting.label.contains("Recording"))
-    XCTAssertTrue(waiting.label.contains("7:25"))
+    XCTAssertTrue(waiting.label.contains("7:25"), "The sync row must use the playable file duration. Found " + waiting.label)
     XCTAssertFalse(waiting.label.contains("SYNTHETIC-offline-original"))
     snapshot("sync-inbox-offline")
     waiting.tap()
