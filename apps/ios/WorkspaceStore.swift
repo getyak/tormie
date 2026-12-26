@@ -3602,11 +3602,12 @@ private struct SavedVoiceTextKey: Hashable {
     try await persist()
   }
   private enum AttachmentDeliveryError: LocalizedError {
-    case unavailable, incomplete
+    case unavailable, incomplete, differentTranscript
     var errorDescription: String? {
       switch self {
       case .unavailable: "This server cannot add attachments yet. Your edit is saved here."
       case .incomplete: "The server did not confirm all attachments. Your edit is saved here."
+      case .differentTranscript: "The recordings for this transcript changed. Compare the note before syncing this correction."
       }
     }
   }
@@ -3648,6 +3649,7 @@ private struct SavedVoiceTextKey: Hashable {
   private func finishCaptureRevisions(_ original: ServiceRecord, for id: UUID,
     lane: DeliveryLane, client: ServiceClient, generation stamp: UUID) async throws -> (record: ServiceRecord, lastRevision: UUID?)? {
     var latest = original
+    var basis = original
     var applied = 0
     while generation == stamp, !committingCaptures.contains(id),
       let capture = pending.first(where: { $0.id == id }) {
@@ -3666,6 +3668,26 @@ private struct SavedVoiceTextKey: Hashable {
             guard source.id == latest.id, source.version == revision.comparedVersion,
               source.version >= latest.version else { throw WorkspaceError.invalidResponse }
             latest = source
+            basis = source
+          }
+          if revision.transcriptText != nil {
+            // Older queues retained a singular source only. Verify the
+            // exact version's audio order before binding a combined draft.
+            if revision.transcriptAssetID == nil, revision.transcriptAssetIDs == nil,
+              basis.meta?.transcript?.provider == "multiple" {
+              if latest.transcriptSourceIDs.isEmpty {
+                let detail = try await client.record(latest.id)
+                guard generation == stamp, !Task.isCancelled, !committingCaptures.contains(id) else { return nil }
+                guard let ids = latest.verifiedTranscriptSources(in: detail)
+                else { throw AttachmentDeliveryError.differentTranscript }
+                latest.meta?.transcript?.originalAssetIDs = ids
+              }
+              guard basis.recordingIDs == latest.recordingIDs, !basis.recordingIDs.isEmpty,
+                latest.transcriptSourceIDs == basis.recordingIDs else { throw AttachmentDeliveryError.differentTranscript }
+              revision.transcriptAssetIDs = latest.transcriptSourceIDs
+            }
+            guard latest.editableTranscript != nil, revision.transcriptSourceIDs == latest.transcriptSourceIDs
+            else { throw AttachmentDeliveryError.differentTranscript }
           }
           let result = try await client.replayCaptureRevision(revision, of: latest, removingImages: removed).record
           let expected = revision.comparedVersion ?? latest.version
@@ -3675,6 +3697,12 @@ private struct SavedVoiceTextKey: Hashable {
           guard revision.confirmsAttachments(result, from: latest, uploadedIDs: removed)
           else { throw AttachmentDeliveryError.incomplete }
           latest = result
+        } catch AttachmentDeliveryError.differentTranscript {
+          if generation == stamp, let index = pending.firstIndex(where: { $0.id == id }) {
+            state?.pending.items[index].conflictedTextRevision = revision.id
+            state?.pending.items[index].comparisonBaseText = latest.text
+          }
+          throw AttachmentDeliveryError.differentTranscript
         } catch let error as ServiceRequestError where error.code == "version_conflict" ||
           (error.status == 400 && error.code == "invalid_tags") ||
           (error.status == 404 && error.code == "not_found") {

@@ -254,6 +254,26 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
     return transcript.text
   }
   var transcriptSourceIDs: [String] { meta?.transcript?.sourceAssetIDs ?? [] }
+  var recordingIDs: [String] {
+    (assets ?? []).filter {
+      let mime = $0.mimeType?.lowercased() ?? ""
+      return mime.hasPrefix("audio/") || mime.hasPrefix("video/")
+    }.map(\.id)
+  }
+  func verifiedTranscriptSources(in detail: RecordResponse) -> [String]? {
+    guard detail.record.id == id, let words = editableTranscript else { return nil }
+    var exact = detail.record
+    if exact.version != version {
+      guard let snapshot = detail.versions?.first(where: { $0.version == version }) else { return nil }
+      exact.version = snapshot.version
+      exact.meta = snapshot.meta; exact.assets = snapshot.assets; exact.text = snapshot.text
+      exact.kind = snapshot.kind ?? kind
+    }
+    guard exact.editableTranscript?.utf8.elementsEqual(words.utf8) == true,
+      exact.recordingIDs == recordingIDs, exact.transcriptSourceIDs == recordingIDs,
+      !recordingIDs.isEmpty, Set(recordingIDs).count == recordingIDs.count else { return nil }
+    return exact.transcriptSourceIDs
+  }
   func canRebaseCorrection(from previous: ServiceRecord) -> Bool {
     let ids = previous.transcriptSourceIDs
     guard id == previous.id, editableTranscript != nil, previous.editableTranscript != nil,

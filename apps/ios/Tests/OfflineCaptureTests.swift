@@ -320,6 +320,38 @@ extension WorkspaceDisk {
       restored.pause()
     }
 
+    do {
+      let name = "legacy-correction-queue"
+      let cache = WorkspaceCache(root: root.appendingPathComponent(name))
+      let phone = makeStore(name, disk: WorkspaceDisk(cache: cache))
+      let client = phone.client!
+      var old = CachedWorkspace(identity: owner)
+      for index in 0..<3 {
+        let source: RecordResponse = try await client.request("qa-voice-multiple")
+        var a = source.record
+        a.meta?.transcript?.originalAssetIDs = nil
+        if index == 0 { a.assets = Array((a.assets ?? []).reversed()) }
+        // Both the confirmed original and the revisions predate the
+        // ordered source field. B's receipt will contain the full list.
+        let b = QueuedCaptureRevision(id: UUID(), text: a.text, transcriptText: "Synthetic correction B")
+        let c = QueuedCaptureRevision(id: UUID(), text: a.text, transcriptText: "Synthetic correction C")
+        let edits = index == 2 ? [QueuedCaptureRevision(id: UUID(), text: "Synthetic later caption")] : [b, c]
+        old.pending.enqueue(QueuedCapture(text: a.text, createdAt: a.capturedAt, kind: a.kind,
+          route: .records, textRevisions: edits, acknowledgedOriginal: a))
+      }
+      try cache.save(old)
+      phone.state = try await WorkspaceDisk(cache: cache).load(identity: owner)
+      await phone.flush()
+      let received = try await client.record(old.pending.items[1].recordID).record
+      let later = try await client.record(old.pending.items[2].recordID).record
+      check(received.version == 3 && received.editableTranscript == "Synthetic correction C" &&
+        received.transcriptSourceIDs.count == 2, "M-02 both legacy corrections replay in order on the same audio")
+      check(phone.pending.count == 1 && phone.pending.first?.syncBlocked == true &&
+        phone.pending.first?.conflictedTextRevision != nil && later.text == "Synthetic later caption",
+        "U-06 a source mismatch is isolated and the next queued note can sync")
+      phone.pause()
+    }
+
     let attachmentCache = WorkspaceCache(root: root.appendingPathComponent("offline-add-media"))
     let attachmentFiles = ChatMediaStore(root: root.appendingPathComponent("offline-add-media-files"))
     let addMedia = makeStore("offline-add-media", disk: WorkspaceDisk(cache: attachmentCache), files: attachmentFiles)
