@@ -242,6 +242,28 @@ import Foundation
     check(((journalObject["pendingTranscriptions"] as? [[String: Any]])?.first?["assetID"] as? String) == audio.id, "The exact selected original is frozen in the durable admission receipt")
     check(journal.pending.items.isEmpty && journal.records.first?.assets?.count == 1, "A saved original is readable while job admission waits")
     store.pause()
+    func checkColdConfigurationLimit() async throws {
+      let cooling = makeStore(cacheRoot: root.appendingPathComponent("configuration-limit"))
+      cooling.state = journal
+      guard let client = cooling.client, let epoch = cooling.connectionOwnerEpoch, let original = journal.records.first else {
+        throw WorkspaceError.invalidResponse
+      }
+      let _: Ack = try await client.request("qa-mode", method: "POST", body: client.json(["mode": "config-throttled"]))
+      await cooling.flush()
+      guard case .waiting(let deadline) = cooling.voiceTextState(for: original), deadline > Date() else {
+        fatalError("N-11 cold configuration Retry-After should stay visible on the original")
+      }
+      let _: Ack = try await client.request("qa-mode", method: "POST", body: client.json(["mode": ""]))
+      cooling.networkPathChanged(available: false, epoch: epoch)
+      cooling.networkPathChanged(available: true, epoch: epoch)
+      await cooling.flush()
+      let stillWaiting: Counts = try await client.request("qa-counts")
+      check(cooling.config == nil && stillWaiting.admissions == counts.admissions &&
+        cooling.state?.pendingTranscriptions?.count == 1,
+        "N-11 reconnect and manual retry both respect an explicit configuration deadline")
+      cooling.pause()
+    }
+    try await checkColdConfigurationLimit()
     let recovered = makeStore(); recovered.state = journal; recovered.config = nil
     let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": "config-unavailable"]))
     await recovered.flush()

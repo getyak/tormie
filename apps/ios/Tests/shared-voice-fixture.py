@@ -96,6 +96,7 @@ class Handler(BaseHTTPRequestHandler):
                 'disclosure': {'version': 'synthetic-v1', 'ai': provider, 'voice': provider,
                     'terms': 'Synthetic permission', 'policy_url': 'https://example.invalid/privacy'}})
         if self.path.endswith('/config'):
+            if latest_mode == 'config-throttled': return self.reply(503, {'error': {'message': 'Temporary limit'}}, retry=30)
             if latest_mode in ('config-unavailable', 'offline-capture'): return self.reply(503, {'error': 'synthetic_config_unavailable'})
             return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': True, 'voice': True, 'sync': True, 'voice_jobs': latest_mode != 'replay-without-jobs', 'voice_waveforms': True}, 'voice': {'provider': 'doubao', 'record_transcript': True}})
         if self.path.endswith('/qa-counts'): return self.reply(200, state)
