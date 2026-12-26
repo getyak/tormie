@@ -321,7 +321,10 @@ struct ChatAudioPlayer: View {
   private var content: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: note ? 4 : (compact ? 8 : 12)) {
-        Button { playback.toggle(localURL: localURL, client: client, asset: asset, owner: owner, streaming: waveformsEnabled) } label: {
+        Button { [seekGeneration] in
+          guard phase == .active, seekGeneration == self.seekGeneration else { return }
+          playback.toggle(localURL: localURL, client: client, asset: asset, owner: owner, streaming: waveformsEnabled)
+        } label: {
           Group {
             if playback.loading { Image(systemName: "xmark") }
             else { Image(systemName: playback.intendsPlayback ? "pause.fill" : "play.fill") }
@@ -334,6 +337,7 @@ struct ChatAudioPlayer: View {
               .replacingOccurrences(of: "{title}", with: spokenTitle.lowercased()))
           .accessibilityValue(note && localURL != nil ? language.text(.iosAudioOnDevice) : "")
           .accessibilityIdentifier("voice-play")
+          .id(key + "@play-" + String(seekGeneration))
         VStack(alignment: .leading, spacing: 2) {
           if playback.duration > 0 {
             VoiceWaveformSeek(waveform: detail == nil ? waveform : detailedWaveform,
@@ -435,12 +439,10 @@ struct ChatAudioPlayer: View {
     .padding(.trailing, note ? 4 : 0)
   }
   private func interrupt() {
-    // A drag that began before unplugging headphones must not start playback
-    // through the speaker on touch-up. Cancel the gesture and any in-flight seek.
-    if previewing || detail != nil {
-      seekGeneration &+= 1
-      showDetail(nil)
-    }
+    // An outstanding press on Pause or a stationary waveform touch may not
+    // have delivered any preview yet. Both must end before new output is allowed.
+    seekGeneration &+= 1
+    showDetail(nil)
     playback.stop()
   }
   private func showDetail(_ window: VoiceDetailWindow?) {

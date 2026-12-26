@@ -1839,6 +1839,34 @@ import XCTest
     snapshot("silent-recording-explicit-retry")
   }
 
+  func testOfflineOutputLossInvalidatesHeldControls() async throws {
+    let (id, _) = try await saveFreshOfflineVoice()
+    let card = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let play = card.buttons["voice-play"].firstMatch
+    let seek = card.descendants(matching: .any)["voice-seek"].firstMatch
+    let flag = URL(fileURLWithPath: root + "/interrupt-" + runName)
+    defer { try? FileManager.default.removeItem(at: flag) }
+    func count(_ name: String) throws -> Int {
+      try currentRunEvents().filter { $0["event"] as? String == name }.count
+    }
+    assertOfflineVoicePlayback(in: card)
+    XCTAssertTrue(play.label.hasPrefix("Pause"))
+    for (index, control) in [play, seek].enumerated() {
+      XCTAssertTrue(control.isHittable)
+      try Data().write(to: flag, options: .atomic)
+      control.press(forDuration: 0.8)
+      try await Task.sleep(for: .milliseconds(700))
+      XCTAssertEqual(try count("synthetic-output-loss"), index + 1)
+      XCTAssertEqual(try count("voice-play-called"), 1, "Touch-up must not start playback on the new output")
+      XCTAssertTrue(play.waitForExistence(timeout: 5))
+      XCTAssertFalse(play.label.hasPrefix("Pause"))
+    }
+    play.tap()
+    let playing = NSPredicate(format: "label BEGINSWITH 'Pause'")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: playing, object: play)], timeout: 6)
+    play.tap()
+  }
+
   func testOfflineSpeedKeepsOriginalClockAndPausesOnBackground() async throws {
     let (id, _) = try await saveFreshOfflineVoice()
     let card = app.descendants(matching: .any)["pending-record-" + id].firstMatch

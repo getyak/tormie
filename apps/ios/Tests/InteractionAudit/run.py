@@ -415,6 +415,8 @@ def prepare(root, revision, phase, *, product04=False):
                 'guard let engine else {\n      if QAMetrics.offlineVoiceStandIn, recording, let owner = identity, let id = selectedID {\n        duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0; recording = false; startedAt = nil\n        do { try storage.finish(identity: owner, id: id); reload() }\n        catch { self.error = "The synthetic recording could not be finalized." }\n        return\n      }\n      if QAMetrics.chatVoiceStandIn, recording, let owner = identity, let id = selectedID {\n        duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0; recording = false; startedAt = nil\n        try? storage.finish(identity: owner, id: id); reload()\n        let draft = try? storage.load(identity: owner, id: id)\n        let bytes = draft.flatMap { try? Data(contentsOf: storage.audioURL(identity: owner, draft: $0)) }\n        QAMetrics.mark("chat-voice-stopped", ["id": id.uuidString, "recording": recording, "starting": starting, "phase": draft?.phase ?? "missing", "bytesRetained": bytes != nil && bytes == (try? Data(contentsOf: QAMetrics.chatVoiceFixture(id.uuidString))), "attemptAccepted": QAMetrics.chatVoiceAttempt.map { startAttempt.accepts($0, ownerKey: owner.storageKey) } ?? false])\n      }; return\n    }')
 
         if name == 'ChatComposerMedia.swift':
+            text = text.replace('player.play(); playing = true;',
+                'player.play(); QAMetrics.mark("voice-play-called"); playing = true;', 1)
             text = text.replace('let current = next.currentTime().seconds',
                 '''let current = next.currentTime().seconds
             if self.speed != 1, current.isFinite, next.timeControlStatus == .playing {

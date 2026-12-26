@@ -206,6 +206,17 @@ extension UIApplication {
   @objc func qa_sendEvent(_ event: UIEvent) {
     if event.type == .touches {
       for touch in event.allTouches ?? [] {
+        if touch.phase == .began && QAMetrics.run.contains("testOfflineOutputLoss") {
+          let flag = QAMetrics.root + "/interrupt-" + QAMetrics.run
+          if (try? FileManager.default.removeItem(atPath: flag)) != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
+              QAMetrics.mark("synthetic-output-loss")
+              NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification,
+                object: AVAudioSession.sharedInstance(),
+                userInfo: [AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue])
+            }
+          }
+        }
         if touch.phase == .began || touch.phase == .ended || touch.phase == .cancelled {
           var ancestors: [String] = []
           var view = touch.view
