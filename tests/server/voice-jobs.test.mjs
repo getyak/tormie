@@ -405,6 +405,22 @@ test('T-10 a delayed cancellation cannot consume an intervening review or chat b
   assert.equal(f.store.deleteRecord(user, note.id, removal, 'trash').deleted, true);
 });
 
+test('T-10 upgraded reviews cannot authorize a frozen message after Keep or Apply', async t => {
+  const f = fixture(t), user = f.user.id, db = f.store.db;
+  const note = f.save('Synthetic original.');
+  const {job} = f.jobs.submit(user, note.id, { expected_version: 1 }, 'begin');
+  db.prepare("UPDATE record_voice_jobs SET status='needs_review',result_text='Synthetic candidate' WHERE id=?").run(job.id);
+  const deletion = f.store.deleteRecord(user, note.id, { expected_version: 1 }, 'remove');
+  const {record} = f.store.restoreRecord(user, note.id, { expected_deleted_at: deletion.deleted_at }, 'undo');
+  await f.jobs.close();
+  db.exec('ALTER TABLE record_voice_jobs DROP COLUMN message_revoked');
+  db.prepare("UPDATE record_voice_jobs SET status='complete',created_at=?,result_text=NULL WHERE id=?")
+    .run(new Date(Date.parse(record.updated_at)-1000).toISOString(),job.id);
+  f.replace(new VoiceJobService({ store:f.store, recognize:async () => assert.fail('No fresh recognition') }));
+  assert.equal(f.jobs.latest(user,note.id)?.status,'complete');
+  assert.throws(() => f.jobs.requireMessageJobs(user,job.id,[{record_id:note.id}]), { code:'voice_source_changed' });
+});
+
 test('T-10 upgrading prior trash history retires only jobs predating the restoration', async t => {
   const f = fixture(t, async () => transcript('Synthetic')), user = f.user.id, db = f.store.db;
   const history = [];
@@ -421,7 +437,7 @@ test('T-10 upgrading prior trash history retires only jobs predating the restora
     history.push({ state, note, job, deletion });
   }
   await f.jobs.close();
-  db.exec('ALTER TABLE record_voice_jobs DROP COLUMN detached');
+  db.exec('ALTER TABLE record_voice_jobs DROP COLUMN detached; ALTER TABLE record_voice_jobs DROP COLUMN message_revoked');
   f.replace(new VoiceJobService({store:f.store, recognize:async () => transcript('Synthetic')}));
   for (const { state, note, job, deletion } of history) {
     if (state === 'trashed') f.store.restoreRecord(user, note.id, { expected_deleted_at: deletion.deleted_at }, 'undo-' + state);

@@ -48,6 +48,15 @@ export class VoiceJobService {
     for (const name of ['asset_ids', 'partial_results', 'review_state', 'chat_request_id', 'chat_reply_id']) if (!columns.has(name)) store.db.exec(`ALTER TABLE record_voice_jobs ADD COLUMN ${name} TEXT`);
     if (!columns.has('include_timestamps')) store.db.exec('ALTER TABLE record_voice_jobs ADD COLUMN include_timestamps INTEGER NOT NULL DEFAULT 0');
     if (!columns.has('result_version')) store.db.exec('ALTER TABLE record_voice_jobs ADD COLUMN result_version INTEGER');
+    if (!columns.has('message_revoked')) store.transaction(() => {
+      store.db.exec('ALTER TABLE record_voice_jobs ADD COLUMN message_revoked INTEGER NOT NULL DEFAULT 0');
+      // A restored comparison may already have become complete through Keep
+      // or Apply. Its old message must stay unsent even on upgraded stores.
+      store.db.exec(`UPDATE record_voice_jobs AS job SET message_revoked=1
+        WHERE EXISTS (SELECT 1 FROM record_trash t
+          WHERE t.user_id=job.user_id AND t.record_id=job.record_id
+            AND (t.restored_at IS NULL OR julianday(job.created_at)<=julianday(t.restored_at)))`);
+    });
     if (!columns.has('detached')) store.transaction(() => {
       store.db.exec('ALTER TABLE record_voice_jobs ADD COLUMN detached INTEGER NOT NULL DEFAULT 0');
       // Older clients could move settled jobs through Trash. A later request
@@ -119,6 +128,7 @@ export class VoiceJobService {
     if (job.status === 'needs_review') {
       // Preserve both texts for comparison. A pre-deletion confirmation
       // must not apply the proposal to the restored original.
+      this.store.db.prepare('UPDATE record_voice_jobs SET message_revoked=1 WHERE id=?').run(job.id);
       if (job.review_state && JSON.parse(job.review_state).id) {
         this.store.db.prepare("UPDATE record_voice_jobs SET review_state=json_set(review_state,'$.id',?) WHERE id=?")
           .run(randomUUID(), job.id);
@@ -141,7 +151,8 @@ export class VoiceJobService {
       fail(400, 'invalid_voice_jobs', 'Choose the recordings attached to this message.');
     }
     const bound = new Set();
-    const read = this.store.db.prepare("SELECT record_id FROM record_voice_jobs WHERE user_id=? AND id=? AND detached=0 AND status IN ('failed','complete')");
+    const read = this.store.db.prepare(`SELECT record_id FROM record_voice_jobs WHERE user_id=? AND id=?
+      AND detached=0 AND message_revoked=0 AND status IN ('failed','complete')`);
     for (const id of ids) {
       const job = read.get(user, id.trim());
       if (!job || !sources.some(source => source?.record_id === job.record_id)) {

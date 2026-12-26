@@ -415,6 +415,18 @@ test('T-10 legacy Keep still works before deletion and an old comparison cannot 
   const current=await post({action:'prepare',job_id:pending,expected_updated_at:fresh.updated_at},'review');
   assert.equal(current.status,200);
   assert.ok(current.body.proposal.id);
+  const kept=await post({action:'keep',job_id:pending,proposal_id:current.body.proposal.id,expected_updated_at:fresh.updated_at},'keep-restored');
+  assert.equal(kept.status,200);
+  assert.equal(kept.body.record.text,record.text);
+  // A previous client may have frozen a message while the comparison was pending.
+  // Keeping the words now must not revive that client's old attachment receipt.
+  const draft={text:'Synthetic late attachment',request_ai:false,
+    sources:[{record_id:note.id,version:record.version,purpose:'attachment',quote:''}]};
+  const delayed=await f.request('/messages',draft,f.token,'delayed-after-keep','POST',{'X-Tormie-Voice-Jobs':pending});
+  assert.equal(delayed.status,409);
+  assert.equal(delayed.body.error.code,'voice_source_changed');
+  const reviewed={...draft,sources:[{...draft.sources[0],expected_updated_at:fresh.updated_at}]};
+  assert.equal((await f.request('/messages',reviewed,f.token,'fresh-after-keep')).status,201);
 });
 
 test('T-10 an in-flight transcript comparison blocks ordinary deletion only until the comparison settles',async t=>{
