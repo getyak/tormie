@@ -656,6 +656,16 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var writingRevision = UUID()
   @ObservationIgnored private var submittingRevision: UUID?
   @ObservationIgnored private var writingDraftTask: Task<Void, Never>?
+  private struct EditorWrite {
+    let ticket: UUID
+    let slot: RecordEditDraft.Slot
+    let draft: RecordEditDraft?
+    let retiring: [ChatMediaDraft]
+    let immediate: Bool
+    let task: Task<Bool, Never>
+  }
+  @ObservationIgnored private var editorWrites: [String: EditorWrite] = [:]
+  @ObservationIgnored private var openEditors: [String: UUID] = [:]
   var messageDraft = "" {
     didSet {
       if feedbackReplyID != nil && selectedFeedbackReplyID == nil { feedbackReplyID = nil }
@@ -1840,6 +1850,8 @@ private struct SavedVoiceTextKey: Hashable {
     }
     session = nil
     pendingConversationEntry = nil
+    let checkpoints = editorWrites.values.map { $0.task }
+    for task in checkpoints { _ = await task.value }
     if let previewOwner { await MediaPreviewCache.shared.clear(ownerKey: previewOwner) }
     await recordFeedBuilder.clear()
     guard generation == stamp, revoke else { return }
@@ -1853,6 +1865,8 @@ private struct SavedVoiceTextKey: Hashable {
   /// Call after capturing immutable draft checkpoints. Revoke local authority
   /// and retire request state in one actor turn before touching disk or network.
   private func retireWorkspace(openingAnotherSession: Bool) -> UUID {
+    expediteEditorWrites()
+    openEditors.removeAll()
     generation = UUID()
     voiceReads.values.forEach { $0.task.cancel() }
     voiceReads.removeAll()
@@ -5329,6 +5343,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func pause() {
+    expediteEditorWrites()
     checkpointWritingDraft()
     scheduleChatDraftSave(immediate: true)
     syncPaused = true
@@ -5782,6 +5797,70 @@ private struct SavedVoiceTextKey: Hashable {
         self.error = "Your latest writing couldn’t be saved on this device."
       }
     }
+  }
+  // Draft writes are serialized by the same disk actor as account erasure.
+  // Replacing a keystroke cancels the older delayed write. Signing out drains
+  // the last accepted snapshot, but invalidates all future editor callbacks.
+  private func enqueueEditorWrite(_ draft: RecordEditDraft?, slot: RecordEditDraft.Slot,
+    retiring: [ChatMediaDraft], immediate: Bool) -> Task<Bool, Never> {
+    let key = slot.key, ticket = UUID(), stamp = generation
+    let prior = editorWrites[key]
+    prior?.task.cancel()
+    let media = (prior?.retiring ?? []) + retiring
+    let task = Task { [weak self, cache] in
+      defer {
+        if self?.editorWrites[key]?.ticket == ticket { self?.editorWrites[key] = nil }
+      }
+      do {
+        if !immediate { try await Task.sleep(for: .milliseconds(180)) }
+        try Task.checkCancellation()
+        try await cache.writeEditorDraft(draft, in: slot)
+        if !media.isEmpty {
+          let keep = Set((draft?.additions ?? []).map(\.id))
+          let retired = media.filter { $0.owner == slot.owner && !keep.contains($0.id) }
+          await self?.releaseUnreferencedCopies(retired, owner: slot.owner)
+        }
+        return true
+      } catch is CancellationError { return false }
+      catch {
+        if let self, self.generation == stamp, self.editorWrites[key]?.ticket == ticket {
+          self.error = "Your latest writing couldn’t be saved on this device."
+        }
+        return false
+      }
+    }
+    editorWrites[key] = EditorWrite(ticket: ticket, slot: slot, draft: draft,
+      retiring: media, immediate: immediate, task: task)
+    return task
+  }
+  private func expediteEditorWrites() {
+    for write in Array(editorWrites.values) where !write.immediate {
+      _ = enqueueEditorWrite(write.draft, slot: write.slot, retiring: [], immediate: true)
+    }
+  }
+  func openEditorDraft(in slot: RecordEditDraft.Slot, editor: UUID, sessionID: UUID) async throws -> RecordEditDraft? {
+    guard generation == sessionID, hasCurrentConversationOwner(slot.owner) else { throw CancellationError() }
+    let key = slot.key
+    openEditors[key] = editor
+    if let pending = editorWrites[key] { _ = await pending.task.value }
+    let saved = try await cache.editorDraft(slot)
+    guard generation == sessionID, hasCurrentConversationOwner(slot.owner), openEditors[key] == editor
+    else { throw CancellationError() }
+    // An acknowledged local save may have been interrupted immediately before
+    // retiring the checkpoint. Never offer it again as an additional edit.
+    if let saved, pending.contains(where: {
+      $0.recordID == slot.recordID && $0.textRevisions?.contains(where: { $0.id == saved.operation }) == true
+    }) {
+      _ = enqueueEditorWrite(nil, slot: slot, retiring: [], immediate: true)
+      return nil
+    }
+    return saved
+  }
+  @discardableResult func checkpointEditorDraft(_ draft: RecordEditDraft?, in slot: RecordEditDraft.Slot,
+    editor: UUID, sessionID: UUID, retiring: [ChatMediaDraft] = [], immediate: Bool = false) -> Task<Bool, Never>? {
+    guard generation == sessionID, hasCurrentConversationOwner(slot.owner),
+      openEditors[slot.key] == editor, draft?.validates(slot) != false else { return nil }
+    return enqueueEditorWrite(draft, slot: slot, retiring: retiring, immediate: immediate)
   }
   var writingSessionID: UUID { generation }
   private var currentWritingDraft: RecordWritingDraft? {

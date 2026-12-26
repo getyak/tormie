@@ -192,6 +192,78 @@ extension WorkspaceDisk {
       check(!deleted.needsSessionRenewal && deleted.session == nil && vault.saved == nil && deleted.pending.isEmpty,
         "An interrupted deletion retires the credential without promising recovery")
     }
+    do {
+      let folder = root.appendingPathComponent("interrupted-editor")
+      let fileRoot = root.appendingPathComponent("interrupted-editor-originals")
+      let disk = WorkspaceDisk(cache: WorkspaceCache(root: folder))
+      let files = ChatMediaStore(root: fileRoot)
+      var snapshot = CachedWorkspace(identity: identity)
+      let card = ServiceRecord(id: "Sensitive-Case-9", text: "Synthetic saved copy", kind: "text",
+        capturedAt: "2026-11-01T00:00:00Z", version: 1)
+      snapshot.records = [card]
+      try await disk.save(snapshot, revision: 0)
+      let app = WorkspaceStore(cache: disk, chatFiles: files)
+      app.serverAddress = origin.absoluteString
+      try await app.activate(ServiceSession(user: owner, accessToken: "synthetic-401"))
+      let openSession = app.writingSessionID, editor = UUID()
+      let slot = RecordEditDraft.Slot(owner: identity, recordID: card.id, field: .body)
+      let empty = try await app.openEditorDraft(in: slot, editor: editor, sessionID: openSession)
+      check(empty == nil, "Q-05 editing an existing note starts without an invented draft")
+      let input = root.appendingPathComponent("synthetic-draft.png")
+      let bytes = Data([0x89, 0x50, 0x4e, 0x47, 0x0d])
+      try bytes.write(to: input)
+      let media = try await app.stageEditAttachment(input, mime: "image/png", owner: identity, sessionID: openSession)
+      let latest = "  合成内容\n保留最后一个字🌉  "
+      let operation = UUID()
+      for text in ["Synthetic not final", "合成内容", latest] {
+        let next = RecordEditDraft(slot: slot, base: card, text: text, additions: [media], operation: operation)
+        app.checkpointEditorDraft(next, in: slot, editor: editor, sessionID: openSession)
+      }
+      do { _ = try await app.client!.records() } catch {}
+      check(app.session == nil && app.needsSessionRenewal, "Q-05 an in-editor 401 retires the visible session")
+      let other = ServiceUser(id: UUID(), email: owner.email)
+      try await app.activate(ServiceSession(user: other, accessToken: "synthetic-valid"))
+      let otherSlot = RecordEditDraft.Slot(owner: try WorkspaceIdentity(baseURL: origin, userID: other.id),
+        recordID: card.id, field: .body)
+      let hidden = try await app.openEditorDraft(in: otherSlot, editor: UUID(), sessionID: app.writingSessionID)
+      check(hidden == nil && app.pending.isEmpty && app.records.isEmpty, "Q-05 same email and note ID cannot cross accounts")
+      check(app.checkpointEditorDraft(nil, in: slot, editor: editor, sessionID: openSession) == nil,
+        "Q-05 a late dismiss or save cannot erase the old account's checkpoint")
+      let freshDisk = WorkspaceDisk(cache: WorkspaceCache(root: folder))
+      let freshFiles = ChatMediaStore(root: fileRoot)
+      let returned = WorkspaceStore(cache: freshDisk, chatFiles: freshFiles)
+      returned.serverAddress = origin.absoluteString
+      try await returned.activate(ServiceSession(user: owner, accessToken: "synthetic-valid"))
+      let newEditor = UUID(), newSession = returned.writingSessionID
+      let draft = try await returned.openEditorDraft(in: slot, editor: newEditor, sessionID: newSession)
+      check(draft?.text.utf8.elementsEqual(latest.utf8) == true && draft?.operation == operation &&
+        draft?.sameBasis(as: card) == true && draft?.additions == [media],
+        "Q-05 a cold return restores the final text and staged image without normalization")
+      check(try await freshFiles.bytes(media, owner: identity) == bytes, "Q-05 logout keeps the exact draft original")
+      check(returned.pending.isEmpty && returned.records.first?.text == card.text,
+        "Q-05 an interrupted editor never mutates the card or authorizes delivery")
+      var newer = card
+      newer.version += 1
+      newer.text = "Synthetic peer change"
+      check(draft?.sameBasis(as: newer) == false, "E-05 a peer edit requires comparison before applying a restored draft")
+      let differentLayer = RecordEditDraft.Slot(owner: identity, recordID: card.id, field: .transcript)
+      let differentCase = RecordEditDraft.Slot(owner: identity, recordID: card.id.lowercased(), field: .body)
+      check(try await freshDisk.editorDraft(differentLayer) == nil, "Q-05 transcript and note editors never share a draft")
+      check(try await freshDisk.editorDraft(differentCase) == nil, "Q-05 opaque IDs remain distinct on case-insensitive disks")
+      if let discard = returned.checkpointEditorDraft(nil, in: slot, editor: newEditor, sessionID: newSession,
+        retiring: [media], immediate: true) {
+        check(await discard.value, "Q-05 deliberate discard removes the owner's checkpoint")
+      } else { check(false, "Q-05 current editor can discard its own draft") }
+      check(try await freshDisk.editorDraft(slot) == nil, "Q-05 an explicitly discarded draft stays gone")
+      check((try? await freshFiles.bytes(media, owner: identity)) == nil, "Q-05 only unreferenced draft media is retired")
+      let final = RecordEditDraft(slot: slot, base: card, text: latest, operation: UUID())
+      try await freshDisk.writeEditorDraft(final, in: slot)
+      try await freshDisk.erase(identity: identity)
+      do { try await freshDisk.writeEditorDraft(final, in: slot); check(false, "Q-05 an erased workspace cannot accept a late checkpoint") }
+      catch is CancellationError {}
+      let reopened = WorkspaceDisk(cache: WorkspaceCache(root: folder))
+      check(try await reopened.editorDraft(slot) == nil, "Q-05 erasing a workspace also removes its unsubmitted drafts")
+    }
     let (old, _) = try await workspace("synthetic-late-401")
     let oldClient = old.client!
     let pending = Task { try? await oldClient.records() }

@@ -1543,6 +1543,12 @@ struct LiveAssetView: View {
 struct LiveRecordEditor: View {
   @Bindable var store: WorkspaceStore
   let record: ServiceRecord
+  @State private var editorID = UUID()
+  @State private var ready = false
+  @State private var closing = false
+  @State private var recovered = false
+  @State private var readFailed = false
+  @State private var checkpointFailed = false
   @State private var owner: WorkspaceIdentity?
   @State private var editorSession: UUID
   @State private var base: ServiceRecord
@@ -1582,6 +1588,9 @@ struct LiveRecordEditor: View {
   private var changed: Bool { !draft.utf8.elementsEqual(base.text.utf8) || !removedPhotos.isEmpty || !addedMedia.isEmpty }
   private var isCurrent: Bool { owner != nil && store.identity == owner && store.writingSessionID == editorSession }
   private var attachments: [ServiceAsset] { (base.assets ?? []).filter { !removedPhotos.contains($0.id) } }
+  private var slot: RecordEditDraft.Slot? {
+    owner.map { RecordEditDraft.Slot(owner: $0, recordID: record.id, field: .body) }
+  }
   private var photos: [ServiceAsset] { attachments.filter(\.isImage) }
   private var canAppend: Bool {
     isCurrent && store.canQueueAttachmentEdits && store.noteEditComparison(base)?.unavailable != true
@@ -1628,7 +1637,6 @@ struct LiveRecordEditor: View {
           }.overlay(alignment: .topTrailing) {
             RecordAttachmentRemove(label: language.text(.iosRemoveNamed).replacingOccurrences(of: "{name}", with: media.filename)) {
               addedMedia.removeAll { $0.id == media.id }
-              Task { await store.releaseEditAttachments([media], owner: owner) }
             }.disabled(saving || importing)
           }
         }
@@ -1638,13 +1646,17 @@ struct LiveRecordEditor: View {
   }
 
   private func writingContent(height: CGFloat) -> some View {
-    MarkdownEditor(text: $draft, focused: $focused, control: editorControl, tagTint: liveVoiceTint,
+    MarkdownEditor(text: Binding(get: { draft }, set: { next in
+      guard ready, isCurrent, !closing, !saving, !draft.utf8.elementsEqual(next.utf8) else { return }
+      draft = next
+      checkpoint()
+    }), focused: $focused, control: editorControl, tagTint: liveVoiceTint,
       tagCatalog: tagCatalog,
       accessibilityName: language.text(.iosEditOriginalRecord), accessibilityID: "record-edit-draft")
       .padding(.horizontal, 4)
       .frame(height: max(88, height - 16))
       .padding(.horizontal, 20).padding(.vertical, 8)
-      .disabled(saving || loadingLatest)
+      .disabled(!ready || closing || saving || loadingLatest)
   }
 
   private func prepareAttachments(_ load: @escaping @MainActor () async -> Int) {
@@ -1658,13 +1670,54 @@ struct LiveRecordEditor: View {
     }
   }
 
+  private func restoreEditor() async {
+    guard let slot, isCurrent, !ready else { return }
+    do {
+      let saved = try await store.openEditorDraft(in: slot, editor: editorID, sessionID: editorSession)
+      guard isCurrent, !Task.isCancelled, !closing else { return }
+      if let saved {
+        let current = store.recordForEditing(record)
+        base = saved.base
+        draft = saved.text
+        removedPhotos = saved.removedImages
+        addedMedia = saved.additions
+        requestID = saved.operation
+        recovered = true
+        if !saved.sameBasis(as: current), !store.pendingTextEditNeedsComparison(current) {
+          latest = current
+          comparing = true
+        }
+      }
+      ready = true
+    } catch is CancellationError { return }
+    catch { if isCurrent { readFailed = true } }
+  }
+
+  private func checkpoint(retiring: [ChatMediaDraft] = [], immediate: Bool = false) {
+    guard ready, !closing, !saving, isCurrent, let slot else { return }
+    requestID = UUID()
+    let value = changed ? RecordEditDraft(slot: slot, base: base, text: draft, removedImages: removedPhotos,
+      additions: addedMedia, operation: requestID) : nil
+    guard let write = store.checkpointEditorDraft(value, in: slot, editor: editorID, sessionID: editorSession,
+      retiring: retiring, immediate: immediate) else { return }
+    let ticket = requestID
+    Task {
+      let success = await write.value
+      if isCurrent, !closing, ticket == requestID, !write.isCancelled { checkpointFailed = !success }
+    }
+  }
+
   private func closeEditor() {
     importTask?.cancel()
-    if let owner, !addedMedia.isEmpty {
-      let media = addedMedia
-      Task { await store.releaseEditAttachments(media, owner: owner) }
+    guard !closing else { return }
+    guard isCurrent, ready, let slot else { dismiss(); return }
+    closing = true
+    guard let clearing = store.checkpointEditorDraft(nil, in: slot, editor: editorID, sessionID: editorSession,
+      retiring: addedMedia, immediate: true) else { dismiss(); return }
+    Task {
+      if await clearing.value || !isCurrent { dismiss() }
+      else { closing = false; checkpointFailed = true }
     }
-    dismiss()
   }
 
   private func addAttachment(_ url: URL) async throws {
@@ -1738,6 +1791,15 @@ struct LiveRecordEditor: View {
   private var editStatus: some View {
     let conflict = store.pendingTextEditNeedsComparison(base)
     return VStack(alignment: .leading, spacing: 4) {
+      if readFailed || checkpointFailed {
+        Text(language.text(readFailed ? .iosEditRecoveryFailed : .iosEditCheckpointFailed))
+          .font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("record-checkpoint-error")
+      } else if recovered && changed {
+        Label(language.text(.iosEditRecovered), systemImage: "clock.arrow.circlepath")
+          .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("record-edit-recovered")
+      }
       if let failure {
         Text(language.workspaceMessageText(failure)).font(.footnote).foregroundStyle(.red)
           .fixedSize(horizontal: false, vertical: true)
@@ -1812,7 +1874,7 @@ struct LiveRecordEditor: View {
         Text(proposal).textSelection(.enabled).accessibilityIdentifier("record-review-proposal")
         Button(language.text(.iosEditCombinedDraft)) {
           draft = proposal
-          requestID = UUID()
+          checkpoint()
           failure = nil; comparing = false; focused = true
         }.frame(minHeight: 44).accessibilityIdentifier("record-review-merge")
       }.frame(maxWidth: .infinity, alignment: .leading)
@@ -1885,17 +1947,17 @@ struct LiveRecordEditor: View {
             Text(language.text(.notesOnThisDevice)).font(.caption).foregroundStyle(.secondary).padding(.leading, 8)
               .accessibilityHint(language.text(.iosMoreAttachmentsAfterSync))
           }
-        }.disabled(saving || importing)
+        }.disabled(!ready || closing || saving || importing)
       }
       .navigationTitle(language.text(.iosCardEditRecord)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
             Button(language.text(.iosCancel)) { if changed || importing { confirmDiscard = true } else { closeEditor() } }
-              .disabled(saving)
+              .disabled(saving || closing)
           }
           ToolbarItem(placement: .confirmationAction) {
             Button {
-              guard !saving, !importing, !loadingLatest, isCurrent else { return }
+              guard ready, !closing, !saving, !importing, !loadingLatest, isCurrent else { return }
               guard let final = editorControl.finishInput(fallback: draft) else {
                 failure = language.text(.iosChangesNotSaved)
                 return
@@ -1914,7 +1976,8 @@ struct LiveRecordEditor: View {
               }
             } label: {
               if saving { ProgressView().tint(Color(.systemBackground)) } else { Text(language.text(.iosSave)).inverseFilledLabel() }
-            }.disabled(!isCurrent || saving || importing || loadingLatest || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty || !addedMedia.isEmpty))
+            }.disabled(!ready || closing || !isCurrent || saving || importing || loadingLatest || !changed ||
+              !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty || !addedMedia.isEmpty))
               .buttonStyle(.borderedProminent).tint(liveGreen)
               .accessibilityIdentifier("record-edit-save")
           }
@@ -1959,13 +2022,20 @@ struct LiveRecordEditor: View {
           else { return }
           base = next; draft = next.text
         }
-        .onChange(of: Data(draft.utf8)) { requestID = UUID() }
-        .onChange(of: removedPhotos) { requestID = UUID() }
-        .onChange(of: addedMedia) { requestID = UUID() }
-        .onChange(of: base.version) { requestID = UUID() }
-        .onChange(of: store.connectionOwnerEpoch) { closeEditor() }
-        .interactiveDismissDisabled(changed || saving || importing)
+        .onChange(of: removedPhotos) { checkpoint(immediate: true) }
+        .onChange(of: addedMedia) { old, new in
+          let kept = Set(new.map(\.id))
+          checkpoint(retiring: old.filter { !kept.contains($0.id) }, immediate: true)
+        }
+        .onChange(of: base.version) { checkpoint() }
+        .onChange(of: store.connectionOwnerEpoch) {
+          importTask?.cancel()
+          dismiss()
+        }
+        .interactiveDismissDisabled(changed || closing || saving || importing)
         .task {
+          await restoreEditor()
+          guard ready, isCurrent, !comparing, !closing, !Task.isCancelled else { return }
           tagCatalog = store.writingTagCatalog
           if store.pendingTextEditNeedsComparison(base) {
             showComparison()

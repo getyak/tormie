@@ -266,6 +266,49 @@ struct NoteEditComparison: Equatable, Sendable {
     return String(decoding: result, as: UTF8.self)
   }
 }
+// A checkpoint is deliberately separate from the outbox. Recovering text
+// after losing a session must never authorize a PATCH or a new capture.
+struct RecordEditDraft: Codable, Sendable {
+  enum Field: String, Codable, Sendable { case body, transcript }
+  struct Slot: Codable, Equatable, Sendable {
+    let owner: WorkspaceIdentity
+    let recordID: String
+    let field: Field
+    var filename: String {
+      SHA256.hash(data: Data(recordID.utf8)).map { String(format: "%02x", $0) }.joined()
+        + "." + field.rawValue + ".json"
+    }
+    var key: String { owner.storageKey + "/" + filename }
+  }
+  let slot: Slot
+  let base: ServiceRecord
+  let text: String
+  var removedImages: Set<String> = []
+  var additions: [ChatMediaDraft] = []
+  let operation: UUID
+
+  func validates(_ target: Slot) -> Bool {
+    guard slot == target, base.id.utf8.elementsEqual(target.recordID.utf8),
+      slot.recordID.utf8.elementsEqual(base.id.utf8), !base.id.isEmpty,
+      Set(additions.map(\.id)).count == additions.count,
+      additions.allSatisfy({ $0.owner == target.owner && $0.asset == nil }),
+      removedImages.isSubset(of: Set((base.assets ?? []).filter(\.isImage).map(\.id))) else { return false }
+    return slot.field == .body || (removedImages.isEmpty && additions.isEmpty && base.editableTranscript != nil)
+  }
+
+  func sameBasis(as latest: ServiceRecord) -> Bool {
+    guard latest.id == base.id, latest.kind == base.kind, latest.version == base.version,
+      (base.assets ?? []).map(\.id) == (latest.assets ?? []).map(\.id) else { return false }
+    switch slot.field {
+    case .body: return base.text.utf8.elementsEqual(latest.text.utf8)
+    case .transcript:
+      guard let words = base.editableTranscript, let current = latest.editableTranscript else { return false }
+      return base.meta?.transcript?.originalAssetID == latest.meta?.transcript?.originalAssetID &&
+        words.utf8.elementsEqual(current.utf8)
+    }
+  }
+}
+
 struct QueuedCaptureRevision: Codable, Equatable, Sendable {
   let id: UUID
   let text: String
@@ -706,6 +749,33 @@ struct WorkspaceCache: Sendable {
   func writingURL(_ owner: WorkspaceIdentity) -> URL {
     root.appendingPathComponent(owner.storageKey + ".writing")
   }
+  func editorDirectory(_ owner: WorkspaceIdentity) -> URL {
+    root.appendingPathComponent(owner.storageKey + ".record-edits", isDirectory: true)
+  }
+  func editorDraft(_ slot: RecordEditDraft.Slot) throws -> RecordEditDraft? {
+    let url = editorDirectory(slot.owner).appendingPathComponent(slot.filename)
+    guard let data = try readIfPresent(url) else { return nil }
+    let draft = try JSONDecoder().decode(RecordEditDraft.self, from: data)
+    guard draft.validates(slot) else { throw WorkspaceError.storage }
+    return draft
+  }
+  func writeEditorDraft(_ draft: RecordEditDraft?, in slot: RecordEditDraft.Slot) throws {
+    var folder = editorDirectory(slot.owner)
+    let url = folder.appendingPathComponent(slot.filename)
+    guard let draft else {
+      do { try FileManager.default.removeItem(at: url) } catch CocoaError.fileNoSuchFile {}
+      return
+    }
+    guard draft.validates(slot) else { throw WorkspaceError.storage }
+    if !FileManager.default.fileExists(atPath: folder.path) {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+        attributes: [.posixPermissions: 0o700])
+    }
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try folder.setResourceValues(values)
+    try writeProtected(JSONEncoder().encode(draft), to: url)
+  }
   func saveWriting(_ draft: RecordWritingDraft?, owner: WorkspaceIdentity, epoch: UUID) throws {
     let checkpoint = WritingCheckpoint(owner: owner, epoch: epoch, draft: draft)
     try writeProtected(JSONEncoder().encode(checkpoint), to: writingURL(owner))
@@ -1102,13 +1172,22 @@ actor WorkspaceDisk {
     erased.insert(key)
     commits[key] = nil
     var failed = false
-    for file in [cache.root.appendingPathComponent(key + ".json"), cache.writingURL(identity)] {
+    for file in [cache.root.appendingPathComponent(key + ".json"), cache.writingURL(identity), cache.editorDirectory(identity)] {
       do { try FileManager.default.removeItem(at: file) }
       catch CocoaError.fileNoSuchFile { }
       catch { failed = true }
     }
     try cache.eraseMessageOnly(identity)
     if failed { throw WorkspaceError.storage }
+  }
+  func editorDraft(_ slot: RecordEditDraft.Slot) throws -> RecordEditDraft? {
+    guard !erased.contains(slot.owner.storageKey) else { return nil }
+    return try cache.editorDraft(slot)
+  }
+  func writeEditorDraft(_ draft: RecordEditDraft?, in slot: RecordEditDraft.Slot) throws {
+    try Task.checkCancellation()
+    guard !erased.contains(slot.owner.storageKey) else { throw CancellationError() }
+    try cache.writeEditorDraft(draft, in: slot)
   }
   func load(identity: WorkspaceIdentity) throws -> CachedWorkspace? {
     let key = identity.storageKey
