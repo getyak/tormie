@@ -853,8 +853,19 @@ extension WorkspaceDisk {
       check(review?.base == baseWords && review?.local == phoneWords && review?.canCopyText == true,
         "C-01 retain both the base and exact phone draft for review")
       if scenario == "compare" {
+        var beforeUndo = latest, afterUndo = latest
+        beforeUndo.updatedAt = "2026-11-06T00:01:00.000Z"
+        afterUndo.updatedAt = "2026-11-06T00:02:00.000Z"
+        store.state?.records = [afterUndo]
+        check(store.newerNoteForComparison(than: beforeUndo) == afterUndo &&
+          store.newerNoteForComparison(than: afterUndo) == nil,
+          "C-06 Undo can invalidate a comparison without creating a different version number")
+        check(!(await store.rebasePendingText(local, after: beforeUndo, text: combined, sessionID: store.writingSessionID)),
+          "C-06 a restored original needs another explicit review before the draft can sync")
         let newer = try await peer.edit(latest, text: webWords + "another change").record
         store.state?.records = [newer]
+        check(store.newerNoteForComparison(than: latest) == newer &&
+          store.newerNoteForComparison(than: newer) == nil, "C-06 show the newer note instead of a stale save action")
         check(!(await store.rebasePendingText(local, after: latest, text: combined, sessionID: store.writingSessionID)),
           "C-06 the visible comparison is stale after a later remote update")
         check(store.pendingTextEditNeedsComparison(local) && store.pending.first?.localRecord.text == phoneWords,

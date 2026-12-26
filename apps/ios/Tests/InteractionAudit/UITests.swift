@@ -2838,10 +2838,14 @@ import XCTest
     try await reviewOfflineEdits(viaSync: true)
   }
 
-  private func reviewOfflineEdits(viaSync: Bool) async throws {
+  func testAnotherEditDuringComparisonRequiresReviewingTheNewVersion() async throws {
+    try await reviewOfflineEdits(viaSync: false, anotherEdit: true)
+  }
+
+  private func reviewOfflineEdits(viaSync: Bool, anotherEdit: Bool = false) async throws {
     let id = UUID().uuidString.lowercased()
     control("edit-probe", ["id": id, "action": "compare"])
-    launch(reduced: true, requireFirstFixture: false)
+    launch(reduced: !anotherEdit, large: anotherEdit, dark: anotherEdit, requireFirstFixture: false)
     let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
     let pending = app.descendants(matching: .any)["pending-record-" + id].firstMatch
     XCTAssertTrue(card.waitForExistence(timeout: 10))
@@ -2879,6 +2883,13 @@ import XCTest
     XCTAssertEqual(app.staticTexts["record-review-local"].firstMatch.label, "SYNTHETIC B")
     XCTAssertFalse(app.buttons["record-review-merge"].exists)
     XCTAssertTrue(app.buttons["record-review-copy"].exists)
+    let saveVersion = app.buttons["record-review-confirm"]
+    let saveCopy = app.buttons["record-review-copy"]
+    XCTAssertGreaterThanOrEqual(saveVersion.frame.height, 44)
+    XCTAssertGreaterThanOrEqual(saveCopy.frame.height, 44)
+    XCTAssertFalse(saveVersion.frame.intersects(saveCopy.frame))
+    XCTAssertEqual(saveVersion.label, "Save as next version")
+    XCTAssertEqual(saveCopy.label, "Save as a separate note")
     let disclosure = app.buttons["record-review-show-base"].firstMatch
     XCTAssertGreaterThanOrEqual(disclosure.frame.height, 44)
     disclosure.tap()
@@ -2890,13 +2901,30 @@ import XCTest
     disclosure.tap()
     XCTAssertTrue(baseline.waitForNonExistence(timeout: 3))
     XCTAssertEqual(disclosure.value as? String, "Collapsed")
-    app.buttons["record-review-confirm"].tap()
+    if anotherEdit {
+      control("edit-probe", ["id": id, "action": "later-peer"])
+      let update = app.buttons["record-review-newer"]
+      XCTAssertTrue(update.waitForExistence(timeout: 30))
+      XCTAssertFalse(saveVersion.exists)
+      XCTAssertEqual(remote.label, "SYNTHETIC C")
+      XCTAssertEqual(app.staticTexts["record-review-local"].firstMatch.label, "SYNTHETIC B")
+      snapshot("conflict-arrived")
+      update.tap()
+      waitLabel(remote, "SYNTHETIC D")
+      XCTAssertTrue(saveVersion.waitForExistence(timeout: 5))
+      XCTAssertFalse(update.exists)
+      XCTAssertEqual(app.staticTexts["record-review-local"].firstMatch.label, "SYNTHETIC B")
+      snapshot("conflict-renewed")
+    }
+    saveVersion.tap()
     XCTAssertTrue(card.waitForExistence(timeout: 15))
     XCTAssertFalse(pending.exists)
     let probe = URL(string: (config["origin"] as! String) + "/qa/edit-probe")!
     let (data, _) = try await URLSession.shared.data(from: probe)
     let after = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-    XCTAssertEqual(after["versions"] as? [String], ["SYNTHETIC A", "SYNTHETIC C", "SYNTHETIC B"])
+    let expected = anotherEdit ? ["SYNTHETIC A", "SYNTHETIC C", "SYNTHETIC D", "SYNTHETIC B"]
+      : ["SYNTHETIC A", "SYNTHETIC C", "SYNTHETIC B"]
+    XCTAssertEqual(after["versions"] as? [String], expected)
   }
 
   func testOfflineInterruptedComparisonRecoversUnsavedWordsAndPhoto() async throws {

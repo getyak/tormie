@@ -3108,6 +3108,9 @@ enum InterfaceMessage: CaseIterable {
   case iosEditsNotSaved
   case iosLatestVersion
   case iosSyncEditsAfter
+  case iosComparedVersion
+  case iosNewComparisonAvailable
+  case iosReviewInEditor
   case iosChangesNotSaved
   case iosUseDraftNextVersion
   case iosReviewLatestBeforeSaving
@@ -8861,16 +8864,19 @@ enum InterfaceMessage: CaseIterable {
     case .iosKeepEditing: return ["Keep editing","继续编辑","繼續編輯","編集を続ける"]
     case .iosEditsNotSaved: return ["Your edits to this record will not be saved.","你对这条记录的修改不会被保存。","你對這條記錄的修改不會被儲存。","この記録への変更は保存されません。"]
     case .iosLatestVersion: return ["Latest · version {version}","最新 · 版本 {version}","最新 · 版本 {version}","最新 · バージョン {version}"]
-    case .iosSyncEditsAfter: return ["Sync my edits after this version","在此版本后同步我的修改","在此版本後同步我的修改","このバージョンの後に変更を同期"]
+    case .iosSyncEditsAfter: return ["Save as next version","保存为下一版","儲存為下一版","次のバージョンとして保存"]
+    case .iosComparedVersion: return ["Version {version}","版本 {version}","版本 {version}","バージョン {version}"]
+    case .iosNewComparisonAvailable: return ["This note changed again. Your draft is still here.","笔记又有了更新，你的草稿仍保留在这里。","筆記又有了更新，你的草稿仍保留在這裡。","ノートが再び更新されました。下書きは残っています。"]
+    case .iosReviewInEditor: return ["You can still make changes before saving.","回到编辑页后，还可以修改再保存。","回到編輯頁後，還可以修改再儲存。","保存する前に、編集画面で変更できます。"]
     case .iosChangesNotSaved: return ["Your changes couldn’t be saved.","无法保存你的修改。","無法儲存你的修改。","変更を保存できませんでした。"]
-    case .iosUseDraftNextVersion: return ["Use my draft for the next version","用我的草稿作为下一版本","用我的草稿作為下一版本","下書きを次のバージョンに使用"]
-    case .iosReviewLatestBeforeSaving: return ["Review the latest version before saving. It will stay in your history.","保存前请先查看最新版本。它会保留在历史记录中。","儲存前請先檢視最新版本。它會保留在歷史記錄中。","保存する前に最新バージョンを確認してください。履歴に残ります。"]
+    case .iosUseDraftNextVersion: return ["Continue with my draft","继续编辑我的草稿","繼續編輯我的草稿","下書きの編集を続ける"]
+    case .iosReviewLatestBeforeSaving: return ["Earlier versions stay in this note’s history.","之前的版本会保留在笔记历史中。","先前的版本會保留在筆記歷史中。","以前のバージョンはノートの履歴に残ります。"]
     case .iosCompareVersions: return ["Compare versions","对比版本","比對版本","バージョンを比較"]
     case .iosReviewTwoVersions: return ["Review both versions","对照两份修改","比對兩份修改","両方の変更を確認"]
     case .iosBeforeEdits: return ["Before these edits","修改前的原文","修改前的原文","変更前の本文"]
     case .iosCombinedDraft: return ["Suggested draft","合并稿预览","合併稿預覽","統合案のプレビュー"]
     case .iosEditCombinedDraft: return ["Edit combined draft","编辑合并稿","編輯合併稿","統合案を編集"]
-    case .iosKeepTextAsCopy: return ["Save my draft as a new note","将本机稿另存为新笔记","將本機草稿另存為新筆記","この下書きを新しいノートに保存"]
+    case .iosKeepTextAsCopy: return ["Save as a separate note","另存为新笔记","另存為新筆記","別のノートとして保存"]
     case .iosRemoteOriginalMissing: return ["The original is unavailable. Your draft is still on this device.","原笔记已无法访问，草稿仍在本机。","原筆記已無法存取，草稿仍在本機。","元のノートにアクセスできません。下書きはこの端末に残っています。"]
     case .iosCheckForOriginal: return ["Check for the original","重新查找原笔记","重新尋找原筆記","元のノートを再確認"]
     case .iosKeepLatestWords: return ["Keep the latest text with my attachments","保留最新文字，应用我的附件修改","保留最新文字，套用我的附件變更","最新の本文を残して添付の変更を適用"]

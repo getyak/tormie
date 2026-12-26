@@ -360,6 +360,11 @@ const server = createServer(async (req, res) => {
       let body = ''; for await (const chunk of req) body += chunk;
       const {id, action, other} = JSON.parse(body);
       if (!/^[a-f0-9-]{36}$/.test(id)) { res.writeHead(400).end(); return; }
+      if (action === 'later-peer') {
+        if (editProbe?.id !== id || !editProbe.compare) { res.writeHead(409).end(); return; }
+        store.updateRecord(user.id, id, {expected_version:2, text:'SYNTHETIC D'}, randomUUID());
+        res.writeHead(200).end('{}'); return;
+      }
       if (action === 'peer') {
         if (editProbe?.id !== id || !editProbe.compare) { res.writeHead(409).end(); return; }
         store.updateRecord(user.id, id, {expected_version:1, text:'SYNTHETIC C'}, randomUUID());

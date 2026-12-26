@@ -5347,7 +5347,7 @@ private struct SavedVoiceTextKey: Hashable {
       guard !Task.isCancelled, epoch == connectionOwnerEpoch, hasCurrentConversationOwner(owner),
         barrier == state?.recordTrashSyncBarriers?[id], !recordTrashTombstones.contains(id)
         else { throw CancellationError() }
-      guard result.record.id.caseInsensitiveCompare(id) == .orderedSame, result.record.version > 0
+      guard result.record.id == id, result.record.version > 0
         else { throw WorkspaceError.invalidResponse }
       return result
     } catch let failure as ServiceRequestError where failure.recordReadUnavailable {
@@ -5551,6 +5551,15 @@ private struct SavedVoiceTextKey: Hashable {
     let visible = Set((record.assets ?? []).map(\.id))
     return revisions[first...].flatMap { $0.appendedMedia ?? [] }.filter { visible.contains($0.previewAsset.id) }
   }
+  func newerNoteForComparison(than compared: ServiceRecord) -> ServiceRecord? {
+    guard let owner = identity, hasCurrentConversationOwner(owner),
+      let current = currentSavedRecord(compared.id, owner: owner) else { return nil }
+    if current.version != compared.version { return current.version > compared.version ? current : nil }
+    // Undo can restore an original at the same version with a new timestamp.
+    guard let previous = compared.updatedAt.flatMap(RecordTimestamp.date),
+      let updated = current.updatedAt.flatMap(RecordTimestamp.date), updated > previous else { return nil }
+    return current
+  }
   func rebasePendingText(_ record: ServiceRecord, after compared: ServiceRecord, text: String,
     removingImages: Set<String> = [], addingMedia: [ChatMediaDraft] = [], omittingAdditions: Set<String> = [],
     sessionID: UUID, requestID: UUID = UUID()) async -> Bool {
@@ -5576,7 +5585,7 @@ private struct SavedVoiceTextKey: Hashable {
       }
       guard sessionID == generation, !Task.isCancelled else { return false }
     }
-    if let newer = records.first(where: { $0.id == record.id }), newer.version > compared.version {
+    if recordTrashTombstones.contains(record.id) || newerNoteForComparison(than: compared) != nil {
       error = "This note changed on another device. Compare the latest version before syncing your edits."
       return false
     }
