@@ -9,7 +9,14 @@ import Observation
   var starting = false
   private(set) var requestingMicrophonePermission = false
   var drafts: [AudioDraft] = []
-  var selectedID: UUID?
+  var selectedID: UUID? {
+    didSet {
+      if selectedID != oldValue {
+        duration = 0
+        measuredID = nil
+      }
+    }
+  }
   var error: String?
   var startedAt: Date?
   var liveTranscript = ""
@@ -19,6 +26,21 @@ import Observation
   private(set) var devicePreviewEnabled = DeviceCaptionPreview.enabled
   var visiblePreview: String { LiveCaptionWindow.continued(prefix: liveTranscript, stream: devicePreview.text) }
   var duration = 0.0
+  @ObservationIgnored private var measuredID: UUID?
+  // Elapsed wall time is only an estimate. Startup, an interruption and
+  // reopening a saved draft can all put it out of step with the player.
+  @discardableResult func readDuration(of draft: AudioDraft) async -> Bool {
+    guard !recording, identity == draft.identity, selectedID == draft.id, let url = savedURL else { return false }
+    if measuredID == draft.id { return true }
+    let seconds = await Task.detached(priority: .userInitiated) { () -> Double? in
+      guard let file = try? AVAudioFile(forReading: url), file.processingFormat.sampleRate > 0 else { return nil }
+      let length = Double(file.length) / file.processingFormat.sampleRate
+      return length.isFinite && length > 0 ? length : nil
+    }.value
+    guard !recording, identity == draft.identity, selectedID == draft.id, savedURL == url else { return false }
+    if let seconds { duration = seconds; measuredID = draft.id }
+    return true
+  }
   var speechNotice: String?
   var language: InterfaceLanguage = .english
   var liveCaptions = UserDefaults.standard.object(forKey: "tormie.voice.live-captions.doubao") as? Bool ?? true
@@ -89,7 +111,6 @@ import Observation
     guard !recording, drafts.contains(where: { $0.id == id }) else { return }
     selectedID = id
     liveTranscript = selected?.transcript ?? ""
-    duration = 0
     error = nil
   }
   func start(authorized: () -> Bool = { true }) async {
@@ -97,6 +118,7 @@ import Observation
     error = nil
     liveTranscript = ""; speechNotice = nil
     duration = 0
+    measuredID = nil
     guard let owner = identity else {
       error = language.text(.iosRecSignInRequired)
       return
