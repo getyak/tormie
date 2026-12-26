@@ -828,8 +828,16 @@ extension WorkspaceDisk {
         }
         check(!(await store.keepDraftAsSeparateNote(local, text: phoneWords, sessionID: UUID())),
           "C-01 a stale editor cannot copy another session's draft")
+        store.syncing = true
         check(await store.keepDraftAsSeparateNote(local, text: phoneWords, sessionID: store.writingSessionID),
           "C-01 C-03 a separate note owns the local text after durable confirmation")
+        if let copy = store.pending.first(where: { $0.id != UUID(uuidString: original.id) && $0.recoveryCopy == true }) {
+          let body = try JSONSerialization.jsonObject(with: peer.captureBody(copy)) as! [String: Any]
+          check(body["task_capture"] == nil && !copy.requestsCaptureFeedback,
+            "A-07 conflict recovery never enrolls words of unknown origin in automatic review")
+        } else { check(false, "A-07 a recovery copy has an explicit save-only origin") }
+        store.syncing = false
+        await store.flush()
         check(try await eventually { store.pending.isEmpty }, "C-03 an independent note syncs with a fresh ID")
         check(store.records.filter { $0.id != original.id && $0.text == phoneWords }.count == 1 &&
           store.records.allSatisfy { $0.id != original.id || $0.text != phoneWords },

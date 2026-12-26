@@ -407,13 +407,14 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   // The editor may have copied file contents into the body before the user
   // removed that attachment. This origin belongs to the words, not the file.
   var importedText: Bool? = nil
+  var recoveryCopy: Bool? = nil
   var hasImportedText: Bool {
     importedText == true || localMedia.map { ["txt", "md", "markdown"].contains($0.fileExtension) } == true
   }
   // Older Files drafts could inherit the global reply preference. A caption
   // or a picker flag on another photo is never consent to process an import.
   var requestsCaptureFeedback: Bool {
-    guard askFeedback == true, !hasImportedText, revisionMedia.isEmpty else { return false }
+    guard askFeedback == true, recoveryCopy != true, !hasImportedText, revisionMedia.isEmpty else { return false }
     guard localMedia != nil else {
       return (asset == nil && (kind == nil || kind == "text")) || (kind == "audio" && reviewVoiceNote == true)
     }

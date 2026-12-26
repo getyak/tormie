@@ -5439,7 +5439,8 @@ private struct SavedVoiceTextKey: Hashable {
     // including any correction typed while reviewing. Never copy a media
     // reference or create a processing request for the withdrawn note.
     var copy = QueuedCapture(text: revisions[first].text, createdAt: Self.timestamp(), kind: "text",
-      timezone: TimeZone.current.identifier, askFeedback: false, route: .records)
+      timezone: TimeZone.current.identifier, askFeedback: false, importedText: existing.hasImportedText ? true : nil,
+      recoveryCopy: true, route: .records)
     var remaining = revisions.dropFirst(first + 1).map { QueuedCaptureRevision(id: UUID(), text: $0.text) }
     if !text.utf8.elementsEqual(review.local.utf8) {
       remaining.append(QueuedCaptureRevision(id: UUID(), text: text))
