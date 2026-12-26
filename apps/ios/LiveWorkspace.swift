@@ -159,7 +159,7 @@ extension View {
 }
 
 struct WorkspaceStateView: View {
-  enum Kind { case empty, loading, error, notice }
+  enum Kind { case empty, loading, error, notice, paused }
   let kind: Kind
   let title: String
   var message: String? = nil
@@ -172,6 +172,7 @@ struct WorkspaceStateView: View {
     case .loading: "clock"
     case .error: "exclamationmark.circle"
     case .notice: "checkmark.circle"
+    case .paused: "pause.circle"
     }
   }
   @ViewBuilder private var indicator: some View {
@@ -363,6 +364,11 @@ struct AccountSignIn: View {
             WelcomeMoment()
             Spacer(minLength: 32)
             VStack(spacing: 13) {
+              if store.needsSessionRenewal {
+                WorkspaceStateView(kind: .paused, title: language.text(.iosSyncSignIn),
+                  message: language.text(.iosSyncSignInNote), compact: true)
+                  .accessibilityIdentifier("auth-resume-sync")
+              }
               if store.showsProductionWorkspaceNotice {
                 WorkspaceStateView(kind: .notice, title: language.text(.iosLiveFreshWorkspace),
                   message: language.text(.iosLiveFreshWorkspaceBody),

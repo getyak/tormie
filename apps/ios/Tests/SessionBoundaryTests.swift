@@ -97,6 +97,74 @@ extension WorkspaceDisk {
     struct Headers: Decodable, Sendable { var expectedUser: String? }
     let echo: Headers = try await bound.client!.request("records")
     check(echo.expectedUser == owner.id.uuidString.lowercased(), "Native requests bind the expected owner UUID")
+    do {
+      let signInKey = "tormie.session.requires-sign-in:" + identity.origin
+      defer {
+        for key in [signInKey, signInKey + ".expired"] { UserDefaults.standard.removeObject(forKey: key) }
+      }
+      let disk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("renewal")))
+      let files = ChatMediaStore(root: root.appendingPathComponent("renewal-files"))
+      func open(_ server: URL) -> WorkspaceStore {
+        let app = WorkspaceStore(cache: disk, chatFiles: files)
+        app.serverAddress = server.absoluteString
+        return app
+      }
+      var initial = CachedWorkspace(identity: identity)
+      let before = ServiceRecord(id: UUID().uuidString.lowercased(), text: "Synthetic owner note",
+        kind: "text", capturedAt: "2026-11-01T00:00:00Z", version: 1)
+      initial.records = [before]
+      try await disk.save(initial, revision: 0)
+      let expired = open(origin)
+      try await expired.activate(ServiceSession(user: owner, accessToken: "synthetic-queue-expired"))
+      expired.syncing = true // Keep both changes local until the first reconnect.
+      check(await expired.edit(record: before, text: "Synthetic owner edit"), "An offline owner edit is durable before reauthentication")
+      let input = root.appendingPathComponent("synthetic.m4a"), audioID = UUID()
+      let original = Data("Synthetic owner audio, preserved before session expiry.".utf8)
+      try original.write(to: input)
+      check(await expired.queueMediaCapture(input, owner: identity, mime: "audio/mp4", id: audioID,
+        createdAt: before.capturedAt, timezone: "UTC", transcribe: false),
+        "An offline recording is durable before reauthentication")
+      expired.syncing = false
+      await expired.flush()
+      check(expired.session == nil && expired.state == nil && expired.recordFeed.isEmpty && expired.needsSessionRenewal,
+        "A delivery 401 hides both cards and explains the pause")
+      let saved = try await disk.load(identity: identity)
+      let media = saved?.pending.items.first(where: { $0.id == audioID })?.localMedia
+      check(saved?.pending.items.count == 2 && media != nil, "Expired delivery retains both obligations")
+      if let media {
+        check(try await files.bytes(media, owner: identity) == original, "Reauthentication preserves every original byte")
+      }
+      let restored = open(origin)
+      await restored.configure()
+      check(restored.needsSessionRenewal && restored.session == nil && restored.pending.isEmpty,
+        "A cold launch remembers the sign-in hint without exposing a queue")
+      let alternate = URL(string: origin.absoluteString.replacingOccurrences(of: "127.0.0.1", with: "localhost"))!
+      restored.serverAddress = alternate.absoluteString
+      check(!restored.needsSessionRenewal, "The hint cannot follow a user to another server")
+      try await restored.activate(ServiceSession(user: owner, accessToken: "synthetic-queue-elsewhere"))
+      await restored.flush()
+      check(restored.pending.isEmpty && restored.records.isEmpty, "The same UUID on another server cannot claim originals")
+      let relaunch = open(origin)
+      let sameEmail = ServiceUser(id: UUID(), email: owner.email)
+      try await relaunch.activate(ServiceSession(user: sameEmail, accessToken: "synthetic-queue-peer"))
+      await relaunch.flush()
+      check(relaunch.pending.isEmpty && relaunch.records.isEmpty, "Matching email cannot claim another UUID's originals")
+      try await relaunch.activate(ServiceSession(user: owner, accessToken: "synthetic-queue-current"))
+      check(relaunch.pending.count == 2, "Only the original server and UUID recover both cards")
+      await relaunch.flush()
+      await relaunch.flush()
+      struct QueueCounts: Decodable, Sendable { let edits, uploads, creates, rejected, wrongOwner: Int }
+      let counts: QueueCounts = try await fixture.request("__test__/queue")
+      check(counts.rejected > 0 && counts.wrongOwner == 0 && counts.edits == 1 && counts.uploads == 1 && counts.creates == 1,
+        "The verified workspace sends exactly one edit, one original and one note, with no cross-account delivery")
+      check(relaunch.pending.isEmpty && relaunch.records.contains { $0.id == before.id && $0.text == "Synthetic owner edit" && $0.version == 2 }
+        && relaunch.records.contains { $0.id == audioID.uuidString.lowercased() && $0.kind == "audio" },
+        "Renewal converges to the corrected text and the original audio card")
+      await relaunch.logout(revoke: false)
+      let signedOut = open(origin)
+      await signedOut.configure()
+      check(!signedOut.needsSessionRenewal && signedOut.session == nil, "Voluntary sign-out does not warn of expiry")
+    }
     let (old, _) = try await workspace("synthetic-late-401")
     let oldClient = old.client!
     let pending = Task { try? await oldClient.records() }

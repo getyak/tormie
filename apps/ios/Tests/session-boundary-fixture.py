@@ -1,4 +1,5 @@
 """Synthetic identity-expiry responses; never opens a product workspace."""
+import hashlib
 import json
 import sys
 import threading
@@ -11,6 +12,9 @@ USER = "12345678-1234-4234-8234-123456789012"
 GATED_TOKENS = {"synthetic-slow-valid", "synthetic-service-restart", "synthetic-slow-drift", "synthetic-notes-startup"}
 GATES = {}
 GATES_LOCK = threading.Lock()
+QUEUE = {"edits": 0, "uploads": 0, "creates": 0, "rejected": 0, "wrong_owner": 0}
+QUEUE_ASSET_ID = "22af4552-e363-408d-91dc-9791165bb045"
+QUEUE_ORIGINAL = b"Synthetic owner audio, preserved before session expiry."
 
 
 class ProofGate:
@@ -43,6 +47,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         test_path = self.path.removeprefix("/api/v1")
+        if test_path == "/__test__/queue":
+            with GATES_LOCK:
+                return self.reply(200, QUEUE.copy())
         if test_path.startswith("/__test__/proof-gates/"):
             token = test_path.removeprefix("/__test__/proof-gates/")
             with GATES_LOCK:
@@ -92,9 +99,47 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"changes": [], "cursor": "0", "has_more": False})
         return self.reply(200, {})
 
+    def queue_write(self, path, body):
+        token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+        key = self.headers.get("Idempotency-Key")
+        with GATES_LOCK:
+            if token == "synthetic-queue-expired":
+                QUEUE["rejected"] += 1
+                return self.reply(401, {"error": {"code": "unauthorized", "message": "Sign in again."}})
+            if token != "synthetic-queue-current" or self.headers.get("X-Tormie-User-ID") != USER:
+                QUEUE["wrong_owner"] += 1
+                return self.reply(409, {})
+            if not key:
+                return self.reply(400, {})
+            asset = {"id": QUEUE_ASSET_ID, "mime_type": "audio/mp4", "filename": "synthetic.m4a",
+                     "sha256": hashlib.sha256(QUEUE_ORIGINAL).hexdigest(), "size_bytes": len(QUEUE_ORIGINAL)}
+            if path == "/assets":
+                if body != QUEUE_ORIGINAL or self.headers.get("X-Content-SHA256") != asset["sha256"]:
+                    return self.reply(422, {})
+                QUEUE["uploads"] += 1
+                return self.reply(200, {"asset": asset})
+            value = json.loads(body)
+            if path == "/records":
+                if [a["id"] for a in value.get("assets", [])] != [QUEUE_ASSET_ID]:
+                    return self.reply(422, {})
+                QUEUE["creates"] += 1
+                return self.reply(200, {"record": {**value, "version": 1}})
+            if value.get("expected_version") != 1 or value.get("text") != "Synthetic owner edit":
+                return self.reply(422, {})
+            QUEUE["edits"] += 1
+            return self.reply(200, {"record": {"id": path.split("/")[-1], "version": 2,
+                                              "kind": "text", "text": value["text"], "tags": [],
+                                              "captured_at": "2026-11-01T00:00:00Z", "assets": []}})
+
+    def do_PATCH(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        return self.queue_write(self.path.removeprefix("/api/v1"), body)
+
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         test_path = self.path.removeprefix("/api/v1")
+        if test_path in ("/assets", "/records"):
+            return self.queue_write(test_path, body)
         if test_path.startswith("/__test__/proof-gates/"):
             token = test_path.removeprefix("/__test__/proof-gates/")
             if token not in GATED_TOKENS:

@@ -129,6 +129,11 @@ private struct SavedVoiceTextKey: Hashable {
   private(set) var discoveringConfiguration = false
   var session: ServiceSession?
   private(set) var restoringSession = true
+  private var renewalKey: String?
+  var needsSessionRenewal: Bool {
+    guard session == nil, let url = URL(string: serverAddress) else { return false }
+    return renewalKey == offlineAccessKey(url)
+  }
   // The durable account snapshot is not a UI dependency. Publish only the
   // collection that actually changed; cursor and draft commits stay invisible
   // to both reading surfaces.
@@ -1289,6 +1294,11 @@ private struct SavedVoiceTextKey: Hashable {
     pending.filter { !committingCaptures.contains($0.id) }.count
       + pendingMessages.filter { !committingMessages.contains($0.id) }.count
   }
+  var hasLocalWork: Bool {
+    !pending.isEmpty || !pendingMessages.isEmpty || !captureDrafts.isEmpty ||
+      !unsentMessageDrafts.isEmpty || !pendingVoiceTranscriptions.isEmpty || !pendingVoiceFeedback.isEmpty ||
+      !recordDraft.isEmpty || recordAttachmentID != nil || !messageDraft.isEmpty || !chatMedia.isEmpty
+  }
   var client: ServiceClient? {
     guard activation == nil else { return nil }
     let snapshot = session, stamp = generation
@@ -1526,6 +1536,8 @@ private struct SavedVoiceTextKey: Hashable {
     let vault = sessionVault(url.absoluteString)
     var saved: ServiceSession?
     let requiresSignIn = UserDefaults.standard.bool(forKey: offlineAccessKey(url))
+    renewalKey = requiresSignIn && UserDefaults.standard.bool(forKey: offlineAccessKey(url) + ".expired")
+      ? offlineAccessKey(url) : nil
     do {
       // Explicit sign-out gates online restoration too, even if Keychain deletion failed.
       if !requiresSignIn { saved = try vault.read() }
@@ -1564,11 +1576,12 @@ private struct SavedVoiceTextKey: Hashable {
     } catch {
       guard generation == stamp else { return }
       if case WorkspaceError.notAuthenticated = error {
-        UserDefaults.standard.set(true, forKey: offlineAccessKey(url))
+        requireLogin(url, expired: true)
         try? vault.clear()
-        if session != nil { await logout(revoke: false) }
+        if session != nil { await endSession(revoke: false, expired: true) }
+      } else {
+        self.error = friendly(error)
       }
-      self.error = friendly(error)
       // A rejected session must not strand a fixed-service sign-in screen
       // without provider configuration. Load the public config after clearing
       // the stale credential so the sign-in options become available again.
@@ -1701,6 +1714,8 @@ private struct SavedVoiceTextKey: Hashable {
     recordAttachmentID = local.writingDraft?.attachmentID
     syncPaused = false
     session = next
+    renewalKey = nil
+    UserDefaults.standard.removeObject(forKey: offlineAccessKey(url) + ".expired")
     state = local
     conversationAgents += (local.agentChats ?? [:]).values.compactMap(\.agentIdentity).filter { $0.id != "tormie" }
     if let selected = local.selectedConversationAgentID, selected != "tormie", (local.sharedConversationID != nil || local.agentChats?[selected] != nil) {
@@ -1753,11 +1768,19 @@ private struct SavedVoiceTextKey: Hashable {
   private func offlineAccessKey(_ url: URL) -> String {
     "tormie.session.requires-sign-in:" + ((try? WorkspaceIdentity(baseURL: url, userID: UUID()).origin) ?? url.absoluteString)
   }
+  private func requireLogin(_ url: URL, expired: Bool) {
+    let key = offlineAccessKey(url)
+    UserDefaults.standard.set(true, forKey: key)
+    // A launch hint only. Never publish the previous identity, draft counts
+    // or any content before a new session has been verified.
+    renewalKey = expired ? key : nil
+    if expired { UserDefaults.standard.set(true, forKey: key + ".expired") }
+    else { UserDefaults.standard.removeObject(forKey: key + ".expired") }
+  }
   private func authenticationExpired(_ expected: ServiceSession, generation stamp: UUID) async {
     guard generation == stamp, session?.user.id == expected.user.id,
       session?.accessToken == expected.accessToken else { return }
-    await logout(revoke: false)
-    if session == nil { error = WorkspaceError.notAuthenticated.localizedDescription }
+    await endSession(revoke: false, expired: true)
     // A verified session's online proof can expire while its cached origin is
     // still usable offline. Reload public sign-in configuration so a fixed
     // service does not strand the entrance without providers after sign-out.
@@ -1784,6 +1807,9 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func logout(revoke: Bool = true) async {
+    await endSession(revoke: revoke, expired: false)
+  }
+  private func endSession(revoke: Bool, expired: Bool) async {
     let previewOwner = identity?.storageKey
     checkpointWritingDraft()
     onIdentityChange?(nil)
@@ -1791,7 +1817,7 @@ private struct SavedVoiceTextKey: Hashable {
     let service = client
     let stamp = retireWorkspace(openingAnotherSession: false)
     if let url = URL(string: serverAddress) {
-      UserDefaults.standard.set(true, forKey: offlineAccessKey(url))
+      requireLogin(url, expired: expired)
       // Hide the old workspace even if secure storage cannot confirm deletion.
       try? sessionVault(url.absoluteString).clear()
     }

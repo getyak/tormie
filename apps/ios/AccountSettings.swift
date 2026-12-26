@@ -76,9 +76,10 @@ struct AccountSettings: View {
         }
         Button(language.text(.iosCancel), role: .cancel) {}
       } message: {
-        Text(store.pending.isEmpty && store.pendingMessages.isEmpty
-          ? language.text(.iosSignOutNeedSignIn)
-          : language.text(.iosSignOutPendingSync))
+        Text(store.hasLocalWork || SystemCaptureBridge.shared.pendingCount > 0 ||
+          SystemCaptureBridge.shared.unreadableCount > 0 || SystemRecordingCoordinator.shared.isActive ||
+          SystemRecordingCoordinator.shared.result?.isSaved == false || !SystemRecordingCoordinator.shared.drafts.isEmpty
+          ? language.text(.iosSignOutPendingSync) : language.text(.iosSignOutNeedSignIn))
       }
   }
   private func savePassword() {
