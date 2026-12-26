@@ -297,6 +297,22 @@ struct WritingSpan: Equatable {
 /// Styling offsets refer to the unchanged UTF-16 source. No HTML round-trip,
 /// syntax normalization, remote image fetch or source replacement is involved.
 enum MarkdownWriting {
+  // UIKit positions are UTF-16 offsets. A previously valid caret can point
+  // inside a family emoji or a combining mark after the document reloads.
+  static func safeSelection(_ selection: NSRange, in text: NSString) -> NSRange {
+    let location = min(max(0, selection.location), text.length)
+    let length = min(max(0, selection.length), text.length - location)
+    func boundary(_ position: Int) -> Int {
+      guard position > 0, position < text.length else { return position }
+      return text.rangeOfComposedCharacterSequence(at: position).location
+    }
+    let start = boundary(location)
+    guard length > 0, start == location else { return NSRange(location: start, length: 0) }
+    // Shrink a partial selection instead of including an adjacent character.
+    let end = boundary(location + length)
+    return NSRange(location: start, length: max(0, end - start))
+  }
+
   static func spans(_ source: String) -> [WritingSpan] {
     // Ordinary prose does not need a regex pass.
     let markup = "#*>[_`~".utf8

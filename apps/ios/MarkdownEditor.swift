@@ -1,6 +1,37 @@
 import SwiftUI
 import UIKit
 
+// Keep toolbar edits and keyboard typing on the same document-local stack.
+// A replacement from another saved version cannot undo into the old body.
+private final class WritingTextView: UITextView {
+  private let history = UndoManager()
+  override var undoManager: UndoManager? { history }
+  private var viewport: CGSize = .zero
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let size = bounds.size
+    guard size != viewport, size.width > 0, size.height > 0 else { return }
+    let previous = viewport
+    viewport = size
+    guard previous != .zero, isFirstResponder, !isTracking, !isDecelerating,
+      markedTextRange == nil, selectedRange.length == 0 else { return }
+    // Wait for the new line breaks after rotation, split view or keyboard
+    // changes. Do not pull a reader back to the caret on ordinary scrolling.
+    Task { @MainActor [weak self] in
+      guard let self, self.window != nil, self.bounds.size == size, self.isFirstResponder,
+        !self.isTracking, !self.isDecelerating, self.markedTextRange == nil,
+        let cursor = self.selectedTextRange, cursor.isEmpty else { return }
+      let line = self.caretRect(for: cursor.end)
+      guard !line.isNull, !line.isInfinite, line.height > 0 else { return }
+      let visible = self.bounds.inset(by: self.adjustedContentInset)
+      if line.minY < visible.minY || line.maxY > visible.maxY {
+        self.scrollRectToVisible(line.insetBy(dx: -2, dy: -8), animated: false)
+      }
+    }
+  }
+}
+
 /// Typora-style single surface: inactive paragraphs are rendered; the caret's
 /// paragraph reveals its punctuation. The text itself is always exact Markdown.
 struct MarkdownEditor: UIViewRepresentable {
@@ -15,7 +46,7 @@ struct MarkdownEditor: UIViewRepresentable {
   var accessibilityID = "record-draft"
   func makeCoordinator() -> Coordinator { Coordinator(self) }
   func makeUIView(context: Context) -> UITextView {
-    let view = UITextView()
+    let view = WritingTextView()
     view.backgroundColor = .clear
     view.adjustsFontForContentSizeCategory = true
     view.keyboardDismissMode = .interactive
@@ -43,15 +74,23 @@ struct MarkdownEditor: UIViewRepresentable {
     view.accessibilityLabel = accessibilityName; view.accessibilityIdentifier = accessibilityID
     if view.markedTextRange == nil, !view.text.utf8.elementsEqual(text.utf8) {
       let selection = view.selectedRange
+      context.coordinator.pendingDecoration?.cancel()
       view.text = text
-      view.selectedRange = NSRange(location: min(selection.location, (text as NSString).length), length: 0)
+      view.undoManager?.removeAllActions()
+      view.selectedRange = MarkdownWriting.safeSelection(NSRange(location: selection.location, length: 0), in: text as NSString)
       context.coordinator.decorate(view)
+      Task { @MainActor [weak view, weak control] in
+        guard let view, control?.view === view else { return }
+        control?.refresh()
+      }
     } else if oldMode != sourceMode || sizeChanged || oldCatalog != tagCatalog { context.coordinator.decorate(view) }
     if focused, !view.isFirstResponder, view.window != nil { view.becomeFirstResponder() }
     else if !focused, view.isFirstResponder { view.resignFirstResponder() }
   }
   static func dismantleUIView(_ view: UITextView, coordinator: Coordinator) {
     coordinator.pendingDecoration?.cancel()
+    view.undoManager?.removeAllActions()
+    if coordinator.parent.control?.view === view { coordinator.parent.control?.view = nil }
     view.delegate = nil
   }
   final class Coordinator: NSObject, UITextViewDelegate {
@@ -260,8 +299,14 @@ struct MarkdownEditor: UIViewRepresentable {
     mutedCompletion = (view.text ?? "", target.location)
     refresh()
   }
-  func undo() { view?.undoManager?.undo(); refresh() }
-  func redo() { view?.undoManager?.redo(); refresh() }
+  func undo() {
+    guard let view, view.markedTextRange == nil else { return }
+    view.undoManager?.undo(); refresh()
+  }
+  func redo() {
+    guard let view, view.markedTextRange == nil else { return }
+    view.undoManager?.redo(); refresh()
+  }
   func wrap(_ prefix: String, _ suffix: String = "") {
     guard let view, view.markedTextRange == nil,
       let range = Range(view.selectedRange, in: view.text) else { return }
@@ -284,8 +329,7 @@ struct MarkdownEditor: UIViewRepresentable {
     refresh()
   }
   private static func clamped(_ selection: NSRange, in ns: NSString) -> NSRange {
-    let location = min(max(0, selection.location), ns.length)
-    return NSRange(location: location, length: min(max(0, selection.length), ns.length - location))
+    MarkdownWriting.safeSelection(selection, in: ns)
   }
   private static func lines(of ns: NSString, in block: NSRange) -> [(text: String, range: NSRange)] {
     var result: [(String, NSRange)] = []

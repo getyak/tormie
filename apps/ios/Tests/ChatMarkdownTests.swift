@@ -3,6 +3,20 @@ import Foundation
   static func main() throws {
     var checks = 0
     func check(_ value: Bool, _ label: String) { checks += 1; if !value { print("FAIL \(label)"); exit(1) } }
+    for cluster in ["👨‍👩‍👧‍👦", "e\u{301}", "👍🏽", "🇨🇳"] {
+      let source = ("前" + cluster + "後") as NSString
+      let extent = NSRange(location: 1, length: cluster.utf16.count)
+      for i in 2..<NSMaxRange(extent) {
+        let caret = MarkdownWriting.safeSelection(NSRange(location: i, length: 0), in: source)
+        check(caret == NSRange(location: 1, length: 0), "I-05 restored caret stays outside one composed character")
+      }
+      check(MarkdownWriting.safeSelection(extent, in: source) == extent,
+        "I-05 a complete emoji selection stays intact")
+      check(MarkdownWriting.safeSelection(NSRange(location: 0, length: 2), in: source) == NSRange(location: 0, length: 1),
+        "I-05 a partial selection cannot extend into the next character")
+      check(MarkdownWriting.safeSelection(NSRange(location: NSNotFound, length: Int.max), in: source)
+        == NSRange(location: source.length, length: 0), "I-05 an expired selection safely clamps to the end")
+    }
     let blocks = ChatMarkdown.parse("# A quiet thought\n\n**Bold** and *soft* 中文 🌿.\n\n- First\n- Second\n\n> A quote\n\n```swift\nlet x = 1\n```\n\n| A | B |\n| --- | --- |\n| c | d |")
     check(blocks.first?.heading == 1, "headings retain hierarchy")
     check(blocks.contains { $0.marker == "•" }, "list markers retained")
