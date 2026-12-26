@@ -94,6 +94,11 @@ struct SystemRecordingResult: Identifiable {
   @ObservationIgnored private var observers: [NSObjectProtocol] = []
   override init() {
     super.init()
+    for notification in [UIApplication.protectedDataDidBecomeAvailableNotification, UIApplication.didBecomeActiveNotification] {
+      observers.append(NotificationCenter.default.addObserver(forName: notification, object: nil, queue: .main) { [weak self] _ in
+        Task { @MainActor in await self?.resumeAfterUnlock() }
+      })
+    }
     observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] event in
       guard (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
       Task { @MainActor in guard let self else { return }; self.interrupt(self.language.text(.iosSysRecInterruptedAudio)) }
@@ -168,7 +173,7 @@ struct SystemRecordingResult: Identifiable {
       await publishActivity()
       // Once audio starts, closing the presenting task must not stop it.
       // Explicit finish, account changes and audio interruptions still do.
-      guard state.id == draft.id, try journal.currentContext() == expected else { throw SystemRecordingError.inactive }
+      guard state.id == draft.id, journal.generationIsActive(expected) else { throw SystemRecordingError.inactive }
       return draft.id
     } catch {
       if state.id == draft.id { interrupt(localizedError(error)) }
@@ -316,13 +321,15 @@ struct SystemRecordingResult: Identifiable {
   }
   func finish(id: UUID, forReview: Bool = false) async throws {
     if state.id == id, state.phase == .finishing { return }
-    guard let expected = context, let draft = activeDraft,
-      try SystemCaptureJournal.live().currentContext() == expected,
+    // Closing the microphone must not require opening a protected manifest.
+    guard let expected = context, let draft = activeDraft, draft.id == id, draft.account == expected.account,
       state.claimFinish(id: id, account: expected.account) else { throw SystemRecordingError.inactive }
     clock.pause(at: ProcessInfo.processInfo.systemUptime)
-    let preview = self.preview
-    let usedCloud = captionSource == .doubao
-    let allowsFileTranscription = !deviceOnlyTake
+    let accountAllows = captionStore?.shouldTranscribeNewVoice ??
+      SystemCaptureBridge.shared.canRequestTranscription(expected)
+    let request = SystemRecordingFinish(id: id, context: expected, forReview: forReview,
+      preview: preview, usedCloud: captionSource == .doubao, deviceOnly: deviceOnlyTake,
+      requested: WorkspaceStore.storedVoiceTranscriptionPreference, accountAllows: accountAllows)
     let stream = continuousStream && canStream && sink?.failed == false ? captionSession : nil
     let ownerStore = captionStore
     if stream != nil {
@@ -330,13 +337,48 @@ struct SystemRecordingResult: Identifiable {
       captionTask = nil; captionSession = nil
     }
     stopAudio()
-    defer { stream?.cancel() }
     CaptureMicrophoneGate.release(id)
+    try await finishStopped(request, draft: draft, stream: stream, ownerStore: ownerStore)
+  }
+
+  private func deferWhileLocked(_ request: SystemRecordingFinish) -> Bool {
+    guard !UIApplication.shared.isProtectedDataAvailable, context == request.context,
+      state.waitForUnlock(request) else { return false }
+    endActivity(phase: "draft")
+    return true
+  }
+
+  private func resumeAfterUnlock() async {
+    guard UIApplication.shared.isProtectedDataAvailable, state.waitingForUnlock != nil else { return }
+    let current = try? SystemCaptureJournal.live().currentContext()
+    guard let draft = activeDraft, draft.id == state.id, draft.account == state.account,
+      current == context, let request = state.takeAfterUnlock(current: current) else {
+      interrupt(language.text(.iosSysRecAccount), cancelFinish: true)
+      return
+    }
+    // The interrupted stream is gone. Reinspect the closed original and never
+    // substitute a partial preview for the missing final transcript.
+    try? await finishStopped(request, draft: draft, stream: nil, ownerStore: nil)
+  }
+
+  private func finishStopped(_ request: SystemRecordingFinish, draft: SystemRecordingDraft,
+    stream: LiveCaptionSession?, ownerStore: WorkspaceStore?) async throws {
+    defer { stream?.cancel() }
+    let id = request.id, expected = request.context
+    let forReview = request.forReview, preview = request.preview, usedCloud = request.usedCloud
+    let allowsFileTranscription = request.allowsFileTranscription
+    var request = request
     do {
+      if deferWhileLocked(request) { return }
+      if request.sealed != nil {
+        try await handoffStopped(&request, draft: draft)
+        return
+      }
       if let activity, let startedAt {
         await activity.update(ActivityContent(state: .init(phase: "saving", startedAt: startedAt,
           elapsed: clock.accumulated, destination: destination), staleDate: nil))
       }
+      if deferWhileLocked(request) { return }
       guard state.id == id, try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.inactive }
       // Review writes the measured duration and transcript together below.
       // The protected recording manifest already exists from before capture.
@@ -344,6 +386,7 @@ struct SystemRecordingResult: Identifiable {
       let original = storage.audioURL(draft)
       let admission = await FinishedVoiceRecording.inspect(original)
       let received = await stream?.finishTranscript()
+      if deferWhileLocked(request) { return }
       let final = ownerStore?.canUseLiveCaptions == true &&
         received?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? received : nil
       guard state.id == id, try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.inactive }
@@ -381,32 +424,49 @@ struct SystemRecordingResult: Identifiable {
         }
         return
       }
-      let text = final ?? localText
-      let transcript = text.map { ChatTranscript(text: $0, provider: final == nil ? FinishedVoiceRecording.transcriptProvider : "doubao") }
-      if let delivery {
-        guard await delivery.save(draft, original, duration, transcript, allowsFileTranscription && transcript == nil),
-          try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.failed }
-        try storage.markStaged(draft)
-      } else {
-        let transcribe = allowsFileTranscription && WorkspaceStore.storedVoiceTranscriptionPreference
-        let voice = SystemVoiceCapture(duration: duration, onDeviceText: text, transcribe: transcribe && text == nil, streamFinal: final != nil)
-        try storage.ready(draft, voice: voice)
-        try await stage(draft, context: expected, voice: voice)
-      }
-      if state.completeFinish(id: id, account: expected.account) {
-        result = SystemRecordingResult(draft: draft, duration: duration, destination: destination, transcript: text)
-        activeDraft = nil; context = nil; delivery = nil; error = nil
-        notice = destination == .notes ? language.text(.captureLocal) : language.text(.iosSysRecAttached)
-        endActivity(phase: "saved"); reloadDrafts()
-      }
-      NotificationCenter.default.post(name: .tormieSystemCapture, object: nil)
+      request.seal(duration: duration, text: final ?? localText, streamFinal: final != nil)
+      try await handoffStopped(&request, draft: draft)
     } catch {
+      // A second lock may interrupt either side of the durable handoff.
+      if deferWhileLocked(request) { return }
       if state.completeFinish(id: id, account: expected.account) {
         activeDraft = nil; context = nil; delivery = nil
         self.error = language.text(.iosSysRecKept)
         endActivity(phase: "draft"); reloadDrafts()
       }
       throw error
+    }
+  }
+  private func handoffStopped(_ request: inout SystemRecordingFinish, draft: SystemRecordingDraft) async throws {
+    let expected = request.context
+    guard state.id == request.id, context == expected, let voice = request.sealed,
+      try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.inactive }
+    if !request.handedOff {
+      if let delivery {
+        let transcript = voice.onDeviceText.map { ChatTranscript(text: $0, provider: voice.provider) }
+        guard await delivery.save(draft, storage.audioURL(draft), voice.duration, transcript, voice.transcribe)
+          else { throw SystemRecordingError.failed }
+      } else {
+        let current = SystemCaptureBridge.shared.canRequestTranscription(expected)
+        let approved = current ? voice : voice.withoutAutomaticTranscription
+        request.sealed = approved
+        try storage.ready(draft, voice: approved)
+        try await publish(draft, context: expected, voice: approved, recovering: true)
+      }
+      request.handedOff = true
+    }
+    // Once an outbox or chat draft owns the original, a retry can only finish
+    // marking this local draft. It cannot upload or attach the recording twice.
+    guard state.id == request.id, context == expected,
+      try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.inactive }
+    try storage.markStaged(draft)
+    if state.completeFinish(id: request.id, account: expected.account) {
+      result = SystemRecordingResult(draft: draft, duration: voice.duration,
+        destination: destination, transcript: voice.onDeviceText)
+      activeDraft = nil; context = nil; delivery = nil; error = nil
+      notice = destination == .notes ? language.text(.captureLocal) : language.text(.iosSysRecAttached)
+      endActivity(phase: "saved"); reloadDrafts()
+      NotificationCenter.default.post(name: .tormieSystemCapture, object: nil)
     }
   }
   func openDraft(_ draft: SystemRecordingDraft) {
@@ -496,6 +556,12 @@ struct SystemRecordingResult: Identifiable {
   }
   private func stage(_ draft: SystemRecordingDraft, context: SystemCaptureContext,
     voice: SystemVoiceCapture?, recovering: Bool = false) async throws {
+    try await publish(draft, context: context, voice: voice, recovering: recovering)
+    guard try SystemCaptureJournal.live().currentContext() == context else { throw SystemCaptureError.signIn }
+    try storage.markStaged(draft)
+  }
+  private func publish(_ draft: SystemRecordingDraft, context: SystemCaptureContext,
+    voice: SystemVoiceCapture?, recovering: Bool) async throws {
     guard draft.account == context.account else { throw SystemCaptureError.signIn }
     let journal = try SystemCaptureJournal.live(), url = storage.audioURL(draft)
     _ = try await Task.detached(priority: .userInitiated) {
@@ -503,10 +569,9 @@ struct SystemRecordingResult: Identifiable {
         files: [.init(url: url, filename: draft.id.uuidString.lowercased() + ".m4a", mime: "audio/mp4")],
         capturedAt: draft.createdAt, timezone: draft.timezone, voice: voice, recoveringVoice: recovering)
     }.value
-    guard try journal.currentContext() == context else { throw SystemCaptureError.signIn }
-    try storage.markStaged(draft)
   }
   func reloadDrafts() {
+    guard UIApplication.shared.isProtectedDataAvailable else { return }
     guard let current = try? SystemCaptureJournal.live().currentContext() else { drafts = []; unreadableDrafts = 0; return }
     do {
       let scan = try storage.inspect(account: current.account)
@@ -519,7 +584,7 @@ struct SystemRecordingResult: Identifiable {
     }
   }
   func accountWillChange() {
-    interrupt(nil)
+    interrupt(nil, cancelFinish: true)
     unreadableDrafts = 0
     drafts = []; result = nil; reviewDelivery = nil; reviewContext = nil; error = nil; notice = nil
   }
@@ -538,8 +603,8 @@ struct SystemRecordingResult: Identifiable {
       audioSessionActive = false
     }
   }
-  private func interrupt(_ message: String?) {
-    guard isActive else { return }
+  private func interrupt(_ message: String?, cancelFinish: Bool = false) {
+    guard isActive, state.phase != .finishing || cancelFinish else { return }
     let id = state.id, draft = activeDraft
     stopAudio()
     if let id { CaptureMicrophoneGate.release(id) }
