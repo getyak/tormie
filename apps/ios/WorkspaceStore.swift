@@ -1821,7 +1821,7 @@ private struct SavedVoiceTextKey: Hashable {
       case .failed: add(.speechFailed)
       case .noSpeech: add(.noSpeech)
       case .review: add(.speechReview)
-      case .compare, .unavailable, .blocked, .sending: break
+      case .compare, .unavailable, .blocked, .sending, .held: break
       }
     }
     for deletion in deferredDeletions {
