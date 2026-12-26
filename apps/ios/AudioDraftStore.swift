@@ -65,24 +65,38 @@ struct AudioDraftStore: Sendable {
     return folder(identity).appendingPathComponent(draft.id.uuidString.lowercased() + ".m4a")
   }
   func recoverable(identity: WorkspaceIdentity) throws -> [AudioDraft] {
+    try inspect(identity: identity).drafts
+  }
+  func inspect(identity: WorkspaceIdentity) throws -> (drafts: [AudioDraft], unreadable: Int) {
     let directory = folder(identity)
-    guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+    guard FileManager.default.fileExists(atPath: directory.path) else { return ([], 0) }
+    guard try directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+      throw AudioDraftError.invalidManifest
+    }
     var drafts: [AudioDraft] = []
+    var unreadable = 0
     for file in try FileManager.default.contentsOfDirectory(
       at: directory, includingPropertiesForKeys: nil) where file.pathExtension == "json"
     {
-      guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else {
-        throw AudioDraftError.invalidManifest
-      }
-      let draft = try load(identity: identity, id: id)
-      let audio = try audioURL(identity: identity, draft: draft)
-      let size = (try? audio.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-      if draft.linkedRecordID == nil, draft.phase != "canceled", size > 0 { drafts.append(draft) }
+      do {
+        let info = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true,
+          let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else {
+          throw AudioDraftError.invalidManifest
+        }
+        let draft = try load(identity: identity, id: id)
+        guard draft.linkedRecordID == nil, draft.phase != "canceled", draft.phase != "linked" else { continue }
+        let audio = try audioURL(identity: identity, draft: draft)
+        let fileInfo = try audio.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+        guard fileInfo.isRegularFile == true, fileInfo.isSymbolicLink != true,
+          (fileInfo.fileSize ?? 0) > 0 else { throw AudioDraftError.missingAudio }
+        drafts.append(draft)
+      } catch { unreadable += 1 }
     }
-    return drafts.sorted {
+    return (drafts.sorted {
       $0.createdAt > $1.createdAt
         || ($0.createdAt == $1.createdAt && $0.id.uuidString > $1.id.uuidString)
-    }
+    }, unreadable)
   }
   // Explicit cancellation hides only an uncommitted draft. Retain its original
   // bytes, just as we retain originals after a successful service save.

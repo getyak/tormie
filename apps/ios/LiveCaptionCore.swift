@@ -156,6 +156,12 @@ actor LiveCaptionSession {
 enum RecordingCaptionSource: String {
   case doubao, device, off
 
+  // System shortcuts can show a local preview by default while offline. That
+  // fallback is distinct from a user's explicit on-device-only selection.
+  func deviceOnly(explicitDevicePreference: Bool?) -> Bool {
+    self == .device && explicitDevicePreference == true
+  }
+
   static func initial(authorized: Bool, cloudPreference: Bool?, devicePreference: Bool?) -> Self {
     if authorized && cloudPreference != false { return .doubao }
     return devicePreference == true ? .device : .off

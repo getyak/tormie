@@ -1782,10 +1782,11 @@ struct LiveRecords: View {
       return LocalRecordActions(status: store.pendingStatus(capture, language), share: share, retry: retry,
         edit: store.canEditPendingRecord(capture) ? { onEdit(item.record) } : nil)
     }
+    let failed = systemCapture.failedID == id || systemCapture.damagedOriginals.contains(id)
     let status = systemCapture.deliveringID == id ? language.text(.iosSyncing) :
-      systemCapture.failedID == id ? language.text(.iosLiveSavedNeedsAttention) : language.text(.iosLiveSavedWaitingSync)
+      failed ? language.text(.iosLiveSavedNeedsAttention) : language.text(.iosLiveSavedWaitingSync)
     return LocalRecordActions(status: status, share: share,
-      retry: systemCapture.failedID == id ? { systemCapture.retryPending(immediately: true) } : nil)
+      retry: failed ? { systemCapture.retryPending(immediately: true) } : nil)
   }
 }
 

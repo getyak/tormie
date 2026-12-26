@@ -172,6 +172,16 @@ struct MarkdownEditor: UIViewRepresentable {
 @MainActor @Observable final class WritingEditorControl {
   enum Format: Hashable { case bold, italic, code, heading, list, quote }
   weak var view: UITextView?
+  /// UIKit may apply the last candidate or autocorrection while resigning.
+  /// Read the view after that step rather than a previous SwiftUI snapshot.
+  func finishInput(fallback: String) -> String? {
+    guard let view else { return fallback }
+    if view.markedTextRange != nil { view.unmarkText() }
+    guard view.markedTextRange == nil else { return nil }
+    if view.isFirstResponder && !view.resignFirstResponder() { return nil }
+    guard view.markedTextRange == nil else { return nil }
+    return view.text ?? fallback
+  }
   private(set) var canUndo = false
   private(set) var canRedo = false
   /// Markup already wrapping the caret or selection, so a control can show it and tap again to undo it.

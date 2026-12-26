@@ -32,8 +32,16 @@ import UIKit
     let composed = view.text!
     coordinator.textViewDidChange(view); coordinator.decorate(view)
     check(view.text == composed && view.markedTextRange != nil, "Live rendering leaves ongoing Chinese composition untouched")
-    view.unmarkText(); coordinator.textViewDidChange(view)
+    let saved = control.finishInput(fallback: "stale")
+    check(view.markedTextRange == nil && saved == composed, "I-01 Done commits a marked candidate before reading the note")
+    coordinator.textViewDidChange(view)
     check(draft.text == composed && view.text == composed, "Committing composed Chinese preserves the model and original")
+    check(WritingEditorControl().finishInput(fallback: composed) == composed, "A detached editor keeps its draft")
+    let final = composed + " 👨‍👩‍👧‍👦 cafe\u{301}　最後の一語"
+    view.text = final
+    let savedCorrection = control.finishInput(fallback: draft.text)
+    check(savedCorrection.map { Data($0.utf8) } == Data(final.utf8), "I-02 I-05 a late UIKit change keeps its exact final bytes")
+    view.text = composed; coordinator.textViewDidChange(view)
     view.selectedRange = NSRange(location: (view.text as NSString).length, length: 0)
     control.wrap("**", "**")
     let end = (view.text as NSString).length

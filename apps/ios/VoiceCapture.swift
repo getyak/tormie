@@ -72,7 +72,13 @@ import Observation
       return
     }
     do {
-      drafts = try storage.recoverable(identity: identity)
+      let scan = try storage.inspect(identity: identity)
+      drafts = scan.drafts
+      if scan.unreadable > 0 {
+        error = language.text(.iosRecordingRecoveryPartial)
+      } else if error == language.text(.iosRecordingRecoveryPartial) || error == language.text(.iosRecListFailed) {
+        error = nil
+      }
       if !drafts.contains(where: { $0.id == selectedID }) { selectedID = drafts.first?.id }
     } catch {
       self.error = language.text(.iosRecListFailed)

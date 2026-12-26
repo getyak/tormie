@@ -691,6 +691,9 @@ enum InterfaceMessage: CaseIterable {
   case iosRecSave
   case iosRecAdd
   case iosRecPreview
+  case iosRecPartial
+  case iosRecKeepText
+  case iosRecKeepTextHint
   case iosRecText
   case iosRecEdit
   case iosRecNote
@@ -700,6 +703,7 @@ enum InterfaceMessage: CaseIterable {
   case iosRecWrite
   case iosRecHide
   case iosRecFailed
+  case iosRecNoSpace
   case iosRecAfterSave
   case iosRecDeferred
   case iosRecPaused
@@ -4393,6 +4397,7 @@ enum InterfaceMessage: CaseIterable {
   case iosToolStatusDeclined
   case iosToolStatusFailed
   case iosToolStatusUncertain
+  case iosRecordingRecoveryPartial
   case iosRecListFailed
   case iosRecSignInRequired
   case iosRecAlreadyActive
@@ -6361,6 +6366,9 @@ enum InterfaceMessage: CaseIterable {
     case .iosRecSave: return ["Save to Notes","保存到笔记","儲存到筆記","ノートに保存"]
     case .iosRecAdd: return ["Add to Chat draft","添加到对话草稿","加入對話草稿","チャットの下書きに追加"]
     case .iosRecPreview: return ["Preview","预览","預覽","プレビュー"]
+    case .iosRecPartial: return ["Partial preview","临时字幕","暫時字幕","字幕プレビュー"]
+    case .iosRecKeepText: return ["Keep text","保留文字","保留文字","このまま使う"]
+    case .iosRecKeepTextHint: return ["Uses these words as your transcript. The preview may have gaps.","把当前文字作为转写稿保存。临时字幕可能有遗漏。","將目前的文字存為逐字稿。暫時字幕可能有遺漏。","この字幕を文字起こしとして保存します。抜けている箇所があるかもしれません。"]
     case .iosRecText: return ["Transcript","转写文本","轉錄文字","文字起こし"]
     case .iosRecEdit: return ["Edit","编辑","編輯","編集"]
     case .iosRecNote: return ["Voice note","语音笔记","語音筆記","音声ノート"]
@@ -6370,6 +6378,7 @@ enum InterfaceMessage: CaseIterable {
     case .iosRecWrite: return ["Add text…","写点什么…","寫點什麼…","テキストを追加…"]
     case .iosRecHide: return ["Hide keyboard","收起键盘","收起鍵盤","キーボードを閉じる"]
     case .iosRecFailed: return ["Couldn’t keep your changes. Try again.","未能保存修改，请重试。","未能儲存修改，請再試一次。","変更を保存できませんでした。もう一度お試しください。"]
+    case .iosRecNoSpace: return ["Not enough space to save changes. You can play or share the original. Free up space and try again.","空间不足，修改还没保存。原音可以回听或导出。腾出空间后请重试。","空間不足，修改尚未儲存。可以播放或匯出原始錄音。請騰出空間後再試。","空き容量が足りず変更を保存できません。元の録音は再生や共有ができます。空き容量を増やして、もう一度お試しください。"]
     case .iosRecAfterSave: return ["Transcribe with Doubao after saving","保存后用豆包转写完整录音","儲存後使用豆包轉錄完整錄音","保存後に Doubao で録音全体を文字起こし"]
     case .iosRecDeferred: return ["Transcribe when available","服务恢复后转写","服務恢復後轉錄","利用可能になったら文字起こし"]
     case .iosRecPaused: return ["Paused","已暂停","已暫停","一時停止中"]
@@ -10063,6 +10072,7 @@ enum InterfaceMessage: CaseIterable {
     case .iosToolStatusDeclined: return ["Declined · no tool was run","已拒绝 · 未运行工具","已拒絕 · 未執行工具","拒否済み · ツールは実行されませんでした"]
     case .iosToolStatusFailed: return ["Tool failed","工具运行失败","工具執行失敗","ツールが失敗しました"]
     case .iosToolStatusUncertain: return ["Outcome unconfirmed · check the external service before trying again","结果未确认 · 重试前请检查外部服务","結果未確認 · 重試前請檢查外部服務","結果未確認 · 再試行する前に外部サービスを確認してください"]
+    case .iosRecordingRecoveryPartial: return ["Some recording details couldn’t be read. Check recovered audio before saving.","部分录音信息无法读取。请先回听找回的原音，再决定是否保存。","部分錄音資訊無法讀取。請先聆聽找回的原音，再決定是否儲存。","一部の録音情報を読み込めません。復元した音声を再生してから保存してください。"]
     case .iosRecListFailed: return ["Saved recordings could not be listed. Their files remain on this device.","无法列出已保存的录音，文件仍保留在本机。","無法列出已儲存的錄音，檔案仍保留在本機。","保存済みの録音を一覧できませんでした。ファイルはこの端末に残っています。"]
     case .iosRecSignInRequired: return ["Sign in before recording so the original stays with your account.","请先登录再录音，这样原录音会跟随你的账号保存。","請先登入再錄音，這樣原錄音會跟隨你的帳號儲存。","録音する前にサインインすると、元の録音がアカウントに保存されます。"]
     case .iosRecAlreadyActive: return ["A recording is already active. Finish it before starting another.","已有录音正在进行，请先结束再开始新的录音。","已有錄音正在進行，請先結束再開始新的錄音。","録音が進行中です。終了してから新しく開始してください。"]

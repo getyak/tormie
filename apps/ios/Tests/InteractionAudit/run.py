@@ -216,6 +216,16 @@ def prepare(root, revision, phase, *, product04=False):
               }
             } else { focused = false; choosePhoto = true }
           }.disabled(!canAppend""", 1)
+        if name == 'SystemRecordingCore.swift':
+            # Fail only the selected synthetic recording's metadata write.
+            # No capacity, permissions or protection settings change on disk.
+            point = '    try writeManifest(JSONEncoder().encode(draft), destination ?? manifest(draft))'
+            if point in text:
+                text = text.replace(point, """    if ProcessInfo.processInfo.environment["TORMIE_QA_RECORDING_DRAFT"] == "1",
+       FileManager.default.fileExists(atPath: manifest(draft).deletingPathExtension().appendingPathExtension("qa-full").path) {
+      throw CocoaError(.fileWriteOutOfSpace)
+    }
+""" + point, 1)
         if name == 'SystemRecordingViews.swift':
             # Seed the real local journal without depending on the simulator microphone.
             text = text.replace('        recording.reloadDrafts()\n', """        if ProcessInfo.processInfo.environment["TORMIE_QA_RECORDING_DRAFT"] == "1", sessionID == nil,
@@ -518,7 +528,8 @@ def run(args):
         'testProduct23MainReferenceUsesGrantedTodayAndSpaceContext',
         'testProduct24ReviewsEditsAndSavesOneNote',
     }
-    if only and set(only) <= {'test54RecordingReviewEditsAndDiscardsTheLocalDraft', 'test55RecordingReviewFinishesWhileEditing'}:
+    if only and set(only) <= {'test54RecordingReviewEditsAndDiscardsTheLocalDraft', 'test55RecordingReviewFinishesWhileEditing',
+                              'test56RecordingPreviewRequiresAnExplicitChoice'}:
         focused_fixture = True
     # Every child is registered immediately, before the next operation can fail.
     # ExitStack keeps its log open until cleanup has reaped that exact process.
