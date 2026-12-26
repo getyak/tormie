@@ -1,35 +1,76 @@
 #!/usr/bin/env node
-import {mkdir,lstat,realpath,symlink,rename,rm} from 'node:fs/promises';
+import {chmod,copyFile,link as hardLink,lstat,mkdir,readlink,realpath,rename,rm,symlink} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
-import {resolve,join} from 'node:path';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
+import {join,resolve} from 'node:path';
 import {homedir} from 'node:os';
 import {randomUUID} from 'node:crypto';
-export async function installCli(directory=join(homedir(),'.local','bin')){
- const root=fileURLToPath(new URL('../',import.meta.url));
- const entries=[['tormie','packages/cli/index.mjs'],['tormie-mcp','packages/mcp/index.mjs']];
- await mkdir(directory,{recursive:true});
- // Preflight every target before creating any links.
+import {buildRustCli,verifyRustCli} from './build-rust-cli.mjs';
+
+const root=fileURLToPath(new URL('../',import.meta.url));
+
+export async function installCli(directory=join(homedir(),'.local','bin'),{binary}={}){
+ const source=await (binary ? verifyRustCli(binary) : buildRustCli());
+ const targetDirectory=join(directory,'.tormie');
+ const rust=join(targetDirectory,'tormie');
+ const entries=[['tormie','.tormie/tormie'],['tormie-mcp',join(root,'packages/mcp/index.mjs')]];
  const pending=[];
- for(const [name,source]of entries){
-  const target=join(directory,name),entry=resolve(root,source);
-  let exists;try{exists=await lstat(target);}catch(error){if(error.code!=='ENOENT')throw error;}
-  if(exists){if(exists.isSymbolicLink()&&await realpath(target).catch(()=>null)===await realpath(entry))continue;throw Error('An unrelated command already exists; choose another bin directory.');}
-  pending.push([entry,target]);
+ await mkdir(directory,{recursive:true});
+ for(const [name,link] of entries){
+  const target=join(directory,name);
+  const existing=await lstat(target).catch(error=>{if(error.code!=='ENOENT')throw error;});
+  if(existing){
+   if(!existing.isSymbolicLink())throw Error('An unrelated command already exists.');
+   const before=await readlink(target);
+   if(before===link||await realpath(target).catch(()=>null)===link)continue;
+   const knownSource=resolve(directory,before)===join(root,'packages/cli/index.mjs');
+   const knownApp=['/Applications/Tormie.app',join(homedir(),'Applications/Tormie.app')]
+     .some(app=>resolve(directory,before)===join(app,'Contents/MacOS/tormie'));
+   if(name!=='tormie'||!(knownSource||knownApp))throw Error('An unrelated command already exists.');
+   pending.push({target,link,before});
+  }else pending.push({target,link});
  }
- if(process.platform==='darwin'){
-  const target=resolve(root,'packages/cli/TormieCliVault'),temporary=target+'.'+randomUUID();
-  try{
-   await promisify(execFile)('/usr/bin/swiftc',['-swift-version','5','-O','-framework','Security',resolve(root,'packages/cli/TormieCliVault.swift'),'-o',temporary],{timeout:120000,maxBuffer:65536});
-   await promisify(execFile)('/usr/bin/codesign',['--force','--sign','-',temporary],{timeout:15000,maxBuffer:8192});
-   await rename(temporary,target);
-  }finally{await rm(temporary,{force:true});}
+ await mkdir(targetDirectory,{recursive:true,mode:0o755});
+ if(!(await lstat(targetDirectory)).isDirectory())throw Error('The CLI storage path is occupied.');
+ const installed=await lstat(rust).catch(error=>{if(error.code!=='ENOENT')throw error;});
+ const managedLink=await readlink(join(directory,'tormie')).catch(()=>null)==='.tormie/tormie';
+ if(installed&&(!installed.isFile()||!managedLink))throw Error('The CLI storage file is occupied.');
+ const staged=rust+'.'+randomUUID();
+ try{
+  await copyFile(source,staged);
+  await chmod(staged,0o755);
+  if(installed){
+   const current=await lstat(rust);
+   if(current.dev!==installed.dev||current.ino!==installed.ino)throw Error('The CLI storage file changed during installation.');
+   await rename(staged,rust);
+  }else await hardLink(staged,rust);
+  for(const {target,link,before} of pending){
+   if(before===undefined){
+    await symlink(link,target);
+    continue;
+   }
+   const next=target+'.'+randomUUID();
+   try{
+    await symlink(link,next);
+    if(await readlink(target)!==before)throw Error('The existing CLI link changed during installation.');
+    await rename(next,target);
+   }finally{
+    await rm(next,{force:true});
+   }
+  }
+ }finally{
+  await rm(staged,{force:true});
  }
- for(const [entry,target]of pending)await symlink(entry,target);
- return {installed:entries.map(([name])=>join(directory,name)),source:root,credentials:'not_configured',next_action:'Run tormie help. On Mac, explicitly link the signed-in app with auth connect; otherwise supply the intended API origin, scoped token and expected identity through protected environment.'};
+ return {installed:entries.map(([name])=>join(directory,name)),source:root,runtime:'rust',
+  credentials:'not_configured',next_action:'Run tormie doctor, then tormie auth status.'};
 }
+
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- try{const argv=process.argv.slice(2);if(argv.length&&!(argv.length===2&&argv[0]==='--bin-dir'))throw Error('Usage: node scripts/install-cli.mjs [--bin-dir DIRECTORY]');console.log(JSON.stringify(await installCli(argv[1]?resolve(argv[1]):undefined)));}
- catch{console.error(JSON.stringify({error:{code:'install_failed',next_action:'Choose an empty bin directory or inspect an existing command; no credentials are needed.'}}));process.exitCode=1;}
+ try{
+  const argv=process.argv.slice(2);
+  if(argv.length&&!(argv.length===2&&argv[0]==='--bin-dir'))throw Error('Usage: node scripts/install-cli.mjs [--bin-dir DIRECTORY]');
+  console.log(JSON.stringify(await installCli(argv[1]?resolve(argv[1]):undefined)));
+ }catch{
+  console.error(JSON.stringify({error:{code:'install_failed',next_action:'Build the CLI and check the selected bin directory for an unrelated command.'}}));
+  process.exitCode=1;
+ }
 }

@@ -111,7 +111,7 @@ export async function cliVersion() {
     return { version: null, build: null };
   }
   try {
-    const { version } = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
+    const { version } = JSON.parse(await readFile(new URL('../../../package.json', import.meta.url), 'utf8'));
     if (typeof version === 'string' && /^\d+\.\d+\.\d+(?:[-+][a-z0-9.+-]+)?$/i.test(version)) {
       return { version, build: null };
     }

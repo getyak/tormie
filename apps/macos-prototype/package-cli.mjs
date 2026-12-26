@@ -1,52 +1,48 @@
-import {mkdir,readdir,copyFile,symlink,writeFile,chmod,access,lstat,readlink,readFile,unlink} from 'node:fs/promises';
+import {copyFile,mkdir,lstat,readlink,rename,rm,chmod,realpath} from 'node:fs/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {join,resolve} from 'node:path';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
-const root=fileURLToPath(new URL('../../',import.meta.url)),exec=promisify(execFile);
-export async function compileMacVault(source,target){await exec('/usr/bin/swiftc',['-swift-version','5','-O','-framework','Security',source,'-o',target],{timeout:120000,maxBuffer:65536});await exec('/usr/bin/codesign',['--force','--sign','-',target],{timeout:15000,maxBuffer:8192});}
-export async function packageMacCli(bundle,{compileVault=compileMacVault}={}){
+import {randomUUID} from 'node:crypto';
+import {buildRustCli,verifyRustCli} from '../../scripts/build-rust-cli.mjs';
+
+const root=fileURLToPath(new URL('../../',import.meta.url));
+
+export async function packageMacCli(bundle,{binary}={}){
  const contents=join(resolve(bundle),'Contents'),destination=join(contents,'Resources/cli');
- for(const name of ['cli','knowledge','importer']){
-  const target=join(destination,'packages',name);await mkdir(target,{recursive:true});
-  for(const entry of await readdir(join(root,'packages',name),{withFileTypes:true}))if(entry.isFile()&&/\.(?:mjs|py|swift)$/.test(entry.name))await copyFile(join(root,'packages',name,entry.name),join(target,entry.name));
+ const source=await (binary ? verifyRustCli(binary) : buildRustCli());
+ const skill=join(destination,'skills/tormie-cli');
+ await mkdir(skill,{recursive:true});
+ await copyFile(join(root,'skills/tormie-cli/SKILL.md'),join(skill,'SKILL.md'));
+ await mkdir(join(contents,'packages/knowledge'),{recursive:true});
+ for(const file of ['retrieval-guidance.mjs','library-stats.mjs']){
+  await copyFile(join(root,'packages/knowledge',file),join(contents,'packages/knowledge',file));
  }
- await access(join(contents,'Resources/prototype/node_modules/zod/package.json'));
- const modules=join(destination,'node_modules');
- let existing;try{existing=await lstat(modules);}catch(error){if(error.code!=='ENOENT')throw error;}
- if(existing){if(!existing.isSymbolicLink()||await readlink(modules)!=='../prototype/node_modules')throw Error('The bundled CLI dependency link has an unexpected target.');}
- else await symlink('../prototype/node_modules',modules);
- await mkdir(join(destination,'skills/tormie-cli'),{recursive:true});await copyFile(join(root,'skills/tormie-cli/SKILL.md'),join(destination,'skills/tormie-cli/SKILL.md'));
- await compileVault(join(root,'packages/cli/TormieCliVault.swift'),join(destination,'packages/cli/TormieCliVault'));
- await mkdir(join(contents,'packages/knowledge'),{recursive:true});for(const file of ['retrieval-guidance.mjs','library-stats.mjs'])await copyFile(join(root,'packages/knowledge',file),join(contents,'packages/knowledge',file));
- await mkdir(join(contents,'MacOS'),{recursive:true});const entry=join(contents,'MacOS/tormie');
- const script=join(destination,'tormie'),scriptTarget='../Resources/cli/tormie';
- const launcher=`#!/bin/sh
-set -eu
-entry="$0"
-count=0
-while [ -L "$entry" ]; do
- count=$((count + 1)); [ "$count" -lt 40 ] || exit 2
- parent="$(/usr/bin/dirname "$entry")"
- target="$(/usr/bin/readlink "$entry")"
- case "$target" in /*) entry="$target" ;; *) entry="$parent/$target" ;; esac
-done
-contents="$(CDPATH= cd "$(/usr/bin/dirname "$entry")/../.." && pwd -P)"
-exec "$contents/Resources/runtime/node" "$contents/Resources/cli/packages/cli/index.mjs" "$@"
-`;
- await writeFile(script,launcher);await chmod(script,0o755);
- try {
-  await symlink(scriptTarget,entry);
- } catch(error) {
-  if(error.code!=='EEXIST')throw error;
-  const existing=await lstat(entry);
-  const alreadyLinked=existing.isSymbolicLink()&&await readlink(entry)===scriptTarget;
-  if(!alreadyLinked) {
-   if(!existing.isFile()||await readFile(entry,'utf8')!==launcher.replace('/../.."','/.."'))throw error;
-   // A previously generated development bundle can be rebuilt in place.
-   await unlink(entry);await symlink(scriptTarget,entry);
+ await mkdir(join(contents,'MacOS'),{recursive:true});
+ const entry=join(contents,'MacOS/tormie'),temp=entry+'.'+randomUUID();
+ const existing=await lstat(entry).catch(error=>{if(error.code!=='ENOENT')throw error;});
+ if(existing?.isSymbolicLink()&&await readlink(entry)!=='../Resources/cli/tormie'){
+  throw Error('The bundle CLI points to an unexpected target.');
+ }
+ if(existing&&!existing.isSymbolicLink()&&!existing.isFile())throw Error('The bundle CLI path is occupied.');
+ try{
+  await copyFile(source,temp);
+  await chmod(temp,0o755);
+  await rename(temp,entry);
+ }finally{
+  await rm(temp,{force:true});
+ }
+ if(existing?.isSymbolicLink()){
+  // Remove only files owned by the earlier bundled CLI.
+  await rm(join(destination,'tormie'),{force:true});
+  const oldModules=join(destination,'node_modules');
+  if(await readlink(oldModules).catch(()=>null)==='../prototype/node_modules')await rm(oldModules);
+  for(const name of ['cli','knowledge','importer']){
+   const path=join(destination,'packages',name);
+   const owned=await realpath(path).catch(()=>null);
+   if(owned&&owned.startsWith((await realpath(destination))+'/packages/'))await rm(path,{recursive:true});
   }
  }
- return {entry,credentials:'not_configured',runtime:'bundled',source:'bundled CLI and shared knowledge contracts'};
+ return {entry,credentials:'not_configured',runtime:'rust',source:'native executable'};
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)console.log(JSON.stringify(await packageMacCli(process.argv[2])));
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+ console.log(JSON.stringify(await packageMacCli(process.argv[2])));
+}

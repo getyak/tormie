@@ -3,7 +3,7 @@ import {existsSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {homedir} from 'node:os';
 import {createHash,randomUUID} from 'node:crypto';
-import {TormieClient,apiOrigin} from './client.mjs';
+import {TormieClient,apiOrigin} from '../../../packages/cli/client.mjs';
 import {CliError} from './catalog.mjs';
 import {KeychainVault,defaultVault} from './keychain.mjs';
 import {selectMacApp} from './installation.mjs';

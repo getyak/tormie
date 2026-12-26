@@ -5,8 +5,8 @@ import {access, realpath, stat} from 'node:fs/promises';
 import {delimiter, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
-import manifest from './package.json' with {type: 'json'};
-import {createKnowledgeClient, describe, developerUrl, errorOutput, inputSchema, invalid, origin} from './knowledge.mjs';
+import manifest from '../../../packages/public-cli/package.json' with {type: 'json'};
+import {createKnowledgeClient, describe, developerUrl, errorOutput, inputSchema, invalid, origin} from '../../../packages/public-cli/knowledge.mjs';
 
 const version = manifest.version;
 const entry = fileURLToPath(import.meta.url);

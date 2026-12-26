@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { pathToFileURL } from 'node:url';
 import { realpathSync, existsSync } from 'node:fs';
-import { TormieClient } from './client.mjs';
-import { importFlomo } from '../importer/index.mjs';
+import { TormieClient } from '../../../packages/cli/client.mjs';
+import { importFlomo } from '../../../packages/importer/index.mjs';
 import { exportWorkspace } from './export.mjs';
 import { runHarness } from './harness.mjs';
-import { workspaceStatus } from './workspace.mjs';
+import { workspaceStatus } from '../../../packages/cli/workspace.mjs';
 import { runKnowledgeCli, parseKnowledgeArgs } from './knowledge.mjs';
 import { MacProfile } from './mac-profile.mjs';
 import { CliError, errorResult, help } from './catalog.mjs';

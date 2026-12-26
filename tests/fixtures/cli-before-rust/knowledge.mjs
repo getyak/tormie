@@ -1,11 +1,11 @@
 import {z} from 'zod';
-import {TormieClient,ApiError,apiOrigin} from './client.mjs';
-import {workspaceStatus} from './workspace.mjs';
+import {TormieClient,ApiError,apiOrigin} from '../../../packages/cli/client.mjs';
+import {workspaceStatus} from '../../../packages/cli/workspace.mjs';
 import {CliError,globals,aliases,discovery,help,schemaFor} from './catalog.mjs';
 import {memoryRead} from './memory.mjs';
 import {readAttachments} from './attachments.mjs';
-import {withLibraryStatsCompatibility} from '../knowledge/library-stats.mjs';
-import {callLibraryClient} from '../knowledge/library-tools.mjs';
+import {withLibraryStatsCompatibility} from '../../../packages/knowledge/library-stats.mjs';
+import {callLibraryClient} from '../../../packages/knowledge/library-tools.mjs';
 const modernRoots=new Set(['search','read','related','on-date','terms','stats','context','memory','library','attachments','schema','help']);
 const booleanFlags=new Set(['help','json','input-stdin','token-stdin','metadata-only','include-memory']);
 const bad=()=>new CliError('invalid_arguments','Invalid, unknown or conflicting command arguments.','Run tormie help COMMAND or tormie schema COMMAND; use the documented fields.');

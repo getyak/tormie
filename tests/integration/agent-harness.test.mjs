@@ -8,9 +8,9 @@ import { join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { TormieClient } from '../../packages/cli/client.mjs';
-import { runCli } from '../../packages/cli/index.mjs';
-import { runHarness } from '../../packages/cli/harness.mjs';
-import { exportWorkspace } from '../../packages/cli/export.mjs';
+import { runCli } from '../fixtures/cli-before-rust/index.mjs';
+import { runHarness } from '../fixtures/cli-before-rust/harness.mjs';
+import { exportWorkspace } from '../fixtures/cli-before-rust/export.mjs';
 import { importFlomo } from '../../packages/importer/index.mjs';
 
 const exec = promisify(execFile);
@@ -167,7 +167,7 @@ test('MCP stdio negotiates official protocol and advertises only the verified sc
 });
 test('CLI entry executes through the deployment symlink', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'tormie-cli-link-')); t.after(() => rm(dir, { recursive: true, force: true }));
-  const entry = join(dir, 'cli-entry.mjs'); await symlink(resolve('packages/cli/index.mjs'), entry);
+  const entry = join(dir, 'cli-entry.mjs'); await symlink(resolve('tests/fixtures/cli-before-rust/index.mjs'), entry);
   const result = await exec(process.execPath, [entry, '--help']);
   assert.match(result.stdout, /Tormie CLI/); assert.match(result.stdout, /import flomo/);
 });

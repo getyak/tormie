@@ -1,6 +1,6 @@
-import {cardToolDefinitions} from '../knowledge/card-schema.mjs';
+import {cardToolDefinitions} from '../../../packages/knowledge/card-schema.mjs';
 import {z} from 'zod';
-import {libraryToolDefinitions} from '../knowledge/library-tools.mjs';
+import {libraryToolDefinitions} from '../../../packages/knowledge/library-tools.mjs';
 export class CliError extends Error {
   constructor(code, message, nextAction = 'Run tormie help for supported commands.', status = 400) { super(message); this.code=code; this.status=status; this.nextAction=nextAction; }
 }

@@ -10,6 +10,24 @@ const DEVELOPER_DAYS = 30;
 const tokenID = value => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
 const developerScopes = value => Array.isArray(value) && value.length === 1 && value[0] === DEVELOPER_SCOPE;
 const timestamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const newCliDevice = () => ({code:'',review:null,pending:'',message:'',error:false,approved:false});
+const CLI_CODE_UNAVAILABLE = 'This code is invalid, expired, or already used. Check your terminal, or run tormie-native auth login again.';
+function cliDeviceReview(result) {
+  const {access,scopes,expires_at:expiresAt}=result||{};
+  const expected=access==='read'?['records:read']:access==='write'?['records:read','records:write']:[];
+  if (!expected.length || !Array.isArray(scopes) || scopes.length!==expected.length || !expected.every(scope=>scopes.includes(scope)) || !timestamp(expiresAt)) return null;
+  return {access,scopes:expected,expiresAt};
+}
+function cliDeviceFailure(error,step) {
+  if (error.status===404) return {message:CLI_CODE_UNAVAILABLE,reset:true};
+  if (error.status===401 || error.status===403 || ['cli_device_account_mismatch','user_context_mismatch','user_context_required','user_context_stale'].includes(error.code)) {
+    return {message:'Sign in to the workspace you intend to connect, then review the code again.',reset:true};
+  }
+  if (error.status===429) return {message:'Too many attempts. Wait a moment and try again.'};
+  return {message:step==='approve'
+    ? 'The connection did not confirm approval. Check your terminal before trying again.'
+    : 'Could not check the code. Check your connection and try again.'};
+}
 function developerTokenList(result) {
   if (!Array.isArray(result?.tokens)) throw new Error('Credentials could not be verified.');
   return result.tokens.map(({id,name,scopes,expires_at}) => {
@@ -26,8 +44,12 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   let section='account',passwordOpen=false,guideOpen=false,loading=false,loadError='',guideReady=false;
   let libraryState={enabled:null,loading:false,error:''};
   const libraryAvailable=()=>config?.capabilities?.shared_library===true||(!config&&capabilities?.shared_library===true);
-  const developerAvailable=()=>source==='web'&&(config?.capabilities?.cli_knowledge_read===true||(!config&&capabilities?.cli_knowledge_read===true));
+  const webCapability=name=>source==='web'&&(config?.capabilities?.[name]===true||(!config&&capabilities?.[name]===true));
+  const developerTokenAvailable=()=>webCapability('cli_knowledge_read');
+  const cliDeviceAvailable=()=>webCapability('cli_device_login');
+  const developerAvailable=()=>developerTokenAvailable()||cliDeviceAvailable();
   let developerTokens=null,developerLoading=false,developerPending='',developerConfirmation=null,developerSecret='',developerFocus='';
+  let cliDevice=newCliDevice();
   let devices=null,devicesLoading=false,devicesError='',confirmation=null,devicesVersion=0,lastDeviceAttempt=0,confirmationFocus='';
   const capabilitySettings=createCapabilitySettings({request:(path,extra)=>call(path,extra),getIdentity,openExternal});
   const options = () => ({ identity: structuredClone(identity), expectedUserID: identity?.userId, expectedOrigin: identity?.origin, expectedGeneration: identity?.generation });
@@ -37,9 +59,15 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     const field=root.querySelector('[data-developer-token]');
     if(field)field.value='';
   }
-  const clearPageSecret=()=>{if(!developerSecret)return;clearDeveloperSecret();if(!root.hidden&&section==='developer')render();};
+  function clearCliCodeField(){const field=root.querySelector('#as-cli-code');if(field)field.value='';}
+  function clearCliDevice(){clearCliCodeField();cliDevice=newCliDevice();}
+  const clearPageSecret=()=>{
+    const visible=developerSecret||cliDevice.code||cliDevice.review||cliDevice.pending||cliDevice.message;
+    clearDeveloperSecret();clearCliDevice();
+    if(visible&&!root.hidden&&section==='developer')render();
+  };
   if(source==='web')window.addEventListener('pagehide',clearPageSecret);
-  function clearTransient(){privacyDraft=null;deleteOpen=false;deleteError='';developerConfirmation=null;clearDeveloperSecret();navigationObserver?.disconnect();navigationObserver=null;}
+  function clearTransient(){privacyDraft=null;deleteOpen=false;deleteError='';developerConfirmation=null;clearDeveloperSecret();clearCliDevice();navigationObserver?.disconnect();navigationObserver=null;}
   function privacyDirty(){return !!privacy&&!!privacyDraft&&privacyDraft.version===privacy.disclosure.version&&(privacyDraft.ai!==privacy.ai_processing||privacyDraft.voice!==privacy.voice_transcription);}
   function revealCategory(){const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);if(!navigation||!selected)return;const view=navigation.getBoundingClientRect(),item=selected.getBoundingClientRect();if(item.left<view.left+12)navigation.scrollLeft+=item.left-view.left-12;else if(item.right>view.right-12)navigation.scrollLeft+=item.right-view.right+12;}
   function cancelDeletion(){if(busy)return;deleteOpen=false;deleteError='';render();root.querySelector('#as-delete-open')?.focus({preventScroll:true});}
@@ -100,9 +128,13 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     const user=session?.user,device=deviceSettings?.read();
     const previousCredential=root.querySelector('[data-developer-token]');
     if(previousCredential)previousCredential.value='';
-    clearSecrets();root.innerHTML=accountSettingsMarkup({libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
+    clearCliCodeField();clearSecrets();
+    const {review,pending,message:cliMessage,error,approved}=cliDevice;
+    root.innerHTML=accountSettingsMarkup({libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerTokenAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
     const credentialField=root.querySelector('[data-developer-token]');
     if(credentialField)credentialField.value=developerSecret;
+    const cliCodeField=root.querySelector('#as-cli-code');
+    if(cliCodeField)cliCodeField.value=cliDevice.code;
     if(focus)root.querySelector('#'+CSS.escape(focus))?.focus({preventScroll:true});
     if(historyOpen&&root.querySelector('.ad-history details'))root.querySelector('.ad-history details').open=true;
     for(const id of disclosureOpen){const detail=root.querySelector('[data-settings-disclosure="'+CSS.escape(id)+'"]');if(detail)detail.open=true;}
@@ -110,8 +142,9 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);
     navigationObserver?.disconnect();
     if(navigation&&selected){if(navScroll!==null)navigation.scrollLeft=navScroll;else revealCategory();let width=navigation.clientWidth,height=navigation.clientHeight;navigationObserver=new ResizeObserver(()=>{if(width!==navigation.clientWidth||height!==navigation.clientHeight){width=navigation.clientWidth;height=navigation.clientHeight;revealCategory();}});navigationObserver.observe(navigation);}
-    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device,libraryAvailable(),developerAvailable()).some(([id])=>id===next))return;if(next!==section)clearDeveloperSecret();section=next;passwordOpen=false;guideOpen=false;confirmation=null;developerConfirmation=null;deleteOpen=false;deleteError='';message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});if(section==='devices')void loadDevices();if(section==='privacy')void loadPrivacy();if(section==='library')void loadLibrary();if(section==='developer')void loadDeveloperTokens();});
+    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device,libraryAvailable(),developerAvailable()).some(([id])=>id===next))return;if(next!==section){clearDeveloperSecret();clearCliDevice();}section=next;passwordOpen=false;guideOpen=false;confirmation=null;developerConfirmation=null;deleteOpen=false;deleteError='';message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});if(section==='devices')void loadDevices();if(section==='privacy')void loadPrivacy();if(section==='library')void loadLibrary();if(section==='developer')void loadDeveloperTokens();});
     bindDeveloper();
+    bindCliDevice();
     bind('[data-library-settings-retry]','click',()=>loadLibrary());
     const updateLibrary = field => act(async token=>{
       if(typeof libraryState.enabled!=='boolean'||!libraryAvailable())return;
@@ -231,7 +264,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     return tokens;
   }
   async function loadDeveloperTokens(){
-    if(!developerAvailable()||!valid()||!session?.user||busy||developerLoading)return;
+    if(!developerTokenAvailable()||!valid()||!session?.user||busy||developerLoading)return;
     const token=revision;developerLoading=true;developerTokens=null;status('');render();
     try {await readDeveloperTokens(token);}
     catch {if(valid(token))status('Credentials could not load. Refresh to try again.','error');}
@@ -242,7 +275,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     developerConfirmation=null;render();root.querySelector('#'+CSS.escape(developerFocus))?.focus({preventScroll:true});
   }
   function bindDeveloper(){
-    if(section!=='developer'||!developerAvailable()||!session?.user)return;
+    if(section!=='developer'||!developerTokenAvailable()||!session?.user)return;
     bind('[data-developer-refresh]','click',loadDeveloperTokens);
     bind('[data-developer-dismiss]','click',()=>{
       if(developerTokens===null||developerTokens.some(value=>value.name===developerPending))return;
@@ -300,6 +333,59 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     });
     const confirmation=root.querySelector('[data-developer-confirm]');
     if(confirmation){confirmation.addEventListener('cancel',event=>{event.preventDefault();cancelDeveloperConfirmation();});confirmation.showModal();if(!busy)root.querySelector('[data-developer-cancel]')?.focus();}
+  }
+  function finishCliDevice(state,focus){
+    state.pending='';render();root.querySelector(focus)?.focus();
+  }
+  async function submitCliDevice(step,state,token){
+    const submittedCode=state.code;
+    state.pending=step;state.message='';state.error=false;render();
+    let focus='#as-cli-status';
+    try {
+      const result=await call('/auth/cli/device/'+step,{method:'POST',body:{user_code:submittedCode},signal:AbortSignal.timeout(12000)},token);
+      if(state!==cliDevice||!valid(token))return;
+      if(step==='inspect'){
+        state.review=cliDeviceReview(result);
+        if(!state.review||Date.parse(state.review.expiresAt)<=Date.now()){
+          state.code='';state.review=null;state.error=true;state.message=CLI_CODE_UNAVAILABLE;
+        }else focus='#as-cli-review-title';
+      }else if(result?.approved===true){
+        state.code='';state.review=null;state.approved=true;state.message='CLI sign-in approved. Return to your terminal.';
+      }else{
+        state.message='Approval was not confirmed. Check your terminal before trying again.';state.error=true;
+      }
+    } catch(error) {
+      if(state!==cliDevice||!valid(token))return;
+      const failure=cliDeviceFailure(error,step);
+      state.message=failure.message;state.error=true;
+      if(failure.reset){state.code='';state.review=null;}
+    } finally {if(state===cliDevice&&valid(token))finishCliDevice(state,focus);}
+  }
+  function bindCliDevice(){
+    if(section!=='developer'||!cliDeviceAvailable()||!session?.user)return;
+    bind('#as-cli-code','input',(_,field)=>{if(!cliDevice.pending&&root.contains(field))cliDevice.code=field.value;});
+    bind('[data-cli-review-form]','submit',(event,form,token)=>{
+      event.preventDefault();
+      if(busy||cliDevice.pending||cliDevice.review||!root.contains(form))return;
+      const code=form.querySelector('#as-cli-code').value.replace(/[\s-]/g,'');
+      if(!/^[a-z0-9]{8}$/i.test(code)){
+        cliDevice.message='Enter the eight characters shown in your terminal.';cliDevice.error=true;
+        finishCliDevice(cliDevice,'#as-cli-code');return;
+      }
+      const normalized=code.toUpperCase();
+      cliDevice.code=normalized.slice(0,4)+'-'+normalized.slice(4);
+      return submitCliDevice('inspect',cliDevice,token);
+    });
+    bind('[data-cli-approve-form]','submit',(event,form,token)=>{
+      event.preventDefault();
+      if(busy||cliDevice.pending||!cliDevice.review||!root.contains(form))return;
+      if(Date.parse(cliDevice.review.expiresAt)<=Date.now()){
+        clearCliDevice();cliDevice.message=CLI_CODE_UNAVAILABLE;cliDevice.error=true;
+        finishCliDevice(cliDevice,'#as-cli-status');return;
+      }
+      return submitCliDevice('approve',cliDevice,token);
+    });
+    bind('[data-cli-cancel]','click',()=>{if(!cliDevice.pending){clearCliDevice();finishCliDevice(cliDevice,'#as-cli-code');}});
   }
   async function loadLibrary(){
     if(!valid()||!libraryAvailable()||libraryState.loading)return;

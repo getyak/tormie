@@ -15,7 +15,7 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
 import {randomUUID} from 'node:crypto';
 import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
-import {runCli} from '../../packages/cli/index.mjs';
+import {runCli} from '../fixtures/cli-before-rust/index.mjs';
 import {ConnectionManagement} from '../../server/connection-management.mjs';
 
 async function fixture(t,{fetchImpl,ai=false}={}){
