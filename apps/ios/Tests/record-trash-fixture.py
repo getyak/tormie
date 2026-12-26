@@ -149,6 +149,18 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(200, {'ok': True})
         elif '/records/' in path:
             record_id = path.rsplit('/', 1)[-1]
+            if record_id.startswith('synthetic-deferred-') and record_id not in records:
+                item = dict(id=record_id, text='Synthetic original', kind='text', captured_at='2026-11-11T00:00:00Z',
+                            version=1, updated_at='2026-11-11T00:01:00Z')
+                if record_id == 'synthetic-deferred-changed':
+                    item.update(text='Synthetic newer words', version=2, updated_at='2026-11-11T00:03:00Z')
+                if record_id == 'synthetic-deferred-restored':
+                    item.update(updated_at='2026-11-11T00:02:00Z')
+                if record_id == 'synthetic-deferred-slow':
+                    (root / 'preflight-started').write_text('ready')
+                    deadline = time.monotonic() + 12
+                    while not (root / 'preflight-release').exists() and time.monotonic() < deadline: time.sleep(.01)
+                records[record_id] = item
             if record_id == 'synthetic-access-denied': return self.failure(403, 'forbidden')
             if record_id == 'synthetic-access-gone': return self.failure(410, 'gone')
             if record_id == 'synthetic-access-outage': return self.failure(503, 'unavailable')
@@ -183,6 +195,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         record_id = urlparse(self.path).path.rsplit('/', 1)[-1]
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))) or '{}')
+        if record_id.startswith('synthetic-deferred-'):
+            previous = root / (record_id + '-request')
+            key = self.headers.get('Idempotency-Key', '')
+            if previous.exists() and previous.read_text() != key:
+                return self.failure(409, 'wrong_deletion_cycle')
+            first = not previous.exists()
+            previous.write_text(key)
+            if body.get('expected_updated_at') != '2026-11-11T00:01:00Z':
+                return self.failure(409, 'stale_deletion')
+            if record_id == 'synthetic-deferred-lost' and first:
+                return self.failure(503, 'lost_ack')
+            if record_id == 'synthetic-deferred-late':
+                records[record_id].update(text='Synthetic peer during submit', version=2, updated_at='2026-11-11T00:04:00Z')
         if record_id == 'synthetic-voice':
             if body != {'expected_version': 1, 'expected_updated_at': '2026-11-11T00:01:59.999Z',
                         'cancel_voice_job_id': 'def00000-0000-4000-8000-000000000111'}:

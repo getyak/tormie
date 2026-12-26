@@ -1157,7 +1157,7 @@ struct AccountWorkspace: View {
             closeFocusedRecord()
             sheet = .placeEditor(recordID: item.id, epoch: epoch)
           } : nil,
-          onDelete: store.supportsRecordTrash ? {
+          onDelete: store.canRequestRecordTrash && !store.deferredDeletions.contains(where: { $0.recordID == item.id }) ? {
             closeFocusedRecord()
             Task { await store.deleteRecord(item.record, owner: owner) }
           } : nil, deletionBusy: store.recordTrashBusy.contains(item.id),
@@ -1250,7 +1250,7 @@ struct AccountWorkspace: View {
     var noteRows = 1 + (tab == 1 ? 1 : 0)
     if SystemRecordingCoordinator.shared.hasDraftsToReview { noteRows += 1 }
     if !store.recoverableCaptures.isEmpty { noteRows += 1 }
-    if store.supportsRecordTrash { noteRows += 1 }
+    if store.showsRecordTrash { noteRows += 1 }
     var preferenceRows = 1
     if tab == 0 { preferenceRows += 1 }
     else if store.config?.capabilities.setupSuggestions == true, store.setupAssistantContext != nil { preferenceRows += 1 }
@@ -1335,7 +1335,7 @@ struct AccountWorkspace: View {
     if !store.recoverableCaptures.isEmpty {
       Button(language.text(.iosUnsent), systemImage: "tray") { closeMenu { sheet = .captureDrafts } }
     }
-    if store.supportsRecordTrash {
+    if store.showsRecordTrash {
       Button(language.text(.navTrash), systemImage: "trash") { closeMenu { sheet = .trash } }
         .accessibilityIdentifier("workspace-trash")
     }
@@ -1933,6 +1933,7 @@ struct LiveRecords: View {
       voiceAccess: item.record.hasOriginalAudio ? store.voiceCardAccess(for: item.record) : .unavailable,
       localActions: isLocal ? localActions(for: item, native: localNotes) : nil,
       audioStore: item.record.hasOriginalAudio ? store : nil, pendingRecording: recording,
+      deletionStore: isLocal ? nil : store,
       onRecordAnchor: { screenshotRows.setObject($0, forKey: item.id as NSString) })
     return row
       .onDisappear { screenshotRows.removeObject(forKey: item.id as NSString) }
@@ -3423,6 +3424,10 @@ extension InterfaceLanguage {
   case "This note changed on another device. Compare the latest version before syncing your edits.": return text(.iosStoreNoteChangedCompare)
   case "This note changed on another device. Open Trash to review its current state.": return text(.iosStoreNoteChangedTrash)
   case "This note changed on another device. Reopen it before deleting.": return text(.iosStoreNoteChangedReopen)
+  case "Check this note online before deleting it.": return text(.iosTrashCheckOnline)
+  case "Couldn’t save the deletion request. The note is still here.": return text(.iosTrashSaveFailed)
+  case "Couldn’t save Undo. The request is still pending.": return text(.iosTrashUndoPendingFailed)
+  case "Finish or keep your local edits before deleting this note.": return text(.iosTrashProtectDraft)
   case "This note changed while you were editing. Compare the latest version before saving.": return text(.iosStoreNoteChangedEditing)
   case "This note exceeds the sync request size limit.": return text(.iosStoreNoteTooLarge)
   case "This note is no longer waiting to sync. Reopen it before editing.": return text(.iosStoreNoteNotPending)

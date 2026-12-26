@@ -952,6 +952,34 @@ struct SavedNoteAudioLocation: Codable, Sendable, Equatable {
   }
 }
 
+// Only the exact saved version seen at the time of the gesture is eligible.
+// No note body, transcript or attachment is duplicated in the deletion queue.
+struct DeferredRecordDeletion: Identifiable, Codable, Equatable, Sendable {
+  enum Phase: String, Codable, Sendable { case waiting, submitted, review }
+  let id: UUID
+  let recordID: String
+  let version: Int
+  let updatedAt: String
+  let capturedAt: String
+  let voiceJob: String?
+  var phase: Phase = .waiting
+
+  init?(_ record: ServiceRecord) {
+    guard record.version > 0, let updated = record.updatedAt,
+      RecordTimestamp.date(updated) != nil, RecordTimestamp.date(record.capturedAt) != nil else { return nil }
+    id = UUID()
+    recordID = record.id
+    version = record.version
+    updatedAt = updated
+    capturedAt = record.capturedAt
+    voiceJob = record.voiceJobToRetire
+  }
+  func matches(_ record: ServiceRecord) -> Bool {
+    record.id == recordID && record.version == version && record.updatedAt == updatedAt &&
+      record.capturedAt == capturedAt && record.voiceJobToRetire == voiceJob
+  }
+}
+
 struct CachedWorkspace: Codable, Sendable {
   var identity: WorkspaceIdentity
   var cardDiscussions: [String: CachedCardSession]? = nil
@@ -989,6 +1017,8 @@ struct CachedWorkspace: Codable, Sendable {
   var recordSearchHistory: RecordSearchHistory? = nil
   var noteResearchSession: NoteResearchSession? = nil
   var recordTrashSyncBarriers: [String: Int]? = nil
+  var lastVerifiedTrash: Bool? = nil
+  var deferredDeletions: [DeferredRecordDeletion]? = nil
   var syncCursor = "0"
   // Rotated by the disk writer on every full commit. An old autosave can
   // never resurrect a draft consumed by a later outbox commit.
@@ -1435,6 +1465,8 @@ final class ChatTimeGroupCache {
 // These tokens travel with in-memory writes and never enter the JSON cache.
 enum UncommittedWorkspaceDecision: Sendable {
   case voiceHold(id: UUID, held: Bool?, blocked: Bool?)
+  case queuedDeletion(UUID)
+  case cancelledDeletion(DeferredRecordDeletion)
 
   func restorePrevious(in value: inout CachedWorkspace) {
     switch self {
@@ -1442,6 +1474,12 @@ enum UncommittedWorkspaceDecision: Sendable {
       guard let index = value.pending.items.firstIndex(where: { $0.id == id }) else { return }
       value.pending.items[index].heldVoiceDraft = held
       value.pending.items[index].syncBlocked = blocked
+    case let .queuedDeletion(id):
+      value.deferredDeletions?.removeAll { $0.id == id }
+    case let .cancelledDeletion(item):
+      if value.deferredDeletions?.contains(where: { $0.recordID == item.recordID }) != true {
+        value.deferredDeletions = (value.deferredDeletions ?? []) + [item]
+      }
     }
   }
 }

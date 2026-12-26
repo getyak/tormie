@@ -399,6 +399,13 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var recordDeleteKeys: [String: RecordDeleteKey] = [:]
   @ObservationIgnored private var recordRestoreKeys: [String: UUID] = [:]
   var supportsRecordTrash: Bool { config?.capabilities.recordTrash == true }
+  private(set) var deferredDeletions: [DeferredRecordDeletion] = []
+  var canRequestRecordTrash: Bool {
+    supportsRecordTrash || (networkPathOffline && config == nil && state?.lastVerifiedTrash == true)
+  }
+  var showsRecordTrash: Bool { canRequestRecordTrash || !deferredDeletions.isEmpty }
+  @ObservationIgnored private var checkingDeletions: UUID?
+  private(set) var deferredTrashNotice: UUID?
   private var conversationHistoryErrors: [String: String] = [:]
   private var workspaceError: String?
   private var workspaceNotice: String?
@@ -940,12 +947,15 @@ private struct SavedVoiceTextKey: Hashable {
     let sharedJobs = shared ?? state?.lastVerifiedSharedVoiceJobs
     let attachments = config.map { $0.capabilities.noteAttachmentEdits == true }
       ?? state?.lastVerifiedNoteAttachmentEdits
+    let trash = config.map { $0.capabilities.recordTrash == true } ?? state?.lastVerifiedTrash
     guard state?.lastVerifiedVoiceTranscriptionAvailability != availability ||
+      state?.lastVerifiedTrash != trash ||
       state?.lastVerifiedNoteAttachmentEdits != attachments ||
       state?.lastVerifiedSharedVoiceJobs != sharedJobs else { return }
     state?.lastVerifiedVoiceTranscriptionAvailability = availability
     state?.lastVerifiedSharedVoiceJobs = sharedJobs
     state?.lastVerifiedNoteAttachmentEdits = attachments
+    state?.lastVerifiedTrash = trash
     let stamp = generation
     Task { [weak self] in
       guard let self, self.generation == stamp else { return }
@@ -1184,6 +1194,9 @@ private struct SavedVoiceTextKey: Hashable {
     nextRecordCursor != nil && (loadingRecords || recordPageError != nil || totalRecords == 0 || recordFeed.count < totalRecords)
   }
   private func publishWorkspace(_ next: CachedWorkspace?, replacing previous: CachedWorkspace?) {
+    if previous?.deferredDeletions != next?.deferredDeletions {
+      deferredDeletions = next?.deferredDeletions ?? []
+    }
     let primary = next?.primaryConversationID
     let primaryChanged = previous?.primaryConversationID != primary
     var replyInputsChanged = primaryChanged
@@ -5143,6 +5156,8 @@ private struct SavedVoiceTextKey: Hashable {
     return (try? WorkspaceIdentity(baseURL: url, userID: session.user.id)) == owner
   }
   private func resetRecordTrash() {
+    checkingDeletions = nil
+    deferredTrashNotice = nil
     recordReads.removeAll()
     invalidateTrashLoad()
     trashRecords = []; nextTrashCursor = nil; hasLoadedRecordTrash = false
@@ -5180,7 +5195,7 @@ private struct SavedVoiceTextKey: Hashable {
     recordTrashNotice = nil
   }
   func loadRecordTrash(more: Bool = false) async {
-    guard supportsRecordTrash, let owner = state?.identity, ownsRecordTrash(owner),
+    guard !networkPathOffline, supportsRecordTrash, let owner = state?.identity, ownsRecordTrash(owner),
       let client, !loadingRecordTrash else { return }
     let cursor = more ? nextTrashCursor : nil
     guard !more || cursor != nil else { return }
@@ -5236,15 +5251,149 @@ private struct SavedVoiceTextKey: Hashable {
       if generation == stamp, ownsRecordTrash(owner) { try? await persist() }
     } catch { /* Keep the original operation error and loaded recovery state. */ }
   }
+  func expireDeferredTrashNotice(_ id: UUID) {
+    if deferredTrashNotice == id { deferredTrashNotice = nil }
+  }
+  private func mayTrashWithoutLosingEdits(_ id: String, owner: WorkspaceIdentity, stamp: UUID) async -> Bool {
+    let slots = [RecordEditDraft.Field.body, .transcript].map {
+      RecordEditDraft.Slot(owner: owner, recordID: id, field: $0)
+    }
+    func noActiveEdits() -> Bool {
+      generation == stamp && ownsRecordTrash(owner) && !pending.contains { $0.recordID == id } &&
+        !slots.contains { openEditors[$0.key] != nil || editorWrites[$0.key] != nil }
+    }
+    guard noActiveEdits() else { return false }
+    for slot in slots {
+      do {
+        if let saved = try await cache.editorDraft(slot), state?.acceptedEditorDrafts?[slot.key] != saved.localID {
+          return false
+        }
+      } catch { return false }
+    }
+    return noActiveEdits()
+  }
+  @discardableResult func keepDeferredRecord(_ item: DeferredRecordDeletion, owner: WorkspaceIdentity) async -> Bool {
+    guard ownsRecordTrash(owner), item.phase != .submitted, deferredDeletions.contains(item),
+      !recordTrashBusy.contains(item.recordID) else { return false }
+    let stamp = generation, token = UUID()
+    recordTrashBusy.insert(item.recordID)
+    defer {
+      diskDecisions[token] = nil
+      if generation == stamp { recordTrashBusy.remove(item.recordID) }
+    }
+    diskDecisions[token] = .cancelledDeletion(item)
+    state?.deferredDeletions?.removeAll { $0.id == item.id }
+    do { try await persist(confirming: token) } catch {
+      if generation == stamp, ownsRecordTrash(owner) {
+        state?.deferredDeletions = deferredDeletions + [item]
+        recordTrashError = "Couldn’t save Undo. The request is still pending."
+      }
+      return false
+    }
+    guard generation == stamp, ownsRecordTrash(owner) else { return false }
+    expireDeferredTrashNotice(item.id)
+    return true
+  }
+  private func queueDeletion(_ record: ServiceRecord, owner: WorkspaceIdentity) async -> Bool {
+    guard let item = DeferredRecordDeletion(record),
+      let current = currentSavedRecord(record.id, owner: owner), item.matches(current),
+      recordDeleteKeys[record.id + ":" + String(record.version)] == nil else {
+      recordTrashError = "Check this note online before deleting it."
+      return false
+    }
+    let stamp = generation, token = UUID()
+    recordTrashBusy.insert(record.id)
+    defer {
+      diskDecisions[token] = nil
+      if generation == stamp { recordTrashBusy.remove(record.id) }
+    }
+    diskDecisions[token] = .queuedDeletion(item.id)
+    state?.deferredDeletions = deferredDeletions + [item]
+    do { try await persist(confirming: token) } catch {
+      if generation == stamp, ownsRecordTrash(owner) {
+        state?.deferredDeletions?.removeAll { $0.id == item.id }
+        recordTrashError = "Couldn’t save the deletion request. The note is still here."
+      }
+      return false
+    }
+    guard generation == stamp, ownsRecordTrash(owner), deferredDeletions.contains(item) else { return false }
+    recordTrashError = nil
+    deferredTrashNotice = item.id
+    if !networkPathOffline { Task { [weak self] in await self?.reconcileDeferredDeletions() } }
+    return true
+  }
+  private func requireTrashReview(_ item: DeferredRecordDeletion) async {
+    guard let index = deferredDeletions.firstIndex(where: { $0.id == item.id }) else { return }
+    state?.deferredDeletions?[index].phase = .review
+    deferredTrashNotice = item.id
+    try? await persist()
+  }
+  func reconcileDeferredDeletions() async {
+    guard !networkPathOffline, !syncPaused, checkingDeletions == nil,
+      let owner = identity, ownsRecordTrash(owner), let client else { return }
+    let work = deferredDeletions.filter { $0.phase != .review }
+    guard !work.isEmpty else { return }
+    let stamp = generation
+    checkingDeletions = stamp
+    defer { if checkingDeletions == stamp { checkingDeletions = nil } }
+    if config == nil { await discoverConfiguration() }
+    for item in work {
+      guard generation == stamp, ownsRecordTrash(owner), !Task.isCancelled, !syncPaused,
+        !networkPathOffline, supportsRecordTrash else { return }
+      let id = item.recordID
+      guard deferredDeletions.contains(item), !recordTrashBusy.contains(id) else { continue }
+      let remote: ServiceRecord
+      do { remote = try await client.record(id).record }
+      catch {
+        guard generation == stamp, ownsRecordTrash(owner), deferredDeletions.contains(item) else { continue }
+        if let error = error as? ServiceRequestError, [403, 404, 410].contains(error.status) {
+          await requireTrashReview(item)
+          if generation == stamp, ownsRecordTrash(owner), error.status == 404 {
+            await reconcileRecordTrashConflict(id, client: client, owner: owner, stamp: stamp)
+          }
+        }
+        continue
+      }
+      guard generation == stamp, ownsRecordTrash(owner), deferredDeletions.contains(item),
+        !recordTrashBusy.contains(id) else { continue }
+      guard item.matches(remote), !recordTrashTombstones.contains(id),
+        currentSavedRecord(id, owner: owner).map(item.matches) != false,
+        await mayTrashWithoutLosingEdits(id, owner: owner, stamp: stamp) else {
+        if generation == stamp, ownsRecordTrash(owner) { await requireTrashReview(item) }
+        continue
+      }
+      guard generation == stamp, ownsRecordTrash(owner), !syncPaused, !networkPathOffline,
+        !Task.isCancelled, supportsRecordTrash, deferredDeletions.contains(item),
+        !recordTrashBusy.contains(id) else { continue }
+      _ = await sendRecordDeletion(remote, owner: owner, client: client, deferred: item)
+    }
+  }
   @discardableResult func deleteRecord(_ record: ServiceRecord, owner: WorkspaceIdentity) async -> Bool {
-    guard supportsRecordTrash, ownsRecordTrash(owner), let client,
+    guard canRequestRecordTrash, ownsRecordTrash(owner), let client,
       (records.contains(where: { $0.id == record.id })
         || (recordTagScope.snapshot.identity == owner
           && recordTagScope.snapshot.rows.contains(where: { $0.id == record.id }))),
-      !recordTrashBusy.contains(record.id) else { return false }
+      !recordTrashBusy.contains(record.id), !deferredDeletions.contains(where: { $0.recordID == record.id }) else { return false }
+    let epoch = generation
+    guard await mayTrashWithoutLosingEdits(record.id, owner: owner, stamp: epoch) else {
+      if generation == epoch, ownsRecordTrash(owner) {
+        recordTrashError = "Finish or keep your local edits before deleting this note."
+      }
+      return false
+    }
+    guard generation == epoch, ownsRecordTrash(owner), !recordTrashBusy.contains(record.id),
+      !deferredDeletions.contains(where: { $0.recordID == record.id }) else { return false }
+    if networkPathOffline { return await queueDeletion(record, owner: owner) }
+    guard supportsRecordTrash else { return false }
+    return await sendRecordDeletion(record, owner: owner, client: client, deferred: nil)
+  }
+  private func sendRecordDeletion(_ record: ServiceRecord, owner: WorkspaceIdentity,
+    client: ServiceClient, deferred: DeferredRecordDeletion?) async -> Bool {
     let stamp = generation, key = record.id + ":" + String(record.version)
     let request: RecordDeleteKey
-    if let previous = recordDeleteKeys[key], previous.voiceJob == record.voiceJobToRetire,
+    if let deferred {
+      request = RecordDeleteKey(id: deferred.id, voiceJob: deferred.voiceJob, updatedAt: deferred.updatedAt)
+    } else if let previous = recordDeleteKeys[key], previous.voiceJob == record.voiceJobToRetire,
       previous.updatedAt == record.updatedAt {
       request = previous
     } else {
@@ -5256,6 +5405,14 @@ private struct SavedVoiceTextKey: Hashable {
     defer { if generation == stamp { recordTrashBusy.remove(record.id) } }
     var acknowledgedSequence: Int?
     do {
+      if let deferred, deferred.phase == .waiting {
+        guard let index = deferredDeletions.firstIndex(of: deferred) else { return false }
+        state?.deferredDeletions?[index].phase = .submitted
+        try await persist()
+        guard generation == stamp, ownsRecordTrash(owner), !Task.isCancelled, supportsRecordTrash,
+          !syncPaused, !networkPathOffline, deferredDeletions.contains(where: { $0.id == deferred.id }),
+          await mayTrashWithoutLosingEdits(record.id, owner: owner, stamp: stamp) else { return false }
+      }
       let receipt = try await client.deleteRecord(record, requestID: request.id)
       guard generation == stamp, ownsRecordTrash(owner) else { return false }
       guard receipt.deleted, receipt.recordID == record.id, receipt.version == record.version,
@@ -5298,6 +5455,11 @@ private struct SavedVoiceTextKey: Hashable {
         return false
       }
       let message = friendly(error)
+      if let deferred, let failure = error as? ServiceRequestError,
+        (400..<500).contains(failure.status), ![408, 429].contains(failure.status) {
+        await requireTrashReview(deferred)
+        guard generation == stamp, ownsRecordTrash(owner) else { return false }
+      }
       if let service = error as? ServiceRequestError, [409, 410].contains(service.status) {
         // A proved obsolete operation is retired only for the next independent
         // user action. This call never retries with a new deletion identity.
@@ -6437,6 +6599,13 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private func resumePendingDelivery() {
     recheckUnavailableRecordings()
+    if !deferredDeletions.isEmpty, !syncPaused, !networkPathOffline {
+      let epoch = generation
+      Task { [weak self] in
+        guard let self, self.generation == epoch else { return }
+        await self.reconcileDeferredDeletions()
+      }
+    }
     guard !syncPaused, !Task.isCancelled,
       pending.contains(where: { $0.syncBlocked != true }) ||
       pendingVoiceTranscriptions.contains(where: { $0.blocked != true }) ||
@@ -6461,6 +6630,7 @@ private struct SavedVoiceTextKey: Hashable {
     // started, never for a pre-existing upload or a different conversation.
     let started = startDelivery()
     await pullChanges(client, generation: stamp)
+    if stamp == generation, !deferredDeletions.isEmpty { await reconcileDeferredDeletions() }
     if stamp == generation { refreshActiveVoiceResults() }
     if pollingGeneration == stamp { pollingGeneration = nil }
     if waitForWrites { await DeliveryPass.wait(for: started) }
@@ -6753,6 +6923,11 @@ private struct SavedVoiceTextKey: Hashable {
       guard records == original, tombstones == recordTrashTombstones, retired == retiredVoiceReads else { continue }
       if !syncSequences.isEmpty || records != prepared.records || !deleting.isEmpty {
         guard var workspace = state else { throw CancellationError() }
+        // A delete or a later restore closes this exact cycle even if its
+        // HTTP acknowledgment is still on the wire.
+        if !deleting.isEmpty || !crossedDeletions.isEmpty {
+          workspace.deferredDeletions?.removeAll { deleting.contains($0.recordID) || crossedDeletions.contains($0.recordID) }
+        }
         if !syncSequences.isEmpty {
           var barriers = workspace.recordTrashSyncBarriers ?? [:]
           for (id, sequence) in syncSequences { barriers[id] = max(barriers[id] ?? 0, sequence) }

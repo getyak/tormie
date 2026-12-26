@@ -371,6 +371,7 @@ struct LiveRecordRow: View {
   var localActions: LocalRecordActions? = nil
   var audioStore: WorkspaceStore? = nil
   var pendingRecording: QueuedCapture? = nil
+  var deletionStore: WorkspaceStore? = nil
   private var canAddCaption: Bool {
     pendingRecording?.canWriteAudioCaption == true && pendingRecording?.conflictedTextRevision == nil && item.record.text.isEmpty
   }
@@ -467,6 +468,11 @@ struct LiveRecordRow: View {
       }.font(.caption).foregroundStyle(recordMetadataInk)
         .padding(.bottom, showsFullText ? 4 : 0)
       recordContent
+      if let deletionStore, let identity, deletionStore.identity == identity,
+        let request = deletionStore.deferredDeletions.first(where: { $0.recordID == record.id }) {
+        DeferredTrashStatus(store: deletionStore, request: request, owner: identity)
+          .padding(.top, 4)
+      }
       if let location = record.meta?.captureContext?.savedLocationLabel {
         RecordPlaceLabel(label: location).padding(.top, 4)
       }

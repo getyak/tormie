@@ -1393,6 +1393,16 @@ enum InterfaceMessage: CaseIterable {
   case iosTrashDeletedAnnouncement
   case iosTrashDismissError
   case iosTrashUndo
+  case iosTrashPending
+  case iosTrashChecking
+  case iosTrashReview
+  case iosTrashKeep
+  case iosTrashNotYetDeleted
+  case iosTrashCheckOnline
+  case iosTrashSaveFailed
+  case iosTrashUndoPendingFailed
+  case iosTrashProtectDraft
+  case iosTrashOffline
   case iosTrashOriginalAudio
   case iosTrashOriginalAttachment
   case iosPlacesManage
@@ -7167,6 +7177,16 @@ enum InterfaceMessage: CaseIterable {
     case .iosTrashDeletedAnnouncement: return ["Deleted. Recover from Trash within 7 days. Undo available.","已删除，可在 7 天内从回收站恢复，也可以撤销。","已刪除，可在 7 天內從垃圾桶復原，也可以復原。","削除しました。7 日以内にゴミ箱から復元できます。取り消しも可能です。"]
     case .iosTrashDismissError: return ["Dismiss Trash error","关闭回收站错误提示","關閉垃圾桶錯誤提示","ゴミ箱のエラーを閉じる"]
     case .iosTrashUndo: return ["Undo","撤销","復原","取り消す"]
+    case .iosTrashPending: return ["Move to Trash when online","联网后移到回收站","連線後移到垃圾桶","接続後にゴミ箱へ移動"]
+    case .iosTrashChecking: return ["Checking deletion…","正在确认是否已删除…","正在確認是否已刪除…","削除の結果を確認中…"]
+    case .iosTrashReview: return ["Deletion paused. Review this note again.","已暂停删除，请重新查看这条笔记。","已暫停刪除，請重新檢視這則筆記。","削除を保留しました。もう一度ノートをご確認ください。"]
+    case .iosTrashKeep: return ["Keep note","保留笔记","保留筆記","ノートを残す"]
+    case .iosTrashNotYetDeleted: return ["Pending requests","待确认的删除请求","待確認的刪除要求","確認待ちの操作"]
+    case .iosTrashCheckOnline: return ["Check this note online before deleting it.","请联网核对这条笔记后再删除。","請連線確認這則筆記後再刪除。","接続して内容を確認してから削除してください。"]
+    case .iosTrashSaveFailed: return ["Couldn’t save the deletion request. The note is still here.","未能保存删除请求，笔记仍在这里。","無法儲存刪除要求，筆記仍在這裡。","削除のリクエストを保存できませんでした。ノートは残っています。"]
+    case .iosTrashUndoPendingFailed: return ["Couldn’t save Undo. The request is still pending.","撤销未能保存，删除请求仍在等待处理。","復原未能儲存，刪除要求仍在等待處理。","取り消しを保存できませんでした。リクエストは保留中です。"]
+    case .iosTrashProtectDraft: return ["Finish or keep your local edits before deleting this note.","这条笔记还有本机改动。请先确认并保存，再删除。","這則筆記還有本機修改。請先確認並儲存，再刪除。","端末上の変更を確認し、保存してからノートを削除してください。"]
+    case .iosTrashOffline: return ["Connect to view notes already in Trash.","联网后可查看已移到回收站的笔记。","連線後可查看已移到垃圾桶的筆記。","接続するとゴミ箱のノートを表示できます。"]
     case .iosTrashOriginalAudio: return ["Original audio","原始录音","原始錄音","元の音声"]
     case .iosTrashOriginalAttachment: return ["Original attachment","原始附件","原始附件","元の添付ファイル"]
     case .iosPlacesManage: return ["Manage Places","管理地点","管理地點","場所を管理"]

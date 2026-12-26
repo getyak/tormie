@@ -1,6 +1,47 @@
 import SwiftUI
 import UIKit
 
+struct DeferredTrashStatus: View {
+  let store: WorkspaceStore
+  let request: DeferredRecordDeletion
+  let owner: WorkspaceIdentity
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  private var message: String {
+    switch request.phase {
+    case .waiting: language.text(.iosTrashPending)
+    case .submitted: language.text(.iosTrashChecking)
+    case .review: language.text(.iosTrashReview)
+    }
+  }
+  var body: some View {
+    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+      : AnyLayout(HStackLayout(spacing: 10))
+    layout {
+      Label(message, systemImage: request.phase == .review ? "doc.text.magnifyingglass" : "clock")
+        .font(.footnote).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentTransition(reduceMotion ? .identity : .opacity)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: request.phase)
+      if request.phase != .submitted {
+        Button {
+          Task { await store.keepDeferredRecord(request, owner: owner) }
+        } label: {
+          Text(language.text(request.phase == .waiting ? .iosTrashUndo : .iosTrashKeep))
+            .font(.footnote.weight(.medium)).fixedSize()
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).foregroundStyle(liveGreen)
+        .disabled(store.recordTrashBusy.contains(request.recordID))
+        .accessibilityIdentifier("trash-keep-" + request.recordID)
+      }
+    }.accessibilityElement(children: .contain)
+      .accessibilityIdentifier("trash-pending-" + request.recordID)
+  }
+}
+
 /// Undo has its own exact, owner-bound receipt. New notifications replace the
 /// presentation, never the identity held by an in-flight action or expiry task.
 struct RecordTrashFeedback: View {
@@ -20,7 +61,16 @@ struct RecordTrashFeedback: View {
         }.padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
           .accessibilityIdentifier("record-trash-error")
       }
-      if let notice = store.recordTrashNotice, notice.owner == store.state?.identity {
+      if let id = store.deferredTrashNotice, let owner = store.identity,
+        let item = store.deferredDeletions.first(where: { $0.id == id && $0.phase != .submitted }) {
+        DeferredTrashStatus(store: store, request: item, owner: owner)
+          .padding(.horizontal, 16).padding(.vertical, 4)
+          .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+          .task(id: item.id) {
+            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+            store.expireDeferredTrashNotice(item.id)
+          }
+      } else if let notice = store.recordTrashNotice, notice.owner == store.state?.identity {
         ViewThatFits(in: .horizontal) {
           HStack(spacing: 12) { notificationText; undo(notice) }
           // The one-line form needs 382pt and the banner is 361pt wide, so the words wrap
@@ -70,7 +120,22 @@ struct RecordTrashSheet: View {
   var body: some View {
     NavigationStack {
       List {
-        if !store.supportsRecordTrash {
+        if let owner, owner == store.identity, !store.deferredDeletions.isEmpty {
+          Section(language.text(.iosTrashNotYetDeleted)) {
+            ForEach(store.deferredDeletions) { request in
+              VStack(alignment: .leading, spacing: 2) {
+                if let captured = RecordTimestamp.date(request.capturedAt) {
+                  Text(captured, format: .dateTime.year().month().day().hour().minute())
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+                DeferredTrashStatus(store: store, request: request, owner: owner)
+              }
+            }
+          }
+        }
+        if store.networkPathOffline {
+          Text(language.text(.iosTrashOffline)).font(.footnote).foregroundStyle(.secondary)
+        } else if !store.supportsRecordTrash {
           Text(language.text(.iosTrashUnavailable)).foregroundStyle(.secondary)
         } else {
           if let error = store.recordTrashError {
@@ -82,7 +147,7 @@ struct RecordTrashSheet: View {
           }
           if store.loadingRecordTrash && store.trashRecords.isEmpty {
             ProgressView(language.text(.iosTrashLoading)).frame(maxWidth: .infinity, minHeight: 88)
-          } else if store.hasLoadedRecordTrash && store.trashRecords.isEmpty && store.recordTrashError == nil {
+          } else if store.hasLoadedRecordTrash && store.trashRecords.isEmpty && store.deferredDeletions.isEmpty && store.recordTrashError == nil {
             ContentUnavailableView(language.text(.iosTrashEmpty), systemImage: "trash",
               description: Text(language.text(.iosTrashHint)))
               .padding(.vertical, 40).listRowBackground(Color.clear)
@@ -131,8 +196,11 @@ struct RecordTrashSheet: View {
         }
       }.workspaceList().navigationTitle(language.text(.navTrash)).navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarLeading) { WorkspaceCloseButton { dismiss() } } }
-        .refreshable { await store.loadRecordTrash() }
+        .refreshable { await store.reconcileDeferredDeletions(); await store.loadRecordTrash() }
         .task { owner = store.state?.identity; await store.loadRecordTrash() }
+        .onChange(of: store.networkPathOffline) { _, offline in
+          if !offline, owner == store.identity { Task { await store.loadRecordTrash() } }
+        }
         .onChange(of: store.state?.identity) { _, next in if next != owner { dismiss() } }
         .tint(liveGreen).accessibilityIdentifier("record-trash")
     }

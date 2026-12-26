@@ -479,6 +479,93 @@ import Foundation
         older.records.first?.updatedAt == restoredStamp && older.records.first?.voiceProcessing == nil,
         "T-10 a hint of a later restore cannot preserve a pre-delete request")
     }
+    @MainActor func checkDeferred(_ path: String) async throws {
+      let name = "synthetic-deferred-" + path
+      let cache = WorkspaceCache(root: root.appendingPathComponent(name))
+      let phone = try await raceStore(name)
+      let note = ServiceRecord(id: name, text: "Synthetic original", kind: "text", capturedAt: first.capturedAt,
+        updatedAt: "2026-11-11T00:01:00Z", version: 1)
+      phone.state?.records = [note]
+      phone.state?.lastVerifiedTrash = true
+      phone.config = nil
+      phone.networkPathChanged(available: false, epoch: phone.writingSessionID)
+      let marker = markers.appendingPathComponent(name + "-request")
+      func didSend() -> Bool { FileManager.default.fileExists(atPath: marker.path) }
+      if path == "draft" {
+        let slot = RecordEditDraft.Slot(owner: owner, recordID: name, field: .body)
+        let checkpoint = RecordEditDraft(slot: slot, base: note, text: "Synthetic unsaved local text", operation: UUID())
+        try cache.writeEditorDraft(checkpoint, in: slot)
+        check(!(await phone.deleteRecord(note, owner: owner)), "D-08 protect an unconfirmed editor checkpoint")
+        check(try cache.editorDraft(slot)?.text == checkpoint.text && !didSend() && phone.deferredDeletions.isEmpty,
+          "D-08 a protected draft and its original remain independent")
+        return
+      }
+      check(await phone.deleteRecord(note, owner: owner), "D-03 persist a deletion request offline (\(path))")
+      check(phone.records == [note] && phone.recordTrashNotice == nil && phone.trashRecords.isEmpty && !didSend(),
+        "D-03 retain the note until the service confirms deletion")
+      guard let intent = phone.deferredDeletions.first else { throw WorkspaceError.invalidResponse }
+      check(intent.phase == .waiting && intent.matches(note), "D-03 hold the exact version")
+      check(!(await phone.deleteRecord(note, owner: owner)), "D-03 repeated taps do not enqueue another request")
+      phone.pause()
+      let next = try await raceStore(name)
+      next.state = try cache.load(identity: owner)
+      next.config = try await next.client!.config()
+      check(next.deferredDeletions == [intent] && next.records == [note], "D-03 reopening keeps the same request and note")
+      if path == "undo" {
+        next.networkPathChanged(available: false, epoch: next.writingSessionID)
+        check(await next.keepDeferredRecord(intent, owner: owner), "D-04 undo the unsent operation")
+        next.networkPathChanged(available: true, epoch: next.writingSessionID)
+        await next.reconcileDeferredDeletions()
+        let disk = try cache.load(identity: owner)
+        check(next.records == [note] && disk?.deferredDeletions?.isEmpty == true && !didSend(),
+          "D-04 reconnect cannot reissue an undone deletion")
+      } else if path == "slow" {
+        let checkInFlight = Task { await next.reconcileDeferredDeletions() }
+        try await waitFor("preflight-started")
+        check(await next.keepDeferredRecord(intent, owner: owner), "D-04 undo while verifying the remote version")
+        try Data().write(to: markers.appendingPathComponent("preflight-release"))
+        await checkInFlight.value
+        check(next.records == [note] && !didSend() && next.deferredDeletions.isEmpty,
+          "D-04 a late version read cannot reactivate the old request")
+      } else if path == "changed" || path == "restored" || path == "late" || path == "edit" {
+        if path == "edit" {
+          let slot = RecordEditDraft.Slot(owner: owner, recordID: name, field: .body)
+          let draft = RecordEditDraft(slot: slot, base: note, text: "Synthetic local edit", operation: UUID())
+          try cache.writeEditorDraft(draft, in: slot)
+        }
+        await next.reconcileDeferredDeletions()
+        await next.reconcileDeferredDeletions()
+        guard let stopped = next.deferredDeletions.first else { throw WorkspaceError.invalidResponse }
+        check(stopped.phase == .review && next.records.first?.id == note.id && didSend() == (path == "late"),
+          "C-04 refuse a different version, restore cycle or new draft (\(path))")
+        check(await next.keepDeferredRecord(stopped, owner: owner), "C-04 keep the note without another Delete")
+        check(next.deferredDeletions.isEmpty && next.recordTrashNotice == nil, "C-04 review never creates a deletion receipt")
+      } else {
+        if path == "lost" {
+          await next.reconcileDeferredDeletions()
+          check(next.deferredDeletions.first?.phase == .submitted && next.records == [note],
+            "D-03 a missing receipt cannot return to a cancellable waiting state")
+          check(!(await next.keepDeferredRecord(intent, owner: owner)), "D-03 stale Undo cannot hide a possibly sent request")
+        }
+        next.networkPathChanged(available: false, epoch: next.writingSessionID)
+        next.networkPathChanged(available: true, epoch: next.writingSessionID)
+        for _ in 0..<500 {
+          if next.recordTrashNotice != nil && !next.recordTrashBusy.contains(name) { break }
+          try await Task.sleep(for: .milliseconds(10))
+        }
+        check(next.records.isEmpty && next.deferredDeletions.isEmpty && next.recordTrashNotice?.receipt.recordID == name,
+          "D-03 network recovery alone delivers the deletion and actual Undo receipt")
+        check(try String(contentsOf: marker, encoding: .utf8) == intent.id.uuidString.lowercased(),
+          "D-03 retry uses the persisted request ID")
+        let saved = try cache.load(identity: owner)
+        check(saved?.records.isEmpty == true && saved?.deferredDeletions?.isEmpty == true,
+          "D-03 acknowledgment retires the pending request and original in one snapshot")
+      }
+      next.pause()
+    }
+    for scenario in ["draft", "undo", "slow", "changed", "restored", "edit", "late", "lost", "go"] {
+      try await checkDeferred(scenario)
+    }
     print("\(checks) native Trash checks, 0 failures")
   }
 }
