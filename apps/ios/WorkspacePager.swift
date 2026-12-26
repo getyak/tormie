@@ -45,6 +45,7 @@ struct ConversationScrollMetrics: Equatable {
     guard let scroll, scroll.bounds.height > 1, scroll.bounds.width > 1 else { return false }
     let bottom = max(-scroll.adjustedContentInset.top,
       scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+    guard abs(scroll.contentOffset.y - bottom) > 0.5 else { return true }
     scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: bottom), animated: false)
     scheduleGeometry()
     return true
@@ -197,7 +198,7 @@ final class WorkspacePagingController<Records: View, Conversation: View>: UIView
     }
     let target = CGPoint(x: CGFloat(next) * width, y: 0)
     guard animated else { alignToSelectedPage(); updateAccessibility(); return }
-    let motion = UIViewPropertyAnimator(duration: 0.36, curve: .easeInOut) {
+    let motion = UIViewPropertyAnimator(duration: 0.28, curve: .easeOut) {
       self.scroll.contentOffset = target
     }
     motion.addCompletion { [weak self, weak motion] _ in

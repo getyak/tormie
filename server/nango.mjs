@@ -1,3 +1,4 @@
+import { recoverRead, transientError } from '../packages/capabilities/connection-recovery.mjs';
 import { Fault } from './store.mjs';
 import { connectionNetwork } from './connections-network.mjs';
 
@@ -48,7 +49,7 @@ function deadline(signal, timeout) {
   const failPending = () => { for (const reject of pending) reject(controller.signal.reason); pending.clear(); };
   controller.signal.addEventListener('abort', failPending, { once: true });
   return {
-    signal: controller.signal,
+    signal: controller.signal, expires: Date.now()+timeout,
     async run(work) {
       if (controller.signal.aborted) throw controller.signal.reason;
       let rejectAbort;
@@ -128,7 +129,8 @@ export function createNangoBroker({ config, fetchImpl = fetch } = {}) {
     return { connection_id: value.connection_id, provider: value.provider_config_key, ...authority };
   }
   async function request(path, init, scope) {
-    try { return await scope.run(() => fetchImpl(new URL(path, settings.base_url).href, { ...init, redirect: 'manual', signal: scope.signal })); }
+    const send=()=>scope.run(() => fetchImpl(new URL(path, settings.base_url).href, { ...init, redirect: 'manual', signal: scope.signal }));
+    try { return await (init.method==='GET' ? recoverRead(send,{signal:scope.signal,deadline:scope.expires}) : send()); }
     catch { if (scope.signal.aborted) throw scope.signal.reason; throw fault('nango_unavailable'); }
   }
   async function json(path, init, scope, status = 200) {
@@ -292,7 +294,7 @@ export function createNangoBroker({ config, fetchImpl = fetch } = {}) {
         if (scope.signal.aborted) throw scope.signal.reason;
         let response;
         try { response = await scope.run(() => remoteFetch(approved, { method, headers, ...(method === 'POST' && init.body !== undefined ? { body: init.body } : {}), redirect: 'manual', signal: scope.signal })); }
-        catch (error) { if (scope.signal.aborted) throw scope.signal.reason; if (error?.code === 'connection_redirect_denied') throw fault('nango_redirect_denied'); throw fault('nango_unavailable'); }
+        catch (error) { if (scope.signal.aborted) throw scope.signal.reason; if (error?.code === 'connection_redirect_denied') throw fault('nango_redirect_denied'); throw Object.assign(fault('nango_unavailable'),{transient:transientError(error)}); }
         return boundedResponse(response, scope, approved.href);
       } catch (error) { scope.close(); throw error; }
     },

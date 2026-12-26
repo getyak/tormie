@@ -11,6 +11,9 @@ const { createApplication } = await import(pathToFileURL(join(repo, 'server/http
 const { grantSyntheticProcessing } = await import(pathToFileURL(join(repo, 'tests/helpers/privacy.mjs')));
 const product04 = process.env.TORMIE_QA_PRODUCT04 === '1';
 const seedRecordCount = process.env.TORMIE_QA_SEED_RECORDS === '24' ? 24 : 5000;
+// Cover each density level, empty days and month edges in the focused calendar run.
+const calendarDays = process.env.TORMIE_QA_CALENDAR === '1'
+  ? [0,0,0,1,3,3,4,4,4,4,4,4,6,7,7,9,10,10,11,13,15,15,15,18] : null;
 const webPreview = product04
   ? (await import(pathToFileURL(join(repo, 'scripts/serve.mjs')))).createPreviewServer() : null;
 const config = configuration({ TORMIE_DATA_DIR: root + '/synthetic-db-' + process.pid, TORMIE_AI_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'synthetic-qa-only', DEEPSEEK_MODEL: 'synthetic' });
@@ -23,12 +26,15 @@ const fixtures = [];
 let groundingSource;
 store.transaction(() => {
   for (let i = seedRecordCount - 1; i >= 0; i--) {
-    const text = i === 0 ? 'SYNTHETIC GET-366 LONG FIRST. ' + 'A calm place to keep an original thought. '.repeat(65)
+    const text = i === 0 && calendarDays ? '#Trail SYNTHETIC walk by the lake.'
+      : i === 0 ? 'SYNTHETIC GET-366 LONG FIRST. ' + 'A calm place to keep an original thought. '.repeat(65)
       : i === 1 ? 'SYNTHETIC GET-366 UNICODE. ' + '测试文字 🌿 👨‍👩‍👧‍👦 日本語 العربية é. '.repeat(55) + '\n\n\n'
       : i === 2 ? 'SYNTHETIC GET-366 SHORT.'
       : i === 3 ? 'SYNTHETIC GET-366 HUGE. ' + 'Long text layout stays deliberate. '.repeat(3500)
       : `SYNTHETIC GET-366 record ${i}. ` + 'Keep the original, keep the context. '.repeat(i % 9 === 0 ? 30 : 2);
-    const record = store.insertRecord(user.id, { id: randomUUID(), text, kind: 'text', captured_at: new Date(Date.now() - i * 60000).toISOString(), meta: { source: 'ios', source_id: 'synthetic-get366-' + i } });
+    const captured = new Date(Date.now() - i * 60000);
+    if (calendarDays) captured.setDate(captured.getDate() - (calendarDays[i] ?? 0));
+    const record = store.insertRecord(user.id, { id: randomUUID(), text, kind: 'text', captured_at: captured.toISOString(), meta: { source: 'ios', source_id: 'synthetic-get366-' + i } });
     if (i === seedRecordCount - 1) groundingSource = { record_id: record.id, version: record.version };
     if (i < 4) fixtures.push({ index: i, id: record.id });
   }
@@ -184,22 +190,16 @@ const server = createServer(async (req, res) => {
         finish_reason:message.tool_calls?'tool_calls':'stop'}]}));
       return;
     }
-    if (latest?.content === 'SYNTHETIC GET-366 SHORT') {
-      const readCall = 'synthetic-short-note-read';
-      const discoveryCall = 'synthetic-short-note-discovery';
+    if (latest?.content === 'SYNTHETIC GET-366 SHORT' || latest?.content === 'What do my notes say about “SYNTHETIC GET-366 SHORT”?') {
       const note = fixtures.find(item => item.index === 2);
-      const available = (input.tools ?? []).map(tool => tool.function.name);
-      const read = available.find(name => name === 'tormie_notes_read' || name.endsWith('_tormie_notes_read'));
-      const receivedNote = messages.some(message => message.role === 'tool' && message.tool_call_id === readCall);
-      const discovered = messages.some(message => message.role === 'tool' && message.tool_call_id === discoveryCall);
-      let message = {content: 'Synthetic reply about the short note.'};
-      if (!receivedNote && (read || !discovered && available.includes('search_tools'))) {
-        const args = read ? {record_id: note.id, version: 1} : {query: 'notes read', limit: 5};
-        message = {content: null, tool_calls: [{id: read ? readCall : discoveryCall, type: 'function',
-          function: {name: read ?? 'search_tools', arguments: JSON.stringify(args)}}]};
+      const evidence = messages.find(message => message.content?.startsWith?.('Saved Notes from the active search'));
+      if (!evidence?.content.includes(note.id) || !input.tools?.some(t=>t.function.name==='search_tools')) {
+        res.writeHead(422).end('Expected the exact scoped note and a tool discovery entry point.');
+        return;
       }
+      const message = {content: 'Synthetic reply about the short note.\n\n[Source](#tormie-source/'+note.id+'/1/original_text)'};
       res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({choices: [{message,
-        finish_reason: message.tool_calls ? 'tool_calls' : 'stop'}]}));
+        finish_reason: 'stop'}]}));
       return;
     }
     const marker = JSON.stringify(latest?.content ?? '').match(/TAIL-[0-9a-f-]{36}/i)?.[0];
@@ -317,6 +317,9 @@ const server = createServer(async (req, res) => {
       captureOfflineIOSOnly = value.iosOnly === true;
       if (Array.isArray(value.texts)) captureTexts = value.texts.filter(text => typeof text === 'string' && text.startsWith('SYNTHETIC ')).slice(0, 2);
       if (!captureGate) releaseCaptures();
+    }
+    if (req.url === '/qa/calendar-note') {
+      store.createRecord(user.id, {text:'#Trail SYNTHETIC walk by the lake.'}, randomUUID());
     }
     if (req.url === '/qa/capture-status') {
       const rows = captureTexts.length === 2 ? store.db.prepare('SELECT id,text FROM records WHERE user_id=? AND text IN (?,?)').all(user.id, ...captureTexts) : [];
@@ -489,7 +492,7 @@ server.listen(0, '127.0.0.1', () => {
   if (product04) {
     writeFileSync(root + '/product04-sign-in.json', JSON.stringify({ email: user.email, password: fixturePassword }), { mode: 0o600 });
   }
-  writeFileSync(root + '/synthetic-config.json', JSON.stringify({ origin, fixtures, records: seedRecordCount + 1, messages: 100, voice_record: voiceRecord.id, conversation_id: shared.id, grounding_source: store.validateSources(user.id, context.sources)[0] }));
+  writeFileSync(root + '/synthetic-config.json', JSON.stringify({ origin, fixtures, calendar: !!calendarDays, records: seedRecordCount + 1, messages: 100, voice_record: voiceRecord.id, conversation_id: shared.id, grounding_source: store.validateSources(user.id, context.sources)[0] }));
   console.log(JSON.stringify({ origin, records: seedRecordCount + 1, messages: 100, synthetic: true }));
 });
 const stop = () => { captureGate = false; voiceGate = false; releaseVoice(); releaseCaptures(); releasePhotos(); server.close(async () => { await app.close(); process.exit(0); }); };

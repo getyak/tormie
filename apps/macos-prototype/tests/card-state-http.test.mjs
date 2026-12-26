@@ -1,3 +1,4 @@
+import {localArchive} from './helpers/local-archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -24,9 +25,9 @@ test('real helper card endpoints preserve exact sources, pin all paging, safe sh
   return app.handle(req,res);
  });await new Promise(r=>service.listen(0,'127.0.0.1',r));
  const user=app.store.createUser('synthetic-card@example.test','synthetic-pass');const record=app.store.createRecord(user.id,{text:'  Shared original #books\n',meta:{source:'synthetic-test'}},'shared-create');app.store.updateRecord(user.id,record.id,{text:'Shared latest #books',expected_version:1},'shared-edit');
- const local=new LocalStore(join(directory,'data'),{seed:false});local.data.records=Array.from({length:145},(_,i)=>({id:randomUUID(),text:'Synthetic card '+i+' #books',version:1,versions:[],synthetic:true,createdAt:new Date(2000000000000-i*1000).toISOString()}));local.data.records.at(-1).tags=['#Travel Notes/Tormie'];local.data.records[0].text+=' #ImportedOnly';local.data.records[0].tags=['#books'];local.data.records[0].meta={source:'flomo'};local.save();const first=local.data.records[0],last=local.data.records.at(-1);
+ const local=new LocalStore(join(directory,'data'));local.data.records=Array.from({length:145},(_,i)=>({id:randomUUID(),text:'Synthetic card '+i+' #books',version:1,versions:[],synthetic:true,createdAt:new Date(2000000000000-i*1000).toISOString()}));local.data.records.at(-1).tags=['#Travel Notes/Tormie'];local.data.records[0].text+=' #ImportedOnly';local.data.records[0].tags=['#books'];local.data.records[0].meta={source:'flomo'};local.save();const first=local.data.records[0],last=local.data.records.at(-1);
  const fake=join(directory,'pi'),vault=join(directory,'vault');for(const [name,path] of [['fake-pi.mjs',fake],['fixture-vault.mjs',vault]]){copyFileSync(new URL('./'+name,import.meta.url),path);chmodSync(path,0o700);}
- const child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,PORT:'0',TORMIE_START_DEMO:'1',TORMIE_PROTO_DATA:join(directory,'data'),TORMIE_PI_BIN:fake,TORMIE_KEYCHAIN_HELPER:vault,TORMIE_FIXTURE_VAULT:join(directory,'vault.json'),TORMIE_SERVICE_URL:'http://127.0.0.1:'+service.address().port},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,PORT:'0',TORMIE_PROTO_DATA:localArchive(join(directory,'data')),TORMIE_PI_BIN:fake,TORMIE_KEYCHAIN_HELPER:vault,TORMIE_FIXTURE_VAULT:join(directory,'vault.json'),TORMIE_SERVICE_URL:'http://127.0.0.1:'+service.address().port},stdio:['ignore','pipe','pipe']});
  t.after(async()=>{child.kill('SIGTERM');await Promise.race([once(child,'exit'),pause(4500)]);service.closeAllConnections();await new Promise(r=>service.close(r));await app.close();rmSync(directory,{recursive:true,force:true});});
  const ready=await new Promise((resolve,reject)=>{let out='';child.stdout.on('data',bytes=>{out+=bytes;for(const line of out.split('\n'))try{const value=JSON.parse(line);if(value.ready)resolve(value);}catch{}});child.once('error',reject);});
  const home=await fetch(ready.url),cookie=home.headers.get('set-cookie').split(';')[0];let account;
@@ -68,30 +69,61 @@ test('real helper card endpoints preserve exact sources, pin all paging, safe sh
  for(let i=0;i<100;i++){const state=await request('/api/state');if(state.value.account.syncStatus==='synced')break;await pause(20);}
  assert.equal((await request('/api/records/'+last.id+'/pin','PUT',{pinned:false,expectedVersion:1},oldOwner)).status,409);
  const shared=await request('/api/records/'+record.id+'/card?version=1');assert.equal(shared.status,200);assert.equal(shared.value.record.text,record.text);assert.equal(shared.value.record.version,1);assert.equal(shared.value.latestVersion,2);assert.equal(shared.value.canDeleteFromAccount,true);assert.deepEqual(shared.value.record.meta,record.meta);assert.equal(shared.value.pinned,false);
- const sharedCapture={text:'Synthetic account capture receipt',receipt:'account-durable-capture',reception:'none'};
+ const captureLocation={latitude:37.12345,longitude:-122.12345,horizontal_accuracy_meters:100,
+  captured_at:'2026-12-07T08:00:00.000Z',precision:'reduced',source:'device_one_shot'};
+ const writingRecordID=randomUUID(),discussion=app.agents.contexts.writing(user.id,writingRecordID);
+ const sharedCapture={writingRecordID,text:'Synthetic account capture receipt',receipt:'account-durable-capture',reception:'none',captureLocation};
+ const invalidCapture=await request('/api/records?receipt=local','POST',{...sharedCapture,captureLocation:{...captureLocation,latitude:91}});
+ assert.equal(invalidCapture.status,400);
  holdCapture=true;
  const sharedCreated=await request('/api/records?receipt=local','POST',sharedCapture);
  assert.equal(sharedCreated.status,200);
  assert.equal(sharedCreated.value.state,undefined);
  const sharedCaptureID=sharedCreated.value.recordId;
+ assert.equal(sharedCaptureID,writingRecordID);
+ assert.equal((await request('/api/records?receipt=local','POST',{...sharedCapture,writingRecordID:randomUUID()})).status,409);
  assert.deepEqual([sharedCreated.value.record.id,sharedCreated.value.record.text,sharedCreated.value.record.syncState],[sharedCaptureID,sharedCapture.text,'pending']);
+ assert.deepEqual(sharedCreated.value.record.meta.capture_context.location,captureLocation);
  await uploadStarted.promise;
- const secondCapture={text:'Synthetic note during a held upload',receipt:'second-durable-capture',reception:'none'};
+ const typedPlace={place_text:'测试路 87 号，二楼'};
+ const secondCapture={text:'Synthetic note during a held upload',receipt:'second-durable-capture',reception:'none',captureContext:typedPlace};
  const secondCreated=await request('/api/records?receipt=local','POST',secondCapture);
  assert.equal(secondCreated.status,200);
  assert.equal(secondCreated.value.record.syncState,'pending');
+ assert.deepEqual(secondCreated.value.record.meta.capture_context,typedPlace);
+ const selectedPlace={id:'osm:N999777',label:'合成广场',latitude:1.3,longitude:103.8,precision:'place',
+  detail:'Singapore',category:'square',aliases:['Synthetic Plaza']};
+ const thirdCapture={text:'Synthetic note with a map result',receipt:'selected-durable-capture',reception:'none',
+  captureContext:{selected_place:selectedPlace}};
+ const thirdCreated=await request('/api/records?receipt=local','POST',thirdCapture);
+ assert.equal(thirdCreated.status,200);
+ assert.equal(thirdCreated.value.record.syncState,'pending');
+ assert.deepEqual(thirdCreated.value.record.meta.capture_context.selected_place,selectedPlace);
+ assert.equal((await request('/api/records?receipt=local','POST',thirdCapture)).value.recordId,thirdCreated.value.recordId);
+ assert.equal((await request('/api/records?receipt=local','POST',{...thirdCapture,
+  captureContext:{selected_place:{...selectedPlace,id:'osm:N999778'}}})).status,409);
  assert.equal((await request('/api/records?receipt=local','POST',sharedCapture)).value.recordId,sharedCaptureID);
+ assert.equal((await request('/api/records?receipt=local','POST',{...sharedCapture,captureLocation:{...captureLocation,latitude:38}})).status,409);
  const cacheKey=createHash('sha256').update(account.origin+'\n'+user.id).digest('hex');
  const disk=JSON.parse(readFileSync(join(directory,'data','accounts',cacheKey,'workspace.json'),'utf8'));
- assert.deepEqual(disk.outbox.map(item=>item.payload.text),[sharedCapture.text,secondCapture.text]);
+ assert.deepEqual(disk.outbox.map(item=>item.payload.text),[sharedCapture.text,secondCapture.text,thirdCapture.text]);
+ assert.deepEqual(disk.outbox[0].payload.meta.capture_context.location,captureLocation);
+ assert.deepEqual(disk.outbox[1].payload.meta.capture_context,typedPlace);
+ assert.deepEqual(disk.outbox[2].payload.meta.capture_context.selected_place,selectedPlace);
  holdCapture=false;uploadReleased.resolve();
- const expectedSynced=new Set([sharedCaptureID,secondCreated.value.recordId]);
+ const expectedSynced=new Set([sharedCaptureID,secondCreated.value.recordId,thirdCreated.value.recordId]);
  for(let i=0;i<240&&expectedSynced.size;i++){
   const state=await request('/api/state');
   for(const item of state.value.records)if(item.syncState==='synced')expectedSynced.delete(item.id);
   if(expectedSynced.size)await pause(25);
  }
- assert.equal(expectedSynced.size,0,'both local receipts sync in the background');
+ assert.equal(expectedSynced.size,0,'local receipts sync in the background');
+ assert.equal(app.store.cardContexts.get(user.id,discussion.id).anchor.record_id,sharedCaptureID);
+ assert.deepEqual(app.store.getRecord(user.id,sharedCaptureID).record.meta.capture_context.location,captureLocation);
+ assert.deepEqual(app.store.getRecord(user.id,secondCreated.value.recordId).record.meta.capture_context,typedPlace);
+ const mapped=await request('/api/shared/places?record_id='+thirdCreated.value.recordId);
+ assert.equal(mapped.value.places[0].id,selectedPlace.id);
+ assert.equal(mapped.value.places[0].notes[0].role,'captured');
  assert.equal((await request('/api/records','POST',sharedCapture)).value.recordId,sharedCaptureID,'a synced replay retains its original UUID');app.store.deleteRecord(user.id,sharedCaptureID,{expected_version:1},'external-delete-capture');await request('/api/account/sync','POST',{});
  for(let i=0;i<100;i++){if(!(await request('/api/state')).value.records.some(item=>item.id===sharedCaptureID))break;await pause(25);}
  const replayedCapture=await request('/api/records','POST',sharedCapture);assert.equal(replayedCapture.status,409);assert.equal(replayedCapture.value.code,'capture_deleted');assert.equal((await request('/api/state')).value.records.some(item=>item.text===sharedCapture.text),false);

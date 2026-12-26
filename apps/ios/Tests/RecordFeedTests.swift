@@ -13,6 +13,16 @@ import Foundation
     let nextOwner = try WorkspaceIdentity(baseURL: URL(string: "https://synthetic.example")!, userID: UUID())
     let short = ServiceRecord(id: "short", text: "A short synthetic original.", kind: "text",
       capturedAt: "2026-10-30T00:30:00.123Z", version: 2)
+    check(RecordCardItem(short).previewLines == 5, "Text cards get five lines before the one-line grace")
+    var mixed = short
+    mixed.assets = [ServiceAsset(id: "asset", mimeType: "image/jpeg")]
+    check(RecordCardItem(mixed).previewLines == 4, "A photo leaves four lines for a caption")
+    mixed.assets = [ServiceAsset(id: "asset", mimeType: "audio/mp4")]
+    check(RecordCardItem(mixed).previewLines == 4, "A voice card leaves room for playback")
+    mixed.meta = RecordMetadata(transcript: TranscriptProvenance(provider: "fixture", derived: true, text: "Voice"))
+    check(RecordCardItem(mixed).previewLines == 2, "An original and separate transcript split the preview")
+    mixed.text = ""
+    check(RecordCardItem(mixed).previewLines == 4, "A standalone transcript gets the full media preview")
     var long = short
     long.id = "long"; long.text = String(repeating: "合成 reading 🌿\n", count: 300)
     long.capturedAt = "2026-10-29T23:30:00Z"

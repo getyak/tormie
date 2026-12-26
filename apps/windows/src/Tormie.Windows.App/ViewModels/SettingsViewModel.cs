@@ -42,6 +42,7 @@ public sealed class OutboxItem
 public sealed class SettingsViewModel : ObservableObject
 {
     private readonly IWorkspaceController _controller;
+    private readonly Func<Task> _signOut;
     private readonly DispatcherQueue _dispatcher;
 
     private string _accountEmail = "Not signed in";
@@ -51,9 +52,10 @@ public sealed class SettingsViewModel : ObservableObject
     private string _statusText = string.Empty;
     private string _outboxSummary = string.Empty;
 
-    public SettingsViewModel(IWorkspaceController controller)
+    public SettingsViewModel(IWorkspaceController controller, Func<Task> signOut)
     {
         _controller = controller;
+        _signOut = signOut;
         _dispatcher = DispatcherQueue.GetForCurrentThread();
 
         RevokeDeviceCommand = new AsyncRelayCommand(RevokeDeviceAsync);
@@ -102,6 +104,14 @@ public sealed class SettingsViewModel : ObservableObject
     {
         get => _origin;
         private set => SetProperty(ref _origin, value);
+    }
+
+    private Microsoft.UI.Xaml.Visibility _showWebAutomations = Microsoft.UI.Xaml.Visibility.Collapsed;
+
+    public Microsoft.UI.Xaml.Visibility ShowWebAutomations
+    {
+        get => _showWebAutomations;
+        private set => SetProperty(ref _showWebAutomations, value);
     }
 
     public string CapabilitiesText
@@ -287,7 +297,7 @@ public sealed class SettingsViewModel : ObservableObject
     {
         try
         {
-            await _controller.SignOutAsync();
+            await _signOut();
             SignedOut?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
@@ -303,6 +313,10 @@ public sealed class SettingsViewModel : ObservableObject
         AccountEmail = state.User?.Email ?? "Not signed in";
         AccountId = state.User?.Id ?? string.Empty;
         Origin = state.Origin ?? string.Empty;
+
+        ShowWebAutomations = state.User != null &&
+            string.Equals(Origin.TrimEnd('/'), "https://api.tormie.com", StringComparison.OrdinalIgnoreCase)
+            ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
         var flags = state.Config?.Capabilities.Flags;
         if (flags is null || flags.Count == 0)

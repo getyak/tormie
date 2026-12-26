@@ -25,7 +25,7 @@ struct WatchReminderSnapshot: Codable, Equatable, Sendable {
   }
 }
 struct WatchRequest: Codable, Sendable {
-  enum Kind: String, Codable, Sendable { case hello, startText, audio, endText, review, snooze, reviewed }
+  enum Kind: String, Codable, Sendable { case hello, startText, audio, endText, correctText, review, snooze, reviewed }
   var id = UUID()
   var createdAt = Date()
   let kind: Kind
@@ -36,12 +36,15 @@ struct WatchRequest: Codable, Sendable {
   let pcm: Data?
   let capture: WatchCaptureManifest?
   let reminder: WatchReminderPointer?
+  var correction: String?
+  var expectedVersion: Int?
   init(kind: Kind, binding: WatchBinding? = nil, captureID: UUID? = nil, attempt: UUID? = nil,
     sequence: Int? = nil, pcm: Data? = nil, capture: WatchCaptureManifest? = nil, reminder: WatchReminderPointer? = nil) {
     self.kind = kind; self.binding = binding; self.captureID = captureID; self.attempt = attempt
     self.sequence = sequence; self.pcm = pcm; self.capture = capture; self.reminder = reminder
   }
   func validate() throws {
+    if kind != .correctText && (correction != nil || expectedVersion != nil) { throw WatchCaptureError.damaged }
     guard kind != .hello else {
       guard pcm == nil, capture == nil, reminder == nil else { throw WatchCaptureError.damaged }; return
     }
@@ -56,6 +59,10 @@ struct WatchRequest: Codable, Sendable {
         let pcm, !pcm.isEmpty, pcm.count <= 6400, pcm.count % 2 == 0 else { throw WatchCaptureError.damaged }
     case .endText:
       guard captureID != nil, attempt != nil, pcm == nil else { throw WatchCaptureError.damaged }
+    case .correctText:
+      guard captureID != nil, let expectedVersion, expectedVersion > 0, expectedVersion < Int.max,
+        let correction, correction.utf8.count <= WatchWire.maximumTextBytes - 3,
+        pcm == nil, capture == nil, reminder == nil, sequence == nil, attempt == nil else { throw WatchCaptureError.damaged }
     case .review, .snooze, .reviewed:
       guard let reminder, reminder.belongs(to: binding), pcm == nil else { throw WatchCaptureError.connect }
     }
@@ -77,6 +84,7 @@ struct WatchReply: Codable, Sendable {
   var ok = true
   var context: WatchContextEnvelope?
   var caption: WatchCaptionUpdate?
+  var receipt: WatchReceipt?
   var reminder: WatchReminderSnapshot?
   var errorCode: String?
 }
@@ -95,6 +103,17 @@ struct WatchRelayGate: Sendable {
       current.account == capture.binding.account, current.generation == capture.binding.generation,
       Date().timeIntervalSince(capture.createdAt) >= -5, Date().timeIntervalSince(capture.createdAt) <= 305 else { throw WatchCaptureError.connect }
     self.capture = capture; self.attempt = attempt
+  }
+  // Only seal a continuous recording. Legacy endText is cancellation.
+  func completed(_ request: WatchRequest, current: WatchBinding) -> WatchCaptureManifest? {
+    guard request.kind == .endText, request.captureID == capture.id, request.attempt == attempt,
+      request.sequence == sequence, sequence > 0, request.binding == capture.binding,
+      let saved = request.capture, (try? saved.validate()) != nil, saved.id == capture.id,
+      saved.binding == capture.binding, saved.createdAt == capture.createdAt,
+      saved.phase == .onWatch, saved.hasOriginal, saved.liveText, !saved.wasRecovered,
+      current.isValid(), current.allowsLiveText(for: saved),
+      abs(Double(bytes) / 32000 - saved.duration) < 0.25 else { return nil }
+    return saved
   }
   mutating func accept(_ request: WatchRequest, current: WatchBinding) throws -> Data {
     try request.validate()

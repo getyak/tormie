@@ -1,3 +1,18 @@
+/* Leave room for the next line. Return can use that space immediately while
+   the toolbar and feed move down together, outside the editable document. */
+.capture-document [data-capture-editor] {
+  --editor-min-height: calc(var(--writing-size) * var(--writing-leading));
+  --paragraph-space: calc(var(--writing-size) * .25);
+  padding-bottom: calc(var(--editor-min-height) + var(--paragraph-space));
+  cursor: text;
+}
+.capture-document:has(.chat-attachment) [data-capture-editor] {
+  padding-bottom: var(--paragraph-space);
+}
+.capture-document .capture-live .vditor-reset > p:not(:last-child) {
+  margin-bottom: var(--paragraph-space);
+}
+
 /* One scrolling note pane. The retained writing document owns its own height. */
 [data-capture-layout="fluid"] .records-pane {
   display: block;

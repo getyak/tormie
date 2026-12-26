@@ -65,11 +65,11 @@ test('active local work and unacknowledged results prevent another remote claim'
 });
 
 test('a persisted running remote receipt recovers as uncertain without replaying execution',async t=>{
- const directory=mkdtempSync(join(tmpdir(),'tormie-chat-receipt-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));const f=fixture(t);let persistent=new LocalStore(directory,{seed:false});
+ const directory=mkdtempSync(join(tmpdir(),'tormie-chat-receipt-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));const f=fixture(t);let persistent=new LocalStore(directory);
  persistent.data.agents=structuredClone(f.store.data.agents);f.account.store=persistent;
  const options={...f.options,getStore:()=>persistent,admitChat(task,agent){const run={id:randomUUID(),agentId:agent.id,profile:{kind:'codex'},status:'running',remoteChat:{id:task.id},text:''};persistent.data.runs.push(run);return run;}};
  const first=new AgentHost(options);await first.tick();first.close();const installation=persistent.data.agentInstallationID;assert.ok(persistent.data.agentTaskReceipts[f.task.id]?.runId);
- persistent=new LocalStore(directory,{seed:false});f.account.store=persistent;assert.equal(persistent.data.runs[0].status,'interrupted');
+ persistent=new LocalStore(directory);f.account.store=persistent;assert.equal(persistent.data.runs[0].status,'interrupted');
  let replayed=false;const recovered=new AgentHost({...options,admitChat(){replayed=true;throw Error('Execution replayed');}});t.after(()=>recovered.close());await recovered.tick();
  assert.equal(replayed,false);assert.equal(persistent.data.agentInstallationID,installation);assert.equal(persistent.data.agentTaskReceipts[f.task.id].result.status,'uncertain');assert.equal(persistent.data.agentTaskReceipts[f.task.id].acknowledged,true);
  assert.equal(f.calls.find(x=>x.path.endsWith('/chats/'+f.task.id+'/result')).body.status,'uncertain');
@@ -96,4 +96,36 @@ test('terminal host outcomes are flushed before the outer task can be acknowledg
  f.host.flushOutcomes=async()=>{attempts++;if(!recovered)throw Error('Synthetic receipt not delivered');};
  await f.host.tick();assert.equal(f.calls.some(call=>call.path.endsWith('/chats/'+f.task.id+'/result')),false);
  recovered=true;await f.host.tick();assert.equal(attempts,2);assert.equal(f.calls.filter(call=>call.path.endsWith('/chats/'+f.task.id+'/result')).length,1);
+});
+
+test('a restarted Mac only resumes the reviewed call from its original persisted runtime',async t=>{
+ const f=fixture(t);
+ await f.host.tick();f.host.close();
+ const run=f.store.data.runs[0],task=f.task,review={call_id:'original',name:'synthetic',arguments:{title:'AB'}};
+ run.status='interrupted';
+ Object.assign(run.remoteChat,{runtime_id:randomUUID(),host_id:f.store.data.agentHostID,review_recovery:true});
+ const original=f.account.signedInRequest;
+ let polls=0,recovered=0;
+ f.account.signedInRequest=async(path,options)=>{
+  if(!path.endsWith('/result'))return original(path,options);
+  assert.equal(options.body.review_runtime,run.remoteChat.runtime_id);
+  polls++;
+  return {task:{id:task.id,status:polls>=3?'complete':'suspended',...(polls===2?{resume:review}:{})}};
+ };
+ const host=new AgentHost({...f.options,resumeReview:async(store,epoch,prior,input)=>{
+  assert.equal(prior.id,run.id);assert.deepEqual(input,review);recovered++;
+ }});
+ t.after(()=>host.close());
+ let checking=true;
+ host.getHost=()=>({checking});
+ host.getHarnesses=()=>checking?[]:f.options.getHarnesses();
+ await host.tick();
+ assert.equal(host.registered,null);
+ assert.equal(polls,0);
+ checking=false;
+ await host.tick();
+ assert.equal(f.store.data.agentTaskReceipts[task.id].acknowledged,false);
+ await host.tick();await host.tick();await host.tick();
+ assert.equal(f.store.data.agentTaskReceipts[task.id].acknowledged,true);
+ assert.equal(recovered,1);assert.equal(f.admissions(),1);
 });

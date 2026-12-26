@@ -16,15 +16,15 @@ import Observation
  func start(context:SetupAssistantContext){retire();self.context=context;active=true}
  func retire(){requestTask?.cancel();requestTask=nil;generation=UUID();context=nil;active=false;goal="";submittedGoal=nil;proposal=nil;busy=false;error=nil}
  func isCurrent(_ context:SetupAssistantContext?)->Bool{active && context != nil && self.context==context}
- func submit(client:ServiceClient?,supported:Bool,aiEnabled:Bool,consented:Bool,isCurrent:@escaping @MainActor ()->Bool) {
+ func submit(client:ServiceClient?,supported:Bool,aiEnabled:Bool,consented:Bool,language:InterfaceLanguage = .english,isCurrent:@escaping @MainActor ()->Bool) {
   guard active,!busy,let context else{return}
   error=nil;proposal=nil
-  guard supported else{error="This service doesn’t support setup suggestions yet. Choose apps and Agent access manually.";return}
-  guard aiEnabled else{error="AI setup isn’t available on this service. You can still choose apps and Agent access manually.";return}
-  guard consented else{error="Allow AI processing in Privacy settings before asking for a setup suggestion.";return}
-  guard let client else{error="Connect to your account before requesting a setup suggestion.";return}
+  guard supported else{error=language.text(.iosSetupUnsupported);return}
+  guard aiEnabled else{error=language.text(.iosSetupAiUnavailable);return}
+  guard consented else{error=language.text(.iosSetupAllowAi);return}
+  guard let client else{error=language.text(.iosSetupConnectFirst);return}
   let text=goal.trimmingCharacters(in:.whitespacesAndNewlines)
-  guard !text.isEmpty,text.utf8.count<=4000 else{error="Keep this setup request a little shorter.";return}
+  guard !text.isEmpty,text.utf8.count<=4000 else{error=language.text(.iosSetupTooLong);return}
   submittedGoal=text;busy=true;let stamp=generation
   requestTask=Task{[weak self] in
    do {
@@ -44,7 +44,7 @@ import Observation
     self.busy=false
     if let error=error as? ServiceRequestError{self.error=error.message}
     else if let error=error as? WorkspaceError{self.error=error.localizedDescription}
-    else{self.error="The setup suggestion couldn’t be completed. Try again or choose apps manually."}
+    else{self.error=language.text(.iosSetupFailed)}
    }
   }
  }

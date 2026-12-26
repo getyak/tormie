@@ -17,7 +17,7 @@ async function fixture(t,engine){
   window.values={session:{user:{id:identity.userId,email:'synthetic@example.invalid',providers:['email']},session:{realm:identity.origin}},onboarding:{onboarding:{version:1,status:'active',step:'welcome'}},config:{auth:{providers:{email:true,google:true},identity_linking:true}},privacy:{user_id:identity.userId,ai_processing:false,voice_transcription:false,disclosure:{version:'synthetic-v1',ai:{provider:'Synthetic AI'},voice:{provider:'Synthetic voice'}}}};
   window.request=async(path,options={})=>{
    const method=options.method||'GET';calls.push({path,method,owner:options.expectedUserID,generation:options.expectedGeneration,body:options.body});
-   let result=structuredClone(path==='/config'?values.config:path==='/auth/session'?values.session:path==='/onboarding'?values.onboarding:path==='/privacy'?values.privacy:path==='/auth/email/password'?{user:values.session.user}:path==='/tokens'?{tokens:[]}:null);
+   let result=structuredClone(path==='/config'?values.config:path==='/auth/session'?values.session:path==='/onboarding'?values.onboarding:path==='/privacy'?values.privacy:path==='/auth/email/password'?{user:values.session.user}:path==='/tokens?history=1'?{tokens:[],revoked:[]}:null);
    if(gates[method+' '+path])await gates[method+' '+path];if(fail[path])throw new Error('Synthetic unavailable '+path);
    if(path==='/privacy'&&method==='PUT'){values.privacy={...values.privacy,...options.body};result=structuredClone(values.privacy);}
    if(path==='/onboarding'&&method==='PUT'){values.onboarding.onboarding={...values.onboarding.onboarding,...options.body,version:2};result=structuredClone(values.onboarding);}
@@ -40,7 +40,9 @@ for(const engine of [chromium,webkit]){
   assert.equal(await page.getByRole('switch',{name:'Allow AI processing',exact:true}).isChecked(),false);assert.equal(await page.getByRole('switch',{name:'Allow audio transcription',exact:true}).isChecked(),true);
  });
  test(engine.name()+': selecting Privacy before identity completes does not fetch it twice',async t=>{
-  const page=await fixture(t,engine);await page.evaluate(()=>{gate('GET /auth/session');window.opening=settings.open();});await page.getByRole('button',{name:'Privacy',exact:true}).click();await page.waitForFunction(()=>calls.some(c=>c.path==='/privacy'));await page.evaluate(async()=>{release();await opening;});await page.getByRole('switch',{name:'Allow AI processing',exact:true}).waitFor();assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/privacy').length),1);
+  const page=await fixture(t,engine);await page.evaluate(()=>{gate('GET /auth/session');window.opening=settings.open();});
+  await page.getByRole('button',{name:'Privacy',exact:true}).click({timeout:6000});
+  await page.waitForFunction(()=>calls.some(c=>c.path==='/privacy'));await page.evaluate(async()=>{release();await opening;});await page.getByRole('switch',{name:'Allow AI processing',exact:true}).waitFor();assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/privacy').length),1);
  });
  test(engine.name()+': successful account writes invalidate reusable identity details',async t=>{
   const page=await fixture(t,engine);await page.evaluate(()=>settings.open({section:'security'}));await page.getByRole('button',{name:'Change password',exact:true}).click();await page.getByLabel('New password',{exact:true}).fill('synthetic-updated-password');await page.getByLabel('Confirm password',{exact:true}).fill('synthetic-updated-password');await page.getByRole('button',{name:'Save password',exact:true}).click();await page.getByText('Password updated.',{exact:true}).waitFor();await page.evaluate(()=>settings.open({section:'account'}));assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/auth/session').length),2);

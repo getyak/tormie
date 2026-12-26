@@ -19,8 +19,14 @@ $env:DOTNET_ROOT = Join-Path $env:USERPROFILE '.dotnet'
 $env:PATH = "$env:DOTNET_ROOT;$env:PATH"
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 
-dotnet publish $project -c $Configuration -r $Runtime -p:GenerateAppxPackageOnBuild=true -p:AppxPackageVersion=$Version
-if ($LASTEXITCODE -ne 0) { throw "publish failed with $LASTEXITCODE" }
+$mapStage = Join-Path ([System.IO.Path]::GetTempPath()) ('tormie-maplibre-' + [Guid]::NewGuid())
+try {
+  $mapPackage = & (Join-Path $PSScriptRoot 'stage-maplibre.ps1') -Directory $mapStage
+  dotnet publish $project -c $Configuration -r $Runtime -p:GenerateAppxPackageOnBuild=true -p:AppxPackageVersion=$Version "-p:TormieMapLibreDir=$mapPackage"
+  if ($LASTEXITCODE -ne 0) { throw "publish failed with $LASTEXITCODE" }
+} finally {
+  if (Test-Path -LiteralPath $mapStage) { Remove-Item -LiteralPath $mapStage -Recurse -Force }
+}
 
 $package = Get-ChildItem (Join-Path $repo 'apps\windows\src\Tormie.Windows.App\AppPackages') -Recurse -Filter '*.msix' |
   Sort-Object LastWriteTime -Descending | Select-Object -First 1

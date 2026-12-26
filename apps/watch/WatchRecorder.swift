@@ -97,7 +97,9 @@ import WatchKit
     guard let draft = active, policy.finish(draft.id) else { return }
     let writeFailed = sink?.failed == true
     self.interrupted = self.interrupted || interrupted || writeFailed
-    stopAudio(); onStopping?()
+    if !self.interrupted { sink?.detachCaptions() }
+    stopAudio()
+    if self.interrupted { onStopping?() }
     do {
       let file = journal.audioURL(draft), audio = try AVAudioFile(forReading: file)
       let duration = Double(audio.length) / audio.processingFormat.sampleRate
@@ -111,6 +113,7 @@ import WatchKit
       WKInterfaceDevice.current().play(.success)
       onSaved?(result)
     } catch {
+      onStopping?()
       policy.saved(draft.id, success: false)
       try? journal.needsRecovery(draft.id)
       self.error = "Not saved yet. Keep Tormie open and try saving again."
@@ -119,10 +122,10 @@ import WatchKit
   }
   func accountWillChange() {
     saved = nil; error = nil; onStopping?()
-    if policy.phase == .preparing { policy.reset(); return }
+    if policy.phase == .preparing || policy.phase == .saved { policy.reset(); return }
     if policy.phase == .recording { Task { await finish(interrupted: true) } }
   }
-  func backgrounded() {
+  func cancelPreparation() {
     // Leaving during the permission prompt cancels preparation. An explicit,
     // already-running audio session retains its original recording lifecycle.
     if policy.phase == .preparing { policy.reset() }

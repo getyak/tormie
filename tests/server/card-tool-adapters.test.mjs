@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import {CARD_TOOL_NAMES} from '../../packages/knowledge/card-schema.mjs';
 import { Store, sha } from '../../server/store.mjs';
 import { AgentModule } from '../../server/agents.mjs';
 import { CardToolRoutes } from '../../server/card-tool-routes.mjs';
 import { RunService } from '../../server/runs.mjs';
-import { RunTools } from '../../server/run-tools.mjs';
+import { RunTools, publicToolRequests } from '../../server/run-tools.mjs';
 import { createApplication } from '../../server/http.mjs';
 import { configuration } from '../../server/config.mjs';
 import { createTormieMcp } from '../../packages/mcp/index.mjs';
@@ -95,6 +96,39 @@ test('cloud discovers granted first-party tools lazily and preserves structured 
   assert.ok(Buffer.byteLength(JSON.stringify(runtime.state.requests[0].result)) <= 4000);
   assert.equal(runtime.state.requests[0].result.text, undefined, 'structured result must bypass raw JSON clipping');
   assert.doesNotMatch(JSON.stringify(runtime.state.requests[0].result), /SYNTHETIC_OUTSIDE_SELECTED_SCOPE/);
+});
+
+test('a near-full context keeps one search result inside a floor that fits a matched card', async t => {
+  const f = fixture(t); grant(f, { scope: { kind: 'library' } });
+  const session = f.store.issueSession(f.user.id), connections = { searchTools: async () => [] };
+  const service = new RunService({ store: f.store, agents: f.agents, connections, cardTools: f.cards, config: { ai: { enabled: false, input_budget: 36000 } } });
+  const message = f.store.createMessage(f.user.id, { text: 'Find synthetic evidence.' }, 'floor-message');
+  const run = service.insert(f.user.id, { kind: 'conversation', message_id: message.id, tools_authorized: true, tool_session_hash: sha(session.token) });
+  f.store.db.prepare("UPDATE runs SET status='running',lease='synthetic-floor-lease' WHERE id=?").run(run.id);
+  const row = service.owned(f.user.id, run.id), runtime = new RunTools(service, row, JSON.parse(row.input));
+  const call = (name, args) => [{ id: randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } }];
+  const context = { messages: [{ role: 'user', content: 'Find synthetic evidence.' }] };
+  runtime.checkBudget(context);
+  await runtime.accept(call('search_tools', { query: 'notes search' }), '', new AbortController().signal);
+  assert.ok(runtime.state.tools.some(tool => tool.function_name === 'tormie_notes_search'));
+  const base = context.messages[0].content;
+  let padding = 0;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    context.messages[0].content = base + 'x'.repeat(padding);
+    runtime.checkBudget(context);
+    const remaining = runtime.remainingInputBytes;
+    if (Math.abs(remaining - 1200) <= 30) break;
+    padding = Math.max(0, padding + remaining - 1200);
+  }
+  assert.ok(runtime.remainingInputBytes < 1500, 'context must sit close to the input limit');
+  await runtime.accept(call('tormie_notes_search', { query: 'Agent', mode: 'hybrid', limit: 10 }), '', new AbortController().signal);
+  const request = runtime.state.requests.at(-1);
+  assert.equal(request.status, 'complete');
+  assert.equal(request.result.error, undefined);
+  assert.equal(request.result.items.length, 1);
+  const size = Buffer.byteLength(JSON.stringify(request.result));
+  assert.ok(size >= 1000, 'the matched result needs more than the old 512-byte floor');
+  assert.ok(size <= 4096, 'the result floor bounds one matched card');
 });
 
 test('Notes research defaults to hybrid and preserves an explicit search mode', async t => {
@@ -320,6 +354,15 @@ test('real MCP and HTTP share fuzzy search, rich batch reads and a valid bounded
   assert.notEqual(search.isError, true);
   assert.equal(search.structuredContent.data.items[0].ref.record_id, record.id);
   assert.equal(search.structuredContent.data.items[0].match_kind, 'fuzzy');
+  const call=async(name,args)=>{
+    const result=await client.callTool({name,arguments:args});
+    assert.notEqual(result.isError,true,JSON.stringify(result.content).slice(0,200));
+    return result.structuredContent.data;
+  };
+  assert.equal((await call('tormie_notes_words',{term:'工作'})).stats.hits,1300);
+  const candidates=await call('tormie_notes_word_cards',{term:'tormie'});
+  assert.equal((await call('tormie_notes_read',candidates.items[0].read_args)).ref.record_id,record.id);
+  assert.equal((await call('tormie_notes_word_links',{query:'工作'})).items[0].ref.record_id,record.id);
   const legacy = await client.callTool({ name: 'tormie_notes_search', arguments: { q: 'Tormie' } });
   assert.equal(legacy.structuredContent.data.records[0].id, record.id);
   const metadata = await client.callTool({ name: 'tormie_notes_read', arguments: { id: record.id, version: 1, metadata_only: true } });
@@ -353,4 +396,193 @@ test('cloud search can follow its cursor after persisting a tool turn without a 
   const second = runtime.state.requests[1].result;
   assert.notEqual(first.items[0].ref.record_id, second.items[0].ref.record_id);
   assert.equal(second.next_cursor, null);
+});
+
+test('card search pages give the model short handles and resolve them inside the run', async t => {
+  const f = fixture(t); grant(f, { scope: { kind: 'library' } });
+  const session = f.store.issueSession(f.user.id), service = new RunService({ store: f.store, agents: f.agents, connections: { searchTools: async () => [] }, cardTools: f.cards, config: { ai: { enabled: false, input_budget: 96000 } } });
+  const message = f.store.createMessage(f.user.id, { text: 'Read synthetic pages.' }, 'paging-handles');
+  const run = service.insert(f.user.id, { kind: 'conversation', message_id: message.id, tools_authorized: true, tool_session_hash: sha(session.token) });
+  f.store.db.prepare("UPDATE runs SET status='running',lease='paging-handles-lease' WHERE id=?").run(run.id);
+  const row = service.owned(f.user.id, run.id), runtime = new RunTools(service, row, JSON.parse(row.input));
+  const call = (name, args) => [{ id: randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } }];
+  runtime.checkBudget({ messages: [{ role: 'user', content: 'Read synthetic pages.' }] });
+  await runtime.accept(call('search_tools', { query: 'notes search' }), '', new AbortController().signal);
+  await runtime.accept(call('tormie_notes_search', { query: 'Synthetic', limit: 1 }), '', new AbortController().signal);
+  const first = runtime.state.requests[0].result;
+  assert.equal(first.next_cursor, 'page_1');
+  const raw = runtime.state.card_cursors.handles.page_1;
+  assert.ok(raw.length > 200);
+  const turns = JSON.stringify(runtime.state.turns);
+  assert.equal(turns.includes(raw), false);
+  const toolTurn = runtime.state.turns.findLast(turn => turn.role === 'tool');
+  assert.equal(JSON.parse(toolTurn.content).result.next_cursor, 'page_1');
+  assert.equal(JSON.stringify(publicToolRequests(runtime.input)).includes(raw), false);
+  await runtime.accept(call('tormie_notes_search', { query: 'Synthetic', limit: 1, cursor: first.next_cursor }), '', new AbortController().signal);
+  const second = runtime.state.requests[1];
+  assert.equal(second.status, 'complete');
+  assert.equal(second.arguments.cursor, 'page_1', 'the ledger keeps the model-facing handle, not the raw cursor');
+  assert.equal(second.result.next_cursor, null);
+  assert.notEqual(first.items[0].ref.record_id, second.result.items[0].ref.record_id);
+  assert.equal(JSON.stringify(publicToolRequests(runtime.input)).includes(raw), false);
+  assert.equal(JSON.stringify(runtime.state.turns).includes(raw), false);
+});
+
+test('stale card cursors return corrective guidance to the model', async t => {
+  const f = fixture(t); grant(f, { scope: { kind: 'library' } });
+  const session = f.store.issueSession(f.user.id), service = new RunService({ store: f.store, agents: f.agents, connections: { searchTools: async () => [] }, cardTools: f.cards, config: { ai: { enabled: false, input_budget: 96000 } } });
+  const message = f.store.createMessage(f.user.id, { text: 'Read synthetic pages.' }, 'paging-stale');
+  const run = service.insert(f.user.id, { kind: 'conversation', message_id: message.id, tools_authorized: true, tool_session_hash: sha(session.token) });
+  f.store.db.prepare("UPDATE runs SET status='running',lease='paging-stale-lease' WHERE id=?").run(run.id);
+  const row = service.owned(f.user.id, run.id), runtime = new RunTools(service, row, JSON.parse(row.input));
+  const call = (name, args) => [{ id: randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } }];
+  runtime.checkBudget({ messages: [{ role: 'user', content: 'Read synthetic pages.' }] });
+  await runtime.accept(call('search_tools', { query: 'notes search' }), '', new AbortController().signal);
+  await runtime.accept(call('tormie_notes_search', { query: 'Synthetic', limit: 1 }), '', new AbortController().signal);
+  const handle = runtime.state.requests[0].result.next_cursor;
+  assert.equal(handle, 'page_1');
+  await runtime.accept(call('tormie_notes_search', { query: 'Agent', limit: 1, cursor: handle }), '', new AbortController().signal);
+  const stale = runtime.state.requests[1];
+  assert.equal(stale.status, 'failed');
+  assert.equal(stale.result.error.code, 'invalid_card_cursor');
+  assert.match(stale.result.error.message, /cursor does not match/);
+  assert.match(stale.result.error.hint, /omit cursor/i);
+  assert.match(runtime.state.turns.at(-1).content, /omit cursor/i);
+});
+
+test('Agent word tools discover independent intents, preserve selected scope and fail closed on revocation',async t=>{
+  const f=fixture(t);
+  const tools=['tormie_notes_words','tormie_notes_word_cards','tormie_notes_word_links','tormie_notes_read'];
+  grant(f,{tools});
+  const user=f.user.id, frozen=f.cards.snapshot(user);
+  for(const [i,intent] of ['笔记词频','哪些笔记提到了这个词','关联笔记'].entries()){
+    assert.equal(f.cards.searchTools(user,'tormie',intent,1,frozen)[0]?.name,tools[i]);
+  }
+  const invoke=(name,args)=>f.cards.invokeTool({user,name,arguments:args,frozen});
+  assert.equal((await invoke(tools[0],{term:'synthetic'})).stats.notes,1);
+  const candidates=await invoke(tools[1],{term:'synthetic'});
+  assert.equal(candidates.total,1);
+  assert.equal((await invoke(tools[3],candidates.items[0].read_args)).text,f.record.text);
+  f.cards.validateEvidence(user,'tormie',frozen,candidates);
+  assert.equal((await invoke(tools[2],{query:'approval'})).total,1);
+  const pending=invoke(tools[0],{term:'agent'});
+  grant(f,{tools:[]});
+  await assert.rejects(pending,e=>['card_tool_denied','tool_permission_changed'].includes(e.code));
+});
+
+test('Related notes uses the same earlier shared words as the Agent without starting a run',async t=>{
+  const directory=mkdtempSync(join(tmpdir(),'tormie-word-related-'));
+  const app=createApplication({config:configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'}),startBackgroundWork:false});
+  const http=createServer(app.handle);
+  await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));
+  t.after(async()=>{await new Promise(resolve=>http.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});
+  const user=app.store.createUser('synthetic-words@example.invalid','synthetic-password').id;
+  const add=(text,month)=>app.store.createRecord(user,{text,captured_at:'2026-0'+month+'-01T00:00:00Z'},'word-'+month);
+  const earlier=add('误刷。花园',1);
+  const seed=add('误刷。旅行',2);
+  add('误刷。散步',3);
+  const token=app.store.issueSession(user).token;
+  const response=await fetch('http://127.0.0.1:'+http.address().port+'/api/v1/records/'+seed.id+'/related?version=1&coordinate=original_text',{headers:{Authorization:'Bearer '+token}});
+  assert.equal(response.status,200);
+  const {items}=await response.json();
+  assert.equal(items[0].ref.record_id,earlier.id);
+  assert.ok(items[0].matched_terms.includes('误刷'));
+  assert.equal(app.store.db.prepare('SELECT count(*) n FROM runs').get().n,0);
+});
+
+test('Main, card and search prioritize different tools but can reach every granted Notes operation',async t=>{
+  const f=fixture(t),user=f.user.id;
+  grant(f,{tools:CARD_TOOL_NAMES,allow_collection_save:true,scope:{kind:'library'}});
+  const service=new RunService({store:f.store,agents:f.agents,connections:{searchTools:async()=>[]},cardTools:f.cards,
+    config:{ai:{enabled:false,input_budget:96000,tool_namespaces:true}}});
+  const message=f.store.createMessage(user,{text:'Consider this fragment.'},'catalog');
+  const id=service.insert(user,{kind:'conversation',message_id:message.id,tools_authorized:true,include_space:true,
+    space_sources_authorized:true,tool_session_hash:sha(f.store.issueSession(user).token)}).id;
+  f.store.db.prepare("UPDATE runs SET status='running',lease='synthetic' WHERE id=?").run(id);
+  const row=service.owned(user,id);
+  for(const scene of ['chat','card','search']){
+    const input=JSON.parse(row.input);
+    if(scene==='card')input.card_reflection='start';
+    if(scene==='search')Object.assign(input,{note_research:true,interactive_search:true});
+    const runtime=new RunTools(service,row,input);
+    const wire=runtime.prepareDshTools().map(t=>t.name);
+    for(const name of ['search_tools','tormie_call_tool','tormie_notes_search','tormie_notes_read','tormie_notes_stats'])assert.ok(wire.includes(name),name);
+    assert.equal(wire.includes('tormie_notes_related'),scene!=='chat');
+    assert.equal(wire.includes('tormie_notes_on_date'),scene==='search');
+    assert.ok(!wire.includes('tormie_notes_compare_versions') && !wire.includes('web_search'));
+    runtime.checkBudget({messages:[{role:'user',content:message.text}]});
+    const invoke=(name,args)=>runtime.invokeDshTool(name,args,new AbortController().signal);
+    const discovered=[];
+    for(const namespace of ['notes','analysis']){
+      let offset=0;
+      do{
+        const page=await invoke('search_tools',{namespace,offset,limit:2});
+        discovered.push(...page.tools.map(t=>t.name));
+        offset=page.next_offset;
+      }while(offset!==undefined);
+    }
+    assert.deepEqual(discovered.sort(),[...CARD_TOOL_NAMES].sort());
+    const memory=await invoke('search_tools',{query:'tormie_memory_search'});
+    assert.equal(memory.tools[0].name,'tormie_memory_search');
+    const versions=await invoke('search_tools',{namespace:'notes',query:'比较版本',limit:1});
+    assert.equal(versions.tools[0].name,'tormie_notes_compare_versions');
+    const schema=await invoke('tormie_call_tool',{name:'tormie_notes_compare_versions',inspect_only:true});
+    assert.deepEqual(versions.tools[0].parameters,schema.tool.parameters);
+    assert.equal(runtime.state.requests.length,0);
+  }
+});
+
+test('legacy discovery keeps core and newest schemas under pressure and can reopen older ones',async t=>{
+  const f=fixture(t),user=f.user.id;
+  grant(f,{tools:CARD_TOOL_NAMES,scope:{kind:'library'}});
+  const config={ai:{enabled:false,input_budget:96000}};
+  const service=new RunService({store:f.store,agents:f.agents,connections:{searchTools:async()=>[]},cardTools:f.cards,config});
+  const message=f.store.createMessage(user,{text:'Inspect my notes.'},'legacy-pages');
+  const id=service.insert(user,{kind:'conversation',message_id:message.id,tools_authorized:true,
+    tool_session_hash:sha(f.store.issueSession(user).token)}).id;
+  f.store.db.prepare("UPDATE runs SET status='running',lease='synthetic' WHERE id=?").run(id);
+  const row=service.owned(user,id),runtime=new RunTools(service,row,JSON.parse(row.input));
+  runtime.prepareCatalog();
+  const context={messages:[{role:'user',content:message.text}]};
+  runtime.checkBudget(context);
+  const find=query=>runtime.accept([{id:randomUUID(),type:'function',function:{
+    name:'search_tools',arguments:JSON.stringify({query,limit:1})}}],'',new AbortController().signal);
+  const first='tormie_notes_compare_versions',second='tormie_notes_related';
+  await find(first);
+  await find(second);
+  const metrics={};
+  runtime.checkBudget(context,metrics);
+  config.ai.input_budget=metrics.context_input_bytes-1;
+  const names=()=>runtime.checkBudget(context).tools.map(t=>t.function.name);
+  assert.ok(names().includes('tormie_notes_read') && names().includes(second) && !names().includes(first));
+  await find(first);
+  assert.ok(names().includes(first));
+  assert.equal(runtime.state.requests.length,0);
+});
+
+test('cloud Agent can discover and compose word counts, earlier notes, matching cards and exact reads',async t=>{
+  const f=fixture(t);
+  const tools=['tormie_notes_words','tormie_notes_word_cards','tormie_notes_word_links','tormie_notes_read'];
+  grant(f,{tools,scope:{kind:'library'}});
+  const session=f.store.issueSession(f.user.id);
+  const service=new RunService({store:f.store,agents:f.agents,connections:{searchTools:async()=>[]},cardTools:f.cards,
+    config:{ai:{enabled:false,input_budget:96000}}});
+  const message=f.store.createMessage(f.user.id,{text:'Which notes mention approval?'},'word-message');
+  const run=service.insert(f.user.id,{kind:'conversation',message_id:message.id,tools_authorized:true,tool_session_hash:sha(session.token)});
+  f.store.db.prepare("UPDATE runs SET status='running',lease='synthetic-lease' WHERE id=?").run(run.id);
+  const row=service.owned(f.user.id,run.id),runtime=new RunTools(service,row,JSON.parse(row.input));
+  const direct=new RunTools(service,row,JSON.parse(row.input)).prepareDshTools().map(tool=>tool.name);
+  for(const name of tools)assert.ok(direct.includes(name));
+  assert.ok(!direct.includes('tormie_notes_search'));
+  runtime.checkBudget({messages:[{role:'user',content:message.text}]});
+  const call=async(name,args)=>{
+    await runtime.accept([{id:randomUUID(),type:'function',function:{name,arguments:JSON.stringify(args)}}],'',new AbortController().signal);
+    return runtime.state.requests.at(-1)?.result;
+  };
+  await call('search_tools',{query:'tormie notes'});
+  for(const name of tools)assert.ok(runtime.definitions().some(tool=>tool.function.name===name));
+  assert.equal((await call(tools[0],{term:'approval'})).stats.notes,1);
+  const {items}=await call(tools[1],{term:'approval'});
+  assert.equal((await call(tools[2],{seed:items[0].ref})).total,0);
+  assert.equal((await call(tools[3],items[0].read_args)).text,f.record.text);
 });

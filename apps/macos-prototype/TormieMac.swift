@@ -1,4 +1,5 @@
 import Cocoa
+import QuartzCore
 import WebKit
 import AuthenticationServices
 import ImageIO
@@ -48,6 +49,42 @@ enum WeChatClipboardImage {
     }
 }
 
+/// An external capture link opens an editable draft in the signed-in workspace.
+struct MacCaptureLink {
+    let id = UUID()
+    let text: String
+    let address: String?
+
+    init?(url: URL) {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == "tormie", parts.host == "capture", parts.path.isEmpty,
+              parts.user == nil, parts.password == nil, parts.port == nil, parts.fragment == nil,
+              let items = parts.queryItems else { return nil }
+        var values = [String: String]()
+        for item in items {
+            guard ["mode", "text", "url"].contains(item.name), values[item.name] == nil,
+                  let value = item.value else { return nil }
+            values[item.name] = value
+        }
+        let text = values["text"] ?? ""
+        guard values["mode"] == "write", text.utf8.count <= 16_384, !text.contains("\0") else { return nil }
+        if let address = values["url"] {
+            guard address.utf8.count <= 8_192, address.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+                  let target = URLComponents(string: address), ["http", "https"].contains(target.scheme?.lowercased() ?? ""),
+                  let host = target.host, !host.isEmpty, target.user == nil, target.password == nil else { return nil }
+        }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || values["url"] != nil else { return nil }
+        self.text = text
+        address = values["url"]
+    }
+
+    var payload: [String: String] {
+        var result = ["id": id.uuidString.lowercased(), "text": text]
+        result["url"] = address
+        return result
+    }
+}
+
 final class WindowDragRegion: NSView {
     override var isOpaque: Bool { false }
     override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
@@ -70,10 +107,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private weak var workspaceDragRegion: WindowDragRegion?
     private weak var workspaceSidebarMenuItem: NSMenuItem?
     private weak var refreshNotesMenuItem: NSMenuItem?
+    private weak var pinMenuItem: NSMenuItem?
+    private weak var shortcutPin: NSButton?
     private var notesScrollMonitor: Any?
     private static let sidebarToolbarItem = NSToolbarItem.Identifier("workspace.sidebar")
     private static let searchToolbarItem = NSToolbarItem.Identifier("workspace.search")
     private static let composeToolbarItem = NSToolbarItem.Identifier("workspace.compose")
+    private static let collapseToolbarItem = NSToolbarItem.Identifier("writer.collapse")
+    private static let pinToolbarItem = NSToolbarItem.Identifier("writer.pin")
+    private lazy var writingToolbar: NSToolbar = {
+        let toolbar = NSToolbar(identifier: "TormieWriter")
+        toolbar.delegate = self
+        return toolbar
+    }()
     private lazy var workspaceToolbar: NSToolbar = {
         let toolbar = NSToolbar(identifier: "TormieWorkspace")
         toolbar.delegate = self
@@ -86,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var output = Data()
     var remoteService: URL?
     var workspaceKey = "signed-out"
+    private let deviceCaptions = MacDeviceCaptions()
     var nativeEpoch = 0
     var workspaceGeneration = 0
     var authentication: ASWebAuthenticationSession?
@@ -93,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var authenticationID: UUID?
     let recordWindows = RecordWindows()
     var pendingRecordLinks = PendingRecordLinks()
+    private var pendingCaptureLinks: [MacCaptureLink] = []
     var recordWindowOwner: RecordWindowOwner { RecordWindowOwner(key: workspaceKey, generation: workspaceGeneration) }
     var activeShareSave: NSSavePanel?
     var activeShare: ShareCardActivity?
@@ -103,7 +151,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     })
     var regularFrame: NSRect?
     var lastWindowState = ""
+    private lazy var deviceDefaults: UserDefaults = {
+        if let namespace = ProcessInfo.processInfo.environment["TORMIE_SESSION_NAMESPACE"],
+           let isolated = UserDefaults(suiteName: "com.cubxxw.tormie.keyboard." + namespace) { return isolated }
+        return .standard
+    }()
+    private lazy var shortcuts = MacShortcuts(defaults: deviceDefaults)
+    private var shortcutItems: [MacShortcut: NSMenuItem] = [:]
+    private lazy var floatingCapture: FloatingCapture = {
+        let control = FloatingCapture(defaults: deviceDefaults)
+        control.onCapture = { [weak self] action in
+            guard let self, self.keyboardWorkspaceReady, self.recordWindowOwner.isReady,
+                  self.capturePanel == nil, !self.shortcuts.editing else { return }
+            self.showShortcutCapture(action, floating: true)
+        }
+        return control
+    }()
+    private enum FloatingSession { case text, voice, review }
+    private var floating: FloatingSession?
+    private var compactVoice: Bool { floating == .voice }
+    private var captionsBelow = false
+    private static let voiceControlsHeight: CGFloat = 60
+    private static let maxCaptionHeight: CGFloat = 180
+    private var capturePanel: NSPanel? {
+        didSet { updateFloatingCapture() }
+    }
+    private func updateFloatingCapture() {
+        floatingCapture.setAvailable(keyboardWorkspaceReady && capturePanel == nil && recordWindowOwner.isReady)
+    }
+    private var captureHost: NSView?
+    private var returnApp: NSRunningApplication?
+    private var workspaceWasVisible = false
+    private var keyboardWorkspaceReady = false { didSet { updateFloatingCapture() } }
+
     private var quickNoteActive = false
+    private var writerReturn: (level: NSWindow.Level, behavior: NSWindow.CollectionBehavior, autosave: String)?
+    private var pendingWriter: ((Bool) -> Void)?
+    private var companionFrame: (session: String, original: NSRect, expanded: NSRect)?
+    private var companionManuallyResized = false
     private var resolvingCommandW = false
     var isCompact: Bool { window != nil && window.frame.width <= 600 && window.frame.height <= 480 }
 
@@ -115,7 +200,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         buildMenu()
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "tormie")
-        webView = WKWebView(frame: .zero, configuration: config)
+        config.userContentController.addUserScript(WKUserScript(source: "window.tormieSidebarPreferences = true",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if #available(macOS 26.0, *) {
+            config.userContentController.addUserScript(WKUserScript(source: "window.tormieDeviceCaptions = true",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        webView = WorkspaceWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
@@ -126,6 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let available = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: min(1200, available.width - 80), height: min(820, available.height - 70)), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "Tormie"
+        window.isReleasedWhenClosed = false
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -144,6 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if !window.setFrameUsingName("TormieCaptureWindow") { window.center() }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        configureShortcuts()
         startHelper()
     }
 
@@ -154,7 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             window.styleMask.remove(.fullSizeContentView)
             window.toolbarStyle = .unifiedCompact
             window.titlebarSeparatorStyle = .automatic
-            window.toolbar = workspaceToolbar
+            window.toolbar = quickNoteActive ? writingToolbar : workspaceToolbar
         } else {
             window.toolbar = nil
             window.styleMask.insert(.fullSizeContentView)
@@ -167,7 +260,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.sidebarToolbarItem, .flexibleSpace, Self.searchToolbarItem, Self.composeToolbarItem]
+        if toolbar === writingToolbar { return [Self.sidebarToolbarItem, .flexibleSpace, Self.collapseToolbarItem, Self.pinToolbarItem] }
+        return [Self.sidebarToolbarItem, .flexibleSpace, Self.searchToolbarItem, Self.composeToolbarItem]
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -183,6 +277,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             (label, symbol, action) = ("Search Notes", "magnifyingglass", #selector(searchWorkspaceNotes))
         case Self.composeToolbarItem:
             (label, symbol, action) = ("New Note", "square.and.pencil", #selector(composeWorkspaceNote))
+        case Self.collapseToolbarItem:
+            (label, symbol, action) = ("Collapse to Floating Capture", "arrow.down.right.and.arrow.up.left", #selector(collapseToCapture))
+        case Self.pinToolbarItem:
+            (label, symbol, action) = ("Keep on top", "pin", #selector(toggleOnTop))
         default:
             return nil
         }
@@ -194,7 +292,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         item.target = self
         item.action = action
         if identifier == Self.sidebarToolbarItem { configureWorkspaceToolbarItem(item) }
+        if identifier == Self.pinToolbarItem { configurePin(item) }
         return item
+    }
+
+    private func configurePin(_ item: NSToolbarItem) {
+        let pinned = window.level == .floating
+        let label = pinned ? "Stop keeping on top" : "Keep on top"
+        item.label = label
+        item.toolTip = label
+        item.image = NSImage(systemSymbolName: pinned ? "pin.fill" : "pin", accessibilityDescription: label)
     }
 
     private func configureWorkspaceToolbarItem(_ item: NSToolbarItem) {
@@ -206,11 +313,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     private func refreshWorkspaceToolbar() {
+        if window.toolbar != nil {
+            let toolbar = quickNoteActive ? writingToolbar : workspaceToolbar
+            if window.toolbar !== toolbar { window.toolbar = toolbar }
+        }
+        pinMenuItem?.state = (capturePanel?.level ?? window.level) == .floating ? .on : .off
+        if let item = window.toolbar?.items.first(where: { $0.itemIdentifier == Self.pinToolbarItem }) {
+            configurePin(item)
+        }
         workspaceSidebarMenuItem?.isEnabled = window.toolbar != nil && window.isKeyWindow && !quickNoteActive
         refreshNotesMenuItem?.isEnabled = workspaceSidebarMenuItem?.isEnabled == true
         if let item = window.toolbar?.items.first(where: { $0.itemIdentifier == Self.sidebarToolbarItem }) {
             configureWorkspaceToolbarItem(item)
         }
+    }
+
+    @objc private func collapseToCapture() {
+        guard quickNoteActive, keyboardWorkspaceReady, capturePanel == nil, recordWindowOwner.isReady else { return }
+        guard webView.microphoneCaptureState == .none, webView.cameraCaptureState == .none else {
+            _ = windowShouldClose(window)
+            return
+        }
+        floatingCapture.show()
+        window.miniaturize(nil)
     }
 
     @objc private func toggleWorkspaceSidebar() {
@@ -224,6 +349,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private func dispatchWorkspaceCommand(_ event: String) {
         guard NSApp.keyWindow === window, window.toolbar != nil else { return }
         webView.evaluateJavaScript("window.dispatchEvent(new Event('\(event)'))", completionHandler: nil)
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        guard floating == .text, let panel = capturePanel, panel.level != .floating,
+              panel.attachedSheet == nil, activePicker == nil else { return }
+        sendKeyboardEvent("tormie-close-shortcut-capture", detail: ["reason": "deactivate"])
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -241,32 +372,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let help = NSMenu(title: "Help")
         addMacControls(to: appMenu, help: help)
         appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        appMenu.addItem(withTitle: "Keyboard Shortcuts…", action: #selector(openKeyboardShortcuts), keyEquivalent: "").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Tormie", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appRoot.submenu = appMenu; main.addItem(appRoot)
         let editRoot = NSMenuItem(); editRoot.title = "Edit"
         let edit = NSMenu(title: "Edit")
-        for (title, selector, key) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] { edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key) }
+        let undo = edit.addItem(withTitle: "Undo", action: #selector(undoEditing), keyEquivalent: "z")
+        undo.target = self
+        let redo = edit.addItem(withTitle: "Redo", action: #selector(redoEditing), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        redo.target = self
         edit.addItem(.separator())
-        let searchNotes = edit.addItem(withTitle: "Search Notes", action: #selector(openNotesSearch), keyEquivalent: "k")
-        searchNotes.target = self
+        for (title, selector, key) in [("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] { edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key) }
+        edit.addItem(.separator())
+        addShortcutItem(.search, to: edit)
+        addShortcutItem(.edit, to: edit)
+        addShortcutItem(.save, to: edit)
         editRoot.submenu = edit; main.addItem(editRoot)
         let viewRoot = NSMenuItem(); viewRoot.title = "View"
         let viewMenu = NSMenu(title: "View")
         viewMenu.autoenablesItems = false
-        let sidebar = viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleWorkspaceSidebar), keyEquivalent: "s")
-        sidebar.target = self; sidebar.keyEquivalentModifierMask = [.command, .option]; sidebar.isEnabled = false
+        let sidebar = viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleWorkspaceSidebar), keyEquivalent: "")
+        sidebar.target = self; sidebar.isEnabled = false
         workspaceSidebarMenuItem = sidebar
-        let refreshNotes = viewMenu.addItem(withTitle: "Sync Notes", action: #selector(syncNotes), keyEquivalent: "r")
+        shortcutItems[.sidebar] = sidebar
+        let refreshNotes = viewMenu.addItem(withTitle: "Sync Notes", action: #selector(syncNotes), keyEquivalent: "")
         refreshNotes.target = self; refreshNotes.isEnabled = false
         refreshNotesMenuItem = refreshNotes
+        viewMenu.addItem(.separator())
+        floatingCapture.install(in: viewMenu)
         viewRoot.submenu = viewMenu; main.addItem(viewRoot)
         let windowRoot = NSMenuItem(); windowRoot.title = "Window"
         let windowMenu = NSMenu(title: "Window")
-        windowMenu.addItem(withTitle: "Quick note", action: #selector(quickNote), keyEquivalent: "N")
-        windowMenu.addItem(withTitle: "Expand workspace", action: #selector(expandWorkspace), keyEquivalent: "1")
-        windowMenu.addItem(withTitle: "Medium window", action: #selector(mediumWindow), keyEquivalent: "2")
-        windowMenu.addItem(withTitle: "Keep on top", action: #selector(toggleOnTop), keyEquivalent: "P")
+        addShortcutItem(.new, to: windowMenu)
+        addShortcutItem(.quick, to: windowMenu)
+        addShortcutItem(.voice, to: windowMenu)
+        windowMenu.addItem(withTitle: "Expand workspace", action: #selector(expandWorkspace), keyEquivalent: "")
+        windowMenu.addItem(withTitle: "Medium window", action: #selector(mediumWindow), keyEquivalent: "")
+        pinMenuItem = windowMenu.addItem(withTitle: "Keep on top", action: #selector(toggleOnTop), keyEquivalent: "")
         windowMenu.addItem(.separator())
         let closeOrMinimize = windowMenu.addItem(withTitle: "Close or Minimize", action: #selector(handleCommandW(_:)), keyEquivalent: "w")
         closeOrMinimize.target = self
@@ -274,11 +418,276 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowRoot.submenu = windowMenu; main.addItem(windowRoot)
         let helpRoot=NSMenuItem();helpRoot.title="Help"
+        let keyboard = help.addItem(withTitle: "Keyboard Shortcuts", action: #selector(openKeyboardShortcuts), keyEquivalent: "")
+        keyboard.target = self
+        help.addItem(withTitle:"Getting Started with Notes",action:#selector(openNotesGuide),keyEquivalent:"").target = self
         help.addItem(withTitle:"Welcome to Tormie",action:#selector(replayWelcome),keyEquivalent:"")
         help.addItem(withTitle:"Install Command Line Tool…",action:#selector(installTerminalCommand),keyEquivalent:"")
         help.addItem(withTitle:"Prepare for Reinstall…",action:#selector(prepareReinstall),keyEquivalent:"")
         helpRoot.submenu=help;main.addItem(helpRoot)
         NSApp.mainMenu = main; NSApp.windowsMenu = windowMenu
+    }
+
+    private var focusedEditorWebView: WKWebView? {
+        var view = NSApp.keyWindow?.firstResponder as? NSView
+        while let current = view {
+            if let candidate = current as? WKWebView,
+               candidate === webView || recordWindows.contains(candidate, owner: recordWindowOwner) {
+                return candidate
+            }
+            view = current.superview
+        }
+        return nil
+    }
+
+    func canApplyEditingHistory(redo: Bool) -> Bool {
+        if focusedEditorWebView != nil { return true }
+        guard let manager = NSApp.keyWindow?.firstResponder?.undoManager else { return false }
+        return redo ? manager.canRedo : manager.canUndo
+    }
+
+    @objc func undoEditing() { applyEditingHistory(redo: false) }
+    @objc func redoEditing() { applyEditingHistory(redo: true) }
+
+    private func applyEditingHistory(redo: Bool) {
+        guard let view = focusedEditorWebView else {
+            let manager = NSApp.keyWindow?.firstResponder?.undoManager
+            if redo { manager?.redo() } else { manager?.undo() }
+            return
+        }
+        let command = redo ? "redo" : "undo"
+        // The rich writer owns its history. Plain fields keep WebKit's undo manager.
+        view.evaluateJavaScript("""
+            (() => {
+                const input = document.activeElement;
+                if (!input?.isContentEditable && !input?.matches('textarea:not(:read-only), input:not(:read-only)')) return;
+                if (input.dispatchEvent(new CustomEvent('tormie-edit-history', {detail: '\(command)', bubbles: true, cancelable: true}))) {
+                    document.execCommand('\(command)');
+                }
+            })()
+            """, completionHandler: nil)
+    }
+
+    private func addShortcutItem(_ action: MacShortcut, to menu: NSMenu) {
+        let item = menu.addItem(withTitle: action.title, action: #selector(runShortcutItem(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = action.rawValue
+        shortcutItems[action] = item
+    }
+
+    private func configureShortcuts() {
+        shortcuts.canHandleLocal = { [weak self] in
+            guard let self, let key = NSApp.keyWindow else { return false }
+            return key === self.window || key === self.capturePanel
+        }
+        shortcuts.onAction = { [weak self] in self?.runShortcut($0) }
+        shortcuts.onChange = { [weak self] in self?.refreshShortcutItems() }
+        shortcuts.onEscape = { [weak self] in
+            guard let self, let panel = self.capturePanel, NSApp.keyWindow === panel else { return false }
+            self.sendKeyboardEvent("tormie-close-shortcut-capture", detail: ["reason": "escape"])
+            return true
+        }
+        shortcuts.onChord = { [weak self] chord in
+            self?.sendKeyboardEvent("tormie-shortcut-chord", detail: ["code": Int(chord.code),
+                "modifiers": Int(chord.modifiers), "key": chord.key, "keys": chord.symbols])
+        }
+        shortcuts.start()
+        refreshShortcutItems()
+    }
+
+    private func refreshShortcutItems() {
+        for (action, item) in shortcutItems {
+            let binding = shortcuts.binding(action)
+            item.title = action.global && binding.enabled
+                ? action.title + "    " + binding.chord.symbols.joined() : action.title
+            item.keyEquivalent = !action.global && binding.enabled ? binding.chord.menuKey : ""
+            item.keyEquivalentModifierMask = binding.chord.menuModifiers
+        }
+    }
+
+    private func sendKeyboardEvent(_ name: String, detail: [String: Any] = [:], completion: ((Bool) -> Void)? = nil) {
+        guard let webView, webView.url != nil,
+              let data = try? JSONSerialization.data(withJSONObject: detail),
+              let json = String(data: data, encoding: .utf8) else { completion?(false); return }
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('\(name)', {detail:\(json),cancelable:true}))") { result, _ in
+            completion?(result as? Bool == false)
+        }
+    }
+
+    @objc private func runShortcutItem(_ item: NSMenuItem) {
+        guard let name = item.representedObject as? String, let action = MacShortcut(rawValue: name),
+              !shortcuts.editing else { return }
+        runShortcut(action)
+    }
+
+    @objc private func openKeyboardShortcuts() {
+        guard capturePanel == nil, webView?.url != nil else { return }
+        window.makeKeyAndOrderFront(nil)
+        sendKeyboardEvent("tormie-open-keyboard-shortcuts")
+    }
+
+    private func runShortcut(_ action: MacShortcut) {
+        if action.global {
+            guard keyboardWorkspaceReady, recordWindowOwner.isReady else {
+                NSApp.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+                return
+            }
+            showShortcutCapture(action)
+            return
+        }
+        if action == .sidebar { toggleWorkspaceSidebar(); return }
+        if action == .search { openNotesSearch(); return }
+        sendKeyboardEvent("tormie-run-shortcut", detail: ["action": action.rawValue])
+    }
+
+    private func showShortcutCapture(_ action: MacShortcut, floating: Bool = false) {
+        if let capturePanel {
+            if compactVoice { capturePanel.orderFrontRegardless(); return }
+            NSApp.activate(ignoringOtherApps: true)
+            capturePanel.makeKeyAndOrderFront(nil)
+            return
+        }
+        guard let host = webView.superview else { return }
+        let front = NSWorkspace.shared.frontmostApplication
+        returnApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
+        workspaceWasVisible = window.isVisible && !window.isMiniaturized
+        self.floating = floating ? (action == .voice ? .voice : .text) : nil
+        captureHost = host
+        let panel = makeCapturePanel(action)
+        capturePanel = panel
+        webView.isHidden = true
+        webView.removeFromSuperview()
+        panel.contentView?.addSubview(webView)
+        webView.frame = panel.contentView?.bounds ?? .zero
+        window.orderOut(nil)
+        if floating { floatingCapture.position(panel) } else { panel.center() }
+        captionsBelow = compactVoice && (panel.screen?.visibleFrame.maxY ?? panel.frame.maxY) - panel.frame.maxY < Self.maxCaptionHeight
+        if compactVoice {
+            panel.orderFrontRegardless()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+        }
+        sendKeyboardEvent("tormie-open-shortcut-capture", detail: ["action": action.rawValue, "floating": floating, "captionsBelow": captionsBelow]) { [weak self, weak panel] accepted in
+            guard let self, let panel, self.capturePanel === panel else { return }
+            if !accepted {
+                self.dismissShortcutCapture()
+                if floating { NSSound.beep() }
+                return
+            }
+            self.webView.isHidden = false
+            if !self.compactVoice { panel.makeFirstResponder(self.webView) }
+        }
+    }
+
+    private func makeCapturePanel(_ action: MacShortcut) -> NSPanel {
+        let size = compactVoice ? NSSize(width: 306, height: Self.voiceControlsHeight) : NSSize(width: 420, height: action == .voice ? 270 : 214)
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
+                            styleMask: compactVoice ? [.borderless, .nonactivatingPanel] : [.titled, .closable, .resizable],
+                            backing: .buffered, defer: false)
+        panel.title = action == .voice ? "Voice Note" : "Quick Note"
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        panel.delegate = self
+        if floating == .voice || floating == .review {
+            panel.level = .floating
+            panel.collectionBehavior = Self.floatingBehavior
+        }
+        if floating != nil { panel.hidesOnDeactivate = false }
+        if compactVoice {
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.contentView?.wantsLayer = true
+            panel.contentView?.layer?.cornerRadius = 22
+            panel.contentView?.layer?.masksToBounds = true
+            return panel
+        }
+        panel.contentMinSize = NSSize(width: 336, height: 178)
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.layoutAttribute = .right
+        let pin = NSButton(image: NSImage(systemSymbolName: "pin", accessibilityDescription: "Keep on top")!, target: self, action: #selector(toggleOnTop))
+        pin.isBordered = false
+        pin.toolTip = "Keep on top"
+        pin.frame = NSRect(x: 0, y: 0, width: 36, height: 24)
+        accessory.view = pin
+        panel.addTitlebarAccessoryViewController(accessory)
+        shortcutPin = pin
+        if panel.level == .floating {
+            pin.toolTip = "Stop keeping on top"
+            pin.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: pin.toolTip)
+        }
+        return panel
+    }
+
+    // Grow away from the controls, so a new line never moves Finish under the pointer.
+    private func fitVoiceCaptions(_ height: Double) {
+        guard compactVoice, let panel = capturePanel, height.isFinite, height >= 0 else { return }
+        var frame = panel.frame
+        let target = Self.voiceControlsHeight + min(Self.maxCaptionHeight, ceil(height))
+        guard frame.height != target else { return }
+        if captionsBelow { frame.origin.y = frame.maxY - target }
+        frame.size.height = target
+        panel.setFrame(frame, display: true)
+    }
+
+    // Keep the same mounted draft when permission, recovery or saving needs attention.
+    private func expandVoiceCapture() {
+        guard compactVoice, let previous = capturePanel else { return }
+        floating = .review
+        let panel = makeCapturePanel(.voice)
+        capturePanel = panel
+        webView.removeFromSuperview()
+        panel.contentView?.addSubview(webView)
+        webView.frame = panel.contentView?.bounds ?? .zero
+        webView.isHidden = false
+        previous.delegate = nil
+        previous.orderOut(nil)
+        floatingCapture.position(panel)
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(webView)
+    }
+
+    private func dismissShortcutCapture() {
+        guard let panel = capturePanel, let host = captureHost else { return }
+        let front = returnApp
+        let passive = compactVoice
+        let keepCollapsed = floating != nil && !workspaceWasVisible
+        floating = nil
+        capturePanel = nil; captureHost = nil; returnApp = nil; shortcutPin = nil
+        refreshWorkspaceToolbar()
+        webView.removeFromSuperview()
+        webView.frame = host.bounds
+        host.addSubview(webView, positioned: .below, relativeTo: workspaceDragRegion)
+        webView.isHidden = false
+        panel.orderOut(nil)
+        panel.delegate = nil
+        if passive && (front != nil || !NSApp.isActive || keepCollapsed) {
+            if workspaceWasVisible { window.orderBack(nil) }
+        } else if let front, !front.isTerminated {
+            if workspaceWasVisible { window.orderBack(nil) }
+            if NSApp.isActive { front.activate(options: []) }
+        } else if NSApp.isActive && !keepCollapsed {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(webView)
+        } else if workspaceWasVisible {
+            window.orderBack(nil)
+        }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if sender === window, webView.microphoneCaptureState != .none || webView.cameraCaptureState != .none {
+            let alert = NSAlert()
+            alert.messageText = "Finish or cancel recording before closing this window."
+            alert.beginSheetModal(for: sender)
+            return false
+        }
+        guard sender === capturePanel else { return true }
+        sendKeyboardEvent("tormie-close-shortcut-capture")
+        return false
     }
 
     @objc private func handleCommandW(_ sender: Any?) {
@@ -303,14 +712,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        guard let window, window.isMiniaturized,
-              !sender.windows.contains(where: { $0.isVisible && !$0.isMiniaturized }) else { return true }
-        window.deminiaturize(nil)
+        guard let window, capturePanel == nil, !window.isVisible || window.isMiniaturized else { return true }
+        if window.isMiniaturized {
+            guard !sender.windows.contains(where: { $0 !== floatingCapture.panel && $0.isVisible && !$0.isMiniaturized }) else { return true }
+            window.deminiaturize(nil)
+        }
         window.makeKeyAndOrderFront(nil)
         return false
     }
 
     @objc func replayWelcome() { window.makeKeyAndOrderFront(nil); webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-replay-welcome'))") }
+    @objc private func openNotesGuide() {
+        guard keyboardWorkspaceReady, capturePanel == nil else { return }
+        window.makeKeyAndOrderFront(nil)
+        if quickNoteActive { setWindowMode("expand", focus: false) }
+        sendKeyboardEvent("tormie-open-notes-guide")
+    }
     @objc func prepareReinstall() { window.makeKeyAndOrderFront(nil); webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-prepare-reinstall'))") }
     @objc func quickNote() { setWindowMode("quick", focus: true) }
     @objc func openSettings() {
@@ -355,16 +772,125 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     @objc func expandWorkspace() { setWindowMode("expand", focus: true) }
     @objc func mediumWindow() { setWindowMode("medium", focus: true) }
-    @objc func toggleOnTop() { setWindowMode("pin", focus: false) }
+    @objc func toggleOnTop() {
+        guard let panel = capturePanel else { setWindowMode("pin", focus: false); return }
+        let pinned = panel.level != .floating
+        panel.hidesOnDeactivate = !pinned && floating == nil
+        panel.level = pinned ? .floating : .normal
+        panel.collectionBehavior = pinned ? Self.floatingBehavior : [.moveToActiveSpace, .fullScreenAuxiliary]
+        let label = pinned ? "Stop keeping on top" : "Keep on top"
+        shortcutPin?.toolTip = label
+        shortcutPin?.image = NSImage(systemSymbolName: pinned ? "pin.fill" : "pin", accessibilityDescription: label)
+        refreshWorkspaceToolbar()
+    }
+
+    private static let floatingBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        guard notification.object as? NSWindow === window else { return }
+        finishWriterTransition(true)
+    }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        guard window === self.window else { return }
+        finishWriterTransition(false)
+    }
+
+    private func finishWriterTransition(_ ready: Bool) {
+        let present = pendingWriter
+        pendingWriter = nil
+        present?(ready)
+    }
+
+    // Only borrow space on the current display, leaving other windows untouched.
+    private func freeCompanionSpace(_ strip: NSRect) -> Bool {
+        guard let top = NSScreen.screens.first?.frame.maxY,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+        let area = CGRect(x: strip.minX, y: top - strip.maxY, width: strip.width, height: strip.height)
+        for item in windows where item[kCGWindowLayer as String] as? Int == 0 {
+            guard item[kCGWindowNumber as String] as? Int != window.windowNumber,
+                  (item[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let bounds = item[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { continue }
+            // Ignore background windows already substantially underneath Notes.
+            // Allow for a small overlap between two windows placed side by side.
+            if rect.minX >= area.minX - 32 && area.intersects(rect) { return false }
+        }
+        return true
+    }
+
+    private func setCompanionWindow(session: String, opening: Bool, width: CGFloat, done: @escaping (Bool) -> Void) {
+        let frame = window.frame
+        let target: NSRect
+        if opening {
+            guard companionFrame == nil, !companionManuallyResized, !quickNoteActive,
+                  window.isKeyWindow, !window.inLiveResize, !window.isZoomed, !window.styleMask.contains(.fullScreen),
+                  let screen = window.screen, (320...520).contains(width) else { done(false); return }
+            let visible = screen.visibleFrame
+            // Leave tiled, snapped and edge-aligned windows where the user put them.
+            let strip = NSRect(x: frame.maxX, y: frame.minY, width: width, height: frame.height)
+            guard visible.contains(strip), visible.maxX - strip.maxX >= 8,
+                  visible.height - frame.height > 24,
+                  !(frame.minX - visible.minX <= 16 && (frame.maxY >= visible.maxY - 16 || frame.minY <= visible.minY + 16)),
+                  freeCompanionSpace(strip) else { done(false); return }
+            target = frame.union(strip)
+            companionFrame = (session, frame, target)
+        } else {
+            guard let saved = companionFrame, saved.session == session else { done(false); return }
+            companionFrame = nil
+            guard !window.inLiveResize, !window.styleMask.contains(.fullScreen), frame == saved.expanded else { done(false); return }
+            target = saved.original
+        }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            window.setFrame(target, display: true)
+            done(true)
+        } else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = opening ? 0.22 : 0.18
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                window.animator().setFrame(target, display: true)
+            } completionHandler: { done(true) }
+        }
+    }
+
+    // AppKit also sends live resize notifications for our own frame animation.
+    // A different final frame means the user took control of the window.
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard notification.object as? NSWindow === window,
+              let saved = companionFrame, window.frame != saved.expanded else { return }
+        companionFrame = nil
+        companionManuallyResized = true
+    }
 
     func setWindowMode(_ action: String, focus: Bool) {
-        if action == "pin" { window.level = window.level == .floating ? .normal : .floating }
+        guard capturePanel == nil else { return }
+        let enteringWriter = action == "floatWriter"
+        let compact = enteringWriter || action == "quick"
+        if action != "pin" { companionFrame = nil }
+        if action == "pin" {
+            window.level = window.level == .floating ? .normal : .floating
+            if let saved = writerReturn {
+                window.collectionBehavior = window.level == .floating ? Self.floatingBehavior : saved.behavior
+            }
+            refreshWorkspaceToolbar()
+        }
         else {
             let screen = window.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
             var target: NSRect
-            if action == "quick" {
+            if compact {
                 if !quickNoteActive { regularFrame = window.frame }
-                target = NSRect(x: window.frame.maxX - 420, y: window.frame.maxY - 340, width: 420, height: 340)
+                if enteringWriter {
+                    if writerReturn == nil {
+                        writerReturn = (window.level, window.collectionBehavior, window.frameAutosaveName)
+                        // Keep the last full workspace frame if the app quits in the small window.
+                        window.setFrameAutosaveName("")
+                    }
+                    window.level = .floating
+                    window.collectionBehavior = Self.floatingBehavior
+                    target = NSRect(x: screen.maxX - 436, y: screen.maxY - 320, width: 420, height: 308)
+                } else {
+                    target = NSRect(x: window.frame.maxX - 420, y: window.frame.maxY - 340, width: 420, height: 340)
+                }
             } else if action == "medium" {
                 if !quickNoteActive { regularFrame = window.frame }
                 target = NSRect(x: window.frame.midX - 410, y: window.frame.maxY - min(760, screen.height), width: 820, height: min(760, screen.height))
@@ -375,13 +901,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             target.origin.x = min(max(target.minX, screen.minX), screen.maxX - target.width)
             target.origin.y = min(max(target.minY, screen.minY), screen.maxY - target.height)
             // Let Notes remember the full-width reading position before Quick Note reflows it.
-            if action == "quick" && !quickNoteActive {
+            if compact && !quickNoteActive {
                 quickNoteActive = true
                 refreshWorkspaceToolbar()
                 reportWindow(force: true)
             }
+            if !compact, let saved = writerReturn {
+                window.level = saved.level
+                window.collectionBehavior = saved.behavior
+            }
             window.setFrame(target, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-            quickNoteActive = action == "quick"
+            if !compact, let saved = writerReturn {
+                writerReturn = nil
+                if !saved.autosave.isEmpty { window.setFrameAutosaveName(saved.autosave) }
+            }
+            quickNoteActive = compact
             refreshWorkspaceToolbar()
             if quickNoteActive && focus {
                 window.makeKeyAndOrderFront(nil)
@@ -399,10 +933,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
     func windowDidResize(_ notification: Notification) { reportWindow() }
-    func windowDidBecomeKey(_ notification: Notification) { refreshWorkspaceToolbar() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        refreshWorkspaceToolbar()
+        if let sender = notification.object as? NSWindow, sender === window {
+            sendKeyboardEvent("tormie-keyboard-workspace-visible")
+        }
+    }
     func windowDidResignKey(_ notification: Notification) { workspaceSidebarMenuItem?.isEnabled = false; refreshNotesMenuItem?.isEnabled = false }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        if webView === self.webView { setWorkspaceToolbar(enabled: false) }
+        if webView === self.webView {
+            if let saved = companionFrame, window.frame == saved.expanded {
+                window.setFrame(saved.original, display: true)
+            }
+            companionFrame = nil
+            keyboardWorkspaceReady = false
+            setWorkspaceToolbar(enabled: false)
+        }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if webView === self.webView {
@@ -414,7 +960,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(nil)
+        guard let commit = Bundle.main.object(forInfoDictionaryKey: "TormieSourceCommit") as? String else {
+            NSApp.orderFrontStandardAboutPanel(nil)
+            return
+        }
+        let dirty = Bundle.main.object(forInfoDictionaryKey: "TormieSourceDirty") as? Bool == true
+        let source = "Source " + String(commit.prefix(12)) + (dirty ? " (local changes)" : "")
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(string: source)])
     }
 
     func startHelper() {
@@ -457,15 +1009,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     if let row = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let ready = row["ready"] as? Bool, ready, let text = row["url"] as? String, let url = URL(string: text), url.host == "127.0.0.1" {
                         self.origin = url
                         self.openPendingRecordLinks()
-                        var query = [URLQueryItem(name: "native", value: "1")]
-                        if let search = settings["initialSearch"], !search.isEmpty { query.append(URLQueryItem(name: "q", value: search)) }
+                        let query = [URLQueryItem(name: "native", value: "1")]
                         self.webView.load(URLRequest(url: url.appendingPathComponent("/").appending(queryItems: query)))
                     }
                 }
             }
         }
         process.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async { if NSApp.isRunning, self?.origin == nil { self?.fail("The local connection did not start. Your saved originals remain in the prototype’s data folder.") } }
+            DispatchQueue.main.async { if NSApp.isRunning, self?.origin == nil { self?.fail("The local connection did not start. Your saved originals remain in Tormie’s data folder.") } }
         }
         do { try process.run(); helper = process } catch { fail("The bundled runtime could not start. Your saved desk has not been removed.") }
     }
@@ -488,9 +1039,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     func application(_ application: NSApplication, open urls: [URL]) {
         // ASWebAuthenticationSession continues to own auth-callback URLs.
+        var receivedCapture = false
         for url in urls {
-            guard let target = RecordWindowTarget(deepLink: url) else { continue }
-            pendingRecordLinks.enqueue(target, owner: recordWindowOwner.isReady ? recordWindowOwner : nil)
+            if let capture = MacCaptureLink(url: url), pendingCaptureLinks.count < 16 {
+                pendingCaptureLinks.append(capture)
+                receivedCapture = true
+            } else if let target = RecordWindowTarget(deepLink: url) {
+                pendingRecordLinks.enqueue(target, owner: recordWindowOwner.isReady ? recordWindowOwner : nil)
+            }
+        }
+        if receivedCapture {
+            if window?.isMiniaturized == true { window.deminiaturize(nil) }
+            window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            webView?.evaluateJavaScript("window.dispatchEvent(new Event('tormie-capture-link-ready'))", completionHandler: nil)
         }
         openPendingRecordLinks()
     }
@@ -503,15 +1065,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
 
-    func openRecordWindow(_ target: RecordWindowTarget, floating: Bool, owner: RecordWindowOwner, epoch: Int, isCurrent: @escaping () -> Bool = { true }, completion: @escaping ([String: Any]) -> Void) {
+    func openRecordWindow(_ target: RecordWindowTarget, floating: Bool, owner: RecordWindowOwner, epoch: Int, replacing reader: WKWebView? = nil, isCurrent: @escaping () -> Bool = { true }, completion: @escaping ([String: Any]) -> Void) {
         // An inaccessible, deleted, foreign or unknown revision never creates a
         // window, even if a syntactically valid deep link names it.
         scopedRequest("api/records/" + target.recordID + "/card", key: owner.key, epoch: epoch, query: [URLQueryItem(name: "version", value: String(target.version))]) { row in
             guard isCurrent(), owner == self.recordWindowOwner, epoch == self.nativeEpoch else { completion(["cancelled": true]); return }
             guard let record = row?["record"] as? [String: Any], let id = record["id"] as? String,
                   let version = record["version"], let exact = RecordWindowTarget(recordID: id, version: version), exact == target,
-                  let origin = self.origin,
-                  self.recordWindows.open(target, owner: owner, origin: origin, floating: floating, mainWebView: self.webView, handler: self, navigationDelegate: self, uiDelegate: self) != nil else {
+                  let origin = self.origin else {
+                completion(["error": "This saved version is unavailable in the current workspace."]); return
+            }
+            let opened: Bool
+            if let reader {
+                opened = self.recordWindows.advance(reader, to: target, owner: owner, origin: origin)
+            } else {
+                opened = self.recordWindows.open(target, owner: owner, origin: origin, floating: floating, mainWebView: self.webView, handler: self, navigationDelegate: self, uiDelegate: self) != nil
+            }
+            guard opened else {
                 completion(["error": "This saved version is unavailable in the current workspace."]); return
             }
             completion(["ok": true, "floating": floating])
@@ -537,8 +1107,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             guard sender === webView, let key = body["workspaceKey"] as? String, !key.isEmpty,
                   let generation = body["generation"] as? Int, generation >= 0 else { return }
             if workspaceKey != key || workspaceGeneration != generation {
+                dismissShortcutCapture()
+                pendingWriter = nil
+                if writerReturn != nil { setWindowMode("expand", focus: false) }
+                keyboardWorkspaceReady = false
+                shortcuts.editing = false
                 setWorkspaceToolbar(enabled: false)
-                if recordWindowOwner.isReady { pendingRecordLinks.invalidate() }
+                if recordWindowOwner.isReady {
+                    pendingRecordLinks.invalidate()
+                    pendingCaptureLinks.removeAll()
+                }
+                deviceCaptions.reset()
                 workspaceServices.invalidate(workspace: workspaceKey); nativeEpoch += 1
                 activeShareSave?.cancel(nil); activeShare?.cancel(); activeShare = nil; activePicker?.cancel(nil)
                 authentication?.cancel(); authentication = nil; authenticationWindow = nil; authenticationID = nil
@@ -562,6 +1141,162 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let respond: ([String: Any]) -> Void = { values in
             guard isCurrent() else { return }
             self.reply(id, values: values, to: sender)
+        }
+        if kind == "sidebarPreferences" {
+            guard sender === webView, owner.isReady else { respond(["cancelled": true]); return }
+            // The local helper has a new port on launch. Only stable workspace keys
+            // belong in defaults. The generation check above rejects stale writers.
+            let navigationKey = "SidebarNavigation.v1." + key
+            let geometryKey = "SidebarGeometry.v1"
+            if let value = body["geometry"] as? [String: Any],
+               let width = value["width"] as? Double, (180...360).contains(width),
+               let collapsed = value["collapsed"] as? Bool {
+                deviceDefaults.set(["width": width, "collapsed": collapsed] as [String: Any], forKey: geometryKey)
+            } else if let value = body["navigation"] as? [String: Any],
+                      let order = value["order"] as? [String], let pinned = value["pinned"] as? [String],
+                      order.count <= 64, pinned.count <= 64,
+                      (order + pinned).allSatisfy({ $0.range(of: "^[a-z-]{1,40}$", options: .regularExpression) != nil }) {
+                let folded = value["calendarFolded"] as? Bool ?? false
+                deviceDefaults.set(["order": order, "pinned": pinned, "calendarFolded": folded] as [String: Any], forKey: navigationKey)
+            } else if body["geometry"] == nil && body["navigation"] == nil {
+                respond(["ok": true, "geometry": deviceDefaults.dictionary(forKey: geometryKey) ?? [:],
+                         "navigation": deviceDefaults.dictionary(forKey: navigationKey) ?? [:]])
+                return
+            } else { respond(["ok": false]); return }
+            respond(["ok": true])
+            return
+        }
+        if kind == "discussionWindow" {
+            guard sender === webView, owner.isReady,
+                  let session = body["session"] as? String, UUID(uuidString: session) != nil,
+                  let opening = body["opening"] as? Bool,
+                  let width = body["width"] as? Double else { respond(["ok": false]); return }
+            setCompanionWindow(session: session, opening: opening, width: width) { changed in
+                respond(["ok": changed])
+            }
+            return
+        }
+        if kind == "acpAdapter" {
+            guard sender === webView, owner.isReady, NSApp.isActive, sender.window?.isKeyWindow == true,
+                  let adapter = body["adapter"] as? String, let operation = body["operation"] as? String,
+                  ["open","install"].contains(operation) else { respond(["cancelled":true]); return }
+            let names = ["codex-acp":"Codex","claude-agent-acp":"Claude Code","pi-acp":"Pi"]
+            var input: [String:Any] = ["id":adapter]
+            let name: String
+            if adapter == "custom", operation == "open" {
+                let picker = NSOpenPanel()
+                picker.canChooseDirectories = false
+                picker.allowsMultipleSelection = false
+                picker.prompt = "Choose Agent"
+                picker.message = "Choose a trusted executable that speaks ACP over standard input and output."
+                guard picker.runModal() == .OK, let file = picker.url?.resolvingSymlinksInPath(), isCurrent() else {
+                    respond(["cancelled":true]); return
+                }
+                name = file.lastPathComponent
+                input["path"] = file.path
+            } else if let known = names[adapter] {
+                name = known
+            } else { respond(["cancelled":true]); return }
+            func confirm(_ input: [String:Any]) {
+                guard isCurrent(), NSApp.isActive, sender.window?.isKeyWindow == true else { respond(["cancelled":true]); return }
+                let alert = NSAlert()
+                let install = operation == "install"
+                alert.messageText = install ? "Install the " + name + " adapter?" : "Start a separate chat with " + name + "?"
+                let location = input["path"].map { String(describing:$0) + "\n\n" } ?? ""
+                alert.informativeText = install
+                    ? "Tormie will download a pinned ACP adapter and its dependencies from npm for this Mac. The Agent will not start until you connect."
+                    : location + "Only run software you trust. The Agent runs with your Mac account’s access and may use its own tools, sign-in and provider. Tormie will not attach your notes or existing conversation."
+                alert.addButton(withTitle:install ? "Install" : "Start Chat")
+                alert.addButton(withTitle:"Cancel").keyEquivalent = "\u{1b}"
+                guard alert.runModal() == .alertFirstButtonReturn, isCurrent() else { respond(["cancelled":true]); return }
+                self.trustedRequest("acp",action:operation,body:input,key:key,epoch:epoch,completion:respond)
+            }
+            if operation == "open" && adapter != "custom" {
+                trustedRequest("acp",action:"resolve",body:input,key:key,epoch:epoch) { row in
+                    guard let path = row["path"] as? String else {
+                        respond(["error":row["error"] as? String ?? "Agent unavailable. Check its installation."])
+                        return
+                    }
+                    confirm(["id":adapter,"path":path])
+                }
+            } else { confirm(input) }
+            return
+        }
+        if kind == "deviceCaptions" {
+            guard sender === webView, owner.isReady else { respond(["ok": false]); return }
+            if body["operation"] as? String == "finish" {
+                deviceCaptions.finish(body, reply: respond)
+                return
+            }
+            respond(deviceCaptions.handle(body))
+            return
+        }
+        if kind == "pendingCaptureLink" {
+            guard sender === webView, owner.isReady, let draft = pendingCaptureLinks.first else {
+                respond(["ok": true]); return
+            }
+            let returnToWorkspace = !quickNoteActive
+            if returnToWorkspace { setWindowMode("quick", focus: false) }
+            respond(["ok": true, "draft": draft.payload, "returnToWorkspace": returnToWorkspace])
+            return
+        }
+        if kind == "acknowledgeCaptureLink" {
+            guard sender === webView, owner.isReady, let draft = pendingCaptureLinks.first,
+                  body["draftID"] as? String == draft.id.uuidString.lowercased() else {
+                respond(["ok": false]); return
+            }
+            pendingCaptureLinks.removeFirst()
+            respond(["ok": true])
+            return
+        }
+        if kind == "keyboardShortcuts" {
+            guard sender === webView else { respond(["ok": false]); return }
+            var error: String?
+            switch body["operation"] as? String {
+            case "ready":
+                keyboardWorkspaceReady = owner.isReady
+            case "dismissGuide":
+                if owner.isReady && NSApp.isActive && window.isKeyWindow {
+                    deviceDefaults.set(true, forKey: "NotesGettingStartedDismissed.v1")
+                }
+            case "record":
+                shortcuts.editing = body["active"] as? Bool == true && NSApp.isActive
+            case "capture":
+                if NSApp.isActive, let value = body["action"] as? String, let action = MacShortcut(rawValue: value), action.global {
+                    runShortcut(action)
+                }
+            case "microphoneSettings":
+                if NSApp.isActive, capturePanel != nil,
+                   let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                    NSWorkspace.shared.open(settings)
+                }
+            case "fitVoiceCaptions":
+                if let height = body["height"] as? Double { fitVoiceCaptions(height) }
+                respond(["ok": true])
+                return
+            case "reviewFloatingVoice":
+                expandVoiceCapture()
+            case "dismissCapture":
+                let notify = floating != nil && body["saved"] as? Bool == true
+                dismissShortcutCapture()
+                if notify { floatingCapture.confirmSave() }
+            case "reset":
+                if NSApp.isActive { shortcuts.reset() }
+            case "update":
+                if NSApp.isActive, let raw = body["action"] as? String, let action = MacShortcut(rawValue: raw),
+                   let code = body["code"] as? Int, (0...127).contains(code),
+                   let rawModifiers = body["modifiers"] as? Int, let modifiers = UInt32(exactly: rawModifiers),
+                   let key = body["key"] as? String, let enabled = body["enabled"] as? Bool {
+                    error = shortcuts.update(action, to: .init(chord: .init(code, modifiers, key), enabled: enabled))
+                } else { error = "Open Tormie to change this shortcut." }
+            default: break
+            }
+            var result: [String: Any] = ["shortcuts": shortcuts.state(),
+                "canPresent": keyboardWorkspaceReady && NSApp.isActive && window.isVisible && window.isKeyWindow &&
+                    !deviceDefaults.bool(forKey: "NotesGettingStartedDismissed.v1")]
+            if let error { result["error"] = error }
+            respond(result)
+            return
         }
         if kind == "workspaceToolbar" {
             guard sender === webView, let enabled = body["enabled"] as? Bool, !enabled || owner.isReady else {
@@ -595,9 +1330,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                       let target = RecordWindowTarget(recordID: id, version: version), let floating = body["floating"] as? Bool else {
                     respond(["error": "The saved version is invalid."]); return
                 }
-                self.openRecordWindow(target, floating: floating, owner: owner, epoch: epoch, isCurrent: isCurrent, completion: respond)
+                self.openRecordWindow(target, floating: floating, owner: owner, epoch: epoch, replacing: body["afterEdit"] as? Bool == true ? sender : nil, isCurrent: isCurrent, completion: respond)
             } else if kind == "getRecordWindowState" {
                 if let floating = self.recordWindows.floatingState(for: sender, owner: owner) {
+                    if let height = body["readingHeight"] as? NSNumber {
+                        self.recordWindows.fitReader(sender, owner: owner, height: CGFloat(height.doubleValue))
+                    }
                     respond(["ok": true, "floating": floating])
                 } else { respond(["error": "Only a record window can read its floating state."]) }
             } else if kind == "setRecordFloating", let floating = body["floating"] as? Bool {
@@ -607,13 +1345,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 if self.recordWindows.contains(sender, owner: owner) { respond(["ok": true]); self.recordWindows.close(sender, owner: owner) }
                 else { respond(["error": "Only a record window can close itself."]) }
             } else if kind == "location" {
-                self.workspaceServices.location(isCurrent:{isCurrent()}) { respond($0) }
+                self.workspaceServices.location(resolvePlace:body["resolvePlace"] as? Bool == true,isCurrent:{isCurrent()}) { respond($0) }
+            } else if kind == "openCalendar" {
+                guard let title = body["title"] as? String, !title.isEmpty,
+                      let from = body["start"] as? String, let to = body["end"] as? String,
+                      let start = try? Date(from, strategy: .iso8601.time(includingFractionalSeconds: true)),
+                      let end = try? Date(to, strategy: .iso8601.time(includingFractionalSeconds: true)),
+                      end > start, isCurrent() else { respond(["error":"Choose a title, start and end."]); return }
+                CalendarImport.open(title: title, start: start, end: end) { ok in
+                    respond(ok ? ["ok":true] : ["error":"Calendar could not open this event."])
+                }
             } else if kind == "scheduleReminder" {
                 self.workspaceServices.schedule(body,workspace:key,isCurrent:{isCurrent()}) { respond($0) }
             } else if kind == "cancelReminder", let reminder=body["reminderId"] as? String, UUID(uuidString:reminder) != nil {
                 self.workspaceServices.cancelReminder(reminder,workspace:key); respond(["ok":true])
             } else if kind == "openExternal", let value=body["url"] as? String, let url=URL(string:value), url.scheme == "https", url.user == nil, url.password == nil {
                 NSWorkspace.shared.open(url); respond(["ok":true])
+            } else if kind == "window", sender === self.webView, body["action"] as? String == "floatWriter" {
+                guard owner.isReady, self.capturePanel == nil, !self.quickNoteActive, self.pendingWriter == nil else {
+                    respond(["ok": false]); return
+                }
+                let present = { [weak self] (ready: Bool) in
+                    guard let self, ready, isCurrent(), self.capturePanel == nil else { respond(["cancelled": true]); return }
+                    self.setWindowMode("floatWriter", focus: true)
+                    respond(["ok": true, "compact": self.isCompact, "pinned": self.window.level == .floating])
+                }
+                if self.window.styleMask.contains(.fullScreen) {
+                    self.pendingWriter = present
+                    self.window.toggleFullScreen(nil)
+                } else { present(true) }
             } else if kind == "window", sender === self.webView, let action = body["action"] as? String, ["quick", "expand", "pin"].contains(action) {
                 self.setWindowMode(action, focus: action != "pin")
                 respond(["ok": true, "compact": self.isCompact, "pinned": self.window.level == .floating])
@@ -711,7 +1471,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor securityOrigin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         guard frame.isMainFrame, securityOrigin.protocol == "http", securityOrigin.host == origin?.host, securityOrigin.port == origin?.port, recordWindowOwner.isReady, isCurrentWebView(webView, owner: recordWindowOwner) else { decisionHandler(.deny); return }
-        decisionHandler(.prompt)
+        decisionHandler(type == .microphone ? .grant : .prompt)
     }
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         guard frame.isMainFrame, frame.request.url?.scheme == "http", frame.request.url?.host == origin?.host, frame.request.url?.port == origin?.port, recordWindowOwner.isReady, isCurrentWebView(webView, owner: recordWindowOwner) else { completionHandler(nil); return }
@@ -754,6 +1514,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+        // Library previews and readers use sandboxed srcdoc frames. Keep them
+        // local to the main workspace and out of the native navigation path.
+        if navigationAction.targetFrame?.isMainFrame == false {
+            // WKNavigationAction can report an empty path for opaque about: URLs.
+            let document = url.absoluteString.prefix { $0 != "#" }
+            let localDocument = document == "about:srcdoc" || document == "about:blank"
+            decisionHandler(webView === self.webView && localDocument ? .allow : .cancel)
+            return
+        }
+        guard navigationAction.sourceFrame.isMainFrame else { decisionHandler(.cancel); return }
         if url.host == origin?.host && url.port == origin?.port && url.scheme == "http" {
             if webView === self.webView { decisionHandler(.allow) }
             else if let target = recordWindows.target(for: webView, owner: recordWindowOwner), let origin = origin,
@@ -770,8 +1540,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         return .terminateNow
         #endif
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) { if let notesScrollMonitor { NSEvent.removeMonitor(notesScrollMonitor) }; authentication?.cancel(); activeShareSave?.cancel(nil); activeShare?.cancel(); activePicker?.cancel(nil); recordWindows.closeAll(); helper?.terminate() }
+}
+
+// Only a user-selected title and interval leave Tormie. Calendar handles
+// destination selection and confirmation without giving us access to its store.
+private enum CalendarImport {
+    static func open(title: String, start: Date, end: Date, completion: @escaping (Bool) -> Void) {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") else {
+            completion(false); return
+        }
+        let date = ISO8601DateFormatter()
+        func stamp(_ time: Date) -> String {
+            date.string(from: time).replacingOccurrences(of: "-", with: "").replacingOccurrences(of: ":", with: "")
+        }
+        let safe = title.components(separatedBy: .controlCharacters.union(.newlines)).joined(separator: " ")
+            .replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: ",", with: "\\,").replacingOccurrences(of: ";", with: "\\;")
+        var summary = "SUMMARY:", bytes = summary.utf8.count
+        for ch in safe.unicodeScalars {
+            let size = ch.utf8.count
+            if bytes + size > 75 { summary += "\r\n "; bytes = 1 }
+            summary.unicodeScalars.append(ch); bytes += size
+        }
+        let uid = UUID().uuidString
+        let body = ["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Tormie//Schedule//EN","BEGIN:VEVENT",
+                    "UID:\(uid)@tormie","DTSTAMP:"+stamp(Date()),"DTSTART:"+stamp(start),"DTEND:"+stamp(end),
+                    summary,"END:VEVENT","END:VCALENDAR",""].joined(separator: "\r\n")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(uid, isDirectory: true)
+        let url = dir.appendingPathComponent("Tormie.ics")
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try Data(body.utf8).write(to: url, options: .atomic)
+            NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init()) { _, error in
+                DispatchQueue.main.async {
+                    completion(error == nil)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 300) { try? FileManager.default.removeItem(at: dir) }
+                }
+            }
+        } catch { try? FileManager.default.removeItem(at: dir); completion(false) }
+    }
 }
 
 @main struct TormieMacApp {

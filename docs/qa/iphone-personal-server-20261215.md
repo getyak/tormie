@@ -1,0 +1,46 @@
+# iPhone and a personal Mac server
+
+15 December 2026 · Local development verification · Synthetic content only
+
+The [setup guide](../personal-server.md) describes the implemented preview. The login illustration uses a finite SwiftUI timeline derived from the earlier GSAP study. Apple, Google and email controls are present immediately. The native camera, single-image picker, paste control and manual form share one destination.
+
+## What ran
+
+- Built the standalone service from a restricted source archive, installed locked dependencies, built the Web client and checked the SHA-256 file. A clean extraction exposed a missing transport module in the first archive. The corrected archive started with a new directory and passed its TLS health and capability checks.
+- Started the MacBook service on a private Wi-Fi interface with its own new owner and SQLite directory. Verified the installed service sources against the workspace. Stopped and started the user LaunchAgent. The service remained available without the development terminal.
+- Built the iOS simulator target and exercised the welcome on the Mac mini. A Chinese link wrapping issue found in the initial simulator capture was fixed by giving its label layout priority. Built and signed a separate iPhone development app. The installed app identified itself as Tormie LAN 0.1 (1). The existing production app was left in place.
+- On a physical iPhone, pasted the Mac-generated QR image using a temporary local-only test clipboard helper. The initial network permission sheets interrupted the first attempt. A retry connected. Added connectivity waiting and a retry for transient configuration failures. The final installed build connected with the permissions already granted. Removed the helper.
+- Confirmed the expected service realm and owner UUID before saving an explicitly synthetic two-line note. Verified a single exact text match in the Mac database, including Chinese, punctuation and line break. Signed out, paired again against the installed service, relaunched the phone app and checked the exact note in Notes.
+- Ran the native client with the manual server name and code. Checked that Vision decoded the same invitation, a wrong certificate pin failed, the returned identity matched the intended realm and owner, the original was readable and logout revoked the test session. An automated Chromium check verified the Mac pairing page removed the QR and digits on success without an external request.
+- Server tests exercised opt-in isolation, closed registration, cookie origin checks, API token denial, renewal, invalidation after five guesses, expiry, issuer logout, same-proof retry, competing redemption and cancellation. The website build and 44 site tests passed. The endpoint suite passed 18 cases. The repository check passed.
+
+## Limits
+
+The full repository suite was stopped under sustained host load after 1,642 top-level passes and six failures. All six were rerun successfully on the Mac mini in the cross-client, calculation, Devices and plugin setup tests. The remaining full-suite cases were not run. The physical test used QR image input. Optical camera alignment, first-use prompts after the retry change, physical manual typing, hosted Apple and Google exchanges and public distribution remain unverified. No public website deployment, production service update, TestFlight upload or hosted account migration was performed.
+
+## Build identity
+
+Source was the working tree on main based on `1b1e6b11`, including concurrent local changes. The device binary SHA-256 was `e1f58b2446d407d50b8fdc8bb98f3dbd268c2c65d7a5267199cab2cf0eb4c8a9`. The server archive SHA-256 was `e0d509a4a300f941fdfbfb8c067b6ad8b2b03dd64943993b0e8dcda7722ee413`. The archive is source for the personal service. A compatible iPhone build is required separately.
+
+## Signed-in workspace follow-up
+
+Compared the mounted iPhone workspace at `044c76dfd4` with the local changes on the same simulator. Both tests used the same five synthetic notes and eight synthetic chat messages. The fixture entered `AccountWorkspace` directly in a separate test bundle. It did not use a hosted account, import data into the personal service or call a provider.
+
+The original Notes regression also appeared on main. The native list applied default insets, separators and full-width backgrounds around the cached rows. A standalone card preview missed it. The list now owns those traits and the leading Reference swipe. The content cache remains. The mounted UI audit checks the 14 pt margins on both sides.
+
+The chat comparison kept the existing bubble sizes, spacing and input position. [Exyte Chat](https://github.com/exyte/Chat) separates message and input builders. [Stream Chat SwiftUI](https://github.com/GetStream/stream-chat-swiftui) also offers replaceable stateful components. The former separation fits this fix. Tormie already owns its drafts, references and paging, so no SDK was needed. Forward the workspace language and voice capabilities across both hosting controllers. When a paired server reports AI off, show the storage mode once, including while composing. A Mac responder keeps its own availability rules.
+
+On the physical test phone, the account initially followed system English. Switching only the LAN workspace to Simplified Chinese reproduced a Chinese header over an English conversation and composer. Checked the localized empty conversation, the input above the keyboard, a right swipe into an unsent versioned reference and removal of that draft reference. No message was sent. The separate MacBook service still has no AI provider configured.
+
+The installed LAN follow-up is 0.1 (4), signed locally from `044c76dfd4` plus working changes including the shared outlined card surface. The signed executable SHA-256 was `705cab74f104738d5b8a29472a5d4d35733afd615748e4512effc5d18bee7261`. The official 1.0.30 (1062) installation was untouched. The simulator fixture, physical LAN app and server were separate. The UI audit assertions were syntax checked. The margin and reference gestures were independently verified on the phone. Native language, composer, observation and invitation parser tests passed, along with 11 targeted web, tooling and pairing checks. A broader filtered test run stalled in the browser fixtures and was stopped.
+
+## Optional replies and note drafts
+
+The second follow-up uses main at `2b9eff44` with local changes. Tormie LAN 0.1 (5) was installed on the test iPhone. Its signed executable SHA-256 was `ad2c236976cf0af9b3b76e48746f639c8c307dc56c934b5264f4c9f26e9f00d8`. The separately installed Tormie 1.0.30 (1062) was unchanged. The v1 source archive SHA-256 was `47d4bc976677e368402d543b93291302e334757a6925b711939d197cec0f938f`. A concurrent change to the workspace menu appeared after the LAN build and is outside this verification.
+
+[OpenClaw onboarding](https://docs.openclaw.ai/start/wizard) offers a provider during initial setup. [Open WebUI](https://docs.openwebui.com/getting-started/quick-start/connect-a-provider/starting-with-openai/) keeps provider connections under administrator control. Tormie offers the choice before the invitation starts, keeps the credential on the Mac and lets the iPhone owner review processing separately. A general endpoint editor would add a routing decision to an otherwise one-code pairing flow.
+
+- Verified the native Mac form with an automatically submitted synthetic value for each provider. A fresh archive installation used a mocked verification response, a real temporary login Keychain entry and a dedicated HTTPS service. Verified startup without AI, live enablement, restoration after restart, QR and manual equivalence, certificate pin rejection, the paired owner, Notes access, sign-out and return to notes-only mode. Removed the temporary credential.
+- On the test iPhone, opened Chat and checked the missing-key state. Confirmed the exact private test owner, no granted AI permission, no pending runs and no previous key choice. A temporary synthetic configuration on the paired Mac led to the existing provider consent screen without a new pairing. The AI switch remained off. Removed the synthetic item and restored the prior state. The phone showed the setup option again. This did not exercise a billable provider request. The existing provider consent page still uses English.
+- The Mac mini ran the native chat interaction test using a disposable service, a synthetic provider and an in-memory session in the staged simulator harness. The QA runner's ad hoc signing could not use Keychain. The device app retains the real session vault. Verified discard, card preview, full editor, back without a write, reopen with the edited text, one explicit save at version 1 and return to the saved source. The second pass removed the generic permission bubble and warning glyph when only a new note needs review. Unsubmitted edits last for the current app session.
+- Passed `npm run check`, 44 website tests, the website build, 16 focused server and localization tests, 91 native composer checks and the focused simulator UI case. The full repository suite was not completed. The local server and LAN app were updated. No public website, TestFlight or App Store deployment was made.

@@ -70,7 +70,7 @@ def run(args):
     names = ['WatchProtocol.swift', 'WatchMessages.swift', 'WatchCaptureJournal.swift',
              'WatchComponents.swift', 'WatchRecorder.swift', 'WatchSession.swift', 'WatchViews.swift']
     originals = [REPO / 'apps/watch' / name for name in names]
-    originals += [REPO / 'apps/ios' / name for name in ['SystemCaptureCore.swift', 'LiveCaptionCore.swift', 'LiveCaptionAudio.swift']]
+    originals += [REPO / 'apps/ios' / name for name in ['InterfaceLanguage.swift', 'InterfaceCatalog.swift', 'SystemCaptureCore.swift', 'LiveCaptionCore.swift', 'LiveCaptionAudio.swift']]
     manifest = {}
     for source in originals:
         shutil.copy2(source, sources / source.name)

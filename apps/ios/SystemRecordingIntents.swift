@@ -3,7 +3,7 @@ import Foundation
 
 struct StartSystemRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
   static let title: LocalizedStringResource = "Start Voice Recording"
-  static let description = IntentDescription("Record original audio with a visible Live Activity. No automatic transcription or AI request.")
+  static let description = IntentDescription("Record original audio with a visible Live Activity. New recordings follow your transcription settings.")
   static var supportedModes: IntentModes { .background }
   static var authenticationPolicy: IntentAuthenticationPolicy { .requiresLocalDeviceAuthentication }
   func perform() async throws -> some IntentResult {

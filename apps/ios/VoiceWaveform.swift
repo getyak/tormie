@@ -15,6 +15,41 @@ extension EnvironmentValues {
   }
 }
 
+extension VoiceWaveform {
+  /// Bound local review work even for an hour-long AAC original. Each bin
+  /// samples a short span of the file, without uploading or rewriting it.
+  nonisolated static func readLocalPreview(_ url: URL) throws -> VoiceWaveform? {
+    let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+    let format = file.processingFormat
+    let frames = file.length
+    guard frames > 0, format.sampleRate > 0, format.channelCount > 0,
+      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024),
+      let samples = buffer.floatChannelData?[0] else { return nil }
+    let count = Int(min(120, frames))
+    var peaks: [Double] = [], rms: [Double] = []
+    for index in 0..<count {
+      try Task.checkCancellation()
+      let start = frames * Int64(index) / Int64(count)
+      let end = frames * Int64(index + 1) / Int64(count)
+      let width = min(Int64(buffer.frameCapacity), end - start)
+      file.framePosition = start + (end - start - width) / 2
+      try file.read(into: buffer, frameCount: AVAudioFrameCount(width))
+      let length = Int(buffer.frameLength)
+      var peak = 0.0, energy = 0.0
+      for frame in 0..<length {
+        let value = Double(samples[frame])
+        peak = max(peak, abs(value))
+        energy += value * value
+      }
+      peaks.append(min(1, peak))
+      rms.append(length == 0 ? 0 : min(1, (energy / Double(length)).squareRoot()))
+    }
+    let duration = Double(frames) / format.sampleRate
+    return VoiceWaveform(schemaVersion: 1, status: "complete", durationSeconds: duration,
+      startSeconds: 0, endSeconds: duration, peaks: peaks, rms: rms)
+  }
+}
+
 /// Each AVFoundation request reads bounded authenticated HTTP ranges. The
 /// synthetic asset URL never contains a bearer token or a service address.
 @MainActor final class AuthenticatedVoiceStream: NSObject, AVAssetResourceLoaderDelegate {
@@ -90,20 +125,48 @@ actor VoiceWaveformCache {
   }
 }
 
+/// Keep the time under the finger fixed as the full track becomes a 30-second window.
+struct VoiceDetailWindow: Equatable {
+  let origin: CGPoint
+  let width: CGFloat
+  let start: Double
+  var end: Double { start + 30 }
+  init(origin: CGPoint, width: CGFloat, duration: Double) {
+    self.origin = origin
+    self.width = max(1, width)
+    start = min(1, max(0, origin.x / self.width)) * (duration - 30)
+  }
+  func seconds(at point: CGPoint) -> Double {
+    start + min(1, max(0, point.x / width)) * 30
+  }
+  func shouldCancel(at point: CGPoint) -> Bool {
+    let vertical = abs(point.y - origin.y)
+    return vertical > 44 || (vertical > 10 && vertical > abs(point.x - origin.x))
+  }
+  func shouldCommit(at point: CGPoint) -> Bool {
+    !shouldCancel(at: point) && abs(point.x - origin.x) >= 4
+  }
+}
+
 struct VoiceWaveformSeek: UIViewRepresentable {
   let waveform: VoiceWaveform?
   let duration: Double
   let position: Double
   let start: Double
   let end: Double
+  var compact = false
   var advancing = false
   var playbackTime: (() -> Double?)? = nil
+  var seekLabel: String = ""
   var onPreview: (Double?) -> Void
   var onCommit: (Double) -> Void
+  var onDetail: ((VoiceDetailWindow?) -> Void)?
   func makeUIView(context: Context) -> VoiceWaveformControl { VoiceWaveformControl() }
   func updateUIView(_ view: VoiceWaveformControl, context: Context) {
+    view.seekLabel = seekLabel
+    view.onDetail = onDetail
     view.configure(waveform: waveform, duration: duration, position: position, start: start, end: end,
-      advancing: advancing, playbackTime: playbackTime)
+      compact: compact, advancing: advancing, playbackTime: playbackTime)
     view.onPreview = onPreview; view.onCommit = onCommit
   }
   static func dismantleUIView(_ view: VoiceWaveformControl, coordinator: ()) { view.tearDown() }
@@ -127,6 +190,7 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
   private var position = 0.0
   private var start = 0.0
   private var end = 0.0
+  private var compact = false
   private var pendingPosition: Double?
   private let unplayed = CAShapeLayer()
   private let played = CAShapeLayer()
@@ -134,11 +198,15 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
   private let playhead = CALayer()
   private var previousSize = CGSize.zero
   private var pan: UIPanGestureRecognizer!
+  private var hold: UILongPressGestureRecognizer!
+  private var detail: VoiceDetailWindow?
   private var advancing = false
   private var playbackTime: (() -> Double?)?
   private var displayLink: CADisplayLink?
   var onPreview: ((Double?) -> Void)?
   var onCommit: ((Double) -> Void)?
+  var onDetail: ((VoiceDetailWindow?) -> Void)?
+  var seekLabel = "" { didSet { accessibilityLabel = seekLabel.isEmpty ? "Playback position" : seekLabel } }
   override init(frame: CGRect) {
     super.init(frame: frame)
     isAccessibilityElement = true; accessibilityTraits = [.adjustable]
@@ -148,19 +216,28 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     layer.addSublayer(playhead); playhead.cornerRadius = 1
     pan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
     pan.delegate = self; addGestureRecognizer(pan)
+    hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+    hold.minimumPressDuration = 0.35
+    hold.allowableMovement = 8
+    hold.delegate = self
+    addGestureRecognizer(hold)
     let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+    tap.require(toFail: hold)
     tap.require(toFail: pan); tap.delegate = self; addGestureRecognizer(tap)
     addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
     registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: VoiceWaveformControl, _: UITraitCollection) in view.rebuild() }
   }
   required init?(coder: NSCoder) { nil }
   func configure(waveform: VoiceWaveform?, duration: Double, position: Double, start: Double, end: Double,
-    advancing: Bool, playbackTime: (() -> Double?)?) {
-    let changed = self.waveform != waveform || self.start != start || self.end != end
+    compact: Bool, advancing: Bool, playbackTime: (() -> Double?)?) {
+    let changed = self.waveform != waveform || self.start != start || self.end != end || self.compact != compact
+    self.compact = compact
     self.waveform = waveform; self.duration = duration; self.position = position; self.start = start; self.end = end
     self.advancing = advancing; self.playbackTime = playbackTime
     if advancing, let seconds = playbackTime?(), seconds.isFinite { self.position = min(duration, max(0, seconds)) }
     isUserInteractionEnabled = duration > 0
+    let allowsDetail = duration > 90 && onDetail != nil
+    if hold.isEnabled != allowsDetail { hold.isEnabled = allowsDetail }
     if changed { rebuild() }
     updatePosition()
     reconcilePlayheadUpdates()
@@ -173,7 +250,11 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
   }
   override func didMoveToWindow() { super.didMoveToWindow(); reconcilePlayheadUpdates() }
   override func didMoveToSuperview() { super.didMoveToSuperview(); reconcilePlayheadUpdates() }
-  func tearDown() { advancing = false; playbackTime = nil; stopPlayheadUpdates() }
+  func tearDown() {
+    onPreview = nil; onCommit = nil; onDetail = nil
+    hold.isEnabled = false
+    advancing = false; playbackTime = nil; stopPlayheadUpdates()
+  }
   private var canAdvancePlayhead: Bool {
     guard advancing, pendingPosition == nil, duration > 0, let window,
       window.windowScene?.activationState == .foregroundActive,
@@ -206,20 +287,28 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     if !peaks.isEmpty {
       let step = bounds.width / CGFloat(peaks.count)
       for (index, amplitude) in peaks.enumerated() {
-        let height = max(1, CGFloat(amplitude) * 22)
+        let height = max(1, CGFloat(amplitude) * (compact ? 14 : 22))
         path.append(UIBezierPath(roundedRect: CGRect(x: CGFloat(index) * step, y: (bounds.height - height) / 2,
           width: max(0.5, min(2, step * 0.65)), height: height), cornerRadius: 1))
       }
     } else {
       // An unavailable envelope has one honest position track, never fake peaks.
-      path.append(UIBezierPath(roundedRect: CGRect(x: 0, y: bounds.midY - 1, width: bounds.width, height: 2), cornerRadius: 1))
+      let thickness: CGFloat = compact ? 1.5 : 2
+      path.append(UIBezierPath(roundedRect: CGRect(x: 0, y: bounds.midY - thickness / 2, width: bounds.width, height: thickness), cornerRadius: thickness / 2))
     }
     CATransaction.begin(); CATransaction.setDisableActions(true)
     unplayed.path = path.cgPath; played.path = path.cgPath
     unplayed.fillColor = UIColor.secondaryLabel.resolvedColor(with: traitCollection).withAlphaComponent(0.45).cgColor
     played.fillColor = UIColor(liveVoiceTint).resolvedColor(with: traitCollection).cgColor
     playedMask.backgroundColor = UIColor.black.cgColor
-    playhead.backgroundColor = UIColor.label.cgColor
+    playhead.backgroundColor = compact ? played.fillColor : UIColor.label.resolvedColor(with: traitCollection).cgColor
+    if compact && peaks.isEmpty && detail == nil {
+      playhead.bounds.size = CGSize(width: 6, height: 6)
+      playhead.cornerRadius = 3
+    } else {
+      playhead.bounds.size = CGSize(width: 2, height: compact && detail == nil ? 16 : 24)
+      playhead.cornerRadius = 1
+    }
     CATransaction.commit()
   }
   private func updatePosition(updatesAccessibility: Bool = true) {
@@ -227,7 +316,8 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     let fraction = end > start ? min(1, max(0, (value - start) / (end - start))) : 0
     CATransaction.begin(); CATransaction.setDisableActions(true)
     playedMask.frame = CGRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height)
-    playhead.frame = CGRect(x: max(0, min(bounds.width - 2, bounds.width * fraction - 1)), y: bounds.midY - 12, width: 2, height: 24)
+    let inset = playhead.bounds.width / 2
+    playhead.position = CGPoint(x: max(inset, min(bounds.width - inset, bounds.width * fraction)), y: bounds.midY)
     CATransaction.commit()
     if updatesAccessibility { accessibilityValue = "\(Int(value)) of \(Int(duration)) seconds" }
   }
@@ -239,9 +329,33 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     becomeFirstResponder(); onCommit?(seconds(at: gesture.location(in: self)))
   }
   @objc private func hovered(_ gesture: UIHoverGestureRecognizer) {
+    guard detail == nil else { return }
     switch gesture.state {
     case .began, .changed: pendingPosition = seconds(at: gesture.location(in: self)); onPreview?(pendingPosition)
     default: pendingPosition = nil; onPreview?(nil)
+    }
+    updatePosition()
+    reconcilePlayheadUpdates()
+  }
+  @objc private func held(_ gesture: UILongPressGestureRecognizer) {
+    let point = gesture.location(in: self)
+    if gesture.state == .began {
+      guard duration > 90, let onDetail else { return }
+      detail = VoiceDetailWindow(origin: point, width: bounds.width, duration: duration)
+      onDetail(detail)
+      UISelectionFeedbackGenerator().selectionChanged()
+    }
+    guard let window = detail else { return }
+    if (gesture.state == .began || gesture.state == .changed) && !window.shouldCancel(at: point) {
+      pendingPosition = window.seconds(at: point)
+      onPreview?(pendingPosition)
+    } else {
+      detail = nil
+      pendingPosition = nil
+      onDetail?(nil)
+      if gesture.state == .ended && window.shouldCommit(at: point) {
+        onCommit?(window.seconds(at: point))
+      }
     }
     updatePosition()
     reconcilePlayheadUpdates()

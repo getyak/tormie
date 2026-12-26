@@ -3,9 +3,11 @@ import { createCaptionTransport } from './live-caption-host.mjs';
 import { acknowledgeFirstRecord } from './account-onboarding.mjs';
 import { createLiveCaptionBridge } from './capture-media.mjs';
 import { WorkspaceDrafts } from './workspace-drafts.mjs';
+import { createPendingRecordEdits } from './pending-record-edits.mjs';
 import { createDesktopWorkspace } from './desktop-workspace.mjs';
 import { openShareStudio } from './share-studio.mjs';
 import { noteDocument, conversationDocument } from './share-core.mjs';
+import { derivedRecordBody } from './record-text-layer.mjs';
 
 export function sharedWorkspaceAvailable(config={}){const c=config.capabilities||{};if(Object.hasOwn(c,'shared_workspace'))return c.shared_workspace===true;return config.auth?.identity_policy==='email-scoped-v1'&&c.agent_module===true&&c.agent_space===true&&c.identity_context===true&&c.record_tags===true;}
 
@@ -20,6 +22,7 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
     return result;
   };
   const drafts=new WorkspaceDrafts({getIdentity});
+  const pendingEdits=createPendingRecordEdits({drafts,request,getIdentity,onError,onChange:event=>{if(event?.type==='synced'){try{onSaved?.();}catch{}}}});
   let writingQueue=Promise.resolve(),writingRevision=0,writingLease=null;
   function keepWritingDraft(text){const owner=stamp(getIdentity()),token=++writingRevision,value={text,key:crypto.randomUUID()};writingLease={...value,owner};writingQueue=writingQueue.catch(()=>{}).then(async()=>{if(!owner||owner!==stamp(getIdentity())||token!==writingRevision)return;await drafts.save('desktop-inline-record',value);}).catch(onError);return writingQueue;}
   function writingDraftLease(text){return writingLease?.owner===stamp(getIdentity())&&(text===undefined||writingLease.text===text)?{...writingLease}:null;}
@@ -32,7 +35,7 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
   const clearStudio=()=>{shareRevision++;clearInterval(shareMonitor);shareMonitor=null;const previous=studio;studio=null;previous?.dispose();};
   const share=document=>{clearStudio();const owner=stamp(getIdentity()),revision=shareRevision,isCurrent=()=>revision===shareRevision&&!!owner&&stamp(getIdentity())===owner;if(!isCurrent())return;studio=openShareStudio({document,ownerID:getIdentity()?.userId,isCurrent,onClose:()=>{if(revision!==shareRevision)return;clearInterval(shareMonitor);shareMonitor=null;studio=null;}});shareMonitor=setInterval(()=>{if(!isCurrent())clearStudio();},100);return studio;};
   const sharing={
-    shareNote:record=>share(noteDocument(String(record.text??''),{captureContext:record.meta?.capture_context,assets:record.assets,tags:record.tags,derived:record.meta?.text_layer==='derived_transcript'||(record.meta?.source==='ios'&&record.kind==='audio'&&record.meta?.transcript?.derived===true),date:record.captured_at||record.created_at})),
+    shareNote:record=>share(noteDocument(String(record.text??''),{captureContext:record.meta?.capture_context,assets:record.assets,tags:record.tags,derived:derivedRecordBody(record),date:record.captured_at||record.created_at})),
     shareMessages:(messages,selected)=>share(conversationDocument(messages,selected)),
     copyText:async text=>navigator.clipboard.writeText(text),
     async exportFile({blob,filename,isCurrent=()=>true}){if(!isCurrent())return;const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);},
@@ -43,8 +46,8 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
     location.assign(url.href);
   };
   const liveCaptions=createLiveCaptionBridge({connect:createCaptionTransport({getIdentity})});
-  const availableCaptions=()=>getState().config?.voice?.live_captions===true?{...liveCaptions,enabled:true}:null;
-  const desktop=createDesktopWorkspace({request,getIdentity,drafts,sharing,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onNotes,onError,linkProvider,source:'web',
+  const availableCaptions=()=>getState().config?.voice?.live_captions===true?{...liveCaptions,enabled:true,leadFrames:getState().config.voice.live_lead_frames}:null;
+  const desktop=createDesktopWorkspace({accountEmail:()=>getState()?.user?.email,request,getIdentity,drafts,sharing,saveLocalEdit:pendingEdits.saveLocalEdit,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onNotes,onError,linkProvider,source:'web',
     liveCaptions:()=>availableCaptions(),capabilities:()=>({...getState().config?.capabilities,liveCaptions:availableCaptions()}),openExternal:url=>window.open(url,'_blank','noopener,noreferrer')});
   return {
     voiceDrafts:drafts,
@@ -56,7 +59,7 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
     reference:source=>desktop.reference(source),
     shareNote:sharing.shareNote,shareMessages:sharing.shareMessages,
     async prepareBoundary(){await desktop.close();},
-    async flush(){await backgroundDelivery.flush();},
-    async dispose(){backgroundDelivery.dispose();writingRevision++;clearStudio();await desktop.dispose();await writingQueue;await drafts.close();},
+    async flush(){await backgroundDelivery.flush();await pendingEdits.flush();},
+    async dispose(){backgroundDelivery.dispose();pendingEdits.dispose();writingRevision++;clearStudio();await desktop.dispose();await writingQueue;await drafts.close();},
   };
 }

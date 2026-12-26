@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Connect iPhone · Tormie</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f0;color:#1f312a;font:16px/1.55 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;display:grid;place-items:center;min-height:100svh;padding:24px}
+main{max-width:720px;width:100%}header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+strong{font-size:26px;letter-spacing:-1.2px}small,time,p,footer{color:#586e63}article{background:white;border-radius:32px;box-shadow:0 20px 60px #142c2509;padding:36px}
+h1{font-size:clamp(26px,4vw,34px);line-height:1.2;letter-spacing:-.035em;margin:0 0 10px}p{margin:4px 0 20px}section{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);align-items:center;gap:34px}img{width:100%;display:block}
+dl{margin:0}dt{font-size:14px;color:#63756a}dd{margin:4px 0 20px;overflow-wrap:anywhere;font-weight:560}#digits{font-size:32px;font-variant-numeric:tabular-nums;line-height:1.2;letter-spacing:.1em}
+button{font:inherit;color:#335d4c;background:#edf4ee;border:0;border-radius:12px;padding:10px 16px;cursor:pointer}button:hover{background:#e1ede5}footer{font-size:14px;margin:16px 0;text-align:center}time{font-variant-numeric:tabular-nums}#message{margin:0}*[hidden]{display:none}
+@media(max-width:590px){article{padding:24px}section{grid-template-columns:1fr;gap:8px}img{max-width:240px;margin:auto}dd{margin-bottom:12px}}
+</style></head>
+<body><main><header><strong>Tormie</strong><time></time></header><article>
+<h1>Connect iPhone</h1><p id="message" role="status"></p>
+<section hidden><img alt="Tormie"><div><dl><dt id="serverLabel"></dt><dd id="name"></dd><dt id="codeLabel"></dt><dd id="digits"></dd></dl>
+<button id="copy" type="button">Copy server name</button></div></section><button hidden id="renew">New code</button>
+</article><footer></footer></main>
+<script>
+const local = /* local invitation */ null;
+const preferred=(navigator.languages&&navigator.languages[0])||navigator.language||'en';
+const lang=/^ja\b/i.test(preferred)?'ja':/^zh\b/i.test(preferred)?(/hant|-(?:tw|hk|mo)\b/i.test(preferred)?'zh-Hant':'zh-Hans'):'en';
+const copy={
+ en:{title:'Connect iPhone · Tormie',connected:'iPhone connected',expired:'Code expired',
+  connectedBody:'Your notes will sync with this server.',localRetry:'Run the pairing command again on this computer.',
+  renewHint:'You can get a new code here.',heading:'Connect iPhone',
+  intro:'In Tormie, choose “Use a self-hosted server” and scan this code.',serverName:'Server name',
+  verificationCode:'Verification code',copyName:'Copy server name',copied:'Copied',expiresIn:'Expires in ',
+  footer:'One phone, one use. Keep this code private.',signIn:'Sign in on this server, then reopen Devices.',newCode:'New code'},
+ 'zh-Hans':{title:'连接 iPhone · Tormie',connected:'iPhone 已连接',expired:'验证码已失效',
+  connectedBody:'笔记将同步到这台服务器。',localRetry:'请在电脑上重新打开「连接 iPhone」。',
+  renewHint:'请重新生成验证码。',heading:'连接 iPhone',
+  intro:'在 Tormie 登录页选择「连接自托管服务器」，扫描下方二维码。',serverName:'服务器名称',
+  verificationCode:'验证码',copyName:'复制服务器名称',copied:'已复制',expiresIn:'有效时间 ',
+  footer:'仅限一台手机使用一次。请勿转发或截屏分享。',signIn:'请在这台服务器上登录，再从设备页重新打开。',newCode:'生成新码'},
+ 'zh-Hant':{title:'連接 iPhone · Tormie',connected:'iPhone 已連接',expired:'驗證碼已失效',
+  connectedBody:'筆記將同步到這台伺服器。',localRetry:'請在電腦上重新開啟「連接 iPhone」。',
+  renewHint:'請重新產生驗證碼。',heading:'連接 iPhone',
+  intro:'在 Tormie 登入頁選擇「連接自架伺服器」，掃描下方 QR 碼。',serverName:'伺服器名稱',
+  verificationCode:'驗證碼',copyName:'複製伺服器名稱',copied:'已複製',expiresIn:'有效時間 ',
+  footer:'僅限一台手機使用一次。請勿轉發或截圖分享。',signIn:'請在這台伺服器上登入，再從裝置頁重新開啟。',newCode:'產生新碼'},
+ ja:{title:'iPhone を接続 · Tormie',connected:'iPhone を接続しました',expired:'コードの有効期限が切れました',
+  connectedBody:'ノートはこのサーバーと同期されます。',localRetry:'このコンピューターで接続コマンドをもう一度実行してください。',
+  renewHint:'ここで新しいコードを発行できます。',heading:'iPhone を接続',
+  intro:'Tormie のログイン画面で「セルフホストサーバーを使う」を選び、このコードをスキャンしてください。',serverName:'サーバー名',
+  verificationCode:'認証コード',copyName:'サーバー名をコピー',copied:'コピーしました',expiresIn:'残り時間 ',
+  footer:'このコードは 1 台のスマートフォンで 1 回だけ使えます。他人と共有しないでください。',signIn:'このサーバーにログインしてから、端末ページを開き直してください。',newCode:'新しいコード'}
+};
+const text = key => copy[lang][key] ?? copy.en[key];
+document.documentElement.lang=lang;
+document.title=text('title');
+const $ = selector => document.querySelector(selector);
+const show = (selector,value) => $(selector).textContent=value;
+const message = value=>show('#message',value);
+let current,account,watch,countdown;
+const api = async (action,data)=>{
+  const res=await fetch('/api/v1/auth/'+action,{method:data?'POST':'GET',redirect:'error',cache:'no-store',
+    headers:{'Content-Type':'application/json',...(account?{'X-Tormie-User-ID':account}:{})},body:data?JSON.stringify(data):undefined});
+  if(!res.ok) throw new Error();
+  return res.json();
+};
+function finish(state) {
+  current=null;
+  clearTimeout(watch);clearInterval(countdown);
+  $('section').hidden=true;
+  $('img').removeAttribute('src');
+  show('#digits','');show('#name','');show('time','');
+  show('h1',state==='connected'?text('connected'):text('expired'));
+  message(state==='connected'?text('connectedBody'):local?text('localRetry'):text('renewHint'));
+  $('#renew').hidden=!!local || state==='connected';
+}
+function display(ticket){
+  if(ticket.state) return finish(ticket.state);
+  current=ticket;
+  show('h1',text('heading'));
+  message(text('intro'));
+  show('#serverLabel',text('serverName'));show('#name',ticket.server.slice(8));
+  show('#codeLabel',text('verificationCode'));show('#digits',ticket.code.slice(0,3)+' '+ticket.code.slice(3));
+  show('#copy',text('copyName'));
+  $('img').src=ticket.image;
+  $('section').hidden=false;
+  function tick(){
+    const left=Math.ceil((Date.parse(ticket.expires_at)-Date.now())/1000);
+    if(left<=0) return finish('expired');
+    show('time',text('expiresIn')+Math.floor(left/60)+':'+String(left%60).padStart(2,'0'));
+  }
+  countdown=setInterval(tick,500);tick();
+  async function poll(){
+    if(!current) return;
+    if(local) {
+      const status=document.createElement('script');
+      status.src=location.pathname.split('/').pop()+'.status.js?t='+Date.now();
+      status.onload=status.onerror=()=>{
+        status.remove();
+        if(window.localPairStatus==='connected' || window.localPairStatus==='expired') finish(window.localPairStatus);
+        else if(current) watch=setTimeout(poll,1400);
+      };
+      document.head.appendChild(status);
+      return;
+    }
+    try{
+      const reply=await api('phone/status',{id:ticket.id});
+      if(reply.state!=='waiting') return finish(reply.state);
+    } catch { return finish('expired'); }
+    watch=setTimeout(poll,1700);
+  }
+  if(current) watch=setTimeout(poll,local?1400:1700);
+}
+$('#copy').onclick=async()=>{
+  if(!current)return;
+  const full=current.server.slice(8)+(current.pin?'!'+current.pin:'');
+  try { await navigator.clipboard.writeText(full);show('#copy',text('copied')); }
+  catch { show('#name',full); }
+};
+show('footer',text('footer'));
+async function issue(){
+  $('#renew').hidden=true;
+  try{
+    const session=await api('session');
+    if(!session.user?.id || session.session.realm!==location.origin) throw new Error();
+    account=session.user.id;
+    display(await api('phone/issue',{}));
+  }catch{message(text('signIn'));}
+}
+show('#renew',text('newCode'));
+$('#renew').onclick=issue;
+if(local) display(local);else issue();
+</script></body></html>

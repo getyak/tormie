@@ -19,7 +19,7 @@ test('email is one primary action and unavailable providers do not occupy the si
   assert.equal(await page.locator('link[href="/design/workspace-auth.css"]').count(), 1);
   assert.equal(await page.locator('#authSubmit').innerText(), 'Sign in');
   assert.equal(await page.getByRole('button', { name: 'Create an account', exact: true }).isVisible(), true);
-  assert.equal(await page.getByRole('link', { name: 'synthetic demo', exact: true }).getAttribute('href'), '/?demo=1');
+  assert.equal(await page.locator('a[href*=demo], #startup-demo').count(), 0);
   // Under load the finite welcome animation can finish before these controls are inspected.
   assert.ok(['once', 'none'].includes(await page.locator('.auth-card tormie-companion').getAttribute('motion')));
 });
@@ -42,7 +42,7 @@ test('local Google and Apple entrances finish on the configured shared origin wi
     const button = page.getByRole('button', { name: 'Continue with ' + (provider === 'google' ? 'Google' : 'Apple'), exact: true });
     assert.equal(await button.isEnabled(), true);
     assert.equal(await button.getAttribute('aria-describedby'), 'sharedSignInScope');
-    assert.match(await page.locator('#sharedSignInScope').innerText(), /shared workspace.*Email sign-in above stays local/);
+    assert.match(await page.locator('#sharedSignInScope').innerText(), /shared workspace.*Email sign-in stays local/);
     await page.route(origin + '/api/v1/auth/' + provider + '/start', route => route.fulfill({ contentType: 'text/html', body: '<p>Synthetic shared sign-in entrance</p>' }));
     await button.click();
     await page.waitForURL(origin + '/api/v1/auth/' + provider + '/start');
@@ -68,13 +68,13 @@ test('unavailable discovery has an honest shared-workspace link, while unsafe an
   }
 });
 
-test('configured providers are secondary working choices and disabled email is not offered', async t => {
+test('configured providers lead and disabled email is not offered', async t => {
   const { page } = await signIn(t, { email: true, google: { enabled: true }, apple: false });
   assert.equal(await page.locator('[data-provider]').count(), 1);
   const google = page.getByRole('button', { name: 'Continue with Google', exact: true });
   assert.equal(await google.isEnabled(), true);
-  assert.equal(await google.evaluate(node => !!node.closest('.auth-alternatives')), true);
-  assert.equal(await page.locator('#authSubmit').evaluate(node => !!node.closest('.auth-alternatives')), false);
+  assert.equal(await page.locator('#authForm').isVisible(), false);
+  assert.equal(await page.locator('#emailToggle').isVisible(), true);
   await page.route('**/api/v1/auth/google/start', route => route.fulfill({ contentType: 'text/html', body: '<p>Synthetic provider entrance</p>' }));
   await google.click();
   await page.waitForURL('**/api/v1/auth/google/start');
@@ -84,16 +84,41 @@ test('configured providers are secondary working choices and disabled email is n
   await page.getByRole('button', { name: 'Continue with Apple', exact: true }).waitFor();
   assert.equal(await page.locator('#authForm').count(), 0);
   assert.equal(await page.locator('#switchAuth').count(), 0);
-  await page.mouse.move(0, 0);
-  await page.evaluate(() => Promise.allSettled(document.getAnimations().map(animation => animation.finished)));
-  assert.deepEqual(await page.locator('.auth-provider-only .solid-button').evaluate(node => {
-    const style = getComputedStyle(node);
-    return { foreground: style.color, background: style.backgroundColor };
-  }), { foreground: 'rgb(255, 255, 255)', background: 'rgb(55, 90, 75)' });
+  assert.equal(await page.locator('#emailToggle').count(), 0);
+  assert.equal(await page.locator('[data-provider="apple"] svg').count(), 1);
+});
+
+for (const width of [320, 778, 1440]) test(`provider-first sign-in at ${width}px preserves email input across keyboard toggles`, async t => {
+  const { page } = await signIn(t, ['email', 'apple', 'google'], { viewport: { width, height: 640 } });
+  const compact = width < 760;
+  assert.equal(await page.locator('.auth-scene').isVisible(), !compact);
+  assert.equal(await page.locator('.auth-card tormie-companion').isVisible(), compact);
+  const toggle = page.getByRole('button', { name: 'Continue with email', exact: true });
+  const google = page.getByRole('button', { name: 'Continue with Google', exact: true });
+  const apple = page.getByRole('button', { name: 'Continue with Apple', exact: true });
+  const [first, second, last] = await Promise.all([google, apple, toggle].map(control => control.boundingBox()));
+  assert.ok(first.y + first.height <= second.y && second.y + second.height <= last.y);
+  assert.equal(first.width, second.width);
+  assert.ok(last.y + last.height <= 640);
+  assert.equal(await page.locator('.auth-card [data-provider] svg[aria-hidden=true]').count(), 2);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.locator('#authEmail').isVisible(), false);
+  await toggle.press('Enter');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'authEmail');
+  assert.ok(await page.locator('#authSubmit').evaluate(button => button.getBoundingClientRect().bottom <= innerHeight));
+  assert.ok(await page.locator('[data-provider="google"] svg').evaluate(icon => getComputedStyle(icon).stroke === 'none'));
+  await page.locator('#authEmail').fill('synthetic@example.test');
+  await toggle.press('Space');
+  assert.equal(await page.locator('#authEmail').isVisible(), false);
+  await toggle.click();
+  assert.equal(await page.locator('#authEmail').inputValue(), 'synthetic@example.test');
+  assert.ok(await page.locator('.auth-screen').evaluate(node => node.scrollWidth <= node.clientWidth));
 });
 
 test('failed email sign-in preserves the mounted form and details with an announced recovery', async t => {
   const { page } = await signIn(t, { email: true, google: true, apple: false });
+  await page.locator('#emailToggle').click();
   let release;
   const pending = new Promise(resolve => { release = resolve; });
   await page.route('**/api/v1/auth/email/login', async route => {
@@ -108,6 +133,7 @@ test('failed email sign-in preserves the mounted form and details with an announ
   assert.equal(await page.locator('#authSubmit').isDisabled(), true);
   assert.equal(await page.locator('#switchAuth').isDisabled(), true);
   assert.equal(await page.locator('[data-provider]').isDisabled(), true);
+  assert.equal(await page.locator('#emailToggle').isDisabled(), true);
   release();
   await page.getByRole('alert').filter({ hasText: 'The email or password did not match.' }).waitFor();
   await page.evaluate(() => Promise.allSettled(document.getAnimations().map(animation => animation.finished)));
@@ -415,6 +441,7 @@ test('desktop Notes can retry a timed-out initial page without losing the draft'
   await page.clock.runFor(200);
   const feed = page.getByRole('region', { name: 'Saved notes' });
   await feed.getByText('Loading notes…', { exact: true }).waitFor();
+  await page.locator('[data-capture-rest]').click();
   const draft = page.getByRole('textbox', { name: 'New record', exact: true });
   await draft.fill('Synthetic unsent startup draft');
   await page.clock.fastForward(20_001);
@@ -489,12 +516,12 @@ test('pending boot can be canceled and its late session cannot replace a later s
   assert.equal(await page.locator('#retryBoot').count(), 0);
 });
 
-test('no configured entrance offers an honest retry and the separate synthetic demo', async t => {
+test('no configured entrance offers an honest retry without sample accounts', async t => {
   const { page } = await signIn(t, { email: false, google: false, apple: false });
   await page.getByRole('alert').filter({ hasText: 'Sign-in is not available on this service yet.' }).waitFor();
   assert.equal(await page.locator('#authForm, [data-provider]').count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Try again', exact: true }).isEnabled(), true);
-  assert.equal(await page.getByRole('link', { name: 'synthetic demo', exact: true }).getAttribute('href'), '/?demo=1');
+  assert.equal(await page.locator('a[href*=demo], #startup-demo').count(), 0);
   await page.route('**/api/v1/config', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ auth: { providers: { email: true } } }) }));
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await page.locator('#authForm').waitFor();

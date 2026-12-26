@@ -25,9 +25,12 @@ targets:
       - path: SystemRecording.swift
       - path: SystemRecordingIntents.swift
       - path: RecordingActivity.swift
+      - path: AgentGlance.swift
+      - path: SystemStrings
       - path: SystemRecordingViews.swift
       - path: RecordReminderCore.swift
       - path: RecordReminders.swift
+      - path: AgentUpdates.swift
       - path: RecordReminderViews.swift
       - path: SystemAppDelegate.swift
       - path: WatchPhoneStore.swift
@@ -50,6 +53,7 @@ targets:
       - path: AssistantMarkdown.swift
       - path: MarkdownEditor.swift
       - path: CaptureLocation.swift
+      - path: NotePlacesViews.swift
       - path: RecordSwipePriority.swift
       - path: AgentConnectionsCore.swift
       - path: AgentConnectionsModel.swift
@@ -68,6 +72,7 @@ targets:
       - path: RecordTags.swift
       - path: RecordTagScope.swift
       - path: RecordTaggedText.swift
+      - path: NoteCalendarSheet.swift
       - path: AgentSpaceCore.swift
       - path: AgentSpaceModel.swift
       - path: AgentSpaceViews.swift
@@ -77,8 +82,12 @@ targets:
       - path: AgentMarkdownWorkspaceModel.swift
       - path: DeviceSettings.swift
       - path: ServiceClient.swift
+      - path: DeveloperAccessCore.swift
+      - path: DeveloperAccess.swift
       - path: SecureSession.swift
       - path: WorkspaceStore.swift
+      - path: WorkspaceCleanup.swift
+      - path: DeviceAccountStores.swift
       - path: SyncDrain.swift
       - path: AudioDraftStore.swift
       - path: NativeOAuth.swift
@@ -97,6 +106,8 @@ targets:
       - path: CaptureDelivery.swift
       - path: ChatAttachmentPicker.swift
       - path: LiveWorkspace.swift
+      - path: AnswerView.swift
+      - path: PhoneConnectionView.swift
       - path: LibraryViews.swift
       - path: LiveChatComposer.swift
       - path: ChatComposerVoice.swift
@@ -106,6 +117,8 @@ targets:
       - path: VoiceWaveform.swift
       - path: ChatComposerMedia.swift
       - path: RecordTrashViews.swift
+      - path: InterfaceLanguage.swift
+      - path: InterfaceCatalog.swift
       - path: AppSettings.swift
       - path: SettingsDone.swift
       - path: AccountSettings.swift
@@ -162,6 +175,8 @@ targets:
     platform: watchOS
     deploymentTarget: "26.0"
     sources:
+      - path: InterfaceLanguage.swift
+      - path: InterfaceCatalog.swift
       - path: ../watch
         excludes: [Tests, "*.sh", "*.md", Gallery.swift]
       - path: SystemCaptureCore.swift
@@ -201,6 +216,8 @@ targets:
       - path: SystemRecordingCore.swift
       - path: SystemRecordingIntents.swift
       - path: RecordingActivity.swift
+      - path: AgentGlance.swift
+      - path: SystemStrings
       - path: Extensions/Widgets/RecordingLiveActivity.swift
     settings:
       base:

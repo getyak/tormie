@@ -1,5 +1,10 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { fail, sha } from './store.mjs';
+import { connectionPresets } from './connection-catalog.mjs';
+
+const directOAuthPresets = new Map(connectionPresets()
+ .filter(preset=>preset.flow==='browser'&&preset.auth_type==='oauth'&&preset.url)
+ .map(preset=>[preset.id,preset.url]));
 
 // Nango owns persisted OAuth credentials. This module retains only encrypted
 // attempt/connection references and cleanup tombstones, including after erasure.
@@ -87,7 +92,23 @@ export function createNangoConnections({store,broker,encryptionKey,seal,unseal,p
    row=accountOwned(row.user_id,row.id);credentials={nango:{}};saved={};
   }
   if(!allowAuthorization)return {connection:view(accountOwned(row.user_id,row.id))};
-  const binding=await broker.createSession({user:row.user_id,connection_id:row.id,generation:row.generation,url:row.url,request_id:randomUUID(),signal});
+  let binding;
+  try {
+   binding=await broker.createSession({user:row.user_id,connection_id:row.id,generation:row.generation,url:row.url,request_id:randomUUID(),signal});
+  } catch(error) {
+   const unavailable=['nango_unavailable','nango_timeout'].includes(error.code);
+   // A restart can move an unfinished setup to unavailable before Nango
+   // hands back a session. Retry that empty setup just like the initial add.
+   const unboundPreset=row.account_library===1&&['connecting','unavailable'].includes(row.status)&&
+    row.auth_type==='oauth'&&directOAuthPresets.get(row.preset_id)===row.url&&
+    Object.keys(saved).length===0;
+   if(!unavailable||!unboundPreset)throw error;
+   signal?.throwIfAborted();
+   // No broker session was handed to the browser. Start the standard direct
+   // OAuth flow for this exact service, preserving any other Nango connection.
+   persist(row,{},session);
+   return null;
+  }
   const state=randomBytes(32).toString('base64url');
   credentials={nango:{binding,initiator_hash:session.hash,state},authorization_url:binding.link};
   try{
@@ -104,22 +125,21 @@ export function createNangoConnections({store,broker,encryptionKey,seal,unseal,p
   }
   return {connection:view(accountOwned(row.user_id,row.id)),...authorization(accountOwned(row.user_id,row.id),session,origin)};
  }
- async function pollInner(user,session,origin,signal){
-  for(const row of db.prepare("SELECT * FROM agent_connections WHERE user_id=? AND auth_type='oauth' AND status='authorization_required' AND credentials IS NOT NULL ORDER BY updated_at LIMIT 12").all(user)){
-   if(closed||signal.aborted)break;
-   if(!unseal(row).nango?.binding)continue;
-   const job=Promise.resolve().then(()=>discover(row,session,origin,{allowAuthorization:false,backgroundPoll:true,signal}));
-   polling.set(row.id,job);
-   try{await job;}catch(error){if(error.code==='session_expired')throw error;}
-   finally{if(polling.get(row.id)===job)polling.delete(row.id);}
-  }
- }
+ // Each pending grant owns its check. A slow broker lookup must not
+ // serialize the other services or starve later rows behind a fixed page.
  function poll(user,session,origin){
   if(closed||!broker)return Promise.resolve();
-  const existing=polls.get(user);if(existing)return existing.promise;
-  const controller=new AbortController(),entry={controller,promise:null};
-  entry.promise=Promise.resolve().then(()=>pollInner(user,session,origin,controller.signal)).catch(()=>{}).finally(()=>{if(polls.get(user)===entry)polls.delete(user);});
-  polls.set(user,entry);return entry.promise;
+  const jobs=[];
+  for(const row of db.prepare("SELECT * FROM agent_connections WHERE user_id=? AND auth_type='oauth' AND status='authorization_required' AND credentials IS NOT NULL").all(user)){
+   if(polling.has(row.id)||!unseal(row).nango?.binding)continue;
+   const controller=new AbortController();
+   const promise=Promise.resolve().then(()=>discover(row,session,origin,{allowAuthorization:false,backgroundPoll:true,signal:controller.signal}))
+    .catch(()=>{}).finally(()=>{polling.delete(row.id);polls.delete(row.id);});
+   polling.set(row.id,promise);
+   polls.set(row.id,{controller,promise});
+   jobs.push(promise);
+  }
+  return Promise.all(jobs);
  }
  async function prepare(row,session,origin,options={}){
   if(!options.backgroundPoll)await polling.get(row.id)?.catch(()=>{});

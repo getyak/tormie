@@ -22,16 +22,20 @@ let liveSurface = workspaceColor(
 let liveReadingAnnotation = workspaceColor(
   light: UIColor(red: 0.37, green: 0.42, blue: 0.39, alpha: 1),
   dark: UIColor(red: 0.67, green: 0.72, blue: 0.68, alpha: 1))
-private let conversationCanvas = workspaceColor(light: UIColor(white: 0.975, alpha: 1), dark: .black)
-private let notesCanvas = workspaceColor(
+let conversationCanvas = Color(uiColor: .systemBackground)
+let chatInputSurface = workspaceColor(light: UIColor(white: 0.957, alpha: 1), dark: UIColor(white: 0.13, alpha: 1))
+private let incomingMessageSurface = workspaceColor(
+  light: UIColor(red: 0.945, green: 0.953, blue: 0.95, alpha: 1),
+  dark: UIColor(red: 0.115, green: 0.132, blue: 0.125, alpha: 1))
+let notesCanvas = workspaceColor(
   light: UIColor(red: 0.961, green: 0.957, blue: 0.941, alpha: 1), dark: .black)
 private let notesCaptureSurface = workspaceColor(
   light: UIColor(red: 0.980, green: 0.976, blue: 0.961, alpha: 1),
   dark: UIColor(red: 0.12, green: 0.13, blue: 0.12, alpha: 1))
 let livePaper = workspaceColor(light: .white, dark: UIColor(red: 0.11, green: 0.12, blue: 0.11, alpha: 1))
 private let userMessageSurface = workspaceColor(
-  light: UIColor(red: 0.91, green: 0.94, blue: 0.92, alpha: 1),
-  dark: UIColor(red: 0.16, green: 0.22, blue: 0.18, alpha: 1))
+  light: UIColor(red: 0.854, green: 0.921, blue: 0.888, alpha: 1),
+  dark: UIColor(red: 0.13, green: 0.255, blue: 0.205, alpha: 1))
 
 // Authentication and reading chrome use finite motion; paging and scrolling stay native.
 private struct AuthenticationHandoff: ViewModifier {
@@ -56,6 +60,101 @@ struct TormiePressStyle: ButtonStyle {
         pressed && isEnabled
       }
   }
+}
+
+/// Root sheets dismiss directly. Pushed pages keep the system back button.
+struct WorkspaceCloseButton: View {
+  @Environment(\.interfaceLanguage) private var language
+  let action: () -> Void
+
+  var body: some View {
+    Button(language.text(.settingsClose), systemImage: "xmark", action: action)
+      .labelStyle(.iconOnly)
+  }
+}
+
+extension View {
+  func workspaceList() -> some View {
+    listStyle(.insetGrouped)
+      .listSectionSpacing(16)
+      .contentMargins(.top, 12, for: .scrollContent)
+      .scrollContentBackground(.hidden)
+      .background(notesCanvas)
+  }
+}
+
+/// The system bottom search field draws no background on this OS build, so list rows
+/// stayed visible underneath it and collided with its placeholder. Every directory
+/// list uses this opaque bar instead: it reserves its own space below the content.
+struct TormieSearchBar: View {
+  let prompt: String
+  @Binding var query: String
+  var identifier: String
+  var background: Color = Color(uiColor: .systemGroupedBackground)
+
+  @FocusState private var focused: Bool
+
+  var body: some View {
+    TormieSearchField(prompt: prompt, query: $query, identifier: identifier, focused: $focused)
+      .onSubmit { focused = false }
+      .padding(.horizontal, 16).padding(.vertical, 8)
+      .background(background)
+  }
+}
+
+/// Keep the field mounted while clearing a search so typing can resume immediately.
+struct TormieSearchField: View {
+  let prompt: String
+  @Binding var query: String
+  let identifier: String
+  let focused: FocusState<Bool>.Binding
+  var clearIdentifier: String? = nil
+  @Environment(\.interfaceLanguage) private var language
+  private var shape: RoundedRectangle { .init(cornerRadius: 16, style: .continuous) }
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "magnifyingglass").font(.body.weight(.medium))
+        .foregroundStyle(.secondary).accessibilityHidden(true)
+      TextField(prompt, text: $query)
+        .focused(focused).submitLabel(.search)
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .frame(minHeight: 44)
+        .accessibilityIdentifier(identifier)
+      if !query.isEmpty {
+        Button {
+          query = ""
+          focused.wrappedValue = true
+        } label: {
+          Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+          .accessibilityLabel(language.text(.notesClear))
+          .accessibilityIdentifier(clearIdentifier ?? identifier + "-clear")
+      }
+    }
+    .padding(.leading, 14).padding(.trailing, query.isEmpty ? 14 : 2)
+    .frame(minHeight: 48)
+    .background(livePaper, in: shape)
+    .overlay {
+      shape.strokeBorder(focused.wrappedValue ? liveGreen : Color.secondary.opacity(0.28),
+        lineWidth: focused.wrappedValue ? 1.5 : 1).allowsHitTesting(false)
+    }
+  }
+}
+
+/// The dark appearance lightens the accent, so a filled action inverts its label
+/// with the background. A disabled prominent button keeps a pale fill, and a
+/// hard-coded inverse label then disappears into it, so the label follows isEnabled.
+struct InverseFilledLabel: ViewModifier {
+  @Environment(\.isEnabled) private var isEnabled
+  func body(content: Content) -> some View {
+    content.foregroundStyle(isEnabled ? Color(.systemBackground) : Color.secondary)
+  }
+}
+
+extension View {
+  func inverseFilledLabel() -> some View { modifier(InverseFilledLabel()) }
 }
 
 struct WorkspaceStateView: View {
@@ -91,8 +190,10 @@ struct WorkspaceStateView: View {
         Text(message).font(compact ? .footnote : .body).foregroundStyle(.secondary)
       }
       if let actionTitle, let action {
-        Button(actionTitle, action: action).font(.body.weight(.semibold)).foregroundStyle(liveGreen)
-          .frame(minHeight: 44).buttonStyle(TormiePressStyle())
+        Button(action: action) {
+          Text(actionTitle).font(.body.weight(.semibold)).foregroundStyle(liveGreen)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(TormiePressStyle())
       }
     }.multilineTextAlignment(compact ? .leading : .center).fixedSize(horizontal: false, vertical: true)
   }
@@ -116,10 +217,13 @@ struct WorkspaceStateView: View {
 }
 
 struct LiveWorkspace: View {
-  @State private var store = WorkspaceStore()
+  @State private var store = WorkspaceStore(additionalStores: { owner in
+    try await DeviceAccountStores().erase(owner)
+  })
   @Environment(\.scenePhase) private var phase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.interfaceLanguage) private var language
   private var handoff: AnyTransition {
     if reduceMotion || reduceTransparency { return .opacity }
     return .modifier(
@@ -129,11 +233,19 @@ struct LiveWorkspace: View {
   var body: some View {
     ZStack {
       if store.session != nil {
-        AccountWorkspace(store: store).id(store.connectionOwnerEpoch).transition(handoff)
+        AccountWorkspace(store: store).modifier(WorkspaceLanguage(owner: store.identity?.storageKey ?? "pending")).id(store.connectionOwnerEpoch).transition(handoff)
           .environment(\.voiceWaveformsEnabled, store.config?.capabilities.voiceWaveforms == true)
           .environment(\.sharedVoiceJobsEnabled, store.config?.capabilities.voiceJobs == true)
       } else if store.restoringSession {
-        WorkspaceStateView(kind: .loading, title: "Opening Tormie…")
+        WorkspaceStateView(kind: .loading, title: language.text(.iosLiveOpening))
+      } else if store.storageRecoveryRequired {
+        VStack {
+          WorkspaceStateView(kind: .error, title: language.text(.iosLiveLocalData), message: store.error.map(language.workspaceMessageText),
+            actionTitle: language.text(.authRetry), action: { Task { await store.configure() } })
+            .accessibilityIdentifier("workspace-recovery")
+          Button(language.text(.prefsSignOut)) { Task { await store.logout(revoke: false) } }
+            .padding().disabled(store.busy)
+        }
       } else {
         AccountSignIn(store: store).transition(handoff)
       }
@@ -142,13 +254,17 @@ struct LiveWorkspace: View {
                value: store.session != nil)
     .sensoryFeedback(.success, trigger: store.session != nil) { _, signedIn in signedIn }
     .tint(liveGreen)
+    .menuOrder(.fixed)
     .task {
       RecordReminders.shared.register()
-      store.onIdentityChange = { expected in
+      store.onIdentityChange = { [weak store] expected in
         let current = try? SystemCaptureJournal.live().currentContext().account.key
-        if expected == nil || current != expected?.storageKey { SystemCaptureBridge.shared.invalidate() }
+        if expected == nil || current != expected?.storageKey {
+          SystemCaptureBridge.shared.invalidate(keepingColdQuickAction: expected != nil && store?.restoringSession == true)
+        }
       }
-      store.onSyncCycle = { SystemCaptureBridge.shared.retryPending() }
+      store.onSyncCycle = { SystemCaptureBridge.shared.retryPending(); AgentUpdates.shared.refresh() }
+      store.onReplyChange = { AgentUpdates.shared.updateReplies() }
       store.onRecordDeletion = { RecordReminders.shared.cancelRecords($0) }
       await store.configure(); await SystemCaptureBridge.shared.resume(store); await RecordReminders.shared.bind(SystemCaptureBridge.shared.context?.account)
       await WatchPhoneBridge.shared.resume()
@@ -157,10 +273,13 @@ struct LiveWorkspace: View {
       if store.identity != nil { await SystemCaptureBridge.shared.resume(store) }
     }
     .onOpenURL { url in
-      if let mode = SystemCaptureMode(url: url) { SystemCaptureBridge.shared.open(mode) }
+      if url.absoluteString == "tormie://plans" || AgentDestination(url: url) != nil { AgentUpdates.shared.open(url) }
+      else if let mode = SystemCaptureMode(url: url) { SystemCaptureBridge.shared.open(mode) }
       else if let id = SystemRecordingLink.sessionID(url: url) { SystemCaptureBridge.shared.openRecording(id) }
       else { Task { await store.receiveConversationEntry(url) } }
     }
+    .onReceive(NotificationCenter.default.publisher(for: .agentPlansChanged)) { _ in AgentUpdates.shared.refresh(force: true) }
+    .onChange(of: store.onboarding.progress?.proactive?.enabled) { _, _ in AgentUpdates.shared.refresh(force: true) }
     .onReceive(NotificationCenter.default.publisher(for: .tormieSystemCapture)) { _ in
       Task { await SystemCaptureBridge.shared.resume(store) }
     }
@@ -175,114 +294,128 @@ struct LiveWorkspace: View {
           await WatchPhoneBridge.shared.resume()
         }
       } else if next == .background {
+        AgentUpdates.shared.background()
         store.pause()
       }
     }
   }
 }
 struct AccountSignIn: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   @State private var email = ""
   @State private var password = ""
   @State private var register = false
   @State private var showEmail = false
-  @State private var appeared = false
   @State private var authenticating = false
   @State private var oauth = NativeOAuth()
-  @FocusState private var focus: Field?
+  @FocusState private var signInField: SignInField?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  private enum Field { case email, password }
+  private enum SignInField { case email, password }
   private var busy: Bool { store.busy || store.discoveringConfiguration || authenticating }
-  private var providers: [String: Bool] { store.config?.auth.providers ?? [:] }
+  private var providers: [String: Bool] {
+    if store.welcomeOffersHostedLogin {
+      if store.serverAddress == ProductionEndpoint.production, let config = store.config { return config.auth.providers }
+      return ["apple":true, "google":true, "email":true]
+    }
+    return store.config?.auth.providers ?? [:]
+  }
   var body: some View {
     NavigationStack {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 32) {
-          TormieCompanion(state: .wave, size: 104)
-            .modifier(SignInEntrance(appeared: appeared, delay: 0, reduceMotion: reduceMotion))
-          VStack(alignment: .leading, spacing: 12) {
-            Text("Tormie").font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            Text("Leave something here.\nReturn to it together.").font(.title3)
-              .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-          }.modifier(SignInEntrance(appeared: appeared, delay: 0.1, reduceMotion: reduceMotion))
-          VStack(spacing: 16) {
-            if store.showsProductionWorkspaceNotice {
-              WorkspaceStateView(kind: .notice, title: "A fresh workspace",
-                message: "Sign in or create an account here. Your earlier notes stay with the previous workspace.",
-                compact: true, actionTitle: "Got it", action: { store.dismissProductionWorkspaceNotice() })
-                .accessibilityIdentifier("auth-fresh-workspace-notice")
-            }
-            if store.config != nil {
+      GeometryReader { frame in
+        ScrollView {
+          VStack(spacing: 0) {
+            Spacer(minLength: 14)
+            WelcomeMoment()
+            Spacer(minLength: 32)
+            VStack(spacing: 13) {
+              if store.showsProductionWorkspaceNotice {
+                WorkspaceStateView(kind: .notice, title: language.text(.iosLiveFreshWorkspace),
+                  message: language.text(.iosLiveFreshWorkspaceBody),
+                  compact: true, actionTitle: language.text(.iosLiveGotIt), action: { store.dismissProductionWorkspaceNotice() })
+                  .accessibilityIdentifier("auth-fresh-workspace-notice")
+              }
               if providers["apple"] == true {
                 AppleSignInControl(enabled: !busy, reduceMotion: reduceMotion) { signIn(provider: "apple") }
-                  .frame(height: 52).accessibilityIdentifier("auth-apple")
+                  .frame(height: 55).accessibilityIdentifier("auth-apple")
               }
               if providers["google"] == true {
-                Button("Continue with Google") { signIn(provider: "google") }
-                  .font(.body.weight(.medium)).frame(maxWidth: .infinity, minHeight: 52)
-                  .background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
-                  .buttonStyle(TormiePressStyle()).disabled(busy).accessibilityIdentifier("auth-google")
+                Button { signIn(provider: "google") } label: {
+                  HStack(spacing: 10) {
+                    GoogleSignInMark().frame(width: 20, height: 20).accessibilityHidden(true)
+                    Text(language.text(.authGoogle))
+                  }.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 55)
+                    .contentShape(Rectangle()).overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.secondary.opacity(0.44), lineWidth: 1))
+                }.foregroundStyle(.primary).buttonStyle(TormiePressStyle()).disabled(busy).accessibilityIdentifier("auth-google")
               }
               if providers["email"] == true {
-                if providers["apple"] != true && providers["google"] != true {
+                if showEmail || providers["apple"] != true && providers["google"] != true {
                   emailForm
                 } else {
-                  DisclosureGroup(isExpanded: $showEmail) {
-                    emailForm.padding(.top, 16)
+                  Button {
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) { showEmail = true }
                   } label: {
-                    Text("Continue with email").font(.body.weight(.medium)).frame(minHeight: 44)
-                  }.tint(liveGreen).disabled(busy)
+                    Label(language.pair("Continue with email","使用邮箱登录","使用電子郵件登入","メールで続ける"), systemImage:"envelope")
+                      .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 55)
+                  }.background(PairStyle.wash, in: RoundedRectangle(cornerRadius: 16))
+                    .foregroundStyle(.primary).buttonStyle(TormiePressStyle()).disabled(busy)
                 }
               }
-              if authenticating {
-                WorkspaceStateView(kind: .loading, title: "Signing in…", compact: true)
+              if authenticating || store.discoveringConfiguration {
+                ProgressView().accessibilityLabel(language.text(.authWait))
               }
-              if providers.values.allSatisfy({ !$0 }), store.error == nil {
-                WorkspaceStateView(kind: .error, title: "Sign-in is unavailable",
-                  message: "Please try again in a little while.", compact: true,
-                  actionTitle: "Try again", action: { Task { await store.configure() } })
+              if let error = store.error {
+                WorkspaceStateView(kind: .error, title: language.text(.iosLiveCantSignIn), message: signInMessage(error), compact: true)
+                  .accessibilityIdentifier("auth-error")
+                if store.config == nil {
+                  Button(language.text(.authRetry)) {
+                    store.error = nil
+                    Task { await store.discoverConfiguration() }
+                  }.font(.subheadline.weight(.semibold)).frame(minHeight: 44).disabled(busy)
+                    .accessibilityIdentifier("auth-retry")
+                }
               }
-            } else if store.busy || store.discoveringConfiguration {
-              WorkspaceStateView(kind: .loading, title: "Getting ready…", compact: true)
+              if let notice = store.notice {
+                WorkspaceStateView(kind: .notice, title: language.workspaceMessageText(notice), compact: true)
+              }
+              NavigationLink {
+                PhoneConnectionView(store: store)
+              } label: {
+                HStack(spacing: 13) {
+                  PairRule()
+                  Label(language.phoneTitle, systemImage:"server.rack").layoutPriority(2)
+                  Image(systemName:"chevron.right").font(.caption).fixedSize()
+                  PairRule()
+                }.font(.subheadline.weight(.medium)).foregroundStyle(liveGreen).frame(minHeight: 48).contentShape(Rectangle())
+              }.buttonStyle(.plain).padding(.top, 9).disabled(busy).accessibilityIdentifier("auth-self-host")
             }
-            if let error = store.error {
-              WorkspaceStateView(kind: .error,
-                title: store.config == nil ? "Couldn’t connect" : "Couldn’t sign in",
-                message: signInMessage(error), compact: true,
-                actionTitle: store.config == nil ? "Try again" : nil,
-                action: store.config == nil ? { Task { await store.configure() } } : nil)
-                .accessibilityIdentifier("auth-error")
-            }
-            if let notice = store.notice {
-              WorkspaceStateView(kind: .notice, title: notice, compact: true)
-            }
-          }.modifier(SignInEntrance(appeared: appeared, delay: 0.2, reduceMotion: reduceMotion))
-        }.padding(.horizontal, 24).padding(.top, 48).padding(.bottom, 32)
-          .frame(maxWidth: 440).frame(maxWidth: .infinity)
-      }.scrollDismissesKeyboard(.interactively).background(Color(.systemBackground))
-        .task { appeared = true; await store.discoverConfiguration() }
+            Spacer(minLength: 12).frame(maxHeight: 46)
+          }.padding(.horizontal, 27).frame(maxWidth: 460).frame(maxWidth: .infinity, minHeight: frame.size.height)
+        }.scrollDismissesKeyboard(.interactively).background(Color(.systemBackground))
+      }
+      .toolbar(.hidden, for: .navigationBar)
     }
   }
   private var emailForm: some View {
     VStack(alignment: .leading, spacing: 12) {
-      TextField("Email", text: $email).textContentType(.emailAddress).keyboardType(.emailAddress)
-        .textInputAutocapitalization(.never).autocorrectionDisabled().focused($focus, equals: .email)
-        .submitLabel(.next).onSubmit { focus = .password }
+      TextField(language.text(.authEmail), text: $email).textContentType(.emailAddress).keyboardType(.emailAddress)
+        .textInputAutocapitalization(.never).autocorrectionDisabled().focused($signInField, equals: .email)
+        .submitLabel(.next).onSubmit { signInField = .password }
         .padding(16).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
-        .accessibilityLabel("Email").accessibilityIdentifier("auth-email")
-      SecureField("Password", text: $password).textContentType(register ? .newPassword : .password)
-        .focused($focus, equals: .password).submitLabel(.go).onSubmit { submitEmail() }
+        .accessibilityLabel(language.text(.authEmail)).accessibilityIdentifier("auth-email")
+      SecureField(language.text(.authPassword), text: $password).textContentType(register ? .newPassword : .password)
+        .focused($signInField, equals: .password).submitLabel(.go).onSubmit { submitEmail() }
         .padding(16).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
-        .accessibilityLabel("Password").accessibilityIdentifier("auth-password")
+        .accessibilityLabel(language.text(.authPassword)).accessibilityIdentifier("auth-password")
       Button(action: submitEmail) {
         HStack(spacing: 10) {
           if store.busy { ProgressView().tint(Color(.systemBackground)) }
-          Text(store.busy ? "Signing in…" : (register ? "Create account" : "Sign in"))
+          Text(store.busy ? language.text(register ? .authCreating : .authWait) : language.text(register ? .authRegister : .authLogin))
         }.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 52)
           .background(liveGreen, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(Color(.systemBackground))
       }.buttonStyle(TormiePressStyle()).disabled(busy || email.isEmpty || password.isEmpty)
         .accessibilityIdentifier("auth-submit")
-      Button(register ? "Already have an account? Sign in" : "Create an account") {
+      Button(register ? language.text(.authReturnMobile) : language.text(.authCreate)) {
         register.toggle()
         store.error = nil
       }.font(.subheadline).foregroundStyle(liveGreen).frame(maxWidth: .infinity, minHeight: 44)
@@ -291,8 +424,10 @@ struct AccountSignIn: View {
   }
   private func submitEmail() {
     guard !busy, !email.isEmpty, !password.isEmpty else { return }
-    focus = nil
+    signInField = nil
     Task {
+      await store.prepareHostedLogin()
+      guard store.config?.auth.providers["email"] == true else { return }
       await store.login(email: email, password: password, register: register)
       password = ""
     }
@@ -305,37 +440,28 @@ struct AccountSignIn: View {
     Task {
       defer { authenticating = false }
       do {
-        guard let url = URL(string: store.serverAddress) else { throw WorkspaceError.invalidServer }
+        await store.prepareHostedLogin()
+        guard store.config?.auth.providers[provider] == true, let url = URL(string: store.serverAddress) else { throw WorkspaceError.invalidServer }
         let code = try await oauth.code(baseURL: url, provider: provider)
         await store.exchange(code: code)
       } catch {
         let failure = error as NSError
         if failure.domain != ASWebAuthenticationSessionErrorDomain || failure.code != 1 {
-          store.error = "Sign-in didn’t finish. Please try again."
+          store.error = language.text(.iosLiveSignInIncomplete)
         }
       }
     }
   }
   private func signInMessage(_ error: String) -> String {
-    if store.config == nil { return "Tormie couldn’t connect. Please try again in a moment." }
+    if store.config == nil { return language.text(.iosLiveConnectFailed) }
     if error == WorkspaceError.notAuthenticated.localizedDescription {
-      return "Check your sign-in details and try again."
+      return language.text(.iosLiveCheckSignIn)
     }
     // Account/linking explanations are allowed here when they are the actual error.
     if error.contains("http") || error.contains("JSON") || error.contains("server address") {
-      return "Sign-in didn’t finish. Please try again."
+      return language.text(.iosLiveSignInIncomplete)
     }
-    return error
-  }
-}
-private struct SignInEntrance: ViewModifier {
-  let appeared: Bool
-  let delay: Double
-  let reduceMotion: Bool
-  func body(content: Content) -> some View {
-    content.opacity(appeared ? 1 : 0).offset(y: appeared || reduceMotion ? 0 : 12)
-      .animation(reduceMotion ? .easeOut(duration: 0.16)
-        : .spring(duration: 0.24, bounce: 0).delay(delay), value: appeared)
+    return language.workspaceMessageText(error)
   }
 }
 // Keep gesture accumulation outside SwiftUI observation to avoid rebuilding
@@ -344,7 +470,124 @@ private struct SignInEntrance: ViewModifier {
   var editIntent = RecordEditIntent()
 }
 
+private struct WorkspaceMenuRows<Content: View>: View {
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    VStack(spacing: 0, content: content)
+      .labelStyle(WorkspaceMenuLabel())
+      .buttonStyle(TormiePressStyle())
+      .padding(.horizontal, 24)
+      .padding(.bottom, 12)
+  }
+}
+
+private struct WorkspaceMenuSheet<Content: View>: View {
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  @Environment(\.verticalSizeClass) private var verticalSize
+  @State private var rowsHeight: CGFloat
+  @State private var expanded = false
+  let store: WorkspaceStore
+  let choose: (UUID, DateInterval) -> Void
+  @ViewBuilder let content: () -> Content
+
+  init(store: WorkspaceStore, estimatedRowsHeight: CGFloat,
+       choose: @escaping (UUID, DateInterval) -> Void,
+       @ViewBuilder content: @escaping () -> Content) {
+    self.store = store
+    self.choose = choose
+    self.content = content
+    // The menu rows are fixed-height at standard text sizes. Starting at a
+    // measured-looking default (350) made a seven-row menu grow the compact
+    // detent by nearly 100 pt right after presentation, which read as a jump.
+    // Measure onGeometryChange still corrects rare wrapping or accessibility
+    // sizes; this estimate only removes the visible first-frame resize.
+    _rowsHeight = State(initialValue: estimatedRowsHeight)
+  }
+
+  var body: some View {
+    let needsBar = typeSize.isAccessibilitySize || voiceOver
+    let singleHeight = needsBar || verticalSize == .compact
+    let epoch = store.connectionOwnerEpoch
+    let top: CGFloat = needsBar ? 0 : 22
+    let divider: CGFloat = 12
+    let restingHeight = rowsHeight + (epoch == nil ? 28 : top + NoteMenuCalendar.previewHeight + divider + 1)
+    let compact = PresentationDetent.height(restingHeight)
+    let selection = Binding<PresentationDetent>(
+      get: { expanded || singleHeight ? .large : compact },
+      set: { if !singleHeight { expanded = $0 == .large } })
+    return NavigationStack {
+      GeometryReader { viewport in
+        ScrollView {
+          VStack(spacing: 0) {
+            if let epoch {
+              NoteMenuCalendar(store: store, epoch: epoch, expanded: $expanded,
+                available: singleHeight ? 0 : max(0, viewport.size.height - restingHeight),
+                singleHeight: singleHeight, choose: { choose(epoch, $0) })
+                .id(epoch)
+                .padding(.top, top)
+              Divider().padding(.horizontal, 24).padding(.bottom, divider)
+            }
+            WorkspaceMenuRows(content: content)
+              .onGeometryChange(for: CGFloat.self, of: { ceil($0.size.height) }) { rowsHeight = $0 }
+              .padding(.top, epoch == nil ? 28 : 0)
+          }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+      }
+      .navigationTitle(language.text(.iosMenu))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar(needsBar ? .visible : .hidden, for: .navigationBar)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(role: .close) { dismiss() }
+        }
+      }
+      .accessibilityAction(.escape) { dismiss() }
+    }
+    .presentationDetents(singleHeight ? [.large] : [compact, .large], selection: selection)
+    .presentationContentInteraction(.resizes)
+    .presentationDragIndicator(.visible)
+    .presentationBackground(livePaper)
+  }
+}
+
+private struct WorkspaceMenuLabel: LabelStyle {
+  var prominent = false
+  @ScaledMetric(relativeTo: .body) private var iconWidth = 26.0
+
+  func makeBody(configuration: Configuration) -> some View {
+    if prominent {
+      VStack(spacing: 8) {
+        configuration.icon.font(.title2.weight(.medium)).foregroundStyle(liveGreen)
+          .frame(width: iconWidth * 2, height: iconWidth * 2)
+          .background(liveGreen.opacity(0.09), in: Circle())
+        configuration.title.font(.subheadline.weight(.medium)).foregroundStyle(liveInk)
+          .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+      }.frame(maxWidth: .infinity).contentShape(Rectangle())
+    } else {
+      HStack(spacing: 14) {
+        configuration.icon.font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+          .foregroundStyle(liveReadingAnnotation).frame(width: min(iconWidth, 38))
+        configuration.title.font(.body).foregroundStyle(liveInk)
+          .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+      }
+      .padding(.vertical, 6)
+      .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+      .contentShape(Rectangle())
+    }
+  }
+}
+
 private struct WorkspacePageSwitch: View {
+  let scope: RecordTagScope
+  @State private var showOptions = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  var hasUpdate = false
+  @Environment(\.interfaceLanguage) private var language
   let selection: Int
   let select: (Int) -> Void
 
@@ -357,24 +600,44 @@ private struct WorkspacePageSwitch: View {
 
   private func choices(symbolsOnly: Bool) -> some View {
     HStack(spacing: 2) {
-      button("Notes", symbol: "rectangle.stack", page: 0, id: "workspace-page-notes", symbolsOnly: symbolsOnly)
-      button("Chat", symbol: "bubble.left.and.bubble.right", page: 1, id: "workspace-page-chat", symbolsOnly: symbolsOnly)
+      button(language.text(.navNotes), symbol: "rectangle.stack", page: 0, id: "workspace-page-notes", symbolsOnly: symbolsOnly)
+        .popover(isPresented: $showOptions, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+          NoteViewOptions(scope: scope)
+            .presentationCompactAdaptation(horizontal: .popover, vertical: .sheet)
+        }
+      button(language.text(.navConversation), symbol: "bubble.left.and.bubble.right", page: 1, id: "workspace-page-chat", symbolsOnly: symbolsOnly)
     }
   }
 
-  private func button(_ title: LocalizedStringKey, symbol: String, page: Int, id: String, symbolsOnly: Bool) -> some View {
+  private func button(_ title: String, symbol: String, page: Int, id: String, symbolsOnly: Bool) -> some View {
     let selected = selection == page
-    return Button { select(page) } label: {
-      Group {
+    let options = selected && page == 0
+    return Button {
+      if options { showOptions.toggle() } else { select(page) }
+    } label: {
+      HStack(spacing: 4) {
         if symbolsOnly { Image(systemName: symbol) }
         else { Text(title).fixedSize() }
+        if page == 0 {
+          Image(systemName: "chevron.down")
+            .font(.caption2.weight(.semibold))
+            .rotationEffect(.degrees(showOptions && !reduceMotion ? 180 : 0))
+            .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: showOptions)
+            .opacity(options ? 1 : 0).accessibilityHidden(true)
+        }
       }.font(.subheadline.weight(selected ? .semibold : .medium))
         .foregroundStyle(selected ? liveGreen : liveInk.opacity(0.72))
         .padding(.horizontal, 10)
         .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
+        .overlay(alignment: .topTrailing) {
+          if page == 1 && hasUpdate { Circle().fill(liveGreen).frame(width: 6, height: 6).padding(.top, 9) }
+        }
     }.buttonStyle(TormiePressStyle())
       .accessibilityLabel(Text(title))
+      .accessibilityHint(options ? language.text(.notesFilter) + ", " + language.text(.notesSort) : "")
+      .accessibilityValue(options ? scope.kind.title(language) + ", " + language.text(scope.oldestFirst ? .notesOldest : .notesNewest)
+        : (page == 1 && hasUpdate ? language.text(.modeUpdate) : ""))
       .accessibilityAddTraits(selected ? .isSelected : [])
       .accessibilityIdentifier(id)
   }
@@ -401,24 +664,44 @@ private struct WorkspaceReadingHeader<Content: View>: View {
   }
 }
 
+private struct SystemRecordingPresentation: Identifiable {
+  let id = UUID()
+  var requestedID: UUID? = nil
+  let startsRecording: Bool
+  var destination: SystemRecordingDestination = .notes
+  var delivery: SystemRecordingDelivery? = nil
+}
+
+// The pager mounts each page in its own UIHostingController. Forward the
+// account preferences and service capabilities across both hosting roots.
+private struct WorkspacePageStyle: ViewModifier {
+  let language: InterfaceLanguage
+  let capabilities: ServiceConfig.Capabilities?
+  func body(content: Content) -> some View {
+    content.environment(\.interfaceLanguage, language)
+      .environment(\.voiceWaveformsEnabled, capabilities?.voiceWaveforms == true)
+      .environment(\.sharedVoiceJobsEnabled, capabilities?.voiceJobs == true)
+      .tint(liveGreen)
+      .menuOrder(.fixed)
+  }
+}
+
 struct AccountWorkspace: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   @State private var systemCapture = SystemCaptureBridge.shared
   @State private var systemCaptureSheet: SystemCaptureRoute?
-  @State private var showSystemRecording = false
-  @State private var systemVoiceFallback = false
-  @State private var systemRecordingID: UUID?
-  @State private var startSystemRecording = false
+  @State private var systemRecording: SystemRecordingPresentation?
   @State private var reminders = RecordReminders.shared
   @State private var remindedRecord: RecordReminder?
   private var tab: Int { store.onboarding.page ?? 0 }
   @State private var sheet: WorkspaceSheet?
   @State private var chatLatestRequest = 0
+  @State private var discussion: CardDiscussion?
   @State private var editingRecord: ServiceRecord?
   @State private var focusedRecord: RecordCardItem?
   @State private var focusedIdentity: WorkspaceIdentity?
   @State private var recordShare: RecordShareRequest?
-  @State private var editingCapture: CaptureEditSelection?
   @State private var voiceCapture = VoiceCapture()
   @State private var chatVoice = ChatVoiceController()
   @State private var setupAssistant = SetupAssistantModel()
@@ -436,6 +719,9 @@ struct AccountWorkspace: View {
   @State private var preparingCapturePhoto = false
   @State private var voicePanelHeight: CGFloat = 620
   @State private var voiceNotice: String?
+  @State private var showingMenu = false
+  @State private var menuAction: (() -> Void)?
+  @State private var composerResignToken = 0
   @Environment(\.scenePhase) private var scenePhase
   @State private var controls = ReadingControlsTracker()
   @State private var readingChrome = ReadingChromeState()
@@ -451,9 +737,9 @@ struct AccountWorkspace: View {
   private var workspaceCanvas: Color { tab == 0 ? notesCanvas : conversationCanvas }
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   private var canSuggestScreenshotShare: Bool {
-    tab == 0 && store.identity != nil && !voiceActive && sheet == nil && editingRecord == nil
-      && editingCapture == nil && systemCaptureSheet == nil && remindedRecord == nil
-      && !showSystemRecording && !showCaptureAttachments && !reviewVoice
+    tab == 0 && store.identity != nil && !voiceActive && !showingMenu && sheet == nil && editingRecord == nil
+      && systemCaptureSheet == nil && remindedRecord == nil
+      && systemRecording == nil && !showCaptureAttachments && !reviewVoice
       && store.selectedRecord == nil && recordShare == nil
   }
   private var recordsPage: some View {
@@ -463,6 +749,11 @@ struct AccountWorkspace: View {
         captureDockClearance: captureDockClearance,
         screenshotSharingEnabled: canSuggestScreenshotShare && focusedRecord == nil,
         onReference: reference,
+        onDiscuss: { context in
+          guard let session = store.cardSession(context) else { return }
+          discussion = session
+          changePage(1)
+        },
         onOpen: { record in Task { await store.open(record) } },
         onEdit: { record in
           guard let owner, owner == store.identity, session == store.writingSessionID,
@@ -488,40 +779,42 @@ struct AccountWorkspace: View {
         .padding(.top, voiceOver ? workspaceHeaderHeight : 0)
     .background(notesCanvas)
     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) {
-      voicePanelHeight = max(140, $0 - workspaceHeaderHeight - captureDockClearance - 24)
+      voicePanelHeight = max(140, $0 - workspaceHeaderHeight - 24)
     }
     .clipped()
     .overlay(alignment: .bottom) {
-      captureAccessory.padding(.bottom, captureDockClearance + 8)
+      // Records scroll under the floating dock; fading them out makes that read as
+      // intended depth instead of text colliding with the controls.
+      LinearGradient(colors: [notesCanvas.opacity(0), notesCanvas], startPoint: .top, endPoint: .bottom)
+        .frame(height: captureDockClearance + 28).allowsHitTesting(false).accessibilityHidden(true)
     }
-    .overlay(alignment: .bottom) { captureDock.padding(.bottom, captureDockBottomPadding) }
+    .overlay(alignment: .bottom) {
+      // Keep the UIKit control mounted until the current press ends.
+      captureDock.padding(.bottom, captureDockBottomPadding)
+        .opacity(voiceActive ? 0 : 1).accessibilityHidden(voiceActive)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: voiceActive)
+    }
+    .overlay(alignment: .bottom) {
+      captureAccessory.padding(.bottom, voiceActive ? 8 : captureDockClearance + 8)
+    }
     .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-records").environment(\.dynamicTypeSize, typeSize)
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
   }
   private var workspaceNavigation: some View {
     NavigationStack {
       WorkspacePager(selection: Binding(get: { tab }, set: { changePage($0) }), reduceMotion: reduceMotion) {
-        recordsPage
+        recordsPage.modifier(WorkspacePageStyle(language: language, capabilities: store.config?.capabilities))
       } conversation: {
-        LiveConversation(store: store, setupAssistant: setupAssistant, isActive: tab == 1, latestRequest: chatLatestRequest, onCapture: { action in
-          switch action {
-          case .text: sheet = .capture
-          case .voice: sheet = .voice
-          case .photo: sheet = .photos
-          }
-        })
-          .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { chatVoiceHeight = max(140, $0 - 100) }
-          .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !store.selectingMessages {
-              LiveMessageComposer(store: store, chatVoice: chatVoice, setupAssistant: setupAssistant, isActive: tab == 1,
-                maximumVoiceHeight: chatVoiceHeight).padding(.vertical, 8)
-            }
-          }
-          .padding(.top, workspaceHeaderHeight)
-          .background(conversationCanvas)
-          .id(store.conversationPresentationKey)
-          .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
-          .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
+        if let discussion, store.currentDiscussion(discussion) {
+          NoteDiscussionView(store: store, session: discussion)
+            .safeAreaInset(edge: .bottom, spacing: 0) { systemRecordingBanner }
+            .id(discussion.context.id)
+            .padding(.top, workspaceHeaderHeight)
+            .background(conversationCanvas)
+            .modifier(WorkspacePageStyle(language: language, capabilities: store.config?.capabilities))
+        } else {
+          mainConversation
+        }
       }
         // A sheet's keyboard must not resize the background List and pager.
         // Chat still avoids the keyboard when it is the active workspace page.
@@ -536,17 +829,46 @@ struct AccountWorkspace: View {
               .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { workspaceHeaderHeight = $0 }
           }
         }
-        .overlay(alignment: .bottom) {
-          if tab == 1 { systemRecordingBanner.padding(.bottom, 72) }
-        }
+
         .overlay(alignment: .top) {
           if let due = reminders.foregroundReminder {
-            Button("Your Reminder Is Ready") { reminders.open(due) }
+            Button(language.text(.iosLiveReminderReady)) { reminders.open(due) }
               .font(.subheadline).padding(12).glassEffect(.regular.interactive(), in: .capsule).padding(.top, 8)
           }
         }
       .toolbar(.hidden, for: .navigationBar)
     }
+  }
+  private var mainConversation: some View {
+        LiveConversation(store: store, setupAssistant: setupAssistant, isActive: tab == 1 && discussion == nil, latestRequest: chatLatestRequest, onCapture: { action in
+          switch action {
+          case .text: sheet = .capture
+          case .voice: openRecorder(destination: .chat)
+          case .photo: sheet = .photos
+          }
+        })
+          .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { chatVoiceHeight = max(140, $0 - 100) }
+          .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !store.selectingMessages {
+              VStack(spacing: 4) {
+                systemRecordingBanner
+                LiveMessageComposer(store: store, chatVoice: chatVoice, setupAssistant: setupAssistant, isActive: tab == 1 && discussion == nil,
+                  maximumVoiceHeight: chatVoiceHeight, resignToken: composerResignToken,
+                  onBeginEditing: { chatLatestRequest &+= 1 },
+                  openRecorder: { openRecorder(destination: .chat) })
+              }.padding(.vertical, 8)
+                // Opaque, like the records dock: the list viewport reaches the bottom of the
+                // screen, so messages stayed readable through the input bar and in the
+                // home-indicator area below it.
+                .background { conversationCanvas.ignoresSafeArea(.container, edges: .bottom) }
+            }
+          }
+          .padding(.top, workspaceHeaderHeight)
+          .background(conversationCanvas)
+          .id(store.conversationPresentationKey)
+          .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
+          .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
+          .modifier(WorkspacePageStyle(language: language, capabilities: store.config?.capabilities))
   }
   @Sendable private func loadRecordPhoto(_ asset: ServiceAsset, owner: WorkspaceIdentity) async throws -> Data? {
     do {
@@ -561,7 +883,9 @@ struct AccountWorkspace: View {
     return try await store.recordPhotoBytes(asset, owner: owner)
   }
   private var workspacePresentation: some View {
-    workspaceNavigation.tint(liveInk)
+    // Every sheet already tints its actions liveGreen; the workspace was the one surface on
+    // near-black, which left unstyled buttons, links and alert actions reading as body text.
+    workspaceNavigation.tint(liveGreen)
     .overlay(alignment: .bottom) {
       RecordTrashFeedback(store: store, onOpenTrash: { sheet = .trash }).padding(.horizontal, 16).padding(.bottom, 82)
     }
@@ -572,7 +896,11 @@ struct AccountWorkspace: View {
       stopVoiceForNavigation()
       sheet = nil; editingRecord = nil; store.selectedRecord = nil; focusedRecord = nil
       changePage(0)
-      Task { await store.recordTagScope.select(tag) }
+      let epoch = store.connectionOwnerEpoch
+      Task {
+        guard let epoch, store.connectionOwnerEpoch == epoch else { return }
+        await store.recordTagScope.toggleTag(tag)
+      }
     })
     .onChange(of:store.requestedConnectionSetup){_,requested in
       if requested { sheet=nil;consumeConnectionSetup() }
@@ -581,19 +909,26 @@ struct AccountWorkspace: View {
     .onChange(of:store.requestedProcessingPrivacy) { _, requested in
       if requested { stopVoiceForNavigation();sheet = .privacy;store.requestedProcessingPrivacy=false }
     }
+    .onChange(of: store.requestedPersonalReplies) { _, requested in
+      if requested {
+        store.requestedPersonalReplies = false
+        stopVoiceForNavigation()
+        sheet = .personalReplies
+      }
+    }
     .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { workspaceSheet($0) }
+    .sheet(isPresented: $showingMenu, onDismiss: finishMenuDismissal) { workspaceMenuSheet }
     .sheet(item: $editingRecord, onDismiss: { consumePendingEntry() }) { record in
       LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
     }
-    .sheet(item: $editingCapture, onDismiss: { consumePendingEntry() }) { CaptureDraftEditor(store: store, selection: $0) }
     .sheet(item: $systemCaptureSheet, onDismiss: { systemCapture.finishRoute(); consumePendingEntry() }) { request in SystemCaptureEditor(request: request) }
     .sheet(item: $remindedRecord, onDismiss: { reminders.finishOpen(); consumePendingEntry() }) { reminder in
       ReminderOriginalView(store: store, reminder: reminder) { LiveAssetView(client: store.client, asset: $0, identity: store.identity) }
     }
-    .sheet(isPresented: $showSystemRecording, onDismiss: {
-      if systemVoiceFallback { systemVoiceFallback = false; openShortcut(.voice) } else { consumePendingEntry() }
-    }) { SystemRecordingView(requestedID: systemRecordingID, startImmediately: startSystemRecording,
-      foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
+    .fullScreenCover(item: $systemRecording, onDismiss: { consumePendingEntry() }) { presentation in
+      SystemRecordingView(requestedID: presentation.requestedID, startImmediately: presentation.startsRecording,
+        destination: presentation.destination, delivery: presentation.delivery, store: store)
+    }
     .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
     .sheet(item: $recordShare) { request in
       if request.isCurrent(in: store) {
@@ -605,11 +940,11 @@ struct AccountWorkspace: View {
       guard capturePickerOwner == store.identity else {
         captureAttachmentDestination = nil; recentCaptureDraft = nil; return
       }
-      if let draft = recentCaptureDraft { recentCaptureDraft = nil; editingCapture = .record(draft) }
+      if let draft = recentCaptureDraft { recentCaptureDraft = nil; sheet = .recentPhoto(draft.id) }
       else if let destination = captureAttachmentDestination { captureAttachmentDestination = nil; sheet = destination }
       else { consumePendingEntry() }
     }) {
-      NativeAttachmentPanel(title: "Add a record", textTitle: "Write", disabled: preparingCapturePhoto,
+      NativeAttachmentPanel(title: language.text(.iosAddRecord), textTitle: language.text(.iosAttachWrite), disabled: preparingCapturePhoto,
         photos: { captureAttachmentDestination = .photos; showCaptureAttachments = false },
         files: { captureAttachmentDestination = .attachment; showCaptureAttachments = false },
         text: { captureAttachmentDestination = .capture; showCaptureAttachments = false },
@@ -618,7 +953,7 @@ struct AccountWorkspace: View {
           if let draft = await store.stageRecordAttachment(url, mime: mime, owner: owner), store.identity == owner {
             recentCaptureDraft = draft; showCaptureAttachments = false
           }
-        }, onPreparing: { preparingCapturePhoto = $0 })
+        }, onPreparing: { preparingCapturePhoto = $0 }, isNote: true, canvas: notesCanvas)
     }
     .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
     .environment(\.recordPhotoLoader, loadRecordPhoto)
@@ -629,14 +964,17 @@ struct AccountWorkspace: View {
       readingChrome.setReading(false)
       readingChrome.restoreHeader()
       stopVoiceForNavigation()
-      store.setChatVoiceActive(next == 1 && scenePhase == .active)
+      store.setChatVoiceActive(next == 1 && discussion == nil && scenePhase == .active)
     }
     .onChange(of: voiceOver) { _, _ in readingChrome.restoreHeader() }
     .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: systemCapture.route?.id) { _, _ in consumePendingEntry() }
+    .onChange(of: AgentUpdates.shared.pending) { _, _ in consumePendingEntry() }
+    .onChange(of: systemCapture.context?.generation) { _, _ in consumePendingEntry() }
     .onChange(of: reminders.pendingOpen?.id) { _, _ in consumePendingEntry() }
     .onChange(of: systemCaptureSheet?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
-    .onAppear { store.setChatVoiceActive(tab == 1 && scenePhase == .active); consumePendingEntry() }
+    .onAppear { voiceCapture.language = language; chatVoice.language = language; chatVoice.capture.language = language; store.setChatVoiceActive(tab == 1 && discussion == nil && scenePhase == .active); consumePendingEntry() }
+    .onChange(of: language) { _, next in voiceCapture.language = next; chatVoice.language = next; chatVoice.capture.language = next }
     .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: store.selectedRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: voiceActive) { _, active in
@@ -645,19 +983,39 @@ struct AccountWorkspace: View {
   }
   var body: some View {
     workspaceCaptureLifecycle.onChange(of: scenePhase) { _, next in
-      store.setChatVoiceActive(next == .active && tab == 1)
-      if next != .active { stopVoiceForNavigation(); Task { await store.saveWritingDraft() } }
+      let waitingForPermission = next == .inactive &&
+        (voiceCapture.requestingMicrophonePermission || chatVoice.capture.requestingMicrophonePermission)
+      store.setChatVoiceActive((next == .active || waitingForPermission) && tab == 1 && discussion == nil)
+      if next != .active {
+        if !waitingForPermission { stopVoiceForNavigation() }
+        Task { await store.saveWritingDraft() }
+      }
       if next == .background { focusedRecord = nil }
     }
-    .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
+    .onChange(of: store.requestedNoteChat?.id) { _, _ in
+      guard let context = store.requestedNoteChat else { return }
+      store.requestedNoteChat = nil
+      guard store.isCurrentRecordReplyContext(context) else { return }
+      reference(context.record)
+    }
+    .onChange(of: store.referenceSelectionRevision) { _, _ in discussion = nil; changePage(1) }
+    .onChange(of: store.conversationEntryRevision) { _, _ in discussion = nil }
+    .onChange(of: discussion?.context.id) { _, _ in
+      store.setChatVoiceActive(tab == 1 && discussion == nil && scenePhase == .active)
+    }
     .onChange(of: store.identity) { _, _ in
       readingChrome.restoreHeader()
       chatVoice.interrupt(); store.invalidateChatVoice()
+      menuAction = nil; showingMenu = false
       editingRecord = nil; focusedRecord = nil; focusedIdentity = nil; recordShare = nil; showCaptureAttachments = false
       captureAttachmentDestination = nil; recentCaptureDraft = nil; capturePickerOwner = nil; preparingCapturePhoto = false
     }
-    .onChange(of: tab) { old, new in if old != new { focusedRecord = nil } }
+    .onChange(of: tab) { old, new in
+      if old != new { focusedRecord = nil }
+      if new == 0 { discussion = nil }
+    }
     .onChange(of: store.writingSessionID) { _, _ in
+      discussion = nil
       editingRecord = nil; recordShare = nil; focusedRecord = nil; focusedIdentity = nil
     }
     .onDisappear { voiceStartTask?.cancel(); voiceCapture.stop(); chatVoice.interrupt(); store.setChatVoiceActive(false) }
@@ -667,23 +1025,40 @@ struct AccountWorkspace: View {
     case .capture:
       LiveCaptureSheet(store: store).presentationDetents([.medium, .large])
     case .attachment:
-      LiveCaptureSheet(store: store, startWithAttachment: true).presentationDetents([.medium, .large])
+      NoteWritingEntry(store: store, entry: .files).presentationDetents([.medium, .large])
     case .photos:
-      LiveCaptureSheet(store: store, startWithPhotos: true).presentationDetents([.medium, .large])
+      NoteWritingEntry(store: store, entry: .photos).presentationDetents([.medium, .large])
+    case .recentPhoto(let id):
+      NoteWritingEntry(store: store, entry: .recent(id)).presentationDetents([.medium, .large])
     case .video: VideoDiarySheet(store: store)
     case .voice: LiveVoiceSheet(store: store)
     case .settings: LiveSettings(store: store).environment(\.dynamicTypeSize, typeSize)
     case .syncSettings:
-      NavigationStack { DevicesSyncSettings(store: store) }
+      NavigationStack { DevicesSyncSettings(store: store, isRoot: true) }.tint(liveGreen)
         .environment(\.closeSettings, { sheet = nil })
     case .privacy: NavigationStack { PrivacyAccountSettings(store: store, processingOnly: true) }
+    case .personalReplies:
+      PersonalReplySetup(store: store, reviewPermissions: { sheet = .privacy })
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+        .presentationDragIndicator(.visible)
     case .trash: RecordTrashSheet(store: store)
+    case .places(let epoch): NotePlacesSheet(access: NotePlacesAccess(store: store, epoch: epoch))
+    case .placeEditor(let recordID, let epoch):
+      NotePlaceEditor(access: NotePlacesAccess(store: store, epoch: epoch), recordID: recordID)
     case .library(let epoch):
       SharedLibrarySheet(access: LibraryAccess(store: store, epoch: epoch))
+    case .plans(let target):
+      NavigationStack {
+        if let target {
+          AutomationTasks(store: store, agentID: target.agentID, taskID: target.taskID).settingsDone()
+        } else { AutomationSettings(store: store).settingsDone() }
+      }
+      .environment(\.closeSettings, { sheet = nil })
     case .agentSpace(let agentID): TormieAgentSpace(store: store, agentID: agentID).environment(\.dynamicTypeSize, typeSize)
     case .conversationAgents:
       ConversationAgentPicker(store: store, onSelected: { changePage(1) }, onOpenSpace: { sheet = store.selectedAgentSettings })
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
+        .presentationBackground(conversationCanvas)
     case .connections: AgentConnectionsSheet(store: store)
     case .captureDrafts: CaptureDraftLibrary(store: store)
     case .search:
@@ -710,6 +1085,11 @@ struct AccountWorkspace: View {
             return await store.transcribeSavedVoice(item.record, requestID: request)
           }, transcriptionState: store.voiceTextState(for: item.record),
           onShare: { presentShare($0, owner: owner, session: session) },
+          onManagePlaces: item.record.version > 0 && store.config?.capabilities.notePlaces == true ? {
+            guard let epoch = store.connectionOwnerEpoch, epoch == session else { return }
+            closeFocusedRecord()
+            sheet = .placeEditor(recordID: item.id, epoch: epoch)
+          } : nil,
           onDelete: store.supportsRecordTrash ? {
             closeFocusedRecord()
             Task { await store.deleteRecord(item.record, owner: owner) }
@@ -732,50 +1112,16 @@ struct AccountWorkspace: View {
     let request = RecordShareRequest(document: document, owner: owner, session: session)
     if request.isCurrent(in: store) { recordShare = request }
   }
+  private var hasSyncNotice: Bool { store.syncIssue != nil || store.savedPendingCount > 0 }
   private var workspaceHeader: some View {
     HStack(spacing: 8) {
-      Menu {
-        Button(tab == 0 ? "Open conversation" : "Back to records",
-          systemImage: tab == 0 ? "bubble.left.and.bubble.right" : "rectangle.stack") { changePage(tab == 0 ? 1 : 0) }
-        if tab == 1 {
-          Button("Search notes", systemImage: "magnifyingglass") { sheet = .search }
-            .keyboardShortcut("f", modifiers: .command)
-          Button("Set up with Tormie", systemImage: "slider.horizontal.3") {
-            guard let context = store.setupAssistantContext else { return }
-            setupAssistant.start(context: context)
-          }.disabled(store.setupAssistantContext == nil || store.savingMessage || store.preparingChatMedia || chatVoice.active || chatVoice.finishing)
-            .accessibilityIdentifier("conversation-setup")
-        }
-        Divider()
-        Menu {
-          Button("Write a record", systemImage: "keyboard") { sheet = .capture }
-          Button("Voice recording", systemImage: "mic") { openShortcut(.voice) }
-          attachmentActions
-        } label: { Label("New record", systemImage: "square.and.pencil") }
-        Button("Record with screen locked", systemImage: "mic.circle") {
-          systemRecordingID = nil; startSystemRecording = true; showSystemRecording = true
-        }.accessibilityIdentifier("capture-lock-screen-recording")
-        if !store.recoverableCaptures.isEmpty {
-          Button("Unsent captures", systemImage: "tray") { sheet = .captureDrafts }
-        }
-        Divider()
-        if store.config?.capabilities.sharedLibrary == true, let epoch = store.connectionOwnerEpoch {
-          Button("Library", systemImage: "books.vertical") { sheet = .library(epoch) }
-            .accessibilityIdentifier("workspace-library")
-        }
-        if store.supportsRecordTrash {
-          Button("Trash", systemImage: "trash") { sheet = .trash }
-            .accessibilityIdentifier("workspace-trash")
-        }
-        Button("Agent Space", systemImage: "person.crop.circle") {
-          sheet = .identityButton(onChat: tab == 1, agentID: store.selectedConversationAgentID)
-        }
-        Button("App settings", systemImage: "gearshape") { sheet = .settings }
-        Button("Sync status", systemImage: "arrow.triangle.2.circlepath") { sheet = .syncSettings }
-        Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
+      Button {
+        stopVoiceForNavigation()
+        composerResignToken &+= 1
+        showingMenu = true
       } label: {
         headerSymbol("line.3.horizontal").overlay(alignment: .topTrailing) {
-          if store.syncIssue != nil || store.savedPendingCount > 0 {
+          if hasSyncNotice {
             Image(systemName: store.syncIssue == nil ? "clock.fill" : "arrow.triangle.2.circlepath")
               .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
               .padding(3).background(.regularMaterial, in: .circle)
@@ -784,37 +1130,177 @@ struct AccountWorkspace: View {
         }
       }
         .buttonStyle(.plain).frame(width: 44, height: 44)
-        .accessibilityLabel("Open menu")
-        .accessibilityValue(store.syncIssue != nil ? "Sync will retry" : store.savedPendingCount > 0 ? "Saved items waiting to sync" : "")
+        .accessibilityLabel(language.text(.iosMenu))
+        .accessibilityValue(store.syncIssue != nil ? language.text(.iosSyncWillRetry) : store.savedPendingCount > 0 ? language.text(.iosLiveWaitingSync) : "")
         .accessibilityIdentifier("workspace-menu")
-      WorkspacePageSwitch(selection: tab, select: changePage)
+      WorkspacePageSwitch(scope: store.recordTagScope, hasUpdate: store.onboarding.hasProactiveUpdate, selection: tab, select: changePage)
         .frame(maxWidth: .infinity)
-      if tab == 1 {
+      if tab == 1, discussion != nil {
+        Button { discussion = nil } label: { headerSymbol("xmark") }
+          .buttonStyle(.plain).frame(width: 44, height: 44)
+          .accessibilityLabel(language.text(.chatBack)).accessibilityIdentifier("close-note-discussion")
+      } else if tab == 1 {
         Button { sheet = .identityButton(onChat: true, agentID: store.selectedConversationAgentID) } label: {
           ConversationAgentMark(agentID: store.selectedConversationAgentID, name: store.selectedConversationAgentName,
             kind: store.selectedConversationAgent?.kind, size: 26,
             muted: store.selectedConversationAgentIsMac && !store.selectedConversationAvailability.canSend)
             .frame(width: 44, height: 44).contentShape(Rectangle())
         }.buttonStyle(TormiePressStyle())
-          .accessibilityLabel(store.selectedConversationAgentName + ", open Agent space")
+          .accessibilityLabel(language.text(.iosAgentSpaceButton).replacingOccurrences(of: "{name}", with: store.selectedConversationAgentName))
           .accessibilityIdentifier("conversation-agent-picker")
       } else {
         Button { sheet = .search } label: { headerSymbol("magnifyingglass") }
           .buttonStyle(.plain).frame(width: 44, height: 44)
           .keyboardShortcut("f", modifiers: .command)
-          .accessibilityLabel("Search notes").accessibilityIdentifier("workspace-search")
+          .accessibilityLabel(language.text(.iosSearch)).accessibilityIdentifier("workspace-search")
       }
     }.padding(.horizontal, 16)
   }
+  private var menuEstimatedRowsHeight: CGFloat {
+    let canOpenLibrary = store.config?.capabilities.sharedLibrary == true
+    let canOpenPlaces = store.config?.capabilities.notePlaces == true
+    let epoch = store.connectionOwnerEpoch
+    let stack = typeSize.isAccessibilitySize || epoch == nil || !(canOpenLibrary || canOpenPlaces)
+    let destinationRows = 1 + (epoch != nil && canOpenLibrary ? 1 : 0) + (epoch != nil && canOpenPlaces ? 1 : 0)
+    var noteRows = 1 + (tab == 1 ? 1 : 0)
+    if !SystemRecordingCoordinator.shared.drafts.isEmpty { noteRows += 1 }
+    if !store.recoverableCaptures.isEmpty { noteRows += 1 }
+    if store.supportsRecordTrash { noteRows += 1 }
+    var preferenceRows = 1
+    if tab == 0 { preferenceRows += 1 }
+    else if store.config?.capabilities.setupSuggestions == true, store.setupAssistantContext != nil { preferenceRows += 1 }
+    if hasSyncNotice { preferenceRows += 1 }
+    let dividerHeight: CGFloat = 17
+    let bottomPadding: CGFloat = 12
+    if stack {
+      return CGFloat(destinationRows + noteRows + preferenceRows) * 52 + 2 * dividerHeight + bottomPadding
+    }
+    return 90 + 2 * dividerHeight + CGFloat(noteRows + preferenceRows) * 52 + bottomPadding
+  }
+  private var workspaceMenuSheet: some View {
+    WorkspaceMenuSheet(store: store, estimatedRowsHeight: menuEstimatedRowsHeight, choose: { epoch, day in
+      closeMenu {
+        guard store.connectionOwnerEpoch == epoch else { return }
+        changePage(0)
+        Task {
+          guard store.connectionOwnerEpoch == epoch else { return }
+          await store.recordTagScope.toggleDay(day)
+        }
+      }
+    }) {
+      menuDestinations
+      menuDivider
+      menuNotes
+      menuDivider
+      menuPreferences
+    }
+  }
+
+  private var menuDivider: some View {
+    Divider().padding(.vertical, 8)
+  }
+
+  private var menuDestinations: some View {
+    let canOpenLibrary = store.config?.capabilities.sharedLibrary == true
+    let canOpenPlaces = store.config?.capabilities.notePlaces == true
+    let epoch = store.connectionOwnerEpoch
+    let stack = typeSize.isAccessibilitySize || epoch == nil || !(canOpenLibrary || canOpenPlaces)
+    let layout = stack ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 8))
+    let onChat = tab == 1
+    return layout {
+      Button(language.text(onChat ? .navNotes : .navConversation),
+        systemImage: onChat ? "rectangle.stack" : "bubble.left.and.bubble.right") {
+        closeMenu { changePage(onChat ? 0 : 1) }
+      }.accessibilityIdentifier(onChat ? "workspace-menu-notes" : "workspace-menu-chat")
+      if let epoch, canOpenLibrary {
+        Button(language.text(.navLibrary), systemImage: "books.vertical") {
+          closeMenu { sheet = .library(epoch) }
+        }.accessibilityIdentifier("workspace-library")
+      }
+      if let epoch, canOpenPlaces {
+        Button(language.text(.navPlaces), systemImage: "map") {
+          closeMenu { sheet = .places(epoch) }
+        }.accessibilityIdentifier("workspace-places")
+      }
+    }
+    .labelStyle(WorkspaceMenuLabel(prominent: !stack))
+    .padding(.bottom, stack ? 0 : 10)
+  }
+
+  @ViewBuilder private var menuNotes: some View {
+    if tab == 1 {
+      Button(language.text(.iosSearch), systemImage: "magnifyingglass") { closeMenu { sheet = .search } }
+        .keyboardShortcut("f", modifiers: .command)
+        .accessibilityIdentifier("workspace-menu-search")
+    }
+    NavigationLink {
+      captureMenuPage
+    } label: {
+      HStack {
+        Label(language.text(.notesNew), systemImage: "square.and.pencil")
+        Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
+          .foregroundStyle(.tertiary).accessibilityHidden(true)
+      }.contentShape(Rectangle())
+    }.accessibilityIdentifier("workspace-menu-new-note")
+    if !SystemRecordingCoordinator.shared.drafts.isEmpty {
+      Button(language.text(.iosRecordings), systemImage: "waveform") {
+        closeMenu { systemRecording = .init(startsRecording: false) }
+      }
+    }
+    if !store.recoverableCaptures.isEmpty {
+      Button(language.text(.iosUnsent), systemImage: "tray") { closeMenu { sheet = .captureDrafts } }
+    }
+    if store.supportsRecordTrash {
+      Button(language.text(.navTrash), systemImage: "trash") { closeMenu { sheet = .trash } }
+        .accessibilityIdentifier("workspace-trash")
+    }
+  }
+
+  @ViewBuilder private var menuPreferences: some View {
+    if tab == 0 {
+      Button(language.text(.iosAgent), systemImage: "person.crop.circle") {
+        closeMenu { sheet = .identityButton(onChat: false) }
+      }.accessibilityIdentifier("workspace-menu-agent")
+    } else if store.config?.capabilities.setupSuggestions == true, let context = store.setupAssistantContext {
+      // Chat already has a direct route to the current Agent Space in its header.
+      Button(language.text(.iosSetup), systemImage: "slider.horizontal.3") {
+        closeMenu { setupAssistant.start(context: context) }
+      }.disabled(store.savingMessage || store.preparingChatMedia || chatVoice.active || chatVoice.finishing)
+        .accessibilityIdentifier("conversation-setup")
+    }
+    if hasSyncNotice {
+      Button(language.text(.iosSync), systemImage: "arrow.triangle.2.circlepath") {
+        closeMenu { sheet = .syncSettings }
+      }.accessibilityIdentifier("workspace-menu-sync")
+    }
+    Button(language.text(.navSettings), systemImage: "gearshape") { closeMenu { sheet = .settings } }
+      .accessibilityIdentifier("workspace-menu-settings")
+  }
+
+  private func closeMenu(_ action: @escaping () -> Void) {
+    guard showingMenu, menuAction == nil else { return }
+    let session = store.writingSessionID
+    menuAction = { if store.writingSessionID == session { action() } }
+    showingMenu = false
+  }
+  private func finishMenuDismissal() {
+    let action = menuAction
+    menuAction = nil
+    action?()
+    consumePendingEntry()
+  }
   private func consumeSystemRoute() {
     guard let route = systemCapture.route, sheet == nil, editingRecord == nil,
-      editingCapture == nil, store.selectedRecord == nil, systemCaptureSheet == nil, remindedRecord == nil, !showSystemRecording, !reviewVoice else { return }
+      store.selectedRecord == nil, systemCaptureSheet == nil, remindedRecord == nil, systemRecording == nil, !reviewVoice else { return }
     switch route.mode {
     case .write, .attachment: systemCaptureSheet = route
     case .voice:
       if !voiceActive {
-        systemRecordingID = route.recordingID; startSystemRecording = route.recordingID == nil
-        showSystemRecording = true
+        if let id = route.recordingID {
+          systemRecording = .init(requestedID: id, startsRecording: false)
+        } else {
+          openRecorder()
+        }
       }
       systemCapture.finishRoute()
     case .search: sheet = .search; systemCapture.finishRoute()
@@ -824,21 +1310,44 @@ struct AccountWorkspace: View {
     guard store.requestedConnectionSetup,let context=store.setupAssistantContext else{return}
     store.requestedConnectionSetup=false;stopVoiceForNavigation();changePage(1);setupAssistant.start(context:context)
   }
-  private func consumePendingEntry() { consumeConnectionSetup();consumeReminder(); consumeSystemRoute() }
+  private func consumePendingEntry() {
+    guard !showingMenu, menuAction == nil else { return }
+    consumeConnectionSetup(); consumeReminder(); consumeSystemRoute()
+    guard let destination = AgentUpdates.shared.pending, let context = systemCapture.context,
+      destination.generation == context.generation, store.identity?.storageKey == context.account.key,
+      sheet == nil, editingRecord == nil, store.selectedRecord == nil, systemCaptureSheet == nil,
+      remindedRecord == nil, systemRecording == nil, !reviewVoice, !voiceActive else { return }
+    let route = AgentUpdates.shared.consume(destination)
+    if destination.kind == .plan { sheet = .plans(route) }
+    else if let record = store.records.first(where: {
+      AgentDestination(.reply, generation: context.generation, id: $0.id) == destination
+    }) { reference(record) }
+    else { changePage(0) }
+  }
   private func consumeReminder() {
     guard let next = reminders.pendingOpen, store.identity?.storageKey == next.account.key,
-      sheet == nil, editingRecord == nil, editingCapture == nil, store.selectedRecord == nil,
-      systemCaptureSheet == nil, remindedRecord == nil, !showSystemRecording, !reviewVoice else { return }
+      sheet == nil, editingRecord == nil, store.selectedRecord == nil,
+      systemCaptureSheet == nil, remindedRecord == nil, systemRecording == nil, !reviewVoice else { return }
     stopVoiceForNavigation(); remindedRecord = next
   }
   private func headerSymbol(_ symbol: String) -> some View {
     Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(liveInk)
       .frame(width: 44, height: 44).contentShape(Rectangle())
   }
-  @ViewBuilder private var attachmentActions: some View {
-    Button("Photos or videos", systemImage: "photo.on.rectangle") { sheet = .photos }
-    Button("Video diary", systemImage: "video") { sheet = .video }
-    Button("Files", systemImage: "folder") { sheet = .attachment }
+  // A pushed page keeps every capture type available with a customized dock.
+  private var captureMenuPage: some View {
+    ScrollView {
+      WorkspaceMenuRows {
+        Button(language.text(.navCapture), systemImage: "keyboard") { closeMenu { sheet = .capture } }
+        Button(language.text(.iosNoteVoice), systemImage: "mic") { closeMenu { openShortcut(.voice) } }
+          .accessibilityIdentifier("workspace-menu-voice")
+        Button(language.text(.iosNoteMedia), systemImage: "photo.on.rectangle") { closeMenu { sheet = .photos } }
+        Button(language.text(.iosNoteVideo), systemImage: "video") { closeMenu { sheet = .video } }
+        Button(language.text(.iosNoteFiles), systemImage: "folder") { closeMenu { sheet = .attachment } }
+      }.padding(.top, 8)
+    }
+    .scrollBounceBehavior(.basedOnSize)
+    .navigationTitle(language.text(.notesNew)).navigationBarTitleDisplayMode(.inline)
   }
   private var captureDock: some View {
     let shortcuts = CaptureShortcuts.decode(storedShortcuts)
@@ -846,8 +1355,11 @@ struct AccountWorkspace: View {
       ForEach(shortcuts) { action in shortcut(action) }
     }
       .padding(.horizontal, 4)
-      .background(notesCaptureSurface.opacity(reduceTransparency ? 1 : 0.86), in: Capsule())
+      // Opaque with a shadow: at 86% the record text underneath stayed readable
+      // through the dock and the controls lost their figure.
+      .background(notesCaptureSurface, in: Capsule())
       .overlay { Capsule().strokeBorder(liveInk.opacity(0.12)).allowsHitTesting(false) }
+      .shadow(color: liveInk.opacity(0.14), radius: 14, x: 0, y: 5)
       .sensoryFeedback(.impact(weight: .light), trigger: voiceCapture.recording) { _, recording in recording }
       .task(id: voiceNotice) {
         guard let notice = voiceNotice else { return }
@@ -861,14 +1373,14 @@ struct AccountWorkspace: View {
         VoiceRecordingModule(capture: voiceCapture, store: store, cancelArmed: voiceCancelArmed,
           holding: voiceHolding, locked: voiceLocked, maximumHeight: voicePanelHeight, progress: voiceGesture,
           finish: finishVoice, cancel: { handleVoice(.cancel) }, allowAuthorizedOfflineTranscription: true)
-          .frame(maxWidth: 440).padding(.horizontal, 16)
-          .transition(.opacity)
-      } else if SystemRecordingCoordinator.shared.isActive {
+          .frame(maxWidth: 440).padding(.horizontal, 14)
+          .transition(reduceMotion ? .opacity : .offset(y: 8).combined(with: .opacity))
+      } else if SystemRecordingCoordinator.shared.isActive || SystemRecordingCoordinator.shared.result?.isSaved == false {
         systemRecordingBanner
       } else if let error = voiceCapture.error {
         VStack(spacing: 4) {
           Text(error).font(.footnote).fixedSize(horizontal: false, vertical: true)
-          Button("Saved recordings") { sheet = .voice }.frame(minHeight: 44)
+          Button(language.text(.iosRecordings)) { sheet = .voice }.frame(minHeight: 44)
         }.padding(12).frame(width: 280).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
       } else if let voiceNotice {
         Text(voiceNotice).font(.footnote).padding(.horizontal, 16).padding(.vertical, 10)
@@ -878,7 +1390,7 @@ struct AccountWorkspace: View {
     }.animation(reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0), value: voiceActive)
   }
   private var systemRecordingBanner: some View {
-    SystemRecordingBanner { systemRecordingID = nil; startSystemRecording = false; showSystemRecording = true }
+    SystemRecordingBanner { systemRecording = .init(startsRecording: false) }
   }
   private func shortcut(_ action: CaptureShortcut) -> some View {
     let voice = action == .voice
@@ -886,7 +1398,7 @@ struct AccountWorkspace: View {
     let available = voice || !voiceActive
     let tint = voice ? liveVoiceTint : Color.primary
     return Image(systemName: finishing ? "stop.fill" : action.symbol)
-      .font(.system(size: 19, weight: .medium))
+      .font(.system(size: 21, weight: .medium))
       .foregroundStyle(tint)
       .opacity(available ? 1 : 0.45)
       .frame(width: captureDockHeight, height: captureDockHeight)
@@ -895,21 +1407,46 @@ struct AccountWorkspace: View {
       .overlay {
         DirectVoiceControl(shortcut: action, active: voiceActive, recording: voiceCapture.recording, action: handleVoice,
           cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 },
-          progress: { voiceGesture = $0 }, tap: { openShortcut(action) },
-          showsSymbol: false, highlightsOnPress: true, acceptsNewTouches: available)
-          .accessibilityHidden(!available)
+          progress: { voiceGesture = $0 }, tap: { openShortcut(action) }, activation: voice ? .hold : nil,
+          showsSymbol: false, highlightsOnPress: true, acceptsNewTouches: !voiceActive)
+          .accessibilityHidden(voiceActive)
       }
   }
   private func openShortcut(_ action: CaptureShortcut) {
     guard !voiceActive else { return }
     switch action {
     case .write: sheet = .capture
-    case .voice: handleVoice(.start); handleVoice(.lock)
+    case .voice: openRecorder()
     case .add: capturePickerOwner = store.identity; showCaptureAttachments = true
     case .video: sheet = .video
     case .conversation: changePage(1)
     case .search: sheet = .search
     }
+  }
+  private func openRecorder(destination: SystemRecordingDestination = .notes) {
+    let recorder = SystemRecordingCoordinator.shared
+    if recorder.isActive || recorder.result?.isSaved == false {
+      systemRecording = .init(requestedID: recorder.state.id ?? recorder.result?.id, startsRecording: false)
+      return
+    }
+    guard let owner = store.identity else { return }
+    let conversation = store.conversationPresentationKey
+    let delivery = SystemRecordingDelivery { draft, original, duration, transcript, transcribe in
+      guard draft.account.origin == owner.origin, draft.account.userID == owner.userID, store.identity == owner else { return false }
+      let capturedAt = ISO8601DateFormatter().string(from: draft.createdAt)
+      switch destination {
+      case .notes:
+        return await store.queueMediaCapture(original, owner: owner, mime: "audio/mp4", id: draft.id,
+          createdAt: capturedAt, timezone: draft.timezone, text: transcript?.text ?? "", transcriptProvider: transcript?.provider,
+          transcribe: transcribe && transcript == nil && store.shouldTranscribeNewVoice, duration: duration)
+      case .chat:
+        guard store.conversationPresentationKey == conversation else { return false }
+        return await store.stageChatMedia(original, mime: "audio/mp4", createdAt: capturedAt,
+          timezone: draft.timezone, recordingID: draft.id, transcript: transcript,
+          transcribe: transcribe && transcript == nil && store.shouldTranscribeNewVoice, duration: duration, keepDraft: true)
+      }
+    }
+    systemRecording = .init(startsRecording: true, destination: destination, delivery: delivery)
   }
   private func handleVoice(_ action: VoicePressIntent.Action) {
     switch action {
@@ -919,7 +1456,7 @@ struct AccountWorkspace: View {
       voiceStartTask = Task { await voiceCapture.start() }
     case .cancel:
       voiceStartTask?.cancel(); voiceCapture.cancel(); voiceCancelArmed = false
-      voiceHolding = false; voiceLocked = false; voiceNotice = "Recording canceled"
+      voiceHolding = false; voiceLocked = false; voiceNotice = language.text(.iosLiveRecordingCanceled)
     case .finish: finishVoice()
     case .lock: voiceLocked = true; voiceCancelArmed = false
     case .none, .shortcut: break
@@ -932,18 +1469,11 @@ struct AccountWorkspace: View {
     voiceStartTask?.cancel(); voiceCancelArmed = false; voiceHolding = false; voiceLocked = false
     let finishedID = voiceCapture.selectedID
     voiceCapture.stop()
-    guard voiceCapture.selectedID == finishedID, let url = voiceCapture.savedURL, let draft = voiceCapture.selected else {
-      voiceCapture.error = "This recording couldn’t be prepared. Check saved recordings before sending again."
+    guard voiceCapture.selectedID == finishedID, voiceCapture.savedURL != nil else {
+      voiceCapture.error = language.text(.iosLiveRecordingFailed)
       return
     }
-    let duration = voiceCapture.duration
-    // A new recording or navigation may cancel microphone startup. It must not
-    // cancel the independent handoff of an original that was already sent.
-    Task {
-      let queued = await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id,
-        createdAt: draft.createdAt, timezone: draft.timezone, recordingID: draft.id, duration: duration)
-      if !queued, voiceCapture.selectedID == draft.id, !voiceActive { reviewVoice = true }
-    }
+    reviewVoice = true
   }
   private func stopVoiceForNavigation() {
     chatVoice.interrupt(); store.invalidateChatVoice()
@@ -955,11 +1485,14 @@ struct AccountWorkspace: View {
     // Both UIKit settlement and menu routes revoke voice synchronously before
     // publishing a page. Mounted hidden composers retain no microphone authority.
     stopVoiceForNavigation()
-    store.setChatVoiceActive(next == 1 && scenePhase == .active)
+    store.setChatVoiceActive(next == 1 && discussion == nil && scenePhase == .active)
     store.onboarding.choosePage(next)
   }
   private func reference(_ record: ServiceRecord) {
-    store.referenceRecord(record)
+    guard let owner = store.identity,
+      let session = store.cardSession(RecordReplyContext(record: record, owner: owner, sessionID: store.writingSessionID))
+    else { return }
+    discussion = session
     changePage(1)
   }
   private func scrollActivity(_ active: Bool) {
@@ -981,29 +1514,54 @@ struct WorkspaceRetryControl: View {
 
 struct WorkspaceStatus: View {
   @Bindable var store: WorkspaceStore
+  @Environment(\.interfaceLanguage) private var language
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       // Only a deliberate action can put a message in the reading surface.
       if let error = store.workspaceActionError, !store.replyErrors.values.contains(error) {
         HStack(spacing: 8) {
           Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
-          Text(error).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+          Text(language.workspaceMessageText(error)).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
           Button { store.error = nil } label: {
             Image(systemName: "xmark").font(.caption.weight(.semibold)).frame(width: 44, height: 44)
-          }.buttonStyle(.plain).accessibilityLabel("Dismiss message")
+          }.buttonStyle(.plain).accessibilityLabel(language.text(.iosLiveDismissMessage))
         }.foregroundStyle(.secondary).padding(.leading, 12)
       } else if let notice = store.notice,
         !["Saved and synced.", "Saved on this device. Waiting to sync."].contains(notice),
         store.workspaceActionError == nil,
         !notice.hasPrefix("Pending items remain on this device.") {
-        Label(notice, systemImage: "checkmark.circle").font(.footnote)
+        Label(language.workspaceMessageText(notice), systemImage: "checkmark.circle").font(.footnote)
           .foregroundStyle(.secondary).padding(.horizontal, 12)
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 @MainActor private final class RecordPagingTracker { var policy = RecordPagingPolicy() }
+// Each mounted page keeps a stable interaction context. Compare only the
+// inputs from the parent. Observable state read inside the content (receipts,
+// playback, reactions, etc.) can still invalidate that row independently.
+private struct WorkspaceRow<Value: Equatable, Content: View>: View, Equatable {
+  let value: Value
+  let session: UUID
+  @ViewBuilder let content: () -> Content
+  nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.session == rhs.session && lhs.value == rhs.value
+  }
+  var body: some View { content() }
+}
+
+private struct NoteRowInput: Equatable {
+  let item: RecordCardItem
+  let owner: WorkspaceIdentity?
+  let scopeKey: String
+  let active: Bool
+  let reply: RecordReplySummary?
+  let local: QueuedCapture?
+  let pending: Bool
+}
+
 struct LiveRecords: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var isActive = true
   let headerClearance: CGFloat
@@ -1011,6 +1569,7 @@ struct LiveRecords: View {
   let captureDockClearance: CGFloat
   var screenshotSharingEnabled = false
   var onReference: (ServiceRecord) -> Void
+  var onDiscuss: ((RecordReplyContext) -> Void)? = nil
   var onOpen: (ServiceRecord) -> Void
   var onEdit: (ServiceRecord) -> Void = { _ in }
   var onFocus: (RecordCardItem) -> Void = { _ in }
@@ -1025,13 +1584,13 @@ struct LiveRecords: View {
   @State private var screenshotRows = NSMapTable<NSString, SwipePriorityView>.strongToWeakObjects()
   @Environment(\.selectRecordTag) private var selectTag
   private var scope: RecordTagScope { store.recordTagScope }
-  private var feed: RecordFeedSnapshot { scope.selectedTag == nil ? store.recordFeed : scope.snapshot }
+  private var feed: RecordFeedSnapshot { !scope.isActive ? store.recordFeed : scope.snapshot }
 
   var body: some View {
     let replyIndex = store.recordReplyIndex
     let owner = feed.identity ?? store.identity
-    let localNotes = scope.selectedTag == nil ? store.localNoteCaptures : []
-    let systemNotes = scope.selectedTag == nil && owner != nil &&
+    let localNotes = !scope.isActive ? store.localNoteCaptures : []
+    let systemNotes = !scope.isActive && owner != nil &&
       systemCapture.context?.account.key == owner?.storageKey ? systemCapture.pending : []
     let localRecords = localNotes.map(\.localRecord) + systemNotes.compactMap(\.localRecord)
     let localIDs = Set(localRecords.map(\.id))
@@ -1039,36 +1598,60 @@ struct LiveRecords: View {
     let rows = feed.rows(including: localRecords.map(RecordCardItem.init), replacingWithLocal: editableLocalIDs)
     ScrollViewReader { proxy in
     List {
-        Color.clear.frame(height: 1).id("records-start").accessibilityHidden(true)
+        Color.clear.frame(height: scope.isActive ? headerClearance + 1 : 1).id("records-start").accessibilityHidden(true)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
         WorkspaceStatus(store: store)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
-        if scope.selectedTag != nil {
+        if scope.isActive {
           RecordTagScopeHeader(scope: scope)
-            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+            .noteCardListRow()
         }
-        if scope.selectedTag == nil { PendingRecordSection(store: store) }
+        if !scope.isActive { PendingRecordSection(store: store, onEdit: onEdit) }
         ForEach(rows) { item in
-          recordRow(item, owner: owner, isLocal: localIDs.contains(item.id),
-            localNotes: localNotes, replySummary: replyIndex[item.id])
+          let pending = localIDs.contains(item.id)
+          let local = pending ? localNotes.first { $0.id.uuidString.lowercased() == item.id } : nil
+          WorkspaceRow(value: NoteRowInput(item: item, owner: owner, scopeKey: scope.scopeKey,
+            active: isActive, reply: replyIndex[item.id], local: local, pending: pending),
+            session: store.writingSessionID) {
+            recordRow(item, owner: owner, isLocal: pending, localNotes: localNotes, replySummary: replyIndex[item.id])
+          }.equatable()
+          .noteCardListRow()
+          .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if !pending {
+              Button {
+                guard let owner, let session = store.cardSession(RecordReplyContext(record: item.record,
+                  owner: owner, sessionID: store.writingSessionID)), !session.busy else { return }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                session.perform(.insight(language.text(.iosInsight)), store: store)
+              } label: {
+                Label(language.text(.iosInsight), systemImage: "sparkles")
+              }.tint(liveGreen).accessibilityIdentifier("record-insight-" + item.id)
+            }
+          }
         }
-        if scope.selectedTag != nil, scope.snapshot.isEmpty, !scope.loading {
-          Text(scope.cachedOnly ? "No cached records match this tag and search." : "No records match this tag and search.")
+        if scope.isActive, scope.snapshot.isEmpty, !scope.loading, scope.nextCursor == nil {
+          Text(language.text(scope.cachedOnly ? .calendarCachedEmpty : .notesEmpty))
             .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 20)
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
             .accessibilityIdentifier("record-tag-empty")
         }
-        if scope.selectedTag != nil, scope.nextCursor != nil {
-          Button("Load earlier records") { Task { await scope.loadMore() } }
-            .frame(maxWidth: .infinity, minHeight: 48).disabled(scope.loading)
+        if scope.isActive, scope.nextCursor != nil, !scope.cachedOnly {
+          Button { Task { await scope.loadMore() } } label: {
+            HStack {
+              if scope.loading { ProgressView().controlSize(.small) }
+              else if scope.error != nil { Image(systemName: "arrow.clockwise") }
+              Text(language.text(scope.snapshot.isEmpty ? .notesKeepSearching : .notesLoadNext))
+            }.frame(maxWidth: .infinity, minHeight: 48)
+          }.disabled(scope.loading).foregroundStyle(liveGreen)
+            .accessibilityIdentifier("record-scope-more")
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
-        } else if scope.selectedTag == nil, store.hasEarlierRecords {
+        } else if !scope.isActive, store.hasEarlierRecords {
           VStack(spacing: 8) {
             Button { Task { await store.loadMoreRecords() } } label: {
               HStack {
                 Spacer()
                 if store.loadingRecords { ProgressView() }
-                else { Label(store.recordPageError == nil ? "Load earlier records" : "Retry earlier records",
+                else { Label(language.text(store.recordPageError == nil ? .iosLiveLoadEarlierRecords : .iosLiveRetryEarlierRecords),
                   systemImage: store.recordPageError == nil ? "arrow.down" : "arrow.clockwise") }
                 Spacer()
               }.frame(minHeight: 48)
@@ -1078,13 +1661,13 @@ struct LiveRecords: View {
     }.listStyle(.plain).environment(\.defaultMinListRowHeight, 0)
       .scrollContentBackground(.hidden)
       .scrollEdgeEffectHidden(true, for: .bottom)
-      .contentMargins(.vertical, EdgeInsets(top: headerClearance, leading: 0,
+      .contentMargins(.vertical, EdgeInsets(top: scope.isActive ? 0 : headerClearance, leading: 0,
         bottom: captureDockClearance + 8, trailing: 0), for: .scrollContent)
       .onScrollGeometryChange(for: ReadingScrollMetrics.self, of: {
       ReadingScrollMetrics(
         offset: Double($0.contentOffset.y + $0.contentInsets.top),
         topInset: Double($0.contentInsets.top), bottomInset: Double($0.contentInsets.bottom),
-        viewportHeight: Double($0.containerSize.height), contentHeight: Double($0.contentSize.height))
+        viewportHeight: Double($0.containerSize.height), contentHeight: Double($0.contentSize.height)).clampedAtTop
     }) { old, new in
       if isActive, let travel = readingChrome.recordScroll(from: old, to: new),
         !reduceMotion, travel > 0, travel <= 24 {
@@ -1094,11 +1677,21 @@ struct LiveRecords: View {
         }
       }
       latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)
-      if isActive, scope.selectedTag == nil, store.hasEarlierRecords,
-        paging.policy.request(cursor: store.nextRecordCursor, loading: store.loadingRecords,
+      let scoped = scope.isActive
+      let cursor = scoped ? scope.nextCursor : (store.hasEarlierRecords ? store.nextRecordCursor : nil)
+      if isActive, (!scoped || (!scope.cachedOnly && scope.error == nil)),
+        paging.policy.request(cursor: cursor, loading: scoped ? scope.loading : store.loadingRecords,
           offset: new.offset, previousOffset: old.offset, viewport: new.viewportHeight,
           content: new.contentHeight, bottomInset: new.bottomInset) {
-        Task { await store.loadMoreRecords(automatically: true) }
+        if scoped {
+          let key = scope.scopeKey
+          Task {
+            guard key == scope.scopeKey, cursor == scope.nextCursor else { return }
+            await scope.loadMore()
+          }
+        } else {
+          Task { await store.loadMoreRecords(automatically: true) }
+        }
       }
     }.onChange(of: store.recordFeed.identity) { _, _ in paging.policy = RecordPagingPolicy(); replyContext = nil }
       .sheet(item: $replyContext) { context in RecordRepliesSheet(store: store, context: context) }
@@ -1106,12 +1699,15 @@ struct LiveRecords: View {
       let reading = phase == .interacting || phase == .decelerating
       if isActive { readingChrome.setReading(reading) }
       onScrollActivity(reading)
-    }.overlay { if scope.selectedTag == nil && rows.isEmpty { RecordListPlaceholder(store: store) } }
-      .refreshable { if scope.selectedTag != nil { await scope.reload() } else { await store.refresh() } }.scrollDismissesKeyboard(.interactively)
-      .onChange(of: scope.selectedTag) { _, next in
+    }.overlay { if !scope.isActive && rows.isEmpty { RecordListPlaceholder(store: store) } }
+      .refreshable {
+        if scope.isActive { await scope.reload(pulling: true) }
+        else { await store.refreshNotes() }
+      }.scrollDismissesKeyboard(.interactively)
+      .onChange(of: scope.scopeKey) { _, next in
         readingChrome.restoreHeader()
         paging.policy = RecordPagingPolicy()
-        if next == nil, let id = returnRecordID { proxy.scrollTo(id, anchor: .top) }
+        if next.isEmpty, let id = returnRecordID { proxy.scrollTo(id, anchor: .top); returnRecordID = nil }
         else { proxy.scrollTo("records-start", anchor: .top) }
       }
       .overlay(alignment: .bottomTrailing) {
@@ -1122,7 +1718,7 @@ struct LiveRecords: View {
       }
     }
     .modifier(ScreenshotShareSuggestion(enabled: screenshotSharingEnabled && replyContext == nil,
-      session: store.writingSessionID, surface: scope.selectedTag ?? "", bottomInset: captureDockClearance + 16,
+      session: store.writingSessionID, surface: scope.scopeKey, bottomInset: captureDockClearance + 16,
       records: {
         let inset = readingChrome.headerCollapsed ? 0 : headerClearance
         return rows.compactMap { item in
@@ -1143,33 +1739,28 @@ struct LiveRecords: View {
       replySummary: replySummary,
       replyUnread: replySummary?.hasUnread(lastReadMessageID: store.recordReplyReadIDs[item.id]) == true,
       onReplies: isLocal ? nil : {
-        guard let owner = feed.identity, owner == store.state?.identity else { return }
-        replyContext = RecordReplyContext(record: item.record, owner: owner, sessionID: store.writingSessionID)
+        guard let owner, owner == store.state?.identity else { return }
+        let context = RecordReplyContext(record: item.record, owner: owner, sessionID: store.writingSessionID)
+        if let onDiscuss { onDiscuss(context) }
+        else { replyContext = context }
       },
       onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
-      transcriptionState: store.voiceTextState(for: item.record),
+      // Only the audio control renders recovery state. Other cells should
+      // not observe the entire record collection for transcription changes.
+      transcriptionState: item.record.hasOriginalAudio ? store.voiceTextState(for: item.record) : .idle,
       localActions: isLocal ? localActions(for: item, native: localNotes) : nil,
       onRecordAnchor: { screenshotRows.setObject($0, forKey: item.id as NSString) })
     return row
       .onDisappear { screenshotRows.removeObject(forKey: item.id as NSString) }
       // ForEach already supplies the stable record ID. An additional
       // row ID forces List to discover IDs through the row content.
-      .task(id: !isLocal && isActive && scope.selectedTag == nil) {
-        if !isLocal { await store.prefetchRecords(near: item.id, isActive: isActive && scope.selectedTag == nil) }
+      .task(id: !isLocal && isActive && !scope.isActive) {
+        if !isLocal { await store.prefetchRecords(near: item.id, isActive: isActive && !scope.isActive) }
       }
       .environment(\.selectRecordTag, { tag in
-        if scope.selectedTag == nil { returnRecordID = item.id }
+        if !scope.isActive { returnRecordID = item.id }
         selectTag(tag)
       })
-      .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
-      .listRowSeparator(.hidden).listRowBackground(Color.clear)
-      .swipeActions(edge: .leading, allowsFullSwipe: true) {
-        if !isLocal {
-          Button { onReference(item.record) } label: {
-            Label("Reference", systemImage: "quote.bubble")
-          }.tint(liveGreen).accessibilityIdentifier("record-reference-" + item.id)
-        }
-      }
   }
   private func localActions(for item: RecordCardItem, native: [QueuedCapture]) -> LocalRecordActions? {
     guard let id = UUID(uuidString: item.id) else { return nil }
@@ -1178,13 +1769,27 @@ struct LiveRecords: View {
     if let capture = native.first(where: { $0.id == id }) {
       let retry: (() -> Void)? = capture.syncBlocked == true && capture.conflictedTextRevision == nil && !store.syncing
         ? { Task { await store.retryCapture(id) } } : nil
-      return LocalRecordActions(status: store.deliveryStatus(id), share: share, retry: retry,
+      return LocalRecordActions(status: localizedDeliveryStatus(store.deliveryStatus(id), language), share: share, retry: retry,
         edit: store.canEditPendingRecord(capture) ? { onEdit(item.record) } : nil)
     }
-    let status = systemCapture.deliveringID == id ? "Syncing…" :
-      systemCapture.failedID == id ? "Saved here · needs attention" : "Saved here · waiting to sync"
+    let status = systemCapture.deliveringID == id ? language.text(.iosSyncing) :
+      systemCapture.failedID == id ? language.text(.iosLiveSavedNeedsAttention) : language.text(.iosLiveSavedWaitingSync)
     return LocalRecordActions(status: status, share: share,
       retry: systemCapture.failedID == id ? { systemCapture.retryPending(immediately: true) } : nil)
+  }
+}
+
+private func localizedDeliveryStatus(_ raw: String, _ language: InterfaceLanguage) -> String {
+  switch raw {
+  case "Saving on this device…": return language.text(.captureSaving)
+  case "Uploading…": return language.text(.iosLiveUploading)
+  case "Transcribing…": return language.text(.watchProgress)
+  case "Sending…": return language.text(.iosRecSending)
+  case "Syncing…": return language.text(.iosSyncing)
+  case "Saved here · waiting to send": return language.text(.iosLiveSavedWaitingSend)
+  case "Saved here · waiting to sync": return language.text(.iosLiveSavedWaitingSync)
+  case "Saved here · needs attention": return language.text(.iosLiveSavedNeedsAttention)
+  default: return raw
   }
 }
 
@@ -1211,6 +1816,7 @@ struct ScreenshotShareSuggestion: ViewModifier {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.timeZone) private var timeZone
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  @Environment(\.interfaceLanguage) private var language
   @State private var suggestion: Suggestion?
   @State private var choosing = false
 
@@ -1230,18 +1836,18 @@ struct ScreenshotShareSuggestion: ViewModifier {
               open(record, from: suggestion)
             } else { choosing = true }
           } label: {
-            Label(suggestion.records.count == 1 ? "Share card" : "Share a note",
+            Label(language.text(suggestion.records.count == 1 ? .iosCardShare : .iosLiveShareNote),
               systemImage: "square.and.arrow.up")
               .font(.subheadline.weight(.semibold))
               .padding(.horizontal, 12).frame(minHeight: 44)
           }.accessibilityIdentifier("screenshot-share-suggestion")
-            .confirmationDialog("Choose a note", isPresented: $choosing, titleVisibility: .visible) {
+            .confirmationDialog(language.text(.iosLiveChooseNote), isPresented: $choosing, titleVisibility: .visible) {
               ForEach(suggestion.records) { record in
                 Button(choiceLabel(record, among: suggestion.records)) { open(record, from: suggestion) }
               }
-              Button("Cancel", role: .cancel) {}
+              Button(language.text(.iosCancel), role: .cancel) {}
             }
-          Button("Dismiss sharing suggestion", systemImage: "xmark") { clear() }
+          Button(language.text(.iosLiveDismissShareSuggestion), systemImage: "xmark") { clear() }
             .labelStyle(.iconOnly).frame(width: 44, height: 44)
         }.buttonStyle(.plain).foregroundStyle(.primary)
           .background(.regularMaterial, in: Capsule())
@@ -1295,49 +1901,53 @@ struct ScreenshotShareSuggestion: ViewModifier {
     let line = record.text.split(whereSeparator: \.isNewline)
       .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
     if let line { return String(line.prefix(54)) + (line.count > 54 ? "…" : "") }
-    return RecordTimestamp.date(record.capturedAt).map { "Photo note · " + RecordTimestamp.cardLabel($0, timeZone: timeZone) }
-      ?? "Photo note"
+    return RecordTimestamp.date(record.capturedAt).map { language.text(.trashKindPhotos) + " · " + RecordTimestamp.cardLabel($0, timeZone: timeZone) }
+      ?? language.text(.trashKindPhotos)
   }
 }
 
 private struct PendingRecordSection: View {
   @Bindable var store: WorkspaceStore
+  let onEdit: (ServiceRecord) -> Void
+  @Environment(\.interfaceLanguage) private var language
   var body: some View {
     let recordings = store.pending.filter { !$0.presentsInRecordFeed }
     if !recordings.isEmpty {
       Section {
         ForEach(recordings) { capture in
           VStack(alignment: .leading, spacing: 8) {
-            if !capture.text.isEmpty {
-              Text(capture.text).font(.body).foregroundStyle(liveInk).textSelection(.enabled)
+            if !capture.localRecord.text.isEmpty {
+              Text(capture.localRecord.text).font(.body).foregroundStyle(liveInk).textSelection(.enabled)
             }
             if capture.kind == "audio", let media = capture.localMedia {
               LocalVoicePlayer(store: store, media: media)
+              if store.canEditPendingRecord(capture) {
+                Button(language.text(.iosCardEditRecord)) { onEdit(capture.localRecord) }.buttonStyle(.borderless)
+              }
             } else if capture.kind == "video", let media = capture.localMedia {
               PendingVideoPlayer(store: store, media: media)
             } else if capture.text.isEmpty {
               Label(capture.localMedia?.filename ?? "Attachment", systemImage: "doc")
                 .font(.body).foregroundStyle(liveInk)
             }
-            if let place = capture.captureContext?.place { RecordPlaceLabel(place: place) }
-            Label(store.deliveryStatus(capture.id), systemImage: "clock")
+            if let label = capture.captureContext?.savedLocationLabel { RecordPlaceLabel(label: label) }
+            Label(localizedDeliveryStatus(store.deliveryStatus(capture.id), language), systemImage: "clock")
               .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("capture-delivery-status")
             if capture.syncBlocked == true {
               if let failure = store.deliveryFailures[capture.id] {
-                Text(failure).font(.caption).foregroundStyle(.secondary)
+                Text(language.workspaceMessageText(failure)).font(.caption).foregroundStyle(.secondary)
               }
-              Button("Retry syncing this original") { Task { await store.retryCapture(capture.id) } }
+              Button(language.text(.iosCardRetrySync)) { Task { await store.retryCapture(capture.id) } }
                 .font(.footnote).frame(minHeight: 44).disabled(store.syncing)
                 .accessibilityIdentifier("pending-capture-retry")
             }
           }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pending-record-" + capture.id.uuidString.lowercased())
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
-            .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
-            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+            .noteCardSurface()
+            .noteCardListRow()
         }
-      } header: { Text("On this device").font(.caption).textCase(nil) }
+      } header: { Text(language.text(.notesOnThisDevice)).font(.caption).textCase(nil) }
     }
   }
 }
@@ -1345,6 +1955,7 @@ struct PendingVideoPlayer: View {
   let store: WorkspaceStore
   let media: ChatMediaDraft
   @Environment(\.scenePhase) private var phase
+  @Environment(\.interfaceLanguage) private var language
   @State private var file: URL?
   @State private var player: AVPlayer?
   @State private var presenting = false
@@ -1356,10 +1967,10 @@ struct PendingVideoPlayer: View {
           guard let file else { return }
           player = AVPlayer(url: file); presenting = true
         } label: {
-          Label("Play saved video", systemImage: "play.rectangle")
+          Label(language.text(.iosLivePlaySavedVideo), systemImage: "play.rectangle")
             .frame(minHeight: 44).frame(maxWidth: .infinity, alignment: .leading)
         }.disabled(file == nil).accessibilityIdentifier("pending-video-play")
-        if unavailable { Text("The local video could not be opened. Its sync entry is still here.").font(.caption).foregroundStyle(.secondary) }
+        if unavailable { Text(language.text(.iosLiveVideoUnavailable)).font(.caption).foregroundStyle(.secondary) }
       }
     }.task(id: media.id) {
       do {
@@ -1371,8 +1982,8 @@ struct PendingVideoPlayer: View {
     }.sheet(isPresented: $presenting, onDismiss: { player?.pause(); player = nil }) {
       NavigationStack {
         if store.identity == media.owner, let player {
-          VideoPlayer(player: player).navigationTitle("Saved video").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { presenting = false } } }
+          VideoPlayer(player: player).navigationTitle(language.text(.iosLiveSavedVideo)).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(language.text(.iosDone)) { presenting = false } } }
         }
       }
     }.onChange(of: store.identity) { _, owner in
@@ -1382,16 +1993,17 @@ struct PendingVideoPlayer: View {
   }
 }
 private struct RecordListPlaceholder: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var body: some View {
       if store.recordFeed.isEmpty && store.pending.isEmpty {
         if !store.hasLoadedRecordPage, store.workspaceRefreshIssue != nil {
-          WorkspaceRetryControl(title: "Reload notes", symbol: "icloud.slash") { Task { await store.refresh() } }
+          WorkspaceRetryControl(title: language.text(.iosLiveReloadNotes), symbol: "icloud.slash") { Task { await store.refresh() } }
         } else if !store.hasLoadedRecordPage {
-          ProgressView().accessibilityLabel("Opening your notes")
+          ProgressView().accessibilityLabel(language.text(.iosLiveOpeningNotes))
         } else {
-          WorkspaceStateView(kind: .empty, title: "Your originals belong here",
-            message: "Write a thought or keep a voice recording.")
+          WorkspaceStateView(kind: .empty, title: language.text(.iosNotesEmpty),
+            message: language.text(.iosNotesStart))
         }
       }
   }
@@ -1410,7 +2022,27 @@ struct SourcePresentation: Identifiable {
   var settlement: Task<Void, Never>?
   var viewport: ConversationScrollMetrics?
 }
+private struct ConversationListInput: Equatable {
+  let conversation: String
+  let rows: [ChatTimelineRow]
+  let timeGroups: [String: Date]
+  let selection: Set<String>
+  let selecting: Bool
+  let foregroundContent: Bool
+}
+
+private struct ChatRowInput: Equatable {
+  let row: ChatTimelineRow
+  let date: Date?
+  let owner: WorkspaceIdentity?
+  let conversation: String
+  let selecting: Bool
+  let selected: Bool
+  let animating: Bool
+}
+
 struct LiveConversation: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   @Bindable var setupAssistant: SetupAssistantModel
   var isActive = true
@@ -1434,12 +2066,7 @@ struct LiveConversation: View {
   @Namespace private var sourceZoom
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
-  private var rows: [ChatTimelineRow] {
-    store.conversationTimelineRows.filter { row in
-      guard case .replying(let runID) = row.content, row.partialText?.isEmpty ?? true else { return true }
-      return !store.showsSentReplyStatus(for: runID)
-    }
-  }
+  private var rows: [ChatTimelineRow] { store.conversationTimelineRows }
   var body: some View {
     // Read presentation state in this view's body, before the deferred reader
     // and inset builders, so native scroll callbacks invalidate its shelf.
@@ -1450,7 +2077,7 @@ struct LiveConversation: View {
       if preparedOwner == store.identity?.storageKey, preparedOwner != nil {
         ScrollViewReader { proxy in conversationContent(proxy, showsLatest: showsLatest) }
       } else {
-        WorkspaceStateView(kind: .loading, title: "Opening your conversation…")
+        WorkspaceStateView(kind: .loading, title: language.text(.iosChatOpening))
       }
       }
     }.task(id:isActive) {
@@ -1486,21 +2113,23 @@ struct LiveConversation: View {
         store.prepareReply(messageID: messageID, owner: owner)
       }
     }
-    VStack(spacing: 12) {
+    VStack(spacing: 6) {
     if let date = timeGroup {
       Text(date, format: .dateTime.year().month().day().hour().minute())
         .font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity)
         .padding(.vertical, 6).accessibilityIdentifier("chat-time-group-" + row.id)
     }
-    ChatSelectableRow(selecting: selecting && row.message != nil, selected: selectedMessages.contains(row.message?.id ?? ""), summary: (row.fromUser ? "You. " : row.message.map { store.messageAuthor($0) + ". " } ?? "Agent. ") + String((row.message.map(ChatMessageShare.text) ?? "Message").prefix(200)), toggle: {
+    ChatSelectableRow(selecting: selecting && row.message != nil, selected: selectedMessages.contains(row.message?.id ?? ""), summary: selecting ? (row.fromUser ? "You. " : row.message.map { store.messageAuthor($0) + ". " } ?? "Agent. ") + String((row.message.map(ChatMessageShare.text) ?? "Message").prefix(200)) : "", toggle: {
       guard let message = row.message else { return }
       if !selectedMessages.insert(message.id).inserted { selectedMessages.remove(message.id) }
     }) {
-    ChatTimestampReveal(timestamp: row.timestamp, active: isActive && !selecting,
-      context: (replyOwner?.storageKey ?? "") + "|" + (row.message?.id ?? row.id), onReply: onQuote) {
+    // The pager owns hit testing. Keep the row gesture mounted across tabs;
+    // tracker.active still gates the reply callback after a page change.
+    ChatTimestampReveal(timestamp: row.timestamp, active: !selecting,
+      context: (presentationOwner ?? "") + "|" + (row.message?.id ?? row.id), onReply: onQuote) {
     Group {
     if !row.fromUser {
-      LiveAssistantBubble(store: store, message: row.message, partialText: row.partialText, failure: row.failure,
+      LiveAssistantBubble(store: store, isActive: isActive, message: row.message, partialText: row.partialText, failure: row.failure,
         runID: String(row.id.dropFirst(row.id.hasPrefix("run:") ? 4 : 0)),
         onSource: { reference in
           beforeOriginalPresentation()
@@ -1525,38 +2154,45 @@ struct LiveConversation: View {
       },
       onSelect: { beginSelection(message) }, onReact: { beforeOriginalPresentation(); reacting = message })
     case .pending(let message):
-    ChatMessageSurface(fromUser: true) {
-      ChatSentText(text: message.displayText, onOpenQuote: { openQuote($0, proxy: proxy) })
-      ForEach(message.attachments ?? []) { media in
-        HStack(spacing: 10) {
-          if media.kind == "image" { ChatLocalImage(store: store, media: media).frame(width: 92) }
-          else if media.kind == "audio" { LocalVoicePlayer(store: store, media: media) }
-          else { Label(media.kind == "audio" ? "Voice message" : media.filename, systemImage: media.kind == "audio" ? "waveform" : "doc") }
-          Image(systemName: media.source != nil ? "checkmark.circle" : "clock").foregroundStyle(.secondary)
-        }.padding(10).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
-      }
-      ForEach(message.sources) { ref in
-        Button {
-          beforeOriginalPresentation()
-          source = SourcePresentation(reference: ref,
-            originID: "pending:" + message.id.uuidString + ":" + ref.contextKey)
-        } label: {
-          ReferencePreviewContent(store: store, reference: ref)
-            .padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 13))
-        }.buttonStyle(TormiePressStyle())
-          .matchedTransitionSource(
-            id: "pending:" + message.id.uuidString + ":" + ref.contextKey, in: sourceZoom)
-          .accessibilityLabel("Open pending message source, version \(ref.version). " + ref.quote)
-      }
-      PendingChatStatus(store: store, message: message)
-    }
+    pendingRow(message, proxy: proxy)
     case .replying: EmptyView()
     }
     }
     }
     }
     }
-    }.id(row.id)
+    }
+  }
+  @ViewBuilder private func pendingRow(_ message: QueuedMessage, proxy: ScrollViewProxy) -> some View {
+    ChatMessageSurface(fromUser: true) {
+      ChatSentText(text: message.displayText, onOpenQuote: { openQuote($0, proxy: proxy) })
+      ForEach(message.attachments ?? []) { media in
+        HStack(spacing: 10) {
+          if media.kind == "image" { ChatLocalImage(store: store, media: media).frame(width: 92) }
+          else if media.kind == "audio" { LocalVoicePlayer(store: store, media: media) }
+          else { Label(media.kind == "audio" ? language.text(.iosAttVoiceMessage) : media.filename, systemImage: media.kind == "audio" ? "waveform" : "doc") }
+          Image(systemName: media.source != nil ? "checkmark.circle" : "clock").foregroundStyle(.secondary)
+        }.padding(10).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
+      }
+      ForEach(message.sources) { ref in
+        pendingSourceButton(ref, message: message)
+      }
+      PendingChatStatus(store: store, message: message)
+    }
+  }
+  private func pendingSourceButton(_ ref: SourceReference, message: QueuedMessage) -> some View {
+    let originID = "pending:" + message.id.uuidString + ":" + ref.contextKey
+    let label = language.text(.iosLiveOpenPendingSource).replacingOccurrences(of: "{version}", with: String(ref.version)) + " " + ref.quote
+    return Button {
+      beforeOriginalPresentation()
+      source = SourcePresentation(reference: ref, originID: originID)
+    } label: {
+      ReferencePreviewContent(store: store, reference: ref)
+        .padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 13))
+    }
+    .buttonStyle(TormiePressStyle())
+    .matchedTransitionSource(id: originID, in: sourceZoom)
+    .accessibilityLabel(label)
   }
   private func conversationList(_ proxy: ScrollViewProxy, displayRows: [ChatTimelineRow], replyOwner: WorkspaceIdentity?, timeGroups: [String: Date]) -> some View {
     let tools = ChatTimeline.toolActivity(rows: displayRows, runs: store.conversationToolRuns)
@@ -1564,7 +2200,7 @@ struct LiveConversation: View {
       Group {
         WorkspaceStatus(store: store)
         if store.nextMessageCursor != nil {
-          Button(store.conversationHistoryIssue == nil ? "Load older messages" : "Retry older messages",
+          Button(language.text(store.conversationHistoryIssue == nil ? .iosLiveLoadOlderMessages : .iosLiveRetryOlderMessages),
             systemImage: store.conversationHistoryIssue == nil ? "arrow.up" : "arrow.clockwise") {
             let anchor = store.messages.first?.id
             let owner = store.identity
@@ -1581,16 +2217,20 @@ struct LiveConversation: View {
             }
           }.frame(maxWidth: .infinity, minHeight: 44).disabled(store.loadingMessages)
         }
-        ForEach(displayRows) { row in
-          conversationRow(row, timeGroup: timeGroups[row.id], replyOwner: replyOwner, proxy: proxy)
-          if let activity = tools.byRow[row.id], !activity.isEmpty {
-            // UIKit's message context menu owns its List cell. Keep the tool
-            // editor's native selection menu in a separate cell.
-            VStack(alignment: .leading, spacing: 12) {
-              ForEach(activity) { entry in
-                ChatRunToolCards(activity: entry, store: store)
-              }
-            }.id("tool-activity:" + row.id)
+        ForEach(ChatListCell.cells(displayRows, tools: tools)) { cell in
+          VStack(alignment: .leading, spacing: 0) {
+            switch cell {
+            case .bubble(let row):
+              let input = ChatRowInput(row: row, date: timeGroups[row.id], owner: replyOwner,
+                conversation: store.conversationPresentationKey, selecting: selecting,
+                selected: selectedMessages.contains(row.message?.id ?? ""),
+                animating: row.message == nil && isActive)
+              WorkspaceRow(value: input, session: store.writingSessionID) {
+                conversationRow(row, timeGroup: input.date, replyOwner: replyOwner, proxy: proxy)
+              }.equatable()
+            case .activity(_, let actions):
+              ForEach(actions) { entry in ChatRunToolCards(activity: entry, store: store) }
+            }
           }
         }
         ForEach(tools.unplaced) { entry in
@@ -1603,14 +2243,10 @@ struct LiveConversation: View {
           return requests.isEmpty ? nil : ChatRunActivity(id: entry.id, requests: requests)
         }
         if !history.isEmpty {
-          DisclosureGroup("Earlier tool activity") {
-            ForEach(history) { entry in
-              ChatRunToolCards(activity: entry, store: store)
-            }
-          }
+          EarlierToolActivity(history: history, store: store)
         }
         SetupAssistantConversation(store:store,model:setupAssistant)
-        if isActive, store.selectedConversationAgentID == "tormie", !setupAssistant.active,
+        if store.onboarding.isActive, isActive, store.selectedConversationAgentID == "tormie", !setupAssistant.active,
           !selecting, !store.conversationComposerBusy, !store.savingMessage,
           store.messageDraft.isEmpty, store.references.isEmpty, store.chatMedia.isEmpty,
           store.conversationPendingMessages.isEmpty, store.conversationActiveRuns.isEmpty,
@@ -1626,13 +2262,14 @@ struct LiveConversation: View {
               }
             }, onGenerate: { suggestion in Task { await store.generateFirstRecordSuggestion(suggestion) } })
         }
-        if !store.selectedConversationAgentIsMac, store.config?.capabilities.ai != true, !store.messages.isEmpty {
-          Text("\(store.selectedConversationAgentName) can’t reply right now. Your messages are still saved.")
+        if !store.selectedConversationAgentIsMac, store.config?.capabilities.ai == false,
+          !store.savesPersonalChatWithoutReplies, !store.messages.isEmpty {
+          Text(language.text(.iosChatUnavailable).replacingOccurrences(of: "{name}", with: store.selectedConversationAgentName))
             .font(.footnote).foregroundStyle(.secondary)
         }
-      }.listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 14, trailing: 16))
+      }.listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 8, trailing: 12))
         .listRowSeparator(.hidden).listRowBackground(Color.clear)
-      Color.clear.frame(height: 16).id("bottom")
+      Color.clear.frame(height: 2).id("bottom")
         .background(ConversationScrollBridge(control: nativeScroll,
           onGeometry: { metrics in
             let old = tracker.viewport
@@ -1654,7 +2291,14 @@ struct LiveConversation: View {
     var localCalendar = calendar
     localCalendar.timeZone = timeZone
     let timeGroups = groupCache.groups(displayRows, calendar: localCalendar)
-    return conversationList(proxy, displayRows: displayRows, replyOwner: replyOwner, timeGroups: timeGroups)
+    // Switching tabs should move the mounted list, not republish its data.
+    // Only the guide and in-flight replies change their content on activation.
+    let input = ConversationListInput(conversation: store.conversationPresentationKey,
+      rows: displayRows, timeGroups: timeGroups, selection: selectedMessages, selecting: selecting,
+      foregroundContent: isActive && (store.onboarding.isActive || displayRows.contains { $0.message == nil }))
+    return WorkspaceRow(value: input, session: store.writingSessionID) {
+      conversationList(proxy, displayRows: displayRows, replyOwner: replyOwner, timeGroups: timeGroups)
+    }.equatable()
     .listStyle(.plain).listRowSpacing(0).buttonStyle(.plain)
     .environment(\.defaultMinListRowHeight, 0)
     .scrollContentBackground(.hidden)
@@ -1667,17 +2311,32 @@ struct LiveConversation: View {
     .overlay {
       if !setupAssistant.active && (!store.onboarding.isActive || store.selectedConversationAgentID != "tormie") && store.messages.isEmpty && store.conversationPendingMessages.isEmpty && store.conversationActiveRuns.isEmpty && store.conversationToolRuns.isEmpty {
         if (!store.hasLoadedConversationPage && store.workspaceRefreshIssue != nil) || store.conversationHistoryIssue != nil {
-          WorkspaceRetryControl(title: "Reload conversation", symbol: "icloud.slash") { Task { await store.refresh() } }
+          WorkspaceRetryControl(title: language.text(.iosLiveReloadConversation), symbol: "icloud.slash") { Task { await store.refresh() } }
         } else if !store.hasLoadedConversationPage {
-          ProgressView().accessibilityLabel("Opening your conversation")
-        } else if store.messageDraft.isEmpty {
-          VStack(spacing: 12) {
+          ProgressView().accessibilityLabel(language.text(.iosChatOpening))
+        } else if store.messageDraft.isEmpty && store.references.isEmpty && store.chatMedia.isEmpty {
+          let name = store.selectedConversationAgentName
+          let savingOnly = store.savesPersonalChatWithoutReplies
+          VStack(spacing: 10) {
             ConversationAgentMark(agentID: store.selectedConversationAgentID, name: store.selectedConversationAgentName, kind: store.selectedConversationAgent?.kind, size: 48)
-            Text("Message \(store.selectedConversationAgentName)").font(.title3.weight(.semibold)).foregroundStyle(liveInk)
-            Text(store.conversationSendDisabledReason ?? (store.selectedConversationCanReply ? "Write a thought or ask a question."
-              : "Your messages are saved here. \(store.selectedConversationAgentName) can’t reply right now."))
-              .font(.subheadline).foregroundStyle(liveGreen).multilineTextAlignment(.center)
-          }.padding(24).allowsHitTesting(false)
+            Text(savingOnly ? name : language.text(.iosChatTo).replacingOccurrences(of: "{name}", with: name))
+              .font(.title3.weight(.semibold)).foregroundStyle(liveInk)
+            if store.conversationSendDisabledReason == nil {
+              let copy: InterfaceMessage = savingOnly ? .iosChatStorage : (store.selectedConversationCanReply ? .iosChatStart : .iosChatUnavailable)
+              Text(language.text(copy).replacingOccurrences(of: "{name}", with: name))
+                .font(.subheadline).foregroundStyle(liveReadingAnnotation)
+                .frame(maxWidth: 282).fixedSize(horizontal: false, vertical: true)
+            }
+            if savingOnly {
+              Button(language.text(.iosSetupReplies)) { store.requestedPersonalReplies = true }
+                .buttonStyle(.bordered).controlSize(.large).tint(liveGreen)
+                .accessibilityIdentifier("chat-setup-replies")
+            } else if store.config?.capabilities.phoneCodeV1 == true, !store.selectedConversationAgentIsMac,
+              !store.aiProcessingAllowed {
+              Button(language.text(.iosReviewProcessing)) { store.requestedProcessingPrivacy = true }
+                .buttonStyle(.bordered).controlSize(.large).tint(liveGreen)
+            }
+          }.multilineTextAlignment(.center).padding(24)
         }
       }
     }
@@ -1686,7 +2345,7 @@ struct LiveConversation: View {
       tracker.active = active
       if active { settleViewport(proxy) }
       if !active {
-        store.selectingMessages = false; selectedMessages = []
+        if store.selectingMessages { store.selectingMessages = false; selectedMessages = [] }
         cancelSettlement()
         tracker.policy.userPhase(scrolling: false)
         following = tracker.policy.mayFollow
@@ -1723,17 +2382,17 @@ struct LiveConversation: View {
       if new > old, tracker.active { resumeFollowing(proxy) }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      if showsLatest && !rows.isEmpty && !selecting {
+      if showsLatest && !displayRows.isEmpty && !selecting {
         HStack {
           Spacer()
           Button {
             resumeFollowing(proxy)
           } label: {
-            Label("Latest", systemImage: "arrow.down").font(.footnote.weight(.semibold))
+            Label(language.text(.iosRecLatest), systemImage: "arrow.down").font(.footnote.weight(.semibold))
               .padding(.horizontal, 14).padding(.vertical, 8)
               .background(Color(.secondarySystemBackground), in: Capsule()).overlay { Capsule().strokeBorder(liveGreen.opacity(0.12), lineWidth: 0.5) }
           }.buttonStyle(TormiePressStyle()).frame(minHeight: 44)
-            .accessibilityLabel("Return to latest").accessibilityIdentifier("chat-latest")
+            .accessibilityLabel(language.text(.iosLiveReturnLatest)).accessibilityIdentifier("chat-latest")
         }.padding(.horizontal, 16)
       }
     }
@@ -1762,13 +2421,13 @@ struct LiveConversation: View {
       NavigationStack {
         ScrollView {
           VStack(alignment: .leading, spacing: 16) {
-            Text("The earlier reply isn’t loaded here. This excerpt was saved with your message.")
+            Text(language.text(.iosLiveEarlierReplyMissing))
               .font(.footnote).foregroundStyle(.secondary)
             AssistantMarkdown(text: reply.quote)
           }.padding(20)
-        }.navigationTitle("Quoted reply").navigationBarTitleDisplayMode(.inline)
-          .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { quotedExcerpt = nil } } }
-      }.presentationDetents([.medium, .large])
+        }.navigationTitle(language.text(.iosLiveQuotedReply)).navigationBarTitleDisplayMode(.inline)
+          .toolbar { ToolbarItem(placement: .confirmationAction) { Button(language.text(.iosDone)) { quotedExcerpt = nil } } }
+      }.presentationDetents([.medium, .large]).presentationBackground(conversationCanvas)
     }
   }
   private func beginSelection(_ message: ServiceMessage?) {
@@ -1784,13 +2443,13 @@ struct LiveConversation: View {
   }
   private var selectionShelf: some View {
     HStack(spacing: 16) {
-      Button("Done") { store.selectingMessages = false; selectedMessages = [] }.frame(minHeight: 44)
-      Text("\(selectedMessages.count) selected").font(.footnote).foregroundStyle(.secondary)
+      Button(language.text(.iosDone)) { store.selectingMessages = false; selectedMessages = [] }.frame(minHeight: 44)
+      Text(language.text(.iosLiveSelectedCount).replacingOccurrences(of: "{count}", with: String(selectedMessages.count))).font(.footnote).foregroundStyle(.secondary)
       Spacer(minLength: 0)
       Button { UIPasteboard.general.string = selectedText } label: { Image(systemName: "doc.on.doc").frame(width: 44, height: 44) }
-        .accessibilityLabel("Copy selected message text").disabled(selectedMessages.isEmpty)
+        .accessibilityLabel(language.text(.iosLiveCopySelected)).disabled(selectedMessages.isEmpty)
       Button { beforeOriginalPresentation(); sharingMessages = .messages(rows.compactMap(\.message), selected: selectedMessages) } label: { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
-        .accessibilityLabel("Share selected messages as cards").disabled(selectedMessages.isEmpty)
+        .accessibilityLabel(language.text(.iosLiveShareSelected)).disabled(selectedMessages.isEmpty)
     }.padding(.horizontal, 16).background(.regularMaterial)
   }
   private func openQuote(_ reply: ChatReplyText, proxy: ScrollViewProxy) {
@@ -1818,7 +2477,7 @@ struct LiveConversation: View {
     settleViewport(proxy)
   }
   private func settleViewport(_ proxy: ScrollViewProxy) {
-    guard tracker.active, tracker.policy.mayFollow, !rows.isEmpty else { return }
+    guard tracker.active, tracker.policy.mayFollow else { return }
     cancelSettlement()
     let revision = tracker.interactionRevision
     tracker.settlement = Task { @MainActor in
@@ -1840,6 +2499,7 @@ private struct ReturnToLatestButton: View {
   let identifier: String
   let action: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.interfaceLanguage) private var language
   var body: some View {
     Group {
       if state.visible {
@@ -1847,7 +2507,7 @@ private struct ReturnToLatestButton: View {
           Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(liveGreen)
             .frame(width: 48, height: 48).contentShape(Circle())
             .glassEffect(.regular.interactive(), in: .circle)
-        }.buttonStyle(TormiePressStyle()).accessibilityLabel("Return to latest")
+        }.buttonStyle(TormiePressStyle()).accessibilityLabel(language.text(.iosLiveReturnLatest))
           .accessibilityIdentifier(identifier)
           .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8)))
       }
@@ -1858,6 +2518,7 @@ extension SourceReference: Identifiable { var id: String { contextKey } }
 
 /// A source stays a source: never render a selected original as a sent message.
 struct ReferencePreviewContent: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   let reference: SourceReference
   var draft = false
@@ -1869,8 +2530,8 @@ struct ReferencePreviewContent: View {
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text(noteUpdate ? "Note update · version \(reference.version)"
-        : draft ? "Reference · version \(reference.version) · not sent" : "From your record · version \(reference.version)")
+      let label: InterfaceMessage = noteUpdate ? .iosReferenceUpdate : draft ? .iosReferenceDraft : .iosReferenceSent
+      Text(language.text(label).replacingOccurrences(of: "{version}", with: String(reference.version)))
         .font(.caption.weight(.medium)).foregroundStyle(.secondary)
       if compact {
         HStack(alignment: .center, spacing: 12) {
@@ -1895,7 +2556,7 @@ struct ReferencePreviewContent: View {
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
   private var referenceWords: some View {
-    Text(reference.quote.isEmpty ? (assets.first?.filename ?? "Original attachment") : reference.quote)
+    Text(reference.quote.isEmpty ? (assets.first?.filename ?? language.text(.chatOriginalAttachment)) : reference.quote)
       .font(.footnote).lineSpacing(3).lineLimit(compact ? 2 : 3)
       .foregroundStyle(liveInk).frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -1906,26 +2567,24 @@ struct ChatMessageSurface<Content: View>: View {
   @ViewBuilder var content: () -> Content
   var body: some View {
     HStack(alignment: .bottom, spacing: 0) {
-      if fromUser { Spacer(minLength: 38) }
-      VStack(alignment: .leading, spacing: 10, content: content)
-        .padding(readingWidth ? 16 : 14)
+      if fromUser { Spacer(minLength: 48) }
+      VStack(alignment: .leading, spacing: 6, content: content)
+        .padding(.horizontal, 13).padding(.vertical, readingWidth ? 11 : 9)
         .frame(maxWidth: readingWidth ? 680 : nil, alignment: .leading)
         .foregroundStyle(liveInk)
-        .background(fromUser ? userMessageSurface : livePaper,
-          in: RoundedRectangle(cornerRadius: 20))
-        .overlay {
-          RoundedRectangle(cornerRadius: 20).strokeBorder(liveGreen.opacity(fromUser ? 0.1 : 0.12), lineWidth: 0.5)
-        }
-      if !fromUser { Spacer(minLength: readingWidth ? 0 : 22) }
+        .background(fromUser ? userMessageSurface : incomingMessageSurface,
+          in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+      if !fromUser { Spacer(minLength: readingWidth ? 12 : 44) }
     }.accessibilityElement(children: .contain)
   }
 }
 struct ChatReplyPreview: View {
+  @Environment(\.interfaceLanguage) private var language
   let quote: String
-  var caption = "Tormie · quoted reply"
+  var caption: String? = nil
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
-      Text(caption).font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
+      Text(caption ?? language.text(.iosLiveQuoteCaption)).font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
       Text(ChatMarkdown.previewText(quote)).font(.subheadline).foregroundStyle(liveInk.opacity(0.85)).lineLimit(3)
         .multilineTextAlignment(.leading)
     }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
@@ -1933,8 +2592,9 @@ struct ChatReplyPreview: View {
       .fixedSize(horizontal: false, vertical: true)
   }
 }
-private struct ChatSentText: View {
+struct ChatSentText: View {
   @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
+  @Environment(\.interfaceLanguage) private var language
   let text: String
   var onOpenQuote: ((ChatReplyText) -> Void)?
   var body: some View {
@@ -1942,14 +2602,14 @@ private struct ChatSentText: View {
     VStack(alignment: .leading, spacing: 12) {
       if let reply {
         if let onOpenQuote {
-          Button { onOpenQuote(reply) } label: { ChatReplyPreview(quote: reply.quote, caption: reply.author + " · quoted message").frame(minHeight: 44) }
-            .buttonStyle(.plain).accessibilityLabel("Open quoted message from " + reply.author + ". " + ChatMarkdown.previewText(reply.quote))
+          Button { onOpenQuote(reply) } label: { ChatReplyPreview(quote: reply.quote, caption: reply.author + " · " + language.text(.iosLiveQuotedMessage)).frame(minHeight: 44) }
+            .buttonStyle(.plain).accessibilityLabel(language.text(.iosLiveOpenQuotedFrom) + " " + reply.author + ". " + ChatMarkdown.previewText(reply.quote))
             .accessibilityIdentifier("quoted-reply-" + reply.messageID)
-        } else { ChatReplyPreview(quote: reply.quote, caption: reply.author + " · quoted message") }
+        } else { ChatReplyPreview(quote: reply.quote, caption: reply.author + " · " + language.text(.iosLiveQuotedMessage)) }
       }
       if !(reply?.body ?? text).isEmpty {
         Text(reply?.body ?? text).font(.body).lineSpacing(lineSpacing).textSelection(.enabled)
-          .accessibilityLabel("You: " + (reply?.body ?? text))
+          .accessibilityLabel(language.text(.iosResearchYou) + ": " + (reply?.body ?? text))
       }
     }
   }
@@ -1957,6 +2617,7 @@ private struct ChatSentText: View {
 private struct PendingChatStatus: View {
   @Bindable var store: WorkspaceStore
   let message: QueuedMessage
+  @Environment(\.interfaceLanguage) private var language
   @State private var showingIssue = false
   var body: some View {
     HStack {
@@ -1964,22 +2625,23 @@ private struct PendingChatStatus: View {
       if store.deliveryFailures[message.id] != nil {
         Button { showingIssue = true } label: {
           ReplyStateGlyph(state: .attention).frame(width: 44, height: 44)
-        }.buttonStyle(.plain).accessibilityLabel("Message needs attention")
+        }.buttonStyle(.plain).accessibilityLabel(language.text(.iosLiveMessageNeedsAttention))
       } else {
         ReplyStateGlyph(state: store.queuedMessageReplyState(message) ?? .queued)
-          .accessibilityLabel(store.deliveryStatus(message.id))
+          .accessibilityLabel(localizedDeliveryStatus(store.deliveryStatus(message.id), language))
       }
     }.accessibilityIdentifier("pending-chat-status-" + message.id.uuidString.lowercased())
-      .alert("Send message", isPresented: $showingIssue) {
-        Button("Retry sending") { Task { await store.retryMessage(message.id) } }
-        Button("Done", role: .cancel) {}
-      } message: { Text(store.deliveryFailures[message.id] ?? "The message is still saved here.") }
+      .alert(language.text(.iosSendMessage), isPresented: $showingIssue) {
+        Button(language.text(.iosLiveRetrySending)) { Task { await store.retryMessage(message.id) } }
+        Button(language.text(.iosDone), role: .cancel) {}
+      } message: { Text(store.deliveryFailures[message.id] ?? language.text(.iosLiveMessageSavedHere)) }
   }
 }
 
 struct LiveMessageBubble: View {
   @Bindable var store: WorkspaceStore
   let message: ServiceMessage
+  @Environment(\.interfaceLanguage) private var language
   let sourceZoom: Namespace.ID
   var onSource: (SourceReference) -> Void
   var onQuote: (() -> Void)? = nil
@@ -1987,74 +2649,124 @@ struct LiveMessageBubble: View {
   var onShowReply: ((String) -> Void)? = nil
   var onSelect: (() -> Void)? = nil
   var onReact: (() -> Void)? = nil
+  var discussionAnchor: SourceReference? = nil
   @State private var showReplyIssue = false
   private var fromUser: Bool { message.role == "user" }
   var body: some View {
-    ChatMessageSurface(fromUser: fromUser) {
-        if fromUser {
-          ChatSentText(text: message.replyTo.map {
-            ChatReplyText.quoting(id: $0.messageId, text: $0.quote, draft: message.text, author: $0.author ?? ($0.role == "user" ? "You" : "Agent"))
-          } ?? message.text, onOpenQuote: onOpenQuote)
-        } else {
-          Text(store.messageAuthor(message)).font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
-          AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
-            allowsTextSelection: false, onSource: onSource)
-        }
-        if fromUser, let state = store.sentReplyState(message) {
-          HStack {
-            Spacer(minLength: 0)
-            if state == .attention {
-              Button {
-                showReplyIssue = true
-              } label: {
-                ReplyStateGlyph(state: state).frame(width: 44, height: 44)
-              }.buttonStyle(.plain)
-            } else if state == .ready, let id = store.sentReplyResult(message), let onShowReply {
-              Button { onShowReply(id) } label: { ReplyStateGlyph(state: state).frame(width: 44, height: 44) }.buttonStyle(.plain)
-            } else if store.canStopSentReply(message) {
-              Button { showReplyIssue = true } label: { ReplyStateGlyph(state: state).frame(width: 44, height: 44) }
-                .buttonStyle(.plain).accessibilityLabel("Reply in progress")
-            } else {
-              ReplyStateGlyph(state: state).frame(minHeight: 19)
-            }
-          }.accessibilityIdentifier("sent-reply-status-" + message.id)
-        }
-        if fromUser, let sources = message.sources {
-          ForEach(sources) { ref in
-            if ref.purpose == "attachment" {
-              ChatAttachmentReference(store: store, source: ref, onOpen: { onSource(ref) })
-            } else {
-            Button { onSource(ref) } label: {
-              ReferencePreviewContent(store: store, reference: ref)
-                .padding(12).background(livePaper, in: RoundedRectangle(cornerRadius: 13))
-            }.buttonStyle(TormiePressStyle())
-              .matchedTransitionSource(id: "message:" + message.id + ":" + ref.contextKey, in: sourceZoom)
-              .accessibilityLabel("Open source, version \(ref.version). " + ref.quote)
-            }
-          }
-        }
-        ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
-    }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
+    VStack(alignment: .trailing, spacing: 0) {
+      ChatMessageSurface(fromUser: fromUser) { bubbleContent }
+      if fromUser, discussionAnchor == nil, let state = store.sentReplyState(message),
+        !store.waitingOnlyForNoteReview(store.sentReplyRun(message)),
+        state == .attention || (state == .working && !store.hasLiveReply(for: message)) {
+        replyStatus(state)
+      }
+    }.modifier(ChatMessageActions(message: message, reactionsAvailable: discussionAnchor == nil && store.config?.capabilities.messageReactions == true,
       onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.messageAuthor(message),
+      onShowReply: replyDestination, quickReaction: store.quickReaction(for: message),
       shareOwner: store.identity, shareEpoch: store.connectionOwnerEpoch,
       shareIsCurrent: { owner, epoch in store.identity == owner && store.connectionOwnerEpoch == epoch }))
-      .alert("Reply", isPresented: $showReplyIssue) {
+      .alert(replyIssueTitle, isPresented: $showReplyIssue) {
         if store.canStopSentReply(message) {
-          Button("Stop reply", role: .destructive) { Task { await store.changeSentReply(message, retry: false) } }
+          Button(language.text(.chatStopReply), role: .destructive) { Task { await store.changeSentReply(message, retry: false) } }
         }
         if store.canRetrySentReply(message) {
-          Button("Retry reply") { Task { await store.changeSentReply(message, retry: true) } }
+          Button(language.text(.chatRetryReply)) { Task { await store.changeSentReply(message, retry: true) } }
         }
         if let id = store.sentReplyRun(message), store.failedReplyMessage(id) != nil, store.sentReplyIssue(message) != nil {
-          Button("Open in composer") { store.editFailedReply(id) }
+          Button(language.text(.iosLiveOpenInComposer)) { store.editFailedReply(id) }
         }
-        Button("Done", role: .cancel) {}
-      } message: { Text(store.sentReplyIssue(message) ?? "Check this reply in the conversation.") }
+        Button(language.text(.iosDone), role: .cancel) {}
+      } message: { Text(store.sentReplyIssue(message) ?? language.text(.iosLiveCheckReplyIssue)) }
+  }
+  private var replyDestination: (() -> Void)? {
+    guard let id = store.sentReplyResult(message), let onShowReply else { return nil }
+    return { onShowReply(id) }
+  }
+  private var replyIssueTitle: String {
+    switch store.sentReplyRunStatus(message) {
+    case "cancelled": language.text(.iosLiveReplyCanceled)
+    case "awaiting_approval": language.text(.iosLiveReplyNeedsApproval)
+    case "failed": language.text(.notesWorkFailed)
+    case "pending", "running", "waiting_for_agent": language.text(.iosLiveReplyInProgress)
+    default: language.text(.chatReply)
+    }
+  }
+  @ViewBuilder private var bubbleContent: some View {
+    if fromUser {
+      ChatSentText(text: message.replyTo.map {
+        ChatReplyText.quoting(id: $0.messageId, text: $0.quote, draft: message.text, author: $0.author ?? ($0.role == "user" ? language.text(.iosResearchYou) : language.text(.autoFilter)))
+      } ?? message.text, onOpenQuote: onOpenQuote)
+    } else {
+      if store.messageAuthor(message) != "Tormie" {
+        Text(store.messageAuthor(message)).font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
+      }
+      AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
+        allowsTextSelection: false, onSource: onSource)
+      if message.answerView != nil {
+        AnswerView(message: message, onSource: onSource, draft: $store.messageDraft,
+          onReply: { await store.sendReplyOption($0) },
+          settled: store.hasLaterUserMessage(after: message)).id(message.id)
+      }
+      ForEach(message.scheduleCards ?? []) { card in
+        ChatScheduleButton(store:store,card:card)
+      }
+    }
+    if fromUser, let sources = message.sources {
+      ForEach(sources.filter { $0.citationKey != discussionAnchor?.citationKey }) { ref in
+        if ref.purpose == "attachment" {
+          ChatAttachmentReference(store: store, source: ref, onOpen: { onSource(ref) })
+        } else {
+        Button { onSource(ref) } label: {
+          ReferencePreviewContent(store: store, reference: ref)
+            .padding(12).background(livePaper, in: RoundedRectangle(cornerRadius: 13))
+        }.buttonStyle(TormiePressStyle())
+          .matchedTransitionSource(id: "message:" + message.id + ":" + ref.contextKey, in: sourceZoom)
+          .accessibilityLabel(language.text(.iosLiveOpenSourceVersion).replacingOccurrences(of: "{version}", with: String(ref.version)) + " " + ref.quote)
+        }
+      }
+    } else if !fromUser {
+      SourcePreviewButton(sources: message.replySourceList,
+        assets: { store.referenceAssets(for: $0) }, onOpen: onSource)
+    }
+    ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
+  }
+  @ViewBuilder private func replyStatus(_ state: ReplyIndicatorState) -> some View {
+    HStack {
+      Spacer(minLength: 0)
+      if state == .attention {
+        replyStatusButton(state) { showReplyIssue = true }
+      } else if store.canStopSentReply(message) {
+        replyStatusButton(state, label: language.text(.iosLiveReplyInProgress)) { showReplyIssue = true }
+      } else {
+        ReplyStateGlyph(state: state).frame(minHeight: 19)
+      }
+    }.accessibilityIdentifier("sent-reply-status-" + message.id)
+  }
+  private func replyStatusButton(_ state: ReplyIndicatorState, label: String? = nil,
+                                 action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      ReplyStateGlyph(state: state)
+        .frame(width: 44, height: 44, alignment: .trailing)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .modifier(OptionalAccessibilityLabel(label: label))
   }
 }
 
-private struct LiveAssistantBubble: View {
+/// Applies an accessibility label only when one is given, so the glyph keeps its own label otherwise.
+private struct OptionalAccessibilityLabel: ViewModifier {
+  let label: String?
+  @ViewBuilder func body(content: Content) -> some View {
+    if let label { content.accessibilityLabel(label) } else { content }
+  }
+}
+
+struct LiveAssistantBubble: View {
+  // A discussion has its own draft, activity and retry lifecycle.
+  var discussion: CardDiscussion? = nil
   @Bindable var store: WorkspaceStore
+  let isActive: Bool
   var message: ServiceMessage?
   let partialText: String?
   let failure: String?
@@ -2064,53 +2776,351 @@ private struct LiveAssistantBubble: View {
   var onSelect: (() -> Void)? = nil
   var onReact: (() -> Void)? = nil
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
+  @Environment(\.interfaceLanguage) private var language
   @State private var noteEditReview: NoteEditReviewPresentation?
+  @State private var stopTrigger: ServiceMessage?
   var body: some View {
     let text = message?.text ?? partialText ?? ""
     let readingWidth = text.prefix(241).count > 240 || text.contains(where: \.isNewline)
+    let reviewing = discussion == nil && store.waitingOnlyForNoteReview(runID)
+    if !reviewing || message != nil || !text.isEmpty || failure != nil {
+      assistantSurface(text: text, readingWidth: readingWidth, reviewing: reviewing)
+    }
+  }
+  @ViewBuilder private func assistantSurface(text: String, readingWidth: Bool, reviewing: Bool) -> some View {
     ChatMessageSurface(fromUser: false, readingWidth: readingWidth) {
-      Text(message.map(store.messageAuthor) ?? store.runAuthor(runID)).font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
-      // Keep this exact renderer path from the empty run through completion.
-      AssistantMarkdown(text: text, sources: message?.inlineCitationSources ?? [],
-        allowsTextSelection: false, fillsWidth: readingWidth, onSource: onSource)
+      let author = message.map(store.messageAuthor) ?? (discussion == nil ? store.runAuthor(runID) : "Tormie")
+      if author != "Tormie" || (discussion == nil && store.selectedConversationAgentID != "tormie") {
+        Text(author).font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
+      }
+      if !text.isEmpty {
+        AssistantMarkdown(text: text, sources: message?.inlineCitationSources ?? [],
+          allowsTextSelection: false, fillsWidth: readingWidth, onSource: onSource)
+      }
       if let message {
-        if store.canReviewNoteEdit(message) {
-          Button("Review note update", systemImage: "square.and.pencil") {
+        if message.answerView != nil {
+          if let discussion {
+            @Bindable var discussion = discussion
+            AnswerView(message: message, onSource: onSource, draft: $discussion.draft).id(message.id)
+          } else {
+            AnswerView(message: message, onSource: onSource, draft: $store.messageDraft,
+              onReply: { await store.sendReplyOption($0) },
+              settled: store.hasLaterUserMessage(after: message)).id(message.id)
+          }
+        }
+        ForEach(message.scheduleCards ?? []) { card in
+          ChatScheduleButton(store:store,card:card)
+        }
+        if discussion == nil, store.canReviewNoteEdit(message) {
+          Button(language.text(.notesReview), systemImage: "square.and.pencil") {
             guard let epoch = store.connectionOwnerEpoch else { return }
             beforeOriginalPresentation()
             noteEditReview = NoteEditReviewPresentation(message: message, epoch: epoch)
           }.font(.footnote).frame(minHeight: 44).accessibilityIdentifier("chat-review-note-update")
         }
+        SourcePreviewButton(sources: message.replySourceList,
+          assets: { store.referenceAssets(for: $0) }, onOpen: onSource)
         ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
+      } else if discussion != nil {
+        if text.isEmpty { ChatTypingDots(author: author, active: isActive) }
       } else {
         if let error = failure {
-          Text(error).font(.footnote).foregroundStyle(.red)
+          Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.red)
             .fixedSize(horizontal: false, vertical: true)
           if store.failedReplyMessage(runID) != nil {
-            Button("Edit message text") { store.editFailedReply(runID) }.font(.footnote).frame(minHeight: 44)
+            // The list's .buttonStyle(.plain) leaves this as a caption, so the tint carries it.
+            Button(language.text(.iosLiveEditMessageText)) { store.editFailedReply(runID) }
+              .font(.footnote.weight(.semibold)).foregroundStyle(liveGreen).frame(minHeight: 44)
           }
         } else {
-        HStack(spacing: 8) {
           if store.conversationToolRuns[runID]?.status == "awaiting_approval" {
-            ReplyStateGlyph(state: .attention).accessibilityLabel("Waiting for permission")
-          } else if store.conversationActiveRuns.contains(runID) {
-            ReplyStateGlyph(state: .working)
+            if !reviewing { Label(language.text(.iosLiveWaitingPermission), systemImage: "hand.raised").font(.footnote) }
+          } else if store.activeRuns.contains(runID) {
+            HStack(spacing: 8) {
+              if text.isEmpty { ChatTypingDots(author: author, active: isActive) }
+              if let trigger = store.stoppableReplyTrigger(runID) {
+                Button { stopTrigger = trigger } label: {
+                  Image(systemName: "stop.circle").font(.title3).foregroundStyle(liveGreen)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(language.text(.chatStopReply))
+              }
+            }
           } else {
-            Button {
-              Task { await store.refresh() }
-            } label: {
-              ReplyStateGlyph(state: .attention).frame(width: 44, height: 44)
-            }.accessibilityLabel("Check reply")
+            Button { Task { await store.refresh() } } label: {
+              Label(language.text(.iosLiveCheckReply), systemImage: "arrow.clockwise").font(.footnote).frame(minHeight: 44)
+            }
           }
-        }.frame(minHeight: 44)
         }
       }
     }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
       onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: message.map(store.messageAuthor) ?? store.runAuthor(runID),
+      quickReaction: message.flatMap { store.quickReaction(for: $0) },
       shareOwner: store.identity, shareEpoch: store.connectionOwnerEpoch,
       shareIsCurrent: { owner, epoch in store.identity == owner && store.connectionOwnerEpoch == epoch }))
+      .confirmationDialog(language.text(.iosLiveStopReplyConfirm), isPresented: Binding(
+        get: { stopTrigger != nil }, set: { if !$0 { stopTrigger = nil } }
+      ), presenting: stopTrigger) { trigger in
+        Button(language.text(.chatStopReply), role: .destructive) {
+          guard store.sentReplyRun(trigger) == runID else { return }
+          Task { await store.changeSentReply(trigger, retry: false) }
+        }
+      }
       .sheet(item: $noteEditReview) { review in
         LiveNoteEditReview(store: store, presentation: review)
       }
   }
+}
+
+// Animate just the small reply view. No display tick changes the conversation.
+private struct ChatTypingDots: View {
+  let author: String
+  let active: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.interfaceLanguage) private var language
+  var body: some View {
+    let label = author + " " + language.text(.iosLiveIsReplying)
+    Group {
+      if reduceMotion || scenePhase != .active || !active {
+        Text(label).font(.footnote).foregroundStyle(liveReadingAnnotation)
+      } else {
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
+          let phase = tick.date.timeIntervalSinceReferenceDate * 5.6
+          HStack(spacing: 4) {
+            ForEach(0..<3, id: \.self) { index in
+              let lift = max(0, sin(phase - Double(index) * 0.85))
+              Circle().fill(liveGreen).frame(width: 6, height: 6)
+                .opacity(0.42 + 0.58 * lift).offset(y: -3 * lift)
+            }
+          }.frame(height: 21)
+        }
+      }
+    }.accessibilityElement(children: .ignore).accessibilityLabel(label)
+      .accessibilityIdentifier("chat-replying")
+  }
+}
+
+private struct PersonalReplySetup: View {
+  let store: WorkspaceStore
+  let reviewPermissions: () -> Void
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dismiss) private var dismiss
+  @State private var checking = false
+  @State private var issue: InterfaceMessage?
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 18) {
+          Label(language.text(.iosMacSetup), systemImage: "macbook")
+          Text("node scripts/self-host.mjs ai")
+            .font(.callout.monospaced()).textSelection(.enabled)
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
+          Label(language.text(.iosKeyHint), systemImage: "key")
+          if let issue { Text(language.text(issue)).font(.footnote).foregroundStyle(.secondary) }
+        }.font(.subheadline).labelStyle(.titleAndIcon).padding(22)
+      }
+      .safeAreaInset(edge: .bottom) {
+        Button {
+          guard !checking else { return }
+          checking = true
+          issue = nil
+          Task {
+            defer { checking = false }
+            do {
+              guard try await store.checkPersonalReplies() else { issue = .iosNoProvider; return }
+              if store.aiProcessingAllowed { dismiss() } else { reviewPermissions() }
+            } catch is CancellationError { return }
+            catch { issue = .iosSetupOffline }
+          }
+        } label: {
+          Group {
+            if checking { ProgressView() }
+            else { Text(language.text(.iosCheckReplies)).inverseFilledLabel() }
+          }.frame(maxWidth: .infinity, minHeight: 32)
+        }.buttonStyle(.borderedProminent).tint(liveGreen).disabled(checking)
+          .padding(.horizontal, 22).padding(.bottom, 12).accessibilityIdentifier("chat-check-replies")
+      }
+      .navigationTitle(language.text(.iosSetupReplies)).navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(language.text(.iosNoteClose), systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+        }
+      }
+    }
+  }
+}
+
+
+extension InterfaceLanguage {
+ func workspaceMessageText(_ message:String)->String {
+  switch message {
+  case "Saved and synced.": return text(.iosSystemNoticeSynced)
+  case "Saved on this device. Waiting to sync.": return text(.iosSystemNoticeWaiting)
+  case "This device could not save the record. Keep your draft and try again.": return text(.iosErrStorage)
+  case "The service returned an unreadable response. Try again.": return text(.iosErrResponse)
+  case "Enter an HTTPS service address, or a local development address.": return text(.iosErrServer)
+  case "Your session expired. Sign in again; your pending records remain on this device.": return text(.iosErrSession)
+  case "This sign-in provider is not configured on the service yet.": return text(.iosErrProvider)
+  case "Sync stopped because the service did not advance its cursor. Your saved records remain here; try again.": return text(.iosErrSyncCursor)
+  case "A preview couldn’t be prepared. You can still send the unchanged original.": return text(.iosStorePreviewUnavailable)
+  case "A record can have at most 200 tags.": return text(.iosStoreTagLimit)
+  case "AI could not finish. Your original and message are retained.": return text(.iosStoreAiUnfinished)
+  case "Add text before saving a version without attachments.": return text(.iosStoreAddTextBeforeVersion)
+  case "Add text or finish transcription before requesting an insight.": return text(.iosStoreInsightNeedsText)
+  case "Allow AI processing in Settings before retrying.": return text(.iosStoreAllowAiBeforeRetry)
+  case "Allow AI processing in Settings to ask Tormie.": return text(.iosStoreAllowAiToAsk)
+  case "Allow AI processing to ask Tormie about your notes.": return text(.iosStoreAllowAiForNotes)
+  case "Allow AI processing to resume this reply.": return text(.iosStoreAllowAiToResume)
+  case "Allow AI processing to send this question.": return text(.iosStoreAllowAiToSend)
+  case "Ask AI is unavailable on this service.": return text(.iosStoreAskAiUnavailable)
+  case "Ask AI is unavailable on this service. Your question stays on this device.": return text(.iosStoreAskAiUnavailableKept)
+  case "Attach up to four originals in one message.": return text(.iosStoreAttachFour)
+  case "Audio saved. Its shared transcription request is waiting for the service.": return text(.iosStoreAudioSharedWaiting)
+  case "Audio saved. Its shared transcription service is temporarily unavailable.": return text(.iosStoreAudioSharedUnavailable)
+  case "Audio saved. Its text is still being prepared.": return text(.iosStoreAudioTextPreparing)
+  case "Audio saved. Its transcription request is waiting for the service.": return text(.iosStoreAudioWaiting)
+  case "Audio saved. Review transcription permission before trying again.": return text(.iosStoreAudioCheckPermission)
+  case "Audio saved. Your requested AI feedback is still waiting to sync.": return text(.iosStoreAudioFeedbackWaiting)
+  case "Cannot reach the service. Saved items remain on this device. Try again when connected.": return text(.iosStoreOffline)
+  case "Changes saved on this device. Waiting to sync.": return text(.iosStoreSavedWaiting)
+  case "Check your email to confirm your account, then sign in.": return text(.iosStoreConfirmEmail)
+  case "Choose Tormie in Main to send this note update.": return text(.iosStoreChooseTormieMain)
+  case "Connect to a service that supports this shared conversation. Your draft stays here.": return text(.iosStoreSharedNeedsService)
+  case "Connect to open this conversation before sending.": return text(.iosStoreConnectBeforeSend)
+  case "Corrected text saved; previous versions retained.": return text(.iosStoreCorrectedSaved)
+  case "Couldn’t load earlier messages.": return text(.iosStoreLoadEarlierFailed)
+  case "Couldn’t load this discussion. Try refreshing.": return text(.iosStoreLoadDiscussionFailed)
+  case "Couldn’t queue the original. It remains in this account’s saved recordings; try again.": return text(.iosStoreQueueFailed)
+  case "Couldn’t save the discussion draft on this device.": return text(.iosStoreDraftSaveFailed)
+  case "Couldn’t save the message on this device. Try again.": return text(.iosStoreMessageSaveFailed)
+  case "Decision not confirmed. Refresh to check its current state. Retrying reuses this decision.": return text(.iosStoreDecisionUnconfirmed)
+  case "Enter a question under 256 KB.": return text(.iosStoreQuestionTooLong)
+  case "Enter a request for how to update this note.": return text(.iosStoreEnterNoteRequest)
+  case "Enter message text without a reply quote.": return text(.iosStoreMessageWithoutQuote)
+  case "Finish or clear the current message draft before starting a note update.": return text(.iosStoreClearDraftFirst)
+  case "Keep the written note as the only reference for this update.": return text(.iosStoreNoteOnlyReference)
+  case "Local data couldn’t be opened. Your drafts and pending changes were left in place.": return text(.iosStoreLocalDataOpenFailed)
+  case "Mac conversations support text and quoted notes. Remove attachments to send.": return text(.iosStoreMacNoAttachments)
+  case "Mac conversations support text and quoted notes. Review this unsent message.": return text(.iosStoreMacReviewMessage)
+  case "New version saved; previous versions retained.": return text(.iosStoreVersionSaved)
+  case "Note updates are unavailable on this service. Your draft stays on this device.": return text(.iosStoreNoteUpdatesUnavailable)
+  case "Notes research is unavailable on this service.": return text(.iosStoreNotesResearchUnavailable)
+  case "Open the current written note before sending.": return text(.iosStoreOpenNoteFirst)
+  case "Open the current written note with Tormie in Main to draft an update.": return text(.iosStoreOpenNoteToUpdate)
+  case "Open the main Tormie conversation on a service that can send only this message.": return text(.iosStoreOpenMainConversation)
+  case "Open this Agent’s conversation before sending.": return text(.iosStoreOpenAgentConversation)
+  case "Password saved for this account.": return text(.iosStorePasswordSaved)
+  case "Pending items remain on this device. Sync retries while Tormie is open.": return text(.iosStorePendingRemain)
+  case "Reactions aren’t available right now.": return text(.iosStoreReactionsUnavailable)
+  case "Record synced. AI feedback did not start. You can request it later.": return text(.iosStoreRecordSyncedNoFeedback)
+  case "Record text must be at most 1 MiB.": return text(.iosStoreRecordTooLong)
+  case "Recording synced. AI feedback did not start; you can request it later.": return text(.iosStoreRecordingSyncedNoFeedback)
+  case "Refresh Agents before sending to this conversation.": return text(.iosStoreRefreshAgents)
+  case "Remove an attachment before adding more to this record.": return text(.iosStoreRemoveAttachmentFirst)
+  case "Remove the current attachment before adding a different kind of original.": return text(.iosStoreRemoveCurrentAttachment)
+  case "Remove the current quote before reopening this message.": return text(.iosStoreRemoveQuoteFirst)
+  case "Reopen this conversation.": return text(.iosStoreReopenConversation)
+  case "Review the current note version before sending.": return text(.iosStoreReviewCurrentNote)
+  case "Review the note update before sending.": return text(.iosStoreReviewNoteUpdate)
+  case "Saved on this device. Waiting to sync.": return text(.iosStoreSavedHereWaiting)
+  case "Send without Notes is unavailable. Your message is saved as a draft.": return text(.iosStoreSendWithoutNotesUnavailable)
+  case "Shared conversation delivery is unavailable. This message stays on this device.": return text(.iosStoreSharedDeliveryUnavailable)
+  case "Signed out on this device. The service could not confirm session revocation.": return text(.iosStoreSignedOutUnconfirmed)
+  case "Some data from a deleted account still needs to be removed from this device.": return text(.iosStoreDeletedAccountCleanup)
+  case "That original is already attached.": return text(.iosStoreOriginalAttached)
+  case "That photo is already attached.": return text(.iosStorePhotoAttached)
+  case "The Agent couldn’t finish this reply.": return text(.iosStoreAgentReplyFailed)
+  case "The account changed. Reopen this conversation.": return text(.iosStoreAccountChanged)
+  case "The attachment couldn’t be removed. Try again.": return text(.iosStoreAttachmentRemoveFailed)
+  case "The conversation link couldn’t be checked. Try again when connected.": return text(.iosStoreLinkCheckFailed)
+  case "The corrected transcript couldn’t be prepared. Its original and draft remain here.": return text(.iosStoreCorrectedTranscriptFailed)
+  case "The current written original is unavailable.": return text(.iosStoreWrittenOriginalUnavailable)
+  case "The discussion changed. Review your message before sending.": return text(.iosStoreDiscussionChanged)
+  case "The message is saved here. Delivery will retry when storage is available.": return text(.iosStoreMessageKeptRetry)
+  case "The note changed. Review the current version in Unsent captures.": return text(.iosStoreNoteChangedUnsent)
+  case "The original changed while text was being prepared. Review your unsent message before sending.": return text(.iosStoreOriginalChangedPreparing)
+  case "The original changed. Review it before transcribing again.": return text(.iosStoreOriginalChangedRetranscribe)
+  case "The original couldn’t be transcribed. Review your unsent message before sending.": return text(.iosStoreOriginalTranscribeFailed)
+  case "The original is saved here. Delivery will retry when storage is available.": return text(.iosStoreOriginalKeptRetry)
+  case "The record changed before Tormie could reply.": return text(.iosStoreRecordChangedBeforeReply)
+  case "The record changed before your requested AI feedback. Review it and ask again when ready.": return text(.iosStoreRecordChangedFeedback)
+  case "The recording is saved here. Try syncing again to finish transcription.": return text(.iosStoreRecordingSyncRetry)
+  case "The recording is saved. Transcription didn’t finish; try again.": return text(.iosStoreRecordingTranscribeRetry)
+  case "The recording is still here. Transcription didn’t finish; retry only when you choose.": return text(.iosStoreRecordingRetryOptional)
+  case "The reply is taking longer than expected. Refresh to check it again.": return text(.iosStoreReplySlow)
+  case "This Mac message is too long. Split it into smaller messages.": return text(.iosStoreMacMessageTooLong)
+  case "This conversation is open, but its selection couldn’t be kept on this device.": return text(.iosStoreSelectionNotKept)
+  case "This conversation isn’t available in the current workspace.": return text(.iosStoreConversationUnavailable)
+  case "This draft can’t be sent without notes. It’s still saved on this device.": return text(.iosStoreDraftNeedsNotes)
+  case "This draft couldn’t be kept on this device. Keep it open and try again.": return text(.iosStoreDraftNotKept)
+  case "This message couldn’t be prepared. The restricted draft is still here.": return text(.iosStoreMessagePrepareFailed)
+  case "This note already has a newer local edit. Reopen it before editing.": return text(.iosStoreNoteNewerEdit)
+  case "This note changed on another device. Compare the latest version before syncing your edits.": return text(.iosStoreNoteChangedCompare)
+  case "This note changed on another device. Open Trash to review its current state.": return text(.iosStoreNoteChangedTrash)
+  case "This note changed on another device. Reopen it before deleting.": return text(.iosStoreNoteChangedReopen)
+  case "This note changed while you were editing. Compare the latest version before saving.": return text(.iosStoreNoteChangedEditing)
+  case "This note exceeds the sync request size limit.": return text(.iosStoreNoteTooLarge)
+  case "This note is no longer waiting to sync. Reopen it before editing.": return text(.iosStoreNoteNotPending)
+  case "This note is saved here. Try syncing again when the service is available.": return text(.iosStoreNoteSyncRetry)
+  case "This note’s sync status changed. Reopen it before saving.": return text(.iosStoreNoteSyncChanged)
+  case "This original couldn’t be saved on this device. Try again.": return text(.iosStoreOriginalNotSaved)
+  case "This original is already being sent. Keep its saved version intact.": return text(.iosStoreOriginalSending)
+  case "This quoted note is too long for a Mac conversation. Choose a shorter excerpt.": return text(.iosStoreQuoteTooLong)
+  case "This reply couldn’t be opened. You can browse the conversation.": return text(.iosStoreReplyOpenFailed)
+  case "This server doesn’t have Insight available.": return text(.iosStoreInsightUnavailable)
+  case "This service hasn’t confirmed shared conversations. Your current conversation and draft stay here.": return text(.iosStoreSharedUnconfirmed)
+  case "This sign-in belongs to a different account. Your current account was kept.": return text(.iosStoreSignInOtherAccount)
+  case "Too much quoted text for one Mac message. Choose fewer excerpts.": return text(.iosStoreTooManyQuotes)
+  case "Tormie couldn’t finish this reply.": return text(.iosStoreTormieReplyFailed)
+  case "Undo couldn’t be saved. The original is still waiting to send.": return text(.iosStoreUndoFailedOriginal)
+  case "Undo couldn’t be saved. Your message is still waiting to send.": return text(.iosStoreUndoFailedMessage)
+  case "Use at most twenty note references and attachments.": return text(.iosStoreMaxReferences)
+  case "Video saved and synced.": return text(.iosStoreVideoSynced)
+  case "Wait for the conversation to sync, then try again.": return text(.iosStoreWaitConversationSync)
+  case "Wait for the current reply before sending another message.": return text(.iosStoreWaitCurrentReply)
+  case "Your account was deleted. Some data on this device couldn’t be removed.": return text(.iosStoreAccountDeletedCleanup)
+  case "Your changes couldn’t be saved. Keep this draft open and try again.": return text(.iosStoreChangesNotSaved)
+  case "Your draft couldn’t be reopened. Local originals remain on this device.": return text(.iosStoreDraftReopenFailed)
+  case "Your latest draft edit couldn’t be saved. Keep it open and try again.": return text(.iosStoreDraftEditNotSaved)
+  case "Your latest writing couldn’t be saved on this device.": return text(.iosStoreWritingNotSaved)
+  case "Your latest writing couldn’t be saved on this device. Keep the editor open and try again.": return text(.iosStoreWritingNotSavedRetry)
+  case "Your message draft couldn’t be saved. Keep it open and try again.": return text(.iosStoreMessageDraftNotSaved)
+  case "That photo couldn’t be opened. Your other draft items remain here.": return text(.iosStorePhotoOpenFailed)
+  case "Your location wasn’t available. You can keep writing and try again.": return text(.iosLocUnavailable)
+  case "Location access is off. Enable it in Settings to add a place.": return text(.iosLocAccessOff)
+  case "Location is unavailable on this device.": return text(.iosLocDeviceUnavailable)
+  case "A fresh location wasn’t available. Please try again.": return text(.iosLocNotFresh)
+  case "Couldn’t find a place name. Tap location to try again.": return text(.iosLocPlaceNotFound)
+  case "Your location couldn’t be read. Your writing is still here; try again when you’re ready.": return text(.iosLocReadFailed)
+  case "Watch connection could not be refreshed. Existing recordings are kept.": return text(.iosWatchRefreshFailed)
+  case "Watch access could not be closed. Open Tormie again to retry.": return text(.iosWatchCloseFailed)
+  case "The Watch connection is waiting. Recording originals are kept.": return text(.iosWatchConnectionWaiting)
+  case "Some older Watch originals need recovery. Other recordings can still sync.": return text(.iosWatchRecoveryNeeded)
+  case "Watch originals are kept. Sync will retry when Tormie reconnects.": return text(.iosWatchKept)
+  case "The guide couldn’t be reached. Try again to continue.": return text(.iosGuideUnreachable)
+  case "The guide wasn’t updated. Your saved originals are safe. Try again.": return text(.iosGuideNotUpdated)
+  case "Choose an original smaller than 30 MB.": return text(.iosMediaTooLarge)
+  case "This draft belongs to another account.": return text(.iosMediaWrongOwner)
+  case "The local original is unavailable. Your other draft items remain here.": return text(.iosMediaMissing)
+  case "This file cannot be attached.": return text(.iosMediaUnsupported)
+  case "This recording belongs to another account or service.": return text(.iosAudioDraftWrongOwner)
+  case "A recording recovery entry could not be read. Its audio has not been removed.": return text(.iosAudioDraftReadFailed)
+  case "This recording already has a pending save. Retry that saved version.": return text(.iosAudioDraftPending)
+  case "The original recording is unavailable on this device.": return text(.iosAudioDraftMissing)
+  case "Open the app to continue signing in.": return text(.iosAuthOpenApp)
+  case "Sign-in could not open. Please try again.": return text(.iosAuthOpenFailed)
+  case "The service could not complete this request. Try again.": return text(.iosNetRequestFailed)
+  case "This Skill already has a different pinned version. Adjust its version explicitly in Agent access.": return text(.iosSetupPinnedVersionChanged)
+  case "Suggested tools or Skills changed or could not be verified. Ask for a fresh setup or choose them manually.": return text(.iosSetupSuggestionChanged)
+  default:
+   let secure="Secure sign-in storage is unavailable (",secureEnd="). Your session has not been saved."
+   if message.hasPrefix(secure),message.hasSuffix(secureEnd){
+    let status=String(message.dropFirst(secure.count).dropLast(secureEnd.count))
+    return text(.iosErrSecureStorage).replacingOccurrences(of:"{status}",with:status)
+   }
+   return message
+  }
+ }
 }

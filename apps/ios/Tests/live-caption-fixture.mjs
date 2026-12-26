@@ -13,15 +13,16 @@ class SyntheticProvider extends EventEmitter {
   constructor() { super(); queueMicrotask(() => { this.readyState = 1; this.emit('open'); }); }
   send(bytes) {
     if ((bytes[1] >> 4) !== 2) return;
-    const payload = Buffer.from(JSON.stringify({ result: { text: '明天 review the pull request。' } }));
+    const final = (bytes[1] & 2) !== 0;
+    const payload = Buffer.from(JSON.stringify({ result: { text: final ? '明天 review the final PR。' : '明天 review the pull request。' } }));
     const sequence = Buffer.alloc(4); sequence.writeInt32BE(1);
     const size = Buffer.alloc(4); size.writeUInt32BE(payload.length);
-    queueMicrotask(() => this.emit('message', Buffer.concat([Buffer.from([0x11, 0x91, 0x10, 0]), sequence, size, payload])));
+    queueMicrotask(() => this.emit('message', Buffer.concat([Buffer.from([0x11, final ? 0x93 : 0x91, 0x10, 0]), sequence, size, payload])));
   }
   terminate() { this.readyState = 3; this.emit('close'); }
 }
 const directory = await mkdtemp(join(tmpdir(), 'synthetic-native-live-'));
-const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory, VOICE_ASR_PROVIDER: 'doubao', DOUBAO_ASR_APP_ID: 'synthetic', DOUBAO_ASR_ACCESS_TOKEN: 'synthetic', DOUBAO_ASR_STREAMING_RESOURCE_ID: 'volc.bigasr.sauc.duration' }), voiceProvider: SyntheticProvider });
+const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory, VOICE_ASR_PROVIDER: 'doubao', DOUBAO_ASR_APP_ID: 'synthetic', DOUBAO_ASR_ACCESS_TOKEN: 'synthetic', DOUBAO_ASR_STREAMING_RESOURCE_ID: 'volc.seedasr.sauc.duration' }), voiceProvider: SyntheticProvider });
 const server = createPreviewServer({ application: app });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const user = app.store.createUser('synthetic-native-live@example.invalid', 'synthetic-password');

@@ -66,7 +66,7 @@
 .record:hover { border-color: #dce1d8; box-shadow: none; }
 .record-top { font-size: 12px; color: #6a6f65; }
 .record-actions .icon-button, .record-actions .icon-button:first-child { width: 28px; height: 28px; color: #62695d; opacity: 1; }
-.read-note, .pending-edit { font-size: 12px; }
+.pending-edit { font-size: 12px; }
 .note-save-state { font-size: 12px; }
 .record-work { border-top: 1px solid #e2e7de; margin-top: 17px; }
 .record-work-item { padding: 12px 0 0; }
@@ -267,7 +267,7 @@
 .capture { border:0; border-radius:17px; padding:21px 24px 16px; box-shadow:0 2px 12px #25321c06,0 1px 2px #25321c04; }
 .capture:hover { border-color:transparent; }
 .capture:focus-within { border-color:transparent; box-shadow:0 0 0 2px #92a48155,0 4px 18px #25321c06; }
-.capture-footer select { appearance:none; -webkit-appearance:none; border:0; border-radius:8px; min-height:34px; line-height:1.3; background-color:#f0f3eb; background-image:linear-gradient(45deg,transparent 50%,#68765d 50%),linear-gradient(135deg,#68765d 50%,transparent 50%); background-position:calc(100% - 14px) 50%,calc(100% - 10px) 50%; background-size:4px 4px; background-repeat:no-repeat; padding:8px 29px 8px 10px; }
+.capture-footer select { border:0; border-radius:8px; min-height:34px; line-height:1.3; background-color:#f0f3eb; padding:8px 10px; }
 .capture-save.mention-save { border-radius:9px; }
 .capture-save:disabled { background:#edf0e7; color:#748069; opacity:1; }
 .capture-dock .feed-status { padding:12px 2px; min-height:44px; font-size:11px; color:#66735c; }

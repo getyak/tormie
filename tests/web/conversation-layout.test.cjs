@@ -17,7 +17,7 @@ async function macHost(directory,serviceOrigin){
  await chmod(vault,0o700);
  const child=spawn(process.execPath,[join(base,'server.mjs')],{env:{
   PATH:[dirname(process.execPath),'/usr/bin','/bin'].join(delimiter),TMPDIR:directory,PORT:'0',
-  TORMIE_START_DEMO:'0',TORMIE_PROTO_DATA:join(directory,'mac-workspace'),TORMIE_SERVICE_URL:serviceOrigin,
+  TORMIE_PROTO_DATA:join(directory,'mac-workspace'),TORMIE_SERVICE_URL:serviceOrigin,
   TORMIE_KEYCHAIN_HELPER:vault,TORMIE_FIXTURE_VAULT:join(directory,'mac-session.json'),
   NVM_DIR:join(directory,'empty-nvm'),TORMIE_PI_BIN:join(directory,'unused-pi'),
   TORMIE_CODEX_BIN:join(directory,'unused-codex'),TORMIE_CLAUDE_BIN:join(directory,'unused-claude'),
@@ -43,7 +43,14 @@ async function macHost(directory,serviceOrigin){
  finally{clearTimeout(startup);lines.close();child.stdout.resume();}
 }
 
-async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,mac=false,needCapture=true}={}){
+// Manual questions use Discuss. The sparkle initiates its own turn.
+async function composeOnCard(page,id){
+ await page.locator('[data-record="'+id+'"]').hover();
+ await page.locator('[data-desktop-menu="'+id+'"]').click();
+ await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
+}
+
+async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,mac=false,needCapture=true,beforeNavigation}={}){
  const [{createApplication},{configuration},{createPreviewServer,closePreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
  const directory=await mkdtemp(join(tmpdir(),'conversation-layout-'));
  const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'});
@@ -71,6 +78,7 @@ async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,ma
   await route.fulfill({response,json:config});
  });
  const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(e.message));
+ await beforeNavigation?.({page,app,user,serviceOrigin});
  await page.goto(origin);
  if(mac){
   await page.locator('#auth-email').fill(user.email);
@@ -80,19 +88,686 @@ async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,ma
  }
  const capture=page.getByRole('textbox',{name:'New record',exact:true});
  if(needCapture){
+  await page.locator('[data-capture-rest]').click();
   await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic page: '+await page.locator('body').innerText());});
   await capture.waitFor();
  }
- return {page,context,app,user,capture,origin};
+ return {page,context,app,user,capture,origin,serviceOrigin};
 }
-async function openAgent(page){
+async function openAgent(page,heading='With Tormie'){
  await page.locator('#sidebar-nav-conversation').click();
- await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();
+ await page.getByRole('heading',{name:heading,exact:true}).waitFor();
  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
 }
+test('Cambodia search answers in its own topic while the main and note drafts stay private',async t=>{
+ const prompts=[];
+ let note;
+ const provider=async(_url,{body})=>{
+  prompts.push(JSON.parse(body).messages);
+  const answer=prompts.length===1?'合成示例中，金边只出现在计划里。':'笔记没有确认出行。';
+  return Response.json({choices:[{message:{content:answer+' [原文](#tormie-source/'+note.id+'/1/original_text)'}}]});
+ };
+ const {app,page,user,capture}=await fixture(t,chromium,{provider});
+ note=app.store.createRecord(user.id,{text:'合成示例：柬埔寨旅行计划，想在金边住两天。'},randomUUID());
+ const main=app.store.primaryConversation(user.id);
+ app.store.insertMessage(user.id,{conversation_id:main.id,text:'Synthetic private main turn'},'user');
+ await capture.fill('Synthetic unsaved note');
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ await page.locator('[data-writing-ai]').click();
+ await page.getByText('Synthetic private main turn',{exact:true}).waitFor();
+ await input.fill('Synthetic unsent main draft');
+ await input.press('Escape');
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ await search.fill('柬埔寨');await search.press('Enter');
+ await page.locator('[data-ask-options]').click();
+ await page.locator('[data-ask-matches]').click();
+ const pane=page.getByRole('dialog',{name:'Ask AI',exact:true});
+ await pane.locator('a.card-citation').first().waitFor();
+ assert.match(await pane.innerText(),/梳理.*柬埔寨.*原文/);
+ assert.equal(await input.inputValue(),'');
+ assert.equal(await pane.getByText('Synthetic private main turn',{exact:true}).count(),0);
+ assert.equal(await pane.locator('a.card-citation').first().evaluate(link=>link.getClientRects().length),1);
+ await input.fill('我确定去过吗？');
+ await pane.getByRole('button',{name:'Send',exact:true}).click();
+ await pane.getByText(/笔记没有确认出行/).first().waitFor();
+ assert.equal(prompts.length,2);
+ assert.ok(prompts.every(prompt=>JSON.stringify(prompt).includes(note.text)));
+ assert.doesNotMatch(JSON.stringify(prompts),/Synthetic private main|Synthetic unsent|Synthetic unsaved/);
+ assert.ok(prompts[1].some(message=>message.role==='assistant'&&message.content.includes('金边')));
+ if(process.env.TORMIE_SEARCH_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_SEARCH_SCREENSHOTS,'cambodia.png')});
+ await page.locator('#sidebar-nav-conversation').click();
+ await page.getByText('Synthetic private main turn',{exact:true}).waitFor();
+ assert.equal(await input.inputValue(),'Synthetic unsent main draft');
+ assert.equal(app.store.listMessages(user.id,{conversation_id:main.id}).messages.length,1);
+});
+
+test('Mac waits for native search ownership before painting a fallback Search field',async t=>{
+ // Let each document finish the Notes and account reads before navigating WebKit away.
+ const startupReads=page=>Promise.all(['**/api/shared/onboarding','**/api/local-calendar?*']
+  .map(async path=>(await page.waitForResponse(path)).finished()));
+ const startup=Promise.withResolvers();
+ const {page,origin}=await fixture(t,webkit,{mac:true,needCapture:false,beforeNavigation:({page})=>{
+  startupReads(page).then(startup.resolve,startup.reject);
+ }});
+ await startup.promise;
+ await page.addInitScript(()=>{
+  const reply=result=>dispatchEvent(new CustomEvent('tormie-native-result',{detail:result}));
+  window.webkit={messageHandlers:{tormie:{postMessage(message){
+   if(message.kind==='workspaceToolbar'&&message.enabled){
+    window.finishToolbar=ok=>reply({id:message.id,ok,noteActions:ok});
+   }else queueMicrotask(()=>reply({id:message.id,ok:true}));
+  }}}};
+  window.searchFrames=[];
+  const sample=()=>{
+   const field=document.querySelector('.desktop-notes-search');
+   if(field&&field.getClientRects().length)window.searchFrames.push(getComputedStyle(field).clipPath);
+   if(!document.documentElement.hasAttribute('data-native-workspace-toolbar'))requestAnimationFrame(sample);
+  };
+  requestAnimationFrame(sample);
+ });
+ const field=page.locator('.desktop-notes-search');
+ const search=field.locator('input');
+ for(const available of [false,true]){
+  const initialRead=startupReads(page);
+  await page.goto(origin+'/?native=1');
+  await page.waitForFunction(()=>!!window.finishToolbar);
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  await initialRead;
+  const frames=await page.evaluate(()=>window.searchFrames);
+  t.diagnostic('Idle search shown during toolbar setup in '+frames.filter(frame=>frame==='none').length+' of '+frames.length+' sampled frames');
+  assert.ok(frames.length>0&&!frames.includes('none'));
+  await page.evaluate(ok=>window.finishToolbar(ok),available);
+  if(available){
+   await page.locator('html[data-native-note-actions]').waitFor();
+   assert.notEqual(await field.evaluate(el=>getComputedStyle(el).clipPath),'none');
+   await page.evaluate(()=>dispatchEvent(new Event('tormie-open-notes-search')));
+   await page.waitForFunction(()=>document.activeElement?.matches('.desktop-notes-search input'));
+   const results=page.waitForResponse(r=>r.url().includes('/api/shared/records?')&&new URL(r.url()).searchParams.get('q')==='Synthetic');
+   await search.fill('Synthetic');
+   const response=await results;
+   assert.ok(response.ok());
+   await response.finished();
+   assert.equal(await field.evaluate(el=>getComputedStyle(el).clipPath),'none');
+  }else{
+   await page.waitForFunction(()=>getComputedStyle(document.querySelector('.desktop-notes-search')).clipPath==='none');
+   await search.click();
+   assert.equal(await search.evaluate(el=>el===document.activeElement),true);
+  }
+ }
+});
+
+test('Mac Chat, Ask Tormie and note discussion share one responder header and predictable menu',async t=>{
+ const {page}=await fixture(t,webkit,{mac:true,needCapture:false});
+ const cardID=await page.locator('#saved-notes [data-record]').first().getAttribute('data-record');
+ const toggle=page.locator('[data-writing-ai]');
+ const main='Synthetic main draft';
+ let sizes;
+ for(const mode of ['ask','note','page']){
+  if(mode==='page')await openAgent(page,'Chat');
+  else if(mode==='note')await composeOnCard(page,cardID);
+  else await toggle.click();
+  const chat=page.locator('.account-conversation[data-mac-chat]');
+  const header=chat.locator('.account-conversation-heading');
+  const input=chat.locator('textarea[name=message]:enabled');
+  await input.waitFor();
+  if(mode==='page')assert.equal(await input.inputValue(),main);
+  else await input.fill(mode==='note'?'Synthetic note draft':main);
+  const draft=await input.inputValue();
+  const agent=header.getByRole('button',{name:'Tormie · Agent settings',exact:true});
+  await agent.waitFor();
+  assert.equal(await agent.locator(':scope > svg').count(),0);
+  if(mode!=='note'){
+   assert.doesNotMatch(await header.innerText(),/Main chat/);
+   const center=el=>el.getBoundingClientRect().y+el.getBoundingClientRect().height/2;
+   const y=await header.evaluate(center);
+   for(const part of ['.discussion-agent-mark','.discussion-agent-name']){
+    const hit=agent.locator(part);
+    assert.ok(Math.abs(await hit.evaluate(center)-y)<=1);
+    await hit.click();
+    await page.locator('.mac-agent-inspector .aw-settings-title h1').getByText('Tormie',{exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await input.waitFor();
+   }
+  }
+  const metrics=await header.evaluate(el=>['.discussion-agent-mark','.discussion-agent-name','.conversation-header-tools summary'].map(selector=>{
+   const node=el.querySelector(selector);
+   return [node.offsetWidth,node.offsetHeight,getComputedStyle(node).fontSize];
+  }));
+  sizes??=metrics;
+  assert.deepEqual(metrics,sizes);
+  assert.equal(await input.getAttribute('placeholder'),'Write a message…');
+  if(mode!=='page'){
+   const close=header.locator('.discussion-close');
+   assert.equal(await close.evaluate(el=>Math.round(el.closest('header').getBoundingClientRect().right-el.getBoundingClientRect().right)),10);
+   if(mode==='ask')assert.equal(await toggle.locator('span').isVisible(),false);
+  }
+  const menu=header.locator('.conversation-header-tools summary');
+  await menu.click();
+  const items=header.locator('.discussion-more-actions button');
+  assert.deepEqual((await items.allInnerTexts()).slice(0,2),['Sources','Activity']);
+  await header.getByRole('button',{name:'Agent settings',exact:true}).click();
+  await page.locator('.mac-agent-inspector .aw-settings-title h1').getByText('Tormie',{exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await input.waitFor();
+  assert.equal(await menu.evaluate(el=>el.parentElement.open),false);
+  await menu.click();
+  await items.first().click();
+  const panel=page.locator('.discussion-inspection');
+  await panel.getByRole('heading',{name:'Sources',exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await menu.click();
+  await items.nth(1).click();
+  await panel.getByRole('button',{name:'Refresh',exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await input.inputValue(),draft);
+  if(mode!=='page'){
+   await header.locator('.discussion-close').click();
+   await chat.waitFor({state:'detached'});
+  }
+ }
+});
+
+test('Mac Ask Tormie reopens the Main draft and sends without waiting for remote Chat',async t=>{
+ const {page,user,app}=await fixture(t,webkit,{mac:true,needCapture:false});
+ const conversation_id=app.store.primaryConversation(user.id).id;
+ const ask=page.getByRole('button',{name:'Ask Tormie',exact:true});
+ const panel=page.getByRole('dialog',{name:'Main chat',exact:true});
+ const input=panel.getByRole('textbox',{name:'Message',exact:true});
+ const text='Synthetic latest turn';
+ for(let i=0;i<49;i++)app.store.insertMessage(user.id,{conversation_id,text:'Synthetic history '+i},'user');
+ app.store.insertMessage(user.id,{conversation_id,text},'user');
+ const lookup=Promise.withResolvers(),history=Promise.withResolvers();
+ try{
+  await page.route('**/api/shared/conversation',async route=>{await lookup.promise;await route.continue();},{times:1});
+  await page.route('**/api/shared/messages?*',async route=>{await history.promise;await route.continue();},{times:1});
+  await ask.evaluate(button=>{performance.mark('cold-ask');button.click();});
+  await input.waitFor({timeout:3500});
+  t.diagnostic('Empty-cache panel visible in '+Math.round(await page.evaluate(()=>performance.measure('cold-panel','cold-ask').duration))+' ms before account lookup');
+  assert.equal(await input.isEnabled(),false);
+  lookup.resolve();
+  await page.waitForFunction(()=>document.activeElement?.matches('dialog[aria-label="Main chat"] textarea[name=message]:enabled'));
+  await input.fill('Synthetic message from Notes');
+ }finally{lookup.resolve();history.resolve();}
+ await panel.getByText(text,{exact:true}).waitFor();
+ assert.equal(await input.inputValue(),'Synthetic message from Notes');
+ await panel.getByRole('button',{name:'Close main chat',exact:true}).click();
+ await panel.waitFor({state:'hidden'});
+ const gate=Promise.withResolvers(),blocked=new Set();
+ try{
+  await page.route('**/api/shared/**',async route=>{
+   const path=new URL(route.request().url()).pathname.slice('/api/shared'.length);
+   if(/^\/(messages|privacy|conversations?|conversation-agents)(\/|$)/.test(path)){
+    blocked.add(path);await gate.promise;
+   }
+   await route.continue();
+  });
+  await ask.evaluate(button=>{performance.mark('ask');button.click();});
+  await page.waitForFunction(()=>document.querySelector('dialog[aria-label="Main chat"] textarea[name=message]:enabled')?.value==='Synthetic message from Notes' &&
+    document.querySelectorAll('dialog[aria-label="Main chat"] [data-message-id]').length===50,null,{timeout:3500});
+  t.diagnostic('Ask Tormie restored 50 messages and an editable draft in '+Math.round(await page.evaluate(()=>performance.measure('restored','ask').duration))+' ms with remote Chat held');
+  assert.equal(blocked.has('/conversation'),false);
+  await panel.getByRole('button',{name:'Send',exact:true}).click();
+  await panel.getByText('Synthetic message from Notes',{exact:true}).waitFor();
+  await input.fill('Synthetic next draft');
+  assert.doesNotMatch(await panel.innerText(),/Showing conversation|Waiting to retry|Waiting for connection|Sending…|Loading conversation|Couldn’t refresh/);
+  await panel.getByRole('button',{name:'Close main chat',exact:true}).click();
+  await panel.waitFor({state:'hidden'});
+  await openAgent(page,'Chat');
+  assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic next draft');
+  await page.getByText('Synthetic message from Notes',{exact:true}).waitFor();
+ }finally{gate.resolve();}
+ await page.locator('[data-message-id]').filter({hasText:'Synthetic message from Notes'}).waitFor();
+ assert.equal(app.store.listMessages(user.id,{conversation_id}).messages.filter(m=>m.text==='Synthetic message from Notes').length,1);
+});
+
+test('Mac sparkle explores directly while proactive replies and Library reads are off',async t=>{
+ const calls=[];
+ const provider=async(_url,{body})=>{
+  calls.push(JSON.parse(body));
+  return Response.json({choices:[{message:{content:'Synthetic Mac reflection.'}}]});
+ };
+ const {page,app,user}=await fixture(t,webkit,{mac:true,needCapture:false,provider});
+ const card=page.locator('#saved-notes [data-record]').first();
+ await card.hover();
+ await card.locator('[data-desktop-discuss]').click();
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ await pane.getByText('Synthetic Mac reflection.',{exact:true}).waitFor();
+ const miniature=pane.locator('.message.user .discussion-miniature');
+ assert.equal(await miniature.locator('.record-body').innerText(),'Synthetic note for a separate discussion');
+ assert.equal(await miniature.locator('time').getAttribute('datetime'),await card.locator('.card-record-time').getAttribute('datetime'));
+ assert.equal(await pane.locator('.discussion-miniature').count(),1);
+ assert.equal(await pane.locator('.message.user .source-preview-trigger').count(),0);
+ await miniature.click();
+ await pane.locator('.discussion-source-text').getByText('Synthetic note for a separate discussion',{exact:true}).waitFor();
+ await page.keyboard.press('Escape');
+ assert.equal(await miniature.locator('.discussion-note-open').evaluate(el=>el===document.activeElement),true);
+ const id=await card.getAttribute('data-record');
+ await pane.locator('.conversation-back').click();
+ // The close transition restores Notes asynchronously. Reload only after it finishes.
+ await pane.waitFor({state:'detached'});
+ await page.waitForLoadState('networkidle');
+ app.store.updateRecord(user.id,id,{expected_version:1,text:'Synthetic revision for the next turn.'},randomUUID());
+ await page.reload();
+ await card.getByText('Synthetic revision for the next turn.',{exact:true}).waitFor();
+ await card.hover();
+ await card.locator('[data-desktop-discuss]').click();
+ await pane.getByText('Synthetic Mac reflection.',{exact:true}).waitFor();
+ assert.equal(await miniature.locator('.record-body').innerText(),'Synthetic note for a separate discussion');
+ await miniature.click();
+ await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
+ assert.equal(await pane.locator('.discussion-source-text').innerText(),'Synthetic note for a separate discussion');
+ assert.equal(calls.length,1);
+ assert.match(JSON.stringify(calls[0].messages),/## Deep Reflection/);
+ assert.doesNotMatch(JSON.stringify(calls[0]),/tormie_library_recall/);
+ assert.equal(app.store.listMessages(user.id).messages.length,0);
+});
+
+test('A citation shows a readable whole note or locates only the exact passage',async t=>{
+ const quote='Across the bridge.\nThe first ferry.';
+ const text='🌊 Synthetic walking notes.\n'+'Listen for the water.\n'.repeat(20)+quote+'\n\n'+'Walk along the river.\n'.repeat(16);
+ const {page,app,user}=await fixture(t,webkit,{mac:true,needCapture:false,beforeNavigation:async({app,user})=>{
+  const note=app.store.createRecord(user.id,{text},randomUUID());
+  const ref={record_id:note.id,version:1};
+  const thread=app.agents.contexts.card(user.id,'tormie',ref,'card','Synthetic discussion');
+  for(const [label,passage] of [['Whole note',text],['Ferry',quote]]){
+   const start=[...text.slice(0,text.indexOf(passage))].length;
+   const sources=[{...ref,quote:passage,range_codepoints:[start,start+[...passage].length]}];
+   app.store.insertMessage(user.id,{conversation_id:thread.id,agent_id:'tormie',sources,
+    text:'See ['+label+'](#tormie-source/'+note.id+'/1/original_text)'},'assistant',null,{includeInspectedRange:true});
+  }
+ }});
+ await page.setViewportSize({width:1150,height:640});
+ const card=page.locator('#saved-notes [data-record]').filter({hasText:'Synthetic walking notes'});
+ await composeOnCard(page,await card.getAttribute('data-record'));
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ const body=pane.locator('.discussion-source-card .note-card:not([data-record]) .discussion-source-text');
+ const viewport=pane.locator('.discussion-inspection-body');
+ await pane.locator('a.card-citation').filter({hasText:'Whole note'}).click();
+ assert.equal(await body.innerText(),text);
+ assert.equal(await body.locator('mark').count(),0);
+ assert.equal(await viewport.evaluate(el=>el.scrollTop),0);
+ await page.keyboard.press('Escape');
+ const link=pane.locator('a.card-citation').filter({hasText:'Ferry'});
+ await link.click();
+ assert.equal(await body.textContent(),text);
+ assert.equal(await body.locator('mark').textContent(),quote);
+ const mark=await body.locator('mark').boundingBox(),frame=await viewport.boundingBox();
+ assert.ok(mark.y>frame.y && mark.y+mark.height<frame.y+frame.height);
+ assert.ok(await viewport.evaluate(el=>el.scrollTop>0 && el.scrollWidth<=el.clientWidth));
+ await pane.getByRole('button',{name:'Back to discussion'}).click();
+ assert.ok(await link.evaluate(el=>el===document.activeElement));
+ assert.equal(app.store.listMessages(user.id).messages.length,0);
+});
+
+test('Mac keeps an older note and the latest discussion action in the same compact header',async t=>{
+ const {page,app,user}=await fixture(t,webkit,{mac:true,needCapture:false});
+ const card=page.locator('#saved-notes [data-record]').first();
+ const id=await card.getAttribute('data-record');
+ // A different device saved a revision before this window opened its cached card.
+ app.store.updateRecord(user.id,id,{expected_version:1,text:'Synthetic revised note'},randomUUID());
+ await composeOnCard(page,id);
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ const header=pane.locator('.account-conversation-heading');
+ const source=header.getByRole('button',{name:'View source',exact:true});
+ const latest=header.getByRole('button',{name:'Discuss latest',exact:true});
+ await latest.waitFor();
+ await page.setViewportSize({width:320,height:640});
+ await pane.locator('.discussion-miniature').waitFor();
+ assert.equal(await header.getByText('Earlier version').isVisible(),true);
+ assert.equal(await header.getByText('Note discussion',{exact:true}).count(),0);
+ assert.equal(await header.evaluate(el=>el.offsetHeight<=54&&el.scrollWidth<=el.clientWidth),true);
+ assert.equal(await pane.locator('.account-conversation > .discussion-toolbar').isVisible(),false);
+ const evidence=process.env.TORMIE_UI_EVIDENCE_DIR;
+ if(evidence)await header.screenshot({path:join(evidence,'older.png')});
+ await source.press('Enter');
+ await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
+ await page.keyboard.press('Escape');
+ await latest.click();
+ await pane.locator('.discussion-miniature .record-body').getByText('Synthetic revised note',{exact:true}).waitFor();
+ assert.equal(await latest.count(),0);
+ assert.equal(await source.getAttribute('title'),'Synthetic revised note · v2');
+ if(evidence)await header.screenshot({path:join(evidence,'current.png')});
+ assert.equal(app.store.db.prepare('SELECT count(*) n FROM messages').get().n,0);
+});
+
+test('A discussion still pinned to an older version can preview the latest note without reopening itself',async t=>{
+ let note,thread;
+ const {page,app,user}=await fixture(t,chromium,{needCapture:false,beforeNavigation:async({app,user})=>{
+  note=app.store.createRecord(user.id,{text:'Synthetic first version'},randomUUID());
+  app.store.updateRecord(user.id,note.id,{expected_version:1,text:'Synthetic latest version'},randomUUID());
+  thread=app.agents.contexts.card(user.id,'tormie',{record_id:note.id,version:1},'card','Synthetic pinned discussion');
+ }});
+ await composeOnCard(page,note.id);
+ const pane=page.locator('.card-discussion-pane');
+ const header=pane.locator('.account-conversation-heading');
+ const latest=header.getByRole('button',{name:'View latest',exact:true});
+ const draft=pane.getByRole('textbox',{name:'Message',exact:true});
+ await draft.fill('Synthetic unsent draft');
+ await latest.click();
+ await pane.getByRole('heading',{name:'Source · version 2',exact:true}).waitFor();
+ assert.equal(await pane.locator('.discussion-source-text').textContent(),'Synthetic latest version');
+ await page.keyboard.press('Escape');
+ assert.equal(await latest.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await draft.inputValue(),'Synthetic unsent draft');
+ assert.equal(app.agents.contexts.get(user.id,thread.id).anchor.version,1);
+ assert.equal(app.store.db.prepare('SELECT count(*) n FROM messages').get().n,0);
+});
+
+test('A long note discussion keeps its source in view and preserves typed invitations',async t=>{
+ const text='Synthetic orchard survey. '+('A late apple harvest. '.repeat(60));
+ let note;
+ const provider=async()=>Response.json({choices:[{message:{content:'Synthetic long reply. '.repeat(60)}}]});
+ const {page}=await fixture(t,chromium,{needCapture:false,provider,beforeNavigation:async({app,user})=>{
+  note=app.store.createRecord(user.id,{text},randomUUID());
+ }});
+ await composeOnCard(page,note.id);
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ const message=pane.getByRole('textbox',{name:'Message',exact:true});
+ await message.fill('Explore this note');
+ await pane.getByRole('button',{name:'Send',exact:true}).click();
+ await pane.locator('.message.assistant').filter({hasText:'Synthetic long reply.'}).waitFor();
+ assert.equal(await pane.locator('.message.user .message-body').innerText(),'Explore this note');
+ assert.equal(await pane.locator('.note-reflection').count(),0);
+ await page.setViewportSize({width:390,height:560});
+ const scroller=pane.locator('.message-scroller');
+ await scroller.evaluate(el=>el.scrollTop=el.scrollHeight);
+ const summary=pane.locator('.discussion-note-summary');
+ await summary.waitFor();
+ assert.match(await summary.innerText(),/^Synthetic orchard survey/);
+ assert.equal(await scroller.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+ await scroller.evaluate(el=>el.scrollTop=0);
+ await summary.waitFor({state:'hidden'});
+ const body=pane.locator('.discussion-miniature .record-body');
+ assert.equal(await body.evaluate(el=>el.scrollHeight>el.clientHeight),true);
+ await pane.locator('.discussion-note-open').press('Enter');
+ await pane.locator('.discussion-source-text').waitFor();
+ assert.equal(await pane.locator('.discussion-source-text').textContent(),text);
+});
+
+test('Mac Main reads and queues locally while all remote Chat requests are stalled',async t=>{
+ let replies=0;
+ const provider=async()=>Response.json({choices:[{message:{content:'Synthetic response '+(++replies)}}]});
+ const {page,app,user}=await fixture(t,webkit,{mac:true,needCapture:false,provider});
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ const send=page.getByRole('button',{name:'Send',exact:true});
+ await openAgent(page,'Chat');
+ await input.fill('Synthetic online message');
+ await send.click();
+ const answer=page.getByText('Synthetic response 1',{exact:true});
+ await answer.waitFor();
+ await page.reload();
+ await page.locator('#saved-notes [data-record]').first().waitFor();
+ const gate=Promise.withResolvers(), blocked=new Set();
+ const message='Synthetic message retained on this Mac';
+ try{
+  await page.route('**/api/shared/**',async route=>{
+   const path=new URL(route.request().url()).pathname.slice('/api/shared'.length);
+   if(/^\/(messages|privacy|conversations?|conversation-agents)(\/|$)/.test(path)){
+    blocked.add(path);
+    await gate.promise;
+   }
+   await route.continue();
+  });
+  await page.evaluate(()=>{performance.mark('enter-chat'); document.querySelector('#sidebar-nav-conversation').click();});
+  await answer.waitFor({timeout:4000});
+  t.diagnostic('Cached reply visible after '+Math.round(await page.evaluate(()=>performance.measure('chat-open','enter-chat').duration))+' ms with network held');
+  await input.fill(message);
+  await send.click();
+  await page.locator('[data-pending-message-id]').filter({hasText:message}).waitFor({timeout:4000});
+  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea:enabled')?.value==='');
+  await input.fill('Synthetic next draft');
+  const visible=await page.locator('.account-conversation').innerText();
+  assert.doesNotMatch(visible,/Showing conversation|Waiting to retry|Waiting for connection|Sending…|Loading conversation|Couldn’t refresh/);
+  assert.ok(blocked.has('/messages'));
+  assert.equal(replies,1);
+ }finally{gate.resolve();}
+ await page.getByText('Synthetic response 2',{exact:true}).waitFor();
+ assert.equal(await input.inputValue(),'Synthetic next draft');
+ assert.equal(await page.getByText(message,{exact:true}).count(),1);
+ const conversation_id=app.store.primaryConversation(user.id).id;
+ assert.equal(app.store.listMessages(user.id,{conversation_id}).messages.filter(m=>m.text===message).length,1);
+});
+
+test('Mac Chat actions stay open during navigation and preserve named drafts with notes',async t=>{
+ const {page,app,user}=await fixture(t,webkit,{mac:true,needCapture:false});
+ const topic=app.agents.contexts.topic(user.id,'tormie',{title:'Synthetic prepared topic'});
+ app.store.insertMessage(user.id,{conversation_id:topic.id,text:'Synthetic existing chat'},'user');
+ await openAgent(page,'Chat');
+ const menu=page.locator('.conversation-header-tools summary');
+ const header=page.locator('.account-conversation-heading');
+ const title=page.locator('.chat-identity h2');
+ const drawer=page.locator('.conversation-directory');
+ const panel=page.locator('.discussion-inspection');
+ const history=page.locator('.side-chats-toggle');
+ await history.click();
+ await drawer.getByRole('button',{name:topic.title}).click();
+ await title.filter({hasText:topic.title}).waitFor();
+ await menu.click();
+ await header.getByRole('button',{name:'Archive chat'}).click();
+ await history.click();
+ await drawer.getByLabel('Conversation filter').selectOption('Archived');
+ // Reopening the same topic keeps the same title. Wait for the old
+ // header to unmount before interacting with the newly loaded chat.
+ const previousHeader=await header.elementHandle();
+ await drawer.getByRole('button',{name:topic.title}).click();
+ await page.waitForFunction(previous=>!previous.isConnected,previousHeader);
+ await previousHeader.dispose();
+ await title.filter({hasText:topic.title}).waitFor();
+ await menu.click();
+ await header.getByRole('button',{name:'Restore chat'}).click();
+ await header.locator('.chat-actions-menu').getByText('Archive chat').waitFor({state:'attached'});
+ await menu.click();
+ await header.getByRole('button',{name:'New chat with notes'}).click();
+ await panel.getByRole('textbox',{name:'Chat title'}).fill('Synthetic named conversation');
+ await panel.getByText('Add notes (optional)').click();
+ await panel.getByRole('checkbox').first().check();
+ await panel.getByRole('button',{name:'Start chat'}).click();
+ await title.filter({hasText:'Synthetic named conversation'}).waitFor();
+ await menu.click();
+ await page.locator('.chat-header-icon').click();
+ await panel.getByText('Synthetic note for a separate discussion').waitFor();
+ assert.equal(app.store.listMessages(user.id,{conversation_id:topic.id}).messages.length,1);
+ await page.keyboard.press('Escape');
+ await page.getByRole('button',{name:'Back to main chat'}).click();
+ await history.click();
+ await drawer.getByLabel('Conversation filter').selectOption('All');
+ await drawer.getByRole('button',{name:'Resume draft · Synthetic named conversation'}).waitFor();
+ await drawer.getByRole('button',{name:topic.title}).waitFor();
+});
+
+test('Chat reads only visible historical note previews on demand and opens the cited version',async t=>{
+ const {page,app,user}=await fixture(t,webkit);
+ const conversation_id=app.agents.sharedConversation(user.id).id;
+ const reply=app.store.insertMessage(user.id,{conversation_id,text:'Synthetic reply with earlier notes.'},'assistant');
+ const refs=Array.from({length:74},(_,i)=>{
+  const note=app.store.createRecord(user.id,{text:'Synthetic earlier note '+i},randomUUID());
+  return {record_id:note.id,version:1,coordinate:'original_text'};
+ });
+ const stamp=new Date().toISOString();
+ app.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,message_id,created_at,updated_at) VALUES(?,?,?,'conversation',?,'complete',?,?,?)")
+  .run(randomUUID(),user.id,conversation_id,JSON.stringify({agent_id:'tormie',history_sources:refs}),reply.id,stamp,stamp);
+ await openAgent(page);
+ await page.getByText('Synthetic reply with earlier notes.',{exact:true}).first().waitFor();
+ const reads=[];
+ page.on('request',request=>{if(request.url().endsWith('/versions/1'))reads.push(request.url());});
+ const panel=page.locator('.discussion-inspection[data-sources]');
+ await page.locator('.chat-header-icon').click();
+ const summary=panel.getByText('Earlier notes (74)',{exact:true});
+ await summary.waitFor();
+ assert.equal(await panel.locator('.chat-source-row').count(),0);
+ assert.equal(reads.length,0);
+ await summary.click();
+ await panel.getByText('Synthetic earlier note 0',{exact:true}).waitFor();
+ assert.ok(reads.length>0&&reads.length<74);
+ assert.equal(await panel.locator('[aria-label="Remove from chat"]').count(),0);
+ const last=panel.locator('.chat-source-row').last();
+ await last.scrollIntoViewIfNeeded();
+ await last.getByText('Synthetic earlier note 73',{exact:true}).click();
+ await page.locator('.chat-source-reader').getByText('Synthetic earlier note 73',{exact:true}).waitFor();
+ await page.keyboard.press('Escape');
+ assert.equal(await last.evaluate(row=>row.contains(document.activeElement)),true);
+ assert.equal(await panel.locator('details').evaluate(node=>node.open),true);
+ await page.keyboard.press('Escape');
+ assert.equal(await page.locator('.chat-header-icon').getAttribute('aria-expanded'),'false');
+});
+
+test('Mac account Chat passes both directory scopes through its signed-in bridge',async t=>{
+ const {page,app,user}=await fixture(t,chromium,{mac:true,needCapture:false});
+ const note=app.store.createRecord(user.id,{text:'Synthetic original for directory'},randomUUID());
+ const topic=app.agents.contexts.topic(user.id,'tormie',{title:'Synthetic Mac side chat'});
+ const card=app.agents.contexts.card(user.id,'tormie',{record_id:note.id,version:1},'card','Synthetic Mac note discussion');
+ app.store.insertMessage(user.id,{conversation_id:topic.id,text:'Synthetic chat'},'user');
+ app.store.insertMessage(user.id,{conversation_id:card.id,text:'Synthetic discussion'},'user');
+ await openAgent(page,'Chat');
+ const drawer=page.locator('.conversation-directory');
+ const ordinary=drawer.getByRole('button',{name:topic.title,exact:true});
+ const discussion=drawer.getByRole('button',{name:card.title,exact:true});
+ await page.getByRole('button',{name:'Chat history',exact:true}).click();
+ await ordinary.waitFor();
+ assert.equal(await discussion.count(),0);
+ await drawer.getByRole('button',{name:'Note discussions',exact:true}).click();
+ await discussion.waitFor();
+ assert.equal(await ordinary.count(),0);
+});
+
+test('Mac Notes search opens from a note discussion without losing its draft',async t=>{
+ const {page}=await fixture(t,webkit,{mac:true,needCapture:false});
+ await composeOnCard(page,await page.locator('[data-record]').first().getAttribute('data-record'));
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ const message=pane.getByRole('textbox',{name:'Message',exact:true});
+ await message.fill('A synthetic unsent reply');
+ await message.evaluate(input=>{window.originalDiscussionInput=input;input.setSelectionRange(5,5);});
+ const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+ await page.evaluate(()=>{document.documentElement.dataset.nativeNoteActions='';});
+ await message.press('Meta+k');
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
+ assert.equal(await search.evaluate(input=>getComputedStyle(input.closest('.desktop-notes-search')).clipPath),'none');
+ await search.fill('synthetic');
+ await search.press('Escape');
+ assert.equal(await message.evaluate(input=>input===window.originalDiscussionInput&&document.activeElement===input),true);
+ assert.equal(await message.inputValue(),'A synthetic unsent reply');
+ assert.deepEqual(await message.evaluate(input=>[input.selectionStart,input.selectionEnd]),[5,5]);
+ assert.equal(await search.inputValue(),'');
+ assert.equal(await pane.isVisible(),true);
+});
+
+test('Mac account Chat restores its conversation, caret, scroll and draft after Notes search',async t=>{
+ const {page,app,user}=await fixture(t,webkit,{mac:true,needCapture:false});
+ const conversation=app.agents.sharedConversation(user.id);
+ for(let i=0;i<24;i++)app.store.insertMessage(user.id,{conversation_id:conversation.id,text:'Synthetic Mac chat message '+(i+1)},i%2?'assistant':'user');
+ let writes=0;
+ page.on('request',request=>{if(request.method()==='POST'&&new URL(request.url()).pathname.endsWith('/messages'))writes++;});
+ await openAgent(page,'Chat');
+ const message=page.getByRole('textbox',{name:'Message',exact:true});
+ await message.waitFor();
+ await page.waitForFunction(()=>{const scroller=document.querySelector('.message-scroller');return scroller&&scroller.scrollHeight>scroller.clientHeight;});
+ const scroller=page.locator('.message-scroller');
+ await message.fill('Synthetic unsent Mac Chat draft.');
+ await message.evaluate(node=>{window.originalMacChat=node;node.focus();node.setSelectionRange(6,6);});
+ await scroller.evaluate(node=>{node.scrollTop=100;window.originalMacScroller=node;});
+ const scrollBefore=await scroller.evaluate(node=>node.scrollTop);
+ assert.ok(scrollBefore>0);
+ await message.press('Meta+k');
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
+ assert.equal(await page.locator('.web-conversations-page[data-desktop-notes-search]').count(),1);
+ const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+ await search.fill('synthetic');
+ await search.press('Escape');
+ await page.waitForFunction(()=>!document.querySelector('.web-conversations-page[data-desktop-notes-search]'));
+ assert.equal(await page.locator('.web-conversations-page').evaluate(node=>node.open&&!node.inert&&getComputedStyle(node).visibility==='visible'),true);
+ assert.equal(await message.evaluate(node=>node===window.originalMacChat&&node===document.activeElement),true);
+ assert.equal(await message.inputValue(),'Synthetic unsent Mac Chat draft.');
+ assert.deepEqual(await message.evaluate(node=>[node.selectionStart,node.selectionEnd]),[6,6]);
+ assert.equal(await scroller.evaluate(node=>node===window.originalMacScroller),true);
+ assert.equal(await scroller.evaluate(node=>node.scrollTop),scrollBefore);
+ assert.equal(writes,0);
+});
+
+test('Mac discussion sidebar separates Agent settings, source actions and discussion controls',async t=>{
+ let requests=0;
+ const provider=async()=>{requests++;return Response.json({choices:[{message:{content:'Synthetic reply'}}]});};
+ const {page,app,user}=await fixture(t,webkit,{mac:true,needCapture:false,provider});
+ const id=await page.locator('#saved-notes [data-record]').first().getAttribute('data-record');
+ const thread=app.agents.contexts.card(user.id,'tormie',{record_id:id,version:1},'card','Synthetic discussion');
+ app.store.insertMessage(user.id,{conversation_id:thread.id,text:'Synthetic saved question'},'user');
+ app.store.createRecord(user.id,{text:'Synthetic optional note'},randomUUID());
+ await composeOnCard(page,id);
+ const pane=page.locator('.card-discussion-pane');
+ const draft=pane.getByRole('textbox',{name:'Message',exact:true});
+ await draft.fill('Synthetic unsent words');
+ await page.setViewportSize({width:320,height:680});
+ const heading=pane.locator('.account-conversation-heading');
+ const settings=heading.getByRole('button',{name:'Tormie · Agent settings',exact:true});
+ for(const part of ['.discussion-agent-mark','.discussion-agent-name']){
+  await settings.locator(part).click();
+  await pane.locator('.aw-settings-title h1').getByText('Tormie',{exact:true}).waitFor();
+  const directory=pane.locator('.aw-discussion-directory');
+  assert.equal(await directory.locator('.aw-roster').isVisible(),false);
+  await directory.locator('> summary').click();
+  await directory.locator('[data-inspect-agent="tormie"]').waitFor();
+  assert.equal(await directory.locator('[data-compact-agent]').isVisible(),false);
+  await page.keyboard.press('Escape');
+  await settings.waitFor();
+ }
+ const more=heading.getByLabel('More',{exact:true});
+ await more.press('ArrowDown');
+ const items=heading.locator('.discussion-more-actions button');
+ assert.deepEqual(await items.allInnerTexts(),['Sources','Activity','Explore further','Agent settings','Archive chat']);
+ assert.equal(await items.first().evaluate(el=>el===document.activeElement),true);
+ await page.keyboard.press('Enter');
+ const panel=pane.locator('.discussion-inspection');
+ await panel.locator('.chat-source-row button').first().click();
+ await panel.getByRole('button',{name:'Add to main chat draft'}).waitFor();
+ await panel.getByRole('button',{name:'Add a follow-up'}).waitFor();
+ await page.keyboard.press('Escape');
+ await panel.getByRole('button',{name:'Add notes'}).click();
+ const add=panel.getByRole('button',{name:'Add selected'});
+ assert.equal(await add.isDisabled(),true);
+ await panel.getByRole('checkbox',{name:'Synthetic optional note'}).check();
+ assert.equal(await add.isEnabled(),true);
+ await page.keyboard.press('Escape');
+ await panel.getByRole('heading',{name:'Sources'}).waitFor();
+ await page.keyboard.press('Escape');
+ await more.click();
+ await items.nth(1).click();
+ const reload=panel.getByRole('button',{name:'Refresh'});
+ await reload.click();
+ await panel.getByText('No activity for this note version yet.').waitFor();
+ await panel.locator('> header button').first().click();
+ assert.equal(await draft.inputValue(),'Synthetic unsent words');
+ assert.equal(requests,0);
+ assert.equal(await heading.evaluate(el=>el.offsetHeight<=54&&el.scrollWidth<=el.clientWidth),true);
+});
+
+test('Mac note discussion loads history while responder discovery is slow and opens activity on request',async t=>{
+ const {page,app,user}=await fixture(t,webkit,{mac:true,needCapture:false});
+ const card=page.locator('[data-record]').first();
+ const recordID=await card.getAttribute('data-record');
+ const conversation=app.agents.contexts.card(user.id,'tormie',{record_id:recordID,version:1},'card','Synthetic discussion');
+ app.store.insertMessage(user.id,{conversation_id:conversation.id,text:'Synthetic saved discussion history'},'user');
+ app.store.insertMessage(user.id,{conversation_id:conversation.id,text:'The original remains available from the note icon in the toolbar. You can continue this discussion while browsing Notes.',agent_id:'tormie'},'assistant');
+ let release;
+ const slowContacts=new Promise(resolve=>{release=resolve;});
+ t.after(()=>release());
+ await page.route(/\/api\/shared\/(?:conversation-agents|agents)(?:\?|$)/,async route=>{await slowContacts;await route.continue();});
+ await composeOnCard(page,recordID);
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ await pane.getByText('Synthetic saved discussion history',{exact:true}).waitFor({timeout:5000});
+ const message=pane.getByRole('textbox',{name:'Message',exact:true});
+ await message.fill('A draft while the responder list loads');
+ assert.equal(await pane.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
+ release();
+ await pane.getByRole('button',{name:'Send',exact:true}).waitFor();
+ await page.waitForFunction(()=>!document.querySelector('.card-discussion-pane button[aria-label="Send"]').disabled);
+ if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'mac-note-discussion.png')});
+ await pane.getByLabel('More',{exact:true}).click();
+ await pane.getByRole('button',{name:'Activity',exact:true}).click();
+ await pane.getByRole('heading',{name:'Discussion activity',exact:true}).waitFor();
+});
+
 for(const engine of [chromium,webkit]){
  test(`${engine.name()}: PRODUCT-24 review card cancels or saves exact edited words once after a failed request`,{timeout:50000},async t=>{
-  const proposed='Synthetic draft with the proposed comparison.';
+  const proposed='## 今天下雪了\n\n今天下雪了。\n雪落在没说完的话上，\n也落在回家的路上。\n\n**Synthetic** #Winter';
   const edited='Synthetic reviewed note. Include three trials.\n\n保留用户最后编辑的原文。';
   const provider=async(_url,{body})=>{
    const input=JSON.parse(body);
@@ -117,11 +792,17 @@ for(const engine of [chromium,webkit]){
   await openAgent(page);
   const input=page.getByRole('textbox',{name:'Message',exact:true});
   const submit=async text=>{await input.fill(text);await page.getByRole('button',{name:'Send',exact:true}).click();};
-  const review=page.getByRole('article').filter({has:page.getByRole('heading',{name:'Review new note',exact:true})});
-  const editor=review.getByRole('textbox',{name:'Note text'});
+  const review=page.getByRole('article',{name:'Note draft',exact:true});
+  const editor=review.getByRole('textbox',{name:'Note text Markdown source'});
+  const preview=review.locator('.record-body');
   await submit('Please create this synthetic note for me to cancel.');
-  await editor.waitFor();
-  assert.equal(await editor.inputValue(),proposed);
+  await preview.waitFor();
+  assert.equal(await preview.locator('h2').textContent(),'今天下雪了');
+  assert.equal(await preview.locator('br').count(),2);
+  assert.equal(await preview.locator('strong').textContent(),'Synthetic');
+  assert.equal(await preview.locator('span.record-tag').textContent(),'#Winter');
+  assert.equal(await review.getAttribute('data-record'),null);
+  assert.equal(await review.locator('textarea').count(),0);
   assert.equal(app.store.listRecords(user.id).total,starting);
   await review.getByRole('button',{name:'Cancel',exact:true}).click();
   await page.getByText('Note cancelled',{exact:true}).waitFor();
@@ -129,21 +810,54 @@ for(const engine of [chromium,webkit]){
   assert.equal(app.store.listRecords(user.id).total,starting);
 
   await submit('Please save a second synthetic note only after I review it.');
-  await editor.waitFor();
+  await preview.waitFor();
+  if(process.env.TORMIE_CASE24_SCREENSHOTS)await review.screenshot({path:join(process.env.TORMIE_CASE24_SCREENSHOTS,`product24-${engine.name()}-preview.png`)});
+  await review.getByRole('button',{name:'Edit',exact:true}).click();
+  const live=review.getByRole('textbox',{name:'Note text',exact:true});
+  await live.locator('h2').waitFor();
+  await live.evaluate(node=>{
+   node.focus();
+   const tail=node.querySelector('p').lastChild;
+   getSelection().collapse(tail,tail.length);
+  });
+  await page.keyboard.type(' Snow.');
+  if(process.env.TORMIE_CASE24_SCREENSHOTS)await review.screenshot({path:join(process.env.TORMIE_CASE24_SCREENSHOTS,`product24-${engine.name()}-edit.png`)});
+  await live.press('Escape');
+  assert.match(await preview.innerText(),/Snow\./);
+  await review.getByRole('button',{name:'Edit',exact:true}).click();
+  await page.keyboard.type(' More.');
+  await review.getByRole('button',{name:'Markdown source'}).click();
+  assert.equal(await editor.inputValue(),proposed.replace('路上。','路上。 Snow. More.'));
+  await editor.fill('雪'.repeat(5500));
+  assert.equal(await review.getByRole('button',{name:'Always allow',exact:true}).isEnabled(),false);
+  const scroll = await editor.evaluate(field=>{
+   const thread = field.closest('.message-scroller');
+   thread.scrollTop = thread.scrollHeight;
+   const top = thread.scrollTop;
+   field.dispatchEvent(new InputEvent('input',{bubbles:true}));
+   return {top,after:thread.scrollTop,overflow:field.scrollHeight-field.clientHeight};
+  });
+  assert.ok(scroll.top>0 && Math.abs(scroll.top-scroll.after)<2 && scroll.overflow<=1,
+    'long Markdown grows in the thread without resetting scroll or using a nested scrollbar');
   await editor.fill('   ');
   assert.equal(await review.getByRole('button',{name:'Save note',exact:true}).isEnabled(),false);
   await editor.fill(edited);
+  await review.getByRole('button',{name:'Preview',exact:true}).click();
+  assert.equal(await preview.locator('p').last().textContent(),'保留用户最后编辑的原文。');
   if(process.env.TORMIE_CASE24_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_CASE24_SCREENSHOTS,`product24-${engine.name()}-review.png`)});
   await review.getByRole('button',{name:'Save note',exact:true}).click();
   await review.getByRole('alert').waitFor();
   assert.equal(app.store.listRecords(user.id).total,starting);
   assert.equal(attempts.length,1);
   assert.deepEqual(attempts[0].body,{approved:true,confirmation:{type:'note_create',text:edited}});
-  await page.reload();await openAgent(page);await editor.waitFor();
-  assert.equal(await editor.inputValue(),edited);
-  assert.equal(await editor.isEditable(),false);
+  await page.reload();await openAgent(page);await preview.waitFor();
+  assert.equal(await preview.locator('p').allTextContents().then(text=>text.join('\n\n')),edited);
+  assert.equal(await review.getByRole('button',{name:'Edit',exact:true}).count(),0);
   await review.getByRole('button',{name:'Save note',exact:true}).click();
   await page.getByText('Saved to Notes',{exact:true}).waitFor();
+  const saved=page.getByRole('article',{name:'Saved to Notes',exact:true});
+  assert.equal(await saved.locator('.record-body p').last().textContent(),'保留用户最后编辑的原文。');
+  assert.ok((await saved.boundingBox()).width>600,'a short acknowledgement must not squeeze the saved card');
   assert.deepEqual(attempts,[attempts[0],attempts[0]]);
   const records=app.store.listRecords(user.id).records;
   assert.equal(records.length,starting+1);
@@ -159,6 +873,35 @@ for(const engine of [chromium,webkit]){
   assert.equal(app.store.listRecords(user.id).total,starting+1);
  });
 }
+test('Agent note update renders a grounded suggestion, compares both originals and saves the reviewed version',async t=>{
+ const proposed='## A winter walk\n\nThe path was **quiet**.\n\n- Home\n- Garden';
+ const provider=async()=>Response.json({choices:[{message:{content:'I added the route.\n\n```tormie-note-edit\n'+proposed+'\n```'}}]});
+ const {page,app,user,origin}=await fixture(t,chromium,{provider});
+ const note=app.store.createRecord(user.id,{text:'## A winter walk\n\nThe path was quiet.'},randomUUID());
+ const target={record_id:note.id,version:1,coordinate:'original_text'};
+ const response=await page.request.post(origin+'/api/v1/messages',{
+  headers:{'X-Tormie-User-ID':user.id,'Idempotency-Key':randomUUID()},
+  data:{text:'Draft a synthetic note update with the route.',note_research:true,note_edit_target:target,sources:[{...target,quote:note.text}]},
+ });
+ assert.equal(response.status(),201);
+ await openAgent(page);
+ const suggestion=page.getByRole('region',{name:'Note changes'});
+ await suggestion.getByRole('button',{name:'Apply changes'}).waitFor();
+ assert.match(await suggestion.innerText(),/Home/);
+ assert.equal(await suggestion.locator('.nr-remove.nr-preview-line').count(),1);
+ assert.equal(await page.locator('.message-body pre code.language-tormie-note-edit').count(),0);
+ await suggestion.getByRole('button',{name:'Review note update'}).click();
+ const comparison=page.locator('.discussion-note-edit-comparison');
+ await comparison.waitFor();
+ assert.equal(await comparison.locator('.note-card').count(),2);
+ assert.deepEqual(await comparison.locator('.agent-note-source pre').allTextContents(),[note.text,proposed]);
+ assert.equal(app.store.getCurrentRecord(user.id,note.id).version,1);
+ if(process.env.TORMIE_CASE24_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_CASE24_SCREENSHOTS,'update.png')});
+ await page.getByRole('button',{name:'Save note version',exact:true}).click();
+ await page.getByText('Saved as note version 2.',{exact:true}).waitFor();
+ assert.equal(app.store.getCurrentRecord(user.id,note.id).text,proposed);
+ assert.equal(app.store.getRecordVersion(user.id,note.id,1).record.text,note.text);
+});
 for(const [engine,mac] of [[chromium,false],[webkit,true]]){
  test(`${mac?'Mac host in WebKit':engine.name()}: PRODUCT-22 persisted citations survive Notes order, tags, pagination and refresh`,{timeout:50000},async t=>{
   const scope='architecture';
@@ -169,6 +912,10 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
   const provider=async(_url,{body})=>{
    providerCalls++;
    const input=JSON.parse(body);
+   if(providerCalls===2){
+    assert.ok(!records.some(record=>JSON.stringify(input.messages).includes(record.id)));
+    return Response.json({choices:[{message:{content:'Only tagged field notes. [Tagged](#tormie-source/'+filler[0].id+'/1/original_text)'}}]});
+   }
    assert.ok(records.every(record=>JSON.stringify(input.messages).includes(record.text)));
    const opening=records.map((record,i)=>`Decision ${i+1}. [${i+1}](#tormie-source/${record.id}/1/original_text)`).join('\n\n');
    const followup=Array.from({length:12},(_,index)=>`Synthetic explanation ${index+1}. The source references remain fixed as the interface changes.`).join('\n\n');
@@ -184,6 +931,11 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
    text:`Synthetic architecture field note ${index}. ${'A longer note for stable pagination. '.repeat(4)}${tag}`,
    tags:[tag],captured_at:new Date(Date.UTC(2026,10,11,0,index)).toISOString()},randomUUID()));
   const recordsRoute=mac?'/api/shared/records':'/api/v1/records';
+  const pages=[];
+  page.on('response',response=>{
+   const url=new URL(response.url());
+   if(url.pathname===recordsRoute&&url.searchParams.has('cursor')&&url.searchParams.get('q')===scope)pages.push(response.status());
+  });
   await context.route('**'+recordsRoute+'?*',route=>{
    const url=new URL(route.request().url());
    if(url.searchParams.get('q')===scope)url.searchParams.set('limit','20');
@@ -194,47 +946,61 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
   const search=page.getByRole('searchbox',{name:'Search Notes'});
   const searchNotes=async()=>{await search.fill(scope);await search.press('Enter');};
   const pane=page.getByRole('dialog',{name:'Ask AI',exact:true});
-  const open=async()=>{await page.getByRole('button',{name:'Ask AI',exact:true}).click();await pane.waitFor();};
+  const open=async()=>{
+   await page.locator('[data-ask-options]').click();
+   await page.locator('[data-ask-matches]').click();
+   await pane.waitFor();
+  };
   const close=async()=>{await pane.getByRole('textbox',{name:'Message',exact:true}).press('Escape');await pane.waitFor({state:'hidden'});};
   const links=pane.locator('a.card-citation');
   const citations=async()=>links.evaluateAll(nodes=>nodes.map(node=>{
    const {record_id,version,coordinate,source_hash}=JSON.parse(node.dataset.cardCitation);
    return {number:node.textContent,record_id,version,coordinate,source_hash};
   }));
-  await searchNotes();await cards.nth(19).waitFor();
+  const initialPage=page.waitForResponse(response=>{
+   const url=new URL(response.url());
+   return response.ok()&&url.pathname===recordsRoute&&url.searchParams.get('q')===scope&&!url.searchParams.has('cursor');
+  });
+  await searchNotes();
+  await initialPage;
+  await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===20);
+  if(mac)await page.locator('[data-note-cache]').waitFor({state:'hidden'});
   assert.equal(await cards.count(),20);
   await open();
-  await pane.getByRole('textbox',{name:'Message',exact:true}).fill('Explain these architecture decisions.');
-  await pane.getByRole('button',{name:'Send',exact:true}).click();
   await links.nth(1).waitFor({state:'attached'});
   const expected=app.store.validateSources(user.id,records.map(record=>({record_id:record.id,version:1})))
    .map(({record_id,version,coordinate,source_hash},index)=>({number:String(index+1),record_id,version,coordinate,source_hash}));
   assert.deepEqual(await citations(),expected);
+  await pane.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic retained chat draft.');
   await close();
   app.store.updateRecord(user.id,records[0].id,{expected_version:1,text:'Synthetic architecture first note changed after the reply.'},randomUUID());
 
   const filters=page.getByRole('dialog',{name:'Filter notes',exact:true});
-  await page.getByRole('button',{name:mac?'Notes, filter notes':'Tormie, filter notes',exact:true}).click();
+  await page.getByRole('button',{name:'Notes, filter notes',exact:true}).click();
   await filters.getByRole('combobox',{name:'Note order'}).selectOption('oldest');
   await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records[0].id);
   await open();await links.nth(1).waitFor({state:'attached'});assert.deepEqual(await citations(),expected);await close();
   await page.locator(`[data-record="${filler[0].id}"] [data-record-tag]`).click();
   await page.waitForFunction(tag=>document.querySelector('[data-note-filter-status]').textContent.includes(tag),tag);
   await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,filler[0].id);
+  if(mac)await page.locator('[data-note-cache]').waitFor({state:'hidden'});
   assert.equal(await cards.count(),20);
-  const continuation=page.waitForResponse(response=>{
-   const url=new URL(response.url());
-   return url.pathname===recordsRoute&&url.searchParams.has('cursor')&&url.searchParams.get('q')===scope;
-  });
-  await feed.evaluate(node=>{node.scrollTop=node.scrollHeight;});
-  assert.equal((await continuation).status(),200);
+  const scrollPort=mac?page.locator('[data-mac-notes-scroll]'):feed;
+  await scrollPort.evaluate(node=>{node.scrollTop=node.scrollHeight;});
   await cards.nth(25).waitFor({state:'attached'});
+  assert.ok(pages.includes(200),'the continuation was read successfully');
   assert.equal(await cards.count(),26);
   assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.record)),filler.map(record=>record.id));
-  await open();await links.nth(1).waitFor({state:'attached'});assert.deepEqual(await citations(),expected);
+  await open();
+  await links.first().waitFor({state:'attached'});
+  assert.deepEqual((await citations()).map(link=>link.record_id),[filler[0].id]);
+  assert.equal(await pane.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'');
+  await close();
+  if(mac)await page.waitForLoadState('networkidle');
   await page.reload();
   await searchNotes();await open();await links.nth(1).waitFor({state:'attached'});
   assert.deepEqual(await citations(),expected);
+  assert.equal(await pane.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic retained chat draft.');
   await links.first().scrollIntoViewIfNeeded();
   const viewport=pane.getByLabel('Conversation messages');
   const position=await viewport.evaluate(node=>node.scrollTop);
@@ -243,62 +1009,84 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
    const link=links.nth(index);
    await link.hover();
    await preview.getByText(text,{exact:true}).waitFor();
-   await page.keyboard.press('Escape');
-   await preview.waitFor({state:'hidden'});
-   assert.equal(await viewport.evaluate(node=>node.scrollTop),position);
-   await link.click();
+   if(index===0)await preview.getByRole('button',{name:'Open cited version',exact:true}).click();
+   else{
+    await page.keyboard.press('Escape');
+    await preview.waitFor({state:'hidden'});
+    assert.equal(await viewport.evaluate(node=>node.scrollTop),position);
+    await link.click();
+   }
    await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
    await pane.locator('.discussion-source-text').getByText(text,{exact:true}).waitFor();
    await pane.getByRole('button',{name:/Close details|Back to discussion/}).click();
    await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor({state:'hidden'});
    assert.equal(await viewport.evaluate(node=>node.scrollTop),position);
+   await preview.waitFor({state:'hidden'});
   }
-  assert.equal(providerCalls,1);
+  if(mac)await page.waitForLoadState('networkidle');
+  assert.equal(providerCalls,2);
  });
 }
-for(const engine of [chromium,webkit]){
- test(`${engine.name()}: PRODUCT-14 photo insight sends the exact saved image only with opt-in`,async t=>{
+for(const [engine,mac] of [[chromium,false],[webkit,false],[webkit,true]]){
+ test(`${mac?'Mac host in WebKit':engine.name()}: PRODUCT-14 photo insight supplies paths and reads the saved image only on tool demand`,async t=>{
   const bodies=[];
   const provider=async(_url,{body})=>{
    const input=JSON.parse(body);bodies.push(input);
    const hasPhoto=input.messages.some(message=>Array.isArray(message.content)&&message.content.some(part=>part.type==='image_url'));
+   if(bodies.length===2)return Response.json({choices:[{finish_reason:'tool_calls',message:{content:null,tool_calls:[
+    {id:randomUUID(),type:'function',function:{name:'tormie_read_images',arguments:JSON.stringify({paths:['/note/'+note.id+'/v1/images/1']})}}
+   ]}}]});
    return Response.json({choices:[{message:{content:hasPhoto?'Synthetic reply with inspected photo.':'Synthetic reply using the caption.'}}]});
   };
-  const {page,app,user,origin}=await fixture(t,engine,{provider});
   const {default:sharp}=await import('sharp');
   const png=await sharp({create:{width:16,height:16,channels:3,background:'#d83218'}}).png().toBuffer();
-  const upload=await page.request.post(origin+'/api/v1/assets',{data:png,
-   headers:{'Content-Type':'image/png','X-Filename':'synthetic-photo.png','X-Tormie-User-ID':user.id}});
-  assert.equal(upload.status(),201,await upload.text());
-  const {asset}=await upload.json();
-  const note=app.store.createRecord(user.id,{kind:'image',text:'Synthetic photo experiment.',
-   assets:[{id:asset.id}]},randomUUID());
-  await page.locator('[data-record="'+note.id+'"]').hover();
-  await page.locator('[data-desktop-discuss="'+note.id+'"]').click();
+  // Seed before sign-in. A reload can interrupt the Mac host's initial draft reads in WebKit.
+  let note;
+  const {page}=await fixture(t,engine,{provider,mac,needCapture:!mac,beforeNavigation:async({page,app,user,serviceOrigin})=>{
+   const upload=await page.request.post(serviceOrigin+'/api/v1/assets',{data:png,
+    headers:{...(mac?{Authorization:'Bearer '+app.store.issueSession(user.id).token}:{}),'Content-Type':'image/png','X-Filename':'synthetic-photo.png','X-Tormie-User-ID':user.id}});
+   assert.equal(upload.status(),201,await upload.text());
+   const {asset}=await upload.json();
+   note=app.store.createRecord(user.id,{kind:'image',text:'Synthetic photo experiment.',
+    assets:[{id:asset.id}]},randomUUID());
+  }});
+  await composeOnCard(page,note.id);
   const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
-  await pane.getByRole('heading',{name:'Discuss note',exact:true}).waitFor();
+  if(!mac)await pane.getByRole('heading',{name:'Discuss note',exact:true}).waitFor();
   const consent=pane.getByRole('checkbox',{name:'Include images from this note',exact:true});
   const message=pane.getByRole('textbox',{name:'Message',exact:true});
   const send=pane.getByRole('button',{name:'Send',exact:true});
-  assert.equal(await consent.isChecked(),false);
+  assert.equal(await consent.count(),0);
+  await page.waitForFunction(()=>document.querySelector('.discussion-miniature .discussion-note-photo')?.naturalWidth>0);
+  assert.match(await pane.locator('.discussion-note-photo').getAttribute('src'),/\/preview\?.*size=480/);
   await message.fill('Review this experiment from the caption.');
   await send.click();
   await pane.getByText('Synthetic reply using the caption.',{exact:true}).waitFor();
   await message.fill('Analyze the selected photo.');
-  await consent.check();
-  const sent=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/messages');
+  const sent=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname===(mac?'/api/shared/messages':'/api/v1/messages'));
   await send.click();
   const wire=(await sent).postDataJSON();
-  assert.equal(wire.analyze_card_images,true);
+  assert.equal(wire.analyze_card_images,undefined);
+  assert.equal(wire.image_tools,true);
   assert.equal(wire.analyze_images,false);
   await pane.getByText('Synthetic reply with inspected photo.',{exact:true}).waitFor();
-  assert.equal(await consent.isChecked(),false);
-  assert.equal(bodies.length,2);
-  const photoParts=bodies[1].messages.flatMap(message=>Array.isArray(message.content)?message.content:[]);
+  assert.equal(await consent.count(),0);
+  await pane.getByText('Inspected images',{exact:true}).waitFor();
+  if(mac)await page.waitForLoadState('networkidle');
+  if(mac&&process.env.TORMIE_IMAGE_PROOF)await page.screenshot({path:process.env.TORMIE_IMAGE_PROOF});
+  assert.equal(bodies.length,3);
+  for(const initial of bodies.slice(0,2)){
+   assert.ok(initial.tools.some(tool=>tool.function.name==='tormie_read_images'));
+   assert.ok(JSON.stringify(initial.messages).includes('/note/'+note.id+'/v1/images/1'));
+   assert.ok(!JSON.stringify(initial).includes('data:image/'));
+  }
+  const photoParts=bodies[2].messages.flatMap(message=>Array.isArray(message.content)?message.content:[]);
   assert.deepEqual(photoParts.filter(part=>part.type==='image_url').map(part=>part.image_url.url),
    ['data:image/png;base64,'+png.toString('base64')]);
   assert.ok(JSON.stringify(bodies[1]).includes(note.id));
  });
+}
+for(const engine of [chromium,webkit]){
  test(`${engine.name()}: PRODUCT-14 the saved caption and transcript are distinct opt-in sources`,async t=>{
   const bodies=[];
   const provider=async(_url,{body})=>{
@@ -310,8 +1098,7 @@ for(const engine of [chromium,webkit]){
   const transcript='Synthetic transcript recommends two weeks of observation.';
   const note=app.store.createRecord(user.id,{kind:'audio',text:caption,
    meta:{text_layer:'original_text',transcript:{derived:true,text:transcript}}},randomUUID());
-  await page.locator('[data-record="'+note.id+'"]').hover();
-  await page.locator('[data-desktop-discuss="'+note.id+'"]').click();
+  await composeOnCard(page,note.id);
   const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
   await pane.getByRole('heading',{name:'Discuss note',exact:true}).waitFor();
   const consent=pane.getByRole('checkbox',{name:'Include both the saved caption and transcript',exact:true});
@@ -327,10 +1114,51 @@ for(const engine of [chromium,webkit]){
   const prompt=JSON.stringify(bodies[0].messages);
   assert.ok(prompt.includes(caption)&&prompt.includes(transcript));
  });
+ test(`${engine.name()}: discussion close stays on the right and Escape goes back one level without losing the draft`,async t=>{
+  const {page}=await fixture(t,engine,{needCapture:false});
+  const card=page.locator('[data-record]').first();
+  const id=await card.getAttribute('data-record');
+  const pane=page.locator('.card-discussion-pane');
+  const draft=pane.getByRole('textbox',{name:'Message',exact:true});
+  const source=pane.getByRole('button',{name:'View source',exact:true});
+  const close=pane.locator('.discussion-close:visible');
+  const back=pane.getByRole('button',{name:'Back to discussion',exact:true});
+  const checkClose=async()=>{
+   await close.waitFor();
+   const [panel,button]=await Promise.all([pane.boundingBox(),close.boundingBox()]);
+   assert.ok(button.width>=34&&button.height>=34);
+   assert.ok(Math.abs(panel.x+panel.width-button.x-button.width-10)<=2);
+   assert.ok(button.y-panel.y<12);
+  };
+  await composeOnCard(page,id);
+  await draft.fill('Synthetic unsent question');
+  await checkClose();
+  assert.equal(await close.getAttribute('title'),'Close discussion (Esc)');
+  assert.equal(await back.count(),0);
+  await source.click();
+  await back.waitFor();
+  await checkClose();
+  await page.keyboard.press('Escape');
+  assert.equal(await draft.inputValue(),'Synthetic unsent question');
+  await pane.locator('.conversation-agent-avatar').click();
+  await back.waitFor();
+  await page.setViewportSize({width:320,height:640});
+  await pane.locator('.discussion-agent-heading').waitFor();
+  await checkClose();
+  await close.click();
+  await pane.waitFor({state:'detached'});
+  await page.setViewportSize({width:1150,height:740});
+  await composeOnCard(page,id);
+  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic unsent question');
+  await draft.press('Escape');
+  await pane.waitFor({state:'detached'});
+ });
  test(`${engine.name()}: a note discussion keeps Notes selected and its editor mounted`,async t=>{
   const {page,capture}=await fixture(t,engine);await capture.fill('Synthetic note before card discussion');
   const card=page.locator('[data-record]').first();
-  const insight=card.getByRole('button',{name:'Discuss with AI',exact:true});
+  const id=await card.getAttribute('data-record');
+  assert.equal(await card.locator('[data-open-discussion]').count(),0,'the card has no separate discussion bubble');
+  const insight=card.locator('.record-insight');
   const share=card.getByRole('button',{name:'Share card',exact:true});
   const opacity=locator=>locator.evaluate(node=>getComputedStyle(node).opacity);
   assert.equal((await insight.innerText()).trim(),'');
@@ -343,7 +1171,7 @@ for(const engine of [chromium,webkit]){
   await page.keyboard.press('Tab');
   await insight.focus();
   assert.deepEqual(await Promise.all([opacity(insight),opacity(share)]),['1','1']);
-  await page.keyboard.press('Enter');
+  await composeOnCard(page,id);
   await page.getByRole('heading',{name:'Discuss note',exact:true}).waitFor();
   assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
   assert.equal(await page.locator('.records-pane').isVisible(),true);
@@ -352,13 +1180,29 @@ for(const engine of [chromium,webkit]){
   let noteBounds=await notes.boundingBox(),paneBounds=await pane.boundingBox();
   assert.ok(noteBounds.x+noteBounds.width<=paneBounds.x+1);
   await page.setViewportSize({width:650,height:700});
-  await page.locator('.card-discussion-pane[data-card-discussion-layout=stacked]').waitFor();
+  await page.locator('.workspace[data-card-discussion-layout=drawer] .card-discussion-pane').waitFor();
+  await pane.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
   noteBounds=await notes.boundingBox();paneBounds=await pane.boundingBox();
-  assert.ok(noteBounds.y+noteBounds.height<=paneBounds.y+1);
+  assert.ok(Math.abs(noteBounds.y-paneBounds.y)<=1);
+  assert.ok(Math.abs(noteBounds.x+noteBounds.width-paneBounds.x-paneBounds.width)<=1);
+  assert.ok(paneBounds.x>noteBounds.x && paneBounds.x<noteBounds.x+noteBounds.width);
+  assert.equal(await notes.evaluate(n=>n.inert), true);
   assert.equal(await capture.innerText(),'Synthetic note before card discussion');
+  await page.setViewportSize({width:1150,height:700});
+  await page.locator('.workspace[data-card-discussion-layout=split] .card-discussion-pane').waitFor();
+  assert.equal(await notes.evaluate(n=>n.inert), false);
   await capture.fill('Synthetic note edited with discussion visible');
   assert.equal(await pane.isVisible(),true);
   await page.getByRole('button',{name:'Back to note',exact:true}).click();await capture.waitFor();
+  await pane.waitFor({state:'detached'});
+  // Chromium on Linux reserves a scrollbar gutter inside the Notes border box.
+  // The outer edges must align even when the two client widths differ.
+  const [restored,frame]=await notes.evaluate(el=>[el,el.parentElement].map(node=>{
+   const {left,right}=node.getBoundingClientRect();
+   return {left,right};
+  }));
+  assert.ok(frame.right>frame.left);
+  assert.deepEqual(restored,frame);
   assert.equal(await capture.innerText(),'Synthetic note edited with discussion visible');
  });
  test(`${engine.name()}: a note discussion gives source and Agent views the whole pane and restores the draft`,async t=>{
@@ -370,6 +1214,8 @@ for(const engine of [chromium,webkit]){
   const message=pane.getByRole('textbox',{name:'Message',exact:true});
   const draft='Synthetic draft retained through the source and Agent views.';
   await message.fill(draft);
+  assert.equal(await pane.locator('.discussion-miniature .record-body').innerText(),'Synthetic note for a separate discussion');
+  assert.equal(await pane.locator('.message.user').count(),0);
   await message.evaluate(node=>window.discussionInput=node);
   const evidence=process.env.TORMIE_UI_EVIDENCE_DIR;
   const heading=pane.locator('.account-conversation-heading');
@@ -384,6 +1230,11 @@ for(const engine of [chromium,webkit]){
   await exactRead;
   await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
   assert.equal(await message.isVisible(),false);
+  const meta=pane.locator('.discussion-source-heading');
+  assert.equal(await meta.locator('h3').innerText(),'Original text');
+  assert.equal(await meta.locator('small').innerText(),'Version 1');
+  const titleBox=await meta.locator('h3').boundingBox(),textBox=await pane.locator('.discussion-source-text').boundingBox();
+  assert.ok(Math.abs(titleBox.x-textBox.x)<1 && titleBox.x-(await pane.boundingBox()).x>=16);
   if(evidence)await pane.screenshot({path:join(evidence,engine.name()+'-source.png')});
   assert.equal(await pane.locator('.discussion-inspection-body p').innerText(),'Synthetic note for a separate discussion');
   await page.keyboard.press('Escape');
@@ -394,9 +1245,9 @@ for(const engine of [chromium,webkit]){
   const inspector=pane.getByRole('complementary',{name:'Agent space',exact:true});
   await inspector.getByRole('heading',{name:'Agent space',exact:true}).waitFor();
   assert.equal(await message.isVisible(),false);
-  for(const [width,layout] of [[1150,'split'],[390,'stacked']]){
+  for(const [width,layout] of [[1150,'split'],[390,'drawer']]){
    await page.setViewportSize({width,height:740});
-   await pane.and(page.locator('[data-card-discussion-layout="'+layout+'"]')).waitFor();
+   await page.locator('.workspace[data-card-discussion-layout="'+layout+'"] .card-discussion-pane').waitFor();
    const [frame,view]=await Promise.all([pane.boundingBox(),inspector.boundingBox()]);
    assert.ok(Math.abs(view.width-frame.width)<=1);
    assert.ok(Math.abs(view.x-frame.x)<=1);
@@ -413,7 +1264,7 @@ for(const engine of [chromium,webkit]){
   const fits=await composer.evaluate(form=>{
    const bounds=form.getBoundingClientRect();
    const controls=form.querySelectorAll('.conversation-composer-actions summary,.conversation-composer-actions button');
-   return Array.from(controls).every(control=>{
+   return Array.from(controls).filter(control=>control.getClientRects().length).every(control=>{
     const {left,right}=control.getBoundingClientRect();
     return left>=bounds.left&&right<=bounds.right&&control.scrollWidth<=control.clientWidth;
    });
@@ -454,27 +1305,19 @@ for(const engine of [chromium,webkit]){
   const [fromAgent,fromUser]=await Promise.all([incoming.boundingBox(),outgoing.boundingBox()]);
   assert.ok(fromAgent.x<fromUser.x,'Incoming and outgoing bubbles align to opposite edges');
   await actions.click();
-  await pane.getByRole('button',{name:'New discussion',exact:true}).waitFor();
+  assert.equal(await pane.getByRole('button',{name:'New discussion',exact:true}).count(),0);
+  await pane.getByRole('button',{name:'Archive',exact:true}).waitFor();
   await actions.press('Escape');
-  assert.equal(await pane.getByRole('button',{name:'New discussion',exact:true}).isVisible(),false);
+  assert.equal(await pane.getByRole('button',{name:'Archive',exact:true}).isVisible(),false);
   await message.fill('Let’s keep that. Can you make it shorter?');
   if(evidence){
    await page.screenshot({path:join(evidence,engine.name()+'-discussion-narrow.png')});
    await page.setViewportSize({width:1150,height:740});
    await page.screenshot({path:join(evidence,engine.name()+'-discussion.png')});
   }
-  let releaseContext;
-  const contextGate=new Promise(resolve=>{releaseContext=resolve;});
-  await page.route('**/api/v1/conversations/card-context?*',async route=>{
-   await contextGate;
-   await route.continue();
-  },{times:1});
-  try{
-   await actions.click();
-   await pane.getByRole('button',{name:'New discussion',exact:true}).click();
-   const fallback=pane.locator('.desktop-workspace-heading').getByRole('button',{name:'Back to note',exact:true});
-   await fallback.waitFor();
-  }finally{releaseContext();}
+  await actions.click();
+  await heading.getByRole('button',{name:'Refresh',exact:true}).click();
+  assert.equal(await message.inputValue(),'Let’s keep that. Can you make it shorter?');
   await heading.getByRole('button',{name:'Back to note',exact:true}).waitFor();
  });
  test(`${engine.name()}: Agent, navigation and Escape agree on the current page and retain both drafts`,async t=>{
@@ -498,31 +1341,32 @@ for(const engine of [chromium,webkit]){
  });
  test(`${engine.name()}: full conversations align with the host and keep search, header and Send usable across widths`,async t=>{
   const {page}=await fixture(t,engine,{enableAI:true});await openAgent(page);
+  assert.match(await page.locator('meta[name="viewport"]').getAttribute('content'),/interactive-widget=resizes-content/,'a mobile keyboard resizes the layout viewport so the composer stays reachable');
   const frame=await page.locator('.card-main-frame').boundingBox(),dialog=await page.locator('.web-conversations-page').boundingBox();
   assert.ok(Math.abs(dialog.y-frame.y)<=1,'conversation starts below the host titlebar');
   assert.ok(dialog.y+dialog.height<=900+1,'conversation fits the viewport');
-  assert.equal(await page.locator('.account-conversation-heading').getByRole('button',{name:'Context',exact:true}).isVisible(),true);
-  await page.getByRole('button',{name:'Side chats',exact:true}).click();
-  await page.getByRole('searchbox',{name:'Search side chats'}).waitFor();
-  assert.ok((await page.getByRole('searchbox',{name:'Search side chats',exact:true}).boundingBox()).width>=170);
-  await page.getByRole('searchbox',{name:'Search side chats',exact:true}).fill('unmatched synthetic');
-  await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/conversations'&&new URL(response.url()).searchParams.get('q')==='unmatched synthetic'),page.getByRole('searchbox',{name:'Search side chats',exact:true}).press('Enter')]);
-  await page.getByRole('searchbox',{name:'Search side chats',exact:true}).fill('');
-  await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/conversations'&&new URL(response.url()).searchParams.get('q')===''),page.getByRole('searchbox',{name:'Search side chats',exact:true}).press('Enter')]);
+  assert.equal(await page.locator('.account-conversation-heading').getByRole('button',{name:'Sources',exact:true}).isVisible(),true);
+  await page.getByRole('button',{name:'Chat history',exact:true}).click();
+  await page.getByRole('searchbox',{name:'Search chats'}).waitFor();
+  assert.ok((await page.getByRole('searchbox',{name:'Search chats',exact:true}).boundingBox()).width>=170);
+  await page.getByRole('searchbox',{name:'Search chats',exact:true}).fill('unmatched synthetic');
+  await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/conversations'&&new URL(response.url()).searchParams.get('q')==='unmatched synthetic'),page.getByRole('searchbox',{name:'Search chats',exact:true}).press('Enter')]);
+  await page.getByRole('searchbox',{name:'Search chats',exact:true}).fill('');
+  await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/conversations'&&new URL(response.url()).searchParams.get('q')===''),page.getByRole('searchbox',{name:'Search chats',exact:true}).press('Enter')]);
   await page.keyboard.press('Escape');
   await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic draft across window sizes');
   await page.locator('.conversation-attachments summary').click();
   await page.locator('.conversation-composer').getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic attachment.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic original attachment')});
   await page.getByText('Synthetic attachment.txt',{exact:true}).waitFor();
-  for(const width of [999,760,390,1318]){
-   await page.setViewportSize({width,height:760});
+  for(const {width,height} of [{width:999,height:760},{width:760,height:760},{width:390,height:760},{width:390,height:420},{width:1318,height:760}]){
+   await page.setViewportSize({width,height});
    await page.waitForFunction(()=>{
     const frame=document.querySelector('.web-conversations-page').getBoundingClientRect();
     const send=document.querySelector('[data-chat-page] .conversation-composer .solid-button').getBoundingClientRect();
     return frame.right<=innerWidth+1&&frame.bottom<=innerHeight+1&&send.left>=0&&send.top>=0&&send.right<=innerWidth+1&&send.bottom<=innerHeight+1;
    });
    assert.equal(await page.locator('.web-conversations-page').evaluate(node=>node.matches(':modal')),false);
-   const send=await page.getByRole('button',{name:'Send',exact:true}).boundingBox();assert.ok(send.x>=0&&send.x+send.width<=width+1&&send.y>=0&&send.y+send.height<=761);
+   const send=await page.getByRole('button',{name:'Send',exact:true}).boundingBox();assert.ok(send.x>=0&&send.x+send.width<=width+1&&send.y>=0&&send.y+send.height<=height+1);
    assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic draft across window sizes');
    const centers=await page.locator('.conversation-composer-actions').evaluate(node=>
      ['.conversation-attachments>summary','.conversation-attachments+button','.solid-button'].map(selector=>{
@@ -536,7 +1380,7 @@ for(const engine of [chromium,webkit]){
   }
   const out=resolve('.local/conversation-layout');await mkdir(out,{recursive:true});await page.screenshot({path:join(out,engine.name()+'-desktop.png')});
   await page.setViewportSize({width:390,height:760});await page.screenshot({path:join(out,engine.name()+'-mobile.png')});
-  await page.getByRole('button',{name:'Back to notes',exact:true}).click();await page.getByRole('textbox',{name:'New record',exact:true}).waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic return: '+await page.locator('body').innerText());});
+  await page.getByRole('button',{name:'Back to notes',exact:true}).click();await page.locator('[data-mac-notes-capture]').waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic return: '+await page.locator('body').innerText());});
  });
  test(`${engine.name()}: desktop chat has a framed transcript, clean bubbles and direct access to the latest message`,async t=>{
   const {page,app,user}=await fixture(t,engine,{enableAI:true});
@@ -548,7 +1392,7 @@ for(const engine of [chromium,webkit]){
   const chat=page.locator('[data-chat-page]');
   const transcript=chat.locator('.message-scroller');
   const frame=chat.locator('.discussion-detail');
-  const incoming=await chat.locator('.message.assistant').first().evaluate(row=>getComputedStyle(row).backgroundColor);
+  const incoming=await chat.locator('.message.assistant > .message-body').first().evaluate(row=>getComputedStyle(row).backgroundColor);
   const outgoing=await chat.locator('.message.user').first().evaluate(row=>getComputedStyle(row).backgroundColor);
   assert.notEqual(incoming,'rgba(0, 0, 0, 0)');assert.notEqual(outgoing,incoming);
   assert.equal(await frame.evaluate(node=>parseFloat(getComputedStyle(node).borderTopWidth)>0),true);
@@ -561,8 +1405,8 @@ for(const engine of [chromium,webkit]){
   const send=chat.getByRole('button',{name:'Send',exact:true});
   assert.equal(await send.locator('svg').count(),1);
   const jump=chat.getByRole('button',{name:'Jump to latest',exact:true});
-  await transcript.evaluate(node=>{node.scrollTop=0;});await jump.waitFor();
-  assert.match(await jump.innerText(),/\d+ below/);
+  await transcript.evaluate(node=>{node.scrollTop=0;});
+  await jump.getByText(/\d+ below/).waitFor();
   await jump.click();await jump.waitFor({state:'hidden'});
   await transcript.evaluate(node=>{node.scrollTop=0;});await jump.waitFor();
   await transcript.press('Control+End');await jump.waitFor({state:'hidden'});
@@ -579,7 +1423,7 @@ test('switching from Notes to an Agent finishes recording before hiding its cont
  const {page,context,capture}=await fixture(t,chromium);await context.grantPermissions(['microphone']);await capture.fill('Synthetic recording caption');
  // Retention needs a real nonempty original, rather than incidental navigation latency.
  await page.evaluate(()=>{const Recorder=MediaRecorder;window.MediaRecorder=class extends Recorder{constructor(...args){super(...args);this.addEventListener('dataavailable',event=>{if(event.data?.size)window.syntheticVoiceHasData=true;});}};});
- await page.getByRole('button',{name:'Record audio',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
  await page.waitForFunction(()=>window.syntheticVoiceHasData===true);
  await openAgent(page);await page.locator('#sidebar-nav-records').click();await capture.waitFor();
  assert.equal(await page.getByRole('button',{name:'Finish recording',exact:true}).count(),0);
@@ -592,7 +1436,7 @@ test('a failed pending Notes write keeps its editor and navigation visible',asyn
  await page.evaluate(async()=>{const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');const save=WorkspaceDrafts.prototype.save;WorkspaceDrafts.prototype.save=function(key,value){if(window.failCaptureWrite&&key.startsWith('desktop-capture-v1:')&&!key.endsWith(':media'))return Promise.reject(Error('Synthetic capture persistence failed'));return save.call(this,key,value);};window.failCaptureWrite=true;});
  await capture.fill('Synthetic text survives a failed transition');
  await page.getByText('This draft was not confirmed on this device. Keep the editor open.',{exact:true}).waitFor();
- await page.locator('[data-desktop-agent=tormie]').click();
+ await page.locator('#sidebar-nav-conversation').click();
  await page.locator('[data-desktop-status]').getByText('Synthetic capture persistence failed',{exact:true}).waitFor();
  assert.equal(await page.locator('.desktop-workspace-dialog').count(),0);
  assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
@@ -619,7 +1463,7 @@ test('a failed card draft blocks promotion to a full conversation without changi
  await page.evaluate(()=>window.failCardWrite=false);await message.fill('Synthetic recovered card draft');
  await page.locator('.conversation-status').getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
  await openAgent(page);
- assert.equal(await page.locator('.account-conversation-heading').getByRole('button',{name:'Context',exact:true}).isVisible(),true);
+ assert.equal(await page.locator('.account-conversation-heading').getByRole('button',{name:'Sources',exact:true}).isVisible(),true);
 });
 
 test('a delayed original cannot replace a later source in the full conversation', async t => {
@@ -627,7 +1471,7 @@ test('a delayed original cannot replace a later source in the full conversation'
  const first=app.store.createRecord(user.id,{text:'Synthetic slower original.'},'first-source');
  const second=app.store.createRecord(user.id,{text:'Synthetic latest selection.'},'second-source');
  const conversation_id=app.agents.sharedConversation(user.id).id;
- for(const record of [first,second])app.store.createMessage(user.id,{conversation_id,text:'Inspect this source.',sources:[{record_id:record.id,version:1}]},randomUUID());
+ app.store.createMessage(user.id,{conversation_id,text:'Inspect these sources.',sources:[first,second].map(record=>({record_id:record.id,version:1}))},randomUUID());
  let release, arrived;
  const gate=new Promise(resolve=>{release=resolve;});
  const requested=new Promise(resolve=>{arrived=resolve;});
@@ -635,20 +1479,11 @@ test('a delayed original cannot replace a later source in the full conversation'
  const versionRoute='/api/v1/records/'+first.id+'/versions/1';
  await page.route('**'+versionRoute,async route=>{arrived();await gate;await route.continue();});
  await openAgent(page);
- const panel=page.locator('.web-conversations-page .discussion-inspection');
- const triggers=page.getByRole('button',{name:'1 source',exact:true});
- const selectOriginal=async record=>{
-   for(const trigger of await triggers.all()){
-     await trigger.click();
-     const source=page.getByRole('dialog',{name:'Sources',exact:true}).locator('[data-source-record="'+record.id+'"]');
-     if(await source.count()){await source.click();return;}
-     await trigger.press('Escape');
-   }
-   assert.fail('Could not find the source on its message');
- };
- await selectOriginal(first);await requested;
- await selectOriginal(second);
- await panel.getByText(second.text,{exact:true}).waitFor();
+ const panel=page.locator('.web-conversations-page .chat-source-reader');
+ await page.getByRole('button',{name:'2 sources',exact:true}).click();
+ await requested;
+ await panel.getByRole('button',{name:'Next source'}).click();
+ await panel.locator('p.discussion-source-text').filter({hasText:second.text}).waitFor();
  const olderResponse=page.waitForResponse(response=>new URL(response.url()).pathname===versionRoute);
  release();
  const response=await olderResponse;
@@ -702,17 +1537,116 @@ for(const engine of [chromium,webkit]){
    const box=await item.boundingBox();assert.ok(box.x>=60&&box.x+box.width<=1318&&box.y>=0&&box.y+box.height<=900);
    assert.equal(await item.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true);
   }
-  await page.locator('#sidebar-more-toggle').press('ArrowDown');assert.equal(await page.getByRole('menuitem',{name:'Write a note',exact:true}).evaluate(n=>n===document.activeElement),true);
+  await page.locator('#sidebar-more-toggle').press('ArrowDown');assert.equal(await page.getByRole('menuitem',{name:'Notes',exact:true}).evaluate(n=>n===document.activeElement),true);
   await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
   assert.equal(await page.locator('#sidebar-more-toggle').getAttribute('aria-expanded'),'false');
-  await page.locator('#sidebar-more-toggle').click();await menu.getByRole('menuitem',{name:'Chat',exact:true}).click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.locator('#sidebar-more-toggle').click();await menu.waitFor();const settings=page.getByRole('menuitem',{name:'Settings',exact:true});assert.equal(await settings.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true,'menu remains above the conversation page');await settings.click();await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
+  await page.locator('#sidebar-nav-conversation').click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.locator('#sidebar-more-toggle').click();await menu.waitFor();const settings=page.getByRole('menuitem',{name:'Settings',exact:true});assert.equal(await settings.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true,'menu remains above the conversation page');await settings.click();await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
   await page.getByRole('button',{name:'Close workspace',exact:true}).click();
   assert.equal(await capture.innerText(),'Synthetic writing remains while browsing menus');
+ });
+ test(`${engine.name()}: the side chat drawer keeps note discussions out of ordinary chat`,async t=>{
+  const {page,app,user,origin}=await fixture(t,engine);
+  const record=app.store.createRecord(user.id,{text:'Synthetic draft source'},randomUUID());
+  const session=app.store.issueSession(user.id);
+  const post=(path,data)=>page.request.post(origin+'/api/v1'+path,{
+   headers:{Authorization:'Bearer '+session.token,'Idempotency-Key':randomUUID()},data
+  });
+  const topicResponse=await post('/conversations',{kind:'topic',title:'Synthetic team chat'});
+  assert.equal(topicResponse.status(),201);
+  const {conversation:topic}=await topicResponse.json();
+  assert.equal((await post('/messages',{conversation_id:topic.id,text:'Synthetic chat text',request_ai:false})).status(),201);
+  const researchResponse=await post('/conversations',{kind:'topic',title:'Synthetic research history'});
+  assert.equal(researchResponse.status(),201);
+  const {conversation:research}=await researchResponse.json();
+  const researchMessage=await post('/messages',{conversation_id:research.id,text:'Synthetic research question',request_ai:false});
+  assert.equal(researchMessage.status(),201);
+  const {message:question}=await researchMessage.json();
+  (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,user.id);
+  app.runs.insert(user.id,{kind:'conversation',conversation_id:research.id,message_id:question.id,note_research:true,note_research_session:true});
+  const response=await post('/messages',{text:'Synthetic note discussion question',
+   card_context:{record_id:record.id,version:1},request_ai:false});
+  assert.equal(response.status(),201);
+  const {conversation:note}=await response.json();
+  await openAgent(page);
+  const editor=page.getByRole('textbox',{name:'Message',exact:true});
+  await editor.fill('Synthetic main draft stays');
+  await page.getByRole('button',{name:'Chat history',exact:true}).click();
+  const drawer=page.locator('.conversation-directory');
+  await drawer.getByRole('button',{name:topic.title,exact:true}).waitFor();
+  assert.equal(await drawer.getByRole('button',{name:note.title,exact:true}).count(),0);
+  assert.equal(await drawer.getByRole('button',{name:research.title,exact:true}).count(),0);
+  const scope=drawer.getByRole('group',{name:'Switch chats'});
+  assert.equal(await scope.getByRole('button',{name:'Chats',exact:true}).getAttribute('aria-pressed'),'true');
+  const notes=scope.getByRole('button',{name:'Note discussions',exact:true});
+  await notes.click();
+  const discussion=drawer.getByRole('button',{name:note.title,exact:true});
+  await discussion.waitFor();
+  assert.equal(await notes.getAttribute('aria-pressed'),'true');
+  assert.equal(await drawer.getByRole('button',{name:topic.title,exact:true}).count(),0);
+  assert.equal(await editor.inputValue(),'Synthetic main draft stays');
+  await discussion.click();
+  await page.locator('.message-scroller').getByText('Synthetic note discussion question',{exact:true}).waitFor();
+  await page.waitForFunction(title=>document.activeElement?.matches('.chat-identity h2')&&document.activeElement.textContent===title,note.title);
+  await page.getByRole('button',{name:'Chat history',exact:true}).click();
+  await notes.click();
+  await drawer.getByRole('button',{name:research.title,exact:true}).click();
+  await page.getByText('Synthetic research question',{exact:true}).waitFor();
+  await page.getByText('Notes research history',{exact:true}).waitFor();
+  assert.equal(await editor.count(),0);
+  await page.getByRole('button',{name:'Back to main chat',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic main draft stays');
+ });
+ test(`${engine.name()}: Chat history and Sources share the corner without moving messages or losing drafts`,async t=>{
+  const {page,app,user}=await fixture(t,engine);
+  for(let n=0;n<16;n++){
+   const topic=app.agents.contexts.topic(user.id,'tormie',{title:'Synthetic long conversation '+n+' · '+ '历史'.repeat(14)});
+   app.store.insertMessage(user.id,{conversation_id:topic.id,text:'Synthetic chat'},'user');
+  }
+  await openAgent(page);
+  const message=page.getByRole('textbox',{name:'Message',exact:true});
+  await message.fill('Synthetic retained draft');
+  const header=page.locator('.account-conversation-heading');
+  const history=header.getByRole('button',{name:'Chat history',exact:true});
+  const sources=header.getByRole('button',{name:'Sources',exact:true});
+  const drawer=page.locator('.conversation-directory');
+  const panel=page.locator('.discussion-inspection[data-sources]');
+  const top=await header.boundingBox();
+  await sources.click();
+  await panel.getByRole('button',{name:'Add notes'}).click();
+  await panel.getByRole('checkbox',{name:'Synthetic note for a separate discussion'}).check();
+  await panel.getByRole('button',{name:'Add selected'}).click();
+  await panel.getByText('Synthetic note for a separate discussion',{exact:true}).waitFor();
+  assert.deepEqual(await header.boundingBox(),top);
+  await history.click();
+  await drawer.locator('time').first().waitFor();
+  assert.equal(await panel.count(),0);
+  assert.equal(await sources.getAttribute('aria-expanded'),'false');
+  assert.equal(await drawer.locator('[aria-current=page]').innerText(),'Main chat');
+  const search=drawer.getByRole('searchbox');
+  const searchTop=(await search.boundingBox()).y;
+  await drawer.locator('.chat-history-row').last().scrollIntoViewIfNeeded();
+  assert.equal((await search.boundingBox()).y,searchTop);
+  await search.fill('conversation 13');
+  await drawer.getByText(/conversation 13/).waitFor();
+  await page.waitForFunction(()=>document.querySelectorAll('.chat-history-row').length===1);
+  await sources.click();
+  assert.equal(await drawer.isVisible(),false);
+  await panel.getByRole('button',{name:'Remove from chat'}).click();
+  await panel.getByText(/Add notes for the assistant/).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await sources.evaluate(node=>document.activeElement===node),true);
+  await header.getByLabel('Chat actions').click();
+  await header.getByRole('button',{name:'New chat with notes'}).click();
+  await panel.getByRole('textbox',{name:'Chat title'}).waitFor();
+  await message.click();
+  assert.equal(await panel.count(),0);
+  assert.equal(await message.inputValue(),'Synthetic retained draft');
+  assert.equal(await page.locator('.message.user').count(),0);
  });
  test(`${engine.name()}: the main chat keeps side chats out of the way and retains a side-chat draft`,async t=>{
   const {page,app}=await fixture(t,engine);await openAgent(page);
   const drawer=page.locator('.conversation-directory');
-  const toggle=page.getByRole('button',{name:'Side chats',exact:true});
+  const toggle=page.getByRole('button',{name:'Chat history',exact:true});
   const message=page.getByRole('textbox',{name:'Message',exact:true});
   assert.equal(await drawer.isVisible(),false);
   await message.fill('Synthetic primary draft');
@@ -721,21 +1655,21 @@ for(const engine of [chromium,webkit]){
   assert.equal(await drawer.evaluate(node=>getComputedStyle(node.parentElement).display),'flex');
   await page.keyboard.press('Escape');assert.equal(await drawer.isVisible(),false);
   assert.equal(await toggle.evaluate(node=>node===document.activeElement),true);
-  await toggle.click();await drawer.getByRole('button',{name:'New side chat',exact:true}).click();
-  await page.getByRole('heading',{name:'New side chat',exact:true}).waitFor();
+  await toggle.click();await drawer.getByRole('button',{name:'New chat',exact:true}).click();
+  await page.getByRole('heading',{name:'New chat',exact:true}).waitFor();
   assert.equal(await message.inputValue(),'');
   await message.fill('Explore the field notes together');
   await page.getByRole('button',{name:'Back to main chat',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic primary draft');
   assert.equal(app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='topic'").get().n,0);
-  await toggle.click();await drawer.getByRole('button',{name:'New side chat',exact:true}).click();
-  await page.getByRole('heading',{name:'New side chat',exact:true}).waitFor();await message.fill('A different unsent side chat');
+  await toggle.click();await drawer.getByRole('button',{name:'New chat',exact:true}).click();
+  await page.getByRole('heading',{name:'New chat',exact:true}).waitFor();await message.fill('A different unsent side chat');
   await page.getByRole('button',{name:'Back to main chat',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic primary draft');
   await page.route('**/api/v1/conversations?**',route=>route.fulfill({status:503,json:{error:{code:'unavailable'}}}),{times:1});
-  await toggle.click();await drawer.getByRole('button',{name:'Retry side chats',exact:true}).waitFor();
-  await drawer.getByRole('button',{name:'Resume draft: A different unsent side chat',exact:true}).waitFor();
-  await drawer.getByRole('button',{name:'Resume draft: Explore the field notes together',exact:true}).click();
+  await toggle.click();await drawer.getByRole('button',{name:'Retry',exact:true}).waitFor();
+  await drawer.getByRole('button',{name:'Resume draft · A different unsent side chat',exact:true}).waitFor();
+  await drawer.getByRole('button',{name:'Resume draft · Explore the field notes together',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Explore the field notes together');
   const words='Explore the field notes together';
   const [response]=await Promise.all([
@@ -803,8 +1737,7 @@ for(const engine of [chromium,webkit]){
   const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
   for(const key of ['A','B'])notes[key]=app.store.createRecord(user.id,{text:'SYNTHETIC CARD '+key+' EVIDENCE'},randomUUID());
   const show=async key=>{
-   await page.locator('[data-record="'+notes[key].id+'"]').hover();
-   await page.locator('[data-desktop-discuss="'+notes[key].id+'"]').click();
+   await composeOnCard(page,notes[key].id);
    await pane.getByRole('textbox',{name:'Message',exact:true}).waitFor();
   };
   const back=async()=>{
@@ -834,6 +1767,7 @@ for(const engine of [chromium,webkit]){
    assert.equal(ref.coordinate,'original_text');
   };
   try{
+   await require('./helpers/ui.cjs').showAgentReplies(page);
    await show('A');
    const a=await send('A');
    await received.A.promise;
@@ -883,3 +1817,338 @@ for(const engine of [chromium,webkit]){
   }
  });
 }
+
+for(const [engine,mac] of [[chromium,false],[webkit,true]])test(engine.name()+': Chat source reader keeps the turn and draft in place',async t=>{
+ const {page,app,user}=await fixture(t,engine,{mac,needCapture:false});
+ const primary=app.store.primaryConversation(user.id);
+ const snippets=[
+  '从码头走到老街，沿途有三处可以停下来休息。','周六的早市开得很早，八点前还能买到刚出炉的面包。',
+  '河岸散步路线，傍晚从钟楼出发。','雨天备选路线，旧车站旁边有一家小书店。',
+  '桥边的长椅正好能看日落。','渡船的末班时间要再确认一次。','在市场买的那把薄荷，回家后竟然生根了。',
+  '沿河一路往北，经过两座桥就到植物园。','周日的露天电影搬到旧仓库了。','晨跑的时候发现一条穿过竹林的小路。',
+  '码头附近的早餐店只开半天。','下次带相机，拍水面上的倒影。','老街上的明信片店每周一休息。','返程可以坐公交，车站在广场对面。',
+ ];
+ const sources=snippets.map(quote=>{
+  const record=app.store.createRecord(user.id,{text:quote+'\n\n'+snippets.filter(line=>line!==quote).join('\n\n')},randomUUID());
+  return {record_id:record.id,version:1,quote,coordinate:'original_text'};
+ });
+ app.store.insertMessage(user.id,{conversation_id:primary.id,text:'Synthetic walking notes',sources,agent_id:'tormie',agent_name:'Tormie'},'assistant');
+ await openAgent(page,mac?'Chat':'With Tormie');
+ const composer=page.locator('.conversation-composer textarea');
+ await composer.fill('Synthetic unsent draft');
+ const trigger=page.getByRole('button',{name:'14 sources'});
+ const frame=page.locator('.discussion-detail');
+ const before=await frame.boundingBox();
+ await trigger.click();
+ const reader=page.locator('.chat-source-reader');
+ const body=reader.locator('.discussion-source-text');
+ await body.waitFor();
+ assert.ok((await body.textContent()).startsWith(sources[0].quote));
+ assert.deepEqual(await frame.boundingBox(),before);
+ await reader.locator('nav button').nth(2).click();
+ await body.filter({hasText:sources[2].quote}).waitFor();
+ assert.ok((await body.textContent()).startsWith(sources[2].quote));
+ assert.equal(await reader.locator('nav [aria-current=true] span').textContent(),sources[2].quote);
+ assert.ok(await reader.locator('article').evaluate(node=>node.scrollHeight>node.clientHeight));
+ await reader.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({animations:'disabled',path:join(process.env.TORMIE_UI_EVIDENCE_DIR,engine.name()+'-reader.png')});
+ await page.setViewportSize({width:400,height:650});
+ await reader.getByRole('button',{name:'Previous source'}).click();
+ await body.filter({hasText:sources[1].quote}).waitFor();
+ assert.ok((await body.textContent()).startsWith(sources[1].quote));
+ assert.ok(await reader.evaluate(node=>node.scrollWidth<=node.clientWidth));
+ if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,engine.name()+'-compact.png')});
+ await page.keyboard.press('Escape');
+ await reader.waitFor({state:'detached'});
+ assert.equal(await composer.inputValue(),'Synthetic unsent draft');
+ assert.ok(await trigger.evaluate(node=>node===document.activeElement));
+ await trigger.press('ArrowDown');
+ await page.locator('.source-preview-open').nth(1).click();
+ await body.filter({hasText:sources[1].quote}).waitFor();
+ assert.ok((await body.textContent()).startsWith(sources[1].quote));
+ await reader.getByRole('button',{name:'Draft note update'}).click();
+ await reader.getByRole('alert').filter({hasText:'Finish or clear'}).waitFor();
+ await reader.getByRole('button',{name:'Close details'}).click();
+ assert.equal(await composer.inputValue(),'Synthetic unsent draft');
+ await reader.waitFor({state:'detached'});
+});
+
+for (const [engine,mac] of [[chromium,false],[webkit,true]]) {
+ test(`${engine.name()}: unsent chat attachments share one row above the caption, with local preview and removal`,async t=>{
+  const {page}=await fixture(t,engine,{mac,enableAI:true,needCapture:false});
+  await openAgent(page,mac?'Chat':'With Tormie');
+  const composer=page.locator('.conversation-composer');
+  const input=composer.locator('textarea');
+  const picker=composer.getByLabel('Choose original files',{exact:true});
+  const caption='这家书店适合办读书会吗？';
+  await input.fill(caption);
+  const selectionError=page.getByText('This file is empty. Choose another original.',{exact:true});
+  await picker.setInputFiles({name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)});
+  await composer.locator('.capture-media-status').filter({hasText:'This file is empty'}).waitFor();
+  assert.equal(await selectionError.count(),1);
+  const photo=await require('sharp')({create:{width:360,height:640,channels:3,background:'#99b7cc'}}).png().toBuffer();
+  const name='Reading club — December 2026.pdf';
+  await picker.setInputFiles([
+   {name:'bookshop.png',mimeType:'image/png',buffer:photo},
+   {name,mimeType:'application/pdf',buffer:Buffer.alloc(184320,65)},
+   {name:'window.mp4',mimeType:'video/mp4',buffer:require('node:fs').readFileSync(join(__dirname,'fixtures','synthetic-blue.mp4'))},
+  ]);
+  const rail=composer.locator('.chat-attachment-list');
+  await rail.locator('img').evaluate(img=>img.decode());
+  await composer.locator('.capture-media-status.capture-status-sr').filter({hasText:'Draft kept'}).waitFor();
+  assert.equal(await selectionError.count(),0);
+  assert.doesNotMatch(await rail.innerText(),/Download original|Remove|bookshop.png|not sent/);
+  assert.match(await rail.innerText(),/PDF · 180 KB/);
+  const evidence=process.env.TORMIE_UI_EVIDENCE_DIR;
+  for (const width of [1318,390]) {
+   await page.setViewportSize({width,height:780});
+   await input.focus();
+   await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+   if(evidence)await composer.screenshot({path:join(evidence,`chat-${mac?'mac':'web'}-${width}.png`)});
+   const rect=await rail.boundingBox();
+   assert.ok(rect.height<=95 && rect.y+rect.height<=(await input.boundingBox()).y+1);
+   assert.ok(await rail.evaluate(el=>el.scrollHeight<=el.clientHeight+1 && el.closest('form').scrollWidth<=el.closest('form').clientWidth+1));
+   assert.equal(await composer.locator('.capture-media-status').evaluate(el=>getComputedStyle(el).position),'absolute');
+  }
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+  if(evidence)await composer.screenshot({path:join(evidence,`chat-${mac?'mac':'web'}-dark.png`)});
+  await rail.getByRole('button',{name:'Preview bookshop.png'}).click();
+  const preview=page.getByRole('dialog',{name:'Preview bookshop.png'});
+  await preview.locator('img').evaluate(img=>img.decode());
+  assert.equal(await preview.locator('img').evaluate(img=>img.naturalHeight),640);
+  await page.keyboard.press('Escape');
+  await preview.waitFor({state:'detached'});
+  await page.emulateMedia({colorScheme:'light'});
+  await rail.getByRole('button',{name:'Remove '+name}).click();
+  assert.equal(await rail.locator('li').count(),2);
+  assert.equal(await input.inputValue(),caption);
+  await rail.getByRole('button',{name:'Preview window.mp4'}).click();
+  const movie=page.getByRole('dialog',{name:'Preview window.mp4'});
+  await movie.getByText('Download original',{exact:true}).waitFor();
+  await movie.getByRole('button',{name:'Close preview'}).click();
+  await rail.getByRole('button',{name:'Remove window.mp4'}).click();
+  if(evidence)await composer.screenshot({path:join(evidence,`chat-${mac?'mac':'web'}-single.png`)});
+  await rail.getByRole('button',{name:'Remove bookshop.png'}).click();
+  assert.equal(await rail.isVisible(),false);
+  assert.equal(await input.inputValue(),caption);
+ });
+}
+
+for(const mac of [false,true])test((mac?'Mac':'Web')+' note shortcut opens silently and uses the main chat bubbles',async t=>{
+ const question='Synthetic bubble comparison';
+ const answer='Synthetic assistant answer';
+ let requests=0;
+ const provider=async()=>{requests++;return Response.json({choices:[{message:{content:answer}}]});};
+ const {page,app,user}=await fixture(t,mac?webkit:chromium,{mac,provider,needCapture:false});
+ const conversation_id=app.store.primaryConversation(user.id).id;
+ app.store.insertMessage(user.id,{conversation_id,text:question},'user');
+ app.store.insertMessage(user.id,{conversation_id,text:answer,agent_id:'tormie',agent_name:'Tormie'},'assistant');
+ const noteID=await page.locator('[data-record]').first().getAttribute('data-record');
+ await composeOnCard(page,noteID);
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ const input=pane.locator('textarea[name=message]:enabled');
+ await input.waitFor();
+ await page.waitForFunction(()=>document.querySelector('.card-discussion-pane textarea[name=message]')?.getAttribute('enterkeyhint')==='send');
+ assert.equal(requests,0);
+ assert.equal(await pane.locator('.message.user').count(),0);
+ assert.equal(await input.getAttribute('enterkeyhint'),'send');
+ await input.fill(question);
+ await input.press('Enter');
+ async function styles(root){
+  const result=[];
+  for(const [role,text] of [['user',question],['assistant',answer]]){
+   const row=root.locator('.message.'+role+'[data-message-id]').filter({hasText:text}).first();
+   await row.waitFor();
+   result.push(await row.evaluate(el=>{
+    const body=el.querySelector('.message-body');
+    const bubble=el.classList.contains('user')?el:body.querySelector('.reply-piece')||body;
+    const style=getComputedStyle(bubble),words=getComputedStyle(body.querySelector('p')||body);
+    return [getComputedStyle(el).justifySelf,style.backgroundColor,style.color,style.borderRadius,
+     style.boxShadow,style.padding,words.fontSize,words.lineHeight,words.fontWeight];
+   }));
+  }
+  result.push(await root.locator('textarea[name=message]').first().evaluate(input=>{
+   input.blur();
+   return [input.closest('.conversation-fields'),input,input.closest('form').querySelector('.conversation-composer-actions>.solid-button')].map(el=>{
+    const s=getComputedStyle(el);
+    return [s.backgroundColor,s.color,s.borderRadius,s.padding,s.fontSize,s.lineHeight,s.minHeight];
+   });
+  }));
+  return result;
+ }
+ async function variants(root){
+  const regular=await styles(root);
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+  if(!mac)await page.setViewportSize({width:390,height:844});
+  const compact=await styles(root);
+  if(!mac)await page.setViewportSize({width:1318,height:900});
+  await page.emulateMedia({colorScheme:'light'});
+  return {regular,compact};
+ }
+ const discussion=await variants(pane);
+ assert.equal(requests,1);
+ if(mac)await pane.locator('.discussion-close').click();
+ else await pane.getByRole('button',{name:'Back to note',exact:true}).click();
+ await pane.waitFor({state:'detached'});
+ await openAgent(page,mac?'Chat':'With Tormie');
+ const main=await variants(page.locator('[data-chat-page]'));
+ assert.deepEqual(discussion,main);
+});
+
+test('Mac card discussion offers a reviewed change from ordinary chat and keeps the original',async t=>{
+ const initial='週末讀書會 · 十二月\n\n週六上午十點，在河邊的小書店見。\n帶一本最近喜歡的書，一起讀幾頁。\n\n活動結束後，我們會沿著河岸散步。';
+ const revised=initial.replace('週六上午十點','週日上午十點')+'\n\n简体中文版\n\n周日上午十点，在河边的小书店见。\n带一本最近喜欢的书，一起读几页。\n\n活动结束后，我们会沿着河岸散步。';
+ const calls=[];
+ const provider=async(_url,{body})=>{
+  const request=JSON.parse(body);
+  calls.push(request);
+  if(calls.length===1)return Response.json({choices:[{message:{content:'可以加一版简体中文，放在原文后面。'}}]});
+  const message=calls.length===2?{content:null,tool_calls:[{id:'edit',type:'function',function:{
+    name:'tormie_edit_note',arguments:JSON.stringify({action:'rewrite',text:revised})
+  }}]}:{content:'已拟好修改，把活动时间改到周日，并在文末加上简体中文版。'};
+  return Response.json({choices:[{message,finish_reason:calls.length===2?'tool_calls':'stop'}]});
+ };
+ let note;
+ const {page,app,user}=await fixture(t,webkit,{mac:true,needCapture:false,provider,beforeNavigation:({app,user})=>{
+  note=app.store.createRecord(user.id,{text:initial},randomUUID());
+ }});
+ await composeOnCard(page,note.id);
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ await pane.locator('.conversation-composer textarea').fill('还有其他版本建议吗？');
+ await pane.getByRole('button',{name:'Send',exact:true}).click();
+ await pane.getByText('可以加一版简体中文，放在原文后面。',{exact:true}).waitFor();
+ assert.equal(await pane.getByRole('button',{name:'Review note update'}).count(),0);
+ await pane.locator('.conversation-composer textarea').fill('把读书会改到周日，后面再补一版简体中文。');
+ await pane.getByRole('button',{name:'Send',exact:true}).click();
+ const review=pane.getByRole('button',{name:'Review note update'});
+ await review.waitFor();
+ assert.ok(calls[1].tools.some(tool=>tool.function.name==='tormie_edit_note'));
+ assert.equal(app.store.getCurrentRecord(user.id,note.id).version,1);
+ const inline=pane.locator('.nr-card');
+ const apply=inline.getByRole('button',{name:'Apply changes'});
+ await apply.waitFor();
+ assert.equal(await page.locator('dialog.note-review').count(),0);
+ assert.deepEqual(await inline.locator('mark').allTextContents(),['六','日']);
+ assert.equal(await pane.getByText('Drafted a note update',{exact:true}).count(),0);
+ if(process.env.TORMIE_UI_EVIDENCE_DIR)await inline.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'inline.png')});
+ await review.click();
+ const panel=page.locator('dialog.note-review');
+ await panel.waitFor();
+ assert.equal(await panel.locator('.nr-line.nr-add').count(),8);
+ assert.equal(await panel.locator('.nr-line.nr-remove').count(),1);
+ assert.deepEqual(await panel.locator('mark').allTextContents(),['六','日']);
+ const frame=await panel.boundingBox();
+ await panel.getByRole('button',{name:'Original text',exact:true}).click();
+ assert.deepEqual(await panel.boundingBox(),frame);
+ await panel.getByRole('button',{name:'Revised',exact:true}).click();
+ assert.deepEqual(await panel.boundingBox(),frame);
+ assert.ok(await panel.locator('.agent-note-surface:visible').evaluate(node=>node.scrollWidth<=node.clientWidth));
+ assert.ok((await panel.locator('.agent-note-surface:visible').innerText()).includes('简体中文版'));
+ if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'revised.png')});
+ await page.keyboard.press('Escape');
+ await panel.waitFor({state:'detached'});
+ assert.equal(app.store.getCurrentRecord(user.id,note.id).version,1);
+ await apply.click();
+ await inline.getByText('Saved · v2',{exact:true}).waitFor();
+ assert.equal(await page.locator('dialog.note-review').count(),0);
+ assert.equal(await apply.count(),0);
+ await page.locator('[data-record="'+note.id+'"] .record-body').first().getByText('简体中文版',{exact:true}).first().waitFor();
+ await review.click();
+ await panel.getByText('Saved as note version 2.',{exact:true}).waitFor();
+ assert.equal(await panel.locator('.nr-line.nr-add').count(),8);
+ assert.equal(await panel.getByRole('button',{name:'Save note version'}).count(),0);
+ assert.equal(app.store.getCurrentRecord(user.id,note.id).text,revised);
+ assert.equal(app.store.getRecordVersion(user.id,note.id,1).record.text,initial);
+});
+
+for(const mac of [false,true])test((mac?'Mac':'Web')+' card session restores history and draft before the service responds',async t=>{
+ let calls=0;
+ const provider=async()=>Response.json({choices:[{message:{content:'Synthetic local reply '+(++calls)}}]});
+ const {page}=await fixture(t,mac?webkit:chromium,{mac,provider,needCapture:false});
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ const input=pane.locator('textarea[name=message]:enabled');
+ const noteID=await page.locator('[data-record]').first().getAttribute('data-record');
+ await composeOnCard(page,noteID);
+ await input.fill('Draft before the first message');
+ if(mac)await pane.locator('.discussion-close').click();
+ else await pane.getByRole('button',{name:'Back to note',exact:true}).click();
+ await pane.waitFor({state:'detached'});
+ let release;
+ const delay=new Promise(resolve=>{release=resolve;});
+ const contextPath='**/conversations/card-context?*';
+ await page.route(contextPath,async route=>{await delay;await route.continue().catch(()=>{});});
+ try{
+  await composeOnCard(page,noteID);
+  await input.waitFor({timeout:5000});
+  assert.equal(await input.inputValue(),'Draft before the first message');
+  assert.equal(calls,0);
+ }finally{release();await page.unroute(contextPath);}
+ await input.fill('Synthetic local card');
+ await input.press('Enter');
+ await pane.getByText('Synthetic local reply 1',{exact:true}).first().waitFor();
+ await input.fill('Keep this next draft');
+ await page.waitForLoadState('networkidle');
+ if(mac)await pane.locator('.discussion-close').click();
+ else await pane.getByRole('button',{name:'Back to note',exact:true}).click();
+ await pane.waitFor({state:'detached'});
+ const path=mac?'**/api/shared/**':'**/api/v1/**';
+ const blocked=[];
+ let unblock;
+ const gate=new Promise(resolve=>{unblock=resolve;});
+ await page.route(path,async route=>{
+  const url=new URL(route.request().url());
+  if(/\/(conversations\/card-context|messages|privacy|records\/)/.test(url.pathname)){
+   blocked.push(url.pathname);await gate;
+  }
+  await route.continue().catch(()=>{});
+ });
+ try{
+  await composeOnCard(page,noteID);
+  await input.waitFor({timeout:5000});
+  assert.equal(await input.inputValue(),'Keep this next draft');
+  await pane.getByText('Synthetic local reply 1',{exact:true}).first().waitFor({timeout:3000});
+  assert.ok(blocked.some(path=>path.endsWith('card-context')));
+  assert.equal(calls,1);
+  await input.fill('Queued follow-up');
+  await input.press('Enter');
+  await page.waitForFunction(()=>document.querySelector('[data-note-discussion] textarea[name=message]')?.value==='',
+    undefined,{timeout:4000});
+  await input.fill('Draft written before delivery');
+  assert.equal(calls,1);
+ }finally{unblock();}
+ await pane.getByText('Synthetic local reply 2',{exact:true}).first().waitFor();
+ assert.equal(await input.inputValue(),'Draft written before delivery');
+ assert.equal(calls,2);
+});
+
+for(const stale of [false,true])test('Web inline edit '+(stale?'rejects changes to the original':'applies a fenced addition with one click'),async t=>{
+ const initial='Threads · Synthetic\n\n```text\n繁體介紹\n```';
+ let note,calls=0;
+ const provider=async(_url,{body})=>{
+  if(++calls===1){
+   const anchor=JSON.parse(body).messages.find(m=>m.content?.startsWith?.('Discussion anchor'));
+   assert.equal(JSON.parse(anchor.content.split('\n').slice(1).join('\n')).quote,initial);
+   return Response.json({choices:[{message:{content:null,tool_calls:[{id:'draft',type:'function',function:{
+    name:'tormie_edit_note',arguments:JSON.stringify({action:'append',text:'简体介绍'})
+   }}]},finish_reason:'tool_calls'}]});
+  }
+  return Response.json({choices:[{message:{content:'Added a translation.'}}]});
+ };
+ const {page,app,user}=await fixture(t,chromium,{provider,needCapture:false,beforeNavigation:({app,user})=>{
+  note=app.store.createRecord(user.id,{text:initial},randomUUID());
+ }});
+ await composeOnCard(page,note.id);
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ const input=pane.locator('textarea[name=message]:enabled');
+ await input.fill('Append a Simplified Chinese version.');
+ await input.press('Enter');
+ const inline=pane.locator('.nr-card');
+ await inline.getByText('简体介绍',{exact:true}).waitFor();
+ const apply=inline.getByRole('button',{name:'Apply changes'});
+ if(stale)app.store.updateRecord(user.id,note.id,{text:'Other device',expected_version:1},randomUUID());
+ await apply.click();
+ await inline.getByText(stale?/out of date/:/Saved · v2/).waitFor();
+ assert.equal(await page.locator('dialog.note-review').count(),0);
+ assert.equal(await apply.count(),0);
+ assert.equal(app.store.getCurrentRecord(user.id,note.id).text,stale?'Other device':initial+'\n\n```text\n简体介绍\n```');
+});

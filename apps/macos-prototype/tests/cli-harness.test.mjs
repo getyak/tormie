@@ -9,12 +9,15 @@ for(const kind of ['codex','claude'])test(kind+' protocol fixture streams a repl
  const root=mkdtempSync(join(tmpdir(),'tormie-cli-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
  const executable=join(root,kind),input=join(root,'input.json');
  writeFileSync(executable,`#!/usr/bin/env node\nlet text='';process.stdin.on('data',b=>text+=b);process.stdin.on('end',()=>{require('fs').writeFileSync(${JSON.stringify(input)},JSON.stringify({args:process.argv.slice(2),text,cwd:process.cwd(),runtime:process.env.CODEX_HOME,realRuntime:process.env.CODEX_HOME?require('fs').realpathSync(process.env.CODEX_HOME):null}));for(const event of ${JSON.stringify(kind==='codex'?[{type:'item.completed',item:{type:'agent_message',text:'A useful reply'}},{type:'turn.completed'}]:[{type:'stream_event',event:{type:'content_block_delta',delta:{type:'text_delta',text:'A useful reply'}}},{type:'result',subtype:'success',result:'A useful reply',is_error:false}])})console.log(JSON.stringify(event));});\n`);chmodSync(executable,0o700);
- const rpc=new CLIHarness({kind,executable,workspace:root,instructions:'Be concise',messages:[{role:'user',text:'Remember only this conversation'}]});t.after(()=>rpc.terminate());
+ const rpc=new CLIHarness({kind,executable,workspace:root,instructions:'Be concise',messages:[{role:'user',text:'Remember only this conversation'},{role:'assistant',text:'x'.repeat(160000)+' RECENT_RESULT'}]});t.after(()=>rpc.terminate());
  const events=[];const done=new Promise(resolve=>rpc.on(e=>{events.push(e);if(e.type==='agent_settled')resolve();}));
  await rpc.command('prompt',{message:'A follow-up'});await done;
  assert.equal(events.find(e=>e.type==='message_end').message.content[0].text,'A useful reply');
  assert.equal(events.filter(e=>e.type==='agent_settled').length,1);
  const captured=JSON.parse(readFileSync(input));assert.match(captured.text,/Remember only this conversation/);assert.match(captured.text,/A follow-up/);
+ assert.match(captured.text,/RECENT_RESULT/);assert.ok(captured.text.length<=159000);
+ assert.ok(events.some(event=>event.type==='history_compacted'));
+ assert.equal(rpc.messages[1].text.length,160014);
  if(kind==='codex'){assert.ok(captured.args.includes('--ignore-user-config'));assert.ok(captured.args.includes('--ephemeral'));assert.ok(captured.args.includes('read-only'));assert.equal(captured.cwd,captured.realRuntime);assert.notEqual(captured.cwd,realpathSync(root));assert.ok(captured.args.includes('web_search="disabled"'));for(const feature of ['shell_tool','view_image','multi_agent','apps','memories'])assert.ok(captured.args.some((arg,index)=>arg==='--disable'&&captured.args[index+1]===feature));}
  else {assert.ok(captured.args.includes('--safe-mode'));assert.ok(captured.args.includes('--no-session-persistence'));assert.ok(captured.args.includes('--tools'));}
 });

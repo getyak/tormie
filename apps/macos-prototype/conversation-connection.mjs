@@ -23,8 +23,8 @@ export class ConversationConnection {
  constructor(account){this.account=account;}
  check(store,context,id,name){
   const {run,epoch,isCurrent}=context;
-  const demo=id===localHistory&&this.account.status==='demo'&&!store.data.owner;
-  if(!demo&&(this.account.status!=='signed_in'||this.account.store!==store||!this.account.current(epoch,store))||this.account.epoch!==epoch||isCurrent?.()===false)throw blocked();
+  const localArchive=id===localHistory&&this.account.status==='local_archive'&&!store.data.owner;
+  if(!localArchive&&(this.account.status!=='signed_in'||this.account.store!==store||!this.account.current(epoch,store))||this.account.epoch!==epoch||isCurrent?.()===false)throw blocked();
   const live=store.data.agents.find(a=>a.id===run.agentId)?.capabilities?.connections.find(c=>c.id===id);
   const frozen=run.profile?.capabilitySnapshot?.connections.find(c=>c.id===id);
   const catalog=store.data.capabilityLibrary.connections.find(item=>item.id===id);

@@ -8,6 +8,7 @@ namespace Tormie.Windows.App.Views;
 
 public sealed partial class SignInWindow : Window
 {
+    public InterfaceCopy Copy { get; } = new();
     private readonly SignInViewModel _viewModel;
 
     public SignInWindow(IWorkspaceController controller)

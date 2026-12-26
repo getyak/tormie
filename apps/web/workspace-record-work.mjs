@@ -1,15 +1,17 @@
 import { escapeHTML as esc, plainOriginal } from './api.mjs';
 import { markdown } from './workspace-markdown.mjs';
-import { createCardCitations, citationFromHref } from './card-citations.mjs';
+import { createCardCitations } from './card-citations.mjs';
+import { citationFromHref } from './card-citation-core.mjs';
 import { collectInspectedSources, collectMessageCitationSources } from './insight-sources.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
+import { derivedRecordBody } from './record-text-layer.mjs';
+import { activeTranslator } from './interface-language.mjs';
 
 const active = status => ['pending', 'running', 'awaiting_approval'].includes(status);
 const identifier = record => record.id || record.uuid;
 const revision = record => Number(record.version || record.currentVersion || 1);
 const excerpt = value => String(value || '').replace(/^#{1,6}\s+/gm, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
-const sourceLabel = source => source.coordinate === 'derived_transcript' ? 'Transcript' : 'Original';
-const labels = { pending: 'Waiting to start', running: 'Preparing response…', awaiting_approval: 'Needs your approval', complete: 'Response ready', failed: 'Response did not finish', cancelled: 'Cancelled' };
+const sourceLabel = (source, tr) => source.coordinate === 'derived_transcript' ? tr('view.transcript') : tr('record.sourceOriginal');
 
 // Reuse the safe generated-reply renderer, with the reader's title above it.
 export function resultMarkup(value, { sources = [] } = {}) {
@@ -18,16 +20,17 @@ export function resultMarkup(value, { sources = [] } = {}) {
 
 export function mountRecordWork({ root, getState, getActivityRecords = () => getState().records || [], request, isCurrent, onSource, onConversation, onPrepareReview, onRun, onNotice }) {
   const doc = root.ownerDocument;
+  const tr = (key, args = {}) => activeTranslator()(key, args);
   const controller = new AbortController(), { signal } = controller;
   const activity = new Map(), opened = new Set(), retryKeys = new Map();
   let disposed = false, refreshing = false, scope = '', generation = 0, unavailable = false;
   let returnFocus, readerEntry = null;
   const toolbar = root.querySelector('.card-feed-toolbar') || root.querySelector('.toolbar');
   const review = doc.createElement('button');
-  review.type = 'button'; review.id = 'reviewRecords'; review.className = 'record-review-button'; review.textContent = 'Review records';
+  review.type = 'button'; review.id = 'reviewRecords'; review.className = 'record-review-button'; review.textContent = tr('record.reviewRecords');
   toolbar?.insertBefore(review, toolbar.querySelector('#recordSearch') || toolbar.querySelector('.workspace-controls'));
   const recovery = doc.createElement('button');
-  recovery.type = 'button'; recovery.className = 'record-work-recovery quiet-button'; recovery.textContent = 'Work status unavailable · Retry'; recovery.hidden = true;
+  recovery.type = 'button'; recovery.className = 'record-work-recovery quiet-button'; recovery.textContent = tr('record.unavailableRetry'); recovery.hidden = true;
   toolbar?.after(recovery);
   recovery.addEventListener('click', () => refresh(), { signal });
   const reader = doc.createElement('dialog');
@@ -49,9 +52,9 @@ export function mountRecordWork({ root, getState, getActivityRecords = () => get
     },
     loadSource: async (source, options) => {
       const owner = citationOwner();
-      if (!owner) throw new Error('The account changed. Reopen this result.');
+      if (!owner) throw new Error(tr('record.accountChanged'));
       const result = await readCitationSource(request, source, { ...options, expectedUserID: getState().user.id });
-      if (owner !== citationOwner()) throw new Error('The account changed. Reopen this result.');
+      if (owner !== citationOwner()) throw new Error(tr('record.accountChanged'));
       return result;
     },
     onOpenSource: source => {
@@ -83,7 +86,7 @@ export function mountRecordWork({ root, getState, getActivityRecords = () => get
     if (disposed || !isCurrent()) return;
     const state = getState(), all = entries();
     review.disabled = !state.records?.length || !state.config?.capabilities?.ai;
-    review.title = state.config?.capabilities?.ai ? 'Choose records for an unsent review draft' : 'AI replies are unavailable';
+    review.title = tr(state.config?.capabilities?.ai ? 'record.chooseRecordsHint' : 'record.aiUnavailable');
     recovery.hidden = !unavailable;
     for (const node of root.querySelectorAll('[data-record-work]')) {
       const id = node.dataset.recordWork, entry = all.find(item => item.sources.some(source => source.record_id === id));
@@ -98,13 +101,14 @@ export function mountRecordWork({ root, getState, getActivityRecords = () => get
       const preview = excerpt(body.split('\n').filter(line => !/^#{1,6}\s/.test(line)).join('\n'));
       const multiple = entry.sources.length > 1;
       const ready = run.status === 'complete' && !!body;
-      const status = unavailable && active(run.status) ? 'Status unavailable' : multiple && run.status === 'complete' ? 'Review ready' : multiple && run.status === 'running' ? 'Preparing review…' : labels[run.status] || 'Status unavailable';
+      const labels = { pending: tr('record.statusPending'), running: tr('record.statusRunning'), awaiting_approval: tr('record.statusAwaiting'), complete: tr('record.statusReady'), failed: tr('record.statusFailed'), cancelled: tr('chat.toolCancelled') };
+      const status = unavailable && active(run.status) ? tr('chat.statusUnavailable') : multiple && run.status === 'complete' ? tr('record.reviewReady') : multiple && run.status === 'running' ? tr('record.preparingReview') : labels[run.status] || tr('chat.statusUnavailable');
       const attribution = entry.agent_name || (run.agent_id === 'tormie' || !run.agent_id ? 'Tormie' : 'Agent');
-      const head = `<span class="record-work-author">${esc(attribution)}</span><span class="record-work-state">${esc(status)}</span>${stale ? `<span class="record-work-version">Based on version ${esc(source.version)}</span>` : ''}`;
+      const head = `<span class="record-work-author">${esc(attribution)}</span><span class="record-work-state">${esc(status)}</span>${stale ? `<span class="record-work-version">${esc(tr('record.basedOnVersion', { version: String(source.version) }))}</span>` : ''}`;
       const retry = run.kind === 'feedback' && run.status === 'failed' && run.error?.retryable === true && !stale && !unavailable;
       node.innerHTML = ready
-        ? `<details class="record-work" data-work-id="${esc(key)}" ${opened.has(key + ':' + id) ? 'open' : ''}><summary aria-label="View ${esc(attribution)} ${multiple ? 'review' : 'response'}"><span class="record-work-heading">${head}<span class="record-work-chevron" aria-hidden="true">⌄</span></span><span class="record-work-excerpt">${esc(preview)}${preview.length === 160 ? '…' : ''}</span></summary><div class="record-work-expanded"><div class="record-work-response">${resultMarkup(body,{sources:sourcesFor(entry)})}</div><div class="record-work-actions"><button type="button" class="quiet-button" data-work-action="read" data-work-id="${esc(key)}">${multiple ? 'Read review' : 'Read response'}</button><button type="button" class="quiet-button" data-work-action="source" data-work-id="${esc(key)}" data-work-record="${esc(id)}">Open cited original</button></div></div></details>`
-        : `<section class="record-work" data-work-id="${esc(key)}" aria-label="${esc(attribution)} work"><div class="record-work-heading">${head}</div>${run.error?.message ? `<p class="record-work-error">${esc(run.error.message)}</p>` : ''}${retry ? `<button type="button" class="quiet-button" data-work-action="retry" data-work-id="${esc(key)}" data-work-record="${esc(id)}">Retry response</button>` : ''}${run.status === 'awaiting_approval' ? `<button type="button" class="quiet-button" data-work-action="conversation" data-work-id="${esc(key)}">Review request</button>` : ''}</section>`;
+        ? `<details class="record-work" data-work-id="${esc(key)}" ${opened.has(key + ':' + id) ? 'open' : ''}><summary aria-label="${esc(tr(multiple ? 'record.viewReview' : 'record.viewResponse', { agent: attribution }))}"><span class="record-work-heading">${head}<span class="record-work-chevron" aria-hidden="true">⌄</span></span><span class="record-work-excerpt">${esc(preview)}${preview.length === 160 ? '…' : ''}</span></summary><div class="record-work-expanded"><div class="record-work-response">${resultMarkup(body,{sources:sourcesFor(entry)})}</div><div class="record-work-actions"><button type="button" class="quiet-button" data-work-action="read" data-work-id="${esc(key)}">${esc(tr(multiple ? 'record.readReview' : 'record.readResponse'))}</button><button type="button" class="quiet-button" data-work-action="source" data-work-id="${esc(key)}" data-work-record="${esc(id)}">${esc(tr('record.openCited'))}</button></div></div></details>`
+        : `<section class="record-work" data-work-id="${esc(key)}" aria-label="${esc(tr('record.workAria', { agent: attribution }))}"><div class="record-work-heading">${head}</div>${run.error?.message ? `<p class="record-work-error">${esc(run.error.message)}</p>` : ''}${retry ? `<button type="button" class="quiet-button" data-work-action="retry" data-work-id="${esc(key)}" data-work-record="${esc(id)}">${esc(tr('record.retryResponse'))}</button>` : ''}${run.status === 'awaiting_approval' ? `<button type="button" class="quiet-button" data-work-action="conversation" data-work-id="${esc(key)}">${esc(tr('record.reviewRequest'))}</button>` : ''}</section>`;
       node.dataset.workSignature = signature;
       if (focused) (focused === 'summary' ? node.querySelector('summary') : node.querySelector(`[data-work-action="${focused}"]`))?.focus({ preventScroll: true });
     }
@@ -121,7 +125,7 @@ export function mountRecordWork({ root, getState, getActivityRecords = () => get
     if (!entry?.message) return;
     const message = entry.message, sources = message.sources || entry.sources;
     citations.reset();readerCitations.reset();readerEntry = entry;
-    reader.innerHTML = `<header class="record-result-header"><div><p class="record-result-byline">${esc(entry.agent_name || 'Tormie')} response</p><h2 id="recordResultTitle">${sources.length > 1 ? 'Review of your records' : 'A response to your note'}</h2></div><button type="button" class="quiet-button" data-work-close>Close</button></header><div class="record-result-body">${resultMarkup(message.text || message.content,{sources:sourcesFor(entry)})}</div><section class="record-result-sources"><h3>Sources</h3>${sources.map((source, index) => `<button type="button" class="record-result-source" data-reader-source="${index}"><span>${sourceLabel(source)} ${index + 1} · version ${esc(source.version)}${source.coordinate === 'derived_transcript' ? ' · derived from audio or video' : ''}</span><span>${esc(excerpt(source.quote || source.text || 'Open original'))}</span></button>`).join('')}</section><footer class="record-result-footer"><button type="button" class="record-review-button" data-reader-conversation>Open in conversation</button></footer>`;
+    reader.innerHTML = `<header class="record-result-header"><div><p class="record-result-byline">${esc(tr('record.agentResponse', { agent: entry.agent_name || 'Tormie' }))}</p><h2 id="recordResultTitle">${esc(tr(sources.length > 1 ? 'record.reviewOfRecords' : 'record.responseToNote'))}</h2></div><button type="button" class="quiet-button" data-work-close>${esc(tr('settings.close'))}</button></header><div class="record-result-body">${resultMarkup(message.text || message.content,{sources:sourcesFor(entry)})}</div><section class="record-result-sources"><h3>${esc(tr('chat.sources'))}</h3>${sources.map((source, index) => `<button type="button" class="record-result-source" data-reader-source="${index}"><span>${esc(tr('record.sourceEntry', { source: sourceLabel(source, tr), index: index + 1, version: String(source.version) }))}${source.coordinate === 'derived_transcript' ? ' · ' + esc(tr('record.derivedFromMedia')) : ''}</span><span>${esc(excerpt(source.quote || source.text || tr('library.openOriginal')))}</span></button>`).join('')}</section><footer class="record-result-footer"><button type="button" class="record-review-button" data-reader-conversation>${esc(tr('record.openInConversation'))}</button></footer>`;
     reader.querySelectorAll('[data-reader-source]').forEach(button => button.addEventListener('click', () => { const source = sources[Number(button.dataset.readerSource)]; close(reader); onSource(source.record_id, source.version); }, { signal }));
     reader.querySelector('[data-reader-conversation]')?.addEventListener('click', () => { close(reader); onConversation(entry); }, { signal });
     present(reader, trigger);
@@ -135,7 +139,7 @@ export function mountRecordWork({ root, getState, getActivityRecords = () => get
     try {
       const result = await request('/records/' + encodeURIComponent(recordID) + '/feedback', { method: 'POST', body: { expected_version: source.version, ...(entry.sources.some(item => item.record_id === recordID && item.version === source.version && item.coordinate === 'derived_transcript') ? { include_transcript: true } : {}) }, idempotencyKey: retryKeys.get(entry.run.id) });
       if (!isCurrent() || disposed) return;
-      if (!result.run?.id) throw new Error('The response request was not confirmed. Retry to check the same request.');
+      if (!result.run?.id) throw new Error(tr('record.requestUnconfirmed'));
       activity.delete(entry.run.id);
       track(result.run, { kind: 'capture', recordId: recordID, sources: entry.sources.filter(item => item.record_id === recordID && item.version === source.version) });
       onRun(result.run, { kind: 'capture', recordId: recordID, sources: entry.sources.filter(item => item.record_id === recordID && item.version === source.version) });
@@ -155,7 +159,7 @@ export function mountRecordWork({ root, getState, getActivityRecords = () => get
 
   review.addEventListener('click', () => {
     const records = (getState().records || []).map(record => ({ ...record }));
-    picker.innerHTML = `<header class="record-result-header"><div><h2 id="recordReviewTitle">Review your records</h2><p class="record-review-intro">Choose up to 8 records from this page. Nothing is sent until you send the draft.</p></div><button type="button" class="quiet-button" data-work-close>Close</button></header><form id="recordReviewForm"><div class="record-review-choices">${records.map((record, index) => `<label class="record-review-choice"><input type="checkbox" value="${index}"><span>${esc(excerpt(plainOriginal(record)) || 'Original attachment')}<small>${record.meta?.text_layer === 'derived_transcript' || (record.meta?.text_layer == null && record.meta?.source === 'ios' && record.kind === 'audio' && record.meta?.transcript?.derived) ? 'Derived transcript · ' : ''}Version ${esc(revision(record))}</small></span></label>`).join('')}</div><label for="reviewQuestion" class="record-review-question">What would you like to understand?</label><textarea id="reviewQuestion" rows="3" maxlength="2000">Review these records. Bring together recurring themes, separate observations from interpretations, and suggest one useful next step. Cite the original sources.</textarea><footer class="record-result-footer"><p id="reviewSelectionStatus" role="status">No records selected.</p><button type="submit" class="solid-button" id="prepareRecordReview" disabled>Prepare review</button></footer></form>`;
+    picker.innerHTML = `<header class="record-result-header"><div><h2 id="recordReviewTitle">${esc(tr('record.reviewYourRecords'))}</h2><p class="record-review-intro">${esc(tr('record.reviewIntro'))}</p></div><button type="button" class="quiet-button" data-work-close>${esc(tr('settings.close'))}</button></header><form id="recordReviewForm"><div class="record-review-choices">${records.map((record, index) => `<label class="record-review-choice"><input type="checkbox" value="${index}"><span>${esc(excerpt(plainOriginal(record)) || tr('ios.attachOriginalFile'))}<small>${derivedRecordBody(record) ? esc(tr('capture.derivedTranscript')) + ' · ' : ''}${esc(tr('record.versionLabel', { version: String(revision(record)) }))}</small></span></label>`).join('')}</div><label for="reviewQuestion" class="record-review-question">${esc(tr('record.chooseQuestion'))}</label><textarea id="reviewQuestion" rows="3" maxlength="2000">${esc(tr('record.defaultPrompt'))}</textarea><footer class="record-result-footer"><p id="reviewSelectionStatus" role="status">${esc(tr('record.selectedNone'))}</p><button type="submit" class="solid-button" id="prepareRecordReview" disabled>${esc(tr('record.prepareReview'))}</button></footer></form>`;
     const form = picker.querySelector('form'), submit = picker.querySelector('[type="submit"]'), status = picker.querySelector('#reviewSelectionStatus');
     function selection() { return [...picker.querySelectorAll('input:checked')].map(input => records[Number(input.value)]); }
     function check() {
@@ -163,7 +167,7 @@ export function mountRecordWork({ root, getState, getActivityRecords = () => get
       const bytes = new TextEncoder().encode(selected.map(plainOriginal).join('')).length;
       const tooLarge = bytes > 24000;
       submit.disabled = !selected.length || selected.length > 8 || tooLarge || !picker.querySelector('textarea').value.trim();
-      status.textContent = selected.length > 8 ? 'Choose up to 8 records.' : tooLarge ? 'These originals are long. Choose fewer records.' : `${selected.length} ${selected.length === 1 ? 'record' : 'records'} selected · not sent`;
+      status.textContent = selected.length > 8 ? tr('record.chooseUpTo') : tooLarge ? tr('record.originalsLong') : tr(selected.length === 1 ? 'record.selectedOne' : 'record.selectedMany', { count: String(selected.length) });
     }
     form.addEventListener('input', check, { signal });
     form.addEventListener('submit', event => {

@@ -25,13 +25,40 @@ final class WorkspaceInteractionUITests: XCTestCase {
     let app = XCUIApplication(bundleIdentifier: "com.tormie.prototype")
     app.launchEnvironment["TORMIE_SERVICE_URL"] = "http://127.0.0.1:4197"
     app.launch()
-    if app.buttons["Continue with email"].waitForExistence(timeout: 2) {
-      app.buttons["Continue with email"].tap()
+    // Cold simulator launches and session restoration can take longer than a
+    // fixed short check before either the sign-in form or a restored workspace
+    // exists. Wait for whichever appears first instead of skipping sign-in.
+    let email = app.textFields["auth-email"]
+    let entrance = app.buttons["Continue with email"]
+    let records = pageButton(app, "Records")
+    let ready = NSPredicate { _, _ in email.exists || entrance.exists || records.exists }
+    let appeared = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 20)
+    if appeared != .completed {
+      retainFailure(app)
+      XCTFail("Sign-in form or restored workspace did not appear within 20 seconds")
+      return app
+    }
+    // A restored session proves offline first and can be rejected by the
+    // refresh that follows moments later. A workspace that disappears is not
+    // a restored workspace; fall through to the sign-in entrance instead.
+    if records.exists {
+      let expired = NSPredicate { _, _ in !records.exists }
+      let left = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expired, object: nil)], timeout: 2)
+      if left != .completed { return app }
+    }
+    let form = NSPredicate { _, _ in email.exists || entrance.exists }
+    let signIn = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: form, object: nil)], timeout: 15)
+    if signIn != .completed {
+      retainFailure(app)
+      XCTFail("Sign-in form did not appear after the restored session ended")
+      return app
+    }
+    if entrance.exists && entrance.isHittable {
+      entrance.tap()
     }
     // Email-only fixtures show the form directly; provider-enabled services
     // offer the email entrance first. Both paths use the real sign-in form.
-    let email = app.textFields["auth-email"]
-    if email.waitForExistence(timeout: 3) {
+    if email.waitForExistence(timeout: 15) {
       email.tap(); email.typeText("fluid-simulator@example.invalid")
       let password = app.secureTextFields["auth-password"]
       password.tap(); password.typeText("synthetic-fluid-preview")
@@ -44,6 +71,13 @@ final class WorkspaceInteractionUITests: XCTestCase {
       let later = credentials.buttons["Not Now"]
       if later.waitForExistence(timeout: 5), credentials.staticTexts["Save Password?"].exists {
         later.tap()
+      } else {
+        // iOS 26 can expose this offer inside the app after sign-in.
+        // Only dismiss the paired actions immediately following fixture login.
+        let decline = app.buttons["Not Now"]
+        if decline.waitForExistence(timeout: 3), app.buttons["Save"].exists {
+          decline.tap()
+        }
       }
     }
     XCTAssertTrue(pageButton(app, "Records").waitForExistence(timeout: 15))
@@ -53,8 +87,9 @@ final class WorkspaceInteractionUITests: XCTestCase {
     app.buttons[page == "Records" ? "workspace-page-notes" : "workspace-page-chat"]
   }
   private func openAgentSpace(_ app: XCUIApplication) {
+    XCTAssertTrue(app.buttons["workspace-menu"].wait(for: \.isHittable, toEqual: true, timeout: 10))
     app.buttons["workspace-menu"].tap()
-    app.buttons["Agent Space"].tap()
+    app.buttons["workspace-menu-agent"].tap()
   }
   private func drag(_ app: XCUIApplication, _ start: CGVector, _ end: CGVector) {
     app.coordinate(withNormalizedOffset: start).press(forDuration: 0.05,
@@ -91,9 +126,13 @@ final class WorkspaceInteractionUITests: XCTestCase {
     expectPage(app, "Records")
     // Native touch gestures exercise the scroll phase callback as well as offset.
     drag(app, CGVector(dx: 0.5, dy: 0.8), CGVector(dx: 0.5, dy: 0.3))
-    XCTAssertTrue(pageButton(app, "Conversation").isHittable, "The switch remains reachable while reading")
+    // ReadingChromeState collapses the header while moving into older Notes.
+    let switcher = pageButton(app, "Conversation")
+    XCTAssertTrue(switcher.wait(for: \.isHittable, toEqual: false, timeout: 4), "Reading older notes hides the switch")
     drag(app, CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.5, dy: 0.7))
     XCTAssertTrue(pageButton(app, "Records").waitForExistence(timeout: 4))
+    XCTAssertTrue(switcher.wait(for: \.isHittable, toEqual: true, timeout: 4),
+      "Reversing the scroll restores the interactive switch")
     // Cancel a slow, short adjustment. A short fast flick is deliberately left
     // to UIKit's velocity-based page settling, rather than a pixel threshold.
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.55)).press(forDuration: 0.05,
@@ -110,10 +149,108 @@ final class WorkspaceInteractionUITests: XCTestCase {
     }
     XCTAssertTrue(pageButton(app, "Records").waitForExistence(timeout: 4))
   }
+  func testWorkspaceMenuDestinations() {
+    let app = workspace()
+    let menu = app.buttons["workspace-menu"]
+    let settings = app.buttons["workspace-menu-settings"]
+    let chat = app.buttons["workspace-menu-chat"]
+    let notes = app.buttons["workspace-menu-notes"]
+    func openMenu() {
+      XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      menu.tap()
+      XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertEqual(settings.label, "Settings")
+      XCTAssertFalse(app.buttons["Refresh"].exists)
+      XCTAssertFalse(app.buttons["workspace-menu-sync"].exists)
+    }
+    openMenu()
+    XCTAssertEqual(chat.label, "Chat")
+    XCTAssertFalse(notes.exists)
+    XCTAssertFalse(app.buttons["workspace-menu-search"].exists)
+    for id in ["workspace-menu-chat", "workspace-library", "workspace-places", "workspace-menu-new-note",
+               "workspace-trash", "workspace-menu-agent", "workspace-menu-settings"] {
+      let button = app.buttons[id]
+      XCTAssertTrue(button.isHittable, id)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 44, id)
+    }
+    for (id, title) in [("workspace-library", "Library"), ("workspace-places", "Places"), ("workspace-trash", "Trash")] {
+      app.buttons[id].tap()
+      let bar = app.navigationBars[title]
+      XCTAssertTrue(bar.waitForExistence(timeout: 5))
+      let close = bar.buttons["Close"]
+      XCTAssertTrue(close.isHittable)
+      XCTAssertLessThan(close.frame.midX, bar.frame.midX)
+      if title == "Library" {
+        XCTAssertTrue(app.textFields["library-search"].exists)
+        bar.buttons["library-settings"].tap()
+        let settings = app.navigationBars["Organization settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      }
+      close.tap()
+      expectPage(app, "Records")
+      openMenu()
+    }
+    app.buttons["workspace-menu-new-note"].tap()
+    let newNote = app.navigationBars["New note"]
+    XCTAssertTrue(newNote.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["workspace-menu-voice"].isHittable)
+    XCTAssertTrue(app.buttons["Write a note"].isHittable)
+    newNote.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(chat.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    chat.tap()
+    expectPage(app, "Conversation")
+    let composer = app.descendants(matching: .any)["message-draft"].firstMatch
+    XCTAssertTrue(composer.waitForExistence(timeout: 5))
+    focusComposer(composer, app: app)
+    openMenu()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(notes.label, "Notes")
+    XCTAssertFalse(chat.exists)
+    XCTAssertTrue(app.buttons["workspace-menu-search"].isHittable)
+    XCTAssertFalse(app.buttons["conversation-setup"].exists, "The synthetic service has AI disabled")
+    settings.tap()
+    XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+    app.buttons["settings-done"].tap()
+    expectPage(app, "Conversation")
+    openMenu()
+    notes.tap()
+    expectPage(app, "Records")
+  }
+  func testSearchControlTargetsAndFilterRemoval() {
+    let app = workspace()
+    app.buttons["workspace-search"].tap()
+    let field = app.textFields["record-search-query"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.typeText("Garden")
+    let close = app.buttons["record-search-done"]
+    let filters = app.buttons["record-search-filters"]
+    for button in [close, filters] {
+      XCTAssertTrue(button.isHittable)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+      XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+      XCTAssertFalse(button.frame.intersects(field.frame))
+    }
+    filters.tap()
+    let tag = app.textFields["record-search-filter-tag"]
+    XCTAssertTrue(tag.waitForExistence(timeout: 5))
+    tag.tap()
+    tag.typeText("Travel")
+    app.buttons["record-search-apply-filters"].tap()
+    let clear = app.buttons["record-search-clear-tag"]
+    XCTAssertTrue(clear.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    clear.tap()
+    XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "Garden")
+    close.tap()
+    expectPage(app, "Records")
+  }
+
   func testAgentSpaceAndAccountSettingsRemainDistinct() {
     let app = workspace()
     openAgentSpace(app)
-    let space = app.navigationBars["Agent space"]
+    let space = app.navigationBars["Agent Space"]
     guard space.waitForExistence(timeout: 5) else {
       XCTFail("The Tormie title must present its Agent space before testing its controls")
       return
@@ -121,9 +258,37 @@ final class WorkspaceInteractionUITests: XCTestCase {
     XCTAssertTrue(app.buttons["agent-soul"].exists)
     XCTAssertTrue(app.descendants(matching: .any).matching(
       NSPredicate(format: "label BEGINSWITH %@", "Skills")).firstMatch.exists)
-    XCTAssertTrue(app.buttons["Connections"].exists)
+    XCTAssertTrue(app.buttons["Tools"].exists)
     XCTAssertTrue(app.buttons["Activity"].exists)
 
+    app.buttons["Tools"].tap()
+    let capabilities = app.buttons["agent-capabilities"]
+    if capabilities.waitForExistence(timeout: 3) {
+      // Unified setup moves Skill creation and permissions to Agent access.
+      if !capabilities.isHittable { app.swipeUp() }
+      capabilities.tap()
+      let access = app.navigationBars["Agent access"]
+      XCTAssertTrue(access.waitForExistence(timeout: 6))
+      access.buttons.element(boundBy: 0).tap()
+      XCTAssertTrue(space.waitForExistence(timeout: 5))
+      if !app.buttons["Activity"].isHittable { app.swipeDown() }
+      app.buttons["Activity"].tap()
+      XCTAssertTrue(app.buttons["agent-add-task"].waitForExistence(timeout: 5))
+      space.buttons["Close"].tap()
+      XCTAssertTrue(app.buttons["workspace-menu"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+      app.buttons["workspace-menu"].tap()
+      app.buttons["workspace-menu-settings"].tap()
+      XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+      XCTAssertTrue(app.descendants(matching: .any)["settings-interface-language"].exists)
+      app.descendants(matching: .any)["settings-devices"].firstMatch.tap()
+      let sync = app.navigationBars["Devices & sync"]
+      XCTAssertTrue(sync.waitForExistence(timeout: 5))
+      XCTAssertTrue(app.buttons["settings-sync"].exists)
+      sync.buttons["settings-done"].tap()
+      expectPage(app, "Records")
+      return
+    }
+    app.buttons["Overview"].tap()
     let soul = "Synthetic calm character with explicit source boundaries."
     let soulCard = app.buttons["agent-soul"]
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: soulCard)
@@ -152,8 +317,8 @@ final class WorkspaceInteractionUITests: XCTestCase {
     XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Synthetic clarity")).firstMatch.exists)
     app.navigationBars["Skills"].buttons.element(boundBy: 0).tap()
 
-    if !app.buttons["Connections"].isHittable { app.swipeDown() }
-    app.buttons["Connections"].tap()
+    if !app.buttons["Tools"].isHittable { app.swipeDown() }
+    app.buttons["Tools"].tap()
     app.buttons["agent-add-link"].tap()
     app.textFields["Name"].tap(); app.textFields["Name"].typeText("Synthetic reference")
     app.textFields["https://"].tap(); app.textFields["https://"].typeText("https://example.com/")
@@ -173,20 +338,36 @@ final class WorkspaceInteractionUITests: XCTestCase {
     XCTAssertTrue(task.waitForExistence(timeout: 5))
     XCTAssertTrue(task.label.contains("Paused"))
 
-    app.navigationBars["Agent space"].buttons["Done"].tap()
+    app.navigationBars["Agent Space"].buttons["Close"].tap()
     openAgentSpace(app)
     XCTAssertTrue(space.waitForExistence(timeout: 5))
     app.buttons["agent-soul"].tap()
     XCTAssertTrue(soulEditor.waitForExistence(timeout: 4))
     XCTAssertEqual(soulEditor.value as? String, soul)
     app.navigationBars["Soul"].buttons["Cancel"].tap()
-    app.navigationBars["Agent space"].buttons["Done"].tap()
+    app.navigationBars["Agent Space"].buttons["Close"].tap()
     app.buttons["workspace-menu"].tap()
-    app.buttons["App settings"].tap()
+    app.buttons["workspace-menu-settings"].tap()
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
-    app.navigationBars["Settings"].buttons["Done"].tap()
+    app.navigationBars["Settings"].buttons["settings-done"].tap()
     expectPage(app, "Records")
   }
+  func testInterfaceLanguageSwitchAndUndo() {
+    let app = workspace()
+    app.buttons["workspace-menu"].tap()
+    app.buttons["workspace-menu-settings"].tap()
+    let picker = app.descendants(matching: .any)["settings-interface-language"]
+    XCTAssertTrue(picker.waitForExistence(timeout: 5))
+    picker.tap()
+    let japanese = app.buttons["interface-language-ja"]
+    XCTAssertTrue(japanese.waitForExistence(timeout: 5))
+    japanese.tap()
+    XCTAssertTrue(app.navigationBars["表示言語"].waitForExistence(timeout: 5))
+    app.buttons["Switch back to English"].tap()
+    XCTAssertTrue(app.navigationBars["Interface language"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["interface-language-system"].isSelected)
+  }
+
   func testScrollingPerformance() {
     let app = workspace()
     let options = XCTMeasureOptions()

@@ -34,6 +34,9 @@ export function connectionNetwork(options = {}, fetchImpl) {
  let managedEndpoint=null;
  if(options.managed_endpoint){try{const u=new URL(options.managed_endpoint);if(!['http:','https:'].includes(u.protocol)||!loopback(u.hostname.replace(/^\[|\]$/g,''))||u.username||u.password||u.search||u.hash||u.href.length>2048)throw new Error();managedEndpoint=u.href;}catch{throw new Error('Managed MCP must use a credential-free exact loopback endpoint.');}}
  const timeout=Math.min(30000,Math.max(100,Number(options.timeout_ms)||10000));
+ // Setup (DNS, connect, initialize, discovery) and one approved tool call are separate budgets:
+ // a slow remote tool must not be cut off by the time its connection handshake already used.
+ const callTimeout=Math.min(120000,Math.max(timeout,Number(options.call_timeout_ms)||30000));
  function parse(value,{endpoint=false}={}) {
   let url;try {url=new URL(String(value));}catch{blocked();}
   const hostname=url.hostname.replace(/^\[|\]$/g,'');
@@ -55,9 +58,9 @@ export function connectionNetwork(options = {}, fetchImpl) {
   if(!Array.isArray(addresses)||!addresses.length||addresses.length>32||addresses.some(x=>!publicAddress(x.address)&&!(testNetwork?.allow_loopback&&loopback(x.address))))blocked();
   return {url,addresses};
  }
- async function fetchSafe(value,init={}) {
+ async function fetchSafe(value,init={},budget=timeout,limit=1024*1024) {
   const {url,addresses}=await validate(value);
-  const signal=init.signal?AbortSignal.any([init.signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout);
+  const signal=init.signal?AbortSignal.any([init.signal,AbortSignal.timeout(budget)]):AbortSignal.timeout(budget);
   const headers=new Headers(init.headers);
   // Never accept ambient browser cookies, caller Host overrides or proxies.
   for(const header of ['cookie','host','proxy-authorization'])headers.delete(header);
@@ -76,9 +79,9 @@ export function connectionNetwork(options = {}, fetchImpl) {
    request.on('error',reject);if(init.body!==undefined&&init.body!==null)request.write(init.body instanceof URLSearchParams?init.body.toString():init.body);request.end();
   });
   if(response.status>=300&&response.status<400) {await response.body?.cancel();fail(502,'connection_redirect_denied','The service redirected this request. Enter its final public HTTPS endpoint.');}
-  if(Number(response.headers.get('content-length'))>1024*1024){await response.body?.cancel();fail(502,'connection_response_too_large','The service response exceeds the connection limit.');}
-  if(response.body){let received=0;const limited=response.body.pipeThrough(new TransformStream({transform(chunk,controller){received+=chunk.byteLength;if(received>1024*1024)throw new Error('Remote response exceeds budget');controller.enqueue(chunk);}}));const bounded=new Response(limited,{status:response.status,headers:response.headers});Object.defineProperty(bounded,'url',{value:url.href});return bounded;}
+  if(Number(response.headers.get('content-length'))>limit){await response.body?.cancel();fail(502,'connection_response_too_large','The service response exceeds the connection limit.');}
+  if(response.body){let received=0;const limited=response.body.pipeThrough(new TransformStream({transform(chunk,controller){received+=chunk.byteLength;if(received>limit)throw new Error('Remote response exceeds budget');controller.enqueue(chunk);}}));const bounded=new Response(limited,{status:response.status,headers:response.headers});Object.defineProperty(bounded,'url',{value:url.href});return bounded;}
   return response;
  }
- return {parse,validate,fetch:fetchSafe,timeout};
+ return {parse,validate,fetch:fetchSafe,fetchCall:(value,init)=>fetchSafe(value,init,callTimeout),fetchAudio:(value,init,limit=16*1024*1024)=>fetchSafe(value,init,callTimeout,limit),timeout,callTimeout};
 }

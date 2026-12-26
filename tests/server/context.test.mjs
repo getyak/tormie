@@ -131,3 +131,40 @@ test('the triggering user message stays last when a scheduled answer shares its 
  assert.equal(request.messages.at(-1).content,'SYNTHETIC_RETRIED_USER_TURN');
  assert.ok(!request.optional_messages.some(turn=>turn.content==='SYNTHETIC_RETRIED_USER_TURN'));
 });
+
+test('a long writing draft retains its latest lines as quoted context within the budget',()=>{
+ const question='Could this ending land better?';
+ const writingDraft='Synthetic distant beginning.\n'+'\\\t\n'.repeat(9000)+'Synthetic final line. 中文';
+ const context=compileContext({budget:3000,writingDraft,messages:[{role:'user',text:question}]});
+ assert.ok(context.input_bytes<=3000);
+ assert.equal(context.messages.at(-1).content,question);
+ assert.match(context.messages.at(-2).content,/Excerpt from the end.*quoted text/);
+ assert.match(context.messages.at(-2).content,/Synthetic final line\. 中文/);
+ assert.doesNotMatch(context.messages.at(-2).content,/distant beginning/);
+});
+
+test('scoped research keeps the actual keyword out of system policy',()=>{
+ for(const text of ['東京','カフェ','京都へ行くのはいつ','臺北']){
+  const messages=[{id:'search',role:'user',text}];
+  const input=compileContext({messages,verbatimNoteSearch:true,budget:12000});
+  assert.match(input.messages[0].content,/original query/);
+  assert.equal(input.messages[0].content.includes(text),false);
+  assert.equal(input.messages.at(-1).content,text);
+  assert.doesNotMatch(compileContext({messages}).messages[0].content,/original query/);
+ }
+});
+
+test('budget pressure preserves goal, middle correction and recent answer without mutating the conversation',()=>{
+ const messages=Array.from({length:20},(_,i)=>({id:String(i),role:i%2?'assistant':'user',text:'Synthetic '+i+' '+'中'.repeat(1000)}));
+ messages[8].text+='更正：周三 🧪'+'中'.repeat(1000);
+ messages[19].text+='MOST_RECENT';
+ messages.push({id:'now',role:'user',text:'Current request stays exact.'});
+ const original=JSON.stringify(messages);
+ const compiled=compileContext({messages,budget:36000});
+ const text=JSON.stringify(compiled.messages);
+ assert.ok(compiled.input_bytes<=36000);
+ assert.match(text,/Synthetic 0 /);assert.match(text,/更正：周三 🧪/);assert.match(text,/MOST_RECENT/);
+ assert.equal(compiled.messages.at(-1).content,messages.at(-1).text);
+ assert.ok(compiled.history_compacted);assert.equal(compiled.history_omitted,0);
+ assert.equal(JSON.stringify(messages),original);
+});

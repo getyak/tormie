@@ -203,3 +203,109 @@ test('Margin uses a paper edge and compact bilingual layout without changing the
   renderCard(canvas, document, options, pages, 0);
   assert.deepEqual(fills, [[0, 0, 1080, 720], [0, 0, 1080, 8]]);
 });
+
+test('photo-count and text-length combinations keep every selected original and every line in view', () => {
+  const sources = [
+    '河边的薄冰化了。', '路过河边，冰面反着光，树影投在旧石桥上。'.repeat(7),
+    '路过河边，冰面反着光，树影投在旧石桥上。\n\n'.repeat(30)
+  ];
+  const sizes = [[640, 1060], [650, 1040], [1400, 530], [680, 900], [1080, 1080], [720, 1500]];
+  for (const [index, text] of sources.entries()) {
+    for (const count of [1, 2, 3, 6]) {
+      const assets = sizes.slice(0, count).map((_, slot) => ({ id: 'photo-' + slot, mime_type: 'image/png' }));
+      const document = module.noteDocument(text, { assets });
+      document.blocks[0].images.forEach((image, slot) => {
+        const [width, height] = sizes[slot];
+        Object.assign(image, { bitmap: {}, width, height });
+      });
+      for (const format of ['auto', 'square', 'portrait', 'story']) {
+        const pages = module.layoutCards(document, { format }, value => [...value].length * 48);
+        assert.equal(pages.flatMap(page => page.lines).map(line => line.raw).join(''), text);
+        assert.deepEqual(pages.flatMap(page => page.images).map(image => image.id), assets.map(asset => asset.id));
+        for (const page of pages) {
+          for (const image of page.images) {
+            assert.ok(image.x >= page.geometry.left && image.x + image.width <= page.geometry.left + page.geometry.contentWidth + 1);
+            assert.ok(image.y + image.height <= page.geometry.bottom);
+          }
+          for (const line of page.lines) {
+            assert.ok(line.y + line.height <= page.geometry.bottom);
+            assert.ok(page.images.every(image => line.y + line.height <= image.y || line.y >= image.y + image.height));
+          }
+        }
+        if (index === 0) assert.ok(pages[0].images[0].y < pages[0].lines[0].y);
+        else assert.ok(!pages[0].images.length || pages[0].lines[0].y < pages[0].images[0].y);
+        if (count >= 2) {
+          const images = pages.flatMap(page => page.images);
+          assert.equal(images[0].y, images[1].y, 'Consecutive portraits can share one row');
+        }
+      }
+    }
+  }
+});
+
+test('share cards compose Markdown from visible runs while keeping exact source for copying', () => {
+  const source = [
+    '**Proactivity 一些思考**', '', '把 **重点** 留给 *明天* 和 ~~昨天~~。', '',
+    '## 细节', '> 读 [说明](https://example.invalid/private-path)', '',
+    '- [x] 记录', '- [ ] 再读', '', '![一张照片](https://example.invalid/private-image)',
+    '', '~~~', '**literal**', '~~~', '', '| A | B |', '| --- | --- |', '| 一 | 二 |',
+  ].join('\r\n');
+  const doc = module.noteDocument(source);
+  const pages = module.layoutCards(doc, { style: 'paper' }, text => text.length * 24);
+  const lines = pages.flatMap(page => page.lines);
+  assert.equal(module.documentText(doc), source);
+  assert.equal(lines.map(line => line.raw).join(''), source);
+  assert.equal(lines[0].text, 'Proactivity 一些思考');
+  assert.ok(lines[0].size > lines[2].size && lines[2].size > lines[1].size);
+  assert.match(lines[0].runs[0].font, /700 /);
+  assert.equal(lines[1].text, '把 重点 留给 明天 和 昨天。');
+  assert.deepEqual(lines[1].runs.filter(r => r.bold).map(r => r.text), ['重点']);
+  assert.ok(lines[1].runs.some(r => r.italic && r.text === '明天'));
+  assert.ok(lines[1].runs.some(r => r.strike && r.text === '昨天'));
+  assert.ok(lines[3].quote && lines[3].runs.some(r => r.link && r.text === '说明'));
+  assert.deepEqual(lines.slice(4, 7).map(line => line.text), ['☑ 记录', '☐ 再读', 'Image: 一张照片']);
+  assert.ok(lines[7].code && lines[7].text === '**literal**');
+  assert.ok(lines[8].runs[0].bold && lines[9].text.includes('二'));
+  assert.doesNotMatch(lines.map(line => line.text).join(''), /private-/);
+  assert.equal(pages[0].images.length, 0);
+});
+
+test('Markdown line breaks measure actual styled runs and keep headings off the last line', () => {
+  const source = ('正文\n'.repeat(6) + '\n## 小节\n\n- **地图与山路**' + '👩🏽‍🚀一起散步'.repeat(12) + '\n\n').repeat(5);
+  const measure = (text, font) => [...new Intl.Segmenter().segment(text)].length * (font.includes('700 ') ? 68 : 38);
+  for (const alignment of ['left', 'center', 'right']) {
+    const pages = module.layoutCards(module.noteDocument(source), { format: 'square', textSize: 64, alignment }, measure);
+    assert.ok(pages.length > 1);
+    assert.equal(pages.flatMap(page => page.lines).map(line => line.raw).join(''), source);
+    for (const { lines, geometry } of pages) {
+      assert.ok(!lines.at(-1).heading);
+      for (const line of lines) {
+        assert.equal(line.runs.map(run => run.text).join(''), line.text);
+        assert.equal(line.width, line.runs.reduce((sum, run) => sum + measure(run.text, run.font), 0));
+        assert.ok(line.indent + line.width <= geometry.contentWidth);
+        assert.ok(line.y + line.height <= geometry.bottom);
+        assert.doesNotMatch(line.text, /^[🏽‍🚀]/u);
+      }
+    }
+  }
+});
+
+test('a chat reply keeps its author and inline formatting without promoting bold prose', () => {
+  const doc = module.conversationDocument([{id:'a', role:'assistant', agent_name:'Synthetic', text:'**Ready**\nNext step.'}], new Set(['a']));
+  const [page] = module.layoutCards(doc, {}, text => text.length * 24);
+  assert.equal(page.labels[0].text, 'Synthetic');
+  assert.equal(page.lines[0].text, 'Ready');
+  assert.equal(page.lines[0].size, page.lines[1].size);
+  assert.ok(page.lines[0].runs[0].bold);
+});
+
+test('a Markdown heading preserves loose numbered notes and hidden destinations do not shrink a short card', () => {
+  const doc = module.noteDocument('**题目**\n\n1.\n**观察**\n2.再看一遍\n\n[说明](https://example.invalid/' + 'x'.repeat(300) + ')');
+  const [page] = module.layoutCards(doc, {}, text => text.length * 24);
+  assert.equal(module.defaultShareStyle(doc), 'editorial');
+  assert.equal(page.geometry.fontSize, 72);
+  assert.deepEqual(page.lines.map(line => line.text), ['题目', '1. 观察', '2. 再看一遍', '说明']);
+  assert.equal(page.lines.map(line => line.raw).join(''), doc.blocks[0].text);
+  doc.blocks[0].text = '新内容';
+  assert.equal(module.layoutCards(doc, {}, text => text.length * 24)[0].lines[0].text, '新内容');
+});

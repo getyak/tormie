@@ -194,6 +194,17 @@ public sealed class TormieApiClient : ITormieApiClient, IDisposable
         return list;
     }
 
+    internal async Task RequestVoiceAsync(string id, string assetId, string key, CancellationToken ct)
+    {
+        var grant = await SendAsync(HttpMethod.Get, "privacy", null, null, ct).ConfigureAwait(false);
+        if (grant.Str("user_id") != BoundSession?.User?.Id || !grant.Bool("voice_transcription"))
+            throw new ApiException(403, "voice_consent_required", "Review transcription permission. Your audio is saved.", false, null);
+        var body = new { expected_version = 1, asset_id = assetId };
+        var reply = await SendAsync(HttpMethod.Post, "records/" + Uri.EscapeDataString(id) + "/transcription", body, Idempotency(key), ct).ConfigureAwait(false);
+        if (reply.Prop("record")?.Str("id") != id || reply.Prop("job")?.Str("id") is null)
+            throw new ApiException(502, "unconfirmed_transcription", "Transcription was not confirmed.", true, null);
+    }
+
     public async Task<(NoteRecord Record, string FeedbackStatus)> CreateNoteAsync(NoteCreateInput input, string idempotencyKey, CancellationToken ct = default)
     {
         var meta = new Dictionary<string, object?>
@@ -201,6 +212,12 @@ public sealed class TormieApiClient : ITormieApiClient, IDisposable
             ["source"] = input.Source,
             ["schema_version"] = 1
         };
+        if (input.TranscriptAssetId is { } voiceId && input.AssetIds.Contains(voiceId))
+        {
+            meta["text_layer"] = "derived_transcript";
+            meta["transcript"] = new { provider = input.TranscriptEdited ? "user-edited" : "doubao",
+                derived = true, edited = input.TranscriptEdited, original_asset_id = voiceId, text = input.Text };
+        }
         if (!string.IsNullOrEmpty(input.Timezone)) meta["timezone"] = input.Timezone;
         if (!string.IsNullOrEmpty(input.CaptureContextJson)) meta["capture_context"] = JsonDocument.Parse(input.CaptureContextJson).RootElement;
 
@@ -458,6 +475,50 @@ public sealed class TormieApiClient : ITormieApiClient, IDisposable
         var json = await SendAsync(HttpMethod.Post, "auth/devices/sign-out-others", new Dictionary<string, object?>(), null, ct).ConfigureAwait(false);
         return json.Int("revoked");
     }
+
+    // ------------------------------------------------------------------- places
+
+    public async Task<PlacesSnapshot> GetPlacesAsync(string? recordId = null, CancellationToken ct = default)
+    {
+        var path = recordId is null ? "places" : "places?record_id=" + Uri.EscapeDataString(recordId);
+        var json = await SendAsync(HttpMethod.Get, path, null, null, ct).ConfigureAwait(false);
+        return ReadPlaces(json);
+    }
+
+    public async Task<PlaceSearchResult> SearchPlacesAsync(string query, string? recordId = null, bool discover = false, bool savedOnly = false, CancellationToken ct = default)
+    {
+        var path = "places/search?q=" + Uri.EscapeDataString(query);
+        if (!string.IsNullOrEmpty(recordId) && !discover && !savedOnly) path += "&record_id=" + Uri.EscapeDataString(recordId);
+        if (savedOnly) path += "&saved=1";
+        else if (discover) path += "&discover=1";
+        var json = await SendAsync(HttpMethod.Get, path, null, null, ct).ConfigureAwait(false);
+        return new PlaceSearchResult(json.Items("places").Select(ReadPlace).ToArray(),
+            json.Bool("discovery_available"), json.Bool("discovery_unavailable"));
+    }
+
+    public async Task<PlacesSnapshot> SetNotePlaceAsync(string recordId, string role, string? selectionToken, CancellationToken ct = default)
+    {
+        var body = new Dictionary<string, object?> { ["role"] = role, ["selection_token"] = selectionToken };
+        var path = "records/" + Uri.EscapeDataString(recordId) + "/places";
+        var json = await SendAsync(HttpMethod.Put, path, body, null, ct).ConfigureAwait(false);
+        return ReadPlaces(json);
+    }
+
+    private static PlacesSnapshot ReadPlaces(JsonElement json) => new(
+        json.Items("places").Select(item => new PlaceGroup(ReadPlace(item), item.Items("notes").Select(ReadPlaceNote).ToArray())).ToArray(),
+        json.Items("unlocated").Select(ReadPlaceNote).ToArray());
+
+    private static NotePlace ReadPlace(JsonElement item) => new(
+        item.Str("id", string.Empty), item.Str("label", string.Empty), item.Str("detail", string.Empty), item.Strings("aliases"),
+        ReadCoordinate(item, "latitude"), ReadCoordinate(item, "longitude"), item.Str("precision", "area"),
+        item.Str("category", string.Empty), item.Str("selection_token"));
+
+    private static double? ReadCoordinate(JsonElement item, string field) =>
+        item.Prop(field) is { ValueKind: JsonValueKind.Number } property && property.TryGetDouble(out var value) ? value : null;
+
+    private static PlaceNoteReference ReadPlaceNote(JsonElement item) => new(
+        item.Str("id", string.Empty), item.Str("title", string.Empty), item.Time("captured_at"),
+        item.Str("kind", "text"), item.Str("role"));
 
     // ------------------------------------------------------------------- panels
 

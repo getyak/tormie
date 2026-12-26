@@ -46,7 +46,7 @@ test('connection discovery and setup requests preserve tenant, scope and human a
  const catalog=await f.request('GET','/connection-tools/catalog',null,f.api);assert.equal(catalog.status,200);assert.ok(catalog.body.presets.some(x=>x.id==='notion'));
  const input={agent_id:'tormie',name:'Synthetic service',url:f.remoteURL,auth_type:'none'};
  const proposed=await f.request('POST','/connection-requests',input,f.api,'setup');assert.equal(proposed.status,201);
- const receipt=proposed.body.request;assert.equal(receipt.status,'awaiting_review');assert.match(receipt.review_url,/\/review$/);
+ const receipt=proposed.body.request;assert.equal(receipt.status,'awaiting_review');assert.equal(receipt.auth_type,'none');assert.equal(receipt.default_access,false);assert.match(receipt.review_url,/\/review$/);
  assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM agent_connections').get().n,0);
  assert.equal((await f.request('POST','/connection-requests',input,f.api,'setup')).body.request.id,receipt.id);
  assert.equal((await f.request('POST','/connection-requests',{...input,name:'Changed'},f.api,'setup')).status,409);
@@ -252,4 +252,18 @@ test('CLI and issued scopes expose durable setup, and management reconstruction 
  new ConnectionManagement({store:f.app.store,agents:f.app.agents,connections:f.app.connections,capabilities:f.app.capabilities,config:f.app.config});
  const restored=await runCli(['connections','status','--id',before.id],{client});assert.equal(restored.request.id,before.id);assert.equal(restored.request.status,'awaiting_review');assert.equal(restored.request.review_url,before.review_url);
  assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM agent_connections').get().n,0);
+});
+
+test('expired connecting entries recover on reconnect without granting access',async t=>{
+ const {app,request,remoteURL,owner}=await fixture(t);
+ const result=await request('POST','/connections',{name:'Interrupted',url:remoteURL,auth:{type:'none'}});
+ const {id}=result.body.connection;
+ const db=app.store.db;
+ const old=new Date(Date.now()-86400000).toISOString();
+ db.prepare("UPDATE agent_connections SET status='connecting',tools='[]',updated_at=? WHERE id=?").run(old,id);
+ await app.connections.reconcileBrokerCleanup();
+ const row=db.prepare('SELECT status,error FROM agent_connections WHERE user_id=? AND id=?').get(owner.id,id);
+ assert.equal(row.status,'unavailable');assert.match(row.error,/Reconnect/);
+ assert.equal(db.prepare('SELECT count(*) n FROM connection_grants WHERE connection_id=?').get(id).n,0);
+ assert.equal((await request('POST','/connections/'+id+'/connect',{})).body.connection.status,'connected');
 });

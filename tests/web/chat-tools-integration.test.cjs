@@ -5,7 +5,7 @@ const {randomUUID}=require('node:crypto');
 const {mkdir}=require('node:fs/promises');
 const {resolve}=require('node:path');
 
-test('real chat discovers a local MCP tool and resumes only after visible consent',async t=>{
+async function openReview(t){
  const {chatToolsFixture}=await import('../../apps/ios/Tests/chat-tools-fixture.mjs');const fixture=await chatToolsFixture();
  const browser=await chromium.launch({headless:true});t.after(async()=>{await browser.close();await fixture.close()});
  const context=await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'block'});
@@ -21,6 +21,12 @@ test('real chat discovers a local MCP tool and resumes only after visible consen
  await conversation.getByRole('button',{name:'Send',exact:true}).click();
  assert.equal((await outgoing).headers()['x-tormie-chat-tools'],'1','Only the new client advertises its approval UI support');
  const allow=conversation.getByRole('button',{name:'Allow once',exact:true});await allow.waitFor();assert.equal(fixture.calls,0);
+ assert.equal(await conversation.getByRole('button',{name:'Stop reply'}).count(),0);
+ return {page,conversation,fixture,user,allow,errors};
+}
+
+test('real chat discovers a local MCP tool and resumes only after visible consent',async t=>{
+ const {page,conversation,fixture,user,allow,errors}=await openReview(t);
  await conversation.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic draft remains through consent.');
  await allow.click();await conversation.getByText('The connected synthetic counter is now 7.',{exact:true}).waitFor();assert.equal(fixture.calls,1);
  assert.equal(await conversation.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic draft remains through consent.');
@@ -28,4 +34,56 @@ test('real chat discovers a local MCP tool and resumes only after visible consen
  await conversation.getByRole('textbox',{name:'Message',exact:true}).fill('A second synthetic request.');await conversation.getByRole('button',{name:'Send',exact:true}).click();await conversation.getByRole('button',{name:'Decline',exact:true}).click();
  await conversation.getByText('The synthetic request was declined; no tool was run.',{exact:true}).waitFor();assert.equal(fixture.calls,1);
  assert.equal(fixture.app.store.listRecords(user.id).records.length,0);assert.equal(fixture.app.store.listMessages(user.id).messages.filter(m=>m.role==='user').length,2);assert.deepEqual(errors,[]);
+});
+
+test('remembering exact MCP arguments and restoring Ask every time survives a reload',async t=>{
+ const {page,conversation,fixture,user,allow,errors}=await openReview(t);
+ const send=async text=>{
+  await conversation.getByRole('textbox',{name:'Message',exact:true}).fill(text);
+  await conversation.getByRole('button',{name:'Send',exact:true}).click();
+ };
+ assert.equal(await allow.isVisible(), true);
+ assert.equal(await conversation.getByRole('button',{name:'Always allow',exact:true}).isVisible(),true);
+ assert.equal(await conversation.locator('select[data-permission]').count(),0);
+ assert.equal(await conversation.locator('.chat-tool-arguments[open]').count(),0);
+ assert.equal(fixture.calls,0);
+ await conversation.getByRole('button',{name:'Always allow',exact:true}).click();
+ const result=conversation.getByText('The connected synthetic counter is now 7.',{exact:true});
+ await result.waitFor();
+ assert.equal(fixture.calls,1);
+ assert.equal(fixture.app.runs.permissions.list(user.id).length,1);
+ await send('Repeat the synthetic request.');
+ await result.nth(1).waitFor();
+ assert.equal(fixture.calls,2);
+ await page.getByRole('button',{name:'Sources',exact:true}).first().click();
+ await page.getByRole('button',{name:'Saved permissions'}).click();
+ await page.getByRole('button',{name:'Ask every time'}).click();
+ await page.getByText(/No saved permissions/).waitFor();
+ assert.equal(fixture.app.runs.permissions.list(user.id).length,0);
+ await page.reload();
+ await send('Test after revocation.');
+ await allow.waitFor();
+ assert.equal(fixture.calls,2);
+ assert.deepEqual(errors,[]);
+});
+
+test('Settings restores a saved Chat permission to Ask every time without invoking the service',async t=>{
+ const {page,conversation,fixture,user,allow,errors}=await openReview(t);
+ page.setDefaultTimeout(10000);
+ assert.equal(await conversation.getByRole('button',{name:'Allow for task'}).isVisible(),true);
+ await conversation.getByRole('button',{name:'Always allow',exact:true}).click();
+ await conversation.getByText('The connected synthetic counter is now 7.',{exact:true}).waitFor();
+ await page.locator('.account-row[data-desktop-route="settings"]').click();
+ await page.locator('#as-nav-permissions').click();
+ const saved=page.locator('[data-saved-permissions]');
+ await saved.getByText(/Synthetic counter/).waitFor();
+ await saved.getByRole('button',{name:'Ask every time'}).click();
+ await saved.getByText(/No saved permissions/).waitFor();
+ assert.deepEqual(fixture.app.runs.permissions.list(user.id),[]);
+ await page.goto(fixture.origin+'/?view=chat');
+ await conversation.getByRole('textbox',{name:'Message',exact:true}).fill('Repeat after revocation from Settings.');
+ await conversation.getByRole('button',{name:'Send',exact:true}).click();
+ await allow.waitFor();
+ assert.equal(fixture.calls,1);
+ assert.deepEqual(errors,[]);
 });

@@ -6,28 +6,42 @@ import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { Store } from '../../server/store.mjs';
 import { Library } from '../../server/library.mjs';
-import { extractLibraryCandidates } from '../../server/library-types.mjs';
 import { AccountPrivacy } from '../../server/privacy.mjs';
 import { configuration } from '../../server/config.mjs';
+import { libraryAgentResult, viewing, reading, juliet } from '../fixtures/library-agent.mjs';
 
-const viewing = '今晚和小林看了《夜王》，散场后他说更喜欢开心果冰淇淋。';
-const reading = 'I finished reading The Silent Garden.';
-const juliet = 'Juliet (colleague) said she prefers mint.';
 const localDate = '2026-11-18T18:00:00Z';
 
-function fixture(t, options = {}) {
+function enableOrganization(library, user) {
+  const disclosure_version = library.privacy.disclosure().version;
+  library.setSettings(user,{ enabled:true, disclosure_version });
+}
+
+function fixture(t, { clock, organize = libraryAgentResult, enroll = true } = {}) {
   const directory = mkdtempSync(join(tmpdir(),'tormie-library-'));
+  const config = configuration({
+    TORMIE_DATA_DIR:directory, TORMIE_AI_PROVIDER:'deepseek',
+    DEEPSEEK_API_KEY:'synthetic-key', DEEPSEEK_BASE_URL:'https://model.example.invalid'
+  });
   let store;
   const open = () => {
     store?.close();
-    store = new Store(directory, { clock:options.clock });
-    const library = new Library(store,options);
+    store = new Store(directory, { clock });
+    const privacy = new AccountPrivacy({ store, config });
+    const library = new Library(store,{ clock, organize, privacy });
     store.library = library;
     return library;
   };
   const library = open();
   const user = store.createUser('library@example.invalid','synthetic-password').id;
   const peer = store.createUser('library-peer@example.invalid','synthetic-password').id;
+  if (enroll) {
+    const disclosure_version = library.privacy.disclosure().version;
+    for (const owner of [user, peer]) {
+      library.privacy.update(owner,{ ai_processing:true, voice_transcription:false, disclosure_version });
+      enableOrganization(library,owner);
+    }
+  }
   t.after(() => { store.close(); rmSync(directory,{ recursive:true, force:true }); });
   return { library,user,peer,open };
 }
@@ -65,7 +79,10 @@ test('captures atomically and relates one experience and an attributed self-repo
     const [ resolved ] = library.store.validateSources(user,[{record_id:id,version,quote}]);
     assert.equal(source_hash,resolved.source_hash);
   }
-  const recalled = library.recall(user,{question:'小林喜欢什么口味？'});
+  // A name can point to several kinds of evidence. Only the caller narrows the type.
+  assert.equal(library.recall(user,{question:'小林喜欢什么口味？'}).evidence.length,2);
+  assert.equal(library.recall(user,{question:'What films have I watched?'}).evidence.length,0);
+  const recalled = library.recall(user,{question:'小林喜欢什么口味？',entry_types:['person.observation']});
   assert.deepEqual(recalled.evidence.map(item => item.entry_id),[observation.id]);
   assert.equal(library.validateEvidence(user,recalled.evidence),true);
   assert.equal(library.validateEvidence(peer,recalled.evidence),false);
@@ -79,7 +96,7 @@ test('keeps ordinary writes and disabled captures outside the queue, and admits 
   const disabled = library.capture(user,{text:reading},'disabled');
   assert.equal(disabled.organization.status,'not_requested');
   assert.equal(await library.processNext(),false);
-  library.setSettings(user,{enabled:true});
+  enableOrganization(library,user);
   assert.equal(await library.processNext(),false);
   const book = await organize(library,user,reading);
   assert.equal(book.entries[0].type,'book.reading');
@@ -87,21 +104,29 @@ test('keeps ordinary writes and disabled captures outside the queue, and admits 
   const review = await organize(library,user,'I watched a trailer for The Quiet Harbour. I watched the sun set. 我研究了《夜王》，还没有看。','research');
   assert.equal(review.status,'ready');
   assert.deepEqual(review.entries,[]);
-  const raw = library.recall(user,{question:'Did I watch The Quiet Harbour?'});
+  const raw = library.recall(user,{question:'Did I watch The Quiet Harbour?',terms:['The Quiet Harbour']});
   assert.equal(raw.evidence.some(item => item.entry_type === 'film.watch'),false);
   assert.equal(raw.evidence[0].evidence_kind,'original_note');
-  assert.equal(library.recall(user,{question:'What does the trailer mention?'}).evidence[0].evidence_kind,'original_note');
+  assert.equal(library.recall(user,{question:'What does the trailer mention?',terms:['trailer']}).evidence[0].evidence_kind,'original_note');
 });
 
-test('migrates existing Library settings with built-in Agent reads off and preserves either setting on partial updates', async t => {
+test('retires legacy queued work and requires new enrollment while preserving existing entries', async t => {
   const { library,user,peer,open } = fixture(t);
+  const existing = await organize(library,user,'I watched The Quiet Harbour.','legacy-finished');
+  const legacyCapture = library.capture(user,{text:reading},'legacy-pending');
   library.db.exec('DROP TABLE library_settings; CREATE TABLE library_settings(user_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL)');
-  library.db.prepare('INSERT INTO library_settings VALUES(?,0)').run(user);
+  library.db.prepare('INSERT INTO library_settings VALUES(?,1)').run(user);
+  library.db.exec('ALTER TABLE library_jobs DROP COLUMN agent_disclosure');
   const upgraded = open();
-  assert.deepEqual(upgraded.settings(peer),{enabled:true,agent_read_enabled:false});
+  assert.deepEqual(upgraded.settings(peer),{enabled:false,agent_read_enabled:false});
   assert.deepEqual(upgraded.settings(user),{enabled:false,agent_read_enabled:false});
+  assert.equal(upgraded.organization(user,legacyCapture.record.id).organization.status,'not_requested');
+  assert.equal(upgraded.capture(user,{text:reading},'legacy-pending').organization.status,'not_requested');
+  assert.equal(upgraded.search(user,{}).entries[0].id,existing.entries[0].id);
   assert.deepEqual(upgraded.setSettings(user,{agent_read_enabled:true}),{enabled:false,agent_read_enabled:true});
-  assert.deepEqual(upgraded.setSettings(user,{enabled:true}),{enabled:true,agent_read_enabled:true});
+  enableOrganization(upgraded,user);
+  assert.deepEqual(upgraded.settings(user),{enabled:true,agent_read_enabled:true});
+  assert.equal(await upgraded.processNext(),false);
   const capture = upgraded.capture(user,{text:reading},'pending');
   assert.equal(capture.organization.status,'queued');
   assert.deepEqual(upgraded.setSettings(user,{agent_read_enabled:false}),{enabled:true,agent_read_enabled:false});
@@ -113,7 +138,7 @@ test('Library-only recalls retain exact organized evidence and skip unorganized 
   const { library,user } = fixture(t);
   const organized = await organize(library,user,'I watched The Quiet Harbour.','watched');
   const ordinary = library.store.createRecord(user,{text:'I looked at a poster for The Quiet Harbour.'},'ordinary');
-  const input = {question:'Did I watch The Quiet Harbour?'};
+  const input = {question:'Did I watch The Quiet Harbour?',terms:['The Quiet Harbour']};
   const unrestricted = library.recall(user,input);
   assert.equal(unrestricted.evidence.find(item => item.evidence_kind === 'original_note').source.record_id,ordinary.id);
   const restricted = library.recall(user,input,{includeOriginals:false});
@@ -138,24 +163,23 @@ test('reclaims durable leases after a restart and ignores abandoned worker resul
   assert.equal(restarted.organization(user,capture.record.id).organization.status,'ready');
 });
 
-test('blocks an in-flight stale version and organizes only the edited version', async t => {
+test('blocks an in-flight stale version without scheduling the edit', async t => {
   let unblock, entered;
   const began = new Promise(resolve => { entered = resolve; });
-  const { library,user } = fixture(t,{extract:async ({text}) => {
+  const { library,user } = fixture(t,{organize:async ({text}) => {
     if (text === viewing) { entered(); await new Promise(resolve => { unblock = resolve; }); }
-    return extractLibraryCandidates(text);
+    return libraryAgentResult({text});
   }});
   const { record } = library.capture(user,{text:viewing},'edit');
   const running = library.processNext();
   await began;
   const edited = library.store.updateRecord(user,record.id,{text:reading,expected_version:1},'edit-original');
   assert.equal(edited.version,2);
-  assert.equal(library.organization(user,record.id).organization.status,'queued');
+  assert.equal(library.organization(user,record.id).organization.status,'not_requested');
   unblock();
   await running;
-  await library.processNext();
-  const { organization } = library.organization(user,record.id);
-  assert.deepEqual(organization.entries.map(entry => [entry.source.version,entry.type]),[[2,'book.reading']]);
+  assert.equal(await library.processNext(),false);
+  assert.deepEqual(library.organization(user,record.id).organization.entries,[]);
 });
 
 test('leaves same-name subjects unresolved until a live owner confirms an exact relink', async t => {
@@ -234,7 +258,7 @@ test('isolates search cursors and invalidates read evidence on correction, exclu
   assert.deepEqual(library.confirm(user,correction.id,'confirm-correct'),firstConfirmation);
   assert.throws(() => library.search(user,{cursor:page.next_cursor,limit:1}),{code:'cursor_expired'});
   assert.equal(library.validateEvidence(user,evidence),false);
-  const updatedEvidence = library.recall(user,{question:'What did I read?'}).evidence;
+  const updatedEvidence = library.recall(user,{question:'What did I read?',entry_types:['book.reading']}).evidence;
   assert.equal(library.validateEvidence(user,updatedEvidence),true);
 
   const recordID = bookEntry.source.record_id;
@@ -256,33 +280,35 @@ test('isolates search cursors and invalidates read evidence on correction, exclu
 test('enforces the recall byte budget for multibyte exact quotes', async t => {
   const { library,user } = fixture(t);
   await organize(library,user,viewing,'viewing');
-  const recall = library.recall(user,{question:'小林喜欢什么口味？',byte_budget:512});
+  const recall = library.recall(user,{question:'小林喜欢什么口味？',entry_types:['person.observation'],byte_budget:512});
   assert.ok(Buffer.byteLength(JSON.stringify(recall)) <= 512);
   assert.equal(recall.coverage.truncated,true);
 });
 
-test('does not call an external extraction hook without consent and discards results after revocation', async t => {
+test('preserves the original and discards an Agent result after consent is revoked', async t => {
   let release, entered, calls = 0;
   const started = new Promise(resolve => { entered = resolve; });
-  const consent = { ai_processing:false, disclosure:{ version:'synthetic-disclosure' }, updated_at:null };
   const { library,user } = fixture(t,{
-    externalExtraction:true,
-    privacy:{ read:() => ({ ...consent }) },
-    extract:async ({text}) => {
+    enroll:false,
+    organize:async ({text}) => {
       calls++;
       entered();
       await new Promise(resolve => { release = resolve; });
-      return extractLibraryCandidates(text);
+      return libraryAgentResult({text});
     },
   });
-  const local = await organize(library,user,reading,'local-only');
-  assert.equal(local.status,'ready');
+  const disclosure_version = library.privacy.disclosure().version;
+  assert.throws(() => enableOrganization(library,user),{code:'ai_consent_required'});
+  const saved = library.capture(user,{text:reading},'without-consent');
+  assert.equal(saved.organization.status,'not_requested');
+  assert.equal(await library.processNext(),false);
   assert.equal(calls,0);
-  consent.ai_processing = true;
+  library.privacy.update(user,{ ai_processing:true, voice_transcription:false, disclosure_version });
+  enableOrganization(library,user);
   const { record } = library.capture(user,{text:viewing},'retired-consent');
   const active = library.processNext();
   await started;
-  consent.ai_processing = false;
+  library.privacy.update(user,{ ai_processing:false, voice_transcription:false, disclosure_version });
   release();
   await active;
   assert.equal(calls,1);
@@ -290,17 +316,35 @@ test('does not call an external extraction hook without consent and discards res
   assert.equal(library.store.getRecord(user,record.id).record.text,viewing);
 });
 
+test('invalid Agent evidence exhausts retries without creating entries from a recognizable note', async t => {
+  let instant = Date.parse(localDate);
+  const { library,user } = fixture(t,{
+    clock:() => new Date(instant),
+    organize:async () => libraryAgentResult({text:viewing})
+  });
+  const {record} = library.capture(user,{text:reading},'unrelated-evidence');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    assert.equal(await library.processNext(),true);
+    instant += 5000;
+  }
+  assert.equal(await library.processNext(),false);
+  const {organization} = library.organization(user,record.id);
+  assert.equal(organization.status,'failed');
+  assert.deepEqual(organization.entries,[]);
+  assert.equal(library.store.getRecord(user,record.id).record.text,reading);
+});
+
 test('uses the saved version time for historical evidence and does not substitute an old edit', async t => {
   const { library,user } = fixture(t);
   const { record } = library.capture(user,{text:'I watched The Quiet Harbour.',captured_at:localDate},'historical');
   await library.processNext();
   const known_before = new Date(Date.parse(record.created_at) + 1).toISOString();
-  assert.equal(library.recall(user,{question:'Did I watch a film?',known_before}).evidence.length,1);
+  assert.equal(library.recall(user,{question:'Did I watch a film?',entry_types:['film.watch'],known_before}).evidence.length,1);
   await setTimeout(3);
   library.store.updateRecord(user,record.id,{ text:reading,expected_version:1 },'later-edit');
-  await library.processNext();
-  assert.equal(library.recall(user,{question:'What did I read?',known_before}).evidence.length,0);
-  assert.equal(library.recall(user,{question:'What did I read?'}).evidence.length,1);
+  assert.equal(await library.processNext(),false);
+  assert.equal(library.recall(user,{question:'What did I read?',entry_types:['book.reading'],known_before}).evidence.length,0);
+  assert.equal(library.recall(user,{question:'What did I read?',entry_types:['book.reading']}).evidence.length,0);
 });
 
 test('purges derived data with expired originals and removes all remaining account Library data on erasure', async t => {

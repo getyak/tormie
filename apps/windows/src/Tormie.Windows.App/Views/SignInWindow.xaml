@@ -5,48 +5,50 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Tormie - Sign in">
 
-  <Grid x:Name="RootGrid" Background="{ThemeResource TormieSurfaceBrush}">
+  <ScrollViewer x:Name="RootGrid" Background="{ThemeResource TormieSurfaceBrush}" Padding="16"
+      VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
+      HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
     <Border
         Background="{ThemeResource TormieCanvasBrush}"
         BorderBrush="{ThemeResource TormieLineBrush}"
         BorderThickness="1"
         CornerRadius="12"
         Padding="32"
-        Width="420"
+        MaxWidth="420"
         VerticalAlignment="Center"
-        HorizontalAlignment="Center">
+        HorizontalAlignment="Stretch">
       <StackPanel Spacing="14">
 
         <StackPanel Spacing="4">
           <TextBlock Text="Tormie" FontSize="30" FontWeight="SemiBold" Foreground="{ThemeResource TormieTextBrush}" />
-          <TextBlock Text="Sign in to your Tormie workspace." Style="{StaticResource TormieMetaText}" />
+          <TextBlock Text="{x:Bind Copy.WindowsIntro}" Style="{StaticResource TormieMetaText}" />
         </StackPanel>
 
-        <TextBlock Text="Service origin" Style="{StaticResource TormieMetaText}" Margin="0,6,0,0" />
+        <TextBlock Text="{x:Bind Copy.WindowsOrigin}" Style="{StaticResource TormieMetaText}" Margin="0,6,0,0" />
         <TextBox
             x:Name="OriginBox"
             Style="{StaticResource TormieField}"
             AutomationProperties.AutomationId="Tormie.SignIn.Origin"
-            AutomationProperties.Name="Service origin"
+            AutomationProperties.Name="{x:Bind Copy.WindowsOrigin}"
             TextChanged="OnOriginChanged" />
-        <TextBlock Text="The origin of the Tormie service this account uses. It is remembered on this device."
+        <TextBlock Text="{x:Bind Copy.WindowsOriginHint}"
                    Style="{StaticResource TormieMetaText}" />
 
-        <TextBlock Text="Email" Style="{StaticResource TormieMetaText}" Margin="0,6,0,0" />
+        <TextBlock Text="{x:Bind Copy.AuthEmail}" Style="{StaticResource TormieMetaText}" Margin="0,6,0,0" />
         <TextBox
             x:Name="EmailBox"
             Style="{StaticResource TormieField}"
             AutomationProperties.AutomationId="Tormie.SignIn.Email"
-            AutomationProperties.Name="Email"
+            AutomationProperties.Name="{x:Bind Copy.AuthEmail}"
             TextChanged="OnEmailChanged" />
 
-        <TextBlock Text="Password" Style="{StaticResource TormieMetaText}" />
+        <TextBlock Text="{x:Bind Copy.AuthPassword}" Style="{StaticResource TormieMetaText}" />
         <PasswordBox
             x:Name="PasswordBox"
             Style="{StaticResource TormiePasswordField}"
             PasswordRevealMode="Peek"
             AutomationProperties.AutomationId="Tormie.SignIn.Password"
-            AutomationProperties.Name="Password"
+            AutomationProperties.Name="{x:Bind Copy.AuthPassword}"
             PasswordChanged="OnPasswordChanged" />
 
         <InfoBar
@@ -55,7 +57,7 @@
             Message="{Binding StatusMessage}"
             Severity="Informational"
             AutomationProperties.AutomationId="Tormie.SignIn.Status"
-            AutomationProperties.Name="Sign-in status" />
+            AutomationProperties.Name="{x:Bind Copy.WindowsSignInStatus}" />
 
         <TextBlock
             x:Name="ErrorText"
@@ -63,41 +65,46 @@
             Foreground="{ThemeResource TormieErrorBrush}"
             TextWrapping="Wrap"
             Visibility="{Binding ErrorVisibility}"
+            AutomationProperties.LiveSetting="Polite"
             AutomationProperties.AutomationId="Tormie.SignIn.Error"
-            AutomationProperties.Name="Sign-in error" />
+            AutomationProperties.Name="{x:Bind Copy.WindowsSignInError}" />
 
-        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
+        <StackPanel Spacing="8" Margin="0,6,0,0">
           <Button
-              Content="Sign in"
+              Content="{x:Bind Copy.AuthLogin}"
               Style="{StaticResource TormiePrimaryButton}"
+              HorizontalAlignment="Stretch"
               Command="{Binding SignInCommand}"
               AutomationProperties.AutomationId="Tormie.SignIn.Submit"
-              AutomationProperties.Name="Sign in" />
+              AutomationProperties.Name="{x:Bind Copy.AuthLogin}" />
           <Button
-              Content="Create account"
+              Content="{x:Bind Copy.AuthRegister}"
               Style="{StaticResource TormieQuietButton}"
+              HorizontalAlignment="Stretch"
               Command="{Binding CreateAccountCommand}"
               AutomationProperties.AutomationId="Tormie.SignIn.CreateAccount"
-              AutomationProperties.Name="Create account" />
+              AutomationProperties.Name="{x:Bind Copy.AuthRegister}" />
           <Button
-              Content="Retry"
+              Content="{x:Bind Copy.WindowsRetry}"
               Style="{StaticResource TormieQuietButton}"
+              HorizontalAlignment="Stretch"
               Command="{Binding RetryCommand}"
               Visibility="{Binding RetryVisibility}"
               AutomationProperties.AutomationId="Tormie.SignIn.Retry"
-              AutomationProperties.Name="Retry sign in" />
+              AutomationProperties.Name="{x:Bind Copy.WindowsRetryLogin}" />
         </StackPanel>
 
         <ProgressRing
             x:Name="BusyRing"
             IsActive="{Binding IsBusy}"
+            Visibility="{Binding IsBusy, Converter={StaticResource BooleanVisibility}}"
             Width="18"
             Height="18"
             HorizontalAlignment="Left"
             AutomationProperties.AutomationId="Tormie.SignIn.Busy"
-            AutomationProperties.Name="Working" />
+            AutomationProperties.Name="{x:Bind Copy.WindowsBusy}" />
 
       </StackPanel>
     </Border>
-  </Grid>
+  </ScrollViewer>
 </Window>

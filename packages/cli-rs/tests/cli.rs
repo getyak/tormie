@@ -50,6 +50,92 @@ fn unknown_creation_flags_fail_before_authentication() {
     assert!(output.stdout.is_empty());
     let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(error["error"]["code"], "invalid_arguments");
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("synthetic"));
+    assert!(
+        error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--captured-at")
+    );
+}
+
+#[test]
+fn usage_errors_include_the_matching_long_help_without_echoing_input() {
+    let cases: &[(&[&str], &[&str])] = &[
+        (&["SYNTHETIC_SECRET"], &[]),
+        (&["auth"], &["auth"]),
+        (&["auth", "SYNTHETIC_SECRET"], &["auth"]),
+        (&["--base-url", "auth", "notes", "bad"], &["notes"]),
+        (&["agent", "workspace"], &["agent", "workspace"]),
+        (
+            &["agent", "workspace", "--agent", "tormie", "bad"],
+            &["agent", "workspace"],
+        ),
+        (
+            &["auth", "--json", "login", "--access", "SYNTHETIC_SECRET"],
+            &["auth", "login"],
+        ),
+        (&["notes", "search"], &["notes", "search"]),
+        (&["notes", "create", "--text", "  "], &["notes", "create"]),
+        (&["tui", "--unknown=SYNTHETIC_SECRET"], &["chat"]),
+        (&["help", "--bad"], &["help"]),
+        (&["schema", "--bad"], &["schema"]),
+        (&["help", "auth", "bad"], &["auth"]),
+    ];
+    for &(args, path) in cases {
+        let result = run(args, "");
+        assert_eq!(result.status.code(), Some(2), "{args:?}");
+        assert!(result.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&result.stderr).contains("SYNTHETIC_SECRET"));
+        let json: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+        let error = &json["error"];
+        assert_eq!(error["code"], "invalid_arguments");
+        let cmd = [&["tormie"][..], path, &["--help"]].concat().join(" ");
+        assert!(
+            error["next_action"].as_str().unwrap().contains(&cmd),
+            "{args:?}"
+        );
+        let help = run(&[path, &["--help"]].concat(), "");
+        assert!(help.status.success() && help.stderr.is_empty());
+        assert_eq!(
+            error["help"],
+            String::from_utf8(help.stdout).unwrap(),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn suggests_registered_commands_without_executing_them() {
+    for args in [&["login"][..], &["auth", "logni"]] {
+        let result = run(args, "");
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+        let json: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+        assert!(
+            json["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("tormie auth login")
+        );
+    }
+}
+
+#[test]
+fn help_command_uses_the_same_complete_command_path_and_global_options() {
+    for path in [
+        &["auth"][..],
+        &["auth", "connect"],
+        &["agent", "workspace", "files"],
+    ] {
+        let help = run(&[&["help"], path].concat(), "");
+        let flag = run(&[path, &["--help"]].concat(), "");
+        assert!(help.status.success() && flag.status.success());
+        let text = String::from_utf8(help.stdout).unwrap();
+        assert!(text.contains(&format!("Usage: tormie {}", path.join(" "))));
+        assert!(text.contains("--expected-email"));
+        assert_eq!(text, String::from_utf8(flag.stdout).unwrap());
+    }
 }
 
 mod server {
@@ -181,6 +267,19 @@ fn session(account: &str, scopes: &[&str]) -> Value {
 
 fn record() -> Value {
     json!({"record": {"id": OTHER, "version": 1, "captured_at": "2026-11-27T11:09:00.000Z"}})
+}
+
+#[test]
+fn a_service_error_with_the_same_code_keeps_its_own_diagnostic() {
+    let (origin, fixture) =
+        server::start(vec![(400, json!({"error":{"code":"invalid_arguments"}}))]);
+    let result = invoke(&origin, &["notes", "list"], "");
+    assert_eq!(fixture.join().unwrap().len(), 1);
+    assert_eq!(result.status.code(), Some(1));
+    let diagnostic: Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(diagnostic["error"]["code"], "invalid_arguments");
+    assert_eq!(diagnostic["error"]["http_status"], 400);
+    assert!(diagnostic["error"].get("help").is_none());
 }
 
 #[test]

@@ -1,24 +1,54 @@
 import {join,relative,isAbsolute} from 'node:path';
 import {realpathSync,writeFileSync,existsSync} from 'node:fs';
+import {randomUUID} from 'node:crypto';
 import {exportWorkspace,verifyWorkspaceExport,removeExportedWorkspace,assertResetReady,lifecycleSummary,assertSupportedWorkspace} from './lifecycle.mjs';
-const fail=(message,status=409)=>Object.assign(new Error(message),{status});
+const fail=(message,status=409,code)=>Object.assign(new Error(message),{status,code});
 export class MacLifecycleAPI{
- constructor({root,account,getStore,freeze=()=>{},finalize=()=>{},returning=()=>{},holdUpdate=()=>null,releaseUpdate=()=>false,clearConnectionSecrets=async()=>{}}){Object.assign(this,{root,account,getStore,freeze,finalize,returning,holdUpdate,releaseUpdate,clearConnectionSecrets});this.receipts=new Map();}
+ constructor({root,account,getStore,agentHost,isLifecycleBusy=()=>false,freeze=()=>{},finalize=()=>{},returning=()=>{},clearConnectionSecrets=async()=>{}}){Object.assign(this,{root,account,getStore,agentHost,isLifecycleBusy,freeze,finalize,returning,clearConnectionSecrets});this.receipts=new Map();}
+ #updateHold=null;
+ get updateHeld(){return this.#updateHold!==null;}
+ releaseUpdate(token){
+  if(!this.#updateHold||this.#updateHold.token!==token)return false;
+  clearTimeout(this.#updateHold.expires);
+  this.#updateHold=null;this.agentHost.restartPaused=false;
+  return true;
+ }
+ async holdUpdate(verify){
+  const unavailable=()=>fail('This Mac is already preparing to restart.',409,'update_hold_unavailable');
+  if(this.isLifecycleBusy()||this.updateHeld||this.agentHost.restartPaused)throw unavailable();
+  // Let the current claim finish and prevent the next poll from starting.
+  this.agentHost.restartPaused=true;
+  try{
+   if(!await this.agentHost.waitForIdle(3000))throw fail('This Mac is still checking for Agent work. Try again.',409,'update_agent_poll_timeout');
+   if(this.isLifecycleBusy())throw unavailable();
+   verify();
+   const token=randomUUID(),expires=setTimeout(()=>this.releaseUpdate(token),12000);expires.unref();
+   this.#updateHold={token,expires};
+   return token;
+  }finally{if(!this.updateHeld)this.agentHost.restartPaused=false;}
+ }
  async handle(method,path,input,{store,epoch,native=false}){
-  const account=this.account,current=()=>this.getStore()===store&&account.epoch===epoch&&(account.status==='demo'||account.current(epoch,store));
+  const account=this.account,current=()=>this.getStore()===store&&account.epoch===epoch&&(account.status==='local_archive'||account.current(epoch,store));
   const signedOut=account.status==='signed_out'&&account.epoch===epoch&&this.getStore()===store;
   if(method==='POST'&&['/api/lifecycle/update-hold','/api/lifecycle/update-release'].includes(path)){
    if(!native)throw fail('Use this action in the Mac app.',403);
-   if(!signedOut&&(!current()||!['signed_in','demo'].includes(account.status)))throw fail('The workspace changed.');
+   const verifyOwner=()=>{
+    if(!(account.status==='signed_out'&&account.epoch===epoch&&this.getStore()===store)
+      &&(!current()||!['signed_in','local_archive'].includes(account.status)))throw fail('The workspace changed.',409,'workspace_changed');
+   };
+   verifyOwner();
    if(path.endsWith('release'))return {released:this.releaseUpdate(input.hold)};
-   const inventory=lifecycleSummary(store,account);
-   const hold=inventory.activeRuns===0&&inventory.pendingReceipts===0&&this.holdUpdate();
-   if(!hold)throw fail('Finish active work before installing an update.');
-   return {hold};
+   const verifyIdle=()=>{
+    verifyOwner();
+    const {activeRuns,pendingReceipts}=lifecycleSummary(store,account);
+    if(activeRuns||pendingReceipts)throw fail('Finish active work before installing an update.',409,'update_work_pending');
+   };
+   verifyIdle();
+   return {hold:await this.holdUpdate(verifyIdle)};
   }
   if(signedOut){if(method==='GET'&&path==='/api/lifecycle/inventory')return {inspectionAvailable:false,account:null};if(method==='POST'&&path==='/api/lifecycle/prepare'&&native)return {kept:true,inspectionAvailable:false,activeRuns:0};}
-  if(!current()||!['demo','signed_in'].includes(account.status))throw fail('Sign in to inspect this Mac.',401);
-  if(method==='GET'&&path==='/api/lifecycle/inventory')return {...lifecycleSummary(store,account),demo:account.status==='demo',exportAvailable:account.status==='signed_in'};
+  if(!current()||!['local_archive','signed_in'].includes(account.status))throw fail('Sign in to inspect this Mac.',401);
+  if(method==='GET'&&path==='/api/lifecycle/inventory')return {...lifecycleSummary(store,account),localArchive:account.status==='local_archive',exportAvailable:account.status==='signed_in'};
   if(!native)throw fail('Use this action in the Mac app.',403);
   const keepDraft=()=>{
    if(input.draft!==undefined){
@@ -28,11 +58,12 @@ export class MacLifecycleAPI{
   };
   if(method==='POST'&&path==='/api/lifecycle/prepare'){keepDraft();store.save();if(input.intent==='uninstall')this.returning('kept');return {...lifecycleSummary(store,account),kept:true};}
   if(method==='POST'&&path==='/api/lifecycle/export'){
-   if(account.status!=='signed_in')throw fail('Sign in to export your account’s local desk. Examples stay separate.',401);
+   const localOnly=account.status==='local_archive'&&!store.data.owner&&!account.session&&store.directory===this.root;
+   if(!localOnly&&account.status!=='signed_in')throw fail('Sign in to export your account’s local desk. The local archive stays separate.',401);
    if(typeof input.destination!=='string'||input.destination.length>4096)throw fail('Choose a local archive destination.',400);
-   keepDraft();store.save();const receipt=exportWorkspace(store.directory,input.destination);
+   keepDraft();store.save();const receipt=exportWorkspace(store.directory,input.destination,{localOnly});
    if(!current())throw fail('The account changed. Its archive is kept.');
-   this.receipts.set(receipt.id,{...receipt,epoch,workspace:account.workspaceKey});
+   if(!localOnly)this.receipts.set(receipt.id,{...receipt,epoch,workspace:account.workspaceKey});
    return {verified:true,receipt:receipt.id,files:receipt.files,bytes:receipt.bytes};
   }
   if(method==='POST'&&path==='/api/lifecycle/reset'){

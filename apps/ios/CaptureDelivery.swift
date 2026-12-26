@@ -3,6 +3,7 @@ import SwiftUI
 
 struct CaptureDraftLibrary: View {
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   @State private var selected: CaptureEditSelection?
   var body: some View {
@@ -10,34 +11,59 @@ struct CaptureDraftLibrary: View {
       List {
         ForEach(store.recoverableCaptures) { item in
           Button { selected = item } label: {
-            switch item {
-            case .record(let draft):
-              let kind = draft.kind ?? draft.localMedia?.kind
-              let title = switch kind {
-              case "audio": "Voice draft"
-              case "video": "Video draft"
-              case "image" where draft.recordOriginals.count > 1: "Photo draft · \(draft.recordOriginals.count) photos"
-              default: draft.localMedia?.filename ?? "Capture draft"
+            HStack(spacing: 12) {
+              switch item {
+              case .record(let draft):
+                let kind = draft.kind ?? draft.localMedia?.kind
+                let title = switch kind {
+                case "text": language.text(.iosDraftWriting)
+                case "audio": language.text(.iosDraftVoice)
+                case "video": language.text(.iosDraftVideo)
+                case "image" where draft.recordOriginals.count > 1: language.text(.iosDraftPhotoCount).replacingOccurrences(of: "{count}", with: String(draft.recordOriginals.count))
+                default: draft.localMedia?.filename ?? language.text(.iosDraftCapture)
+                }
+                let symbol = kind == "audio" ? "waveform" : (kind == "video" ? "video" : (kind == "image" ? "photo" : "doc"))
+                draftLabel(draft.text, detail: title, symbol: symbol)
+              case .message(let draft):
+                draftLabel(draft.displayText.isEmpty ? language.text(.iosChatMessageDraft) : draft.displayText,
+                  detail: language.text(.iosDraftTo).replacingOccurrences(of: "{name}", with: store.recoveryRecipient(for: draft)), symbol: "bubble.left")
               }
-              let symbol = kind == "audio" ? "waveform" : (kind == "video" ? "video" : (kind == "image" ? "photo" : "doc"))
-              Label(draft.text.isEmpty ? title : draft.text, systemImage: symbol).lineLimit(2).frame(minHeight: 44)
-            case .message(let draft):
-              VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: "To " + store.recoveryRecipient(for: draft)).font(.caption).foregroundStyle(.secondary)
-                Label(draft.displayText.isEmpty ? "Message draft" : draft.displayText, systemImage: "bubble.left").lineLimit(2)
-              }.frame(minHeight: 44)
-            }
+              Spacer(minLength: 0)
+              Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary).accessibilityHidden(true)
+            }.frame(minHeight: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain)
+        }
+      }.workspaceList()
+        .navigationTitle(language.text(.iosUnsent)).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarLeading) { WorkspaceCloseButton { dismiss() } } }
+        .overlay {
+          if store.recoverableCaptures.isEmpty {
+            ContentUnavailableView(language.text(.iosDraftNoUnsent), systemImage: "tray")
           }
         }
-      }.navigationTitle("Unsent captures")
-        .overlay { if store.recoverableCaptures.isEmpty { Text("Unsent captures stay here.").foregroundStyle(.secondary) } }
     }.sheet(item: $selected, onDismiss: {
       if store.recoverableCaptures.isEmpty { dismiss() }
-    }) { CaptureDraftEditor(store: store, selection: $0) }
+    }) { selection in
+      if case .record(let draft) = selection, draft.canResumeWriting {
+        NoteWritingEntry(store: store, entry: .resume(draft.id))
+      } else {
+        CaptureDraftEditor(store: store, selection: selection)
+      }
+    }
       .onChange(of: store.recoverableCaptures.count) { old, new in
         if old > 0, new == 0, selected == nil { dismiss() }
       }
+  }
 
+  private func draftLabel(_ text: String, detail: String, symbol: String) -> some View {
+    Group {
+      Image(systemName: symbol).frame(width: 26).foregroundStyle(liveGreen).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(verbatim: text.isEmpty ? detail : text).lineLimit(2).foregroundStyle(liveInk)
+        if !text.isEmpty { Text(verbatim: detail).font(.footnote).foregroundStyle(liveReadingAnnotation) }
+      }
+    }
   }
 }
 
@@ -53,13 +79,14 @@ struct CaptureDraftEditor: View {
   @State private var checkingNoteVersion = false
   private let noteEditEpoch: UUID?
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   private var sendDisabledReason: String? {
     guard case .message(let message) = selection else { return nil }
     return store.messageRecoveryDisabledReason(message, text: text)
   }
   private var sendTitle: String {
-    if case .message(let message) = selection, message.messageOnlyText != nil { return "Send without Notes" }
-    return "Send"
+    if case .message(let message) = selection, message.messageOnlyText != nil { return language.text(.chatOnly) }
+    return language.text(.chatSend)
   }
   init(store: WorkspaceStore, selection: CaptureEditSelection) {
     self.store = store; self.selection = selection; _text = State(initialValue: selection.text)
@@ -77,11 +104,11 @@ struct CaptureDraftEditor: View {
                 ChatLocalImage(store: store, media: media, height: 240, opensViewer: true)
               }
             }
-            else if capture.kind == "audio", let file { ChatAudioPlayer(localURL: file, title: "Original recording") }
+            else if capture.kind == "audio", let file { ChatAudioPlayer(localURL: file, title: language.text(.iosOriginalRecording)) }
             else if let media = capture.localMedia { Label(media.filename, systemImage: "doc") }
-            Text(capture.transcriptProvider == nil ? "Caption" : "Transcript · editable").font(.caption).foregroundStyle(.secondary)
+            Text(capture.transcriptProvider == nil ? language.text(.iosDraftCaption) : language.text(.iosDraftTranscriptEditable)).font(.caption).foregroundStyle(.secondary)
           case .message(let message):
-            Text(verbatim: "To " + store.recoveryRecipient(for: message)).font(.subheadline.weight(.medium))
+            Text(verbatim: language.text(.iosDraftTo).replacingOccurrences(of: "{name}", with: store.recoveryRecipient(for: message))).font(.subheadline.weight(.medium))
             ForEach(message.attachments ?? []) { media in
               if media.kind == "image" { ChatLocalImage(store: store, media: media, height: 180) }
               else if media.kind == "audio" { UnsentVoiceTranscript(store: store, messageID: message.id, media: media) }
@@ -89,24 +116,24 @@ struct CaptureDraftEditor: View {
             }
             if let draft = store.conversationUnsentMessageDrafts.first(where: { $0.id == message.id }),
               let target = draft.noteEditTarget {
-              Text("Note update · version \(target.version)").font(.footnote).foregroundStyle(.secondary)
+              Text(language.text(.iosReferenceUpdate).replacingOccurrences(of: "{version}", with: String(target.version))).font(.footnote).foregroundStyle(.secondary)
               if draft.noteEditTargetChanged == true, let epoch = noteEditEpoch, epoch == store.connectionOwnerEpoch {
                 noteEditRecovery(draft, epoch: epoch)
               }
             } else if !message.sources.isEmpty {
-              Text("Your selected references are kept with this draft.").font(.footnote).foregroundStyle(.secondary)
+              Text(language.text(.iosDraftReferencesKept)).font(.footnote).foregroundStyle(.secondary)
             }
           }
           TextEditor(text: $text).font(.body).frame(minHeight: 160).scrollContentBackground(.hidden)
-            .accessibilityLabel("Capture draft").accessibilityIdentifier("capture-edit-text")
+            .accessibilityLabel(language.text(.iosDraftCapture)).accessibilityIdentifier("capture-edit-text")
           if let sendDisabledReason { Text(sendDisabledReason).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("capture-edit-send-unavailable") }
-          if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+          if let error { Text(language.draftErrorText(error)).font(.footnote).foregroundStyle(.red) }
         }.padding(20).disabled(sending)
-      }.navigationTitle("Edit before sending").navigationBarTitleDisplayMode(.inline)
+      }.navigationTitle(language.text(.iosDraftEditTitle)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.disabled(sending) }
+          ToolbarItem(placement: .cancellationAction) { Button(language.text(.iosDone)) { dismiss() }.disabled(sending) }
           ToolbarItem(placement: .confirmationAction) {
-            Button(sending ? "Saving…" : sendTitle) {
+            Button(sending ? language.text(.prefsSaving) : sendTitle) {
               sending = true
               Task {
                 let saved: Bool
@@ -132,9 +159,9 @@ struct CaptureDraftEditor: View {
 
   @ViewBuilder private func noteEditRecovery(_ draft: QueuedMessage, epoch: UUID) -> some View {
     if let source = noteEditSource {
-      Text("Current original · version \(source.version)").font(.subheadline.weight(.semibold))
+      Text(language.text(.iosDraftCurrentOriginal).replacingOccurrences(of: "{version}", with: String(source.version))).font(.subheadline.weight(.semibold))
       Text(source.quote).textSelection(.enabled)
-      Button("Use current version in draft") {
+      Button(language.text(.iosDraftUseCurrent)) {
         checkingNoteVersion = true
         Task {
           defer { checkingNoteVersion = false }
@@ -146,7 +173,7 @@ struct CaptureDraftEditor: View {
         }
       }.buttonStyle(.bordered).controlSize(.large).disabled(checkingNoteVersion)
     } else {
-      Button(checkingNoteVersion ? "Loading…" : "Review updated note") {
+      Button(checkingNoteVersion ? language.text(.tagsLoadingShort) : language.text(.iosDraftReviewUpdated)) {
         checkingNoteVersion = true
         Task {
           defer { checkingNoteVersion = false }
@@ -165,14 +192,15 @@ private struct UnsentVoiceTranscript: View {
   let store: WorkspaceStore
   let messageID: UUID
   let media: ChatMediaDraft
+  @Environment(\.interfaceLanguage) private var language
   @State private var text = ""
   @State private var file: URL?
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       ChatAudioPlayer(localURL: file)
       if media.transcript != nil {
-        Text("Transcript · editable").font(.caption).foregroundStyle(.secondary)
-        TextField("Transcript", text: $text, axis: .vertical).lineLimit(2...8)
+        Text(language.text(.iosDraftTranscriptEditable)).font(.caption).foregroundStyle(.secondary)
+        TextField(language.text(.iosDraftTranscript), text: $text, axis: .vertical).lineLimit(2...8)
           .accessibilityIdentifier("capture-edit-transcript")
       }
     }.task { text = media.transcript?.text ?? ""; file = try? await store.chatMediaURL(media) }
@@ -180,4 +208,13 @@ private struct UnsentVoiceTranscript: View {
         store.updateUnsentTranscript(messageID, mediaID: media.id, text: value)
       }
   }
+}
+
+extension InterfaceLanguage {
+ func draftErrorText(_ message:String)->String {
+  switch message {
+  case "Your original is still here. Try sending again.": return text(.iosDraftErrorSend)
+  default: return message
+  }
+ }
 }

@@ -110,7 +110,7 @@ test('tool timeout is uncertain without retry even when the external transport i
 test('restart during dispatch records uncertainty and releases a transport that ignores cancellation',async t=>{let release;const f=fixture(t,{auto:true,transport:()=>new Promise(done=>{release=()=>done({content:[]});})});t.after(()=>release?.());const run=f.enqueue();f.service.start();await until(()=>f.service.get(f.user.id,run.id).tool_requests.some(x=>x.status==='dispatching'));const stopped=f.restart();const winner=await Promise.race([stopped.then(()=>true),pause(80).then(()=>false)]);release();await stopped;assert.equal(winner,true);const failed=await f.wait(run,'failed');assert.equal(failed.error.code,'tool_outcome_uncertain');assert.equal(failed.tool_requests[0].status,'uncertain');assert.equal(f.effects(),2);});
 test('provider retry after a completed external call reuses persisted result',async t=>{const f=fixture(t,{auto:true});const provider=f.service.fetch;let rejected=false;f.service.fetch=async(url,options)=>{const body=JSON.parse(options.body);if(body.messages.filter(x=>x.role==='tool').length===2&&!rejected){rejected=true;throw Error('Synthetic provider response loss.');}return provider(url,options);};const run=f.enqueue();f.service.start();const done=await f.wait(run,'complete');assert.equal(done.attempt,2);assert.equal(f.effects(),2);assert.equal(done.tool_requests.length,1);});
 test('parallel or undiscovered tool calls fail before external effects',async t=>{for(const parallel of [true,false]){const f=fixture(t,{auto:true});f.service.fetch=async()=>{const message=call('mcp_synthetic_add',{amount:2});if(parallel)message.tool_calls.push(call('mcp_synthetic_add',{amount:3}).tool_calls[0]);return response(message);};const run=f.enqueue();f.service.start();const failed=await f.wait(run,'failed');assert.equal(failed.error.code,parallel?'tool_parallel_unsupported':'tool_not_loaded');assert.equal(f.effects(),0);}});
-test('repeated discovery stops at a bounded provider loop',async t=>{const f=fixture(t);f.service.fetch=async()=>response(call('search_tools',{query:'counter'}));const run=f.enqueue();f.service.start();const failed=await f.wait(run,'failed');assert.equal(failed.error.code,'tool_loop_limit');assert.equal(f.effects(),0);assert.equal(failed.metrics.tool_turns,12);});
+test('unchanged discovery results stop a no-progress loop',async t=>{const f=fixture(t);f.service.fetch=async()=>response(call('search_tools',{query:'counter'}));const run=f.enqueue();f.service.start();const failed=await f.wait(run,'failed');assert.equal(failed.error.code,'tool_no_progress');assert.equal(f.effects(),0);assert.ok(failed.metrics.tool_turns<12);});
 test('context overflow in a provider tool request prevents automatic external dispatch',async t=>{const f=fixture(t,{auto:true});const provider=f.service.fetch;f.service.fetch=async(url,options)=>{const result=await provider(url,options);const body=await result.json();if(body.choices[0].message.tool_calls?.[0].function.name==='mcp_synthetic_add')body.choices[0].message.content='Synthetic oversized tool commentary. '+ 'x'.repeat(20000);return new Response(JSON.stringify(body),{headers:{'Content-Type':'application/json'}});};const run=f.enqueue();f.service.start();const failed=await f.wait(run,'failed');assert.equal(failed.error.code,'context_too_large');assert.equal(f.effects(),0);});
 test('source deletion and a different account session cannot approve a frozen tool call',async t=>{const f=fixture(t);const record=f.store.createRecord(f.user.id,{text:'Synthetic selected source.'},'selected');const run=f.enqueue({sources:[{record_id:record.id,version:1}]});f.service.start();const pending=await f.wait(run,'awaiting_approval');const peer=f.store.createUser('foreign-tools@example.invalid','synthetic-password');const other=f.store.issueSession(peer.id);assert.throws(()=>f.service.decideTool(f.user.id,run.id,pending.tool_requests[0].id,true,'other-session',sha(other.token)));f.store.db.prepare('UPDATE records SET deleted_at=? WHERE id=?').run(new Date().toISOString(),record.id);assert.throws(()=>f.service.decideTool(f.user.id,run.id,pending.tool_requests[0].id,true,'source-revoked',f.sessionHash));assert.equal(f.effects(),0);});
 
@@ -291,4 +291,35 @@ test('tracing marks an interrupted external action uncertain after restart', asy
  ]);
  assert.equal(f.effects(), 2);
  finish({content: []});
+});
+
+test('productive calls exceed former tool and model counters',async t=>{
+ const f=fixture(t,{auto:true});
+ f.service.config.ai.input_budget=200000;
+ let n=0;
+ f.service.fetch=async()=>response(n++===0?call('search_tools',{query:'counter add'}):
+   n<=21?call('mcp_synthetic_add',{amount:n}):{content:'All synthetic steps complete.'});
+ const run=f.enqueue();f.service.start();
+ const result=await f.wait(run,'complete');
+ assert.equal(result.tool_requests.length,20);
+ assert.equal(result.metrics.tool_turns,22);
+ assert.equal(f.effects(),230);
+});
+
+test('chat steering leaves a dispatched write with its original turn and does not repeat it',async t=>{
+ const sent=Promise.withResolvers(),finish=Promise.withResolvers();
+ const f=fixture(t,{auto:true,transport:async()=>{sent.resolve();return finish.promise;}});
+ const options={chatSequence:randomUUID(),accept_while_replying:true};
+ const first=f.enqueue(options);
+ f.service.start();
+ await sent.promise;
+ const next=f.enqueue(options);
+ assert.notEqual(next.id,first.id);
+ const active=f.service.get(f.user.id,first.id);
+ assert.equal(active.trigger_message_id,first.trigger_message_id);
+ assert.equal(active.tool_requests[0].status,'dispatching');
+ f.service.cancel(f.user.id,next.id);
+ finish.resolve({content:[{type:'text',text:'Synthetic total: 2'}]});
+ await f.wait(first,'complete');
+ assert.equal(f.effects(),2);
 });

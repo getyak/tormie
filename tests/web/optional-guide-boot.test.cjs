@@ -45,6 +45,10 @@ test('a pending optional guide leaves restored records and the durable outbox us
     await held.waiting;
     await route.fulfill({ status: 503, json: { error: { message: 'Synthetic optional guide unavailable.' } } }).catch(() => {});
   });
+  // Seed IndexedDB in a same-origin document without a running outbox.
+  // Otherwise the previous page can deliver the record before reload.
+  await page.route(page.url(), route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }), { times: 1 });
+  await page.reload();
   const queued = await page.evaluate(async user => {
     const { Outbox } = await import('/outbox.mjs');
     const id = crypto.randomUUID();
@@ -113,7 +117,10 @@ test('a late guide keeps chosen navigation, exact nodes, media, references and r
 test('unknown configuration restores only the verified account layout before the guide arrives', async t => {
   const { page, user } = await workspace(t);
   const held = deferred(t), key = 'tormie:workspace-layout:v1';
-  await page.evaluate(({ key, id }) => {
+  // Seed the next document before boot. The previous no-guide layout can
+  // still write its global preference until that document is unloaded.
+  await page.addInitScript(({ key, id }) => {
+    if (window !== window.top) return;
     sessionStorage.setItem(key, JSON.stringify({ view: 'records', ratio: 0.5 }));
     sessionStorage.setItem(key + ':' + encodeURIComponent(id), JSON.stringify({ view: 'chat', ratio: 0.7 }));
   }, { key, id: user.id });

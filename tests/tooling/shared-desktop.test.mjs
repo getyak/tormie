@@ -5,6 +5,9 @@ test('shared desktop styles are the only maintained source and are served to Web
 test('server and both desktop clients derive tag navigation from one exact parser',async()=>{const server=await import('../../server/tags.mjs'),web=await import('../../apps/web/record-tags.mjs');assert.equal(server.normalizeTag,web.normalizeTag);assert.equal(server.tagSpans,web.tagSpans);});
 test('the common application manifest serves exact assets and is consumed by Mac and offline packaging',async t=>{
  const files=JSON.parse(await readFile(new URL('../../apps/web/desktop-assets.json',import.meta.url),'utf8')),server=createPreviewServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
- for(const file of files){assert.match(file,/^[a-z\d-]+\.(mjs|css|json)$/);const response=await fetch('http://127.0.0.1:'+server.address().port+'/'+file);assert.equal(response.status,200,file);assert.equal(await response.text(),await readFile(new URL('../../apps/web/'+file,import.meta.url),'utf8'));}
- for(const path of ['apps/macos-prototype/build.sh','apps/macos-prototype/server.mjs','apps/web/sw.js'])assert.match(await readFile(new URL('../../'+path,import.meta.url),'utf8'),/desktop-assets\.json/);
+ for(const file of files){assert.match(file,/^[a-z\d-]+\.(mjs|css|json|webp)$/);const response=await fetch('http://127.0.0.1:'+server.address().port+'/'+file);assert.equal(response.status,200,file);if(file.endsWith('.webp'))assert.match(response.headers.get('content-type'),/^image\/webp/);assert.deepEqual(Buffer.from(await response.arrayBuffer()),await readFile(new URL('../../apps/web/'+file,import.meta.url)));}
+ assert.equal(files.length,new Set(files).size);
+ assert.equal((await fetch('http://127.0.0.1:'+server.address().port+'/inline-note-media.mjs')).status,404);
+ assert.match(await readFile(new URL('../../apps/macos-prototype/build.sh',import.meta.url),'utf8'),/package-desktop\.mjs/);
+ for(const path of ['apps/macos-prototype/server.mjs','apps/web/sw.js'])assert.match(await readFile(new URL('../../'+path,import.meta.url),'utf8'),/desktop-assets\.json/);
 });

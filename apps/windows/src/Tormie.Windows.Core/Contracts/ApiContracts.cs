@@ -113,7 +113,9 @@ public sealed record NoteCreateInput(
     IReadOnlyList<string> AssetIds,
     string Source,
     string? Timezone,
-    string? CaptureContextJson);
+    string? CaptureContextJson,
+    string? TranscriptAssetId = null,
+    bool TranscriptEdited = false);
 
 public sealed record NoteUpdateInput(
     string Text,
@@ -277,6 +279,10 @@ public interface ITormieApiClient
     Task<RestoreReceipt> RestoreNoteAsync(string id, DateTimeOffset expectedDeletedAt, string idempotencyKey, CancellationToken ct = default);
     Task<NoteRecord> RestoreTextAsync(string id, int fromVersion, int expectedVersion, string idempotencyKey, CancellationToken ct = default);
     Task<NoteFeedbackResult> RequestFeedbackAsync(string id, int? expectedVersion, string idempotencyKey, CancellationToken ct = default);
+
+    Task<PlacesSnapshot> GetPlacesAsync(string? recordId = null, CancellationToken ct = default);
+    Task<PlaceSearchResult> SearchPlacesAsync(string query, string? recordId = null, bool discover = false, bool savedOnly = false, CancellationToken ct = default);
+    Task<PlacesSnapshot> SetNotePlaceAsync(string recordId, string role, string? selectionToken, CancellationToken ct = default);
 
     Task<RecordAsset> UploadAssetAsync(AssetUpload upload, CancellationToken ct = default);
     Task<Stream> DownloadAssetAsync(string assetId, CancellationToken ct = default);

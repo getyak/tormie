@@ -20,7 +20,28 @@ import Foundation
     precondition(RecordSearchHit.query("  two words  \n") == "two words")
     precondition(RecordSearchHit.query(String(repeating: "💬", count: 400)).utf16.count == 500)
 
+    let research = NoteResearchScope(q: "柬埔寨", tag: "#travel", capturedFrom: early, kind: "image")
+    precondition(research.question == "我的笔记里有哪些内容和「柬埔寨」相关？")
+    for query in ["東京", "カフェ", "京都へ行くのはいつ", "臺北"] {
+      let scope = NoteResearchScope(q: query, tag: nil, capturedFrom: nil, kind: nil)
+      precondition(scope.researchText(verbatim: true) == query)
+      precondition(scope.researchText(verbatim: false) == scope.question)
+    }
+    precondition(research.request == ["q": "柬埔寨", "tag": "#travel", "captured_from": early,
+      "kind": "image", "sort": "newest", "match": "literal"])
+
     var filter = RecordSearchFilter(kind: .text, age: .week, tag: "#work")
+    precondition(filter.conditions == [.tag, .age, .kind])
+    for condition in filter.conditions {
+      var copy = filter
+      copy.clear(condition)
+      precondition(copy.conditions == filter.conditions.filter { $0 != condition })
+      precondition(copy.tag == (condition == .tag ? nil : filter.tag))
+      precondition(copy.age == (condition == .age ? .all : filter.age))
+      precondition(copy.kind == (condition == .kind ? .all : filter.kind))
+      for remaining in copy.conditions { copy.clear(remaining) }
+      precondition(!copy.isActive && copy.conditions.isEmpty)
+    }
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
     let cutoff = filter.cutoff(in: calendar, now: RecordTimestamp.date(date)!)!
@@ -52,6 +73,24 @@ import Foundation
       try dated.append(.init(records: [note], nextCursor: nil, total: 1), filter: filter, cutoff: nil)
       preconditionFailure("A service that ignores tag scope must not be treated as complete")
     } catch WorkspaceError.invalidResponse {}
+
+    var scoped = RecordSearchFilter(kind: .text, day: DateInterval(start: RecordTimestamp.date(date)!, duration: 86400),
+      oldestFirst: true, tag: "#work")
+    precondition(scoped.conditions == [.tag, .day, .kind])
+    var boundary = note
+    boundary.capturedAt = "2026-11-22T01:00:00Z"
+    precondition(!scoped.contains(boundary, cutoff: nil) && scoped.contains(note, cutoff: nil))
+    precondition(RecordSearchHit.local([note, voice, old], query: "设计", filter: scoped,
+      cutoff: nil, excluding: []).map(\.id) == ["note"])
+    scoped.clear(.day)
+    precondition(scoped.day == nil && scoped.kind == .text && scoped.oldestFirst && scoped.tag == "#work")
+    var ascending = RecordSearchPages()
+    try ascending.append(.init(records: [old], nextCursor: "continue", total: 2, tagScope: "#work"),
+      filter: scoped, cutoff: cutoff)
+    precondition(ascending.records.isEmpty && ascending.cursor == "continue")
+    var limited = research
+    limited.capturedBefore = date
+    precondition(limited.request["captured_before"] == date)
 
     var history = RecordSearchHistory()
     for number in 0..<8 { history.remember(query: "Search \(number)", openedID: String(number)) }

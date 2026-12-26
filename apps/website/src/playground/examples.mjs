@@ -1,8 +1,8 @@
-import { storyPrior } from './story-data.mjs';
+import { storyOriginal, storyPrior } from './story-data.mjs';
 
 export const examples = {
   essay: {
-    title: 'Slow mornings', prompt: 'Turn these thoughts into a small photo essay for this weekend.',
+    title: 'Slow mornings', prompt: 'What could I photograph this weekend?',
     answer: 'Start with the doorway light, follow the café opening, and finish at the river. Three photographs, your phone, one morning. Keep it for yourself if you like.',
     notes: storyPrior.map((source, index) => [`2026-11-${index ? '05' : '08'}T09:41:00+08:00`, source.text]),
   },
@@ -40,8 +40,15 @@ export const examples = {
 
 export function exampleFor(key) { return examples[key] || examples.walk; }
 
-export function seedRecords(key, userID) {
-  if (key === 'essay') return storyPrior.map((source, index) => ({ ...source, user_id: userID, captured_at: `2026-11-${index ? '05' : '08'}T09:41:00+08:00`, created_at: '2026-11-08T09:41:00+08:00', kind: 'text', assets: [], tags: [], meta: { source: 'website-synthetic-example' } }));
+export function seedRecords(key, userID, { story = false } = {}) {
+  if (key === 'essay') {
+    // In the timed story, the visitor saves the third original during playback.
+    const notes = story ? storyPrior : [...storyPrior, storyOriginal];
+    return notes.map((source, index) => {
+      const date = '2026-11-' + ['08', '05', '14'][index] + 'T09:41:00+08:00';
+      return { ...source, user_id: userID, captured_at: date, created_at: date, kind: 'text', assets: [], tags: [], meta: { source: 'website-synthetic-example' } };
+    });
+  }
   return exampleFor(key).notes.map(([captured_at, text], i) => ({
     id: `63b5a9de-b520-421a-9a73-00000000000${i + 1}`,
     user_id: userID, captured_at, created_at: captured_at,

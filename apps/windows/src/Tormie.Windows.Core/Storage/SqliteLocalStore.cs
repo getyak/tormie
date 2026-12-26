@@ -538,6 +538,27 @@ UPDATE operations SET kind=$kind, payload_json=$payload, record_id=$record, expe
             return Convert.ToInt32(result, CultureInfo.InvariantCulture);
         }, ct);
 
+    public Task<T[]> ReadChatPageAsync<T>(string key, CancellationToken ct = default) =>
+        ReadAsync(async (connection, token) =>
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT value FROM meta WHERE key=$key";
+            command.Parameters.AddWithValue("$key", "chat:" + key);
+            var value = await command.ExecuteScalarAsync(token).ConfigureAwait(false);
+            return value is string json ? Deserialize<T[]>(json) ?? Array.Empty<T>() : Array.Empty<T>();
+        }, ct);
+
+    public Task WriteChatPageAsync<T>(string key, IReadOnlyList<T> rows, CancellationToken ct = default) =>
+        ReadAsync(async (connection, token) =>
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = rows.Count == 0 ? "DELETE FROM meta WHERE key=$key"
+                : "INSERT OR REPLACE INTO meta (key, value) VALUES ($key, $value)";
+            command.Parameters.AddWithValue("$key", "chat:" + key);
+            if (rows.Count > 0) command.Parameters.AddWithValue("$value", Serialize(rows));
+            return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        }, ct);
+
     // ------------------------------------------------------------------ cursor
 
     public Task<string> GetSyncCursorAsync(CancellationToken ct = default) =>

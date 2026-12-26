@@ -1,3 +1,7 @@
+import { runEventDecoder, beginChatRead, rememberChatContext, rememberChatReceipt } from './chat-read-cache.mjs';
+import { beginHomeRead } from './library-home-cache.mjs';
+import { clearLibraryBrowseCache, hasLibraryBrowseCache, rememberLibraryBrowse } from './library-browse-cache.mjs';
+
 // Only explicit shared-workspace routes can cross the native credential boundary.
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const id = `(?:${uuid}|tormie)`;
@@ -5,14 +9,27 @@ const recordID = new RegExp(`^${uuid}$`, 'i');
 const page = ['limit', 'cursor'];
 const imageSize = { size: value => ['480', '960', '1600'].includes(value) };
 const skillVersion = { version: value => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)) };
+const placeRecord = { record_id: value => recordID.test(value) };
+const placeSearch = {
+  ...placeRecord,
+  q: value => value.trim().length > 0 && [...value].length <= 120,
+  discover: value => value === '1',
+  saved: value => value === '1',
+};
 const routes = [
+  ['POST', /^library\/collections\/(?:browse|films|log_film|read|schema|define|put|remove|settings)$/],
+  ['GET|POST', /^library\/words$/],
+  ['GET|POST', /^library\/pages\/access$/],
+  ['POST', /^library\/pages\/read$/, ['full','view'], { values:{full:value=>value==='1',view:value=>value==='1'} }],
+  ['POST', /^library\/pages\/list$/, ['pins'], {values:{pins:value=>value==='1'}}],
+  ['POST', /^library\/pages\/(?:history|create|update|state|delete|restore|rollback)$/],
+  ['GET', /^places$/, ['record_id'], { values: placeRecord, error: 'Choose a saved note.' }],
+  ['GET', /^places\/search$/, ['q', 'record_id', 'discover', 'saved'], { values: placeSearch, error: 'Search for a place by name.', checkQuery: validatePlaceSearch }],
+  ['PUT', new RegExp(`^records/${uuid}/places$`, 'i'), [], { checkBody: validatePlaceWrite }],
+  ['GET', /^records\/month-counts$/, ['days']],
   ['GET', /^records\/share-stats$/],
   ['GET|PUT', /^privacy$/],
-  ['GET|POST', /^panels$/],
-  ['PUT', /^panels\/settings$/],
-  ['GET', new RegExp(`^panels/${uuid}$`, 'i')],
-  ['POST', new RegExp(`^panels/${uuid}/items$`, 'i')],
-  ['PATCH', new RegExp(`^panels/${uuid}/items/${uuid}$`, 'i')],
+  ['GET|PUT', /^account\/avatar$/],
   ['GET|PATCH', /^library\/settings$/],
   ['POST', /^library\/(?:captures|search|recall|changes)$/],
   ['GET', new RegExp(`^library/entities/${uuid}$`, 'i'), page],
@@ -21,6 +38,7 @@ const routes = [
   ['GET', /^capability-library$/],
   ['GET|PATCH', /^workspace-setup$/],
   ['GET|POST', /^skills$/],
+  ['POST', /^(?:link-import\/preview|skills\/import|writing\/references)$/],
   ['GET', new RegExp(`^skills/${uuid}$`, 'i'), ['version'], { values: skillVersion, error: 'Use an exact positive Skill version.' }],
   ['PATCH', new RegExp(`^skills/${uuid}$`, 'i')],
   ['POST', new RegExp(`^skills/${uuid}/read$`, 'i')],
@@ -35,30 +53,45 @@ const routes = [
   ['GET', /^auth\/devices$/],
   ['POST', /^auth\/devices\/sign-out-others$/],
   ['DELETE', new RegExp(`^auth/devices/${uuid}$`, 'i')],
+  ['GET', /^tokens$/, ['history'], { values: { history: value => value === '1' }, error: 'Refresh developer credentials without a history filter.' }],
+  ['POST', /^tokens$/, [], { checkBody: validateDeveloperCredential }],
+  ['DELETE', /^tokens\/[a-f0-9]{24}$/],
+  ['POST', /^auth\/cli\/device\/(?:inspect|approve)$/, [], { checkBody: validateCLIDeviceCode }],
   ['GET', /^(config|auth\/session|tags|conversation|conversation-agents|agents|onboarding)$/],
+  ['GET', /^agenda$/, ['record_id'], {values:placeRecord,error:'Choose a saved note.'}],
+  ['PUT', /^agenda$/],
   ['GET', /^sync$/, page],
   ['GET', /^assets$/, [...page, 'unattached']],
-  ['GET', /^conversations$/, [...page, 'q', 'view', 'archived', 'activity']],
-  ['GET', /^messages$/, [...page, 'conversation_id', 'around']],
+  ['GET', /^conversations$/, [...page, 'q', 'view', 'archived', 'activity', 'directory_scope'], {
+    values: {directory_scope: value => ['chat', 'notes'].includes(value)}, error: 'Choose chats or note discussions.',
+  }],
+  ['GET', /^messages$/, [...page, 'conversation_id', 'around', 'timeline'],
+    {values:{timeline:value=>value==='0'||/^[\w-]{22}(?:\.[\w-]{22}){0,99}$/.test(value)},error:'Invalid saved message versions.'}],
   ['POST', /^(records|assets|messages|agent\/run|conversations|agents|auth\/email\/password|auth\/link\/native(?:\/complete)?|voice\/transcribe)$/],
   ['POST', /^messages\/message-only$/, [], { chatTools: false, checkBody: validateMessageOnly }],
+  ['POST', /^records\/import$/],
   ['GET', /^records\/trash$/, page],
   ['POST', new RegExp(`^records/${uuid}/restore$`, 'i')],
   ['GET', /^record-work$/, ['record_ids']],
   ['GET', /^conversations\/card-context$/, ['record_id', 'version', 'coordinate', 'agent_id', 'space_version', 'reuse_across_agents']],
   ['GET|PATCH', new RegExp(`^conversations/${uuid}(?:/context)?$`, 'i')],
   ['GET', new RegExp(`^messages/${uuid}/(?:inspection|memory|note-edit)$`, 'i')],
-  ['GET', /^records$/, [...page, 'q', 'tag', 'match', 'captured_from', 'captured_before', 'sort', 'include_replies', 'if_revision'], {
+  ['GET', /^records$/, [...page, 'q', 'tag', 'match', 'search_order', 'captured_from', 'captured_before', 'sort', 'include_replies', 'if_revision'], {
     values: { if_revision: value => /^[a-f0-9]{64}$/u.test(value) }, error: 'Use a confirmed Notes revision.',
+    checkQuery: params => {
+      if (params.has('search_order') && params.get('search_order') !== 'exact_first') throw fail('Choose a supported Notes search order.');
+    },
   }],
   ['PUT', /^onboarding$/],
+  ['GET|PUT|POST', /^writing-companion$/],
+  ['POST', /^writing-companion\/session$/],
   ['GET', new RegExp(`^records/${uuid}$`, 'i')],
   ['GET', new RegExp(`^records/${uuid}/related$`, 'i'), ['version', 'coordinate'], { values: {
     version: skillVersion.version, coordinate: value => ['original_text', 'derived_transcript'].includes(value),
   }, error: 'Choose an exact saved note version.' }],
   ['GET', new RegExp(`^records/${uuid}/versions$`, 'i'), ['before_version']],
   ['GET', new RegExp(`^records/${uuid}/versions/[0-9]+$`, 'i')],
-  ['POST', new RegExp(`^records/${uuid}/(?:text-restoration|note-edit)$`, 'i')],
+  ['POST', new RegExp(`^records/${uuid}/(?:text-restoration|note-edit|transcript-review)$`, 'i')],
   ['PATCH|DELETE', new RegExp(`^records/${uuid}$`, 'i')],
   ['POST', new RegExp(`^records/${uuid}/(?:feedback|transcript|timed-transcription)$`, 'i')],
   ['GET', new RegExp(`^assets/${uuid}$`, 'i'), [], { binary: true }],
@@ -72,6 +105,7 @@ const routes = [
   ['GET', new RegExp(`^agents/${id}/connection-presets$`, 'i')],
   ['GET|POST', new RegExp(`^agents/${id}/connections$`, 'i')],
   ['DELETE', new RegExp(`^agents/${id}/connections/${uuid}$`, 'i')],
+  ['GET', new RegExp(`^agents/${id}/connections/${uuid}/calls/${uuid}$`, 'i')],
   ['POST', new RegExp(`^agents/${id}/connections/${uuid}/(?:connect|call)$`, 'i')],
   ['PUT', new RegExp(`^agents/${id}/connections/${uuid}/policy$`, 'i')],
   ['GET|PUT', new RegExp(`^(?:agent-space|agents/${id}/space)$`, 'i')],
@@ -81,16 +115,35 @@ const routes = [
   ['DELETE', new RegExp(`^agents/${id}/workspace/grants/${uuid}$`, 'i')],
   ['PATCH', new RegExp(`^agents/${id}/workspace/settings$`, 'i')],
   ['POST', new RegExp(`^agents/${id}/workspace/(?:import(?:/preview)?|bootstrap|restore|enroll|proposals/${uuid}/review|heartbeat/[a-z0-9_-]{1,80})$`, 'i')],
+  ['GET', new RegExp(`^agents/${id}/space/memory/${uuid}$`, 'i'), ['before'], { values: {before: skillVersion.version} }],
+  ['PATCH', new RegExp(`^agents/${id}/space/memory/${uuid}$`, 'i')],
   ['GET', new RegExp(`^(?:agent-space|agents/${id}/space)/versions/[0-9]+$`, 'i')],
   ['GET|POST', new RegExp(`^(?:agent-space|agents/${id})/tasks$`, 'i')],
   ['GET|PUT|DELETE', new RegExp(`^(?:agent-space|agents/${id})/tasks/${uuid}$`, 'i')],
   ['GET', new RegExp(`^(?:agent-space|agents/${id})/tasks/${uuid}/runs$`, 'i')],
   ['POST', new RegExp(`^(?:agent-space|agents/${id})/tasks/${uuid}/run$`, 'i')],
-  ['GET|DELETE', new RegExp(`^runs/${uuid}$`, 'i')],
-  ['POST', new RegExp(`^runs/${uuid}/(?:cancel|retry|tools/${uuid}/decision)$`, 'i')],
+  ['GET', /^agent-permissions$/],
+  ['PATCH|DELETE', new RegExp(`^agent-permissions/${uuid}$`, 'i')],
+  ['GET', new RegExp(`^runs/${uuid}/events$`, 'i'), [], {events:true}],
+  ['GET', new RegExp(`^runs/${uuid}$`, 'i'), ['receipt'], {values:{receipt:value=>value==='1'},error:'Invalid reply receipt.'}],
+  ['DELETE', new RegExp(`^runs/${uuid}$`, 'i')],
+  ['POST', new RegExp(`^runs/${uuid}/(?:cancel|retry|answer|tools/${uuid}/decision)$`, 'i')],
 ];
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 export const MAX_ACCOUNT_ASSET_BYTES = 32 * 1024 * 1024;
+
+function validatePlaceSearch(params) {
+  if (params.has('record_id') ? params.has('q') || params.has('discover') || params.has('saved') : !params.has('q')) {
+    throw fail('Choose a saved note for suggestions or search for a place by name.');
+  }
+}
+
+function validatePlaceWrite(body) {
+  if (!onlyKeys(body, ['role', 'selection_token']) || !['captured', 'mentioned'].includes(body.role) ||
+    !(body.selection_token === null || (typeof body.selection_token === 'string' && body.selection_token.length > 0 && body.selection_token.length <= 24000))) {
+    throw fail('Choose a place and its relationship to this note.');
+  }
+}
 
 function validateWaveformRange(params) {
   if (!params.size) return;
@@ -135,7 +188,29 @@ function validateCitationRead(body) {
   }
 }
 
-export async function handleAccountAPI({ account, store, epoch, path, method = 'GET', body, headers = {} }) {
+// Developer access on the shared Mac panel can issue a read-only notes
+// credential or an assistant connector credential, and approve one CLI code.
+function validateDeveloperCredential(body) {
+  if (!onlyKeys(body, ['name', 'scopes', 'purpose', 'expires_in_days']) ||
+      typeof body.name !== 'string' || !body.name.trim() || body.name.length > 100) {
+    throw fail('Choose a credential name, capability and expiry.');
+  }
+  const days = body.expires_in_days;
+  const connector = (body.purpose === 'connector' || body.purpose === 'agentroom') && !Object.hasOwn(body, 'scopes');
+  const knowledge = !Object.hasOwn(body, 'purpose') && Array.isArray(body.scopes) &&
+    body.scopes.length === 1 && body.scopes[0] === 'knowledge:read';
+  if ((connector || knowledge) && Number.isInteger(days) && days >= 1 && days <= (connector ? 30 : 90)) return;
+  throw fail('Choose a credential name, capability and expiry.');
+}
+
+function validateCLIDeviceCode(body) {
+  if (!onlyKeys(body, ['user_code']) || typeof body.user_code !== 'string' ||
+      !/^[A-HJ-NP-Z2-9 -]{8,24}$/i.test(body.user_code.trim())) {
+    throw fail('Enter the code from your terminal.');
+  }
+}
+
+export async function handleAccountAPI({ account, store, epoch, path, method = 'GET', body, headers = {}, signal, onEvent }) {
   const session = account.session;
   const pinned = () => session && account.session === session && account.current(epoch, store) && account.store === store;
   if (!pinned()) throw fail('The account changed. Open this workspace again.', 409);
@@ -176,7 +251,38 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   }
   policy.checkBody?.(body);
   if (policy.binary) options.binary = true;
-  const result = await account.signedInRequest(path, options, epoch);
+  if(pathname==='writing-companion'&&method==='POST')Object.assign(options,{signal,timeout:180000});
+  if (policy.events) {
+    if(typeof onEvent!=='function' || body!==undefined)throw fail('Use the reply stream.');
+    Object.assign(options,{events:true,signal,timeout:24000});
+  }
+  const caps = account.configuration?.capabilities;
+  const finishHome=beginHomeRead(store,pathname,method,body);
+  const rememberBrowse = pathname === 'library/search' && method === 'POST'
+    && (account.configuration ? caps?.desktop_application === true && caps.shared_library === true : hasLibraryBrowseCache(store))
+    ? rememberLibraryBrowse(store, body) : null;
+  const finishChatRead = method === 'GET' && beginChatRead(store,'/'+(policy.events?path.replace('/events','?receipt=1'):path));
+  let result;
+  try { result = await account.signedInRequest(path, options, epoch); }
+  catch (error) {
+    if(pinned()&&[401,403,404].includes(error.status))finishHome?.(null,error.status);
+    if (finishChatRead && pinned()) finishChatRead(null,error.status);
+    if (pathname === 'library/search' && pinned() && [401, 403, 404].includes(error.status)) clearLibraryBrowseCache(store);
+    throw error;
+  }
+  if(policy.events){
+    const decode=runEventDecoder(pathname.split('/')[1]);
+    try{
+      for await(const chunk of result.stream){
+        for(const event of decode(chunk)){
+          if(!pinned() || signal?.aborted)throw fail('The account changed.',409);
+          if(event.result?.message)finishChatRead?.(event.result);
+          await onEvent(event.frame);
+        }
+      }
+    }finally{result.stream?.destroy();}
+    return;
+  }
   if (!pinned()) throw fail('The account changed before this request finished.', 409);
   if (pathname === 'auth/link/native/complete') {
     if (!result?.user || result.user.id !== session.user.id) throw fail('The linked account could not be verified.', 401);
@@ -184,14 +290,44 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
     if (!pinned()) throw fail('The account changed before linking finished.', 409);
   }
   // The owner needs the one-time recipient credential from this exact issuance route.
-  // The bridge never returns interactive account credentials to the renderer.
+  // Developer access shows a new credential once; the bridge never returns
+  // interactive account credentials to the renderer.
   if (result && (Object.hasOwn(result,'access_token') || Object.hasOwn(result,'token'))) {
     const issuedWorkspaceGrant = method === 'POST' && /^agents\/(?:tormie|[0-9a-f-]{36})\/workspace\/grants$/i.test(pathname) &&
       !Object.hasOwn(result,'access_token') && /^[0-9a-f-]{36}$/i.test(result.grant?.id ?? '') && /^tmk_[A-Za-z0-9_-]{43}$/.test(result.token ?? '');
-    if (!issuedWorkspaceGrant) throw fail('The service returned an unexpected credential.', 502);
+    const issuedDeveloperCredential = method === 'POST' && pathname === 'tokens' &&
+      !Object.hasOwn(result,'access_token') && /^[a-f0-9]{24}$/.test(result.id ?? '') &&
+      /^tmk_[A-Za-z0-9_-]{43}$/.test(result.token ?? '') &&
+      typeof result.expires_at === 'string' && Number.isFinite(Date.parse(result.expires_at)) &&
+      (result.created_at === undefined || (typeof result.created_at === 'string' && Number.isFinite(Date.parse(result.created_at)))) &&
+      Array.isArray(result.scopes) && (((body.purpose === 'connector' || body.purpose === 'agentroom') &&
+        result.scopes.length === 1 && result.scopes[0] === 'agentroom:connector') ||
+        (Array.isArray(body.scopes) && result.scopes.length === body.scopes.length && body.scopes.every(scope => result.scopes.includes(scope))));
+    if (!issuedWorkspaceGrant && !issuedDeveloperCredential) throw fail('The service returned an unexpected credential.', 502);
   }
   if (result?.authorization_url) validateHandoff(result.authorization_url, account.origin, '/api/v1/connections/oauth/start', 'state');
   if (pathname === 'auth/link/native' && result?.url) validateHandoff(result.url, account.origin, '/api/v1/auth/link/native/start', 'ticket');
+  rememberBrowse?.(result);
+  if (finishChatRead) finishChatRead(result);
+  if (pathname === 'privacy' || (method !== 'GET' && pathname.endsWith('/context'))) rememberChatContext(store,pathname,result);
+  if (method === 'POST' && ['messages','messages/message-only'].includes(pathname)) rememberChatReceipt(store,body,result);
+  if(method==='POST' && body?.action==='apply' && result?.applied && pathname==='records/'+result.record?.id+'/transcript-review'){
+    try { account.rememberNoteRead?.(store,epoch,{records:[result.record],recordID:result.record.id}); }
+    catch { /* Account sync will refresh the cache after a confirmed save. */ }
+  }
+  if(method==='GET'){
+    const notePath=pathname.match(new RegExp(`^records/(${uuid})(?:/versions(?:/([0-9]+))?)?$`,'i'));
+    try {
+      if(pathname==='records'&&Array.isArray(result?.records))account.rememberNoteRead?.(store,epoch,{records:result.records});
+      else if(notePath&&result?.record){
+        const [,recordID,version]=notePath;
+        const versions=version?(result.record.version===Number(version)?[result.record]:[]):Array.isArray(result.versions)?result.versions:[];
+        account.rememberNoteRead?.(store,epoch,{records:version?[]:[result.record],versions,recordID});
+      }
+    } catch { /* A failed device cache write must not block a verified service read. */ }
+  }
+  if (method === 'POST' && /^library\/changes\/[^/]+\/confirm$/.test(pathname) && result?.status === 'applied') clearLibraryBrowseCache(store);
+  if(pinned())finishHome?.(result);
   return result;
 }
 function validateHandoff(value, origin, pathname, key) {

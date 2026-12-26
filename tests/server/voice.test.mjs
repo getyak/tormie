@@ -36,7 +36,9 @@ test('Doubao flash uses official headers, resource and inline original bytes wit
   assert.deepEqual(Buffer.from(body.audio.data, 'base64'), input.bytes);
   assert.equal(body.audio.url, undefined);
   assert.equal(body.request.model_name, 'bigmodel');
-  assert.equal(body.request.show_utterances, undefined);
+  assert.equal(body.request.enable_ddc, true);
+  assert.equal(body.request.show_utterances, true);
+  assert.equal(body.request.enable_nonstream, undefined);
   assert.ok(!JSON.stringify(seen).includes(doubao.doubao.secret_key));
   assert.ok(!seen.options.body.includes(input.userId));
   assert.ok(!seen.options.body.includes(input.filename));
@@ -62,6 +64,34 @@ test('explicit sentence timing retains compact exact offsets and drops unverifie
   const missing = await transcribeAudio({ ...input, includeTimestamps: true }, doubao, async () => response({ result: { text: 'Words without verified timing.', utterances: [{ text: 'Other words', start_time: 10, end_time: 20 }] } }));
   assert.equal(missing.text, 'Words without verified timing.');
   assert.equal(missing.cues, undefined);
+});
+
+test('long transcripts add paragraph breaks at sentences and keep selectable audio cues aligned', async () => {
+  for (const [sentence, separator] of [
+    ['We recorded a synthetic note for the afternoon walk 👋.', ' '],
+    ['今天散步时留下这条合成语音记录，准备下午复查👋。', ''],
+  ]) {
+    const utterances = Array.from({ length: 35 }, (_, index) => ({
+      text: sentence, start_time: index * 1000, end_time: index * 1000 + 900,
+    }));
+    const text = utterances.map(utterance => utterance.text).join(separator);
+    const finished = await transcribeAudio({ ...input, includeTimestamps: true }, doubao,
+      async () => response({ result: { text, utterances } }));
+    assert.ok(finished.text.split('\n\n').length > 2);
+    assert.equal(finished.text.replaceAll('\n\n', separator), text);
+    assert.equal(finished.cues.length, utterances.length);
+    for (const [index, [from, to, start, end]] of finished.cues.entries()) {
+      assert.equal(finished.text.slice(from, to), sentence);
+      assert.deepEqual([start, end], [utterances[index].start_time, utterances[index].end_time]);
+    }
+  }
+});
+
+test('paragraph formatting preserves provider line breaks and speech without sentence boundaries', async () => {
+  for (const text of ['word '.repeat(120).trim(), 'A complete sentence. '.repeat(25) + '\n\nA separate paragraph.']) {
+    const result = await transcribeAudio(input, doubao, async () => response({ result: { text } }));
+    assert.equal(result.text, text);
+  }
 });
 
 test('Whisper is used only when selected, keeps multipart bytes and never receives Doubao credentials', async () => {

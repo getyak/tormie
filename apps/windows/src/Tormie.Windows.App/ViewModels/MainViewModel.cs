@@ -67,6 +67,7 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public Visibility SpacesVisibility => HasSpaces ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility PlacesVisibility => _controller.State.Capabilities.Has("note_places") ? Visibility.Visible : Visibility.Collapsed;
 
     public bool HasMessageOnlyChat
     {
@@ -106,6 +107,7 @@ public sealed class MainViewModel : ObservableObject
         Origin = state.Origin ?? string.Empty;
         HasSpaces = state.Capabilities.Has("spaces_panel");
         OnPropertyChanged(nameof(SpacesVisibility));
+        OnPropertyChanged(nameof(PlacesVisibility));
         HasMessageOnlyChat = state.Capabilities.Has("message_only_chat");
     }
 

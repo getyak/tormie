@@ -29,19 +29,27 @@ struct CapabilityConnection:Codable,Identifiable,Equatable,Sendable {
  var executionReady:Bool? = nil
  var isHostLocal:Bool{kind=="host-local" || id.hasPrefix("host-local:")}
  var canExecute:Bool{status=="connected" && (metadataOnly != true || executionReady==true)}
- var availabilityLabel:String {
+ var availabilityLabel:String { localizedAvailabilityLabel(language: .english) }
+ func localizedAvailabilityLabel(language:InterfaceLanguage)->String {
   if isHostLocal {
-   if executionReady==true{return "Ready on its Mac"}
+   if executionReady==true{return language.text(.iosCapabilityReadyOnMac)}
    switch unavailableReason {
-   case "requires_mac":return "Requires matching Mac"
-   case "host_local_not_allowed":return "Requires Mac · local access off"
-   case "host_offline":return "Requires Mac · offline"
-   case "host_catalog_changed":return "Requires Mac · catalog changed"
-   case "host_binding_changed":return "Requires Mac · binding changed"
-   default:return "Requires Mac · adapter unavailable"
+   case "requires_mac":return language.text(.iosCapabilityRequiresMatchingMac)
+   case "host_local_not_allowed":return language.text(.iosCapabilityRequiresMacLocalOff)
+   case "host_offline":return language.text(.iosCapabilityRequiresMacOffline)
+   case "host_catalog_changed":return language.text(.iosCapabilityRequiresMacCatalogChanged)
+   case "host_binding_changed":return language.text(.iosCapabilityRequiresMacBindingChanged)
+   default:return language.text(.iosCapabilityRequiresMacAdapter)
    }
   }
-  return status=="connected" ? "Account connection":status.replacingOccurrences(of:"_",with:" ")
+  if status=="connected" { return language.text(.iosCapabilityAccountConnection) }
+  switch status {
+  case "disconnected": return language.text(.iosCapabilityStatusDisconnected)
+  case "authorization_required": return language.text(.iosCapabilityStatusAuthorizationRequired)
+  case "connecting": return language.text(.iosCapabilityStatusConnecting)
+  case "error": return language.text(.iosCapabilityStatusError)
+  default: return status.replacingOccurrences(of:"_",with:" ")
+  }
  }
 }
 struct CapabilitySkill:Codable,Identifiable,Equatable,Sendable {
@@ -56,7 +64,7 @@ struct CapabilitySkill:Codable,Identifiable,Equatable,Sendable {
  var requires:[MCPJSON]?
  var ready:Bool?
  var missing:[MCPJSON]?
- func unavailableReasons(setup:CapabilitySetup,connections:[CapabilityConnection])->[String] {
+ func unavailableReasons(setup:CapabilitySetup,connections:[CapabilityConnection],language:InterfaceLanguage = .english)->[String] {
   var reasons:[String]=[]
   for requirement in requires ?? [] {
    var connectionID="",tool=""
@@ -66,13 +74,13 @@ struct CapabilitySkill:Codable,Identifiable,Equatable,Sendable {
    default:break
    }
    let selected=setup.connections.first{$0.id==connectionID}
-   if !connections.contains(where:{$0.id==connectionID && $0.status=="connected"}) || selected==nil || (!tool.isEmpty && selected?.tools.contains(tool) != true){reasons.append("Requires "+(tool.isEmpty ? connectionID:connectionID+" · "+tool))}
+   if !connections.contains(where:{$0.id==connectionID && $0.status=="connected"}) || selected==nil || (!tool.isEmpty && selected?.tools.contains(tool) != true){let target=tool.isEmpty ? connectionID:connectionID+" · "+tool;reasons.append(language.text(.iosCapabilityRequires).replacingOccurrences(of:"{target}",with:target))}
   }
   if let instructions,let expression=try? NSRegularExpression(pattern:"(?:resources|references|scripts|assets)/[A-Za-z0-9_./-]+") {
    for match in expression.matches(in:instructions,range:NSRange(instructions.startIndex...,in:instructions)) {
     guard let range=Range(match.range,in:instructions)else{continue};let path=String(instructions[range]).trimmingCharacters(in:CharacterSet(charactersIn:".,;"))
-    if !resources.contains(where:{$0.path==path}){reasons.append("Missing resource: "+path)}
-    if path.hasPrefix("scripts/"){reasons.append("A supported local script runner is required")}
+    if !resources.contains(where:{$0.path==path}){reasons.append(language.text(.iosCapabilityMissingResource).replacingOccurrences(of:"{path}",with:path))}
+    if path.hasPrefix("scripts/"){reasons.append(language.text(.iosCapabilityScriptRunner))}
    }
   }
   return Array(Set(reasons)).sorted()
@@ -89,7 +97,7 @@ struct CapabilityReferenceLink:Codable,Identifiable,Equatable,Sendable {
   return Self(id:UUID().uuidString.lowercased(),label:name,url:url)
  }
 }
-struct CapabilityAgent:Codable,Identifiable,Equatable,Sendable{var id:String;var name:String;var location:String?}
+struct CapabilityAgent:Codable,Identifiable,Equatable,Sendable{var id:String;var name:String;var location:String?;var mode:CapabilityMode?=nil}
 struct CapabilityLibrary:Decodable,Equatable,Sendable {
  var connections:[CapabilityConnection]=[]
  var skills:[CapabilitySkill]=[]
@@ -113,18 +121,21 @@ struct CapabilitySetup:Codable,Equatable,Sendable {
  var connections:[CapabilitySelection]=[]
  var skills:[CapabilitySkillSelection]=[]
  var links:[CapabilityReferenceLink]=[]
- var summary:String {
+ var summary:String { localizedSummary(language: .english) }
+ func localizedSummary(language:InterfaceLanguage)->String {
   let note=connections.first{$0.id=="tormie-cards"}
-  let notes=note?.tools.isEmpty==false ? (note?.scope=="library" ? "Notes: library":"Notes: selected"):"Notes: off"
-  return notes+" · \(connections.filter{$0.id != "tormie-cards"}.reduce(0){$0+$1.tools.count}) service tools · \(skills.count) Skills"
+  let notes=note?.tools.isEmpty==false ? (note?.scope=="library" ? language.text(.iosCapabilityNotesLibrary):language.text(.iosCapabilityNotesSelected)):language.text(.iosCapabilityNotesOff)
+  let tools=String(connections.filter{$0.id != "tormie-cards"}.reduce(0){$0+$1.tools.count})
+  return language.text(.iosCapabilitySummary).replacingOccurrences(of:"{notes}",with:notes).replacingOccurrences(of:"{tools}",with:tools).replacingOccurrences(of:"{skills}",with:String(skills.count))
  }
 }
 enum CapabilityMode:String,Codable,CaseIterable,Sendable {
  case workspace,custom,none
- var label:String{switch self{case .workspace:"Use workspace setup";case .custom:"Custom";case .none:"Conversation only"}}
+ var label:String{localizedLabel(language:.english)}
+ func localizedLabel(language:InterfaceLanguage)->String{switch self{case .workspace:language.text(.iosCapabilityModeWorkspace);case .custom:language.text(.iosCapabilityModeCustom);case .none:language.text(.iosCapabilityModeNone)}}
 }
 struct CapabilityManifest:Decodable,Sendable {
- struct Unavailable:Decodable,Identifiable,Sendable{var id:String;var tool:String?;var reason:String;var display:String{switch reason{case "skill_dependencies_missing":"Skill dependencies are missing";case "connection_missing":"Connection is unavailable";case "tool_schema_changed":"Tool changed; review access again";default:reason.replacingOccurrences(of:"_",with:" ")}}}
+ struct Unavailable:Decodable,Identifiable,Sendable{var id:String;var tool:String?;var reason:String;var display:String{localizedDisplay(language:.english)};func localizedDisplay(language:InterfaceLanguage)->String{switch reason{case "skill_dependencies_missing":language.text(.iosCapabilityReasonSkillDeps);case "connection_missing":language.text(.iosCapabilityReasonConnectionMissing);case "tool_schema_changed":language.text(.iosCapabilityReasonToolChanged);default:reason.replacingOccurrences(of:"_",with:" ")}}}
  var connections:[CapabilityConnection]
  var skills:[CapabilitySkill]
  var unavailable:[Unavailable]
@@ -146,7 +157,8 @@ struct CapabilityReview:Identifiable,Sendable {
  var setup:CapabilitySetup
  var catalog:CapabilityLibrary
  var affected:[String]
- var target:String{agentID==nil ? "Workspace setup":catalog.agents.first{$0.id==agentID}?.name ?? "Agent"}
+ var target:String{localizedTarget(language:.english)}
+ func localizedTarget(language:InterfaceLanguage)->String{agentID==nil ? language.text(.iosCapabilityWorkspaceSetup):catalog.agents.first{$0.id==agentID}?.name ?? language.text(.iosCapabilityAgentFallback)}
 }
 private struct CapabilityLibraryResponse:Decodable,Sendable{var library:CapabilityLibrary}
 private struct CapabilitySkillResponse:Decodable,Sendable{var skill:CapabilitySkill}
@@ -156,6 +168,22 @@ private struct CapabilitySave:Encodable,Sendable {
  var mode:CapabilityMode?
  var setup:CapabilitySetup
  enum CodingKeys:String,CodingKey{case expectedRevision="expected_revision",expectedWorkspaceRevision="expected_workspace_revision",mode,setup}
+}
+extension InterfaceLanguage {
+ func capabilitySetupErrorText(_ message:String)->String {
+  switch message {
+  case "Setup changed elsewhere. Your draft is kept. Reload current setup before reviewing.": return text(.iosCapabilityErrorStaleReview)
+  case "Connections and Skills couldn’t be refreshed. Your draft is kept.": return text(.iosCapabilityErrorRefresh)
+  case "The Skill wasn’t added. Check its text and relative resource paths.": return text(.iosCapabilitySkillNotAdded)
+  case "Setup or available tools changed. Your draft is kept. Reload current setup before reviewing again.": return text(.iosCapabilityErrorSaveUnconfirmed)
+  case "Saving wasn’t confirmed. Your draft is kept; refresh before trying again.": return text(.iosCapabilityErrorSaveFailed)
+  case "Reload the current setup before reviewing this draft.": return text(.iosCapabilityErrorReloadFirst)
+  case "The Mac capability catalog changed. Review its current catalog before applying unrelated edits.": return text(.iosCapabilityErrorMacCatalog)
+  case "A selected tool schema changed or has no reviewed version. Review its current definition before applying unrelated edits.": return text(.iosCapabilityErrorToolSchema)
+  case "This setup belongs to an earlier account session or Agent. Ask for a fresh suggestion.": return text(.iosCapabilityProposalStale)
+  default: return message
+  }
+ }
 }
 extension ServiceClient {
  func capabilityLibrary()async throws->CapabilityLibrary{let response:CapabilityLibraryResponse=try await request("capability-library");return response.library}

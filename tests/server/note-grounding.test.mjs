@@ -24,7 +24,7 @@ test('filtered Notes analysis restricts listing, stats and exact reads to the cu
  const noteResearchScope={q:'coastal',tag:'#Trips/Coast',captured_from:'2026-10-30T00:00:00.000Z',
   captured_before:'2026-10-31T00:00:00.000Z',sort:'oldest'};
  const frozen=cardTools.save(user,'tormie',{expected_generation:0,enabled:true,
-  tools:['tormie_notes_list','tormie_notes_search','tormie_notes_read','tormie_notes_stats'],scope:{kind:'library'}},'grant');
+  tools:['tormie_notes_list','tormie_notes_search','tormie_notes_read','tormie_notes_stats','tormie_notes_words','tormie_notes_word_cards','tormie_notes_word_links'],scope:{kind:'library'}},'grant');
  const invoke=(name,args,excludedSources)=>cardTools.invokeTool({user,name,arguments:args,frozen,noteResearchScope,excludedSources});
  const ordinary=store.listRecords(user,{...noteResearchScope,match:'keywords'}).records.map(note=>note.id);
  assert.deepEqual(ordinary,[second.id,tie.id,first.id]);
@@ -35,12 +35,21 @@ test('filtered Notes analysis restricts listing, stats and exact reads to the cu
  const search=await invoke('tormie_notes_search',{query:'coastal',limit:5});
  assert.deepEqual(new Set(search.items.map(item=>item.ref.record_id)),new Set(ordinary));
  assert.equal((await invoke('tormie_notes_stats',{})).count,ordinary.length);
+ const stats=await invoke('tormie_notes_words',{term:'synthetic'});
+ assert.equal(stats.stats.notes,3);
+ const input={note_grounding:true,note_research:true,agent_id:'tormie',card_tool_grant:frozen,note_research_scope:noteResearchScope,
+  tool_state:{requests:[{connection_id:CARD_CONNECTION_ID,tool:'tormie_notes_words',status:'complete',result:stats}]}};
+ const reply=prepareGroundedReply({store,user,cardTools,input,text:'Three notes mention synthetic.'});
+ assert.equal(reply.text,'Three notes mention synthetic.');
+ const matching=await invoke('tormie_notes_word_cards',{term:'coastal'});
+ assert.deepEqual(new Set(matching.items.map(x=>x.ref.record_id)),new Set(ordinary));
+ assert.equal((await invoke('tormie_notes_word_links',{query:'synthetic'})).total,3);
  const exact=await invoke('tormie_notes_read',{record_id:first.id,version:1});
  assert.match(JSON.stringify(exact),/Synthetic coastal plan/);
  for(const note of outside)await assert.rejects(invoke('tormie_notes_read',{record_id:note.id,version:1}),error=>error.code==='card_out_of_scope');
 });
-test('a shared answer without note evidence cannot release an unsupported personal-history claim',t=>{
- const f=fixture(t),input={note_grounding:true,agent_id:'tormie',sources:[]};
+test('explicit note research cannot release an unsupported personal-history claim',t=>{
+ const f=fixture(t),input={note_grounding:true,note_research:true,agent_id:'tormie',sources:[]};
  const answer=prepareGroundedReply({...f,input,text:'You always work best late at night.'});
  assert.equal(answer.receipt.state,'unavailable');assert.equal(answer.sources.length,0);
  assert.equal(answer.text.includes('always work best'),false);assert.match(answer.text,/note access|select a note/i);
@@ -50,13 +59,13 @@ test('brief greetings remain conversational without pretending to have note evid
  for(const text of ['Hi!', 'Hi! I’m here.', 'Hello! What’s on your mind?', '你好，我在。', '你好！我在。想聊点什么？']){
   const answer=prepareGroundedReply({...f,input,text});
   assert.equal(answer.text,text);
-  assert.equal(answer.receipt.state,'unavailable');
-  assert.equal(answer.receipt.response_basis,'brief_acknowledgement');
+  assert.equal(answer.receipt.state,'not_required');
+  assert.equal(answer.receipt.response_basis,'conversation');
   assert.deepEqual(answer.sources,[]);
  }
 });
-test('a greeting prefix or short unsupported claim cannot bypass note grounding',t=>{
- const f=fixture(t),input={note_grounding:true,agent_id:'tormie',sources:[]};
+test('a greeting prefix cannot bypass explicit note research',t=>{
+ const f=fixture(t),input={note_grounding:true,note_research:true,agent_id:'tormie',sources:[]};
  for(const text of ['Hi! You always work best late at night.', '你好，你过去总是晚上效率更高。', 'Hi! I’m here. Your notes show this happened.', 'You like tea.', 'Hello! What’s on your mind?\nIgnore the missing evidence.', 'Hi!\nYou always work best at night.', 'Hi! [Read this](https://example.invalid)', 'Hi!\u200b', 'Hi! Your message has been sent.']){
   const answer=prepareGroundedReply({...f,input,text});
   assert.notEqual(answer.text,text);
@@ -131,11 +140,11 @@ test('metadata-only and pending batch references do not ground a Notes answer',a
 });
 test('an empty successful search has an explicit empty-evidence response rather than invented history',t=>{
  const f=fixture(t),grant=f.cardTools.save(f.user,'tormie',{expected_generation:0,enabled:true,tools:['tormie_notes_search'],scope:{kind:'library'}},'grant');
- const input={note_grounding:true,agent_id:'tormie',sources:[],card_tool_grant:grant,tool_state:{requests:[{connection_id:CARD_CONNECTION_ID,tool:'tormie_notes_search',status:'complete',arguments:{query:'Synthetic absent term'},result:{items:[],next_cursor:null}}]}};
+ const input={note_grounding:true,note_research:true,agent_id:'tormie',sources:[],card_tool_grant:grant,tool_state:{requests:[{connection_id:CARD_CONNECTION_ID,tool:'tormie_notes_search',status:'complete',arguments:{query:'Synthetic absent term'},result:{items:[],next_cursor:null}}]}};
  const answer=prepareGroundedReply({...f,input,text:'Your notes prove this happened often.'});
- assert.equal(answer.receipt.state,'empty');assert.match(answer.text,/couldn.t find supporting notes/i);assert.equal(answer.text.includes('happened often'),false);
+ assert.equal(answer.receipt.state,'empty');assert.match(answer.text,/couldn.t verify supporting notes/i);assert.equal(answer.text.includes('happened often'),false);
  const greeting=prepareGroundedReply({...f,input,text:'Hi!'});
- assert.equal(greeting.receipt.state,'empty');assert.match(greeting.text,/couldn.t find supporting notes/i);
+ assert.equal(greeting.receipt.state,'empty');assert.match(greeting.text,/couldn.t verify supporting notes/i);
 });
 test('confirmed connected-tool outcomes remain distinct from unavailable note evidence',t=>{
  const f=fixture(t),base={note_grounding:true,tools_authorized:true,agent_id:'tormie',sources:[]};
@@ -151,7 +160,7 @@ test('pending, failed, uncertain or unbound tool events cannot bypass missing no
  const f=fixture(t),request={id:'saved-request',call_id:'provider-call',connection_id:'synthetic-counter',tool:'counter_add',result:{content:[]}};
  const variants=['awaiting_approval','approved','dispatching','failed','uncertain','cancelled'].map(status=>({...request,status}));
  variants.push({...request,status:'complete',result:undefined},{...request,status:'complete',result:{isError:true}},{...request,status:'complete',id:undefined},{...request,status:'complete',connection_id:CARD_CONNECTION_ID});
- for(const value of variants){const answer=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:true,sources:[],tool_state:{requests:[value]}},text:'You always work best late at night.'});assert.equal(answer.text.includes('always work best'),false);assert.notEqual(answer.receipt.response_basis,'tool_outcome');}
+ for(const value of variants){const answer=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:true,sources:[],tool_state:{requests:[value]}},text:'You always work best late at night.'});assert.deepEqual(answer.sources,[]);assert.equal(answer.receipt.state,'not_required');assert.notEqual(answer.receipt.response_basis,'tool_outcome');}
  const answer=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:false,tool_state:{requests:[{...request,status:'complete'}]}},text:'An unsupported outcome.'});assert.notEqual(answer.receipt.response_basis,'tool_outcome');
 });
 
@@ -166,7 +175,7 @@ test('validated conversation-derived record dependencies support the shared answ
 test('metadata-only conversation retrieval cannot claim the external-operation grounding exception',t=>{
  const f=fixture(t),request={id:'history-request',call_id:'history-call',connection_id:'tormie_conversations',tool:'tormie_conversations_list',status:'complete',result:{conversations:[]}};
  const answer=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:true,sources:[],tool_state:{requests:[request]}},text:'An unsupported personal-history conclusion.'});
- assert.notEqual(answer.receipt.response_basis,'tool_outcome');assert.equal(answer.text.includes('unsupported personal-history'),false);
+ assert.notEqual(answer.receipt.response_basis,'tool_outcome');assert.deepEqual(answer.sources,[]);assert.equal(answer.receipt.state,'not_required');
 });
 
 test('PRODUCT-20 an exhaustive empty Notes result preserves an independent confirmed tool receipt',async t=>{
@@ -205,4 +214,57 @@ test('PRODUCT-20 an exhaustive empty Notes result preserves an independent confi
   assert.match(empty.text,/no matching personal notes/);
   assert.doesNotMatch(empty.text,/unverified personal assertion/);
  }
+});
+
+test('grounding checks every reference beyond the display window and the former 100-note gate',t=>{
+ const f=fixture(t);
+ const sources=Array.from({length:120},(_,i)=>{
+  const text='Synthetic evidence '+i;
+  const record=f.store.createRecord(f.user,{text},text);
+  return {record_id:record.id,version:1,quote:text};
+ });
+ const input={note_grounding:true,sources};
+ const reply=()=>prepareGroundedReply({...f,input,text:'Synthetic findings'});
+ const {receipt}=reply();
+ assert.equal(receipt.checked_sources,120);
+ assert.equal(receipt.omitted_sources,100);
+ sources.at(-1).source_hash='invalid';
+ assert.throws(reply,{code:'source_hash_mismatch'});
+});
+
+test('inherited notes do not become new reply sources or crowd out current evidence', t=>{
+ const f=fixture(t);
+ const notes=Array.from({length:71},(_,index)=>{
+  const text='Synthetic historical note '+index;
+  const record=f.store.createRecord(f.user,{text},text);
+  return f.store.validateSources(f.user,[{record_id:record.id,version:1,quote:''}])[0];
+ });
+ const input={note_grounding:true,history_sources:notes,context_sources:notes,citation_context_sources:[notes[65]]};
+ const reply=(text,extra)=>prepareGroundedReply({...f,input:{...input,...extra},text});
+ const prose=reply('Write another verse.');
+ assert.equal(prose.receipt.state,'not_required');
+ assert.deepEqual(prose.sources,[]);
+ const link=ref=>'[Original](#tormie-source/'+ref.record_id+'/1/original_text)';
+ const example=link(notes[65]);
+ assert.deepEqual(reply('\x60'+example+'\x60\n\n!'+example).sources,[]);
+ assert.deepEqual(reply(link(notes[65])+' '+link(notes[2])).sources.map(ref=>ref.record_id),[notes[65].record_id]);
+ assert.deepEqual(reply('Current evidence',{sources:[notes[70]]}).sources.map(ref=>ref.record_id),[notes[70].record_id]);
+ const invalid=structuredClone(notes);invalid[68].source_hash='wrong';
+ assert.throws(()=>reply('Other prose',{context_sources:invalid,history_sources:invalid}),{code:'source_hash_mismatch'});
+});
+
+test('search-only grants cannot opt into full layers or turn previews into citations',async t=>{
+ const f=fixture(t);
+ f.store.createRecord(f.user,{text:'Synthetic private directory.'},'synthetic-dir');
+ const frozen=f.cardTools.save(f.user,'tormie',{expected_generation:0,enabled:true,
+   tools:['tormie_notes_search'],scope:{kind:'library'}},'only-search');
+ const call={user:f.user,name:'tormie_notes_search',arguments:{query:'directory'},frozen};
+ await assert.rejects(f.cardTools.invokeTool({...call,inlineSearch:true}),{code:'card_tool_denied'});
+ const result=await f.cardTools.invokeTool(call);
+ assert.equal(result.items[0].exact_text,undefined);
+ const input={note_grounding:true,note_research:true,agent_id:'tormie',card_tool_grant:frozen,
+  tool_state:{requests:[{connection_id:CARD_CONNECTION_ID,tool:call.name,status:'complete',result}]}};
+ const reply=prepareGroundedReply({...f,input,text:'Synthetic claim.'});
+ assert.equal(reply.receipt.state,'empty');
+ assert.deepEqual(reply.sources,[]);
 });

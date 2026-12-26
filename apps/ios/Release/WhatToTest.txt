@@ -1,9 +1,7 @@
-Tormie — Reviewed note actions
+Tormie 1.0.38 — Voice messages, live progress and smoother navigation
 
-• In Main with Tormie, open a current note reference and choose Draft note update. Send your request, then choose Review note update and Save note version. Reopen the note to verify the saved version.
-• In a linked AgentRoom private conversation, submit a new note for review. Save it in Tormie and return to the original AgentRoom task to check the saved note and version.
-
-• Save a short synthetic note. Switch between Notes and Chat, then return to the note and verify its text and reading position.
-• Search Notes and choose Ask Tormie. Verify that you can review your question before sending and that your regular chat draft is still present afterward.
-• Try Dark Mode and the largest accessibility text size. Check that Notes and Chat remain reachable and that the Chat input and microphone button are visible.
-• Save a synthetic note offline, reconnect, and relaunch. Verify that the original appears once and retains its exact text.
+• Send and receive voice messages in Chat: pending voice notes show the shared bubble while transcribing, and finished voice notes and replies use one player with transcript text and 1×/1.5×/2× playback speed. Drag the waveform to seek.
+• Watch live progress updates arrive as normal assistant bubbles while a task runs, then fold into Activity beside the saved answer.
+• Open Developer access and check the redesigned permission screens, and try connecting Fish Audio for voice replies.
+• Try the smoother workspace menu and calendar sheets, and check that dismissing a menu keeps your previous choice.
+• Edit tags and repeat captures offline in Notes, then check Agent plans, replies and Live Activities.

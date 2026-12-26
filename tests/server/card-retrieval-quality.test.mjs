@@ -323,3 +323,49 @@ test('full-text index backfills prior records and repairs changes written by an 
   assert.equal(query('上海'), 0);
   assert.equal(current.db.prepare('SELECT count(*) AS n FROM note_fulltext WHERE record_id=?').get(record.id).n, 0);
 });
+
+test('progressive Notes search pages exact results before spelling matches within the same scope', async t => {
+  const f = fixture(t);
+  const before = '2026-12-01T00:00:00Z';
+  const first = f.add('Tormei', { tags: ['Research'], captured_at: '2026-11-04T00:00:00Z' });
+  const second = f.add('Ｔｏｒｍｅｉ', { tags: ['Research'], captured_at: '2026-11-03T00:00:00Z' });
+  const typo = f.add('Synthetic original.', { tags: ['Research'], captured_at: '2026-11-06T00:00:00Z', meta: { transcript: { text: 'Tormie' } } });
+  f.add('Tormie', { tags: ['Other'] });
+  f.add('Tormie', { tags: ['Research'], captured_at: before });
+  f.add('Tormei', { tags: ['Research'] }, f.other.id);
+  const args = {q:'Tormei', match:'keywords', search_order:'exact_first', limit:1, tag:'#Research', captured_before:before};
+  const read = options => f.store.listRecords(f.user.id, { ...args, ...options }, {revisionEpoch:'test'});
+  const page = await read();
+  assert.equal(page.search_stage, 'exact');
+  assert.equal(page.next_search_stage, 'exact');
+  assert.deepEqual(page.records.map(note => note.id), [first.id]);
+  const next = await read({cursor:page.next_cursor});
+  assert.equal(next.next_search_stage, 'spelling');
+  assert.deepEqual(next.records.map(note => note.id), [second.id]);
+  const additional = await read({cursor:next.next_cursor});
+  assert.equal(additional.search_stage,'spelling');
+  assert.equal(additional.notes_revision,page.notes_revision);
+  assert.deepEqual(additional.records.map(note => note.id), [typo.id]);
+  assert.equal(additional.next_cursor,null);
+  await assert.rejects(async () => read({q:'Another',cursor:next.next_cursor}), {code:'invalid_cursor'});
+  const typoOnly = await read({q:'Tromei'});
+  assert.equal(typoOnly.records.length,0);
+  assert.equal(typoOnly.next_search_stage,'spelling');
+  const requested = await read({if_revision:page.notes_revision});
+  assert.equal(requested.unchanged,true);
+});
+
+test('progressive Notes search preserves normalized exact matches in multiple scripts', async t => {
+  const f = fixture(t);
+  for (const [sample, query] of [
+    ['后续安排已确认', '安排'], ['京都で桜を見た', '京都'], ['서울에서 만났어요', '서울'],
+    ['Café à Paris', 'CAFÉ'], ['Прогулка в Москве', 'МОСКВЕ'], ['بغداد صباحاً', 'بغداد'],
+    ['दिल्ली का सफर', 'दिल्ली'], ['กรุงเทพมหานคร', 'กรุงเทพ'], ['Tel Aviv תל אביב', 'אביב'],
+  ]) {
+    const note = f.add(sample);
+    const page = await f.store.listRecords(f.user.id,{q:query,match:'keywords',search_order:'exact_first'});
+    assert.equal(page.search_stage,'exact',query);
+    assert.deepEqual(page.records.map(record => record.id),[note.id],query);
+    assert.equal(page.next_cursor,null,query);
+  }
+});

@@ -15,8 +15,8 @@ import SwiftUI
         caption: "今天路过公园时想到，周末带家人一起散步。Keep this original. 🌿", captionPhase: .live)),
       ("Connection interrupted", .init(mode: .recording, elapsed: 87, level: 0.32, liveText: true,
         caption: "The idea is already safe in the original audio.", captionPhase: .paused)),
-      ("Saved locally", .init(mode: .saved, elapsed: 42, savedScope: "Saved on Watch")),
-      ("Interrupted original", .init(mode: .interrupted, elapsed: 28)),
+      ("Saved locally", .init(mode: .saved, elapsed: 42, savedScope: "Saved on Watch", savedText: .queued)),
+      ("Interrupted original", .init(mode: .interrupted, elapsed: 28, savedText: .off)),
       ("Recovery", .init(mode: .recovery)),
     ]
     var cards: [AnyView] = []

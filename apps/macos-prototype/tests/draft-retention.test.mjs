@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {DraftRetention} from '../draft-retention.mjs';
 import {LocalStore} from '../local-store.mjs';
 import {ClientDraftStore} from '../client-drafts.mjs';
-function fixture(t,options={}){const directory=mkdtempSync(join(tmpdir(),'tormie-retention-unit-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));const store=new LocalStore(directory,{seed:false});const local=new ClientDraftStore(store);let clock=0;return {store,local,advance:()=>clock=5000,retention:new DraftRetention({getStore:()=>store,now:()=>clock,ttl:1000,...options})};}
+function fixture(t,options={}){const directory=mkdtempSync(join(tmpdir(),'tormie-retention-unit-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));const store=new LocalStore(directory);const local=new ClientDraftStore(store);let clock=0;return {store,local,advance:()=>clock=5000,retention:new DraftRetention({getStore:()=>store,now:()=>clock,ttl:1000,...options})};}
 
 test('write-only grants bind the exact key, bound bytes/count/lifetime, and keep original bytes immutable',t=>{
  const {store,local,retention,advance}=fixture(t,{maxBytes:5,maxLeases:2});const a=retention.issue(store,'draft-a');const b=retention.issue(store,'draft-b');
@@ -35,18 +35,18 @@ test('asset directory substitution and preexisting symlinks cannot accept retain
 });
 
 for(const reopen of [false,true])test(`first late retained commit appends only its new original after A returns (${reopen?'reopened A store':'same A store'})`,t=>{
- const directory=mkdtempSync(join(tmpdir(),'tormie-retention-return-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));let active=new LocalStore(join(directory,'a'),{seed:false});const first=active,local=new ClientDraftStore(first),other=new LocalStore(join(directory,'b'),{seed:false});
+ const directory=mkdtempSync(join(tmpdir(),'tormie-retention-return-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));let active=new LocalStore(join(directory,'a'));const first=active,local=new ClientDraftStore(first),other=new LocalStore(join(directory,'b'));
  const oldID=randomUUID(),newID=randomUUID(),lateID=randomUUID();local.putAsset(oldID,Buffer.from('synthetic prior original'),'text/plain');
  const oldAttachment={id:'old',blob:{$tormieOriginal:1,id:oldID,type:'text/plain'}};local.save('capture',{version:1,text:'prior caption',attachments:[oldAttachment]});
  const retention=new DraftRetention({getStore:()=>active});const grant=retention.issue(first,'capture');active=other;
- if(reopen)active=new LocalStore(join(directory,'a'),{seed:false});else active=first;
+ if(reopen)active=new LocalStore(join(directory,'a'));else active=first;
  const current=new ClientDraftStore(active);current.putAsset(newID,Buffer.from('synthetic newer original'),'text/plain');const newer={id:'newer',blob:{$tormieOriginal:1,id:newID,type:'text/plain'}};
  current.save('capture',{version:1,text:'newer caption',cursor:{position:19},attachments:[newer]}); // Deliberately removed old.
  retention.putAsset(grant,lateID,Buffer.from('synthetic late recording'),'audio/webm');const late={id:'late',blob:{$tormieOriginal:1,id:lateID,type:'audio/webm'}};
  const payload={version:1,attachments:[oldAttachment,late]};assert.deepEqual(retention.save(grant,'capture',payload),{saved:true});
  assert.deepEqual(current.read('capture'),{version:1,text:'newer caption',cursor:{position:19},attachments:[newer,late]});assert.deepEqual(current.readAsset(lateID).bytes,Buffer.from('synthetic late recording'));
  current.save('capture',{text:'even later deliberate edit',attachments:[newer,late]});retention.save(grant,'capture',payload);assert.equal(current.read('capture').text,'even later deliberate edit');assert.equal(new ClientDraftStore(other).read('capture'),null);
- const reopened=new ClientDraftStore(new LocalStore(join(directory,'a'),{seed:false}));assert.deepEqual(reopened.read('capture'),{text:'even later deliberate edit',attachments:[newer,late]});
+ const reopened=new ClientDraftStore(new LocalStore(join(directory,'a')));assert.deepEqual(reopened.read('capture'),{text:'even later deliberate edit',attachments:[newer,late]});
 });
 
 test('a first stale nonmedia or colliding media commit conflicts without replacing newer owner data',t=>{

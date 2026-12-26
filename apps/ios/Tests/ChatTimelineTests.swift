@@ -4,6 +4,24 @@ import Foundation
   static func main() {
     var checks = 0
     func check(_ value: Bool, _ label: String) { checks += 1; if !value { print("FAIL \(label)"); exit(1) } }
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/answer-view.json")
+    let saved = try! decoder.decode(ServiceMessage.self, from: Data(contentsOf: fixture))
+    if case .object(let view) = saved.answerView, case .object(let refs) = view["refs"],
+       case .object(let spec) = view["spec"], case .object(let nodes) = spec["elements"],
+       case .object(let filter) = nodes["filter"], case .object(let props) = filter["props"] {
+      check(refs["s2"] == .string(saved.citationSources![1].citationKey), "The transcript keeps its exact version and layer")
+      check(props["value"] == .object(["$bindState":.string("/topic")]), "The service decoder keeps control bindings")
+    } else { check(false, "The interactive answer fixture must decode") }
+    let repliesFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/answer-view-replies.json")
+    let replyMessage = try! decoder.decode(ServiceMessage.self, from: Data(contentsOf: repliesFixture))
+    if case .object(let view) = replyMessage.answerView, case .object(let spec) = view["spec"],
+       case .object(let nodes) = spec["elements"], case .object(let options) = nodes["options"],
+       case .object(let props) = options["props"], case .array(let entries) = props["options"],
+       case .object(let first) = entries.first, case .string(let text) = first["text"] {
+      check(text == "Draft an opening from the three questions", "Replies keep the exact text to send")
+    } else { check(false, "The bounded replies fixture must decode") }
     let firstID = UUID(), secondID = UUID(), answerID = UUID()
     let first = ServiceMessage(id: firstID.uuidString.lowercased(), role: "user", text: "Synthetic first",
       createdAt: "2026-11-04T01:00:00Z")
@@ -25,6 +43,15 @@ import Foundation
     let pending = rows([], pending: [queued], active: [])
     let acknowledged = rows([first], pending: [queued], active: [])
     check(pending.map(\.id) == acknowledged.map(\.id), "acknowledgment normalizes UUID case and deduplicates the local pending copy")
+    check(rows([second], pending: [queued], active: []).map(\.id) == [first.id, second.id],
+      "a local failure stays before a later synced question")
+    let between = QueuedMessage(text: "Synthetic offline", sources: [], requestAI: true, createdAt: "2026-11-04T01:00:00.500Z")
+    let mixed = rows([first, second, answer], pending: [between], ids: [answer.id: "z"])
+    check(mixed.map(\.id) == [first.id, "run:z", between.id.uuidString.lowercased(), second.id, "run:a"],
+      "a delayed answer stays attached when a local message belongs between turns")
+    var newer = second; newer.createdAt = "2026-11-04T01:00:03Z"
+    let orphan = rows([answer, newer], active: [], ids: [answer.id: "z"])
+    check(orphan.first?.message?.id == answer.id, "a reply with an unloaded trigger keeps its server position")
     let interrupted = rows([first], active: [], drafts: ["z": "A retained partial"])
     check(interrupted.map(\.id) == [first.id, "run:z"], "a failed final fetch keeps the readable partial in its original slot")
     let sameAnchor = ChatTimeline.rows(messages: [first], pending: [], active: ["z", "a"], drafts: [:],
@@ -55,6 +82,12 @@ import Foundation
     let noParent = ServiceRun(id: "orphan", status: "awaiting_approval", toolRequests: [approval])
     let current = rows([first, second, answer], active: ["a"])
     let tools = ChatTimeline.toolActivity(rows: current, runs: ["history": history, "a": awaiting, "orphan": noParent])
+    let cells = ChatListCell.cells(current, tools: tools)
+    check(cells.map(\.id) == current.flatMap { row in
+      tools.byRow[row.id] == nil ? [row.id] : [row.id, "tool-activity:" + row.id]
+    }, "Each tool editor follows its message in a separately identified cell")
+    check(ChatListCell.cells(waiting, tools: .init()).map(\.id) == ChatListCell.cells(finished, tools: .init()).map(\.id),
+      "Typing, streaming, and completed messages keep the same list identity")
     check(tools.byRow[answer.id]?.first?.requests.map(\.id) == ["search"], "Historical searches belong to their exact assistant reply")
     check(tools.byRow["run:a"]?.first?.requests.first?.needsApproval == true, "An approval stays with the active Agent turn")
     check(tools.unplaced.map(\.id) == ["orphan"], "An unplaced approval remains reachable")

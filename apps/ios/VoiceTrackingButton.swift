@@ -69,7 +69,7 @@ final class VoiceTrackingButton: UIButton {
   override func accessibilityActivate() -> Bool {
     guard acceptsNewTouches else { return false }
     if active { send(.finish) }
-    else if shortcut == .voice { send(.start); send(.lock) }
+    else if shortcut == .voice && activation != .hold { send(.start); send(.lock) }
     else { tap?() }
     return true
   }

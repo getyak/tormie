@@ -43,38 +43,9 @@ public sealed partial class SpacesPage : Page, IWorkspacePage
         }
     }
 
-    private void OnItemSelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void OnUpdateStatusClick(object sender, RoutedEventArgs e)
     {
-        if (ItemList.SelectedItem is SpaceItem item)
-        {
-            _viewModel.SelectedItem = item;
-        }
-    }
-
-    private void OnStatusChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (sender is ComboBox box && box.SelectedItem is ComboBoxItem entry && box.Tag is SpaceItem item)
-        {
-            _viewModel.SelectedItem = item;
-            _viewModel.SelectedStatus = entry.Content?.ToString() ?? "open";
-        }
-    }
-
-    private void OnUpdateStatusClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement element && element.Tag is SpaceItem item)
-        {
-            _viewModel.SelectedItem = item;
-            _viewModel.UpdateStatusCommand.Execute(null);
-        }
-    }
-
-    private void OnAddItemClick(object sender, RoutedEventArgs e)
-    {
-        _viewModel.NewItemTitle = NewTitleBox.Text;
-        _viewModel.NewItemText = NewTextBox.Text;
-        _viewModel.CreateItemCommand.Execute(null);
-        NewTitleBox.Text = string.Empty;
-        NewTextBox.Text = string.Empty;
+        if (sender is FrameworkElement { Tag: SpaceItem item })
+            await _viewModel.UpdateStatusAsync(item);
     }
 }

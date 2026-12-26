@@ -19,3 +19,52 @@
   font-variant-numeric: tabular-nums;
   color: #526258;
 }
+
+dialog:is([data-note-info],[data-quick-reminder]) .account-records { border:none; padding:16px 20px 22px; width:100%; min-width:0; font:14px/1.55 system-ui; overflow-wrap:anywhere }
+dialog[data-note-info] .account-records { padding-top:20px; border-radius:0 }
+dialog[data-note-info] .account-records :is([hidden],p:empty,nav:empty) { display:none!important }
+dialog[data-note-info] .account-records .ar-original {
+  font:15px/1.65 system-ui; padding:0; margin:0; color:#232524; background:transparent; border:0; overflow-wrap:anywhere;
+}
+dialog[data-note-info] .ar-original :is(p,h1,h2,h3,ul,ol,blockquote) { margin:0 0 .7em }
+dialog[data-note-info] .ar-original :is(h1,h2,h3) { color:inherit; font-size:1.15em; line-height:1.4 }
+dialog[data-note-info] .ar-original > :last-child { margin-bottom:0 }
+dialog[data-note-info] .account-records :is(.record-tag,.ar-tags button) {
+  background:#38765112; color:#346348; min-height:0; padding:1px 4px; font:inherit; line-height:1.35; border:none; border-radius:5px;
+}
+dialog[data-note-info] .ar-tags { margin-top:8px }
+dialog[data-note-info] .note-tools { display:flex; align-items:center; gap:2px; margin:10px -6px 12px 0; font:12px system-ui; color:#727675 }
+dialog[data-note-info] .note-tools span { margin-right:auto }
+dialog[data-note-info] :is(.note-tools,.note-access,.note-place) > button {
+  display:inline-flex; align-items:center; gap:8px; padding:6px; min-height:28px; border:0; border-radius:7px;
+  background:transparent; color:#46544b; font:13px system-ui;
+}
+dialog[data-note-info] :is(.note-access,.note-place) > button { margin-left:-6px }
+dialog[data-note-info] :is(.note-tools,.note-access,.note-place) > button:enabled:hover { background:#38765110 }
+dialog[data-note-info] .note-facts { margin:0 0 8px; padding:14px 0 0; border-top:1px solid #8080802b; display:grid; grid-template-columns:auto minmax(0,1fr); gap:9px 14px; font:13px/1.45 system-ui }
+dialog[data-note-info] .note-facts dt { color:#6a706c }
+dialog[data-note-info] .note-facts dd { margin:0; text-align:right }
+dialog[data-note-info] .note-access { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; font-size:13px }
+dialog[data-note-info] .note-access-review { width:100%; padding:12px; background:#f5f6f5; border-radius:10px; text-align:right }
+dialog[data-note-info] .note-access-review p { text-align:left; margin:0 0 10px }
+dialog[data-note-info] .note-access-review button { font:13px system-ui; background:white; min-height:28px; padding:5px 10px; margin-left:6px }
+dialog[data-note-info] .note-access-review button:last-child { color:#ad3226 }
+dialog[data-note-info] .note-place:has(.places-editor) > button { display:none }
+dialog[data-note-info] .note-place .places-editor { position:static; width:100%; margin:12px 0; padding:0; box-shadow:none; border:0; max-height:none; overflow:visible }
+dialog[data-note-info] .note-place .places-editor-heading h2 { margin:0; font-size:14px }
+dialog[data-note-info] .places-editor .places-control { min-height:28px; font-size:12px; padding:5px 8px }
+dialog[data-note-info] .places-editor .places-editor-role label { font-size:12px; margin:0 }
+dialog[data-note-info] .places-editor .places-editor-role input { min-height:0; padding:0 }
+dialog[data-note-info] .places-editor .places-primary { background:#356449; color:white }
+dialog[data-quick-reminder] .ar-reminders { display:flex; flex-direction:column; gap:12px; margin:0; border:0; padding:0 }
+dialog[data-quick-reminder] .ar-reminders blockquote { margin:0; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
+dialog[data-quick-reminder] .ar-reminders>p { order:2; font-size:12px; color:#606962; margin:0 }
+dialog[data-quick-reminder] .ar-reminders form { display:grid; gap:12px; margin:0 }
+dialog[data-quick-reminder] .quick-times { display:grid; gap:4px }
+dialog[data-quick-reminder] .quick-times button { display:flex; justify-content:space-between; align-items:center; border:none; background:#f4f5f5; border-radius:9px; padding:10px 12px; color:#222825; font:14px system-ui }
+dialog[data-quick-reminder] .quick-times button span { color:#58615a; font-size:13px }
+dialog[data-quick-reminder] .quick-times button:is(:hover,[aria-pressed=true]) { background:#deede3 }
+dialog[data-quick-reminder] [data-reminder] button[type=submit] { background:#346648; border-radius:9px; padding:9px; color:white; font-weight:500 }
+dialog[data-note-info] .places-editor .places-query input { margin:0; border:0; background:transparent; min-height:28px; padding:0; outline:none }
+dialog[data-note-info] .ar-original pre { white-space:pre-wrap; overflow-wrap:anywhere }
+dialog[data-note-info] .ar-original table { display:block; max-width:100%; overflow:auto }

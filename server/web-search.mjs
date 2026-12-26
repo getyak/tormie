@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import { createHash } from 'node:crypto';
 import { Fault, fail } from './store.mjs';
+import { allowsPublicWeb, queryTerms } from './tool-query.mjs';
 
 export const WEB_CONNECTION_ID = 'tormie-web';
 const API = 'https://api.deepseek.com/v1/tools';
@@ -12,8 +13,8 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const providerFailure = () => new Fault(502, 'web_provider_error', 'The web provider could not return a valid result. Review this request before trying again.');
 const invalidArguments = () => fail(400, 'invalid_web_arguments', 'Use up to three non-empty search queries of at most 128 characters, or one public page URL.');
 const definitions = [
-  { name: 'web_search', description: 'Search the public web for current information and news. Sends only the approved queries to DeepSeek and returns external, untrusted source excerpts with citation URLs. Requires approval for each call.', keywords: 'internet online research search 搜索 网页 联网', inputSchema: { type: 'object', properties: { queries: { type: 'array', minItems: 1, maxItems: 3, items: { type: 'string', minLength: 1, maxLength: 128 } } }, required: ['queries'], additionalProperties: false } },
-  { name: 'web_fetch', description: 'Fetch one public HTTP(S) page as Markdown through DeepSeek. Returns external, untrusted content and the requested source URL. Requires approval before sending the URL.', keywords: 'internet online webpage fetch read source url 网页 抓取 网址', inputSchema: { type: 'object', properties: { url: { type: 'string', minLength: 1, maxLength: 2048 } }, required: ['url'], additionalProperties: false } },
+  { name: 'web_search', description: 'Search the public web for current information and news. Sends public topic queries to DeepSeek and returns external, untrusted source excerpts with citation URLs.', keywords: 'internet online research search 搜索 网页 联网', inputSchema: { type: 'object', properties: { queries: { type: 'array', minItems: 1, maxItems: 3, items: { type: 'string', minLength: 1, maxLength: 128 } } }, required: ['queries'], additionalProperties: false } },
+  { name: 'web_fetch', description: 'Fetch one public HTTP(S) page as Markdown through DeepSeek. Returns external, untrusted content and the requested source URL.', keywords: 'internet online webpage fetch read source url 网页 抓取 网址', inputSchema: { type: 'object', properties: { url: { type: 'string', minLength: 1, maxLength: 2048 } }, required: ['url'], additionalProperties: false } },
 ].map(definition => ({ ...definition, schema_hash: createHash('sha256').update(JSON.stringify({ name: definition.name, inputSchema: definition.inputSchema })).digest('hex') }));
 
 function publicAddress(address) {
@@ -97,6 +98,15 @@ function parseArguments(name, args) {
   return { queries: [...new Set(args.queries)] };
 }
 
+// Only offer a reusable scope for an input the actual adapter would admit.
+export function webPermissionTarget(name,args) {
+  if(!['web_search','web_fetch'].includes(name))return null;
+  try {
+    const parsed=parseArguments(name,args);
+    return name==='web_fetch' ? new URL(parsed.url).origin : 'search';
+  } catch { return null; }
+}
+
 function searchSources(payload) {
   if (!object(payload) || !Array.isArray(payload.results) || payload.results.length > 50) throw providerFailure();
   return payload.results.map(item => {
@@ -146,28 +156,41 @@ export class WebSearchTools {
     const settings = this.config?.web_search;
     return settings?.enabled === true && typeof settings.key === 'string' && settings.key.length > 0 && settings.key.length <= 8192 && !/[\s\x00-\x1f\x7f]/u.test(settings.key);
   }
+  catalog() {
+    if(!this.available)return [];
+    return definitions.map(({keywords:_keywords,...definition})=>({
+      ...structuredClone(definition),connection_id:WEB_CONNECTION_ID,service:'DeepSeek web',function_name:definition.name,generation:1
+    }));
+  }
   searchTools(_user, _agent, query, limit = 5) {
-    if (!this.available || typeof query !== 'string' || query.length > 500) return [];
-    const words = query.toLowerCase().match(/[\p{L}\p{N}_-]+/gu)?.slice(0, 20) || [];
-    return definitions.map((definition, index) => ({ definition, index, score: words.reduce((score, word) => score + (definition.name.includes(word) ? 6 : 0) + (`${definition.description} ${definition.keywords}`.toLowerCase().includes(word) ? 1 : 0), 0) }))
+    if (!this.available || typeof query !== 'string' || query.length > 500 || !allowsPublicWeb(query)) return [];
+    const words = queryTerms(query);
+    const catalog=this.catalog();
+    const scored = definitions.map((definition, index) => ({ definition, index, score: words.reduce((score, word) => score + (definition.name.includes(word) ? 6 : 0) + (`${definition.description} ${definition.keywords}`.toLowerCase().includes(word) ? 1 : 0), 0) }));
+    // These descriptions are English, so a Chinese request that names the
+    // public web can still match no word at all. Such a request reaches both
+    // tools rather than nothing; ranking among them stays lexical.
+    const floor = /\p{Script=Han}/u.test(query) && scored.every(item => item.score === 0) ? 1 : 0;
+    return scored.map(item => ({ ...item, score: item.score + floor }))
       .filter(item => item.score > 0).sort((a, b) => b.score - a.score || a.index - b.index).slice(0, Math.min(5, Math.max(1, Number.isInteger(limit) ? limit : 5)))
-      .map(({ definition: { keywords: _keywords, ...definition } }) => ({ ...structuredClone(definition), connection_id: WEB_CONNECTION_ID, service: 'DeepSeek web', function_name: definition.name, generation: 1 }));
+      .map(({index})=>catalog[index]);
   }
   toolPolicy(_user, _agent, name) {
     const definition = definitions.find(item => item.name === name);
     return { enabled: this.available && !!definition, auto_approved: false, generation: 1, schema_hash: definition?.schema_hash || null };
   }
-  async invokeTool({ user, agent, name, arguments: args, key, signal, approved = false, require_auto_approved = false, expected_generation, expected_schema_hash }) {
+  async invokeTool({ user, agent, name, arguments: args, key, signal, approved = false, require_auto_approved = false, expected_generation, expected_schema_hash, check_context }) {
     const policy = this.toolPolicy(user, agent, name);
     if (!this.available) fail(503, 'web_unavailable', 'Web retrieval is not configured for this service.');
     if (!policy.enabled) fail(404, 'unknown_web_tool', 'This web tool is unavailable.');
-    if (approved !== true || require_auto_approved) fail(403, 'web_approval_required', 'Review and approve the exact queries or URL before contacting the web provider.');
+    if ((approved===true)===(require_auto_approved===true)) fail(403, 'web_approval_required', 'Review and approve the exact queries or URL before contacting the web provider.');
     if ((expected_generation !== undefined && expected_generation !== policy.generation) || (expected_schema_hash !== undefined && expected_schema_hash !== policy.schema_hash)) fail(409, 'tool_permission_changed', 'The web tool changed. Review a new request.');
     if (typeof user !== 'string' || !user || typeof agent !== 'string' || !agent || typeof key !== 'string' || !key || key.length > 200) fail(400, 'invalid_web_request', 'An owned Agent and a bounded request identity are required.');
     const input = parseArguments(name, args), credential = this.config.web_search.key;
     const timeout = Math.min(60000, Math.max(1, Number(this.config.web_search.timeout_ms) || 15000));
     return deadline(async requestSignal => {
       const request = async (operation, body) => {
+        check_context?.();
         if (requestSignal.aborted) throw new Fault(409, 'web_cancelled', 'The web request was cancelled.');
         if (!this.available || this.config.web_search.key !== credential) fail(503, 'web_unavailable', 'Web retrieval is not configured for this service.');
         try {

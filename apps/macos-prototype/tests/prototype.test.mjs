@@ -1,3 +1,4 @@
+import {localArchive} from './helpers/local-archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, copyFileSync, chmodSync, readFileSync, rmSync, existsSync } from 'node:fs';
@@ -47,7 +48,9 @@ test('workspace guard rejects traversal, symlink escape, unselected Skills and c
 test('local originals persist exactly; unconfirmed runs recover as interrupted and private runtime fields are omitted', t => {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-store-')); t.after(() => rmSync(directory, { recursive: true, force: true }));
   const store = new LocalStore(directory); const exact = '  original\n\nline\u2028separator  ';
-  store.data.records[0].text = exact;
+  assert.deepEqual(store.data.records, []);
+  assert.deepEqual(store.data.capabilityLibrary.skills, []);
+  store.data.records.push({id:'first',text:exact,version:1,versions:[]});
   store.data.runs.push({ id: 'run', status: 'running', profile: { secret: 'never expose' }, artifacts: [{ localPath: 'local', previewPath: 'private', id: 'file' }] });
   store.data.threads.push({ id: 'thread', sessionFile: 'private-session', profile: { skillPaths: ['private-skill'] } }); store.save();
   const recovered = new LocalStore(directory); assert.equal(recovered.data.records[0].text, exact); assert.equal(recovered.data.runs[0].status, 'interrupted');
@@ -65,11 +68,14 @@ test('an unversioned legacy draft after a runtime reset can be reviewed without 
 
 test('HTTP prototype preserves source, receipts, isolated profile revisions, real result copies and acknowledged cancellation', { timeout: 25000 }, async t => {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-http-')); const fake = join(directory, 'pi'); copyFileSync(join(here, 'fake-pi.mjs'), fake); chmodSync(fake, 0o700);
-  const child = spawn(process.execPath, [join(here, '../server.mjs')], { env: { ...process.env, PORT: '0', TORMIE_START_DEMO: '1', TORMIE_PROTO_DATA: join(directory, 'data'), TORMIE_PI_BIN: fake }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [join(here, '../server.mjs')], { env: { ...process.env, PORT: '0', TORMIE_PROTO_DATA: localArchive(join(directory, 'data')), TORMIE_PI_BIN: fake }, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(async () => { child.kill('SIGTERM'); await Promise.race([once(child, 'exit'), pause(4500)]); rmSync(directory, { recursive: true, force: true }); });
   const url = await new Promise((resolve, reject) => { let text = ''; child.stdout.on('data', bytes => { text += bytes; if (text.includes('\n')) { try { resolve(JSON.parse(text.split('\n')[0]).url); } catch (failure) { reject(failure); } } }); child.on('error', reject); });
   const root = await fetch(url); const cookie = root.headers.get('set-cookie').split(';')[0];
-  assert.match(root.headers.get('content-security-policy'), /script-src 'self';/);
+  const nonce=root.headers.get('content-security-policy').match(/script-src 'self' 'nonce-([A-Za-z0-9+/]{32})';/)?.[1];
+  assert.ok(nonce);
+  assert.ok((await root.text()).includes(`<script nonce="${nonce}" type="module" src="/app.mjs"`));
+  assert.ok(!(await fetch(url)).headers.get('content-security-policy').includes(nonce));
   for (const path of ['dist/index.min.js','dist/index.css','dist/js/lute/lute.min.js','dist/js/i18n/en_US.js','LICENSE']) {
     const asset=await fetch(url+'/vendor/vditor/'+path,{headers:{Cookie:cookie}}); assert.equal(asset.status,200); assert.ok((await asset.arrayBuffer()).byteLength>0);
   }
@@ -92,7 +98,7 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   assert.equal(inventory.length, 3);
   for (const item of inventory) { assert.equal(item.executable, undefined); assert.equal(item.realpath, undefined); assert.equal(item.errorCode, undefined); }
   assert.equal((await request('agents', { name: 'Blocked' }, 'POST', { Origin: 'https://unrelated.example' })).status, 403);
-  const cardOnly = await request('agents', {name:'Cards only fixture',tools:[],quietPlanning:false});assert.equal(cardOnly.status,200);assert.deepEqual(cardOnly.data.state.agents.find(x=>x.id===cardOnly.data.agentId).tools,[]);
+  const cardOnly = await request('agents', {name:'Cards only fixture',tools:[]});assert.equal(cardOnly.status,200);assert.deepEqual(cardOnly.data.state.agents.find(x=>x.id===cardOnly.data.agentId).tools,[]);
   const create = await request('agents', { name: 'Pi fixture', instructions: 'Make useful plans', routing: 'manual', tools: ['read', 'write'] });
   assert.equal(create.status, 200); const agentId = create.data.agentId;
   let state = create.data.state; const record = state.records[0]; const original = record.text;
@@ -144,7 +150,7 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   const disk = JSON.parse(readFileSync(join(directory, 'data/workspace.json'), 'utf8'));
   assert.equal(disk.runs.find(run => run.id === followup.data.runId).profile.instructions, 'Make useful plans');
   assert.equal(disk.runs.find(run => run.id === followup.data.runId).replyLanguage,'en');
-  const prompts=readFileSync(join(directory,'data/workspaces', 'reading-'+agentId.slice(0,8),'.fixture-full-prompts.log'),'utf8');assert.match(prompts,/Simplified Chinese/);assert.match(prompts,/Reply in English/);
+  const prompts=readFileSync(join(directory,'data/workspaces', 'agent-'+agentId,'.fixture-full-prompts.log'),'utf8');assert.doesNotMatch(prompts,/preferences\.json|save a Markdown file|local prototype/);assert.match(prompts,/Simplified Chinese/);assert.match(prompts,/Reply in English/);
   assert.equal(disk.threads.find(thread => thread.id === first.data.threadId).sessionId, 'fixture-session');
   const updated = await request('records/' + record.id + '/again', { expectedVersion: 2, agentId, receipt: 'updated-environment' }); assert.notEqual(updated.data.threadId, first.data.threadId);
   await until(state => state.runs.find(run => run.id === updated.data.runId)?.status === 'completed');

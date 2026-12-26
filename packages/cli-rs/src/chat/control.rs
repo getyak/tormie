@@ -125,6 +125,24 @@ impl App {
                 self.enqueue_read(Request::Refresh, requests)?;
             }
             Command::Refresh => self.notice = Some("The conversation is loading.".into()),
+            Command::Answer | Command::Skip => {
+                let Some((id, batch)) = self
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.run.as_ref())
+                    .and_then(|r| Some((r.id, r.question.as_ref()?)))
+                else {
+                    self.notice = Some("No open question.".into());
+                    return Ok(false);
+                };
+                if let Some(body) = batch.answer(argument) {
+                    self.request_command(Request::Answer(id, body), requests)?;
+                } else {
+                    self.notice = Some(
+                        "Use text or #1,2 for multiple choices. Separate replies with |.".into(),
+                    );
+                }
+            }
             Command::Stop => self.stop_run(requests)?,
             Command::Retry
                 if matches!(self.send, SendState::Retry(_))

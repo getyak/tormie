@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Tormie · Proactive Mode</title>
+<style>
+/* tokens */
+/* frame */
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;font:15px/1.55 var(--tormie-font-sans);color:var(--tormie-text);background:#fafbf9;--accent:#37654e;--line:#e1e6df;--muted:#626e65;--paper:white;--hairline:var(--line);--secondary:var(--muted);--ink:var(--tormie-text)}
+h1,h2,p{margin:0}
+button,select{font:inherit;color:inherit;cursor:pointer}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:0;background:none;border-radius:8px;padding:6px 10px;min-height:36px}
+button:hover{background:#e7eee6;color:var(--accent)}
+:focus-visible{outline:3px solid #638468;outline-offset:3px}
+header,.brand,.actions,.between,.row,.source,.track,.sender{display:flex;align-items:center}
+header,.between,.row{justify-content:space-between;gap:14px}
+header{max-width:1144px;padding:17px 32px;margin:auto}
+.brand{gap:10px;font-weight:650;letter-spacing:-.5px;font-size:20px}
+.brand img{width:38px;height:40px;object-fit:contain}
+.brand span{font-size:13px;color:var(--muted);font-weight:450;letter-spacing:0;padding-left:15px;border-left:1px solid var(--line);margin-left:5px}
+.actions{font-size:13px;color:var(--muted);gap:6px}
+main{display:grid;grid-template-columns:44fr 56fr;max-width:1080px;margin:clamp(14px,4vh,46px) auto 0;background:white;border:1px solid var(--line);border-radius:21px;box-shadow:0 14px 45px #203f2007;overflow:hidden}
+section{min-width:0;padding:clamp(24px,3.1vw,42px)}
+#demo{background:#f1f4ee;border-left:1px solid var(--line);padding-top:31px}
+h1{font-size:25px;letter-spacing:-.6px;line-height:1.32;font-weight:650}
+h2{font-size:17px;font-weight:600}
+.lede{font-size:14px;line-height:1.7;color:var(--muted);margin-top:10px;max-width:41ch}
+label{cursor:pointer}
+input{appearance:none;margin:0;position:relative;background:#a7afa9;border-radius:20px;flex:none;width:40px;height:24px;cursor:pointer;transition:background .16s}
+input:before{content:'';display:block;position:absolute;left:3px;top:3px;background:white;border-radius:100%;width:18px;height:18px;box-shadow:0 1px 3px #0002;transition:transform .16s}
+input:disabled{cursor:default}
+input:checked{background:#43805e}
+input:checked:before{transform:translateX(16px)}
+#mode{transform:scale(1.12);margin-right:3px}
+#group{border-block:1px solid var(--line);margin-top:26px}
+#scope{width:100%;padding:15px 0;font-weight:600;text-align:left}
+#scope:hover{background:transparent}
+#scope span+span{font-size:13px;font-weight:400;color:var(--muted);margin-left:auto}
+#scope[aria-expanded=false] svg{transform:rotate(-90deg)}
+.row{padding:14px 0;min-height:66px;border-top:1px solid #edf0ec}
+.row svg{color:var(--accent);flex:none}
+.row span{flex:1;font-weight:500;font-size:15px}
+small{font-size:13px;display:block;color:var(--muted);font-weight:400;line-height:1.55}
+#parts:disabled{opacity:.55}
+fieldset{border:0;padding:0;margin:0;min-width:0}
+#notice{display:flex;gap:9px;align-items:flex-start;margin-top:21px}
+#notice svg{flex:none;color:var(--accent);margin-top:2px}
+#demo>.between{flex-wrap:wrap;gap:8px;margin-bottom:16px}
+select{max-width:100%;border-radius:8px;font-size:13px;background:white;min-height:34px;border:1px solid #d9e0d6;padding:4px 9px}
+#presets{flex-wrap:wrap;background:#e3e9e0;padding:3px;display:flex;gap:2px;border-radius:10px;margin-bottom:16px}
+#presets button{flex:1 0 auto;font-size:13px;min-height:32px;padding:4px 6px;color:#515e50;white-space:nowrap}
+#presets button[aria-pressed=true]{background:white;color:#284b37;box-shadow:0 1px 4px #0001;font-weight:600}
+#stamp{font-size:12px;color:var(--muted)}
+#photos{display:flex;gap:6px}
+#photos img{width:100%;height:clamp(145px,21vh,212px);object-fit:cover;object-position:center 54%;border-radius:9px;min-width:0}
+#photos:has(#light:not([hidden])) img{width:calc(50% - 3px)}
+#voice{margin-top:12px;font-size:14px}
+.track{gap:10px;color:var(--accent);font-variant-numeric:tabular-nums;font-size:12px}
+#wave{display:flex;align-items:center;gap:2px;flex:1;height:24px;overflow:hidden;mask-image:linear-gradient(to right,#000 93%,transparent)}
+#wave i{border-radius:3px;min-width:2.5px;flex:1;background:#74927f}
+#transcript{margin-top:5px}
+#transcript small{display:inline;margin-right:8px;font-size:12px}
+#outcome{margin-top:16px;padding-top:13px;border-top:1px solid var(--line);font-size:14px}
+.sender{gap:7px;font-size:14px;font-weight:600;color:var(--accent);margin-bottom:5px}
+.sender img{width:24px;height:26px;object-fit:contain}
+.sender small{font-size:12px;margin-left:auto}
+.source{gap:7px;font-size:12px;color:var(--muted);margin-top:9px;flex-wrap:wrap}
+.source button{min-height:27px;padding:1px 5px;gap:4px;color:var(--accent);font-size:12px;background:#eff4ee;border-radius:5px}
+.source svg{width:14px;height:14px}
+#outcome small.reason{margin-top:8px}
+.mark{outline:2px solid #598965;outline-offset:3px;border-radius:5px}
+#finish{font-size:13px;color:var(--accent);background:#ecf3ec;margin-top:9px}
+footer{max-width:1080px;margin:16px auto 32px;text-align:center;color:var(--muted);font-size:12px}
+@media(max-width:1144px){main,footer{margin-inline:24px}}
+@media(max-width:930px){section{padding:24px}main{grid-template-columns:43fr 57fr}#presets button{padding:3px 4px;font-size:12px}}
+@media(max-width:785px){
+ header{max-width:580px;padding:11px 16px}.brand span{display:none}
+ main{display:block;margin:4px auto 0;max-width:548px;border-radius:15px}
+ section,#demo{padding:22px}#demo{border:0;border-top:1px solid var(--line)}
+ #group{margin-top:18px}.row{padding:9px 0;min-height:56px}#scope{padding:11px 0}
+ #notice{margin-top:14px}.actions{gap:0}h1{font-size:22px}.lede{margin-top:6px}
+ #presets{flex-wrap:wrap}#presets button{min-height:38px}
+ #photos img{height:170px}
+}
+@media(max-width:580px){
+ body{background:white}main{border:0;border-radius:0;margin:0}section,#demo{padding:18px 16px}
+ header{border-bottom:1px solid var(--line)}#demo>.between{margin-bottom:12px}
+ #presets{margin-bottom:12px}.brand{gap:5px}.brand img{width:32px}
+ #reset span{display:none}#scope{gap:6px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<body id="app">
+<header>
+ <div class="brand"><img src="@avatar" alt="">Tormie<span id="path"></span></div>
+ <div class="actions"><button id="reset">@icon(refresh)<span></span></button><button id="lang"></button></div>
+</header>
+<main>
+ <section>
+  <label class="between"><h1 id="title"></h1><input type="checkbox" id="mode" role="switch" checked></label>
+  <p class="lede" id="desc"></p>
+  <div id="group">
+   <button class="between" id="scope" aria-expanded="true" aria-controls="parts"><span id="heading"></span><span id="count"></span>@icon(down)</button>
+   <fieldset id="parts" aria-labelledby="heading">
+    <label class="row">@icon(edit)<span><bdi id="t"></bdi><small id="td"></small></span><input type="checkbox" role="switch" id="T" checked></label>
+    <label class="row">@icon(image)<span><bdi id="i"></bdi><small id="id"></small></span><input type="checkbox" role="switch" id="I" checked></label>
+    <label class="row">@icon(mic)<span><bdi id="v"></bdi><small id="vd"></small></span><input type="checkbox" role="switch" id="V" checked></label>
+   </fieldset>
+  </div>
+  <div id="notice">@icon(shield)<small id="privacy"></small></div>
+ </section>
+ <section id="demo">
+  <div class="between"><h2 id="example"></h2><select id="scenario"></select></div>
+  <div id="presets" role="group" aria-labelledby="example"></div>
+  <div data-note-card-list><!-- card --></div>
+ </section>
+</main>
+<footer></footer>
+<script>
+/* model */
+const $=id=>document.getElementById(id);
+let zh=location.hash==='#zh'||(!location.hash&&navigator.language.startsWith('zh')), preset='TIV';
+const say=(en,cn)=>zh?cn:en;
+const scenarios={
+ ready:['New note','新笔记'], wait:['Transcribing','等待转写'], failed:['Transcription failed','转写失败'],
+ voice:['No voice access','语音未授权'], images:['No image access','图片未授权'], ai:['AI access off','AI 未授权'], quiet:['Quiet decision','保持安静'],
+ save:['Save only','仅保存'], chat:['Direct chat','直接聊天']
+};
+const presets={TIV:['Mixed','混合'],I:['Photo','图片'],TI:['Photo + text','图文'],V:['Voice','语音'],II:['2 photos','多图'],T:['Text','文字']};
+const replies={
+ TIV:['How about meeting your mum at the café with the green door at 8:30 on Saturday, before the queue starts?', '周六早上八点半，和妈妈在绿门那家咖啡馆碰头怎么样？那时应该还不用排队。'],
+ TI:['Is the café with the green door the one you want to take your mum to on Saturday?', '周六想带妈妈去的，是照片里这家绿门咖啡馆吗？'],
+ IV:['For the café with the green door, 8:30 sounds early enough to beat the queue.', '去绿门那家咖啡馆，八点半到应该能避开排队。'],
+ TV:['How about meeting your mum at 8:30 on Saturday, before the queue starts?', '周六和妈妈约在早上八点半怎么样？能赶在排队之前到。'],
+ T:['What time would you like to meet your mum on Saturday?', '周六想约妈妈几点见面？'],
+ I:['Is it the café with the green door you want to remember, or the little street behind it?', '你想记住的是这家绿门咖啡馆，还是旁边那条小巷？'],
+ II:['Were the green café door and the wooden doorway on the same walk?', '绿门咖啡馆和木门前的那片光，是在同一段路上拍的吗？'],
+ V:['You mentioned arriving at 8:30 to beat the queue. Which day did you have in mind?', '你说八点半到能避开排队，打算哪天去？']
+};
+const icons={T:'@icon(edit)',I:'@icon(image)',V:'@icon(mic)'};
+const typesByCode={T:'text',I:'image',V:'voice'};
+const targets={T:'text',I:'photos',V:'transcript'};
+function exampleMessage(scenario) {
+ const intent=scenario==='chat'?'chat':scenario==='save'?'save':'automatic';
+ const parts=[...preset].map((code,index)=>({
+  type:typesByCode[code], code,
+  source:code==='I'?(index===1&&preset==='II'?'light':'cafe'):targets[code],
+  state:code==='V'&&scenario==='wait'?'pending':code==='V'&&scenario==='failed'?'failed':'ready'
+ }));
+ return {id:'synthetic-breakfast',intent,parts};
+}
+function translate(){
+ document.documentElement.lang=zh?'zh-CN':'en';
+ const copy={
+  path:['Agent overview','Agent 概览'],title:['Proactive Mode','主动模式'],
+  heading:['What Tormie can use','关注的内容'],t:['Text','文字'],td:['Your words, including photo captions','你写的正文和图片说明'],
+  i:['Photos','图片'],id:['Photos and screenshots you attach','你添加的照片和截图'],
+  v:['Voice','语音'],vd:['Completed transcripts of recordings','录音转写完成后的文字'],
+  privacy:['These choices apply to new notes across your devices. AI and media permissions still apply. Your originals stay intact.','设置适用于各设备上的新笔记，仍需相应的 AI 和媒体授权。原始内容始终保留。'],
+  example:['Preview','效果预览'],lang:['中文','English'],
+  text:['Breakfast here with Mum on Saturday.','周六想带妈妈来这里吃早餐。']
+ };
+ for(const [id,pair] of Object.entries(copy))$(id).textContent=say(...pair);
+ document.title='Tormie · '+$('title').textContent;
+ $('reset').querySelector('span').textContent=$('reset').ariaLabel=say('Reset','重置');
+ $('scenario').ariaLabel=say('Preview scenario','预览场景');
+ $('cafe').alt=say('A café with a green door on a narrow lane','窄巷里一家绿门咖啡馆');
+ $('light').alt=say('Sunlight on a wooden doorway','木门前的阳光');
+ document.querySelector('footer').textContent=say('Interactive prototype · Synthetic note and replies · No data leaves this page','交互原型 · 笔记与回复均为模拟示例 · 数据仅在本页使用');
+ const old=$('scenario').value;
+ $('scenario').replaceChildren(...Object.entries(scenarios).map(([key,pair])=>new Option(say(...pair),key)));
+ $('scenario').value=old||'ready';
+ $('presets').replaceChildren(...Object.entries(presets).map(([key,pair])=>{
+  const button=document.createElement('button');
+  button.textContent=say(...pair);button.dataset.key=key;
+  button.onclick=()=>{preset=key;render()};
+  return button;
+ }));
+ render();
+}
+function render(){
+ const scenario=$('scenario').value, enabled=$('mode').checked, chat=scenario==='chat';
+ const types=['T','I','V'], allowed=types.filter(k=>$(k).checked), has=k=>preset.includes(k);
+ const names={T:$('t').textContent,I:$('i').textContent,V:say('Transcript','转写')};
+ $('parts').disabled=!enabled;
+ $('count').textContent=!enabled?say('Paused','已暂停'):allowed.length===3?say('All','全部'):
+  allowed.map(k=>$(k.toLowerCase()).textContent).join(say(', ','、'))||say('None','无');
+ $('desc').textContent=enabled?say('Tormie considers each new note as a whole. It can reply under the note, follow up later or stay quiet.',
+ 'Tormie 会把同一条笔记的内容放在一起考虑，决定是否回复或稍后跟进。'):
+ say('Automatic reviews are paused. You can still message an Agent directly.','已暂停主动判断。你仍然可以直接给 Agent 发消息。');
+ document.querySelectorAll('#presets button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.key===preset));
+ document.querySelector('.note-card').ariaLabel=chat?say('Synthetic chat message','模拟聊天消息'):say('Synthetic note','模拟笔记');
+ $('stamp').textContent=chat?say('Direct message','直接消息'):say('Saved','已保存');
+ document.querySelectorAll('.mark').forEach(el=>el.classList.remove('mark'));
+ for(const k of types){$(targets[k]).hidden=!has(k)}
+ $('light').hidden=preset!=='II';$('voice').hidden=!has('V');
+ $('photos').hidden=!has('I');
+ const waiting=scenario==='wait', failed=scenario==='failed';
+ $('transcript').innerHTML=waiting?say('Transcribing…','正在转写…'):failed?say('Transcript unavailable. Recording saved.','转写失败，录音已保存。'):
+  '<small>'+say('Transcript','转写')+'</small>'+say('It gets busy after nine. Best to get there by eight thirty.','九点以后就要排队了，最好八点半到。');
+ const out=$('outcome');
+ const status=(title,description)=>{
+  out.innerHTML='<div class="sender">@icon(shield)'+title+'</div><small>'+description+'</small>';
+ };
+ const result=plan(exampleMessage(scenario),
+  {enabled,text:$('T').checked,image:$('I').checked,voice:$('V').checked},
+  {ai:scenario!=='ai',text:true,image:scenario!=='images',voice:scenario!=='voice'});
+ const reasons={
+  save:['This note skips automatic review.','这条笔记跳过主动判断。'],
+  paused:['Proactive Mode is off.','主动模式已关闭。'],
+  ai:['AI processing needs your permission.','需要先允许 AI 处理。'],
+  voice:['Transcript sharing needs permission.','未授权使用转写，已跳过。'],
+  images:['Photo analysis needs permission.','图片未获授权，已跳过。'],
+  failed:['The transcript failed. The recording stays with the note.','转写失败，原始录音仍在笔记里。'],
+  empty:['No part of this note is included in your selection.','这条笔记没有符合当前设置的内容。']
+ };
+ const reason=result.reason?say(...reasons[result.reason]):'';
+ if(result.state==='skip')return status(say('Saved only','仅保存'),reason);
+ if(result.state==='wait'){
+  status(say('Waiting for the transcript','等待转写完成'),say('The note is saved. Review starts when the transcript is ready.','笔记已保存，等文字就绪后再一起判断。'));
+  out.insertAdjacentHTML('beforeend','<button id="finish">'+say('Complete transcript','模拟转写完成')+'</button>');
+  $('finish').onclick=()=>{$('scenario').value='ready';render();$('scenario').focus({preventScroll:true})};
+  return;
+ }
+ const key=result.parts.map(p=>p.code).join('');
+ const quiet=scenario==='quiet'||(!chat&&key==='I');
+ const reply=quiet?say('No reply. No discussion was created.','保持安静，没有创建对话。'):say(...replies[key]);
+ out.innerHTML='<div class="sender"><img src="@avatar" alt="">Tormie<small>'+
+  (chat?say('Direct reply','直接回复'):say('1 review','判断 1 次'))+'</small></div><p>'+reply+'</p>'+
+  '<div class="source">'+say('Based on','依据')+result.parts.map(({code:k,source},index)=>'<button data-part="'+source+'">'+icons[k]+(key==='II'?say('Photo ','图片 ')+(index+1):names[k])+'</button>').join('')+'</div>'+
+  (reason||chat?'<small class="reason">'+(reason||say('Direct messages use the parts you send with permission, independently of Proactive Mode.','直接聊天按本次发送和授权处理，不受主动模式限制。'))+'</small>':'');
+ out.querySelectorAll('[data-part]').forEach(b=>b.onclick=()=>{
+  const el=$(b.dataset.part);
+  el.scrollIntoView({block:'nearest'});el.classList.add('mark');
+  clearTimeout(el.flash);el.flash=setTimeout(()=>el.classList.remove('mark'),1800);
+ });
+}
+$('scope').onclick=()=>{$('parts').hidden=!$('parts').hidden;$('scope').setAttribute('aria-expanded',!$('parts').hidden)};
+$('reset').onclick=()=>{
+ document.querySelectorAll('input').forEach(el=>el.checked=true);
+ $('scenario').value='ready';preset='TIV';
+ if($('parts').hidden)$('scope').click();render();
+};
+$('lang').onclick=()=>{zh=!zh;history.replaceState(null,'',zh?'#zh':'#en');translate()};
+document.querySelectorAll('input,select').forEach(el=>el.onchange=render);
+for(let i=0;i<96;i++){
+ const bar=document.createElement('i');
+ bar.style.height=3+Math.round(19*Math.abs(Math.sin(i*1.73)*Math.cos(i*.16)*Math.sin(i*.34+1)))+'px';
+ $('wave').append(bar);
+}
+translate();
+</script>
+</body>
+</html>

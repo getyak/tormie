@@ -1,3 +1,5 @@
+import {fitHistory} from '../packages/capabilities/context-history.mjs';
+import {quotedWritingDraft} from './context.mjs';
 import {compactSources} from './conversation-evidence.mjs';
 import {messageCitationSources,projectCitationSources} from './citation-sources.mjs';
 import {unique} from '../packages/conversation-tools/contract.mjs';
@@ -7,6 +9,22 @@ import {fail,validateID,sha} from './store.mjs';
 import {RunWorkspaceTools} from './run-workspace-tools.mjs';
 import {workspacePath} from './agent-workspace.mjs';
 
+// The Mac wire contract is 20 rows / 32 KB. Never split a citation or
+// change an exact quote. An excerpt can be re-read through granted history tools.
+function packHistory(history,input){
+ const fixed=history.filter(row=>row.kind);
+ const prior=history.filter(row=>!row.kind);
+ const fits=rows=>Buffer.byteLength(JSON.stringify([...rows,...fixed]))<=32000;
+ const kept=fitHistory(prior,fits,20-fixed.length,({role,text,message_id,agent_id,agent_name})=>
+   ({role,text,message_id,agent_id,agent_name,excerpt:true}));
+ if(kept!==prior){
+  input.history_compacted=true;
+  input.history_omitted=(input.history_omitted||0)+prior.length-kept.length;
+  history.splice(0,history.length,...kept,...fixed);
+ }
+ input.history_retained=kept.length;
+ input.citation_context_sources=compactSources(history.flatMap(message=>message.citation_sources||[]));
+}
 const live=new Set(['queued','running','suspended']);
 const excerpt=({record_id,version,quote,source_hash,coordinate})=>({record_id,version,quote,source_hash,coordinate});
 const workspaceActions=new Map([
@@ -44,13 +62,13 @@ export class RemoteAgentChat {
  }
  hasHostWork(user,host){return !!this.store.db.prepare("SELECT 1 FROM remote_chat_tasks t JOIN collaboration_hosts h ON h.id=t.host_id WHERE t.user_id=? AND COALESCE(h.installation_id,h.id)=? AND (t.status IN ('queued','running') OR t.stop_requested=1)").get(user,this.hosts.installation(user,host));}
  contact(user,binding){const contact=this.hosts.list(user).find(item=>item.location==='mac'&&item.host_id===binding.host_id&&item.agent_id===binding.local_agent_id);return contact?{...contact,status:contact.chat_status||contact.status}:undefined;}
- send(user,session,input,origin,{defaultToPrimary=false,acceptWhileReplying=false}={}){
+ send(user,session,input,origin,{defaultToPrimary=false,acceptWhileReplying=false,noteResearchScope}={}){
   this.store.privacy?.require(user,'ai_processing');
   this.hosts.session(user,session);
   const binding=this.binding(user,input.agent_id);if(!binding)fail(404,'not_found','Agent not found.');
   const contact=this.contact(user,binding);
   const activeChat=this.hasHostWork(user,binding.host_id);
-  if(contact?.status==='unavailable'&&contact.chat_ready===false)fail(409,'remote_chat_unavailable','This Mac Agent is unavailable for phone conversations with its current setup. Review it on the Mac.');
+  if(contact?.status==='unavailable'&&contact.chat_ready===false)fail(409,'remote_chat_unavailable','This Mac Agent is unavailable for shared Chat with its current setup. Review it on the Mac.');
   if(contact?.status!=='online' && !(acceptWhileReplying && activeChat && contact?.status==='busy'))fail(409,contact?.status==='busy'?'host_busy':'host_offline',contact?.status==='busy'?'This Mac Agent is busy. Try again when it finishes.':'Open Tormie on your Mac to send this message.');
   if((!acceptWhileReplying && activeChat)||this.hosts.hostWork(user,binding.host_id)||this.hosts.remoteSettings?.hasHostWork(user,binding.host_id))fail(409,'host_busy','This Mac is finishing another request.');
   if(acceptWhileReplying && this.store.db.prepare("SELECT count(*) AS count FROM remote_chat_tasks WHERE user_id=? AND status IN ('queued','running','suspended')").get(user).count >= (this.runs.config?.ai?.max_pending_per_user || 16))
@@ -73,10 +91,22 @@ export class RemoteAgentChat {
   if(sources.length>20||Buffer.byteLength(JSON.stringify(sources))>32000)fail(400,'invalid_sources','Select fewer quoted sources.');
   const conversation=owned;
   if(!acceptWhileReplying)this.agents.assertConversationIdle(user,conversation.id);
-  const admitted={agent_id:input.agent_id,workspace_history_authorized:true,...(this.capabilities?{capability_manifest:this.capabilities.resolve(user,input.agent_id)}:{}),context_revision:state.revision,context_anchor:state.anchor,selected_sources:state.sources,excluded_sources:state.excluded_sources,excluded_conversations:state.excluded_conversations,
+  const admitted={agent_id:input.agent_id,memory_manifest:[],workspace_history_authorized:true,...(this.capabilities?{capability_manifest:this.capabilities.resolve(user,input.agent_id)}:{}),context_revision:state.revision,context_anchor:state.anchor,selected_sources:state.sources,excluded_sources:state.excluded_sources,excluded_conversations:state.excluded_conversations,
    conversation_tool_grant:this.runs.conversationTools.snapshot(user,input.agent_id),daily_feedback_filter:conversation.is_primary===1};
-  const history=this.history(user,conversation.id,null,admitted);
+  const pages=this.runs.library?.pages;
+  if(!noteResearchScope&&admitted.capability_manifest?.mode!=='none'&&pages){
+   const grant=pages.grant(user,input.agent_id);
+   if(grant.mode!=='off')Object.assign(admitted,{page_access:grant.mode,page_generation:grant.generation});
+  }
+  const history=noteResearchScope?[]:this.history(user,conversation.id,null,admitted);
+  if(noteResearchScope)Object.assign(admitted,{note_research:true,note_research_scope:noteResearchScope});
   const reply=input.reply_to_message_id?this.runs.conversationTools.evidence.reply(user,conversation.id,input.reply_to_message_id,undefined,admitted):null;
+  if(input.reply_space_id){
+   if(!reply||!pages?.allows(user,admitted,'read'))fail(403,'pages_denied','Enable read access for this Agent in Spaces.');
+   const selected=pages.attachments(user,reply.target_id).find(item=>item.id===input.reply_space_id&&!item.deleted);
+   if(!selected)fail(409,'space_unavailable','The selected Space is unavailable.');
+   reply.evidence.reply_space_id=admitted.reply_space_id=selected.id;
+  }
   if(reply){admitted.reply_to_message_id=reply.target_id;this.appendQuote(user,admitted,history,reply);}
   const message=this.store.insertMessage(user,{...input,conversation_id:conversation.id,sources},'user',reply);
   const id=randomUUID(),runID=randomUUID(),stamp=this.stamp();
@@ -85,8 +115,8 @@ export class RemoteAgentChat {
   const admittedSources=[...sources,...history.flatMap(message=>message.sources||[])];
   const messageSequence=Number(this.store.db.prepare('SELECT rowid AS seq FROM messages WHERE id=? AND user_id=?').get(message.id,user).seq);
   const frozenTools=this.tools?.freeze(user,input.agent_id,admittedSources);
-  const runInput={...admitted,...(this.store.privacy?{privacy_disclosure_version:this.store.privacy.disclosure().version}:{}),capability_provenance_version:1,message_id:message.id,message_sequence:messageSequence,agent_id:input.agent_id,agent_name:contact.name||binding.name,remote_chat:true,...(acceptWhileReplying?{continuous_chat:true}:{}),remote_retry_safe:true,remote_task_id:id,sources,tool_session_hash:session,...(origin?{tool_origin:origin}:{}),...(frozenTools?{remote_tool_grant:frozenTools,...(frozenTools.capability_manifest?{capability_manifest:frozenTools.capability_manifest}:{})}:{})};
-  const workspaceSelection=this.runs.freezeWorkspace(user,input.agent_id,owned,state,{purpose:'remote_chat',mac:true,journal:true});
+  const runInput={...admitted,...(input.writing_draft?{writing_draft:input.writing_draft}:{}),...(this.store.privacy?{privacy_disclosure_version:this.store.privacy.disclosure().version}:{}),capability_provenance_version:1,message_id:message.id,message_sequence:messageSequence,agent_id:input.agent_id,agent_name:contact.name||binding.name,remote_chat:true,...(acceptWhileReplying?{continuous_chat:true}:{}),remote_retry_safe:true,remote_task_id:id,sources,tool_session_hash:session,...(origin?{tool_origin:origin}:{}),...(frozenTools?{remote_tool_grant:frozenTools,...(frozenTools.capability_manifest?{capability_manifest:frozenTools.capability_manifest}:{})}:{})};
+  const workspaceSelection=noteResearchScope?null:this.runs.freezeWorkspace(user,input.agent_id,owned,state,{purpose:'remote_chat',mac:true,journal:true});
   if(workspaceSelection)Object.assign(runInput,{workspace_selection:workspaceSelection,space_sources_authorized:true,workspace_source_ceiling:sources.map(excerpt)});
   this.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,created_at,updated_at) VALUES(?,?,?,'conversation',?,'waiting_for_agent',?,?)").run(runID,user,conversation.id,JSON.stringify(runInput),stamp,stamp);
   this.store.db.prepare("INSERT INTO remote_chat_tasks(id,user_id,session_hash,host_id,local_agent_id,revision,agent_id,run_id,payload,status,deadline_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?)").run(id,user,session,binding.host_id,binding.local_agent_id,contact.revision,input.agent_id,runID,JSON.stringify(payload),this.now()+300000,stamp);
@@ -97,7 +127,7 @@ export class RemoteAgentChat {
   const saved=this.store.message(this.store.db.prepare('SELECT * FROM messages WHERE user_id=? AND id=?').get(user,quoted.id));
   const citation_sources=projectCitationSources({sources:reply.evidence.sources,input:{sources:messageCitationSources(saved)}})||[];
   history.push({role:quoted.role,text:replyExcerpt(quoted.text),kind:'referenced_message',message_id:quoted.id,sources:reply.evidence.sources.map(ref=>({...ref,quote:''})),citation_sources});
-  while(history.length>20 || (history.length>1&&Buffer.byteLength(JSON.stringify(history))>32000))history.shift();
+  packHistory(history,input);
   input.citation_context_sources=compactSources([...(input.citation_context_sources||[]),...citation_sources]);
   this.inherit(input,reply.evidence);
  }
@@ -127,10 +157,11 @@ export class RemoteAgentChat {
     try{quotes.push(excerpt(this.store.validateSources(user,[ref])[0]));}catch{/* A removed historical source grants no new context. */}
    }
    const citation_sources=projectCitationSources({sources:quotes,input:{sources:messageCitationSources(message)}})||[];
-   return [{role,text,...(quotes.length?{sources:quotes}:{}),citation_sources,...(role==='assistant'?{agent_id:agent_id||null,agent_name:agent_name||'Assistant'}:{})}];
+   return [{role,text,message_id:message.id,...(quotes.length?{sources:quotes}:{}),citation_sources,...(role==='assistant'?{agent_id:agent_id||null,agent_name:agent_name||'Assistant'}:{})}];
   });
-  while(Buffer.byteLength(JSON.stringify(history))>32000)history.shift();
-  input.citation_context_sources=compactSources(history.flatMap(message=>message.citation_sources));
+  delete input.history_compacted;
+  delete input.history_omitted;
+  packHistory(history,input);
   if(run)this.store.db.prepare('UPDATE runs SET input=? WHERE user_id=? AND id=?').run(JSON.stringify(input),user,run.id);
   return history;
  }
@@ -214,7 +245,6 @@ export class RemoteAgentChat {
   if(expected_proof!==undefined)return {proof:broker.proof(broker.inspect(args,expected_proof))};
   const reads=request.workspace_tool_reads??=[];
   const previous=action!=='propose'&&reads.find(item=>JSON.stringify(item.arguments)===JSON.stringify(args));
-  if(!previous&&reads.length>=12)fail(413,'workspace_tool_limit','This Mac invocation reached its workspace read limit.');
   const result=previous?broker.inspect(args,previous.proof):broker.invoke(args);
   const proof=action==='propose'?undefined:broker.proof(result);
   if(run&&proof&&!previous){
@@ -235,10 +265,15 @@ export class RemoteAgentChat {
      !this.workspace?.current(user,agent,{paths:[],metadataOnly:true})||this.capabilities?.resolve(user,agent)?.mode==='none')
    fail(409,'workspace_proposal_origin_unavailable','The Mac Agent proposal origin is unavailable.');
  }
- valid(row){
+ valid(row,{review=false}={}){
   this.hosts.session(row.user_id,row.session_hash);
   const contact=this.contact(row.user_id,{host_id:row.host_id,local_agent_id:row.local_agent_id});
-  if(!contact||!['online','busy'].includes(contact.status)||contact.revision!==row.revision)fail(409,'remote_agent_changed','This Mac Agent is offline or its setup changed.');
+  if(review){
+   const host=this.store.db.prepare('SELECT * FROM collaboration_hosts WHERE user_id=? AND id=? AND revoked=0').get(row.user_id,row.host_id);
+   if(!host||!JSON.parse(host.agents).some(a=>a.id===row.local_agent_id&&a.enabled&&a.revision===row.revision))fail(409,'remote_agent_changed','The original Mac Agent changed.');
+   this.hosts.session(row.user_id,host.session_hash);
+  }
+  if(!contact||(!review&&!['online','busy'].includes(contact.status))||contact.revision!==row.revision)fail(409,'remote_agent_changed','This Mac Agent is offline or its setup changed.');
   const payload=JSON.parse(row.payload),run=this.runs.owned(row.user_id,row.run_id);
   this.store.privacy?.requireRun(row.user_id,JSON.parse(run.input));
   this.runs.sources(run,JSON.parse(run.input));
@@ -279,6 +314,16 @@ export class RemoteAgentChat {
      this.tools?.closeTask(row.user_id,row.id);
      this.store.db.prepare("UPDATE remote_chat_tasks SET status='cancelled',stop_requested=? WHERE id=?").run(row.lease_id?1:0,row.id);released=true;continue;
     }
+    if(row.status==='suspended'){
+     const call=this.tools?.pending(row.user_id,row.id);
+     try{
+      if(!call||this.now()>=call.approval_deadline)throw Error('expired');
+      this.tools.task(row.user_id,row.id,{review:true});
+     }catch{
+      this.failTask(row,false,'This review expired or access changed. Nothing was dispatched. Review the action again.');released=true;
+     }
+     continue;
+    }
     try{if(this.now()>row.deadline_at)throw Error('expired');this.valid(row);}
     catch{this.failTask(row,!!row.lease_id,row.lease_id?'The Mac reply could not be confirmed. Inspect its local outcome before asking again.':'The Mac became unavailable before this message could run.');released=true;}
    }
@@ -297,7 +342,7 @@ export class RemoteAgentChat {
    const run=this.runs.owned(user,row.run_id);
    if(this.store.db.prepare("SELECT 1 FROM runs WHERE user_id=? AND conversation_id=? AND id!=? AND (status IN ('running','awaiting_approval') OR (status IN ('pending','waiting_for_agent') AND rowid<(SELECT rowid FROM runs WHERE id=?))) LIMIT 1").get(user,run.conversation_id,run.id,run.id))return {task:null};
    const input=JSON.parse(run.input);
-   if(Number.isSafeInteger(input.message_sequence)&&(input.continuous_chat||this.agents.isSharedConversation(user,run.conversation_id))){
+   if(!input.note_research_scope&&Number.isSafeInteger(input.message_sequence)&&(input.continuous_chat||this.agents.isSharedConversation(user,run.conversation_id))){
     const history=this.history(user,run.conversation_id,run);
     if(input.reply_to_message_id){
      const admitted=JSON.parse(this.runs.owned(user,run.id).input);
@@ -312,13 +357,33 @@ export class RemoteAgentChat {
    this.store.db.prepare("UPDATE remote_chat_tasks SET status='running',lease_id=? WHERE id=? AND status='queued'").run(lease,row.id);
    this.store.db.prepare("UPDATE runs SET input=json_set(input,'$.remote_retry_safe',json('false')) WHERE user_id=? AND id=?").run(user,run.id);
    const frozen=JSON.parse(this.runs.owned(user,row.run_id).input);
-   return {task:{id:row.id,...(frozen.remote_tool_grant?{agent_id:row.agent_id}:{}),...(frozen.workspace_selection?{workspace_required:true}:{}),local_agent_id:row.local_agent_id,agent_revision:row.revision,lease_id:lease,deadline_at:row.deadline_at,...JSON.parse(row.payload)}};
+   const payload=JSON.parse(row.payload);
+   if(frozen.writing_draft){
+    const excerpt=quotedWritingDraft(frozen.writing_draft,6000);
+    payload.history.push({role:'user',kind:'writing_draft',text:excerpt});
+    packHistory(payload.history,frozen);
+    this.store.db.prepare('UPDATE runs SET input=? WHERE id=? AND user_id=?').run(JSON.stringify(frozen),run.id,user);
+   }
+   return {task:{id:row.id,...(frozen.remote_tool_grant?{agent_id:row.agent_id,review_recovery:true}:{}),...(frozen.workspace_selection?{workspace_required:true}:{}),local_agent_id:row.local_agent_id,agent_revision:row.revision,lease_id:lease,deadline_at:row.deadline_at,...payload,conversation_id:run.conversation_id}};
   });
  }
- complete(user,session,host,id,payload){
+ renew(user,host,leases){
+  if(!Array.isArray(leases))return;
+  const now=this.now();
+  const renew=this.store.db.prepare(`UPDATE remote_chat_tasks SET deadline_at=?
+    WHERE id=? AND user_id=? AND host_id=? AND lease_id=? AND stop_requested=0
+    AND status IN ('running','suspended') AND deadline_at>=?`);
+  for(const lease of leases){
+    if(typeof lease?.id==='string' && typeof lease.lease_id==='string')
+      renew.run(now+300000,lease.id,user,host,lease.lease_id,now);
+  }
+ }
+ complete(user,session,host,id,payload,reviewRuntime){
   this.hosts.host(user,session,host);const row=this.task(user,id);
   if(this.hosts.installation(user,row.host_id)!==this.hosts.installation(user,host))fail(404,'not_found','This request belongs to another Mac.');
   if(!row.lease_id||row.lease_id!==payload?.lease_id)fail(409,'task_lease_mismatch','This request belongs to another execution lease.');
+  if(reviewRuntime!==undefined&&(!reviewRuntime||reviewRuntime!==row.runtime_id||row.host_id!==host))
+   fail(409,'remote_runtime_mismatch','This review belongs to a different Mac runtime.');
   const result=this.hosts.outcome(payload),hash=sha(JSON.stringify(result));
   if(row.result_hash){if(row.result_hash!==hash)fail(409,'task_outcome_conflict','A different outcome was already confirmed.');return {id,status:row.status};}
   this.reconcile();const current=this.task(user,id);
@@ -328,19 +393,62 @@ export class RemoteAgentChat {
    }
    const run=this.runs.owned(user,row.run_id);
    const frozen=JSON.parse(run.input);
+   if(reviewRuntime&&['failed','uncertain'].includes(result.status)){
+    // Keep an undispatched proposal separate from the terminated model.
+    // Re-reading this result polls only the original call, even after restart.
+    if(current.status==='suspended'){
+     try{
+      const review=this.tools.recovery(current,reviewRuntime);
+      if(review){
+       const call=this.tools.pending(user,id);
+       if(!frozen.remote_review_id){
+        frozen.remote_review_id=call.approval_id;
+        this.store.db.prepare('UPDATE runs SET input=? WHERE user_id=? AND id=?').run(JSON.stringify(frozen),user,run.id);
+       }
+       if(frozen.remote_review_id===call.approval_id)return review;
+      }
+     }catch(error){
+      if(![403,409,410].includes(error.status))throw error;
+      result.status='failed';result.error='Access changed before this action was dispatched. Review it again.';
+     }
+    }else{
+     const request=frozen.tool_state?.requests?.find(item=>item.id===frozen.remote_review_id);
+     const saved=request&&this.store.db.prepare('SELECT * FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND approval_id=?').get(user,id,request.id);
+     if(saved?.status==='complete'&&request.status==='complete'&&!request.evidence_withheld&&saved.decision){
+       result.status='complete';
+       result.text='The action completed. The Agent stopped before it could finish its reply. See the confirmed result below.';
+     }else if(saved?.status==='denied')result.status='cancelled';
+     else if(!frozen.remote_review_id){
+      // A standalone Space write commits before the model composes its reply.
+      // Deliver the saved card only for a confirmed final write. Never infer
+      // the outcome of a later tool or an interrupted external dispatch.
+      const last=frozen.tool_state?.requests?.at(-1);
+      if(last?.connection_id==='library-spaces'&&last.status==='complete'&&
+        ['tormie_page_create','tormie_page_update','tormie_page_restore','tormie_page_rollback'].includes(last.tool)){
+       const final=this.store.db.prepare('SELECT * FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? ORDER BY rowid DESC LIMIT 1').get(user,id);
+       if(final?.approval_id===last.id&&final.status==='complete'&&final.name===last.tool&&
+          this.runs.library?.pages?.allows(user,frozen,last.tool.slice('tormie_page_'.length))){
+        result.status='complete';
+        result.text='The Space was saved. The Agent stopped before finishing its reply. Check the saved version below.';
+       }
+      }
+     }
+    }
+   }
    const missingWorkspace=result.status==='complete'&&frozen.workspace_selection&&!frozen.workspace_manifest;
    const confirmedStatus=missingWorkspace?'failed':result.status;
    if(confirmedStatus==='complete'){
     let sources=JSON.parse(row.payload).sources,reply=result.text;
     if(this.tools&&frozen.remote_tool_grant){
       sources=this.tools.finalSources(user,id);const grounding=this.tools.finalGrounding(user,id);frozen.note_grounding_receipt=grounding;
-      if(!sources.length&&!grounding.external_results&&!grounding.metadata_results&&!grounding.setup_metadata&&!grounding.tool_errors&&!grounding.history_results&&grounding.state!=='conversation_only')reply=grounding.state==='empty'?"I couldn't find supporting notes for this question. Try another date or wording, or select a note.":'Select a note or enable note access in Agent Space so I can answer from your notes.';
+      if(frozen.note_research&&!sources.length&&!grounding.external_results&&!grounding.metadata_results&&!grounding.setup_metadata&&!grounding.tool_errors&&!grounding.history_results&&grounding.state!=='conversation_only')reply=grounding.state==='empty'?"I couldn't find supporting notes for this question. Try another date or wording, or select a note.":'No notes were available for this search.';
     }
     this.store.insertAssistantResult(user, {
       conversation_id: run.conversation_id, text: reply, sources, agent_id: row.agent_id, agent_name: frozen.agent_name || 'Assistant'
     }, messageID => {
       this.store.db.prepare("UPDATE runs SET status='complete',message_id=?,partial_text=?,input=?,updated_at=? WHERE id=?")
         .run(messageID, reply, JSON.stringify(frozen), this.stamp(), run.id);
+      this.runs.library?.pages?.attach(user,messageID,frozen.tool_state?.page_actions);
       this.runs.appendWorkspaceJournal(run, frozen, messageID, reply, sources);
       if (frozen.workspace_journal_status) this.store.db.prepare('UPDATE runs SET input=? WHERE id=? AND user_id=?').run(JSON.stringify(frozen), run.id, user);
     });

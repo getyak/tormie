@@ -76,16 +76,21 @@
           <DataTemplate>
             <Border Style="{StaticResource TormiePaperCard}" Padding="12,9">
               <StackPanel Spacing="4">
-              <TextBlock
-                  Text="{Binding Preview}"
-                  Style="{StaticResource TormieBodyText}"
-                  MaxLines="2"
-                  TextTrimming="CharacterEllipsis"
-                  AutomationProperties.AutomationId="Tormie.Notes.Item" />
-              <StackPanel Orientation="Horizontal" Spacing="10">
-                <TextBlock Text="{Binding DateText}" Style="{StaticResource TormieMetaText}" />
-                <TextBlock Text="{Binding MetaText}" Style="{StaticResource TormieMetaText}" />
-              </StackPanel>
+                <TextBlock
+                    Text="{Binding Preview}"
+                    Style="{StaticResource TormieBodyText}"
+                    MaxLines="2"
+                    TextTrimming="CharacterEllipsis"
+                    AutomationProperties.AutomationId="Tormie.Notes.Item" />
+                <Grid ColumnSpacing="10">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="{Binding DateText}" Style="{StaticResource TormieMetaText}" />
+                  <TextBlock Grid.Column="1" Text="{Binding MetaText}" Style="{StaticResource TormieMetaText}"
+                      MaxLines="2" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding MetaText}" />
+                </Grid>
               </StackPanel>
             </Border>
           </DataTemplate>
@@ -96,6 +101,7 @@
         <Button
             x:Name="LoadMoreButton"
             Content="Load more"
+            Visibility="{Binding HasMore, Converter={StaticResource BooleanVisibility}}"
             Style="{StaticResource TormieQuietButton}"
             HorizontalAlignment="Stretch"
             Click="OnLoadMoreClick"
@@ -165,11 +171,21 @@
                 Style="{StaticResource TormieMetaText}"
                 VerticalAlignment="Center"
                 TextTrimming="CharacterEllipsis"
+                AutomationProperties.LiveSetting="Polite"
                 AutomationProperties.AutomationId="Tormie.Notes.Status" />
           </StackPanel>
         </StackPanel>
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+          <Button
+              Style="{StaticResource TormieQuietButton}"
+              Visibility="{Binding HasSelection, Converter={StaticResource BooleanVisibility}}"
+              Click="OnReferenceClick"
+              ToolTipService.ToolTip="Discuss this note"
+              AutomationProperties.AutomationId="Tormie.Notes.OpenChatDraft"
+              AutomationProperties.Name="Discuss this note">
+            <SymbolIcon Symbol="Comment" />
+          </Button>
           <Button
               Content="Save"
               Style="{StaticResource TormiePrimaryButton}"
@@ -185,14 +201,17 @@
             <FontIcon FontFamily="Segoe Fluent Icons" Glyph="&#xE712;" FontSize="16" />
             <Button.Flyout>
               <MenuFlyout>
-                <MenuFlyoutItem Text="Reference in Chat" Click="OnReferenceClick"
+                <MenuFlyoutItem Text="Reference in Chat" Icon="Comment" Click="OnReferenceClick"
                     AutomationProperties.AutomationId="Tormie.Notes.ReferenceInChat" />
-                <MenuFlyoutItem Text="Version history" Click="OnHistoryClick"
+                <MenuFlyoutItem Text="Version history" Icon="Clock" Click="OnHistoryClick"
                     AutomationProperties.AutomationId="Tormie.Notes.History" />
-                <MenuFlyoutItem Text="Export text" Click="OnExportClick"
+                <MenuFlyoutItem Text="Manage places" Icon="MapPin" Click="OnManagePlacesClick"
+                    Visibility="{Binding ManagePlacesVisibility}"
+                    AutomationProperties.AutomationId="Tormie.Notes.ManagePlaces" />
+                <MenuFlyoutItem Text="Export text" Icon="Save" Click="OnExportClick"
                     AutomationProperties.AutomationId="Tormie.Notes.Export" />
                 <MenuFlyoutSeparator />
-                <MenuFlyoutItem Text="Move to Trash" Click="OnDeleteClick"
+                <MenuFlyoutItem Text="Move to Trash" Icon="Delete" Foreground="{ThemeResource TormieErrorBrush}" Click="OnDeleteClick"
                     AutomationProperties.AutomationId="Tormie.Notes.Delete" />
               </MenuFlyout>
             </Button.Flyout>
@@ -266,6 +285,9 @@
                   Click="OnAttachClick"
                   AutomationProperties.AutomationId="Tormie.Notes.AttachAdd"
                   AutomationProperties.Name="Attach a file" />
+              <Button Content="Record voice" Click="OnVoiceClick"
+                  Style="{StaticResource TormieQuietButton}"
+                  AutomationProperties.AutomationId="Tormie.Notes.Voice" />
             </StackPanel>
             <ListView
                 x:Name="AttachmentList"
@@ -298,6 +320,15 @@
                         AutomationProperties.Name="Export attachment" />
                     <Button
                         Grid.Column="2"
+                        Content="Preview"
+                        Visibility="{Binding CanPreview, Converter={StaticResource BooleanVisibility}}"
+                        Style="{StaticResource TormieQuietButton}"
+                        Tag="{Binding}"
+                        Click="OnAttachmentPreviewClick"
+                        AutomationProperties.AutomationId="Tormie.Notes.AttachmentPreview"
+                        AutomationProperties.Name="Preview original attachment" />
+                    <Button
+                        Grid.Column="3"
                         Content="Remove"
                         Style="{StaticResource TormieQuietButton}"
                         Tag="{Binding}"

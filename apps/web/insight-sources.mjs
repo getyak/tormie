@@ -1,4 +1,4 @@
-import { normalizeCitation, citationKey, citationPassage } from './card-citations.mjs';
+import { normalizeCitation, citationKey, citationPassage } from './card-citation-core.mjs';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 
@@ -77,10 +77,28 @@ export function collectMessageCitationSources(message, receipts = []) {
   return collectInspectedSources(message?.sources ?? message?.references ?? [], receipts);
 }
 
+/** Older replies copied dependencies into the visible source list. A prior note
+ * stays in Context unless the current answer links it or inspected it again.
+ * Never infer a citation from the count, an ID in free text or a search hit. */
+export function replySources(message, run, links = []) {
+  const sources = message.sources ?? message.references ?? [];
+  if (message.role !== 'assistant' || message.source_scope === 'reply') return sources;
+  const history = message.history_sources ?? run?.history_sources ?? [];
+  if (!history.length) return sources;
+  const inherited = new Set(history.map(citationKey).filter(Boolean));
+  const current = new Set([...links, ...collectInspectedSources([], run?.tool_requests)].map(citationKey).filter(Boolean));
+  return sources.filter(item => !inherited.has(citationKey(item)) || current.has(citationKey(item)));
+}
+
 /** Mac conversations retain successful reads from earlier turns of this exact
  * thread. A later run cannot retroactively authorize an older reply's links. */
 export function collectInsightSources({ thread, run, runs = [] } = {}) {
   if (!thread || !run || run.threadId !== thread.id) return [];
+  if(run.recordVersion && run.recordVersion!==thread.recordVersion){
+    const anchor=thread.priorAnchors?.[run.recordVersion];
+    if(!anchor)return [];
+    thread={...thread,...anchor};
+  }
   const frozen = !thread.direct && typeof thread.originalText === 'string' && ['original_text', 'derived_transcript'].includes(thread.sourceLayer)
     ? [{ record_id: thread.recordId, version: thread.recordVersion, coordinate: thread.sourceLayer, quote: thread.originalText, ...(thread.sourceHash ? { source_hash: thread.sourceHash } : {}), ...(thread.capturedAt ? { captured_at: thread.capturedAt } : {}) }]
     : [];

@@ -153,6 +153,7 @@ struct ShareCardDocument: Identifiable, Sendable {
   var locationLabel: String? = nil
   var isLocalRecord = false
   var journeyStats: ServiceShareStats? = nil
+  var languageCode: String = "en"
   var isNote: Bool { title == "Note" || title == "Derived transcript" }
   var copyText: String {
     blocks.map { block in block.author.map { $0 + "\n" + block.text } ?? block.text }.joined(separator: "\n\n")

@@ -1,10 +1,4 @@
-@import url('/desktop-mentions.css');
-@import url('/desktop-application-base.css');
-@import url('/desktop-sidebar.css');
-@import url('/desktop-writing.css');
-@import url('/desktop-tags.css');
-@import url('/desktop-surface.css');
-@import url('/writing-editor.css');
+@import './account-portrait.css';
 /* Host styles load independently. These rules own the shared account surface. */
 :is(#app,#application).common-desktop-root {
   --paper:#fff;
@@ -47,6 +41,10 @@
   background:var(--sidebar);
   border-bottom:1px solid var(--hairline);
 }
+/* A full-width Web conversation already has a close button in its header. */
+#application.common-desktop-root:has(> .shell[data-sidebar-mode=drawer] .workspace[data-companion-full]) > .desktop-app-titlebar {
+  display:none;
+}
 :is(#app,#application).common-desktop-root #sidebar-toggle {
   width:36px;
   height:34px;
@@ -58,6 +56,28 @@
   background:var(--sidebar);
   border-inline-end:1px solid var(--hairline);
 }
+/* The browser already owns its window chrome. Keep the toggle above the
+   scrolling navigation, including when only the icon rail is visible. */
+#application.common-desktop-root .shell[data-sidebar-mode=desktop] > .sidebar {
+  grid-template-rows:auto minmax(0,1fr) auto;
+  padding-top:8px;
+  row-gap:8px;
+}
+#application.common-desktop-root .desktop-app-titlebar {
+  background:transparent;
+  border:0;
+  padding-inline:8px;
+}
+#application.common-desktop-root .sidebar > .desktop-app-titlebar {
+  padding-inline:3px;
+  height:38px;
+  gap:0;
+}
+#application.common-desktop-root .desktop-app-titlebar .titlebar-drag { display:none; }
+#application.common-desktop-root [data-sidebar-state=rail] .desktop-app-titlebar { justify-content:center; }
+#application.common-desktop-root:has(> .shell[data-sidebar-mode=drawer] .records-pane:not([hidden])) > .desktop-app-titlebar {
+  background:var(--mac-notes-canvas);
+}
 :is(#app,#application).common-desktop-root .shell[data-sidebar-mode=drawer][data-sidebar-state=open] > .sidebar,
 :is(#app,#application).common-desktop-root .shell[data-sidebar-state=peek] > .sidebar { z-index:50; }
 :is(#app,#application).common-desktop-root .shell[data-sidebar-mode=drawer][data-sidebar-state=open] > .sidebar-scrim {
@@ -66,7 +86,7 @@
   animation:desktop-scrim-in 150ms ease-out;
 }
 :is(#app,#application).common-desktop-root .sidebar-title { color:var(--secondary); }
-:is(#app,#application).common-desktop-root [data-desktop-navigation] { display:grid; gap:3px; }
+:is(#app,#application).common-desktop-root [data-desktop-navigation] { display:grid; gap:2px; }
 :is(#app,#application).common-desktop-root [data-desktop-navigation] > button,
 :is(#app,#application).common-desktop-root .desktop-more > summary {
   display:flex;
@@ -110,24 +130,48 @@
   width:29px;
   height:29px;
   border:0;
-  border-radius:8px;
+  overflow:hidden;
+  border-radius:50%;
   background:#e5ece0;
   color:var(--accent);
 }
+.account-avatar > .ac-portrait::after {
+  content:"";
+  position:absolute;
+  inset:0;
+  border-radius:inherit;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent);
+  pointer-events:none;
+}
+/* Identity owns its line; status and failure states keep a full wrapped row. */
 :is(#app,#application).common-desktop-root .account-row-copy {
-  display:flex;
-  align-items:baseline;
-  gap:6px;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:1px;
+  min-width:0;
+  flex:1;
 }
-:is(#app,#application).common-desktop-root .account-row-copy strong { font-weight:600; }
-:is(#app,#application).common-desktop-root .account-row-copy .account-row-status {
-  flex:none;
-  color:var(--secondary);
+:is(#app,#application).common-desktop-root .account-row-copy strong {
+  display:block;
+  min-width:0;
+  max-width:100%;
+  overflow:hidden;
+  text-overflow:ellipsis;
   white-space:nowrap;
+  font-weight:600;
 }
-:is(#app,#application).common-desktop-root .account-row-status::before { content:"·"; margin-inline-end:5px; }
+:is(#app,#application).common-desktop-root .account-row-copy .account-row-status {
+  display:block;
+  min-width:0;
+  max-width:100%;
+  color:var(--secondary);
+  white-space:normal;
+  overflow-wrap:anywhere;
+  line-height:1.35;
+}
+:is(#app,#application).common-desktop-root .account-row-copy .account-row-status:empty { display:none; }
 :is(#app,#application).common-desktop-root .account-caret { flex:none; color:var(--secondary); }
-:is(#app,#application).common-desktop-root .shell[data-sidebar-state=rail] :is(#sidebar-nav-conversation,.account-row-copy,.desktop-more > summary > span) { display:none; }
+:is(#app,#application).common-desktop-root .shell[data-sidebar-state=rail] :is(.account-row-copy,.desktop-more > summary > span) { display:none; }
 :is(#app,#application).common-desktop-root .shell[data-sidebar-state=rail] :is(.account-row,.desktop-more > summary) {
   justify-content:center;
   padding-inline:0;
@@ -193,7 +237,7 @@
   flex-direction:column;
   gap:0;
   width:100%;
-  max-width:720px;
+  max-width:var(--note-card-column-width);
   height:100%;
   margin:auto;
 }
@@ -258,70 +302,42 @@
   transform:translate(-50%,-7px);
   transition:opacity 160ms ease-out,transform 220ms cubic-bezier(.2,.75,.2,1);
 }
-.mac-notes-refresh[data-stage]:not([data-stage=""]) { opacity:1; transform:translate(-50%,0); }
 .mac-notes-refresh:is([data-stage="pulling"],[data-stage="armed"]) {
   opacity:min(1,calc(var(--pull-progress) * 4));
   transform:translate(-50%,calc((1 - var(--pull-progress)) * -8px));
   transition:none;
 }
-.mac-notes-refresh svg:nth-child(2),
-.mac-notes-refresh[data-stage="done"] svg:first-child { display:none; }
-.mac-notes-refresh[data-stage="done"] svg:nth-child(2) { display:block; }
-.mac-notes-refresh[data-stage="pulling"] svg:first-child { transform:rotate(calc(var(--pull-progress) * 160deg)); }
-.mac-notes-refresh[data-stage="armed"] svg:first-child { transform:rotate(180deg); }
-.mac-notes-refresh[data-stage="syncing"] svg:first-child { animation:mac-notes-spinning 900ms linear infinite; }
+.mac-notes-refresh[data-stage="pulling"] svg { transform:rotate(calc(var(--pull-progress) * 160deg)); }
+.mac-notes-refresh[data-stage="armed"] svg { transform:rotate(180deg); }
+.desktop-note-sync {
+  flex:none;
+  display:grid;
+  place-items:center;
+  width:28px;
+  height:28px;
+  padding:0;
+  margin-inline-start:-4px;
+  border:0;
+  border-radius:50%;
+  color:var(--secondary);
+  background:transparent;
+  cursor:pointer;
+}
+.desktop-note-sync:hover { background:var(--field); color:var(--accent); }
+.desktop-note-sync[data-problem] { color:#b44137; color:light-dark(#b44137,#ff9287); }
+.desktop-note-sync[aria-busy=true] { color:var(--accent); cursor:progress; }
+.desktop-note-sync[aria-busy=true] svg { animation:mac-notes-spinning 1.4s linear infinite; }
 @keyframes mac-notes-spinning { to { transform:rotate(360deg); } }
 @media(prefers-reduced-motion:reduce) {
   .mac-notes-refresh,
-  .mac-notes-refresh[data-stage]:not([data-stage=""]) { transform:translateX(-50%); transition:none; }
-  .mac-notes-refresh[data-stage] svg:first-child { transform:none; animation:none; }
+  .mac-notes-refresh[data-stage] { transform:translateX(-50%); transition:none; }
+  .mac-notes-refresh[data-stage] svg { transform:none; }
+  .desktop-note-sync[aria-busy=true] svg { animation:none; }
 }
-:is(#app,#application).common-desktop-root .records-list {
-  display:grid;
-  grid-template-columns:minmax(0,1fr);
-  gap:10px;
-}
-:is(#app,#application).common-desktop-root .record {
-  padding:12px 18px 14px;
-  border:1px solid var(--hairline);
-  border-radius:var(--desktop-card-radius);
-}
-:is(#app,#application).common-desktop-root .record-top {
-  gap:8px;
-  min-height:28px;
-  margin-bottom:6px;
-  flex-wrap:wrap;
-  font-size:12px;
-  line-height:18px;
-}
-:is(#app,#application).common-desktop-root .record-top time { color:var(--secondary); }
-:is(#app,#application).common-desktop-root .record-body { width:auto; max-width:none; }
-:is(#app,#application).common-desktop-root .record-body p { margin:0 0 .65em; font:inherit; white-space:pre-wrap; }
-:is(#app,#application).common-desktop-root .record-body p:last-child { margin-bottom:0; }
-
-/* Keep the Web reading measure and keyboard targets comfortable on a wide desk. */
-#application.common-desktop-root .feed-column { max-width:744px; }
-#application.common-desktop-root .record-body.note-markdown {
-  font-size:16px;
-  line-height:1.68;
-  overflow-wrap:anywhere;
-}
-#application.common-desktop-root .note-markdown :is(ol,ul) > li { margin-block-end:.5em; }
-#application.common-desktop-root .note-markdown :is(ol,ul) > li:last-child { margin-block-end:0; }
-#application.common-desktop-root .record-top time { font-size:13px; }
-
 :is(#app,#application).common-desktop-root .record-actions > button {
-  width:28px;
-  height:28px;
-  min-height:28px;
   padding:0;
   color:var(--secondary);
   opacity:1;
-}
-#application.common-desktop-root .record-actions > button {
-  width:32px;
-  height:32px;
-  min-height:32px;
 }
 #application.common-desktop-root .record-actions > button:hover {
   background:var(--desktop-hover);
@@ -433,7 +449,7 @@
 .desktop-note-photos[data-photo-columns="1"] {
   grid-template-columns:minmax(0,1fr);
   justify-items:start;
-  width:min(100%, 460px);
+  width:min(100%, 600px);
 }
 .record-media .desktop-photo-tile {
   position:relative;
@@ -460,18 +476,49 @@
   object-position:center;
 }
 .record-media .desktop-photo-tile img[hidden] { display:none; }
+/* Singles keep the complete image. Contact sheets use bounded thumbnails. */
 .record-media [data-photo-columns="1"] .desktop-photo-tile {
+  width:100%;
+  min-height:76px;
   aspect-ratio:auto;
-  min-width:min(100%, 72px);
-  min-height:48px;
-  max-width:100%;
+  background:transparent;
 }
 .record-media [data-photo-columns="1"] img {
   position:relative;
   width:auto;
   height:auto;
-  max-height:320px;
+  max-width:100%;
+  max-height:min(46vh, 320px);
   object-fit:contain;
+  justify-self:start;
+}
+.record-media [data-photo-columns="1"] .desktop-photo-tile:not([data-photo-state=ready]) {
+  background:var(--field);
+  min-height:120px;
+}
+.record-media [data-photo-columns="1"] .desktop-photo-tile[data-photo-state=ready] {
+  min-height:0;
+  width:fit-content;
+  max-width:100%;
+}
+:is(#app,#application).common-desktop-root [data-note-photo-copy] > .record-media {
+  display:block;
+  margin-block:0;
+}
+[data-note-photo-copy] > .record-media + .note-card-writing,
+:is(#app,#application).common-desktop-root [data-note-photo-copy] > .note-card-writing + .record-media { margin-block-start:12px; }
+[data-note-photo-copy="long"] > .note-card-writing { max-inline-size:42rem; }
+@container note-column (min-width: 38rem) {
+  :is(#app,#application).common-desktop-root [data-note-photo-copy="short"]:has(> .record-media [data-photo-portrait]):has(> .note-card-writing) {
+    display:grid;
+    grid-template-columns:minmax(0, 1fr) minmax(0, 2.1fr);
+    gap:20px;
+    align-items:start;
+  }
+  :is(#app,#application).common-desktop-root [data-note-photo-copy="short"]:has(> .record-media [data-photo-portrait]) > .note-card-writing {
+    margin-block-start:0;
+  }
+  .record-media [data-photo-portrait] img { max-height:min(32vh, 245px); }
 }
 .desktop-photo-placeholder { display:grid; place-items:center; }
 .desktop-photo-tile[data-photo-state=ready] .desktop-photo-placeholder { visibility:hidden; }
@@ -488,12 +535,6 @@
 }
 .desktop-photo-tile[data-photo-state=failed] .desktop-photo-placeholder { gap:5px; padding:5px; min-width:0; max-width:100%; }
 .desktop-photo-filename { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-:is(#application).common-desktop-root .record-media [data-photo-columns="1"] .desktop-photo-tile {
-  width:100%;
-  min-height:0;
-  height:clamp(140px, 32vw, 320px);
-}
-:is(#application).common-desktop-root .record-media [data-photo-columns="1"] img { max-width:100%; max-height:100%; }
 [data-photo-columns="1"] .desktop-photo-placeholder { position:absolute; inset:0; }
 .desktop-photo-more,
 .desktop-photo-expand {
@@ -653,7 +694,7 @@
 :is(#app,#application).common-desktop-root .capture-live .vditor-ir .vditor-reset {
   min-height:var(--editor-min-height)!important;
 }
-:is(#app,#application).common-desktop-root .capture-editor > textarea { outline:none; }
+:is(#app,#application).common-desktop-root .capture-editor > textarea { outline:none; field-sizing:content; }
 :is(#app,#application).common-desktop-root .capture-footer {
   display:flex;
   flex-wrap:wrap;
@@ -742,42 +783,7 @@
   color:var(--secondary);
   font-size:11px;
 }
-:is(#app,#application).common-desktop-root .capture-recording-indicator {
-  display:inline-flex;
-  align-items:center;
-  gap:8px;
-  font-size:13px;
-}
-:is(#app,#application).common-desktop-root .capture-recording-indicator::before {
-  content:"";
-  width:7px;
-  height:7px;
-  border-radius:50%;
-  background:#ba4a43;
-}
-:is(#app,#application).common-desktop-root .capture-recording-clock {
-  color:var(--secondary);
-  font-variant-numeric:tabular-nums;
-}
-:is(#app,#application).common-desktop-root .capture-finish-recording {
-  background:var(--accent-light);
-  color:var(--accent);
-  font-weight:600;
-}
 :is(#app,#application).common-desktop-root .capture-tools [aria-pressed=true] { background:var(--accent-light); color:var(--accent); }
-:is(#app,#application).common-desktop-root .capture .desktop-capture-recipient {
-  position:relative;
-  display:flex;
-  align-items:center;
-  gap:5px;
-  min-width:0;
-  margin:0;
-  color:var(--secondary);
-  font-size:11px;
-  white-space:nowrap;
-}
-:is(#app,#application).common-desktop-root .capture .desktop-capture-recipient > span { display:none; }
-#application.common-desktop-root .capture .desktop-capture-recipient > span { display:inline; }
 #application.common-desktop-root [data-capture-reply-status] {
   margin:0;
   color:var(--desktop-muted);
@@ -785,37 +791,6 @@
   line-height:1.4;
 }
 #application.common-desktop-root [data-capture-reply-status]:not(:empty) { margin-top:3px; }
-@media (max-width:600px) {
-  #application.common-desktop-root .capture .desktop-capture-recipient > span { display:none; }
-}
-:is(#app,#application).common-desktop-root .capture .desktop-capture-recipient:has(select:not([hidden]))::after {
-  content:"";
-  position:absolute;
-  inset-inline-end:7px;
-  width:5px;
-  height:5px;
-  border:solid currentColor;
-  border-width:0 1px 1px 0;
-  transform:translateY(-1px) rotate(45deg);
-  pointer-events:none;
-}
-:is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select {
-  min-width:0;
-  max-width:100%;
-  height:32px;
-  min-height:0;
-  margin:0;
-  padding-inline:5px 17px;
-  border:0;
-  border-radius:var(--desktop-control-radius);
-  background:transparent;
-  color:var(--secondary);
-  font-size:12px;
-  text-overflow:ellipsis;
-  appearance:none;
-  box-shadow:none;
-  width:136px;
-}
 :is(#app,#application).common-desktop-root .capture .capture-save {
   margin:0;
   min-width:49px;
@@ -861,15 +836,13 @@
   min-width:0;
 }
 :is(#app,#application).common-desktop-root .desktop-notes-tools > [data-desktop-drafts] { flex:none; }
-:is(#app,#application).common-desktop-root [data-note-refresh] { flex:none; width:30px; height:30px; padding:6px; color:var(--secondary); }
-:is(#app,#application).common-desktop-root .desktop-notes-search {
-  flex:0 1 4.8rem;
-  min-width:0;
-  width:4.8rem;
+.desktop-notes-search { container: notes-search / inline-size; }
+.desktop-notes-tools:has(.desktop-notes-search:is(:focus-within,[data-search-active])) {
+  flex:1 1 18rem;
 }
-:is(#app,#application).common-desktop-root .desktop-notes-search:has(.desktop-search-field):is(:focus-within,:has(input:not(:placeholder-shown))) {
-  flex-basis:min(28rem,55vw);
-  width:min(28rem,55vw);
+:is(#app,#application).common-desktop-root .desktop-notes-search:is(:focus-within,[data-search-active]) {
+  flex:1 1 auto;
+  max-width:32rem;
 }
 .desktop-filter-bar {
   display:flex;
@@ -881,8 +854,7 @@
 }
 .desktop-filter-bar .desktop-search-context { flex:1 1 8rem; min-width:0; }
 .desktop-date-filter { position:relative; }
-.desktop-date-filter > summary,
-.desktop-filter-bar [data-ask-note-search] {
+.desktop-date-filter > summary {
   display:flex;
   align-items:center;
   gap:6px;
@@ -896,8 +868,7 @@
   cursor:pointer;
 }
 .desktop-date-filter > summary { display:list-item; list-style-position:inside; }
-.desktop-date-filter[data-active] > summary,
-.desktop-filter-bar [data-ask-note-search] { color:var(--accent); }
+.desktop-date-filter[data-active] > summary { color:var(--accent); }
 .desktop-date-panel {
   position:absolute;
   z-index:4;
@@ -928,29 +899,49 @@
 .desktop-date-panel p { margin:0; }
 .desktop-filter-bar :is(button,summary,input):focus-visible { outline:2px solid var(--desktop-focus); outline-offset:2px; }
 @media (max-width:600px) {
-  .desktop-date-filter > summary,.desktop-filter-bar [data-ask-note-search] { min-height:40px; }
-  .desktop-filter-bar .desktop-search-context { order:1; flex-basis:100%; padding-block:3px; }
-  .desktop-filter-bar [data-ask-note-search] { margin-inline-start:auto; }
+  .desktop-date-filter > summary { min-height:40px; }
 }
 :is(#app,#application).common-desktop-root .desktop-search-context {
   display:flex;
   align-items:baseline;
-  flex-wrap:wrap;
-  gap:2px 8px;
+  gap:8px;
   padding:8px 0;
   font-size:13px;
-  overflow-wrap:anywhere;
 }
-:is(#app,#application).common-desktop-root .desktop-search-context span { color:var(--desktop-muted); }
-:is(#app,#application).common-desktop-root [data-search-pending] :is(.records-list,[data-continuation]),
-:is(#app,#application).common-desktop-root .desktop-notes-content:has([data-search-pending]) [data-note-scope] {
+:is(#app,#application).common-desktop-root .desktop-search-context strong { flex-shrink:0; max-width:100%; }
+:is(#app,#application).common-desktop-root .desktop-search-context span {
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  color:var(--secondary);
+}
+:is(#app,#application).common-desktop-root [data-search-pending] .no-records {
   visibility:hidden;
 }
-:is(#app,#application).common-desktop-root .no-records { color:var(--secondary); }
+:is(#app,#application).common-desktop-root .no-records {
+  min-width:0;
+  overflow-wrap:anywhere;
+  text-align:center;
+  color:var(--secondary);
+  line-height:1.55;
+}
+:is(#app,#application).common-desktop-root .no-records p { margin:0 0 12px; }
+:is(#app,#application).common-desktop-root .no-records [role=status] {
+  display:-webkit-box;
+  -webkit-line-clamp:3;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+  margin-block-end:4px;
+  font-size:15px;
+  font-weight:550;
+  color:var(--ink);
+}
+:is(#app,#application).common-desktop-root .records-list[data-pending-scope] { opacity:.5; }
 :is(#app,#application).common-desktop-root .no-records [data-empty-clear] {
-  min-height:32px;
-  padding:4px 10px;
-  border-radius:6px;
+  min-height:36px;
+  padding:4px 12px;
+  border:0;
+  border-radius:8px;
   color:var(--accent);
   background:var(--accent-light);
 }
@@ -959,26 +950,14 @@
   align-items:center;
   gap:4px;
   min-width:0;
-  min-height:34px;
-  padding-inline:10px 5px;
-  border:1px solid var(--hairline);
-  border-radius:999px;
-  background:var(--field);
-  color:var(--secondary);
 }
-:is(#app,#application).common-desktop-root .desktop-search-field:hover { border-color:var(--desktop-press); }
 :is(#app,#application).common-desktop-root .desktop-search-field > svg {
   flex:0 0 16px;
   width:16px;
   height:16px;
 }
-:is(#app,#application).common-desktop-root .desktop-search-field:focus-within {
-  background:var(--paper);
-  outline:2px solid var(--desktop-focus);
-  outline-offset:-1px;
-}
 :is(#app,#application).common-desktop-root .desktop-search-field input {
-  width:100%;
+  flex:1 1 0;
   min-width:0;
   min-height:32px;
   padding:4px 3px;
@@ -997,6 +976,7 @@
   place-items:center;
   width:27px;
   height:27px;
+  padding:0;
   border:0;
   border-radius:50%;
   background:transparent;
@@ -1095,13 +1075,19 @@
 .desktop-account-page { flex:1; min-width:0; }
 .desktop-app-status {
   position:fixed;
-  right:16px;
-  bottom:6px;
+  left:50%;
+  bottom:24px;
+  transform:translateX(-50%);
   z-index:90;
-  max-width:55vw;
+  margin:0;
+  width:max-content;
+  max-width:min(470px,90vw);
+  padding:9px 14px;
+  border-radius:9px;
   background:var(--paper);
-  color:var(--secondary);
-  font-size:11px;
+  color:var(--ink);
+  box-shadow:0 3px 14px #20262120;
+  font-size:12px;
 }
 .desktop-app-status:empty { display:none; }
 .desktop-related { max-width:560px; max-height:80vh; overflow:auto; border:1px solid var(--hairline); border-radius:14px; padding:24px; }
@@ -1111,10 +1097,10 @@
 :is(#app,#application).common-desktop-root :is(#sidebar-toggle,[data-desktop-navigation] > button,.desktop-more summary,.desktop-more button,.account-row,.agent-nav,.capture-tools button,.capture-save,.record-actions button,[data-clear-search],[data-clear-scope]) {
   transition:background-color 130ms ease-out, color 130ms ease-out;
 }
-:is(#app,#application).common-desktop-root :is(#sidebar-toggle,[data-desktop-navigation] > button:not(.selected),.desktop-more summary,.desktop-more button,.account-row,.agent-nav,.capture-tools button,.record-actions button,[data-clear-search]):is(:hover,:focus-visible):not(:disabled) {
+:is(#app,#application).common-desktop-root :is(#sidebar-toggle,[data-desktop-navigation] > button:not(.selected),.desktop-more summary,.desktop-more button,.account-row,.agent-nav,.capture-tools button:not(:where([data-dictation] button)),.record-actions button,[data-clear-search]):is(:hover,:focus-visible):not(:disabled) {
   background:var(--desktop-hover);
 }
-:is(#app,#application).common-desktop-root :is(#sidebar-toggle,[data-desktop-navigation] > button,.desktop-more summary,.desktop-more button,.account-row,.agent-nav,.capture-tools button,.record-actions button,[data-clear-search],[data-clear-scope]):active:not(:disabled) {
+:is(#app,#application).common-desktop-root :is(#sidebar-toggle,[data-desktop-navigation] > button,.desktop-more summary,.desktop-more button,.account-row,.agent-nav,.capture-tools button:not(:where([data-dictation] button)),.record-actions button,[data-clear-search],[data-clear-scope]):active:not(:disabled) {
   background:var(--desktop-press);
   transition:none;
 }
@@ -1124,11 +1110,6 @@
   outline-offset:-2px;
 }
 
-@container note-column (max-width:34rem) {
-  :is(#app,#application).common-desktop-root .record { padding:12px 14px 14px; }
-  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select { width:104px; }
-  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select:has(option:checked[value=""]) { width:78px; }
-}
 @container note-column (max-width:22rem) {
   :is(#app,#application).common-desktop-root .desktop-other-drafts > summary { padding-inline:8px; }
   :is(#app,#application).common-desktop-root .desktop-other-drafts > summary > span { display:none; }
@@ -1139,12 +1120,9 @@
   #application.common-desktop-root .desktop-search-field input:not(:focus)::placeholder { color:transparent; }
   :is(#app,#application).common-desktop-root .desktop-other-drafts > summary { min-width:42px; min-height:42px; }
   :is(#app,#application).common-desktop-root :is(#sidebar-toggle,[data-desktop-navigation] > button,.desktop-more summary,.desktop-more button) { min-height:42px; }
-  :is(#app,#application).common-desktop-root .record-actions > button { min-height:34px; }
   :is(#app,#application).common-desktop-root .desktop-search-field input,
   :is(#app,#application).common-desktop-root .capture-editor > textarea,
-  :is(#app,#application).common-desktop-root .capture-live .vditor-reset,
-  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select { font-size:16px; }
-  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select:has(option:checked[value=""]) { min-width:96px; }
+  :is(#app,#application).common-desktop-root .capture-live .vditor-reset { font-size:16px; }
 }
 @media (max-height:470px) {
   :is(#app,#application).common-desktop-root .records-pane { padding-top:10px; }
@@ -1165,7 +1143,7 @@
   border-radius:12px;
   background:var(--field);
 }
-:is(#app,#application).common-desktop-root .desktop-notes-tools :is(.desktop-search-field,[data-mac-note-search],.desktop-other-drafts > summary) {
+:is(#app,#application).common-desktop-root .desktop-notes-tools :is([data-mac-note-search],.desktop-other-drafts > summary) {
   border-color:transparent;
   border-radius:8px;
   background:transparent;
@@ -1179,39 +1157,6 @@
 }
 :is(#app,#application).common-desktop-root .desktop-notes-tools :is(button,summary):hover {
   background:var(--desktop-hover);
-}
-:is(#app,#application).common-desktop-root [data-capture-media] .capture-media-originals:has([data-capture-photo]) {
-  display:flex;
-  align-items:flex-start;
-  gap:6px;
-  overflow-x:auto;
-  margin-block:4px 8px;
-}
-:is(#app,#application).common-desktop-root [data-capture-media] [data-capture-photo] {
-  flex:0 0 min(180px,90%);
-  display:grid;
-  grid-template-columns:minmax(0,1fr) auto;
-  gap:4px 6px;
-  padding:6px;
-}
-:is(#app,#application).common-desktop-root [data-capture-media] [data-capture-photo] img {
-  grid-column:1/-1;
-  width:100%;
-  height:72px;
-  border-radius:5px;
-}
-:is(#app,#application).common-desktop-root [data-capture-media] [data-capture-photo] .capture-media-filename {
-  grid-column:1/-1;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-  font-size:11px;
-}
-:is(#app,#application).common-desktop-root [data-capture-media] [data-capture-photo] :is(button,a) {
-  min-height:28px;
-  padding-inline:4px;
-  font-size:11px;
-  white-space:nowrap;
 }
 :is(#app,#application).common-desktop-root .desktop-edit-originals { margin-top:8px; }
 :is(#app,#application).common-desktop-root .desktop-edit-originals:empty { display:none; }
@@ -1285,9 +1230,15 @@
   background-color:#e2ece0;
   color:#365b46;
 }
-:is(#app,#application).common-desktop-root .record-tag {
-  background:#e2ece0;
-  color:#365b46;
+:is(#app,#application).common-desktop-root .records-list[data-pending-scope] { opacity:.5; }
+
+::highlight(tormie-notes-search) {
+  background-color:#ecf0c8;
+  color:#303a25;
+}
+:is(#app.common-desktop-root,#application.common-desktop-root,.agent-note-surface) .record-tag {
+  background:var(--accent-light);
+  color:var(--accent);
   border-radius:3px;
 }
 
@@ -1297,7 +1248,50 @@
 .desktop-feed-title { display:flex; align-items:center; gap:5px; padding:4px 0; border:0; background:none; color:var(--ink); cursor:pointer; }
 .desktop-feed-title > svg { color:var(--secondary); flex:none; }
 .desktop-feed-title[aria-expanded=true] > svg { transform:rotate(180deg); }
-.desktop-filter-status { min-width:0; max-width:14rem; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; color:var(--accent); }
+.desktop-filter-status {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px;
+  min-width:0; color:var(--accent); font-size:12px;
+}
+.desktop-filter-chip:not([hidden]) {
+  display:inline-grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:5px; min-width:0; max-width:100%;
+  height:26px; padding:0 9px 0 7px; border-radius:8px;
+  color:inherit; font:inherit; font-weight:500; line-height:1.25; white-space:nowrap;
+  font-variant-numeric:tabular-nums; cursor:pointer;
+  border:1px solid color-mix(in srgb,currentColor 10%,transparent);
+  background:color-mix(in srgb,currentColor 6%,transparent);
+  transition:background-color 120ms ease,border-color 120ms ease;
+}
+.desktop-filter-chip :is([data-filter-tag],[data-filter-date],[data-filter-order]) {
+  overflow:hidden; text-overflow:ellipsis;
+}
+.desktop-filter-chip [data-filter-tag] { max-width:12rem; }
+.desktop-filter-chip :is(.filter-symbol,.filter-remove) {
+  display:grid; place-items:center; flex:none; width:14px; height:14px;
+}
+.desktop-filter-chip svg { width:14px; height:14px; }
+.desktop-filter-chip .filter-symbol { opacity:.8; font-size:15px; line-height:1; }
+.desktop-filter-chip:is(:hover,:focus-visible) {
+  border-color:color-mix(in srgb,currentColor 20%,transparent);
+  background:color-mix(in srgb,currentColor 12%,transparent);
+}
+.desktop-filter-chip:active { background:color-mix(in srgb,currentColor 18%,transparent); }
+@media (hover:hover) and (pointer:fine) and (not (any-pointer:coarse)) {
+  .desktop-filter-chip:not([hidden]) { grid-template-columns:auto minmax(0,1fr); }
+  .desktop-filter-chip :is(.filter-symbol,.filter-remove) { grid-area:1 / 1; }
+  .desktop-filter-chip .filter-remove { opacity:0; }
+  .desktop-filter-chip:is(:hover,:focus-visible) .filter-symbol { opacity:0; }
+  .desktop-filter-chip:is(:hover,:focus-visible) .filter-remove { opacity:1; }
+}
+@media (any-pointer:coarse) {
+  .desktop-filter-chip:not([hidden]) { height:34px; }
+}
+@container note-column (max-width:640px) {
+  :is(#app,#application).common-desktop-root .feed-heading:has(.desktop-filter-status:not([hidden])) {
+    flex-wrap:wrap; row-gap:5px;
+  }
+  .desktop-note-heading:has(.desktop-filter-status:not([hidden])) { display:contents; }
+  .desktop-filter-status { order:1; flex-basis:100%; }
+}
 .desktop-note-filters {
   position:fixed;
   inset:auto;
@@ -1323,6 +1317,11 @@
 .desktop-note-order { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:8px; color:var(--secondary); font-size:12px; }
 .desktop-note-order select { min-width:0; max-width:75%; padding:6px 8px; color:var(--ink); background:var(--paper); border:1px solid var(--hairline); border-radius:7px; font:inherit; }
 .desktop-note-order-hint { margin:4px 8px 12px; color:var(--secondary); font-size:11px; line-height:1.5; }
+.desktop-reply-setting {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  padding:10px 8px; border-top:1px solid var(--hairline); cursor:pointer;
+}
+.desktop-reply-setting input { width:16px; height:16px; margin:0; accent-color:var(--accent); cursor:pointer; }
 .desktop-note-filters .desktop-date-panel {
   position:static; inset:auto; z-index:auto; width:auto; margin:0;
   display:grid; gap:10px; padding:12px 8px 4px;
@@ -1340,8 +1339,7 @@
 .desktop-note-heading :is(button,input):focus-visible { outline:2px solid var(--desktop-focus); outline-offset:2px; }
 .desktop-note-cache { margin:0 0 8px; color:var(--secondary); font-size:12px; }
 @media (max-width:600px) {
-  .desktop-note-heading { flex:0 1 47%; gap:5px; }
-  .desktop-filter-status { max-width:6rem; font-size:11px; }
+  .desktop-note-heading { flex:none; gap:5px; }
   .desktop-feed-title { min-height:36px; }
   .desktop-note-filters :is(button,input) { min-height:40px; }
 }
@@ -1358,3 +1356,225 @@
   border-radius:1px;
   background:linear-gradient(to right, var(--voice-wave-played) var(--voice-progress, 0%), var(--hairline) var(--voice-progress, 0%));
 }
+
+:is(#app,#application).common-desktop-root .shell[data-unified-mac-chat] > .sidebar {
+  background: color-mix(in srgb, Canvas 94%, CanvasText 6%);
+  color: CanvasText;
+}
+:is(#app,#application).common-desktop-root .shell[data-unified-mac-chat] [data-desktop-navigation] > button,
+:is(#app,#application).common-desktop-root .shell[data-unified-mac-chat] .desktop-more > summary {
+  min-height: 34px;
+  padding-block: 6px;
+}
+
+:is(#app,#application).common-desktop-root .desktop-writing-ai {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  min-width:max-content;
+  padding-inline:9px;
+  border-radius:8px;
+  color:var(--accent);
+  font-size:13px;
+  font-weight:600;
+}
+:is(#app,#application).common-desktop-root :is(.desktop-writing-ai[hidden],.desktop-notes-search[data-search-active] + .desktop-writing-ai) { display:none; }
+@container note-column (max-width:360px) {
+  :is(#app,#application).common-desktop-root .feed-heading { gap:6px; }
+  :root :is(#app,#application).common-desktop-root [data-mac-notes] .feed-heading .wordmark { font-size:19px; }
+  /* Keep the same toolbar height when filtering hides Ask Tormie. */
+  :root :is(#app,#application).common-desktop-root .desktop-notes-tools .desktop-search-field { min-height:40px; }
+  :is(#app,#application).common-desktop-root .desktop-writing-ai {
+    min-width:40px;
+    min-height:40px;
+    padding-inline:0;
+  }
+  :is(#app,#application).common-desktop-root .desktop-writing-ai > span { display:none; }
+}
+:is(#app,#application).common-desktop-root .desktop-writing-ai[aria-expanded="true"] { background:var(--desktop-hover); }
+/* Once the conversation is visible, keep the Notes toggle in place without
+   repeating the Agent's name or implying another prompt will be sent. */
+:is(#app,#application).common-desktop-root .desktop-writing-ai[data-chat-toggle][aria-expanded="true"] {
+  min-width:32px; padding-inline:7px; background:var(--mac-accent-wash,#e6eee8);
+  & > span { display:none; }
+}
+:is(#app,#application).common-desktop-root .desktop-notes-tools > [data-desktop-drafts] { display:contents; }
+:is(#app,#application).common-desktop-root [data-desktop-drafts] .desktop-other-drafts > summary { display:none; }
+
+/* Keep destinations and their visibility controls independent. */
+#workspace-sidebar [data-desktop-navigation] [hidden] { display:none !important }
+/* Navigation is a click first; only a started reorder drag shows grabbing. */
+#workspace-sidebar [data-sidebar-item] {
+ position:relative;
+ user-select:none;
+ -webkit-user-select:none;
+ cursor:pointer;
+}
+#workspace-sidebar [data-sidebar-item]::after {
+ content:"";
+ margin-inline-start:auto;
+ width:10px;
+ height:15px;
+ background:radial-gradient(circle,currentColor 1px,transparent 1.4px) 0 0/5px 5px;
+ opacity:0;
+}
+.shell:not([data-sidebar-state=rail]) #workspace-sidebar [data-sidebar-item]:is(:hover,:focus-visible)::after { opacity:.52 }
+.shell[data-sidebar-state=rail] #workspace-sidebar [data-sidebar-item]::after { display:none }
+#workspace-sidebar [data-moving] {
+ z-index:1; cursor:grabbing; opacity:.9;
+ background:var(--mac-paper,Canvas); box-shadow:0 2px 10px #0002;
+}
+#workspace-sidebar [data-drop]::before {
+ content:""; position:absolute; z-index:2; inset-inline:4px; height:2px; border-radius:2px;
+ background:#408c6c;
+}
+#workspace-sidebar [data-drop=before]::before { top:-2px }
+#workspace-sidebar [data-drop=after]::before { bottom:-2px }
+#workspace-sidebar .note-month { position:relative; border-bottom:0 }
+#workspace-sidebar .month-title strong {
+ cursor:pointer; user-select:none; -webkit-user-select:none;
+}
+#workspace-sidebar .note-month:focus-visible { outline:2px solid var(--desktop-focus); outline-offset:2px }
+#workspace-sidebar [data-desktop-tag-directory]:empty { display:none }
+#sidebar-nav-tags > span::after {
+ content:""; display:inline-block; width:5px; height:5px; margin-inline-start:8px;
+ border:solid currentColor; border-width:0 1.5px 1.5px 0; opacity:.7;
+ vertical-align:middle; transform:translateY(-1px) rotate(-45deg);
+}
+#sidebar-nav-tags[aria-expanded=true] > span::after { transform:translateY(-2px) rotate(45deg) }
+#workspace-sidebar #desktop-more-menu { gap:1px; padding:6px; grid-auto-rows:max-content }
+#desktop-more-menu :is([data-choice],.sidebar-menu-heading) { display:flex; align-items:center; gap:2px }
+#workspace-sidebar #desktop-more-menu [data-more-route] {
+ flex:1; min-width:0; justify-content:start; gap:10px; min-height:32px; padding:5px 8px;
+}
+#desktop-more-menu [data-more-route] svg { color:var(--mac-secondary,var(--secondary)); flex:none }
+#workspace-sidebar #desktop-more-menu [data-pin] {
+ display:flex; align-items:center; justify-content:center; width:34px; min-height:32px;
+ padding:0; border:0; border-radius:6px; background:transparent; color:inherit;
+}
+#workspace-sidebar #desktop-more-menu [data-pin] i {
+ display:grid; place-items:center; width:15px; height:15px; border-radius:4px;
+ box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 30%,transparent);
+}
+#desktop-more-menu [data-pin][aria-checked=false] svg { visibility:hidden }
+#workspace-sidebar #desktop-more-menu [aria-checked=true] i { background:#32745c; color:white; box-shadow:none }
+#workspace-sidebar #desktop-more-menu [data-pin]:hover { background:var(--desktop-hover) }
+#workspace-sidebar #desktop-more-menu .sidebar-menu-heading {
+ justify-content:space-between; padding:0 2px 5px 8px; margin-bottom:3px; border-bottom:1px solid var(--hairline);
+ font-size:12px; font-weight:600; color:var(--mac-secondary,var(--secondary));
+}
+#workspace-sidebar #desktop-more-menu [data-reset-sidebar] {
+ width:auto; font-size:12px; font-weight:500; min-height:27px; padding:4px 7px; color:inherit;
+}
+#desktop-more-menu .sidebar-calendar { border-top:1px solid var(--hairline); margin-top:4px; padding-top:4px }
+#workspace-sidebar #desktop-more-menu [data-pin=calendar] {
+ width:100%; gap:0; padding-inline:8px 9.5px; justify-content:space-between; font-size:13px;
+}
+#workspace-sidebar #desktop-more-menu [data-pin=calendar] span { display:inline; margin-inline-end:auto }
+#workspace-sidebar #desktop-more-menu [data-pin=calendar] > svg { color:var(--mac-secondary,var(--secondary)); margin-inline-end:10px }
+#workspace-sidebar #desktop-more-menu [data-pin] i svg { color:inherit; stroke-width:2.5 }
+#workspace-sidebar #desktop-more-menu [data-pin][aria-checked=true] i svg { color:white }
+#workspace-sidebar #desktop-more-menu [data-choice]:hover { background:var(--desktop-hover); border-radius:6px }
+#workspace-sidebar #desktop-more-menu [data-choice] [data-more-route]:hover { background:transparent }
+
+:is(#app,#application) #workspace-sidebar [data-desktop-navigation] > button.selected {
+ background:color-mix(in srgb,#489474 15%,transparent); color:var(--mac-ink,var(--ink));
+}
+:is(#app,#application) #workspace-sidebar [data-desktop-navigation] > button.selected > svg { color:light-dark(#276749,#8fd6b2) }
+
+/* Web workspace identity and controls share a single row. */
+#application.common-desktop-root .sidebar > .desktop-app-titlebar { justify-content:space-between; padding-inline:11px 2px; height:44px; }
+#application.common-desktop-root .sidebar-wordmark { font:700 23px/1.1 Georgia,"Times New Roman",serif; letter-spacing:-1px; color:#24352d; }
+#application.common-desktop-root [data-sidebar-state=rail] .sidebar > .desktop-app-titlebar { padding:0; justify-content:center; }
+#application.common-desktop-root [data-sidebar-state=rail] .sidebar-wordmark,
+#application.common-desktop-root > .desktop-app-titlebar .sidebar-wordmark { display:none; }
+#application.common-desktop-root .shell > .sidebar {
+  --sidebar:#fafbf9; --secondary:#414942; --hairline:#e6e9e4; --desktop-hover:#eef0ec;
+  --desktop-control-radius:10px; --accent-light:#e8ede6;
+}
+#application.common-desktop-root [data-desktop-navigation] > button,
+#application.common-desktop-root .desktop-more > summary { font-size:14px; min-height:39px; }
+#application.common-desktop-root [data-sidebar-state=rail] .space-link [data-space-id] { padding-inline:0; }
+
+/* Size the action against the space left by filters and the companion pane. */
+.notes-ask-actions {
+  display:flex;
+  flex:none;
+  border-radius:9px;
+  background:var(--mac-accent-wash);
+  color:var(--mac-accent-ink);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 10%,transparent);
+}
+.notes-ask-actions button {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  min-height:28px;
+  padding:0 8px;
+  border:0;
+  border-radius:9px;
+  background:transparent;
+  color:inherit;
+  font:inherit;
+  font-size:12px;
+  font-weight:600;
+  white-space:nowrap;
+  cursor:pointer;
+}
+.notes-ask-actions [data-agent=true] { border-radius:9px 0 0 9px; }
+.notes-ask-actions [data-ask-options] {
+  min-width:26px;
+  padding:0 6px;
+  border-radius:0 9px 9px 0;
+  border-inline-start:1px solid color-mix(in srgb,currentColor 16%,transparent);
+}
+.notes-ask-actions kbd {
+  color:inherit;
+  padding:0 4px;
+  border:1px solid color-mix(in srgb,currentColor 16%,transparent);
+  border-radius:5px;
+  background:color-mix(in srgb,var(--mac-paper) 55%,transparent);
+  font:500 12px/16px system-ui,sans-serif;
+  letter-spacing:.04em;
+}
+.notes-ask-actions button:disabled { opacity:.65; cursor:progress; }
+@container notes-search (max-width:340px) {
+  .notes-ask-actions kbd { display:none; }
+}
+@container notes-search (max-width:282px) {
+  .notes-ask-actions [data-ask-note-search] > svg { display:none; }
+}
+@container notes-search (max-width:246px) {
+  .notes-ask-actions [data-agent=true] > span { display:none; }
+  .notes-ask-actions [data-agent=true] > svg { display:block; }
+}
+@container notes-search (max-width:190px) {
+  :root :is(#app,#application).common-desktop-root .desktop-notes-tools .desktop-search-field:has(.notes-ask-actions:not([hidden])) {
+    gap:1px;
+    padding-inline-start:5px;
+  }
+  :is(#app,#application).common-desktop-root .desktop-search-field:has(.notes-ask-actions:not([hidden])) > svg { display:none; }
+  .notes-ask-actions [data-ask-note-search] > span { display:none; }
+  .notes-ask-actions [data-ask-note-search] > svg { display:block; }
+}
+@media (pointer:coarse) {
+  .notes-ask-actions button { min-width:36px; min-height:36px; }
+  .notes-ask-actions [data-ask-options] { min-width:36px; }
+  .notes-ask-actions kbd { display:none; }
+}
+#notes-ask-options {
+  inset:auto; margin:0; padding:4px; border:1px solid var(--mac-line); border-radius:12px;
+  color:var(--mac-ink); background:var(--mac-paper); box-shadow:0 6px 24px #102d231a;
+  font-size:13px; max-width:calc(100vw - 16px);
+}
+#notes-ask-options button {
+  display:flex; align-items:center; gap:8px; font:inherit; min-height:36px; width:100%; text-align:start;
+  padding:6px 10px; border:0; background:none; color:inherit; border-radius:8px; cursor:pointer;
+}
+#notes-ask-options svg { flex:none; color:var(--mac-accent-ink); }
+#notes-ask-options button:hover { background:var(--mac-hover); }
+
+.desktop-writing-ai[data-discovery] { position:relative; }
+.desktop-writing-ai[data-discovery]::after { content:""; position:absolute; right:1px; top:1px; width:6px; height:6px; border-radius:50%; background:var(--accent,#41775b); }

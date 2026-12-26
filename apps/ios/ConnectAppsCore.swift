@@ -3,17 +3,19 @@ import Foundation
 enum ConnectAppCategory:String,CaseIterable,Identifiable {
  case forYou,all,productivity,development,other
  var id:String{rawValue}
- var label:String{switch self{case .forYou:"For You";case .all:"All";case .productivity:"Productivity";case .development:"Developer tools";case .other:"Other"}}
+ var label:String{localizedLabel(language:.english)}
+ func localizedLabel(language:InterfaceLanguage)->String{switch self{case .forYou:language.text(.iosAppsCatForYou);case .all:language.text(.iosAppsCatAll);case .productivity:language.text(.iosAppsCatProductivity);case .development:language.text(.iosAppsCatDevelopment);case .other:language.text(.iosAppsCatOther)}}
 }
 
 enum ConnectAppGroup:CaseIterable,Identifiable {
  case publicSources,accounts,advanced
  var id:Self{self}
- var label:String {
+ var label:String { localizedLabel(language:.english) }
+ func localizedLabel(language:InterfaceLanguage)->String {
   switch self {
-  case .accounts:"Connect an account"
-  case .publicSources:"Public sources"
-  case .advanced:"Advanced setup"
+  case .accounts:language.text(.iosAppsGroupAccounts)
+  case .publicSources:language.text(.iosAppsGroupPublicSources)
+  case .advanced:language.text(.iosAppsGroupAdvanced)
   }
  }
  init(preset:MCPConnectionPreset){
@@ -46,5 +48,20 @@ enum ConnectAppsCatalog {
  private static func matches(_ query:String,in fields:[String])->Bool {
   let haystack=fields.joined(separator:" ")
   return query.split(whereSeparator:\.isWhitespace).allSatisfy{haystack.range(of:String($0),options:[.caseInsensitive,.diacriticInsensitive]) != nil}
+ }
+}
+
+// Asset names are local constants. Display names cannot identify an MCP provider.
+enum PluginArtwork {
+ static let skills=["decision journal":"journal","enrich note":"enrich","audio to action":"audio",
+                    "transcript polisher":"polish","clarity":"clarity","writer":"writer"]
+ static func file(name:String,preset:String?,skill:Bool)->String? {
+  if skill{return skills[name.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()].map{"skill-"+$0}}
+  guard let preset else{return nil}
+  if preset=="context7-public"{return "context7"}
+  return ["github","linear","notion","gmail","context7","deepwiki"].contains(preset) ? preset:nil
+ }
+ static func seed(_ name:String)->UInt32 {
+  name.trimmingCharacters(in:.whitespacesAndNewlines).lowercased().utf8.reduce(2166136261){($0 ^ UInt32($1)) &* 16777619}
  }
 }

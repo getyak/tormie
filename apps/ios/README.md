@@ -6,6 +6,8 @@ The local command below produces an iOS simulator build. The [tag-driven release
 
 ## Checks and build
 
+Run `npm run --silent eval:ios` for the [storage and delivery reliability gates](../../docs/ios-reliability.md). The guide maps historical failures to executable cases and includes the isolated iPhone runner.
+
 Requires macOS, Xcode and an installed iOS 26 or newer simulator SDK:
 
 ```sh
@@ -45,8 +47,4 @@ The connected views use semantic platform typography, lazy record/message stacks
 
 Records request thirty items per page and read ahead near the final thirty cached rows. Inactive or tag-filtered views do not start unfiltered read-ahead. Failed pages keep loaded originals readable and offer an inline retry; cancellation and superseded requests cannot advance another paging context. The mainline flat-row list, tag scope, original-media queue and native actions remain in place. See [the PR reconciliation](../../docs/native-reading-pr50-2026-11-07.md) for current verification and the excluded historical viewport experiment.
 
-## Optional historical demo
-
-Launch with `-demo` to open the migrated synthetic interaction prototype. It uses the separate `Tormie-Prototype-Demo` local folder and does not contact the service. Its AI and voice are simulations. The connected workspace never seeds an account with these examples or imports the prototype's stored records.
-
-The historical prototype came from `moray-parallel/03-ios/native-v8` on October 30, 2026. The allowlisted sources and SHA-256 checksums remain in `source-provenance.json`. The generated bookshop photograph, its camera-motion video and the fictional English `photobook-notes.txt` are demonstration resources.
+All builds enter LiveWorkspace through TormieReleaseApp.swift. Historical source hashes are recorded in source-provenance.json.

@@ -1,3 +1,5 @@
+import { activeTranslator } from './interface-language.mjs';
+const say = (key, args) => activeTranslator()(key, args);
 // Unsent originals only. Never a credential, history or model-response cache.
 const DATABASE = 'tormie-workspace-drafts-v1';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -13,8 +15,8 @@ export function workspaceIdentity(value) {
   return { origin, userId: userId.toLowerCase(), generation: value?.generation ?? null, workspaceKey: value?.workspaceKey ?? null };
 }
 export const identityKey = identity => identity ? JSON.stringify([identity.origin, identity.userId, identity.generation, identity.workspaceKey]) : '';
-const storageFailure = () => new DraftError('draft_storage', 'Device storage did not confirm this draft. Original files remain in this tab, not saved; download them before leaving.');
-const stale = () => new DraftError('draft_identity', 'The account changed. Reopen this draft in its original account.');
+const storageFailure = () => new DraftError('draft_storage', say('drafts.storageUnconfirmed'));
+const stale = () => new DraftError('draft_identity', say('drafts.accountChanged'));
 const valueOf = request => new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
 
 /** A host adapter must commit original Blob bytes durably before save resolves.
@@ -31,7 +33,7 @@ export class WorkspaceDrafts {
   context(key) {
     const identity = workspaceIdentity(this.getIdentity());
     if (!identity) throw stale();
-    if (typeof key !== 'string' || !key || key.length > 200) throw new DraftError('draft_key', 'This draft needs a valid local name.');
+    if (typeof key !== 'string' || !key || key.length > 200) throw new DraftError('draft_key', say('drafts.invalidName'));
     return { identity, key: JSON.stringify(['tormie-workspace-draft-v1', identity.origin, identity.userId, key, identity.workspaceKey]) };
   }
   check(identity) { if (identityKey(identity) !== identityKey(workspaceIdentity(this.getIdentity()))) throw stale(); }
@@ -75,7 +77,11 @@ export class WorkspaceDrafts {
     const context=this.context(prefix),raw=this.adapter?(this.adapter.keys?await this.adapter.keys():[]):await this.execute('readonly',store=>store.getAllKeys());this.check(context.identity);
     const scope=JSON.parse(context.key);return raw.flatMap(value=>{try{const key=JSON.parse(value);return key.length===5&&key[0]===scope[0]&&key[1]===scope[1]&&key[2]===scope[2]&&key[4]===scope[4]&&typeof key[3]==='string'&&key[3].startsWith(prefix)?[key[3]]:[];}catch{return [];}});
   }
-  prepareRetention(key) { return this.read(key, { retain: true }); }
+  prepareRetention(key) {
+    // The adapter keeps the pinned snapshot. Recording only needs the grant,
+    // not another copy of every attachment in that snapshot.
+    return this.read(key, { retain: true, project: this.adapter?.prepareRetention ? () => null : undefined });
+  }
   async read(key, { retain = false, project, metadataOnly = false } = {}) {
     const context = this.context(key);
     let value;

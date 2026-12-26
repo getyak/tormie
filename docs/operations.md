@@ -6,6 +6,8 @@ Tormie runs a Node service with SQLite WAL and a single write authority. The ser
 
 For an independent development service, install dependencies with `npm ci` and run `TORMIE_LOCAL_SERVICE=1 npm run dev`. The default address is `http://127.0.0.1:4173/`. Copy the keys you need from [.env.example](../.env.example) into an ignored `.env`. Use `TORMIE_PUBLIC_URL` for your deployed service's own HTTPS origin. See the [deployment templates](../ops/production/README.md) for Linux setup.
 
+Outbound MCP connections use two budgets. `TORMIE_CONNECTION_TIMEOUT_MS` (default 10,000) bounds address verification, connect, initialization and tool discovery. `TORMIE_CONNECTION_CALL_TIMEOUT_MS` (default 30,000, at most 120,000 and never below the setup budget) bounds one approved tool call from the moment it is dispatched, so a slow remote tool is not cut off by the handshake it already used.
+
 When neither local service mode nor a public service origin is configured, `npm run dev` opens the shared HTTPS workspace. The browser uses that service's own cookies and OAuth callbacks. To choose another service, set `TORMIE_SHARED_SERVICE_URL` to its HTTPS origin. Local and remote accounts and data remain separate.
 
 ## OAuth configuration and identity linking

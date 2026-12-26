@@ -1,2 +1,29 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tormie note</title><link rel="stylesheet" href="/record-window.css"></head><body><header class="record-window-tools"><button id="share">Share</button><button id="edit">Edit</button><button id="inspect">Original and versions</button><button id="float" aria-pressed="false">Keep on top</button><button id="close">Close</button></header><main><p id="provenance"></p><article id="original" aria-label="Original note"></article><section id="original-files" aria-label="Original files"></section><p id="notice" role="status">Opening this saved version…</p></main><script type="module" src="/record-window.mjs"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Tormie note</title>
+  <link rel="stylesheet" href="/desktop-application-base.css">
+  <link rel="stylesheet" href="/writing-editor.css">
+  <link rel="stylesheet" href="/desktop-surface.css">
+  <link rel="stylesheet" href="/record-window.css">
+</head>
+<body>
+  <header class="record-window-tools">
+    <button id="share">Share</button>
+    <button id="edit">Edit</button>
+    <button id="inspect">Original and versions</button>
+    <button id="float" aria-pressed="false">Keep on top</button>
+    <button id="close">Close</button>
+  </header>
+  <main id="app" class="note-sheet desktop-surface common-desktop-root">
+    <p id="provenance" hidden></p>
+    <p id="source-kind"></p>
+    <div id="card"></div>
+    <section id="original-files" aria-label="Original files"></section>
+    <p id="notice" role="status">Opening…</p>
+  </main>
+  <script type="module" src="/record-window.mjs"></script>
+</body>
+</html>

@@ -62,10 +62,7 @@ test('filtered Notes analysis in Main keeps previous searches and Memory outside
   const answer='The matching note says '+record.text+' [Source](#tormie-source/'+record.id+'/1/original_text).';
   app.runs.fetch=async(_url,{body})=>{
    const input=JSON.parse(body);bodies.push(input);
-   const choice=bodies.length===1?['search_tools',{query:'tormie notes list read and conversation history'}]:
-    bodies.length===2?['tormie_notes_list',{}]:bodies.length===3?['tormie_notes_read',{record_id:record.id,version:1}]:null;
-   const message=choice?{content:null,tool_calls:[{id:randomUUID(),type:'function',function:{name:choice[0],arguments:JSON.stringify(choice[1])}}]}:{content:answer};
-   return Response.json({choices:[{message,finish_reason:choice?'tool_calls':'stop'}]});
+   return Response.json({choices:[{message:{content:answer},finish_reason:'stop'}]});
   };
   const sent=await send(label,tag);
   assert.equal(sent.status,201,JSON.stringify(sent.body));
@@ -77,16 +74,18 @@ test('filtered Notes analysis in Main keeps previous searches and Memory outside
    await new Promise(resolve=>setTimeout(resolve,20));
   }
   assert.equal(run.status,'complete',JSON.stringify(run.error));
-  assert.equal(bodies.length,4);
+  assert.equal(bodies.length,1);
   assert.deepEqual(JSON.parse(app.runs.owned(owner,id).input).note_research_scope,scope(tag));
   for(const input of bodies){
    assert.equal(input.messages.some(message=>message.role==='user'&&message.content===label),true);
    assert.equal(JSON.stringify(input).includes(excluded.text),false);
    assert.equal(JSON.stringify(input).includes('SYNTHETIC OUTSIDE MEMORY'),false);
-   assert.ok(input.tools.every(tool=>tool.function.name!==historyTool));
+   const discovery=input.tools.find(t=>t.function.name==='search_tools');
+   const groups=discovery.function.parameters.properties.namespace.enum;
+   for(const name of ['memory','notes','conversations','workspace'])assert.ok(groups.includes(name),name);
+   assert.ok(JSON.stringify(input.messages).includes(record.text));
   }
-  const listed=run.tool_requests.find(tool=>tool.tool==='tormie_notes_list');
-  assert.deepEqual(listed.result.items.map(item=>item.ref.record_id),[record.id]);
+  assert.deepEqual(run.analysis_coverage,{matched_records:1,inspected_records:1,batches:1,complete:true});
   assert.equal(run.grounding.state,'verified_sources');
   const message=app.store.listMessages(owner,{conversation_id:main.id}).messages.find(item=>item.id===run.message_id);
   assert.deepEqual(message.sources.map(source=>source.record_id),[record.id]);
@@ -128,10 +127,12 @@ test('filtered Notes analysis in Main keeps previous searches and Memory outside
  assert.ok(prompts[2].messages.some(message=>message.role==='user'&&message.content==='SYNTHETIC FIRST RESEARCH TURN'));
  assert.ok(prompts[2].messages.some(message=>message.role==='user'&&message.content==='SYNTHETIC RESEARCH FOLLOWUP'));
  for(const prompt of prompts){
-  assert.ok(prompt.tools.every(tool=>![historyTool,'tormie_collection_save','web_search','tormie_create_note'].includes(tool.function.name)));
+  assert.ok(prompt.tools.every(tool=>!['tormie_collection_save','web_search','tormie_create_note'].includes(tool.function.name)));
   assert.equal(JSON.stringify(prompt).includes('SYNTHETIC OUTSIDE MEMORY'),false);
   assert.equal(JSON.stringify(prompt).includes('SYNTHETIC QUESTION FIRST'),false);
  }
+ assert.ok(!prompts[0].tools.some(t=>t.function.name===historyTool));
+ assert.ok(prompts[1].tools.some(t=>t.function.name===historyTool));
  assert.ok(prompts[1].tools.some(tool=>tool.function.name==='tormie_notes_read'));
  assert.deepEqual(app.store.listMessages(owner,{conversation_id:topic.id}).messages.filter(item=>item.role==='user').map(item=>item.text),
   ['SYNTHETIC FIRST RESEARCH TURN','SYNTHETIC RESEARCH FOLLOWUP']);
@@ -194,12 +195,12 @@ test('bilingual Chat discovery selects the intended eligible tool without dispat
   assert.equal(result.discovery_only,true);
   assert.deepEqual(completed.tool_requests,[]);
  }
- await discover('读取对话',null);
+ await discover('读取对话',read);
  app.conversationTools.save(owner,'tormie',{enabled:true,expected_generation:0,tools:[read,search]},'discovery-grant');
  for(const [query,expected] of [
   ['取消任务','tormie_agent_task_cancel'],['委派给智能体','tormie_agent_delegate'],
   ['查看任务状态','tormie_agent_task_status'],['查询取消任务的状态','tormie_agent_task_status'],
-  ['在线的智能体有哪些','tormie_agents_list'],['读取对话',read],['查找昨天的对话',search],
+  ['在线的智能体有哪些','tormie_agents_list'],['智能体列表','tormie_agents_list'],['读取对话',read],['查找昨天的对话',search],['回顾之前的会话',read],
   ['delegate','tormie_agent_delegate'],['cancel task','tormie_agent_task_cancel'],
   ['get task status','tormie_agent_task_status'],['search conversation',search],[read,read],
   ['取消通知',null],['任务',null],['对话',null],['a',null],['status',null],['How is the weather?',null],

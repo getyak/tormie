@@ -14,12 +14,19 @@ import { runKnowledgeCli } from '../fixtures/cli-before-rust/knowledge.mjs';
 import { RunTools } from '../../server/run-tools.mjs';
 import { LIBRARY_CONNECTION_ID } from '../../packages/knowledge/library-tools.mjs';
 import { randomUUID } from 'node:crypto';
+import { libraryAgentFetch, organizerResponse, quietHarbour as example } from '../fixtures/library-agent.mjs';
 
-const example = 'Tonight I watched The Quiet Harbour.';
+const reflection = '但世界似乎需要更多独立作品。';
 
-async function fixture(t) {
+async function fixture(t, { provider = libraryAgentFetch } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-library-http-'));
-  const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: 'none' }), startBackgroundWork: false });
+  const app = createApplication({
+    config: configuration({
+      TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: provider ? 'deepseek' : 'none',
+      ...(provider ? { DEEPSEEK_API_KEY: 'synthetic-key', DEEPSEEK_BASE_URL: 'https://model.example.invalid' } : {})
+    }),
+    ...(provider ? { fetchImpl: provider } : {}), startBackgroundWork: false
+  });
   const listener = createServer(app.handle);
   await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
@@ -37,6 +44,59 @@ async function fixture(t) {
   return { app, account, friend, connect };
 }
 
+async function enableOrganization(owner) {
+  const { disclosure } = await owner.request('/privacy');
+  await owner.request('/privacy', { method:'PUT', body:{
+    ai_processing:true, voice_transcription:false, disclosure_version:disclosure.version
+  } });
+  const { organization } = await owner.request('/library/settings');
+  await owner.request('/library/settings', { method:'PATCH', body:{
+    enabled:true, disclosure_version:organization.disclosure_version
+  } });
+}
+
+test('Library classification follows the Agent result after account enrollment', async t => {
+  const processed = [];
+  const provider = async (url, options) => {
+    assert.equal(url, 'https://model.example.invalid/chat/completions');
+    const input = JSON.parse(options.body);
+    const { text } = JSON.parse(input.messages.at(-1).content);
+    processed.push(text);
+    const entries = text === example ? [{
+      type: 'film.watch', primary: { type: 'film', name: 'The Quiet Harbour' },
+      evidence_kind: 'direct_experience', summary: example, quote: example,
+      fields: { title: 'The Quiet Harbour' }, date: 'Tonight'
+    }] : [];
+    return organizerResponse({entries});
+  };
+  const { app, account, connect } = await fixture(t, { provider });
+  const owner = connect(account);
+  const send = (path, body, key, method = 'POST') => owner.request(path, { method, body, key });
+  const original = await send('/library/captures', { text: reflection }, 'before-enrollment');
+  assert.equal(original.record.text, reflection);
+  assert.equal(original.organization.status, 'not_requested');
+  assert.equal(await app.library.processNext(), false);
+  assert.deepEqual(processed, []);
+
+  const settings = await owner.request('/library/settings');
+  assert.equal(settings.enabled, false);
+  await enableOrganization(owner);
+  const note = await send('/library/captures', { text: reflection }, 'after-enrollment');
+  const film = await send('/library/captures', { text: example }, 'film');
+  assert.equal(note.organization.status, 'queued');
+  assert.equal(film.organization.status, 'queued');
+  assert.deepEqual(processed, []);
+  await app.library.processNext();
+  await app.library.processNext();
+  assert.deepEqual(new Set(processed), new Set([reflection, example]));
+  const result = await owner.request('/library/records/' + note.record.id + '/organization');
+  assert.equal(result.organization.status, 'ready');
+  assert.deepEqual(result.organization.entries, []);
+  const organized = await owner.request('/library/records/' + film.record.id + '/organization');
+  assert.equal(organized.organization.entries[0].source.quote, example);
+  assert.equal(organized.organization.entries[0].source.version, 1);
+});
+
 test('shared Library is an explicit workspace capability with separate write grants', async t => {
   const { account, friend, connect } = await fixture(t);
   const owner = connect(account);
@@ -46,6 +106,11 @@ test('shared Library is an explicit workspace capability with separate write gra
   assert.equal((await owner.config()).capabilities.shared_library, true);
   await assert.rejects(old.request('/library/search', { method: 'POST', body: {} }), { code: 'scope_denied' });
   await assert.rejects(read.request('/library/captures', { method: 'POST', body: { text: example }, key: 'denied' }), { code: 'scope_denied' });
+  await enableOrganization(owner);
+  const writer = connect(account, ['records:write', 'library:write']);
+  const writeOnly = await writer.request('/library/captures', {method:'POST', body:{text:example}, key:'write-only'});
+  assert.equal(writeOnly.organization.status, 'not_requested');
+  assert.equal(writeOnly.record.text,example);
   const captured = await owner.request('/library/captures', { method: 'POST', body: { text: example }, key: 'first' });
   assert.equal(captured.record.text, example);
   assert.equal(captured.organization.status, 'queued');
@@ -84,6 +149,7 @@ test('confirming an exclusion fences Library and legacy note tools while preserv
   const owner = connect(account);
   const otherAgent = connect(account, ['library:read','library:write','records:read']);
   const oldAgent = connect(account, ['records:read','records:write','messages:read','space:read']);
+  await enableOrganization(owner);
   const capture = await owner.request('/library/captures', { method:'POST', body:{ text:'今晚和小林看了《夜王》，散场后他说更喜欢开心果冰淇淋。' }, key:'movie' });
   await app.library.processNext();
   const original = capture.record;
@@ -133,7 +199,8 @@ test('built-in Library discovery observes one account setting and Conversation o
   const runtime = new RunTools(app.runs,row,input);
   assert.equal(matches(runtime,'tormie_library_recall'),false);
   const settings = await owner.request('/library/settings',{method:'PATCH',body:{agent_read_enabled:true}});
-  assert.deepEqual(settings,{enabled:true,agent_read_enabled:true});
+  assert.equal(settings.enabled,false);
+  assert.equal(settings.agent_read_enabled,true);
   assert.ok(matches(runtime,'tormie_library_recall'));
   const chatOnly = new RunTools(app.runs,row,{capability_manifest:{mode:'none',skills:[]}});
   assert.equal(matches(chatOnly,'tormie_library_recall'),false);
@@ -143,10 +210,11 @@ test('Library history is shared across eligible Agents and stops replaying throu
   const { app, account, connect } = await fixture(t);
   const owner = connect(account);
   const user = account.id;
+  await enableOrganization(owner);
   await owner.request('/library/settings',{method:'PATCH',body:{agent_read_enabled:true}});
   await owner.request('/library/captures',{method:'POST',body:{text:example},key:'history-capture'});
   await app.library.processNext();
-  const result = app.library.recall(user,{question:'What films have I watched?'},{includeOriginals:false});
+  const result = app.library.recall(user,{question:'What films have I watched?',entry_types:['film.watch']},{includeOriginals:false});
   assert.ok(result.evidence.length);
   const evidence = app.runs.conversationTools.evidence;
   const save = (text, input) => {
@@ -205,4 +273,20 @@ test('legacy Agent attachment reads and reattachment respect excluded notes', as
   await assert.rejects(agent.request('/assets/'+asset),{status:404});
   await owner.createNote({text:'Independently shared.',assets:[asset]},'attachment-independent');
   assert.equal((await agent.request('/assets')).assets[0].id,asset);
+});
+
+test('a failing Library tool returns a readable tool error instead of a protocol error', async t => {
+  const { account, connect } = await fixture(t);
+  const transport = connect(account, ['records:read', 'library:read']);
+  const server = await createTormieMcp({ client: transport, requestedScopes: ['records:read', 'library:read'] });
+  const client = new Client({ name: 'synthetic-library-error', version: '1' });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  await client.connect(clientSide);
+  t.after(async () => { await client.close(); await server.close(); });
+  // A strict client rejects an error envelope that claims the declared output shape.
+  const missing = await client.callTool({ name: 'tormie_library_read', arguments: { target: 'entity', id: randomUUID() } });
+  assert.equal(missing.isError, true);
+  assert.equal(missing.structuredContent, undefined);
+  assert.equal(JSON.parse(missing.content[0].text).error.code, 'not_found');
 });

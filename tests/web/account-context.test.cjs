@@ -122,6 +122,7 @@ test('a real cookie replacement cannot send a stale tab’s queued original into
   const f = await fixture(t);
   // Establish the old tab's editor before replacing its cookie; pending startup
   // requests may correctly reject a changed account and close an unready view.
+  await f.page.locator('[data-capture-rest]').click();
   await f.page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();
   assert.equal(f.calls.find(call => call.path.startsWith('/api/v1/records?')).owner, f.a.id);
   // Hold a background tab's existing presentation until its deliberate save.
@@ -135,7 +136,6 @@ test('a real cookie replacement cannot send a stale tab’s queued original into
   await second.getByText('Synthetic account A original.', { exact: true }).waitFor();
   await f.cookieLogin(f.b); await second.reload();
   await second.getByText('Synthetic account B original.', { exact: true }).waitFor();
-  await f.page.locator('#captureForm .capture-more-tools summary').click();
   await f.page.getByRole('button',{name:'Markdown source',exact:true}).click();await f.page.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('Synthetic A-only queued original.');await f.page.locator('[data-capture-save]').click();
   await f.page.locator('#authForm').waitFor();
   assert.equal(f.app.store.listRecords(f.b.id, {}).total, 1);

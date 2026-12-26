@@ -1,0 +1,10 @@
+{
+  "project": "Field Notes",
+  "skills": [
+    {
+      "name": "Interview follow-up",
+      "description": "Turn unresolved interview questions into a short follow-up list.",
+      "instructions": "Use only the supplied transcript. Quote the line behind each unresolved question and suggest one neutral follow-up. Omit questions answered later. Do not contact anyone."
+    }
+  ]
+}

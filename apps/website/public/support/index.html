@@ -11,13 +11,37 @@
     <title>Support — Tormie</title>
   </head>
   <body>
-    <header><a href="/">← Tormie</a><nav aria-label="Related pages"><a href="/app-privacy/">App privacy</a><a href="/privacy/">Website privacy</a></nav></header>
+    <header><a href="/">← Tormie</a><nav aria-label="Related pages"><a href="/docs/">Docs</a><a href="/app-privacy/">App privacy</a><a href="/privacy/">Website privacy</a></nav></header>
     <main>
       <p class="eyebrow">TORMIE · SUPPORT</p>
       <h1>A little help<br />getting back.</h1>
       <p class="lead">For questions, problems or privacy requests, contact Tormie’s developer, Xinwei Xiong.</p>
       <p class="contact"><a href="mailto:3293172751nss@gmail.com">3293172751nss@gmail.com</a></p>
       <p>Include your app version, device and operating-system version, what you tried, and the error you saw. A screenshot with private content covered can help. Never send your password, access tokens or a full personal archive.</p>
+
+      <section aria-labelledby="getting-started">
+        <h2 id="getting-started">Getting started with a personal server</h2>
+        <p>Use a Mac with Node.js 22.22, npm and OpenSSL. Keep it awake on the same private Wi-Fi as your phone. You’ll need an iPhone build with <strong>Use a self-hosted server</strong> on the sign-in screen.</p>
+        <p><a href="/download/#self-hosting">Download the v1 server and checksum</a> · <a href="/support/tormie-personal-v1.txt">Get the AI setup prompt</a></p>
+        <details><summary>Install from the downloaded files</summary>
+          <p>Open Terminal in the download folder. Verify the checksum before extracting. Use a new empty folder for the server.</p>
+          <pre style="overflow:auto"><code>shasum -a 256 -c tormie-personal-v1.tar.gz.sha256
+mkdir tormie-personal &amp;&amp; cd tormie-personal
+tar -xzf ../tormie-personal-v1.tar.gz
+npm ci
+npm run build:chat
+node scripts/self-host.mjs init
+node scripts/self-host.mjs start</code></pre>
+          <p><strong>AI replies are optional.</strong> Enter your own <a href="https://platform.deepseek.com/api_keys">DeepSeek</a> or <a href="https://openrouter.ai/settings/keys">OpenRouter</a> API key in the secure Mac window or choose <strong>Not now</strong>. Tormie stores it in your Mac keychain. Never paste it into chat. You can set it up later with <code>node scripts/self-host.mjs ai</code>.</p>
+          <p>Keep the server running. In a second Terminal window in the same extracted folder, run the following commands.</p>
+          <pre style="overflow:auto"><code>node scripts/self-host.mjs status
+node scripts/self-host.mjs pair</code></pre>
+          <p>Press Control-C to stop the server. Run the start command to bring it back. The included <code>docs/personal-server.md</code> covers backups, recovery and existing HTTPS installations.</p>
+        </details>
+        <p><strong>On iPhone</strong> choose <strong>Use a self-hosted server</strong> and scan the QR on the Mac. You can also choose a saved image or paste it. To type the code, copy the server name on the Mac, paste it into the first field and enter the six digits. The copied name includes the Mac’s certificate fingerprint for first use.</p>
+        <p>In Chat, choose <strong>Set up AI replies → Check connection</strong> or <strong>Review AI permissions</strong>. Your provider may charge for replies. Review what it receives before you turn on processing. You can keep taking notes without a key.</p>
+        <p>Each code is private, works once and expires in two minutes. Run the pair command again for a fresh code. Check Local Network access if your phone cannot reach your Mac. Never send a login code or QR image to support or an AI assistant.</p>
+      </section>
 
       <section aria-labelledby="sign-in">
         <h2 id="sign-in">Sign-in and the right account</h2>

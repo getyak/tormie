@@ -5,7 +5,7 @@ import {mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import test from 'node:test';
-import {verifyPublicCliArchive} from '../../scripts/verify-public-cli-archive.mjs';
+import {verifyPublicCliArchive, verifyPublicCliCandidateRun} from '../../scripts/verify-public-cli-archive.mjs';
 
 const manifest = JSON.parse(readFileSync(new URL('../../packages/public-cli/package.json', import.meta.url)));
 const rootLicense = readFileSync(new URL('../../LICENSE', import.meta.url));
@@ -79,5 +79,23 @@ test('the archive must carry executable, platform-matching regular native files'
     [{mode: 0o644}, /not executable/], [{platform: 'linux-x64'}, /invalid executable header/]]) {
     const candidate = archive(t, files, manifest, {'linux-arm64': replacement});
     await assert.rejects(verifyPublicCliArchive(candidate.tarball, manifest, candidate.sha256), expected);
+  }
+});
+
+test('a prepared release trusts only a successful CLI candidate run from the exact main revision', () => {
+  const repository = 'getyak/tormie', sha = 'a'.repeat(40), runId = '7123', workflowId = '4012';
+  const expected = {repository, sha, runId, workflowId};
+  const run = {
+    id: 7123, workflow_id: 4012, path: '.github/workflows/cli-candidate.yml',
+    head_branch: 'main', head_sha: sha, event: 'workflow_dispatch', status: 'completed', conclusion: 'success',
+    repository: {full_name: repository}, head_repository: {full_name: repository},
+  };
+  assert.doesNotThrow(() => verifyPublicCliCandidateRun(run, expected));
+  for (const changes of [
+    {id: 7124}, {workflow_id: 4013}, {path: '.github/workflows/check.yml'}, {head_branch: 'draft'},
+    {head_sha: 'b'.repeat(40)}, {event: 'pull_request'}, {status: 'in_progress'}, {conclusion: 'failure'},
+    {repository: {full_name: 'elsewhere/tormie'}}, {head_repository: {full_name: 'elsewhere/tormie'}},
+  ]) {
+    assert.throws(() => verifyPublicCliCandidateRun({...run, ...changes}, expected), /CLI candidate run/);
   }
 });

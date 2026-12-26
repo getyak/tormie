@@ -1,6 +1,6 @@
 # Tormie Web workspace
 
-The default entry opens the account workspace. The preserved browser-local prototype is available only at `/?demo=1`; it never supplies records to a real account.
+The only entry opens the account workspace. Older local browser stores are left untouched.
 
 From the repository root:
 
@@ -14,7 +14,7 @@ The account workspace requires the Tormie API service at the same origin. See th
 
 ## Account workspace
 
-`boot.js` chooses the deliberate demo entry or loads `workspace.mjs`. The existing workspace, scoped React conversation and `api.mjs` share the API with native and agent clients. Browser authentication uses HTTP-only server cookies; browser code never stores service keys, permanent tokens or account content in localStorage. Explicitly saved, unsynced obligations use the separate IndexedDB outbox below.
+`boot.js` loads `workspace.mjs`. The existing workspace, scoped React conversation and `api.mjs` share the API with native and agent clients. Browser authentication uses HTTP-only server cookies; browser code never stores service keys, permanent tokens or account content in localStorage. Explicitly saved, unsynced obligations use the separate IndexedDB outbox below.
 
 Current Web sign-in and browser session responses carry the workspace capabilities and voice availability. The shared desktop can open Notes and Chat from that verified contract while public sign-in discovery completes. Returning users of older services retain the compatibility workspace, and the shared desktop continues to recover their existing device outbox.
 
@@ -74,15 +74,9 @@ Screenshots and temporary downloads go to ignored `.local/web-tests/`. Binary du
 
 The polish suites (`layout-polish`, `records-polish`, `composer-polish`, `polish-integration`, and `surface-proof`) additionally cover view/draft/scroll retention, local-date grouping, compact complete references, source retries, AI-unavailable controls, capture feedback visibility, long transcripts, attachments, and short-height action/focus reachability. Route-backed synthetic fixtures block service workers so intercepted API calls remain synthetic after reload; actual worker and offline recovery tests continue to use the real local application. The fake microphone check is Chromium-only. See the [surface audit](../../docs/research/2026-10-30-workspace-surface-audit.md) for the full inventory.
 
-## Preserved synthetic demo
+## Motion
 
-The earlier local prototype migrated from `moray-parallel/01-web/v3` is served at `/?demo=1`. Its initial records, attachments, conversation and interpretations are synthetic. Its AI, voice, upload, sync and device continuation are simulations. Demo voice never accesses a microphone. These boundaries are displayed in the demo.
-
-Demo state uses `tormie-web-v1` in localStorage, `tormie-web-v1-files` in IndexedDB and a scope-specific `tormie-web-v1:` cache prefix. It does not read previous namespaces. Its service worker caches only the prototype shell and never caches account API responses. Clearing site data removes local demo records and files. Text export contains text and metadata; original files must be downloaded separately.
-
-The sample entry uses one persistent sample/simulated-AI identity, with active simulations identified near their controls. Fixture transfer progress is session-only; reopening preserves original text, versions, Memory, files and nonfixture states while removing stale synthetic transfer flags. Local text/Memory saves and Undo roll back their in-memory changes when persistence fails. A failed text save keeps the editor and offers one visible retry action.
-
-`workspace-motion.mjs` is a presentation-only shared layer loaded before either entry. Explicit surface changes use finite source-anchored motion; dialogs and panel exits can be interrupted without allowing an old completion to close a newer view. Reduced-motion settles immediately and retains the intended action. Resize/drag/first mount do not animate. Floating materials support hierarchy while original reading surfaces stay flat. App character motion is finite and follows runtime state; the separate gallery's loop is explicitly user controlled.
+`workspace-motion.mjs` handles presentation. Explicit surface changes use finite source-anchored motion; dialogs and panel exits can be interrupted without allowing an old completion to close a newer view. Reduced-motion settles immediately and retains the intended action. Resize/drag/first mount do not animate. Floating materials support hierarchy while original reading surfaces stay flat. App character motion is finite and follows runtime state; the separate gallery's loop is explicitly user controlled.
 
 The [five-flow review](../../docs/research/2026-10-30-perceived-quality-review.md) records independent scores and corrected failures for login, sample entry, timeline, capture and Memory. These scores cover the tested local Web scope and do not establish real provider, native or physical-device acceptance.
 

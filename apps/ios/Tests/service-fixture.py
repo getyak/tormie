@@ -14,6 +14,12 @@ RECORD = {"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "user_id": USER, "text":
 PHOTO_RECORD = dict(RECORD, id="aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
                     assets=[{"id": "aaaaaaa2-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "mime_type": "image/png"}])
 MESSAGE = {"id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "conversation_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "role": "assistant", "text": "Synthetic reply.", "sources": [{"record_id": RECORD["id"], "version": 2, "quote": RECORD["text"]}], "created_at": "2026-10-30T01:03:03Z", "status": "complete"}
+PLACE = {"id": "synthetic-area", "label": "Test district", "detail": "Test city", "aliases": [],
+         "latitude": 2.0, "longitude": 102.0, "precision": "area", "category": "area"}
+PLACE_NOTE = {"id": RECORD["id"], "title": RECORD["text"].strip(), "kind": RECORD["kind"],
+              "captured_at": RECORD["captured_at"]}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -64,7 +70,7 @@ class Handler(BaseHTTPRequestHandler):
         self.protocol_version = "HTTP/1.0"
         self.close_connection = True
         if path == "/api/v1/config":
-            return self.reply(200, {"auth": {"mode": "server", "providers": {"email": True, "google": False, "apple": False}}, "capabilities": {"ai": False, "voice": False, "sync": True}})
+            return self.reply(200, {"auth": {"mode": "server", "providers": {"email": True, "google": False, "apple": False}}, "capabilities": {"ai": False, "voice": False, "sync": True, "note_places": True}})
         if path == "/api/v1/sync" and self.headers.get("Authorization") == "Bearer synthetic-ordering":
             a = dict(RECORD, id="synthetic-deleted", text="Synthetic removed original.", version=1)
             b = dict(RECORD, id="synthetic-recreated", text="Synthetic later original.", version=2)
@@ -86,9 +92,26 @@ class Handler(BaseHTTPRequestHandler):
                 changes.append({"seq": seq, "entity": "record", "id": record["id"], "operation": "upsert", "data": record})
             return self.reply(200, {"changes": changes, "cursor": str(end), "has_more": end < 4516})
         if self.headers.get("Authorization") == "Bearer synthetic-read-wobble":
+            if not hasattr(self.server, "read_counts"):
+                self.server.read_counts = {}
+            counts = self.server.read_counts
+            if path == "/api/v1/read-counts":
+                return self.reply(200, counts)
+            counts[path] = counts.get(path, 0) + 1
             if path == "/api/v1/auth/session":
                 return self.reply(200, {"user": {"id": USER, "email": "synthetic@example.test", "providers": ["email"]}})
             if path == "/api/v1/records":
+                query = parse_qs(parsed.query).get("q", [""])[0]
+                if query == "pull-failure":
+                    return self.reply(503, {"error": {"code": "unavailable", "message": "Synthetic note outage."}})
+                if query == "pull-reply":
+                    summary = {"record_id": RECORD["id"], "count": 2, "latest_message_id": MESSAGE["id"]}
+                    return self.reply(200, {"records": [RECORD], "total": 3, "reply_summaries": [summary]})
+                if query in ("pull-stale", "pull-new"):
+                    if query == "pull-stale":
+                        time.sleep(0.15)
+                    note = dict(RECORD, id="eeeeeeee-aaaa-4aaa-8aaa-aaaaaaaaaaaa", text=query)
+                    return self.reply(200, {"records": [note], "total": 3, "next_cursor": None})
                 return self.reply(200, {"records": [RECORD], "total": 1, "next_cursor": None})
             if path == "/api/v1/messages":
                 if not getattr(self.server, "read_wobble_started", False):
@@ -104,6 +127,25 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, {"error": {"code": "not_found", "message": "Fixture route unavailable."}})
         if self.headers.get("Authorization") != "Bearer synthetic-session":
             return self.reply(401, {"error": {"code": "unauthorized", "message": "Sign in."}})
+        if path in ["/api/v1/places", "/api/v1/places/search"]:
+            if self.headers.get("X-Tormie-User-ID") != USER:
+                return self.reply(409, {"error": {"code": "user_context_required", "message": "Account proof required."}})
+            query = parse_qs(parsed.query)
+            if path == "/api/v1/places":
+                if query and query != {"record_id": [RECORD["id"]]}:
+                    return self.reply(422, {"error": {"code": "invalid", "message": "Unexpected Places scope."}})
+                return self.reply(200, {"places": [dict(PLACE, notes=[dict(PLACE_NOTE, role="captured")])],
+                                        "unlocated": [dict(PLACE_NOTE, id=PHOTO_RECORD["id"])] if not query else []})
+            if query == {"record_id": [RECORD["id"]]}:
+                return self.reply(200, {"places": [dict(PLACE, selection_token="synthetic-selection")],
+                                        "discovery_available": True})
+            if query == {"q": ["Test alias"], "saved": ["1"]}:
+                return self.reply(200, {"places": [dict(PLACE, selection_token="synthetic-selection")],
+                                        "discovery_available": True})
+            if query == {"q": ["Test + 市 & Park"], "discover": ["1"]}:
+                return self.reply(200, {"places": [dict(PLACE, precision="place", selection_token="synthetic-selection")],
+                                        "discovery_available": True, "discovery_unavailable": True})
+            return self.reply(422, {"error": {"code": "invalid", "message": "Unexpected place search."}})
         if path == "/api/v1/preview-guard-status":
             return self.reply(200, {"closed": getattr(self.server, "preview_guard_closed", False)})
         if path == "/api/v1/assets/preview-guard/preview":
@@ -235,17 +277,44 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/v1/sync":
             return self.reply(200, {"changes": [{"seq": 1, "entity": "record", "id": RECORD["id"], "operation": "upsert", "data": RECORD}], "cursor": "1", "has_more": False})
         return self.reply(404, {"error": {"code": "not_found", "message": "Not found."}})
+    def do_PUT(self):
+        if self.path != f"/api/v1/records/{RECORD['id']}/places":
+            return self.reply(404, {"error": {"code": "not_found", "message": "Fixture route unavailable."}})
+        if self.headers.get("Authorization") != "Bearer synthetic-session" or self.headers.get("X-Tormie-User-ID") != USER:
+            return self.reply(401, {"error": {"code": "unauthorized", "message": "Account proof required."}})
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+        if body == {"role": "mentioned", "selection_token": "synthetic-selection"}:
+            return self.reply(200, {"places": [dict(PLACE, notes=[dict(PLACE_NOTE, role="mentioned")])], "unlocated": []})
+        if body == {"role": "mentioned", "selection_token": None}:
+            return self.reply(200, {"places": [], "unlocated": [PLACE_NOTE]})
+        return self.reply(422, {"error": {"code": "invalid", "message": "Unexpected place selection."}})
+
     def do_PATCH(self):
         value = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
         record = PHOTO_RECORD if urlsplit(self.path).path == "/api/v1/records/" + PHOTO_RECORD["id"] else RECORD
-        if value.get("expected_version") != record["version"]:
+        version = record["version"] + int("append_asset_ids" in value)
+        if value.get("expected_version") != version:
             return self.reply(409, {"error": {"code": "version_conflict", "message": "This record changed. Your draft is unchanged."}})
-        return self.reply(200, {"record": dict(record, text=value["text"], version=record["version"]+1)})
+        if "append_asset_ids" in value:
+            asset = getattr(self.server, "synthetic_edit_asset", None)
+            expected_key = "33333333-3333-4333-8333-333333333333"
+            if (record is not PHOTO_RECORD or not asset or value["append_asset_ids"] != [asset["id"]]
+                    or self.headers.get("Idempotency-Key", "").lower() != expected_key):
+                return self.reply(422, {"error": {"message": "Incorrect revision attachment or retry identity."}})
+            record = dict(record, assets=[*record["assets"], asset])
+        return self.reply(200, {"record": dict(record, text=value["text"], version=version+1)})
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         path = urlsplit(self.path).path
         if self.headers.get("Authorization") == "Bearer synthetic-photo-staging":
             return self.photo_note(path, body)
+        if path == "/api/v1/assets" and self.headers.get("X-Filename") == "synthetic-edit-attachment.png":
+            digest = hashlib.sha256(body).hexdigest()
+            if digest != self.headers.get("X-Content-SHA256") or not self.headers.get("Idempotency-Key"):
+                return self.reply(422, {"error": {"message": "Incorrect original checksum or upload identity."}})
+            self.server.synthetic_edit_asset = {"id": "aaaaaaa3-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                "mime_type": "image/png", "sha256": digest, "filename": "synthetic-edit-attachment.png", "size_bytes": len(body)}
+            return self.reply(201, {"asset": self.server.synthetic_edit_asset})
         value = json.loads(body or b"{}")
         if path == "/api/v1/auth/email/login":
             if value.get("password") != " pass " or value.get("client") != "native":

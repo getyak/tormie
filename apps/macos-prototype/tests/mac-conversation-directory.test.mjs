@@ -12,6 +12,16 @@ test('Mac directory separates transient work, local archive and durable owner/lo
  thread.archived=true;assert.deepEqual(localRows(state,'Archived','').map(r=>r.id),['same']);
 });
 
+test('Mac chat directory groups local note discussions without hiding direct chats with note references',()=>{
+ const message={role:'user',text:'Synthetic question'};
+ const direct={id:'direct',agentId:'pi',direct:true,recordId:'reference',messages:[message]};
+ const note={id:'note',agentId:'pi',recordId:'original',messages:[message]};
+ const state={account:{origin:'https://example.invalid',userId:'owner'},threads:[direct,note],runs:[]};
+ assert.deepEqual(localRows(state,'All','','chat').map(row=>row.id),['direct']);
+ assert.deepEqual(localRows(state,'All','','notes').map(row=>row.id),['note']);
+ assert.deepEqual(localRows(state,'All','').map(row=>row.id),['note','direct']);
+});
+
 test('Mac account work keeps the Agent, CID and attached transcript through result and message source buttons',async t=>{
  const {fixture}=await import('./helpers/mac-surface.mjs');
  const {page,state,errors}=await fixture(t,undefined,{signedIn:true});
@@ -35,8 +45,9 @@ test('Mac account work keeps the Agent, CID and attached transcript through resu
  const panel=page.locator('.discussion-inspection');await panel.getByRole('button',{name:/Attached transcript wording/}).click();
  await panel.getByText(source.quote,{exact:true}).waitFor();assert.doesNotMatch(await panel.innerText(),/Original caption wording/);
  await panel.getByRole('button',{name:'Back to discussion',exact:true}).click();
- const messageSource=page.locator('[data-account-messages] .discussion-inline-source[data-source-record="'+id+'"][data-source-version="'+source.version+'"]');
- assert.equal(await messageSource.getAttribute('aria-description'),'Derived transcript · version '+source.version);
+ await page.locator('[data-account-messages] [data-source-preview]').press('ArrowDown');
+ const messageSource=page.locator('.source-preview-open[data-source-record="'+id+'"][data-source-version="'+source.version+'"]');
+ assert.equal(await messageSource.getAttribute('aria-label'),'Derived transcript · version '+source.version);
  await messageSource.click();await panel.getByText(source.quote,{exact:true}).waitFor();
  assert.ok(lookups.includes('/conversations/'+cid+'/context'));assert.ok(!lookups.includes('/conversations/card-context'));assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
  await panel.getByRole('button',{name:'Back to discussion',exact:true}).click();
@@ -57,6 +68,7 @@ test('Mac account work keeps the Agent, CID and attached transcript through resu
  assert.equal(onTop,true,'the modal close button receives the pointer above the card pane');
  await close.click();
  await original.waitFor();assert.equal(await editor.inputValue(),'Keep this draft under settings');
+ await page.getByRole('button',{name:'Preview keep-me.bin'}).click();
  const download=page.waitForEvent('download');
  await page.getByRole('button',{name:'Download original',exact:true}).click();
  const file=await download,{readFile}=await import('node:fs/promises');

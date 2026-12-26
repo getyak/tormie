@@ -60,3 +60,149 @@ test('the side pane keeps completed note reads inspectable without opening raw r
   assert.equal(await activities.evaluate(node => node.open), true);
   assert.equal(await page.getByRole('button', { name: 'Allow once', exact: true }).isVisible(), true);
 });
+
+test('Agent note review retains source, selection and approval scope through polling and IME composition', async t => {
+  const {page} = await fixture(t);
+  const external = [];
+  await page.route('https://example.invalid/**', route => { external.push(route.request().url()); return route.abort(); });
+  const original = '![Synthetic](https://example.invalid/image)\r\n\r\n<aside>Private</aside>';
+  await page.evaluate(async text => {
+    const {createChatTools} = await import('/workspace-chat-tools.mjs');
+    const item = {id:'create',connection_id:'tormie-note-review',tool:'tormie_create_note',
+      status:'awaiting_approval',arguments:{text},permission_choices:['once','always']};
+    const entry = {id:'review-run',tool_requests:[item]};
+    const controller = createChatTools({root:document.querySelector('#chat'), isCurrent:()=>true,
+      request: async (_path, {body}) => {
+        decisions.push(body);
+        return {run:{...entry,tool_requests:[{...item,status:'complete'}]}};
+      }});
+    window.pollReview = () => controller.update(structuredClone(entry));
+    pollReview();
+  }, original);
+  const card = page.getByRole('article',{name:'Note draft'});
+  assert.equal(await card.locator('aside,img').count(),0);
+  await card.getByRole('button',{name:'Edit',exact:true}).click();
+  const field = card.getByRole('textbox',{name:'Note text Markdown source'});
+  await field.evaluate(node => {
+    node.setSelectionRange(2,6);
+    window.pollReview();
+    node.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+  });
+  const always = card.getByRole('button',{name:'Always allow'});
+  assert.equal(await always.isEnabled(),false);
+  assert.equal(await card.getByRole('button',{name:'Save note'}).isEnabled(),false);
+  await field.evaluate(node => node.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true})));
+  await card.getByRole('button',{name:'Preview'}).click();
+  await card.getByRole('button',{name:'Edit',exact:true}).click();
+  assert.deepEqual(await field.evaluate(node => [node.selectionStart,node.selectionEnd]),[2,6]);
+  await always.click();
+  await page.getByText('Saved to Notes',{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>decisions),[{approved:true,permission:'always',confirmation:{type:'note_create',text:original}}]);
+  assert.deepEqual(external,[]);
+});
+
+test('an expanded Notes read renders only inspected text, separating partial transcripts from originals', async t => {
+  const {page} = await fixture(t);
+  await page.evaluate(async () => {
+    const {createChatTools} = await import('/workspace-chat-tools.mjs');
+    const controller = createChatTools({root: document.querySelector('#chat'), isCurrent: () => true, inlineActivity: true});
+    const ref = {record_id: crypto.randomUUID(), version: 3};
+    const read = {id:'read', connection_id:'tormie_cards', tool:'tormie_notes_read', status:'complete',
+      result:{items:[
+        {ref, text:'```js\nconst x = 1;\n```'},
+        {ref:{...ref, coordinate:'derived_transcript'}, text:'**Synthetic** #Winter', text_truncated:true},
+        {ref:{...ref, version:4}, error:'Unavailable', text:'Not admitted'},
+      ]}};
+    window.reloadRead = () => controller.update({id:'read-run',status:'complete',tool_requests:[read]});
+    reloadRead();
+  });
+  const trace = page.locator('.chat-trace-disclosure');
+  assert.equal(await trace.locator('.note-card').count(),0);
+  await trace.locator(':scope > summary').click();
+  await trace.getByRole('article',{name:'Note · Version 3'}).locator('pre code').waitFor();
+  const transcript = trace.getByRole('article',{name:'Transcript excerpt · Version 3'});
+  assert.equal(await transcript.locator('strong').textContent(),'Synthetic');
+  assert.equal(await transcript.locator('[data-record-tag],button').count(),0);
+  await page.evaluate(() => reloadRead());
+  assert.equal(await trace.locator('.note-card').count(),2);
+  assert.equal(await trace.locator('details.chat-tool-result').evaluate(node=>node.open),false);
+  assert.equal(await page.evaluate(()=>calls.length),0);
+});
+
+test('tool activity stays in the turn that ran it instead of trailing later messages', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    const question = { id: '60000000-0000-4000-8000-000000000001', role: 'user', text: 'How many notes?', created_at: '2026-01-01T10:00:00.000Z' };
+    const reply = { id: '60000000-0000-4000-8000-000000000002', role: 'assistant', text: 'You have 5079 notes.', created_at: '2026-01-01T10:00:05.000Z' };
+    const later = { id: '60000000-0000-4000-8000-000000000003', role: 'user', text: 'Show the distribution.', created_at: '2026-01-01T10:01:00.000Z' };
+    run = { ...run, status: 'complete', message_id: reply.id, created_at: '2026-01-01T10:00:02.000Z',
+      tool_requests: run.tool_requests.map(item => ({ ...item, status: 'complete', result: { text: 'Synthetic exact result' } })) };
+    window.request = async (path, options = {}) => {
+      if (path.includes('/conversation')) return { conversation: { id: run.conversation_id } };
+      if (path.startsWith('/messages?')) return { messages: [question, reply, later], conversation_id: run.conversation_id, runs: [run] };
+      if (path.startsWith('/runs/')) return { run };
+      throw new Error('Unexpected synthetic request ' + path);
+    };
+    await makeChat().open();
+  });
+  await page.locator('[data-chat-tool]').first().waitFor();
+  assert.equal(await page.locator('[data-message-id="60000000-0000-4000-8000-000000000002"] [data-chat-tool]').count(), 1);
+  assert.equal(await page.locator('.conversation-tools [data-chat-tool]').count(), 0);
+  const order = await page.evaluate(() => [...document.querySelectorAll('#chat [data-message-id],[data-chat-tool]')].map(node => node.dataset.messageId || 'tool'));
+  assert.deepEqual(order, ['60000000-0000-4000-8000-000000000001', '60000000-0000-4000-8000-000000000002', 'tool', '60000000-0000-4000-8000-000000000003']);
+});
+
+test('web approval keeps exact outgoing searches and every available decision visible without opening details', async t => {
+  const {page}=await fixture(t);
+  const queries=['December 16 2026 today world news headlines Reuters AP','2026年12月16日 今日 新闻 新加坡 联合早报'];
+  await page.evaluate(async queries=>{
+    const {createChatTools}=await import('/workspace-chat-tools.mjs');
+    const root=document.querySelector('#chat');
+    root.className='account-conversation desktop-chat';
+    document.body.setAttribute('data-chat-page','');
+    const controller=createChatTools({root,inlineActivity:true,isCurrent:()=>true,request:async(path,options)=>{
+      decisions.push(options.body);
+      return {run:{id:'review',tool_requests:[{...item,permission:options.body.permission,status:'complete'}]}};
+    }});
+    const item={id:'web',connection_id:'tormie-web',tool:'web_search',service:'DeepSeek web',
+      status:'awaiting_approval',arguments:{queries},permission_choices:['once','task','always']};
+    window.refreshTool=changes=>controller.update({id:'review',tool_requests:[{...item,...changes}]});
+    refreshTool();
+  },queries);
+  const card=page.locator('[data-chat-tool]');
+  assert.deepEqual(await card.locator('li bdi').allTextContents(),queries);
+  assert.equal(await card.locator('pre').isVisible(),false);
+  for(const width of [700,360,290]){
+    await page.locator('#chat').evaluate((el,w)=>el.style.width=w+'px',width);
+    assert.deepEqual(await card.locator('button:visible').allTextContents(),['Allow once','Allow for task','Always allow','Decline']);
+    assert.ok(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.clientWidth>200));
+  }
+  await card.locator('summary').click();
+  assert.deepEqual(JSON.parse(await card.locator('pre').innerText()),{queries});
+  await card.locator('summary').click();
+  await page.evaluate(()=>refreshTool({arguments:{queries:['<img src=x>','X'.repeat(128)]},permission_choices:['once']}));
+  assert.equal(await card.locator('img').count(),0);
+  assert.equal(await card.locator('button').count(),2);
+  assert.ok(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await page.evaluate(()=>refreshTool({tool:'web_fetch',arguments:{url:'https://example.invalid/synthetic?q=rain&day=1'}}));
+  assert.equal(await card.locator('li bdi').textContent(),'https://example.invalid/synthetic?q=rain&day=1');
+  assert.equal(await card.locator('pre').isVisible(),false);
+  await page.evaluate(()=>refreshTool({connection_id:'third-party'}));
+  assert.equal(await card.locator('.web-approval').count(),0);
+  assert.equal(await card.locator('pre').isVisible(),true);
+  await page.evaluate(()=>refreshTool());
+  await page.evaluate(()=>refreshTool({arguments:{queries:['synthetic'],extra:'must be visible'}}));
+  assert.match(await card.innerText(),/must be visible/);
+  await page.evaluate(()=>refreshTool());
+  assert.deepEqual(await page.evaluate(()=>decisions),[]);
+  assert.equal(await card.locator('[data-scope=task]').count(),1);
+  await page.evaluate(()=>refreshTool({permission_choices:['once','task','always','tool_task','tool_always'],permission_target:'search'}));
+  assert.match(await card.innerText(),/new searches by Tormie/);
+  assert.equal(await card.locator('button').count(),4);
+  assert.equal(await card.locator('[data-scope=always]').count(),0);
+  await card.locator('[data-scope=tool_task]').click();
+  await card.locator('[data-state=complete]').waitFor();
+  assert.deepEqual(await page.evaluate(()=>decisions),[{approved:true,permission:'tool_task'}]);
+  assert.match(await card.innerText(),/This task only/);
+  assert.equal(await card.locator('details[open]').count(),0);
+});

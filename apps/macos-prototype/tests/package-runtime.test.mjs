@@ -1,18 +1,28 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readFileSync,readdirSync,rmSync,statSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,readFileSync,readdirSync,rmSync,statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,posix} from 'node:path';
 import {runtimeManifest,validateRuntimeLibraries,packageNodeRuntime} from '../package-runtime.mjs';
 
-test('shared browser modules keep their import dependencies in the installed Mac bundle',()=>{
- const script=readFileSync(new URL('../build.sh',import.meta.url),'utf8');
- const listed=script.match(/for common_file in ([\s\S]*?); do/)[1].trim().split(/\s+/);
+test('shared browser modules keep their import dependencies in the installed Mac bundle',t=>{
+ const destination=mkdtempSync(join(tmpdir(),'tormie-desktop-'));
+ t.after(()=>rmSync(destination,{recursive:true,force:true}));
+ const pack=()=>execFileSync(process.execPath,[fileURLToPath(new URL('../package-desktop.mjs',import.meta.url)),destination]);
+ pack();
+ writeFileSync(join(destination,'desktop-mentions.css'),'/* stale */');
+ pack();
+ const common=readdirSync(destination);
  const desktopAssets=JSON.parse(readFileSync(new URL('../../web/desktop-assets.json',import.meta.url),'utf8'));
- const common=[...new Set([...listed,...desktopAssets])];
+ assert.deepEqual(common.sort(),[...desktopAssets,'inline-note-media.mjs'].sort());
+ for(const name of common){
+  assert.deepEqual(readFileSync(join(destination,name)),readFileSync(new URL('../../web/'+name,import.meta.url)),name);
+ }
  const packaged=new Set([...readdirSync(new URL('../web/',import.meta.url)),...common]);
  for(const name of common.filter(name=>name.endsWith('.mjs'))){
-  const source=readFileSync(new URL('../../web/'+name,import.meta.url),'utf8');
+  const source=readFileSync(join(destination,name),'utf8');
   for(const match of source.matchAll(/(?:from\s*|import\s*\(?\s*)['"]([^'"]+\.mjs)['"]/g)){
    const dependency=match[1];
    if(!dependency.startsWith('./')&&!dependency.startsWith('/'))continue;

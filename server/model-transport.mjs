@@ -2,7 +2,7 @@ import { ReactionToolError } from './reaction-tool.mjs';
 import { RunFailure, failure } from './run-failure.mjs';
 
 const MAX_WIRE_BYTES = 2 * 1024 * 1024;
-const MAX_REQUEST_BYTES = 48 * 1024 * 1024;
+export const MAX_REQUEST_BYTES = 48 * 1024 * 1024;
 const deepSeekMessages = 'https://api.deepseek.com/anthropic/v1/messages';
 
 export function encodeModelRequest(value) {
@@ -22,7 +22,7 @@ export async function requestModel({ fetchImpl, endpoint, key, body, idempotency
     body, redirect: 'error', signal
   }), signal);
   onStatus(response.status);
-  if (response.ok) return response;
+  if (response.ok || ((anthropic || protocol==='openai-responses') && [400,413].includes(response.status))) return response;
   const cleanup = response.body?.cancel().catch(() => {});
   if (anthropic) await cleanup;
   const retryable = response.status === 429 || response.status >= 500;
@@ -93,6 +93,13 @@ async function readBody(response, signal) {
   } finally { reader.cancel().catch(() => {}); }
 }
 async function readCompletionStream(response, signal, metrics, receive, didFinish) {
+  return readEvents(response,signal,value=>{
+    if (value.error || !Array.isArray(value.choices)) throw failure('provider_protocol','Invalid completion.');
+    usage(metrics,value.usage);
+    if(value.choices[0])receive(value.choices[0]);
+  },didFinish);
+}
+export async function readEvents(response,signal,onEvent,didFinish) {
   if (!response.body) throw failure('provider_protocol', 'The model response could not be read safely.');
   const reader = response.body.getReader(); const decoder = new TextDecoder('utf-8', { fatal: true });
   let pending = '', data = [], bytes = 0, done = false;
@@ -103,25 +110,24 @@ async function readCompletionStream(response, signal, metrics, receive, didFinis
     if (done) throw failure('provider_protocol', 'The model stream contained data after completion.');
     let value;
     try { value = JSON.parse(payload); } catch { throw failure('provider_protocol', 'The model stream could not be read safely.'); }
-    if (value.error || !Array.isArray(value.choices)) throw failure('provider_protocol', 'The model stream could not be read safely.');
-    usage(metrics, value.usage);
-    const choice = value.choices[0];
-    if (!choice) return;
-    receive(choice);
+    if(onEvent(value)===true)done=true;
   };
   const consume = line => {
-    if (line === '') dispatch();
+    if (line === '') {dispatch();bytes=0;}
     else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
   };
   try {
     while (!done) {
       const next = await abortable(reader.read(), signal);
       if (next.done) break;
-      bytes += next.value.byteLength;
-      if (bytes > MAX_WIRE_BYTES) throw failure('provider_output_limit', 'The model stream exceeded the supported size.');
       pending += decoder.decode(next.value, { stream: true });
       let end;
-      while ((end = pending.indexOf('\n')) >= 0) { const line = pending.slice(0, end).replace(/\r$/, ''); pending = pending.slice(end + 1); consume(line); }
+      while ((end = pending.indexOf('\n')) >= 0) { const line = pending.slice(0, end).replace(/\r$/, ''); pending = pending.slice(end + 1);
+        bytes+=Buffer.byteLength(line)+1;
+        if(bytes>MAX_WIRE_BYTES)throw failure('provider_output_limit','A model event exceeded the supported size.');
+        consume(line);
+      }
+      if(bytes+Buffer.byteLength(pending)>MAX_WIRE_BYTES)throw failure('provider_output_limit','A model event exceeded the supported size.');
     }
     pending += decoder.decode();
     if (pending) consume(pending.replace(/\r$/, ''));

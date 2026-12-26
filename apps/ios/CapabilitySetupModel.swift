@@ -33,6 +33,21 @@ import Observation
  func deactivate(){generation=UUID();owner=nil;ownerEpoch=nil;ownerIsCurrent=nil;client=nil;agentID=nil;library=CapabilityLibrary();workspace=CapabilitySetup();manifest=nil;inheritingAgents=[];draft=CapabilitySetup();baseline=CapabilitySetup();mode = .custom;baselineMode = .custom;revision=0;workspaceRevision=0;stale=false;busy=false;loading=false;error=nil}
  private var activeOwner:Bool{owner != nil && (ownerIsCurrent?() ?? true)}
  private func current(_ stamp:UUID)->Bool{stamp==generation && activeOwner && !Task.isCancelled}
+ /// Agent setup modes are independent reads; fan them out and keep catalog order.
+ private func inheritingNames(_ agents:[CapabilityAgent],client:ServiceClient)async->[String] {
+  await withTaskGroup(of:(Int,String?).self,returning:[String].self){group in
+   for (index,agent) in agents.enumerated(){
+    let id=agent.id,name=agent.name
+    group.addTask{
+     let mode=(try? await client.agentCapabilitySetup(id))?.mode
+     return (index,mode == .workspace ? name:nil)
+    }
+   }
+   var names=[String?](repeating:nil,count:agents.count)
+   for await (index,name) in group{names[index]=name}
+   return names.compactMap{$0}
+  }
+ }
  func reload(discardDraft:Bool=false)async {
   guard let client,activeOwner,!busy else{return};let stamp=generation,requestID=UUID();refreshID=requestID;loading=true
   defer{if current(stamp) && refreshID==requestID{loading=false}}
@@ -42,7 +57,10 @@ import Observation
    if let id=agentID{state=try await client.agentCapabilitySetup(id)}else{state=nil}
    let (next,workspaceState)=try await(catalog,shared)
    var inheriting:[String]=[]
-   if agentID==nil{for agent in next.agents{if try await client.agentCapabilitySetup(agent.id).mode == .workspace{inheriting.append(agent.name)}}}
+   if agentID==nil{
+    if next.agents.allSatisfy({$0.mode != nil}){inheriting=next.agents.filter{$0.mode == .workspace}.map(\.name)}
+    else{inheriting=await inheritingNames(next.agents,client:client)}
+   }
    guard current(stamp),refreshID==requestID else{return}
    inheritingAgents=inheriting
    let nextRevision=state?.revision ?? workspaceState.revision,nextSetup=state?.setup ?? workspaceState.setup,nextMode=state?.mode ?? .custom
@@ -122,10 +140,13 @@ import Observation
    async let latestCatalog=client.capabilityLibrary()
    let latestRevision:Int
    let latestWorkspace=try await client.workspaceCapabilitySetup()
-   if let id=agentID{latestRevision=try await client.agentCapabilitySetup(id).revision}else{latestRevision=try await client.workspaceCapabilitySetup().revision}
+   if let id=agentID{latestRevision=try await client.agentCapabilitySetup(id).revision}else{latestRevision=latestWorkspace.revision}
    let catalog=try await latestCatalog
    var affected:[String]=[]
-   if agentID==nil{for agent in catalog.agents{if try await client.agentCapabilitySetup(agent.id).mode == .workspace{affected.append(agent.name)}}}
+   if agentID==nil{
+    if catalog.agents.allSatisfy({$0.mode != nil}){affected=catalog.agents.filter{$0.mode == .workspace}.map(\.name)}
+    else{affected=await inheritingNames(catalog.agents,client:client)}
+   }
    guard current(stamp)else{return false}
    guard latestRevision==review.revision,catalog==review.catalog,(review.mode != .workspace || latestWorkspace.revision==review.workspaceRevision),(agentID != nil || affected==review.affected) else{stale=true;error="Setup or available tools changed. Your draft is kept. Reload current setup before reviewing again.";return false}
    if let id=agentID {

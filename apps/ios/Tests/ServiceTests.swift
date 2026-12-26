@@ -47,11 +47,34 @@ import Foundation
     check(
       config.auth.mode == "server" && config.capabilities.sync && !config.capabilities.ai,
       "Service readiness comes from its actual capabilities")
+    check(config.capabilities.notePlaces == true, "The service advertises Places explicitly")
     let auth = try await signedOut.signIn(email: "synthetic@example.test", password: " pass ")
     check(
       auth.user?.id.uuidString.lowercased() == "12345678-1234-4234-8234-123456789012"
         && auth.accessToken != nil, "Email login preserves password and requests native session")
     let client = try ServiceClient(baseURL: url, token: auth.accessToken)
+    let placesClient = try ServiceClient(baseURL: url, token: auth.accessToken, expectedUserID: auth.user?.id)
+    let notesMap = try await placesClient.notePlaces()
+    guard let place = notesMap.places.first, let linkedNote = place.notes.first else {
+      fatalError("Missing synthetic Places fixture")
+    }
+    check(place.place.precision == .area && place.place.selectionToken == nil && linkedNote.role == .captured
+      && notesMap.unlocated.first?.role == nil, "Places preserves area precision and leaves unlocated notes without a role")
+    let savedMatches = try await placesClient.searchSavedNotePlaces(query: "Test alias")
+    check(savedMatches.places.first?.id == place.id, "Map search uses the account’s saved places and their aliases")
+    let suggestions = try await placesClient.searchNotePlaces(recordID: linkedNote.id)
+    check(suggestions.discoveryAvailable && suggestions.places.first?.selectionToken == "synthetic-selection",
+      "Existing record suggestions use first-party search and return a selection token")
+    let candidate = try await placesClient.searchNotePlaces(query: "Test + 市 & Park", discover: true)
+    check(candidate.places.first?.precision == .place && candidate.discoveryUnavailable == true,
+      "Explicit discovery sends only its editable query and preserves provider fallback")
+    let updatedPlaces = try await placesClient.setNotePlace(recordID: linkedNote.id, role: .mentioned,
+      selectionToken: suggestions.places.first?.selectionToken)
+    check(updatedPlaces.places.first?.notes.first?.role == .mentioned,
+      "Saving a selected place submits its opaque token and chosen role")
+    let removedPlace = try await placesClient.setNotePlace(recordID: linkedNote.id, role: .mentioned, selectionToken: nil)
+    check(removedPlace.places.isEmpty && removedPlace.unlocated.first?.id == linkedNote.id,
+      "Removing one role submits an explicit null selection")
     let readingPage = try await client.records(query: "synthetic-page-size")
     check(readingPage.records.first?.text == "30", "Record requests use thirty-record batches over real HTTP")
     let page = try await client.records()
@@ -114,6 +137,19 @@ import Foundation
     check(
       legacyIOS.bodyIsDerivedTranscript,
       "Legacy iOS derived metadata remains recognizable without a text-layer marker")
+    var separate = legacyIOS
+    separate.meta?.transcript?.text = "Synthetic speech"
+    check(!separate.bodyIsDerivedTranscript && separate.attachedTranscriptText == "Synthetic speech"
+      && separate.attachmentReference.coordinate == "original_text", "Legacy audio preserves a separate caption")
+    let snapshot = RecordVersion(version: separate.version, text: separate.text, createdAt: nil, meta: separate.meta)
+    let spoken = SourceReference(recordID: separate.id, version: separate.version, quote: "", kind: "audio", coordinate: "derived_transcript")
+    check(snapshot.text(for: spoken) == "Synthetic speech", "A historical transcript citation never substitutes the caption")
+    separate.meta?.transcript?.text = separate.text
+    separate.meta?.textLayer = ""
+    check(separate.bodyIsDerivedTranscript, "An empty legacy marker uses the iOS audio rule")
+    separate.kind = "file"
+    separate.meta?.textLayer = nil
+    check(!separate.bodyIsDerivedTranscript, "An attached transcript does not reclassify a file")
     legacyIOS.meta?.source = "web"
     check(
       !legacyIOS.bodyIsDerivedTranscript,

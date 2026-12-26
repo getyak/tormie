@@ -207,10 +207,22 @@ private actor DeferredImage {
     let layered = try layeredPNG()
     let legacyPhoto = try await legacy.thumbnail(for: key) { layered }
     check((try JSONEncoder().encode(legacyPhoto)).count > 3 * 1024 * 1024, "The PNG regression exceeds the old disk reader limit")
+    // Manufacture an actual v1 JSON entry. Using the current writer alone
+    // would silently stop exercising migration as the on-disk format changes.
+    let ownerFolder = try FileManager.default.contentsOfDirectory(at: legacyRoot, includingPropertiesForKeys: nil)[0]
+    let binary = try FileManager.default.contentsOfDirectory(at: ownerFolder, includingPropertiesForKeys: nil)[0]
+    let encoded = try JSONEncoder().encode(legacyPhoto)
+    let binaryData = try Data(contentsOf: binary)
+    check(binaryData.starts(with: Data("bplist".utf8)) && binaryData.count < encoded.count,
+      "PREVIEW-01 Large previews use binary storage without Base64 expansion")
+    let json = binary.deletingPathExtension().appendingPathExtension("json")
+    try encoded.write(to: json)
+    try FileManager.default.removeItem(at: binary)
     let durable = MediaPreviewCache(diskDirectory: persistentRoot, legacyDirectory: legacyRoot)
     let offline: @Sendable () async throws -> Data = { throw URLError(.notConnectedToInternet) }
     let migrated = try await durable.thumbnail(for: key, fetch: offline)
     check(migrated.data == legacyPhoto.data, "A large image cached by an older build still works offline after upgrade")
+    check(!FileManager.default.fileExists(atPath: json.path), "PREVIEW-02 Legacy bytes retire only after promotion")
     // A new instance can use the durable directory alone, even after the cache folder is purged.
     try FileManager.default.removeItem(at: legacyRoot)
     let reopened = MediaPreviewCache(diskDirectory: persistentRoot)

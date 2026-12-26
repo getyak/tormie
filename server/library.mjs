@@ -1,7 +1,9 @@
+import { LibraryCollections } from './library-collections.mjs';
+import { LibraryPages } from './library-pages.mjs';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import { fail } from './store.mjs';
-import { extractLibraryCandidates, LIBRARY_TEXT_LIMIT, libraryNameKey, libraryTypes, validateLibraryCandidates } from './library-types.mjs';
+import { LIBRARY_TEXT_LIMIT, libraryNameKey, libraryTypes, validateLibraryCandidates } from './library-types.mjs';
 
 const LEASE_MS = 30_000;
 const REVIEW_MS = 24 * 60 * 60 * 1000;
@@ -23,21 +25,13 @@ function containsName(text, name) {
     : new RegExp(`(?<![\\p{L}\\p{N}])${escapePattern(name)}(?![\\p{L}\\p{N}])`,'u').test(text);
 }
 
-function titleTerms(question) {
-  const terms = new Set();
-  for (const match of question.matchAll(/《([^》]{2,120})》|["“]([^"”]{2,120})["”]|\b([\p{Lu}][\p{L}\p{M}\p{N}'’]+(?:\s+[\p{Lu}][\p{L}\p{M}\p{N}'’]+)+)\b/gu)) {
-    terms.add(libraryNameKey(match[1] || match[2] || match[3]));
-    if (terms.size === 5) break;
-  }
-  return [...terms];
-}
-
 function createSchema(db) {
   const bumpNoteRevision = row => `INSERT INTO library_note_revisions(user_id, revision) VALUES(${row}.user_id, 1)
     ON CONFLICT(user_id) DO UPDATE SET revision=library_note_revisions.revision+1;`;
   db.exec(`
     CREATE TABLE IF NOT EXISTS library_settings(
-      user_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL, agent_read_enabled INTEGER NOT NULL DEFAULT 0);
+      user_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL, agent_read_enabled INTEGER NOT NULL DEFAULT 0,
+      organization_disclosure TEXT);
     CREATE TABLE IF NOT EXISTS library_exclusions(
       user_id TEXT NOT NULL, record_id TEXT NOT NULL, created_at TEXT NOT NULL,
       PRIMARY KEY(user_id,record_id));
@@ -89,24 +83,35 @@ function createSchema(db) {
       user_id TEXT NOT NULL, result TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS library_cursor_key(key TEXT PRIMARY KEY);
   `);
-  if (!db.prepare('PRAGMA table_info(library_settings)').all().some(column => column.name === 'agent_read_enabled')) {
+  const settings = db.prepare('PRAGMA table_info(library_settings)').all().map(column => column.name);
+  if (!settings.includes('agent_read_enabled')) {
     db.exec('ALTER TABLE library_settings ADD COLUMN agent_read_enabled INTEGER NOT NULL DEFAULT 0');
   }
+  if (!settings.includes('organization_disclosure')) db.exec('ALTER TABLE library_settings ADD COLUMN organization_disclosure TEXT');
+  if (!db.prepare('PRAGMA table_info(library_jobs)').all().some(column => column.name === 'agent_disclosure')) {
+    db.exec(`ALTER TABLE library_jobs ADD COLUMN agent_disclosure TEXT;
+      UPDATE library_jobs SET status='not_requested',lease=NULL,lease_until=NULL WHERE status IN ('queued','processing');`);
+  }
+  // Cancel upgrade leftovers from builds that enqueued every subsequent edit.
+  db.exec("UPDATE library_jobs SET status='not_requested',lease=NULL,lease_until=NULL WHERE version>1 AND status IN ('queued','processing')");
   db.prepare('INSERT INTO library_cursor_key SELECT ? WHERE NOT EXISTS(SELECT 1 FROM library_cursor_key)').run(randomBytes(32).toString('hex'));
 }
 
-function occurrence(record, date) {
+function occurrence(record, date, relative) {
   if (!date) return { occurred_at:record.captured_at, date_precision:'capture' };
   let timezone = record.meta?.timezone || 'UTC', formatter;
   try { formatter = new Intl.DateTimeFormat('en-CA', { timeZone:timezone, year:'numeric', month:'2-digit', day:'2-digit' }); }
   catch { timezone = 'UTC'; formatter = new Intl.DateTimeFormat('en-CA', { timeZone:timezone, year:'numeric', month:'2-digit', day:'2-digit' }); }
   const match = date.match(/^\d{4}-\d{2}-\d{2}$/u);
-  const relative = { today:0, tonight:0, yesterday:-1, 今天:0, 今晚:0, 昨天:-1, 前天:-2 }[date.toLowerCase()];
   if (!match && relative === undefined) return { occurred_at:record.captured_at, date_precision:'capture' };
   const local = formatter.format(new Date(record.captured_at));
   const dayTime = Date.parse((match ? date : local) + 'T00:00:00Z');
   if (!Number.isFinite(dayTime) || match && iso(dayTime).slice(0,10) !== date) return { occurred_at:record.captured_at, date_precision:'capture' };
-  const day = iso(dayTime + (relative || 0) * 86_400_000).slice(0,10);
+  const instant = dayTime + (match ? 0 : relative) * 86_400_000;
+  if (!Number.isFinite(new Date(instant).getTime())) return { occurred_at:record.captured_at, date_precision:'capture' };
+  const day = iso(instant).slice(0,10);
+  // Within the capture day, keep save order across plans and completed events.
+  if (day === local) return { occurred_at:record.captured_at, date_precision:'day', occurred_on:day, timezone };
   // Find local midnight with the time-zone offset on the reported day.
   const origin = Date.parse(day + 'T00:00:00Z');
   const offset = new Intl.DateTimeFormat('en-US', { timeZone:timezone, timeZoneName:'longOffset' });
@@ -120,28 +125,55 @@ function occurrence(record, date) {
 }
 
 export class Library {
-  constructor(store, { extract, types = libraryTypes, clock = () => new Date(), privacy, externalExtraction = false } = {}) {
-    Object.assign(this, { store, db:store.db, extract, types, clock, privacy, externalExtraction });
+  constructor(store, { organize, types = libraryTypes, clock = () => new Date(), privacy } = {}) {
+    Object.assign(this, { store, db:store.db, organize, types, clock, privacy });
+    this.active = new Map();
     store.transaction(() => createSchema(this.db));
+    this.pages = new LibraryPages(store);
+    this.collections = new LibraryCollections(this);
     this.cursorKey = this.db.prepare('SELECT key FROM library_cursor_key').get().key;
   }
 
   settings(user) {
-    const row = this.db.prepare('SELECT enabled,agent_read_enabled FROM library_settings WHERE user_id=?').get(user);
-    return { enabled:row ? Boolean(row.enabled) : true, agent_read_enabled:Boolean(row?.agent_read_enabled) };
+    const row = this.db.prepare('SELECT agent_read_enabled FROM library_settings WHERE user_id=?').get(user);
+    return { enabled:Boolean(this.organizationConsent(user)), agent_read_enabled:Boolean(row?.agent_read_enabled) };
   }
 
-  setSettings(user, { enabled, agent_read_enabled }) {
-    return this.store.transaction(() => {
-      const current = this.settings(user);
-      const next = { enabled:enabled ?? current.enabled, agent_read_enabled:agent_read_enabled ?? current.agent_read_enabled };
-      this.db.prepare(`INSERT INTO library_settings(user_id,enabled,agent_read_enabled) VALUES(?,?,?)
-        ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled,agent_read_enabled=excluded.agent_read_enabled`)
-        .run(user,Number(next.enabled),Number(next.agent_read_enabled));
+  settingsView(user) {
+    const privacy = this.privacy.read(user);
+    return { ...this.settings(user), organization: {
+      supported:Boolean(this.organize), ai_allowed:privacy.ai_processing,
+      provider:privacy.disclosure.ai.provider, disclosure_version:privacy.disclosure.version,
+    } };
+  }
+
+  organizationConsent(user) {
+    if (!this.organize || this.privacy.deleting.has(user)) return null;
+    const enrollment = this.db.prepare('SELECT organization_disclosure FROM library_settings WHERE user_id=? AND enabled=1').get(user);
+    if (!enrollment?.organization_disclosure) return null;
+    const consent = this.privacy.read(user);
+    return consent.ai_processing && consent.disclosure.version === enrollment.organization_disclosure ? consent : null;
+  }
+
+  setSettings(user, { enabled, agent_read_enabled, disclosure_version }) {
+    if (enabled === true) {
+      if (!this.organize) fail(503, 'library_agent_unavailable', 'Library organization requires a configured AI provider.');
+      this.privacy.requireRun(user, { privacy_disclosure_version:disclosure_version });
+    }
+    this.store.transaction(() => {
+      const current = this.db.prepare('SELECT * FROM library_settings WHERE user_id=?').get(user);
+      const nextDisclosure = enabled === undefined ? current?.organization_disclosure ?? null : enabled ? disclosure_version : null;
+      this.db.prepare(`INSERT INTO library_settings(user_id,enabled,agent_read_enabled,organization_disclosure) VALUES(?,?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled,agent_read_enabled=excluded.agent_read_enabled,
+          organization_disclosure=excluded.organization_disclosure`)
+        .run(user, Number(enabled ?? current?.enabled ?? false), Number(agent_read_enabled ?? current?.agent_read_enabled ?? false), nextDisclosure);
       if (enabled === false) this.db.prepare(`UPDATE library_jobs SET status='not_requested',lease=NULL,lease_until=NULL
         WHERE user_id=? AND status IN ('queued','processing')`).run(user);
-      return next;
     });
+    if (enabled === false) {
+      for (const [controller, owner] of this.active) if (owner === user) controller.abort();
+    }
+    return this.settings(user);
   }
 
   isExcluded(user, id) {
@@ -152,33 +184,38 @@ export class Library {
     return this.db.prepare('SELECT revision FROM library_note_revisions WHERE user_id=?').get(user)?.revision ?? 0;
   }
 
-  queue(user, record) {
-    this.db.prepare(`INSERT OR IGNORE INTO library_jobs(user_id,record_id,version,status,available_at)
-      VALUES(?,?,?,'queued',?)`).run(user, record.id, record.version, this.clock().toISOString());
+  queue(user, record, consent) {
+    this.db.prepare(`INSERT OR IGNORE INTO library_jobs(user_id,record_id,version,status,available_at,agent_disclosure)
+      VALUES(?,?,?,'queued',?,?)`).run(user, record.id, record.version, this.clock().toISOString(), consent.disclosure.version);
     this.wake();
   }
 
   onRecordEdited(user, record) {
-    if (!this.settings(user).enabled || this.isExcluded(user,record.id) || !this.isOriginalText(record)) return;
-    const wasRequested = this.db.prepare("SELECT 1 FROM library_jobs WHERE user_id=? AND record_id=? AND status!='not_requested'").get(user,record.id);
     this.db.prepare(`UPDATE library_jobs SET status='not_requested',lease=NULL,lease_until=NULL
       WHERE user_id=? AND record_id=? AND version<? AND status IN ('queued','processing')`).run(user,record.id,record.version);
-    if (wasRequested) this.queue(user,record);
   }
 
   isOriginalText(record) {
-    return record.kind === 'text' && record.meta?.source !== 'flomo' && record.meta?.text_layer !== 'derived_transcript' && !record.assets?.length;
+    return record.kind === 'text' && record.meta?.source !== 'flomo' && record.meta?.text_layer !== 'derived_transcript'
+      && record.meta?.transcript?.derived !== true && !record.assets?.length && Boolean(record.text.trim());
   }
 
-  capture(user, input, key, { ownerView = true } = {}) {
-    if ((input.kind && input.kind !== 'text') || input.assets?.length || input.meta?.source === 'flomo' || input.meta?.text_layer === 'derived_transcript') {
+  capture(user, input, key, { ownerView = true, canOrganize = ownerView } = {}) {
+    if ((input.kind && input.kind !== 'text') || input.assets?.length || input.meta?.source === 'flomo'
+      || input.meta?.text_layer === 'derived_transcript' || input.meta?.transcript?.derived === true) {
       fail(400, 'invalid_library_capture', 'Library capture supports original text.');
     }
     const receipt = this.store.receipt(user,'library:capture',key,input,() => {
       const record = this.store.insertRecord(user,input);
+      if(this.store.proactive?.paused(user))return {id:record.id,version:record.version,organization:{status:'not_requested'}};
+      if(ownerView){
+        this.store.taskInbox?.capture(user,record,input.task_capture);
+        this.store.proactive?.capture(user,record,input.task_capture);
+      }
       if (ownerView) this.store.panels?.enqueue(user, record);
-      const organization = { status:this.settings(user).enabled ? 'queued' : 'not_requested' };
-      if (organization.status === 'queued') this.queue(user,record);
+      const consent = canOrganize && this.isOriginalText(record) && this.organizationConsent(user);
+      const organization = { status:consent ? 'queued' : 'not_requested' };
+      if (consent) this.queue(user,record,consent);
       return { id:record.id, version:record.version, organization };
     });
     if (!ownerView && this.isExcluded(user,receipt.id)) fail(404,'not_found','Record not found.');
@@ -186,7 +223,9 @@ export class Library {
       WHERE v.user_id=? AND v.record_id=? AND v.version=?`).get(user,receipt.id,receipt.version);
     if (!row) fail(410,'record_expired','This original has passed its recovery period.');
     if (row.deleted_at) fail(409,'record_in_trash','This original is in Trash. Restore it before continuing.');
-    return { record:parse(row.snapshot), organization:receipt.organization, feedback:{ status:'not_requested', text:null } };
+    const organization = this.status(user,receipt.id,receipt.version) === 'not_requested'
+      ? { status:'not_requested' } : receipt.organization;
+    return { record:parse(row.snapshot), organization, feedback:{ status:'not_requested', text:null } };
   }
 
   status(user, id, version) {
@@ -194,13 +233,19 @@ export class Library {
     return this.db.prepare('SELECT status FROM library_jobs WHERE user_id=? AND record_id=? AND version=?').get(user,id,version)?.status || 'not_requested';
   }
 
+  organizedCount(user,id,version) {
+    return this.db.prepare(`SELECT
+      (SELECT count(*) FROM library_entries WHERE user_id=? AND record_id=? AND version=?) +
+      (SELECT count(*) FROM collection_events WHERE user_id=? AND record_id=? AND version=? AND actor='organizer') AS n`)
+      .get(user,id,version,user,id,version).n;
+  }
+
   decorate(user, record) {
     if (this.isExcluded(user,record.id)) return { ...record, library_organization:{ status:'not_requested', excluded:true } };
     const status = this.status(user,record.id,record.version);
     if (status === 'not_requested') return record;
     const completed = status === 'ready' || status === 'needs_review';
-    const entry_count = completed && this.db.prepare('SELECT count(*) n FROM library_entries WHERE user_id=? AND record_id=? AND version=?')
-      .get(user,record.id,record.version).n;
+    const entry_count = completed && this.organizedCount(user,record.id,record.version);
     return { ...record, library_organization:{ status, ...(completed ? { entry_count } : {}) } };
   }
 
@@ -253,7 +298,7 @@ export class Library {
       ON j.record_id=r.id AND j.user_id=r.user_id AND j.version=r.version
       WHERE j.user_id=? AND j.record_id=? AND j.version=? AND j.status='processing' AND j.lease=?
       AND j.lease_until>? AND ${ACTIVE_SOURCE}`).get(job.user_id,job.record_id,job.version,job.lease,this.clock().toISOString()))
-      && this.settings(job.user_id).enabled && !this.privacy?.deleting?.has(job.user_id);
+      && job.agent_disclosure && this.organizationConsent(job.user_id)?.disclosure.version === job.agent_disclosure;
   }
 
   updateJob(job, status, review = [], delay = 0, refundAttempt = false) {
@@ -278,41 +323,42 @@ export class Library {
     const job = this.claim();
     if (!job) return false;
     if (job.skipped) return true;
+    const controller = new AbortController();
+    this.active.set(controller, job.user_id);
     try {
       if (!this.liveJob(job)) {
         this.abandonStaleJob(job);
         return true;
       }
       const record = parse(job.snapshot), text = record.text.slice(0,LIBRARY_TEXT_LIMIT);
-      const consent = () => this.privacy?.read(job.user_id);
-      const admission = this.externalExtraction && this.extract ? consent() : null;
-      const useHook = this.extract && (!this.externalExtraction || admission?.ai_processing);
-      let output;
-      if (useHook) {
-        const timeout = AbortSignal.timeout(LEASE_MS - 1000);
-        const bounded = signal ? AbortSignal.any([signal,timeout]) : timeout;
-        output = await new Promise((resolve,reject) => {
-          const abort = () => reject(bounded.reason);
-          bounded.addEventListener('abort',abort,{ once:true });
-          Promise.resolve().then(() => {
-            bounded.throwIfAborted();
-            if (!this.liveJob(job)) throw new Error('Library source or lease is unavailable.');
-            return this.extract({ text, signal:bounded, types:this.types.map(type => type.key) });
-          }).then(resolve,reject).finally(() => bounded.removeEventListener('abort',abort));
-        });
-      } else {
-        output = extractLibraryCandidates(text,this.types);
-      }
-      const candidates = validateLibraryCandidates(output,text,this.types);
+      const bounded = AbortSignal.any([controller.signal, AbortSignal.timeout(LEASE_MS - 1000), ...(signal ? [signal] : [])]);
+      bounded.throwIfAborted();
+      const categories = this.collections.organizerCategories(job.user_id);
+      const output = categories.length ? await this.organize({
+        text, categories, signal:bounded, recordID:job.record_id, version:job.version,
+        stillAuthorized:()=>this.liveJob(job) && json(categories)===json(this.collections.organizerCategories(job.user_id))
+      }) : {entries:[],collections:[]};
+      bounded.throwIfAborted();
+      const candidates = validateLibraryCandidates(output.entries,text,this.types);
       this.store.transaction(() => {
         if (!this.liveJob(job)) { this.abandonStaleJob(job); return; }
         if (signal?.aborted) { this.updateJob(job,'queued',[],0,true); return; }
-        if (admission?.ai_processing) {
-          const latest = consent();
-          if (!latest.ai_processing || latest.disclosure.version !== admission.disclosure.version || latest.updated_at !== admission.updated_at) {
-            this.updateJob(job,'not_requested');
-            return;
-          }
+        // Recheck the category grants and schemas after provider latency. All
+        // calls share the current job lease and commit together with its status.
+        const current = this.collections.organizerCategories(job.user_id);
+        const allowed = id => categories.some(t=>t.id===id && current.some(c=>c.id===id && c.revision===t.revision));
+        const seen = new Set();
+        for (const entry of candidates) {
+          if (!allowed(entry.primary.type)) throw new Error('Unavailable Library category.');
+          entry.participants = entry.participants.filter(person=>allowed(person.type));
+          seen.add(json([entry.primary.type,libraryNameKey(entry.primary.name)]));
+        }
+        for (const entry of output.collections) {
+          if (!allowed(entry.category)) throw new Error('Unavailable collection.');
+          const key = json([entry.category,libraryNameKey(entry.title)]);
+          if (seen.has(key)) continue;
+          this.collections.appendFromNote(job.user_id,record,text,entry);
+          seen.add(key);
         }
         this.publish(job,record,candidates);
       });
@@ -322,7 +368,7 @@ export class Library {
         else if (signal?.aborted) this.updateJob(job,'queued',[],0,true);
         else this.updateJob(job,job.attempts >= ATTEMPTS ? 'failed' : 'queued',[],1000*2**(job.attempts-1));
       });
-    }
+    } finally { this.active.delete(controller); }
     return true;
   }
 
@@ -333,7 +379,7 @@ export class Library {
     const addLink = this.db.prepare('INSERT OR IGNORE INTO library_links VALUES(?,?,?,?)');
     for (const candidate of candidates) {
       const id = randomUUID();
-      const { occurred_at, ...date } = occurrence(record, candidate.date);
+      const { occurred_at, ...date } = occurrence(record, candidate.date, candidate.day_offset);
       createEntry.run(id,user,recordID,version,candidate.type,candidate.type_version,candidate.summary,
         candidate.evidence_kind,json({ ...candidate.fields, ...date }),occurred_at,
         candidate.start,candidate.end,this.clock().toISOString());
@@ -404,13 +450,13 @@ export class Library {
     const excluded = this.isExcluded(user,id);
     const job = !excluded && this.db.prepare('SELECT status,review FROM library_jobs WHERE user_id=? AND record_id=? AND version=?').get(user,id,version);
     const { status = 'not_requested' } = job || {};
-    const entries = !excluded && job ? this.entryRows(user,['e.record_id=?'],[id],8).map(row => this.entryView(row)) : [];
+    const entries = !excluded && job ? this.entryRows(user,['e.record_id=?'],[id],-1).map(row => this.entryView(row)) : [];
     const entities = [...new Map(entries.flatMap(entry => entry.entities).map(({role,...entity}) => [entity.id,entity])).values()];
     const review = job ? parse(job.review).map(({candidate_ids,...item}) => ({
       ...item, candidates:candidate_ids.map(id => this.entityRow(user,id)).filter(Boolean).map(entityView),
     })) : [];
     return { record_id:id, version, organization:{
-      status, entries, entities, ...(excluded ? { excluded:true } : {}),
+      status, entries, entities, ...(!excluded && job ? {entry_count:this.organizedCount(user,id,version)} : {}), ...(excluded ? { excluded:true } : {}),
       ...(review.length ? { review } : {}),
       ...(status === 'failed' ? { error:{ code:'organization_failed', message:'The original is saved. Library organization could not finish.' } } : {}),
     } };
@@ -586,7 +632,7 @@ export class Library {
     }
     if (selections.length && !named.length) return { evidence:[], coverage, known_gaps:['The requested entities are unavailable in this workspace.'] };
     const entity_ids = named.map(entity => entity.id);
-    const typed = input.entry_types?.length ? input.entry_types : this.types.filter(type => type.question?.test(input.question)).map(type => type.key);
+    const typed = input.entry_types || [];
     const filters = this.filters({ ...input, entity_ids, entry_types:typed });
     const structured = entity_ids.length || typed.length || input.occurred_from || input.occurred_until
       ? this.entryRows(user,filters.clauses,filters.args,21) : [];
@@ -600,13 +646,9 @@ export class Library {
     // old note also cannot establish a specifically selected entity identity.
     let raw = [];
     if (includeOriginals && !selections.length) {
-      const terms = named.length ? [...new Set(named.map(entity => entity.name_key))] : titleTerms(input.question);
-      if (!terms.length && !typed.length) {
-        const stop = /^(?:about|from|have|what|when|where|which|with|would|could|does|did|something)$/u;
-        for (const word of libraryNameKey(input.question).matchAll(/[a-z]{4,}|\p{Script=Han}{2,}/gu)) {
-          if (!stop.test(word[0]) && terms.length < 5) terms.push(word[0]);
-        }
-      }
+      // The caller chooses search terms. Never infer titles or intent from punctuation or a vocabulary.
+      const terms = input.terms?.length ? input.terms.map(libraryNameKey)
+        : named.length ? [...new Set(named.map(entity => entity.name_key))] : [libraryNameKey(input.question)];
       raw = this.rawEvidence(user,input,terms,evidence.map(item => item.source.record_id));
     }
     const result = { evidence:[], coverage, known_gaps:gaps };
@@ -718,6 +760,8 @@ export class Library {
       if (row.requester && !verifyRequester(row.requester)) fail(403,'scope_denied','The requesting connection is no longer authorized. Create a new proposal.');
       const record = this.currentRecord(user,row.record_id);
       if (row.operation === 'exclude_source') {
+        this.store.proactive?.cancelVoice(user,row.record_id);
+        if(this.store.proactive)this.db.prepare('DELETE FROM proactive_notes WHERE user_id=? AND record_id=?').run(user,row.record_id);
         this.db.prepare('INSERT INTO library_exclusions VALUES(?,?,?)').run(user,row.record_id,this.clock().toISOString());
         this.db.prepare(`UPDATE library_jobs SET status='not_requested',lease=NULL,lease_until=NULL
           WHERE user_id=? AND record_id=? AND status IN ('queued','processing')`).run(user,row.record_id);

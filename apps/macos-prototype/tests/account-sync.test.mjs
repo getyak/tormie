@@ -18,6 +18,10 @@ test('legacy iOS audio transcripts retain their derived source coordinate', () =
   assert.equal(normalizeRecord({...remote,kind:'text'}).derivedTranscript,false);
   assert.equal(normalizeRecord({...remote,meta:{...remote.meta,text_layer:'original_text'}}).derivedTranscript,false);
   assert.equal(normalizeRecord({...remote,meta:{...remote.meta,text_layer:'original_text'}}).sourceLayer,'original_text');
+  assert.equal(normalizeRecord({...remote,meta:{...remote.meta,text_layer:null}}).derivedTranscript,true);
+  assert.equal(normalizeRecord({...remote,meta:{...remote.meta,text_layer:''}}).derivedTranscript,true);
+  assert.equal(normalizeRecord({...remote,meta:{...remote.meta,text_layer:'malformed'}}).derivedTranscript,false);
+  assert.equal(normalizeRecord({...remote,meta:{source:'ios',textLayer:'derived_transcript',transcript:{derived:true}}}).derivedTranscript,true);
 });
 class MemoryVault {
   constructor() { this.value = null; this.saves = []; this.failClear = false; this.reads = 0; }
@@ -180,6 +184,29 @@ test('conflicts retain a separate draft until the person explicitly saves anothe
   assert.equal(f.account.store.data.editHistory[0].text, 'My unsent edit');
 });
 
+test('a second offline edit replaces the same pending draft instead of asking to finish syncing', async t => {
+  const f = fixture(t); const user = f.users['a@example.test']; const value = f.record(user, 'Original words'); f.add(user, value);
+  await f.account.login({ email: user.email, password: 'synthetic' }); await settled(f.account);
+  f.offline(true);
+  const record = f.account.store.data.records[0];
+  f.account.queueEdit(record, 'First offline edit', { capturePlace: { place_text: 'Synthetic place' } }); await settled(f.account);
+  assert.equal(record.pendingEdit.text, 'First offline edit');
+  assert.equal(f.account.store.data.outbox.length, 1);
+  f.account.queueEdit(record, 'Second offline edit'); await settled(f.account);
+  assert.equal(record.pendingEdit.text, 'Second offline edit');
+  assert.equal(record.pendingEdit.capturePlace.place_text, 'Synthetic place');
+  assert.equal(f.account.store.data.outbox.length, 1);
+  assert.equal(f.account.store.data.outbox[0].payload.text, 'Second offline edit');
+  assert.equal(f.account.store.data.outbox[0].payload.capture_place.place_text, 'Synthetic place');
+  assert.equal(record.pendingEdit.status, 'pending');
+  f.offline(false);
+  await f.account.synchronize(); await settled(f.account);
+  assert.equal(f.account.store.data.outbox.length, 0);
+  assert.equal(f.account.store.data.records[0].text, 'Second offline edit');
+  assert.equal(f.account.store.data.records[0].version, 2);
+  assert.equal(f.account.store.data.records[0].pendingEdit, undefined);
+});
+
 test('offline restoration uses only a verified unexpired owner; sign-out stays durable if Keychain clear fails', async t => {
   const f = fixture(t); const user = f.users['a@example.test']; f.add(user, f.record(user, 'Synthetic cached original'));
   await f.account.login({ email: user.email, password: 'synthetic' }); await settled(f.account); f.account.close(); f.offline(true);
@@ -320,4 +347,74 @@ test('local Try provenance survives cloud replacements and is never inferred fro
  mergeRemoteRecord(store,{...source,id:synced,localDemo:true});
  assert.equal(store.data.records[0].id,local);assert.equal(store.data.records[0].localDemo,true);assert.equal(store.data.records[0].syncState,'synced');
  assert.equal(store.data.records[1].id,synced);assert.equal(store.data.records[1].synthetic,true);assert.equal(store.data.records[1].localDemo,undefined);
+});
+
+test('an edited recording retries consent against its acknowledged note version and original',async t=>{
+  const {account}=fixture(t);
+  await account.login({email:'a@example.test',password:'synthetic'});
+  await settled(account);
+  const store=account.store,epoch=account.epoch;
+  const recordId=randomUUID(), assetId=randomUUID(), receipt=randomUUID();
+  store.data.noteEditTranscriptions={[receipt]:{recordId,version:2,assetIds:[assetId]}};
+  const attempts=[];
+  account.signedInRequest=async (path,options)=>{
+    attempts.push({path,options});
+    if(attempts.length===1)throw new ServiceError(403,'voice_consent_required','Synthetic consent is missing.');
+    return {};
+  };
+  await account.flushEditTranscriptions(store,epoch);
+  assert.ok(store.data.noteEditTranscriptions[receipt]);
+  await account.flushEditTranscriptions(store,epoch);
+  const expected={path:'records/'+recordId+'/transcription',options:{method:'POST',body:{expected_version:2,asset_ids:[assetId]},receipt:'edit-transcription-'+receipt}};
+  assert.deepEqual(attempts,[expected,expected]);
+  assert.deepEqual(store.data.noteEditTranscriptions,{});
+});
+
+test('only a fresh reviewed capture carries the task intent through the durable Mac outbox',async t=>{
+  const f=fixture(t),account=f.account;
+  await account.start();await account.login({email:'a@example.test',password:'synthetic'});await settled(account);
+  const note=()=>({id:randomUUID(),text:'Synthetic original',createdAt:new Date().toISOString(),version:1});
+  account.queueCapture(note(),'macos',true,{deferSync:true,taskCapture:'new'});
+  account.queueCapture(note(),'macos',true,{deferSync:true,taskCapture:'digest'});
+  account.queueCapture(note(),'macos',false,{deferSync:true});
+  assert.deepEqual(account.store.data.outbox.map(x=>x.payload.task_capture),['new','digest',undefined]);
+});
+
+test('Mac keeps confirmed Library shortcuts per account and rediscovers them after a failed startup read', async t => {
+  const f = fixture(t);
+  const caps = {desktop_application:true,shared_library:true,library_pages:true,note_words:true};
+  const respond = (origin,path,options) => path === 'config' ? {capabilities:caps} : f.request(origin,path,options);
+  f.account.request = respond;
+  await f.account.discover();
+  await f.account.login({email:'a@example.test',password:'synthetic'});
+  await settled(f.account);
+  f.account.close();
+
+  const retry = deferred();
+  let attempts = 0;
+  const restored = new AccountSync({
+    directory:f.directory, origin:f.account.origin, vault:f.vault,
+    changed:()=>{}, activate:async()=>{},
+    request:async(origin,path,options)=>{
+      if (path !== 'config') return f.request(origin,path,options);
+      if (++attempts === 1) throw new Error('Synthetic startup disconnect');
+      if (attempts === 2) return retry.promise;
+      return {capabilities:{}};
+    },
+  });
+  t.after(()=>restored.close());
+  await restored.start();
+  await tick();
+  await settled(restored);
+  assert.equal(attempts,2);
+  assert.equal(restored.public().capabilities.note_words,true);
+  assert.equal(restored.public().capabilities.library_pages,true);
+  await restored.synchronize();
+  assert.equal(attempts,2,'no duplicate requests during recovery');
+  retry.resolve({capabilities:caps});
+  await tick();
+  assert.equal(restored.configuration.capabilities.note_words,true);
+  await restored.discover();
+  assert.equal(restored.public().capabilities.note_words,undefined);
+  assert.equal(restored.store.data.offlineCapabilities.library_pages,undefined);
 });

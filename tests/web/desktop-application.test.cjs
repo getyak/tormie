@@ -2,28 +2,78 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {readFile}=require('node:fs/promises');
 const {workspace}=require('./helpers/workspace.cjs');
+const {showAgentReplies}=require('./helpers/ui.cjs');
 async function current(t,options={}){
  const fixture=await workspace(t,{count:120,...options});
- await fixture.context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true},identity_policy:'email-scoped-v1'},capabilities:{desktop_application:true,shared_workspace:true,record_tags:true,record_trash:true,ai:false}}}));
+ await fixture.context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true},identity_policy:'email-scoped-v1'},capabilities:{desktop_application:true,shared_workspace:true,record_tags:true,record_trash:true,ai:false,...options.capabilities}}}));
  await fixture.context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[{id:'tormie',name:'Tormie',location:'cloud',status:'online'}]}}));
  await fixture.context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
  await fixture.page.reload();return fixture;
 }
+async function openOtherDrafts(page){
+ const more=page.locator('#sidebar-more-toggle');
+ if(await more.getAttribute('aria-expanded')!=='true'){
+  if(await more.evaluate(node=>!!node.closest('[inert]')))await page.locator('#sidebar-toggle').click();
+  await more.click();
+ }
+ await page.getByRole('menuitem',{name:'Other drafts',exact:true}).click();
+}
 async function captureDefault(page,value){
- await page.locator('#accountButton').click();await page.locator('[data-settings-section="capture"]').click();
- const select=page.getByRole('combobox',{name:'Default after saving',exact:true});
+ await page.locator('#accountButton[data-desktop-route="settings"]').click();await page.locator('[data-settings-section="capture"]').click();
+ const select=page.getByRole('combobox',{name:'Request a brief reply',exact:true});
  if(value!==undefined){await select.selectOption(value);await page.locator('[data-settings-status]').getByText('Saved on this device.',{exact:true}).waitFor();await page.locator('[data-workspace-close]').click();}
  return select;
 }
 
-test('Web sidebar control names include visible account and Agent text', async t => {
+test('Web keeps the sidebar toggle out of the content row across modules, rail and drawer',async t=>{
+ const {page}=await current(t,{count:0,capabilities:{shared_library:true}});
+ const toggle=page.locator('#sidebar-toggle');
+ const desktop=async()=>{
+  await page.locator('#workspace-sidebar #sidebar-toggle').waitFor();
+  const [button,side,main]=await Promise.all([toggle.boundingBox(),page.locator('#workspace-sidebar').boundingBox(),page.locator('.shell > .workspace').boundingBox()]);
+  assert.equal(side.y,0);
+  assert.equal(main.y,0);
+  assert.ok(button.x>=side.x && button.x+button.width<=side.x+side.width);
+  assert.equal(await toggle.count(),1);
+ };
+ await desktop();
+ await toggle.click();
+ await page.locator('[data-sidebar-state=rail]').waitFor();
+ await desktop();
+ await page.locator('#sidebar-nav-library').click();
+ // The loading header is replaced when the library resolves. Measure a live frame.
+ await page.waitForFunction(()=>{
+  const title=document.querySelector('.library-title');
+  return title?.offsetHeight>0 && title.getBoundingClientRect().y<=32;
+ });
+ await desktop();
+ await page.setViewportSize({width:390,height:760});
+ await page.locator('#application > .desktop-app-titlebar #sidebar-toggle').waitFor();
+ await toggle.click();
+ await page.locator('[data-sidebar-state=open]').waitFor();
+ await page.keyboard.press('Escape');
+ await page.locator('[data-sidebar-state=closed]').waitFor();
+ assert.ok(await toggle.evaluate(el=>document.activeElement===el));
+ await page.setViewportSize({width:1440,height:900});
+ await desktop();
+ assert.ok(await toggle.evaluate(el=>document.activeElement===el));
+ await toggle.press('Enter');
+ await page.locator('[data-sidebar-state=expanded]').waitFor();
+ await page.locator('#sidebar-nav-records').click();
+ await page.locator('.feed-heading').waitFor();
+ await desktop();
+});
+
+test('Web sidebar control names expose the account once and keep Chat available', async t => {
  const {page}=await current(t,{count:0});
  const settings=page.locator('#accountButton');
  await settings.waitFor();
  assert.equal(await settings.and(page.getByRole('button',{name:/synthetic.*signed in/i})).count(),1);
- const shortcut=page.locator('[data-desktop-agent="tormie"]');
- await shortcut.waitFor();
- assert.equal(await shortcut.and(page.getByRole('button',{name:/Tormie.*Your account/i})).count(),1);
+ const nav=page.locator('#workspace-sidebar');
+ await nav.locator('#sidebar-nav-conversation').waitFor();
+ assert.equal(await nav.locator('.agent-group').isVisible(),false);
+ assert.equal(await nav.locator('[data-desktop-agent="tormie"]').count(),0);
+ assert.doesNotMatch(await nav.innerText(),/Your agents|Your account/i);
 });
 
 test('pasted note URLs open without turning adjacent prose, tags or code into links', async t => {
@@ -81,13 +131,15 @@ test('desktop save distinguishes same-name Agent tasks and preserves a note afte
  const editor=page.getByRole('textbox',{name:'New record',exact:true});
  await picker.getByRole('option').nth(2).waitFor({state:'attached'});
  const options=await picker.locator('option').allTextContents();
- assert.equal(options[0],'Save only');
+ assert.equal(options[0],'No default Agent');
  assert.notEqual(options[1],options[2]);
  assert.match(options[1],/Brief reply · By Synthetic same name/);
  await page.locator('[data-workspace-close]').click();
+ await page.locator('[data-capture-rest]').click();
  await editor.fill('Synthetic save without AI');
  await page.getByRole('button',{name:'Save',exact:true}).click();
  await page.getByText('Saved to your account.',{exact:true}).waitFor();
+ await page.locator('[data-capture-rest]').click();
  assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,0);
  await editor.fill('Synthetic save with reply');
  await captureDefault(page,agents[1]);
@@ -102,6 +154,7 @@ test('desktop save distinguishes same-name Agent tasks and preserves a note afte
  await page.getByRole('region',{name:'Saved notes'}).getByText('Synthetic save with reply',{exact:true}).waitFor();
  const retained=await captureDefault(page);assert.equal(await retained.inputValue(),agents[1]);await page.locator('[data-workspace-close]').click();
  await captureDefault(page,agents[1]);
+ await page.locator('[data-capture-rest]').click();
  await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Attachment only.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,1,255])});
  await page.getByRole('button',{name:'Save',exact:true}).click();
  await page.getByRole('status').filter({hasText:'No reply requested. Add note text to ask for a reply.'}).waitFor();
@@ -139,6 +192,7 @@ test('a desktop note reply opens with its source and returns directly to the sam
  }}}));
  await page.reload();
  const feed=page.getByRole('region',{name:'Saved notes'});
+ await showAgentReplies(page);
  const result=feed.locator('[data-desktop-work="'+runID+'"]');
  await feed.locator('[data-record="'+record.id+'"]').scrollIntoViewIfNeeded();
  await result.scrollIntoViewIfNeeded();
@@ -175,10 +229,27 @@ test('a desktop note reply opens with its source and returns directly to the sam
   const anchor=node?.querySelector('[data-record="'+CSS.escape(id)+'"]');
   return anchor&&Math.abs(anchor.getBoundingClientRect().top-node.getBoundingClientRect().top-offset)<=1;
  },openingPosition);
- assert.equal(await result.evaluate(button=>document.activeElement===button),true);
+ const latest=feed.locator('[data-desktop-work="'+otherRunID+'"]');
+ assert.equal(await latest.evaluate(button=>document.activeElement===button),true);
+ assert.equal(await result.count(),0);
+ work.reverse();
+ await result.waitFor();
+ // Deliver the reply only after the user has moved into a new note.
+ let deliver;
+ const held=new Promise(resolve=>{deliver=resolve;});
+ await context.route('**/api/v1/messages/'+messageID+'/inspection',async route=>{
+  await held;
+  await route.fallback();
+ },{times:1});
  await result.click();
+ await pane.getByText('Loading reply…',{exact:true}).waitFor();
+ await page.locator('[data-capture-rest]').click();
  const draft=page.getByRole('textbox',{name:'New record',exact:true});
  await draft.waitFor();
+ await draft.focus();
+ deliver();
+ await pane.getByText('Synthetic completed reply',{exact:true}).waitFor();
+ assert.equal(await draft.evaluate(node=>node.contains(document.activeElement)),true);
  await page.evaluate(async()=>{
   const {WorkspaceDrafts}=await import('/workspace-drafts.mjs'),save=WorkspaceDrafts.prototype.save;
   WorkspaceDrafts.prototype.save=function(key,value){
@@ -208,7 +279,9 @@ test('a desktop note reply opens with its source and returns directly to the sam
 test('AI note previews show readable words without exposing citation syntax or live links',async t=>{
  const {page,context,records}=await current(t,{count:1}),id=records[0].id;
  await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[{record_id:id,run_id:'synthetic-preview',kind:'conversation',conversation_id:'synthetic-discussion',agent_id:'tormie',version:1,status:'complete',text:'**Next step:** walk.\n\nSee [morning note](#tormie-source/'+id+'/1/original_text). <img src="https://example.invalid/private" onerror="window.previewExecuted=true">'}]}}));
- await page.reload();const preview=page.locator('[data-desktop-work="synthetic-preview"]');await preview.waitFor();
+ await page.reload();
+ await showAgentReplies(page);
+ const preview=page.locator('[data-desktop-work="synthetic-preview"]');await preview.waitFor();
  const excerpt=preview.locator('.note-work-excerpt');
  const text=await excerpt.innerText();assert.ok(text.startsWith('Next step: walk. See morning note.'));
  assert.ok(!text.includes('#tormie-source')&&!text.includes('**'));assert.ok(text.includes('<img'));
@@ -223,21 +296,21 @@ test('AI note previews show readable words without exposing citation syntax or l
 });
 test('desktop capture exposes writing and primary tools before secondary actions',async t=>{
  const {page,records}=await current(t,{count:0,viewport:{width:1280,height:800}});
+ await page.locator('[data-capture-rest]').click();
  await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
  const composer=page.locator('#captureForm');
  const input=composer.getByRole('textbox',{name:'New record',exact:true});
- const more=composer.getByText('More tools',{exact:true});
+ assert.equal(await composer.getByText('More tools',{exact:true}).count(),0);
  const save=composer.getByRole('button',{name:'Save',exact:true});
- assert.equal(await input.getAttribute('aria-placeholder'),'What’s on your mind?');
- assert.equal(await composer.getByRole('button',{name:'Attach file',exact:true}).isVisible(),true);
- assert.equal(await composer.getByRole('button',{name:'Record audio',exact:true}).isVisible(),true);
- assert.equal(await composer.getByRole('button',{name:'Markdown source',exact:true}).isVisible(),false);
+ assert.equal(await input.getAttribute('aria-placeholder'),'Write a note…');
+ assert.equal(await composer.getByRole('button',{name:'Add files',exact:true}).isVisible(),true);
+ assert.equal(await composer.getByRole('button',{name:'Record voice',exact:true}).isVisible(),true);
+ for(const name of ['Markdown source','Add a tag','Bold','Bulleted list','Numbered list','Code block','Photo','Record video','Add location']){
+  assert.ok(await composer.getByRole('button',{name,exact:true}).isVisible(),name);
+ }
  await input.click();
  await input.pressSequentially('First characters');
- await more.click();
- await composer.getByRole('button',{name:'Markdown source',exact:true}).waitFor();
- await more.press('Escape');
- assert.equal(await composer.getByRole('button',{name:'Markdown source',exact:true}).isVisible(),false);
+ assert.equal(await composer.locator('[data-capture-count]').textContent(),'16');
  assert.equal(await input.innerText(),'First characters');
  await input.fill('   ');
  assert.equal(await save.isDisabled(),true);
@@ -247,15 +320,34 @@ test('desktop capture exposes writing and primary tools before secondary actions
  assert.deepEqual(records.map(record=>record.text.trimEnd()),['Synthetic authored note']);
 });
 
-test('desktop recording starts from the microphone and puts live captions in More tools',async t=>{
+test('desktop microphone denial restores the toolbar without permission messages',async t=>{
+ const {page}=await current(t,{count:0});
+ await page.locator('[data-capture-rest]').click();
+ await page.locator('[data-desktop-capture][data-capture-ready="true"]').waitFor();
+ const record=page.getByRole('button',{name:'Record voice',exact:true});
+ await record.waitFor();
+ await page.evaluate(()=>{
+  navigator.mediaDevices.getUserMedia=()=>new Promise((_resolve,reject)=>{
+   window.denyMicrophone=()=>reject(new DOMException('Synthetic denial','NotAllowedError'));
+  });
+ });
+ await record.press('Enter');
+ await page.waitForFunction(()=>typeof window.denyMicrophone==='function');
+ await page.evaluate(()=>window.denyMicrophone());
+ await record.waitFor();
+ assert.equal(await page.getByText(/microphone access|synthetic denial/i).count(),0);
+});
+
+test('desktop recording starts from the microphone and puts live captions in Recording options',async t=>{
  const {page,context}=await current(t,{count:0});
  await context.route('**/api/v1/config',route=>route.fulfill({json:{
   auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true},voice:{live_captions:true},
  }}));
  await page.reload();
- const record=page.getByRole('button',{name:'Record audio',exact:true});
+ await page.locator('[data-capture-rest]').click();
+ const record=page.getByRole('button',{name:'Record voice',exact:true});
  const live=page.getByRole('button',{name:'Record with live captions',exact:true});
- const more=page.getByText('More tools',{exact:true});
+ const more=page.locator('[data-recording-options] summary');
  await record.waitFor();
  assert.equal(await live.isVisible(),false);
  await more.click();
@@ -303,7 +395,7 @@ test('desktop search exposes its full query and suppresses empty results during 
   const results=document.querySelector('[data-desktop-feed]');
   return {busy:results.getAttribute('aria-busy'),visibility:getComputedStyle(results.querySelector('.records-list')).visibility};
  },query);
- assert.deepEqual(debounce,{busy:'true',visibility:'hidden'});
+ assert.deepEqual(debounce,{busy:'true',visibility:'visible'});
  assert.equal(await search.getAttribute('maxlength'),'500');
  await requested;
  assert.equal(await feed.getByText('No matching notes.',{exact:true}).isVisible(),false);
@@ -318,12 +410,75 @@ test('desktop search exposes its full query and suppresses empty results during 
  assert.equal(await search.evaluate(input=>document.activeElement===input),false);
 });
 
+test('touch Notes keeps quick actions, search feedback and inline Save reachable at 390px',async t=>{
+ const {page,records}=await current(t,{count:2,hasTouch:true,viewport:{width:390,height:780}});
+ const card=page.locator('[data-record="'+records[0].id+'"]');
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ await page.locator('[data-capture-ready]').waitFor({state:'attached'});
+ await card.waitFor();
+ for(const name of ['Discuss with AI','Share card','Note actions']){
+  const button=card.getByRole('button',{name,exact:true});
+  const hit=await button.evaluate(node=>{
+   const rect=node.getBoundingClientRect();
+   return rect.width>=40&&rect.height>=40&&getComputedStyle(node).opacity==='1'
+    &&node.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+  });
+  assert.ok(hit,name);
+ }
+ const query='x'.repeat(500);
+ await search.fill(query);await search.press('Enter');
+ const clear=page.getByRole('button',{name:'Clear this search'});
+ await clear.waitFor();
+ assert.equal(await search.inputValue(),query);
+ assert.equal(await page.locator('#saved-notes').evaluate(n=>n.scrollWidth<=n.clientWidth),true);
+ const {y,height}=await clear.boundingBox();
+ assert.ok(y+height<=780);
+ await clear.tap();
+ await card.getByRole('button',{name:'Note actions'}).tap();
+ await page.getByRole('menuitem',{name:'Edit',exact:true}).tap();
+ const cancel=card.getByRole('button',{name:'Cancel editing'});
+ const save=card.getByRole('button',{name:'Save changes'});
+ await save.waitFor();
+ const [left,right]=await Promise.all([cancel.boundingBox(),save.boundingBox()]);
+ assert.ok(Math.abs(left.y-right.y)<2&&left.x+left.width<=right.x);
+ await cancel.tap();
+ await card.locator('.record-body').waitFor();
+});
+
+test('keyboard search opens a saved original and restores focus to the draft on Escape',async t=>{
+ const {page,calls,records}=await current(t,{count:3});
+ await page.locator('[data-capture-rest]').click();
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ const note=page.locator('[data-record="'+records[1].id+'"]');
+ await editor.fill('Synthetic unsent note.');
+ await editor.press('Control+k');
+ await search.fill('note 2');await search.press('Enter');
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===1);
+ await search.press('ArrowDown');
+ assert.equal(await note.evaluate(n=>n===document.activeElement),true);
+ await page.keyboard.press('Enter');
+ const reader=page.locator('[data-workspace-kind="records"]');
+ await reader.getByText(records[1].text,{exact:false}).first().waitFor();
+ await page.keyboard.press('Escape');
+ await reader.waitFor({state:'hidden'});
+ await page.waitForFunction(id=>document.activeElement?.dataset.record===id,records[1].id);
+ await page.keyboard.press('Escape');
+ assert.equal(await search.inputValue(),'');
+ assert.equal(await editor.evaluate(n=>n===document.activeElement),true);
+ assert.equal(await editor.evaluate(n=>n.value??n.textContent),'Synthetic unsent note.');
+ assert.equal(calls.some(c=>c.method==='POST'&&['/records','/messages'].includes(c.endpoint)),false);
+});
+
 test('returning from search restores the previous Notes reading position before revalidation',async t=>{
  const {page}=await current(t,{count:80});
  const search=page.getByRole('searchbox',{name:'Search Notes'});
  const feed=page.getByRole('region',{name:'Saved notes'});
  await feed.locator('[data-record]').first().waitFor();
  const position=await feed.evaluate(node=>{node.scrollTop=750;return node.scrollTop;});
+ // Scrolling within a viewport of the end starts the next twelve-card page.
+ await feed.locator('[data-record]').nth(23).waitFor({state:'attached'});
+ const beforeSearch=await feed.locator('[data-record]').count();
  assert.ok(position>0);
  await search.fill('Synthetic absent result');
  await feed.getByText('No notes match “Synthetic absent result”.',{exact:true}).waitFor();
@@ -337,7 +492,7 @@ test('returning from search restores the previous Notes reading position before 
  await search.press('Escape');
  await requested;
  const snapshot=await feed.evaluate(node=>({count:node.querySelectorAll('[data-record]').length,top:node.scrollTop}));
- assert.equal(snapshot.count,50);
+ assert.equal(snapshot.count,beforeSearch);
  assert.ok(Math.abs(snapshot.top-position)<2,JSON.stringify({position,snapshot}));
  assert.equal(await feed.getByText('Loading notes…',{exact:true}).count(),0);
  release();
@@ -375,7 +530,7 @@ test('desktop note typography and keyboard targets hold up at both audit sizes',
   await page.keyboard.press('Tab');
   await actions.focus();
   const focus=await actions.evaluate(button=>{const css=getComputedStyle(button);return {visible:button.matches(':focus-visible'),outline:css.outlineStyle,width:button.offsetWidth};});
-  const save=await page.locator('[data-capture-save]').boundingBox();
+  const save=await page.locator('[data-capture-rest]').boundingBox();
   assert.ok(save.y>=0&&save.y+save.height<height);
   assert.equal(await cards[1].locator('ol > li').count(),3);
   const size=await cards[1].locator('ol > li').first().evaluate(item=>{
@@ -390,7 +545,7 @@ test('desktop note typography and keyboard targets hold up at both audit sizes',
  for(const {metrics,focus,listGap} of samples){
   assert.ok(metrics.font>=15&&metrics.font<=16);
   assert.ok(metrics.line>=1.6&&metrics.line<=1.75);
-  assert.ok(metrics.width>=680&&metrics.width<=760);
+  assert.equal(metrics.width,768);
   assert.ok(metrics.bodyContrast>=4.5&&metrics.metaContrast>=4.5);
   assert.equal(metrics.textWidth,metrics.scrollWidth);
   assert.ok(focus.visible&&focus.outline==='solid'&&focus.width>=32);
@@ -400,9 +555,17 @@ test('desktop note typography and keyboard targets hold up at both audit sizes',
 
 test('Web enters the common persistent desktop application and reads beyond one page',async t=>{
  const {page}=await current(t);await page.locator('[data-desktop-application]').waitFor({timeout:5000});
+ await page.locator('[data-capture-rest]').click();
  await page.locator('[data-capture-ready]').waitFor();const live=page.getByRole('textbox',{name:'New record',exact:true});await live.waitFor();await captureSourceToggle(page);const input=page.getByRole('textbox',{name:'New record Markdown source',exact:true});await input.fill('Synthetic retained original 中文  ');
- await page.locator('[data-desktop-feed]').evaluate(node=>node.scrollTop=node.scrollHeight);
- await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] [data-record]').length>50);
+ const feed=page.locator('[data-desktop-feed]');
+ await feed.locator('[data-record]').nth(11).waitFor({state:'attached'});
+ // Exercise the cursor chain across the old 50-item boundary as well.
+ for(const size of [24,36,48,60]){
+  await feed.evaluate(node=>node.scrollTop=node.scrollHeight);
+  await feed.locator('[data-record]').nth(size-1).waitFor({state:'attached'});
+ }
+ const ids=await feed.locator('[data-record]').evaluateAll(nodes=>nodes.map(node=>node.dataset.record));
+ assert.equal(new Set(ids).size,ids.length);
  assert.equal(await input.inputValue(),'Synthetic retained original 中文  ');
  assert.equal(await page.locator('#olderPage').count(),0);assert.equal(await page.locator('[data-desktop-navigation]').count(),1);
 });
@@ -418,7 +581,7 @@ test('Notes reads reply status for the final scroll position after a slow reques
  let holdHead = false;
  const lastRanges = [];
  await page.route('**/api/v1/records?*', async route => {
-  if (holdHead) await headRefresh.promise;
+  if (holdHead && !new URL(route.request().url()).searchParams.has('cursor')) await headRefresh.promise;
   await route.fallback().catch(() => {});
  });
  await page.route('**/api/v1/record-work?*', async route => {
@@ -431,13 +594,22 @@ test('Notes reads reply status for the final scroll position after a slow reques
  });
  await page.reload();
  const feed = page.getByRole('region',{name:'Saved notes'});
+ await showAgentReplies(page);
  await feed.locator('[data-desktop-work="'+firstReply+'"]').waitFor();
  holdHead = true;
- const scrollTo = record => feed.evaluate(async (scroller, id) => {
+ const scrollTo = async record => {
+  const target=feed.locator('[data-record="'+record.id+'"]');
+  while(!await target.count()){
+   const length=await feed.locator('[data-record]').count();
+   await feed.evaluate(node=>node.scrollTop=node.scrollHeight);
+   await feed.locator('[data-record]').nth(length).waitFor({state:'attached'});
+  }
+  await feed.evaluate(async (scroller,id)=>{
   const card = scroller.querySelector('[data-record="'+CSS.escape(id)+'"]');
   scroller.scrollTop += card.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
- }, record.id);
+  }, record.id);
+ };
  const middleRead = page.waitForRequest(request => {
   const url = new URL(request.url());
   return url.pathname.endsWith('/record-work') && url.searchParams.get('record_ids')?.split(',').includes(middle.id);
@@ -456,12 +628,14 @@ test('Notes reads reply status for the final scroll position after a slow reques
 });
 
 async function captureSourceToggle(page){
- const disclosure=page.locator('#captureForm .capture-more-tools');
- if(!await disclosure.evaluate(details=>details.open))await disclosure.locator('summary').click();
- await disclosure.getByRole('button',{name:'Markdown source',exact:true}).click();
- await disclosure.locator('summary').click();
+ const writer=page.locator('#captureForm');
+ const source=writer.getByRole('button',{name:'Markdown source',exact:true});
+ if(!await source.isVisible())await writer.getByLabel('More tools',{exact:true}).click();
+ await source.click();
 }
 async function sourceInput(page){
+ await page.locator('[data-capture-ready]').waitFor({state:'attached'});
+ if(await page.locator('[data-capture-rest]').isVisible())await page.locator('[data-capture-rest]').click();
  await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();
  const raw=page.getByRole('textbox',{name:'New record Markdown source',exact:true});
  if(!await raw.isVisible()){await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await captureSourceToggle(page);}
@@ -469,31 +643,119 @@ async function sourceInput(page){
 }
 async function editSource(container){
  const source=container.getByRole('button',{name:'Markdown source',exact:true});
- await source.waitFor();
+ const more=container.locator('.capture-more-tools:has([data-source]) > summary');
+ await source.or(more).first().waitFor();
+ if(!await source.isVisible())await more.click();
  if(await source.getAttribute('aria-pressed')==='false')await source.click();
  const input=container.getByRole('textbox',{name:'Edit note Markdown source',exact:true});
  await input.waitFor();
  return input;
 }
+test('Return puts the caret on the new line before the Notes toolbar settles',async t=>{
+ const {page}=await current(t,{count:3});
+ await page.emulateMedia({reducedMotion:'no-preference'});
+ await page.locator('[data-capture-rest]').click();
+ const field=page.getByRole('textbox',{name:'New record',exact:true});
+ await field.focus();
+ await page.keyboard.insertText('第一行');
+ // Scrub the actual movement instead of sampling a timer on a busy test host.
+ await field.evaluate(input=>{
+  const slot=input.closest('[data-capture-editor]');
+  window.lineMotions=[];
+  slot.animate=(...args)=>{
+   const motion=Element.prototype.animate.apply(slot,args);
+   motion.pause();
+   window.lineMotions.push(motion);
+   return motion;
+  };
+ });
+ const measure=progress=>field.evaluate((input,progress)=>{
+  const motion=window.lineMotions.at(-1);
+  if(motion && progress!=null)motion.currentTime=motion.effect.getTiming().duration*progress;
+  const top=node=>node.getBoundingClientRect().top;
+  const caret=getComputedStyle(input,'::after');
+  return {first:top(input.firstElementChild),line:top(input.lastElementChild),
+   caret:top(input)+parseFloat(caret.top)+parseFloat(caret.height)/2,
+   lineHeight:parseFloat(getComputedStyle(input).lineHeight),
+   footer:top(document.querySelector('#captureForm .capture-footer')),
+   card:top(document.querySelector('.note-card'))};
+ },progress);
+ const start=await measure(null);
+ await field.press('Enter');
+ await page.waitForFunction(()=>window.lineMotions.length && document.querySelector('[data-writing-line]'));
+ const first=await measure(0),middle=await measure(.35),end=await measure(1);
+ assert.ok(Math.abs(start.footer-first.footer)<1);
+ assert.ok(first.footer<middle.footer && middle.footer<end.footer);
+ for(const frame of [first,middle,end]){
+  assert.equal(frame.first,start.first);
+  assert.equal(frame.line,end.line);
+  assert.ok(Math.abs(frame.caret-frame.line-frame.lineHeight/2)<1);
+  assert.ok(frame.line+frame.lineHeight<=frame.footer);
+  assert.ok(Math.abs((frame.card-start.card)-(frame.footer-start.footer))<1);
+ }
+ await page.keyboard.insertText('第二行');
+ await page.locator('[data-writing-line]').waitFor({state:'detached'});
+ assert.deepEqual(await field.locator('p').allTextContents(),['第一行','第二行']);
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await field.press('Enter');
+ await page.locator('[data-writing-line]').waitFor();
+ assert.equal(await page.evaluate(()=>window.lineMotions.length),1);
+ await page.setViewportSize({width:680,height:420});
+ for(let i=0;i<12;i++)await field.press('Enter');
+ await page.waitForFunction(()=>{
+  const input=document.activeElement,body=input.closest('.capture-document');
+  return body?.scrollTop>0 && input.lastElementChild.getBoundingClientRect().bottom<=body.getBoundingClientRect().bottom;
+ });
+ await page.keyboard.insertText('末行');
+ assert.equal(await field.locator('p').last().textContent(),'末行');
+});
+
+test('Notes fits multiline Markdown in either editing mode without nested scrollbars',async t=>{
+ const {page}=await current(t,{count:1,viewport:{width:1280,height:960}});
+ const source=await sourceInput(page);
+ const body=page.locator('#captureForm .capture-document');
+ const overflow=node=>node.scrollHeight-node.clientHeight;
+ const text=Array.from({length:16},(_,i)=>'Synthetic paragraph '+(i+1)).join('\n');
+ await source.fill(text);
+ assert.equal(await source.evaluate(overflow),0);
+ assert.equal(await body.evaluate(overflow),0);
+ await captureSourceToggle(page);
+ await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
+ assert.equal(await body.evaluate(overflow),0);
+ await page.setViewportSize({width:1280,height:400});
+ assert.ok(await body.evaluate(overflow)>0);
+ await captureSourceToggle(page);
+ assert.equal(await source.inputValue(),text);
+ assert.equal(await source.evaluate(overflow),0);
+ assert.ok(await body.evaluate(overflow)>0);
+ await source.fill('Short again');
+ assert.equal(await body.evaluate(overflow),0);
+});
+
 test('a compact Notes workspace keeps Save, media and search reachable without changing the draft',async t=>{
- const {page}=await current(t,{count:3,viewport:{width:320,height:640},hasTouch:true});
+ const {page}=await current(t,{count:3,viewport:{width:320,height:640},hasTouch:true,capabilities:{conversation_context_management:true}});
  const save=page.locator('[data-capture-save]'),draft=await sourceInput(page);
  assert.equal(await save.isDisabled(),true);
  await draft.fill('Draft kept across resizing and search');
  assert.equal(await save.isEnabled(),true);
  const search=page.getByRole('searchbox',{name:'Search Notes'});
- const drafts=page.locator('.desktop-other-drafts > summary');
+ const writingAI=page.getByRole('button',{name:'Ask Tormie',exact:true});
  for(const width of [320,390,820,1440]){
   await page.setViewportSize({width,height:640});
-  const [title,searchField,draftTrigger,composer,headerTools]=await Promise.all([
+  await page.waitForFunction(mode=>{
+   const shell=document.querySelector('.shell');
+   return shell?.dataset.sidebarMode===mode && shell.getAnimations().every(animation=>animation.playState!=='running');
+  },width<700?'drawer':'desktop');
+  const [title,searchField,writingTrigger,composer,headerTools]=await Promise.all([
    page.locator('.feed-heading .wordmark').boundingBox(),
    search.boundingBox(),
-   drafts.boundingBox(),
+   writingAI.boundingBox(),
    page.locator('.capture').boundingBox(),
    page.locator('.desktop-notes-tools').boundingBox(),
   ]);
-  assert.ok(title.x+title.width<searchField.x&&searchField.x+searchField.width<draftTrigger.x,width+'px header actions follow the wordmark');
-  assert.ok(searchField.y+searchField.height<composer.y&&draftTrigger.y+draftTrigger.height<composer.y,width+'px header actions sit above the composer');
+  assert.ok(title.x+title.width<searchField.x&&searchField.x+searchField.width<=writingTrigger.x,width+'px header actions follow the wordmark');
+  assert.ok(searchField.width>=24,width+'px search input has room for typing');
+  assert.ok(searchField.y+searchField.height<composer.y&&writingTrigger.y+writingTrigger.height<composer.y,width+'px header actions sit above the composer');
   assert.ok(Math.abs(headerTools.x+headerTools.width-composer.x-composer.width)<1,width+'px header actions align with the composer');
   const outside=await page.locator('.capture-footer :is(button,select)').evaluateAll(controls=>controls.filter(control=>control.getClientRects().length).filter(control=>{
    const box=control.getBoundingClientRect(),card=control.closest('.capture').getBoundingClientRect();
@@ -502,8 +764,8 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
   assert.deepEqual(outside,[],width+'px capture controls');
  }
  await page.setViewportSize({width:320,height:640});
- await drafts.focus();
- await page.keyboard.press('Enter');
+ await page.waitForFunction(()=>document.querySelector(".shell")?.dataset.sidebarState==="closed");
+ await openOtherDrafts(page);
  const find=page.getByRole('button',{name:'Find other drafts',exact:true});
  await find.waitFor();
  const panel=await page.locator('.desktop-draft-panel').boundingBox();
@@ -511,7 +773,7 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
  await find.focus();
  await page.keyboard.press('Escape');
  assert.equal(await find.isVisible(),false);
- assert.equal(await drafts.evaluate(node=>node===document.activeElement),true);
+ assert.equal(await page.locator('#sidebar-toggle').evaluate(node=>node===document.activeElement),true);
  await page.keyboard.press('Control+k');
  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
  await search.fill('note 2');
@@ -547,6 +809,7 @@ test('typing an existing tag ranks exact and nested spellings and keeps the sele
  await page.locator('[data-capture-save]').click();
  await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
  assert.equal(records[0].text,'#Tormie ');
+ await page.locator('[data-capture-rest]').click();
  await input.fill('See ()  ');
  await input.evaluate(node=>node.setSelectionRange(5,5));
  await input.pressSequentially('#hom');
@@ -559,6 +822,7 @@ test('typing an existing tag ranks exact and nested spellings and keeps the sele
  ]);
  assert.equal(records[0].text,'See (#Home Projects/Tormie)  ');
  assert.deepEqual(records[0].tags,['#Home Projects/Tormie']);
+ await page.locator('[data-capture-rest]').click();
  await captureSourceToggle(page);
  const live=page.getByRole('textbox',{name:'New record',exact:true});
  await live.pressSequentially('Filed #tor');
@@ -573,6 +837,7 @@ test('tag search starts with recent tags and Return confirms a new inline tag',a
   {path:'#Popular',name:'Popular',count:100,last_used_at:'2026-10-01T00:00:00.000Z'},
   {path:'#项目/计划',name:'计划',count:1,last_used_at:'2026-11-25T00:00:00.000Z'}
  ]}}));
+ await page.locator('[data-capture-rest]').click();
  const live=page.getByRole('textbox',{name:'New record',exact:true});
  await live.fill('Plan () tomorrow');
  await live.locator('p').evaluate(node=>getSelection().collapse(node.firstChild,6));
@@ -779,19 +1044,31 @@ test('attached photos stay compact while writing and remain visible while editin
  const draft=await sourceInput(page);
  await draft.fill('Synthetic photo draft');
  await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Pending.png',mimeType:'image/png',buffer:png});
- const preview=page.getByRole('img',{name:'Pending.png',exact:true});
- await preview.waitFor();
- await page.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
- await page.waitForFunction(()=>{
-  const height=document.querySelector('[data-capture-photo] img')?.getBoundingClientRect().height;
-  return height>0&&height<=80;
- });
+ const media=page.locator('[data-capture-media]');
+ const preview=media.getByRole('button',{name:'Preview Pending.png',exact:true});
+ await preview.locator('img').evaluate(image=>image.decode());
+ await media.locator('.capture-media-status.capture-status-sr').getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
+ assert.equal(await media.locator('ul').innerText(),'');
+ const size=await media.locator('ul').boundingBox();
+ assert.ok(size.height>0&&size.height<=84);
+ await preview.click();
+ const dialog=page.getByRole('dialog',{name:'Preview Pending.png',exact:true});
+ await dialog.getByRole('img',{name:'Pending.png'}).waitFor();
+ const [download]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Download original'}).click()]);
+ assert.deepEqual(await readFile(await download.path()),png);
+ await page.keyboard.press('Escape');
+ await dialog.waitFor({state:'hidden'});
  const card=page.locator('[data-record="'+original.id+'"]');
  await card.getByText('Synthetic City · North District',{exact:true}).waitFor();
  await card.getByText(original.text,{exact:true}).dblclick();
  const edit=await editSource(card);
  await edit.waitFor();
  await card.getByRole('img',{name:'Saved.png',exact:true}).waitFor();
+ await card.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Edit.png',mimeType:'image/png',buffer:png});
+ await card.getByRole('button',{name:'Preview Edit.png'}).waitFor();
+ await card.getByRole('button',{name:'Remove Edit.png'}).click();
+ assert.equal(await card.getByRole('button',{name:'Preview Edit.png'}).count(),0);
+ await preview.waitFor();
  await edit.fill('Synthetic caption revision');
  assert.equal(await card.getByRole('img',{name:'Saved.png',exact:true}).isVisible(),true);
  assert.equal(await draft.inputValue(),'Synthetic photo draft');
@@ -824,11 +1101,187 @@ test('attached photos stay compact while writing and remain visible while editin
 });
 test('recording has an explicit finish and keeps Save disabled until the original is retained',async t=>{
  const {page,context}=await current(t,{count:0});await context.grantPermissions(['microphone']);const input=await sourceInput(page);await input.fill('Synthetic microphone caption');
- await page.getByRole('button',{name:'Record audio',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor({timeout:5000});
+ await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor({timeout:5000});
  assert.equal(await page.locator('[data-capture-save]').isDisabled(),true);
  await page.getByRole('button',{name:'Finish recording',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-capture-save]').disabled);
  assert.equal(await input.inputValue(),'Synthetic microphone caption');
 });
+test('holding the microphone keeps a compact playable draft on release and the crosses discard only audio', async t => {
+ const {page,context,calls}=await current(t,{count:2});
+ await context.grantPermissions(['microphone']);
+ const input=await sourceInput(page);
+ await input.fill('Synthetic voice caption');
+ const mic=page.getByRole('button',{name:'Record voice',exact:true});
+ const panel=page.locator('.capture-recording-panel');
+ const media=page.locator('[data-capture-media]');
+ const row=media.locator('.capture-audio-draft');
+ const startHold=async()=>{
+  await mic.scrollIntoViewIfNeeded();
+  const box=await mic.boundingBox();
+  const footer=page.locator('.capture-footer');
+  const before=await footer.boundingBox();
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+  await page.mouse.down();
+  await page.locator('.capture-voice-slot[data-state="held"]').waitFor();
+  await panel.locator('[data-recording-clock]').filter({hasText:/^0:0[1-9]$/}).waitFor();
+  const after=await footer.boundingBox();
+  const finish=await panel.getByRole('button',{name:'Finish recording',exact:true}).boundingBox();
+  assert.ok(Math.abs(after.y-before.y)<1&&Math.abs(after.height-before.height)<1,'recording keeps the writing surface fixed');
+  assert.ok(Math.abs(finish.x+finish.width/2-box.x-box.width/2)<1,'the stop control stays under the original pointer');
+ };
+ await startHold();
+ await page.mouse.up();
+ const play=row.getByRole('button',{name:'Play original audio',exact:true});
+ await play.waitFor();
+ await panel.waitFor({state:'hidden'});
+ const audio=await row.locator('audio').elementHandle();
+ await play.click();
+ await page.waitForFunction(audio=>audio.currentTime>0,audio);
+ assert.doesNotMatch(await row.innerText(),/voice-[0-9a-f-]+\.|Download original|Create transcript/);
+ assert.equal(await media.locator('.capture-status-sr').evaluate(el=>el.getBoundingClientRect().height),1);
+ const options=row.getByRole('button',{name:'Audio options',exact:true});
+ await options.press('Enter');
+ await row.getByRole('button',{name:'Download original',exact:true}).or(row.getByRole('link',{name:'Download original',exact:true})).waitFor();
+ await row.getByRole('button',{name:'Transcribe after saving',exact:true}).click();
+ await row.locator('.capture-audio-actions').waitFor({state:'hidden'});
+ assert.equal(await options.getAttribute('aria-expanded'),'false');
+ assert.equal(await row.getAttribute('data-transcription-requested'),'');
+ assert.equal(await audio.evaluate(el=>el===document.querySelector('.capture-audio-draft audio')),true);
+ await page.setViewportSize({width:390,height:760});
+ // The viewport changes before the resize handler moves the sidebar into its drawer.
+ await page.locator('.shell[data-sidebar-mode="drawer"]').waitFor();
+ const bounds=await row.boundingBox();
+ assert.ok(bounds.x>=0&&bounds.x+bounds.width<=390);
+ await row.getByRole('button',{name:'Remove audio',exact:true}).waitFor();
+ assert.equal(await row.locator('.capture-audio-heading').innerText(),'Full transcript on save');
+ const aligned=await row.evaluate(el=>{
+  const top=selector=>el.querySelector(selector).getBoundingClientRect().top;
+  return Math.abs(top('.capture-remove-audio')-top('.capture-audio-options'))<2;
+ });
+ assert.ok(bounds.height<86&&aligned,'the transcription label sits above one row of playback controls');
+ await startHold();
+ const cancel=panel.getByRole('button',{name:'Cancel recording',exact:true});
+ const box=await cancel.boundingBox();
+ await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+ assert.equal(await cancel.getAttribute('data-armed'),'');
+ await page.mouse.up();
+ await panel.waitFor({state:'hidden'});
+ assert.equal(await row.count(),1,'release over the cross does not keep another clip');
+ await mic.click();
+ await panel.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
+ await cancel.click();
+ await panel.waitFor({state:'hidden'});
+ assert.equal(await row.count(),1,'cancel during recording leaves the earlier attachment');
+ await row.getByRole('button',{name:'Remove audio',exact:true}).click();
+ await row.waitFor({state:'detached'});
+ assert.equal(await input.inputValue(),'Synthetic voice caption');
+ assert.equal(calls.filter(call=>call.method==='POST'&&/assets|records|transcri/.test(call.endpoint)).length,0);
+});
+test('Notes streams time-local captions and replaces the retained preview with the saved transcript', async t => {
+ const {page,context,calls,records,user}=await current(t,{count:0});
+ const {randomUUID}=require('node:crypto');
+ const first='Synthetic words live.',revised='Synthetic words live, updated as I speak.',final='Synthetic confirmed words.';
+ let allowed=true, socket, streams=0, binaryFrames=0, admissions=0;
+ let finish;const gate=new Promise(resolve=>{finish=resolve;});t.after(finish);
+ await context.grantPermissions(['microphone']);
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true},identity_policy:'email-scoped-v1'},
+  capabilities:{desktop_application:true,shared_workspace:true,voice:true,voice_jobs:true,voice_waveforms:true},
+  voice:{live_captions:true},
+ }}));
+ await context.route('**/api/v1/privacy',route=>route.fulfill({json:{user_id:user.id,voice_transcription:allowed}}));
+ await context.route('**/api/v1/assets/*/waveform',route=>route.fulfill({json:{
+  waveform:{schema_version:1,status:'complete',duration_seconds:1,start_seconds:0,end_seconds:1,peaks:[.08,.19,.42,.64,.46,.32,.55,.4,.18,.1],rms:[]},
+ }}));
+ await page.routeWebSocket(/\/voice\/live/,ws=>{
+  socket=ws;streams++;
+  let started=false;
+  ws.send(JSON.stringify({type:'ready'}));
+  ws.onMessage(frame=>{
+   if(typeof frame==='string')return;
+   binaryFrames++;
+   if(!started){started=true;ws.send(JSON.stringify({type:'caption',text:first}));}
+  });
+ });
+ await context.route('**/api/v1/records/*/transcription',async route=>{
+  const id=new URL(route.request().url()).pathname.split('/').at(-2);
+  const saved=records.find(record=>record.id===id);
+  admissions++;
+  assert.equal(route.request().method(),'POST');
+  assert.deepEqual(route.request().postDataJSON(),{expected_version:1,asset_ids:[saved.assets[0].id]});
+  assert.equal(saved.meta.transcript,undefined,'partial text stays local until the final result');
+  await gate;
+  const job={id:randomUUID(),record_id:saved.id,status:'complete',asset_ids:[saved.assets[0].id]};
+  saved.version=2;
+  saved.meta.transcript={text:final,derived:true,original_asset_id:saved.assets[0].id};
+  saved.voice_processing=job;
+  await route.fulfill({status:202,json:{job,record:saved}});
+ });
+ await page.reload();
+ await page.locator('[data-capture-rest]').click();
+ await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
+ const input=page.getByRole('textbox',{name:'New record',exact:true});
+ await input.fill('Synthetic typed original.');
+ const original=await input.innerText();
+ const mic=page.getByRole('button',{name:'Record voice',exact:true});
+ const bar=page.locator('.capture-recording-panel');
+ await mic.scrollIntoViewIfNeeded();
+ const start=await mic.boundingBox();
+ await page.mouse.move(start.x+start.width/2,start.y+start.height/2);
+ await page.mouse.down();
+ const live=page.getByRole('region',{name:'Live transcript',exact:true});
+ await live.getByText(first,{exact:true}).waitFor();
+ const before=await bar.boundingBox();
+ socket.send(JSON.stringify({type:'caption',text:revised}));
+ await live.getByText(revised,{exact:true}).waitFor();
+ if(process.env.TORMIE_LIVE_EVIDENCE)await page.locator('#captureForm').screenshot({path:process.env.TORMIE_LIVE_EVIDENCE+'/transcript-live.png'});
+ assert.equal((await bar.boundingBox()).y,before.y,'the words do not shift the microphone dock');
+ await page.mouse.up();
+ const draft=page.locator('.capture-audio-draft');
+ const words=draft.getByText(revised,{exact:true});
+ await words.waitFor();
+ assert.ok((await words.boundingBox()).y<(await draft.locator('.voice-player').boundingBox()).y);
+ assert.equal(await input.innerText(),original);
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ const notes=page.getByRole('region',{name:'Saved notes'});
+ const card=notes.locator('[data-record]').filter({hasText:'Synthetic typed original.'});
+ await card.getByText(revised,{exact:true}).waitFor();
+ finish();
+ await card.getByText(final,{exact:true}).waitFor();
+ if(process.env.TORMIE_LIVE_EVIDENCE){
+  await card.locator('[data-waveform=complete]').waitFor();
+  await card.screenshot({path:process.env.TORMIE_LIVE_EVIDENCE+'/transcript-saved.png'});
+ }
+ assert.equal(await card.getByText(revised,{exact:true}).count(),0);
+ assert.ok((await card.getByText(final,{exact:true}).boundingBox()).y<(await card.locator('.voice-player').boundingBox()).y);
+ assert.equal(records[0].text.trim(),'Synthetic typed original.');
+ assert.equal(admissions,1);
+ assert.equal(streams,1);
+ assert.ok(binaryFrames>0);
+ assert.equal(calls.filter(call=>/feedback$/.test(call.endpoint)).length,0);
+
+ await page.locator('[data-capture-rest]').click();
+ await mic.click();
+ await live.getByText(first,{exact:true}).waitFor();
+ await bar.getByRole('button',{name:'Cancel recording',exact:true}).click();
+ await bar.waitFor({state:'hidden'});
+ assert.equal(await draft.count(),0);
+ assert.equal(await live.isVisible(),false);
+ assert.equal(streams,2);
+ assert.equal(admissions,1);
+
+ allowed=false;
+ await mic.click();
+ await live.getByText('Enable transcription in Settings → Privacy.',{exact:true}).waitFor();
+ await bar.locator('[data-recording-clock]').filter({hasText:/^0:0[1-9]$/}).waitFor();
+ await bar.getByRole('button',{name:'Finish recording',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] [data-record]:not([data-local-pending]) .voice-player').length===2);
+ assert.equal(records.length,2);
+ assert.equal(records[0].meta.transcript,undefined);
+ assert.equal(streams,2);
+ assert.equal(admissions,1);
+});
+
 test('a voice note plays offline and keeps playing when Notes sees the account copy first',async t=>{
  const {page,context,records,calls,user}=await current(t,{count:0});
  await context.grantPermissions(['microphone']);
@@ -848,13 +1301,15 @@ test('a voice note plays offline and keeps playing when Notes sees the account c
   await responseGate;
   await route.fulfill({json:{record}}).catch(()=>{});
  });
+ await page.locator('[data-capture-rest]').click();
  await page.locator('[data-capture-ready]').waitFor();
  await context.setOffline(true);
- await page.getByRole('button',{name:'Record audio',exact:true}).click();
+ await page.getByRole('button',{name:'Record voice',exact:true}).click();
  await page.locator('[data-recording-clock]').filter({hasText:/^0:0[1-9]$/}).waitFor();
- await page.getByRole('button',{name:'Finish recording',exact:true}).click();
+ await page.getByRole('button',{name:'Finish recording',exact:true}).focus();
+ await page.keyboard.press('Escape');
  const draft=page.locator('#captureForm .capture-media-originals');
- await draft.locator('audio').waitFor();
+ await draft.getByRole('button',{name:'Play original audio',exact:true}).waitFor();
  await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic.bin',mimeType:'application/octet-stream',buffer:Buffer.from([1])});
  await draft.getByText('Synthetic.bin',{exact:true}).waitFor();
  await page.locator('[data-capture-save]').click();
@@ -886,7 +1341,7 @@ test('a voice note plays offline and keeps playing when Notes sees the account c
 });
 
 test('file retention progress cannot turn one Save into a duplicate draft',async t=>{
- const {page,records}=await current(t,{count:0}),input=await sourceInput(page);await input.fill('Synthetic immediate attachment save');await page.evaluate(()=>{const original=File.prototype.arrayBuffer;File.prototype.arrayBuffer=async function(){await new Promise(resolve=>window.finishOriginalCopy=resolve);return original.call(this);};});await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,1,255])});await page.locator('[data-capture-save]').click();await page.evaluate(()=>finishOriginalCopy());await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');assert.equal(await input.inputValue(),'');assert.equal(records.filter(record=>record.text==='Synthetic immediate attachment save').length,1);
+ const {page,records}=await current(t,{count:0}),input=await sourceInput(page);await input.fill('Synthetic immediate attachment save');await page.evaluate(()=>{const original=File.prototype.arrayBuffer;File.prototype.arrayBuffer=async function(){await new Promise(resolve=>window.finishOriginalCopy=resolve);return original.call(this);};});await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,1,255])});await page.locator('[data-capture-save]').click();await page.evaluate(()=>finishOriginalCopy());await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');assert.equal(await page.locator('#captureForm textarea[aria-label="New record Markdown source"]').inputValue(),'');assert.equal(records.filter(record=>record.text==='Synthetic immediate attachment save').length,1);
 });
 test('two visible tabs keep independent durable capture drafts across a save and reload',async t=>{
  const {page,context}=await current(t,{count:1}),other=await context.newPage();await other.goto(page.url());
@@ -913,12 +1368,11 @@ test('a closed tab draft recovers exact words and original bytes in a new tab',a
  await reopened.setViewportSize({width:320,height:640});
  await reopened.goto(url);
  const draft=await sourceInput(reopened);
- const trigger=reopened.locator('.desktop-other-drafts > summary');
  const panel=reopened.locator('.desktop-draft-panel');
  const recover=panel.getByRole('button',{name:'Recover this draft',exact:true});
  await draft.fill('Synthetic current draft');
  await reopened.evaluate(()=>{window.draftListBytes=0;window.checkDraftListBytes=true;const read=Blob.prototype.arrayBuffer;Blob.prototype.arrayBuffer=function(...args){if(window.checkDraftListBytes)window.draftListBytes+=this.size;return read.apply(this,args);};});
- await trigger.click();
+ await openOtherDrafts(reopened);
  await panel.getByRole('button',{name:'Find other drafts',exact:true}).click();
  await recover.waitFor();
  const listingBytes=await reopened.evaluate(()=>{window.checkDraftListBytes=false;return window.draftListBytes;});
@@ -926,13 +1380,12 @@ test('a closed tab draft recovers exact words and original bytes in a new tab',a
  await recover.click();
  await panel.getByRole('status').filter({hasText:'Keep or save this draft before recovering another one.'}).waitFor();
  assert.equal(await draft.inputValue(),'Synthetic current draft');
- await trigger.click();
  await draft.fill('');
- await trigger.click();
+ await openOtherDrafts(reopened);
  assert.equal(await recover.evaluate(button=>{button.click();return document.querySelector('[data-capture-ready]').inert;}),true);
  await reopened.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();
  assert.equal(await (await sourceInput(reopened)).inputValue(),'  Synthetic closed-tab original 中文  ');
- await reopened.getByText('closed-tab.bin',{exact:false}).first().waitFor();
+ await reopened.getByRole('button',{name:'Preview closed-tab.bin',exact:true}).click();
  const [download]=await Promise.all([reopened.waitForEvent('download'),reopened.getByRole('button',{name:'Download original',exact:true}).click()]);
  assert.deepEqual(await readFile(await download.path()),bytes);
 });
@@ -952,6 +1405,7 @@ test('a held upload leaves desktop Notes ready to save another original locally'
  await context.route('**/api/v1/records?*',async route=>{await heldList;await route.fallback();});
  const save=page.locator('[data-capture-save]');
  await input.fill('Synthetic held note');await save.click();await started;
+ await page.locator('[data-capture-rest]').click();
  assert.equal(await input.inputValue(),'');
  await input.fill('Synthetic next note');await save.click();
  await page.waitForFunction(()=>document.querySelector('textarea[aria-label="New record Markdown source"]').value==='');
@@ -972,6 +1426,22 @@ test('a visible offline capture resumes once on reconnect without another Save',
  await page.waitForFunction(()=>document.querySelector('.desktop-pending-delivery')?.hidden===false);offline=false;await context.setOffline(false);
  await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.',{timeout:5000});
  assert.equal(records.filter(r=>r.text==='Synthetic queued while offline').length,1);
+});
+test('Agent refresh failures clear from the notes sync control when the connection returns',async t=>{
+ const {page,context}=await current(t,{count:1});
+ const status=page.locator('[data-desktop-status]');
+ await context.route('**/api/v1/conversation-agents',route=>route.abort('internetdisconnected'));
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ const sync=page.locator('[data-note-sync]');
+ await page.locator('[data-note-sync][data-stage="agents"][data-problem]').waitFor();
+ assert.match(await sync.getAttribute('aria-label'),/Couldn’t refresh Agents.*Retry sync/);
+ assert.equal(await status.textContent(),'');
+ await context.unroute('**/api/v1/conversation-agents');
+ await context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[{id:'tormie',name:'Tormie',location:'cloud',status:'online'}]}}));
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await page.locator('[data-note-sync][data-stage="idle"]:not([data-problem])').waitFor();
+ assert.equal(await sync.getAttribute('aria-label'),'Sync notes');
+ assert.equal(await status.textContent(),'');
 });
 test('an expired common workspace returns to a usable sign-in form',async t=>{
  const {page,context}=await current(t,{count:1});await page.locator('[data-desktop-application]').waitFor();
@@ -995,9 +1465,11 @@ test('inline editing shares live Markdown and keeps the exact document through m
  const live=card.getByRole('textbox',{name:'Edit note',exact:true});
  await live.locator('h2').waitFor({timeout:5000});
  assert.match(await live.locator('h2').innerText(),/Imported/);
+ // The preview can render before the stored draft finishes restoring.
+ await live.and(page.locator('[contenteditable="true"]')).waitFor();
  const source=card.getByRole('button',{name:'Markdown source',exact:true});
  const save=card.getByRole('button',{name:'Save changes',exact:true});
- assert.equal(await save.isEnabled(),false);
+ assert.equal(await save.isEnabled(),true);
  await source.click();
  const raw=card.getByRole('textbox',{name:'Edit note Markdown source',exact:true});
  assert.equal(await raw.inputValue(),original);
@@ -1005,8 +1477,13 @@ test('inline editing shares live Markdown and keeps the exact document through m
  await live.locator('h2').waitFor();
  await source.click();
  assert.equal(await raw.inputValue(),original);
- assert.equal(await save.isEnabled(),false);
+ await save.click();
+ await raw.waitFor({state:'detached'});
  assert.equal(calls.filter(call=>call.method==='PATCH').length,0);
+ assert.equal(records[0].text,original);
+ await card.locator('.record-body').dblclick();
+ await live.locator('h2').waitFor();
+ await source.click();
  const draft=original+'\n\nAdded **text** here';
  await raw.fill(draft);
  await source.click();
@@ -1060,7 +1537,7 @@ test('recovering an old listing asks for a new selection when the saved draft ch
   window.replaceListedDraft = text => drafts.save(source, { text, key: crypto.randomUUID(), updatedAt: new Date().toISOString() });
   await replaceListedDraft('Synthetic listed wording');
  });
- await page.locator('.desktop-other-drafts > summary').click();
+ await openOtherDrafts(page);
  const panel = page.locator('.desktop-draft-panel');
  const find = panel.getByRole('button', { name: 'Find other drafts', exact: true });
  await find.click();
@@ -1069,7 +1546,7 @@ test('recovering an old listing asks for a new selection when the saved draft ch
  await page.evaluate(() => replaceListedDraft('Synthetic newer checkpoint'));
  await recover.click();
  await panel.getByText('This draft changed. Find other drafts again.', { exact: true }).waitFor();
- assert.equal(await editor.inputValue(), '');
+ assert.equal(await page.locator('#captureForm textarea[aria-label="New record Markdown source"]').inputValue(), '');
  await find.click();
  await panel.getByText(/Synthetic newer checkpoint/).waitFor();
  await recover.click();
@@ -1084,7 +1561,7 @@ test('other drafts find an original that was checkpointed before any text existe
  await page.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
  const url=page.url();await page.close();
  const reopened=await context.newPage();await reopened.goto(url);await sourceInput(reopened);
- await reopened.locator('.desktop-other-drafts > summary').click();
+ await openOtherDrafts(reopened);
  const panel = reopened.locator('.desktop-draft-panel');
  await panel.getByRole('button', { name: 'Find other drafts', exact: true }).click();
  await panel.getByText(/Original files · 1 file/).waitFor();
@@ -1108,7 +1585,7 @@ test('recovering an unchanged pending save reuses the original identity and cons
   });
   return id;
  }, text);
- await page.locator('.desktop-other-drafts > summary').click();
+ await openOtherDrafts(page);
  const panel = page.locator('.desktop-draft-panel');
  await panel.getByRole('button', { name: 'Find other drafts', exact: true }).click();
  await panel.getByRole('button', { name: 'Recover this draft', exact: true }).click();
@@ -1139,7 +1616,7 @@ test('retrying a recovered save keeps the caption and any original added after t
   await store.save(key + ':media', { version: 1, key: crypto.randomUUID(), attachments: [earlier, later] });
   return id;
  }, text);
- await page.locator('.desktop-other-drafts > summary').click();
+ await openOtherDrafts(page);
  const panel = page.locator('.desktop-draft-panel');
  await panel.getByRole('button', { name: 'Find other drafts', exact: true }).click();
  await panel.getByRole('button', { name: 'Recover this draft', exact: true }).click();
@@ -1328,7 +1805,7 @@ test('the Notes feed leaves an unavailable edit in Drafts across reload',async t
  await card.waitFor({state:'detached'});
  assert.equal(await page.locator('[data-desktop-feed] [data-edit-recovery]').count(),0);
  await page.reload();
- await page.locator('.desktop-other-drafts > summary').click();
+ await openOtherDrafts(page);
  const drafts=page.locator('[data-inline-edit-drafts]');
  await drafts.getByRole('button',{name:'Resume edit',exact:true}).click();
  const edit=await editSource(drafts);
@@ -1356,7 +1833,7 @@ test('a superseded draft lookup cannot take focus from a second off-page edit',a
   await route.fallback().catch(()=>{});
  });
  await page.reload();
- await page.locator('.desktop-other-drafts > summary').click();
+ await openOtherDrafts(page);
  const first=page.locator('[data-edit-draft="'+older[0].id+'"]');
  const second=page.locator('[data-edit-draft="'+older[1].id+'"]');
  await first.getByRole('button',{name:'Resume edit',exact:true}).click();
@@ -1378,8 +1855,7 @@ test('the common application resumes the previous Web outbox without losing its 
 test('receiving intent survives roster refresh and delayed recipient recovery',async t=>{
  const {page}=await current(t,{count:0});await sourceInput(page);await page.evaluate(async()=>{const {createDesktopCapture}=await import('/desktop-capture-controller.mjs'),{createCapturePreferences}=await import('/capture-preferences.mjs'),{WorkspaceDrafts}=await import('/workspace-drafts.mjs');const identity={origin:location.origin,userId:crypto.randomUUID(),generation:1},drafts=new WorkspaceDrafts({getIdentity:()=>identity});const root=document.createElement('section');root.id='rules-fixture';root.style='position:fixed;inset:20px;background:white;z-index:10000';document.body.append(root);window.ruleSaves=[];window.ruleAgents=[{id:'tormie',name:'Tormie',enabled:true}];window.rulePreferences=createCapturePreferences({drafts,getIdentity:()=>identity,receivingRules:true});await rulePreferences.save('rules');window.rulesCapture=createDesktopCapture({root,capturePreferences:rulePreferences,host:{source:'macos',drafts,getIdentity:()=>identity,request:async()=>({}),receivingRules:true,captureSubmit:async frozen=>{ruleSaves.push(frozen);return {record:{...frozen.body,version:1}};}}});await rulesCapture.ready;rulesCapture.setAgents(ruleAgents);});
  const root=page.locator('#rules-fixture');
- await root.locator('.capture-more-tools > summary').click();
- await root.getByRole('button',{name:'Markdown source',exact:true}).click();await root.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('Synthetic rule-routed original');await page.evaluate(()=>rulesCapture.setAgents(ruleAgents));assert.equal(await root.getByRole('combobox').count(),0);await root.locator('[data-capture-save]').click();await page.waitForFunction(()=>ruleSaves.length===1);assert.equal(await page.evaluate(()=>ruleSaves[0].intent.reception),'rules');await page.evaluate(()=>rulesCapture.dispose());
+ await root.getByRole('textbox',{name:/^New record( Markdown source)?$/}).fill('Synthetic rule-routed original');await page.evaluate(()=>rulesCapture.setAgents(ruleAgents));assert.equal(await root.getByRole('combobox').count(),0);await root.locator('[data-capture-save]').click();await page.waitForFunction(()=>ruleSaves.length===1);assert.equal(await page.evaluate(()=>ruleSaves[0].intent.reception),'rules');await page.evaluate(()=>rulesCapture.dispose());
 });
 test('writing begun during late application loading keeps its mounted editor',async t=>{
  const {page,context}=await workspace(t,{count:0});let releaseConfig,releaseEntry,entryArrived;const configGate=new Promise(resolve=>releaseConfig=resolve),entryGate=new Promise(resolve=>releaseEntry=resolve),entryReady=new Promise(resolve=>entryArrived=resolve);t.after(()=>{releaseConfig();releaseEntry();});
@@ -1387,10 +1863,13 @@ test('writing begun during late application loading keeps its mounted editor',as
 });
 
 test('AI previews handle truncated citations, table cell boundaries and bounded local output',async t=>{
- const {page,context,records}=await current(t,{count:1}),id=records[0].id;
- const rows=[{run_id:'cut',text:'Before [saved note](#tormie-source/'+id.slice(0,8),truncated:true},{run_id:'table',text:'| First | Second |\n|---|---|\n| walk | then rest |'},{run_id:'local',text:'Local result '.repeat(2000),scope:'local'}].map(row=>({record_id:id,version:1,status:'complete',...row}));
+ const {page,context,records}=await current(t,{count:3}),id=records[0].id;
+ const rows=[{run_id:'cut',text:'Before [saved note](#tormie-source/'+id.slice(0,8),truncated:true},{run_id:'table',text:'| First | Second |\n|---|---|\n| walk | then rest |'},{run_id:'local',text:'Local result '.repeat(2000),scope:'local'}].map((row,index)=>({record_id:records[index].id,version:1,status:'complete',...row}));
+ rows.push({...rows[0],run_id:'earlier',text:'Superseded result'});
  await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:rows}}));await page.reload();
+ await showAgentReplies(page);
  const cut=page.locator('[data-desktop-work="cut"] .note-work-excerpt');await cut.waitFor();assert.equal(await cut.innerText(),'Before saved note…');
+ assert.equal(await page.locator('[data-desktop-work="earlier"]').count(),0);
  assert.equal(await page.locator('[data-desktop-work="table"] .note-work-excerpt').innerText(),'First Second walk then rest');
  const local=await page.locator('[data-desktop-work="local"] .note-work-excerpt').innerText();assert.ok(local.length<=401&&local.endsWith('…'));
 });
@@ -1432,3 +1911,670 @@ test('double-clicking rendered code edits the exact note while capture and expli
  assert.equal(calls.filter(call=>call.method==='PATCH'&&call.endpoint==='/records/'+note.id).length,1);
  assert.equal(await capture.inputValue(),'Synthetic separate capture draft');
 });
+
+test('the sidebar Notes item returns from a tag filter to every note',async t=>{
+ const {page,records}=await current(t,{count:12});
+ records[0].text+=' #Synthetic';records[0].tags=['#Synthetic'];
+ records[1].text+=' #Synthetic';records[1].tags=['#Synthetic'];
+ await page.reload();
+ const chip=page.locator('[data-record-tag]').first();
+ await chip.waitFor();
+ await chip.click();
+ await page.locator('[data-note-scope]').filter({hasText:'Notes tagged #Synthetic'}).waitFor({state:'attached'});
+ await page.waitForFunction(count=>document.querySelectorAll('.records-list [data-record]').length===count,2);
+ assert.equal(await page.locator('[data-note-filter-status]').isVisible(),true);
+ await page.locator('#sidebar-nav-records').click();
+ await page.locator('[data-note-filter-status]').waitFor({state:'hidden'});
+ await page.waitForFunction(count=>document.querySelectorAll('.records-list [data-record]').length===count,12);
+ assert.equal(await page.locator('[data-note-scope]').textContent(),'');
+});
+
+test('a slow search keeps the notes already on screen until its results arrive',async t=>{
+ const {page}=await current(t,{count:12});
+ let release,started;
+ const pending=new Promise(resolve=>release=resolve),requested=new Promise(resolve=>started=resolve);
+ t.after(()=>release());
+ await page.route('**/api/v1/records?*',async route=>{
+  if(new URL(route.request().url()).searchParams.get('q')){started();await pending;}
+  await route.fallback().catch(()=>{});
+ });
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ await search.fill('Synthetic imported note 3');
+ await requested;
+ const list=page.locator('.records-list');
+ await page.locator('.records-list[data-pending-scope]').waitFor();
+ assert.equal(await list.locator('[data-record]').count(),12);
+ assert.equal(await list.locator('[data-record]').first().isVisible(),true);
+ assert.equal(await list.evaluate(node=>getComputedStyle(node).opacity),'0.5');
+ assert.equal(await list.evaluate(node=>node.inert),true);
+ assert.equal(await search.evaluate(node=>document.activeElement===node),true);
+ release();
+ await page.waitForFunction(()=>!document.querySelector('.records-list').hasAttribute('data-pending-scope'));
+ assert.ok(await list.locator('[data-record]').count()<12);
+ assert.equal(await list.evaluate(node=>node.inert),false);
+});
+
+test('a Notes search marks its matches without rewriting the cards it reads',async t=>{
+ const {page,records}=await current(t,{count:6});
+ records[0].text='Synthetic layout note about 设计 and spacing.';
+ records[1].text='Another 设计 mention in a second note.';
+ await page.reload();
+ await page.waitForFunction(()=>document.querySelectorAll('.records-list [data-record]').length===6);
+ if(!await page.evaluate(()=>!!(globalThis.CSS?.highlights&&globalThis.Highlight)))return t.skip('This engine has no CSS Custom Highlight API.');
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ await search.fill('设计');
+ await page.waitForFunction(()=>document.querySelectorAll('.records-list [data-record]').length===2);
+ const marked=await page.evaluate(()=>{
+  const highlight=CSS.highlights.get('tormie-notes-search');
+  return {size:highlight?.size??0,texts:[...(highlight??[])].map(range=>range.toString()),marks:document.querySelectorAll('.records-list mark').length,bodies:[...document.querySelectorAll('.records-list .record-body')].map(body=>body.textContent)};
+ });
+ assert.equal(marked.size,2);
+ assert.deepEqual(marked.texts,['设计','设计']);
+ // The reading text keeps its exact nodes, so selection and inline editing are untouched.
+ assert.equal(marked.marks,0);
+ assert.ok(marked.bodies.every(body=>body.includes('设计')));
+ const card=page.locator('.records-list [data-record]').first();
+ await card.locator('.record-body').dblclick();
+ const editor=page.getByRole('textbox',{name:'Edit note',exact:true});
+ await editor.waitFor();
+ assert.match(await editor.evaluate(node=>node.value??node.textContent),/设计/);
+ await card.getByRole('button',{name:'Cancel editing',exact:true}).click();
+ await search.fill('');
+ await page.waitForFunction(()=>document.querySelectorAll('.records-list [data-record]').length===6);
+ assert.equal(await page.evaluate(()=>CSS.highlights.get('tormie-notes-search')?.size??0),0,'clearing the search removes its marks');
+});
+
+test('Notes displays exact matches before a slower spelling page without replacing them',async t=>{
+ const {page,records}=await current(t,{count:3});
+ const exact=records[1],spelling=records[0];
+ let release,started;
+ const wait=new Promise(resolve=>release=resolve),requested=new Promise(resolve=>started=resolve);
+ t.after(()=>release());
+ await page.route('**/api/v1/records?*',async route=>{
+  const params=new URL(route.request().url()).searchParams;
+  if(!params.get('q'))return route.fallback();
+  const extra=params.get('cursor')==='spelling-page';
+  if(extra){started();await wait;}
+  return route.fulfill({json:{
+   records:[extra?spelling:exact],sort_scope:'newest',tag_scope:null,total:extra?null:1,
+   search_stage:extra?'spelling':'exact',next_search_stage:extra?null:'spelling',
+   next_cursor:extra?null:'spelling-page',
+  }});
+ });
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ await search.fill('synthetic');
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ const original=feed.locator('[data-record="'+exact.id+'"]');
+ await original.waitFor();
+ await original.evaluate(node=>window.firstExactTestCard=node);
+ await requested;
+ assert.equal(await feed.locator('[data-record]').count(),1);
+ release();
+ await feed.locator('[data-record="'+spelling.id+'"]').waitFor();
+ assert.deepEqual(await feed.locator('[data-record]').evaluateAll(nodes=>nodes.map(node=>node.dataset.record)),[exact.id,spelling.id]);
+ assert.equal(await original.evaluate(node=>node===window.firstExactTestCard),true);
+});
+test('an empty Web feed only shows the repository search on explicit request',async t=>{
+ const {page,context}=await current(t,{count:0,capabilities:{writing_references:true}});
+ let requests=0;
+ await context.route('**/api/v1/writing/references',route=>{requests++;return route.abort();});
+ const rest=page.locator('[data-capture-rest]');
+ const repo=page.locator('[data-writing-references-repository]');
+ await rest.waitFor();
+ assert.equal(await repo.isVisible(),false);
+ await rest.click();
+ await page.locator('#captureForm').waitFor();
+ assert.equal(await repo.isVisible(),false);
+ await page.locator('#sidebar-more-toggle').click();
+ await page.getByRole('menuitem',{name:'Find references',exact:true}).click();
+ await repo.waitFor();
+ assert.ok(await repo.evaluate(el=>el===document.activeElement));
+ await page.getByRole('button',{name:'Close editor',exact:true}).click();
+ await rest.click();
+ await page.locator('#captureForm').waitFor();
+ assert.equal(await repo.isVisible(),false);
+ assert.equal(requests,0);
+});
+
+test('the writing column keeps one references row that searches without moving the composer',async t=>{
+ const {page,context}=await current(t,{count:3,viewport:{width:820,height:900},capabilities:{writing_references:true}});
+ await context.route('**/api/v1/writing/references',route=>route.fulfill({json:{repository:'modelcontextprotocol/registry',agent_id:'tormie',available:true,
+  leads:[{title:'Registry schema',why:'The draft asks how a server declares its tools.',source_url:'https://deepwiki.com/modelcontextprotocol/registry',source_label:'modelcontextprotocol/registry on DeepWiki'}],
+  sources:[{label:'modelcontextprotocol/registry on DeepWiki',url:'https://deepwiki.com/modelcontextprotocol/registry'}],
+  skills:[{id:'method',version:1,name:'Synthetic method'}],
+  skills_unavailable:[{id:'pdf',version:2,name:'pdf',missing:['scripts/superscripts · runner_unavailable']}],
+  receipts:[]}}));
+ const draft=await sourceInput(page);
+ await draft.fill('How does a server declare its tools?');
+ assert.equal(await page.locator('[data-desktop-references]').isVisible(),false);
+ await page.locator('#sidebar-more-toggle').click();
+ await page.getByRole('menuitem',{name:'Find references',exact:true}).click();
+ const entry=page.locator('[data-writing-references-find]');
+ await entry.waitFor();
+ assert.equal(await entry.count(),1,'one row in the writing column');
+ const before=await page.locator('.capture').boundingBox();
+ assert.equal(await page.locator('.writing-references').isVisible(),false,'results stay closed until a search runs');
+ await page.locator('[data-writing-references-repository]').fill('modelcontextprotocol/registry');
+ const requested=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/v1/writing/references');
+ await entry.click();
+ const sent=await (await requested).postDataJSON();
+ assert.deepEqual(sent,{repository:'modelcontextprotocol/registry',draft:'How does a server declare its tools?'});
+ await page.getByText('Registry schema',{exact:true}).waitFor();
+ assert.deepEqual(await page.locator('.capture').boundingBox(),before,'showing the results leaves the composer where it was');
+ assert.equal(await page.locator('.writing-references-skills li').textContent(),'Synthetic method · version 1');
+ assert.match(await page.locator('.writing-references-withheld li').textContent(),/runner_unavailable/);
+ await page.locator('[data-writing-references-close]').click();
+ assert.equal(await page.locator('.writing-references').isVisible(),false);
+ assert.equal(await draft.inputValue(),'How does a server declare its tools?');
+});
+
+test('Notes omits writing actions when the service does not support them', async t=>{
+ const {page}=await current(t,{count:0});
+ await sourceInput(page);
+ assert.equal(await page.locator('[data-writing-ai]').isVisible(),false);
+ assert.equal(await page.locator('[data-writing-references-find]').isVisible(),false);
+ assert.equal(await page.locator('#sidebar-nav-conversation').isVisible(),true);
+});
+
+test('clicking the main chat X releases the entire right column while the pointer stays there',async t=>{
+ const {page}=await current(t,{count:3,viewport:{width:1323,height:810},capabilities:{conversation_context_management:true}});
+ const id=require('node:crypto').randomUUID();
+ await page.route('**/api/v1/agents/tormie/conversation',route=>route.fulfill({json:{conversation:{id,is_primary:true}}}));
+ await page.route('**/api/v1/conversations/*/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
+ const notes=page.locator('.records-pane');
+ const ask=page.getByRole('button',{name:'Ask Tormie',exact:true});
+ const pane=page.getByRole('dialog',{name:'Main chat',exact:true});
+ await ask.waitFor();
+ const width=await notes.evaluate(el=>el.clientWidth);
+ for(let turn=0;turn<2;turn++){
+  await ask.click();
+  // The loading header yields its close button to the conversation after mount.
+  await pane.and(page.locator('[aria-busy="false"]')).waitFor();
+  const close=pane.getByRole('button',{name:'Close main chat',exact:true});
+  await close.waitFor();
+  assert.equal(await notes.evaluate(el=>el.clientWidth),width-360);
+  await close.click();
+  await pane.waitFor({state:'detached'});
+  // Moving focus, hovering another control or resizing first can mask a stale grid.
+  assert.equal(await notes.evaluate(el=>el.clientWidth),width);
+  assert.equal(await ask.getAttribute('aria-expanded'),'false');
+  assert.equal(await page.locator('[data-card-discussion-slot] > *').count(),0);
+ }
+});
+
+for(const draftContext of [true,false])test(draftContext
+ ?'Ask Tormie keeps the desktop note open and attaches the live draft on each send'
+ :'Ask Tormie keeps unsaved writing out of chat history on older services',async t=>{
+ const {page,context,user,records}=await current(t,{count:0,viewport:{width:1440,height:920}});
+ const {randomUUID}=require('node:crypto');
+ const sent=[],replies=[];
+ const codex={id:randomUUID(),name:'Synthetic Codex',kind:'codex',location:'mac',status:'online'};
+ const conversation={id:randomUUID(),kind:'daily',is_primary:true,user_id:user.id,agent_id:'tormie'};
+ let topicCount=0;
+ await context.route('**/api/v1/conversation',route=>route.fulfill({json:{conversation}}));
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,
+   conversation_context_management:true,focused_card_discussions:true,shared_agent_conversation:true,remote_agent_chat:true,...(draftContext?{writing_draft_context:true,main_writing_draft:true}:{}),ai:true},
+ }}));
+ await context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[
+  {id:'tormie',name:'Tormie',location:'cloud',status:'online'},codex,
+ ]}}));
+ await context.route('**/api/v1/conversations',route=>{
+  topicCount++;
+  return route.abort();
+ });
+ await context.route('**/api/v1/conversations/*/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
+ await context.route(/\/api\/v1\/messages(?:\?|$)/,route=>{
+  if(route.request().method()==='GET')return route.fulfill({json:{conversation,messages:replies}});
+  const body=route.request().postDataJSON();
+  const {writing_draft,...fields}=body;
+  sent.push(body);
+  const message={...fields,role:'user',created_at:new Date().toISOString()};
+  replies.push(message);
+  return route.fulfill({json:{conversation,message,run:{id:null,status:'not_requested'}}});
+ });
+ await page.reload();
+ await page.locator('[data-capture-rest]').click();
+ const note=page.getByRole('textbox',{name:'New record',exact:true});
+ const ask=page.locator('[data-writing-ai]');
+ const pane=page.getByRole('dialog',{name:'Main chat',exact:true});
+ const first='Synthetic outline, composed before the panel opens.';
+ const latest='Synthetic second opening, revised after opening AI.';
+ await note.fill(first);
+ await ask.click();
+ const question=pane.getByRole('textbox',{name:'Message',exact:true});
+ await question.waitFor();
+ assert.equal(await pane.getByText('Paste an excerpt into your message to share draft text with Tormie.',{exact:true}).count(),0);
+ assert.equal(await page.locator('[data-writing-references-find]').isVisible(),false);
+ assert.equal(await question.getAttribute('placeholder'),null);
+ assert.equal(await pane.locator('.conversation-empty').count(),0);
+ assert.equal(await pane.locator('.conversation-contexts').textContent(),'');
+ assert.equal(await ask.getAttribute('aria-expanded'),'true');
+ assert.equal(topicCount,0);
+ assert.deepEqual(sent,[]);
+ assert.equal(await note.isVisible(),true);
+ await note.fill(latest);
+ await question.fill('How could I open this?');
+ if(draftContext){
+  const divider=page.getByRole('separator',{name:'Discussion width'});
+  assert.equal(await pane.locator('.discussion-identity > span').innerText(),'Main chat');
+  assert.equal(await divider.getAttribute('aria-valuenow'),'360');
+  await divider.press('ArrowLeft');
+  assert.equal(await divider.getAttribute('aria-valuenow'),'376');
+  const box=await divider.boundingBox();
+  await page.mouse.move(box.x+5,box.y+50);
+  await page.mouse.down();await page.mouse.move(box.x-19,box.y+50);await page.mouse.up();
+  assert.equal(await divider.getAttribute('aria-valuenow'),'400');
+  await page.setViewportSize({width:667,height:740});
+  await page.locator('.workspace[data-card-discussion-layout=drawer] .card-discussion-pane').waitFor();
+  assert.equal(await question.inputValue(),'How could I open this?');
+  assert.equal(await note.innerText(),latest);
+  assert.equal(await page.evaluate(()=>innerWidth),667);
+  await page.setViewportSize({width:1440,height:920});
+  await divider.waitFor();
+  assert.equal(await divider.getAttribute('aria-valuenow'),'400');
+  assert.equal(await question.inputValue(),'How could I open this?');
+ }
+ const draftOption=pane.getByRole('checkbox',{name:/Include current note draft|Quote draft in chat history/});
+ assert.equal(await draftOption.count(),0);
+ const responder=pane.getByRole('combobox',{name:'Choose responder'});
+ await responder.selectOption(codex.id);
+ assert.equal(await question.inputValue(),'How could I open this?');
+ await pane.getByRole('button',{name:'Send',exact:true}).click();
+ await pane.getByText(/How could I open this\?/).first().waitFor();
+ await page.waitForFunction(()=>!document.querySelector('.conversation-pending'));
+ assert.deepEqual(sent.map(({text,writing_draft})=>[text,writing_draft]),[['How could I open this?',draftContext?latest+'\n':undefined]]);
+ assert.equal(Object.hasOwn(sent[0],'writing_draft'),draftContext);
+ assert.equal(topicCount,0);
+ assert.equal(sent.at(-1).conversation_id,conversation.id);
+ assert.equal(sent[0].agent_id,codex.id);
+ assert.equal(await pane.locator('.message .author').count(),0);
+ assert.equal(records.length,0);
+ assert.equal(await note.innerText(),latest);
+ await ask.click();
+ await pane.waitFor({state:'detached'});
+ await ask.click();
+ await pane.getByText(/How could I open this\?/).first().waitFor();
+ assert.equal(await responder.inputValue(),codex.id);
+ await responder.selectOption('tormie');
+ assert.equal(await draftOption.count(),0);
+ const revised='Synthetic third opening.';
+ await note.fill(revised);
+ await question.fill('A second idea?');
+ const second=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/messages');
+ await pane.getByRole('button',{name:'Send',exact:true}).click();
+ await second;
+ await page.waitForFunction(()=>!document.querySelector('.conversation-pending'));
+ assert.equal(sent.at(-1).writing_draft,draftContext?revised+'\n':undefined);
+ assert.equal(Object.hasOwn(sent.at(-1),'writing_draft'),draftContext);
+ assert.equal(sent.at(-1).text,'A second idea?');
+ assert.equal(sent.at(-1).agent_id,'tormie');
+ assert.equal(sent.at(-1).conversation_id,sent[0].conversation_id);
+ assert.equal(topicCount,0);
+ assert.equal(sent.at(-1).conversation_id,conversation.id);
+ await note.fill('');
+ await question.fill('A question with no draft.');
+ const third=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/messages');
+ await pane.getByRole('button',{name:'Send',exact:true}).click();
+ const withoutDraft=(await third).postDataJSON();
+ assert.equal(withoutDraft.text,'A question with no draft.');
+ assert.equal(Object.hasOwn(withoutDraft,'writing_draft'),false);
+ await page.waitForFunction(()=>!document.querySelector('.conversation-pending'));
+ if(draftContext){
+  await ask.click();
+  await pane.waitFor({state:'detached'});
+  await page.setViewportSize({width:667,height:740});
+  await note.fill(first);
+  await note.evaluate(el=>{
+   const text=document.createTreeWalker(el,NodeFilter.SHOW_TEXT).nextNode();
+   getSelection().setBaseAndExtent(text,0,text,9);
+  });
+  await ask.click();
+  await question.waitFor();
+  await page.mouse.click(90,260);
+  await pane.waitFor({state:'detached'});
+  assert.equal(await note.innerText(),first);
+  assert.equal(await page.evaluate(()=>getSelection().toString()),'Synthetic');
+  await page.setViewportSize({width:390,height:740});
+  await ask.click();
+  await page.locator('.workspace[data-companion-full] .card-discussion-pane').waitFor();
+  assert.equal(await page.locator('.desktop-app-titlebar').isVisible(),false);
+  // The restored conversation disables the input until its draft is ready.
+  await question.and(page.locator(':enabled')).waitFor();
+  await question.press('Escape');
+  await pane.waitFor({state:'detached'});
+  assert.equal(await page.locator('.desktop-app-titlebar').isVisible(),true);
+  assert.equal(await note.innerText(),first);
+  await note.fill('');
+  await page.setViewportSize({width:1440,height:920});
+ }
+ await openOtherDrafts(page);
+ await page.getByRole('button',{name:'Find other drafts',exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Find other drafts',exact:true}).evaluate(node=>node===document.activeElement),true);
+});
+
+test('sidebar choices survive reload, drag without navigating, and reset even when empty',async t=>{
+ const {page}=await current(t,{count:0,capabilities:{shared_library:true}});
+ const more=page.locator('#sidebar-more-toggle');
+ const pin=id=>page.locator('[data-pin="'+id+'"]');
+ const visible=()=>page.locator('[data-sidebar-item]:visible').evaluateAll(nodes=>nodes.map(n=>n.dataset.sidebarItem));
+ const defaults=['notes','conversation','calendar-page','library','tags'];
+ await page.locator('#sidebar-nav-tags').click();
+ const directory=page.locator('[data-desktop-tag-directory]');
+ await directory.locator('#tag-query').waitFor();
+ await more.click();
+ await pin('tags').click();
+ assert.equal(await directory.locator('#tag-query').count(),0);
+ await pin('tags').click();
+ assert.deepEqual(await visible(),defaults);
+ for(const id of defaults)assert.equal(await pin(id).getAttribute('aria-checked'),'true');
+ await pin('library').click();
+ await pin('trash').click();
+ await pin('calendar').click();
+ assert.equal(await page.locator('.note-month').isVisible(),false);
+ await page.keyboard.press('Escape');
+ const trash=page.locator('#sidebar-nav-trash');
+ await trash.dragTo(page.locator('#sidebar-nav-records'),{targetPosition:{x:24,y:3}});
+ assert.deepEqual(await visible(),['trash','notes','conversation','calendar-page','tags']);
+ assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
+ await trash.press('Alt+ArrowDown');
+ await page.reload();
+ await more.waitFor();
+ assert.deepEqual(await visible(),['notes','trash','conversation','calendar-page','tags']);
+ assert.equal(await page.locator('.note-month').isVisible(),false);
+ await more.click();
+ for(const id of await visible())await pin(id).click();
+ assert.deepEqual(await visible(),[]);
+ await page.locator('[data-reset-sidebar]').click();
+ assert.deepEqual(await visible(),defaults);
+ assert.equal(await page.locator('.note-month').isVisible(),true);
+ await page.keyboard.press('Escape');
+ const month=page.locator('.note-month');
+ const notes=page.locator('#sidebar-nav-records');
+ await month.locator('.month-title strong').dragTo(notes,{targetPosition:{x:20,y:2}});
+ assert.ok((await month.boundingBox()).y<(await notes.boundingBox()).y);
+ await month.press('Alt+ArrowDown');
+ assert.ok((await month.boundingBox()).y>(await notes.boundingBox()).y);
+ await more.press('ArrowDown');
+ await page.locator('[data-choice="notes"] [data-more-route]:focus').waitFor();
+ await page.keyboard.press('ArrowRight');
+ await page.locator('[data-pin="notes"]:focus').waitFor();
+ await page.keyboard.press('Space');
+ assert.equal(await pin('notes').getAttribute('aria-checked'),'false');
+ await page.keyboard.press('ArrowLeft');
+ await page.keyboard.press('Enter');
+ assert.equal(await more.getAttribute('aria-expanded'),'false');
+});
+
+test('rail navigation treats slight click drift as a click while a deliberate drag still reorders',async t=>{
+ const {page}=await current(t,{count:0,capabilities:{shared_library:true}});
+ await page.locator('#sidebar-toggle').click();
+ await page.locator('[data-sidebar-state=rail]').waitFor();
+ const visible=()=>page.locator('[data-sidebar-item]:visible').evaluateAll(nodes=>nodes.map(n=>n.dataset.sidebarItem));
+ const item=id=>page.locator('#workspace-sidebar [data-sidebar-item="'+id+'"]');
+ const libraryBox=await item('library').boundingBox();
+ assert.equal(await item('library').evaluate(node=>getComputedStyle(node).cursor),'pointer');
+ // A trackpad click can slide a few pixels: it must still navigate instead of
+ // starting a reorder that swallows the click.
+ await page.mouse.move(libraryBox.x+libraryBox.width/2,libraryBox.y+libraryBox.height/2);
+ await page.mouse.down();
+ await page.mouse.move(libraryBox.x+libraryBox.width/2,libraryBox.y+libraryBox.height/2+6,{steps:3});
+ await page.mouse.up();
+ await page.locator('.library-title').waitFor();
+ assert.equal(await item('library').evaluate(node=>node.classList.contains('selected')),true);
+ assert.deepEqual((await visible()).slice(0,5),['notes','conversation','calendar-page','library','tags']);
+ // A deliberate vertical drag still reorders the rail and keeps the page.
+ const notesBox=await item('notes').boundingBox();
+ await page.mouse.move(libraryBox.x+libraryBox.width/2,libraryBox.y+libraryBox.height/2);
+ await page.mouse.down();
+ await page.mouse.move(libraryBox.x+libraryBox.width/2,notesBox.y+5,{steps:8});
+ await page.mouse.up();
+ assert.equal((await visible())[0],'library');
+ assert.equal(await item('library').evaluate(node=>node.classList.contains('selected')),true);
+ assert.equal(await page.locator('.library-title').isVisible(),true);
+});
+
+test('writing Main keeps earlier timeouts with their prompts, separates inherited notes and jumps to the requested turn',async t=>{
+ const {page,context,user}=await current(t,{count:0,viewport:{width:1340,height:820},capabilities:{
+  conversation_context_management:true,shared_agent_conversation:true,focused_card_discussions:true,ai:true,conversation_run_retry:true}});
+ const {randomUUID}=require('node:crypto');
+ const conversation={id:randomUUID(),kind:'daily',is_primary:true,user_id:user.id,agent_id:'tormie'};
+ const message=(role,text,day)=>({id:randomUUID(),conversation_id:conversation.id,role,status:'complete',text,created_at:'2026-12-'+day+'T06:00:00Z'});
+ const goal=message('user','整理最近三个月的笔记',13);
+ const earlier=message('user','笔记里提到过哪些人？',14);
+ const prompt=message('user','再写一首',15);
+ const refs=Array.from({length:20},()=>({record_id:randomUUID(),version:1,coordinate:'original_text'}));
+ const poem={...message('assistant','**初雪**\n\n路灯亮起来的时候，  \n第一片雪落在车筐里。\n\n我把手放在车铃上，  \n等它慢慢融化。',15),sources:refs,history_sources:refs,citation_sources:refs};
+ const events=[{kind:'started',at:goal.created_at},{kind:'plan_updated',at:goal.created_at}];
+ const run=(q,fields)=>({id:randomUUID(),conversation_id:conversation.id,trigger_message_id:q.id,kind:'conversation',
+    created_at:q.created_at,status:'failed',attempt:2,error:{code:'provider_timeout'},can_retry:true,...fields});
+ const older=run(earlier,{activity:[{kind:'started'},{kind:'tool_complete'}],tool_requests:[
+   {id:randomUUID(),connection_id:'tormie_cards',tool:'tormie_notes_search',status:'complete',result:{items:[]}},
+   {id:randomUUID(),connection_id:'tormie_cards',tool:'tormie_notes_read',status:'complete',result:{items:[]}}]});
+ const stale=run(earlier,{});
+ const runs=[run(prompt,{message_id:poem.id,status:'complete',can_retry:false,error:null,attempt:1}),
+   {...older,retry_of:stale.id},stale,run(goal,{goal:{state:'failed',events}}),run({id:randomUUID()}, {})];
+ await context.route('**/api/v1/conversation',route=>route.fulfill({json:{conversation}}));
+ await context.route('**/api/v1/conversations/*/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
+ const messages=[goal,earlier,prompt,poem];
+ await context.route('**/api/v1/messages?*',route=>route.fulfill({json:{conversation,conversation_id:conversation.id,messages,runs}}));
+ await page.reload();
+ await page.locator('[data-capture-rest]').click();
+ await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic draft kept on this device.');
+ await page.locator('[data-writing-ai]').click();
+ const pane=page.getByRole('dialog',{name:'Main chat',exact:true});
+ await pane.getByText('初雪',{exact:true}).waitFor();
+ const body=pane.locator('[data-account-messages]');
+ const entries=await body.locator(':scope > *').evaluateAll(nodes=>nodes.map(n=>n.className));
+ assert.equal(await pane.locator('[data-run-action=retry]').count(),2,entries.join(','));
+ assert.equal(await body.locator('[data-message-id="'+earlier.id+'"] + .chat-turn-status [data-run-id="'+older.id+'"]').count(),1);
+ assert.equal(await body.locator('[data-message-id="'+goal.id+'"] + .chat-turn-status .dsh-goal').count(),1);
+ assert.equal(await body.locator('[data-message-id="'+prompt.id+'"] + .chat-turn-status:empty').count(),1);
+ assert.equal(await body.locator('.chat-tool-group').count(),1);
+ const explanation=body.locator('.chat-timeout').first();
+ await explanation.locator(':scope > summary').click();
+ await explanation.getByText(/The goal timed out after 2 attempts/).waitFor();
+ await explanation.locator(':scope > summary').click();
+ assert.equal(await pane.locator('.chat-note-activity, [data-source-preview]').count(),0);
+ assert.equal(await body.locator('article').last().getAttribute('data-message-id'),poem.id);
+ const more=pane.getByLabel('More',{exact:true});
+ const draft=pane.getByRole('textbox',{name:'Message',exact:true});
+ await draft.fill('再短一点，保留最后两行。');
+ const evidence=process.env.TORMIE_TURN_PROOF;
+ if(evidence){
+  await page.waitForFunction(()=>document.querySelector('.conversation-composer [type="submit"]:enabled'));
+  await pane.screenshot({path:evidence+'/panel.png'});
+ }
+ await more.click();
+ const jump=pane.locator('.chat-recent-activity').getByRole('button',{name:/笔记里提到过哪些人/});
+ await jump.waitFor();
+ assert.match(await jump.innerText(),/Timed out/);
+ assert.equal(await pane.locator('.chat-recent-activity button').count(),3);
+ if(evidence)await pane.screenshot({path:evidence+'/activity.png'});
+ await jump.click();
+ assert.equal(await page.evaluate(()=>document.activeElement.dataset.messageId),earlier.id);
+ await more.click();
+ await page.keyboard.press('Escape');
+ assert.equal(await jump.isVisible(),false);
+ await pane.getByRole('button',{name:'Context',exact:true}).click();
+ await pane.getByText('Earlier notes in context (20)',{exact:true}).waitFor();
+ assert.equal(await pane.locator('.chat-context-history[open]').count(),0);
+ await page.keyboard.press('Escape');
+ assert.equal(await draft.inputValue(),'再短一点，保留最后两行。');
+ await page.setViewportSize({width:340,height:700});
+ assert.ok(await pane.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+ if(evidence)await pane.screenshot({path:evidence+'/narrow.png'});
+ const next=message('user','我之前写过哪些跟初雪有关的片段？',15);
+ const live=run(next,{status:'running',error:null,attempt:1,can_retry:false,analysis_coverage:{inspected_records:6,matched_records:15}});
+ await context.route('**/api/v1/runs/'+live.id,route=>route.fulfill({json:{run:live}}));
+ messages.push(next);runs.unshift(live);
+ await more.click();
+ await pane.getByRole('button',{name:'Refresh',exact:true}).click();
+ const phase=pane.locator('.chat-turn-status .conversation-reply-activity').getByText('Reading notes · 6 / 15',{exact:true});
+ await phase.waitFor();
+ await phase.scrollIntoViewIfNeeded();
+ await pane.getByRole('button',{name:'Stop reply',exact:true}).waitFor();
+ assert.equal(await draft.inputValue(),'再短一点，保留最后两行。');
+ assert.ok(await pane.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+ if(evidence){
+  await pane.screenshot({path:evidence+'/progress.png'});
+  await page.emulateMedia({colorScheme:'dark'});
+  await pane.screenshot({path:evidence+'/dark.png'});
+ }
+});
+
+test('a tall Notes viewport can reach the next batch even without a scroll event',async t=>{
+ const {page}=await current(t,{count:45,viewport:{width:1500,height:2600}});
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ await feed.locator('[data-record]').first().waitFor();
+ await page.waitForFunction(()=>{
+  const feed=document.querySelector('[data-desktop-feed]');
+  return feed && (feed.scrollHeight>feed.clientHeight || feed.querySelectorAll('[data-record]').length===45);
+ },null,{timeout:4000});
+});
+
+test('Notes keeps Agent replies out of reading by default and remembers the workspace choice',async t=>{
+ const {page,records,calls}=await current(t,{count:3});
+ const work=records.slice(0,2).map((note,index)=>({record_id:note.id,run_id:'synthetic-'+index,agent_id:'tormie',
+  version:1,status:index?'awaiting_approval':'complete',text:'Synthetic reply '+index}));
+ await page.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work}}));
+ await page.reload();
+ const reply=page.locator('[data-desktop-work="synthetic-0"]');
+ const approval=page.locator('[data-desktop-work="synthetic-1"]');
+ await approval.waitFor();
+ assert.equal(await reply.count(),0);
+ assert.equal(await approval.locator('.note-work-excerpt').count(),0);
+ await showAgentReplies(page);
+ await reply.waitFor();
+ // The feed renders optimistically. Check the device write before reloading.
+ await page.locator('[data-note-replies]:checked:not([aria-disabled])').waitFor({state:'attached'});
+ await page.reload();
+ await reply.waitFor();
+ await page.locator('[data-capture-rest]').click();
+ const draft=page.getByRole('textbox',{name:'New record',exact:true});
+ await draft.fill('Synthetic untouched draft');
+ await page.locator('[data-note-filter-toggle]').click();
+ const setting=page.getByRole('checkbox',{name:'Show Agent replies'});
+ await setting.uncheck();
+ await setting.press('Escape');
+ await reply.waitFor({state:'detached'});
+ await page.locator('[data-note-replies]:not(:checked):not([aria-disabled])').waitFor({state:'attached'});
+ assert.equal(await draft.innerText(),'Synthetic untouched draft');
+ assert.equal(await page.locator('[data-record] .record-body').first().innerText(),records[0].text);
+ assert.equal(calls.filter(call=>call.method==='POST').length,0);
+ await page.reload();
+ await approval.waitFor();
+ assert.equal(await reply.count(),0);
+});
+
+test('a background Agent refresh failure stays in the Notes icon and clears on retry',async t=>{
+ const {page}=await current(t,{count:2,viewport:{width:390,height:760}});
+ let failing=true;
+ await page.route('**/api/v1/conversation-agents',route=>failing
+  ?route.fulfill({status:503,json:{error:{message:'Synthetic service failure'}}})
+  :route.fulfill({json:{agents:[]}}));
+ await page.reload();
+ const problem=page.locator('[data-note-sync][data-problem]');
+ await problem.waitFor();
+ assert.match(await problem.getAttribute('aria-label'),/Agents.*Retry/);
+ assert.equal(await page.locator('[data-desktop-status]').textContent(),'');
+ assert.equal(await page.locator('[data-note-sync]').innerText(),'');
+ failing=false;
+ await problem.click();
+ await page.locator('[data-note-sync][data-stage=idle]').waitFor();
+ assert.equal(await page.locator('[data-desktop-status]').textContent(),'');
+});
+
+test('reply visibility preserves the reading anchor, search and an inline edit',async t=>{
+ const {page,records}=await current(t,{count:28});
+ records[3].text='Synthetic garden note';
+ const work=records.map((record,index)=>({record_id:record.id,agent_id:'tormie',run_id:'result-'+index,
+  version:1,status:'complete',text:'Synthetic reply '+index}));
+ await page.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work}}));
+ await page.reload();
+ const card=page.locator('[data-record="'+records[3].id+'"]');
+ await card.evaluate(node=>{
+  const feed=node.closest('[data-mac-notes-scroll]');
+  feed.scrollTop+=node.getBoundingClientRect().top-feed.getBoundingClientRect().top+5;
+ });
+ const before=await card.boundingBox();
+ const viewport=await page.locator('[data-mac-notes-scroll]').boundingBox();
+ assert.ok(Math.abs(before.y-viewport.y+5)<2,'the tested note is at the reading edge');
+ await showAgentReplies(page);
+ await card.locator('[data-desktop-work]').waitFor();
+ assert.ok(Math.abs((await card.boundingBox()).y-before.y)<2);
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ await search.fill('garden');
+ await page.waitForFunction(()=>document.querySelectorAll('.records-list [data-record]').length===1);
+ await card.locator('[data-desktop-work]').waitFor();
+ await card.locator('.record-body').dblclick();
+ const editor=card.getByRole('textbox',{name:'Edit note',exact:true});
+ await editor.fill('Synthetic garden draft');
+ await page.locator('[data-note-filter-toggle]').click();
+ const setting=page.locator('[data-note-replies]');
+ await setting.uncheck();
+ await setting.press('Escape');
+ assert.equal(await search.inputValue(),'garden');
+ assert.equal(await editor.innerText(),'Synthetic garden draft');
+ await card.getByRole('button',{name:'Cancel editing',exact:true}).click();
+ assert.equal(await card.locator('[data-desktop-work]').count(),0);
+ assert.equal(await card.locator('.record-body').innerText(),records[3].text);
+});
+
+test('a silent refresh failure keeps the current notes and reports recovery in the title',async t=>{
+ const {page,records}=await current(t,{count:3});
+ const original=page.locator('[data-record="'+records[0].id+'"]');
+ await original.waitFor();
+ const fail=route=>route.fulfill({status:503,json:{error:{message:'Synthetic outage'}}});
+ await page.route('**/api/v1/records?*',fail);
+ const sync=page.locator('[data-note-sync]');
+ await page.locator('[data-note-sync][data-stage=failed]').waitFor();
+ assert.equal(await original.isVisible(),true);
+ assert.equal(await page.locator('[data-desktop-status]').textContent(),'');
+ await page.unroute('**/api/v1/records?*',fail);
+ await page.locator('[data-note-filter-toggle]').click();
+ await sync.click();
+ await page.locator('[data-note-sync][data-stage=idle]').waitFor();
+ assert.equal(await page.locator('.desktop-note-filters').isVisible(),false);
+ assert.equal(await original.isVisible(),true);
+});
+test('a browser note edited twice offline keeps one pending draft and syncs the latest text',async t=>{
+ const {page,context,records,user}=await current(t,{count:1});
+ const note=records[0],card=page.locator('[data-record="'+note.id+'"]');
+ let offline=true;
+ t.after(()=>{offline=false;});
+ await context.route('**/api/v1/records/'+note.id,route=>offline&&route.request().method()==='PATCH'?route.abort('internetdisconnected'):route.fallback());
+ const readDraft=()=>page.evaluate(async({id,user})=>{
+  const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+  const drafts=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:user.id,generation:1})});
+  try{return (await drafts.read('record-pending-edits-v1'))?.edits?.[id]??null;}finally{void drafts.close();}
+ },{id:note.id,user});
+ await card.locator('.record-body').dblclick();
+ let edit=await editSource(card);
+ await edit.fill('Synthetic offline edit one');
+ await card.getByRole('button',{name:'Save changes',exact:true}).click();
+ await card.locator('.record-body').getByText('Synthetic offline edit one',{exact:true}).waitFor();
+ await card.locator('.record-sync').waitFor();
+ assert.equal((await readDraft()).text,'Synthetic offline edit one');
+ await card.locator('.record-body').dblclick();
+ edit=await editSource(card);
+ await edit.waitFor();
+ assert.equal(await edit.inputValue(),'Synthetic offline edit one');
+ await edit.fill('Synthetic offline edit two');
+ await card.getByRole('button',{name:'Save changes',exact:true}).click();
+ await card.locator('.record-body').getByText('Synthetic offline edit two',{exact:true}).waitFor();
+ assert.equal((await readDraft()).text,'Synthetic offline edit two');
+ assert.equal(note.version,1);
+ offline=false;
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await page.waitForFunction(async({id,user})=>{
+  const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+  const drafts=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:user.id,generation:1})});
+  try{return !((await drafts.read('record-pending-edits-v1'))?.edits?.[id]);}finally{void drafts.close();}
+ },{id:note.id,user});
+ await page.waitForFunction(()=>!document.querySelector('.record-sync'));
+ await page.waitForFunction(id=>document.querySelector('[data-record="'+id+'"] .record-body')?.textContent.includes('Synthetic offline edit two'),note.id);
+ assert.equal(note.text,'Synthetic offline edit two');
+ assert.equal(note.version,2);
+});
+

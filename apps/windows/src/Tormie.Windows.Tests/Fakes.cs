@@ -23,6 +23,7 @@ public sealed class FakeApiClient : ITormieApiClient
     public SessionInfo? BoundSession { get; private set; }
 
     public bool Reachable { get; set; } = true;
+    public NoteCreateInput? LastCreate { get; private set; }
     public int CreateCalls { get; private set; }
     public int UpdateCalls { get; private set; }
     public int UploadCalls { get; private set; }
@@ -135,6 +136,7 @@ public sealed class FakeApiClient : ITormieApiClient
     public Task<(NoteRecord Record, string FeedbackStatus)> CreateNoteAsync(NoteCreateInput input, string idempotencyKey, CancellationToken ct = default)
     {
         EnsureReachable();
+        LastCreate = input;
         CreateCalls++;
         IdempotencyKeys.Add(idempotencyKey);
         if (Receipts.TryGetValue(idempotencyKey, out var existing))
@@ -297,16 +299,32 @@ public sealed class FakeApiClient : ITormieApiClient
 
     public Task<int> SignOutOtherDevicesAsync(CancellationToken ct = default) => Task.FromResult(0);
 
+    public Task<PlacesSnapshot> GetPlacesAsync(string? recordId = null, CancellationToken ct = default) =>
+        Task.FromResult(new PlacesSnapshot(Array.Empty<PlaceGroup>(), Array.Empty<PlaceNoteReference>()));
+
+    public Task<PlaceSearchResult> SearchPlacesAsync(string query, string? recordId = null, bool discover = false, bool savedOnly = false, CancellationToken ct = default) =>
+        Task.FromResult(new PlaceSearchResult(Array.Empty<NotePlace>(), false));
+
+    public Task<PlacesSnapshot> SetNotePlaceAsync(string recordId, string role, string? selectionToken, CancellationToken ct = default) =>
+        GetPlacesAsync(recordId, ct);
+
+    public Func<string, Task<PanelDetail>>? ReadPanel { get; set; }
+    public Func<string, string, string, Task<PanelDetail>>? CreatePanelItem { get; set; }
+    public Func<string, string, string, long, Task<PanelDetail>>? SetPanelStatus { get; set; }
+
     public Task<PanelsSnapshot> GetPanelsAsync(CancellationToken ct = default) =>
         Task.FromResult(new PanelsSnapshot(Array.Empty<PanelSummary>(), default, default));
 
     public Task<PanelDetail> GetPanelAsync(string panelId, CancellationToken ct = default) =>
+        ReadPanel?.Invoke(panelId) ??
         Task.FromResult(new PanelDetail(new PanelSummary(panelId, "Board", "board", DateTimeOffset.UtcNow), Array.Empty<PanelItem>()));
 
     public Task<PanelDetail> CreatePanelItemAsync(string panelId, string title, string text, string idempotencyKey, CancellationToken ct = default) =>
+        CreatePanelItem?.Invoke(panelId, title, text) ??
         Task.FromResult(new PanelDetail(new PanelSummary(panelId, "Board", "board", DateTimeOffset.UtcNow), Array.Empty<PanelItem>()));
 
     public Task<PanelDetail> UpdatePanelItemStatusAsync(string panelId, string itemId, string status, long expectedRevision, string idempotencyKey, CancellationToken ct = default) =>
+        SetPanelStatus?.Invoke(panelId, itemId, status, expectedRevision) ??
         Task.FromResult(new PanelDetail(new PanelSummary(panelId, "Board", "board", DateTimeOffset.UtcNow), Array.Empty<PanelItem>()));
 }
 

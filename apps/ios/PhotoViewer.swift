@@ -19,17 +19,19 @@ struct PhotoAccessibility: ViewModifier {
 struct PhotoViewer: View {
   let image: UIImage
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   var body: some View {
     NavigationStack {
-      ZoomablePhoto(image: image).ignoresSafeArea(edges: .bottom)
-        .navigationTitle("Photo").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-    }.tint(liveInk)
+      ZoomablePhoto(image: image, label: language.text(.iosPhotoViewerAccessibility)).ignoresSafeArea(edges: .bottom)
+        .navigationTitle(language.text(.capturePhoto)).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button(language.text(.iosDone)) { dismiss() }.tint(liveGreen) } }
+    }
   }
 }
 
 private struct ZoomablePhoto: UIViewRepresentable {
   let image: UIImage
+  let label: String
   func makeCoordinator() -> Coordinator { Coordinator() }
   func makeUIView(context: Context) -> PhotoScrollView {
     let scroll = PhotoScrollView()
@@ -43,7 +45,7 @@ private struct ZoomablePhoto: UIViewRepresentable {
     scroll.backgroundColor = .systemBackground
     scroll.imageView.contentMode = .scaleAspectFit
     scroll.imageView.isAccessibilityElement = true
-    scroll.imageView.accessibilityLabel = "Photo. Pinch to zoom, or double-tap."
+    scroll.imageView.accessibilityLabel = label
     let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTap(_:)))
     doubleTap.numberOfTapsRequired = 2
     scroll.addGestureRecognizer(doubleTap)

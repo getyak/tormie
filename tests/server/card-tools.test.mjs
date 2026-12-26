@@ -35,7 +35,7 @@ test('card tools deny absent scope and isolate every owned query', t => {
   assert.equal(found.coverage.indexed_revisions, 1);
   assert.equal(JSON.stringify(found).includes(alien.id), false);
   assert.throws(() => run('tormie_notes_read', { ...ref(alien) }), { status: 404 });
-  assert.equal(CARD_TOOL_NAMES.length, 12);
+  assert.equal(CARD_TOOL_NAMES.length, 15);
   assert.deepEqual(cardToolDefinitions.map(item => item.name), CARD_TOOL_NAMES);
 });
 
@@ -177,6 +177,9 @@ test('related retrieval excludes seeds and exact duplicates while retaining disa
   assert.equal(found.items.find(item => item.ref.record_id === opposing.id).preview, opposing.text);
   assert.equal(found.semantic_available, false);
   assert.equal(found.relationships_inferred, false);
+  const scoped=run('tormie_notes_related',{seeds:[ref(seed)],query:'Agent',expansions:['permission']},
+    {excludedSources:[ref(opposing)]});
+  assert.deepEqual(scoped.items.map(item=>item.ref.record_id),[expansion.id]);
 });
 
 test('related lookup mechanically segments a frozen Chinese seed and queries the owned index', t => {
@@ -199,6 +202,33 @@ test('related lookup mechanically segments a frozen Chinese seed and queries the
   assert.deepEqual(indexed.items.map(item => [item.ref.record_id, item.ref.version]), [[earlier.id, 1]]);
   assert.ok(indexed.coverage.indexed_revisions > 0);
   assert.ok(indexed.items[0].matched_terms.includes('审批'));
+});
+
+test('automatic related seeds discount weak overlap while explicitly requested wording stays searchable',t=>{
+  const {add,run}=fixture(t);
+  const seed=add('隐私保护感觉变得更重要了');
+  const old=add('十年前的通讯录泄露了隐私。',{captured_at:'2015-01-01T00:00:00Z'});
+  const incidental=add('感觉保暖裤穿起来很暖和。');
+  const args={seeds:[ref(seed)]};
+  const ids=options=>run('tormie_notes_related',options).items.map(i=>i.ref.record_id);
+  assert.deepEqual(ids(args),[old.id]);
+  assert.deepEqual(ids({...args,query:'感觉'}),[incidental.id]);
+});
+
+test('implicit clues use authorized document frequency, including older vocabulary and stable paging',t=>{
+  const {add,run,other}=fixture(t);
+  const seed=add('directory pseudonym');
+  const old=add('school pseudonym',{captured_at:'2011-10-02T00:00:00Z'});
+  for(let n=0;n<8;n++){
+    add('directory '+n,{captured_at:'2026-02-01T00:00:00Z'});
+    add('pseudonym '+n,{},other.id);
+  }
+  const args={seeds:[ref(seed)],limit:1};
+  const first=run('tormie_notes_related',args);
+  assert.equal(first.items[0].ref.record_id,old.id);
+  assert.ok(first.next_cursor);
+  assert.notEqual(run('tormie_notes_related',{...args,cursor:first.next_cursor}).items[0].ref.record_id,old.id);
+  assert.notEqual(run('tormie_notes_related',{...args,sort:'captured_desc'}).items[0].ref.record_id,old.id);
 });
 
 test('related indexed OR retains the unindexed fallback for a short explicitly supplied term', t => {
@@ -418,4 +448,71 @@ test('version comparison returns exact change spans and requires both selected v
  assert.deepEqual(result.after_span,{offset:11,length:3,preview:'Fri',truncated:false});
  assert.throws(()=>run('tormie_notes_compare_versions',args,{scope:{kind:'selected',refs:[ref(original)]}}),
   {code:'card_out_of_scope'});
+});
+
+test('legacy iOS search ranks the exact layer and respects a selected coordinate', t => {
+  const { add, run } = fixture(t);
+  const note = add('roses', { kind: 'audio', meta: { source: 'ios', transcript: { derived: true, text: 'tulips' } } });
+  const search = (query, scope = library) => run('tormie_notes_search', { query, mode: 'literal' }, { scope }).items;
+  assert.equal(search('tulips')[0]?.ref.coordinate, 'derived_transcript');
+  assert.equal(search('roses')[0]?.ref.coordinate, 'original_text');
+  for (const [coordinate, allowed, denied, other] of [
+    ['derived_transcript', 'tulips', 'roses', 'original_text'],
+    ['original_text', 'roses', 'tulips', 'derived_transcript']
+  ]) {
+    const scope = { kind: 'selected', refs: [{ ...ref(note), coordinate }] };
+    assert.deepEqual(search(denied, scope), []);
+    assert.equal(search(allowed, scope)[0]?.preview, allowed);
+    assert.equal(run('tormie_notes_read', ref(note), { scope }).text, allowed);
+    assert.throws(() => run('tormie_notes_read', { ...ref(note), coordinate: other }, { scope }), { code: 'card_out_of_scope' });
+  }
+});
+
+test('read-authorized search preserves full layers and exact nonoverlapping edge windows',t=>{
+  const {add,run}=fixture(t);
+  const middle='🛶水边散步。'.repeat(2200);
+  const hit='通讯录';
+  for(const text of [hit+middle,'开头'+middle+hit+middle+'最终修正',middle+hit]){
+    const note=add(text);
+    const args={query:hit,limit:1};
+    const scope={kind:'selected',refs:[ref(note)]};
+    const result=run('tormie_notes_search',args,{scope,budget:16000,inlineSearch:true});
+    assert.ok(size(result)<=16000);
+    const item=result.items[0],chars=[...text];
+    assert.equal(item.total_codepoints,chars.length);
+    assert.ok(item.text_truncated && !item.exact_text);
+    assert.ok(item.preview.includes(hit));
+    assert.ok(run('tormie_notes_read',item.read_args,{scope}).text.includes(hit));
+    const parts=[item.opening,{text:item.preview,range_codepoints:item.range_codepoints},item.ending].filter(Boolean);
+    assert.equal(parts[0].range_codepoints[0],0);
+    assert.equal(parts.at(-1).range_codepoints[1],chars.length);
+    const gaps=[];
+    for(const [i,part] of parts.entries()){
+      const [a,b]=part.range_codepoints;
+      assert.equal(part.text,chars.slice(a,b).join(''));
+      if(i){
+        const last=parts[i-1].range_codepoints[1];
+        assert.ok(last<a);
+        gaps.push([last,a]);
+      }
+    }
+    assert.deepEqual(item.unread_ranges,gaps);
+  }
+});
+
+test('search shares space across mixed lengths and keeps the matching revision and transcript separate',t=>{
+  const {add,run}=fixture(t);
+  const long=add('开头'+'很长。'.repeat(4000)+'通讯录'+'继续。'.repeat(4000)+'结尾');
+  const text='📖'.repeat(850)+'通讯录最后有更新。';
+  const short=add('不相关的书面标题',{meta:{transcript:{derived:true,text}}});
+  const response=run('tormie_notes_search',{query:'通讯录'},{budget:18000,inlineSearch:true});
+  const item=response.items.find(i=>i.ref.record_id===short.id);
+  assert.equal(item.ref.coordinate,'derived_transcript');
+  assert.deepEqual(item.range_codepoints,[0,[...text].length]);
+  assert.equal(item.preview,text);
+  assert.equal(item.exact_text,true);
+  assert.ok(!JSON.stringify(item).includes('书面标题'));
+  const split=response.items.find(i=>i.ref.record_id===long.id);
+  assert.ok(split.opening.text.startsWith('开头') && split.ending.text.endsWith('结尾'));
+  assert.ok(size(response)<=18000);
 });

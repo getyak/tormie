@@ -5,10 +5,13 @@ import {chromium} from 'playwright';
 export async function fixture(t, engine = chromium, options = {}) {
   const browser=await engine.launch({headless:true});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1200,height:820}}),errors=[],mutations=[];
+  const advertisedDesktop=options.desktop||options.localNotes;
+  const accountDesktop=advertisedDesktop||options.signedIn&&options.native;
   page.setDefaultNavigationTimeout(30000);
   page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(options.timeout||6000);
-  const account=options.signedIn?{status:'signed_in',workspaceKey:'synthetic:work',generation:1,userId:'11111111-1111-4111-8111-111111111111',origin:'https://synthetic.example.invalid',email:'qa@example.invalid',syncStatus:'synced'}:{status:'demo',workspaceKey:'synthetic:work',generation:1};
-  if(options.desktop||options.capabilities)account.capabilities={...(options.desktop?{desktop_application:true}:{}),...options.capabilities};
+  const account=options.signedIn?{status:'signed_in',workspaceKey:'synthetic:work',generation:1,userId:'11111111-1111-4111-8111-111111111111',origin:'https://synthetic.example.invalid',email:'qa@example.invalid',syncStatus:'synced'}:{status:'local_archive',workspaceKey:'synthetic:work',generation:1};
+  if(advertisedDesktop||options.capabilities)account.capabilities={...(advertisedDesktop?{desktop_application:true}:{}),...options.capabilities};
+  Object.assign(account,options.account);
   const drafts=new Map(),writes=[];
   const old='Synthetic original before the edit.';
   const long='# A useful result\n\nA source-linked interpretation.\n\n## What to try\n\n'+('A small, reversible next step with a source you can reopen.\n\n'.repeat(7));
@@ -21,6 +24,7 @@ export async function fixture(t, engine = chromium, options = {}) {
       close(){}
     };
   });
+  if(options.initScript)await page.addInitScript(options.initScript);
   await page.route('http://localhost:57963/**',async route=>{
     const req=route.request(),path=new URL(req.url()).pathname;
     if(req.method()!=='GET'&&path!=='/api/records/view')mutations.push(path);
@@ -47,12 +51,12 @@ export async function fixture(t, engine = chromium, options = {}) {
     if(path==='/api/shared/conversation-agents')return route.fulfill({json:{agents:[]}});
     if(path==='/api/shared/tags')return route.fulfill({json:{tags:[]}});
     if(path==='/api/shared/record-work')return route.fulfill({json:{work:[]}});
-    if(path==='/api/shared/records'&&options.desktop){
+    if(path==='/api/shared/records'&&accountDesktop){
       const params=new URL(req.url()).searchParams;
       if(options.searchPage)return options.searchPage({route,params,state});
       return route.fulfill({json:{records:state.records,tag_scope:params.get('tag')||null,next_cursor:null}});
     }
-    if(path.startsWith('/api/shared/records/')&&options.desktop){
+    if(path.startsWith('/api/shared/records/')&&accountDesktop){
       const record=state.records.find(note=>path.endsWith('/'+note.id));
       return route.fulfill(record?{json:{record}}:{status:404,json:{error:'No note'}});
     }
@@ -67,6 +71,7 @@ export async function fixture(t, engine = chromium, options = {}) {
     let file;
     if(path.startsWith('/vendor/vditor/'))file=new URL('../../../../node_modules/vditor/'+path.slice(15),import.meta.url);
     else if(path.startsWith('/assets/agents/'))file=new URL('../../../website/public'+path,import.meta.url);
+    else if(/^\/assets\/plugins\/(github|linear|notion|gmail|context7|deepwiki|skill-(journal|enrich|audio|polish|clarity|writer))\.png$/.test(path))file=new URL('../../../ios/Resources/ConnectApps/'+path.split('/').at(-1),import.meta.url);
     else if(path.startsWith('/design/assets/tormie/'))file=new URL('../../../..'+path,import.meta.url);
     else if(path.startsWith('/vendor/markdown-it/'))file=new URL('../../../../node_modules/markdown-it/'+path.slice(20),import.meta.url);
     else {
@@ -75,14 +80,20 @@ export async function fixture(t, engine = chromium, options = {}) {
         try {await readFile(file);} catch {file=new URL('../../../web/'+path.slice(1),import.meta.url);}
       }
     }
-    try{const bytes=await readFile(file),extension=extname(file.pathname);return route.fulfill({body:bytes,contentType:['.js','.mjs'].includes(extension)?'text/javascript':extension==='.css'?'text/css':extension==='.png'?'image/png':'text/html'});}catch{return route.fulfill({status:404});}
+    try{const bytes=await readFile(file),extension=extname(file.pathname);return route.fulfill({body:bytes,contentType:['.js','.mjs'].includes(extension)?'text/javascript':extension==='.css'?'text/css':extension==='.webp'?'image/webp':extension==='.png'?'image/png':'text/html'});}catch{return route.fulfill({status:404});}
   });
   await page.goto('http://localhost:57963/'+(options.native?'?native=1':''));
-  if(options.desktop){
+  if(accountDesktop){
     await page.locator('.common-desktop-root .feed-heading').waitFor();
-    if(options.openCapture!==false)await page.getByRole('button',{name:'New note',exact:true}).click();
+    if(options.localNotes){
+      await page.locator('#sidebar-more-toggle').click();
+      await page.getByRole('menuitem',{name:'Local notes',exact:true}).click();
+      await page.locator('.mac-notes-heading').waitFor();
+    }else if(options.openCapture!==false)await page.locator('[data-capture-rest]').click();
   }
-  else await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await page.waitForFunction(()=>typeof window.emitSyntheticState==='function');
+  else if(account.status==='signed_out') await page.locator('.journal-login').waitFor();
+  else await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
+  await page.waitForFunction(()=>typeof window.emitSyntheticState==='function');
   return {page,errors,mutations,old,state,drafts,writes};
 }
 

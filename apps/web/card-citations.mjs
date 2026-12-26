@@ -1,74 +1,24 @@
 import { icon } from './desktop-icons.mjs';
-
-// A citation is a pointer into host-verified evidence, never a read permission.
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const LAYERS = new Set(['original_text', 'derived_transcript']);
-const PREFIX = '#tormie-source/';
-
-export function normalizeCitation(value) {
-  if (!value || !UUID.test(value.record_id || '') || !Number.isSafeInteger(value.version) || value.version < 1) return null;
-  const coordinate = value.coordinate ?? 'original_text';
-  if (!LAYERS.has(coordinate) || (value.source_hash !== undefined && (typeof value.source_hash !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(value.source_hash)))) return null;
-  return { record_id: value.record_id.toLowerCase(), version: value.version, coordinate,
-    ...(value.source_hash ? { source_hash: value.source_hash } : {}),
-    ...(typeof value.captured_at === 'string' && Number.isFinite(Date.parse(value.captured_at)) ? { captured_at: value.captured_at } : {}) };
-}
-export function citationKey(value) {
-  const ref = normalizeCitation(value);
-  return ref ? `${ref.record_id}:${ref.version}:${ref.coordinate}` : '';
-}
-export function citationHref(value) {
-  const ref = normalizeCitation(value);
-  return ref ? `${PREFIX}${ref.record_id}/${ref.version}/${ref.coordinate}` : '';
-}
-export function citationPassage(source) {
-  const { quote, range_codepoints: range } = source || {};
-  if (!source?.source_hash || typeof quote !== 'string' || !quote || !Array.isArray(range) || range.length !== 2 || !range.every(Number.isSafeInteger)) return null;
-  if (range[0] < 0 || range[1] - range[0] !== [...quote].length) return null;
-  return { quote, range_codepoints: [...range] };
-}
-export function citationPassageOffset(text, source) {
-  const passage = citationPassage(source);
-  if (!passage || passage.range_codepoints[1] > text.length) return -1;
-  const [start] = passage.range_codepoints;
-  let count = 0, offset = 0;
-  for (const char of text) {
-    if (count === start) break;
-    count++;
-    offset += char.length;
-  }
-  return count === start && text.startsWith(passage.quote, offset) ? offset : -1;
-}
-export function citationFromHref(href, sources = []) {
-  if (typeof href !== 'string' || !href.startsWith(PREFIX)) return null;
-  const match = /^#tormie-source\/([^/]+)\/([1-9]\d*)\/(original_text|derived_transcript)$/.exec(href);
-  if (!match) return null;
-  const ref = normalizeCitation({ record_id: match[1], version: Number(match[2]), coordinate: match[3] });
-  if (!ref) return null;
-  const found = sources.map(source => ({ source, ref: normalizeCitation(source) }))
-    .filter(item => citationKey(item.ref) === citationKey(ref));
-  // Conflicting revision hashes must not select an arbitrary original.
-  if (!found.length || new Set(found.map(item => item.ref.source_hash).filter(Boolean)).size > 1) return null;
-  const selected = found.find(item => item.ref.source_hash) || found[0];
-  return { ...selected.ref, ...citationPassage(selected.source) };
-}
-export function citationAttributes(href, sources) {
-  const ref = citationFromHref(href, sources);
-  return ref ? { href: citationHref(ref), className: 'card-citation', 'data-card-citation': JSON.stringify(normalizeCitation(ref)), 'aria-haspopup': 'dialog' } : null;
-}
+import { translator } from './interface-language.mjs';
+import { citationHref, citationKey, normalizeCitation } from './card-citation-core.mjs';
+export * from './card-citation-core.mjs';
 
 // One transient, demand-loaded preview per surface. No record text is persisted
 // or prefetched, and every open resolves its source against the current host.
 export function createCardCitations({ root = document, getOwner, resolveSource = () => null, loadSource, onOpenSource }) {
   const doc = root.ownerDocument || root;
   const win = doc.defaultView;
-  let current = null, showTimer, closeTimer, disposed = false, sequence = 0, restoringFocus = false;
+  const interfaceText = (key, args) => {
+    try { return translator(doc.documentElement?.lang || 'en')(key, args); }
+    catch { return translator('en')(key, args); }
+  };
+  let current = null, showTimer, closeTimer, disposed = false, sequence = 0, restoringFocus = false, heldFocus = null;
   const listeners = [];
   const groups = new WeakMap();
   const listen = (target, type, handler, options) => { target.addEventListener(type, handler, options); listeners.push(() => target.removeEventListener(type, handler, options)); };
   const find = target => target?.closest?.('a.card-citation[data-card-citation],button[data-source-preview]');
   const groupFor = anchor => anchor?.isConnected && inside(anchor) && !anchor.closest('[inert],[hidden]') ? groups.get(anchor) : null;
-  function sourceTrigger(sources, { heading = 'Sources', label, renderAttachment } = {}) {
+  function sourceTrigger(sources, { heading = 'Sources', label, renderAttachment, directRead = false } = {}) {
     const entries = (sources || []).filter(source => source?.record_id && Number.isSafeInteger(source.version) && source.version > 0
       || source?.sources?.some(ref => ref?.record_id && Number.isSafeInteger(ref.version) && ref.version > 0));
     if (!entries.length) return null;
@@ -78,8 +28,8 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     trigger.setAttribute('aria-haspopup', 'dialog');
     trigger.setAttribute('aria-expanded', 'false');
     trigger.innerHTML = icon(heading === 'Sources' ? 'link' : 'book', 14);
-    trigger.append(label || (entries.length === 1 ? '1 source' : entries.length + ' sources'));
-    groups.set(trigger, { entries, heading, renderAttachment });
+    trigger.append(label || (entries.length === 1 ? interfaceText('chat.oneSource') : interfaceText('chat.sourceCount',{n:entries.length})));
+    groups.set(trigger, { entries, heading, renderAttachment, directRead });
     return trigger;
   }
   const inside = element => element && (root === doc || root.contains(element));
@@ -100,6 +50,11 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     if (!target?.isConnected) return;
     restoringFocus = true;
     try { target.focus({ preventScroll: true }); } finally { restoringFocus = false; }
+  }
+  function holdFocus(target) {
+    if (!target) return;
+    heldFocus = target;
+    win.requestAnimationFrame(() => { if (heldFocus === target) heldFocus = null; });
   }
   function close({ focus = false } = {}) {
     clearTimeout(showTimer); clearTimeout(closeTimer); sequence++;
@@ -133,6 +88,8 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     panel.style.left = `${narrow ? left + (width - rect.width) / 2 : Math.min(Math.max(left + margin, x), left + width - rect.width - margin)}px`;
     panel.style.top = `${docked ? top + height - rect.height - margin :
       Math.max(top + margin, rect.height <= below || below >= above ? anchor.bottom + gap : anchor.top - rect.height - gap)}px`;
+    const body = panel.querySelector('.card-citation-preview-body');
+    if (body) body.toggleAttribute('data-overflow', body.scrollHeight > body.clientHeight + 2);
   }
   function part(tag, className, text) {
     const node = doc.createElement(tag); node.className = className;
@@ -171,7 +128,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     const dismiss = part('button', 'source-preview-dismiss');
     dismiss.type = 'button';
     dismiss.innerHTML = icon('close', 15);
-    dismiss.setAttribute('aria-label', 'Close sources');
+    dismiss.setAttribute('aria-label', interfaceText('cite.closeSources'));
     dismiss.onclick = () => close({ focus: true });
     header.append(dismiss);
     const list = part('div', 'source-preview-list');
@@ -180,15 +137,15 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
         if (!source?.record_id || !Number.isSafeInteger(source.version) || source.version < 1) {
           if (!source?.sources?.length) continue;
           const memory = part('section', 'source-preview-memory');
-          memory.append(part('h3', 'source-preview-memory-title', source.title || 'Curated Memory'));
+          memory.append(part('h3', 'source-preview-memory-title', source.title || interfaceText('agent.curatedMemory')));
           if (source.text) excerpt(memory, source.text);
           appendSources(memory, source.sources);
           parent.append(memory);
           continue;
         }
         const entry = part('section', 'source-preview-entry');
-        const name = source.coordinate === 'derived_transcript' ? 'Derived transcript'
-          : source.purpose === 'attachment' ? 'Attachment record' : 'Original';
+        const name = source.coordinate === 'derived_transcript' ? interfaceText('capture.derivedTranscript')
+          : source.purpose === 'attachment' ? interfaceText('cite.attachmentRecord') : interfaceText('record.sourceOriginal');
         const summary = part('div', 'source-preview-meta');
         summary.innerHTML = icon(source.coordinate === 'derived_transcript' ? 'annotation' : 'file', 15);
         summary.append(part('span', 'source-preview-kind', name + ' · v' + source.version));
@@ -208,18 +165,20 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
           } else {
             const file = part('p', 'source-preview-attachment-name');
             file.innerHTML = icon('paperclip', 14);
-            file.append(part('span', '', asset.filename || 'Original attachment'));
+            file.append(part('span', '', asset.filename || interfaceText('notes.originalAttachment')));
             entry.append(file);
           }
         }
-        const open = part('button', 'source-preview-open', source.coordinate === 'derived_transcript' ? 'Open transcript' : 'Open original');
+        const open = part('button', 'source-preview-open', source.coordinate === 'derived_transcript' ? interfaceText('cite.openTranscript') : interfaceText('library.openOriginal'));
         open.type = 'button';
-        open.setAttribute('aria-label', name + ' · version ' + source.version);
+        open.setAttribute('aria-label', interfaceText('cite.ariaLabel', { name, version: source.version }));
         open.dataset.sourceRecord = source.record_id;
         open.dataset.sourceVersion = String(source.version);
         open.insertAdjacentHTML('beforeend', icon('right', 12));
+        // WebKit otherwise focuses the outer workspace on mouse-down, dismissing the list before click.
+        open.onmousedown = event => event.preventDefault();
         open.onclick = () => {
-          if (valid(value)) { close({ focus: true }); void onOpenSource(source, anchor); }
+          if (valid(value)) { close({ focus: true }); void onOpenSource(source, anchor, group.entries); }
         };
         entry.append(open);
         parent.append(entry);
@@ -250,21 +209,23 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     const token = ++sequence;
     const panel = part('section', group ? 'source-preview-panel' : 'card-citation-preview');
     do { panel.id = `card-citation-preview-${++createCardCitations.counter}`; } while (doc.getElementById(panel.id));
-    panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', group?.heading || 'Cited card');
+    panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', group?.heading || interfaceText('cite.citedCard'));
     const value = current = { anchor, source, group, pinned, owner, panel, controller: new AbortController() };
     if (group) { showGroup(value); return; }
     const header = part('header', 'card-citation-preview-heading');
     const ref = normalizeCitation(source);
-    header.append(part('span', 'card-citation-layer', `${ref.coordinate === 'derived_transcript' ? 'Derived transcript' : 'Original note'} · v${ref.version}`));
+    const transcript = ref.coordinate === 'derived_transcript';
+    header.append(part('span', 'card-citation-layer', `${transcript ? interfaceText('capture.derivedTranscript') : interfaceText('chat.anchor')} · v${ref.version}`));
     if (ref.captured_at) {
       const time = part('time', 'card-citation-date', new Date(ref.captured_at).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
       time.dateTime = ref.captured_at; header.append(time);
     }
     const body = part('div', 'card-citation-preview-body');
-    const status = part('p', 'card-citation-preview-status', 'Loading this card…'); status.setAttribute('role', 'status');
+    const status = part('p', 'card-citation-preview-status', interfaceText('cite.loadingCard')); status.setAttribute('role', 'status');
     body.append(status); panel.append(header, body);
     const footer = part('footer', 'card-citation-preview-footer');
-    const open = part('button', 'card-citation-open', 'Open cited version'); open.type = 'button'; footer.append(open); panel.append(footer);
+    const open = part('button', 'card-citation-open', interfaceText('cite.openCitedVersion')); open.type = 'button';
+    open.insertAdjacentHTML('beforeend', icon('right', 12)); footer.append(open); panel.append(footer);
     open.addEventListener('click', () => { if (valid(value)) { close({ focus: true }); void onOpenSource(source,anchor); } });
     mount(value);
     if (!valid(value)) return;
@@ -272,15 +233,15 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
       const result = await loadSource(source, { signal: value.controller.signal });
       if (sequence !== token || !valid(value)) return;
       const returned = normalizeCitation(result?.ref);
-      if (!returned || citationKey(returned) !== citationKey(source) || (source.source_hash && returned.source_hash !== source.source_hash) || typeof result.text !== 'string') throw new Error('This cited version could not be verified.');
+      if (!returned || citationKey(returned) !== citationKey(source) || (source.source_hash && returned.source_hash !== source.source_hash) || typeof result.text !== 'string') throw new Error(interfaceText('cite.versionUnverified'));
       const points = Array.from(result.text), shortened = points.length > 4000;
-      body.replaceChildren(part('p', 'card-citation-preview-text', points.slice(0, 4000).join('') || 'This source has no text.'));
-      if (result.text_truncated || shortened) footer.prepend(part('span', 'card-citation-preview-limit', 'Excerpt'));
+      body.replaceChildren(part('p', 'card-citation-preview-text', points.slice(0, 4000).join('') || interfaceText('cite.noText')));
+      if (result.text_truncated || shortened) footer.prepend(part('span', 'card-citation-preview-limit', interfaceText('cite.excerpt')));
       position(value);
     } catch (error) {
       if (sequence !== token || !valid(value) || value.controller.signal.aborted) return;
       // Source responses may contain private diagnostic details; keep UI errors bounded.
-      status.textContent = 'This cited card is unavailable. Open the source to check its saved version.';
+      status.textContent = interfaceText('cite.unavailable');
       panel.dataset.unavailable = 'true'; position(value);
     }
   }
@@ -299,7 +260,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     if (anchor && !anchor.contains(event.relatedTarget) && !current?.panel.contains(event.relatedTarget) && doc.activeElement !== anchor) scheduleClose();
   });
   listen(root, 'focusin', event => {
-    if (restoringFocus) return;
+    if (restoringFocus || heldFocus === event.target) return;
     const anchor = find(event.target);
     if (anchor && !groups.has(anchor) && !current?.pinned) {
       clearTimeout(showTimer); clearTimeout(closeTimer);
@@ -325,6 +286,12 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     const anchor = find(event.target); if (!anchor) return;
     event.preventDefault();
     if (groups.has(anchor)) {
+      const group = groupFor(anchor);
+      if (group?.directRead && getOwner() && group.entries.every(item => item.record_id && !item.assets?.length)) {
+        close();
+        void onOpenSource(group.entries[0], anchor, group.entries);
+        return;
+      }
       if (current?.anchor === anchor && current.pinned) close({ focus: true });
       else void show(anchor, { pinned: true, focus: true });
       return;
@@ -362,6 +329,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     sourceTrigger,
     reset: () => close(),
     restoreFocus,
+    holdFocus,
     reconcile: () => { if (current && !valid()) close(); },
     dispose: () => { disposed = true; close(); observer.disconnect(); for (const remove of listeners) remove(); }
   };

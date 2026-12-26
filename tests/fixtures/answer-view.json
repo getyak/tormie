@@ -1,0 +1,28 @@
+{
+  "id":"facade00-0000-4000-8000-000000000005",
+  "role":"assistant",
+  "status":"complete",
+  "text":"You dropped seven questions and decided to open with a story about moving house.",
+  "created_at":"2026-09-25T12:00:00Z",
+  "citation_sources":[
+    {"record_id":"facade00-0000-4000-8000-000000000001","version":2,"coordinate":"original_text","quote":"I wrote ten questions. Reading them aloud feels like a job interview."},
+    {"record_id":"facade00-0000-4000-8000-000000000002","version":3,"coordinate":"derived_transcript","quote":"Down to three. I’ll start with “What did you take with you the last time you moved?”"}
+  ],
+  "answer_view":{
+    "version":1,
+    "dates":{"s1":"2026-09-12T12:00:00Z","s2":"2026-09-24T12:00:00Z"},
+    "refs":{"s1":"facade00-0000-4000-8000-000000000001:2:original_text","s2":"facade00-0000-4000-8000-000000000002:3:derived_transcript"},
+    "spec":{"root":"review","state":{"topic":"all","time":45,"show":true},"elements":{
+      "review":{"type":"Stack","props":{},"children":["filter","passages","ask","detail"]},
+      "filter":{"type":"Choice","props":{"value":{"$bindState":"/topic"},"label":"Interview notes","options":[{"id":"all","label":"All"},{"id":"early","label":"Draft"},{"id":"later","label":"Rehearsal"}]}},
+      "passages":{"type":"PassageList","props":{"groups":[{"id":"early","label":"Draft","refs":["s1"]},{"id":"later","label":"Rehearsal","refs":["s2"]}],"selected":{"$state":"/topic"}}},
+      "ask":{"type":"Draft","props":{"from":"passages"}},
+      "detail":{"type":"Disclosure","props":{"label":"Editing time"},"children":["basis","pace","result","toggle","chart"]},
+      "basis":{"type":"Text","props":{"text":"For 90 minutes of audio at four minutes of editing per recorded minute, round up to the next evening."}},
+      "pace":{"type":"Range","props":{"label":"Time each evening","min":15,"max":90,"step":15,"unit":"min","value":{"$bindState":"/time"}}},
+      "result":{"type":"Estimate","props":{"label":"Editing","unit":"evenings","formula":["ceil",["divide",360,{"$state":"/time"}]]}},
+      "toggle":{"type":"Toggle","props":{"label":"Show counts","value":{"$bindState":"/show"}}},
+      "chart":{"type":"Chart","props":{"groups":[{"id":"early","label":"Draft","refs":["s1"]},{"id":"later","label":"Rehearsal","refs":["s2"]}],"selected":{"$state":"/topic"}},"visible":{"$state":"/show"}}
+    }}
+  }
+}

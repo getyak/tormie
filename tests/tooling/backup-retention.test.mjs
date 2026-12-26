@@ -61,3 +61,27 @@ test('production retention recognizes expired private crash markers and preserve
   assert.equal(await pruneExpiredSnapshots(root,now),0);
  }finally{await rm(root,{recursive:true,force:true});}
 });
+
+test('only a verified replacement retires previous copies, without touching foreign, linked or newer directories',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'tormie-latest-only-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const store=new Store(join(root,'live'));t.after(()=>store.close());
+ const user=store.createUser('latest@example.invalid','synthetic-password');
+ store.createRecord(user.id,{text:'Synthetic retained original.'},'original');
+ const backups=join(root,'backups'),at=Date.now()-60000,first=join(backups,'snapshot-'+at);
+ await backupProductionSnapshot(store.directory,backups,at);
+ const unknown=join(backups,'snapshot-'+(at-1)),linked=join(backups,'snapshot-'+(at-2));
+ await mkdir(unknown);await symlink(store.directory,linked);
+ const future=join(backups,'snapshot-'+(at+3600000));
+ await mkdir(future);await writeFile(join(future,'manifest.json'),JSON.stringify({...JSON.parse(await readFile(join(first,'manifest.json'))),created_at:new Date(at+3600000).toISOString()}));
+ const hash=store.db.prepare('SELECT hash FROM revisions').get().hash;
+ store.db.prepare('UPDATE revisions SET hash=?').run('invalid');
+ await assert.rejects(backupProductionSnapshot(store.directory,backups,Date.now()),/Original revision checksum/);
+ assert.ok((await stat(join(first,'tormie.sqlite'))).isFile());
+ store.db.prepare('UPDATE revisions SET hash=?').run(hash);
+ const next=Date.now();
+ const result=await backupProductionSnapshot(store.directory,backups,next);
+ assert.equal(result.pruned,1);
+ await assert.rejects(stat(first),{code:'ENOENT'});
+ for(const path of [unknown,linked,future,join(backups,'snapshot-'+next)])assert.ok((await stat(path)).isDirectory());
+ assert.equal(result.verified.records,1);
+});

@@ -32,6 +32,19 @@ async function openLibrary(page) {
   await page.getByRole('heading', { name: 'Library', exact: true }).waitFor();
 }
 
+test('collapsed navigation opens Library in one click and stays compact until toggled', async t => {
+  const { page } = await libraryWorkspace(t, { width: 1280, height: 800 }, async () => {});
+  const toggle = page.locator('#sidebar-toggle');
+  await toggle.click();
+  const rail = page.locator('.shell[data-sidebar-state=rail]');
+  await rail.waitFor();
+  await rail.locator('#sidebar-nav-library').click();
+  await page.getByRole('heading', { name: 'Library', exact: true }).waitFor();
+  assert.equal(await rail.isVisible(), true);
+  await toggle.click();
+  assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'), 'expanded');
+});
+
 test('Notes filters survive Library and each surface clears only its own search',async t=>{
  const {page}=await libraryWorkspace(t,{width:1280,height:800},async({context,records})=>{
   const original=records[0];
@@ -49,7 +62,7 @@ test('Notes filters survive Library and each surface clears only its own search'
  const directory=page.getByRole('region',{name:'Tag directory'});
  await directory.getByRole('searchbox',{name:'Find a tag'}).fill('field');
  const fieldTag=directory.getByRole('button',{name:'#Field, 2 notes',exact:true});
- const filters=page.getByRole('button',{name:'Tormie, filter notes',exact:true});
+ const filters=page.getByRole('button',{name:'Notes, filter notes',exact:true});
  const filterPanel=page.getByRole('dialog',{name:'Filter notes'});
  async function checkTagCount(text){
   await filters.click();
@@ -107,8 +120,8 @@ test('text capture retains its exact original and reports service organization a
       record_id: records[0].id, version: 1, organization: { status: 'ready', entries: [], entities: [] }
     } }));
   });
+  await page.locator('[data-capture-rest]').click();
   await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();
-  await page.locator('#captureForm .capture-more-tools summary').click();
   await page.getByRole('button', { name: 'Markdown source', exact: true }).click();
   await page.getByRole('textbox', { name: 'New record Markdown source', exact: true }).fill(original);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -130,7 +143,9 @@ test('narrow Library browses collections, opens the cited revision and shares on
   const person = { id: randomUUID(), type: 'person', name: 'Synthetic Ada', revision: 1 };
   const summary = 'Watched Synthetic Glass River at sunset.';
   const previous = 'Watched it at sunset. Private note that belongs only to the original.';
-  let selectedEntry, enabled = true;
+  let selectedEntry, enabled = false;
+  const settingsWrites = [];
+  const organization = { supported:true, ai_allowed:true, provider:'Synthetic model', disclosure_version:'synthetic-v1' };
   const searches = [];
   const { page } = await libraryWorkspace(t, { width: 390, height: 844 }, async ({ context, records }) => {
     const record = records[0];
@@ -153,8 +168,12 @@ test('narrow Library browses collections, opens the cited revision and shares on
       entity: film, entries: [selectedEntry], next_cursor: null
     } }));
     await context.route('**/api/v1/library/settings', route => {
-      if (route.request().method() === 'PATCH') enabled = route.request().postDataJSON().enabled;
-      return route.fulfill({ json: { enabled } });
+      if (route.request().method() === 'PATCH') {
+        const body = route.request().postDataJSON();
+        settingsWrites.push(body);
+        enabled = body.enabled;
+      }
+      return route.fulfill({ json: { enabled, organization } });
     });
   });
   await openLibrary(page);
@@ -190,12 +209,15 @@ test('narrow Library browses collections, opens the cited revision and shares on
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'Library settings', exact: true }).click();
-  const toggle = page.getByRole('switch', { name: 'Automatically organize new text notes' });
+  const toggle = page.getByRole('switch', { name: 'Organize new text notes with Tormie' });
   await toggle.waitFor();
-  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  await page.getByText('Tormie sends text from new notes to Synthetic model to find Library entries.').waitFor();
+  await toggle.click();
+  await page.waitForFunction(() => document.querySelector('[data-library-organize]')?.getAttribute('aria-checked') === 'true');
   await toggle.click();
   await page.waitForFunction(() => document.querySelector('[data-library-organize]')?.getAttribute('aria-checked') === 'false');
-  assert.equal(enabled, false);
+  assert.deepEqual(settingsWrites, [{enabled:true,disclosure_version:'synthetic-v1'}, {enabled:false}]);
 });
 
 test('a Library change link displays the proposal and only then confirms with a stable key', async t => {

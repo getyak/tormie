@@ -10,9 +10,9 @@ import { createApplication } from '../../server/http.mjs';
 import { configuration } from '../../server/config.mjs';
 
 const deferred = () => { let resolve;const promise = new Promise(done => { resolve = done; });return { promise,resolve }; };
-async function fixture(t, provider = async () => Response.json({ result: { text: 'Synthetic shared transcript.' } }, { headers: { 'X-Api-Status-Code': '20000000' } })) {
+async function fixture(t, provider = async () => Response.json({ result: { text: 'Synthetic shared transcript.' } }, { headers: { 'X-Api-Status-Code': '20000000' } }), settings = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-voice-job-http-'));
-  const config = configuration({ TORMIE_DATA_DIR: directory, TORMIE_TRANSCRIPTION_PROVIDER: 'doubao', DOUBAO_ASR_APP_ID: 'synthetic', DOUBAO_ASR_ACCESS_TOKEN: 'synthetic' });
+  const config = configuration({ ...settings, TORMIE_DATA_DIR: directory, TORMIE_TRANSCRIPTION_PROVIDER: 'doubao', DOUBAO_ASR_APP_ID: 'synthetic', DOUBAO_ASR_ACCESS_TOKEN: 'synthetic' });
   const app = createApplication({ config, fetchImpl: provider });
   const server = createServer(app.handle);await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + server.address().port;
@@ -209,4 +209,179 @@ test('explicit post-transcription feedback freezes caption and recognized words 
   const frozen=JSON.parse(f.app.store.db.prepare('SELECT input FROM runs WHERE id=?').get(first.body.run.id).input);
   assert.equal(frozen.sources[1].quote,'Synthetic shared transcript.');
   assert.equal((await f.request(path+'/feedback',{expected_version:2},f.token,'derived-feedback')).status,409,'A receipt cannot silently lose its authorized text layer.');
+});
+
+test('sidebar review only writes a confirmed version and rebases a stale merge without recognizing again',async t=>{
+  let speech=0,models=0;
+  const f=await fixture(t,async(url,options)=>{
+    if (String(url).endsWith('/chat/completions')) {
+      const {messages,tools}=JSON.parse(options.body);
+      assert.equal(tools,undefined);
+      const input=JSON.parse(messages[1].content);
+      assert.equal(input.new_selected_words,'New speech.');
+      models++;
+      return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({text:input.saved_transcript+' New speech.'})}}]});
+    }
+    speech++;
+    return Response.json({result:{text:speech===1?'Earlier speech.':'New speech.'}},{headers:{'X-Api-Status-Code':'20000000'}});
+  },{DEEPSEEK_API_KEY:'synthetic'});
+  const record=await f.save(''),base='/records/'+record.id,path=base+'/transcript-review';
+  const post=(body,key)=>f.request(path,body,f.token,key);
+  const poll=()=>f.request(base+'/transcription',null,f.token);
+  await f.request(base+'/transcription',{expected_version:1},f.token,'first');
+  await settle(poll,'complete');
+  const start={action:'start',asset_id:f.asset.id,expected_version:2};
+  const admission=await post(start,'review');
+  assert.equal(admission.status,200);
+  const job_id=admission.body.job.id;
+  const pending=await settle(poll,'needs_review');
+  assert.equal(pending.body.record.version,2);
+  assert.equal(pending.body.record.text,'Earlier speech.');
+  assert.equal((await post(start,'review')).body.job.id,job_id);
+  const prepare=async()=> (await post({action:'prepare',job_id},'prepare')).body.proposal;
+  const first=await prepare();
+  assert.equal(first.text,'New speech.');
+  assert.equal(models,0);
+  const edit=(text,expected_version)=>f.request(base,{text,expected_version},f.token,'edit-'+expected_version,'PATCH');
+  await edit('Name correction.',2);
+  const apply=proposal=>post({action:'apply',job_id,proposal_id:proposal.id},'apply-'+proposal.id);
+  assert.equal((await apply(first)).body.error.code,'version_conflict');
+  const second=await prepare();
+  assert.equal(second.text,'Name correction. New speech.');
+  assert.deepEqual(await prepare(),second);
+  await edit('Latest correction.',3);
+  assert.equal((await apply(second)).status,409);
+  const third=await prepare();
+  const saved=await apply(third);
+  assert.equal(saved.body.record.text,'Latest correction. New speech.');
+  assert.equal(saved.body.record.meta.transcript.review.job_id,job_id);
+  assert.equal(saved.body.record.voice_processing.status,'complete');
+  assert.equal((await apply(third)).body.record.version,5);
+  assert.equal((await f.request(base+'/versions/4',null,f.token)).body.record.text,'Latest correction.');
+  assert.equal(speech,2);
+  assert.equal(models,2);
+});
+
+test('sidebar review respects AI consent, resumes an existing result and protects written captions',async t=>{
+  let calls=0;
+  const f=await fixture(t,async(url)=>{
+    calls++;
+    if(String(url).endsWith('/chat/completions'))return Response.json({choices:[{message:{role:'assistant',content:'{"text":"Merged."}'},finish_reason:'stop'}]});
+    return Response.json({result:{text:'Synthetic speech.'}},{headers:{'X-Api-Status-Code':'20000000'}});
+  },{DEEPSEEK_API_KEY:'synthetic'});
+  const record=await f.save('Written caption.'),base='/records/'+record.id,path=base+'/transcript-review';
+  const post=(body,key)=>f.request(path,body,f.token,key);
+  const poll=()=>f.request(base+'/transcription',null,f.token);
+  await f.request(base+'/transcription',{expected_version:1},f.token,'first');
+  await settle(poll,'complete');
+  await f.request(base,{expected_version:2,transcript_text:'Edited.'},f.token,'correct','PATCH');
+  await f.request(base+'/transcription',{expected_version:3},f.token,'old-client');
+  const job_id=(await settle(poll,'needs_review')).body.job.id;
+  f.app.store.privacy.update(f.user.id,{ai_processing:false,voice_transcription:true,disclosure_version:f.app.store.privacy.disclosure().version});
+  assert.equal((await post({action:'prepare',job_id},'denied')).status,403);
+  assert.equal(calls,2);
+  grantSyntheticProcessing(f.app,f.user);
+  const {proposal}= (await post({action:'prepare',job_id},'prepare')).body;
+  const result=await post({action:'apply',job_id,proposal_id:proposal.id},'apply');
+  assert.equal(result.body.record.text,'Written caption.');
+  assert.equal(result.body.record.meta.transcript.text,'Merged.');
+  assert.equal(calls,3);
+  const again=await post({action:'start',asset_id:f.asset.id,expected_version:4},'again');
+  await settle(poll,'needs_review');
+  const next=again.body.job.id;
+  const last=(await post({action:'prepare',job_id:next},'prepare2')).body.proposal;
+  const kept=await post({action:'keep',job_id:next,proposal_id:last.id},'keep');
+  assert.equal(kept.body.record.version,4);
+  assert.equal(kept.body.record.voice_processing.status,'complete');
+});
+
+test('reviewing one recording keeps the others in order and cannot be confirmed by a token or a different account',async t=>{
+  let count=0;
+  const f=await fixture(t,async()=>Response.json({result:{text:['First.','Second.','Revised first.'][count++]}},{headers:{'X-Api-Status-Code':'20000000'}}));
+  const audio=Buffer.from(f.audio); audio[16]=1;
+  const second=(await f.request('/assets',audio,f.token,'second')).body.asset;
+  const ids=[f.asset.id,second.id];
+  const note=(await f.request('/records',{kind:'audio',text:'',assets:ids},f.token,'save-both')).body.record;
+  const path='/records/'+note.id,route=path+'/transcript-review',poll=()=>f.request(path+'/transcription',null,f.token);
+  await f.request(path+'/transcription',{expected_version:1,asset_ids:ids},f.token,'original');
+  await settle(poll,'complete');
+  const job_id=(await f.request(route,{action:'start',asset_id:ids[0],expected_version:2},f.token,'again')).body.job.id;
+  await settle(poll,'needs_review');
+  const proposal=(await f.request(route,{action:'prepare',job_id},f.token,'draft')).body.proposal;
+  assert.equal(proposal.text,'Revised first.\n\nSecond.');
+  const decision={action:'apply',job_id,proposal_id:proposal.id};
+  const {body:other}=await f.request('/auth/email/register',{email:'other-review@example.invalid',password:'synthetic-password',client:'cli'});
+  assert.equal((await f.request(route,decision,other.access_token,'alien')).status,404);
+  const {body:api}=await f.request('/tokens',{scopes:['records:read','records:write','agent:run']},f.token,'api');
+  assert.ok(api.token);
+  assert.equal((await f.request(route,decision,api.token,'token')).status,403);
+  const {record}= (await f.request(route,decision,f.token,'confirm')).body;
+  assert.equal(record.text,proposal.text);
+  assert.equal(record.meta.transcripts[ids[0]].text,'Revised first.');
+  assert.equal(record.meta.transcripts[ids[1]].text,'Second.');
+  assert.deepEqual(record.meta.transcript.original_asset_ids,ids);
+  assert.equal(count,3);
+});
+
+test('card Chat admits one real turn, auto-publishes unedited words and verifies later edits before accepting',async t=>{
+  let calls=0;
+  const passes=[],gate=deferred();
+  const f=await fixture(t,async(url,options)=>{
+    if(String(url).endsWith('/chat/completions')){
+      const input=JSON.parse(JSON.parse(options.body).messages[1].content);
+      passes.push(input);
+      const text=input.candidate ? input.saved_transcript+' New.' : 'Unverified candidate.';
+      return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({text})}}]});
+    }
+    calls++;
+    if(calls===3)await gate.promise;
+    return Response.json({result:{text:'Recognition '+calls}},{headers:{'X-Api-Status-Code':'20000000'}});
+  },{DEEPSEEK_API_KEY:'synthetic'});
+  const record=await f.save(''),base='/records/'+record.id;
+  const poll=()=>f.request(base+'/transcription',null,f.token);
+  const chat=(v,key)=>f.request(base+'/transcript-review',{action:'chat',asset_id:f.asset.id,expected_version:v},f.token,key);
+  const edit=(text,expected_version)=>f.request(base,{text,expected_version},f.token,'edit-'+expected_version,'PATCH');
+  await f.request(base+'/transcription',{expected_version:1},f.token,'first');
+  await settle(poll,'complete');
+  const first=await chat(2,'chat-1');
+  assert.equal(first.status,200,JSON.stringify(first.body.error));
+  const history=async()=> (await f.request('/messages?conversation_id='+first.body.conversation_id,null,f.token)).body.messages;
+  const saved=await settle(poll,'complete');
+  assert.equal(saved.body.record.text,'Recognition 2');
+  assert.equal((await chat(2,'chat-1')).body.request_id,first.body.request_id);
+  const turns=await history();
+  assert.deepEqual(turns.map(m=>m.role),['user','assistant']);
+  assert.equal(turns[0].sources[0].version,2);
+  assert.equal(turns[1].trigger_message_id,turns[0].id);
+  assert.equal(passes.length,0);
+  const again=await chat(3,'chat-2');
+  assert.equal(again.body.conversation_id,first.body.conversation_id);
+  assert.equal((await chat(3,'chat-3')).body.request_id,again.body.request_id);
+  assert.equal((await history()).at(-1).transcript_action.status,'transcribing');
+  await edit('Corrected name.',3);
+  gate.resolve();
+  await settle(poll,'needs_review');
+  await new Promise((resolve,reject)=>{
+    const until=Date.now()+3000;
+    const wait=async()=>{if((await history()).at(-1).transcript_action?.status==='review')resolve();
+      else if(Date.now()>until)reject(Error('Missing review message'));else setTimeout(wait,10);};
+    void wait();
+  });
+  assert.equal(passes.length,2);
+  assert.equal(passes[0].previous_selected_words,'Recognition 2');
+  assert.equal(passes[1].candidate,'Unverified candidate.');
+  const job_id=again.body.job.id;
+  const post=(body,key)=>f.request(base+'/transcript-review',{job_id,...body},f.token,key);
+  const prepare=async()=> (await post({action:'prepare'},'prepare')).body.proposal;
+  const proposal=await prepare();
+  assert.equal(proposal.text,'Corrected name. New.');
+  assert.equal((await poll()).body.record.text,'Corrected name.');
+  await edit('Latest name.',4);
+  assert.equal((await post({action:'apply',proposal_id:proposal.id},'stale')).status,409);
+  const latest=await prepare();
+  const result=await post({action:'apply',proposal_id:latest.id},'accepted');
+  assert.equal(result.body.record.text,'Latest name. New.');
+  assert.equal(passes.length,4);
+  assert.equal(calls,3);
+  assert.equal((await history()).some(m=>m.transcript_action),false);
 });

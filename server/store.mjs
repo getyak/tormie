@@ -1,7 +1,13 @@
+import {privateAnswerView} from './answer-view.mjs';
+import { capturePlaceContext, replaceCapturePlace } from '../apps/web/note-location.mjs';
 import { installNoteIndex, noteFeedTextFilter } from './note-index.mjs';
+import { installPlaces, recordPlaceFilter } from './record-places.mjs';
 import { DatabaseSync } from 'node:sqlite';
+import { setImmediate as yieldToRequests } from 'node:timers/promises';
+import { noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
+import { supportsSpellingTolerance } from './card-search.mjs';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, chmodSync } from 'node:fs';
+import { mkdirSync, chmodSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { reactionEmoji } from './message-reactions.mjs';
 import { normalizeTag, extractTags, mergeTags } from './tags.mjs';
@@ -9,10 +15,13 @@ import {RecordTrash} from './record-trash.mjs';
 import {SessionDevices} from './session-devices.mjs';
 import {projectCitationSources} from './citation-sources.mjs';
 import {recordTextLayer} from './record-text.mjs';
+import { derivedRecordBody } from '../apps/web/record-text-layer.mjs';
 import {completedNoteEdit} from './note-edit-proposal.mjs';
 import {admittedRunContextRevision} from './conversation-context-schema.mjs';
 
 export const sha = value => createHash('sha256').update(value).digest('hex');
+export const MAX_ASSISTANT_BYTES=1024*1024;
+
 export class Fault extends Error {
   constructor(status, code, message, retryable = false) { super(message); Object.assign(this, { status, code, retryable }); }
 }
@@ -23,8 +32,7 @@ const orderedJSON = value => Array.isArray(value) ? value.map(orderedJSON)
 const parsed = value => JSON.parse(value);
 const now = () => new Date().toISOString();
 const contentSnapshot = record => { const { voice_processing, ...content } = record; return content; };
-const hasDerivedBody = record => record.meta?.text_layer === 'derived_transcript'
-  || (!record.meta?.text_layer && record.meta?.source === 'ios' && record.meta?.transcript?.derived === true);
+const hasDerivedBody = record => derivedRecordBody(record);
 function matchesSourceRange(text, quote, range) {
   if (!Array.isArray(range) || range.length !== 2 || !range.every(Number.isSafeInteger)) return false;
   const [start, end] = range;
@@ -59,8 +67,22 @@ export class Store {
     chmodSync(join(directory, 'tormie.sqlite'), 0o600);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT NOT NULL UNIQUE,password_hash TEXT,salt TEXT,email_verified INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS account_avatars(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,revision INTEGER NOT NULL,photo TEXT NOT NULL,tone TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS identities(provider TEXT,subject TEXT,realm TEXT DEFAULT '',user_id TEXT NOT NULL REFERENCES users(id),email TEXT,PRIMARY KEY(provider,subject,realm));
       CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),kind TEXT NOT NULL,scopes TEXT NOT NULL,expires_at TEXT NOT NULL,name TEXT,created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS token_activity(
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        id TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,
+        revoked_at TEXT,name TEXT,scopes TEXT,expires_at TEXT,
+        PRIMARY KEY(user_id,id,created_at)
+      );
+      CREATE TRIGGER IF NOT EXISTS token_revoked AFTER DELETE ON sessions WHEN OLD.kind='api'
+      BEGIN
+        INSERT INTO token_activity(user_id,id,created_at,revoked_at,name,scopes,expires_at)
+        VALUES(OLD.user_id,substr(OLD.hash,1,24),OLD.created_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'),OLD.name,OLD.scopes,OLD.expires_at)
+        ON CONFLICT(user_id,id,created_at) DO UPDATE SET revoked_at=excluded.revoked_at,
+          name=excluded.name,scopes=excluded.scopes,expires_at=excluded.expires_at;
+      END;
       CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),text TEXT NOT NULL,kind TEXT NOT NULL,captured_at TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,version INTEGER NOT NULL,tags TEXT NOT NULL,assets TEXT NOT NULL,meta TEXT NOT NULL,deleted_at TEXT);
       CREATE INDEX IF NOT EXISTS record_owner_time ON records(user_id,captured_at DESC,id DESC);
       CREATE TABLE IF NOT EXISTS record_sources(user_id TEXT,source TEXT,source_id TEXT,record_id TEXT NOT NULL REFERENCES records(id),PRIMARY KEY(user_id,source,source_id));
@@ -99,10 +121,11 @@ export class Store {
       }
     });
     installNoteIndex(this);
+    installPlaces(this);
     this.sessionDevices=new SessionDevices(this.db);
     this.recordTrash=new RecordTrash(this,options);
   }
-  close() { this.db.close(); }
+  close() { this.words?.close(); this.db.close(); }
   transaction(work) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -116,7 +139,15 @@ export class Store {
       throw error;
     }
   }
-  event(user, entity, id, data, operation = 'upsert') { return Number(this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()).lastInsertRowid); }
+  event(user, entity, id, data, operation = 'upsert') {
+    if(entity==='record')this.words?.changed(user);
+    if(entity==='run'){
+      this.runEvents?.changed(id);
+      // Step text belongs to the reauthorized run projection. Do not copy
+      // it into historical sync rows at every tool transition.
+      if(data?.commentary){data={...data};delete data.commentary;}
+    }
+    return Number(this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()).lastInsertRowid); }
   recordChangeSequence(user,id){return this.db.prepare("SELECT max(seq) seq FROM changes WHERE user_id=? AND entity='record' AND id=?").get(user,id).seq||0;}
   lookupReceipt(user, route, key, payload) {
     if (typeof key !== 'string' || !key || key.length > 200) fail(400, 'idempotency_required', 'A bounded Idempotency-Key is required.');
@@ -235,12 +266,33 @@ export class Store {
     const createdAt=now();
     this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)').run(hash, user, kind, json(scopes), expires_at, name, createdAt);
     if(kind==='session' && !(previousHash && this.sessionDevices.rotate(previousHash,hash,user)))this.sessionDevices.create(hash,user,createdAt,device);
-    return { ...(token ? {token} : {}), expires_at, id: hash.slice(0, 24), scopes };
+    return { ...(token ? {token} : {}), ...(kind==='api'?{created_at:createdAt}:{}), expires_at, id: hash.slice(0, 24), scopes };
+  }
+  developerGrants(user) {
+    // Revoked entries are informational only. Keep them out of the live token
+    // list used by clients to reconcile revocation or an interrupted issuance.
+    const decode = row => ({ ...row, scopes: JSON.parse(row.scopes) });
+    const tokens = this.db.prepare(`SELECT substr(s.hash,1,24) AS id,s.name,s.scopes,s.expires_at,s.created_at,a.last_used_at
+      FROM sessions s LEFT JOIN token_activity a ON a.user_id=s.user_id AND a.id=substr(s.hash,1,24) AND a.created_at=s.created_at
+      WHERE s.user_id=? AND s.kind='api' ORDER BY s.created_at DESC`).all(user).map(decode);
+    const revoked = this.db.prepare(`SELECT id,name,scopes,expires_at,created_at,last_used_at,revoked_at
+      FROM token_activity WHERE user_id=? AND revoked_at IS NOT NULL ORDER BY revoked_at DESC`).all(user).map(decode);
+    return { tokens, revoked };
   }
   authenticate(token) {
     if (typeof token !== 'string' || !/^tm[sk]_/.test(token)) fail(401, 'unauthorized', 'Sign in to continue.');
     const row = this.db.prepare('SELECT * FROM sessions WHERE hash=? AND expires_at>?').get(sha(token), now());
     if (!row) fail(401, 'session_expired', 'Your session has expired. Sign in again.');
+    if (row.kind === 'api') {
+      // Only one timestamp per grant. A busy terminal should not force a
+      // synchronous disk write for every request or poll.
+      const key = [row.user_id, row.hash.slice(0,24), row.created_at];
+      const last = this.db.prepare('SELECT last_used_at FROM token_activity WHERE user_id=? AND id=? AND created_at=?').get(...key);
+      if (!last || Date.now() - Date.parse(last.last_used_at) >= 60_000) {
+        this.db.prepare(`INSERT INTO token_activity(user_id,id,created_at,last_used_at) VALUES(?,?,?,?)
+          ON CONFLICT(user_id,id,created_at) DO UPDATE SET last_used_at=excluded.last_used_at WHERE revoked_at IS NULL`).run(...key,now());
+      }
+    }
     return { ...row, scopes: parsed(row.scopes), user: this.publicUser(row.user_id) };
   }
   renewSession(session) {
@@ -304,8 +356,8 @@ export class Store {
     const value = this.validateRecord(input);
     delete value.meta.text_restoration;
     delete value.meta.note_edit;
-    if (Object.hasOwn(value.meta.transcript || {}, 'cues')) {
-      const { cues, ...transcript } = value.meta.transcript;
+    if (Object.hasOwn(value.meta.transcript || {}, 'cues') || Object.hasOwn(value.meta.transcript || {}, 'review')) {
+      const { cues, review, ...transcript } = value.meta.transcript;
       value.meta.transcript = transcript;
     }
     if (value.meta.transcripts && typeof value.meta.transcripts === 'object' && !Array.isArray(value.meta.transcripts)) {
@@ -344,26 +396,39 @@ export class Store {
     const snapshot = contentSnapshot(record);
     this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(snapshot), sha(json(snapshot)));
     if (refreshLibrary) this.library?.onRecordEdited(user, record);
+    if (version > 1) this.recordRevised(user, record);
     this.event(user, 'record', id, record); return record;
   }
-  createRecord(user, input, key, { organizePanel = false } = {}) {
+  createRecord(user, input, key, { organizePanel = false, interactive = false } = {}) {
     return this.receipt(user, 'records:create', key, input, () => {
       const record = this.insertRecord(user, input);
-      if (organizePanel) this.panels?.enqueue(user, record);
+      if(interactive && record.meta?.source==='macos')this.cardContexts?.bindWriting(user,record);
+      if(interactive && !this.proactive?.paused(user)){
+        this.taskInbox?.capture(user,record,input.task_capture);
+        this.proactive?.capture(user,record,input.task_capture);
+      }
+      if (organizePanel && !this.proactive?.paused(user)) this.panels?.enqueue(user, record);
       return record;
     });
   }
   importRecords(user, records, batch) {
     if (!Array.isArray(records) || records.length > 100 || !records.length) fail(400, 'invalid_batch', 'Import 1 to 100 records per batch.');
     return this.receipt(user, 'records:import', batch, records, () => {
-      let imported = 0, duplicates = 0; const record_ids = [];
+      let imported = 0, duplicates = 0, first_imported_id; const record_ids = [];
       for (const input of records) {
-        if (input.meta?.source !== 'flomo' || !input.meta?.source_id) fail(400, 'source_id_required', 'Each import requires its stable flomo source ID.');
-        const existing = this.db.prepare('SELECT record_id FROM record_sources WHERE user_id=? AND source=? AND source_id=?').get(user, 'flomo', String(input.meta.source_id));
+        const {source,source_id}=input?.meta||{};
+        if (source !== 'flomo') {
+          if (!['markdown','google-keep','day-one'].includes(source) ||
+              typeof source_id!=='string'|| !/^[a-f0-9]{64}$/.test(source_id))
+            fail(400,'source_id_required','Choose a supported export with a stable note ID.');
+          if (input.kind!=='text'||typeof input.captured_at!=='string'||input.assets?.length||input.id)
+            fail(400,'invalid_import','Choose dated text notes without attachments.');
+        } else if (!source_id) fail(400,'source_id_required','Each import requires its stable flomo source ID.');
+        const existing = this.db.prepare('SELECT record_id FROM record_sources WHERE user_id=? AND source=? AND source_id=?').get(user,source,String(source_id));
         if (existing) { duplicates++; record_ids.push(existing.record_id); }
-        else { const row = this.insertRecord(user, input); imported++; record_ids.push(row.id); }
+        else { const row = this.insertRecord(user, input); imported++; record_ids.push(row.id); if(source!=="flomo")first_imported_id??=row.id; }
       }
-      return { imported, duplicates, record_ids };
+      return { imported, duplicates, record_ids, ...(first_imported_id?{first_imported_id}:{}) };
     });
   }
   getCurrentRecord(user, id) {
@@ -465,55 +530,85 @@ export class Store {
     if (captureBounds.captured_from >= captureBounds.captured_before) fail(400, 'invalid_record_date', 'Choose a positive capture range.');
     const responseScope = { tag_scope: tagScope, sort_scope: sort,
       ...(captured_from || captured_before ? { capture_scope: { from: captureBounds.captured_from ?? null, before: captureBounds.captured_before ?? null } } : {}) };
-    return { where, args, q, responseScope };
+    return { where, args, q, responseScope, includePlaces: !agent };
   }
-  addRecordFeedQuery(user, filter, match) {
+  addRecordFeedQuery(user, filter, match, { exact = false } = {}) {
     const { where, args, q } = filter;
-    if (q && match === 'keywords') {
-      const text = noteFeedTextFilter(this, user, q);
-      where.push(...text.where);
-      args.push(...text.parameters);
+    if (!q) return filter;
+    const place = filter.includePlaces ? recordPlaceFilter(user, q) : null;
+    if (match === 'keywords') {
+      const text = noteFeedTextFilter(this, user, q, { spelling: !exact });
+      if (place && text.where.length) where.push(`((${text.where.join(' AND ')}) OR (${place.sql}))`);
+      else where.push(...text.where);
+      args.push(...text.parameters, ...(place && text.where.length ? place.parameters : []));
       filter.spelling = text.spelling;
-    } else if (q) {
-      where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\')");
-      const literal = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(literal, literal, literal);
+    } else {
+      const literal = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
+      const text = "text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\'";
+      where.push(`(${text}${place ? ' OR (' + place.sql + ')' : ''})`);
+      args.push(literal, literal, literal, ...(place?.parameters ?? []));
     }
     return filter;
   }
   noteResearchRecords(user, scope) {
-    const {where,args} = this.addRecordFeedQuery(user, this.recordFeedFilter(user, scope, {agent:true}), 'keywords');
+    // In an explicitly bound question session q is the seed, not a hard
+    // substring. The owner, grant, exclusions, kind, tag and dates still apply.
+    if(scope.mode==='question')scope={...scope,q:''};
+    const {where,args} = this.addRecordFeedQuery(user, this.recordFeedFilter(user, scope, {agent:true}),
+      scope.match === 'literal' ? '' : 'keywords');
+    if (scope.kind === 'text') where.push("kind='text' AND json_array_length(assets)=0");
+    else if (scope.kind) {
+      where.push(`(kind=? OR EXISTS (SELECT 1 FROM json_each(records.assets) item
+        LEFT JOIN assets saved ON item.type='text' AND saved.id=item.value AND saved.user_id=records.user_id
+        WHERE lower(COALESCE(CASE WHEN item.type='object' THEN json_extract(item.value,'$.mime_type') END,saved.mime_type,'')) LIKE ?))`);
+      args.push(scope.kind, scope.kind+'/%');
+    }
     return {sql:`SELECT id,version FROM records WHERE ${where.join(' AND ')}`,args};
   }
-  listRecords(user, { limit = 60, cursor = null, match = '', sort = 'newest', if_revision, ...scope } = {}, { agent = false, revisionEpoch } = {}) {
+  listRecords(user, { limit = 60, cursor = null, match = '', sort = 'newest', if_revision, search_order, ...scope } = {}, { agent = false, revisionEpoch, canContinue } = {}) {
     const filter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
     const { where, args, q, responseScope } = filter;
     const direction = sort === 'oldest' ? 'ASC' : 'DESC';
     const comparison = sort === 'oldest' ? '>' : '<';
     limit = Math.min(100, Math.max(1, Number(limit) || 60));
+    const progressive = search_order === 'exact_first' && match === 'keywords' && !!q.trim();
+    const hasSpelling = progressive && noteFilterTerms(q).some(supportsSpellingTolerance);
+    const searchKey = progressive && sha(json([user, q, responseScope, agent]));
     let notesRevision;
     if (revisionEpoch) {
       if (if_revision !== undefined && !/^[a-f0-9]{64}$/u.test(if_revision)) fail(400, 'invalid_notes_revision', 'Use a confirmed Notes revision.');
       // Chat and run activity do not change Notes. Record events also cover
       // derived voice-job state returned on the record, without a version edit.
-      const { seq } = this.db.prepare("SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record'").get(user);
-      notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope]));
+      const { seq } = this.db.prepare("SELECT max(seq) AS seq FROM (SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record' UNION ALL SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record_place')").get(user, user);
+      notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope, ...(progressive ? ['exact_first'] : [])]));
       if (!cursor && if_revision === notesRevision) return { unchanged: true, notes_revision: notesRevision, server_time: now(), ...responseScope };
     }
-    this.addRecordFeedQuery(user, filter, match);
     let cursorSQL = '';
     const cursorArgs = [];
+    const phasedCursor = (stage, row) => Buffer.from(json([row?.captured_at || '', row?.id || '', stage, searchKey])).toString('base64url');
     if (cursor) {
       let position; try { position = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid record cursor.'); }
-      if (!Array.isArray(position) || ![2, 3].includes(position.length) ||
-          position.some(value => typeof value !== 'string') || (position[2] ?? 'newest') !== sort)
+      if (!Array.isArray(position) || position.some(value => typeof value !== 'string'))
+        fail(400, 'invalid_cursor', 'Invalid record cursor.');
+      if (progressive) {
+        const [captured, id, stage, key] = position;
+        if (position.length !== 4 || key !== searchKey || (captured === '') !== (id === '') ||
+            (stage !== 'exact' && stage !== 'spelling') || (stage === 'exact' && !captured) || (stage === 'spelling' && !hasSpelling))
+          fail(400, 'invalid_cursor', 'Invalid cursor for this search.');
+        if (stage === 'spelling') return this.spellingRecordPage(user, filter, {
+          position: captured ? [captured, id] : null, comparison, direction, limit, notesRevision, phasedCursor, canContinue,
+        });
+      } else if (![2, 3].includes(position.length) || (position[2] ?? 'newest') !== sort) {
         fail(400, 'invalid_cursor', 'Invalid record cursor for this order.');
-      cursorSQL = `(captured_at ${comparison} ? OR (captured_at = ? AND id ${comparison} ?))`;
-      cursorArgs.push(position[0], position[0], position[1]);
+      }
+      cursorSQL = `(captured_at,id) ${comparison} (?,?)`;
+      cursorArgs.push(position[0], position[1]);
     }
+    this.addRecordFeedQuery(user, filter, match, { exact: progressive });
     let total, rows;
-    if (filter.spelling) {
-      // Count and page the same matched IDs without re-running spelling
-      // comparisons or carrying full note bodies through the temporary table.
+    if (filter.spelling || progressive) {
+      // Count and page the same matched IDs without re-running the query
+      // or carrying full note bodies through the temporary table.
       const found = this.db.prepare(`WITH matched AS MATERIALIZED (
         SELECT id,captured_at FROM records WHERE ${where.join(' AND ')}
       ), page AS (
@@ -531,14 +626,57 @@ export class Store {
       rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...args, ...cursorArgs, limit + 1);
     }
     const has = rows.length > limit; const records = rows.slice(0, limit).map(row => this.record(row)); const last = records.at(-1);
-    const nextCursor = has ? Buffer.from(json([last.captured_at, last.id, ...(sort === 'oldest' ? [sort] : [])])).toString('base64url') : null;
+    const nextStage = has ? 'exact' : hasSpelling ? 'spelling' : null;
+    const nextCursor = progressive
+      ? nextStage && phasedCursor(nextStage, has ? last : null)
+      : has ? Buffer.from(json([last.captured_at, last.id, ...(sort === 'oldest' ? [sort] : [])])).toString('base64url') : null;
     return { records, total, next_cursor: nextCursor, server_time: now(), ...responseScope,
+      ...(progressive ? { search_stage:'exact', next_search_stage:nextStage } : {}),
       ...(notesRevision ? { notes_revision: notesRevision } : {}) };
   }
-  updateRecord(user, id, input, key) {
-    return this.receipt(user, 'records:edit:' + id, key, input, () => this.updateRecordInTransaction(user, id, input));
+  async spellingRecordPage(user, filter, { position, comparison, direction, limit, notesRevision, phasedCursor, canContinue = () => true }) {
+    const { q, where, args, responseScope } = filter;
+    const fuzzy = noteFeedTextFilter(this, user, q, { indexed:false });
+    const exact = noteFeedTextFilter(this, user, q, { spelling:false, indexed:false });
+    const place = filter.includePlaces ? recordPlaceFilter(user, q) : null;
+    const spellingOnly = `(${fuzzy.where.join(' AND ')}) AND NOT ((${exact.where.join(' AND ')})${place ? ' OR (' + place.sql + ')' : ''})`;
+    const order = `ORDER BY captured_at ${direction},id ${direction} LIMIT 192`;
+    const sameScope = where.join(' AND ');
+    const candidates = `SELECT id,captured_at,(${spellingOnly}) AS matches FROM records WHERE ${sameScope}`;
+    const first = this.db.prepare(`${candidates} ${order}`);
+    const next = this.db.prepare(`${candidates} AND (captured_at,id) ${comparison} (?,?) ${order}`);
+    const values = [...fuzzy.parameters, ...exact.parameters, ...(place?.parameters || []), ...args];
+    const found = [];
+    // Bound synchronous SQLite work and yield to exact lookups and other requests
+    // between slices, including for a miss in a large account.
+    while (canContinue()) {
+      const batch = position ? next.all(...values, ...position) : first.all(...values);
+      for (const row of batch) if (row.matches) found.push(row);
+      if (found.length > limit || batch.length < 192) break;
+      const last = batch.at(-1);
+      position = [last.captured_at,last.id];
+      await yieldToRequests();
+    }
+    if (!canContinue()) return null;
+    const ids = found.slice(0,limit).map(row=>row.id);
+    const rows = ids.length ? this.db.prepare(`SELECT * FROM records WHERE user_id=? AND deleted_at IS NULL AND id IN (${ids.map(()=>'?').join(',')})`).all(user,...ids) : [];
+    const byId = new Map(rows.map(row=>[row.id,row]));
+    const hasMore = found.length > limit;
+    return { records:ids.filter(id=>byId.has(id)).map(id=>this.record(byId.get(id))), total:null,
+      next_cursor:hasMore ? phasedCursor('spelling',found[limit-1]) : null, server_time:now(), ...responseScope,
+      search_stage:'spelling',next_search_stage:hasMore ? 'spelling' : null,
+      ...(notesRevision ? { notes_revision:notesRevision } : {}) };
   }
-  updateRecordInTransaction(user, id, input) {
+  recordRevised(user, record, {voiceCompletion=false}={}) {
+    this.cardContexts?.advanceCard(user,record);
+    if (voiceCompletion) this.proactive?.completeVoice(user,record);
+    else this.proactive?.cancelVoice(user,record.id);
+    this.proactive?.revised(user,record);
+  }
+  updateRecord(user, id, input, key) {
+    return this.receipt(user, 'records:edit:' + id, key, input, () => this.updateRecordInTransaction(user,id,input));
+  }
+  updateRecordInTransaction(user, id, input, reviewedVoice = null) {
     if (!this.db.isTransaction) throw new Error('Record updates require an active transaction.');
     const record = this.getCurrentRecord(user, id);
     if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
@@ -613,9 +751,26 @@ export class Store {
       if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
     }
     const meta = { ...value.meta, text_sha256: sha(value.text), parent_version: record.version };
+    if (Object.hasOwn(input, 'capture_place')) {
+      const place = input.capture_place === null ? null : capturePlaceContext(input.capture_place);
+      if (input.capture_place !== null && !place) fail(400, 'invalid_capture_place', 'Choose a valid capture place or clear it.');
+      const context = replaceCapturePlace(meta.capture_context, place);
+      if (context) meta.capture_context = context;
+      else delete meta.capture_context;
+      // Inline capture edits replace the explicit recorded-at override, if
+      // present. The independently curated mentioned role remains separate.
+      this.db.prepare("DELETE FROM record_places WHERE user_id=? AND record_id=? AND role='captured'").run(user, id);
+    }
     if (value.text !== record.text || Object.hasOwn(input, 'transcript_text') && bodyDerived) {
       delete meta.text_restoration;
       delete meta.note_edit;
+    }
+    // Pin a legacy caption before an edit can erase the only distinction
+    // between the written words and a separately attached transcript.
+    if (!meta.text_layer && meta.source === 'ios' && record.kind === 'audio' &&
+        meta.transcript?.derived === true && !bodyDerived &&
+        (Object.hasOwn(input, 'text') || Object.hasOwn(input, 'transcript_text'))) {
+      meta.text_layer = 'original_text';
     }
     if (textRestoration) meta.text_restoration = textRestoration;
     if (noteEdit) meta.note_edit = noteEdit;
@@ -630,8 +785,57 @@ export class Store {
       meta.transcript = { ...record.meta.transcript, text: input.transcript_text, edited: true };
       if (bodyDerived) value.text = input.transcript_text;
       meta.text_sha256 = sha(value.text);
-    } else if (Object.hasOwn(input, 'text') && bodyDerived && record.meta.transcript?.derived) {
+    } else if (Object.hasOwn(input, 'text') && value.text !== record.text && bodyDerived && record.meta.transcript?.derived) {
       meta.transcript = { ...record.meta.transcript, text: value.text, edited: true };
+    }
+    if (Object.hasOwn(input, 'voice_correction_asset_id')) {
+      const source = input.voice_correction_asset_id;
+      const audio = record.assets.filter(asset => asset.mime_type?.startsWith('audio/'));
+      if (!Object.hasOwn(input, 'text') || record.text || record.meta.transcript || audio.length !== 1 ||
+          !uuid(source) || audio[0].id !== source || !assets.some(a => a.id === source))
+        fail(409, 'voice_source_changed', 'Review the saved recording before correcting its text.');
+      meta.text_layer = 'derived_transcript';
+      meta.transcript = {text:value.text, derived:true, edited:true, provider:'user-edited', original_asset_id:source};
+    }
+    if (Object.hasOwn(input, 'append_transcripts')) {
+      // Bind each new transcript to an audio original admitted by this edit.
+      const additions = input.append_transcripts;
+      const invalid = () => fail(400, 'invalid_transcripts', 'Choose newly attached audio and a transcript for each recording.');
+      if (!Array.isArray(additions) || !additions.length || additions.length > 20 || !input.append_asset_ids) invalid();
+      const prior = meta.transcript;
+      const sources = { ...meta.transcripts };
+      if (prior?.original_asset_id) sources[prior.original_asset_id] = { ...prior, text: prior.text ?? record.text };
+      const ids = new Set(Array.isArray(prior?.original_asset_ids) ? prior.original_asset_ids : (prior?.original_asset_id ? [prior.original_asset_id] : []));
+      const texts = [prior?.text ?? (bodyDerived ? value.text : '')];
+      let edited = !!prior?.edited;
+      for (const entry of additions) {
+        const id = entry?.original_asset_id;
+        if (!uuid(id) || !input.append_asset_ids.includes(id) || ids.has(id) ||
+            record.assets.some(asset => (asset.id || asset) === id) ||
+            !assets.some(asset => asset.id === id && asset.mime_type?.startsWith('audio/')) ||
+            typeof entry.text !== 'string' || !entry.text.trim() || !['doubao','user-edited'].includes(entry.provider)) invalid();
+        ids.add(id);
+        const corrected = entry.edited === true || entry.provider === 'user-edited';
+        edited ||= corrected;
+        sources[id] = { text: entry.text, provider: entry.provider, original_asset_id: id, derived: true, stream: true, ...(corrected ? {edited:true} : {}) };
+        texts.push(entry.text);
+      }
+      meta.transcript = ids.size === 1 && !prior ? sources[[...ids][0]] : {
+        text: texts.filter(Boolean).join('\n\n'), provider: 'multiple', derived: true, original_asset_ids: [...ids], ...(edited ? {edited:true} : {})
+      };
+      if (ids.size > 1) meta.transcripts = sources;
+      if (bodyDerived || !value.text) {
+        value.text = meta.transcript.text;
+        meta.text_layer = 'derived_transcript';
+        meta.text_sha256 = sha(value.text);
+      } else {
+        meta.text_layer = 'original_text';
+      }
+    }
+    if (reviewedVoice) {
+      meta.transcript = reviewedVoice.transcript;
+      if (reviewedVoice.transcripts) meta.transcripts = reviewedVoice.transcripts;
+      meta.transcription_failed = false;
     }
     if (meta.transcript?.edited && meta.transcript.cues) {
       const { cues, ...correctedTranscript } = meta.transcript;
@@ -654,8 +858,8 @@ export class Store {
     this.requireAgentSource(user, target.record_id);
     const original = this.#savedRecordVersion(user, target.record_id, target.version);
     if (sha(json(original)) !== target.source_hash) fail(409, 'note_edit_source_changed', 'The original version for this suggestion is unavailable.');
-    recordTextLayer(original, 'original_text');
-    return { message, target, text };
+    const {text:baseText}=recordTextLayer(original, 'original_text');
+    return { message, target, text, baseText };
   }
   deleteRecord(user, id, input = {}, key) {
     const payload = Object.hasOwn(input, 'expected_version') ? { expected_version: input.expected_version } : {};
@@ -698,7 +902,10 @@ export class Store {
   voiceRecord(user, id, expectedVersion) {
     const record = this.getCurrentRecord(user, id);
     if (record.version !== expectedVersion) fail(409, 'version_conflict', 'This recording has a newer version. Open it before transcribing.');
+    if (record.meta.transcript?.edited || String(record.meta.transcript?.provider || '').endsWith('-edited'))
+      fail(409, 'edited_transcript', 'Keep your correction. Request a separate transcription for review.');
     if (record.kind !== 'audio' || !record.assets?.length) fail(422, 'voice_required', 'Choose an original audio recording.');
+    // The direct endpoint replaces the body. Legacy inference alone cannot authorize that write.
     if (record.text && record.meta.text_layer !== 'derived_transcript') fail(409, 'original_caption', 'Keep the original written caption. Transcription cannot replace it.');
     return record;
   }
@@ -713,11 +920,36 @@ export class Store {
       this.indexTags(result);
       const snapshot = contentSnapshot(result);
       this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, result.version, json(snapshot), sha(json(snapshot)));
+      this.recordRevised(user,result,{voiceCompletion:true});
       this.event(user, 'record', id, result);
       return result;
     });
   }
   asset(user, id) { const row = this.db.prepare('SELECT * FROM assets WHERE id=? AND user_id=?').get(id, user); if (!row) fail(404, 'not_found', 'Asset not found.'); return { ...row, url: '/api/v1/assets/' + row.id }; }
+  createAsset(user, { filename, mimeType = 'application/octet-stream', bytes } = {}) {
+    if (typeof filename !== 'string' || !filename || filename.length > 512 || /[\r\n\0]/.test(filename)) fail(400, 'invalid_filename', 'Use a short original filename.');
+    if (!Buffer.isBuffer(bytes) || !bytes.length) fail(400, 'empty_asset', 'The original file is empty.');
+    const mime = String(mimeType).split(';')[0].trim().slice(0, 120) || 'application/octet-stream';
+    const hash = sha(bytes);
+    const find = this.db.prepare('SELECT id FROM assets WHERE user_id=? AND sha256=? AND filename=?');
+    const finish = asset => { this.recordTrash?.holdUpload?.(user, asset.id); return asset; };
+    const existing = find.get(user, hash, filename);
+    if (existing) return finish(this.asset(user, existing.id));
+    const directory = join(this.directory, 'assets', user); mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const target = join(directory, hash), temporary = target + '.' + randomUUID() + '.tmp';
+    let promoted = false;
+    try {
+      writeFileSync(temporary, bytes, { mode: 0o600, flag: 'wx' });
+      renameSync(temporary, target); promoted = true;
+      const prior = find.get(user, hash, filename);
+      if (prior) return finish(this.asset(user, prior.id));
+      const id = randomUUID();
+      this.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(id, user, hash, filename, mime, bytes.length, target, now());
+      return finish(this.asset(user, id));
+    } finally {
+      if (!promoted) try { unlinkSync(temporary); } catch {}
+    }
+  }
   primaryConversation(user) {
     let row = this.db.prepare('SELECT * FROM conversations WHERE user_id=? AND is_primary=1').get(user);
     if (!row) { const id = randomUUID(); this.db.prepare('INSERT INTO conversations VALUES(?,?,?,?,1)').run(id, user, 'With Tormie', now()); row = this.db.prepare('SELECT * FROM conversations WHERE id=?').get(id); this.event(user, 'conversation', id, row); }
@@ -738,7 +970,7 @@ export class Store {
     const row = this.db.prepare('SELECT snapshot,hash FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, record.id, version);
     if (!row) fail(409, 'source_version_missing', 'The cited source version is unavailable.');
     const original = parsed(row.snapshot);
-    const bodyDerived = original.meta?.text_layer === 'derived_transcript' || (original.meta?.source === 'ios' && original.kind === 'audio' && original.meta?.transcript?.derived && !original.meta?.text_layer);
+    const bodyDerived = derivedRecordBody(original);
     const derived = bodyDerived || source.coordinate === 'derived_transcript';
     const sourceText = derived && !bodyDerived ? original.meta?.transcript?.text : original.text;
     const quote = source.quote ?? sourceText;
@@ -784,7 +1016,12 @@ export class Store {
     }
     const citationSources=projectCitationSources({sources:message.sources,input,remotePayload,remoteCalls});
     if (completedNoteEdit(message.text, input, message.sources)) authored.note_edit_proposal = true;
-    return {...authored,...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
+    return {...authored,
+      ...(input.answer_view ? {[privateAnswerView]:input.answer_view} : {}),
+      ...(Array.isArray(input.voice_replies) && input.voice_replies.length ? {voice_replies:input.voice_replies.filter(item=>item&&typeof item.asset_id==='string').slice(0,4)} : {}),
+      ...(input.message_id ? {trigger_message_id:input.message_id} : {}),
+      ...(input.note_grounding_receipt?.source_scope==='reply' ? {source_scope:'reply'} : {}),
+      ...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
   }
   setMessageReaction(user, id, emoji, actor = 'user') {
     validateID(id); emoji = reactionEmoji(emoji);
@@ -815,9 +1052,14 @@ export class Store {
     return message;
   }
   #insertMessage(user, input, role, reply, { includeInspectedRange = false } = {}) {
-    const text = input.text ?? ''; if (typeof text !== 'string' || Buffer.byteLength(text) > 256000 || (!text.trim() && !input.sources?.length)) fail(400, 'invalid_message', 'A message needs bounded text or a reference.');
+    const text = input.text ?? ''; if (typeof text !== 'string' || Buffer.byteLength(text) > (role==='assistant'?MAX_ASSISTANT_BYTES:256000) || (!text.trim() && !input.sources?.length)) fail(400, 'invalid_message', 'A message needs bounded text or a reference.');
     const conversation = this.conversation(user, input.conversation_id); const sources = this.validateSources(user, input.sources, { includeInspectedRange });
-    const id = input.id ? validateID(input.id) : randomUUID(); const created_at = now();
+    const id = input.id ? validateID(input.id) : randomUUID();
+    // All clients and cursors order by (created_at, id). Random UUIDs cannot
+    // break ties in acceptance order, so advance the conversation clock on collision.
+    const last = this.db.prepare('SELECT created_at FROM messages WHERE user_id=? AND conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 1').get(user, conversation.id);
+    const wallTime = now();
+    const created_at = last?.created_at >= wallTime ? new Date(Date.parse(last.created_at) + 1).toISOString() : wallTime;
     this.db.prepare('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)').run(id, user, conversation.id, role, text, json(sources), created_at, 'complete');
     if(role==='assistant'&&typeof input.agent_id==='string'&&typeof input.agent_name==='string'&&input.agent_name.trim()&&Buffer.byteLength(input.agent_name)<=120) {
       if(input.agent_id!=='tormie')validateID(input.agent_id);

@@ -15,5 +15,14 @@ test('actual Pi extension reads only selected Skill versions/resources through t
  const reader=tools.find(tool=>tool.name==='tormie_skills');assert.ok(reader);assert.equal(tools.some(tool=>tool.name==='read'),false);
  const read=await reader.execute('read1',{action:'read',skillId:'method',version:2,path:'guide.txt',offset:8,limit:100});assert.match(read.content[0].text,/Synthetic resource/);assert.equal(calls.find(x=>x.operation==='skill-read').offset,8);
  for(const input of [{skillId:'other',version:2},{skillId:'method',version:1},{skillId:'method',version:2,path:'../secret'},{skillId:'method',version:2,path:'missing'}])assert.equal((await reader.execute('bad',{action:'read',...input})).isError,true);
+ const compact=handlers.get('session_before_compact');
+ const id='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+ await handlers.get('input')({text:'[Tormie run: '+id+']\nSynthetic prompt'});
+ assert.equal(await compact({},{}),undefined);
+ assert.equal(calls.at(-1).runId,id);
+ globalThis.fetch=async()=>({ok:true,json:async()=>({valid:false})});
+ let aborted=false;
+ assert.deepEqual(await compact({},{abort(){aborted=true;}}),{cancel:true});
+ assert.ok(aborted);
  assert.equal(calls.filter(x=>x.operation==='skill-read').length,1);assert.equal(await handlers.get('tool_call')({toolName:'tormie_skills'}),undefined);
 });

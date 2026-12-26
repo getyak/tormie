@@ -76,12 +76,11 @@ for(const engine of [chromium,webkit]) {
 
 test('Mac Notes opens with an unfocused writer and individually framed cards',async t=>{
   const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false});
-  await page.locator('[data-capture-ready]').waitFor();
+  await page.locator('[data-capture-ready]').waitFor({state:'attached'});
   const editor=page.getByRole('textbox',{name:'New record',exact:true});
-  await editor.waitFor();
-  assert.equal(await editor.evaluate(node=>node===document.activeElement),false);
-  const capture=page.getByRole('region',{name:'Capture a note'});
-  assert.equal(await capture.getByRole('button',{name:'Save',exact:true}).isEnabled(),false);
+  assert.equal(await editor.isVisible(),false);
+  assert.equal(await page.locator('.feed-heading [data-mac-compose]').count(),0);
+  assert.equal(await page.locator('[data-capture-save]').isEnabled(),false);
   const cards=page.getByRole('region',{name:'Saved notes'}).locator('.records-list > .record');
   await cards.nth(1).waitFor();
   for(const colorScheme of ['light','dark']){
@@ -96,49 +95,193 @@ test('Mac Notes opens with an unfocused writer and individually framed cards',as
     assert.ok(surfaces.every(card=>card.closedBorder&&card.radius>=12&&card.paper!==card.canvas),colorScheme);
     assert.ok(surfaces[1].top-surfaces[0].bottom>=10,colorScheme);
   }
-  const composer=await capture.boundingBox(),firstCard=await cards.first().boundingBox();
+  const composer=await page.getByRole('button',{name:'Write a note',exact:true}).boundingBox(),firstCard=await cards.first().boundingBox();
   assert.ok(composer.y+composer.height<=firstCard.y);
   assert.deepEqual(errors,[]);
 });
 
-test('native account capture keeps infrequent tools reachable in a compact window',async t=>{
+test('Mac Notes uses one card frame in the feed, search, tags, editing and local archive',async t=>{
+  const {page,state,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false,
+    searchPage:({route,params,state})=>{
+      const tag=params.get('tag'),query=params.get('q')||'';
+      return route.fulfill({json:{records:state.records.filter(note=>note.text.includes(query)&&
+        (!tag||note.tags?.includes(tag))),tag_scope:tag,next_cursor:null}});
+    }});
+  await page.setViewportSize({width:1450,height:1050});
+  state.records[0].text='A synthetic shared card with #Layout';
+  state.records[0].tags=['#Layout'];
+  state.records[0].meta={transcript:{text:'Synthetic transcript uses the note typography.'}};
+  state.recordsRevision='card-template';
+  await page.evaluate(value=>window.emitSyntheticState(value),state);
+
+  const saved=page.getByRole('region',{name:'Saved notes',exact:true});
+  const card=saved.locator('.note-card[data-record="note"]');
+  await card.getByText('A synthetic shared card with',{exact:false}).first().waitFor();
+  const frame=card=>card.evaluate(node=>{
+    const style=getComputedStyle(node),header=node.querySelector('.card-record-header'),time=header.querySelector('time');
+    return {
+      width:node.getBoundingClientRect().width,padding:style.padding,radius:style.borderRadius,
+      borders:[style.borderTopWidth,style.borderRightWidth,style.borderBottomWidth,style.borderLeftWidth],
+      headerHeight:header.getBoundingClientRect().height,headerGap:getComputedStyle(header).marginBottom,
+      timeSize:getComputedStyle(time).fontSize,listGap:getComputedStyle(node.closest('[data-note-card-list]')).gap,
+    };
+  });
+  const typography=part=>part.evaluate(node=>{
+    const style=getComputedStyle(node);
+    return {size:style.fontSize,leading:style.lineHeight};
+  });
+  const measure=await frame(card);
+  const text=await typography(card.locator('.record-body > p'));
+  assert.equal(measure.width,768);
+  assert.equal(measure.listGap,'12px');
+  assert.deepEqual(await typography(card.locator('.voice-transcript')),text);
+
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+  const tag=card.getByRole('button',{name:'Filter by #Layout',exact:true});
+  const contrast=locator=>locator.evaluate(node=>{
+    const style=getComputedStyle(node);
+    const luminance=value=>value.match(/\d+/g).slice(0,3).map(Number)
+      .map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4)
+      .reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+    const foreground=luminance(style.color),background=luminance(style.backgroundColor);
+    return {dark:background<foreground,ratio:(foreground+.05)/(background+.05)};
+  });
+  await card.getByRole('button',{name:'Note actions',exact:true}).click();
+  const menu=page.getByRole('menu',{name:'Note actions',exact:true});
+  await menu.waitFor();
+  for(const element of [tag,menu,menu.locator('.card-menu-meta')]){
+    const {dark,ratio}=await contrast(element);
+    assert.ok(dark&&ratio>=4.5,'Dark Mac controls keep readable text on a dark surface');
+  }
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
+
+  const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+  await search.fill('synthetic shared card');
+  await search.press('Enter');
+  await saved.locator('[data-record="ordinary"]').waitFor({state:'detached'});
+  assert.deepEqual(await frame(card),measure);
+  assert.deepEqual(await typography(card.locator('.record-body > p')),text);
+
+  await page.getByRole('button',{name:'Clear search',exact:true}).click();
+  await saved.locator('[data-record="ordinary"]').waitFor();
+  await card.getByRole('button',{name:'Filter by #Layout',exact:true}).click();
+  await saved.locator('[data-record="ordinary"]').waitFor({state:'detached'});
+  assert.deepEqual(await frame(card),measure);
+
+  await card.locator('.record-body > p').dblclick({position:{x:47,y:8}});
+  const editor=card.getByRole('textbox',{name:'Edit note',exact:true});
+  await editor.waitFor();
+  assert.deepEqual(await frame(card),measure);
+  assert.deepEqual(await typography(editor),text);
+  await card.getByRole('button',{name:'Cancel editing',exact:true}).click();
+  assert.deepEqual(await frame(card),measure);
+
+  await page.locator('#sidebar-more-toggle').click();
+  await page.getByRole('menuitem',{name:'Local notes',exact:true}).click();
+  const local=page.getByRole('region',{name:'Local originals',exact:true}).locator('.note-card[data-record="note"]');
+  await local.waitFor();
+  assert.deepEqual(await frame(local),measure);
+  assert.deepEqual(await typography(local.locator('.record-body > p')),text);
+  assert.deepEqual(errors,[]);
+});
+
+test('Mac sidebar destinations follow dark appearance and ignore the legacy board capability',async t=>{
+  const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false,
+    capabilities:{shared_library:true,spaces_panel:true,note_places:true}});
+  await page.setViewportSize({width:1160,height:720});
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+  const responses={
+    'library/search':{entities:[{name:'Synthetic field guide',id:'guide',type:'book'}],entries:[],next_cursor:null},
+    places:{places:[],unlocated:[]},
+  };
+  for(const [path,json] of Object.entries(responses))await page.route('**/api/shared/'+path,route=>route.fulfill({json}));
+  for(const [route,selector] of [['library','.library-entity'],['places','.places-query'],['library','.library-entity']]){
+    if(route==='places'){
+      await page.locator('#sidebar-more-toggle').click();
+      await page.getByRole('menuitem',{name:'Places',exact:true}).click();
+    }else await page.locator('#sidebar-nav-library').click();
+    const surface=page.locator(selector).first();
+    await surface.waitFor();
+    assert.equal(await surface.evaluate(node=>getComputedStyle(node).colorScheme),'dark',route);
+    assert.equal(await surface.evaluate(node=>getComputedStyle(node).backgroundColor==='rgb(255, 255, 255)'),false,route);
+  }
+  assert.equal(await page.locator('.library-destinations summary,.desktop-panels,[data-library-action=projects]').count(),0);
+  assert.ok(await page.getByRole('button',{name:'Library settings'}).isVisible());
+  assert.deepEqual(errors,[]);
+});
+
+test('native account capture keeps the full toolbar reachable in a compact window',async t=>{
   const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false});
   await page.setViewportSize({width:380,height:280});
   const capture=page.getByRole('region',{name:'Capture a note'});
   const editor=capture.getByRole('textbox',{name:'New record',exact:true});
-  await editor.waitFor();
+  await page.getByRole('button',{name:'Write a note',exact:true}).waitFor();
   await page.keyboard.press('Meta+n');
+  await editor.waitFor();
   assert.equal(await editor.evaluate(node=>node===document.activeElement),true);
-  const more=capture.locator('summary[aria-label="More note tools"]');
   await editor.fill('A synthetic draft that stays in place.');
-  assert.equal(await capture.getByRole('button',{name:'Add files',exact:true}).isVisible(),true);
-  assert.equal(await capture.getByRole('button',{name:'Record voice',exact:true}).isVisible(),true);
-  assert.equal(await capture.getByRole('button',{name:'Photo',exact:true}).isVisible(),false);
-  await more.focus();
-  await page.keyboard.press('Enter');
-  const panel=capture.locator('.capture-more-panel');
-  await panel.waitFor();
-  for(const name of ['Add a tag','Bold','Add a list','Markdown source','Photo','Record video']){
-    assert.equal(await panel.getByRole('button',{name,exact:true}).isVisible(),true);
+  const toolbar=capture.getByRole('group',{name:'Note tools'});
+  const names=['Add a tag','Bold','Bulleted list','Numbered list','Code block','Add files','Record voice','Photo','Record video','Add location'];
+  const more=toolbar.getByLabel('More tools',{exact:true});
+  await more.click();
+  for(const name of names){
+    const tool=toolbar.getByRole('button',{name,exact:true});
+    assert.equal(await tool.isVisible(),true,name);
+    const bounds=await tool.boundingBox();
+    assert.ok(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=380&&bounds.y+bounds.height<=280,name);
   }
-  assert.equal(await panel.getByRole('button',{name:'Add a tag',exact:true}).evaluate(element=>element===document.activeElement),true);
+  await more.click();
+  const saveBounds=await capture.getByRole('button',{name:'Save',exact:true}).boundingBox();
+  const firstToolBounds=await toolbar.getByRole('button',{name:'Add a tag',exact:true}).boundingBox();
+  assert.ok(Math.abs(saveBounds.y-firstToolBounds.y)<2,'Save shares the toolbar row at the minimum window width');
+  await toolbar.getByRole('button',{name:'Add a tag',exact:true}).focus();
   await page.keyboard.press('ArrowRight');
-  assert.equal(await panel.getByRole('button',{name:'Bold',exact:true}).evaluate(element=>element===document.activeElement),true);
-  const bounds=await panel.boundingBox();
-  assert.ok(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=380&&bounds.y+bounds.height<=280);
-  await page.keyboard.press('Escape');
-  await panel.waitFor({state:'hidden'});
-  assert.equal(await more.evaluate(element=>element===document.activeElement),true);
+  assert.equal(await toolbar.getByRole('button',{name:'Bold',exact:true}).evaluate(element=>element===document.activeElement),true);
   assert.equal(await editor.innerText(),'A synthetic draft that stays in place.');
   assert.equal(await capture.getByRole('button',{name:'Save',exact:true}).isEnabled(),true);
   await page.getByRole('button',{name:'Close editor',exact:true}).click();
   await editor.waitFor({state:'hidden'});
-  await page.getByRole('button',{name:'New note',exact:true}).click();
+  await page.locator('[data-capture-rest]').click();
   assert.equal(await editor.innerText(),'A synthetic draft that stays in place.');
   assert.deepEqual(errors,[]);
 });
 
-test('Mac draft recovery stays usable above the pinned writer',async t=>{
+test('the Mac editor cross discards the active recording and preserves the typed draft', async t => {
+  const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:true});
+  const capture=page.getByRole('region',{name:'Capture a note'});
+  const editor=capture.getByRole('textbox',{name:'New record',exact:true});
+  await editor.fill('Synthetic draft beside the microphone.');
+  await page.evaluate(()=>{
+    window.syntheticMicrophoneStops=0;
+    Object.defineProperty(navigator,'mediaDevices',{value:{
+      getUserMedia:async()=>({getTracks:()=>[{stop(){window.syntheticMicrophoneStops++;}}]}),
+    }});
+    window.MediaRecorder=class {
+      state='inactive';
+      mimeType='audio/webm';
+      start(){this.state='recording';}
+      stop(){
+        this.state='inactive';
+        queueMicrotask(()=>{
+          this.ondataavailable({data:new Blob(['Synthetic original bytes'])});
+          this.onstop();
+        });
+      }
+    };
+  });
+  await capture.getByRole('button',{name:'Record voice',exact:true}).click();
+  await capture.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Close editor',exact:true}).click();
+  await editor.waitFor({state:'hidden'});
+  await page.locator('[data-capture-rest]').click();
+  assert.equal(await editor.innerText(),'Synthetic draft beside the microphone.');
+  assert.equal(await capture.locator('.capture-audio-draft').count(),0);
+  assert.ok(await page.evaluate(()=>window.syntheticMicrophoneStops)>0);
+  assert.deepEqual(errors,[]);
+});
+
+test('Mac draft recovery stays usable above the writer',async t=>{
   const {page,state,drafts,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false});
   const {origin,userId,workspaceKey}=state.account;
   const text='Synthetic previous draft.';
@@ -149,8 +292,10 @@ test('Mac draft recovery stays usable above the pinned writer',async t=>{
     drafts.set(key,{key:'synthetic-example-'+index,text:'Synthetic other draft '+index,revision:1});
   }
   const editor=page.getByRole('textbox',{name:'New record',exact:true});
+  await page.getByRole('button',{name:'Write a note',exact:true}).click();
   await editor.waitFor();
-  await page.locator('.desktop-other-drafts > summary').click();
+  await page.locator('#sidebar-more-toggle').click();
+  await page.getByRole('menuitem',{name:'Other drafts',exact:true}).click();
   await page.getByRole('button',{name:'Find other drafts',exact:true}).click();
   const rows=page.locator('.desktop-draft-items article');
   await rows.nth(3).waitFor();

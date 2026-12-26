@@ -38,6 +38,26 @@ test('a slow conversation preserves its order without holding a different conver
  assert.deepEqual(await delivery.list(), []);
 });
 
+test('offline questions on consecutive revisions are delivered in card order with their own evidence', async t => {
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ const record_id=crypto.randomUUID(),conversation_id=crypto.randomUUID(),calls=[];
+ let queue;
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{
+  read:async()=>structuredClone(queue),save:async(_,value)=>{queue=structuredClone(value);}
+ }});
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{body})=>{
+  calls.push(body.card_context.version);
+  return {message:{...body,user_id:identity.userId,conversation_id,sources:[body.card_context]}};
+ }});
+ t.after(()=>delivery.dispose());
+ const enqueue=version=>delivery.enqueueMessage({body:{text:'Question '+version,card_context:{record_id,version,coordinate:'original_text'}}});
+ await enqueue(1);
+ const second=await enqueue(2);
+ await delivery.flushMessages(second.id);
+ assert.deepEqual(calls,[1,2]);
+ assert.deepEqual(await delivery.list(),[]);
+});
+
 test('delivery checks and claims the next durable original in one queue read', async t => {
  const identity = { origin: 'https://synthetic.example.invalid', userId: crypto.randomUUID(), generation: 1 };
  let queue, reads = 0, readsBeforeClaim, measuring = false;
@@ -180,20 +200,20 @@ for(const scenario of ['handoff','shared-card'])test(`offline delivery retains t
  assert.deepEqual(await delivery.list(),[]);
 });
 
-test('a scoped Notes draft waits for the service capability and retries with the same scope',async t=>{
+for(const dedicated of [true,false])test('a scoped Notes draft waits for the service capability and retries with the same scope, dedicated='+dedicated,async t=>{
  const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
  let queue,supported=false;
  const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async()=>structuredClone(queue),save:async(_,value)=>{queue=structuredClone(value);}}});
  const sent=[];
  const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{body,idempotencyKey}={})=>{
-  if(path==='/config')return {capabilities:{note_research_scope:supported}};
+  if(path==='/config')return {capabilities:{note_research_scope:dedicated||supported,scoped_note_research_sessions:supported}};
   assert.equal(path,'/messages');sent.push({body,idempotencyKey});
   return {message:{...body,user_id:identity.userId}};
  }});
  t.after(()=>delivery.dispose());
  const scope={q:'coastal assessment',tag:'#Coast',captured_from:'2026-10-30T00:00:00.000Z',sort:'oldest'};
  const item=await delivery.enqueueMessage({body:{text:'Summarize those notes.',conversation_id:crypto.randomUUID(),
-  agent_id:'tormie',request_ai:true,note_research:true,note_research_scope:scope}});
+  agent_id:'tormie',request_ai:true,note_research:true,note_research_scope:scope,...(dedicated?{note_research_session:true}:{})}});
  await delivery.flush();
  assert.deepEqual(sent,[]);
  assert.deepEqual((await delivery.list())[0].body.note_research_scope,scope);
@@ -202,6 +222,7 @@ test('a scoped Notes draft waits for the service capability and retries with the
  await delivery.flush();
  assert.equal(sent.length,1);
  assert.deepEqual(sent[0].body.note_research_scope,scope);
+ assert.equal(sent[0].body.note_research_session,dedicated||undefined);
  assert.equal(sent[0].idempotencyKey,item.key);
  assert.deepEqual(await delivery.list(),[]);
 });
@@ -255,3 +276,301 @@ test('selected feedback keeps post-ASR version and independent receipts through 
  })));
  assert.deepEqual(calls[1],calls[2]);assert.notEqual(calls[0].key,calls[1].key);
 });
+
+test('automatic voice transcription keeps live previews local and sends a typed reply against the original revision', async t => {
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ let queue, saved;
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{
+  read:async()=>structuredClone(queue),
+  save:async(_,value)=>{queue=structuredClone(value);},
+ }});
+ const calls=[],events=[];
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,onChange:event=>events.push(event),request:async(path,{body,headers})=>{
+  calls.push({path,body});
+  if(path==='/assets')return {asset:{id:crypto.randomUUID(),filename:'original.wav',mime_type:body.type,size_bytes:body.size,sha256:headers['X-Content-SHA256']}};
+  if(path==='/records'){
+   saved={...body,version:1,user_id:identity.userId};
+   return {record:saved};
+  }
+  if(path.endsWith('/feedback'))return {run:{id:crypto.randomUUID()}};
+  if(path==='/privacy')return {user_id:identity.userId,voice_transcription:true};
+  if(path.endsWith('/transcription'))return {record:saved,job:{id:crypto.randomUUID()}};
+  throw new Error('Unexpected fixture request '+path);
+ }});
+ t.after(()=>delivery.dispose());
+ const {id}=await delivery.enqueueRecord({body:{text:'Typed original.'},askFeedback:true,
+  media:[{filename:'original.wav',blob:new Blob(['Synthetic audio.'],{type:'audio/wav'}),
+   transcriptionRequested:true,automaticTranscription:true,transcriptionConsentPending:true,liveCaption:'Live words.'}],
+ });
+ await delivery.flush();
+ assert.deepEqual(calls.map(call=>call.path),['/assets','/records','/records/'+id+'/feedback','/privacy','/records/'+id+'/transcription']);
+ assert.equal(saved.text,'Typed original.');
+ assert.equal(JSON.stringify(calls).includes('Live words.'),false);
+ assert.equal(calls[2].body.include_transcript,undefined);
+ assert.equal(calls[2].body.expected_version,1);
+ assert.equal(events.find(event=>event.type==='saved').item.voicePreview,'Live words.');
+ assert.deepEqual(await delivery.list(),[]);
+});
+
+test('offline Main keeps the same identity across retries and checks consent before sending any words',async t=>{
+ const identity={origin:'https://synthetic.invalid',userId:crypto.randomUUID(),generation:1};
+ let queue,mode='offline';
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{
+  read:async()=>structuredClone(queue), save:async(_,value)=>{queue=structuredClone(value);},
+ }});
+ const posts=[];
+ const create=()=>WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{body,idempotencyKey})=>{
+  if(path==='/privacy'){
+   assert.equal(body,undefined);
+   if(mode==='offline')throw Object.assign(new Error('Offline'),{status:503});
+   return {user_id:identity.userId,ai_processing:mode==='allowed'};
+  }
+  assert.equal(path,'/messages');
+  posts.push([body.id,idempotencyKey]);
+  return {message:{...body,user_id:identity.userId,role:'user',status:'complete'}};
+ }});
+ let delivery=create();
+ t.after(()=>delivery.dispose());
+ const enqueue=()=>delivery.enqueueMessage({backgroundText:true,verifyBeforeDelivery:true,automaticRetry:true,
+  body:{conversation_id:crypto.randomUUID(),agent_id:'tormie',context_revision:1,request_ai:true,text:'Synthetic question'}});
+ const item=await enqueue();
+ for(let i=0;i<4;i++){
+  queue.items[0].retryAt=Date.now()-1;
+  await delivery.flushMessages(item.id);
+  assert.equal(queue.items[0].status,'queued');
+  assert.equal(queue.items[0].resumeOnConnect,true);
+  assert.equal(queue.items[0].retryCount,i+1);
+ }
+ delivery.dispose();
+ delivery=create();mode='allowed';
+ queue.items[0].retryAt=Date.now()-1;
+ await delivery.flush();
+ assert.deepEqual(posts,[[item.id,item.key]]);
+ assert.deepEqual(await delivery.list(),[]);
+ mode='revoked';
+ const denied=await enqueue();
+ await delivery.flushMessages(denied.id);
+ mode='allowed';
+ await delivery.flush();
+ assert.equal(posts.length,1);
+ assert.equal(queue.items[0].error.code,'ai_consent_required');
+});
+
+test('a foreground permission read races only storage, cannot send words or authorize a retry',async t=>{
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ let queue,reads=0;
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{
+   read:async()=>structuredClone(queue),save:async(_,value)=>{queue=structuredClone(value);}
+ }});
+ const gate=Promise.withResolvers(),posts=[];
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{body})=>{
+   if(path==='/privacy'){
+     assert.equal(body,undefined);
+     if(++reads===1)await gate.promise;
+     return {user_id:identity.userId,ai_processing:reads===1};
+   }
+   posts.push(body.id);
+   return {message:{...body,user_id:identity.userId,role:'user',status:'complete'}};
+ }});
+ t.after(()=>delivery.dispose());
+ const id=crypto.randomUUID(),key=crypto.randomUUID();
+ const ticket=delivery.checkMessagePermission(id,key);
+ const enqueue=id=>delivery.enqueueMessage({key,backgroundText:true,verifyBeforeDelivery:true,automaticRetry:true,
+    body:{id,conversation_id:crypto.randomUUID(),agent_id:'tormie',context_revision:1,request_ai:true,text:'Synthetic'}});
+ await enqueue(id);
+ assert.equal(reads,1);
+ const busy=delivery.flushMessages(id,ticket);
+ assert.deepEqual(posts,[]);
+ gate.resolve();
+ await busy;
+ assert.deepEqual(posts,[id]);
+ const next=await enqueue(crypto.randomUUID());
+ await delivery.flushMessages(next.id,ticket);
+ assert.equal(reads,2);
+ assert.deepEqual(posts,[id]);
+});
+
+test('a background drain racing a foreground message leaves its consent read and receipt to Chat',async t=>{
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:4};
+ let queue;
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{
+   read:async()=>structuredClone(queue),save:async(_,value)=>{queue=structuredClone(value);}
+ }});
+ const reads=[],posts=[],saved=[];
+ function create(name){
+   const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,onChange:event=>{
+     if(event.type==='saved')saved.push(name);
+   },request:async(path,{body})=>{
+     if(path==='/privacy'){reads.push(name);return {user_id:identity.userId,ai_processing:true};}
+     posts.push(name);
+     return {message:{...body,user_id:identity.userId,role:'user',status:'complete'}};
+   }});
+   t.after(()=>delivery.dispose());
+   return delivery;
+ }
+ const chat=create('chat'),other=create('host');
+ const conversation_id=crypto.randomUUID();
+ async function stage(){
+   const id=crypto.randomUUID(),key=crypto.randomUUID(),ticket=chat.checkMessagePermission(id,key);
+   await chat.enqueueMessage({key,backgroundText:true,verifyBeforeDelivery:true,automaticRetry:true,
+     body:{id,conversation_id,agent_id:'tormie',context_revision:1,request_ai:true,text:'Synthetic'}});
+   return {id,ticket};
+ }
+ const {id,ticket}=await stage();
+ await other.flush();
+ assert.deepEqual(reads,['chat']);
+ assert.deepEqual(posts,[]);
+ await chat.flushMessages(id,ticket);
+ assert.deepEqual(posts,['chat']);
+ assert.deepEqual(saved,['chat']);
+ await stage();
+ chat.dispose();
+ await other.flush();
+ assert.deepEqual(reads,['chat','chat','host']);
+ assert.deepEqual(posts,['chat','host']);
+ assert.equal((await other.list()).length,0);
+});
+
+test('Ask Agent rechecks capabilities after a failed admission and preserves the topic key locally',async t=>{
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ const values=new Map();
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{
+  read:async key=>structuredClone(values.get(key)),save:async(key,value)=>values.set(key,structuredClone(value))}});
+ const topic=crypto.randomUUID(),id=crypto.randomUUID(),key=crypto.randomUUID(),researchKey='notes-agent:sample';
+ let configs=0,sent=0;
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,options)=>{
+  if(path==='/config')return {capabilities:{agent_search_start:++configs>1,agent_note_search:true,
+    scoped_note_research_sessions:true,note_research_scope:true}};
+  assert.equal(path,'/messages');
+  assert.equal(options.body.conversation_id,topic);
+  assert.equal(options.idempotencyKey,key);
+  assert.ok(!options.body.researchKey);
+  sent++;
+  return {conversation:{id:topic,user_id:identity.userId,kind:'topic',agent_id:'tormie'},
+   message:{id,conversation_id:topic,user_id:identity.userId,agent_id:'tormie'}};
+ }});
+ t.after(()=>delivery.dispose());
+ const ticket=delivery.checkSearchSupport(id,key);
+ assert.equal(configs,1);
+ await delivery.enqueueMessage({key,researchKey,draftScope:'topic:'+topic,body:{id,conversation_id:topic,text:'who',
+  note_research:true,note_research_scope:{mode:'question',q:'who'},note_research_session:true,start_note_research:true,
+  request_ai:true,agent_id:'tormie'}});
+ await delivery.flushMessages(id,ticket);
+ assert.equal(sent,0);
+ assert.equal(configs,1);
+ assert.equal((await delivery.list())[0].error.code,'note_research_session_unsupported');
+ await delivery.retry(id);
+ await delivery.flushMessages(id);
+ assert.equal(sent,1);
+ assert.equal(configs,2);
+ assert.equal((await drafts.read(researchKey)).conversationID,topic);
+ assert.deepEqual(await delivery.list(),[]);
+});
+
+test('a voice message waits for its record transcription and sends the derived transcript source', async t => {
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ const conversation=crypto.randomUUID(),assetID=crypto.randomUUID(),jobID=crypto.randomUUID();
+ let queue,complete=false,messages=0,admissions=0,polls=0,recordID=null,sentBody=null;
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async()=>structuredClone(queue),save:async(_,value)=>{queue=structuredClone(value);}}});
+ const sha=async blob=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))].map(n=>n.toString(16).padStart(2,'0')).join('');
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{method='GET',body}={})=>{
+  if(path==='/assets'){
+   assert.equal(method,'POST');
+   return {asset:{id:assetID,filename:'voice-1.webm',mime_type:body.type,size_bytes:body.size,sha256:await sha(body),url:'/api/v1/assets/'+assetID}};
+  }
+  if(path==='/records'){
+   recordID=body.id;
+   return {record:{id:body.id,version:1,text:body.text||'',meta:body.meta||{},user_id:identity.userId}};
+  }
+  if(path==='/records/'+recordID+'/transcription'){
+   if(method==='POST'){
+    admissions++;
+    return {record:{id:recordID,version:1,text:'',meta:{},user_id:identity.userId},
+     job:{id:jobID,record_id:recordID,expected_version:1,asset_id:assetID,asset_ids:[assetID],status:'processing'}};
+   }
+   polls++;
+   return complete
+    ? {record:{id:recordID,version:2,text:'Spoken words.',meta:{text_layer:'derived_transcript',transcript:{provider:'doubao',derived:true,original_asset_id:assetID}},user_id:identity.userId},
+       job:{id:jobID,record_id:recordID,expected_version:1,asset_id:assetID,asset_ids:[assetID],status:'complete'}}
+    : {record:{id:recordID,version:1,text:'',meta:{},user_id:identity.userId},
+       job:{id:jobID,record_id:recordID,expected_version:1,asset_id:assetID,asset_ids:[assetID],status:'processing'}};
+  }
+  if(path==='/messages'){
+   messages++;sentBody=structuredClone(body);
+   return {message:{...body,id:body.id,user_id:identity.userId,role:'user',conversation_id:conversation},run:null};
+  }
+  throw new Error('Unexpected synthetic request: '+path);
+ }});
+ t.after(()=>delivery.dispose());
+ const attachment={id:crypto.randomUUID(),filename:'voice-1.webm',mime:'audio/webm',blob:new Blob(['synthetic voice bytes'],{type:'audio/webm'}),transcriptionRequested:true,automaticTranscription:true,duration:2.4};
+ const queued=await delivery.enqueueMessage({body:{id:crypto.randomUUID(),text:'',conversation_id:conversation,request_ai:true,allow_reaction:true},media:[attachment]});
+ await delivery.flushMessages(queued.id);
+ assert.equal(messages,0);
+ assert.equal(admissions,1);
+ const waiting=(await delivery.list())[0];
+ assert.equal(waiting.stage,'voice_wait');
+ assert.equal(waiting.status,'queued');
+ assert.equal(waiting.media[0].voiceJobID,jobID);
+ assert.equal(waiting.deliveryBody,undefined);
+ complete=true;
+ await delivery.flush();
+ assert.equal(messages,1);
+ assert.ok(polls>=2);
+ assert.deepEqual(sentBody.sources,[{record_id:recordID,version:2,quote:'Spoken words.',purpose:'attachment',coordinate:'derived_transcript'}]);
+ assert.equal(sentBody.request_ai,true);
+ assert.equal(sentBody.allow_reaction,true);
+ assert.deepEqual(await delivery.list(),[]);
+});
+
+test('a failed voice transcription still sends the original audio without asking the model to answer', async t => {
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ const conversation=crypto.randomUUID(),assetID=crypto.randomUUID(),jobID=crypto.randomUUID();
+ let queue,recordID=null,sentBody=null;
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async()=>structuredClone(queue),save:async(_,value)=>{queue=structuredClone(value);}}});
+ const sha=async blob=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))].map(n=>n.toString(16).padStart(2,'0')).join('');
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{method='GET',body}={})=>{
+  if(path==='/assets')return {asset:{id:assetID,filename:'voice-2.webm',mime_type:body.type,size_bytes:body.size,sha256:await sha(body),url:'/api/v1/assets/'+assetID}};
+  if(path==='/records'){recordID=body.id;return {record:{id:body.id,version:1,text:'',meta:body.meta||{},user_id:identity.userId}};}
+  if(path==='/records/'+recordID+'/transcription'){
+   if(method==='POST')return {record:{id:recordID,version:1,text:'',meta:{},user_id:identity.userId},job:{id:jobID,record_id:recordID,expected_version:1,asset_id:assetID,asset_ids:[assetID],status:'queued'}};
+   return {record:{id:recordID,version:1,text:'',meta:{},user_id:identity.userId},job:{id:jobID,record_id:recordID,expected_version:1,asset_id:assetID,asset_ids:[assetID],status:'failed',error:{code:'transcription_failed'}}};
+  }
+  if(path==='/messages'){sentBody=structuredClone(body);return {message:{...body,id:body.id,user_id:identity.userId,role:'user',conversation_id:conversation},run:null};}
+  throw new Error('Unexpected synthetic request: '+path);
+ }});
+ t.after(()=>delivery.dispose());
+ const attachment={id:crypto.randomUUID(),filename:'voice-2.webm',mime:'audio/webm',blob:new Blob(['synthetic untranscribed voice'],{type:'audio/webm'}),transcriptionRequested:true,automaticTranscription:true};
+ const queued=await delivery.enqueueMessage({body:{id:crypto.randomUUID(),text:'',conversation_id:conversation,request_ai:true,allow_reaction:true,dsh_interactive:true,accept_while_replying:true},media:[attachment]});
+ await delivery.flush();
+ assert.equal(sentBody.request_ai,false);
+ assert.equal(sentBody.allow_reaction,false);
+ assert.equal(sentBody.dsh_interactive,undefined);
+ assert.equal(sentBody.accept_while_replying,undefined);
+ assert.deepEqual(sentBody.sources,[{record_id:recordID,version:1,quote:'',purpose:'attachment',coordinate:'original_text'}]);
+ assert.deepEqual(await delivery.list(),[]);
+});
+
+test('a finished live transcript becomes the derived text layer when the audio record is created', async t => {
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ const conversation=crypto.randomUUID(),assetID=crypto.randomUUID();
+ let queue,recordBody=null,sentBody=null,transcriptions=0,recordID=null;
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{read:async()=>structuredClone(queue),save:async(_,value)=>{queue=structuredClone(value);}}});
+ const sha=async blob=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))].map(n=>n.toString(16).padStart(2,'0')).join('');
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{body}={})=>{
+  if(path==='/assets')return {asset:{id:assetID,filename:'voice-3.webm',mime_type:body.type,size_bytes:body.size,sha256:await sha(body),url:'/api/v1/assets/'+assetID}};
+  if(path==='/records'){recordBody=structuredClone(body);recordID=body.id;return {record:{id:body.id,version:1,text:body.text,meta:body.meta,user_id:identity.userId}};}
+  if(path.includes('/transcription'))transcriptions++;
+  if(path==='/messages'){sentBody=structuredClone(body);return {message:{...body,id:body.id,user_id:identity.userId,role:'user',conversation_id:conversation},run:null};}
+  throw new Error('Unexpected synthetic request: '+path);
+ }});
+ t.after(()=>delivery.dispose());
+ const attachment={id:crypto.randomUUID(),filename:'voice-3.webm',mime:'audio/webm',blob:new Blob(['synthetic live voice'],{type:'audio/webm'}),transcript:{text:'Already spoken.',provider:'doubao',derived:true,stream:true},transcriptionRequested:false};
+ const queued=await delivery.enqueueMessage({body:{id:crypto.randomUUID(),text:'',conversation_id:conversation,request_ai:true},media:[attachment]});
+ await delivery.flush();
+ assert.equal(transcriptions,0);
+ assert.equal(recordBody.text,'Already spoken.');
+ assert.equal(recordBody.meta.text_layer,'derived_transcript');
+ assert.deepEqual(sentBody.sources,[{record_id:recordID,version:1,quote:'Already spoken.',purpose:'attachment',coordinate:'derived_transcript'}]);
+ assert.equal(sentBody.request_ai,true);
+});
+

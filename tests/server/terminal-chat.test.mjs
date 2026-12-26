@@ -51,7 +51,7 @@ async function fixture(t,provider,intercept){
  return {app,user,main,token,issue,request,wait,origin:'http://127.0.0.1:'+server.address().port};
 }
 
-test('a scoped terminal run survives sixteen exact reads, emits citations and remains discoverable after reopening',async t=>{
+test('a scoped terminal run survives twenty-five advancing reads, emits citations and remains discoverable after reopening',async t=>{
  let note,count=0;
  let reached,release;
  const running=new Promise(resolve=>{reached=resolve;});
@@ -60,12 +60,12 @@ test('a scoped terminal run survives sixteen exact reads, emits citations and re
   ++count;
   assert.ok(message.tools.every(tool=>['search_tools','load_tool_namespace','tormie_notes_read'].includes(tool.function.name)));
   if(count===1){reached();await resume;return call('load_tool_namespace',{namespace:'notes',query:'tormie_notes_read'});}
-  if(count<=17)return call('tormie_notes_read',{record_id:note.id,version:1});
+  if(count<=26)return call('tormie_notes_read',{record_id:note.id,version:1,offset:26-count,length:28});
   assert.match(JSON.stringify(message.messages),/SYNTHETIC_TERMINAL_NOTE/);
   return response({content:`Exact original. [Read the note](#tormie-source/${note.id}/1/original_text)`});
  });
  t.after(release);
- note=f.app.store.createRecord(f.user,{text:'SYNTHETIC_TERMINAL_NOTE'},'terminal-note');
+ note=f.app.store.createRecord(f.user,{text:'SYNTHETIC_TERMINAL_NOTE '+ 'more text '.repeat(4)},'terminal-note');
  f.app.cardTools.save(f.user,'tormie',{expected_generation:0,enabled:true,tools:['tormie_notes_read','tormie_collection_save'],
   scope:{kind:'selected',refs:[{record_id:note.id,version:1}]},allow_collection_save:true},'terminal-grant');
  const body={conversation_id:f.main,text:'Check the selected note.',allow_reaction:true};
@@ -84,9 +84,9 @@ test('a scoped terminal run survives sixteen exact reads, emits citations and re
  release();
  const done=await f.wait(runID,run=>['complete','failed'].includes(run.status));
  assert.equal(done.status,'complete',JSON.stringify(done.error));
- assert.equal(done.metrics.provider_requests,18);
+ assert.equal(done.metrics.provider_requests,27);
  assert.equal(done.grounding.state,'verified_sources');
- assert.equal(done.tool_requests.length,16);
+ assert.equal(done.tool_requests.length,25);
  assert.ok(done.tool_requests.every(tool=>tool.tool==='tormie_notes_read'&&tool.status==='complete'));
  assert.ok((await f.request(path)).messages.some(message=>message.id===done.message_id&&message.citation_sources?.some(source=>source.record_id===note.id)));
 });
@@ -438,8 +438,8 @@ test('the built terminal CLI reopens a long run, recovers a poll failure and can
   const fixtureApp=await fixture(t,async body=>{
    ++modelCalls;
    if(modelCalls===1){await firstGate;return call('load_tool_namespace',{namespace:'notes',query:'tormie_notes_read'});}
-   if(modelCalls<=17)return call('tormie_notes_read',{record_id:note.id,version:1});
-   if(modelCalls===18)return response({content:`SYNTHETIC_TERMINAL_REPLY [Note](#tormie-source/${note.id}/1/original_text)`});
+   if(modelCalls<=26)return call('tormie_notes_read',{record_id:note.id,version:1,offset:modelCalls-2,length:14});
+   if(modelCalls===27)return response({content:`SYNTHETIC_TERMINAL_REPLY [Note](#tormie-source/${note.id}/1/original_text)`});
    await cancelGate;
    return response({content:'SYNTHETIC_LATE_REPLY'});
   },(request,response)=>{
@@ -452,7 +452,7 @@ test('the built terminal CLI reopens a long run, recovers a poll failure and can
    return true;
   });
   t.after(()=>{resumeFirst();finishCancelled();});
-  note=fixtureApp.app.store.createRecord(fixtureApp.user,{text:'SYNTHETIC_PTY_NOTE'},'pty-note');
+  note=fixtureApp.app.store.createRecord(fixtureApp.user,{text:'SYNTHETIC_PTY_NOTE '.repeat(4)},'pty-note');
   fixtureApp.app.cardTools.save(fixtureApp.user,'tormie',{expected_generation:0,enabled:true,tools:['tormie_notes_read'],
    scope:{kind:'selected',refs:[{record_id:note.id,version:1}]}},'pty-tools');
   const listing=()=>fixtureApp.request('/messages?include_runs=true&conversation_id='+fixtureApp.main);
@@ -472,11 +472,11 @@ test('the built terminal CLI reopens a long run, recovers a poll failure and can
   resumeFirst();
   const done=await fixtureApp.wait(original.id,run=>['complete','failed'].includes(run.status));
   assert.equal(done.status,'complete',JSON.stringify(done.error));
-  assert.equal(done.metrics.provider_requests,18);
+  assert.equal(done.metrics.provider_requests,27);
   await reopened.visible('SYNTHETIC_TERMINAL_REPLY');
 
   reopened.send('Start the cancel verification.');
-  await until(()=>modelCalls===19,'the cancellable model request');
+  await until(()=>modelCalls===28,'the cancellable model request');
   const active=(await listing()).runs.find(run=>run.status==='running');
   assert.ok(active);
   await reopened.visible('Tormie is replying');
@@ -584,4 +584,39 @@ test('terminal refresh reconciles a run that ended while status polling was unav
   assert.equal(finished.status,'complete',JSON.stringify(finished.error));
   assert.ok(finished.message_id);
   await session.exit();
+});
+
+test('interactive CLI sends a batch answer to its run without creating another message',{skip:!cli,timeout:30000},async t=>{
+ const id=randomUUID(),batch=randomUUID();
+ let sent,answered;
+ const f=await fixture(t,()=>assert.fail('unexpected provider'),(req,res)=>{
+  const reply=value=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
+  const read=done=>{let raw='';req.on('data',chunk=>raw+=chunk);req.on('end',()=>done(JSON.parse(raw)));};
+  if(req.url==='/api/v1/agent/run'){
+   read(body=>{
+    sent=body;
+    reply({message:{...body,role:'user'},run:{id,status:'running'}});
+   });
+  }else if(req.url==='/api/v1/runs/'+id){
+   reply({run:{id,status:'running',todos:[{status:'in_progress',content:'Synthetic plan'}],
+    question:answered?undefined:{id:batch,questions:[
+     {id:'color',question:'Choose colors',multiple:true,options:['Red','Blue']},
+     {id:'name',question:'Choose name',multiple:false,options:[]}]}}});
+  }else if(req.url==='/api/v1/runs/'+id+'/answer'){
+   read(body=>{answered=body;reply({accepted:true});});
+  }else return false;
+  return true;
+ });
+ f.app.config.ai.dsh={};
+ const session=terminal(t,{...f,token:f.issue(undefined,'session')},['--tools']);
+ await session.visible('Ready');
+ session.send('Synthetic question');
+ await session.visible('Choose colors');
+ assert.equal(sent.dsh_interactive,true);
+ assert.ok(sent.context_timezone);
+ await session.visible('Synthetic plan');
+ session.send('/answer #1,2 | Sky');
+ await until(()=>answered,'batch answer');
+ assert.deepEqual(answered,{id:batch,answers:[{id:'color',selected:['Red','Blue']},{id:'name',selected:[],custom:'Sky'}]});
+ await session.exit();
 });

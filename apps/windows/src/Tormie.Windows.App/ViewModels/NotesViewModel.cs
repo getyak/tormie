@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
 using Tormie.Windows.App.Infrastructure;
 using Tormie.Windows.Core.Contracts;
 
@@ -12,7 +13,10 @@ public sealed record AttachmentItem(string Id, string FileName, string MimeType,
         ? (SizeBytes / (1024.0 * 1024.0)).ToString("0.0") + " MB"
         : Math.Max(1, SizeBytes / 1024) + " KB";
 
-    public bool CanExport => !string.IsNullOrEmpty(LocalPath);
+    public bool CanPreview => SizeBytes <= 32 * 1024 * 1024 &&
+        (MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
+         MimeType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) ||
+         MimeType.StartsWith("video/", StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>One note row in the notes list.</summary>
@@ -240,7 +244,7 @@ public sealed class NotesViewModel : ObservableObject
             {
                 if (value.RecordId != _selectedRecordId)
                 {
-                    _ = ChangeEditorAsync(value.Record);
+                    _ = ChangeEditorAsync(value.RecordId);
                 }
 
                 EditorRequested?.Invoke(this, EventArgs.Empty);
@@ -254,10 +258,14 @@ public sealed class NotesViewModel : ObservableObject
         _selectedRecordId = note?.Id;
         _baseVersion = note?.Version;
         OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(ManagePlacesVisibility));
         OnPropertyChanged(nameof(DetailTitle));
     }
 
     public bool HasSelection => _selected is not null;
+
+    public Visibility ManagePlacesVisibility => HasSelection && _controller.State.Capabilities.Has("note_places")
+        ? Visibility.Visible : Visibility.Collapsed;
 
     public string DetailTitle => _selected is null
         ? "New note"
@@ -527,7 +535,24 @@ public sealed class NotesViewModel : ObservableObject
 
     private const string NewNoteContext = "note:new";
 
-    private async Task ChangeEditorAsync(NoteRecord? note)
+    public async Task OpenFromPlacesAsync(string recordId)
+    {
+        if (!CanChangeNote)
+        {
+            StatusText = "Wait for the current note operation before opening another note.";
+            return;
+        }
+
+        SetProperty(ref _selectedItem, Notes.FirstOrDefault(row => row.RecordId == recordId), nameof(SelectedItem));
+        if (_selectedRecordId != recordId)
+        {
+            await ChangeEditorAsync(recordId, preferLocal: false);
+        }
+
+        if (_selectedRecordId == recordId) EditorRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private async Task ChangeEditorAsync(string? recordId, bool preferLocal = true)
     {
         var previous = CaptureDraft();
         var generation = ++_editorGeneration;
@@ -540,9 +565,9 @@ public sealed class NotesViewModel : ObservableObject
                 await _controller.SaveDraftAsync(previous);
             }
 
-            var draft = await _controller.GetDraftAsync(DraftContext(note?.Id), DraftKind.Note);
-            var detail = note is null ? null : await _controller.OpenNoteAsync(note.Id, preferLocal: true);
-            note = detail?.Note ?? note;
+            var draft = await _controller.GetDraftAsync(DraftContext(recordId), DraftKind.Note);
+            var detail = recordId is null ? null : await _controller.OpenNoteAsync(recordId, preferLocal: preferLocal);
+            var note = detail?.Note;
             SetSelectedNote(note);
             SnapshotText = null;
             SelectedVersion = null;
@@ -1234,6 +1259,7 @@ public sealed class NotesViewModel : ObservableObject
 
     private void OnStateChanged(object? sender, WorkspaceState state) => _dispatcher.TryEnqueue(async () =>
     {
+        OnPropertyChanged(nameof(ManagePlacesVisibility));
         if (_deliveryPending && CanChangeNote)
         {
             await RefreshStageAsync();

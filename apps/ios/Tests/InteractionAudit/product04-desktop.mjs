@@ -30,7 +30,7 @@ await chmod(helper, 0o700);
 const mac = spawn(process.execPath, ['apps/macos-prototype/server.mjs'], {
   env: {
     PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter), TMPDIR: directory, PORT: '0',
-    TORMIE_START_DEMO: '0', TORMIE_PROTO_DATA: join(directory, 'workspace'), TORMIE_SERVICE_URL: config.origin,
+    TORMIE_PROTO_DATA: join(directory, 'workspace'), TORMIE_SERVICE_URL: config.origin,
     TORMIE_KEYCHAIN_HELPER: helper, TORMIE_FIXTURE_VAULT: sessionFile, NVM_DIR: join(directory, 'empty-nvm'),
     TORMIE_PI_BIN: join(directory, 'unused-pi'), TORMIE_CODEX_BIN: join(directory, 'unused-codex'),
     TORMIE_CLAUDE_BIN: join(directory, 'unused-claude'),
@@ -162,7 +162,7 @@ async function verifyReader(reader, expected) {
     assert.equal(await card.count(), 1, `${reader.kind} renders each iOS card once`);
     assert.equal(Date.parse(await card.locator('time.card-record-time').getAttribute('datetime')), Date.parse(original.captured_at));
     if (original.text) {
-      const copy = card.locator('.note-markdown > p, .note-markdown > .mac-note-copy > p').first();
+      const copy = card.locator('.note-markdown > p, .note-markdown > .note-card-writing > p').first();
       assert.equal(await copy.textContent(), original.text, `${reader.kind} preserves the rendered original text`);
     }
     const renderedTags = await card.locator('.record-tag').evaluateAll(buttons => buttons.map(button => button.dataset.recordTag).sort());

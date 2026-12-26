@@ -15,6 +15,10 @@ Read `DESIGN.md` before visual changes. `docs/structure.md` describes the reposi
 - Quoting a note is not permission to send a user message or run a tool. Reopening the same cited version should reuse its reference context.
 - Default capture feedback should be brief. Avoid streaks, emotional pressure and automatic long commentary.
 
+## Desktop Notes cards
+
+Use the shared `desktopCard` template in `apps/web/desktop-view.mjs` and its stylesheet in `apps/web/desktop-surface.css` for desktop Notes. The feed, search, filters, local archive, and inline editing share the card frame, timestamp row, typography, padding, and list spacing. Picture, attachment, and transcript layouts belong inside the shared frame. Let each card grow with its content, keep the desktop column width capped, and let search highlight text without changing its layout. When changing a card, compare the same note across its reading, search, and editing entry points.
+
 ## Repository workflow
 
 Use small, reviewable changes. Product-facing text and repository documents are English-first. Keep the project's [Apache 2.0 license](LICENSE) and any third-party notices with redistributed source.
@@ -24,6 +28,12 @@ Read `docs/api-v1.md` for the shared service and `docs/delivery-2026-10-30.md` f
 Keep credentials, private records, account-specific administration links, local exports and temporary assets out of Git. Use synthetic content when a demonstration needs data, and label it as synthetic.
 
 Keep imported originals private. Imports must not trigger model or speech processing. New capture feedback and explicit transcription remain separate visible actions. API tokens require source and history read scopes before they can include data in a write or model request.
+
+## Local updates and releases
+
+When the owner requests a Tormie update, rebuild, or release, review the entire local repository before choosing the build source. Inspect the primary checkout, local branches, and every linked worktree for uncommitted changes, new source files, unpushed commits, and unmerged work. Check for changes already integrated under a different commit. Reconcile the latest local code for Tormie into the build source, including plugin, extension, and shared asset changes. Preserve divergent work and surface unresolved conflicts or exclusions before presenting the update as complete.
+
+Build and verify each requested destination from the reconciled source. Check that separately packaged plugins or extensions are included or updated through their own build and installation paths. In the handoff, identify the exact source revision and installed build for each destination, with any components that are still pending. Keep delivery within the destinations the owner requested.
 
 ## Account boundaries
 

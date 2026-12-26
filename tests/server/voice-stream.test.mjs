@@ -8,13 +8,31 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import WebSocket from 'ws';
-import { liveRequest, audioPacket, readLiveResult, createVoiceBridge } from '../../server/voice-stream.mjs';
+import { liveRequest, audioPacket, readLiveResult, liveConfigured, createVoiceBridge } from '../../server/voice-stream.mjs';
 import { createApplication } from '../../server/http.mjs';
 import { createPreviewServer } from '../../scripts/serve.mjs';
 import { configuration } from '../../server/config.mjs';
 
-function response(text, flags = 1, compression = 0) {
-  const bytes = Buffer.from(JSON.stringify({ result: { text } }));
+test('streaming upgrades both legacy billing modes to Doubao 2.0 and preserves opt-out', () => {
+  const resource = value => configuration({ DOUBAO_ASR_STREAMING_RESOURCE_ID: value }).voice.doubao.streaming_resource_id;
+  assert.equal(resource(undefined), 'volc.seedasr.sauc.duration');
+  const enabled = streaming_resource_id => liveConfigured({ provider: 'doubao', doubao: {
+    app_id: 'synthetic', access_token: 'synthetic', streaming_resource_id,
+  } });
+  for (const mode of ['duration', 'concurrent']) {
+    const legacy = 'volc.bigasr.sauc.' + mode, current = 'volc.seedasr.sauc.' + mode;
+    assert.equal(resource(legacy), current);
+    assert.equal(resource(current), current);
+    assert.equal(enabled(current), true);
+    assert.equal(enabled(legacy), false, 'raw legacy configurations must never reach the provider');
+  }
+  assert.equal(enabled(resource('unrecognized')), false);
+  assert.equal(enabled(resource('')), false);
+  assert.equal(resource(''), '');
+});
+
+function response(text, flags = 1, compression = 0, extra = {}) {
+  const bytes = Buffer.from(JSON.stringify({ result: { text, ...extra } }));
   const payload = compression ? gzipSync(bytes) : bytes;
   const header = Buffer.from([0x11, 0x90 | flags, 0x10 | compression, 0]);
   const sequence = Buffer.alloc(4); sequence.writeInt32BE(flags === 3 ? -1 : 1);
@@ -28,7 +46,10 @@ test('bilingual requests leave language to Doubao and never include history or o
   const input = JSON.parse(packet.subarray(8).toString());
   assert.equal(input.audio.language, undefined);
   assert.equal(input.request.enable_lid, true);
-  assert.equal(input.request.enable_ddc, false, 'Recognition cannot rewrite disfluencies out of the original words');
+  assert.equal(input.request.enable_nonstream, true);
+  assert.equal(input.request.result_type, 'full');
+  assert.equal(input.request.enable_ddc, true);
+  assert.equal(input.request.show_utterances, true);
   assert.equal(input.request.corpus, undefined);
   assert.deepEqual(input.audio, { format: 'pcm', codec: 'raw', rate: 16000, bits: 16, channel: 1 });
   assert.ok(!packet.includes(Buffer.from('private-owner-id')));
@@ -47,6 +68,12 @@ test('full mixed-language revisions replace earlier text and protocol limits fai
   const error = Buffer.alloc(12); error.set([0x11, 0xf0, 0, 0]); error.writeUInt32BE(45000001, 4);
   assert.throws(() => readLiveResult(error), error => !error.message.includes('45000001'));
   assert.throws(() => readLiveResult(response('x'.repeat(100000), 1, 1)));
+  const utterances = [{ words: Array(3000).fill({ text: 'word', start_time: 20, end_time: 100 }) }];
+  for (const compression of [0,1]) {
+    assert.deepEqual(readLiveResult(response('Final words.', 3, compression, {utterances})),
+      { text:'Final words.', final:true });
+  }
+  assert.throws(() => readLiveResult(response('short',3,1,{padding:'x'.repeat(4*1024*1024)})));
 });
 
 async function fixture(t) {
@@ -62,7 +89,7 @@ async function fixture(t) {
   }
   let occupied = false;
   const bridge = createVoiceBridge({
-    voice: { provider: 'doubao', doubao: { app_id: 'synthetic-app', access_token: 'synthetic-token', streaming_resource_id: 'volc.bigasr.sauc.duration' } },
+    voice: { provider: 'doubao', doubao: { app_id: 'synthetic-app', access_token: 'synthetic-token', streaming_resource_id: 'volc.seedasr.sauc.duration' } },
     authenticate: request => {
       if (request.headers.authorization !== 'Bearer synthetic') throw new Error('denied');
       if (request.headers['x-tormie-user-id'] !== 'synthetic-owner') throw new Error('wrong owner');
@@ -92,6 +119,7 @@ test('one authenticated live session streams bounded PCM, sends mixed captions a
   assert.equal(JSON.parse(ready).type, 'ready');
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0].options.headers['X-Api-Access-Key'], 'synthetic-token');
+  assert.equal(f.calls[0].options.headers['X-Api-Resource-Id'], 'volc.seedasr.sauc.duration');
   assert.equal(f.calls[0].options.perMessageDeflate, false);
   const blocked = f.connect(); await once(blocked, 'error');
   assert.equal(f.calls.length, 1, 'Parallel live captions cannot allocate a second provider');
@@ -160,6 +188,7 @@ test('application upgrade enforces owner, scopes and origin before exposing live
   }
   const discovery = await (await fetch(origin + '/api/v1/config')).json();
   assert.equal(discovery.voice.live_captions, true);
+  assert.equal(discovery.voice.live_lead_frames, 45);
   assert.equal(await rejected({ Authorization: 'Bearer ' + limited.token }), 403);
   assert.equal(await rejected({ 'X-Tormie-User-ID': 'another-owner' }), 409);
   assert.equal(await rejected({ Origin: 'https://cross-origin.invalid' }), 403);
@@ -185,4 +214,19 @@ test('application upgrade enforces owner, scopes and origin before exposing live
   const browser=await browserOutcome();
   assert.equal(browser.status,101,'Same-origin browser cookies and an explicit owner can start live text without a bearer in the URL');
   app.store.revoke(browserAuth.token);await once(browser.ws,'close');
+});
+
+test('a bounded slow-start backlog streams in order within the startup credit', { timeout: 3000 }, async t => {
+  const f = await fixture(t);
+  const client = f.connect();
+  const [ready] = await once(client, 'message');
+  assert.equal(JSON.parse(ready).type, 'ready');
+  const frames = Array.from({ length: 45 }, (_, index) => Buffer.alloc(6400, index));
+  for (const frame of frames) client.send(frame);
+  const audio = () => f.calls[0].socket.sent.filter(bytes => (bytes[1] >> 4) === 2);
+  for (let tries = 0; tries < 100 && audio().length < frames.length; tries++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(audio().length, frames.length);
+  assert.deepEqual(audio().map(packet => packet[8]), frames.map((_, index) => index));
+  assert.equal(client.readyState, WebSocket.OPEN);
+  assert.equal(f.occupied, true);
 });

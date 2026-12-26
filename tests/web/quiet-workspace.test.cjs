@@ -136,7 +136,12 @@ test('phone navigation stays compact and top capture precedes readable cards', a
   assert.ok(bounds.toolbar.height <= 64, 'the header is a single compact row');
   assert.ok(bounds.capture.bottom < bounds.content.top && bounds.content.top - bounds.capture.bottom < 120, 'the first card follows the top capture without a repeated date rail');
   assert.equal(bounds.overflow, false);
-  assert.equal(await page.locator('.record-body p').first().evaluate(node => getComputedStyle(node).fontSize), '15px');
+  const typography = await page.locator('.record-body p').first().evaluate(node => {
+    const style = getComputedStyle(node);
+    return { text: style.fontSize, sharedCard: style.getPropertyValue('--note-card-type-size').trim() };
+  });
+  assert.equal(typography.text, typography.sharedCard);
+  assert.ok(parseFloat(typography.text) >= 15, 'note text remains readable at phone width');
   await page.locator('#workspaceOptions > summary').click();
   const panel = await page.locator('.workspace-options-panel').boundingBox();
   assert.ok(panel.x >= 0 && panel.x + panel.width <= 320, 'the disclosed choices fit a narrow viewport');

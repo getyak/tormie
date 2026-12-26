@@ -55,7 +55,7 @@ test('synthetic Gmail OAuth, exact note context, read/draft and separately confi
  const callback=await fetch(origin+'/api/v1/connections/oauth/callback?state='+encodeURIComponent(google.searchParams.get('state'))+'&code=synthetic-code',{headers:{Cookie:start.headers.get('set-cookie').split(';')[0]}});
  assert.equal(callback.status,200);assert.match(await callback.text(),/Connection ready/);
  const library=(await request('GET','/connections')).body;const connection=library.connections[0];assert.equal(connection.account.email,mailbox);assert.deepEqual(connection.grants,[]);
- assert.equal((await request('PUT','/agents/tormie/connections/'+connection.id+'/policy',{enabled:true,tools:connection.tools.map(x=>x.name),auto_approved_tools:['gmail_search','gmail_read_thread','gmail_create_draft'],expected_generation:connection.generation})).status,200);
+ assert.equal((await request('PUT','/agents/tormie/connections/'+connection.id+'/policy',{enabled:true,tools:connection.tools.map(x=>x.name),auto_approved_tools:['gmail_search','gmail_read_thread'],expected_generation:connection.generation})).status,200);
  let step=0;const modelInputs=[];
  runs=new RunService({store,agents,connections,config:{...config,ai:{enabled:true,base_url:'https://synthetic-model.invalid/v1',key:'synthetic-model-key',model:'synthetic',input_budget:120000,output_tokens:128,timeout_ms:5000}},fetchImpl:async(_url,init)=>{
   const input=JSON.parse(init.body);modelInputs.push(input);assert.ok(JSON.stringify(input).includes(noteText),'the exact selected note enters model context');
@@ -70,6 +70,11 @@ test('synthetic Gmail OAuth, exact note context, read/draft and separately confi
  }});
  const message=store.createMessage(owner,{text:'Use my selected note to reply to this synthetic email, save a draft and prepare sending.',sources:[{record_id:note.id,version:1}]},'synthetic-mail-request');
  const run=runs.insert(owner,{kind:'conversation',message_id:message.id,sources:message.sources,tools_authorized:true,tool_session_hash:sha(token),tool_origin:origin});runs.start();
+ const draftRun=await until(()=>{const value=runs.get(owner,run.id);if(value.status==='failed')throw new Error(JSON.stringify(value.error));return value.status==='awaiting_approval'&&value;});
+ const draft=draftRun.tool_requests.at(-1);
+ assert.equal(draft.tool,'gmail_create_draft');
+ assert.equal(effects.reads,2);assert.equal(effects.drafts.length,0);assert.equal(effects.sends.length,0);
+ runs.decideTool(owner,run.id,draft.id,true,'synthetic-draft-confirmed',sha(token));
  const pending=await until(()=>{const value=runs.get(owner,run.id);if(value.status==='failed')throw new Error(JSON.stringify(value.error));return value.status==='awaiting_approval'&&value;});
  assert.equal(effects.reads,2);assert.equal(effects.drafts.length,1);assert.equal(effects.sends.length,0);
  const send=pending.tool_requests.at(-1);assert.equal(send.tool,'gmail_send_message');assert.equal(send.review.from,mailbox);assert.equal(send.review.body,body);assert.deepEqual(send.review.bcc,compose.bcc);

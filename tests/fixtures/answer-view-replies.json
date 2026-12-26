@@ -1,0 +1,23 @@
+{
+  "id": "facade00-0000-4000-8000-000000000006",
+  "role": "assistant",
+  "status": "complete",
+  "text": "You cut ten questions down to three and picked a concrete memory to open with.",
+  "created_at": "2026-12-24T09:00:00Z",
+  "citation_sources": [],
+  "answer_view": {
+    "version": 1,
+    "dates": {},
+    "refs": {},
+    "spec": {
+      "root": "next",
+      "elements": {
+        "next": {"type": "Stack", "props": {}, "children": ["options"]},
+        "options": {"type": "Replies", "props": {"label": "What next?", "options": [
+          {"id": "draft", "text": "Draft an opening from the three questions"},
+          {"id": "compare", "text": "Compare both versions side by side"}
+        ]}}
+      }
+    }
+  }
+}

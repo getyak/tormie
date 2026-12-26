@@ -3,18 +3,30 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {workspace} = require('./helpers/workspace.cjs');
 
-async function setup(t, {lost = false, signedIn = true, legacy = false, device, deviceOnly = false, agentroom = false} = {}) {
+async function setup(t, {lost = false, signedIn = true, legacy = false, device, deviceOnly = false, agentroom = false, history = false, legacyPurpose = false} = {}) {
   const fixture = await workspace(t, {count: 0, signedIn});
   const {context, page, user} = fixture;
-  const scopes = agentroom ? ['agentroom:connector'] : ['knowledge:read'];
   const expiry = '2031-01-01T00:00:00Z';
   const id = '1'.repeat(24);
   const secret = 'tmk_' + 's'.repeat(43);
   const tokens = [{id: '2'.repeat(24), name: 'Synthetic other client', scopes: ['records:read', ...(agentroom ? ['agent-workspace:read'] : [])], expires_at: expiry}];
+  const revoked = [];
+  if (history) {
+    const now = Date.now();
+    const expires = new Date(now + 30 * 86400_000).toISOString();
+    tokens[0].name = 'Tormie CLI';
+    tokens[0].created_at = new Date(now - 3600_000).toISOString();
+    tokens[0].expires_at = expires;
+    tokens.push({id, name: 'Tormie CLI Chat 12345678-1234-4321-8765-123456789abc',
+      scopes: ['records:read', 'space:read', 'messages:read', 'messages:write', 'agent:run'],
+      created_at: new Date(now - 240_000).toISOString(), last_used_at: new Date(now).toISOString(), expires_at: expires});
+    tokens.push({id: '3'.repeat(24), name: 'Synthetic archive', scopes: ['knowledge:read'], expires_at: '2024-08-01T10:30:00Z'});
+    revoked.push({id: '4'.repeat(24), name: 'Synthetic laptop', scopes: ['records:read'], expires_at: expiry, revoked_at: '2026-12-13T09:00:00Z'});
+  }
   const issued = [];
   await context.route('**/api/v1/config', route => route.fulfill({json: {
     auth: {providers: {email: true}},
-    capabilities: {desktop_application: !legacy, shared_workspace: !legacy, cli_knowledge_read: !deviceOnly, cli_device_login: !!device, external_note_actions: agentroom}
+    capabilities: {desktop_application: !legacy, shared_workspace: !legacy, cli_knowledge_read: !deviceOnly, cli_device_login: !!device, external_note_actions: agentroom, connector_credentials_v1: agentroom && !legacyPurpose}
   }}));
   await context.route('**/api/v1/onboarding', route => route.fulfill({json: {onboarding: {status: 'complete'}}}));
   await context.route('**/api/v1/conversation-agents', route => route.fulfill({json: {agents: []}}));
@@ -23,16 +35,19 @@ async function setup(t, {lost = false, signedIn = true, legacy = false, device, 
     assert.equal(request.headers()['x-tormie-user-id'], user.id);
     if (request.method() === 'DELETE') {
       assert.equal(new URL(request.url()).pathname, '/api/v1/tokens/' + id);
-      tokens.splice(tokens.findIndex(item => item.id === id), 1);
+      const [removed] = tokens.splice(tokens.findIndex(item => item.id === id), 1);
+      revoked.push({...removed, revoked_at: new Date().toISOString()});
       return lost ? route.abort('failed') : route.fulfill({json: {ok: true}});
     }
     if (request.method() === 'POST') {
       const body = request.postDataJSON();
       issued.push(body);
-      tokens.push({id, name: body.name, scopes, expires_at: expiry});
-      return lost ? route.abort('failed') : route.fulfill({json: {token: secret, id, scopes, expires_at: expiry}, status: 201});
+      const issuedScopes = body.purpose === 'connector' || body.purpose === 'agentroom' ? ['agentroom:connector'] : body.scopes;
+      tokens.push({id, name: body.name, scopes: issuedScopes, expires_at: expiry});
+      return lost ? route.abort('failed') : route.fulfill({json: {token: secret, id, scopes: issuedScopes, expires_at: expiry}, status: 201});
     }
-    return route.fulfill({json: {tokens}});
+    assert.equal(new URL(request.url()).searchParams.get('history'), '1');
+    return route.fulfill({json: history ? {tokens, revoked} : {tokens}});
   });
   const deviceCalls = [];
   if (device) await context.route('**/api/v1/auth/cli/device/**', async route => {
@@ -42,7 +57,7 @@ async function setup(t, {lost = false, signedIn = true, legacy = false, device, 
     const action = new URL(request.url()).pathname.split('/').at(-1);
     const body = request.postDataJSON();
     deviceCalls.push({action, body});
-    return device(route, {action, body, expiry});
+    return device(route, {action, body, expiry, tokens});
   });
   await page.goto(new URL(legacy ? '/' : '/?settings=developer', page.url()).href);
   if (!signedIn) {
@@ -55,7 +70,7 @@ async function setup(t, {lost = false, signedIn = true, legacy = false, device, 
     await page.getByRole('dialog', {name: 'Your account'}).getByRole('button', {name: 'Developer access', exact: true}).click();
   }
   await page.getByRole('heading', {name: 'Developer access', exact: true}).waitFor();
-  if (!deviceOnly) await page.getByText('No CLI credentials yet.', {exact: true}).waitFor();
+  await page.locator('.as-grants [data-grant-row]').first().waitFor();
   return {...fixture, issued, secret, deviceCalls};
 }
 
@@ -64,10 +79,16 @@ test('developer deep link signs in, issues a workspace-bound grant and clears it
   const dialog = page.getByRole('dialog', {name: 'Settings', exact: true});
   await dialog.getByText(user.email, {exact: true}).waitFor();
   await dialog.getByText(user.id, {exact: true}).waitFor();
-  await dialog.getByText('Other API credentials (1)', {exact: true}).click();
+  await dialog.getByText('Synthetic other client', {exact: true}).click();
   await dialog.getByText(/records:read/).waitFor();
-  await dialog.getByLabel('Credential name', {exact: true}).fill('Synthetic terminal');
-  await dialog.getByRole('button', {name: 'Create read-only credential'}).click();
+  assert.equal(await dialog.getByRole('button', {name: 'Create an API credential', exact: true}).count(), 0);
+  await dialog.getByRole('button', {name: 'New credential', exact: true}).click();
+  const create = page.getByRole('dialog', {name: 'New credential', exact: true});
+  await create.getByLabel('Credential name', {exact: true}).fill('Synthetic terminal');
+  assert.equal(await create.getByRole('radio', {name: /Read notes/}).isChecked(), true);
+  await create.getByLabel('Expires after', {exact: true}).selectOption('90');
+  await create.getByRole('button', {name: 'Create credential', exact: true}).click();
+  await create.waitFor({state: 'detached'});
   const token = dialog.getByLabel('Token', {exact: true});
   await token.waitFor();
   assert.equal(await token.inputValue(), secret);
@@ -75,7 +96,7 @@ test('developer deep link signs in, issues a workspace-bound grant and clears it
   assert.equal(issued.length, 1);
   assert.match(issued[0].name, /^Synthetic terminal · [a-f0-9-]{36}$/);
   assert.deepEqual(issued[0].scopes, ['knowledge:read']);
-  assert.equal(issued[0].expires_in_days, 30);
+  assert.equal(issued[0].expires_in_days, 90);
   await token.evaluate(node => { window.retiredToken = node; });
   await dialog.getByRole('button', {name: 'Done', exact: true}).click();
   await token.waitFor({state: 'detached'});
@@ -86,6 +107,38 @@ test('developer deep link signs in, issues a workspace-bound grant and clears it
   assert.equal(await dialog.getByRole('button', {name: /^Revoke Synthetic terminal/}).count(), 0);
 });
 
+test('Developer access separates chat, read-only and historical grants on wide and narrow screens', async t => {
+  const {page} = await setup(t, {history: true, device: () => assert.fail('No code was submitted')});
+  const active = page.locator('.as-grants > .as-grant-list');
+  const history = page.locator('.as-grant-history');
+  await page.getByText('tormie auth connect --access chat', {exact: true}).waitFor();
+  assert.equal(await active.locator('[data-grant-row]').count(), 2);
+  await active.getByText('Read notes only', {exact: true}).waitFor();
+  const chat = active.locator('[data-grant-row]').first();
+  await chat.getByText('Chat with the Agent · Read notes and Space').waitFor();
+  await chat.getByText('Tormie CLI Chat', {exact: true}).click();
+  await chat.getByText('agent:run', {exact: true}).waitFor();
+  assert.equal(await chat.locator('dl time').count(), 2);
+  await page.getByRole('button', {name: 'Refresh', exact: true}).click();
+  await chat.getByText('Last used').waitFor();
+  for (const width of [1200, 390]) {
+    await page.setViewportSize({width, height: 844});
+    assert.equal(await page.locator('.as-panel').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  }
+  await history.locator(':scope > summary').click();
+  await history.locator('.as-grant-date').filter({hasText: /^Expired /}).waitFor();
+  await history.getByText(/^Revoked /).waitFor();
+  assert.equal(await history.getByRole('button').count(), 0);
+  await chat.getByRole('button', {name: /^Revoke Tormie CLI Chat/}).click();
+  const modal = page.getByRole('dialog', {name: 'Revoke this credential?'});
+  await modal.getByText(/111111/).waitFor();
+  await modal.getByRole('button', {name: 'Revoke credential', exact: true}).click();
+  await page.getByText('Credential revoked.', {exact: true}).waitFor();
+  await history.getByText('Tormie CLI Chat', {exact: true}).waitFor();
+  assert.equal(await active.locator('[data-grant-row]').count(), 1);
+  assert.equal(await history.locator('[data-grant-row]').count(), 3);
+});
+
 test('the compatibility account dialog has a Developer access entrance', async t => {
   const {page} = await setup(t, {legacy: true});
   await page.getByRole('dialog', {name: 'Settings', exact: true}).getByRole('heading', {name: 'Developer access', exact: true}).waitFor();
@@ -93,20 +146,23 @@ test('the compatibility account dialog has a Developer access entrance', async t
 
 test('an uncertain issuance can be reconciled after reload and never retries automatically', async t => {
   const {page, issued} = await setup(t, {lost: true});
-  const create = page.getByRole('button', {name: 'Create read-only credential'});
-  await page.getByLabel('Credential name').fill('Synthetic uncertain host');
-  await create.click();
+  const newCredential = page.getByRole('button', {name: 'New credential', exact: true});
+  await newCredential.click();
+  const form = page.getByRole('dialog', {name: 'New credential', exact: true});
+  await form.getByLabel('Credential name', {exact: true}).fill('Synthetic uncertain host');
+  await form.getByRole('button', {name: 'Create credential', exact: true}).click();
+  await form.waitFor({state: 'detached'});
   await page.getByText('Creation was not confirmed.', {exact: true}).waitFor();
   await page.getByRole('button', {name: /^Revoke Synthetic uncertain host/}).waitFor();
-  assert.equal(await create.isDisabled(), true);
+  assert.equal(await newCredential.isDisabled(), true);
   await page.reload();
   await page.getByText('The credential was created, but its token can no longer be shown.', {exact: false}).waitFor();
-  assert.equal(await create.isDisabled(), true);
+  assert.equal(await newCredential.isDisabled(), true);
   assert.equal(issued.length, 1);
   await page.getByRole('button', {name: /^Revoke Synthetic uncertain host/}).click();
   await page.getByRole('dialog', {name: 'Revoke this credential?'}).getByRole('button', {name: 'Revoke credential', exact: true}).click();
   await page.getByText('Credential revoked.', {exact: true}).waitFor();
-  assert.equal(await create.isEnabled(), true);
+  assert.equal(await newCredential.isEnabled(), true);
   assert.equal(await page.getByLabel('Token', {exact: true}).count(), 0);
   assert.equal(issued.length, 1);
 });
@@ -116,15 +172,17 @@ test('CLI writes require reviewing the current workspace and explicitly approvin
   const pendingApproval = new Promise(resolve => { finishApproval = resolve; });
   t.after(finishApproval);
   const code = 'ABCD-EFGH';
-  const {page, user, deviceCalls} = await setup(t, {device: async (route, {action, expiry}) => {
+  const {page, user, deviceCalls} = await setup(t, {device: async (route, {action, expiry, tokens}) => {
     if (action === 'inspect') return route.fulfill({json: {access: 'write', scopes: ['records:read', 'records:write'], expires_at: expiry}});
     await pendingApproval;
+    tokens.push({id: '5'.repeat(24), name: 'Tormie CLI', scopes: ['records:write', 'records:read'], expires_at: expiry});
     return route.fulfill({json: {approved: true}});
   }});
+  const settings = page.getByRole('dialog', {name: 'Settings', exact: true});
   const cli = page.getByRole('region', {name: 'CLI sign-in', exact: true});
   const input = cli.getByLabel('Verification code', {exact: true});
-  await cli.getByText(user.email, {exact: true}).waitFor();
-  await cli.getByText(user.id, {exact: true}).waitFor();
+  await settings.getByText(user.email, {exact: true}).waitFor();
+  await settings.getByText(user.id, {exact: true}).waitFor();
   await input.fill(' abcd efgh ');
   await input.evaluate(node => { window.retiredCliCode = node; });
   await cli.getByRole('button', {name: 'Review access'}).click();
@@ -144,6 +202,9 @@ test('CLI writes require reviewing the current workspace and explicitly approvin
   assert.deepEqual(deviceCalls, ['inspect', 'approve'].map(action => ({action, body: {user_code: code}})));
   assert.equal(await cli.getByLabel('Token', {exact: true}).count(), 0);
   assert.equal(await page.evaluate(value => !JSON.stringify(sessionStorage).includes(value) && !JSON.stringify(localStorage).includes(value), code), true);
+  await page.getByText('Read, create, edit and delete notes', {exact: true}).waitFor();
+  await cli.getByRole('button', {name: 'Connect another terminal'}).click();
+  assert.equal(await input.inputValue(), '');
 });
 
 test('device-only services expose read-only review and clear it when leaving Developer access', async t => {
@@ -153,7 +214,7 @@ test('device-only services expose read-only review and clear it when leaving Dev
   await cli.getByLabel('Verification code').fill('WXYZ-2345');
   await cli.getByRole('button', {name: 'Review access'}).click();
   await cli.getByText('Read-only access', {exact: true}).waitFor();
-  assert.equal(await page.getByRole('button', {name: 'Create read-only credential'}).count(), 0);
+  assert.equal(await page.getByRole('button', {name: 'New credential'}).count(), 0);
   assert.equal(await cli.getByText(/create, update, and delete notes/i).count(), 0);
   const nav = page.getByRole('navigation', {name: 'Settings sections'});
   await nav.getByRole('button', {name: 'Account', exact: true}).click();
@@ -172,8 +233,8 @@ test('CLI verification gives actionable expiry, session and network recovery', a
   const cli = page.getByRole('region', {name: 'CLI sign-in', exact: true});
   const input = cli.getByLabel('Verification code');
   for (const [code, message] of [
-    ['ABCD-EFGH', /expired.*tormie-native auth login/i],
-    ['WXYZ-2345', /sign in to the workspace/i],
+    ['ABCD-EFGH', /expired.*tormie auth login/i],
+    ['WXYZ-2345', /different account.*workspace selected in your terminal/i],
     ['JKLM-NPQR', /connection.*try again/i]
   ]) {
     await input.fill(code);
@@ -200,14 +261,92 @@ test('a changed browser workspace retires its pending CLI approval', async t => 
 });
 
 
-test('Developer access issues an AgentRoom review credential without granting direct record writes', async t => {
+test('New credential issues an assistant connector review grant without granting direct record writes', async t => {
   const { page, issued, secret } = await setup(t, { agentroom: true });
-  await page.getByLabel('Credential name', { exact: true }).fill('Synthetic AgentRoom');
-  await page.getByRole('button', { name: 'Create AgentRoom credential', exact: true }).click();
+  await page.getByRole('button', { name: 'New credential', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'New credential', exact: true });
+  await form.getByLabel('Credential name', { exact: true }).fill('Synthetic AgentRoom');
+  const connector = form.getByRole('radio', { name: /Connect an assistant/ });
+  await connector.check();
+  assert.equal(await form.locator('#as-developer-days option[value="90"]').evaluate(option => option.disabled), true);
+  await form.getByLabel('Expires after', { exact: true }).selectOption('7');
+  await form.getByRole('button', { name: 'Create credential', exact: true }).click();
   const token = page.getByLabel('Token', { exact: true });
   await token.waitFor();
   assert.equal(await token.inputValue(), secret);
+  assert.equal(issued[0].purpose, 'connector');
+  assert.equal(Object.hasOwn(issued[0], 'scopes'), false);
+  assert.equal(issued[0].expires_in_days, 7);
+  assert.equal(await page.getByRole('button', { name: 'Create AgentRoom credential', exact: true }).count(), 0);
+});
+
+test('New credential falls back to the legacy agentroom purpose on a service without the new capability', async t => {
+  const { page, issued, secret } = await setup(t, { agentroom: true, legacyPurpose: true });
+  await page.getByRole('button', { name: 'New credential', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'New credential', exact: true });
+  await form.getByLabel('Credential name', { exact: true }).fill('Synthetic older host');
+  await form.getByRole('radio', { name: /Connect an assistant/ }).check();
+  await form.getByRole('button', { name: 'Create credential', exact: true }).click();
+  const token = page.getByLabel('Token', { exact: true });
+  await token.waitFor();
+  assert.equal(await token.inputValue(), secret);
+  assert.equal(issued.length, 1);
   assert.equal(issued[0].purpose, 'agentroom');
   assert.equal(Object.hasOwn(issued[0], 'scopes'), false);
-  assert.equal(issued[0].expires_in_days, 30);
+});
+
+test('Mac settings panel mounts Developer access with the same credential dialog', async t => {
+  const { page, user } = await workspace(t, { count: 0 });
+  const result = await page.evaluate(async ({ user }) => {
+    const { createAccountSettings } = await import('/account-settings.mjs');
+    const root = document.createElement('div');
+    root.id = 'mac-settings-probe';
+    document.body.append(root);
+    const issued = [];
+    const secret = 'tmk_' + 's'.repeat(43);
+    const id = '1'.repeat(24);
+    const expiry = '2031-01-01T00:00:00Z';
+    const identity = { userId: user.id, origin: location.origin, generation: null, workspaceKey: null };
+    const drafts = { read: async () => undefined, save: async () => {}, remove: async () => {} };
+    drafts.forIdentity = () => drafts;
+    const request = async (path, options = {}) => {
+      if (path === '/config') return { auth: { providers: { email: true } }, capabilities: { ai: true, voice: true, sync: true, cli_knowledge_read: true, cli_device_login: true, external_note_actions: true } };
+      if (path === '/auth/session') return { user, session: { expires_at: expiry } };
+      if (path === '/onboarding') return { onboarding: { status: 'complete' } };
+      if (path === '/tokens?history=1') return { tokens: [] };
+      if (path === '/tokens' && options.method === 'POST') {
+        issued.push(options.body);
+        return { token: secret, id, scopes: ['knowledge:read'], expires_at: expiry, created_at: new Date().toISOString() };
+      }
+      throw new Error('Unexpected request: ' + path);
+    };
+    const settings = createAccountSettings({ root, request, getIdentity: () => identity, drafts, source: 'macos' });
+    await settings.open({ section: 'developer' });
+    for (let attempt = 0; attempt < 50 && root.querySelector('[data-developer-create-open]')?.disabled; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    const sections = [...root.querySelectorAll('[data-settings-section]')].map(node => [node.dataset.settingsSection, node.textContent.trim()]);
+    const heading = root.querySelector('h2')?.textContent.trim();
+    root.querySelector('[data-developer-create-open]').click();
+    const dialog = root.querySelector('[data-developer-create-dialog]');
+    const name = dialog.querySelector('#as-developer-name');
+    name.value = 'Mac terminal';
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+    dialog.querySelector('[data-developer-form]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    for (let attempt = 0; attempt < 50 && !root.querySelector('[data-developer-token]'); attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    const token = root.querySelector('[data-developer-token]');
+    return { sections, heading, modal: root.querySelector('[data-developer-create-dialog]')?.open ?? false, token: token?.value, issued, bodyText: root.textContent };
+  }, { user });
+  assert.deepEqual(result.sections.find(([id]) => id === 'developer'), ['developer', 'Developer access']);
+  assert.equal(result.heading, 'Developer access');
+  assert.equal(result.modal, false);
+  assert.equal(result.token, 'tmk_' + 's'.repeat(43));
+  assert.equal(result.issued.length, 1);
+  assert.match(result.issued[0].name, /^Mac terminal · [a-f0-9-]{36}$/);
+  assert.deepEqual(result.issued[0].scopes, ['knowledge:read']);
+  assert.equal(result.issued[0].expires_in_days, 30);
+  assert.equal(result.bodyText.includes('Save this token now'), true);
+  assert.equal(result.bodyText.includes('Create AgentRoom credential'), false);
 });

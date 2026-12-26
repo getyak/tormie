@@ -116,6 +116,8 @@ test('empty-account guide failure keeps capture mounted, retries inline and hono
  assert.equal(await page.locator('#lateOnboardingRecovery').count(),0);
  await page.locator('[data-card-nav="conversation"]').click();await page.locator('#onboardingGuide').waitFor();
  await page.getByRole('button',{name:'Skip for now',exact:true}).click();
+ // The guide is removed only after the service acknowledges the account change.
+ await page.locator('#onboardingGuide').waitFor({state:'detached'});
  const next=await context.newPage();await next.goto(origin+'/?view=chat');
  await next.locator('#workspace[data-view="chat"]').waitFor();
  assert.equal(await next.locator('#onboardingGuide').count(),0);

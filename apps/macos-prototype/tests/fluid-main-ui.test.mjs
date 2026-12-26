@@ -185,12 +185,11 @@ for(const engine of [chromium,webkit]) {
     await page.evaluate(next=>window.emitSyntheticState(next),state);
     await page.waitForFunction(()=>document.querySelector('[data-record="ordinary"] .record-body').getBoundingClientRect().height>1400);
     assert.equal(await page.locator('[data-record="ordinary"] .record-body').evaluate(node=>node.classList.contains('clamped')),false,'saved originals open completely by default');
-    await page.getByRole('button',{name:'Show less',exact:true}).click();
-    assert.equal(await page.locator('[data-record="ordinary"] .record-body').evaluate(node=>node.classList.contains('clamped')),true,'collapsing a note remains deliberate');
+    assert.equal(await page.getByRole('button',{name:/^(Read more|Show less)$/}).count(),0,'desktop note bodies stay expanded');
     assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
   });
 
-  test(`${engine.name()}: sidebar drag retains the actual writer and defers sync, then rail preview leaves the content still`,async t=>{
+  test(`${engine.name()}: sidebar drag retains the actual writer and defers sync, then hovering the rail leaves it collapsed`,async t=>{
     const {page,state,errors,mutations}=await fixture(t,engine);
     const editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic draft with exact selection.');
     await editor.evaluate(node=>{window.retainedLive=node;const range=document.createRange();range.setStart(node.firstChild.firstChild||node.firstChild,3);range.collapse(true);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);});
@@ -210,7 +209,8 @@ for(const engine of [chromium,webkit]) {
     await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='rail');
     const preference=await page.evaluate(()=>JSON.parse(localStorage.getItem('tormie.macos.sidebar.v1')));assert.deepEqual(Object.keys(preference).sort(),['collapsed','width']);assert.equal(preference.collapsed,true);
     const bounds=await page.locator('.workspace').boundingBox();
-    await page.mouse.move(25,200);await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='peek');
+    await page.mouse.move(25,200);await page.waitForTimeout(300);
+    assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'rail');
     assert.deepEqual(await page.locator('.workspace').boundingBox(),bounds);
     await page.mouse.move(700,300);await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='rail');
     await page.locator('.nav [data-page="records"]').focus();await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='peek');

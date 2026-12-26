@@ -32,7 +32,7 @@ Use {"action":"create","panel_title":"short enduring topic","title":"short speci
 
 function parse(schema, value) {
   const parsed = schema.safeParse(value);
-  if (!parsed.success) fail(400, 'invalid_panel_input', 'Check the Space fields and try again.');
+  if (!parsed.success) fail(400, 'invalid_panel_input', 'Check the project fields and try again.');
   return parsed.data;
 }
 
@@ -106,7 +106,7 @@ export class Panels {
     const settings = parse(settingsInput, input);
     if (!settings.enabled) this.revoke(user);
     else {
-      if (!this.supported) fail(503, 'panel_ai_unavailable', 'Space analysis requires a configured AI provider.');
+      if (!this.supported) fail(503, 'panel_ai_unavailable', 'Project analysis requires a configured AI provider.');
       this.privacy.requireRun(user, { privacy_disclosure_version: settings.disclosure_version });
       this.db.prepare(`INSERT INTO panel_settings VALUES(?,?)
         ON CONFLICT(user_id) DO UPDATE SET disclosure=excluded.disclosure`).run(user, settings.disclosure_version);
@@ -142,11 +142,11 @@ export class Panels {
     const titleKey = normalized(name);
     const known = this.db.prepare('SELECT id,title,kind FROM panels WHERE user_id=? AND title_key=?').get(user, titleKey);
     if (known) {
-      if (known.kind !== kind) fail(409, 'panel_name_in_use', 'This Space name is already in use.');
+      if (known.kind !== kind) fail(409, 'panel_name_in_use', 'This project name is already in use.');
       return known;
     }
     if (this.db.prepare('SELECT count(*) n FROM panels WHERE user_id=?').get(user).n >= panelLimit) {
-      fail(409, 'panel_limit', 'This workspace has reached its Space limit.');
+      fail(409, 'panel_limit', 'This workspace has reached its project limit.');
     }
     const id = randomUUID();
     this.db.prepare('INSERT INTO panels VALUES(?,?,?,?,?,?)').run(id, user, name, titleKey, kind, sourceRecordID);
@@ -163,7 +163,7 @@ export class Panels {
 
   get(user, id) {
     const [panel] = this.panelRows(user, id);
-    if (!panel) fail(404, 'panel_not_found', 'This Space is unavailable.');
+    if (!panel) fail(404, 'panel_not_found', 'This project is unavailable.');
     return panel;
   }
 
@@ -228,7 +228,7 @@ export class Panels {
       const row = this.db.prepare(`SELECT i.status,i.revision FROM panel_items i WHERE i.user_id=? AND i.panel_id=? AND i.id=?
         AND EXISTS(SELECT 1 FROM panel_notes n ${activeSource} AND n.user_id=i.user_id AND n.item_id=i.id AND n.record_id=i.origin_record_id)`)
         .get(user, panel, id);
-      if (!row) fail(404, 'panel_item_not_found', 'This Space item is unavailable.');
+      if (!row) fail(404, 'panel_item_not_found', 'This project item is unavailable.');
       if (row.revision !== value.expected_revision) fail(409, 'panel_item_changed', 'This item changed. Open its current status and try again.');
       if (row.status === value.status) return row;
       const revision = row.revision + 1, date = new Date().toISOString();

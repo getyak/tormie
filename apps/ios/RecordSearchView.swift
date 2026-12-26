@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private struct NoteSearchRequest: Hashable, Sendable {
   let query: String
@@ -7,6 +8,7 @@ private struct NoteSearchRequest: Hashable, Sendable {
 
   static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.filter.kind == rhs.filter.kind && lhs.filter.age == rhs.filter.age
+      && lhs.filter.day == rhs.filter.day && lhs.filter.oldestFirst == rhs.filter.oldestFirst
       && RecordTags.same(lhs.filter.tag ?? "", rhs.filter.tag ?? "")
       && RecordTags.same(lhs.query, rhs.query)
   }
@@ -14,6 +16,8 @@ private struct NoteSearchRequest: Hashable, Sendable {
   func hash(into hasher: inout Hasher) {
     hasher.combine(filter.kind)
     hasher.combine(filter.age)
+    hasher.combine(filter.day)
+    hasher.combine(filter.oldestFirst)
     hasher.combine(Data((filter.tag ?? "").utf8))
     hasher.combine(Data(query.utf8))
   }
@@ -32,6 +36,7 @@ private struct NoteSearchSelection: Hashable {
 }
 
 struct LiveSearch: View {
+  @Environment(\.interfaceLanguage) private var language
   let store: WorkspaceStore
   let epoch: UUID?
   enum Destination {
@@ -43,11 +48,14 @@ struct LiveSearch: View {
   var onSearchQuestionSent: () -> Void = {}
   @Environment(\.dismiss) private var dismiss
   @Environment(\.calendar) private var calendar
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.timeZone) private var timeZone
+  @Environment(\.dynamicTypeSize) private var typeSize
   @FocusState private var searchFocused: Bool
   @State private var query = ""
-  @State private var questionSeed: String?
+  @State private var questionSeed: NoteResearchScope?
   @State private var filter = RecordSearchFilter()
+  @State private var initializedScope = false
   @State private var showingFilters = false
   @State private var selected: NoteSearchSelection?
   @State private var recentRemote: [String: ServiceRecord] = [:]
@@ -60,6 +68,7 @@ struct LiveSearch: View {
   @State private var remoteIssue = false
   @State private var reloadRevision = 0
   @State private var moreRequest: PageRequest?
+  @State private var submitCount = 0
 
   private var ownsSearch: Bool { epoch != nil && store.connectionOwnerEpoch == epoch }
   private var choosingSource: Bool { if case .choose = destination { true } else { false } }
@@ -76,19 +85,16 @@ struct LiveSearch: View {
     copy.timeZone = timeZone
     return copy
   }
-  private var optionsCount: Int {
-    (filter.age == .all ? 0 : 1) + (filter.kind == .all ? 0 : 1) + (filter.tag == nil ? 0 : 1)
-  }
+  private var optionsCount: Int { filter.conditions.count }
 
   var body: some View {
     NavigationStack {
       if ownsSearch {
         VStack(spacing: 0) {
           searchBar
-          Divider().padding(.horizontal, 20)
           content
         }
-        .background(Color(.systemBackground))
+        .background(notesCanvas)
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showingFilters) {
           RecordSearchFilters(filter: $filter, currentTag: visibleTag)
@@ -96,22 +102,31 @@ struct LiveSearch: View {
         .navigationDestination(item: $questionSeed) { seed in
           if let epoch {
             if store.separateNoteResearchAvailable {
-              NoteResearchConversation(store: store, epoch: epoch, keyword: seed,
-                restored: store.restoredNoteResearch(keyword: seed, epoch: epoch))
+              NoteResearchConversation(store: store, epoch: epoch, scope: seed,
+                restored: store.restoredNoteResearch(scope: seed, epoch: epoch))
             } else {
-              NoteSearchQuestion(store: store, epoch: epoch, question: seed, onSent: onSearchQuestionSent)
+              NoteSearchQuestion(store: store, epoch: epoch, question: seed.question, onSent: onSearchQuestionSent)
             }
           }
         }
         .navigationDestination(item: $selected) { selection in
           if case .browse(let onReference) = destination {
-            RecordSearchReader(store: store, epoch: epoch, snapshot: selection.record, onReference: onReference)
+            RecordSearchReader(store: store, epoch: epoch, snapshot: selection.record, onReference: onReference,
+              onTag: { tag in filter.tag = tag; selected = nil })
           }
         }
       }
     }
     .onAppear {
-      filter.tag = visibleTag
+      if !initializedScope {
+        filter.tag = visibleTag
+        if !choosingSource {
+          filter.day = store.recordTagScope.selectedDay
+          filter.kind = store.recordTagScope.kind
+          filter.oldestFirst = store.recordTagScope.oldestFirst
+        }
+        initializedScope = true
+      }
       queuedDuringSearch = Set(queuedRecords.map(\.id))
       searchFocused = true
     }
@@ -148,97 +163,158 @@ struct LiveSearch: View {
   }
 
   private var searchBar: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 10) {
-        Image(systemName: "magnifyingglass").font(.body.weight(.medium))
-          .foregroundStyle(.secondary).accessibilityHidden(true)
-        TextField("Search notes", text: $query)
-          .focused($searchFocused).submitLabel(.search)
-          .textInputAutocapitalization(.never).autocorrectionDisabled()
-          .accessibilityIdentifier("record-search-query")
-          .onSubmit {
-            let term = request.query
-            searchFocused = false
-            Task { await store.rememberSearch(query: term, epoch: epoch) }
-          }
-        if !query.isEmpty {
-          Button {
-            query = ""
-            searchFocused = true
-          } label: {
-            Image(systemName: "xmark.circle.fill").font(.body)
-              .frame(width: 44, height: 44).contentShape(Rectangle())
-          }.buttonStyle(.plain).foregroundStyle(.secondary)
-            .accessibilityLabel("Clear search").accessibilityIdentifier("record-search-clear")
+    VStack(alignment: .leading, spacing: 8) {
+      if typeSize >= .xxLarge {
+        HStack {
+          closeSearch
+          Spacer()
+          filterButton
         }
-      }.padding(.leading, 13).padding(.trailing, query.isEmpty ? 12 : 0)
-        .frame(minHeight: 48)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 15))
-        .frame(maxWidth: .infinity)
-      HStack(spacing: 6) {
-        Button {
-          searchFocused = false
-          showingFilters = true
-        } label: {
-          Label(optionsCount == 0 ? "Filters" : "Filters (\(optionsCount))", systemImage: "line.3.horizontal.decrease")
-            .font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(filter.isActive ? liveGreen : .secondary)
-          .accessibilityIdentifier("record-search-filters")
-        if let tag = filter.tag {
-          Button {
-            filter.tag = nil
-          } label: {
-            HStack(spacing: 4) {
-              Text(tag).lineLimit(1)
-              Image(systemName: "xmark").font(.caption2.weight(.semibold))
-            }.frame(minHeight: 44).padding(.horizontal, 8).contentShape(Rectangle())
-          }.font(.caption).buttonStyle(.plain).foregroundStyle(liveGreen)
-            .accessibilityLabel("Remove tag filter \(tag)")
+        searchField
+      } else {
+        HStack(spacing: 10) {
+          closeSearch
+          searchField
+          filterButton
         }
-        Spacer(minLength: 8)
-        if !choosingSource, !request.query.isEmpty, store.noteResearchAvailable {
-          Button {
-            searchFocused = false
-            questionSeed = request.query
-          } label: {
-            Label("Ask AI", systemImage: "sparkles")
-              .font(.subheadline.weight(.semibold))
-              .frame(minHeight: 44).padding(.horizontal, 8)
-              .contentShape(Rectangle())
-          }.buttonStyle(.plain).foregroundStyle(liveGreen)
-            .accessibilityIdentifier("record-search-ask-ai")
-        }
-        Button("Done") { dismiss() }.font(.subheadline.weight(.semibold))
-          .frame(minHeight: 44).foregroundStyle(liveGreen)
-          .accessibilityIdentifier("record-search-done")
       }
-    }.padding(.horizontal, 20).padding(.top, 14)
+      if filter.isActive { RecordSearchFilterBar(filter: $filter) }
+      if !choosingSource, !request.query.isEmpty, store.noteResearchAvailable { askButton }
+    }.padding(.horizontal, 16).padding(.top, 14)
+  }
+
+  // An icon-only system glass button can measure 43 pt with the filter symbol.
+  private struct SearchControlStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label.font(.body.weight(.medium))
+        .frame(minWidth: 46, minHeight: 46).contentShape(Rectangle())
+        .opacity(configuration.isPressed ? 0.7 : 1)
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+  }
+
+  private var closeSearch: some View {
+    WorkspaceCloseButton { dismiss() }
+      .buttonStyle(SearchControlStyle()).foregroundStyle(liveGreen)
+      .accessibilityIdentifier("record-search-done")
+  }
+
+  private var searchField: some View {
+    TormieSearchField(prompt: language.text(.iosSearch), query: $query, identifier: "record-search-query",
+      focused: $searchFocused, clearIdentifier: "record-search-clear")
+      .onSubmit {
+        let term = request.query
+        searchFocused = false
+        submitCount += 1
+        Task { await store.rememberSearch(query: term, epoch: epoch) }
+      }
+  }
+
+  private var filterButton: some View {
+    Button {
+      searchFocused = false
+      showingFilters = true
+    } label: {
+      HStack(spacing: 4) {
+        Image(systemName: "line.3.horizontal.decrease")
+        if optionsCount > 0 { Text("\(optionsCount)").monospacedDigit() }
+      }.padding(.horizontal, optionsCount > 0 ? 12 : 0)
+    }.buttonStyle(SearchControlStyle())
+      .foregroundStyle(filter.isActive ? liveGreen : liveInk)
+      .accessibilityLabel(language.text(.notesFilter))
+      .accessibilityValue(optionsCount == 0 ? "" : language.text(.iosFilterActive).replacingOccurrences(of: "{count}", with: "\(optionsCount)"))
+      .accessibilityIdentifier("record-search-filters")
+  }
+
+  private var askButton: some View {
+    Button {
+      searchFocused = false
+      let kind: String? = switch request.filter.kind {
+      case .all: nil
+      case .text: "text"
+      case .photo: "image"
+      case .audio: "audio"
+      case .video: "video"
+      }
+      questionSeed = NoteResearchScope(q: request.query, tag: request.filter.tag,
+        capturedFrom: (request.filter.day?.start ?? request.filter.cutoff(in: searchCalendar))?.ISO8601Format(), kind: kind,
+        capturedBefore: request.filter.day?.end.ISO8601Format())
+    } label: {
+      Label(language.text(.notesAskAI), systemImage: "sparkles")
+        .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+        .frame(maxWidth: .infinity).contentShape(Rectangle())
+    }.buttonStyle(.plain).foregroundStyle(liveGreen)
+      .accessibilityIdentifier("record-search-ask-ai")
   }
 
   private var content: some View {
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 0) {
-        if request.isIdle {
-          recents
-        } else if activeRequest == request {
-          searchResults
-        } else {
-          progress
-        }
-      }.padding(.horizontal, 20).padding(.vertical, 12)
+    ScrollViewReader { proxy in
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 0) {
+          Color.clear.frame(height: 0).id("search-top").accessibilityHidden(true)
+          if request.isIdle {
+            recents
+          } else if activeRequest == request {
+            searchResults
+          } else {
+            progress
+          }
+        }.padding(.horizontal, 20).padding(.vertical, 12)
+      }
+      .scrollDismissesKeyboard(.interactively)
+      .defaultScrollAnchor(.top)
+      .id(request)
+      .accessibilityIdentifier("record-search-results")
+      .onChange(of: submitCount) { _, _ in
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { proxy.scrollTo("search-top", anchor: .top) }
+      }
     }
-    .scrollDismissesKeyboard(.interactively)
-    .defaultScrollAnchor(.top)
-    .id(request)
-    .accessibilityIdentifier("record-search-results")
+  }
+
+  /// Tags from the newest notes first, so a search can start from what the
+  /// person just wrote instead of typing a tag out by hand.
+  private var recentTags: [String] {
+    var seen: Set<Data> = []
+    var values: [String] = []
+    let records = (store.records + queuedRecords).filter(showsRecord).map {
+      (record: $0, date: RecordTimestamp.date($0.capturedAt) ?? .distantPast)
+    }.sorted { $0.date > $1.date }
+    for entry in records.prefix(100) {
+      let record = entry.record
+      for tag in record.tags ?? RecordTags.spans(record.text).map(\.tag) {
+        guard let value = RecordTags.normalize(tag), seen.insert(Data(value.utf8)).inserted else { continue }
+        values.append(value)
+        if values.count == 8 { return values }
+      }
+    }
+    return values
   }
 
   @ViewBuilder private var recents: some View {
     let records = recentlyOpened
     let queries = store.searchHistory.queries
+    let tags = recentTags
+    if !tags.isEmpty {
+      sectionTitle(language.text(.iosRecentTags))
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          ForEach(tags.indices, id: \.self) { index in
+            let tag = tags[index]
+            Button { searchFocused = false; filter.tag = tag } label: {
+              Text(tag).font(.subheadline.weight(.medium)).foregroundStyle(liveGreen)
+                .padding(.horizontal, 12).frame(minHeight: 36)
+                .background(liveGreen.opacity(0.09), in: Capsule())
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+              .accessibilityLabel(language.text(.iosSearchFilterBy).replacingOccurrences(of: "{tag}", with: tag))
+              .accessibilityIdentifier("record-search-recent-tag-" + tag)
+          }
+        }.padding(.vertical, 2)
+      }.scrollClipDisabled().padding(.bottom, 6)
+    }
     if !records.isEmpty || !queries.isEmpty {
       HStack {
-        Text(records.isEmpty ? "Recent searches" : "Recently opened").font(.subheadline.weight(.semibold))
+        Text(records.isEmpty ? language.text(.iosRecentSearches) : language.text(.iosRecentOpened)).font(.subheadline.weight(.semibold))
           .accessibilityAddTraits(.isHeader)
         Spacer()
         Button {
@@ -247,10 +323,10 @@ struct LiveSearch: View {
         } label: {
           Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).foregroundStyle(.secondary)
-          .accessibilityLabel("Clear search history").accessibilityIdentifier("record-search-clear-history")
+          .accessibilityLabel(language.text(.iosSearchClearHistory)).accessibilityIdentifier("record-search-clear-history")
       }
       ForEach(records) { record in hitRow(record, query: "") }
-      if !records.isEmpty && !queries.isEmpty { sectionTitle("Recent searches") }
+      if !records.isEmpty && !queries.isEmpty { sectionTitle(language.text(.iosRecentSearches)) }
       ForEach(queries, id: \.self) { term in
         Button {
           query = term
@@ -265,8 +341,8 @@ struct LiveSearch: View {
         }.buttonStyle(.plain)
         Divider().padding(.leading, 26).accessibilityHidden(true)
       }
-    } else {
-      searchState("Search words, tags, or transcripts", symbol: "text.magnifyingglass")
+    } else if tags.isEmpty {
+      searchState(language.text(.iosSearchEmptyHint), symbol: "text.magnifyingglass")
     }
   }
 
@@ -281,28 +357,34 @@ struct LiveSearch: View {
 
   @ViewBuilder private var searchResults: some View {
     let matches = currentMatches
+    let provisional = (remoteIssue || waitingForRemote) && pages.records.isEmpty
+    let incomplete = waitingForRemote || remoteIssue || pages.cursor != nil
+    let count = language.text(matches.count == 1 ? .iosResultOne : .iosResultMany)
+      .replacingOccurrences(of: "{count}", with: matches.count.formatted())
+    let title = provisional ? language.text(.iosSearchOnDevice) : (incomplete ? language.text(.iosSearchMatches) : count)
     if !matches.isEmpty {
       HStack {
-        sectionTitle((remoteIssue || waitingForRemote) && pages.records.isEmpty ? "On this iPhone" : "Matches")
+        sectionTitle(title)
         Spacer()
-        if waitingForRemote { ProgressView().controlSize(.small).accessibilityLabel("Searching more notes") }
+        if waitingForRemote { ProgressView().controlSize(.small).accessibilityLabel(language.text(.iosSearchSearchingMore)) }
       }
       ForEach(matches) { record in hitRow(record, query: request.query) }
     }
     if remoteIssue {
-      WorkspaceRetryControl(title: matches.isEmpty || !pages.records.isEmpty ? "Retry search" : "Search all notes", symbol: "icloud.slash") {
+      WorkspaceRetryControl(title: language.text(matches.isEmpty || !pages.records.isEmpty ? .iosSearchRetry : .iosSearchAll), symbol: "icloud.slash") {
         if pages.cursor != nil { requestMore() } else { reloadRevision += 1 }
       }.accessibilityIdentifier("record-search-retry").padding(.vertical, 5)
     } else if waitingForRemote && matches.isEmpty {
       progress
     } else if !waitingForRemote, pages.cursor != nil {
-      WorkspaceRetryControl(title: matches.isEmpty ? "Search earlier notes" : "More matches", symbol: "arrow.down") {
+      WorkspaceRetryControl(title: matches.isEmpty ? language.text(.notesKeepSearching) : language.text(.iosSearchMore), symbol: "arrow.down") {
         requestMore()
       }.accessibilityIdentifier("record-search-more").padding(.vertical, 5)
     } else if matches.isEmpty {
-      searchState("No matching notes", symbol: "magnifyingglass")
+      searchState(language.text(.iosSearchNoMatches), symbol: "magnifyingglass",
+        detail: language.text(filter.isActive ? .iosSearchTryDifferent : .iosSearchTryShorter))
       if filter.isActive {
-        WorkspaceRetryControl(title: "Clear filters", symbol: "line.3.horizontal.decrease") { filter = .init() }
+        WorkspaceRetryControl(title: language.text(.iosSearchClearFilters), symbol: "line.3.horizontal.decrease") { filter = .init() }
           .frame(maxWidth: .infinity)
       }
     }
@@ -324,8 +406,11 @@ struct LiveSearch: View {
     let acknowledged = queuedDuringSearch.isEmpty ? [] : store.records.filter { queuedDuringSearch.contains($0.id) }
     let queued = RecordSearchHit.local(RecordMerge.apply(existing: queuedRecords, incoming: acknowledged),
       query: request.query, filter: filter, cutoff: filter.cutoff(in: searchCalendar), excluding: deleted)
-    return (queued.filter { !syncedIDs.contains($0.id) } + synced)
-      .filter(showsRecord)
+    let pending = queued.filter { !syncedIDs.contains($0.id) }
+    if filter.oldestFirst {
+      return ((fallback ? Array(synced.reversed()) : synced) + pending.reversed()).filter(showsRecord)
+    }
+    return (pending + synced).filter(showsRecord)
   }
 
   private func hitRow(_ record: ServiceRecord, query: String) -> some View {
@@ -346,26 +431,28 @@ struct LiveSearch: View {
       } label: {
         RecordSearchRow(hit: hit, query: query)
       }.buttonStyle(.plain)
-        .accessibilityHint(choosingSource ? "Selects this note" : "Opens this note")
+        .accessibilityHint(language.text(choosingSource ? .iosSearchSelectNote : .iosSearchOpenNote))
         .accessibilityIdentifier("record-search-hit-" + record.id)
       Divider().padding(.leading, 44).accessibilityHidden(true)
     }
   }
 
   private func sectionTitle(_ title: String) -> some View {
-    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(liveReadingAnnotation)
       .padding(.vertical, 12).accessibilityAddTraits(.isHeader)
   }
 
-  private func searchState(_ title: String, symbol: String) -> some View {
-    VStack(spacing: 10) {
-      Image(systemName: symbol).font(.title2).foregroundStyle(.tertiary).accessibilityHidden(true)
-      Text(title).font(.subheadline).multilineTextAlignment(.center).foregroundStyle(.secondary)
-    }.frame(maxWidth: .infinity).padding(.vertical, 40)
+  private func searchState(_ title: String, symbol: String, detail: String? = nil) -> some View {
+    VStack(spacing: 8) {
+      Image(systemName: symbol).font(.title2).foregroundStyle(liveGreen).accessibilityHidden(true)
+      Text(title).font(.subheadline.weight(.medium)).foregroundStyle(liveInk)
+      if let detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
+    }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 32).padding(.bottom, 8)
+      .accessibilityElement(children: .combine)
   }
 
   private var progress: some View {
-    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 32).accessibilityLabel("Searching notes")
+    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 32).accessibilityLabel(language.text(.chatToolSearchingNotes))
   }
 
   private func loadRecentlyOpened() async {
@@ -423,7 +510,8 @@ struct LiveSearch: View {
     for _ in 0..<3 {
       do {
         let previousCount = pages.records.count
-        let page = try await client.records(cursor: position, query: next.query, tag: next.filter.tag, includeReplies: false, timeout: 8)
+        let page = try await client.records(cursor: position, query: next.query, tag: next.filter.tag,
+          day: next.filter.day, oldestFirst: next.filter.oldestFirst, includeReplies: false, timeout: 8)
         guard current(next, id: id) else { return }
         try pages.append(page, filter: next.filter, cutoff: cutoff)
         guard pages.records.count == previousCount, let more = pages.cursor else { return }
@@ -439,6 +527,7 @@ struct LiveSearch: View {
 private struct NoteResearchConversation: View {
   let store: WorkspaceStore
   let epoch: UUID
+  @Environment(\.interfaceLanguage) private var language
   @State private var research: NoteResearchSession
   @State private var draft: String
   @State private var messages: [ServiceMessage] = []
@@ -449,12 +538,21 @@ private struct NoteResearchConversation: View {
   @State private var sendIssue: String?
   @State private var readIssue: String?
   @State private var updateRevision = 0
+  @State private var submitOnEntry: Bool
+  let scope: NoteResearchScope
+  let initialQuery: String
 
-  init(store: WorkspaceStore, epoch: UUID, keyword: String, restored: NoteResearchSession?) {
+  init(store: WorkspaceStore, epoch: UUID, scope: NoteResearchScope, restored: NoteResearchSession?) {
     self.store = store
     self.epoch = epoch
-    self._research = State(initialValue: restored ?? NoteResearchSession(id: UUID(), keyword: keyword))
-    self._draft = State(initialValue: restored?.pending?.text ?? (restored == nil ? keyword : ""))
+    self.scope = scope
+    let capabilities = store.config?.capabilities
+    let query = scope.researchText(verbatim: capabilities?.scopedNoteResearchSessions == true &&
+      capabilities?.verbatimNoteResearch == true)
+    self.initialQuery = query
+    self._research = State(initialValue: restored ?? NoteResearchSession(id: UUID(), keyword: scope.q, scope: scope))
+    self._draft = State(initialValue: restored?.pending?.text ?? (restored == nil ? query : ""))
+    self._submitOnEntry = State(initialValue: restored == nil)
   }
 
   private var ownsResearch: Bool { store.connectionOwnerEpoch == epoch }
@@ -462,9 +560,14 @@ private struct NoteResearchConversation: View {
     guard let id = research.runID else { return false }
     return run?.id != id || ["pending", "running", "awaiting_approval", "waiting_for_agent"].contains(run?.status ?? "")
   }
-  private var canSend: Bool {
+  private func canSubmit(_ text: String) -> Bool {
     ownsResearch && !sending && !awaitingReply && store.aiProcessingAllowed && store.separateNoteResearchAvailable
-      && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+  private var canSend: Bool { canSubmit(draft) }
+  private func hasLaterUserMessage(after message: ServiceMessage) -> Bool {
+    guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return false }
+    return messages[(index + 1)...].contains { $0.role == "user" }
   }
 
   var body: some View {
@@ -472,56 +575,70 @@ private struct NoteResearchConversation: View {
       if ownsResearch {
         Form {
           ForEach(messages) { message in
-            Section(message.role == "user" ? "You" : "Tormie") {
+            Section(message.role == "user" ? language.text(.iosResearchYou) : "Tormie") {
               if message.role == "user" {
                 Text(message.text).textSelection(.enabled)
               } else {
                 AssistantMarkdown(text: message.text, sources: message.inlineCitationSources, onSource: { source = $0 })
-                ForEach(message.replySourceList) { reference in
+                if message.answerView != nil {
+                  AnswerView(message: message, onSource: { source = $0 }, draft: $draft,
+                    onReply: { await submit($0) }, settled: hasLaterUserMessage(after: message)).id(message.id)
+                }
+                ForEach(message.replySourceList.filter { !message.answerViewHandles.contains($0.citationKey) }) { reference in
                   Button { source = reference } label: {
                     ReferencePreviewContent(store: store, reference: reference)
                   }.buttonStyle(.plain)
-                    .accessibilityLabel("Open source, version \(reference.version)")
+                    .accessibilityLabel(language.text(.iosResearchOpenSource).replacingOccurrences(of: "{version}", with: "\(reference.version)"))
                 }
               }
             }
           }
           if awaitingReply {
             Section {
-              if updating { ProgressView("Researching notes…") }
-              else { Button("Check for reply") { updateRevision += 1 } }
+              if updating { ProgressView(language.text(.iosResearchProgress)) }
+              else { Button(language.text(.iosResearchCheck)) { updateRevision += 1 } }
             }
           }
           if let run, run.status == "failed" || run.status == "cancelled" {
-            Section { Text(run.error?.message ?? "This research run ended without a reply.").foregroundStyle(.secondary) }
+            Section { Text(run.error?.message ?? language.text(.iosResearchNoReply)).foregroundStyle(.secondary) }
+          }
+          if run?.status == "complete", let coverage = run?.analysisCoverage {
+            Section {
+              Text(language.text(.iosResearchReviewed)
+                .replacingOccurrences(of: "{inspected}", with: "\(coverage.inspectedRecords)")
+                .replacingOccurrences(of: "{matched}", with: "\(coverage.matchedRecords)"))
+              if let supplied = coverage.suppliedRecords {
+                Text(language.text(.iosResearchIncluded).replacingOccurrences(of: "{count}", with: "\(supplied)"))
+              }
+            }.font(.footnote).foregroundStyle(.secondary)
           }
           Section {
-            TextField(messages.isEmpty ? "Ask about your notes" : "Ask a follow-up", text: $draft, axis: .vertical)
+            TextField(messages.isEmpty ? language.text(.iosResearchAsk) : language.text(.iosResearchFollowUp), text: $draft, axis: .vertical)
               .lineLimit(3...8)
               .disabled(sending || research.pending != nil)
               .accessibilityIdentifier("record-search-ai-question")
           } footer: {
-            Text("Questions and replies stay in this research conversation.")
+            Text(language.text(.iosResearchStays))
           }
           if !store.aiProcessingAllowed {
             Section {
-              NavigationLink("Review AI processing") {
+              NavigationLink(language.text(.iosCaptureReviewProcessing)) {
                 PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false)
               }.accessibilityIdentifier("record-search-ai-privacy")
             }
           }
-          if let sendIssue { Section { Text(sendIssue).foregroundStyle(.secondary) } }
+          if let sendIssue { Section { Text(language.workspaceMessageText(sendIssue)).foregroundStyle(.secondary) } }
           if let readIssue {
             Section {
-              Text(readIssue).foregroundStyle(.secondary)
-              if !awaitingReply { Button("Refresh conversation") { updateRevision += 1 } }
+              Text(language.workspaceMessageText(readIssue)).foregroundStyle(.secondary)
+              if !awaitingReply { Button(language.text(.iosResearchRefresh)) { updateRevision += 1 } }
             }
           }
           if research.conversationID != nil, research.pending == nil, !awaitingReply {
             Section {
-              Button("Start a new research session") {
-                research = NoteResearchSession(id: UUID(), keyword: research.keyword)
-                draft = research.keyword
+              Button(language.text(.iosResearchNew)) {
+                research = NoteResearchSession(id: UUID(), keyword: scope.q, scope: scope)
+                draft = initialQuery
                 messages = []
                 run = nil
                 readIssue = nil
@@ -536,37 +653,45 @@ private struct NoteResearchConversation: View {
         }
       }
     }
-    .navigationTitle("Notes research")
+    .navigationTitle(language.text(.notesInquiry))
     .navigationBarTitleDisplayMode(.inline)
     .toolbar(.visible, for: .navigationBar)
     .navigationBarBackButtonHidden(sending)
     .interactiveDismissDisabled(sending)
     .toolbar {
       ToolbarItem(placement: .confirmationAction) {
-        Button(research.pending == nil ? "Send" : "Retry send") { Task { await submit() } }
+        Button(research.pending == nil ? language.text(.chatSend) : language.text(.iosResearchRetrySend)) { Task { await submit() } }
           .disabled(!canSend).accessibilityIdentifier("record-search-ai-send")
       }
+    }
+    .task {
+      guard submitOnEntry else { return }
+      submitOnEntry = false
+      await submit()
     }
     .task(id: updateRevision) { await readConversation() }
   }
 
-  private func submit() async {
-    guard canSend else { return }
+  @discardableResult private func submit(_ chosen: String? = nil) async -> Bool {
+    let text = chosen ?? draft
+    guard canSubmit(text) else { return false }
     sending = true
     sendIssue = nil
     defer { sending = false }
     do {
-      research = try await store.submitNoteResearch(research, text: draft, epoch: epoch)
-      draft = ""
+      research = try await store.submitNoteResearch(research, text: text, epoch: epoch)
+      if chosen == nil { draft = "" }
       updateRevision += 1
+      return true
     } catch is CancellationError {
-      return
+      return false
     } catch {
-      guard ownsResearch else { return }
-      if let saved = store.restoredNoteResearch(keyword: research.keyword, epoch: epoch), saved.id == research.id {
+      guard ownsResearch else { return false }
+      if let saved = store.restoredNoteResearch(scope: scope, epoch: epoch), saved.id == research.id {
         research = saved
       }
       sendIssue = error.localizedDescription
+      return false
     }
   }
 
@@ -610,56 +735,64 @@ private struct NoteResearchConversation: View {
 private struct NoteSearchQuestion: View {
   let store: WorkspaceStore
   let epoch: UUID
+  @Environment(\.interfaceLanguage) private var language
   @State var question: String
   let onSent: () -> Void
   @State private var sending = false
   @State private var errorMessage: String?
+  @State private var submitOnEntry = true
 
   private var isBlank: Bool { question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
   var body: some View {
     Form {
       Section {
-        TextField("Ask about your notes", text: $question, axis: .vertical)
+        TextField(language.text(.iosResearchAsk), text: $question, axis: .vertical)
           .lineLimit(3...8)
           .accessibilityIdentifier("record-search-ai-question")
       } footer: {
-        Text("Tormie searches your notes for relevant sources and replies in Chat.")
+        Text(language.text(.iosResearchAskHint))
       }
       if !store.aiProcessingAllowed {
         Section {
-          NavigationLink("Review AI processing") {
+          NavigationLink(language.text(.iosCaptureReviewProcessing)) {
             PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false)
           }.accessibilityIdentifier("record-search-ai-privacy")
         }
       }
       if let errorMessage {
-        Section { Text(errorMessage).foregroundStyle(.secondary) }
+        Section { Text(language.workspaceMessageText(errorMessage)).foregroundStyle(.secondary) }
       }
     }
-    .navigationTitle("Ask Tormie")
+    .navigationTitle(language.text(.notesAsk))
     .navigationBarTitleDisplayMode(.inline)
     .toolbar(.visible, for: .navigationBar)
     .navigationBarBackButtonHidden(sending)
     .interactiveDismissDisabled(sending)
     .toolbar {
       ToolbarItem(placement: .confirmationAction) {
-        Button("Send") {
-          sending = true
-          errorMessage = nil
-          Task {
-            do {
-              try await store.queueNoteSearchQuestion(question, epoch: epoch)
-              onSent()
-            } catch {
-              errorMessage = error.localizedDescription
-              sending = false
-            }
-          }
-        }
-        .disabled(sending || isBlank || !store.aiProcessingAllowed || !store.noteResearchAvailable)
-        .accessibilityIdentifier("record-search-ai-send")
+        Button(language.text(.chatSend)) { Task { await sendQuestion() } }
+          .disabled(sending || isBlank || !store.aiProcessingAllowed || !store.noteResearchAvailable)
+          .accessibilityIdentifier("record-search-ai-send")
       }
+    }
+    .task {
+      guard submitOnEntry else { return }
+      submitOnEntry = false
+      await sendQuestion()
+    }
+  }
+
+  private func sendQuestion() async {
+    guard !sending, !isBlank, store.aiProcessingAllowed, store.noteResearchAvailable else { return }
+    sending = true
+    errorMessage = nil
+    do {
+      try await store.queueNoteSearchQuestion(question, epoch: epoch)
+      onSent()
+    } catch {
+      errorMessage = error.localizedDescription
+      sending = false
     }
   }
 }
@@ -667,34 +800,55 @@ private struct NoteSearchQuestion: View {
 private struct RecordSearchRow: View {
   let hit: RecordSearchHit
   let query: String
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.timeZone) private var timeZone
+  @Environment(\.calendar) private var calendar
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
       Image(systemName: RecordSearchFilter.kind(of: hit.record).symbol)
         .font(.body.weight(.medium)).foregroundStyle(liveGreen)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(width: 32, height: 34)
         .background(liveGreen.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 4) {
-        Text(highlight(hit.title)).font(.body.weight(.medium)).foregroundStyle(.primary)
+        Text(highlight(displayTitle(hit.title))).font(.body.weight(.medium)).foregroundStyle(.primary)
           .lineLimit(2)
         if let excerpt = hit.excerpt {
-          Text(highlight(excerpt)).font(.subheadline).foregroundStyle(.secondary)
+          Text(highlight(ChatMarkdown.previewText(excerpt))).font(.subheadline).foregroundStyle(.secondary)
             .lineLimit(2)
         }
-        Text(metadata).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        Text(metadata).font(.caption).foregroundStyle(.secondary)
+          .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
       }.frame(maxWidth: .infinity, alignment: .leading)
       Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
         .foregroundStyle(.tertiary).padding(.top, 7).accessibilityHidden(true)
     }.padding(.vertical, 11).frame(minHeight: 54)
       .contentShape(Rectangle()).accessibilityElement(children: .combine)
-      .accessibilityValue(RecordSearchFilter.kind(of: hit.record) == .all
-        ? "Attachment" : RecordSearchFilter.kind(of: hit.record).rawValue)
+      .accessibilityValue({
+        let kind = RecordSearchFilter.kind(of: hit.record)
+        return kind == .all ? language.text(.calendarAttachment) : kind.title(language)
+      }())
+  }
+
+  private func displayTitle(_ raw: String) -> String {
+    switch raw {
+    case "Attachment": return language.text(.calendarAttachment)
+    case "Photo": return language.text(.notesTypePhoto)
+    case "Voice": return language.text(.notesTypeAudio)
+    case "Video": return language.text(.notesTypeVideo)
+    case "Text": return language.text(.notesTypeText)
+    default: return ChatMarkdown.previewText(raw)
+    }
   }
 
   private var metadata: String {
-    let date = RecordTimestamp.date(hit.record.capturedAt)?.formatted(date: .abbreviated, time: .omitted)
-    let status = hit.record.version == 0 ? "On this iPhone" : hit.context ?? hit.record.tags?.first
+    let date = RecordTimestamp.date(hit.record.capturedAt)?.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted,
+      locale: Locale(identifier: language.rawValue), calendar: calendar, timeZone: timeZone))
+    let status = hit.record.version == 0 ? language.text(.iosSearchOnDevice)
+      : (hit.context == "Transcript" ? language.text(.iosRecText) : hit.context ?? hit.record.tags?.first)
     return [status, date].compactMap { $0 }.joined(separator: " · ")
   }
 
@@ -705,14 +859,98 @@ private struct RecordSearchRow: View {
       let match = text.range(of: query, options: .caseInsensitive, range: start..<text.endIndex) {
       guard let range = Range(match, in: attributed) else { break }
       attributed[range].backgroundColor = liveGreen.opacity(0.16)
-      attributed[range].font = .body.weight(.semibold)
+      // Inherit the title or excerpt font so a match cannot reflow the line.
+      attributed[range].foregroundColor = liveInk
       start = match.upperBound
     }
     return attributed
   }
 }
 
+// The search bar stays pinned. Wrap whole buttons so removal never requires
+// scrolling sideways or opening the filter sheet again.
+struct FilterRows: Layout {
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    arrange(width: proposal.width, subviews: subviews).size
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    for (view, frame) in zip(subviews, arrange(width: bounds.width, subviews: subviews).frames) {
+      view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+        anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+    }
+  }
+
+  private func arrange(width: CGFloat?, subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+    let limit = width ?? .infinity
+    var frames: [CGRect] = []
+    var x: CGFloat = 0, y: CGFloat = 0, bottom: CGFloat = 0, right: CGFloat = 0
+    for view in subviews {
+      let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+      if x > 0 && x + size.width > limit { x = 0; y = bottom }
+      let frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
+      frames.append(frame)
+      bottom = max(bottom, frame.maxY)
+      right = max(right, frame.maxX)
+      x = frame.maxX + 6
+    }
+    return (CGSize(width: width ?? right, height: bottom), frames)
+  }
+}
+
+struct RecordSearchFilterBar: View {
+  @Environment(\.interfaceLanguage) private var language
+  @Binding var filter: RecordSearchFilter
+
+  var body: some View {
+    FilterRows {
+      ForEach(filter.conditions, id: \.self) { condition in
+        let item = details(condition)
+        NoteFilterButton(title: item.title, symbol: item.symbol, actionLabel: item.action) {
+          filter.clear(condition)
+        }
+        .accessibilityIdentifier("record-search-clear-" + condition.rawValue)
+      }
+    }
+  }
+
+  private func details(_ condition: RecordSearchFilter.Condition) -> (title: String, symbol: String, action: String) {
+    switch condition {
+    case .tag: (String((filter.tag ?? "").dropFirst()), "number", language.text(.iosFilterRemoveTag))
+    case .day: (filter.day?.start.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted,
+      locale: Locale(identifier: language.rawValue))) ?? "", "calendar", language.text(.iosFilterClearDate))
+    case .age: (filter.age.title(language), "calendar", language.text(.notesClearDate))
+    case .kind: (filter.kind.title(language), filter.kind.symbol, language.text(.notesClearType))
+    }
+  }
+}
+
+struct NoteFilterButton: View {
+  let title: String
+  let symbol: String
+  let actionLabel: String
+  let remove: () -> Void
+
+  var body: some View {
+    Button(action: remove) {
+      HStack(spacing: 6) {
+        Image(systemName: symbol).imageScale(.small)
+        Text(verbatim: title).lineLimit(1).truncationMode(.middle)
+        Image(systemName: "xmark").font(.caption2.weight(.semibold)).opacity(0.8)
+      }
+      .font(.subheadline.weight(.medium)).foregroundStyle(liveGreen)
+      .padding(.horizontal, 10).padding(.vertical, 7)
+      .background(liveGreen.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+      .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(liveGreen.opacity(0.14)))
+      .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(Text(verbatim: actionLabel + " " + title))
+  }
+}
+
 private struct RecordSearchFilters: View {
+  @Environment(\.interfaceLanguage) private var language
   @Binding var filter: RecordSearchFilter
   let currentTag: String?
   @Environment(\.dismiss) private var dismiss
@@ -726,31 +964,44 @@ private struct RecordSearchFilters: View {
     NavigationStack {
       Form {
         Section {
-          Picker("Type", selection: $draft.kind) {
+          Picker(language.text(.iosFilterType), selection: $draft.kind) {
             ForEach(RecordSearchFilter.Kind.allCases) { kind in
-              Label(kind.rawValue, systemImage: kind.symbol).tag(kind)
+              Label(kind.title(language), systemImage: kind.symbol).tag(kind)
             }
           }
-          Picker("Captured", selection: $draft.age) {
-            ForEach(RecordSearchFilter.Age.allCases) { age in Text(age.rawValue).tag(age) }
+          if let day = draft.day {
+            Button { draft.day = nil } label: {
+              HStack {
+                Text(day.start.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted,
+                  locale: Locale(identifier: language.rawValue))))
+                Spacer()
+                Image(systemName: "xmark.circle.fill")
+              }
+            }
+          } else {
+            Picker(language.text(.iosFilterCaptured), selection: $draft.age) {
+              ForEach(RecordSearchFilter.Age.allCases) { age in Text(age.title(language)).tag(age) }
+            }
           }
         }
         Section {
-          TextField("Any tag", text: $tagInput, prompt: Text("Any tag"))
+          TextField(language.text(.iosFilterAnyTag), text: $tagInput, prompt: Text(language.text(.iosFilterAnyTag)))
             .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .accessibilityLabel(language.text(.iosFilterTag))
             .accessibilityIdentifier("record-search-filter-tag")
           if let currentTag, !RecordTags.same(currentTag, cleanedTag) {
             Button(currentTag, systemImage: "number") { tagInput = currentTag }
           }
-        } header: { Text("Tag") }
-        if draft.kind != .all || draft.age != .all || !cleanedTag.isEmpty {
-          Button("Reset filters") { draft = .init(); tagInput = "" }
+        } header: { Text(language.text(.iosFilterTag)) }
+        if draft.kind != .all || draft.day != nil || draft.age != .all || !cleanedTag.isEmpty {
+          Button(language.text(.iosFilterReset)) { draft = .init(); tagInput = "" }
         }
-      }.navigationTitle("Filter notes").navigationBarTitleDisplayMode(.inline)
+      }.scrollContentBackground(.hidden).background(notesCanvas)
+        .navigationTitle(language.text(.notesFilter)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+          ToolbarItem(placement: .cancellationAction) { Button(language.text(.prefsCancel)) { dismiss() } }
           ToolbarItem(placement: .confirmationAction) {
-            Button("Apply") {
+            Button(language.text(.notesApply)) {
               draft.tag = tag
               filter = draft
               dismiss()
@@ -762,11 +1013,16 @@ private struct RecordSearchFilters: View {
   }
 }
 
-private struct RecordSearchReader: View {
+struct RecordSearchReader: View {
   let store: WorkspaceStore
   let epoch: UUID?
   let snapshot: ServiceRecord
   let onReference: (ServiceRecord) -> Void
+  var onManagePlaces: (() -> Void)? = nil
+  var onTag: ((String) -> Void)? = nil
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.timeZone) private var timeZone
+  @Environment(\.calendar) private var calendar
 
   private var pending: QueuedCapture? {
     store.searchPendingCaptures.first { $0.id.uuidString.lowercased() == snapshot.id }
@@ -783,18 +1039,20 @@ private struct RecordSearchReader: View {
       if let record = current {
         VStack(alignment: .leading, spacing: 17) {
           if let date = RecordTimestamp.date(record.capturedAt) {
-            Text(date.formatted(date: .long, time: .shortened)).font(.subheadline).foregroundStyle(.secondary)
+            Text(date.formatted(Date.FormatStyle(date: .long, time: .shortened,
+              locale: Locale(identifier: language.rawValue), calendar: calendar, timeZone: timeZone))).font(.subheadline).foregroundStyle(.secondary)
           }
           if record.bodyIsDerivedTranscript {
-            Label("Transcript", systemImage: "waveform").font(.caption).foregroundStyle(.secondary)
+            Label(language.text(.iosRecText), systemImage: "waveform").font(.caption).foregroundStyle(.secondary)
           }
           if !record.text.isEmpty {
-            RecordTaggedText(text: record.text, catalog: record.tags ?? [])
-              .textSelection(.enabled)
+            // Selecting text here would swallow tag taps, so tags stay tappable
+            // and the toolbar carries Copy instead.
+            RecordTaggedText(text: record.text, catalog: record.tags ?? [], onTag: onTag)
           }
           if let words = record.attachedTranscriptText {
             VStack(alignment: .leading, spacing: 6) {
-              Label("Transcript", systemImage: "waveform").font(.caption).foregroundStyle(.secondary)
+              Label(language.text(.iosRecText), systemImage: "waveform").font(.caption).foregroundStyle(.secondary)
               Text(words).textSelection(.enabled)
             }
           }
@@ -810,15 +1068,28 @@ private struct RecordSearchReader: View {
         }.padding(22).frame(maxWidth: 680, alignment: .leading)
           .frame(maxWidth: .infinity, alignment: .center)
       } else {
-        Label("Note unavailable", systemImage: "doc")
+        Label(language.text(.iosSearchNoteUnavailable), systemImage: "doc")
           .font(.subheadline).foregroundStyle(.secondary).padding(32)
       }
-    }.navigationTitle("Note").navigationBarTitleDisplayMode(.inline)
+    }.navigationTitle(language.text(.iosPlacesNoteTitle)).navigationBarTitleDisplayMode(.inline)
       .toolbar(.visible, for: .navigationBar)
       .toolbar {
+        if let onManagePlaces, (current?.version ?? 0) > 0 {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button(language.text(.iosPlacesManage), systemImage: "mappin.and.ellipse", action: onManagePlaces)
+              .labelStyle(.iconOnly).accessibilityIdentifier("place-note-manage-places")
+          }
+        }
+        if let record = current, !record.text.isEmpty {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button { UIPasteboard.general.string = record.text } label: { Label(language.text(.iosSearchCopyNote), systemImage: "doc.on.doc") }
+              .labelStyle(.iconOnly)
+              .accessibilityIdentifier("record-search-copy")
+          }
+        }
         if let record = current, record.version > 0 {
           ToolbarItem(placement: .topBarTrailing) {
-            Button { onReference(record) } label: { Label("Reference in conversation", systemImage: "quote.bubble") }
+            Button { onReference(record) } label: { Label(language.text(.iosSearchReferenceNote), systemImage: "quote.bubble") }
               .labelStyle(.iconOnly)
               .accessibilityIdentifier("record-search-reference")
           }

@@ -2,12 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
-import { citationHref, citationKey, citationFromHref, normalizeCitation } from '../../apps/web/card-citations.mjs';
+import { citationHref, citationKey, citationFromHref, normalizeCitation, pendingCitationText } from '../../apps/web/card-citations.mjs';
 import { markdown } from '../../apps/web/workspace-markdown.mjs';
 import { collectMessageCitationSources } from '../../apps/web/insight-sources.mjs';
 
 const ref = { record_id: '11111111-1111-4111-8111-111111111111', version: 2, coordinate: 'derived_transcript', source_hash: 'synthetic-hash' };
 const href = citationHref(ref);
+test('streaming Notes references keep the label until the full link can be verified',()=>{
+  const earlier='[已查证]('+href+')，';
+  for(let i=0;i<=href.length;i++)
+    assert.equal(pendingCitationText(earlier+'[市集手记]('+href.slice(0,i)),earlier+'市集手记');
+  for(const text of [earlier,'[other](https://example.org','[date](#part','普通文字','[a] [b]('+href+')'])
+    assert.equal(pendingCitationText(text),text);
+  assert.equal(pendingCitationText(earlier+'[外部](https://example.org)'),earlier+'[外部](https://example.org)');
+});
 test('citations bind only trusted exact versions and layers, including their source hash', () => {
   assert.equal(citationFromHref(href, []), null);
   assert.equal(citationFromHref(href, [{ ...ref, version: 3 }]), null);
@@ -69,6 +77,17 @@ async function fixture(t, engine) {
   await page.goto('http://citation.test/'); await page.waitForFunction(() => window.ready);
   return { page, errors };
 }
+test('chromium: source counts follow the document interface language', async t => {
+  const { page, errors } = await fixture(t, chromium);
+  await page.evaluate(() => {
+    document.documentElement.lang = 'ja';
+    const trigger = window.controller.sourceTrigger(Array(6).fill(window.sources[0]));
+    document.body.append(trigger);
+  });
+  assert.equal(await page.locator('.source-preview-trigger').textContent(), '6 件の出典');
+  assert.deepEqual(errors, []);
+});
+
 for (const engine of [chromium, webkit]) {
   test(`${engine.name()}: many citations load only on hover, retain safe exact text, and open on click`, async t => {
     const { page, errors } = await fixture(t, engine);

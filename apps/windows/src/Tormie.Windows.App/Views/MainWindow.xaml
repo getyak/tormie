@@ -23,7 +23,7 @@
         x:Name="Nav"
         Grid.Row="1"
         AutomationProperties.AutomationId="Tormie.Nav"
-        AutomationProperties.Name="Workspace navigation"
+        AutomationProperties.Name="{x:Bind Copy.WindowsNavigation}"
         IsBackButtonVisible="Collapsed"
         IsSettingsVisible="False"
         IsPaneOpen="True"
@@ -38,31 +38,40 @@
       <NavigationView.MenuItems>
         <NavigationViewItem
             x:Name="NotesItem"
-            Content="Notes"
+            Content="{x:Bind Copy.NavNotes}"
             Tag="notes"
             AutomationProperties.AutomationId="Tormie.Nav.Notes"
-            AutomationProperties.Name="Notes">
+            AutomationProperties.Name="{x:Bind Copy.NavNotes}">
           <NavigationViewItem.Icon>
             <FontIcon Glyph="&#xE8A5;" FontFamily="Segoe MDL2 Assets" />
           </NavigationViewItem.Icon>
         </NavigationViewItem>
         <NavigationViewItem
+            Content="{x:Bind Copy.NavPlaces}"
+            Tag="places"
+            Visibility="{Binding PlacesVisibility}"
+            AutomationProperties.AutomationId="Tormie.Nav.Places">
+          <NavigationViewItem.Icon>
+            <FontIcon Glyph="&#xE81D;" FontFamily="Segoe MDL2 Assets" />
+          </NavigationViewItem.Icon>
+        </NavigationViewItem>
+        <NavigationViewItem
             x:Name="ChatItem"
-            Content="Chat"
+            Content="{x:Bind Copy.NavConversation}"
             Tag="chat"
             AutomationProperties.AutomationId="Tormie.Nav.Chat"
-            AutomationProperties.Name="Chat">
+            AutomationProperties.Name="{x:Bind Copy.NavConversation}">
           <NavigationViewItem.Icon>
             <FontIcon Glyph="&#xE8BD;" FontFamily="Segoe MDL2 Assets" />
           </NavigationViewItem.Icon>
         </NavigationViewItem>
         <NavigationViewItem
             x:Name="SpacesItem"
-            Content="Spaces"
+            Content="{x:Bind Copy.NavSpaces}"
             Tag="spaces"
             Visibility="{Binding SpacesVisibility}"
             AutomationProperties.AutomationId="Tormie.Nav.Spaces"
-            AutomationProperties.Name="Spaces">
+            AutomationProperties.Name="{x:Bind Copy.NavSpaces}">
           <NavigationViewItem.Icon>
             <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe MDL2 Assets" />
           </NavigationViewItem.Icon>
@@ -72,10 +81,10 @@
       <NavigationView.FooterMenuItems>
         <NavigationViewItem
             x:Name="SettingsItem"
-            Content="Settings"
+            Content="{x:Bind Copy.NavSettings}"
             Tag="settings"
             AutomationProperties.AutomationId="Tormie.Nav.Settings"
-            AutomationProperties.Name="Settings">
+            AutomationProperties.Name="{x:Bind Copy.NavSettings}">
           <NavigationViewItem.Icon>
             <FontIcon Glyph="&#xE713;" FontFamily="Segoe MDL2 Assets" />
           </NavigationViewItem.Icon>
@@ -138,11 +147,11 @@
 
         <Button
             Grid.Column="3"
-            Content="Sync"
+            Content="{x:Bind Copy.WindowsSync}"
             Style="{StaticResource TormieQuietButton}"
             Command="{Binding SyncCommand}"
             AutomationProperties.AutomationId="Tormie.Status.Sync"
-            AutomationProperties.Name="Sync now" />
+            AutomationProperties.Name="{x:Bind Copy.WindowsSyncNow}" />
       </Grid>
     </Border>
   </Grid>

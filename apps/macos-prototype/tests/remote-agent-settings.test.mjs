@@ -9,7 +9,7 @@ import {LocalStore} from '../local-store.mjs';
 
 function fixture(t){
  const directory=mkdtempSync(join(tmpdir(),'tormie-mac-settings-'));t.after(()=>rmSync(directory,{force:true,recursive:true}));
- let store=new LocalStore(directory,{seed:false,owner:{id:randomUUID(),email:'settings@synthetic.invalid',origin:'https://synthetic.invalid'}});
+ let store=new LocalStore(directory,{owner:{id:randomUUID(),email:'settings@synthetic.invalid',origin:'https://synthetic.invalid'}});
  const hostID=randomUUID(),installation=randomUUID(),id=randomUUID();store.data.agentHostID=hostID;store.data.agentInstallationID=installation;
  store.data.agents=[{id,name:'Codex',kind:'codex',revision:4,enabled:true,instructions:'Old instructions',workspace:'/Users/synthetic/private',provider:'synthetic',model:'small',skillPaths:['/Users/synthetic/skill.md'],capabilities:{private:'preserved'}}];store.save();
  const command={id:randomUUID(),host_id:hostID,installation_id:installation,local_agent_id:id,expected_version:4,lease_id:randomUUID(),changes:{name:'New Codex',instructions:'New instructions'}};
@@ -23,7 +23,7 @@ function fixture(t){
  }};
  const options={account,getStore:()=>store,getHost:()=>({connected:false}),getHarnesses:()=>[{kind:'codex',connected:true}],admit(){throw Error('Settings cannot invoke an Agent');},admitChat(){throw Error('Settings cannot invoke an Agent');},cancel:async()=>{}};
  const host=new AgentHost(options);t.after(()=>host.close());
- return {host,options,account,calls,command,store:()=>store,lost:()=>lostAck=true,restore:()=>lostAck=false,reload(){store=new LocalStore(directory,{seed:false});account.store=store;return store;}};
+ return {host,options,account,calls,command,store:()=>store,lost:()=>lostAck=true,restore:()=>lostAck=false,reload(){store=new LocalStore(directory);account.store=store;return store;}};
 }
 test('metadata exposes bounded settings without local paths, capabilities or environment values',t=>{
  const f=fixture(t);f.store().data.agents[0].instructions='Read /Users/synthetic/private /etc/synthetic /opt/synthetic\nexport PRIVATE_KEY=synthetic-secret\napi_key=synthetic-lowercase-secret';

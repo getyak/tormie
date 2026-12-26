@@ -96,10 +96,14 @@ test('native interaction fixture is ready for an explicitly authorized synthetic
  assert.deepEqual(restoredSetup.setup,originalSetup.setup);
 
  const shortNote=config.fixtures.find(fixture=>fixture.index===2);
- const research=await request('/messages',{conversation_id:shared.id,text:'SYNTHETIC GET-366 SHORT',request_ai:true,note_research:true});
+ const keyword='SYNTHETIC GET-366 SHORT';
+ const topic=(await request('/conversations',{kind:'topic',agent_id:'tormie',title:'Notes research'})).conversation;
+ const research=await request('/messages',{conversation_id:topic.id,text:'What do my notes say about “'+keyword+'”?',
+  request_ai:true,note_research:true,note_research_session:true,note_research_scope:{q:keyword,match:'literal',sort:'newest'}});
  const answer=await waitForReply(research);
  assert.match(answer.partial_text,/^Synthetic reply about the short note\./);
  assert.equal(answer.grounding.state,'verified_sources');
- const savedResearch=(await request('/messages?conversation_id='+shared.id)).messages.find(message=>message.id===answer.message_id);
+ assert.equal(answer.analysis_coverage.matched_records,1);
+ const savedResearch=(await request('/messages?conversation_id='+topic.id)).messages.find(message=>message.id===answer.message_id);
  assert.ok(savedResearch.sources.some(ref=>ref.record_id===shortNote.id && ref.version===1));
 });

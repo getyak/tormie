@@ -6,7 +6,7 @@ test('Agent shortcuts open local conversations directly and preserve separate dr
  await page.route('**/api/agents/*/chat',route=>{const id=new URL(route.request().url()).pathname.split('/')[3];calls.push(id);let thread=state.threads.find(x=>x.direct&&x.agentId===id);if(!thread){thread={id:'direct-'+id,direct:true,recordId:null,recordVersion:null,agentId:id,agentRevision:1,messages:[]};state.threads.push(thread);}return route.fulfill({json:{threadId:thread.id,state}});});
  await page.locator('#sidebar-agent-one').click();await page.getByRole('textbox',{name:'Reply to Pi',exact:true}).waitFor();assert.equal(await page.locator('.agent-chat').count(),1);assert.equal(state.runs.length,2);
  await page.locator('#reply').fill('An unsent thought for Pi');
- await page.locator('#sidebar-agent-two').click();await page.getByRole('textbox',{name:'Reply to Review companion',exact:true}).waitFor();assert.equal(await page.locator('#reply').inputValue(),'');await page.locator('#reply').fill('A different draft');
+ await page.getByRole('combobox',{name:'Choose responder',exact:true}).selectOption('two');await page.getByRole('textbox',{name:'Reply to Review companion',exact:true}).waitFor();assert.equal(await page.locator('#reply').inputValue(),'');await page.locator('#reply').fill('A different draft');
  await page.locator('#sidebar-agent-one').click();await page.getByRole('textbox',{name:'Reply to Pi',exact:true}).waitFor();assert.equal(await page.locator('#reply').inputValue(),'An unsent thought for Pi');assert.equal(state.runs.length,2);assert.deepEqual(errors,[]);assert.deepEqual(calls,['one','two','one']);
  let sent=0;await page.route('**/api/threads/direct-one/messages',route=>{sent++;assert.equal(route.request().postDataJSON().text,'An unsent thought for Pi');return route.fulfill({json:{threadId:'direct-one',state}});});
  await page.locator('#reply').press('Meta+Enter');await page.waitForTimeout(100);assert.equal(sent,1,JSON.stringify({errors,toast:await page.locator('#toast').innerText(),disabled:await page.locator('[data-action=send-reply]').isDisabled()}));assert.equal(await page.locator('#reply').inputValue(),'');assert.equal(sent,1);
@@ -45,6 +45,9 @@ test('new Pi setup keeps the advertised default instead of silently overriding a
  await page.getByRole('button',{name:'Continue with Pi',exact:true}).click();
  await page.getByRole('heading',{name:'Set up Pi',exact:true}).waitFor();
  assert.equal(await page.locator('#model-select').inputValue(),'');
+ assert.equal(await page.locator('input[name="tool"]:checked, #quiet-planning').count(),0);
+ assert.equal(await page.locator('#instructions').inputValue(),'');
+ assert.doesNotMatch(await page.locator('.setup').innerText(),/test record|Reading workspace|Quiet planning/);
  assert.match(await page.locator('#model-select option:checked').textContent(),/Use Tormie default · Chosen model/);
  await page.locator('details.environment summary').click();
  await page.locator('#model-select').selectOption('working/flash');
@@ -77,7 +80,7 @@ for(const engine of [chromium,webkit])test(engine.name()+': an active local repl
  await page.route('**/api/threads/direct-one/messages',route=>{sent++;assert.equal(route.request().postDataJSON().text,'Please also show the latest note.');return route.fulfill({json:{threadId:thread.id,state}});});
  await input.press('Enter');await page.waitForFunction(()=>!document.querySelector('#reply').value);assert.equal(sent,1);
  assert.equal(await input.isEnabled(),true);await input.fill('A draft while waiting.');
- assert.equal(await page.locator('.message.assistant').count(),1);assert.equal(await page.locator('.reply-state').innerText(),'Working');
+ assert.equal(await page.locator('.message.assistant').count(),1);assert.equal(await page.locator('.reply-state').innerText(),'Thinking…');
  assert.doesNotMatch(await page.locator('.conversation').innerText(),/has this record|reply will appear|Completed|on My Mac/);
  assert.equal(await page.locator('.message-details[open]').count(),0);
  await page.locator('.message-details > summary').click();assert.equal(await page.locator('.message-details[open]').count(),1);await page.locator('.message-details > summary').click();

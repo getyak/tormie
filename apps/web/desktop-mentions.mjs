@@ -1,7 +1,9 @@
 import {agentPortrait} from './agent-identity.mjs';
+import {activeTranslator} from './interface-language.mjs';
+const tr=(key,args={})=>activeTranslator()(key,args);
 // Authored routing metadata is authority. Looking for @ in existing text never
 // creates a recipient. This pure module is shared by editor and admission code.
-const fail = message => { throw Object.assign(new Error(message), {status:400}); };
+const fail = key => { throw Object.assign(new Error(tr(key)), {status:400}); };
 const empty = () => ({recipient_agent_ids:[],mentions:[],dispatch_mode:'none'});
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const word = char => !!char && /[\p{L}\p{N}_@.+-]/u.test(char);
@@ -39,21 +41,21 @@ function allowedRange(text,start,end) {
 }
 
 export function validateMentionEnvelope(text, input = {}, ownedAgents = []) {
-  if(typeof text!=='string' || !input || typeof input!=='object' || Array.isArray(input))fail('Invalid authored message.');
+  if(typeof text!=='string' || !input || typeof input!=='object' || Array.isArray(input))fail('mention.invalidMessage');
   const ids=input.recipient_agent_ids ?? [], mentions=input.mentions ?? [];
-  if(!Array.isArray(ids)||ids.length>16||!Array.isArray(mentions)||mentions.length>32)fail('Choose valid Agent recipients.');
+  if(!Array.isArray(ids)||ids.length>16||!Array.isArray(mentions)||mentions.length>32)fail('mention.invalidRecipients');
   const owned=new Set(ownedAgents instanceof Map?ownedAgents.keys():ownedAgents instanceof Set?ownedAgents:[...ownedAgents].map(item=>typeof item==='string'?item:item.id));
-  if(ids.some(id=>typeof id!=='string'||!owned.has(id))||new Set(ids).size!==ids.length)fail('An Agent recipient is unavailable in this workspace.');
+  if(ids.some(id=>typeof id!=='string'||!owned.has(id))||new Set(ids).size!==ids.length)fail('mention.recipientUnavailable');
   const mode=input.dispatch_mode ?? (ids.length===0?'none':ids.length===1?'single':null);
-  if((ids.length===0&&mode!=='none')||(ids.length===1&&mode!=='single')||(ids.length>1&&mode!=='separate'))fail('Choose Ask separately for multiple Agents.');
+  if((ids.length===0&&mode!=='none')||(ids.length===1&&mode!=='single')||(ids.length>1&&mode!=='separate'))fail('mention.askSeparatelyRequired');
   const normalized=mentions.map(mention=>{
-    if(!mention||!ids.includes(mention.agent_id)||typeof mention.display!=='string'||!mention.display.trim()||mention.display.length>80||/[\r\n]/.test(mention.display))fail('Invalid selected Agent mention.');
+    if(!mention||!ids.includes(mention.agent_id)||typeof mention.display!=='string'||!mention.display.trim()||mention.display.length>80||/[\r\n]/.test(mention.display))fail('mention.invalidSelection');
     const range=mention.range_utf16;
-    if(!Array.isArray(range)||range.length!==2||range.some(value=>!Number.isSafeInteger(value))||range[0]<0||range[1]<=range[0]||range[1]>text.length||!boundary(text,range[0])||!boundary(text,range[1]))fail('The selected mention no longer matches the message.');
-    if(text.slice(...range)!=='@'+mention.display||!allowedRange(text,...range))fail('The selected mention must be authored text outside code and quotes.');
+    if(!Array.isArray(range)||range.length!==2||range.some(value=>!Number.isSafeInteger(value))||range[0]<0||range[1]<=range[0]||range[1]>text.length||!boundary(text,range[0])||!boundary(text,range[1]))fail('mention.messageMismatch');
+    if(text.slice(...range)!=='@'+mention.display||!allowedRange(text,...range))fail('mention.protectedText');
     return {agent_id:mention.agent_id,display:mention.display,range_utf16:[...range]};
   }).sort((a,b)=>a.range_utf16[0]-b.range_utf16[0]);
-  if(normalized.some((mention,index)=>index>0&&mention.range_utf16[0]<normalized[index-1].range_utf16[1]))fail('Selected mentions cannot overlap.');
+  if(normalized.some((mention,index)=>index>0&&mention.range_utf16[0]<normalized[index-1].range_utf16[1]))fail('mention.overlap');
   return {recipient_agent_ids:[...ids],mentions:normalized,dispatch_mode:mode};
 }
 
@@ -86,8 +88,8 @@ export function reconcileMentions(previousText, text, input = empty()) {
 }
 
 export function selectMention(text, query, agent, input = empty()) {
-  if(!query||text.slice(query.start,query.end)!=='@'+query.query||!allowedRange(text,query.start,query.end))fail('Type @ to choose an Agent here.');
-  if(!agent?.id||!agent.name?.trim()||/[\r\n]/.test(agent.name))fail('Choose an available Agent.');
+  if(!query||text.slice(query.start,query.end)!=='@'+query.query||!allowedRange(text,query.start,query.end))fail('mention.typeAt');
+  if(!agent?.id||!agent.name?.trim()||/[\r\n]/.test(agent.name))fail('mention.chooseAvailable');
   const token='@'+agent.name;
   const suffix=text.slice(query.end),consumed=/^[ \t]/.test(suffix)?1:0,replacement=token+' ';
   const nextText=text.slice(0,query.start)+replacement+suffix.slice(consumed);
@@ -131,33 +133,33 @@ export function agentIdentityMarkup(agent = {}) {
 }
 
 export function recipientStripMarkup({recipients=[],envelope={},composer='capture',version}={}) {
-  const chips=recipients.map(item=>'<span class="mention-recipient'+(item.unavailable?' is-unavailable':'')+'"><button type="button" class="mention-recipient-main" data-action="choose-recipient" data-composer="'+esc(composer)+'" data-id="'+esc(item.id)+'" aria-label="Change recipient: '+esc(item.name)+'" aria-haspopup="listbox"><span class="mention-recipient-avatar">'+agentIdentityMarkup(item)+'</span><span class="mention-recipient-name">'+esc(item.name)+'</span>'+(item.unavailable?'<span class="mention-offline">Unavailable</span>':'')+'<svg class="mention-chevron" viewBox="0 0 12 12" aria-hidden="true"><path d="m3.5 4.5 2.5 2.5 2.5-2.5"/></svg></button><button type="button" class="mention-recipient-remove" data-action="remove-mention" data-composer="'+esc(composer)+'" data-id="'+esc(item.id)+'" aria-label="Remove '+esc(item.name)+' recipient"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3.5 3.5 5 5m0-5-5 5"/></svg></button></span>').join('');
-  const context=composer==='reply'&&Number.isInteger(version)?'<span class="mention-source">Based on this card v'+version+'</span>':'';
-  const separately=recipients.length>1?'<button type="button" class="mention-separate '+(envelope.dispatch_mode==='separate'?'selected':'')+'" data-action="ask-separately" data-composer="'+esc(composer)+'" aria-pressed="'+(envelope.dispatch_mode==='separate')+'">'+(envelope.dispatch_mode==='separate'?'✓ ':'')+'Ask separately</button>':'';
-  const saveOnly=composer==='capture'&&recipients.length?'<button type="button" class="mention-save-only" data-action="save-only">Save only</button>':'';
-  return '<div class="mention-recipients" role="group" aria-label="Message recipients">'+chips+(recipients.length?'':composer==='reply'?'<span class="mention-source">Choose an Agent with @</span>':'')+separately+context+saveOnly+'</div>';
+  const chips=recipients.map(item=>'<span class="mention-recipient'+(item.unavailable?' is-unavailable':'')+'"><button type="button" class="mention-recipient-main" data-action="choose-recipient" data-composer="'+esc(composer)+'" data-id="'+esc(item.id)+'" aria-label="'+esc(tr('mention.changeRecipient',{name:item.name}))+'" aria-haspopup="listbox"><span class="mention-recipient-avatar">'+agentIdentityMarkup(item)+'</span><span class="mention-recipient-name">'+esc(item.name)+'</span>'+(item.unavailable?'<span class="mention-offline">'+esc(tr('plugins.stateUnavailable'))+'</span>':'')+'<svg class="mention-chevron" viewBox="0 0 12 12" aria-hidden="true"><path d="m3.5 4.5 2.5 2.5 2.5-2.5"/></svg></button><button type="button" class="mention-recipient-remove" data-action="remove-mention" data-composer="'+esc(composer)+'" data-id="'+esc(item.id)+'" aria-label="'+esc(tr('mention.removeRecipient',{name:item.name}))+'"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3.5 3.5 5 5m0-5-5 5"/></svg></button></span>').join('');
+  const context=composer==='reply'&&Number.isInteger(version)?'<span class="mention-source">'+esc(tr('mention.basedOnCard',{version}))+'</span>':'';
+  const separately=recipients.length>1?'<button type="button" class="mention-separate '+(envelope.dispatch_mode==='separate'?'selected':'')+'" data-action="ask-separately" data-composer="'+esc(composer)+'" aria-pressed="'+(envelope.dispatch_mode==='separate')+'">'+(envelope.dispatch_mode==='separate'?'✓ ':'')+esc(tr('mention.askSeparately'))+'</button>':'';
+  const saveOnly=composer==='capture'&&recipients.length?'<button type="button" class="mention-save-only" data-action="save-only">'+esc(tr('prefs.saveOnly'))+'</button>':'';
+  return '<div class="mention-recipients" role="group" aria-label="'+esc(tr('mention.recipients'))+'">'+chips+(recipients.length?'':composer==='reply'?'<span class="mention-source">'+esc(tr('mention.chooseWithAt'))+'</span>':'')+separately+context+saveOnly+'</div>';
 }
 
 export function mentionPickerMarkup(agents,index=0,composer='capture',selectedIds=[]) {
   const rows=agents.map((agent,item)=>{
     const attention=agent.enabled===false||['failed','unavailable','attention','needs_setup'].includes(agent.availabilityTone);
-    const status=agent.availability||(agent.enabled===false?'Paused':'');
-    const description=String(agent.description||agent.instructions||(agent.kind==='tormie'?'A thinking companion for your notes.':'A personal Agent connected to this Mac.')).replace(/\s+/gu,' ').trim().slice(0,140);
+    const status=agent.availability||(agent.enabled===false?tr('agent.groupsPaused'):'');
+    const description=String(agent.description||agent.instructions||(agent.kind==='tormie'?tr('mention.tormieDescription'):tr('mention.macAgentDescription'))).replace(/\s+/gu,' ').trim().slice(0,140);
     const selected=selectedIds.includes(agent.id);
-    return '<button type="button" role="option" aria-selected="'+(index===item)+'" class="mention-option '+(index===item?'highlighted':'')+'" data-current="'+selected+'" data-availability="'+(attention?'attention':'available')+'" data-action="select-mention" data-composer="'+esc(composer)+'" data-id="'+esc(agent.id)+'"><span class="mention-avatar">'+agentIdentityMarkup(agent)+'</span><span class="mention-copy"><span class="mention-heading"><span class="mention-name">'+esc(agent.name)+'</span><span class="mention-location">'+esc(agent.location||(agent.kind==='tormie'?'Your account':'On My Mac'))+'</span></span><span class="mention-description">'+esc(description)+'</span></span><span class="mention-option-end">'+(selected?'<span class="mention-current" aria-label="Current recipient">✓</span>':'')+(status?'<span class="mention-availability"><span class="mention-status-dot" aria-hidden="true"></span>'+esc(status)+'</span>':'')+'<kbd class="mention-enter" aria-hidden="true">↵</kbd></span></button>';
+    return '<button type="button" role="option" aria-selected="'+(index===item)+'" class="mention-option '+(index===item?'highlighted':'')+'" data-current="'+selected+'" data-availability="'+(attention?'attention':'available')+'" data-action="select-mention" data-composer="'+esc(composer)+'" data-id="'+esc(agent.id)+'"><span class="mention-avatar">'+agentIdentityMarkup(agent)+'</span><span class="mention-copy"><span class="mention-heading"><span class="mention-name">'+esc(agent.name)+'</span><span class="mention-location">'+esc(agent.location||(agent.kind==='tormie'?tr('prefs.yourAccount'):tr('mention.onMyMac')))+'</span></span><span class="mention-description">'+esc(description)+'</span></span><span class="mention-option-end">'+(selected?'<span class="mention-current" aria-label="'+esc(tr('mention.currentRecipient'))+'">✓</span>':'')+(status?'<span class="mention-availability"><span class="mention-status-dot" aria-hidden="true"></span>'+esc(status)+'</span>':'')+'<kbd class="mention-enter" aria-hidden="true">↵</kbd></span></button>';
   }).join('');
-  return '<div class="mention-picker" role="listbox" aria-label="Choose an Agent"><div class="mention-picker-heading" aria-hidden="true"><span>'+ (composer==='reply'?'Reply with':'Ask an Agent')+'</span><span>'+agents.length+' '+(agents.length===1?'contact':'contacts')+'</span></div>'+(rows||'<div class="mention-empty"><strong>No matching Agents</strong><span>Try another name.</span></div>')+'<div class="mention-picker-footer" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> Choose</span><span class="mention-escape"><kbd>esc</kbd> Close</span></div></div>';
+  return '<div class="mention-picker" role="listbox" aria-label="'+esc(tr('mention.chooseAnAgent'))+'"><div class="mention-picker-heading" aria-hidden="true"><span>'+ (composer==='reply'?tr('mention.replyWith'):tr('card.askAgent'))+'</span><span>'+esc(agents.length===1?tr('mention.contactOne',{count:agents.length}):tr('mention.contactMany',{count:agents.length}))+'</span></div>'+(rows||'<div class="mention-empty"><strong>'+esc(tr('mention.noMatches'))+'</strong><span>'+esc(tr('mention.tryAnotherName'))+'</span></div>')+'<div class="mention-picker-footer" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> '+esc(tr('mention.navigate'))+'</span><span><kbd>↵</kbd> '+esc(tr('mention.pressChoose'))+'</span><span class="mention-escape"><kbd>esc</kbd> '+esc(tr('notes.close'))+'</span></div></div>';
 }
 
 export function changeRecipientSelection(text,previousId,agent,input=empty()) {
-  if(!input.recipient_agent_ids?.includes(previousId)||!agent?.id||!agent.name?.trim()||/[\r\n]/.test(agent.name))fail('Reopen recipient choices before changing this draft.');
+  if(!input.recipient_agent_ids?.includes(previousId)||!agent?.id||!agent.name?.trim()||/[\r\n]/.test(agent.name))fail('mention.reopenChoices');
   if(previousId===agent.id)return {...input,text,replacement:null};
   const ids=[...new Set(input.recipient_agent_ids.map(id=>id===previousId?agent.id:id))];
   const target=input.mentions?.find(item=>item.agent_id===previousId);
   let next={text,mentions:(input.mentions||[]).filter(item=>item.agent_id!==previousId),replacement:null};
   if(target) {
     const [start,end]=target.range_utf16;
-    if(text.slice(start,end)!=='@'+target.display||!allowedRange(text,start,end))fail('The selected mention no longer matches the draft.');
+    if(text.slice(start,end)!=='@'+target.display||!allowedRange(text,start,end))fail('mention.draftMismatch');
     const token='@'+agent.name,nextText=text.slice(0,start)+token+text.slice(end);
     const rebased=reconcileMentions(text,nextText,{...input,mentions:input.mentions.filter(item=>item.agent_id!==previousId)});
     next={...rebased,text:nextText,mentions:[...rebased.mentions,{agent_id:agent.id,display:agent.name,range_utf16:[start,start+token.length]}],replacement:token,replace_start:start,replace_end:end,caret:start+token.length};

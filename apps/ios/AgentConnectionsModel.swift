@@ -30,6 +30,21 @@ import Observation
  func deactivate(){generation=UUID();refreshID=UUID();client=nil;owner=nil;ownerIsCurrent=nil;connections=[];presets=[];error=nil;presetsError=nil;hasConnectionSnapshot=false;busy=false;loading=false}
  private func current(_ stamp:UUID)->Bool{generation==stamp && activeOwner && !Task.isCancelled}
  private func retireRefresh(){refreshID=UUID();loading=false}
+ // Poll the account snapshot only. Fetching the app directory again on
+ // every check causes unrelated loading indicators and delays the result.
+ func refreshPendingConnections()async {
+  guard let client,activeOwner,!loading,!busy else{return}
+  let stamp=generation,requestID=refreshID
+  do{
+   let items=try await (accountLibrary ? client.libraryConnections():client.connections(agentID:agentID))
+   guard current(stamp),refreshID==requestID,!busy else{return}
+   connections=items
+   hasConnectionSnapshot=true
+  }catch{
+   // A temporary network failure leaves the pending snapshot intact.
+   // The active view schedules the next check or refreshes on foreground.
+  }
+ }
  func reload()async {
   guard let client,activeOwner else{return}
   let stamp=generation,id=agentID,requestID=UUID();refreshID=requestID;loading=true

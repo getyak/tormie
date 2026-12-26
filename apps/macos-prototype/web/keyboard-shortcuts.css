@@ -1,0 +1,359 @@
+.notes-guide {
+ container: notes-guide / inline-size;
+ margin-block: 0 12px;
+ padding: 0 clamp(12px, 3vw, 22px);
+ border: 1px solid light-dark(#dedfd6,#465049);
+ border-radius: 14px;
+ background: light-dark(#fbfaf5,#242b27);
+ color: light-dark(#253029,#eef2ee);
+}
+.notes-guide-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; border-bottom: 1px solid light-dark(#e4e5db,#404c44); }
+.notes-guide-sections { display: flex; flex-wrap: wrap; gap: 0 clamp(7px, 2vw, 22px); }
+.notes-guide-topic {
+ min-height: 40px;
+ padding: 0 2px;
+ border: 0;
+ background: none;
+ color: light-dark(#525d54,#bac6bd);
+ font: 600 13px/1.3 system-ui;
+ transition: none;
+}
+.notes-guide-topic[aria-pressed="true"] { box-shadow: inset 0 -2px light-dark(#4e6f59,#a6c9b1); color: inherit; }
+.notes-guide-dismiss { display: inline-grid; place-items: center; flex: 0 0 28px; height: 28px; border-radius: 7px; color: light-dark(#525d54,#bac6bd); }
+.notes-guide-page { display: flow-root; padding-block: 17px 16px; }
+.notes-guide-page[hidden] { display: none; }
+.notes-guide-page h2 { margin: 0; color: inherit; font: 500 clamp(24px, 4.5cqi, 33px)/1.12 ui-serif, Georgia, serif; letter-spacing: -.025em; }
+.notes-guide-page p { margin: 6px 0 0; max-width: 52ch; color: light-dark(#525d54,#bac6bd); font-size: 13px; line-height: 1.5; }
+.notes-guide-companion { float: right; width: clamp(70px, 14cqi, 108px); height: auto; margin: 0 4px 8px 14px; }
+.notes-guide-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 13px; }
+.notes-guide-action, .notes-guide-link {
+ display: inline-flex;
+ align-items: center;
+ gap: 6px;
+ min-height: 33px;
+ padding: 4px 8px;
+ border: 1px solid light-dark(#dedfd6,#48564d);
+ border-radius: 8px;
+ background: light-dark(#fffefa,#303b33);
+ color: inherit;
+ font: 600 12px/1.3 system-ui;
+}
+.notes-guide-action:hover, .notes-guide-dismiss:hover, .notes-guide-link:hover { background: light-dark(#edf1e8,#39493e); }
+.notes-guide-link { border-color: transparent; background: transparent; }
+.notes-guide-link svg { order: 1; }
+.notes-guide-keys { display: inline-flex; gap: 4px; margin-left: 2px; }
+.notes-guide-keys:empty { display: none; }
+.notes-guide-examples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px 12px; margin: 11px 0 0; max-width: 520px; }
+.notes-guide-examples div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 10px; padding: 5px 0; border-top: 1px solid light-dark(#e4e5db,#404c44); font-size: 13px; }
+.notes-guide-examples dt { color: light-dark(#475b4e,#b6cdbd); }
+.notes-guide-examples dd { margin: 0; }
+@container notes-guide (max-width: 400px) {
+ .notes-guide-companion { width: 62px; }
+ .notes-guide-keys .keyboard-caps { gap: 2px; }
+}
+.quick-note .notes-guide { display: none; }
+.keyboard-caps { display: inline-flex; gap: 3px; flex-wrap: nowrap; align-items: center; vertical-align: middle; }
+.keyboard-caps kbd { display: inline-grid; place-items: center; padding: 0 4px; min-width: 18px; height: 19px; border: 1px solid light-dark(#d1dacf,#55665b); border-radius: 4px; background: light-dark(#fefefa,#2a382f); color: light-dark(#4c6054,#dce9de); font: 500 11px/1 system-ui; white-space: nowrap; }
+.keyboard-close { border: 0; color: inherit; background: transparent; border-radius: 5px; }
+.keyboard-close { width: 27px; height: 27px; font-size: 19px; line-height: 1; }
+.keyboard-close:hover { background: light-dark(#dce8da,#435347); }
+.keyboard-panel { box-sizing: border-box; padding: 0; width: min(590px,calc(100vw - 24px)); max-height: calc(100dvh - 24px); border: 1px solid light-dark(#d1dbcf,#57685c); border-radius: 15px; background: light-dark(#f8f9f4,#25322a); box-shadow: 0 20px 70px #11201644; color: light-dark(#26372d,#f2f7f1); overflow: auto; }
+.keyboard-panel::backdrop { background: #16291a4f; backdrop-filter: blur(2px); }
+.keyboard-panel header { display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; border-bottom: 1px solid light-dark(#e1e6de,#415245); }
+.keyboard-panel h2 { margin: 0; font-size: 16px; letter-spacing: -.02em; }
+.keyboard-settings-body { padding: 16px 19px 17px; }
+.keyboard-settings-body p { margin: 0 0 12px; }
+.keyboard-settings-body h3 { margin: 14px 0 6px 2px; font-size: 12px; }
+.keyboard-settings-list { overflow: hidden; border: 1px solid light-dark(#dee6dd,#46584b); border-radius: 10px; background: light-dark(#fffefa,#2c3b31); }
+.keyboard-settings-row { display: grid; grid-template-columns: 1fr auto 31px; gap: 8px; align-items: center; padding: 7px 9px 7px 13px; min-height: 38px; }
+.keyboard-settings-row + .keyboard-settings-row { border-top: 1px solid light-dark(#e3e8df,#47564c); }
+.keyboard-settings-row small { display: block; font-size: 11px; }
+.keyboard-settings-row .keyboard-button { background: transparent; border-color: transparent; }
+.keyboard-settings-row .keyboard-button:hover { background: light-dark(#edf3eb,#3c5141); }
+.keyboard-switch { height: 18px; width: 31px; border: 1px solid light-dark(#c9d5c9,#607165); border-radius: 12px; position: relative; padding: 0; background: light-dark(#e6ece3,#425348); }
+.keyboard-switch[aria-checked="true"] { background: #3e624d; border-color: #3e624d; }
+.keyboard-switch::before { content: ""; position: absolute; top: 2px; left: 2px; height: 12px; width: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #21372530; }
+.keyboard-switch[aria-checked="true"]::before { left: 15px; }
+.keyboard-settings-body details { margin-top: 11px; }
+.keyboard-settings-body summary { cursor: pointer; padding: 4px 2px; font-size: 13px; font-weight: 600; }
+.keyboard-settings-body footer, #mac-chord-recorder footer { display: flex; gap: 9px; justify-content: space-between; align-items: center; margin-top: 14px; font-size: 12px; }
+.keyboard-button { background: light-dark(#fffefa,#324136); color: inherit; border: 1px solid light-dark(#d2dcd0,#506455); border-radius: 7px; padding: 6px 9px; white-space: nowrap; }
+.keyboard-primary { color: #fff; background: #385c48; }
+.keyboard-settings-message:empty, .keyboard-capture-status:empty { display: none; }
+.keyboard-settings-message,.keyboard-capture-status { font-size: 12px; margin: 8px 0 0; color: light-dark(#89423a,#f5bcae); }
+#mac-chord-recorder { width: min(350px,calc(100vw - 24px)); padding: 17px; }
+#mac-chord-recorder footer { justify-content: flex-end; }
+.keyboard-record-target { margin: 12px 0 8px; text-align: center; padding: 16px 6px; border: 1px dashed light-dark(#9eb19d,#5f7a67); border-radius: 8px; }
+#mac-shortcut-capture {
+  /* This dialog lives outside the workspace's appearance scope. */
+  color-scheme: var(--mac-scheme, light dark);
+  --paper: var(--quick-paper);
+  --ink: var(--quick-ink);
+  --secondary: var(--quick-muted);
+  --writing-muted: var(--quick-muted);
+  --desktop-hover: var(--quick-hover);
+  --quick-paper: light-dark(#fbfbf9,#242a26);
+  --quick-ink: light-dark(#252f27,#eef2ee);
+  --quick-muted: light-dark(#58645a,#a9b5ac);
+  --quick-rule: light-dark(#e4e8e2,#3a463e);
+  --quick-hover: light-dark(#e9eee8,#37473d);
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  inset: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--quick-ink);
+  background: var(--quick-paper);
+}
+#mac-shortcut-capture[open] { display: flex; flex-direction: column; }
+#mac-shortcut-capture::backdrop { background: var(--quick-paper); backdrop-filter: none; }
+#mac-shortcut-capture .keyboard-capture-editor { display: flex; flex: 1 0 auto; min-width: 0; }
+#mac-shortcut-capture .capture {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding: 14px 16px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+#mac-shortcut-capture :is(.capture-editor > textarea,.capture-live .vditor-ir .vditor-reset) {
+  box-sizing: border-box;
+  min-height: 64px !important;
+  max-height: min(45dvh, 260px);
+  padding: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  overflow: auto;
+}
+#mac-shortcut-capture :is(.capture-editor > textarea,.capture-live,.capture-live .vditor-content,.capture-live .vditor-ir,.capture-live .vditor-reset) {
+  background: transparent;
+}
+#mac-shortcut-capture .capture-live.vditor { min-height: 0 !important; }
+#mac-shortcut-capture [data-capture-media] { max-height: 35dvh; overflow: auto; }
+#mac-shortcut-capture .capture-editor > textarea { resize: none; }
+#mac-shortcut-capture :is([data-capture-status],[data-capture-reply-status]):empty { display: none; }
+#mac-shortcut-capture .keyboard-capture-status { margin: 0; padding: 0 16px 10px; }
+#mac-shortcut-capture[data-shortcut-capture="voice"] .capture-recording-indicator { font-weight: 600; }
+#mac-shortcut-capture .capture-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--quick-rule);
+  background: var(--quick-paper);
+}
+#mac-shortcut-capture :is(.capture-tools,.capture-media-tools,.capture-format-tools,.capture-secondary-media) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+#mac-shortcut-capture .capture-tools,
+#mac-shortcut-capture .capture-media-tools { min-width: 0; margin: 0; }
+#mac-shortcut-capture .capture-media-controls:not(:has(button)) { display: none; }
+#mac-shortcut-capture :is(.capture-tools .icon-button,.capture-more-tools summary) {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  color: var(--quick-muted);
+  background: transparent;
+  list-style: none;
+  cursor: pointer;
+}
+#mac-shortcut-capture .capture-tools .capture-voice-slot .capture-mic { border-radius: 50%; }
+#mac-shortcut-capture .capture-more-tools summary::-webkit-details-marker { display: none; }
+#mac-shortcut-capture .capture-tools .icon-button:hover,
+#mac-shortcut-capture .capture-more-tools summary:hover,
+#mac-shortcut-capture .capture-more-tools[open] summary { background: var(--quick-hover); color: var(--quick-ink); }
+#mac-shortcut-capture .capture-tools:has(.capture-voice-slot[data-active]) .capture-more-tools { display: none; }
+#mac-shortcut-capture .capture-more-panel {
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  box-sizing: border-box;
+  overflow: auto;
+  margin: 0;
+  padding: 5px;
+  border: 1px solid var(--quick-rule);
+  border-radius: 9px;
+  color: var(--quick-ink);
+  background: var(--quick-paper);
+  box-shadow: 0 8px 25px #14221a26;
+}
+#mac-shortcut-capture .capture-more-panel:popover-open { display: flex; }
+#mac-shortcut-capture .capture-more-panel .capture-format-tools { justify-content: space-evenly; }
+#mac-shortcut-capture .capture-tools [data-overflow] .capture-more-panel {
+  --menu-row: 28px;
+}
+#mac-shortcut-capture .desktop-capture-submit { flex: none; margin-inline-start: auto; }
+#mac-shortcut-capture .capture-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  min-height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: light-dark(#3b5e49,#a2c7ad);
+  color: light-dark(#fff,#14251b);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+#mac-shortcut-capture .capture-save:disabled {
+  background: var(--quick-hover);
+  color: var(--quick-muted);
+}
+#mac-shortcut-capture :is(button,summary):focus-visible { outline: 2px solid light-dark(#496953,#b3d3bd); outline-offset: 2px; }
+.desktop-capture-submit:has(.capture-save-hint) { position: relative; }
+.capture-save-hint {
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: 0;
+  inset-block-end: calc(100% + 6px);
+  padding: 4px 8px;
+  border: 1px solid light-dark(#dadcde,#505458);
+  border-radius: 6px;
+  background: light-dark(#fff,#303236);
+  color: light-dark(#333639,#f0f1f2);
+  box-shadow: 0 2px 8px #0002;
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+.capture-save-hint:empty { display: none; }
+.desktop-capture-submit:is(:hover, :has(button:focus-visible)) .capture-save-hint {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 120ms ease, visibility 0s;
+  transition-delay: 650ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .desktop-capture-submit:is(:hover, :has(button:focus-visible)) .capture-save-hint { transition-duration: 0s; }
+}
+#mac-shortcut-capture .keyboard-capture-status .keyboard-button { margin-left: 4px; }
+#mac-shortcut-capture .capture-live-words { order: 0; flex: none; }
+#mac-shortcut-capture .capture-footer { order: 1; }
+#mac-shortcut-capture .capture:has(.capture-live-words:not([hidden]),.capture-audio-draft) :is(.capture-editor > textarea,.capture-live .vditor-ir .vditor-reset) {
+  min-height: 28px !important;
+  max-height: 22dvh;
+}
+#mac-shortcut-capture :is(.capture-editor > textarea,.capture-live .vditor-reset) { color: var(--quick-ink); }
+#mac-shortcut-capture [data-capture-media]:has(.capture-audio-draft) { max-height: calc(100dvh - 118px); }
+#mac-shortcut-capture .capture-media-originals:has(.capture-audio-draft) { margin: 4px 0; }
+#mac-shortcut-capture .capture:has([data-dictation],.capture-live-words[data-saving]) .capture-speech-words {
+  height: auto;
+  min-height: 2lh;
+  max-height: clamp(2lh, 100dvh - 210px, 12lh);
+}
+#mac-shortcut-capture .capture-audio-draft .capture-media-transcript { max-height: clamp(2lh, 100dvh - 230px, 10lh); }
+#mac-shortcut-capture:has(.capture-voice-slot[data-active]) .capture-media-tools { flex-wrap: nowrap; }
+#mac-shortcut-capture .capture-recording-panel button:focus-visible { outline-offset: -3px; }
+
+/* The passive voice panel uses the regular recorder's clock, meter and actions. */
+#mac-shortcut-capture[data-floating-voice] {
+  overflow: hidden;
+  outline: none;
+  padding: 0;
+  justify-content: center;
+  align-items: center;
+}
+#mac-shortcut-capture[data-floating-voice] .keyboard-capture-editor {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  overflow: hidden;
+}
+#mac-shortcut-capture[data-floating-voice] .capture-voice-slot[data-active] .capture-recording-panel {
+  position: fixed;
+  inset: auto 10px 9px;
+  width: auto;
+  height: 42px;
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+}
+#mac-shortcut-capture[data-floating-voice] :is(.capture-stop-hint,.keyboard-capture-status),
+#mac-shortcut-capture[data-floating-voice]:has(.capture-voice-slot[data-active]) .floating-progress { display: none; }
+#mac-shortcut-capture .floating-progress { color: var(--quick-muted); font-size: 13px; }
+#mac-shortcut-capture[data-floating-text] .capture-save::after { content: ' ↵'; }
+
+/* A caption sits on the free side of the recording controls. Only the
+   transcript scrolls, independently from the mic, pause and finish targets. */
+#mac-shortcut-capture[data-floating-voice="below"] .capture-voice-slot[data-active] .capture-recording-panel {
+  inset: 9px 10px auto;
+}
+#mac-shortcut-capture .floating-audio-only { display: none; }
+#mac-shortcut-capture[data-floating-voice]:has(.capture-voice-slot[data-state="recording"]) .capture-live-words[hidden] + .floating-audio-only {
+  display: block;
+}
+:root #mac-shortcut-capture[data-floating-voice] .capture :is(.capture-live-words,.floating-audio-only) {
+  position: fixed;
+  inset: auto 0 60px;
+  visibility: visible;
+  margin: 0;
+  padding: 13px 17px 1px;
+  max-height: 180px;
+  box-sizing: border-box;
+  overflow: auto;
+  color: var(--quick-muted);
+  font: 13px/20px system-ui;
+  animation: none;
+}
+:root #mac-shortcut-capture[data-floating-voice="below"] .capture :is(.capture-live-words,.floating-audio-only) {
+  inset: 60px 0 auto;
+  padding-block: 1px 13px;
+}
+:root #mac-shortcut-capture[data-floating-voice] .capture .capture-live-words[data-preparing] { display: none; }
+:root #mac-shortcut-capture[data-floating-voice] .capture .capture-speech-heading {
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  min-height: 16px;
+  margin: 0 0 4px;
+  font-size: 11px;
+}
+#mac-shortcut-capture[data-floating-voice] .capture-speech-heading [role=status] { color: var(--quick-muted); }
+#mac-shortcut-capture[data-floating-voice] .capture-speech-heading [role=status]::before { content: none; }
+#mac-shortcut-capture[data-floating-voice] .capture-speech-notice:empty { display: none; }
+#mac-shortcut-capture[data-floating-voice] .capture-speech-retry { color: var(--quick-ink); background: var(--quick-hover); }
+#mac-shortcut-capture[data-floating-voice] .capture .capture-live-words .capture-speech-words {
+  /* Size the native window once per line, not every frame of the editor animation. */
+  height: auto !important;
+  min-height: 0;
+  max-height: 3lh;
+  font: 15px/22px -apple-system, system-ui, sans-serif;
+  color: var(--quick-ink);
+}
+#mac-shortcut-capture[data-floating-voice] .capture .capture-live-words .capture-speech-words[data-placeholder] {
+  color: var(--quick-muted);
+  font-size: 13px;
+}
+#mac-shortcut-capture[data-floating-voice] .capture-live-words:has([data-placeholder]) .capture-speech-heading:not(:has(button:not([hidden]))) {
+  display: none;
+}
+#mac-shortcut-capture[data-floating-voice] .floating-progress {
+  position: fixed;
+  bottom: 20px;
+  line-height: 20px;
+}
+#mac-shortcut-capture[data-floating-voice="below"] .floating-progress { top: 20px; bottom: auto; }

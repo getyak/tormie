@@ -60,6 +60,9 @@ public interface IWorkspaceFileSystem
     void EnsurePrivateDirectory(string path);
 }
 
+// Present only for a recording made in this draft. File attachments never opt into ASR.
+public sealed record VoiceDraft(string? FinalText, bool TranscribeOnSave);
+
 public sealed record StagedAsset(
     string LocalId,
     string FileName,
@@ -67,7 +70,8 @@ public sealed record StagedAsset(
     long SizeBytes,
     string Sha256,
     string LocalPath,
-    string? UploadedAssetId = null);
+    string? UploadedAssetId = null,
+    VoiceDraft? Voice = null);
 
 public enum DraftKind { Note, Chat }
 
@@ -93,7 +97,8 @@ public enum OutboxKind
     MessageOnlySend,
     ConversationCreate,
     PanelItemCreate,
-    PanelItemStatus
+    PanelItemStatus,
+    VoiceTranscription
 }
 
 public enum OutboxState { Pending, InFlight, Completed, FailedRetryable, FailedTerminal }
@@ -139,6 +144,10 @@ public interface ILocalStore : IAsyncDisposable
     Task<IReadOnlyList<Draft>> ListDraftsAsync(DraftKind kind, CancellationToken ct = default);
     Task SaveDraftAsync(Draft draft, CancellationToken ct = default);
     Task DeleteDraftAsync(string contextKey, CancellationToken ct = default);
+
+    // Recently opened chat pages, scoped to this account database.
+    Task<T[]> ReadChatPageAsync<T>(string key, CancellationToken ct = default);
+    Task WriteChatPageAsync<T>(string key, IReadOnlyList<T> rows, CancellationToken ct = default);
 
     // Cached originals
     /// <summary>

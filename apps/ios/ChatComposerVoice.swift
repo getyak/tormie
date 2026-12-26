@@ -12,6 +12,7 @@ import Observation
   var cancelArmed = false
   var progress = VoiceGestureProgress()
   var notice: String?
+  var language: InterfaceLanguage = .english
   private(set) var sentRevision = 0
   @ObservationIgnored private var handoff: ChatVoiceHandoff?
   @ObservationIgnored private var startTask: Task<Void, Never>?
@@ -50,6 +51,11 @@ import Observation
       }
     }
   }
+  private var retainedNotice: String {
+    capture.savedURL != nil
+      ? language.text(.iosRecKeptOnDevice)
+      : language.text(.iosRecCheckSavedMenu)
+  }
   func finish(_ store: WorkspaceStore) {
     guard active, !finishing else { return }
     // Invalidate permission/start as well as its task; finish() alone cannot
@@ -58,30 +64,89 @@ import Observation
       token.beginFinish(recordingID: draft.id, owner: draft.identity) else { interrupt(); return }
     finishing = true
     startTask?.cancel(); resetGesture()
-    capture.stop()
-    guard capture.selectedID == draft.id, let original = capture.savedURL else {
-      interrupt(); notice = "Recording kept on this device. Open Voice in + to review it."; return
-    }
-    let duration = capture.duration, transcribe = store.transcribeChatVoiceOnSend
+    let transcribe = store.shouldTranscribeNewVoice
     finishTask = Task {
-      let result = await store.finishChatVoice(token, original: original, draft: draft,
-        duration: duration, transcribe: transcribe)
+      let final = await capture.finish()
+      guard handoff === token, !Task.isCancelled else { return }
+      guard capture.selectedID == draft.id, let original = capture.savedURL else {
+        interrupt(); notice = retainedNotice; return
+      }
+      let admission = await FinishedVoiceRecording.inspect(original, language: capture.dictationLanguage)
+      guard handoff === token, !Task.isCancelled, store.identity == draft.identity else { return }
+      let result: ChatVoiceFinishResult
+      switch admission {
+      case let .ready(duration, text):
+        let transcript = ChatTranscript.heldVoice(final: final, local: text, transcribe: transcribe)
+        result = await store.finishChatVoice(token, original: original, draft: draft,
+          duration: duration, transcribe: transcribe && transcript == nil, transcript: transcript)
+      case .noWords:
+        capture.skipEmptyRecording(draft)
+        notice = language.text(.iosRecSkipped)
+        handoff = nil; active = false; finishing = false
+        return
+      case .needsReview:
+        result = .retained
+      }
       guard handoff === token else { return }
       handoff = nil; active = false; finishing = false
       switch result {
       case .sent: notice = nil; sentRevision &+= 1
-      case .attached: notice = "Recording attached. Send when you’re ready."
-      case .retained: notice = "Recording kept on this device. Open Voice in + to review it."
+      case .attached: notice = language.text(.iosRecAttached)
+      case .retained: notice = retainedNotice
       }
     }
   }
+  // A card owns its own controller. Never admit its audio into Main's outbox.
+  func handleDraft(_ action: VoicePressIntent.Action, store: WorkspaceStore, card: CardDiscussion) {
+    switch action {
+    case .start:
+      guard !active, !finishing, card.visible, store.currentDiscussion(card), store.canTranscribeVoice else { return }
+      bind(store)
+      active = true; notice = nil
+      startTask = Task {
+        await capture.start { !Task.isCancelled && self.active && card.visible && store.currentDiscussion(card) && store.canTranscribeVoice }
+        guard !Task.isCancelled else { return }
+        if !capture.recording { interrupt() }
+      }
+    case .lock: if active { locked = true; cancelArmed = false }
+    case .cancel: interrupt(explicitCancel: true)
+    case .finish:
+      guard !finishing else { return }
+      guard active, capture.recording, let id = capture.selectedID, let client = store.client,
+        store.currentDiscussion(card), card.visible, store.canTranscribeVoice else { interrupt(); return }
+      let explicit = locked
+      finishing = true; resetGesture()
+      finishTask = Task {
+        defer { if !Task.isCancelled { active = false; finishing = false } }
+        var words = await capture.finish()
+        guard !Task.isCancelled, card.visible, store.currentDiscussion(card), store.canTranscribeVoice,
+          capture.selectedID == id, let url = capture.savedURL else { return }
+        if words == nil, explicit || store.shouldTranscribeNewVoice {
+          do {
+            let data = try await Task.detached { try Data(contentsOf: url) }.value
+            guard !Task.isCancelled, card.visible, store.currentDiscussion(card), store.canTranscribeVoice else { return }
+            let response = try await client.transcribe(data: data, filename: url.lastPathComponent)
+            if response.transcript.derived, response.transcript.provider == "doubao" { words = response.transcript.text }
+          } catch { words = nil }
+        }
+        guard !Task.isCancelled, card.visible, store.currentDiscussion(card), capture.selectedID == id else { return }
+        guard let words, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+          notice = language.text(.iosRecSavedNoTranscript)
+          return
+        }
+        card.draft += (card.draft.isEmpty ? "" : " ") + words
+      }
+    case .none, .shortcut: break
+    }
+  }
+
   func interrupt(explicitCancel: Bool = false) {
     startTask?.cancel(); startTask = nil
     let disposition = handoff?.interrupt(explicitCancel: explicitCancel) ?? .preserve
     // Cancelling a staging task leaves the capture recovery file intact. Once
     // submitted, sendMessage owns the independent durable queue operation.
     if disposition != .none { finishTask?.cancel() }
-    if disposition == .cancel { capture.cancel(); notice = "Recording canceled" }
+    if disposition == .cancel || (explicitCancel && handoff == nil && active && !finishing) { capture.cancel(); notice = language.text(.iosLiveRecordingCanceled) }
     else { capture.stop() }
     handoff = nil; active = false; finishing = false; resetGesture()
   }

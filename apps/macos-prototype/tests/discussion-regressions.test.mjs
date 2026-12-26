@@ -1,6 +1,25 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {chromium,webkit} from 'playwright';import {fixture} from './helpers/mac-surface.mjs';
 const open=p=>p.locator('#record-work-completed').click();
 for(const engine of [chromium,webkit]){
+ test(`${engine.name()}: a local stop command interrupts the selected thread instead of queuing a reply`,async t=>{
+  const {page,state,errors}=await fixture(t,engine);
+  page.setDefaultTimeout(4500);
+  await open(page);
+  await page.locator('#thread-select').selectOption('second');
+  await page.locator('.conversation-reply-activity').waitFor();
+  assert.equal(await page.locator('.message-head [data-action=stop]').count(),0);
+  let cancelled=0;
+  await page.route('**/api/runs/working/cancel',route=>{
+   cancelled++;
+   state.runs[1].status='cancelled';
+   return route.fulfill({json:state});
+  });
+  await page.locator('#reply').fill('停止');
+  await page.locator('#reply').press('Enter');
+  await page.waitForFunction(()=>document.querySelector('#reply')?.value==='');
+  assert.equal(cancelled,1);
+  assert.deepEqual(errors,[]);
+ });
  test(`${engine.name()}: selecting another note keeps the departing unsent follow-up`,async t=>{const {page}=await fixture(t,engine);await open(page);await page.locator('#reply').fill('Synthetic departing draft.');await page.locator('[data-record="ordinary"] time').click();await open(page);assert.equal(await page.locator('#reply').inputValue(),'Synthetic departing draft.');});
  test(`${engine.name()}: a late send clears only its submitted thread draft and keeps current navigation`,async t=>{
   const {page,state}=await fixture(t,engine);state.runs[1].status='completed';await page.evaluate(s=>window.emitSyntheticState(s),state);await open(page);let release,entered;const ready=new Promise(r=>entered=r);

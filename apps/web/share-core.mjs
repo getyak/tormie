@@ -1,5 +1,8 @@
+import {translator} from './interface-language.mjs';
+import {noteCopyLength} from './record-text-layer.mjs';
 import {noteLocation} from './note-location.mjs';
 import { normalizeTag } from './record-tags.mjs';
+import { shareProjection, wrapShareRows } from './share-markdown.mjs';
 
 const cursiveFonts = [
   { name: 'Tormie Cursive', asset: '/design/fonts/TormieCursive-Regular.woff2' },
@@ -7,7 +10,7 @@ const cursiveFonts = [
 ];
 const cursiveFamily = '"Tormie Cursive", "Tormie Letter", cursive';
 export const SHARE_STYLES = [
-  { id: 'paper', title: 'Paper', paper: '#fffdf8', ink: '#282d29', accent: '#71796a', leading: 1.55, left: 128, right: 128, top: 140, sizes: [72, 60, 50] },
+  { id: 'paper', title: 'Paper', paper: '#fffdf8', ink: '#282d29', accent: '#64715f', leading: 1.62, left: 108, right: 108, top: 112, sizes: [72, 56, 46] },
   { id: 'editorial', title: 'Book', paper: '#fbf7ed', ink: '#302d29', accent: '#776a56', serif: true, leading: 1.7, left: 140, right: 140, top: 152, sizes: [68, 58, 50], fonts: [{ name: 'Tormie Book', asset: '/design/fonts/TormieBook-Regular.woff2' }], family: '"Tormie Book", "Songti SC", Georgia, serif' },
   { id: 'botanical', title: 'Marker', paper: '#f9fbf3', ink: '#2e3529', accent: '#66744f', marker: '#e5edc9', leading: 1.7 },
   { id: 'midnight', title: 'Night', paper: '#28303b', ink: '#f1efe9', accent: '#abb6c5', serif: true, leading: 1.7, left: 140, right: 140, top: 152, fonts: [{ name: 'Tormie Book', asset: '/design/fonts/TormieBook-Regular.woff2' }], family: '"Tormie Book", "Songti SC", Georgia, serif' },
@@ -39,22 +42,30 @@ export function noteDocument(body, { derived = false, date, assets = [], tags = 
 }
 export function defaultShareStyle(document) {
   if (document.blocks.some(block => block.images?.length)) return 'postcard';
-  return document.kind === 'note' && Array.from(documentText(document)).length <= 180 ? 'editorial' : 'paper';
+  return document.kind === 'note' && visibleLength(document) <= 180 ? 'editorial' : 'paper';
+}
+function visibleLength(document) {
+  return document.blocks.reduce((total, block) =>
+    total + Array.from(shareProjection(block, document.kind === 'note').text).length, 0);
 }
 export function documentText(document) {
   return document.blocks.map(block => (block.author ? block.author + '\n' : '') + block.text).join('\n\n');
 }
+function shareCount(kind,value,lang='en'){
+  const form=new Intl.PluralRules(lang).select(value)==='one'?'One':'Other';
+  return translator(lang)('share.'+kind+form,{count:value.toLocaleString(lang)});
+}
 export function shareMetadata(document, options = {}) {
   const date = document.date ? new Date(document.date) : null, parts = [];
   if (date && Number.isFinite(date.valueOf())) {
-    if (options.showsDate) parts.push(date.toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' }));
-    if (options.showsTime) parts.push(date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }));
+    if (options.showsDate) parts.push(date.toLocaleDateString(options.language||'en', { month: 'short', day: 'numeric', year: 'numeric' }));
+    if (options.showsTime) parts.push(date.toLocaleTimeString(options.language||'en-GB', { hour: '2-digit', minute: '2-digit', hourCycle:'h23' }));
   }
   if (options.showsLocation && document.location) parts.push(document.location);
   if (options.showsCount) {
     const count = document.kind === 'conversation' ? document.blocks.length : 1;
     const noun = document.kind === 'conversation' ? 'message' : 'record';
-    parts.push(`${count} ${noun}${count === 1 ? '' : 's'}`);
+    parts.push(shareCount(noun,count,options.language));
   }
   return parts.join('   ');
 }
@@ -74,7 +85,7 @@ export function shareFooterHeight(options = {}) {
 export function cardSettings(options = {}, document) {
   const style = shareTemplate(options.style, options.font);
   const format = SHARE_FORMATS.find(format => format.id === options.format) || SHARE_FORMATS[0];
-  const length = document ? Array.from(documentText(document)).length : 200;
+  const length = document ? visibleLength(document) : 200;
   const sizes = style.sizes || [64, 56, 48];
   const automaticSize = sizes[length <= 56 ? 0 : length <= 180 ? 1 : 2];
   const fontSize = options.autoSize === false || Number(options.textSize) > 0 ? Math.max(32, Math.min(72, Number(options.textSize) || 48)) : automaticSize;
@@ -95,14 +106,14 @@ function canBreakBetween(before, after) {
 
 export function wrapText(text, width, measure) {
   const units = Array.from(graphemes.segment(text), item => item.segment), lines = [];
-  let offset = 0;
+  let offset = 0, start = 0;
   while (offset < units.length) {
     let end = offset, candidate = '', lastBreak = -1;
     while (end < units.length) {
       const next = units[end];
       if (/^[\r\n]+$/.test(next)) { end++; break; }
       // A trailing space can stay in the source without taking up space on the card.
-      if (candidate && !breakableSpace.test(next) && measure(candidate + next) > width) {
+      if (candidate && !breakableSpace.test(next) && measure(candidate + next, start) > width) {
         if (lastBreak > offset) end = lastBreak;
         // Move the preceding character with closing punctuation to the next line.
         while (end > offset + 1 && (closing.test(units[end] || '') || opening.test(units[end - 1] || ''))) end--;
@@ -114,11 +125,14 @@ export function wrapText(text, width, measure) {
     if (end === offset) end++;
     const raw = units.slice(offset, end).join('');
     lines.push({ raw, text: raw.replace(/[ \t\u3000\r\n]+$/u, '') }); offset = end;
+    start += raw.length;
   }
   if (!lines.length || /[\r\n]$/.test(text)) lines.push({ raw: '', text: '' });
   // Rebalance short Chinese paragraph endings at a valid break that still fits.
+  start = 0;
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i], previous = lines[i - 1];
+    start += previous.raw.length;
     if (i < lines.length - 1 && !/[\r\n]$/u.test(line.raw)) continue;
     const tail = Array.from(graphemes.segment(line.text), item => item.segment);
     if (!/[\p{Script=Han}]/u.test(line.text) || tail.length > 3 || !line.text.trim() || /[\r\n]$/.test(previous.raw)) continue;
@@ -128,7 +142,8 @@ export function wrapText(text, width, measure) {
       const end = prior.length - count;
       if (!canBreakBetween(prior[end - 1], prior[end])) continue;
       const moved = prior.slice(end).join('');
-      if (measure(moved + line.text) > width) break;
+      if (measure(moved + line.text, start - moved.length) > width) break;
+      start -= moved.length;
       previous.raw = prior.slice(0, end).join('');
       previous.text = previous.raw.replace(/[ \t\u3000]+$/u, '');
       line.raw = moved + line.raw;
@@ -179,10 +194,37 @@ function wrapCardText(text, geometry, measure) {
 }
 export const shareTagFont = geometry => geometry.font.replace(/^\d+px/, '26px');
 
+function sharePhotoRows(images, options, geometry) {
+  if (options.includesImages === false) return [];
+  const available = (images || []).filter(image => !image.excluded && (image.bitmap || image.number));
+  const gap = 24;
+  const maximumHeight = Math.min(geometry.style.photoHeight || 1040, geometry.bottom - geometry.top);
+  const ratio = image => (image.width || 4) / (image.height || 3);
+  const rows = [];
+  for (let index = 0; index < available.length; index++) {
+    const first = available[index], next = available[index + 1];
+    const firstRatio = ratio(first), nextRatio = next ? ratio(next) : 0;
+    const pairHeight = (geometry.contentWidth - gap) / (firstRatio + nextRatio);
+    if (next && Math.max(firstRatio, nextRatio) <= 2 * Math.min(firstRatio, nextRatio) && pairHeight >= 148) {
+      rows.push({ photos: [first, next], ratios: [firstRatio, nextRatio], height: Math.min(maximumHeight, pairHeight), gap });
+      index++;
+    } else {
+      rows.push({ photos: [first], ratios: [firstRatio], height: Math.min(maximumHeight, geometry.contentWidth / firstRatio), gap });
+    }
+  }
+  return rows;
+}
+
 export function layoutCards(document, options = {}, measure, measureTag) {
-  let geometry = cardSettings(options, document);
-  const measuredBlocks = document.blocks.map(block => document.kind === 'note'
-    ? wrapCardText(block.text, geometry, measure) : wrapText(block.text, geometry.contentWidth, measure));
+  const geometry = cardSettings(options, document);
+  const plainMeasure = value => measure(value, geometry.font);
+  const measuredBlocks = document.blocks.map(block => {
+    const isNote = document.kind === 'note';
+    const { rows } = shareProjection(block, isNote);
+    if (rows) return wrapShareRows(rows, geometry, measure, wrapText);
+    const lines = isNote ? wrapCardText(block.text, geometry, plainMeasure) : wrapText(block.text, geometry.contentWidth, plainMeasure);
+    return lines.map(line => ({ ...line, height: line.text ? geometry.lineHeight : Math.round(geometry.fontSize * .56) }));
+  });
   const pages = [];
   let current, y;
   const fresh = () => { current = { lines: [], labels: [], images: [], tags: [], geometry }; y = geometry.top; };
@@ -190,29 +232,49 @@ export function layoutCards(document, options = {}, measure, measureTag) {
   const nextPage = () => { if (occupied()) pages.push(current); fresh(); };
   fresh();
   document.blocks.forEach((block, blockIndex) => {
-    if (options.includesImages !== false) for (const image of block.images || []) {
-      if (image.excluded || (!image.bitmap && !image.number)) continue;
-      const sourceWidth = image.width || 4, sourceHeight = image.height || 3;
-      const scale = Math.min(geometry.contentWidth / sourceWidth, Math.min(geometry.style.photoHeight || 580, geometry.bottom - geometry.top) / sourceHeight);
-      const width = Math.max(1, Math.round(sourceWidth * scale)), height = Math.max(1, Math.round(sourceHeight * scale));
-      if (y + height > geometry.bottom) nextPage();
-      current.images.push({ ...image, x: geometry.left + Math.round((geometry.contentWidth - width) / 2), y, width, height });
-      y += height + (geometry.style.photoGap || 48);
-    }
-    if (!block.text && !block.author) return;
-    const lines = measuredBlocks[blockIndex];
+    const rows = sharePhotoRows(block.images, options, geometry);
+    const lines = block.text || block.author ? measuredBlocks[blockIndex] : [];
     const label = block.author || (document.derived ? document.title || 'Derived transcript' : '');
-    const labelHeight = label ? 52 : 0;
-    if (y + labelHeight + geometry.lineHeight > geometry.bottom) nextPage();
-    if (label) { current.labels.push({ text: label, y }); y += labelHeight; }
-    for (const line of lines) {
-      if (y + geometry.lineHeight > geometry.bottom) {
+    const labelHeight = label && lines.length ? 52 : 0;
+    const photoGap = geometry.style.photoGap || 40;
+    const placeRow = (row, height = row.height) => {
+      if (y + height > geometry.bottom) nextPage();
+      const widths = row.ratios.map(ratio => Math.max(1, Math.floor(ratio * height)));
+      const spare = Math.max(0, geometry.contentWidth - widths.reduce((sum, width) => sum + width, 0) - row.gap * (widths.length - 1));
+      let x = geometry.left + (geometry.alignment === 'right' ? spare : geometry.alignment === 'center' ? spare / 2 : 0);
+      row.photos.forEach((image, index) => {
+        current.images.push({ ...image, x, y, width: widths[index], height });
+        x += widths[index] + row.gap;
+      });
+      y += height + row.gap;
+    };
+    // Lead with one photo row only when its caption can stay on the page.
+    if (rows.length && lines.length && document.kind === 'note' && noteCopyLength(shareProjection(block, true).text) === 'short') {
+      const captionHeight = lines.reduce((sum, line) => sum + line.height + (line.gap || 0), 0);
+      const available = geometry.bottom - y - captionHeight - labelHeight - photoGap;
+      const height = Math.min(rows[0].height, available);
+      if (height >= rows[0].height * 0.67) {
+        placeRow(rows.shift(), height);
+        y += photoGap - 24;
+      }
+    }
+    const required = i => {
+      const line = lines[i], next = lines[i + 1];
+      // Keep a heading with at least one following line, when space permits.
+      return line.height + (line.heading && next ? (next.gap || 0) + next.height : 0);
+    };
+    if (lines.length && y + labelHeight + required(0) > geometry.bottom) nextPage();
+    if (labelHeight) { current.labels.push({ text: label, y }); y += labelHeight; }
+    for (const [i, line] of lines.entries()) {
+      if (y + (line.gap || 0) + required(i) > geometry.bottom) {
         nextPage();
         if (block.author) { current.labels.push({ text: block.author + ', continued', y }); y += 52; }
-      }
-      current.lines.push({ ...line, block: blockIndex, y, height: geometry.lineHeight }); y += geometry.lineHeight;
+      } else y += line.gap || 0;
+      current.lines.push({ ...line, block: blockIndex, y }); y += line.height;
     }
-    y += geometry.lineHeight * 0.55;
+    if (rows.length && lines.length) y += photoGap;
+    for (const row of rows) placeRow(row);
+    if (lines.length) y += geometry.lineHeight * 0.55;
   });
   if (document.kind === 'note' && options.tags?.length) {
     const accepted = new Set(document.tags);
@@ -248,7 +310,7 @@ export function layoutCards(document, options = {}, measure, measureTag) {
     const bottom = Math.max(geometry.top, ...page.lines.map(l => l.y + l.height), ...page.images.map(i => i.y + i.height), ...page.tags.map(tag => tag.y + tag.height));
     const fittedHeight = Math.ceil((bottom + geometry.footerHeight) / 2) * 2;
     const height = geometry.format.id === 'auto'
-      ? Math.min(geometry.height, Math.max(geometry.style.minimumHeight ?? 1080, fittedHeight))
+      ? Math.min(geometry.height, Math.max(page.images.length ? 0 : geometry.style.minimumHeight ?? 1080, fittedHeight))
       : geometry.height;
     page.geometry = { ...geometry, height, bottom: height - geometry.footerHeight };
     if (pages.length === 1 && !page.images.length && document.blocks.length === 1 && !page.labels.length) {
@@ -263,15 +325,15 @@ export function layoutCards(document, options = {}, measure, measureTag) {
 // Calendar dates, not elapsed 24-hour periods: DST must not change the count.
 export function shareJourney(stats, options = {}, timeZone) {
   if (!stats || !Number.isSafeInteger(stats.total) || stats.total < 0) return '';
-  const parts = [], number = value => value.toLocaleString('en-US');
-  if (options.showsNotes) parts.push(`${number(stats.total)} ${stats.total === 1 ? 'NOTE' : 'NOTES'}`);
+  const parts = [];
+  if (options.showsNotes) parts.push(shareCount('note',stats.total,options.language));
   const first = stats.first_captured_at ? new Date(stats.first_captured_at) : null;
   const end = stats.as_of ? new Date(stats.as_of) : null;
   if (options.showsDays && stats.total > 0 && first && end && Number.isFinite(first.valueOf()) && Number.isFinite(end.valueOf()) && first <= end) {
     const formatter = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric' });
     const day = date => { const values = Object.fromEntries(formatter.formatToParts(date).map(p => [p.type, p.value])); return Date.UTC(+values.year, +values.month - 1, +values.day); };
     const days = Math.round((day(end) - day(first)) / 86400000) + 1;
-    parts.push(`${number(days)} ${days === 1 ? 'DAY' : 'DAYS'}`);
+    parts.push(shareCount('day',days,options.language));
   }
   return parts.join(' · ');
 }

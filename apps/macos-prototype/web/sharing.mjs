@@ -1,4 +1,5 @@
 import { noteDocument, conversationDocument } from './share-core.mjs';
+import { derivedRecordBody } from './record-text-layer.mjs';
 import { openShareStudio, readShareImage } from './share-studio.mjs';
 
 // Identity values are snapshotted: hosts may mutate their current state object.
@@ -21,7 +22,7 @@ export function createMacSharing({ getIdentity, nativeRequest, loadStats }) {
     const isCurrent = () => generation === expected && owner !== null && identityKey(getIdentity()) === owner;
     const retire = () => { if (generation === expected) dispose(); };
     if (!isCurrent()) return;
-    studio = openShareStudio({ document, isCurrent, ownerID: getIdentity()?.userId, preferenceScope: getIdentity()?.origin, loadStats: loadStats || (async () => { throw new Error("Statistics unavailable"); }), loadImage: (asset, { signal }) => { const identity = getIdentity(); const url = '/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + encodeURIComponent(identity.workspaceKey || identity.accountId || '') + '&epoch=' + encodeURIComponent(identity.generation || 0); return readShareImage(asset, { signal, url }); }, onClose: () => {
+    studio = openShareStudio({ document, isCurrent, ownerID: getIdentity()?.userId, preferenceScope: getIdentity()?.origin, workspaceKey:getIdentity()?.workspaceKey, loadStats: loadStats || (async () => { throw new Error("Statistics unavailable"); }), loadImage: (asset, { signal }) => { const identity = getIdentity(); const url = '/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + encodeURIComponent(identity.workspaceKey || identity.accountId || '') + '&epoch=' + encodeURIComponent(identity.generation || 0); return readShareImage(asset, { signal, url }); }, onClose: () => {
       if (generation !== expected) return;
       clearInterval(monitor); monitor = null; studio = null;
     }, ...(nativeRequest ? { canCopyImage: true, exportFile: async ({ blob, filename, share, copy, isCurrent: currentExport }) => {
@@ -57,8 +58,7 @@ export function createMacSharing({ getIdentity, nativeRequest, loadStats }) {
     },
     shareNote(record) {
       const meta = record.meta || {};
-      const derived = meta.text_layer != null ? meta.text_layer === 'derived_transcript'
-        : meta.source === 'ios' && record.kind === 'audio' && meta.transcript?.derived === true;
+      const derived = derivedRecordBody(record);
       return open(noteDocument(String(record.text ?? record.body ?? ''), {
         captureContext: meta.capture_context, assets: record.assets, tags: record.tags, derived, date: record.captured_at ?? record.capturedAt ?? record.created_at ?? record.createdAt,
       }));

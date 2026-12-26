@@ -16,7 +16,7 @@ The shared service uses SQLite WAL with one writer. Original files are privately
 
 Both account-level cloud-processing permissions default off. Named disclosures, independent audio/AI grants, current-disclosure admission checks, cancellation, encrypted Apple revocation credentials and permanent account deletion are implemented. The current production providers were exercised only with generated examples. See [the public API acceptance](production-public-acceptance-2026-11-13.md) and [permission/deletion behavior](privacy-production-2026-11-13.md).
 
-The production snapshot job verifies SQLite, original bytes and required encryption keys. Recognized complete and interrupted new production snapshots expire through a daily 28-day cleanup, inside the disclosed 30-day ceiling. Cleanup precedes the next backup so a failed new backup cannot defer expiration. Unknown historical directories and symbolic links are preserved. Restore operators must reapply the current deletion ledger before restored data is opened.
+The production snapshot job verifies SQLite, original bytes and required encryption keys. As of 2026-12-13 the daily job keeps the latest verified snapshot. The previous copy survives a failed replacement, subject to a 28-day expiry safeguard for completed and interrupted snapshots inside the disclosed 30-day ceiling. Unknown historical directories and symbolic links are preserved. Restore operators must reapply the current deletion ledger before restored data is opened.
 
 ## Actual acceptance
 

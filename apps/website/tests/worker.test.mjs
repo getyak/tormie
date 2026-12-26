@@ -466,10 +466,10 @@ test("the Windows setup and checksum follow the published Windows channel", asyn
     "https://github.com/getyak/tormie/releases/download/windows-v0.2.1/SHA256SUMS.txt");
   assert.equal(fetchChannel.mock.calls.length, 2);
   assert.ok(fetchChannel.mock.calls.every(call =>
-    call.arguments[0] === "https://raw.githubusercontent.com/getyak/tormie/windows-downloads/windows-x64.json"));
+    call.arguments[0] === "https://raw.githubusercontent.com/getyak/tormie/windows-downloads/windows-x64.json?preview=windows-v0.1.3"));
 });
 
-test("an invalid Windows channel entry falls back to the first published preview", async (t) => {
+test("an invalid Windows channel entry falls back to the verified preview", async (t) => {
   const fetchChannel = t.mock.method(globalThis, "fetch", async () =>
     Response.json({ tag: "../cli-packages/v2", sha256: "f".repeat(64) }));
   const url = `${origin}/download/windows`;
@@ -478,5 +478,17 @@ test("an invalid Windows channel entry falls back to the first published preview
   assert.equal(fetchChannel.mock.calls.length, 0);
   const response = await worker.fetch(request(valid, { url, method: "GET" }), {});
   assert.equal(response.headers.get("Location"),
-    "https://github.com/getyak/tormie/releases/download/windows-v0.1.0/Tormie-Windows-x64-Setup.exe");
+    "https://github.com/getyak/tormie/releases/download/windows-v0.1.3/Tormie-Windows-x64-Setup.exe");
+});
+
+test("when the Windows channel is offline the checksum points to the same verified preview", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("Offline"); });
+  for (const [suffix, filename] of [["", "Tormie-Windows-x64-Setup.exe"], ["/checksum", "SHA256SUMS.txt"]]) {
+    const response = await worker.fetch(request(valid, {
+      url: `${origin}/download/windows${suffix}`, method: "HEAD",
+    }), {});
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get("Location"),
+      `https://github.com/getyak/tormie/releases/download/windows-v0.1.3/${filename}`);
+  }
 });

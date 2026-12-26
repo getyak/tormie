@@ -1,6 +1,7 @@
 import {lstatSync,realpathSync,readdirSync,openSync,closeSync,readSync,writeSync,fsyncSync,fstatSync,mkdirSync,readFileSync,writeFileSync,renameSync,rmSync,existsSync,constants} from 'node:fs';
 import {join,resolve,relative,dirname,basename,isAbsolute} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
+import {PREVIEW_CACHE_DIRECTORY} from './asset-preview-cache.mjs';
 const fail=message=>Object.assign(new Error(message),{status:409});
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const inside=(root,path)=>{const rel=relative(root,path);return rel===''||(!rel.startsWith('..')&&!isAbsolute(rel));};
@@ -17,15 +18,19 @@ function hashFile(path,copyTo){
   return {size:bytes,sha256:hash.digest('hex')};
  }finally{closeSync(fd);if(out!==undefined)closeSync(out);}
 }
-export function inventoryWorkspace(directory){
+export function inventoryWorkspace(directory,{localOnly=false}={}){
  if(lstatSync(directory).isSymbolicLink())throw fail('A linked workspace cannot be safely archived.');
  const root=realpathSync(directory),files=[];let total=0;
  function walk(dir){
   if(lstatSync(dir).isSymbolicLink()||!inside(root,realpathSync(dir)))throw fail('A linked local directory cannot be safely archived.');
   for(const name of readdirSync(dir).sort()){
+   // Local mode shares a root with isolated accounts. Only include its own files.
+   if(localOnly&&dir===root&&!['workspace.json','workspaces','sessions','skills','artifacts'].includes(name))continue;
    const path=join(dir,name),stat=lstatSync(path);
    if(stat.isSymbolicLink())throw fail('A symbolic link needs review before export.');
-   if(stat.isDirectory())walk(path);
+   // Derived previews are re-creatable from the service and change while a list is
+   // read, so they stay out of the archive and cannot invalidate a verified one.
+   if(stat.isDirectory()){if(dir!==root||name!==PREVIEW_CACHE_DIRECTORY)walk(path);}
    else if(stat.isFile()){
     if(stat.nlink!==1)throw fail('A hard link needs review before export.');
     const file={path:relative(root,path),...hashFile(path)};files.push(file);total+=file.size;
@@ -36,11 +41,11 @@ export function inventoryWorkspace(directory){
  walk(root);files.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
  return {files,bytes:total,fingerprint:digest(JSON.stringify(files))};
 }
-export function exportWorkspace(directory,destination){
+export function exportWorkspace(directory,destination,{localOnly=false}={}){
  const source=realpathSync(directory),parent=realpathSync(dirname(resolve(destination))),target=join(parent,basename(destination));
  if(inside(source,target))throw fail('Choose an archive outside the live desk.');
  if(existsSync(target))throw fail('Choose a new archive name. An existing archive will not be replaced.');
- const before=inventoryWorkspace(directory),partial=target+'.partial-'+randomUUID();
+ const before=inventoryWorkspace(directory,{localOnly}),partial=target+'.partial-'+randomUUID();
  mkdirSync(partial,{mode:0o700});
  try{
   mkdirSync(join(partial,'files'),{mode:0o700});
@@ -48,11 +53,11 @@ export function exportWorkspace(directory,destination){
    const to=join(partial,'files',file.path);mkdirSync(dirname(to),{recursive:true,mode:0o700});
    const copied=hashFile(join(source,file.path),to);if(copied.sha256!==file.sha256)throw fail('A local original changed during export.');
   }
-  if(inventoryWorkspace(source).fingerprint!==before.fingerprint)throw fail('The local desk changed during export. Try again.');
+  if(inventoryWorkspace(source,{localOnly}).fingerprint!==before.fingerprint)throw fail('The local desk changed during export. Try again.');
   const manifest={format:1,kind:'tormie-local-desk',createdAt:new Date().toISOString(),files:before.files,fingerprint:before.fingerprint};
   const text=JSON.stringify(manifest,null,2);writeFileSync(join(partial,'manifest.json'),text,{mode:0o600,flag:'wx'});
   const fd=openSync(join(partial,'manifest.json'),'r');try{fsyncSync(fd);}finally{closeSync(fd);}
-  const receipt={id:randomUUID(),source,archive:target,fingerprint:before.fingerprint,manifestHash:digest(text),files:before.files.length,bytes:before.bytes};
+  const receipt={id:randomUUID(),...(localOnly?{localOnly:true}:{}),source,archive:target,fingerprint:before.fingerprint,manifestHash:digest(text),files:before.files.length,bytes:before.bytes};
   function syncDirectories(dir){for(const name of readdirSync(dir)){const child=join(dir,name);if(lstatSync(child).isDirectory())syncDirectories(child);}const fd=openSync(dir,'r');try{fsyncSync(fd);}finally{closeSync(fd);}}
   syncDirectories(partial);renameSync(partial,target);const parentFD=openSync(parent,'r');try{fsyncSync(parentFD);}finally{closeSync(parentFD);}
   verifyWorkspaceExport(source,receipt);return receipt;
@@ -67,7 +72,7 @@ export function verifyWorkspaceExport(directory,receipt){
  const archived=inventoryWorkspace(filesRoot);
  if(archived.fingerprint!==receipt.fingerprint)throw fail('The archived originals cannot be verified.');
  if(directory){
-  if(realpathSync(directory)!==receipt.source||inventoryWorkspace(directory).fingerprint!==receipt.fingerprint)throw fail('The desk changed after export. Export its latest state before clearing.');
+  if(realpathSync(directory)!==receipt.source||inventoryWorkspace(directory,{localOnly:receipt.localOnly===true}).fingerprint!==receipt.fingerprint)throw fail('The desk changed after export. Export its latest state before clearing.');
  }
  return true;
 }
@@ -82,6 +87,7 @@ export function assertSupportedWorkspace(directory){
  if(raw.format!==1||!Array.isArray(raw.records)||!Array.isArray(raw.threads)||!Array.isArray(raw.runs))throw fail('This local store format needs review. Keep its archive and local data.');
 }
 export function removeExportedWorkspace(directory,receipt){
+ if(receipt.localOnly)throw fail('Local backups cannot authorize account removal.');
  verifyWorkspaceExport(directory,receipt);assertSupportedWorkspace(directory);
  const root=realpathSync(directory),tombstone=join(dirname(root),'.tormie-cleared-'+randomUUID());
  renameSync(root,tombstone);

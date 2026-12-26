@@ -160,7 +160,7 @@ def source_names(revision):
         names = subprocess.check_output(['git', 'ls-tree', '-z', '--name-only', f'{revision}:apps/ios'], cwd=REPO).decode().split('\0')
     else:
         names = [path.name for path in (REPO / 'apps/ios').glob('*.swift')]
-    return sorted(name for name in names if name.endswith('.swift') and name not in ['Tormie.swift', 'TormieReleaseApp.swift'])
+    return sorted(name for name in names if name.endswith('.swift') and name != 'TormieReleaseApp.swift')
 
 
 def prepare(root, revision, phase, *, product04=False):
@@ -178,6 +178,13 @@ def prepare(root, revision, phase, *, product04=False):
     if ProcessInfo.processInfo.environment["TORMIE_QA_SYSTEM_JOURNAL"] == "1" {
       return Self(root: URL(fileURLWithPath: QAMetrics.root).appendingPathComponent("synthetic-system-journal"))
     }""", 1)
+        if name == 'ChatAttachmentPicker.swift':
+            # Use a generated portrait instead of accessing the tester's Photos library.
+            text = text.replace('if allowed, !recent.isEmpty {', """if ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"] == "recent" {
+        Button("Synthetic recent photo") {
+          Task { await selectRecent(URL(fileURLWithPath: QAMetrics.root + "/synthetic-portrait.png"), "image/png") }
+        }.accessibilityIdentifier("qa-recent")
+      } else if allowed, !recent.isEmpty {""", 1)
         if name == 'LiveSheets.swift':
             # Feed the generated photo to the same staging path as Files/Photos.
             text = text.replace('if startWithPhotos {\n', """let fixture = ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"]
@@ -187,6 +194,36 @@ def prepare(root, revision, phase, *, product04=False):
           await attach(URL(fileURLWithPath: QAMetrics.root + "/" + fixture + "-portrait.png"))
         } else if startWithPhotos {
 """, 1)
+            # The Photos provider is substituted inside the button action only.
+            # The editor, file staging, revision and asset upload remain real.
+            text = text.replace('focused = false; choosePhoto = true\n          }.disabled(!canAppend', """if ProcessInfo.processInfo.environment["TORMIE_QA_EDIT_PHOTO"] == "1" {
+              prepareAttachments {
+                do {
+                  try await addAttachment(URL(fileURLWithPath: QAMetrics.root + "/synthetic-portrait.png"))
+                  return 0
+                } catch { return 1 }
+              }
+            } else { focused = false; choosePhoto = true }
+          }.disabled(!canAppend""", 1)
+        if name == 'SystemRecordingViews.swift':
+            # Seed the real local journal without depending on the simulator microphone.
+            text = text.replace('        recording.reloadDrafts()\n', """        if ProcessInfo.processInfo.environment["TORMIE_QA_RECORDING_DRAFT"] == "1", sessionID == nil,
+          let context = try? SystemCaptureJournal.live().currentContext() {
+          do {
+            let storage = SystemRecordingDraftStore()
+            var draft = try storage.begin(account: context.account)
+            draft.preview = "明天上午去看展。回来的路上，记得去街角的书店取书。\\n\\n下午三点，和小林聊聊新项目的第一版。"
+            try QAMetrics.writeOfflineVoiceFixture(to: storage.audioURL(draft))
+            try storage.ready(draft)
+            recording.reloadDrafts()
+            recording.openDraft(draft)
+            sessionID = draft.id
+            QAMetrics.mark("recording-draft-fixture", ["id": draft.id.uuidString.lowercased(), "url": storage.audioURL(draft).path])
+            return
+          } catch { recording.error = error.localizedDescription }
+        }
+        recording.reloadDrafts()
+""", 1)
         if name == 'LiveRecordCard.swift':
             text = text.replace('private func setExpansion(_ next: Bool) {', 'private func setExpansion(_ next: Bool) {\n    QAMetrics.mark("set-expansion", ["id": record.id, "old": expanded, "next": next])')
             text = text.replace('longPressedAt = ProcessInfo.processInfo.systemUptime', 'QAMetrics.mark("card-long-press", ["id": record.id]); longPressedAt = ProcessInfo.processInfo.systemUptime')
@@ -194,6 +231,18 @@ def prepare(root, revision, phase, *, product04=False):
             text = text.replace('TapGesture(count: 2).onEnded { onEdit() }', 'TapGesture(count: 2).onEnded { QAMetrics.mark("double-tap"); onEdit() }')
             text = text.replace('exclusively(before: TapGesture(count: 1).onEnded {', 'exclusively(before: TapGesture(count: 1).onEnded {\n          QAMetrics.mark("single-tap");')
         if name == 'LiveWorkspace.swift':
+            # QA offline-recorder launches use the in-app VoiceCapture module.
+            # The generated QA bundle has no capture App Group, so the system
+            # recording coordinator would fail before the stand-in microphone.
+            text = text.replace(
+                '  private func openRecorder(destination: SystemRecordingDestination = .notes) {',
+                '''  private func openRecorder(destination: SystemRecordingDestination = .notes) {
+    if QAMetrics.offlineVoiceStandIn {
+      guard !voiceActive else { return }
+      voiceNotice = nil; voiceLocked = false
+      voiceStartTask = Task { await voiceCapture.start() }
+      return
+    }''', 1)
             text = text.replace('var readingWidth = false', 'var readingWidth = false\n  var qaBubbleSample = ""', 1)
             text = text.replace('ChatMessageSurface(fromUser: false, readingWidth: readingWidth) {', '''let qaBubbleSample = text == "SYNTHETIC quick reply." ? "short"
       : text.hasPrefix("SYNTHETIC architecture answer.") ? "reading" : ""
@@ -231,7 +280,12 @@ def prepare(root, revision, phase, *, product04=False):
             if start >= 0 and end > start:
                 section = text[start:end].replace('scrollToBottom(proxy)', 'QAMetrics.mark("chat-settlement-execute"); scrollToBottom(proxy)')
                 text = text[:start] + section + text[end:]
-            text = text.replace('Button(action: action) {', 'Button { QAMetrics.mark("return-latest"); action() } label: {')
+            # Other controls, including Retry, share the same SwiftUI button initializer.
+            start = text.find('private struct ReturnToLatestButton: View {')
+            end = text.find('\n}', start)
+            if start >= 0 and end > start:
+                section = text[start:end].replace('Button(action: action) {', 'Button { QAMetrics.mark("return-latest"); action() } label: {', 1)
+                text = text[:start] + section + text[end:]
             text = text.replace('latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)', 'latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)\n      QAMetrics.recordsGeometry(offset: new.offset, height: new.viewportHeight, top: new.topInset, bottom: new.bottomInset, visible: latest.visible)')
             text = text.replace('private func changePage(_ next: Int) {', 'private func changePage(_ next: Int) {\n    QAMetrics.mark("page-request", ["next": next])')
             text = text.replace('.onChange(of: tab) { _, _ in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
@@ -249,6 +303,18 @@ def prepare(root, revision, phase, *, product04=False):
                 'override func endTracking(_ touch: UITouch?, with event: UIEvent?) {\n    if accessibilityIdentifier == "chat-voice" || accessibilityIdentifier == "chat-input-voice" { QAMetrics.mark("chat-voice-touch", ["phase": "end", "view": String(ObjectIdentifier(self).hashValue)]) }')
             text = text.replace('private func send(_ next: VoicePressIntent.Action) {',
                 'private func send(_ next: VoicePressIntent.Action) {\n    if accessibilityIdentifier == "chat-voice" || accessibilityIdentifier == "chat-input-voice" { QAMetrics.mark("chat-voice-action", ["action": String(describing: next), "view": String(ObjectIdentifier(self).hashValue)]) }')
+        if name == 'LiveChatComposer.swift':
+            # The synthetic microphone belongs to ChatVoiceController. The
+            # system recorder requires an App Group absent from the QA bundle.
+            for entry, stand_in in [
+                ('case .voice: openRecorder()',
+                 'case .voice: if QAMetrics.chatVoiceStandIn { voice = true } else { openRecorder() }'),
+                ('tap: { focused = false; openRecorder() }',
+                 'tap: { focused = false; if QAMetrics.chatVoiceStandIn { chatVoice.handsFree(store) } else { openRecorder() } }'),
+            ]:
+                if text.count(entry) != 1:
+                    raise RuntimeError('Update the synthetic chat recorder entry point: ' + entry)
+                text = text.replace(entry, stand_in, 1)
         if name == 'VoiceCapture.swift':
             # Only the generated QA app substitutes permission and the audio engine.
             # Production attempt/owner guards, manifests, controller, UIKit tracking
@@ -258,13 +324,15 @@ def prepare(root, revision, phase, *, product04=False):
             text = text.replace('let attempt = startAttempt.begin(ownerKey: owner.storageKey)',
                 'let attempt = startAttempt.begin(ownerKey: owner.storageKey)\n    if QAMetrics.chatVoiceStandIn { QAMetrics.chatVoiceAttempt = attempt }')
             text = text.replace('try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)',
-                'if QAMetrics.offlineVoiceStandIn {\n        try QAMetrics.writeOfflineVoiceFixture(to: url)\n        selectedID = draft.id; startedAt = Date(); recording = true; drafts.insert(draft, at: 0)\n        QAMetrics.mark("offline-voice-started", ["id": draft.id.uuidString.lowercased()]); return\n      }\n      if QAMetrics.chatVoiceStandIn {\n        try Data(("SYNTHETIC recorder stand-in " + draft.id.uuidString).utf8).write(to: url, options: .atomic)\n        selectedID = draft.id; startedAt = Date(); recording = true; drafts.insert(draft, at: 0)\n        QAMetrics.mark("chat-voice-started", ["id": draft.id.uuidString]); return\n      }\n      try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)')
+                'if QAMetrics.offlineVoiceStandIn {\n        try QAMetrics.writeOfflineVoiceFixture(to: url)\n        selectedID = draft.id; startedAt = Date(); recording = true; drafts.insert(draft, at: 0)\n        QAMetrics.mark("offline-voice-started", ["id": draft.id.uuidString.lowercased()]); return\n      }\n      if QAMetrics.chatVoiceStandIn {\n        try QAMetrics.writeOfflineVoiceFixture(to: url, chatID: draft.id)\n        selectedID = draft.id; startedAt = Date(); recording = true; drafts.insert(draft, at: 0)\n        QAMetrics.mark("chat-voice-started", ["id": draft.id.uuidString]); return\n      }\n      try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)')
             text = text.replace('guard let engine else { return }',
-                'guard let engine else {\n      if QAMetrics.offlineVoiceStandIn, recording, let owner = identity, let id = selectedID {\n        duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0; recording = false; startedAt = nil\n        do { try storage.finish(identity: owner, id: id); reload() }\n        catch { self.error = "The synthetic recording could not be finalized." }\n        return\n      }\n      if QAMetrics.chatVoiceStandIn, recording, let owner = identity, let id = selectedID {\n        duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0; recording = false; startedAt = nil\n        try? storage.finish(identity: owner, id: id); reload()\n        let draft = try? storage.load(identity: owner, id: id)\n        let bytes = draft.flatMap { try? Data(contentsOf: storage.audioURL(identity: owner, draft: $0)) }\n        QAMetrics.mark("chat-voice-stopped", ["id": id.uuidString, "recording": recording, "starting": starting, "phase": draft?.phase ?? "missing", "bytesRetained": bytes == Data(("SYNTHETIC recorder stand-in " + id.uuidString).utf8), "attemptAccepted": QAMetrics.chatVoiceAttempt.map { startAttempt.accepts($0, ownerKey: owner.storageKey) } ?? false])\n      }; return\n    }')
+                'guard let engine else {\n      if QAMetrics.offlineVoiceStandIn, recording, let owner = identity, let id = selectedID {\n        duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0; recording = false; startedAt = nil\n        do { try storage.finish(identity: owner, id: id); reload() }\n        catch { self.error = "The synthetic recording could not be finalized." }\n        return\n      }\n      if QAMetrics.chatVoiceStandIn, recording, let owner = identity, let id = selectedID {\n        duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0; recording = false; startedAt = nil\n        try? storage.finish(identity: owner, id: id); reload()\n        let draft = try? storage.load(identity: owner, id: id)\n        let bytes = draft.flatMap { try? Data(contentsOf: storage.audioURL(identity: owner, draft: $0)) }\n        QAMetrics.mark("chat-voice-stopped", ["id": id.uuidString, "recording": recording, "starting": starting, "phase": draft?.phase ?? "missing", "bytesRetained": bytes != nil && bytes == (try? Data(contentsOf: QAMetrics.chatVoiceFixture(id.uuidString))), "attemptAccepted": QAMetrics.chatVoiceAttempt.map { startAttempt.accepts($0, ownerKey: owner.storageKey) } ?? false])\n      }; return\n    }')
 
         if name == 'ChatComposerMedia.swift':
             text = text.replace('func prepare(localURL: URL?, durationHint: Double?) async {',
                 'func prepare(localURL: URL?, durationHint: Double?) async {\n    QAMetrics.mark("voice-player-prepare")')
+            text = text.replace('release(); error = "This recording couldn’t play. Tap Play to retry."',
+                'if let issue = player?.currentItem?.error ?? player?.error { let error = issue as NSError; QAMetrics.mark("voice-player-failure", ["domain": error.domain, "code": error.code]) }\n      release(); error = "This recording couldn’t play. Tap Play to retry."')
             text = text.replace('private func seekAndPlay(_ seconds: Double) {',
                 'private func seekAndPlay(_ seconds: Double) {\n    QAMetrics.mark("waveform-commit", ["seconds": seconds])')
             text = text.replace('if capture.savedURL == nil { voice.handsFree(store) }',
@@ -434,10 +502,12 @@ def run(args):
     if config_path.exists(): config_path.rename(root / f'synthetic-config-before-{args.phase}-{time.time_ns()}.json')
     focused_fixture = len(only) == 1 and only[0] in {
         PRODUCT04_TEST, 'testPRODUCT05CaptureRetriesAreIdempotent', 'testPRODUCT07OfflineLocalSharing',
-        'testProduct22CitationsReturnToSameReadingPosition',
-        'testProduct23SwipedReferenceUsesGrantedTodayAndSpaceContext',
+        'testNoteCalendar', 'testNoteViewOptions', 'testProduct22CitationsReturnToSameReadingPosition',
+        'testProduct23MainReferenceUsesGrantedTodayAndSpaceContext',
         'testProduct24ReviewsEditsAndSavesOneNote',
     }
+    if only and set(only) <= {'test54RecordingReviewEditsAndDiscardsTheLocalDraft', 'test55RecordingReviewFinishesWhileEditing'}:
+        focused_fixture = True
     # Every child is registered immediately, before the next operation can fail.
     # ExitStack keeps its log open until cleanup has reaped that exact process.
     with contextlib.ExitStack() as cleanup:
@@ -447,6 +517,7 @@ def run(args):
         server = subprocess.Popen(
             ['node', str(HERE / 'service.mjs'), str(REPO), str(root)], cwd=REPO,
             env={**os.environ, 'TORMIE_FFMPEG_PATH': ffmpeg, 'TORMIE_QA_PRODUCT04': '1' if product04 else '0',
+                 'TORMIE_QA_CALENDAR': '1' if only in (['testNoteCalendar'], ['testNoteViewOptions']) else '0',
                  'TORMIE_QA_SEED_RECORDS': '24' if focused_fixture else '5000'},
             stdout=server_log, stderr=subprocess.STDOUT,
         )

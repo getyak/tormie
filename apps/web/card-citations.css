@@ -2,19 +2,136 @@
 .card-citation:hover,.card-citation[aria-expanded=true]{background:#e1ebe3;text-decoration-color:currentColor}
 .card-citation:focus-visible{outline:2px solid #4e6d5b;outline-offset:2px}
 .card-citation-unavailable{color:inherit;text-decoration:underline dotted;text-underline-offset:.18em}
-.card-citation-preview{position:fixed;inset:auto;z-index:10050;box-sizing:border-box;width:360px;overflow:auto;margin:0;padding:0;border:1px solid #dce3dd;border-radius:12px;background:#fff;color:#252a28;box-shadow:0 8px 28px #1d302524,0 2px 5px #1d30250b;font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;text-align:left;overflow-wrap:anywhere;animation:card-citation-arrive 130ms ease-out}
-.card-citation-preview-heading{display:grid;gap:3px;padding:16px 18px 12px;border-bottom:1px solid #edf0ec}
-.card-citation-layer{font-size:12px;font-weight:600;color:#375a4b}
-.card-citation-date{font-size:12px;color:#66736b;font-variant-numeric:tabular-nums}
-.card-citation-preview-body{max-height:240px;overflow:auto;overscroll-behavior:contain;padding:14px 18px}
-.card-citation-preview-text{margin:0;white-space:pre-wrap}
-.card-citation-preview-status{margin:0;color:#66736b;font-size:13px}
-.card-citation-preview-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 18px 13px;border-top:1px solid #edf0ec}
-.card-citation-preview-limit{font-size:12px;color:#66736b}
-.card-citation-open{margin-left:auto;padding:4px 0;border:0;background:none;color:#375a4b;font:inherit;font-size:13px;font-weight:500;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
-.card-citation-open:focus-visible{outline:2px solid #4e6d5b;outline-offset:3px;border-radius:2px}
-@keyframes card-citation-arrive{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
-@media(prefers-reduced-motion:reduce){.card-citation-preview{animation:none}}
+
+/* Cited source card: the excerpt leads on one quiet paper sheet; provenance,
+   date and the open action stay present but visually recessed. */
+.card-citation-preview{
+  position:fixed;inset:auto;z-index:10050;box-sizing:border-box;
+  display:flex;flex-direction:column;
+  width:360px;margin:0;padding:0;overflow:hidden;
+  border:1px solid rgb(55 90 75 / 14%);
+  border-radius:18px;
+  background:radial-gradient(130% 105% at 12% 0%,#fffefa 0%,#fdfcf8 46%,#f8faf6 100%);
+  color:var(--tormie-text,#252a28);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 92%),
+    0 4px 0 -1px #f6f9f4,
+    0 4px 0 0 rgb(55 90 75 / 13%),
+    0 22px 46px -18px rgb(24 42 32 / 36%),
+    0 8px 16px -8px rgb(24 42 32 / 16%);
+  font:15px/1.75 var(--tormie-font-sans,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif);
+  text-align:left;
+  overflow-wrap:anywhere;
+  animation:card-citation-arrive 170ms var(--tormie-ease-out,cubic-bezier(.2,0,0,1)) both;
+}
+.card-citation-preview-heading{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  flex:none;
+  padding:13px 18px 5px;
+}
+.card-citation-layer{
+  min-width:0;
+  font:550 10.5px/1.5 var(--tormie-font-mono,ui-monospace,"SFMono-Regular",monospace);
+  letter-spacing:.025em;
+  color:#6c7c72;
+  font-variant-numeric:tabular-nums;
+}
+.card-citation-date{
+  flex:none;
+  margin-left:auto;
+  font:500 10.5px/1.45 var(--tormie-font-sans,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif);
+  color:#7b877f;
+  font-variant-numeric:tabular-nums;
+  opacity:0;
+  transition:opacity 140ms ease;
+}
+.card-citation-preview:hover .card-citation-date,.card-citation-preview:focus-within .card-citation-date{opacity:1}
+.card-citation-preview-body{
+  position:relative;
+  flex:0 1 auto;
+  min-height:0;
+  max-height:250px;
+  overflow:auto;
+  overscroll-behavior:contain;
+  padding:4px 18px 14px;
+  scrollbar-width:thin;
+  scrollbar-color:#cdd9d1 transparent;
+}
+.card-citation-preview-body[data-overflow]{
+  padding-bottom:32px;
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 30px),transparent calc(100% - 12px),transparent);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 30px),transparent calc(100% - 12px),transparent);
+}
+.card-citation-preview-text{
+  position:relative;
+  margin:0;
+  padding-left:14px;
+  white-space:pre-wrap;
+  color:#232927;
+  font-size:15px;
+  line-height:1.78;
+  letter-spacing:.005em;
+}
+.card-citation-preview-text::before{
+  content:"";
+  position:absolute;
+  left:0;
+  top:4px;
+  bottom:4px;
+  width:2px;
+  border-radius:2px;
+  background:linear-gradient(180deg,#d2e0d6,#e8f0e9);
+}
+.card-citation-preview-status{
+  margin:0;
+  padding:2px 0 6px;
+  color:#66736b;
+  font-size:13px;
+  line-height:1.6;
+}
+.card-citation-preview[data-unavailable=true] .card-citation-preview-status{color:#8c413b}
+.card-citation-preview-footer{
+  display:flex;
+  flex:none;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:0 14px 10px 18px;
+}
+.card-citation-preview-limit{
+  font:600 10px/1 var(--tormie-font-mono,ui-monospace,monospace);
+  letter-spacing:.05em;
+  color:#7b877f;
+}
+.card-citation-open{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  margin-left:auto;
+  padding:6px 8px;
+  border:0;
+  border-radius:8px;
+  background:transparent;
+  color:#5c7164;
+  font:550 12px/1.2 var(--tormie-font-sans,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif);
+  letter-spacing:.01em;
+  cursor:pointer;
+  opacity:.8;
+  transition:background-color 140ms ease,color 140ms ease,opacity 140ms ease;
+}
+.card-citation-open svg{flex:none;display:block;transition:transform 160ms var(--tormie-ease-out,cubic-bezier(.2,0,0,1))}
+.card-citation-open:hover{background:#eef3ef;color:#2f5143;opacity:1}
+.card-citation-open:hover svg{transform:translateX(2px)}
+.card-citation-open:active{transform:translateY(1px)}
+.card-citation-open:focus-visible{outline:2px solid var(--tormie-focus,#4e6d5b);outline-offset:2px}
+@keyframes card-citation-arrive{from{opacity:0;transform:translateY(5px) scale(.972)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){
+  .card-citation-preview{animation:none}
+  .card-citation-open,.card-citation-open svg,.card-citation-date{transition:none}
+}
 
 button.source-preview-trigger {
   display: inline-flex;
@@ -48,14 +165,19 @@ button.source-preview-trigger {
   overflow: hidden;
   margin: 0;
   padding: 0;
-  border: 1px solid #dce4dc;
-  border-radius: 16px;
-  background: #fff;
-  color: #252a28;
-  box-shadow: 0 12px 36px #25372b29,0 2px 8px #25372b0d;
-  font: 14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  border: 1px solid rgb(55 90 75 / 14%);
+  border-radius: 18px;
+  background: radial-gradient(130% 105% at 12% 0%,#fffefa 0%,#fdfcf8 46%,#f8faf6 100%);
+  color: var(--tormie-text,#252a28);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 92%),
+    0 4px 0 -1px #f6f9f4,
+    0 4px 0 0 rgb(55 90 75 / 13%),
+    0 22px 46px -18px rgb(24 42 32 / 36%),
+    0 8px 16px -8px rgb(24 42 32 / 16%);
+  font: 14px/1.55 var(--tormie-font-sans,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif);
   text-align: start;
-  animation: card-citation-arrive 130ms ease-out;
+  animation: card-citation-arrive 170ms var(--tormie-ease-out,cubic-bezier(.2,0,0,1)) both;
 }
 .source-preview-header {
   display: flex;
@@ -63,10 +185,10 @@ button.source-preview-trigger {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 7px 12px 7px 16px;
-  border-bottom: 1px solid #e8ede8;
+  padding: 9px 12px 9px 18px;
+  border-bottom: 1px solid rgb(55 90 75 / 9%);
 }
-.source-preview-title { margin: 0; font: inherit; font-size: 14px; font-weight: 650; }
+.source-preview-title { margin: 0; font: inherit; font-size: 13.5px; font-weight: 650; letter-spacing: .005em; }
 .source-preview-dismiss,.source-preview-open,.source-preview-file {
   display: inline-flex;
   align-items: center;
@@ -85,10 +207,12 @@ button.source-preview-trigger {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 0 16px;
+  padding: 0 18px;
+  scrollbar-width: thin;
+  scrollbar-color: #cdd9d1 transparent;
 }
 .source-preview-entry,.source-preview-memory { display: grid; gap: 7px; min-width: 0; padding: 12px 0; }
-.source-preview-list > * + *,.source-preview-memory > .source-preview-entry + .source-preview-entry { border-top: 1px solid #e8ede8; }
+.source-preview-list > * + *,.source-preview-memory > .source-preview-entry + .source-preview-entry { border-top: 1px solid rgb(55 90 75 / 9%); }
 .source-preview-memory-title { margin: 0; font: inherit; font-weight: 600; }
 .source-preview-memory > .source-preview-entry { padding: 8px 0 0; }
 .source-preview-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px; font-size: 12px; }
@@ -102,7 +226,7 @@ button.source-preview-trigger {
   overflow: hidden;
   margin: 0;
   padding-inline-start: 10px;
-  border-inline-start: 2px solid #dce7df;
+  border-inline-start: 2px solid #d2e0d6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

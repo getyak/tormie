@@ -28,7 +28,8 @@ private final class FeedInvalidation: @unchecked Sendable {
     let origin = URL(string: CommandLine.arguments[1])!
     let user = ServiceUser(id: UUID(), email: "synthetic-sync@example.test", providers: ["email"])
     let identity = try WorkspaceIdentity(baseURL: origin, userID: user.id)
-    let wobble = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("read-wobble"))))
+    let wobbleDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("read-wobble")))
+    let wobble = WorkspaceStore(cache: wobbleDisk)
     let wobbleUser = ServiceUser(id: UUID(uuidString: "12345678-1234-4234-8234-123456789012")!,
       email: "synthetic@example.test", providers: ["email"])
     let wobbleIdentity = try WorkspaceIdentity(baseURL: origin, userID: wobbleUser.id)
@@ -36,7 +37,7 @@ private final class FeedInvalidation: @unchecked Sendable {
     wobble.session = ServiceSession(user: wobbleUser, accessToken: "synthetic-read-wobble", expiresAt: nil)
     wobble.state = CachedWorkspace(identity: wobbleIdentity)
     wobble.error = "Synthetic action feedback."
-    await wobble.refresh()
+    await wobble.refreshNotes()
     check(wobble.records.count == 2 && wobble.state?.syncCursor == "1" && wobble.workspaceRefreshIssue != nil
       && wobble.hasLoadedRecordPage && !wobble.hasLoadedConversationPage,
       "A 503 for conversation history leaves the note page usable and the change feed running")
@@ -46,6 +47,48 @@ private final class FeedInvalidation: @unchecked Sendable {
       && wobble.hasLoadedRecordPage && wobble.hasLoadedConversationPage,
       "A successful retry clears its own status and keeps both original notes")
     wobble.pause()
+    let readProbe = try ServiceClient(baseURL: origin, token: "synthetic-read-wobble")
+    func reads() async throws -> [String: Int] { try await readProbe.request("read-counts") }
+    var expectedReads = try await reads()
+    wobble.nextRecordCursor = "already-paged"
+    let pullInvalidation = FeedInvalidation()
+    withObservationTracking {
+      _ = wobble.recordFeed
+      _ = wobble.session
+      _ = wobble.refreshing
+      _ = wobble.messages
+    } onChange: { pullInvalidation.mark() }
+    await wobble.refreshNotes()
+    expectedReads["/api/v1/records", default: 0] += 1
+    check(try await reads() == expectedReads, "A warm pull requests only the latest records page")
+    check(!pullInvalidation.value && wobble.nextRecordCursor == "already-paged",
+      "An unchanged pull preserves pagination and does not invalidate the feed, account or conversation")
+    wobble.query = "pull-stale"
+    let pendingPull = Task { await wobble.refreshNotes() }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while try await reads() == expectedReads {
+      guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+      await Task.yield()
+    }
+    wobble.query = "pull-new"
+    await wobble.refreshNotes()
+    await pendingPull.value
+    check(wobble.records.count == 2, "Overlapping pulls do not stack and a stale query cannot publish")
+    await wobble.refreshNotes()
+    check(wobble.records.contains { $0.text == "pull-new" } && wobble.totalRecords == 3,
+      "A warm pull merges new notes without a full refresh")
+    wobble.query = "pull-reply"
+    await wobble.refreshNotes()
+    let savedPull = try await wobbleDisk.load(identity: wobbleIdentity)
+    check(savedPull?.records.count == 3 && savedPull?.recordReplySummaries?.values.contains { $0.count == 2 } == true,
+      "A reply-only update survives a reload even when the record itself did not change")
+    wobble.query = "pull-failure"
+    await wobble.refreshNotes()
+    check(wobble.workspaceRefreshIssue != nil && wobble.records.count == 3 && wobble.error == "Synthetic action feedback.",
+      "A failed pull keeps visible notes and action feedback intact")
+    wobble.query = ""
+    await wobble.refreshNotes()
+    check(wobble.workspaceRefreshIssue == nil && wobble.hasLoadedWorkspace, "A pull can recover from a read failure")
     let isolatedDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("agent-chat")))
     let isolatedChat = WorkspaceStore(cache: isolatedDisk)
     isolatedChat.serverAddress = origin.absoluteString
@@ -664,6 +707,58 @@ private final class FeedInvalidation: @unchecked Sendable {
       try Data(("Synthetic original bytes for " + filename).utf8).write(to: url)
       return url
     }
+    let entryDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("entry-isolation")))
+    let entry = WorkspaceStore(cache: entryDisk)
+    entry.state = CachedWorkspace(identity: identity)
+    let entrySession = entry.writingSessionID
+    entry.recordDraft = "  **SYNTHETIC**\n中文 🇸🇬 café  "
+    let originalWords = entry.recordDraft
+    entry.recordContext.replacePlace(text: "Synthetic park")
+    guard let recent = await entry.stageRecordAttachment(originals[0], mime: "image/png", owner: identity) else { throw WorkspaceError.storage }
+    check(recent.text.isEmpty && recent.captureContext?.savedLocationLabel == nil && entry.recordAttachment == nil,
+      "Recent photo never copies unrelated writing or its location")
+    let staleOpen = await entry.openWritingDraft(recent.id, session: UUID())
+    check(!staleOpen && entry.recordDraft == originalWords, "A stale picker cannot switch the current writing draft")
+    check(await entry.openWritingDraft(recent.id, session: entrySession), "Open a standalone photo in the writing editor")
+    guard let parked = entry.captureDrafts.first(where: { $0.kind == "text" }),
+      let onDisk = try await entryDisk.load(identity: identity) else { throw WorkspaceError.storage }
+    check(entry.recordDraft.isEmpty && entry.recordContext.savedLocationLabel == nil &&
+      onDisk.writingDraft?.attachmentID == recent.id && onDisk.mediaDrafts?.contains(parked) == true &&
+      parked.text == originalWords && parked.captureContext?.savedLocationLabel == "Synthetic park",
+      "Starting separately journals both drafts and keeps the original place private")
+    entry.recordDraft = "Synthetic photo first"
+    check(await entry.openWritingDraft(parked.id, session: entrySession), "Restore parked text")
+    check(entry.recordDraft == originalWords && entry.recordContext.savedLocationLabel == "Synthetic park" &&
+      entry.recordAttachment == nil && entry.captureDrafts.first?.text == "Synthetic photo first",
+      "Switching drafts restores Markdown, whitespace, emoji and place while retaining edited photos")
+    guard let second = await entry.stageRecordAttachment(originals[1], mime: "image/png", owner: identity) else { throw WorkspaceError.storage }
+    check(await entry.openWritingDraft(second.id, appendPhoto: true, session: entrySession),
+      "Explicitly attach recent photo to the writing draft")
+    guard let third = await entry.stageRecordAttachment(originals[2], mime: "image/png", owner: identity) else { throw WorkspaceError.storage }
+    check(await entry.openWritingDraft(third.id, appendPhoto: true, session: entrySession),
+      "Append to the same group without repeating its caption")
+    let thirdID = third.recordOriginals[0].id
+    check(await entry.moveWritingPhoto(thirdID, by: -1, session: entrySession), "Move an additional photo into the first position")
+    let moved = try await entryDisk.load(identity: identity)
+    check(moved?.mediaDrafts?.first(where: { $0.id == second.id })?.recordOriginals.map(\.filename) == [filenames[2], filenames[1]]
+      && moved?.writingDraft?.text == originalWords && moved?.writingDraft?.context.savedLocationLabel == "Synthetic park"
+      && moved?.mediaDrafts?.count == 2 && moved?.pending.items.isEmpty == true, "Photo order survives reload with no duplicate draft or delivery")
+    for original in entry.recordAttachment?.recordOriginals ?? [] {
+      check(await entry.removeWritingAttachment(original.id, owner: identity, session: entrySession), "Remove staged original")
+    }
+    check(entry.recordDraft == originalWords && entry.recordAttachment == nil && entry.recordContext.savedLocationLabel == "Synthetic park",
+      "Removing the last photo keeps text and place intact")
+    guard let file = await entry.stageRecordAttachment(stagedFile, mime: "text/plain", owner: identity) else { throw WorkspaceError.storage }
+    check(await entry.openWritingDraft(file.id, session: entrySession), "A standalone file opens in the same editor")
+    check(entry.recordDraft.isEmpty && entry.recordAttachment?.kind == "file" && entry.recordContext.savedLocationLabel == nil,
+      "Files start without another note’s text or place")
+    guard let separate = await entry.stageRecordAttachment(originals[3], mime: "image/png", owner: identity) else { throw WorkspaceError.storage }
+    let incompatible = await entry.openWritingDraft(separate.id, appendPhoto: true, session: entrySession)
+    check(!incompatible && entry.recordAttachment?.id == file.id && entry.captureDrafts.contains(separate),
+      "An incompatible photo cannot replace a file or be silently dropped")
+    check(await entry.openWritingDraft(nil, session: entrySession), "A fresh picker parks the file draft")
+    check(!entry.hasWritingDraft && entry.captureDrafts.contains(file), "An empty editor leaves a parked file recoverable")
+    entry.pause()
     let caption = "  Synthetic photo note\n"
     writing.recordDraft = caption
     let firstPhoto = await writing.stageRecordAttachment(originals[0], mime: "image/png", owner: identity, writingSession: writingSession)

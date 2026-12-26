@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
 
 async function fixture(t,{width=900,height=900}={}){
- const server=createServer(async(req,res)=>{if(req.url==='/')return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><link rel="stylesheet" href="/card-menu.css"><button id="before">Before</button><textarea id="draft">Synthetic untouched draft</textarea><button id="dots" style="position:fixed;right:12px;top:12px">Actions</button><button id="outside">Outside</button>');try{const bytes=await readFile(new URL(req.url.startsWith('/desktop-')?'../../web'+req.url:'../web'+req.url,import.meta.url));res.writeHead(200,{'Content-Type':req.url.endsWith('.css')?'text/css':'text/javascript'}).end(bytes);}catch{res.writeHead(404).end();}});
+ const server=createServer(async(req,res)=>{if(req.url==='/')return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><link rel="stylesheet" href="/card-menu.css"><button id="before">Before</button><textarea id="draft">Synthetic untouched draft</textarea><button id="dots" style="position:fixed;right:12px;top:12px">Actions</button><button id="outside">Outside</button>');try{const bytes=await readFile(new URL(req.url.startsWith('/desktop-')||req.url==='/record-link.mjs'?'../../web'+req.url:'../web'+req.url,import.meta.url));res.writeHead(200,{'Content-Type':req.url.endsWith('.css')?'text/css':'text/javascript'}).end(bytes);}catch{res.writeHead(404).end();}});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await(process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launch({headless:true});const page=await browser.newPage({viewport:{width,height}});t.after(async()=>{await browser.close();await new Promise(r=>server.close(r));});await page.goto('http://127.0.0.1:'+server.address().port);
  await page.evaluate(async()=>{const {createCardMenu}=await import('/card-menu.mjs');window.owner='synthetic-A:1';window.actions=[];window.note={id:'10000000-0000-4000-8000-000000000001',text:'Hello 中文 world',version:1,createdAt:'2026-11-10T00:00:00Z',updatedAt:'2026-11-10T01:00:00Z',canDeleteFromAccount:true};window.menu=createCardMenu({getIdentity:()=>owner,onAction:(action,record,context)=>actions.push({action,record,current:context.isCurrent()})});document.querySelector('#dots').onclick=()=>menu.open({anchor:document.querySelector('#dots'),record:note});});return page;
 }
@@ -26,6 +26,19 @@ test('keyboard navigation, source snapshot and identity invalidation keep action
  assert.deepEqual(await page.evaluate(()=>actions.map(x=>[x.action,x.record.version,x.record.text,x.current])),[['share',1,'Hello 中文 world',true]]);
  await page.locator('#dots').click();await page.getByRole('menu',{name:'Note actions',exact:true}).waitFor();await page.keyboard.press('End');assert.equal(await page.getByRole('menuitem',{name:'Delete',exact:true}).evaluate(n=>n===document.activeElement),true);await page.keyboard.press('Escape');assert.equal(await page.locator('#dots').evaluate(n=>n===document.activeElement),true);
  await page.locator('#dots').click();await page.getByRole('menu',{name:'Note actions',exact:true}).waitFor();await page.evaluate(()=>owner='synthetic-B:2');await page.waitForFunction(()=>!document.querySelector('.card-menu'));assert.equal(await page.evaluate(()=>actions.length),1);
+});
+
+test('tabbing out of the menu closes it and never strands focus inside the menu',async t=>{
+ const page=await fixture(t);await page.locator('#dots').click();await page.getByRole('menu',{name:'Note actions',exact:true}).waitFor();
+ await page.keyboard.press('Tab');await page.waitForFunction(()=>!document.querySelector('.card-menu'));
+ assert.equal(await page.locator('#dots').getAttribute('aria-expanded'),'false');
+ assert.equal(await page.evaluate(()=>!!document.querySelector('.card-menu')||document.querySelector('.card-menu-sub')!==null),false);
+ // This build of WebKit only moves Tab between text fields, so it cannot show the next stop.
+ if(process.env.TORMIE_TEST_BROWSER==='webkit')return;
+ assert.equal(await page.evaluate(()=>document.activeElement?.id||document.activeElement?.tagName),'outside');
+ await page.locator('#dots').click();await page.getByRole('menu',{name:'Note actions',exact:true}).waitFor();
+ await page.keyboard.press('Shift+Tab');await page.waitForFunction(()=>!document.querySelector('.card-menu'));
+ assert.equal(await page.evaluate(()=>document.activeElement?.id||document.activeElement?.tagName),'draft');
 });
 
 test('menu stays within a short narrow viewport and outside interaction closes without stealing focus',async t=>{

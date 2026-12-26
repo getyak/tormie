@@ -5,6 +5,30 @@ enum WatchPalette {
   static let secondary = Color(red: 170 / 255, green: 179 / 255, blue: 173 / 255)
   static let surface = Color(red: 32 / 255, green: 37 / 255, blue: 34 / 255)
 }
+
+extension WatchTextPhase {
+  var statusLabel: String? {
+    switch self {
+    case .off: nil
+    case .queued: watchLabel(.watchQueued)
+    case .transcribing: watchLabel(.watchProgress)
+    case .ready: watchLabel(.watchRead)
+    case .failed: watchLabel(.watchFailed)
+    }
+  }
+}
+
+private struct WatchCapturePress: ButtonStyle {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .scaleEffect(configuration.isPressed && !reduceMotion ? 0.955 : 1)
+      .opacity(configuration.isPressed ? 0.78 : 1)
+      .animation(reduceMotion ? nil : configuration.isPressed ? .easeOut(duration: 0.08) :
+        .spring(response: 0.24, dampingFraction: 0.83), value: configuration.isPressed)
+  }
+}
+
 struct WatchFaceState {
   enum Mode { case ready, starting, recording, saving, saved, interrupted, recovery, connect }
   var mode: Mode = .ready
@@ -14,7 +38,8 @@ struct WatchFaceState {
   var canRetryText = true
   var caption = ""
   var captionPhase: WatchCaptionUpdate.Phase = .connecting
-  var savedScope = "Saved on Watch"
+  var savedScope = watchLabel(.watchSaved)
+  var savedText: WatchTextPhase?
   var note: String?
   var checkingConnection = false
 }
@@ -26,12 +51,14 @@ struct WatchCaptureFace: View {
   var primary: () -> Void = {}
   var recents: () -> Void = {}
   var retryText: () -> Void = {}
+  var review: () -> Void = {}
   #if os(watchOS)
   @Environment(\.isLuminanceReduced) private var dimmed
   #else
   private let dimmed = false
   #endif
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
     VStack(spacing: 8) {
       if state.mode == .recording {
@@ -85,24 +112,28 @@ struct WatchCaptureFace: View {
         Image(systemName: "mic.fill").font(.system(size: 28, weight: .medium))
           .frame(width: 56, height: 56).foregroundStyle(.black)
           .background(WatchPalette.sage, in: Circle())
-      }.buttonStyle(.plain).accessibilityLabel("Start recording").accessibilityIdentifier("watch-record")
-      if !compact && (!typeSize.isAccessibilitySize || (!state.liveText && state.note == nil)) { Text("Record").font(.headline) }
-      if state.liveText { Text("Live text · Doubao").font(.caption2).foregroundStyle(WatchPalette.secondary) }
+      }.buttonStyle(WatchCapturePress()).accessibilityLabel(watchLabel(.watchStart)).accessibilityIdentifier("watch-record")
+      if !compact && (!typeSize.isAccessibilitySize || (!state.liveText && state.note == nil)) { Text(watchLabel(.watchRecord)).font(.headline) }
+      if state.liveText {
+        Text(state.canRetryText ? "Live text · Doubao" : "Doubao when online")
+          .font(.caption2).foregroundStyle(WatchPalette.secondary)
+      }
       if let note = state.note { Text(note).font(.caption2).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center) }
     case .starting:
       ProgressView().tint(WatchPalette.sage)
-      Text("Starting…").font(.headline)
+      Text(watchLabel(.watchStarting)).font(.headline)
     case .recording:
-      HStack(alignment: .firstTextBaseline, spacing: 4) {
-        if state.liveText, state.captionPhase == .paused {
-          Image(systemName: "mic.fill").font(.caption2).foregroundStyle(WatchPalette.sage).accessibilityHidden(true)
-          Text("Text paused").font(.caption2)
-            .accessibilityLabel("Audio recording. Live text paused.")
-        } else { Text(recordingLabel).font(.caption2) }
-        Spacer(minLength: 4)
-        Text(Self.time(state.elapsed)).font(.caption.monospacedDigit())
-          .accessibilityLabel("Recording duration, " + Self.time(state.elapsed))
-      }.foregroundStyle(WatchPalette.secondary).layoutPriority(1)
+      HStack(spacing: 5) {
+        if state.liveText && !dimmed && !reduceMotion {
+          WatchLevelMeter(level: state.level, elapsed: state.elapsed, count: typeSize.isAccessibilitySize ? 4 : 7)
+            .frame(height: 15).accessibilityHidden(true)
+        }
+        Text(recordingLabel).font(.caption2).foregroundStyle(WatchPalette.secondary)
+          .lineLimit(1).minimumScaleFactor(0.75)
+        Spacer(minLength: 0)
+        Text(Self.time(state.elapsed)).font(.caption.weight(.semibold).monospacedDigit())
+          .fixedSize().accessibilityLabel("Recording duration, " + Self.time(state.elapsed))
+      }.layoutPriority(1)
       if state.liveText, !dimmed {
         ViewThatFits(in: .vertical) {
           captionPanel(lines: 3)
@@ -110,39 +141,66 @@ struct WatchCaptureFace: View {
           captionPanel(lines: 1)
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
       } else if !dimmed {
-        WatchLevelMeter(level: state.level).frame(height: 16)
-          .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
+        Group {
+          if reduceMotion {
+            Image(systemName: "waveform").font(.title2).foregroundStyle(WatchPalette.sage)
+          } else {
+            WatchLevelMeter(level: state.level, elapsed: state.elapsed, count: 29).frame(height: 42)
+          }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
       }
     case .saving:
       ProgressView().tint(WatchPalette.sage)
-      Text("Saving on Watch…").font(.headline).multilineTextAlignment(.center)
+      Text(watchLabel(.watchSaving)).font(.headline).multilineTextAlignment(.center)
     case .saved, .interrupted:
-      Image(systemName: state.mode == .interrupted ? "mic.slash.fill" : "checkmark")
-        .font(.system(size: 29, weight: .medium)).foregroundStyle(WatchPalette.sage).accessibilityHidden(true)
-      Text(state.mode == .interrupted ? "Recording stopped" : state.savedScope).font(.headline).multilineTextAlignment(.center)
-      Text(state.mode == .interrupted ? "\(Self.time(state.elapsed)) saved on Watch." : Self.time(state.elapsed))
-        .font(.caption).foregroundStyle(WatchPalette.secondary).monospacedDigit().multilineTextAlignment(.center)
+      HStack(spacing: 5) {
+        Image(systemName: state.mode == .interrupted ? "mic.slash.fill" : "checkmark.circle.fill")
+          .foregroundStyle(WatchPalette.sage).accessibilityHidden(true)
+        Text(state.mode == .interrupted ? watchLabel(.watchStopped) : state.savedScope).multilineTextAlignment(.center)
+      }.font(.headline)
+      if let phase = state.savedText {
+        Button(action: review) {
+          HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
+              Text(phase.statusLabel ?? watchLabel(.watchOriginal)).font(.caption.weight(.semibold))
+              Text(state.mode == .interrupted ? "\(Self.time(state.elapsed)) saved on Watch" : "Audio · \(Self.time(state.elapsed))")
+                .font(.caption2).monospacedDigit().foregroundStyle(WatchPalette.secondary)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(WatchPalette.sage)
+          }.padding(.horizontal, 12).padding(.vertical, 3).frame(minHeight: 44)
+            .background(WatchPalette.surface, in: RoundedRectangle(cornerRadius: 14))
+        }.buttonStyle(WatchCapturePress()).accessibilityIdentifier("watch-review-saved")
+          .accessibilityHint("Open recording details and playback.").disabled(dimmed)
+      } else {
+        Text(state.mode == .interrupted ? "\(Self.time(state.elapsed)) saved on Watch." : Self.time(state.elapsed))
+          .font(.caption).foregroundStyle(WatchPalette.secondary).monospacedDigit().multilineTextAlignment(.center)
+      }
       if let note = state.note { Text(note).font(.caption2).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center) }
     case .recovery:
       Image(systemName: "exclamationmark.circle").font(.title2).foregroundStyle(WatchPalette.secondary)
-      Text("Not saved yet").font(.headline)
-      Text("Keep Tormie open. Try saving again.").font(.caption).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center)
+      Text(watchLabel(.watchUnsaved)).font(.headline)
+      Text(watchLabel(.watchKeep)).font(.caption).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center)
     case .connect:
       if !compact { Image(systemName: "applewatch").font(.system(size: 20)).foregroundStyle(WatchPalette.sage) }
-      Text("Open Tormie\non iPhone").font(.headline).multilineTextAlignment(.center)
-      Text("Sign in and leave it open.").font(.caption2).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center)
+      Text(watchLabel(.watchOpen)).font(.headline).multilineTextAlignment(.center)
+      Text(watchLabel(.watchSignin)).font(.caption2).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center)
         .accessibilityIdentifier("watch-connection-guidance")
     }
   }
-  private var recordingLabel: String { state.elapsed >= 270 ? "\(max(0, 300 - Int(state.elapsed)))s left" : "Recording" }
+  private var recordingLabel: String {
+    if state.elapsed >= 270 { return "\(max(0, 300 - Int(state.elapsed)))s left" }
+    if state.liveText && state.captionPhase == .paused { return state.canRetryText ? watchLabel(.watchPaused) : watchLabel(.watchOffline) }
+    return watchLabel(.watchRecording)
+  }
   @ViewBuilder private func captionPanel(lines: Int) -> some View {
     if state.captionPhase == .paused, state.canRetryText {
       Button(action: retryText) {
         HStack(alignment: .top, spacing: 6) {
           captionWords(lines: lines)
           Image(systemName: "arrow.clockwise").font(.caption2).foregroundStyle(WatchPalette.sage).accessibilityHidden(true)
-        }.contentShape(Rectangle())
-      }.buttonStyle(.plain).frame(minHeight: 44).fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+      }.buttonStyle(WatchCapturePress()).fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier("watch-retry-text")
         .accessibilityLabel("Retry live text. " + (state.caption.isEmpty ? "Live text paused." : WatchCaptionPreview.tail(state.caption)))
         .accessibilityHint("Original audio is still recording.").privacySensitive()
@@ -151,28 +209,31 @@ struct WatchCaptureFace: View {
   private func captionWords(lines: Int) -> some View {
     Text(state.caption.isEmpty ? previewStatus : WatchCaptionPreview.tail(state.caption))
       .font(.body).lineLimit(lines).truncationMode(.head).fixedSize(horizontal: false, vertical: true)
+      .foregroundStyle(state.caption.isEmpty ? WatchPalette.secondary : .white)
       .frame(maxWidth: .infinity, alignment: .topLeading).transaction { $0.animation = nil }
   }
   private var previewStatus: String {
     switch state.captionPhase {
-    case .connecting: "Connecting live text…"
-    case .listening, .live: "Speak naturally."
-    case .paused: "Live text paused."
+    case .connecting: watchLabel(.watchConnecting)
+    case .listening, .live: watchLabel(.watchListening)
+    case .paused: state.canRetryText ? watchLabel(.watchRetry) : watchLabel(.watchPhone)
     }
   }
   @ViewBuilder private var footer: some View {
     switch state.mode {
-    case .ready: WatchPill("Recents", action: recents).accessibilityIdentifier("watch-recents")
+    case .ready: WatchPill(watchLabel(.watchRecents), action: recents).accessibilityIdentifier("watch-recents")
     case .recording:
-      WatchPill("Finish", symbol: "stop.fill", style: .finish, action: primary)
+      WatchPill(watchLabel(.watchFinish), symbol: "stop.fill", style: .finish, action: primary)
         .accessibilityIdentifier("watch-finish")
+        .accessibilityHint(watchLabel(.watchHint))
     case .saved, .interrupted:
-      WatchPill("Record again", style: .primary, action: primary).accessibilityIdentifier("watch-record-again")
-    case .recovery: WatchPill("Try saving again", style: .primary, action: primary)
+      WatchPill(watchLabel(.watchAgain), style: .primary, action: primary).accessibilityIdentifier("watch-record-again")
+    case .recovery: WatchPill(watchLabel(.watchSave), style: .primary, action: primary)
     case .connect:
-      WatchPill(state.checkingConnection ? "Checking…" : "Check connection", action: primary)
+      WatchPill(state.checkingConnection ? watchLabel(.watchChecking) : watchLabel(.watchCheck), action: primary)
         .disabled(state.checkingConnection).accessibilityIdentifier("watch-check-connection")
-    case .starting, .saving: WatchPill(state.mode == .starting ? "Starting…" : "Saving…", action: {}).disabled(true)
+    case .starting: WatchPill(watchLabel(.authCancel), action: primary)
+    case .saving: Color.clear.frame(height: 44).accessibilityHidden(true)
     }
   }
   static func time(_ interval: Double) -> String {
@@ -192,21 +253,49 @@ struct WatchPill: View {
   var body: some View {
     Button(action: action) {
       HStack(spacing: 7) {
-        if let symbol { Image(systemName: symbol).font(.caption) }
+        if let symbol { Image(systemName: symbol).font(.caption).accessibilityHidden(true) }
         Text(label).font(.body.weight(.semibold)).multilineTextAlignment(.center)
-      }.frame(maxWidth: .infinity, minHeight: 44).contentShape(Capsule())
+          .fixedSize(horizontal: false, vertical: true)
+      }.padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         .foregroundStyle(style == .primary ? .black : style == .finish ? Color(red: 1, green: 0.73, blue: 0.7) : .white)
         .background(style == .primary ? WatchPalette.sage : style == .finish ? Color(red: 0.3, green: 0.13, blue: 0.12) : WatchPalette.surface, in: Capsule())
-    }.buttonStyle(.plain)
+    }.buttonStyle(WatchCapturePress())
   }
 }
 struct WatchLevelMeter: View {
   let level: Double
+  let elapsed: Double
+  let count: Int
+  @State private var history = WatchInputHistory()
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
-    HStack(alignment: .center, spacing: 4) {
-      ForEach(Array([0.45, 0.7, 0.9, 1.0, 0.85, 0.65, 0.4].enumerated()), id: \.offset) { _, weight in
-        Capsule().fill(WatchPalette.sage).frame(width: 4, height: 2 + 14 * max(0, min(1, level)) * weight)
+    let width: CGFloat = count > 8 ? 3 : 2
+    HStack(alignment: .center, spacing: 2) {
+      ForEach(0..<count, id: \.self) { index in
+        let sampleIndex = history.samples.count + index - count
+        let value = sampleIndex < 0 ? 0 : history.samples[sampleIndex]
+        Capsule().fill(WatchPalette.sage.opacity(sampleIndex < 0 ? 0.28 : 0.55 + 0.45 * Double(index + 1) / Double(count)))
+          .frame(width: width, height: width + (count > 8 ? 39 : 13) * value)
       }
+    }.animation(reduceMotion ? nil : .easeOut(duration: 0.11), value: history.samples)
+      .onChange(of: elapsed, initial: true) { _, time in history.sample(level, at: time, count: count) }
+  }
+}
+
+
+func watchLabel(_ message: InterfaceMessage) -> String {
+  InterfaceLanguage.resolve("system").text(message)
+}
+
+extension WatchSavedPhase {
+  var displayLabel: String {
+    switch self {
+    case .recording: watchLabel(.watchRecording)
+    case .recovery: watchLabel(.watchRecovery)
+    case .recovered: watchLabel(.watchRecovered)
+    case .onWatch: watchLabel(.watchOnWatch)
+    case .onPhone: watchLabel(.watchOnPhone)
+    case .synced: watchLabel(.watchSynced)
     }
   }
 }

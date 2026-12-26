@@ -1,3 +1,4 @@
+import {chatGuide} from './proactive-guide.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { emptySpace } from './agent-space.mjs';
 import { fail, validateID } from './store.mjs';
@@ -481,7 +482,8 @@ export class AgentWorkspace {
       }
       if (path === 'IDENTITY.md') identity = identityFields(visible.content).values;
       const cap = Math.max(0, Math.min(allowance, fileBudget) - byteLength(path) - 12);
-      let content = visible.content;
+      let content = path === 'AGENTS.md' && agent === 'tormie' ? chatGuide(visible.content) : visible.content;
+      const selectedContent = content;
       if (path === MEMORY && byteLength(content) > cap) {
         let left = cap;
         visible.included = visible.included.filter(entry => {
@@ -498,7 +500,7 @@ export class AgentWorkspace {
       }
       const file = fileShape(row, content);
       files.push({ ...file, base_hash: stringHash(visible.content) });
-      included.push({ path, revision: file.revision, hash: file.hash, status: content !== visible.content ? 'truncated' : content ? 'included' : 'empty' });
+      included.push({ path, revision: file.revision, hash: file.hash, status: content !== selectedContent ? 'truncated' : content ? 'included' : 'empty' });
       sourceRefs.push(...visible.included.flatMap(entry => entry.sources || []));
       if (path === MEMORY) memoryIDs.push(...visible.included.map(entry => entry.id));
     }

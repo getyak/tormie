@@ -31,6 +31,7 @@ pub(super) enum Request {
     Switch(Target),
     Rename(String),
     Cancel(Uuid),
+    Answer(Uuid, Value),
 }
 
 pub(super) enum Target {
@@ -92,7 +93,64 @@ pub(super) struct Run {
     pub agent_name: Option<String>,
     #[serde(default)]
     pub partial_text: String,
+    pub question: Option<Batch>,
+    #[serde(default)]
+    pub todos: Vec<Todo>,
+    #[serde(default)]
+    pub metrics: Value,
     pub error: Option<Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub(super) struct Todo {
+    pub status: String,
+    pub content: String,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub(super) struct Batch {
+    pub id: Uuid,
+    pub questions: Vec<Question>,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub(super) struct Question {
+    pub id: String,
+    pub question: String,
+    pub options: Vec<String>,
+    pub multiple: bool,
+}
+
+impl Batch {
+    pub fn answer(&self, text: &str) -> Option<Value> {
+        if text.is_empty() {
+            return Some(json!({"id":self.id,"skip":true}));
+        }
+        let parts: Vec<_> = text.split('|').map(str::trim).collect();
+        if parts.len() != self.questions.len() {
+            return None;
+        }
+        let mut answers = Vec::new();
+        for (q, part) in self.questions.iter().zip(parts) {
+            let mut selected = Vec::new();
+            if let Some(indices) = part.strip_prefix('#') {
+                for number in indices.split(',') {
+                    let label = q
+                        .options
+                        .get(number.trim().parse::<usize>().ok()?.checked_sub(1)?)?;
+                    if selected.contains(&label) || (!q.multiple && !selected.is_empty()) {
+                        return None;
+                    }
+                    selected.push(label);
+                }
+                answers.push(json!({"id":q.id,"selected":selected}));
+            } else {
+                if part.is_empty() || part.encode_utf16().count() > 2000 {
+                    return None;
+                }
+                answers.push(json!({"id":q.id,"selected":[],"custom":part}));
+            }
+        }
+        Some(json!({"id":self.id,"answers":answers}))
+    }
 }
 
 impl Run {
@@ -142,7 +200,7 @@ struct ChatService {
     new_key: Uuid,
     poll_paused: bool,
     poll_failures: u8,
-    tool_mode: Option<&'static str>,
+    tool_mode: Option<(&'static str, bool)>,
     message_only: bool,
 }
 
@@ -213,6 +271,19 @@ pub(super) fn serve(
                 let result = chat
                     .rename(title)
                     .map(|()| Update::CommandDone(chat.state.clone()));
+                command_update(&updates, result)
+            }
+            Ok(Request::Answer(id, body)) => {
+                let result = chat
+                    .api
+                    .post(&format!("/runs/{id}/answer"), &body, None)
+                    .map(|_| {
+                        if let Some(run) = chat.state.run.as_mut().filter(|r| r.id == id) {
+                            run.question = None;
+                        }
+                        Update::CommandDone(chat.state.clone())
+                    });
+                next_poll = Instant::now();
                 command_update(&updates, result)
             }
             Ok(Request::Cancel(id)) => match chat.cancel(id) {
@@ -354,14 +425,18 @@ impl ChatService {
                 api.check_scope("space:read")?;
                 ("terminal_read_tools", "read")
             };
-            if api.get("/config", &[])?["capabilities"][capability] != true {
+            let config = api.get("/config", &[])?;
+            if config["capabilities"][capability] != true {
                 return Err(Failure::operational(
                     "terminal_tools_unavailable",
                     409,
                     "Use a service advertising chat tools, or open a plain chat.",
                 ));
             }
-            Some(mode)
+            Some((
+                mode,
+                interactive && config["capabilities"]["dsh_interactions"] == true,
+            ))
         } else {
             None
         };
@@ -662,4 +737,27 @@ fn decode<T: DeserializeOwned>(value: Value) -> Result<T, Failure> {
             "Refresh the conversation to check the saved state.",
         )
     })
+}
+
+#[cfg(test)]
+mod question_tests {
+    use super::*;
+    #[test]
+    fn answers_are_bound_to_the_batch_and_validate_choices() {
+        let id = Uuid::new_v4();
+        let batch: Batch = serde_json::from_value(json!({"id":id,"questions":[
+            {"id":"a","question":"Choose","multiple":false,"options":["One","Two"]},
+            {"id":"b","question":"Name","multiple":false,"options":[]}
+        ]}))
+        .unwrap();
+        for invalid in ["#1", "#1,2 | Name", "#0 | Name", "#3 | Name", "#1 | "] {
+            assert!(batch.answer(invalid).is_none());
+        }
+        assert_eq!(batch.answer(""), Some(json!({"id":id,"skip":true})));
+        assert_eq!(
+            batch.answer("#2 | Sky"),
+            Some(json!({"id":id,"answers":[
+            {"id":"a","selected":["Two"]},{"id":"b","selected":[],"custom":"Sky"}]}))
+        );
+    }
 }

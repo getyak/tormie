@@ -6,9 +6,17 @@ Tormie is an English-first product being designed for quick, voice-first capture
 
 ## Project status
 
+See [Tormie Docs](https://tormie.com/docs/) for platform availability and user guides. The [product help contract](docs/product-help.md) covers the shared Chat tool and publishing workflow.
+
 Tormie includes a shared account service, Web and macOS clients, a SwiftUI iOS client, a CLI, scoped MCP and a bounded AI harness. Email sign-in is available, and deployments can configure Google and Apple sign-in. The [shared-service acceptance record](docs/delivery-2026-10-30.md) documents the scope of earlier verification.
 
 Visit the [Tormie website](https://tormie.com/) for the product and download options. The hosted app uses the [Tormie account service](https://api.tormie.com/).
+
+## Local workspace on macOS
+
+- Capture text, recordings, photos and files to this Mac first. Note edits, including attachment changes, are saved locally and synchronize in the background. If another device has already changed a note, Tormie keeps your edit for review alongside the newer saved version.
+- Open and search downloaded Notes and recent Library entries while the workspace refreshes. Previously opened originals, available image previews and the recent Main chat page can be read offline with a previously verified, unexpired session. Content this Mac has yet to download needs a connection.
+- Open the exact saved version behind a reference. Synchronization preserves original wording and media. Library settings can enable Tormie's separate organization pass for newly saved text notes. See the [macOS workspace guide](apps/macos-prototype/README.md#sign-in-and-synchronize).
 
 ## Public website
 
@@ -51,7 +59,7 @@ TORMIE_LOCAL_SERVICE=1 npm run dev
 
 Open the [local Web client](http://127.0.0.1:4173/). This starts an independent service with its own data. Set server options using the keys in [.env.example](.env.example). A configured `TORMIE_PUBLIC_URL` also selects service mode. Running `npm run dev` without either setting opens the shared HTTPS workspace through the local Web entry. Set `TORMIE_SHARED_SERVICE_URL` to use a different HTTPS origin.
 
-In local service mode, the [brand specimen](http://127.0.0.1:4173/brand/) and explicit `?demo=1` exploration are available. The native synthetic entry uses `-demo`. Startup generates the specimen outside Git from [its portable source](scripts/render-brand.mjs).
+In local service mode, the [brand specimen](http://127.0.0.1:4173/brand/) is available. Web and iOS use their connected workspace in all builds. Startup generates the specimen outside Git from [its portable source](scripts/render-brand.mjs).
 
 ```sh
 npm run check
@@ -59,6 +67,8 @@ npm test
 npm run test:ios
 npm run build:ios
 ```
+
+Run `npm run --silent eval:reliability` for [cross-client failure scenarios, acceptance criteria and separate iPhone checks](docs/reliability.md).
 
 ### Move Notes with the CLI
 

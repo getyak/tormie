@@ -25,7 +25,26 @@ function inspectedReference(item) {
     ? reference({...item.ref,coordinate:item.ref?.coordinate ?? item.coordinate}) : null;
 }
 
-// Only returned text from a successful exact read is passage evidence.
+// Only complete, versioned layers from the hosted Notes executor qualify.
+// Legacy previews, word matches and split excerpts remain candidates.
+export function exactSearchText(item) {
+  if (item?.exact_text!==true || item.text_truncated!==false || !item.ref?.source_hash ||
+      item.ref.coordinate!==item.coordinate || typeof item.preview!=='string' || !item.preview.trim() ||
+      item.range_codepoints?.[0]!==0 || item.range_codepoints[1]!==item.total_codepoints ||
+      [...item.preview].length!==item.total_codepoints) return;
+  return item.preview;
+}
+export const inlineNoteSearch = name => name==='tormie_notes_search' || name==='tormie_notes_related';
+export function inspectedPassages(name,data){
+  if(name==='tormie_notes_read')return inspectedNoteReads(data);
+  if(!inlineNoteSearch(name) || data?.isError || data?.error)return [];
+  return array(data?.items).flatMap(item=>{
+    const quote=exactSearchText(item);
+    const ref=quote && inspectedReference(item);
+    return ref ? [{ref,quote,range_codepoints:item.range_codepoints}] : [];
+  });
+}
+
 export function inspectedNoteReads(data) {
   if (!object(data) || data.isError === true || data.error) return [];
   const items = Array.isArray(data.items) ? data.items : [data];
@@ -38,7 +57,7 @@ export function inspectedNoteReads(data) {
 function inspectedReferences(name, result) {
   const data=resultData(result);
   if (!data) return [];
-  if (name === 'tormie_notes_read') return inspectedNoteReads(data).map(item=>item.ref);
+  if (name === 'tormie_notes_read' || inlineNoteSearch(name)) return inspectedPassages(name,data).map(item=>item.ref);
   if (name === 'tormie_notes_compare_versions') return array(data.sources).map(reference).filter(Boolean);
   if (name === 'tormie_context_build') return array(data.evidence)
     .filter(item=>object(item) && typeof (item.text ?? item.preview) === 'string').map(inspectedReference).filter(Boolean);
@@ -59,7 +78,7 @@ export function projectCitationSources({sources = [],input,remotePayload,remoteC
   if (!known) return undefined;
   const inspected=[...explicit];
   for (const request of array(input.tool_state?.requests)) {
-    if (!object(request) || !['tormie-cards','tormie_cards','tormie-library'].includes(request.connection_id) || request.status !== 'complete') continue;
+    if (!object(request) || !['tormie-cards','tormie_cards','tormie-library'].includes(request.connection_id) || request.status !== 'complete' || request.evidence_withheld) continue;
     inspected.push(...inspectedReferences(request.tool,request.result));
   }
   if (input.remote_chat === true) {

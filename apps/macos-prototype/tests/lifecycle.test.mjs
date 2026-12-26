@@ -24,6 +24,18 @@ test('reset requires idle work, acknowledged remote receipts and verified online
 test('cleanup requires a verified archive and preserves sibling accounts and global Agent files',()=>{
  const f=fixture();try{const sibling=join(f.root,'other-account'),global=join(f.root,'claude');mkdirSync(sibling);writeFileSync(join(sibling,'notes'),'keep');writeFileSync(global,'keep global');const receipt=exportWorkspace(f.source,f.archive);removeExportedWorkspace(f.source,receipt);assert.equal(existsSync(f.source),false);assert.equal(readFileSync(join(sibling,'notes'),'utf8'),'keep');assert.equal(readFileSync(global,'utf8'),'keep global');assert(verifyWorkspaceExport(null,receipt));}finally{rmSync(f.root,{recursive:true,force:true});}
 });
+test('derived image previews stay out of the archive and cannot invalidate a verified one',()=>{
+ const f=fixture();try{
+  const previews=join(f.source,'asset-previews');mkdirSync(previews);writeFileSync(join(previews,'asset-480'),Buffer.from([9,9,9]));writeFileSync(join(previews,'asset-480.meta'),'{"checkedAt":1}');
+  assert.deepEqual(inventoryWorkspace(f.source).files.map(file=>file.path),['originals/audio.bin','workspace.json']);
+  const receipt=exportWorkspace(f.source,f.archive);
+  assert.equal(existsSync(join(f.archive,'files','asset-previews')),false);
+  // A preview written while the list is read must not break the verified archive.
+  writeFileSync(join(previews,'other-480'),Buffer.from([1,2,3]));writeFileSync(join(previews,'other-480.meta'),'{"checkedAt":2}');
+  assert(verifyWorkspaceExport(f.source,receipt));
+  removeExportedWorkspace(f.source,receipt);assert.equal(existsSync(f.source),false);
+ }finally{rmSync(f.root,{recursive:true,force:true});}
+});
 test('archive ordering is independent of the device locale',()=>{
  const f=fixture();try{for(const name of ['B','a','ä','中'])writeFileSync(join(f.source,name),'synthetic');const paths=inventoryWorkspace(f.source).files.map(x=>x.path);assert.deepEqual(paths,[...paths].sort());}finally{rmSync(f.root,{recursive:true,force:true});}
 });

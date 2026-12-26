@@ -31,8 +31,17 @@ import Foundation
       "Recording manifest is durable and owner-bound before audio starts")
     let bytes = Data(repeating: 0x61, count: 256)
     try bytes.write(to: firstURL)
+    check(!first.allowsAutomaticTranscription(freshRecordingID: first.id),
+      "An unfinished original cannot use automatic transcription")
     try drafts.finish(identity: owner, id: first.id)
+    let ready = try drafts.load(identity: owner, id: first.id)
+    check(ready.allowsAutomaticTranscription(freshRecordingID: first.id),
+      "A just-finished recording can use the visible automatic transcription choice")
     let reopened = AudioDraftStore(root: root)
+    let recovered = try reopened.load(identity: owner, id: first.id)
+    check(!recovered.allowsAutomaticTranscription(freshRecordingID: nil)
+      && !recovered.allowsAutomaticTranscription(freshRecordingID: UUID()),
+      "Reopening an original does not use the automatic choice for new recordings")
     check(
       try reopened.recoverable(identity: owner).first?.id == first.id,
       "Reopening the same account finds the retained original")
@@ -49,6 +58,28 @@ import Foundation
     check(
       try reopened.recoverable(identity: otherUser).isEmpty && Data(contentsOf: legacy) == bytes,
       "Unbound legacy audio is left untouched and never assigned to a signed-in account")
+    let newDraft = try drafts.begin(identity: owner)
+    let newURL = try drafts.audioURL(identity: owner, draft: newDraft)
+    try bytes.write(to: newURL)
+    try drafts.finish(identity: owner, id: newDraft.id)
+    try drafts.keepTranscript(identity: owner, id: newDraft.id, text: "Temporary preview")
+    try drafts.keepStreamFinal(identity: owner, id: newDraft.id, text: "Complete words")
+    let final = try reopened.load(identity: owner, id: newDraft.id)
+    check(final.reviewedTranscript == "Complete words" && final.streamFinal == true && final.transcript == nil &&
+      !final.allowsAutomaticTranscription(freshRecordingID: final.id), "A terminal caption survives restart without a second recognition job")
+    try drafts.keepReviewedTranscript(identity: owner, id: newDraft.id, text: "**Corrected**")
+    try drafts.keepStreamFinal(identity: owner, id: newDraft.id, text: "Late result")
+    let edited = try reopened.load(identity: owner, id: newDraft.id)
+    check(edited.reviewedTranscript == "**Corrected**" && edited.transcript == nil,
+      "Inline corrections replace the provisional text on this draft")
+    try drafts.keepReviewedTranscript(identity: owner, id: newDraft.id, text: "")
+    try drafts.keepStreamFinal(identity: owner, id: newDraft.id, text: "Late result")
+    let cleared = try reopened.load(identity: owner, id: newDraft.id)
+    check(cleared.reviewedTranscript == nil && cleared.transcript == nil &&
+      !cleared.allowsAutomaticTranscription(freshRecordingID: newDraft.id),
+      "Clearing text preserves the original without scheduling replacement words")
+    check(try Data(contentsOf: newURL) == bytes, "Editing leaves the original audio intact")
+    try drafts.discard(identity: owner, id: newDraft.id)
     let interrupted = try drafts.begin(identity: owner)
     try bytes.write(to: drafts.audioURL(identity: owner, draft: interrupted))
     check(
@@ -61,6 +92,8 @@ import Foundation
       transcriptProvider: "synthetic-ASR")
     try drafts.keepPending(identity: owner, id: first.id, capture: pending)
     let retry = try reopened.load(identity: owner, id: first.id)
+    check(!retry.allowsAutomaticTranscription(freshRecordingID: first.id),
+      "A pending save keeps its frozen transcription choice")
     check(
       retry.pendingCapture?.id == first.id && retry.pendingCapture?.text == pending.text
         && retry.linkedRecordID == nil,

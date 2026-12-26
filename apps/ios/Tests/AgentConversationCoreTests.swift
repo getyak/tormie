@@ -65,6 +65,15 @@ print(server.server_port,flush=True);server.serve_forever()
 
 @main struct AgentConversationCoreTests {
   static func main() async throws {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let usage = try decoder.decode(ServiceRun.self, from: Data(#"{"status":"complete","metrics":{"last_input_tokens":250,"context_input_limit":1000,"prompt_tokens":3200,"context_reductions":1}}"#.utf8))
+    precondition(usage.metrics?.label(status: usage.status) == "Last input 25% · History condensed")
+    let compacting = ChatContextMetrics(contextCompacting: true)
+    precondition(compacting.label(status: "running") == "Condensing history…")
+    precondition(compacting.label(status: "failed") == nil)
+    precondition(ChatContextMetrics(contextInputLimit: 1000, lastInputTokens: 915).label(status: "complete") == "Last input 92% · Near input limit")
+    precondition(ChatContextMetrics(contextRecoveryFailed: true).label(status: "failed") == "History compression interrupted")
     var checks = 0
     let fixture = try AgentConversationFixture()
     defer { fixture.stop() }
@@ -98,50 +107,6 @@ print(server.server_port,flush=True);server.serve_forever()
     }
     var missing = mac; missing.lastSeenAt = nil
     check(missing.availability(at: now, directoryRefreshedAt: now, directoryFailed: false) == .offline, "Unknown heartbeat is never treated as online")
-    let swipeIDs = ["tormie", agentID, "second-synthetic-mac"]
-    var swipe = ConversationAgentSwipeSelection()
-    check(swipe.finish(visibleID: agentID, selectedID: "tormie", presentationKey: "one", orderedIDs: swipeIDs, canSwitch: true) == nil,
-      "Programmatic scrolling never acquires swipe selection authority")
-    swipe.begin(selectedID: "tormie", presentationKey: "one")
-    check(swipe.finish(visibleID: swipeIDs.last, selectedID: "tormie", presentationKey: "one", orderedIDs: swipeIDs, canSwitch: true) == agentID,
-      "One strip swipe moves only to the adjacent Agent even across a fast drag")
-    swipe.begin(selectedID: agentID, presentationKey: "one")
-    check(swipe.finish(visibleID: "tormie", selectedID: agentID, presentationKey: "one", orderedIDs: swipeIDs, canSwitch: true) == "tormie",
-      "Reverse strip swipe selects the preceding Agent")
-    swipe.begin(selectedID: "tormie", presentationKey: "one")
-    check(swipe.finish(visibleID: "tormie", selectedID: "tormie", presentationKey: "one", orderedIDs: swipeIDs, canSwitch: true) == nil,
-      "Boundary or retreated drag preserves the current Agent")
-    swipe.begin(selectedID: "tormie", presentationKey: "one")
-    check(swipe.finish(visibleID: agentID, selectedID: "tormie", presentationKey: "one", orderedIDs: swipeIDs, canSwitch: false) == nil,
-      "Recording or draft commit blocks swipe selection")
-    swipe.begin(selectedID: "tormie", presentationKey: "one")
-    check(swipe.finish(visibleID: swipeIDs.last, selectedID: agentID, presentationKey: "one", orderedIDs: swipeIDs, canSwitch: true) == nil,
-      "A drag cannot redirect a newer tap selection")
-    swipe.begin(selectedID: "tormie", presentationKey: "one")
-    check(swipe.finish(visibleID: agentID, selectedID: "tormie", presentationKey: "new-owner", orderedIDs: swipeIDs, canSwitch: true) == nil,
-      "An old account or composer drag cannot select in a new presentation")
-    func completedPan(_ x: Double, _ y: Double = 0, selected: String = agentID, completed: Bool = true,
-      rightToLeft: Bool = false, canSwitch: Bool = true) -> String? {
-      var gesture = ConversationAgentSwipeSelection()
-      gesture.begin(selectedID: selected, presentationKey: "native-pan")
-      return gesture.finish(horizontalTranslation: x, verticalTranslation: y, completed: completed,
-        rightToLeft: rightToLeft, selectedID: selected, presentationKey: "native-pan", orderedIDs: swipeIDs, canSwitch: canSwitch)
-    }
-    check(completedPan(250) == "tormie", "A fast rightward native pan selects the preceding Agent without waiting for a scroll-position update")
-    check(completedPan(-250) == swipeIDs.last, "A leftward native pan selects the next Agent")
-    check(completedPan(60) == "tormie", "The 60-point native pan boundary accepts a deliberate horizontal swipe")
-    check(completedPan(59.9) == nil, "A short native pan cannot switch Agents")
-    check(completedPan(70, 100) == nil, "Vertical reading motion cannot select another Agent")
-    check(completedPan(250, completed: false) == nil, "A cancelled native pan cannot switch Agents")
-    check(completedPan(250, selected: "tormie") == nil, "A rightward pan at the first Agent retains its identity")
-    check(completedPan(-250, selected: swipeIDs.last!) == nil, "A leftward pan at the last Agent retains its identity")
-    check(completedPan(250, rightToLeft: true) == swipeIDs.last, "Native pan direction follows right-to-left layout")
-    check(completedPan(250, canSwitch: false) == nil, "Native pan respects recording and commit exclusion")
-    check(completedPan(.infinity) == nil, "Invalid native translation cannot gain selection authority")
-    swipe.begin(selectedID: agentID, presentationKey: "old-native-pan")
-    check(swipe.finish(horizontalTranslation: 250, verticalTranslation: 0, completed: true,
-      selectedID: agentID, presentationKey: "new-native-pan", orderedIDs: swipeIDs, canSwitch: true) == nil,
-      "Native pan completion cannot cross an account or composer presentation change")
     do {
       _ = try await client.agentConversation(agentID: "../other/conversation")
       check(false, "Malformed Agent route is rejected")

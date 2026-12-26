@@ -31,3 +31,429 @@
 .agent-workspace .aw-md-change{margin:16px 0}
 .agent-workspace .aw-md-change h4{margin:0 0 6px}
 .agent-workspace .aw-md-permissions{margin:8px 0}
+
+/* The Mac settings page uses the same appearance tokens as the account window. */
+.desktop-workspace-content .mac-agent-inspector {
+ position:absolute; inset:0; width:100%; height:100%; max-width:none; border:0;
+ display:flex; flex-direction:column; background:var(--mac-canvas,#f5f5f7);
+ color:var(--mac-ink,#222327); color-scheme:var(--mac-scheme,light);
+}
+.mac-agent-inspector > :is(.mac-agent-back,.discussion-agent-heading) {
+ flex:none; padding:7px 18px; background:var(--mac-canvas,#f5f5f7); border-bottom:1px solid var(--mac-line,#dedee3);
+}
+.mac-agent-inspector .agent-inspector-close {
+ position:static; display:inline-flex; align-items:center; gap:6px; min-height:30px;
+ background:transparent; color:var(--mac-ink,#222327); font-size:13px;
+}
+.mac-agent-inspector .agent-inspector-close:hover { background:var(--mac-hover,#2c314010); }
+:is(.mac-agent-page,.mac-agent-inspector) [data-agent-history] {
+ height:100%; min-height:0; overflow:auto; padding:18px 26px; color:var(--mac-ink,#222327);
+}
+:is(.mac-agent-page,.mac-agent-inspector) [data-agent-history] article { border-color:var(--mac-line,#dedee3); }
+
+.agent-workspace.mac-agent-settings {
+ --agent-paper:var(--mac-paper,#fff);
+ --agent-canvas:var(--mac-canvas,#f5f5f7);
+ --agent-line:var(--mac-line,#dedee3);
+ --agent-ink:var(--mac-ink,#222327);
+ --agent-muted:var(--mac-secondary,#61636c);
+ --agent-symbol:var(--mac-symbol,var(--mac-accent,#3e674e));
+ --agent-control:var(--mac-control,#e9e9ee);
+ --agent-hover:var(--mac-hover,#2c314010);
+ --agent-selected:var(--mac-selected,var(--mac-accent-wash,#e6eee8));
+ --agent-focus:var(--mac-focus,#587b64);
+ container-type:inline-size;
+ display:grid; grid-template-columns:clamp(170px,23%,218px) minmax(0,1fr); grid-template-rows:auto minmax(0,1fr);
+ flex:1; width:100%; height:100%; min-height:0; max-width:none; margin:0; padding:0; overflow:hidden;
+ background:var(--agent-canvas); color:var(--agent-ink); color-scheme:var(--mac-scheme,light);
+ font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+}
+.desktop-workspace-content .mac-agent-settings:not([hidden]) { display:grid; }
+.mac-agent-settings :is(h1,h2,h3,p) { margin:0; }
+.mac-agent-settings button {
+ min-height:30px; padding:5px 10px; border:1px solid var(--agent-line); border-radius:7px;
+ background:var(--agent-paper); color:var(--agent-ink); font-size:13px;
+}
+.mac-agent-settings :is(button:hover,button:active):not(:disabled) { background:var(--agent-hover); }
+.mac-agent-settings :is(button,input,textarea,select,summary):focus-visible { outline:2px solid var(--agent-focus); outline-offset:2px; }
+.mac-agent-settings input[type=checkbox] { width:14px; height:14px; accent-color:var(--agent-symbol); }
+.mac-agent-settings input:not([type=checkbox]), .mac-agent-settings textarea, .mac-agent-settings select {
+ background:var(--agent-paper); border-color:var(--agent-line); padding:6px 8px;
+}
+.mac-agent-settings textarea { min-height:76px; line-height:1.5; }
+.mac-agent-settings .aw-note, .mac-agent-settings [role=status] { color:var(--agent-muted); font-size:12px; }
+.mac-agent-settings .aw-content > :not(:first-child) { margin-top:22px; }
+.mac-agent-settings .aw-content :is(p,ul):not(:last-child) { margin-bottom:8px; }
+
+.aw-sidebar {
+ grid-row:1 / -1; display:grid; grid-template-rows:auto minmax(0,1fr) auto; gap:8px;
+ min-height:0; padding:19px 10px 10px; background:var(--mac-sidebar,#f1f1f4);
+ border-inline-end:1px solid var(--agent-line);
+}
+.mac-agent-settings .aw-sidebar > h2 { padding:0 8px; color:var(--agent-muted); font-size:12px; font-weight:600; }
+.mac-agent-settings .aw-compact-agent:not([hidden]) { display:none; }
+.mac-agent-settings .aw-roster {
+ display:flex; flex-direction:column; gap:4px; overflow:hidden auto; padding:3px 2px;
+ overscroll-behavior:contain;
+}
+.mac-agent-settings .aw-roster button[data-inspect-agent] {
+ display:grid; grid-template-columns:28px minmax(0,1fr) auto; gap:0 8px;
+ width:100%; max-width:none; min-height:46px; padding:6px 7px; text-align:left;
+ border-color:transparent; background:transparent;
+}
+.mac-agent-settings .aw-roster button[data-inspect-agent]:hover { background:var(--agent-hover); }
+.mac-agent-settings .aw-roster button[data-inspect-agent][aria-pressed=true] { background:var(--agent-selected); }
+.mac-agent-settings .aw-agent-mark {
+ grid-row:span 2; background:var(--agent-paper); color:var(--agent-ink); width:28px; height:28px;
+}
+.mac-agent-settings .aw-roster small { grid-column:2; color:var(--agent-muted); font-size:11px; overflow:hidden; text-overflow:ellipsis; }
+.mac-agent-settings .aw-roster .aw-agent-state { grid-column:3; grid-row:1 / span 2; }
+.mac-agent-settings .aw-agent-state[data-state] { display:inline-block; margin-inline-end:5px; vertical-align:1px; }
+.mac-agent-settings .aw-agent-state:is([data-state=available],[data-state=online]) { background:#56966a; }
+.mac-agent-settings .aw-agent-state[data-state=busy] { background:#a27b39; }
+.aw-directory-actions { border-top:1px solid var(--agent-line); padding:6px 0 0; }
+.mac-agent-settings .aw-directory-actions :is(summary,[data-manage-local-agents]) {
+ display:flex; align-items:center; gap:7px; width:100%; min-height:31px;
+ padding:5px 7px; border:0; border-radius:7px; text-align:left; background:transparent;
+}
+.mac-agent-settings .aw-directory-actions summary::-webkit-details-marker { display:none; }
+.mac-agent-settings .aw-directory-actions :is(summary,[data-manage-local-agents]):hover { background:var(--agent-hover); }
+.aw-directory-actions form { padding:0 7px 8px; }
+.aw-directory-actions svg { flex:none; color:var(--agent-symbol); }
+
+.aw-settings-pane { grid-row:1 / -1; display:flex; flex-direction:column; min-width:0; min-height:0; }
+.aw-settings-header, .mac-agent-settings .aw-section-nav {
+ padding-inline:clamp(16px,3.5cqi,40px);
+}
+.aw-settings-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding-block:18px 12px; }
+.aw-settings-title { display:flex; align-items:center; gap:12px; min-width:0; }
+.aw-settings-title > div { min-width:0; }
+.mac-agent-settings .aw-settings-title h1 {
+ padding:0; font-size:22px; font-weight:650; letter-spacing:-.025em; line-height:1.2;
+}
+.mac-agent-settings .aw-settings-title p { color:var(--agent-muted); margin-top:4px; }
+.aw-settings-mark {
+ flex:none; display:grid; place-items:center; width:46px; height:46px; border-radius:12px;
+ background:var(--agent-paper); border:1px solid var(--agent-line); font-size:22px;
+}
+.aw-settings-mark img { max-width:38px; max-height:38px; object-fit:contain; }
+.aw-settings-actions { display:flex; flex:none; align-items:center; gap:6px; }
+.mac-agent-settings [data-chat]:not(:disabled) { background:var(--agent-selected); border-color:transparent; }
+.mac-agent-settings [data-refresh] { display:inline-grid; place-items:center; }
+.mac-agent-settings .aw-section-nav {
+ display:flex; flex-wrap:wrap; flex:none; gap:clamp(10px,2.8cqi,26px); margin:0; border-bottom:1px solid var(--agent-line);
+}
+.mac-agent-settings .aw-section-nav button {
+ min-height:36px; padding:6px 1px 9px; border:0; border-radius:0; color:var(--agent-muted); background:transparent;
+}
+.mac-agent-settings .aw-section-nav button[aria-pressed=true] {
+ background:transparent; color:var(--agent-ink); font-weight:600; box-shadow:inset 0 -2px var(--mac-accent,#397356);
+}
+.aw-settings-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; }
+.aw-settings-body { width:min(100%,830px); margin-inline:auto; padding:20px clamp(16px,3.5cqi,40px) 26px; }
+.mac-agent-settings .aw-settings-body :is(h2,.aw-content h2:first-child) { font-size:15px; margin:0 0 9px; font-weight:650; }
+.mac-agent-settings [data-space-status]:not(:empty) { padding:0 0 12px; }
+.aw-settings-body footer { margin-top:22px; }
+.mac-agent-settings [data-previous-conversation] { display:inline-flex; align-items:center; gap:6px; border-color:transparent; background:transparent; color:var(--agent-muted); }
+.mac-agent-settings :is(.aw-group,[data-remote-space],[data-mode-panel]:not(:empty)) {
+ background:var(--agent-paper); border:1px solid var(--agent-line); border-radius:12px;
+}
+.mac-agent-settings .aw-route {
+ display:flex; justify-content:space-between; gap:10px; align-items:center; flex-wrap:wrap; padding:12px 15px;
+}
+.mac-agent-settings :is(.aw-route,.aw-editor) + :is(.aw-route,.aw-editor),
+.mac-agent-settings .aw-runtime :is(.aw-model-confirm,.aw-model-notice) + .aw-route { border-top:1px solid var(--agent-line); }
+.mac-agent-settings :is(.aw-route,.aw-editor) strong { font-weight:550; }
+.mac-agent-settings .aw-route small { display:block; margin-top:2px; color:var(--agent-muted); font-size:12px; }
+.mac-agent-settings .aw-route > span { color:var(--agent-muted); }
+.mac-agent-settings .aw-model-choice { display:flex; position:relative; align-items:center; margin:0; min-width:0; }
+.mac-agent-settings .aw-model-choice select {
+ appearance:none; font-size:13px; font-weight:550; background:var(--agent-canvas); cursor:pointer;
+ padding:6px 30px 6px 10px; border-radius:8px; text-overflow:ellipsis;
+}
+.aw-model-choice svg { pointer-events:none; position:absolute; right:9px; }
+.mac-agent-settings .aw-model-confirm, .mac-agent-settings .aw-model-notice {
+ font-size:12px; color:var(--agent-muted); padding:0 15px 12px; margin:0;
+}
+.mac-agent-settings .aw-model-confirm .aw-actions { justify-content:end; margin:4px 0; }
+.mac-agent-settings [data-remote-space] { padding:14px; }
+.mac-agent-settings :is([data-space],[data-remote-space]) label { margin-block:10px; font-weight:500; }
+.mac-agent-settings :is([data-space],[data-remote-space]) :is(input,textarea,select) { background:var(--agent-canvas); font-weight:400; }
+.mac-agent-settings .aw-grid { gap:12px; }
+.mac-agent-settings .aw-editor > summary {
+ display:flex; align-items:center; gap:11px; cursor:pointer; padding:12px 15px; list-style:none;
+}
+.aw-editor > summary::-webkit-details-marker { display:none; }
+.aw-editor:first-child > summary { border-radius:11px 11px 0 0; }
+.aw-editor:last-child:not([open]) > summary { border-radius:0 0 11px 11px; }
+.aw-editor > summary:hover { background:var(--agent-hover); }
+.aw-editor > summary svg { flex:none; color:var(--agent-muted); }
+.aw-editor[open] > summary svg:last-child { transform:rotate(90deg); }
+.aw-editor > summary small {
+ min-width:0; color:var(--agent-muted); margin-inline-start:auto; overflow:hidden; white-space:nowrap;
+ text-overflow:ellipsis; font-size:12px; text-align:end;
+}
+.aw-editor.aw-edited > summary strong::after { content:""; display:inline-block; vertical-align:middle; margin-left:6px; border-radius:50%; width:6px; height:6px; background:var(--mac-accent,#397356); }
+.aw-fields { padding:0 15px 14px; }
+.mac-agent-settings .aw-fields fieldset { margin:10px 0 14px; padding:6px 14px 14px; }
+.aw-fields legend { font-weight:600; padding-inline:5px; max-width:100%; }
+.aw-fields summary { cursor:pointer; padding-block:6px; }
+.mac-agent-settings .aw-fields [data-remove], .mac-agent-settings [data-delete-task] { color:var(--mac-danger,#b13b36); border-color:transparent; }
+.mac-agent-settings .aw-actions { margin:12px 0 0; gap:8px; }
+.mac-agent-settings .aw-actions span { color:var(--agent-muted); font-size:12px; }
+.mac-agent-settings [data-space-bar] {
+ position:sticky; bottom:0; padding:10px 0; background:var(--agent-canvas); border-top:1px solid var(--agent-line);
+}
+.mac-agent-settings [data-space-bar] span { margin-inline-end:auto; }
+.mac-agent-settings :is([data-space-bar] button[type=submit],[data-model-save],[data-task] button[type=submit],[data-new-task]) {
+ background:var(--mac-accent,#397356); color:var(--mac-canvas,#fff); border-color:transparent; font-weight:550;
+}
+.mac-agent-settings :is([data-space-bar] button[type=submit],[data-model-save],[data-task] button[type=submit],[data-new-task]):hover:not(:disabled) { background:var(--mac-accent,#397356); filter:brightness(1.1); }
+.mac-agent-settings [data-mode-panel]:not(:empty) { padding:12px 15px; margin-top:12px; }
+.mac-agent-settings [data-mode-panel] .proactive-mode { margin:0; padding:0; border:0; }
+.mac-agent-settings [data-mode-panel] .proactive-mode > label { font-size:13px; font-weight:550; min-height:22px; }
+.mac-agent-settings [data-mode-panel] .proactive-mode .as-note { margin:3px 0 0; font-size:12px; text-wrap:pretty; }
+.mac-agent-settings [data-mode-guide] { display:inline-flex; align-items:center; gap:5px; padding:0; margin:5px 0 0; font-size:12px; min-height:23px; color:var(--mac-accent-ink,#316449); background:transparent; border:none; }
+.mac-agent-settings .aw-settings-body[data-section=overview] [data-space-status]:not(:empty) {
+ position:sticky; top:0; z-index:2; padding:6px 0; background:var(--agent-canvas);
+}
+.mac-agent-settings .aw-content :is(fieldset,article,.aw-md-editor) { border-color:var(--agent-line); }
+.mac-agent-settings .aw-content .aw-conflict { background:var(--agent-paper); border-color:#a27b39; }
+.mac-agent-settings .aw-md-roots small { color:var(--agent-muted); }
+
+@container (max-width:560px) {
+ .mac-agent-settings .aw-sidebar {
+  grid-column:1 / -1; grid-row:1; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  gap:3px 10px; padding:6px 12px; border-inline-end:0; border-bottom:1px solid var(--agent-line);
+ }
+ .mac-agent-settings .aw-sidebar > h2, .mac-agent-settings .aw-roster { display:none; }
+ .mac-agent-settings .aw-compact-agent:not([hidden]) { display:flex; align-items:center; margin:0; gap:7px; min-width:0; flex:1 1 140px; }
+ .mac-agent-settings .aw-directory-actions { display:flex; flex-wrap:wrap; border:0; padding:0; }
+ .mac-agent-settings .aw-directory-actions summary { padding-inline:5px; }
+ .mac-agent-settings .aw-settings-pane { grid-column:1 / -1; grid-row:2; }
+ .mac-agent-settings .aw-settings-title h1 { font-size:19px; }
+ .aw-settings-header { padding-block:11px 8px; flex-wrap:wrap; }
+ .aw-settings-mark { width:34px; height:34px; border-radius:9px; }
+ .aw-settings-mark img { max-width:28px; max-height:28px; }
+ .mac-agent-settings .aw-section-nav { flex-wrap:wrap; gap:4px 15px; }
+ .mac-agent-settings .aw-section-nav button { min-height:26px; padding:4px 0; }
+}
+
+.mac-agent-settings [data-agent-plugins] { display:inline-flex; align-items:center; gap:6px; }
+
+.mac-agent-settings [data-mode-panel] .writing-setting { margin-top:12px; padding-top:12px; border-top:1px solid var(--line,#e4e9e3); }
+.agent-workspace [data-mode-panel]:empty { display:none; }
+.agent-workspace .proactive-mode {
+ margin:0 0 20px; padding:0 0 16px; border-bottom:1px solid var(--agent-line,#80888038);
+}
+.agent-workspace .proactive-mode > label { margin:0; flex-direction:row; font-size:15px; color:inherit; cursor:pointer; }
+.agent-workspace .proactive-mode .as-note { margin:0; color:var(--agent-muted,#65716b); font-size:13px; line-height:1.5; }
+.agent-workspace .proactive-mode input[role=switch] { margin:0; box-shadow:none; }
+.agent-workspace .proactive-mode input[role=switch]:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+
+/* Directory groups keep repeated host labels out of the account roster. */
+.mac-agent-settings .aw-roster h3 {
+ margin:11px 6px 3px; color:var(--agent-muted); font-size:11px; font-weight:550;
+}
+.mac-agent-settings .aw-roster h3:first-child { margin-top:0; }
+.mac-agent-settings .aw-roster button[data-inspect-agent]:not(:has(small)) { min-height:38px; padding-block:4px; }
+.mac-agent-settings .aw-roster button:not(:has(small)) strong { grid-row:span 2; font-weight:550; }
+.mac-agent-settings .aw-roster button strong { font-weight:550; }
+.mac-agent-settings .aw-roster button[aria-pressed=true] strong { font-weight:650; }
+.mac-agent-settings .aw-sidebar > h2 { font-size:16px; color:var(--agent-ink); }
+.mac-agent-settings [data-space] .aw-poses {
+ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; border:0; padding:0; margin:0;
+}
+.mac-agent-settings .aw-poses legend { padding:0; font-weight:500; }
+.mac-agent-settings [data-space] .aw-poses label {
+ position:relative; display:grid; justify-items:center; margin:5px 0 0; padding:7px 0;
+ border:1px solid var(--agent-line); border-radius:9px; cursor:pointer; font-size:12px;
+}
+.mac-agent-settings .aw-poses label:has(:checked) { border-color:var(--agent-focus); background:var(--agent-selected); }
+.mac-agent-settings .aw-poses label:has(:focus-visible) { outline:2px solid var(--agent-focus); outline-offset:2px; }
+.mac-agent-settings .aw-poses input[type=radio] { position:absolute; inset:0; height:100%; width:100%; margin:0; opacity:0; cursor:pointer; }
+.mac-agent-settings .aw-poses img { object-fit:contain; }
+.mac-agent-settings .aw-item { border-top:1px solid var(--agent-line); }
+.mac-agent-settings .aw-item > summary {
+ display:flex; align-items:center; gap:10px; min-height:38px; list-style:none;
+}
+.aw-item > summary::-webkit-details-marker { display:none; }
+.aw-item > summary small { color:var(--agent-muted); margin-inline-start:auto; font-size:12px; }
+.aw-item[open] > summary svg { transform:rotate(90deg); }
+.mac-agent-settings .aw-item > fieldset { padding:0; border:none; margin:0 0 14px; }
+.mac-agent-settings .aw-item > fieldset > legend { display:none; }
+.mac-agent-settings .aw-item + [data-add] { margin-top:6px; }
+.mac-agent-settings .aw-fields textarea[name=prompt] { min-height:180px; }
+.mac-agent-settings .aw-fields textarea[name=role] { min-height:56px; height:60px; }
+.mac-agent-settings .aw-fields [data-add], .mac-agent-settings .aw-fields [data-open-link] { color:var(--mac-accent-ink,#316449); }
+.mac-agent-settings .aw-settings-scroll { scroll-padding-block:42px 72px; }
+.mac-agent-settings .aw-md-roots { grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:8px; margin-bottom:18px; }
+.mac-agent-settings .aw-md-roots button { padding:10px 12px; gap:3px; }
+.mac-agent-settings .aw-md-roots button span { font-weight:550; }
+.mac-agent-settings .aw-md-roots button[aria-current=true] { background:var(--agent-selected); border-color:var(--agent-focus); }
+.mac-agent-settings .aw-md-disclosure { border-color:var(--agent-line); padding:0; }
+.mac-agent-settings .aw-md-disclosure > summary { padding-block:11px; font-weight:550; }
+.mac-agent-settings .aw-md-disclosure[open] { padding-bottom:12px; }
+.mac-agent-settings .aw-md-editor textarea { min-height:265px; font:13px/1.65 ui-monospace,monospace; }
+.mac-agent-settings .aw-md-editor .aw-actions { margin-bottom:10px; }
+.mac-agent-settings :is([data-task],.aw-snapshot,.aw-md-editor,[data-section=tasks] article) {
+ background:var(--agent-paper); border:1px solid var(--agent-line); border-radius:12px; padding:16px;
+}
+.mac-agent-settings [data-task] .aw-actions { justify-content:end; flex-direction:row-reverse; }
+.mac-agent-settings [data-task] .aw-actions button[type=submit] { margin-left:auto; }
+.mac-agent-settings [data-section=tasks] article h3,.mac-agent-settings .aw-snapshot h3 { margin:0 0 4px; font-size:14px; }
+.mac-agent-settings [data-section=tasks] article > p:first-of-type { font-size:12px; color:var(--agent-muted); }
+.mac-agent-settings [data-version] { display:flex; align-items:end; flex-wrap:wrap; gap:10px; }
+.mac-agent-settings [data-version] label { margin:0; max-width:10rem; }
+.aw-snapshot dl { display:grid; grid-template-columns:minmax(75px,22%) minmax(0,1fr); gap:12px; }
+.aw-snapshot dt { color:var(--agent-muted,#536156); }
+.aw-snapshot dd { margin:0; white-space:pre-wrap; max-height:16em; overflow:auto; }
+@container (max-width:560px) {
+ .mac-agent-settings .aw-compact-agent span { flex:none; }
+ .mac-agent-settings .aw-compact-agent select { flex:1; width:auto; }
+ .mac-agent-settings .aw-directory-actions { gap:4px; }
+ .mac-agent-settings .aw-directory-actions [data-manage-local-agents] { width:auto; }
+ .mac-agent-settings .aw-settings-title p { font-size:11px; }
+ .mac-agent-settings .aw-settings-title { gap:7px; }
+ .mac-agent-settings .aw-settings-actions [data-agent-plugins] { font-size:0; gap:0; }
+ .mac-agent-settings .aw-settings-actions button { min-height:32px; padding:5px 8px; }
+ .mac-agent-settings .aw-fields .aw-poses { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+.agent-workspace .aw-find-source > div:first-child { display:flex; gap:6px; }
+.agent-workspace .aw-find-source > div:first-child input { flex:1; min-width:0; }
+.agent-workspace [data-note-results]:not(:empty) {
+ display:grid; gap:5px; margin-block:8px; max-height:220px; overflow:auto; padding:4px;
+}
+.agent-workspace [data-note-results] button { text-align:start; white-space:normal; }
+.agent-workspace [data-note-results] small { display:block; color:var(--agent-muted,#536156); font-size:12px; margin-top:4px; }
+.agent-workspace .aw-find-source > div:first-child button { flex:none; }
+.agent-workspace .aw-source { display:flex; align-items:center; gap:6px; flex-wrap:wrap; border-color:var(--agent-line,#d5dcd5); }
+.agent-workspace .aw-source button { display:inline-flex; align-items:center; gap:5px; }
+.mac-agent-inspector .mac-agent-settings .aw-content { overflow:visible; padding:0; }
+.mac-agent-settings .aw-confirm {
+ max-width:min(340px,90vw); margin:auto; padding:20px; color:var(--agent-ink); background:var(--agent-paper);
+ border:1px solid var(--agent-line); border-radius:14px; box-shadow:0 12px 40px #0002; font:inherit;
+}
+.mac-agent-settings .aw-confirm::backdrop { background:#15192038; }
+.mac-agent-settings .aw-confirm .aw-actions { justify-content:end; margin-top:20px; }
+.mac-agent-settings .aw-confirm [data-accept] { color:var(--mac-danger,#b13b36); }
+
+/* Task names and device-local dates share a baseline. Keep the rule's own
+   time zone visible even while the user is travelling. */
+.agent-workspace .aw-schedule-link {
+ display:flex; align-items:center; gap:10px; width:100%; text-align:left;
+ margin:8px 0 18px; padding:11px 12px; font-size:14px; font-weight:550;
+ border:1px solid var(--agent-line,#dce4dd); background:transparent; color:inherit;
+}
+.aw-schedule-link small { margin-left:auto; font-size:12px; font-weight:400; color:var(--agent-muted,#58685d); }
+.aw-schedule-title { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:12px 0; }
+.agent-workspace .aw-schedule-title h2 { margin:0; }
+.agent-workspace .aw-schedule-title button { flex:none; font-size:14px; }
+.agent-workspace .aw-schedule-group { margin:24px 0; }
+.agent-workspace .aw-schedule-group > h3 { font-size:15px; margin:0 0 6px; }
+.aw-schedule-group h3 small { margin-left:4px; font-weight:400; color:var(--agent-muted,#596a5e); }
+.agent-workspace .aw-schedule-group .aw-scheduled {
+ margin:0; padding:0; background:none; border:none; border-radius:0;
+ border-bottom:1px solid var(--agent-line,#e5eae5); box-shadow:none;
+}
+.agent-workspace .aw-scheduled > summary, .aw-task-head {
+ display:grid; grid-template-columns:32px minmax(0,1fr) auto; gap:2px 12px;
+ align-items:center; padding:13px 6px; border-radius:8px; color:inherit;
+}
+.agent-workspace .aw-scheduled > summary { cursor:pointer; list-style:none; }
+.aw-scheduled > summary::-webkit-details-marker { display:none; }
+.aw-scheduled[open] > summary,.aw-scheduled > summary:hover { background:color-mix(in srgb,currentColor 5%,transparent); }
+.aw-time-icon { display:grid; place-items:center; width:32px; height:32px; background:color-mix(in srgb,#73967d 12%,transparent); border-radius:50%; color:var(--mac-accent,#3c6b4c); }
+.aw-task-label { display:grid; gap:2px; font-weight:400; }
+.aw-task-label strong { font-weight:560; line-height:1.4; font-size:15px; }
+.aw-task-label small,.aw-task-date { font-size:13px; font-weight:400; color:var(--agent-muted,#58685d); }
+.aw-task-date { font-variant-numeric:tabular-nums; }
+.aw-scheduled > summary .aw-task-date::after { content:''; display:inline-block; margin:0 4px 1px 12px; width:6px; height:6px; border:solid currentColor; border-width:1.4px 1.4px 0 0; transform:rotate(45deg); }
+.aw-scheduled[open] > summary .aw-task-date::after { transform:rotate(135deg); }
+.aw-scheduled > div:not(.aw-task-head,.aw-actions) { padding:0 10px 4px; }
+.agent-workspace .aw-scheduled .aw-actions { gap:4px; margin:4px 0 12px; }
+.agent-workspace .aw-scheduled .aw-actions button { font-size:13px; min-height:36px; padding:5px 9px; background:transparent; border-color:transparent; }
+.agent-workspace .aw-scheduled .aw-actions button:hover { background:color-mix(in srgb,currentColor 7%,transparent); }
+.agent-workspace .aw-scheduled button[data-toggle-task] { border-color:var(--agent-line,#cad9ce); color:var(--mac-accent,#346143); }
+.aw-scheduled .aw-instruction { white-space:pre-wrap; font-size:14px; }
+.aw-scheduled details { font-size:13px; }
+.aw-scheduled details summary { cursor:pointer; }
+.aw-scheduled pre,.agent-workspace [data-rule-preview] { white-space:pre-wrap; font-size:12px; overflow-wrap:anywhere; }
+.aw-schedule-group { container-type:inline-size; }
+@container (max-width: 470px) {
+ .agent-workspace .aw-scheduled > summary, .aw-task-head { grid-template-columns:32px minmax(0,1fr); align-items:start; gap:2px 10px; }
+ .aw-task-date { grid-column:2; }
+ .aw-scheduled > summary .aw-task-date::after { float:right; margin-top:5px; }
+}
+
+/* Agent settings can open before the account settings stylesheet loads. */
+.mac-agent-settings [data-mode-panel] .proactive-mode > label {
+ display:flex; align-items:center; justify-content:space-between; gap:12px;
+}
+.mac-agent-settings [data-mode-panel] .proactive-mode input[role=switch] {
+ appearance:none; flex:none; width:38px; height:22px; min-height:0; padding:3px;
+ border:0; background:#858d89; border-radius:20px; cursor:pointer;
+}
+.mac-agent-settings [data-mode-panel] .proactive-mode input[role=switch]::before {
+ content:""; display:block; width:16px; height:16px; border-radius:50%; background:white;
+}
+.mac-agent-settings [data-mode-panel] .proactive-mode input[role=switch]:checked { background:#397356; }
+.mac-agent-settings [data-mode-panel] .proactive-mode input[role=switch]:checked::before { transform:translateX(16px); }
+.mac-agent-settings [data-mode-panel] .proactive-mode input[role=switch]:disabled { opacity:.55; cursor:default; }
+@media (forced-colors:active) {
+ .mac-agent-settings [data-mode-panel] .proactive-mode input[role=switch] { appearance:auto; }
+ .mac-agent-settings [data-mode-panel] .proactive-mode input[role=switch]::before { display:none; }
+}
+/* Web inspector overview: runtime and host first, personalization collapsed. */
+.agent-workspace.web-agent-inspector {
+ --agent-line:#d5dcd5; --agent-muted:#536156; --agent-paper:#fff; --agent-canvas:#f6f7f4;
+ --agent-hover:#eef3ef; --agent-selected:#e8efe6; --agent-symbol:#3e674e; --agent-focus:#397b56;
+ --mac-accent:#397356; --mac-accent-ink:#316449;
+}
+.web-agent-inspector h2 { font-size:15px; margin:18px 0 8px; font-weight:650; }
+.web-agent-inspector .aw-runtime h2 { margin-top:16px; }
+.web-agent-inspector .aw-group {
+ background:var(--agent-paper); border:1px solid var(--agent-line); border-radius:12px; margin:0 0 14px;
+}
+.web-agent-inspector .aw-route { display:flex; justify-content:space-between; gap:10px; align-items:center; flex-wrap:wrap; padding:11px 14px; }
+.web-agent-inspector :is(.aw-route,.aw-editor) + :is(.aw-route,.aw-editor),
+.web-agent-inspector .aw-group > .aw-route + [data-chat-routes],
+.web-agent-inspector [data-chat-routes] > .aw-route + .aw-route { border-top:1px solid var(--agent-line); }
+.web-agent-inspector :is(.aw-route,.aw-editor) strong { font-weight:550; }
+.web-agent-inspector .aw-route small { display:block; margin-top:2px; color:var(--agent-muted); font-size:12px; }
+.web-agent-inspector .aw-route > span { color:var(--agent-muted); }
+.web-agent-inspector .aw-model-choice { display:flex; position:relative; align-items:center; margin:0; min-width:0; }
+.web-agent-inspector .aw-model-choice select {
+ appearance:none; width:auto; max-width:100%; font:inherit; font-size:13px; font-weight:550;
+ background:#f5f7f5; cursor:pointer; padding:6px 30px 6px 10px; border-radius:8px; text-overflow:ellipsis;
+}
+.web-agent-inspector .aw-model-choice svg { pointer-events:none; position:absolute; right:9px; }
+.web-agent-inspector :is(.aw-model-confirm,.aw-model-notice) { font-size:12px; color:var(--agent-muted); padding:0 14px 12px; margin:0; }
+.web-agent-inspector .aw-model-confirm .aw-actions { justify-content:end; margin:4px 0; }
+.web-agent-inspector .aw-editor > summary {
+ display:flex; align-items:center; gap:11px; cursor:pointer; min-height:46px; padding:11px 14px; list-style:none;
+}
+.web-agent-inspector .aw-editor > summary::-webkit-details-marker { display:none; }
+.web-agent-inspector .aw-editor:first-child > summary { border-radius:11px 11px 0 0; }
+.web-agent-inspector .aw-editor:last-child:not([open]) > summary { border-radius:0 0 11px 11px; }
+.web-agent-inspector .aw-editor:first-child:last-child:not([open]) > summary { border-radius:11px; }
+.web-agent-inspector .aw-editor > summary:hover { background:var(--agent-hover); }
+.web-agent-inspector .aw-editor > summary svg { flex:none; color:var(--agent-muted); }
+.web-agent-inspector .aw-editor[open] > summary svg:last-child { transform:rotate(90deg); }
+.web-agent-inspector .aw-editor > summary small {
+ min-width:0; color:var(--agent-muted); margin-inline-start:auto; overflow:hidden; white-space:nowrap;
+ text-overflow:ellipsis; font-size:12px; text-align:end;
+}
+.web-agent-inspector .aw-editor.aw-edited > summary strong::after {
+ content:""; display:inline-block; vertical-align:middle; margin-left:6px; border-radius:50%;
+ width:6px; height:6px; background:var(--mac-accent);
+}
+.web-agent-inspector .aw-fields { padding:0 14px 14px; }
+.web-agent-inspector .aw-fields fieldset { margin:10px 0 12px; padding:10px 12px 12px; }
+.web-agent-inspector .aw-item { border-top:1px solid var(--agent-line); }
+.web-agent-inspector .aw-item > summary { display:flex; align-items:center; gap:10px; min-height:42px; padding:8px 0; list-style:none; }
+.web-agent-inspector .aw-item > summary::-webkit-details-marker { display:none; }
+.web-agent-inspector .aw-item > summary small { color:var(--agent-muted); margin-inline-start:auto; font-size:12px; }
+.web-agent-inspector .aw-item[open] > summary svg { transform:rotate(90deg); }
+.web-agent-inspector .aw-item > fieldset { border:0; margin:0 0 12px; padding:0; }
+.web-agent-inspector .aw-item > fieldset > legend { display:none; }

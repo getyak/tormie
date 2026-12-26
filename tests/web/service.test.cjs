@@ -45,8 +45,14 @@ test('browser cookies persist real service records and messages across clients w
     if (register) await view.getByRole('button', { name: 'Create an account', exact: true }).click();
     await view.getByLabel('Email', { exact: true }).fill(email);
     await view.getByLabel('Password', { exact: true }).fill(password);
+    // Registration saves the initial Proactive Mode choice. Skipping the
+    // guide uses the same optimistic version, so wait for that write first.
+    const initialMode = register && view.waitForResponse(response =>
+      response.url().endsWith('/api/v1/onboarding') && response.request().method() === 'PUT' &&
+      response.request().postDataJSON()?.proactive !== undefined);
     await view.getByRole('button', { name: register ? 'Create account' : 'Sign in', exact: true }).click();
     await view.locator('#workspace').waitFor();
+    if (initialMode) assert.equal((await initialMode).status(), 200);
     await skipGuide(view.context(), origin, app.store.db.prepare('SELECT id FROM users WHERE email=?').get(email).id);
     await view.reload();
     await chooseView(view, 'records');

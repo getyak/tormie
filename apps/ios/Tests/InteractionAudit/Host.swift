@@ -29,15 +29,20 @@ import AVFoundation
 
   // Substitute only the microphone source. The product owns the recording
   // manifest, durable capture, playback, upload, and transcription admission.
-  static func writeOfflineVoiceFixture(to target: URL) throws {
-    let original = URL(fileURLWithPath: root + "/SYNTHETIC-offline-original.m4a")
+  static func chatVoiceFixture(_ id: String) -> URL {
+    URL(fileURLWithPath: root + "/SYNTHETIC-chat-original-" + id + ".m4a")
+  }
+  static func writeOfflineVoiceFixture(to target: URL, chatID: UUID? = nil) throws {
+    let original = chatID.map { chatVoiceFixture($0.uuidString) }
+      ?? URL(fileURLWithPath: root + "/SYNTHETIC-offline-original.m4a")
+    let offset = chatID.map { Double($0.uuid.0) + Double($0.uuid.1) / 256 } ?? 0
     if !FileManager.default.fileExists(atPath: original.path) {
       guard let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 96_000),
         let samples = buffer.floatChannelData?[0] else { throw WorkspaceError.storage }
       buffer.frameLength = buffer.frameCapacity
       for index in 0..<Int(buffer.frameLength) {
-        samples[index] = Float(sin(2 * Double.pi * 440 * Double(index) / format.sampleRate)) * 0.2
+        samples[index] = Float(sin(2 * Double.pi * (440 + offset) * Double(index) / format.sampleRate)) * 0.2
       }
       let staging = original.deletingLastPathComponent().appendingPathComponent(
         "SYNTHETIC-offline-writing-" + UUID().uuidString + ".m4a")
@@ -58,7 +63,7 @@ import AVFoundation
     mark("chat-voice-review-entry", ["id": id, "active": active, "recording": capture.recording,
       "starting": capture.starting, "hasOriginal": capture.savedURL != nil,
       "phase": capture.selected?.phase ?? "missing",
-      "bytesRetained": !id.isEmpty && bytes == Data(("SYNTHETIC recorder stand-in " + id).utf8)])
+      "bytesRetained": bytes != nil && bytes == (try? Data(contentsOf: chatVoiceFixture(id)))])
   }
   static func voicePermission() async -> Bool {
     if offlineVoiceStandIn { return true }
@@ -237,7 +242,7 @@ extension UIApplication {
     let defaults = UserDefaults.standard
     if QAMetrics.offlineVoiceStandIn {
       if defaults.object(forKey: savedPreference) == nil {
-        defaults.set(defaults.bool(forKey: preference), forKey: savedPreference)
+        defaults.set(defaults.object(forKey: preference) as? Bool ?? true, forKey: savedPreference)
       }
     } else if let previous = defaults.object(forKey: savedPreference) as? Bool {
       defaults.set(previous, forKey: preference)
@@ -262,6 +267,16 @@ extension UIApplication {
         else if ProcessInfo.processInfo.environment["TORMIE_QA_RECORD_TRANSCRIPTION"] == "1" { QARecordTranscriptionScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_VOICE_FOCUS"] == "1" { QAVoiceFocusScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureRecoveryScene() }
+        else if ProcessInfo.processInfo.environment["TORMIE_QA_PREVIEW_LINES"] == "1" {
+          ScrollView {
+            ForEach(6...7, id: \.self) { count in
+              let lines = ["# Morning", "One", "## Noon", "Two", "### Evening", "Three", "Four"]
+              let note = ServiceRecord(id: "lines-\(count)", text: lines.prefix(count).joined(separator: "\n"),
+                kind: "text", capturedAt: "2026-12-15T00:00:00Z", version: 1)
+              LiveRecordRow(item: RecordCardItem(note), onReference: {}, onOpen: {})
+            }
+          }.padding(.horizontal, 14)
+        }
         else { LiveWorkspace() }
       }
         .overlay(alignment: .top) {
@@ -294,7 +309,7 @@ private struct QASharedVoiceScene: View {
           LiveRecordRow(item: RecordCardItem(record), client: store.client, identity: store.state?.identity,
             onReference: {}, onOpen: {}, onRetryTranscription: { await store.transcribeSavedVoice(record, requestID: $0) },
             transcriptionState: store.voiceTextState(for: record))
-            .swipeActions(edge: .leading, allowsFullSwipe: true) { Button("Reference", systemImage: "quote.bubble") {} }
+            .swipeActions(edge: .leading, allowsFullSwipe: true) { Button("Insight", systemImage: "sparkles") {} }
           }
           Button("Request shared text") { Task { _ = await store.transcribeSavedVoice(record, requestID: UUID()) } }
             .disabled(store.voiceTextState(for: record) == .inProgress).accessibilityIdentifier("qa-shared-transcribe")

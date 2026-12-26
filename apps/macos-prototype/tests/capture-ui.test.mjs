@@ -1,3 +1,4 @@
+import {isStopReplyCommand} from '../../web/workspace-chat-tools.mjs';
 import {createMovingDay} from '../web/moving-day.mjs';
 import {createReinstallPanel} from '../web/moving-day-settings.mjs';
 import {createChatKeyboard} from '../../web/chat-keyboard.mjs';
@@ -15,23 +16,23 @@ import { createCaptureEditor } from '../web/capture-editor.mjs';
 import { markdown } from '../web/markdown.mjs';
 import * as mentions from '../web/mentions.mjs';
 import { agentReadiness, localConnection } from '../web/agent-readiness.mjs';
-import { workCard, workIdentity, sourceSnapshot, workSources } from '../web/work-card.mjs';
+import { active, workStatus as label, workCard, workIdentity, sourceSnapshot, workSources } from '../web/work-card.mjs';
 
 // Execute the real client event handlers in a DOM-free harness. No browser, account
 // session, model, or archive is involved in this delayed-input boundary check.
 function surface(search = '') {
-  const events = new Map(); const elements = []; const frames = []; const historyWrites = [];
+  const events = new Map(); const elements = []; const frames = [];
   const root = { clears: 0, replaceChildren() { this.clears++; for (const element of elements) element.isConnected=false; } };
   const overlay = { replaceChildren() {} }; const toast = { textContent:'' }; const save={disabled:true,clicks:0,setAttribute(){},click(){this.clicks++;}};
   const document = { documentElement:{classList:{toggle(){}}}, addEventListener(name,fn){events.set(name,fn);},
     querySelector(selector){return selector==='#app'?root:selector==='#overlay'?overlay:selector==='#toast'?toast:selector==='#sidebar-more-menu'?null:elements.find(element=>'#'+element.id===selector)||save;}, querySelectorAll(){return [];} };
   const window = { addEventListener(){} };
-  const context = vm.createContext({createMovingDay,createReinstallPanel,createChatKeyboard,cardInsightTarget,...desktopView,...insightSources,createCardCitations:()=>({reset(){},reconcile(){}}),createRecordTrash:()=>({reset(){}}),voiceRecordMarkup,document,window,createTagNavigation,createCaptureEditor,createInlineCardEditor:()=>({attach(){},beforeRender(){},reset(){},isEditing(){return false;},orphan(){return null;}}),createDiscussionLayout:()=>({attach(){},reset(){}}),createSidebarLayout:()=>({attach(){},reset(){},dismiss(){},toggle(){}}),createCaptureLayout:()=>({attach(){},reset(){}}),createCardMenu:()=>({close(){}}),recordLink:()=>'',createMacWorkspaceHost:()=>({keepWritingDraft:async()=>{},prepareBoundary:async()=>{},dispose:async()=>{}}),...mentions,agentReadiness,workCard,workIdentity,sourceSnapshot,workSources,localConnection,crypto:{randomUUID},location:{search,pathname:'/',hash:''},history:{replaceState(...args){historyWrites.push(args[2]);}},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,cancelAnimationFrame:id=>{if(id>0&&id<=frames.length)frames[id-1]=()=>{};},requestAnimationFrame:fn=>frames.push(fn)});
+  const context = vm.createContext({isStopReplyCommand,createMovingDay,createReinstallPanel,createChatKeyboard,cardInsightTarget,...desktopView,...insightSources,createCardCitations:()=>({reset(){},reconcile(){}}),createRecordTrash:()=>({reset(){}}),voiceRecordMarkup,document,window,createTagNavigation,createCaptureEditor,createInlineCardEditor:()=>({attach(){},beforeRender(){},reset(){},isEditing(){return false;},orphan(){return null;}}),createDiscussionLayout:()=>({attach(){},reset(){}}),createSidebarLayout:()=>({attach(){},reset(){},dismiss(){},toggle(){}}),createCaptureLayout:()=>({attach(){},reset(){}}),createCardMenu:()=>({close(){}}),recordLink:()=>'',createMacWorkspaceHost:()=>({keepWritingDraft:async()=>{},prepareBoundary:async()=>{},dispose:async()=>{}}),...mentions,agentReadiness,active,label,workCard,workIdentity,sourceSnapshot,workSources,localConnection,crypto:{randomUUID},location:{search,pathname:'/',hash:''},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,cancelAnimationFrame:id=>{if(id>0&&id<=frames.length)frames[id-1]=()=>{};},requestAnimationFrame:fn=>frames.push(fn)});
   let source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8').replace(/^import .+;\n/gm,'');
   source=source.slice(0,source.lastIndexOf('\nrender();\ntry { const bootstrap'));
   vm.runInContext(source,context);
   const get=code=>vm.runInContext(code,context);
-  return {get,events,root,frames,save,historyWrites,input(value,id='capture'){const element={id,value,isConnected:true,selectionStart:value.length,selectionEnd:value.length,matches:selector=>selector==='input,textarea',focus(){},setRangeText(text,start,end){this.value=this.value.slice(0,start)+text+this.value.slice(end);this.selectionStart=this.selectionEnd=start+text.length;}};elements.push(element);return element;}};
+  return {get,events,root,frames,save,input(value,id='capture'){const element={id,value,isConnected:true,selectionStart:value.length,selectionEnd:value.length,matches:selector=>selector==='input,textarea',focus(){},setRangeText(text,start,end){this.value=this.value.slice(0,start)+text+this.value.slice(end);this.selectionStart=this.selectionEnd=start+text.length;}};elements.push(element);return element;}};
 }
 function owner(key,generation=1){return {workspaceKey:key,account:{workspaceKey:key,generation,status:'signed_in'},host:{},records:[],agents:[],threads:[],runs:[]};}
 
@@ -47,6 +48,23 @@ test('each Agent stays visible beside its source and older active work retains i
   assert.match(html,/Open One reply/);assert.match(html,/Open Two reply/);
   assert.match(html,/review and ask again/);
   assert.equal(f.get('recordWorkMarkup')({id:'ordinary',version:1}),'');
+});
+
+test('a queued follow-up cannot hide current work or duplicate the open discussion',()=>{
+  const f=surface(),app=f.get('app');app.state=owner('synthetic:queue');
+  app.state.agents=[{id:'pi',name:'Pi',kind:'pi'}];
+  app.state.threads=[{id:'thread',recordId:'note',recordVersion:1,agentId:'pi',messages:[]}];
+  app.state.runs=[{id:'live',threadId:'thread',status:'running',text:'In progress'},
+    {id:'waiting',threadId:'thread',status:'queued'}];
+  const item={id:'note',version:1};
+  Object.assign(app,{selectedRecord:'note',selectedThread:'thread',hideInspector:false});
+  const html=f.get('recordWorkMarkup')(item);
+  assert.match(html,/record-work-live/);
+  assert.doesNotMatch(html,/Waiting|work-facets|No reply yet|In progress/);
+  app.hideInspector=true;
+  assert.match(f.get('recordWorkMarkup')(item),/work-facets/);
+  app.state.runs[0].status='completed';
+  assert.equal(f.get('recordWorkEntries')(item)[0].run.id,'waiting');
 });
 
 test('result excerpts omit headings without rewriting the saved output',()=>{
@@ -112,7 +130,7 @@ test('a delayed save acknowledgement retains text written after submission',asyn
   f.get('api=(path,input)=>globalThis.pendingSave(path,input)');
   f.get('globalThis').pendingSave=(path,input)=>{payload=input;return new Promise(done=>{resolve=done;});};
   const control={dataset:{action:'save-record'}};
-  const pending=f.events.get('click')({target:{isConnected:true,closest:()=>control}});
+  const pending=f.events.get('click')({target:{isConnected:true,closest:selector=>selector==='[data-action]'?control:null}});
   app.capture='Submitted thought and a newer idea';
   resolve({state:owner('account:a'),recordId:'new'}); await pending;
   assert.equal(payload.text,'Submitted thought');
@@ -155,14 +173,14 @@ test('clean abilities rebase on accepted revisions while dirty conflicts require
 });
 
 
-test('a preview search is consumed from the address so a reload cannot silently reuse the test filter',()=>{
- const f=surface('?native=1&q=capability-demo');
- assert.equal(f.get('initialSearch'),'capability-demo');
- assert.deepEqual(f.historyWrites,['/?native=1']);
+test('an obsolete preview URL cannot filter the workspace on launch',()=>{
+ const f=surface('?native=1&q=obsolete');
+ assert.equal(f.get('native'),true);
+ assert.equal(f.get('app').search,'');
 });
 
 test('returning to Notes clears a filter and ignores its delayed result without touching the capture draft',async()=>{
- const f=surface(),app=f.get('app');app.state=owner('account:a');app.state.recordsRevision='same';app.capture='An unsaved thought';app.search='capability-demo';app.reviewMode=true;app.searchResult=[];
+ const f=surface(),app=f.get('app');app.state=owner('account:a');app.state.recordsRevision='same';app.capture='An unsaved thought';app.search='synthetic-query';app.reviewMode=true;app.searchResult=[];
  f.get('render=()=>{}');let done;
  f.get('globalThis').fetchPage=()=>new Promise(resolve=>{done=resolve;});f.get('api=()=>fetchPage()');
  const pending=f.get('searchRecords')();
@@ -173,9 +191,9 @@ test('returning to Notes clears a filter and ignores its delayed result without 
 });
 
 test('a filtered list identifies itself and offers a clear path back to the full account feed',()=>{
- const f=surface(),app=f.get('app');app.state=owner('account:a');app.state.account.status='demo';app.state.recordsTotal=5024;
- app.state.records=[{id:'normal',text:'An ordinary note.',version:1,createdAt:'2026-11-09T10:00:00Z'},{id:'match',text:'capability-demo synthetic note.',version:1,createdAt:'2026-11-09T11:00:00Z'}];
- app.search='capability-demo';let html=f.get('recordsPane')();
+ const f=surface(),app=f.get('app');app.state=owner('account:a');app.state.account.status='local_archive';app.state.recordsTotal=5024;
+ app.state.records=[{id:'normal',text:'An ordinary note.',version:1,createdAt:'2026-11-09T10:00:00Z'},{id:'match',text:'synthetic-query synthetic note.',version:1,createdAt:'2026-11-09T11:00:00Z'}];
+ app.search='synthetic-query';let html=f.get('recordsPane')();
  assert.match(html,/note-filter-context">Search results<\/span>/);assert.match(html,/aria-label="Show all notes"/);assert.ok(!html.includes('An ordinary note.'));
  f.get('clearRecordFilter')();html=f.get('recordsPane')();
  assert.match(html,/data-action="toggle-note-filter"/);assert.match(html,/data-brand>Tormie<\/span>/);assert.ok(html.includes('An ordinary note.'));assert.doesNotMatch(html,/of 5,024 notes/);
@@ -183,7 +201,7 @@ test('a filtered list identifies itself and offers a clear path back to the full
 
 const testAgents=()=>[{id:'tormie',name:'Tormie',kind:'tormie',enabled:true,accountSetup:{status:'ready'}},{id:'pi-reading',name:'Pi',kind:'pi',enabled:true}];
 function mentionSurface(){const f=surface(),app=f.get('app');app.state=owner('account:a');app.state.agents=testAgents();app.state.host.connected=true;app.recipient='none';f.get('render=()=>{};refreshView=async()=>{};toast=()=>{};');return {...f,app};}
-function click(f,action,extra={}){const control={dataset:{action,...extra}};return f.events.get('click')({target:{isConnected:true,closest:()=>control}});}
+function click(f,action,extra={}){const control={dataset:{action,...extra}};return f.events.get('click')({target:{isConnected:true,closest:selector=>selector==='[data-action]'?control:null}});}
 
 test('an authored picker selection freezes an owned ID and exact range without sending',()=>{
  const f=mentionSurface();let sent=0;f.get('globalThis').sent=()=>{sent++;};f.get('api=()=>sent()');
@@ -215,7 +233,7 @@ test('unavailable recipients retain draft and a separate mode is deliberate befo
 test('followup recipients use the current exact card revision and keep send failures',async()=>{
  const f=mentionSurface();f.app.state.records=[{id:'card',version:2,text:'Current text'}];f.app.state.threads=[{id:'tormie-thread',recordId:'card',recordVersion:1,agentId:'tormie'}];f.app.selectedRecord='card';f.app.renderedThread='tormie-thread';f.app.renderedGeneration=0;f.app.reply='@Pi Read this version';f.app.replyEnvelope={recipient_agent_ids:['pi-reading'],mentions:[{agent_id:'pi-reading',display:'Pi',range_utf16:[0,3]}],dispatch_mode:'single'};
  let payload,receipt;f.get('globalThis').dispatch=input=>{payload=input;throw new Error('Synthetic offline');};f.get('api=(path,input)=>dispatch(input)');
- await click(f,'send-reply');assert.equal(payload.record_version,1);assert.equal(payload.runtime_generation,0);assert.equal(payload.recipient_agent_ids[0],'pi-reading');assert.equal(f.app.reply,'@Pi Read this version');receipt=payload.receipt;
+ await click(f,'send-reply');assert.equal(payload.record_version,2);assert.equal(payload.runtime_generation,0);assert.equal(payload.recipient_agent_ids[0],'pi-reading');assert.equal(f.app.reply,'@Pi Read this version');receipt=payload.receipt;
  await click(f,'send-reply');assert.equal(payload.receipt,receipt);
 });
 test('tool results show exact sources and distinguish inferred groups and literal coverage',()=>{

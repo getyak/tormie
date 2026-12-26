@@ -1,6 +1,24 @@
 import {randomUUID} from 'node:crypto';
 import {hostCapabilityPublication} from './host-capability-publication.mjs';
 
+// Only public, fixed diagnostics cross the device boundary.
+const chatFailures=new Map([
+  ['lease_timeout','The Mac could not verify access in time. Check its connection.'],
+  ['lease_invalid','The Mac could not confirm access. Check Agent permissions.'],
+  ['access_failed','The Mac could not reach the access service.'],
+  ['session_failed','The Mac could not start the Agent session. Check its setup.'],
+  ['protocol_invalid','The Agent returned an unreadable reply.'],
+  ['model_auth','The model rejected the Mac Agent’s credentials. Check the selected provider on the Mac.'],
+  ['model_busy','The selected model is rate limited or out of quota. Check its usage on the Mac.'],
+  ['context_limit','The conversation exceeded the available context. Narrow the request or start a new conversation.'],
+  ['tool_delivery_failed','The Agent did not load its selected tools. Check its setup on the Mac.'],
+  ['source_changed','A source no longer matches the requested version. Refresh the note and try again.'],
+  ['tool_failed','A tool could not confirm its result. Check its status before retrying.'],
+  ['evidence_missing','The Agent did not verify the requested notes. Try a more specific note search.'],
+  ['reply_too_large','The reply was too long to deliver. Ask for a shorter summary.'],
+  ['agent_timeout','The Agent stopped making progress. Check the Mac connection before trying again.'],
+  ['agent_failed','The Mac Agent stopped before completing its reply.'],
+]);
 const active=new Set(['queued','starting','running','cancel_requested','awaiting_approval','waiting_for_agent']);
 const suspended=run=>run?.executionSuspended===true&&run.status==='awaiting_approval';
 const terminal=new Set(['completed','failed','cancelled','interrupted']);
@@ -11,8 +29,8 @@ const settingsFor=agent=>({schema_version:1,prompt:boundedText(safeSettingsText(
 
 /** Outbound, account-bound adapter. Its native credential never enters Pi. */
 export class AgentHost {
-  constructor({account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,remoteReady,flushOutcomes,now=()=>Date.now(),pollMs=2000}) {
-    Object.assign(this,{account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,remoteReady,flushOutcomes,now,pollMs});
+  constructor({account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,remoteReady,flushOutcomes,resumeReview,now=()=>Date.now(),pollMs=2000}) {
+    Object.assign(this,{account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,remoteReady,flushOutcomes,resumeReview,now,pollMs});
     this.registered=null;this.lastHeartbeat=0;this.fingerprint='';this.busy=false;this.closed=false;
   }
   current(store,epoch){return !this.closed&&this.account.status==='signed_in'&&this.account.store===store&&this.account.current(epoch,store);}
@@ -61,13 +79,26 @@ export class AgentHost {
   }
   start(){if(this.timer||this.closed)return;this.timer=setInterval(()=>{void this.tick();},this.pollMs);this.timer.unref?.();void this.tick();}
   close(){this.closed=true;clearInterval(this.timer);this.timer=null;}
+  #pollFinished=null;
+  async waitForIdle(timeoutMs){
+    const poll=this.#pollFinished;
+    if(!poll)return true;
+    let timeout;
+    try{
+      return await Promise.race([poll.then(()=>true),new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),timeoutMs);})]);
+    }finally{clearTimeout(timeout);}
+  }
   async tick(){
     if(this.busy||this.closed||this.restartPaused||this.account.status!=='signed_in')return;
     const store=this.getStore(),epoch=this.account.epoch;if(!this.current(store,epoch)||store.data.agentHostRevoked)return;
+    const poll=Promise.withResolvers();this.#pollFinished=poll.promise;
     this.busy=true;
     try{
       store.data.agentHostID ||= randomUUID();store.data.agentInstallationID ||= store.data.agentHostID;store.data.agentTaskReceipts ||= {};store.data.agentSettingsReceipts ||= {};
       const hostID=store.data.agentHostID,registration=epoch+':'+hostID;
+      // Startup probes run alongside account restore. Publishing an empty
+      // harness list would make the first recovery look like revoked access.
+      if(this.registered!==registration&&this.getHost()?.checking)return;
       const request=(suffix,body={})=>this.account.signedInRequest('agent-hosts'+suffix,{method:'POST',body},epoch);
       const agents=this.metadata(store),catalog=hostCapabilityPublication(store,{displayName:safeSettingsText}),metadata={agents,...(catalog?{capability_catalog:catalog}:{})},fingerprint=JSON.stringify(metadata);
       let heartbeat;
@@ -76,7 +107,13 @@ export class AgentHost {
         if(!this.current(store,epoch))return;
         this.registered=registration;this.lastHeartbeat=this.now();this.fingerprint=fingerprint;
       }else if(this.now()-this.lastHeartbeat>=15000||fingerprint!==this.fingerprint||Object.values(store.data.agentTaskReceipts).some(x=>!x.acknowledged)){
-        heartbeat=await request('/'+hostID+'/heartbeat',metadata);
+        const leases=Object.entries(store.data.agentTaskReceipts)
+          .filter(([,receipt])=>receipt.transport==='chat'&&!receipt.acknowledged&&!receipt.result &&
+            store.data.runs.some(run=>run.id===receipt.runId&&active.has(run.status)))
+          .map(([id,receipt])=>({id,lease_id:receipt.lease_id}));
+        heartbeat=await request('/'+hostID+'/heartbeat',this.renewable===registration&&leases.length
+          ?{...metadata,chat_leases:leases}:metadata);
+        this.renewable=heartbeat?.renewable_chats?registration:null;
         if(!this.current(store,epoch))return;
         this.lastHeartbeat=this.now();this.fingerprint=fingerprint;
       }
@@ -92,11 +129,25 @@ export class AgentHost {
         if(!receipt.result&&run&&terminal.has(run.status)){
           const artifacts=(run.artifacts||[]).filter(x=>typeof x.name==='string'&&Buffer.byteLength(x.name)<=160&&!/[\\/\0]/.test(x.name)).slice(0,8).map(({id,name,size,sha256})=>({id,name,size,sha256}));
           const status=run.status==='completed'?(run.text?.trim()||artifacts.length?'complete':'failed'):run.status==='interrupted'?'uncertain':run.status;
-          receipt.result={lease_id:receipt.lease_id,status,...(status==='complete'?{text:boundedText(run.text?.trim()?run.text:'The Agent completed and produced the listed local artifacts.',12000)}:{}),...(status==='failed'||status==='uncertain'?{error:status==='uncertain'?'Local execution was interrupted; review its outcome before trying again.':'The delegated Agent could not finish this task.'}:{}),artifacts};
+          receipt.result={lease_id:receipt.lease_id,status,...(status==='complete'?{text:boundedText(run.text?.trim()?run.text:'The Agent completed and produced the listed local artifacts.',12000)}:{}),...(status==='failed'||status==='uncertain'?{error:status==='uncertain'?'Local execution was interrupted; review its outcome before trying again.':(run.remoteChat&&chatFailures.get(run.failureCode))||'The delegated Agent could not finish this task.'}:{}),artifacts};
           store.save();
         }
         if(!receipt.result)continue;
-        try{await request('/'+hostID+'/'+(receipt.transport==='chat'?'chats':'tasks')+'/'+taskID+'/result',receipt.result);}
+        try{
+          // Keep the terminal model receipt stable across reconnects. Only the
+          // signed-in original Mac can reclaim an undispatched, approved call.
+          const remote=run?.remoteChat;
+          const recover=this.resumeReview&&remote?.review_recovery&&remote.host_id===hostID&&remote.runtime_id&&
+            ['failed','uncertain'].includes(receipt.result.status);
+          const reply=await request('/'+hostID+'/'+(receipt.transport==='chat'?'chats':'tasks')+'/'+taskID+'/result',
+            recover?{...receipt.result,review_runtime:remote.runtime_id}:receipt.result);
+          if(!this.current(store,epoch))return;
+          if(recover&&reply?.task?.status==='suspended'&&reply.task.id===taskID){
+            receipt.parked=true;store.save();
+            if(reply.task.resume)await this.resumeReview(store,epoch,run,reply.task.resume);
+            continue;
+          }
+        }
         catch(error){
           if(receipt.transport==='chat'||!['task_outcome_closed','task_outcome_expired'].includes(error.code))throw error;
           const remote=await this.account.signedInRequest('agent-delegations/'+taskID,{},epoch);
@@ -107,7 +158,7 @@ export class AgentHost {
         receipt.acknowledged=true;store.save();
       }
       if(await this.settings(store,epoch,hostID,request)||!this.current(store,epoch))return;
-      if(!agents.some(agent=>agent.enabled&&agent.ready)||store.data.runs.some(run=>run.profile?.kind!=='tormie'&&active.has(run.status)&&!suspended(run))||Object.values(store.data.agentTaskReceipts).some(receipt=>!receipt.acknowledged&&!suspended(store.data.runs.find(run=>run.id===receipt.runId))))return;
+      if(!agents.some(agent=>agent.enabled&&agent.ready)||store.data.runs.some(run=>run.profile?.kind!=='tormie'&&active.has(run.status)&&!suspended(run))||Object.values(store.data.agentTaskReceipts).some(receipt=>!receipt.acknowledged&&!receipt.parked&&!suspended(store.data.runs.find(run=>run.id===receipt.runId))))return;
       let task,transport='delegation';
       if(agents.some(agent=>agent.kind==='pi'&&agent.enabled&&agent.ready))({task}=await request('/'+hostID+'/claim'));
       if(!this.current(store,epoch))return;
@@ -140,6 +191,6 @@ export class AgentHost {
         store.data.agentHostRevoked=true;store.save();
         for(const run of store.data.runs.filter(x=>(x.delegation||x.remoteChat)&&active.has(x.status))){if(!this.current(store,epoch))return;await this.cancel(run);}
       }else if([401,403,404,409].includes(error.status))this.registered=null;
-    }finally{this.busy=false;}
+    }finally{this.busy=false;this.#pollFinished=null;poll.resolve();}
   }
 }

@@ -25,11 +25,18 @@ struct ChatLocalImage: View {
   var height: CGFloat = 60
   var thumbnail = false
   var opensViewer = false
+  var noteWidthLimit: CGFloat?
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
   @Environment(\.verticalSizeClass) private var verticalSize
+  @Environment(\.interfaceLanguage) private var language
   @State private var availableWidth: CGFloat = 280
   @State private var photoPresentation: PhotoPresentation?
   @State private var image: UIImage?
+  private var noteSize: MediaDisplaySize? {
+    guard let noteWidthLimit else { return nil }
+    return MediaDisplaySize.fit(pixelWidth: Double(image?.size.width ?? 1), pixelHeight: Double(image?.size.height ?? 1),
+      availableWidth: noteWidthLimit, maximumHeight: height)
+  }
   private var fittedHeight: CGFloat {
     guard opensViewer, let image else { return height }
     return MediaDisplaySize.fit(pixelWidth: image.size.width, pixelHeight: image.size.height,
@@ -37,19 +44,22 @@ struct ChatLocalImage: View {
   }
   var body: some View {
     ZStack {
-      Color(.tertiarySystemFill)
+      if noteWidthLimit == nil || image == nil { Color(.tertiarySystemFill) }
       if let image {
         if thumbnail { Image(uiImage: image).resizable().scaledToFill() }
         else { Image(uiImage: image).resizable().scaledToFit() }
       }
       else { Image(systemName: "photo").foregroundStyle(.secondary) }
-    }.frame(height: fittedHeight).clipShape(RoundedRectangle(cornerRadius: 12))
+    }.frame(width: noteSize.map { CGFloat($0.width) }, height: noteSize.map { CGFloat($0.height) } ?? fittedHeight)
+      .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .frame(minWidth: noteWidthLimit == nil ? nil : 44, minHeight: noteWidthLimit == nil ? nil : 44)
+      .contentShape(Rectangle())
       .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { availableWidth = max(1, $0) }
       .gesture(TapGesture().onEnded {
         if opensViewer, let image { beforeOriginalPresentation(); photoPresentation = PhotoPresentation(image: image) }
       }, including: opensViewer ? .all : .none)
       .fullScreenCover(item: $photoPresentation) { PhotoViewer(image: $0.image) }
-      .accessibilityLabel("Attached photo, " + media.filename)
+      .accessibilityLabel(language.text(.iosAttPhotoLabel).replacingOccurrences(of: "{name}", with: media.filename))
       .modifier(PhotoAccessibility(enabled: opensViewer, open: {
         if let image { beforeOriginalPresentation(); photoPresentation = PhotoPresentation(image: image) }
       }))
@@ -74,8 +84,10 @@ struct ChatLocalImage: View {
   var position = 0.0
   var duration = 0.0
   var error: String?
+  var language: InterfaceLanguage = .english
   var seeking = false
   private var resumeAfterSeek = false
+  private var needsRewind = false
   private let playbackID = UUID()
   private var requestID = UUID()
   private var seekID = UUID()
@@ -96,7 +108,7 @@ struct ChatLocalImage: View {
     if let timeObserver { player?.removeTimeObserver(timeObserver) }; timeObserver = nil
     stateObserver = nil; itemObserver = nil
     if let endObserver { NotificationCenter.default.removeObserver(endObserver) }; endObserver = nil
-    player?.replaceCurrentItem(with: nil); player = nil
+    player?.replaceCurrentItem(with: nil); player = nil; needsRewind = false
     if let downloadedFile { try? FileManager.default.removeItem(at: downloadedFile) }; downloadedFile = nil
   }
   func prepare(localURL: URL?, durationHint: Double?) async {
@@ -111,10 +123,9 @@ struct ChatLocalImage: View {
     if loading { stop(); return }
     if let player {
       if playing { player.pause(); playing = false; advancing = false }
-      else {
-        if duration > 0, position >= duration - 0.1 { player.seek(to: .zero) }
-        play(player)
-      }
+      else if needsRewind || (duration > 0 && position >= duration) {
+        beginSeek(); resumeAfterSeek = true; seek(to: 0)
+      } else { play(player) }
       return
     }
     guard !loading else { return }
@@ -146,10 +157,11 @@ struct ChatLocalImage: View {
           guard requestID == request else { throw CancellationError() }
         }
         downloadedFile = temporary; player = next
-        timeObserver = next.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self, weak next] time in
+        timeObserver = next.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self, weak next] _ in
           Task { @MainActor in
             guard let self, let next, self.player === next else { return }
-            if time.seconds.isFinite, !self.seeking { self.position = max(0, time.seconds) }
+            let current = next.currentTime().seconds
+            if current.isFinite, !self.seeking, !self.needsRewind { self.position = max(0, current) }
             let seconds = next.currentItem?.duration.seconds ?? 0
             if seconds.isFinite, seconds > 0 { self.duration = seconds }
           }
@@ -169,8 +181,12 @@ struct ChatLocalImage: View {
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: next.currentItem, queue: .main) { [weak self, weak next] _ in
           Task { @MainActor in
-            guard let self, let next, self.player === next else { return }
-            self.playing = false; self.advancing = false; self.position = self.duration
+            guard let self, let next, self.player === next, !self.seeking,
+              let duration = next.currentItem?.duration.seconds, duration.isFinite,
+              next.currentTime().seconds >= duration - 0.05 else { return }
+            self.playing = false; self.advancing = false
+            self.needsRewind = true; self.position = 0
+            self.beginSeek(); self.seek(to: 0)
           }
         }
         loading = false; play(next)
@@ -178,7 +194,7 @@ struct ChatLocalImage: View {
         if let temporary { try? FileManager.default.removeItem(at: temporary) }
         guard requestID == request else { return }
         loading = false
-        if !Task.isCancelled { self.error = "Audio couldn’t load. Tap Play to try again." }
+        if !Task.isCancelled { self.error = language.text(.iosAttAudioLoadFailed) }
       }
     }
   }
@@ -193,7 +209,7 @@ struct ChatLocalImage: View {
     else if !loading { toggle(localURL: localURL, client: client, asset: asset, owner: owner, streaming: streaming) }
   }
   func seek(to seconds: Double) {
-    guard duration > 0, seconds.isFinite else { seeking = false; return }
+    guard (seconds == 0 || duration > 0), seconds.isFinite else { seeking = false; return }
     position = min(duration, max(0, seconds))
     // Pre-play scrubbing is useful in local review and on duration-bearing
     // cards; preserve the target until the lazy player is actually created.
@@ -204,13 +220,15 @@ struct ChatLocalImage: View {
       Task { @MainActor in
         guard let self, let player, self.player === player, self.requestID == request, self.seekID == attempt else { return }
         self.seeking = false
-        if completed, resume { self.play(player) }
+        guard completed else { return }
+        self.needsRewind = false
+        if resume { self.play(player) }
       }
     }
   }
   func checkFailure() {
     if player?.currentItem?.status == .failed || player?.error != nil {
-      release(); error = "This recording couldn’t play. Tap Play to retry."
+      release(); error = language.text(.iosAttAudioPlayFailed)
     }
   }
   func pauseOther(_ notification: Notification) { if notification.object as? UUID != playbackID { stop() } }
@@ -220,101 +238,146 @@ struct ChatLocalImage: View {
       try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
       try AVAudioSession.sharedInstance().setActive(true)
       player.play(); playing = true; advancing = player.timeControlStatus == .playing; error = nil
-    } catch { self.error = "Audio output is unavailable. Tap Play to retry."; playing = false; advancing = false }
+    } catch { self.error = language.text(.iosAttAudioOutputUnavailable); playing = false; advancing = false }
   }
 }
 
 struct ChatAudioPlayer: View {
+  enum Style { case standard, compact, note }
   var localURL: URL? = nil
   var client: ServiceClient? = nil
   var asset: ServiceAsset? = nil
   var owner: WorkspaceIdentity? = nil
   var title = "Recording"
   var durationHint: Double? = nil
-  var compact = false
+  var style: Style = .standard
+  var showLocalWaveform = false
+  @Environment(\.interfaceLanguage) private var language
+  private var compact: Bool { style != .standard }
+  private var note: Bool { style == .note }
+  private var spokenTitle: String {
+    if title.isEmpty || title == "Recording" { return language.text(.iosSavedRecording) }
+    if title == "Original recording" { return language.text(.iosOriginalRecording) }
+    return title
+  }
   @State private var playback = VoicePlayback()
   @State private var seekPosition = 0.0
   @State private var previewing = false
   @State private var waveform: VoiceWaveform?
-  @State private var detailedWaveform: VoiceWaveform?
   @State private var waveformUnavailable = false
-  @State private var detailCenter: Double?
+  @State private var detailedWaveform: VoiceWaveform?
+  @State private var detail: VoiceDetailWindow?
   @Environment(\.voiceWaveformsEnabled) private var waveformsEnabled
   @Environment(\.scenePhase) private var phase
   @Environment(\.dynamicTypeSize) private var typeSize
   private var key: String { (owner?.storageKey ?? "local") + "|" + (asset?.id ?? localURL?.path ?? "") }
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: compact ? 8 : 12) {
-        Button { playback.toggle(localURL: localURL, client: client, asset: asset, owner: owner, streaming: waveformsEnabled) } label: {
-          Group {
-            if playback.loading { Image(systemName: "xmark").font(.body.weight(.medium)) }
-            else { Image(systemName: playback.playing ? "pause.fill" : "play.fill").font(.body.weight(.semibold)) }
-          }.frame(width: 44, height: 44).foregroundStyle(liveVoiceTint)
-            .background(liveVoiceTint.opacity(compact ? 0 : 0.09), in: Circle())
-        }.buttonStyle(.plain).disabled(localURL == nil && asset == nil)
-          .accessibilityLabel(playback.loading ? "Cancel loading recording" : (playback.playing ? "Pause " : "Play ") + title.lowercased())
-          .accessibilityIdentifier("voice-play")
-        VStack(alignment: .leading, spacing: 2) {
-          if playback.duration > 0 {
-            VoiceWaveformSeek(waveform: waveform, duration: playback.duration, position: playback.position,
-              start: 0, end: playback.duration, advancing: playback.advancing && phase == .active, playbackTime: playbackClock, onPreview: preview,
-              onCommit: seekAndPlay).frame(minHeight: 44)
-            if !compact { HStack {
-              Text(clock(playback.position)); Spacer(minLength: 8); Text(clock(playback.duration))
-            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
-          } else {
-            HStack(spacing: 8) {
-              if playback.loading { ProgressView().controlSize(.small) }
-              Text(playback.loading ? "Loading…" : title).font(.subheadline).foregroundStyle(.primary)
-            }
-          }
-        }
-        if compact, playback.duration > 0 {
-          Text(clock(previewing ? seekPosition : (playback.playing || playback.position > 0 ? max(0, playback.duration - playback.position) : playback.duration)))
-            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
-            .accessibilityLabel(previewing ? "Preview time" : "Time remaining")
-        }
-      }
-      if waveformsEnabled, playback.duration > 90 {
-        Button(detailCenter == nil ? "Show audio detail" : "Hide audio detail") {
-          detailCenter = detailCenter == nil ? playback.position : nil
-        }.font(.caption).frame(minHeight: 44).buttonStyle(.plain).foregroundStyle(liveVoiceTint)
-        if let detailCenter {
-          let start = max(0, min(playback.duration - 30, detailCenter - 15))
-          let end = min(playback.duration, start + 30)
-          VStack(alignment: .leading, spacing: 0) {
-            Text(clock(start) + "–" + clock(end)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            VoiceWaveformSeek(waveform: detailedWaveform, duration: playback.duration, position: playback.position,
-              start: start, end: end, advancing: playback.advancing && phase == .active, playbackTime: playbackClock,
-              onPreview: preview, onCommit: seekAndPlay).frame(minHeight: 44)
-          }.task(id: start) {
-            detailedWaveform = nil
-            guard let client, let asset else { return }
-            let result = try? await client.waveform(asset: asset, start: start, end: end)
-            guard !Task.isCancelled else { return }; detailedWaveform = result
-          }
-        }
-      }
-      if waveformUnavailable { Text("Waveform unavailable. You can still play and seek.").font(.caption).foregroundStyle(.secondary) }
-      if let error = playback.error { Text(error).font(.caption).foregroundStyle(.secondary) }
-    }.padding(.horizontal, compact ? 4 : 0)
-      .frame(minHeight: compact ? 44 : 58)
-      .background(compact ? liveVoiceTint.opacity(0.055) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
-      .accessibilityElement(children: .contain)
+    content
       .task(id: key) { await playback.prepare(localURL: localURL, durationHint: durationHint) }
       .task(id: key + String(waveformsEnabled) + String(phase == .active)) {
         if phase == .active { await loadWaveform() }
       }
-      .onChange(of: key) { _, _ in playback.release() }
+      .onAppear { playback.language = language }
+      .onChange(of: language) { _, next in playback.language = next }
+      .onChange(of: key) { _, _ in showDetail(nil); playback.release() }
       .onChange(of: playback.position) { _, _ in playback.checkFailure() }
       .onReceive(NotificationCenter.default.publisher(for: .tormiePauseChatAudio)) { playback.pauseOther($0) }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in playback.stop() }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notice in
         if (notice.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { playback.stop() }
       }
-      .onChange(of: phase) { _, next in if next != .active { playback.stop() } }
-      .onDisappear { playback.release() }
+      .onChange(of: phase) { _, next in if next != .active { showDetail(nil); playback.stop() } }
+      .onDisappear { showDetail(nil); playback.release() }
+  }
+  private var content: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: note ? 4 : (compact ? 8 : 12)) {
+        Button { playback.toggle(localURL: localURL, client: client, asset: asset, owner: owner, streaming: waveformsEnabled) } label: {
+          Group {
+            if playback.loading { Image(systemName: "xmark") }
+            else { Image(systemName: playback.playing ? "pause.fill" : "play.fill") }
+          }.font(note ? .footnote.weight(.medium) : .body.weight(playback.loading ? .medium : .semibold))
+            .frame(width: 44, height: 44).contentShape(Rectangle()).foregroundStyle(liveVoiceTint)
+            .background(liveVoiceTint.opacity(compact ? 0 : 0.09), in: Circle())
+        }.buttonStyle(.plain).disabled(localURL == nil && asset == nil)
+          .accessibilityLabel(playback.loading ? language.text(.iosAudioCancelLoading)
+            : language.text(playback.playing ? .iosAudioPause : .iosAudioPlay)
+              .replacingOccurrences(of: "{title}", with: spokenTitle.lowercased()))
+          .accessibilityIdentifier("voice-play")
+        VStack(alignment: .leading, spacing: 2) {
+          if playback.duration > 0 {
+            VoiceWaveformSeek(waveform: detail == nil ? waveform : detailedWaveform,
+              duration: playback.duration, position: playback.position,
+              start: detail?.start ?? 0, end: detail?.end ?? playback.duration,
+              compact: note, advancing: playback.advancing && phase == .active,
+              playbackTime: playbackClock, seekLabel: language.text(.iosWaveformPosition), onPreview: preview, onCommit: seekAndPlay,
+              onDetail: waveformsEnabled && phase == .active ? showDetail : nil)
+              .id(key)
+              .frame(minHeight: 44)
+              .task(id: detail) {
+                guard let detail, let client, let asset, let owner,
+                  (try? WorkspaceIdentity(baseURL: client.baseURL, userID: owner.userID)) == owner else { return }
+                let result = try? await client.waveform(asset: asset, start: detail.start, end: detail.end)
+                guard !Task.isCancelled, self.detail == detail else { return }
+                detailedWaveform = result
+              }
+            if !compact { HStack {
+              Text(clock(previewing ? seekPosition : playback.position)); Spacer(minLength: 8); Text(clock(playback.duration))
+            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+          } else if note {
+            // Reserve the seek lane without suggesting that unknown audio is seekable.
+            Capsule()
+              .fill(Color(uiColor: .secondaryLabel).opacity(0.45))
+              .frame(maxWidth: .infinity).frame(height: 1.5)
+              .allowsHitTesting(false).accessibilityHidden(true)
+          } else {
+            HStack(spacing: 8) {
+              if playback.loading { ProgressView().controlSize(.small) }
+              Text(playback.loading ? language.text(.iosAudioLoading) : spokenTitle).font(note ? .caption : .subheadline).foregroundStyle(.primary)
+            }
+          }
+        }
+        if note || (compact && playback.duration > 0) {
+          ZStack(alignment: .trailing) {
+            // Reserve room for two minute digits so time updates cannot resize the waveform.
+            Text(clock(max(playback.duration, 600))).hidden().accessibilityHidden(true)
+            if playback.duration > 0 {
+              Text(clock(previewing ? seekPosition : max(0, playback.duration - playback.position)))
+                .accessibilityLabel(language.text(previewing ? .iosAudioTimePreview : .iosAudioTimeRemaining))
+            } else if playback.loading {
+              ProgressView().controlSize(.mini)
+            } else {
+              Text("--:--").accessibilityHidden(true)
+            }
+          }
+          .font((note ? Font.caption2 : .caption).monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+          .padding(.trailing, note ? 10 : 0)
+        }
+      }
+      .frame(maxWidth: note ? .infinity : nil, alignment: .leading)
+      .background {
+        if note {
+          // Only the fill shrinks. Playback and seeking retain separate 44 pt targets.
+          RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(liveVoiceTint.opacity(0.055))
+            .padding(.vertical, typeSize.isAccessibilitySize ? 0 : 7)
+        }
+      }
+      if waveformUnavailable {
+        Text(language.text(playback.duration > 0 ? .iosAudioWaveformUnavailable : .iosAudioWaveformUnavailableShort))
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      if let error = playback.error { Text(error).font(.caption).foregroundStyle(.secondary) }
+    }
+    .padding(.horizontal, style == .compact ? 4 : 0)
+    .frame(minHeight: compact ? 44 : 58)
+    .background(style == .compact ? liveVoiceTint.opacity(0.055) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
+    .accessibilityElement(children: .contain)
+  }
+  private func showDetail(_ window: VoiceDetailWindow?) {
+    detail = window
+    detailedWaveform = nil
+    if window == nil { preview(nil) }
   }
   private func seekAndPlay(_ seconds: Double) {
     playback.seekAndPlay(to: seconds, localURL: localURL, client: client, asset: asset, owner: owner, streaming: waveformsEnabled)
@@ -331,7 +394,16 @@ struct ChatAudioPlayer: View {
     previewing = value != nil; seekPosition = value ?? playback.position
   }
   private func loadWaveform() async {
-    waveform = nil; waveformUnavailable = false; detailedWaveform = nil; detailCenter = nil
+    waveform = nil; waveformUnavailable = false; showDetail(nil)
+    if showLocalWaveform, let localURL {
+      let preview = Task.detached(priority: .userInitiated) { try VoiceWaveform.readLocalPreview(localURL) }
+      do {
+        let next = try await withTaskCancellationHandler { try await preview.value } onCancel: { preview.cancel() }
+        if !Task.isCancelled { waveform = next }
+      } catch is CancellationError {}
+      catch { if !Task.isCancelled { waveformUnavailable = true } }
+      return
+    }
     guard waveformsEnabled, let client, let asset, let owner,
       (try? WorkspaceIdentity(baseURL: client.baseURL, userID: owner.userID)) == owner else { return }
     let cacheKey = key + "|" + (asset.sha256 ?? "")
@@ -377,6 +449,7 @@ struct ChatAttachmentReference: View {
   let store: WorkspaceStore
   let source: SourceReference
   var onOpen: () -> Void
+  @Environment(\.interfaceLanguage) private var language
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       if !source.quote.isEmpty {
@@ -388,56 +461,83 @@ struct ChatAttachmentReference: View {
           LiveImagePreview(client: store.client, identity: store.identity,
             asset: source.viewingAsset ?? asset, height: 360, adaptive: true, opensViewer: true, alignment: .trailing)
         } else if asset.mimeType?.hasPrefix("audio/") == true {
-          ChatAudioPlayer(client: store.client, asset: asset, owner: store.identity, compact: true)
+          ChatAudioPlayer(client: store.client, asset: asset, owner: store.identity, style: .compact)
         } else {
-          Button(action: onOpen) { Label(asset.filename ?? "Original file", systemImage: "doc").font(.subheadline).frame(minHeight: 44) }
+          Button(action: onOpen) { Label(asset.filename ?? language.text(.iosAttachOriginalOther), systemImage: "doc").font(.subheadline).frame(minHeight: 44) }
         }
       }
-    }.contextMenu { Button("Open original", systemImage: "doc") { onOpen() } }
-      .accessibilityAction(named: Text("Open original"), onOpen)
+    }.contextMenu { Button(language.text(.notesOpenOriginal), systemImage: "doc") { onOpen() } }
+      .accessibilityAction(named: Text(language.text(.notesOpenOriginal)), onOpen)
   }
 }
 
 struct ChatDraftMediaTray: View {
-  @ScaledMetric(relativeTo: .caption2) private var noteHeight = 14
   @Bindable var store: WorkspaceStore
   @State private var preview: ChatMediaDraft?
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.interfaceLanguage) private var language
+
   var body: some View {
     ScrollView(.horizontal) {
-      HStack(alignment: .top, spacing: 10) {
+      HStack(spacing: 12) {
         ForEach(store.chatMedia) { media in
-          VStack(spacing: 4) {
+          ZStack(alignment: .topTrailing) {
             Button { beforeOriginalPresentation(); preview = media } label: {
-              if media.kind == "image" { ChatLocalImage(store: store, media: media, thumbnail: true).frame(width: 60) }
-              else {
-                VStack(spacing: 4) {
-                  Image(systemName: media.kind == "audio" ? "waveform" : "doc").font(.title3)
-                  Text(media.kind == "audio" ? "Voice" : media.filename).font(.caption).lineLimit(1)
-                }.frame(width: 60, height: 60).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
+              if media.supportsPhotoUnderstanding {
+                ChatLocalImage(store: store, media: media, height: 64, thumbnail: true)
+                  .frame(width: 64, height: 64)
+                  .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                  .overlay(alignment: .bottomLeading) {
+                    if store.analyzeChatImages {
+                      Text("AI").font(.caption2.bold()).padding(4)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6)).padding(4)
+                    }
+                  }
+              } else {
+                fileLabel(media)
               }
-            }.buttonStyle(.plain).accessibilityLabel("Preview " + media.filename)
-              .overlay(alignment: .bottomLeading) {
-                if media.supportsPhotoUnderstanding, store.analyzeChatImages {
-                  Text("AI").font(.caption2.weight(.semibold)).padding(3).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
-                    .accessibilityLabel("Included for AI when sent")
-                }
-              }
-              .overlay(alignment: .topTrailing) {
-                Button { store.removeChatMedia(media.id) } label: {
-                  Image(systemName: "xmark.circle.fill").dynamicTypeSize(...DynamicTypeSize.xxxLarge).symbolRenderingMode(.palette).foregroundStyle(liveInk, .white)
-                    .frame(width: 44, height: 44).contentShape(Circle()).offset(x: 12, y: -12)
-                }.buttonStyle(.plain).disabled(store.preparingChatMedia || store.savingMessage)
-                  .accessibilityLabel("Remove " + media.filename)
-              }
-            if media.transcript != nil { Text("Text included").font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
-          }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(language.text(.iosAttPreviewName).replacingOccurrences(of: "{name}", with: media.filename))
+            .accessibilityValue(media.supportsPhotoUnderstanding && store.analyzeChatImages
+              ? language.text(.iosAttIncludedForAI) : media.transcript == nil ? "" : language.text(.iosAttTextIncluded))
+
+            Button { store.removeChatMedia(media.id) } label: {
+              Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white).frame(width: 21, height: 21)
+                .background(.black.opacity(0.72), in: Circle())
+                .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 1.5))
+                .frame(width: 44, height: 44).contentShape(Circle())
+            }.buttonStyle(.plain).offset(x: 17, y: -17)
+              .disabled(store.preparingChatMedia || store.savingMessage)
+              .accessibilityLabel(language.text(.captureRemoveName).replacingOccurrences(of: "{name}", with: media.filename))
+          }.transition(.scale(scale: 0.94).combined(with: .opacity))
         }
-      }.padding(.trailing, 4)
-    }.frame(height: store.chatMedia.contains(where: { $0.transcript != nil }) ? 68 + noteHeight : 68)
-      .scrollIndicators(.hidden)
-      .scrollClipDisabled()
-      .sheet(item: $preview) { media in ChatDraftPreviewSheet(store: store, mediaID: media.id) }
+      }.padding(.top, 8).padding(.trailing, 9).padding(.leading, 2)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: store.chatMedia.map(\.id))
+    }
+    .scrollIndicators(.hidden)
+    .sheet(item: $preview) { media in ChatDraftPreviewSheet(store: store, mediaID: media.id) }
+  }
+
+  private func fileLabel(_ media: ChatMediaDraft) -> some View {
+    let symbol = media.kind == "audio" ? "waveform" : media.kind == "video" ? "video" : "doc.text"
+    let size = ByteCountFormatter.string(fromByteCount: Int64(media.size), countStyle: .file)
+    return HStack(spacing: 9) {
+      Image(systemName: symbol).font(.system(size: 19)).foregroundStyle(liveGreen)
+        .frame(width: 34, height: 40).background(liveGreen.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
+      VStack(alignment: .leading, spacing: 3) {
+        Text(media.recordingID != nil ? language.text(.iosAttachVoice) : media.filename)
+          .font(.subheadline.weight(.medium)).truncationMode(.middle)
+        Text(media.transcript != nil ? language.text(.iosAttTextIncluded) : size)
+          .font(.caption).foregroundStyle(.secondary)
+      }.lineLimit(1).frame(maxWidth: 148, alignment: .leading)
+    }
+    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    .padding(.leading, 10).padding(.trailing, 18).frame(height: 64)
+    .background(liveSurface, in: RoundedRectangle(cornerRadius: 13))
+    .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.08)))
   }
 }
 private struct ChatDraftPreviewSheet: View {
@@ -446,6 +546,7 @@ private struct ChatDraftPreviewSheet: View {
   @State private var file: URL?
   @State private var work: Task<Void, Never>?
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   private var media: ChatMediaDraft? { store.chatMedia.first { $0.id == mediaID } }
   private var photoCount: Int { store.chatMedia.filter { $0.supportsPhotoUnderstanding }.count }
   var body: some View {
@@ -453,32 +554,32 @@ private struct ChatDraftPreviewSheet: View {
       ScrollView {
         if let media {
           VStack(alignment: .leading, spacing: 20) {
-            if media.kind == "image" {
+            if media.supportsPhotoUnderstanding {
               ChatLocalImage(store: store, media: media, height: 440, opensViewer: true)
-              if media.supportsPhotoUnderstanding, store.config?.capabilities.vision == true {
-                Toggle(photoCount == 1 ? "Include attached photo for AI" : "Include all \(photoCount) attached photos for AI", isOn: $store.analyzeChatImages)
+              if store.config?.capabilities.vision == true {
+                Toggle(language.text(photoCount == 1 ? .iosAttIncludePhotoAI : .iosAttIncludeAllPhotosAI).replacingOccurrences(of: "{count}", with: String(photoCount)), isOn: $store.analyzeChatImages)
                   .tint(liveInk).accessibilityIdentifier("chat-photo-understanding")
-                Text("This applies to all supported photos in this draft, including photos added later. Only smaller viewing copies are shared when you send. Originals stay unchanged.")
+                Text(language.text(.iosAttPhotoAIExplainer))
                   .font(.footnote).foregroundStyle(.secondary)
               }
             }
             else if media.kind == "audio" { ChatAudioPlayer(localURL: file) }
-            else if let file { ShareLink(item: file) { Label("Open original file", systemImage: "doc") } }
+            else if let file { ShareLink(item: file) { Label(language.text(.iosAttOpenOriginalFile), systemImage: "doc") } }
             Text(media.filename).font(.footnote).foregroundStyle(.secondary)
             if let transcript = media.transcript {
               Text(transcript.text).font(.body).lineSpacing(4).textSelection(.enabled)
             } else if media.kind == "audio", media.source == nil, store.canTranscribeVoice {
-              Button(store.preparingChatMedia ? "Transcribing…" : "Transcribe original") {
+              Button(language.text(store.preparingChatMedia ? .iosCardTranscribing : .iosAttTranscribeOriginal)) {
                 work = Task { _ = await store.transcribeChatMedia(media.id) }
               }.frame(minHeight: 44).disabled(store.preparingChatMedia)
-              Text("Only this recording is sent for transcription. Your typed words stay separate.")
+              Text(language.text(.iosAttOnlyRecordingTranscribed))
                 .font(.footnote).foregroundStyle(.secondary)
             }
-            if let error = store.composerError { Text(error).font(.footnote).foregroundStyle(.red) }
+            if let error = store.composerError { Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.red) }
           }.padding(20)
-        } else { Text("This original is no longer in the draft.").padding() }
-      }.navigationTitle("Attached original").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { work?.cancel(); dismiss() } } }
+        } else { Text(language.text(.iosAttOriginalGone)).padding() }
+      }.navigationTitle(language.text(.chatAttachedOriginal)).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button(language.text(.iosDone)) { work?.cancel(); dismiss() } } }
     }.task(id: mediaID) { if let media { file = try? await store.chatMediaURL(media) } }
       .onDisappear { work?.cancel() }
   }
@@ -493,6 +594,7 @@ struct ChatVoiceSheet: View {
   @State private var work: Task<Void, Never>?
   @State private var attachedID: UUID?
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   private var capture: VoiceCapture { voice.capture }
   private var busy: Bool { attaching || voice.finishing }
   var body: some View {
@@ -505,31 +607,31 @@ struct ChatVoiceSheet: View {
               finish: { voice.finish(store) }, cancel: { voice.interrupt(explicitCancel: true) },
               allowDeferredTranscription: true, finishing: voice.finishing, destination: .chat)
           } else {
-            Label("A voice message", systemImage: "mic").font(.title2).padding(.top, 12)
+            Label(language.text(.iosAttVoiceIntro), systemImage: "mic").font(.title2).padding(.top, 12)
             Button { attachedID = nil; voice.handsFree(store) } label: {
-              Label("Start recording", systemImage: "mic.fill").frame(maxWidth: .infinity, minHeight: 52)
+              Label(language.text(.watchStart), systemImage: "mic.fill").frame(maxWidth: .infinity, minHeight: 52)
             }.buttonStyle(.borderedProminent).disabled(busy || !store.canRecordChatVoice)
             LiveCaptionPreview(capture: capture)
             VoiceTranscriptionChoice(store: store, allowDeferred: true)
           }
           if !voice.active, let url = capture.savedURL {
             ChatAudioPlayer(localURL: url).id(url)
-            Button("Attach original recording") { work = Task { await attach(transcribe: false) } }
+            Button(language.text(.iosAttAttachOriginal)) { work = Task { await attach(transcribe: false) } }
               .buttonStyle(.borderedProminent).frame(minHeight: 44).disabled(busy)
             if store.canTranscribeVoice {
-              Button(busy ? "Transcribing…" : "Transcribe and attach") { work = Task { await attach(transcribe: true) } }
+              Button(language.text(busy ? .iosCardTranscribing : .iosAttTranscribeAttach)) { work = Task { await attach(transcribe: true) } }
                 .frame(minHeight: 44).disabled(busy)
             }
           }
           if let notice = voice.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-          if let error = capture.error ?? store.composerError { Text(error).font(.footnote).foregroundStyle(.red) }
+          if let error = capture.error ?? store.composerError { Text(language.workspaceMessageText(error)).font(.footnote).foregroundStyle(.red) }
           if !capture.drafts.isEmpty, !voice.active {
-            DisclosureGroup("Recordings on this device") {
+            DisclosureGroup(language.text(.iosRecordingsOnDevice)) {
               LazyVStack(alignment: .leading, spacing: 8) {
                 ForEach(capture.drafts) { draft in
                   Button { attachedID = nil; capture.select(draft.id) } label: {
                     HStack {
-                      Text(draft.phase == "recording" ? "Interrupted recording" : "Recording")
+                      Text(language.text(draft.phase == "recording" ? .iosInterruptedRecording : .iosAttRecording))
                       if let date = RecordTimestamp.date(draft.createdAt) { Text(date, style: .date).foregroundStyle(.secondary) }
                       Spacer()
                       if capture.selectedID == draft.id { Image(systemName: "checkmark") }
@@ -541,8 +643,8 @@ struct ChatVoiceSheet: View {
           }
         }.padding(20)
       }.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { recordingViewport = $0 }
-        .navigationTitle("Voice message").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { work?.cancel(); voice.interrupt(); dismiss() } } }
+        .navigationTitle(language.text(.iosAttVoiceMessage)).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button(language.text(.settingsClose)) { work?.cancel(); voice.interrupt(); dismiss() } } }
     }.task {
       voice.bind(store)
       guard !attemptedAutomaticStart else { return }

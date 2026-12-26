@@ -6,7 +6,7 @@ Read [DESIGN.md](DESIGN.md) before visual or product-copy work. Its current valu
 
 ## Repository map
 
-- `apps/web/`: live account client, bounded pages and realm-bound browser outbox; `?demo=1` is synthetic only.
+- `apps/web/`: live account client, bounded pages and realm-bound browser outbox.
 - `apps/ios/`: live SwiftUI client, Keychain, account-bound cache/outbox, audio recovery and simulator tests.
 - `server/`: authenticated shared API, SQLite originals/revisions, sync, OAuth, voice and bounded runs.
 - `packages/`: streaming flomo importer, CLI, exports, MCP and the client harness.

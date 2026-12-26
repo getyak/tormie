@@ -1,9 +1,15 @@
+import {firstPath, openingCache, forgetOpening, watchOpening, scheduleExtras} from './web-opening.mjs';
+import {presentation, activeTranslator} from './interface-language.mjs';
 import {createRecordTrash} from './record-trash.mjs';
 import {openingScreen} from './opening-screen.mjs';
-import {workTarget} from './workspace-conversations.mjs';
+import {workTarget} from './work-target.mjs';
+import {derivedRecordBody} from './record-text-layer.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
-import { recordingMimeType } from './capture-media.mjs';
-import {desktopCard,desktopMarkdown,desktopShareButton,desktopTimestamp} from './desktop-view.mjs';
+import { createCaptureMedia, createLiveCaptionBridge } from './capture-media.mjs';
+import { createCaptionTransport } from './live-caption-host.mjs';
+import { loadWorkspaceStyles } from './desktop-workspace.mjs';
+import {installSelectMenus} from './select-menu.mjs';
+import {desktopCard,desktopMarkdown,desktopShareButton} from './desktop-view.mjs';
 import {createInlineCardEditor} from './desktop-inline-editor.mjs';
 import {icon as desktopIcon} from './desktop-icons.mjs';
 import { createBrowserWorkspaceHost, sharedWorkspaceAvailable } from './browser-workspace-host.mjs';
@@ -27,6 +33,93 @@ import { mountChatAttachments } from './workspace-chat-attachments.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
 import { createChatKeyboard } from './chat-keyboard.mjs';
 
+// The compatibility workspace writes English status copy directly. Map those
+// exact messages to catalog keys at display time so English stays unchanged.
+const workspaceCopy = {
+ 'Edit saved.':'workspace.editSaved',
+ 'This reply is too long to quote. Select a shorter passage.':'workspace.quoteTooLong',
+ 'Returned to the existing reference context. No message was sent.':'workspace.returnedToReference',
+ 'This version is already referenced.':'workspace.versionAlreadyReferenced',
+ 'Your message is still being saved. Try again in a moment.':'workspace.messageStillSaving',
+ 'The saved response could not be located in this conversation. Its full result remains available beside the record.':'workspace.savedResponseMissing',
+ 'Your current draft is kept. Send it or remove references before preparing this review.':'workspace.draftKeptRemoveReferences',
+ 'Your current draft is kept. Choose fewer or shorter originals.':'workspace.draftKeptFewerOriginals',
+ 'Choose up to 20 original files for one note.':'workspace.chooseFilesLimit',
+ 'Write a message before sending your references.':'workspace.writeBeforeSend',
+ 'Use at most 20 attachments and source references.':'workspace.attachmentLimit',
+ 'Saved to your account. The device queue could not be updated; retrying will reuse the same save.':'workspace.savedQueueNotUpdated',
+ 'Save or discard the current recording before starting another.':'workspace.saveOrDiscardRecording',
+ 'This is taking longer than expected.':'workspace.slowSignIn',
+ 'Connecting…':'workspace.connecting',
+ 'Read cached notes offline':'workspace.readCachedNotes',
+ 'Your getting started guide could not be loaded. Your workspace is ready and your drafts are kept.':'workspace.guideLoadFailed',
+ 'Try getting started again':'workspace.tryGuideAgain',
+ 'When allowed in Privacy, microphone audio is sent to Doubao for a live preview.':'workspace.audioPreviewNotice',
+ 'Results unavailable':'workspace.resultsUnavailable',
+ 'Loading records…':'workspace.loadingRecords',
+ 'Your records are still here.':'workspace.recordsStillHere',
+ 'Records did not load.':'workspace.recordsNotLoaded',
+ 'Try records again':'workspace.tryRecordsAgain',
+ 'Records did not refresh':'workspace.recordsNotRefreshed',
+ 'This original did not open.':'workspace.originalNotOpened',
+ 'This record changed elsewhere. Copy your edit, close this window, and reopen the current version.':'workspace.recordChangedElsewhere',
+ 'Your conversation is kept.':'workspace.conversationKept',
+ 'Conversation did not load.':'workspace.conversationNotLoaded',
+ 'Saving as a note…':'workspace.savingAsNote',
+ 'Saved as a note. The original is retained.':'workspace.savedAsNote',
+ 'Saved':'workspace.savedButton',
+ 'Save not confirmed. Retry to check the same save.':'workspace.recoverSaveUnconfirmed',
+ 'Password updated for this account.':'workspace.passwordUpdated',
+ 'Saved on this device · queued for sync.':'workspace.savedQueued',
+ 'Not saved yet.':'workspace.notSavedYet',
+ 'Save not confirmed. Your original remains in this tab.':'workspace.saveNotConfirmedOriginal',
+ 'Message not saved yet.':'workspace.messageNotSavedYet',
+ 'Save not confirmed. Your message remains in this tab.':'workspace.saveNotConfirmedMessage',
+ 'Device outbox unavailable':'workspace.outboxUnavailable',
+ 'Your newer words are still a draft.':'workspace.newerWordsDraft',
+ 'Saved on this device · sync blocked. Open the outbox to retry or export the original.':'workspace.savedSyncBlockedOriginal',
+ 'Saved on this device · sync blocked. Open the outbox to retry or export.':'workspace.savedSyncBlocked',
+ 'Saved on this device · queued for sync. Account save not confirmed; retries reuse the same save ID.':'workspace.savedQueuedUnconfirmed',
+ 'Download queued original':'workspace.downloadQueuedOriginal',
+ 'Offline · save on this device':'workspace.statusOffline',
+ 'Derived transcript · original audio retained':'workspace.derivedTranscriptRetained',
+ 'Paused · Stop to review.':'workspace.pausedStopToReview',
+ 'Recording · microphone active. Stop to review before saving.':'workspace.recordingActive',
+ 'Waiting for microphone access…':'workspace.waitingMicrophone',
+ 'Original audio · not saved. Save keeps its original bytes on this device before upload.':'workspace.audioNotSaved',
+ 'Uploading original audio for transcription…':'workspace.uploadingAudio',
+ 'Transcription starts after this recording is saved as a note. The original audio is retained.':'workspace.transcriptionAfterSave',
+ 'Edit the words above. The original audio is retained.':'workspace.editWordsRetained',
+ 'Transcript created':'workspace.transcriptCreated',
+ 'The guide did not reopen. Try again to use the latest account progress.':'workspace.guideNotReopened',
+ 'Tormie · Records':'workspace.documentTitle',
+ 'Checking your sign-in…':'workspace.checkingSignIn',
+ 'Find this original later in Account → Recover unsaved uploads, or save it as a note now.':'workspace.findRecoveredOriginal',
+ 'Original audio stays in this tab.':'workspace.audioStaysInTab',
+ 'Derived transcript':'capture.derivedTranscript',
+ 'Clear search':'notes.clear',
+ 'Cancel recording':'capture.cancelRecording',
+ 'Pause recording':'capture.pauseRecording',
+ 'Resume recording':'capture.resumeRecording',
+ 'Transcribe again':'ios.cardTranscribeAgain',
+ 'Transcribe after saving':'capture.transcribeAfterSaving',
+ 'Transcription will start after this note is saved.':'capture.afterSave',
+ 'Saved to your account.':'capture.account',
+ 'Message saved to your account.':'chat.messageSaved',
+ 'Saving on this device…':'capture.saving',
+ 'Try again':'auth.retry',
+ 'Try messages again':'chat.tryMessagesAgain',
+ 'Try saving again':'watch.save',
+ 'Try sending again':'workspace.trySendingAgain',
+ 'Loading…':'tags.loadingShort',
+ 'Connected':'prefs.connected',
+ 'Up to date':'prefs.upToDate',
+ 'Cancel':'auth.cancel',
+};
+function wtext(text){const key=typeof text==='string'?workspaceCopy[text]:null;return key?activeTranslator()(key):text;}
+
+installSelectMenus(document);
+
 let desktopApplication,desktopOpening;
 const api = new TormieAPI();
 const outbox = new Outbox();
@@ -49,7 +142,7 @@ let onboardingGuide, connections, chatTools, assistantChat, chatAttachments, cap
 let accountDeletionEpoch, signOutConfirmation;
 const $ = selector => document.querySelector(selector);
 const state = { conversationID: null, primaryConversationID: null, conversationAgentID: 'tormie', conversationName: 'Tormie', messageAnchor: null, user: null, epoch: 0, config: {}, records: [], messages: [], contexts: [], cursor: null, nextCursor: null, previous: [], total: 0, query: '', tag: '', tagReturn: null, messageCursor: null, messageNextCursor: null, messageRequest: 0, request: 0, busy: false, saving: false, sending: false, status: '', captureMutation: null, messageMutation: null, importResult: null, runTimers: new Set() };
-let searchTimer, refreshTimer, mediaRecorder, mediaStream, voiceChunks = [], voiceBlob, voiceURL, voiceDerived, dialogRevision = 0, selectedMedia = [], dialogURLs = [];
+let searchTimer, refreshTimer, legacyVoice, voiceBlob, voiceURL, voiceDerived, dialogRevision = 0, selectedMedia = [], dialogURLs = [];
 const recordTrash=createRecordTrash({request,getOwner:()=>JSON.stringify([location.origin,state.user?.id,state.epoch]),onDeleted:async id=>{
   // Retire list responses captured before the acknowledged deletion, including
   // ordinary, searched and tagged pages. A later restore starts a fresh read.
@@ -106,9 +199,7 @@ const messageText = message => message.text || message.content || '';
 const token = value => esc(String(value ?? ''));
 const version = record => record.version || record.currentVersion || 1;
 function bodyIsDerivedTranscript(record) {
-  const meta = record?.meta || {};
-  if (meta.text_layer !== undefined && meta.text_layer !== null) return meta.text_layer === 'derived_transcript';
-  return meta.source === 'ios' && record.kind === 'audio' && meta.transcript?.derived === true;
+  return derivedRecordBody(record);
 }
 const sourceTextLabel = source => source.coordinate === 'derived_transcript' ? 'Derived transcript' : 'Source text';
 
@@ -189,7 +280,7 @@ $('#closeDialog').onclick = () => { dialogRevision++; motion.closeDialog($('#acc
 $('#accountDialog').addEventListener('close', () => { if ($('#accountDialog').open) return; dialogRevision++; dialogURLs.forEach(URL.revokeObjectURL); dialogURLs = []; });
 
 function notice(message) {
-  $('#liveNotice').textContent = message;
+  $('#liveNotice').textContent = wtext(message);
   $('#liveNotice').hidden = false;
   clearTimeout(notice.timer);
   notice.timer = setTimeout(() => { $('#liveNotice').hidden = true; }, 6500);
@@ -218,18 +309,21 @@ document.addEventListener('click', event => {
 });
 function setStatus(message = '') {
   state.status=message;cardWorkspace?.update();
-  const label = message || (navigator.onLine ? 'Connected' : 'Offline · save on this device');
+  const original = message || (navigator.onLine ? 'Connected' : 'Offline · save on this device');
+  const label = wtext(original);
   if ($('#syncState') && $('#syncState').textContent !== label) $('#syncState').textContent = label;
   const regionalIssue = [$('#recordsError'), $('#messagesError')].some(node => node && !node.hidden);
-  const attention = !navigator.onLine || (!regionalIssue && /did not|unavailable|failed|not confirmed|needs attention/i.test(label));
+  const attention = !navigator.onLine || (!regionalIssue && /did not|unavailable|failed|not confirmed|needs attention/i.test(original));
   if ($('#connectionAlert')) { $('#connectionAlert').hidden = !attention; $('#connectionAlert').textContent = attention ? label : ''; }
 }
 function authProviderEnabled(provider) {
   const providers = state.config.auth?.providers || state.config.providers || {};
   return Array.isArray(providers) ? providers.includes(provider) : !!(providers[provider]?.enabled ?? providers[provider] ?? (provider === 'email'));
 }
-function providersMarkup(link = false) {
-  return ['google', 'apple'].filter(authProviderEnabled).map(provider => `<button type="button" class="provider-button" data-provider="${provider}">${link ? 'Link' : 'Continue with'} ${provider === 'google' ? 'Google' : 'Apple'}</button>`).join('');
+function linkProviderButtons() {
+  return ['google', 'apple'].filter(authProviderEnabled).map(provider =>
+    `<button type="button" class="provider-button" data-provider="${provider}">Link ${provider === 'google' ? 'Google' : 'Apple'}</button>`
+  ).join('');
 }
 function sharedSignInDetails() {
   if (authProviderEnabled('google') || authProviderEnabled('apple')) return null;
@@ -241,11 +335,42 @@ function sharedSignInDetails() {
     return { origin: url.origin, providers: shared.available === true ? ['google', 'apple'].filter(provider => shared.providers?.[provider] === true) : [] };
   } catch { return null; }
 }
-function sharedSignInMarkup(emailAvailable) {
-  const shared = sharedSignInDetails();
-  if (!shared) return '';
-  const choices = shared.providers.map(provider => `<button type="button" class="provider-button" data-provider="${provider}" data-shared-provider aria-describedby="sharedSignInScope">Continue with ${provider === 'google' ? 'Google' : 'Apple'}</button>`).join('');
-  return `<section class="auth-alternatives${emailAvailable ? '' : ' auth-provider-only'}" aria-label="Shared workspace sign-in"><p class="auth-alternative-label">Your shared workspace</p><div class="provider-group">${choices || `<a class="provider-button" href="${esc(shared.origin)}/" aria-describedby="sharedSignInScope">Open shared workspace</a>`}</div><p id="sharedSignInScope" class="auth-shared-scope">Opens your shared workspace.${emailAvailable ? ' Email sign-in above stays local.' : ''}</p></section>`;
+function signInProviders(t, providers, shared, emailAvailable) {
+  if (!providers.length && !shared) return '';
+  const attrs = shared ? 'data-shared-provider aria-describedby="sharedSignInScope"' : '';
+  const choices = providers.map(provider => `
+    <button type="button" class="provider-button" data-provider="${provider}" ${attrs}>
+      ${desktopIcon(provider, 20)}${esc(t('auth.' + provider))}
+    </button>`).join('');
+  return `<div class="provider-group">
+    ${choices || `<a class="provider-button" href="${esc(shared.origin)}/" aria-describedby="sharedSignInScope">Open shared workspace</a>`}
+    ${shared ? `<p id="sharedSignInScope" class="auth-shared-scope">Opens your shared workspace.${emailAvailable ? ' Email sign-in stays local.' : ''}</p>` : ''}
+  </div>`;
+}
+
+function emailSignIn(t, collapsed) {
+  return `${collapsed ? `
+    <button type="button" id="emailToggle" aria-expanded="false" aria-controls="authForm">
+      ${desktopIcon('mail', 19)}${esc(t('auth.continue'))}${desktopIcon('down', 16)}
+    </button>` : ''}
+    <form id="authForm" aria-busy="false" ${collapsed ? 'hidden' : ''}>
+      <div class="auth-field">
+        <label for="authEmail">${esc(t('auth.email'))}</label>
+        <input id="authEmail" name="email" type="email" autocomplete="username" spellcheck="false" autocapitalize="none" required maxlength="254">
+      </div>
+      <div class="auth-field">
+        <label for="authPassword">${esc(t('auth.password'))}</label>
+        <input id="authPassword" name="password" type="password" autocomplete="current-password" required minlength="6" maxlength="256">
+        <p id="authPasswordHint" class="auth-hint" hidden>${esc(t('auth.hint'))}</p>
+      </div>
+      <div id="authFeedback" class="auth-feedback" data-visible="false"><div>
+        <p id="authError" class="inline-error" role="alert" hidden></p>
+        <p id="authRecovery" class="auth-recovery" hidden></p>
+      </div></div>
+      <button id="authSubmit" class="solid-button" type="submit">${esc(t('auth.login'))}</button>
+      <button id="cancelAuth" class="quiet-button auth-cancel" type="button" aria-label="${esc(t('auth.cancelLogin'))}" hidden>${esc(t('auth.cancel'))}</button>
+      <button id="switchAuth" class="quiet-button" type="button">${esc(t('auth.create'))}</button>
+    </form>`;
 }
 const developerContinuation='tormie.web.developer-continuation';
 function wantsDeveloperSettings() {return new URLSearchParams(location.search).get('settings')==='developer';}
@@ -302,8 +427,15 @@ function beginAuthAttempt() {
   pendingAuthAttempt = attempt;
   return attempt;
 }
+watchOpening(() => {
+  // Never reload an active writer on another tab's account change. Its bound
+  // requests and draft queue already enforce the account boundary.
+  if (document.querySelector('[data-offline-reader]')) location.reload();
+});
 function authGate(message = '', unavailable = false) {
-  document.title = 'Tormie · Sign in';
+  forgetOpening(!state.user || capabilitySession?.opening?.valid() === true);
+  const {lang,t}=presentation(null);
+  document.title = 'Tormie · '+t('auth.login');
   recordContinuation?.dispose(); recordContinuation = null;
   desktopApplication?.dispose();desktopApplication=null;
   capabilitySession?.configurationController?.abort();
@@ -343,14 +475,30 @@ function authGate(message = '', unavailable = false) {
     boot();
     return;
   }
-  const providers = providersMarkup();
+  const shared = sharedSignInDetails();
+  const providers = shared?.providers ?? ['google', 'apple'].filter(authProviderEnabled);
   const emailAvailable = authProviderEnabled('email');
-  const sharedProviders = sharedSignInMarkup(emailAvailable);
-  const retryOnly = unavailable || (!emailAvailable && !providers && !sharedProviders);
+  const retryOnly = unavailable || (!emailAvailable && !providers.length && !shared);
+  const methods = retryOnly ? `
+    <div class="auth-service-feedback">
+      <p class="inline-error" role="alert">${esc(message || 'Sign-in is not available on this service yet.')}</p>
+      <button id="retryBoot" class="solid-button" type="button">${esc(t('auth.retry'))}</button>
+      <button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>${esc(t('auth.cancel'))}</button>
+    </div>` : `
+    ${message ? `<p class="inline-error" role="alert">${esc(message)}</p>` : ''}
+    ${signInProviders(t, providers, shared, emailAvailable)}
+    ${emailAvailable ? emailSignIn(t, providers.length > 0) : ''}`;
   $('#application').className = 'auth-screen';
   $('#application').removeAttribute('role');
   $('#application').removeAttribute('aria-busy');
-  $('#application').innerHTML = `<main class="auth-card" aria-labelledby="authTitle"><div class="auth-identity"><tormie-companion state="wave" motion="once"></tormie-companion><a class="auth-wordmark" href="/">Tormie</a></div><h1 id="authTitle">Your words, a place to return.</h1><p class="auth-intro">Keep your originals and carry the conversation with you.</p>${retryOnly ? `<div class="auth-service-feedback"><p class="inline-error" role="alert">${esc(message || 'Sign-in is not available on this service yet.')}</p><button id="retryBoot" class="solid-button" type="button">Try again</button><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>Cancel</button></div>` : `${emailAvailable ? `<form id="authForm" aria-busy="false"><div class="auth-field"><label for="authEmail">Email</label><input id="authEmail" name="email" type="email" autocomplete="username" spellcheck="false" autocapitalize="none" aria-describedby="authError authRecovery" required maxlength="254"></div><div class="auth-field"><label for="authPassword">Password</label><input id="authPassword" name="password" type="password" autocomplete="current-password" aria-describedby="authPasswordHint authError authRecovery" required minlength="6" maxlength="256"><p id="authPasswordHint" class="auth-hint" hidden>Use at least 6 characters.</p></div><div id="authFeedback" class="auth-feedback" data-visible="${!!message}"><div><p id="authError" class="inline-error" role="alert" ${message ? '' : 'hidden'}>${esc(message)}</p><p id="authRecovery" class="auth-recovery" ${message ? '' : 'hidden'}>Check your details, then try again.</p></div></div><button id="authSubmit" class="solid-button" type="submit">Sign in</button><button id="cancelAuth" class="quiet-button auth-cancel" type="button" aria-label="Cancel sign-in" hidden>Cancel</button><button id="switchAuth" class="quiet-button" type="button">Create an account</button></form>` : `${message ? `<p class="inline-error" role="alert">${esc(message)}</p>` : ''}`}${providers ? `<section class="auth-alternatives${emailAvailable ? '' : ' auth-provider-only'}" aria-label="Other sign-in options">${emailAvailable ? '<p class="auth-alternative-label">Or continue with</p>' : ''}<div class="provider-group">${providers}</div></section>` : ''}${sharedProviders}`}<p class="auth-scope">Try Tormie with sample notes in the <a href="/?demo=1">synthetic demo</a>.</p></main>`;
+  $('#application').innerHTML = `
+    <div class="auth-scene" aria-hidden="true"></div>
+    <main class="auth-card" lang="${lang}" aria-labelledby="authTitle">
+      <tormie-companion state="wave" motion="once" loading="lazy"></tormie-companion>
+      <h1 id="authTitle">${esc(t('auth.welcome'))}</h1>
+      <p class="auth-intro">${esc(t(shared || state.config.auth?.mode === 'local' ? 'auth.intro' : 'auth.description'))}</p>
+      ${methods}
+    </main>`;
   $('#application').insertAdjacentHTML('beforeend', supportLauncher);
   if (signOutConfirmation) {
     const status = document.createElement('p');
@@ -361,16 +509,25 @@ function authGate(message = '', unavailable = false) {
     signOutConfirmation = undefined;
   }
   if (retryOnly) {
-    $('#retryBoot').onclick = boot;
+    $('#retryBoot').onclick = () => boot();
     return;
   }
   bindProviders();
-  if (!emailAvailable) { $('.auth-provider-only .provider-button')?.classList.add('solid-button'); return; }
+  if (!emailAvailable) return;
   const form = $('#authForm');
   const email = $('#authEmail'), password = $('#authPassword'), submit = $('#authSubmit'), switchAuth = $('#switchAuth'), cancel = $('#cancelAuth'), passwordHint = $('#authPasswordHint');
   const authError = $('#authError'), authRecovery = $('#authRecovery');
   let registering = false, submitting = false, composing = false;
-  const submitLabel = () => registering ? 'Create account' : 'Sign in';
+  const emailToggle = $('#emailToggle');
+  if (emailToggle) emailToggle.onclick = () => {
+    form.hidden = !form.hidden;
+    emailToggle.setAttribute('aria-expanded', String(!form.hidden));
+    if (!form.hidden) {
+      form.scrollIntoView({ block: 'nearest' });
+      email.focus({ preventScroll: true });
+    }
+  };
+  const submitLabel = () => registering ? t('auth.register') : t('auth.login');
   const describeFields = () => {
     const visibleIDs = nodes => nodes.filter(node => !node.hidden && node.textContent.trim()).map(node => node.id).join(' ');
     for (const [field, nodes] of [[email, [authError, authRecovery]], [password, [passwordHint, authError, authRecovery]]]) {
@@ -397,7 +554,7 @@ function authGate(message = '', unavailable = false) {
     if (submitting) return;
     registering = !registering;
     submit.textContent = submitLabel();
-    switchAuth.textContent = registering ? 'I already have an account' : 'Create an account';
+    switchAuth.textContent = registering ? t('auth.return') : t('auth.create');
     password.autocomplete = registering ? 'new-password' : 'current-password';
     password.minLength = 6;
     passwordHint.hidden = !registering;
@@ -409,20 +566,21 @@ function authGate(message = '', unavailable = false) {
     const attempt = beginAuthAttempt(), creating = registering;
     submitting = true;
     form.setAttribute('aria-busy', 'true');
+    if (emailToggle) emailToggle.disabled = true;
     submit.disabled = true; switchAuth.disabled = true;
     email.readOnly = true; password.readOnly = true;
     document.querySelectorAll('.auth-card [data-provider]').forEach(button => { button.disabled = true; });
-    submit.textContent = registering ? 'Creating account…' : 'Signing in…';
+    submit.textContent = registering ? t('auth.creating') : t('auth.wait');
     cancel.hidden = false;
-    cancel.setAttribute('aria-label', creating ? 'Cancel account creation' : 'Cancel sign-in');
+    cancel.setAttribute('aria-label', creating ? t('auth.cancelCreate') : t('auth.cancelLogin'));
     cancel.onclick = () => attempt.stop('cancelled');
     feedback();
     try {
       const result = await attempt.request('/auth/email/' + (creating ? 'register' : 'login'), { method: 'POST', body: { email: email.value, password: password.value, client: 'web' } });
       if (!attempt.current() || !form.isConnected) return;
       if (result.confirmation_required || result.verificationRequired || result.requiresVerification) {
-        feedback('Check your email to finish creating your account.', 'After confirming, come back here to sign in.', true);
-        registering = false; switchAuth.textContent = 'Create an account';
+        feedback(t('auth.verify'), t('auth.verified'), true);
+        registering = false; switchAuth.textContent = t('auth.create');
         password.autocomplete = 'current-password'; password.minLength = 6;
         passwordHint.hidden = true;
         describeFields();
@@ -434,23 +592,24 @@ function authGate(message = '', unavailable = false) {
     } catch (error) {
       if (!attempt.owns() || !form.isConnected) return;
       if (error.name === 'AbortError' || (creating && error.status === 0)) {
-        const message = creating ? 'Account creation was not confirmed.' : 'Sign-in was not confirmed.';
-        const recovery = creating ? 'It may have completed. Try signing in with the details above.' : attempt.reason === 'timeout' ? 'Tormie did not respond in time. Your details are still here; try again.' : 'You stopped waiting. Your details are still here; try again when you’re ready.';
+        const message = creating ? t('auth.notCreated') : t('auth.notConfirmed');
+        const recovery = creating ? t('auth.retryLogin') : attempt.reason === 'timeout' ? t('auth.timeout') : t('auth.stopped');
         if (creating) {
-          registering = false; switchAuth.textContent = 'Create an account';
+          registering = false; switchAuth.textContent = t('auth.create');
           password.autocomplete = 'current-password'; password.minLength = 6;
           passwordHint.hidden = true;
         }
         feedback(message, recovery);
       } else {
-        const recovery = error.status === 401 ? 'Check your details, then try again.' : navigator.onLine ? 'Your details are still here. Try again when you’re ready.' : 'Your details are still here. Reconnect, then try again.';
-        feedback(error.message || 'Sign-in did not finish.', recovery);
+        const recovery = error.status === 401 ? t('auth.invalid') : navigator.onLine ? t('auth.online') : t('auth.offline');
+        feedback(lang==='en' ? error.message || 'Sign-in did not finish.' : t(creating?'auth.notCreated':'auth.notConfirmed'), recovery);
       }
       submit.focus();
     } finally {
       if (attempt.owns() && form.isConnected) {
         submitting = false;
         form.setAttribute('aria-busy', 'false');
+        if (emailToggle) emailToggle.disabled = false;
         submit.disabled = false; switchAuth.disabled = false; submit.textContent = submitLabel();
         cancel.hidden = true; cancel.onclick = null;
         email.readOnly = false; password.readOnly = false;
@@ -472,33 +631,35 @@ async function signOutBrowser({ accountDeleted = false, notice } = {}) {
   signOutConfirmation = accountDeleted ? notice : undefined;
   authGate();
 }
-async function boot() {
+async function boot(discovery) {
   restoreDeveloperContinuation();
   const attempt = beginAuthAttempt(), application = $('#application');
+  if (application.querySelector('[data-offline-reader]')) application.className = 'app-loading';
   bootNeedsRetry = false;
   if (application.classList.contains('app-loading')) {
     application.removeAttribute('role');
-    application.innerHTML = openingScreen('Checking your sign-in…', '<button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie">Cancel</button>');
+    application.innerHTML = openingScreen(wtext('Checking your sign-in…'), '<button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie">' + wtext('Cancel') + '</button>');
   }
   const status = $('#application [data-sign-in-status]');
   const slowTimer = setTimeout(() => {
-    if (attempt.current() && status?.isConnected) status.textContent = 'This is taking longer than expected.';
+    if (attempt.current() && status?.isConnected) status.textContent = wtext('This is taking longer than expected.');
   }, 10000);
   const retry = $('#retryBoot'), cancel = $('#cancelBoot');
-  if (retry) { retry.disabled = true; retry.textContent = 'Connecting…'; retry.parentElement.setAttribute('aria-busy', 'true'); }
+  if (retry) { retry.disabled = true; retry.textContent = wtext('Connecting…'); retry.parentElement.setAttribute('aria-busy', 'true'); }
   if (cancel) { cancel.hidden = false; cancel.onclick = () => attempt.stop('cancelled'); }
   try {
     // The session carries the workspace contract. Public sign-in discovery
     // can finish later without changing the returning account's workspace.
     const configController = new AbortController();
-    const cancelConfig = () => configController.abort();
+    const first = discovery?.signal.aborted ? undefined : discovery;
+    const cancelConfig = () => { configController.abort(); first?.cancel(); };
     attempt.signal.addEventListener('abort', cancelConfig, { once: true });
     const configDeadline = setTimeout(cancelConfig, 20_000);
     let loadedConfig;
-    const configuration = new TormieAPI().request('/config', { signal: configController.signal })
+    const configuration = (first?.config ?? new TormieAPI().request('/config', { signal: configController.signal }))
       .then(value => { loadedConfig = value; return { value }; }, error => ({ error }))
       .finally(() => { clearTimeout(configDeadline); attempt.signal.removeEventListener('abort', cancelConfig); });
-    const result = await attempt.request('/auth/session');
+    const result = await (first ? attempt.wait(first.session) : attempt.request('/auth/session'));
     if (!(result.user || result.account)) {
       const outcome = await attempt.wait(configuration);
       if (outcome.error) throw outcome.error;
@@ -508,28 +669,33 @@ async function boot() {
     application.removeAttribute('aria-busy');
     attempt.finish();
     if (result.user || result.account) {
-      const opening = openSession(result), session = capabilitySession;
+      const opening = openSession(result, first?.notes), session = capabilitySession;
       session.configurationPending = true; session.configurationController = configController;
       configuration.then(outcome => {
         acceptWorkspaceConfiguration(session, outcome);
       });
       await opening;
     }
-    else authGate();
+    else { first?.notes?.abort(); authGate(); }
   } catch (error) {
+    discovery?.notes?.abort();
     if (!attempt.owns()) return;
     application.removeAttribute('aria-busy');
     attempt.finish();
     if (error.name === 'AbortError') {
-      bootRecovery(attempt.reason === 'timeout' ? 'Tormie did not respond in time. Opening your session was not confirmed. Try again.' : 'Opening Tormie was stopped. Try again when you’re ready.');
+      bootRecovery(attempt.reason !== 'cancelled' ? 'Tormie did not respond in time. Opening your session was not confirmed. Try again.' : 'Opening Tormie was stopped. Try again when you’re ready.');
       return;
     }
     if (error.status === 401) authGate();
+    else if (!navigator.onLine && discovery?.notes?.until && discovery.notes.valid()) {
+      bootRecovery('You are offline. Reconnect to verify your session.');
+      void offerOfflineNotes(discovery.notes);
+    }
     else bootRecovery(navigator.onLine ? 'Tormie could not be reached. Your sign-in has been kept. Try again when you’re ready.' : 'You are offline. Your sign-in and queued originals remain on this device. Reconnect to continue.');
   } finally { clearTimeout(slowTimer); attempt.finish(); }
 }
 const keepLegacyWriting = () => $('#workspace') && (capabilitySession?.touched || $('#captureInput')?.value ||
-  $('#chatInput')?.value || state.contexts.length || selectedMedia.length || voiceBlob || mediaRecorder);
+  $('#chatInput')?.value || state.contexts.length || selectedMedia.length || voiceBlob || legacyVoice);
 async function activateDesktopApplication() {
   if (desktopApplication || !state.user || state.config.capabilities?.desktop_application !== true) return;
   const owner = state.epoch;
@@ -538,6 +704,55 @@ async function activateDesktopApplication() {
   const report = error => { if (current()) notice(error.message); };
   const recoverQueuedOriginals = () => navigator.onLine ? flushOutbox() : refreshOutbox();
   const promise = (async () => {
+    // Overlap the first verified, account-bound page with desktop code and styles.
+    // Only the initial default feed in this epoch may consume it, exactly once.
+    const initialPath = firstPath;
+    const session = capabilitySession;
+    const cache = session.opening = openingCache(state.user.id,session.expiresAt,session.openingProfile);
+    const probe = session.probe;
+    session.probe = null;
+    let local = probe?.local;
+    const readLocalNotes = async scope => {
+      if (scope.query || scope.tag || scope.from || scope.before || scope.sort !== 'newest') return null;
+      const page = await local;
+      local = null;
+      return current() && cache?.valid() && probe?.valid() ? page : null;
+    };
+    const bound = state.user.id;
+    const controller = new AbortController();
+    const {signal} = controller;
+    signal.addEventListener('abort',()=>probe?.abort(),{once:true});
+    const deadline = setTimeout(() => controller.abort(), 20_000);
+    async function loadFirst() {
+      const result = await probe?.pending;
+      signal.throwIfAborted();
+      if (!current()) throw new DOMException('Account changed','AbortError');
+      if (result && probe.valid()) return result;
+      return request(initialPath, {expectedUserID:bound,signal});
+    }
+    let firstPage = loadFirst()
+      .catch(error => {
+        if (signal.aborted) throw Error('Notes did not load in time.');
+        throw error;
+      }).finally(() => clearTimeout(deadline));
+    void firstPage.catch(() => {});
+    const savePage = page => {
+      if (current() && page.records) void cache?.save(page).catch(() => {});
+      return page;
+    };
+    const desktopRequest = (path, options = {}) => {
+      if (firstPage && path === initialPath && !options.method && options.expectedUserID === bound && current()) {
+        const result = firstPage;
+        firstPage = null;
+        if (!signal.aborted) {
+          options.signal?.throwIfAborted();
+          options.signal?.addEventListener('abort', () => controller.abort(), {once:true});
+          return result.then(savePage);
+        }
+      }
+      const next = request(path, options);
+      return !options.method && (path === initialPath || path.startsWith(initialPath+'&if_revision=')) ? next.then(savePage) : next;
+    };
     const { mountBrowserDesktop } = await import('./browser-desktop-entry.mjs');
     if (!current()) return;
     if (keepLegacyWriting()) {
@@ -547,7 +762,7 @@ async function activateDesktopApplication() {
     await sharedBrowserWorkspace?.prepareBoundary();
     if (!current()) return;
     const opened = await mountBrowserDesktop({
-      root: $('#application'), request, user: state.user, getConfig: () => state.config,
+      root: $('#application'), readLocalNotes, request: desktopRequest, user: state.user, getConfig: () => state.config,
       getIdentity: () => state.user ? { origin: location.origin, userId: state.user.id, generation: state.epoch } : null,
       beforeMount() {
         if (!current() || keepLegacyWriting()) return false;
@@ -585,7 +800,7 @@ async function activateDesktopApplication() {
     if (!current()) { opened.dispose(); return; }
     desktopApplication = opened;
     await opened.ready;
-    if (current()) void recoverQueuedOriginals();
+    if (current()) { void recoverQueuedOriginals(); scheduleExtras(current); }
   })();
   desktopOpening = { owner, promise };
   try { await promise; }
@@ -624,15 +839,42 @@ function retryWorkspaceConfiguration() {
     .then(value => acceptWorkspaceConfiguration(session, { value }), error => acceptWorkspaceConfiguration(session, { error }))
     .finally(() => clearTimeout(deadline));
 }
+// An offline document cannot establish a live account. Keep reading explicit,
+// text-only and separate from the signed-in workspace, drafts and delivery.
+async function offerOfflineNotes(probe) {
+  const retry = $('#retryBoot'), page = await probe.local;
+  if (!page?.records.length || !probe.valid() || !retry?.isConnected || navigator.onLine) return;
+  const read = document.createElement('button');
+  read.className = 'quiet-button';
+  read.textContent = wtext('Read cached notes offline');
+  retry.after(read);
+  read.onclick = () => {
+    if (!probe.valid() || navigator.onLine || !read.isConnected) return;
+    const app = $('#application');
+    app.className = 'desktop-surface';
+    const lock = () => {
+      if (!app.querySelector('[data-offline-reader]')) return;
+      if (!probe.valid()) location.reload();
+      else setTimeout(lock,Math.max(1000,probe.until-Date.now()));
+    };
+    setTimeout(lock,Math.max(1000,probe.until-Date.now()));
+    const cards = page.records.map(note => desktopCard({
+      id:note.id, timestamp:note.captured_at || note.created_at,
+      writing:esc(note.text || note.content || 'Attachment unavailable offline').replaceAll('\n','<br>')
+    })).join('');
+    app.innerHTML = '<main data-offline-reader style="overflow:auto;max-height:100dvh;max-width:760px;margin:auto;padding:24px"><p>Offline · Recent notes · Read only</p><button class="quiet-button" id="closeOffline">Close</button>'+cards+'</main>';
+    $('#closeOffline').onclick = () => location.reload();
+  };
+}
 function bootRecovery(message) {
   bootNeedsRetry = true;
   const application = $('#application');
   application.className = 'app-loading';
   application.removeAttribute('aria-busy');
   application.innerHTML = openingScreen(message, '<button id="retryBoot" class="solid-button" type="button">Try again</button><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>Cancel</button>', { failed: true });
-  $('#retryBoot').onclick = boot;
+  $('#retryBoot').onclick = () => boot();
 }
-async function openSession(result) {
+async function openSession(result, probe) {
   recordContinuation?.dispose(); recordContinuation = null;
   desktopApplication?.dispose();desktopApplication=null;
   capabilitySession?.configurationController?.abort();
@@ -657,8 +899,18 @@ async function openSession(result) {
   const verified = result.workspace;
   if (verified?.capabilities?.desktop_application === true)
     state.config = {...state.config, capabilities: verified.capabilities, voice: verified.voice};
-  document.title = 'Tormie · Records';
+  document.title = wtext('Tormie · Records');
   api.bindUser(state.user.id);
+  if (probe?.user === state.user.id && probe.valid()) capabilitySession.probe = probe;
+  else probe?.abort();
+  capabilitySession.expiresAt = result.session?.expires_at;
+  // Capture only the browser's public profile and workspace contract.
+  if (result.session?.realm === location.origin && verified?.capabilities?.desktop_application) {
+    const {id,email,email_verified,providers} = state.user;
+    capabilitySession.openingProfile = JSON.stringify({
+      user:{id,email,email_verified,providers},session:{expires_at:result.session.expires_at,realm:location.origin},workspace:verified
+    });
+  }
   clearSelectedFiles(); discardVoice();
   state.recordWork=[];state.records = []; state.messages = []; state.contexts = []; state.previous = []; state.cursor = null; state.query = ''; state.tag = ''; state.tagReturn = null; state.renderedTag = null; state.messageCursor = null; state.messageNextCursor = null; state.failedMessage = null; state.captureMutation = null; state.messageMutation = null; state.queued = [];
   state.onboarding = null; state.chatToolRuns = [];
@@ -687,6 +939,7 @@ async function openSession(result) {
 async function mountLegacyAssistant(epoch) {
   const root = $('#messageList'), scroller = $('#messageScroller');
   const isCurrent = () => epoch === state.epoch && !!state.user && root.isConnected;
+  void loadWorkspaceStyles(['capture-media.css']);
   chatAttachments = mountChatAttachments({ root: $('#chatAttachmentPreview'), picker: $('#chatAttachmentInput'), button: $('#chatAttach'),
     onChange: count => { state.chatAttachmentCount = count; composerControls?.update(); },
     onError: notice, sourceCount: () => state.contexts.length });
@@ -704,6 +957,14 @@ async function mountLegacyAssistant(epoch) {
     sourceHTML: conversationSource, onSource: openOriginal,
     onShare: id => shareDocument(conversationDocument(state.messages, new Set([id]))),
     onSelect: selectSharingMessages,
+    onDraft: content => {
+      if (!isCurrent()) return;
+      const input = $('#chatInput');
+      if (input.disabled) return;
+      input.value += (input.value ? '\n' : '') + content;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+    },
     onReply: content => {
       if (!isCurrent()) return;
       const input = $('#chatInput');
@@ -714,6 +975,11 @@ async function mountLegacyAssistant(epoch) {
       input.setSelectionRange(input.value.length, input.value.length);
     },
     onSend: sendMessage, onBrowse: () => document.dispatchEvent(new CustomEvent('tormie:browse-records')),
+    onOption: async text => {
+      if (!isCurrent() || state.sending || $('#chatInput')?.matches(':disabled')) return false;
+      if (state.contexts.length || chatAttachments?.items?.length) { notice('Clear the current references or attachments before choosing a reply.'); return false; }
+      return sendMessage(text);
+    },
     onDecision: (id, approved) => chatTools?.decide(id, approved)
   });
   renderMessages();
@@ -793,6 +1059,7 @@ async function attachWorkspaceCapabilities(epoch) {
   if (!currentCapabilities(session) || session.epoch !== epoch || !$('#workspace')) return;
   const isCurrent = () => currentCapabilities(session);
   attachSharedEntrances();
+  updateVoiceChoice();
   voiceRecords.sync($('#recordList'),state.records);
   if (state.config.capabilities?.chat_tools && !chatTools) {
     chatTools = createChatTools({ root: $('#chatToolEvents'), request, isCurrent, onRun: run => watchRun(run), onChange:(runs,toolState,authoritative)=>assistantChat?.tools(runs,toolState,authoritative) });
@@ -814,8 +1081,8 @@ async function attachWorkspaceCapabilities(epoch) {
     } catch (error) {
       if (!isCurrent() || !$('#workspace') || $('#lateOnboardingRecovery')) return;
       const recovery = document.createElement('section'); recovery.id = 'lateOnboardingRecovery';
-      const message = document.createElement('p'); message.role = 'alert'; message.textContent = 'Your getting started guide could not be loaded. Your workspace is ready and your drafts are kept.';
-      const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'quiet-button'; retry.textContent = 'Try getting started again';
+      const message = document.createElement('p'); message.role = 'alert'; message.textContent = wtext('Your getting started guide could not be loaded. Your workspace is ready and your drafts are kept.');
+      const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'quiet-button'; retry.textContent = wtext('Try getting started again');
       // The guide is optional even for an empty verified account. Keep capture,
       // history, pending refreshes and local originals in their mounted shell.
       $('#application .workspace-alerts').append(recovery);
@@ -832,6 +1099,7 @@ async function attachWorkspaceCapabilities(epoch) {
 }
 function enhanceWorkspace() {
   attachSharedEntrances();
+  updateVoiceChoice();
   voiceRecords.sync($('#recordList'),state.records);
   composerControls?.dispose();
   cardWorkspace = mountCardWorkspace({
@@ -863,7 +1131,12 @@ function enhanceWorkspace() {
     onConversation: openWorkConversation,
     onPrepareReview: prepareReview,
   });
-  composerControls = mountComposerControls({ state, getVoiceBlob: () => voiceBlob, getRecorder: () => mediaRecorder, getSelectedMedia: () => selectedMedia });
+  $('#voiceButton').after(Object.assign(document.createElement('label'), {
+    id:'liveVoiceChoice', hidden:true, innerHTML:'<input id="liveVoiceEnabled" type="checkbox" checked> Live text · Doubao',
+    title:wtext('When allowed in Privacy, microphone audio is sent to Doubao for a live preview.'),
+  }));
+  updateVoiceChoice();
+  composerControls = mountComposerControls({ state, getVoiceBlob: () => voiceBlob, getRecorder: () => legacyVoice, getSelectedMedia: () => selectedMedia });
   $('#captureStatus').textContent = '';
   const captureOwner=state.epoch,captureInput=$('#captureInput'),captureHost=commonWorkspace();let captureRevision=0;
   captureInput.addEventListener('input',()=>{if(captureOwner!==state.epoch||!captureInput.isConnected||sharedBrowserWorkspace!==captureHost)return;captureRevision++;clearPreviousCaptureStatus();void captureHost.keepWritingDraft(captureInput.value);});
@@ -871,7 +1144,7 @@ function enhanceWorkspace() {
   const restoredCapture = !captureInput.value ? captureHost.restoreWritingDraft().then(saved=>{if(saved&&captureOwner===state.epoch&&restoredRevision===captureRevision&&!captureInput.value&&captureInput.isConnected){captureInput.value=saved.text||'';composerControls?.update();cardWorkspace?.update();}}).catch(error=>notice(error.message)) : Promise.resolve();
   const restoredEdits = captureHost.recoverCardDrafts().then(records=>{if(captureOwner!==state.epoch||sharedBrowserWorkspace!==captureHost)return;for(const record of records)retainedCardDrafts.set(record.id,record);renderRecords();}).catch(error=>notice(error.message));
   const clear = document.createElement('button');
-  clear.id = 'clearSearch'; clear.type = 'button'; clear.className = 'quiet-button'; clear.textContent = 'Clear search'; clear.hidden = !$('#queryInput').value;
+  clear.id = 'clearSearch'; clear.type = 'button'; clear.className = 'quiet-button'; clear.textContent = wtext('Clear search'); clear.hidden = !$('#queryInput').value;
   $('#recordSearch').append(clear);
   clear.onclick = clearSearch;
   $('#queryInput').addEventListener('input', () => { clear.hidden = !$('#queryInput').value; });
@@ -919,13 +1192,13 @@ function shell() {
   <main id="workspace" data-view="records">
     <section id="recordsPane" class="records-pane" aria-label="Records"><h1 class="visually-hidden">Records</h1>
       <form id="recordSearch" class="connected-search" role="search" hidden><label for="queryInput" class="visually-hidden">Search all your records</label><input id="queryInput" type="search" placeholder="Search your records" autocomplete="off" maxlength="200"></form>
-      <div id="recordScroller" class="record-scroller" tabindex="-1"><div id="recordsError" class="inline-error" role="alert" hidden></div><div id="recordList"></div><div id="pageControls" class="page-controls record-continuation"></div></div>
+      <div id="recordScroller" class="record-scroller" tabindex="-1"><div id="recordsError" class="inline-error" role="alert" hidden></div><div id="recordList" data-note-card-list></div><div id="pageControls" class="page-controls record-continuation"></div></div>
       <section class="capture" aria-label="Capture a record"><form id="captureForm"><label class="visually-hidden" for="captureInput">Record text</label><textarea id="captureInput" placeholder="Leave a thought…" rows="1" maxlength="100000"></textarea><div id="voicePreview" hidden></div><div id="attachmentPreview" class="attachment-preview" hidden></div><input id="attachmentInput" type="file" multiple hidden><div class="capture-controls"><tormie-companion id="liveCaptureCompanion" state="idle"></tormie-companion><button id="voiceButton" class="quiet-button" type="button">Record voice</button><button id="addFiles" class="quiet-button" type="button">Add files</button><label class="ask-option"><input id="askAfterSave" type="checkbox" checked> Brief response to text</label><button id="saveCapture" class="solid-button" type="submit">Save</button></div><div id="captureStatus" class="capture-note" role="status"></div></form></section>
     </section>
     <div id="splitter" class="connected-divider" role="separator" tabindex="0" aria-label="Resize records and conversation" aria-orientation="vertical" aria-controls="recordsPane conversationPane" aria-valuemin="40" aria-valuemax="76" aria-valuenow="61" hidden></div>
     <aside id="conversationPane" class="companion-pane" aria-label="Conversation" hidden><div class="companion-heading"><div class="companion-identity"><div><h2 id="conversationTitle">With Tormie</h2><span id="aiAvailability" class="secondary" ${state.config.capabilities?.ai && !state.config.synthetic_preview ? 'hidden' : ''}>${state.config.synthetic_preview ? 'Synthetic preview · no external actions' : 'AI replies unavailable · messages still save'}</span></div></div><button id="closeConversation" class="quiet-button" aria-label="Close conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
       <div id="messageScroller" class="message-scroller"><div id="messagePageControls" class="page-controls"></div><div id="messagesError" class="inline-error" role="alert" hidden></div><div id="messageList"></div><div id="chatToolEvents" aria-label="Connected service activity"></div></div>
-      <form id="messageForm" class="chat-input-wrap"><div id="contextTray" class="context-tray" hidden></div><div class="chat-input"><div id="chatAttachmentPreview" class="aui-attachment-list" hidden></div><input id="chatAttachmentInput" type="file" multiple hidden><label class="visually-hidden" for="chatInput">Conversation input</label><textarea id="chatInput" placeholder="Talk with Tormie…" rows="1" maxlength="30000"></textarea><div class="chat-input-bottom"><button id="chatAttach" class="aui-attach-button" type="button" aria-label="Add chat attachments" title="Attach photos or files">+</button><div class="companion-input-cue"><tormie-companion id="liveConversationCompanion" state="idle"></tormie-companion><div id="chatStatus" role="status"></div></div><button id="sendButton" class="solid-button" type="submit" aria-label="Send">Send</button></div></div></form>
+      <form id="messageForm" class="chat-input-wrap"><div id="contextTray" class="context-tray" hidden></div><div class="chat-input"><ul id="chatAttachmentPreview" class="chat-attachment-list" aria-label="Unsent original files" hidden></ul><input id="chatAttachmentInput" type="file" multiple hidden><label class="visually-hidden" for="chatInput">Conversation input</label><textarea id="chatInput" placeholder="Talk with Tormie…" rows="1" maxlength="30000"></textarea><div class="chat-input-bottom"><button id="chatAttach" class="aui-attach-button" type="button" aria-label="Add chat attachments" title="Attach photos or files">+</button><div class="companion-input-cue"><tormie-companion id="liveConversationCompanion" state="idle"></tormie-companion><div id="chatStatus" role="status"></div></div><button id="sendButton" class="solid-button" type="submit" aria-label="Send">Send</button></div></div></form>
     </aside>
   </main>`;
   if (!state.config.synthetic_preview) $('#application').insertAdjacentHTML('beforeend', supportLauncher);
@@ -964,6 +1237,8 @@ async function request(path, options) {
   if (deletesAccount) accountDeletionEpoch = epoch;
   try {
     const result = await api.request(path, options);
+    if (epoch === state.epoch && options?.method && options.method !== 'GET' && /^\/(records|trash|imports)(?:[/?]|$)/.test(path))
+      capabilitySession?.opening?.invalidate();
     if (epoch !== state.epoch) throw new APIError('The account changed. Reopen the requested item.');
     if (path === '/auth/session' && state.user && result.user?.id !== state.user.id) throw new APIError('Your session ended. Sign in to continue.', 401);
     if (deletesAccount && result.deleted === true) {
@@ -1017,8 +1292,8 @@ async function loadRecords(cursor = null, { silent = false, append = false, relo
   if (scopeChanged && tagChanged) {
     state.records = []; state.total = 0;
     renderRecords();
-    if(!composingRecord)$('#recordList').innerHTML = '<p class="workspace-empty" role="status">Loading records…</p>';
-    $('#recordCount').textContent = 'Loading…';
+    if(!composingRecord)$('#recordList').innerHTML = '<p class="workspace-empty" role="status">' + wtext('Loading records…') + '</p>';
+    $('#recordCount').textContent = wtext('Loading…');
     $('#pageControls').hidden = true;
     $('#recordScroller').scrollTop = 0;
   }
@@ -1086,8 +1361,8 @@ async function loadRecords(cursor = null, { silent = false, append = false, relo
     if (generation !== state.request || !state.user) return false;
     if (append) { state.recordPageError = error.message; return false; }
     if ($('#recordsError')) {
-      if (!state.records.length) { if(composingRecord)pendingRecordRender=true;else $('#recordList').replaceChildren(); $('#recordCount').textContent = 'Results unavailable'; }
-      paintIssue($('#recordsError'), { title: state.records.length ? 'Your records are still here.' : 'Records did not load.', detail: error.message, action: 'Try records again', actionId: 'retryRecords', retry: () => loadRecords(state.cursor) });
+      if (!state.records.length) { if(composingRecord)pendingRecordRender=true;else $('#recordList').replaceChildren(); $('#recordCount').textContent = wtext('Results unavailable'); }
+      paintIssue($('#recordsError'), { title: wtext(state.records.length ? 'Your records are still here.' : 'Records did not load.'), detail: error.message, action: wtext('Try records again'), actionId: 'retryRecords', retry: () => loadRecords(state.cursor) });
     }
     setStatus('Records did not refresh'); return false;
   }
@@ -1116,8 +1391,6 @@ function recordExcerpt(value, limit = 220) {
 }
 function recordFullTimestamp(value) {
   return new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZoneName: 'short' }).format(new Date(value));
-}
-function cardTimestamp(value) {return desktopTimestamp(value);
 }
 function recordAssets(record) {
   return (record.assets || []).map(item => typeof item === 'string' ? { id: item } : item);
@@ -1176,15 +1449,23 @@ function renderRecords() {
   const visibleRecords=[...state.records];if(!state.query&&!state.tag)for(const recovery of [...(webInlineEditor?.recoveries()||[]),...retainedCardDrafts.values()])if(!visibleRecords.some(record=>recordID(record)===recovery.id))visibleRecords.push(recovery);
   reconcileVoiceDOM($('#recordList'),visibleRecords.length ? visibleRecords.map(record => {
     const stamp = record.inlineUnavailable?'':timestamp(record);
+    const unavailableLabel = record.inlineUnavailable?'Unsent edit':undefined;
     const derived = bodyIsDerivedTranscript(record);
-    const content = text(record), long = content.length > 600 || content.split('\n').length > 6;
-    const preview = long ? content.slice(0, 600).split('\n').slice(0, 6).join('\n') + '…' : content;
+    const content = text(record);
     const assets = recordAssets(record);
     const attachments = assets.length ? `<ul class="record-attachments" aria-label="Original attachments">${assets.filter(asset=>!String(asset.mime_type||asset.mime||'').startsWith('audio/')).map(asset => `<li><button type="button" class="record-file-open" data-original="${token(recordID(record))}" aria-label="Inspect attachment: ${esc(recordAssetName(asset, record))}"><span class="record-file-name">${esc(recordAssetName(asset, record))}</span><span class="record-file-type">${esc(recordAssetType(asset, record))}</span></button></li>`).join('')}</ul>` : record.kind === 'audio' ? '<span class="record-origin">Original audio</span>' : '';
     const work=(state.recordWork||[]).filter(row=>row.record_id===recordID(record));
     const related=work.map(row=>`<section class="record-work" aria-label="Note work"><small>${row.agent_id==='tormie'?'Tormie':esc(row.agent_name||'Agent')} · ${row.kind==='feedback'?'Brief reply':'Discussion'} · ${esc(row.status)}${row.version!==version(record)?' · based on an earlier version':''}</small>${row.text?'<p>'+esc(row.text)+'</p>':''}<button type="button" data-note-work="${token(row.run_id)}">${row.status==='complete'?'Read result':'Inspect'}</button><button type="button" data-work-discuss="${token(row.run_id)}">Discuss</button></section>`).join('');
     const editing=webInlineEditor?.isEditing(recordID(record));
-    return desktopCard({id:recordID(record),label:record.inlineUnavailable?'Unsent edit':'Note from '+cardTimestamp(stamp),classes:'record-row card-record'+(editing?' is-editing':''),attributes:'id="record-'+token(recordID(record))+'"',timestamp:stamp,stampLabel:record.inlineUnavailable?'Unsent edit':cardTimestamp(stamp),stampTitle:record.inlineUnavailable?'Edit kept on this device':recordFullTimestamp(stamp),actions:`${record.inlineUnavailable?'':desktopShareButton(recordID(record))}<button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(record.inlineUnavailable?'Unsent edit':recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false">${desktopIcon('more',18)}</button>`,content:editing?webInlineEditor.markup(recordID(record)):`<div class="record-body note-markdown">${record.meta?.derived_from?.message_id?'<span class="record-origin">Saved from a reply</span>':''}${derived?'<span class="record-origin">Derived transcript</span>':''}${content?desktopMarkdown(content,{id:recordID(record),tags:record.tags||[]}):''}${voiceRecordMarkup({...record,id:recordID(record)})}${attachments}${record.inlineUnavailable?`<div class="inline-recovery">Original unavailable in this view · your edit is kept <button type="button" data-resume-inline="${token(recordID(record))}" aria-label="Resume unsent edit">Resume edit</button></div>`:''}</div>${related}<div data-record-work="${token(recordID(record))}"></div>`});
+    const writing=editing?'':`${record.meta?.derived_from?.message_id?'<span class="record-origin">Saved from a reply</span>':''}${derived?'<span class="record-origin sr-only">Derived transcript</span>':''}${content?desktopMarkdown(content,{id:recordID(record),tags:record.tags||[]}):''}${voiceRecordMarkup({...record,id:recordID(record)})}${record.inlineUnavailable?`<div class="inline-recovery">Original unavailable in this view · your edit is kept <button type="button" data-resume-inline="${token(recordID(record))}" aria-label="Resume unsent edit">Resume edit</button></div>`:''}`;
+    return desktopCard({
+      id:recordID(record),label:unavailableLabel,classes:'record-row card-record',
+      attributes:'id="record-'+token(recordID(record))+'"',timestamp:stamp,stampLabel:unavailableLabel,
+      stampTitle:record.inlineUnavailable?'Edit kept on this device':recordFullTimestamp(stamp),
+      actions:`${record.inlineUnavailable?'':desktopShareButton(recordID(record))}<button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(record.inlineUnavailable?'Unsent edit':recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false">${desktopIcon('more',18)}</button>`,
+      writing,attachments:editing?'':attachments,editor:editing?webInlineEditor.markup(recordID(record)):null,
+      details:editing?'':related+`<div data-record-work="${token(recordID(record))}"></div>`,
+    });
   }).join('') : `<div class="workspace-empty"><p>${state.query || state.tag ? 'No matching records.' : 'A place for your first note.'}</p><span>${state.query || state.tag ? 'Try another phrase or clear the filter.' : 'Write above, record your voice, or add an original file.'}</span>${state.query ? '<button type="button" class="quiet-button" data-clear-search>Clear search</button>' : ''}</div>`);
   voiceRecords.sync($('#recordList'),visibleRecords);
   renderRecordContinuation();
@@ -1236,7 +1517,7 @@ async function openOriginal(id, citedVersion, source) {
     document.querySelectorAll('[data-open-version]').forEach(button => button.onclick = () => openOriginal(id, button.dataset.openVersion));
   } catch (error) {
     if (revision !== dialogRevision || !$('#accountDialog').open) return;
-    paintIssue($('#dialogBody'), { title: 'This original did not open.', detail: error.message, action: 'Try again', actionId: 'retryOriginal', retry: () => openOriginal(id, citedVersion) });
+    paintIssue($('#dialogBody'), { title: wtext('This original did not open.'), detail: error.message, action: wtext('Try again'), actionId: 'retryOriginal', retry: () => openOriginal(id, citedVersion) });
   }
 }
 function editOriginal(record) {
@@ -1248,7 +1529,7 @@ function editOriginal(record) {
     if (!value.trim()) return;
     $('#saveVersion').disabled = true;
     try { await request('/records/' + encodeURIComponent(recordID(record)), { method: 'PATCH', body: { text: value, expected_version: version(record), tags: record.tags || [] } }); await openOriginal(recordID(record)); await loadRecords(); }
-    catch (error) { if ($('#editStatus')) { $('#editStatus').textContent = error.status === 409 ? 'This record changed elsewhere. Copy your edit, close this window, and reopen the current version.' : error.message; $('#saveVersion').disabled = false; } }
+    catch (error) { if ($('#editStatus')) { $('#editStatus').textContent = error.status === 409 ? wtext('This record changed elsewhere. Copy your edit, close this window, and reopen the current version.') : error.message; $('#saveVersion').disabled = false; } }
   };
 }
 function referenceRecord(record) {
@@ -1279,7 +1560,7 @@ function switchConversation(id = null, agent = 'tormie', name = 'Tormie') {
   chatTools?.replace([]);
   state.messages = []; state.contexts = draft?.contexts || [];
   $('#chatInput').value = draft?.text || '';
-  $('#conversationTitle').textContent = 'With ' + name;
+  $('#conversationTitle').textContent = activeTranslator()('chat.withAgent', {name});
   renderMessages(); renderContexts(); composerControls?.update();
   return true;
 }
@@ -1373,7 +1654,7 @@ async function loadMessages(cursor = state.messageCursor, { around = state.messa
   catch (error) {
     if (generation !== state.messageRequest || !state.user) return;
     if ($('#messagesError')) {
-      paintIssue($('#messagesError'), { title: state.messages.length ? 'Your conversation is kept.' : 'Conversation did not load.', detail: error.message, action: 'Try messages again', actionId: 'retryMessages', retry: () => loadMessages() });
+      paintIssue($('#messagesError'), { title: wtext(state.messages.length ? 'Your conversation is kept.' : 'Conversation did not load.'), detail: error.message, action: wtext('Try messages again'), actionId: 'retryMessages', retry: () => loadMessages() });
     }
   }
   finally { if (state.messageLoading === generation) state.messageLoading = 0; }
@@ -1443,7 +1724,7 @@ function clearPreviousCaptureStatus(){
   if($('#captureStatus'))$('#captureStatus').replaceChildren();
 }
 async function saveCapture() {
-  if (state.saving || state.transcribing || !state.user || mediaRecorder?.state === 'recording') return;
+  if (state.saving || state.transcribing || !state.user || (legacyVoice && (!voiceBlob || legacyVoice.state==='pending'))) return;
   const original = $('#captureInput').value;
   if (!original.trim() && !voiceBlob && !selectedMedia.length) return;
   const owner = state.user.id, epoch = state.epoch,captureHost=commonWorkspace(),draftLease=captureHost.writingDraftLease(original);
@@ -1451,24 +1732,24 @@ async function saveCapture() {
   state.saving = true; $('#saveCapture').disabled = true;
   composerControls?.update();
   clearIssue($('#captureStatus'));
-  $('#captureStatus').textContent = 'Saving on this device…';
+  $('#captureStatus').textContent = wtext('Saving on this device…');
   const start = performance.now();
   try {
     const filesIdentity = selectedMedia.map(item => item.id).join(',');
     if (!state.captureMutation || state.captureMutation.text !== original || state.captureMutation.blob !== voiceBlob || state.captureMutation.filesIdentity !== filesIdentity||state.captureMutation.transcriptionRequested!==(voiceDerived?.transcriptionRequested===true)) state.captureMutation = { text: original, blob: voiceBlob, filesIdentity, id: crypto.randomUUID(), key: crypto.randomUUID(), capturedAt: new Date().toISOString(), assetKey: crypto.randomUUID(), voiceId: crypto.randomUUID(), asset: voiceDerived?.asset || null, transcript: voiceDerived?.transcript || null,transcriptionRequested:voiceDerived?.transcriptionRequested===true };
     const mutation = state.captureMutation;
     const media = selectedMedia.map(({ id, key, filename, mime, blob }) => ({ id, key, filename, mime, blob }));
-    if (voiceBlob && !mutation.asset) media.push({ id: mutation.voiceId, key: mutation.assetKey, filename: 'voice-note.' + (voiceBlob.type.includes('mp4') ? 'm4a' : 'webm'), mime: voiceBlob.type, blob: voiceBlob,transcriptionRequested:mutation.transcriptionRequested });
+    if (voiceBlob && !mutation.asset) media.push({ id: mutation.voiceId, key: mutation.assetKey, filename: 'voice-note.' + (voiceBlob.type.includes('mp4') ? 'm4a' : 'webm'), mime: voiceBlob.type, blob: voiceBlob,...(mutation.transcript?.stream?{streamVoice:true}:{}),transcriptionRequested:mutation.transcriptionRequested });
     const kinds = new Set([...media.map(item => mediaKind(item.mime)), ...(mutation.asset ? ['audio'] : [])]);
     const kind = kinds.size === 1 ? [...kinds][0] : kinds.size > 1 ? 'file' : 'text';
-    const body = { id: mutation.id, text: original, captured_at: mutation.capturedAt, kind, assets: mutation.asset ? [mutation.asset] : [], meta: { source: 'web', ...(mutation.transcript ? { transcript: mutation.transcript } : {}) } };
+    const body = { id: mutation.id, text: !original && mutation.transcript?.stream ? mutation.transcript.text : original, ...(state.config?.capabilities?.proactive_mode&&(kind==='text'||(voiceBlob&&!selectedMedia.length&&(mutation.transcript?.stream||mutation.transcriptionRequested)))?{task_capture:$('#askAfterSave').checked&&original.trim()?'digest':'new'}:{}), captured_at: mutation.capturedAt, kind, assets: mutation.asset ? [mutation.asset] : [], meta: { source: 'web', ...(mutation.transcript ? { transcript: mutation.transcript, ...(!original&&mutation.transcript.stream?{text_layer:'derived_transcript'}:{}) } : {}) } };
     await outbox.enqueue(owner, { id: mutation.id, key: mutation.key, kind: 'record', body, media,transcriptionRequested:mutation.transcriptionRequested,transcriptionAssetIDs:mutation.transcriptionRequested&&mutation.asset?[mutation.asset.id]:[], askFeedback: !!original.trim() && $('#askAfterSave').checked });
     if (!state.user || state.epoch !== epoch) return;
     state.lastCapturedId = mutation.id;
     if ($('#captureInput').value === original&&(!draftLease||captureHost.ownsWritingDraft(draftLease))){$('#captureInput').value='';if(draftLease)void captureHost.clearWritingDraft(draftLease);}
     discardVoice(); clearSelectedFiles(); state.captureMutation = null;
     if($('#application').dataset.sharedNavigation==='true' && $('#captureInput').value)clearPreviousCaptureStatus();
-    else $('#captureStatus').textContent = 'Saved on this device · queued for sync.';
+    else $('#captureStatus').textContent = wtext('Saved on this device · queued for sync.');
     companionPose('liveCaptureCompanion', 'saved', { motion: 'once', resetAfter: 1700 });
     await refreshOutbox();
     if (['captureInput', 'saveCapture'].includes(document.activeElement?.id) || document.activeElement === document.body) $('#captureInput')?.focus({ preventScroll: true });
@@ -1476,7 +1757,7 @@ async function saveCapture() {
     performance.measure('tormie:record:save-visible', { start, end: performance.now() });
   } catch (error) {
     companionPose('liveCaptureCompanion', 'idle');
-    if (state.user?.id === owner && $('#captureStatus')) paintIssue($('#captureStatus'), { title: 'Not saved yet.', detail: error.message + ' Save not confirmed. Your original remains in this tab.', action: 'Try saving again', actionId: 'retryCapture', retry: () => saveCapture() });
+    if (state.user?.id === owner && $('#captureStatus')) paintIssue($('#captureStatus'), { title: wtext('Not saved yet.'), detail: error.message + ' ' + wtext('Save not confirmed. Your original remains in this tab.'), action: wtext('Try saving again'), actionId: 'retryCapture', retry: () => saveCapture() });
   } finally {
     if (state.epoch === epoch) { state.saving = false; composerControls?.update(); }
   }
@@ -1485,18 +1766,18 @@ async function saveCapture() {
   if (queued && state.epoch === epoch && navigator.onLine) await flushOutbox();
 }
 async function sendMessage(automaticText) {
-  if (state.sending || !state.user || chatKeyboard?.composing || $('#chatInput')?.matches(':disabled')) return;
+  if (state.sending || !state.user || chatKeyboard?.composing || $('#chatInput')?.matches(':disabled')) return false;
   const input = automaticText || $('#chatInput').value;
   const attachments = chatAttachments?.items || [];
-  if (!input.trim() && !attachments.length) { notice('Write a message before sending your references.'); return; }
+  if (!input.trim() && !attachments.length) { notice('Write a message before sending your references.'); return false; }
   const owner = state.user.id, epoch = state.epoch;
   let queued = false;
-  state.sending = true; companionPose('liveConversationCompanion', 'thinking', { motion: 'once' }); $('#sendButton').disabled = true; $('#chatStatus').textContent = 'Saving on this device…';
-  clearIssue($('#chatStatus')); $('#chatStatus').textContent = 'Saving on this device…';
+  state.sending = true; companionPose('liveConversationCompanion', 'thinking', { motion: 'once' }); $('#sendButton').disabled = true; $('#chatStatus').textContent = wtext('Saving on this device…');
+  clearIssue($('#chatStatus')); $('#chatStatus').textContent = wtext('Saving on this device…');
   composerControls?.update();
   const sources = [...state.contexts.map(({ recordId, version, text, coordinate }) => ({ record_id: recordId, version, quote: text, coordinate })),
     ...attachments.map(item => ({ record_id: item.recordId, version: 1, quote: '', coordinate: 'original_text', purpose: 'attachment' }))];
-  if (sources.length > 20) { state.sending = false; composerControls?.update(); notice('Use at most 20 attachments and source references.'); return; }
+  if (sources.length > 20) { state.sending = false; composerControls?.update(); notice('Use at most 20 attachments and source references.'); return false; }
   try {
     const conversation = { ...(state.conversationID ? { conversation_id: state.conversationID } : {}), ...(state.conversationAgentID !== 'tormie' ? { agent_id: state.conversationAgentID } : {}) };
     const fingerprint = JSON.stringify({ input, sources, conversation });
@@ -1508,16 +1789,16 @@ async function sendMessage(automaticText) {
     const pendingMessage = { id: mutation.id, key: mutation.key, kind: 'message', body: { id: mutation.id, text: input, sources, request_ai: true, ...conversation } };
     if (originals.length) await outbox.enqueueBatch(owner, [...originals, pendingMessage]);
     else await outbox.enqueue(owner, pendingMessage);
-    if (!state.user || state.epoch !== epoch) return;
+    if (!state.user || state.epoch !== epoch) return false;
     state.lastMessageId = mutation.id; state.messageAnchor = null; state.messageCursor = null;
     chatAttachments?.clear(attachments.map(item => item.id));
     if ($('#chatInput').value === input) $('#chatInput').value = '';
     state.contexts = state.contexts.filter(context => !sources.some(source => source.record_id === context.recordId && source.version === context.version));
     state.messageMutation = null; renderContexts();
-    $('#chatStatus').textContent = 'Saved on this device · queued for sync.';
+    $('#chatStatus').textContent = wtext('Saved on this device · queued for sync.');
     await refreshOutbox();
     queued = true;
-  } catch (error) { if (state.user?.id === owner && $('#chatStatus')) paintIssue($('#chatStatus'), { title: 'Message not saved yet.', detail: error.message + ' Save not confirmed. Your message remains in this tab.', action: 'Try sending again', actionId: 'retryMessage', retry: () => sendMessage() }); }
+  } catch (error) { if (state.user?.id === owner && $('#chatStatus')) paintIssue($('#chatStatus'), { title: wtext('Message not saved yet.'), detail: error.message + ' ' + wtext('Save not confirmed. Your message remains in this tab.'), action: wtext('Try sending again'), actionId: 'retryMessage', retry: () => sendMessage() }); }
   finally {
     if (state.epoch === epoch) { state.sending = false; companionPose('liveConversationCompanion', 'idle'); composerControls?.update(); }
   }
@@ -1525,6 +1806,7 @@ async function sendMessage(automaticText) {
     if (navigator.onLine) await flushOutbox();
     if (state.epoch === epoch && $('#messageScroller')) $('#messageScroller').scrollTop = $('#messageScroller').scrollHeight;
   }
+  return queued;
 }
 async function sha256(blob) {
   const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
@@ -1597,7 +1879,7 @@ function updateOutboxSummary(items, epoch) {
   if (!state.user || state.epoch !== epoch) return;
   const summary = $('#outboxSummary'), button = $('#outboxButton');
   if (!items) {
-    if (summary) { summary.hidden = false; button.textContent = 'Device outbox unavailable'; }
+    if (summary) { summary.hidden = false; button.textContent = wtext('Device outbox unavailable'); }
     return;
   }
   state.queued = items;
@@ -1654,8 +1936,8 @@ async function flushOutbox() {
           if (item.kind === 'record') { recordsChanged = true; if (onboardingGuide) onboardingGuide.recordSaved(item.id); else if (capabilitySession?.epoch === epoch) capabilitySession.acknowledgedRecordID ||= item.id; } else messagesChanged = true;
           waiting = await outbox.acknowledge(owner, item.id,result.record);
           if (!state.user || state.epoch !== epoch) break;
-          if (item.id === state.lastCapturedId && $('#captureStatus')) $('#captureStatus').textContent = 'Saved to your account.' + ($('#captureInput').value ? ' Your newer words are still a draft.' : '');
-          if (item.id === state.lastMessageId && $('#chatStatus')) $('#chatStatus').textContent = 'Message saved to your account.';
+          if (item.id === state.lastCapturedId && $('#captureStatus')) $('#captureStatus').textContent = wtext('Saved to your account.') + ($('#captureInput').value ? ' ' + wtext('Your newer words are still a draft.') : '');
+          if (item.id === state.lastMessageId && $('#chatStatus')) $('#chatStatus').textContent = wtext('Message saved to your account.');
           if (item.kind === 'message') watchRun(result.run, 0, { kind: 'message', messageId: item.id, sources: waiting?.body?.sources || item.body.sources || [] });
         }
         if(waiting?.stage==='transcription'){
@@ -1685,8 +1967,8 @@ async function flushOutbox() {
         if (accountAcknowledged && error.code?.startsWith('outbox_')) notice('Saved to your account. The device queue could not be updated; retrying will reuse the same save.');
         const retryable = error.status === 0 || error.status === 429 || error.retryable === true || (error.status >= 500 && error.retryable !== false);
         if (!retryable && !error.code?.startsWith('outbox_')) await outbox.block(owner, item.id, error);
-        if (item.id === state.lastCapturedId && $('#captureStatus') && !accountAcknowledged) $('#captureStatus').textContent = retryable ? 'Saved on this device · queued for sync. Account save not confirmed; retries reuse the same save ID.' : 'Saved on this device · sync blocked. Open the outbox to retry or export the original.';
-        if (item.id === state.lastMessageId && $('#chatStatus') && !accountAcknowledged) $('#chatStatus').textContent = retryable ? 'Saved on this device · queued for sync.' : 'Saved on this device · sync blocked. Open the outbox to retry or export.';
+        if (item.id === state.lastCapturedId && $('#captureStatus') && !accountAcknowledged) $('#captureStatus').textContent = retryable ? wtext('Saved on this device · queued for sync. Account save not confirmed; retries reuse the same save ID.') : wtext('Saved on this device · sync blocked. Open the outbox to retry or export the original.');
+        if (item.id === state.lastMessageId && $('#chatStatus') && !accountAcknowledged) $('#chatStatus').textContent = wtext(retryable ? 'Saved on this device · queued for sync.' : 'Saved on this device · sync blocked. Open the outbox to retry or export.');
         if (retryable || error.code?.startsWith('outbox_')) {
           if(item.kind==='record'&&accountAcknowledged)continue;
           break;
@@ -1722,7 +2004,7 @@ async function showOutbox() {
       const row = document.querySelector(`[data-queued-id="${CSS.escape(item.id)}"]`);
       const link = document.createElement('a'); link.className = 'queued-original-download';
       const url = URL.createObjectURL(media.blob); dialogURLs.push(url);
-      link.href = url; link.download = media.filename; link.textContent = 'Download queued original · ' + media.filename;
+      link.href = url; link.download = media.filename; link.textContent = wtext('Download queued original') + ' · ' + media.filename;
       row.append(link);
     }
     document.querySelectorAll('[data-queued-feedback]').forEach(input => input.onchange = async () => { try { await outbox.feedbackIntent(owner, input.dataset.queuedFeedback, input.checked); await refreshOutbox(); } catch (error) { notice(error.message); } });
@@ -1753,7 +2035,7 @@ function account(options={}) {
   if(options.section==='data'){deviceDataSettings();return;}
   if(sharedWorkspaceAvailable(state.config)&&!options.legacy){void openCommonWorkspace('settings');return;}
   const identities = state.user.identities || (state.user.providers || []).map(provider => ({ provider }));
-  dialog('Your account', `<div class="profile-identity"><tormie-companion state="wave" motion="once"></tormie-companion><div><strong>Tormie</strong><p><a class="companion-gallery-link" href="/companion/">Explore the character ↗</a></p></div></div><p>${esc(state.user.email || 'Signed in')}</p>${state.config.auth?.mode === 'local' ? '<p class="dialog-note">Local development account. Records live on this service; cross-device access needs a reachable shared service.</p>' : ''}<details id="accountDetails"><summary>Sign-in and account details</summary><div class="account-id"><span>Account ID</span><code>${esc(state.user.id || state.user.uuid)}</code></div><p class="dialog-note">Link another sign-in with the same verified email to keep this account and its records. A different email, including an Apple private-relay address, uses a separate account.</p><h3>Connected sign-ins</h3>${identities.length ? identities.map(identity => `<div class="dialog-row"><span>${esc(identity.provider)}${identity.email ? '<small>' + esc(identity.email) + '</small>' : ''}</span><span class="muted">Connected</span></div>`).join('') : '<p class="muted">Email sign-in</p>'}<div class="provider-group">${providersMarkup(true)}</div></details><div class="dialog-actions"><button id="signOut" class="quiet-button">Sign out</button></div><p id="accountError" class="inline-error" role="alert" hidden></p>`);
+  dialog('Your account', `<div class="profile-identity"><tormie-companion state="wave" motion="once"></tormie-companion><div><strong>Tormie</strong><p><a class="companion-gallery-link" href="/companion/">Explore the character ↗</a></p></div></div><p>${esc(state.user.email || 'Signed in')}</p>${state.config.auth?.mode === 'local' ? '<p class="dialog-note">Local development account. Records live on this service; cross-device access needs a reachable shared service.</p>' : ''}<details id="accountDetails"><summary>Sign-in and account details</summary><div class="account-id"><span>Account ID</span><code>${esc(state.user.id || state.user.uuid)}</code></div><p class="dialog-note">Link another sign-in with the same verified email to keep this account and its records. A different email, including an Apple private-relay address, uses a separate account.</p><h3>Connected sign-ins</h3>${identities.length ? identities.map(identity => `<div class="dialog-row"><span>${esc(identity.provider)}${identity.email ? '<small>' + esc(identity.email) + '</small>' : ''}</span><span class="muted">Connected</span></div>`).join('') : '<p class="muted">Email sign-in</p>'}<div class="provider-group">${linkProviderButtons()}</div></details><div class="dialog-actions"><button id="signOut" class="quiet-button">Sign out</button></div><p id="accountError" class="inline-error" role="alert" hidden></p>`);
   $('#accountDetails').insertAdjacentHTML('beforebegin', `<button id="accountOutbox" class="quiet-button">Device outbox</button><button id="recoverUploads" class="quiet-button">Recover unsaved uploads</button><details><summary>${identities.some(identity => identity.provider === 'email') ? 'Update email password' : 'Add email password'}</summary><form id="passwordForm"><p class="muted">Changes the password for this account. Your account ID and records stay the same.</p><label for="newPassword">New password</label><input id="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="256" required><button type="submit" id="savePassword" class="solid-button">Save password</button><p id="passwordStatus" role="status"></p></form></details>`);
   $('#accountDetails').insertAdjacentHTML('beforebegin', '<button id="productFeedbackButton" type="button" class="quiet-button">Send feedback</button>');
   $('#productFeedbackButton').onclick = () => openProductFeedback({ owner: state.user.id, dialog, request });
@@ -1766,7 +2048,7 @@ function account(options={}) {
   }
   if (onboardingGuide) {
     $('#accountOutbox').insertAdjacentHTML('beforebegin', '<button type="button" id="restartGuide" class="quiet-button">Open getting started guide</button>');
-    $('#restartGuide').onclick = async () => { const opened = await onboardingGuide.restart(); if (opened && state.user && $('#accountDialog').open) $('#accountDialog').close(); else if ($('#accountError')) { $('#accountError').hidden = false; $('#accountError').textContent = 'The guide did not reopen. Try again to use the latest account progress.'; } };
+    $('#restartGuide').onclick = async () => { const opened = await onboardingGuide.restart(); if (opened && state.user && $('#accountDialog').open) $('#accountDialog').close(); else if ($('#accountError')) { $('#accountError').hidden = false; $('#accountError').textContent = wtext('The guide did not reopen. Try again to use the latest account progress.'); } };
   }
   if (connections) {
     $('#accountOutbox').insertAdjacentHTML('beforebegin', '<button type="button" id="accountConnections" class="quiet-button">Tormie’s connections</button>');
@@ -1780,7 +2062,7 @@ function account(options={}) {
   bindProviders($('#dialogBody'), true);
   $('#passwordForm').onsubmit = async event => {
     event.preventDefault(); $('#savePassword').disabled = true;
-    try { const result = await request('/auth/email/password', { method: 'POST', body: { password: $('#newPassword').value } }); if (result.user) state.user = result.user; $('#newPassword').value = ''; $('#passwordStatus').textContent = 'Password updated for this account.'; }
+    try { const result = await request('/auth/email/password', { method: 'POST', body: { password: $('#newPassword').value } }); if (result.user) state.user = result.user; $('#newPassword').value = ''; $('#passwordStatus').textContent = wtext('Password updated for this account.'); }
     catch (error) { if ($('#passwordStatus')) $('#passwordStatus').textContent = error.message; }
     finally { if ($('#savePassword')) $('#savePassword').disabled = false; }
   };
@@ -1819,19 +2101,19 @@ async function recoverUploads(cursor = null, previous = []) {
       if (!asset || button.disabled) return;
       button.disabled = true;
       const status = button.closest('[data-recovery-asset]').querySelector('.recovery-status');
-      status.textContent = 'Saving as a note…';
+      status.textContent = wtext('Saving as a note…');
       const kind = asset.mime_type?.startsWith('audio/') ? 'audio' : asset.mime_type?.startsWith('image/') ? 'image' : asset.mime_type?.startsWith('video/') ? 'video' : 'file';
       try {
         // The deterministic key and bounded, canonical payload survive a reload
         // or an uncertain response without creating a second recovery record.
         await request('/records', { method: 'POST', body: { text: '', kind, assets: [asset], meta: { source: 'web', recovered_upload: true } }, idempotencyKey: 'recover-upload:' + state.user.id + ':' + asset.id });
         if (revision !== dialogRevision) return;
-        status.textContent = 'Saved as a note. The original is retained.'; button.textContent = 'Saved';
+        status.textContent = wtext('Saved as a note. The original is retained.'); button.textContent = wtext('Saved');
         state.cursor = null; state.previous = []; state.query = ''; $('#queryInput').value = '';
         await loadRecords(null);
       } catch (error) {
         if (revision !== dialogRevision) return;
-        status.textContent = error.message + ' Save not confirmed. Retry to check the same save.'; button.disabled = false;
+        status.textContent = error.message + ' ' + wtext('Save not confirmed. Retry to check the same save.'); button.disabled = false;
       }
     });
   } catch (error) {
@@ -1844,61 +2126,160 @@ function importDialog() {
   dialog('Import instructions', `<p>Import a flomo ZIP archive with the Tormie command-line tool. It preserves original text, dates and media.</p><p class="dialog-note">Browser archive upload is not available yet. Imports never request AI feedback. Reimporting the same archive skips existing records.</p><details><summary>Local import steps</summary><p>Sign in to the same service and account with the Tormie command-line tool, then check the archive before applying it.</p><pre class="original-content">tormie import flomo --input /path/to/archive.zip --dry-run\ntormie import flomo --input /path/to/archive.zip --apply</pre><p class="dialog-note">The export timezone defaults to Asia/Shanghai. Set --timezone if the archive uses a different timezone.</p><p class="muted">Account ID: ${esc(state.user.id)}</p></details><div class="dialog-actions"><button id="refreshImported" class="solid-button">Refresh records</button></div>`);
   $('#refreshImported').onclick = async () => { state.cursor = null; state.previous = []; await loadRecords(null); $('#accountDialog').close(); };
 }
-async function recordVoice() {
-  if (mediaRecorder?.state === 'recording') { mediaRecorder.stop(); return; }
-  if (voiceBlob) { notice('Save or discard the current recording before starting another.'); return; }
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { notice('Voice recording is unavailable in this browser. Use text or a supported browser over HTTPS.'); return; }
-  try {
-    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mimeType = recordingMimeType();
-    mediaRecorder = new MediaRecorder(mediaStream, mimeType ? { mimeType } : undefined);
-    voiceChunks = [];
-    mediaRecorder.ondataavailable = event => { if (event.data.size) voiceChunks.push(event.data); };
-    mediaRecorder.onstop = () => { companionPose('liveCaptureCompanion', 'idle');
-      mediaStream.getTracks().forEach(track => track.stop());
-      voiceBlob = new Blob(voiceChunks, { type: mediaRecorder.mimeType });
-      voiceURL = URL.createObjectURL(voiceBlob);
-      $('#voicePreview').hidden = false; $('#voicePreview').innerHTML = '<audio controls aria-label="Recorded original audio"></audio><a id="downloadVoice" download="voice-note.webm">Download original audio</a><button type="button" id="discardVoice" class="quiet-button">Discard recording</button><button type="button" id="transcribeVoice" class="quiet-button" aria-describedby="transcriptionScope">Create transcript</button><p id="transcriptionScope" class="muted">Create transcript uploads this audio for transcription. The original is retained.</p><p id="transcriptStatus" class="muted" role="status"></p>';
-      $('#voicePreview audio').src = voiceURL; $('#discardVoice').onclick = discardVoice;
-      $('#downloadVoice').href = voiceURL; $('#downloadVoice').download = 'voice-note.' + (voiceBlob.type.includes('mp4') ? 'm4a' : 'webm');
-      if(state.config?.capabilities?.voice_jobs===true)$('#transcriptionScope').textContent='Transcription starts after this recording is saved as a note. The original audio is retained.';
-      $('#transcribeVoice').onclick = transcribeVoice;
-      $('#voiceButton').textContent = 'Record voice'; $('#saveCapture').disabled = false;
-      $('#captureStatus').textContent = 'Original audio · not saved. Save keeps its original bytes on this device before upload.';
+// The compatibility form still owns its tab-only preview and explicit upload.
+// Share microphone, privacy, pause and caption handling with the full composer.
+const voiceIdentity = () => state.user ? { origin: location.origin, userId: state.user.id, generation: state.epoch } : null;
+const liveAvailable = () => state.config?.voice?.live_captions === true;
+function updateVoiceChoice() {
+  const choice = $('#liveVoiceChoice');
+  if (choice) choice.hidden = !liveAvailable() || !!legacyVoice;
+}
+function recordVoice() {
+  if (legacyVoice) {
+    if (voiceBlob) notice('Save or discard the current recording before starting another.');
+    else void legacyVoice.capture.stopRecording();
+    return;
+  }
+  if (!state.user || state.saving || state.transcribing) return;
+  const preview = $('#voicePreview'), live = document.createElement('div');
+  live.className = 'capture-live-words';
+  live.tabIndex = 0;
+  live.hidden = true;
+  live.setAttribute('role','region');
+  live.setAttribute('aria-label','Live transcript');
+  const pause = document.createElement('button');
+  pause.className = 'quiet-button';
+  pause.type = 'button';
+  pause.hidden = true;
+  const cancel = document.createElement('button');
+  cancel.className = 'quiet-button';
+  cancel.type = 'button';
+  cancel.textContent = wtext('Cancel recording');
+  const timer = document.createElement('time');
+  timer.className = 'legacy-voice-time';
+  preview.replaceChildren(live, timer, pause, cancel);
+  preview.hidden = false;
+  const session = legacyVoice = { state: 'pending', elapsed: 0 };
+  updateVoiceChoice();
+  clearPreviousCaptureStatus();
+  void loadWorkspaceStyles(['capture-media.css']);
+  const withLive = liveAvailable() && $('#liveVoiceEnabled').checked;
+  const bridge = withLive ? { ...createLiveCaptionBridge({ connect:createCaptionTransport({getIdentity: voiceIdentity}) }), leadFrames: state.config?.voice?.live_lead_frames } : null;
+  const tick = () => {
+    const elapsed = session.elapsed + (session.started ? performance.now() - session.started : 0);
+    const seconds = Math.floor(elapsed / 1000);
+    timer.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2,'0');
+  };
+  // Old servers have no workspace media drafts. Do not silently persist this
+  // tab's recording or opt it in to a file transcription when it is saved.
+  let scratch;
+  const drafts = { read: async () => scratch, save: async (_, value) => { scratch = value; } };
+  session.capture = createCaptureMedia({
+    getIdentity: voiceIdentity, request, drafts, liveCaptions: bridge, captureVoice: { root: live, available: () => withLive },
+    onChange: (items, details) => {
+      if (legacyVoice !== session) return;
+      if (details.pendingPermission) {
+        $('#captureStatus').textContent = wtext('Waiting for microphone access…');
+      } else if (details.recording) {
+        if (!session.clock) {
+          session.clock = setInterval(tick, 300);
+          companionPose('liveCaptureCompanion', 'listening', { motion:'once' });
+          $('#voiceButton').innerHTML = desktopIcon('stop',18);
+        }
+        if (details.paused && session.started) {
+          session.elapsed += performance.now() - session.started;
+          session.started = null;
+        }
+        if (!details.paused) session.started ??= performance.now();
+        session.state = details.paused ? 'paused' : 'recording';
+        tick();
+        pause.hidden = !window.MediaRecorder?.prototype?.pause;
+        pause.textContent = wtext(details.paused ? 'Resume recording' : 'Pause recording');
+        $('#captureStatus').textContent = wtext(details.paused ? 'Paused · Stop to review.' : 'Recording · microphone active. Stop to review before saving.');
+      } else if (items.length) {
+        if (!voiceBlob) {
+          session.state = 'inactive';
+          clearInterval(session.clock);
+          companionPose('liveCaptureCompanion', 'idle');
+          $('#voiceButton').innerHTML = desktopIcon('mic',18);
+          reviewVoice(items[0].blob);
+        }
+        const words = $('#voiceWords');
+        session.state = details.finalizing ? 'pending' : 'inactive';
+        if (!session.reviewed && !voiceDerived?.asset && !voiceDerived?.transcriptionRequested) {
+          if (items[0].transcript?.stream) voiceDerived = { transcript: items[0].transcript };
+          words.textContent = items[0].liveCaption || '';
+          words.hidden = !words.textContent;
+        }
+        if (!details.finalizing && !words.hidden) {
+          words.contentEditable = 'plaintext-only';
+          words.oninput = () => {
+            session.reviewed = true;
+            state.captureMutation = null;
+            voiceDerived = { transcript: { text: words.innerText, provider: 'user-edited', stream:true, derived:true, edited:true } };
+          };
+        }
+        $('#transcribeVoice').disabled = !!details.finalizing;
+        if (voiceDerived?.transcript?.stream) {
+          $('#transcribeVoice').textContent = wtext('Transcribe again');
+          $('#transcriptionScope').textContent = wtext('Edit the words above. The original audio is retained.');
+        }
+      } else {
+        discardVoice();
+        $('#captureStatus').textContent = details.status;
+      }
       composerControls?.update();
-    };
-    mediaRecorder.onerror = () => { companionPose('liveCaptureCompanion', 'idle'); mediaStream.getTracks().forEach(track => track.stop()); notice('Recording stopped unexpectedly. Check the preview before saving.'); };
-    mediaRecorder.start(1000); clearPreviousCaptureStatus(); companionPose('liveCaptureCompanion', 'listening', { motion: 'once' }); $('#voiceButton').textContent = 'Stop recording'; $('#saveCapture').disabled = true;
-    $('#captureStatus').textContent = 'Recording · microphone active. Stop to review before saving.';
-    composerControls?.update();
-  } catch { notice('Microphone access did not start. You can write a note instead.'); }
+    },
+  });
+  pause.onclick = () => session.capture.togglePause();
+  cancel.onclick = () => session.capture.cancelRecording();
+  void session.capture.startRecording({audioOnly:!withLive});
+}
+function reviewVoice(blob) {
+  voiceBlob = blob;
+  voiceURL = URL.createObjectURL(voiceBlob);
+  $('#voicePreview').innerHTML = '<div id="voiceWords" aria-label="Live transcript preview" dir="auto" hidden></div><audio controls aria-label="Recorded original audio"></audio><a id="downloadVoice" download="voice-note.webm">Download original audio</a><button type="button" id="discardVoice" class="quiet-button">Discard recording</button><button type="button" id="transcribeVoice" class="quiet-button" aria-describedby="transcriptionScope">Create transcript</button><p id="transcriptionScope" class="muted">Create transcript uploads this audio for transcription. The original is retained.</p><p id="transcriptStatus" class="muted" role="status"></p>';
+  $('#voicePreview audio').src = voiceURL;
+  $('#discardVoice').onclick = discardVoice;
+  $('#downloadVoice').href = voiceURL;
+  $('#downloadVoice').download = 'voice-note.' + (voiceBlob.type.includes('mp4') ? 'm4a' : 'webm');
+  if(state.config?.capabilities?.voice_jobs===true)$('#transcriptionScope').textContent=wtext('Transcription starts after this recording is saved as a note. The original audio is retained.');
+  $('#transcribeVoice').onclick = transcribeVoice;
+  $('#captureStatus').textContent = wtext('Original audio · not saved. Save keeps its original bytes on this device before upload.');
 }
 function discardVoice() {
   companionPose('liveCaptureCompanion', 'idle');
-  if (mediaRecorder?.state === 'recording') { mediaRecorder.onstop = null; mediaRecorder.stop(); }
-  mediaStream?.getTracks().forEach(track => track.stop());
+  const session = legacyVoice;
+  legacyVoice = null;
+  if (session) {
+    clearInterval(session.clock);
+    session.capture.dispose();
+    if ($('#captureStatus') && !state.saving) $('#captureStatus').textContent = '';
+    if ($('#voiceButton')) $('#voiceButton').innerHTML = desktopIcon('mic',18);
+  }
   if (voiceURL) URL.revokeObjectURL(voiceURL);
-  voiceBlob = null; voiceURL = null; voiceChunks = []; voiceDerived = null;
+  voiceBlob = null; voiceURL = null; voiceDerived = null;
   if ($('#voicePreview')) { $('#voicePreview').replaceChildren(); $('#voicePreview').hidden = true; }
+  updateVoiceChoice();
   composerControls?.update();
 }
 async function transcribeVoice() {
-  if(state.config?.capabilities?.voice_jobs===true&&voiceBlob){voiceDerived={transcriptionRequested:true};$('#transcriptStatus').textContent='Transcription will start after this note is saved.';$('#transcribeVoice').textContent='Transcribe after saving';return;}
+  if(state.config?.capabilities?.voice_jobs===true&&voiceBlob){voiceDerived={transcriptionRequested:true};$('#transcriptStatus').textContent=wtext('Transcription will start after this note is saved.');$('#transcribeVoice').textContent=wtext('Transcribe after saving');return;}
   if (!voiceBlob || !$('#transcribeVoice') || state.saving || state.transcribing) return;
   state.transcribing = true;
   composerControls?.update();
   $('#transcribeVoice').disabled = true; $('#saveCapture').disabled = true;
-  $('#transcriptStatus').textContent = 'Uploading original audio for transcription…';
+  $('#transcriptStatus').textContent = wtext('Uploading original audio for transcription…');
   const blob = voiceBlob;
   try {
     const result = await request('/voice/transcribe', { method: 'POST', body: blob, headers: { 'X-Filename': encodeURIComponent('voice-note.' + (blob.type.includes('mp4') ? 'm4a' : 'webm')) } });
     if (voiceBlob !== blob) return;
     voiceDerived = result;
-    $('#transcriptStatus').textContent = 'Derived transcript · original audio retained: ' + result.transcript.text;
-    $('#transcribeVoice').textContent = 'Transcript created';
+    $('#transcriptStatus').textContent = wtext('Derived transcript · original audio retained') + ': ' + result.transcript.text;
+    $('#transcribeVoice').textContent = wtext('Transcript created');
   } catch (error) {
     if (voiceBlob === blob && error.asset) voiceDerived = { asset: error.asset };
-    if ($('#transcriptStatus')) { $('#transcriptStatus').textContent = error.message + (error.asset ? ' Find this original later in Account → Recover unsaved uploads, or save it as a note now.' : ' Original audio stays in this tab.'); $('#transcribeVoice').disabled = false; }
+    if ($('#transcriptStatus')) { $('#transcriptStatus').textContent = error.message + (error.asset ? ' ' + wtext('Find this original later in Account → Recover unsaved uploads, or save it as a note now.') : ' ' + wtext('Original audio stays in this tab.')); $('#transcribeVoice').disabled = false; }
   }
   finally { state.transcribing = false; composerControls?.update(); }
 }
@@ -1910,6 +2291,6 @@ window.addEventListener('offline', () => { updateOutboxConnectivity(); startPoll
 window.addEventListener('online', () => { updateOutboxConnectivity(); if (bootNeedsRetry && !pendingAuthAttempt) { boot(); return; } retryWorkspaceConfiguration(); startPolling(); setStatus(); refresh({ silent: true }); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && bootNeedsRetry && !pendingAuthAttempt) { boot(); return; } startPolling(); if (document.visibilityState === 'visible') refresh({ silent: true }); });
 window.addEventListener('beforeunload', event => {
-  if ($('#captureInput')?.value || $('#chatInput')?.value || selectedMedia.length || voiceBlob || mediaRecorder?.state === 'recording' || state.saving || state.sending) { event.preventDefault(); event.returnValue = ''; }
+  if ($('#captureInput')?.value || $('#chatInput')?.value || selectedMedia.length || voiceBlob || legacyVoice || state.saving || state.sending) { event.preventDefault(); event.returnValue = ''; }
 });
-await boot();
+export {boot as openWorkspace};

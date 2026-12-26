@@ -18,7 +18,7 @@ test('Mac date reads verify remote scope and bind fallback cursors to dates',asy
  const from='2026-10-30T00:00:00.000Z',before='2026-10-31T00:00:00.000Z';let remotePath;
  globalThis.fetch=async path=>{
   const params=new URL(path,'http://localhost').searchParams;
-  assert.equal(params.get('captured_from'),from);assert.equal(params.get('captured_before'),before);assert.equal(params.get('match'),'keywords');
+  assert.equal(params.get('captured_from'),from);assert.equal(params.get('captured_before'),before);assert.equal(params.has('match'),false);assert.equal(params.has('search_order'),false);
   return Response.json({revision:3,records:[{id:'synthetic-local',captured_at:from,createdAt:'2026-11-10T00:00:00Z'}],nextOffset:1,total:2,capture_scope:{from,before}});
  };
  const read=createMacNoteReader({getIdentity:()=>identity,request:async path=>{remotePath=path;return {records:[{id:'unverified-remote'}]};}});
@@ -50,6 +50,7 @@ test('Mac notes pass a confirmed revision only on a remote first-page read', asy
  assert.equal((await read({query:'approval',knownRevision:revision})).unchanged,true);
  assert.equal(calls[0].get('if_revision'),revision);
  assert.equal(calls[0].get('q'),'approval');
+ assert.equal(calls[0].get('search_order'),'exact_first');
  assert.equal((await read({query:'approval',cursor:'next',knownRevision:revision})).records.length,1);
  assert.equal(calls[1].has('if_revision'),false);
  assert.equal(calls[1].get('cursor'),'next');

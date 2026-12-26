@@ -28,7 +28,7 @@ async function withTimeout(signal,operation) {
 const errorStatus = error => error.status || 0;
 
 export function macSearchButton() {
-  return `<button type="button" class="mac-search-button" aria-label="Search Notes" title="Search Notes (⌘K)" aria-expanded="false" aria-controls="mac-note-search-panel" aria-keyshortcuts="Meta+K Control+K" data-mac-note-search>${icon('search',15)}<kbd aria-hidden="true">⌘K</kbd></button>`;
+  return `<button type="button" class="mac-search-button" aria-label="Search Notes" title="Search Notes" aria-expanded="false" aria-controls="mac-note-search-panel" data-mac-note-search>${icon('search',15)}</button>`;
 }
 
 function element(tag,text) {
@@ -72,7 +72,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
     }
   }
 
-  function open({account,tag,captureRange={},getTrigger,onReference,toggle = false,returnFocus = document.activeElement}) {
+  function open({account,tag,captureRange={},getTrigger,onReference,mount,toggle = false,returnFocus = document.activeElement}) {
     if (session?.owner===getOwner() && session.account===account) {
       session.setCaptureRange(captureRange);
       if (toggle) close(!returnFocus || session.panel.contains(returnFocus));
@@ -81,7 +81,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
     }
     close(false);
     let range={from:captureRange.from||'',before:captureRange.before||'',sort:captureRange.sort||'newest'};
-    const slot = document.getElementById('mac-note-search-slot');
+    const slot = mount ?? document.getElementById('mac-note-search-slot');
     if (!slot) return;
     const panel = document.createElement('section');
     panel.id = 'mac-note-search-panel';

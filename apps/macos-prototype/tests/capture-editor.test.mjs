@@ -19,7 +19,11 @@ function harness() {
   }
   const instances=[];
   class Live {
-    constructor(element,options) { this.options=options; this.value=options.value; this.vditor={ir:{element:new Element()}}; instances.push(this); }
+    constructor(element,options) {
+      this.options=options; this.value=options.value;
+      const input=new Element(); input.isContentEditable=true; element.append(input);
+      this.vditor={ir:{element:input}}; instances.push(this);
+    }
     setValue(value) {
       this.value=value;
       const line=new Element('p');
@@ -36,6 +40,51 @@ function harness() {
   const slot=new Element(); editor.mount(slot,owner,'Earlier source');
   return {editor,instances,changes,raw:slot.replacement.children[0],replaceOwner(next){owner=next;},restore(){editor.dispose();Object.assign(globalThis,saved);}};
 }
+
+test('live history handles Mac redo and publishes the draft before another key can save it',()=>{
+  const f=harness();
+  try {
+    const live=f.instances[0],target=live.vditor.ir.element,actions=[];
+    live.vditor.undo={
+      addToUndoStack(){actions.push('snapshot');},
+      undo(){actions.push('undo');live.value='Earlier source';},
+      redo(){actions.push('redo');live.value='Edited source';}
+    };
+    live.options.after();
+    f.editor.focus();
+    live.value='Edited source';
+    actions.length=0;
+    const keydown=target.parentElement.parentElement.handlers.keydown;
+    const press=(shiftKey,extra={})=>{
+      const event={target,key:shiftKey?'Z':'z',metaKey:true,shiftKey,preventDefault(){this.defaultPrevented=true;},stopPropagation(){},...extra};
+      keydown(event);
+      return event.defaultPrevented;
+    };
+    assert.equal(press(false),true);
+    assert.equal(f.changes.at(-1),'Earlier source');
+    assert.equal(press(true),true);
+    assert.equal(f.changes.at(-1),'Edited source');
+    assert.equal(press(true,{isComposing:true}),undefined);
+    assert.equal(press(true,{altKey:true}),undefined);
+    assert.deepEqual(actions,['snapshot','undo','redo']);
+  } finally {f.restore();}
+});
+
+test('source formatting uses native text insertion so the browser can undo and redo it',()=>{
+  const f=harness();
+  try {
+    f.raw.setSelectionRange(0,7);
+    let command;
+    document.execCommand=(...args)=>{
+      command=args;
+      f.raw.setRangeText(args[2],f.raw.selectionStart,f.raw.selectionEnd);
+      return true;
+    };
+    f.editor.insert('bold');
+    assert.deepEqual(command,['insertText',false,'**Earlier**']);
+    assert.equal(f.changes.at(-1),'**Earlier** source');
+  } finally {f.restore();}
+});
 
 test('a slow live editor waits for the raw IME commit before taking over',()=>{
   const f=harness(); try {

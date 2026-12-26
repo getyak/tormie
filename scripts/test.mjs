@@ -8,6 +8,7 @@ const testFiles = [
   'tests/importer.test.mjs',
   'tests/integration/agent*.test.mjs',
   'tests/integration/client-parity.test.mjs',
+  'apps/macos-prototype/tests/single-workspace.test.mjs',
   'tests/integration/conversation-tools.test.mjs',
   'tests/integration/product-eval.test.mjs',
   'tests/integration/public-cli.test.mjs',

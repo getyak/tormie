@@ -1,92 +1,123 @@
+import {derivedRecordBody,readableNoteText,spokenParagraphs} from './record-text-layer.mjs';
 import {createCaptureMedia} from './capture-media.mjs';
-import {hasSingleLineOrderedListItem} from './workspace-markdown.mjs';
-import {createCaptureEditor,noteFormattingTools} from './writing-editor.mjs';
+import {chatAttachment as attachmentTile} from './chat-attachment.mjs';
+import {createCaptureEditor,canRenderNoteLive} from './writing-editor.mjs';
+import {mountNoteTools,mountNoteFormatting,noteVoiceTools} from './note-tools.mjs';
+import {capturePlaceContext} from './note-location.mjs';
 import {loadEditor} from './capture-workspace.mjs';
+import {activeTranslator,updateInterfaceLabels} from './interface-language.mjs';
 
-// Saved Notes never load Markdown images or raw HTML as remote resources.
-const canRenderLive = text => !/!\[|<[!/]|<[a-z][\w-]*[\s/>]/i.test(text);
-
-function continueNumberedList(input) {
-  const { value, selectionStart: caret, selectionEnd } = input;
-  if (input.readOnly || caret !== selectionEnd || (caret < value.length && value[caret] !== '\n')) return false;
-
-  const lineStart = caret === 0 ? 0 : value.lastIndexOf('\n', caret - 1) + 1;
-  const match = /^([ \t]*)(\d{1,9})([.)])[ \t]+(.*)$/.exec(value.slice(lineStart, caret));
-  if (!match) return false;
-
-  const [, indent, number, marker, content] = match;
-  const empty = !content.trim();
-  const next = String(Number(number) + 1).padStart(number.length, '0');
-  const lines = value.slice(0, lineStart).split('\n');
-  if ((!empty && next.length > 9) || !hasSingleLineOrderedListItem(value, lines.length - 1)) return false;
-
-  const from = empty ? lineStart : caret;
-  let replacement = '\n' + indent + next + marker + ' ';
-  // Markdown needs a blank line before the next paragraph can leave the list.
-  if (empty) replacement = lines.at(-2)?.trim() ? '\n' : '';
-  input.setSelectionRange(from, caret);
-  // Use the same native text insertion as the format toolbar to retain undo.
-  if (!document.execCommand(replacement ? 'insertText' : 'delete', false, replacement)) {
-    input.setRangeText(replacement, from, caret, 'end');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  }
-  return true;
-}
+function copy(key,args={}){return activeTranslator()(key,args);}
 
 // Unsent human edits remain distinct from the saved original and its versions.
 export function createInlineCardEditor({
-  getIdentity,getRecord,saveRecord,storage,editMedia=()=>null,liveFormatting=false,onChange,onSaved,onDiscard=()=>{},icon,escape
+  getIdentity,getRecord,saveRecord,storage,editMedia=()=>null,noteToolsHost=null,liveFormatting=false,sourceToggle=false,iconSave=false,multiple=false,onChange,onSaved,onDiscard=()=>{},icon,escape
 }
 ) {
-  const drafts=new Map();
-  let active=null,sequence=0;
+  const drafts=new Map(),openDrafts=new Set();
+  let focusDraft=null,sequence=0;
   const current=draft=>draft.owner===getIdentity()&&drafts.get(draft.id)===draft;
   const savedText=record=>record.pendingEdit?.status==='pending'?record.pendingEdit.text:record.text;
   const key=id=>'account-record-edit:'+id;
   const field=draft=>draft.editor?.input();
   const hasMediaEdits=draft=>!!(draft.removedImages.size||draft.media?.attachments().length);
+  const hasEdits=draft=>draft.text!==draft.original||hasMediaEdits(draft)||draft.capturePlace!==undefined;
   const remainingAssets=(draft,record)=>(record?.assets||[]).filter(asset=>!draft.removedImages.has(asset.id));
   const hasContent=(draft,record)=>!!(draft.media?.attachments().length||remainingAssets(draft,record).length
     ||(draft.text===draft.original?savedText(record||draft.record):draft.text).trim());
-  const canSaveContent=draft=>(draft.text!==draft.original||hasMediaEdits(draft))&&hasContent(draft,getRecord(draft.id));
-  function canCloseUnchanged(draft){
-    if(draft.loading||draft.restoreError||draft.pasting||draft.text!==draft.original||hasMediaEdits(draft))return false;
-    const record=getRecord(draft.id);
-    return !!record&&!record.inlineUnavailable&&!record.remoteDeleted&&!record.pendingEdit
-      &&record.version===draft.expectedVersion&&record.text===draft.text;
+  const canSaveContent=draft=>hasEdits(draft)&&hasContent(draft,getRecord(draft.id));
+  const saveBlocked=draft=>draft.saving||draft.closing||draft.loading||draft.restoreError||draft.pasting||draft.recording||draft.pendingPermission;
+  const originalUnavailable=record=>!record||record.remoteDeleted||record.inlineUnavailable;
+  const pendingConflict=record=>record?.pendingEdit?.status==='conflict';
+  function correction(draft,record) {
+    if (!record.version || !draft.record.captureVoicePreview || record.text || record.meta?.transcript ||
+        draft.text===draft.original || !noteToolsHost?.capabilities?.()?.note_voice_edits) return {};
+    const audio=record.assets?.filter(a=>a.mime_type?.startsWith('audio/'));
+    return audio?.length===1 ? {voiceCorrection:audio[0].id} : {};
   }
   async function saveWithMedia(draft,record,text,version) {
-    const {request,getIdentity:mediaIdentity,canSave,canRemoveImages}=draft.mediaOptions;
-    if(draft.removedImages.size&&!canRemoveImages?.())throw Error('Removing saved images is unavailable on this service. Your draft is kept.');
-    if(draft.media.attachments().length&&!canSave())throw Error('Adding attachments to an existing note is unavailable on this service. Your draft is kept.');
+    const {request,getIdentity:mediaIdentity,canSave,canRemoveImages,saveLocalEdit}=draft.mediaOptions;
+    const capturePlace=draft.capturePlace;
+    const {voiceCorrection}=correction(draft,record);
+    if(draft.removedImages.size&&!canRemoveImages?.())throw Error(copy('edit.removeImagesUnavailable'));
+    if(draft.media.attachments().length&&!canSave())throw Error(copy('edit.addAttachmentsUnavailable'));
     const identity=mediaIdentity();
     await draft.media.settle();
     const items=draft.media.attachments();
-    const append_asset_ids=[];
-    for(const item of items){
-      if(!current(draft))throw Error('The account changed. Reopen this edit.');
-      const asset=item.asset||await draft.media.upload(item.id);
-      if(!asset?.id)throw Error('An attachment could not be uploaded. Your edit is kept. Try saving again.');
-      if(!append_asset_ids.includes(asset.id))append_asset_ids.push(asset.id);
+    if(saveLocalEdit){
+      const files=await Promise.all(items.map(async item=>({
+        key:item.key,filename:item.filename,type:item.mime,size:item.blob.size,...(item.transcript?.stream&&item.transcript.text?{transcript:item.transcript}:{}),...(item.transcriptionRequested===true?{transcribe:true}:{}),
+        sha256:item.sha256||Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await item.blob.arrayBuffer())),value=>value.toString(16).padStart(2,'0')).join(''),
+      })));
+      const removed=[...draft.removedImages];
+      const signature=JSON.stringify([text,version,files,removed,...(capturePlace!==undefined?[capturePlace]:[])]);
+      if(draft.commit?.signature!==signature)draft.commit={signature,receipt:crypto.randomUUID()};
+      if(!current(draft))throw Error(copy('edit.accountChanged'));
+      const {record:saved}=await saveLocalEdit(draft.id,{text,expectedVersion:version,receipt:draft.commit.receipt,files,removed,capturePlace,identity,voiceCorrection});
+      if(saved?.id!==draft.id||capturePlace!==undefined&&JSON.stringify(saved.pendingEdit
+        ? saved.pendingEdit.capturePlace : capturePlaceContext(saved.meta?.capture_context))!==JSON.stringify(capturePlace))
+        throw Error(copy('notes.localEditUnconfirmed'));
+      if(current(draft)&&items.length)await draft.media.clear({strict:true});
+      return saved;
     }
-    if(!current(draft))throw Error('The account changed. Reopen this edit.');
+    const append_asset_ids=[],append_transcripts=[],selected=[];
+    for(const item of items){
+      if(!current(draft))throw Error(copy('edit.accountChanged'));
+      const asset=item.asset||await draft.media.upload(item.id);
+      if(!asset?.id)throw Error(copy('edit.attachUploadFailed'));
+      if(!append_asset_ids.includes(asset.id))append_asset_ids.push(asset.id);
+      if(item.transcript?.stream&&item.transcript.text&&!append_transcripts.some(t=>t.original_asset_id===asset.id))
+        append_transcripts.push({...item.transcript,original_asset_id:asset.id});
+      if(item.transcriptionRequested===true)selected.push({item,assetID:asset.id});
+    }
+    if(!current(draft))throw Error(copy('edit.accountChanged'));
     const remove_image_asset_ids=(record.assets||[])
       .filter(asset=>draft.removedImages.has(asset.id)&&!append_asset_ids.includes(asset.id))
       .map(asset=>asset.id);
     const body={expected_version:version,
+      ...(voiceCorrection?{voice_correction_asset_id:voiceCorrection}:{}),
+      ...(capturePlace!==undefined?{capture_place:capturePlace}:{}),
       ...(append_asset_ids.length?{append_asset_ids}:{}),
+      ...(append_transcripts.length?{append_transcripts}:{}),
       ...(remove_image_asset_ids.length?{remove_image_asset_ids}:{}),
       ...(text!==record.text?{text}:{})};
     if(Object.keys(body).length===1)return record;
     const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([draft.id,body])));
     const idempotencyKey=Array.from(new Uint8Array(bytes),value=>value.toString(16).padStart(2,'0')).join('');
-    if(!current(draft))throw Error('The account changed. Reopen this edit.');
+    if(!current(draft))throw Error(copy('edit.accountChanged'));
     const {record:saved}=await request('/records/'+encodeURIComponent(draft.id),{method:'PATCH',body,idempotencyKey,identity});
     const savedIds=new Set(saved?.assets?.map(asset=>asset.id));
-    if(saved?.id!==draft.id||saved.version!==version+1||saved.text!==text||!Array.isArray(saved.assets)
-      ||append_asset_ids.some(id=>!savedIds.has(id))||remove_image_asset_ids.some(id=>savedIds.has(id)))throw Error('The saved attachments could not be confirmed. Your edit is kept.');
+    const confirmed = append_transcripts.every(t=>(saved?.meta?.transcripts?.[t.original_asset_id] ??
+      (saved?.meta?.transcript?.original_asset_id===t.original_asset_id?saved.meta.transcript:null))?.text===t.text);
+    const extended = append_transcripts.length && derivedRecordBody(saved) && saved.text===saved.meta.transcript?.text;
+    if(!confirmed||saved?.id!==draft.id||saved.version!==version+1||saved.text!==text&&!extended||!Array.isArray(saved.assets)
+      ||capturePlace!==undefined&&JSON.stringify(capturePlaceContext(saved.meta?.capture_context))!==JSON.stringify(capturePlace)
+      ||append_asset_ids.some(id=>!savedIds.has(id))||remove_image_asset_ids.some(id=>savedIds.has(id)))throw Error(copy('edit.attachmentsUnconfirmed'));
     if(current(draft)&&items.length)await draft.media.clear({strict:true});
-    return saved;
+    if(!current(draft)||!selected.length)return saved;
+
+    // A failed transcription must never turn a confirmed edit into a second PATCH.
+    try{
+      if(selected.some(({item})=>item.transcriptionConsentPending)){
+        const privacy=await request('/privacy',{identity});
+        if(privacy?.user_id!==identity.userId||privacy.voice_transcription!==true){
+          if(selected.every(({item})=>item.automaticTranscription))return saved;
+          throw Error(copy('edit.transcriptionPermission'));
+        }
+      }
+      if(!current(draft))return saved;
+      const result=await request('/records/'+encodeURIComponent(saved.id)+'/transcription',{
+        method:'POST',identity,idempotencyKey:selected[0].item.transcriptionKey,
+        body:{expected_version:saved.version,asset_ids:[...new Set(selected.map(value=>value.assetID))]},
+      });
+      if(!result.job?.id||result.record?.id!==saved.id||!(result.record.version>=saved.version))
+        throw Error(copy('edit.transcriptionAdmission'));
+      return result.record;
+    }catch(error){
+      if(current(draft)&&!(error.code==='voice_consent_required'&&selected.every(({item})=>item.automaticTranscription)))
+        noteToolsHost?.onError?.(Error(copy('edit.noteSavedTranscription')));
+      return saved;
+    }
   }
 
   function grow(draft){
@@ -96,62 +127,106 @@ export function createInlineCardEditor({
       node.style.setProperty('min-height',Math.max(draft.minimum||0,54)+'px','important');
       return;
     }
-    const ports=[...draft.host.closest('.records-pane')?.querySelectorAll('.record-scroll')||[],draft.host.closest('.records-pane')].filter(Boolean).map(node=>[node,node.scrollTop]);
+    const pane=draft.host.closest('.records-pane');
+    const port=draft.host.closest('[data-mac-notes-scroll]')||pane;
+    const ports=[...pane?.querySelectorAll('.record-scroll')||[],port].filter(Boolean).map(node=>[node,node.scrollTop]);
     node.style.height='0px';
     node.style.height=Math.max(draft.minimum||0,node.scrollHeight,54)+'px';
     for(const [port,scrollTop] of ports)port.scrollTop=scrollTop;
   }
   function refresh(draft){
     if(!current(draft)||!draft.host)return;
-    const record=getRecord(draft.id),changed=record&&record.version!==draft.expectedVersion;
-    draft.host.querySelector('[data-inline-save]').disabled=draft.saving||draft.closing||draft.loading||draft.restoreError||draft.composing||draft.pasting||!canSaveContent(draft)||!!changed||!!record?.pendingEdit||!record||record.remoteDeleted;
-    draft.host.querySelector('[data-inline-cancel]').disabled=draft.saving||draft.closing||draft.composing;
+    const record=getRecord(draft.id),unavailable=originalUnavailable(record);
+    // A first transcript can arrive while an empty editor is open. Adopt only
+    // that exact successor, never an edit from another device or a stale draft.
+    const transcript=record?.meta?.transcript;
+    const sameUpload = !unavailable && draft.expectedVersion===0 && record.version===1 &&
+      draft.record.canCorrectVoice && draft.record.assets?.[0]?.sha256 &&
+      draft.record.assets[0].sha256===record.assets?.[0]?.sha256 &&
+      (!record.text || (derivedRecordBody(record) && readableNoteText(record)===draft.original));
+    if(sameUpload && !draft.loading && !draft.saving && !draft.restoreError){
+      draft.record=structuredClone(record);
+      draft.expectedVersion=record.version;
+      if(draft.dirty)keep(draft);
+    }
+    const firstTranscript = !unavailable && !draft.record.text && !draft.record.meta?.transcript &&
+        draft.record.version===draft.expectedVersion && record.version===draft.expectedVersion+1 &&
+        record.meta?.parent_version===draft.expectedVersion && derivedRecordBody(record) &&
+        transcript?.derived && !transcript.edited && transcript.original_asset_id &&
+        draft.record.assets?.some(a=>a.id===transcript.original_asset_id);
+    if (firstTranscript && !draft.loading && !draft.dirty && !draft.restoreError && !draft.composing && !draft.saving &&
+        !hasEdits(draft) && draft.editor && !record.pendingEdit) {
+      draft.record=structuredClone(record);
+      draft.expectedVersion=record.version;
+      draft.original=draft.text=readableNoteText(record);
+      draft.editor.setValue(draft.text,true);
+      grow(draft);
+    }
+    const changed=!unavailable&&record.version!==draft.expectedVersion;
+    draft.host.querySelector('[data-inline-save]').disabled=saveBlocked(draft)||unavailable
+      ||hasEdits(draft)&&(!hasContent(draft,record)||changed||pendingConflict(record));
+    draft.host.querySelector('[data-inline-cancel]').disabled=draft.saving||draft.closing||draft.recording||draft.pendingPermission;
     const readOnly=!!(draft.closing||draft.loading||draft.restoreError||draft.savingMedia);
     const input=field(draft);
     if(input?.tagName==='TEXTAREA')input.readOnly=readOnly;
     else if(input){
-      input.contentEditable=String(!readOnly);
+      // A live editor can replace the textarea before draft restoration finishes.
+      // Let the temporarily read-only textbox retain keyboard focus.
+      input.tabIndex=0;
+      if(input.contentEditable!==String(!readOnly))input.contentEditable=String(!readOnly);
       input.setAttribute('aria-readonly',String(readOnly));
     }
     for(const tool of draft.host.querySelectorAll('[data-inline-format]')){
-      tool.disabled=readOnly||draft.composing||tool.dataset.inlineFormat==='source'&&!draft.canSwitchMode;
+      tool.disabled=readOnly||tool.dataset.inlineFormat==='source'&&!draft.canSwitchMode;
     }
     const mediaSlot=draft.host.querySelector('[data-inline-media]');
     if(mediaSlot){
       mediaSlot.inert=!!(draft.saving||draft.closing||draft.loading||draft.restoreError);
-      draft.host.querySelector('[data-inline-attach]').disabled=mediaSlot.inert||draft.composing;
+      for(const button of draft.host.querySelectorAll('.capture-tools [data-media-action], [data-inline-attach]')){
+        const blocked=mediaSlot.inert||!draft.mediaOptions.canSave();
+        if(!draft.recording&&!draft.pendingPermission)button.disabled=blocked;
+      }
     }
-    draft.host.querySelector('[data-inline-count]').textContent=String([...draft.text].length);
+    if(draft.noteTools){
+      const placeButton=draft.host.querySelector('.capture-location-tool');
+      placeButton.disabled=saveBlocked(draft)||noteToolsHost.capabilities?.()?.note_capture_place_edits!==true;
+      if(noteToolsHost.capabilities?.()?.note_capture_place_edits!==true)placeButton.title=copy('edit.locationNewer');
+    }
+    draft.host.querySelector('[data-inline-count]').textContent=iconSave?draft.editor.characterCount().toLocaleString():String([...draft.text].length);
     const status=draft.host.querySelector('[data-inline-status]');
     const emptyAfterRemoval=draft.removedImages.size&&!hasContent(draft,record);
     for(const button of draft.host.parentElement?.querySelectorAll('[data-remove-saved-image]')||[]){
       button.disabled=!!(draft.saving||draft.closing||draft.loading||draft.restoreError);
     }
-    status.textContent=draft.loading?'Restoring edit…':draft.error||(draft.pasting?'Reading pasted image…':'')||(!record||record.remoteDeleted?'This original is unavailable. Your edit is kept.':draft.saving?'Saving…':emptyAfterRemoval?'Add text or an attachment before saving.':'');
+    status.textContent=draft.loading?copy('edit.restoring'):draft.error||(!draft.noteTools&&draft.pasting?copy('capture.readingImage'):'')||(unavailable?copy('edit.originalUnavailable'):draft.saving?copy('ios.spaceSaving'):emptyAfterRemoval?copy('edit.emptySave'):'');
     const conflict=draft.host.querySelector('[data-inline-conflict]');
     const signature=changed?JSON.stringify([record.version,record.text]):'';
-    const html=changed?'<p>This note changed. Your edit is kept.</p><details><summary>View current version '+record.version+'</summary><div class="inline-latest">'+escape(record.text)+'</div></details><button type="button" data-inline-rebase>Save my edit as a new version</button>':'';
+    const html=changed?'<p>'+(firstTranscript?copy('edit.transcriptCompare'):copy('edit.noteChanged'))+'</p><details><summary>'+escape(copy('edit.viewVersion',{version:record.version}))+'</summary><div class="inline-latest">'+escape(record.text)+'</div></details><button type="button" data-inline-rebase>'+escape(copy('edit.saveAsNew'))+'</button>':'';
     if(draft.conflictSignature!==signature){draft.conflictSignature=signature;conflict.innerHTML=html;}
     const retry=draft.host.querySelector('[data-inline-retry]');retry.hidden=!draft.restoreError;
-    const rebase=draft.host.querySelector('[data-inline-rebase]');if(rebase)rebase.disabled=!!(draft.loading||draft.restoreError||draft.saving||draft.composing||draft.closing||draft.pasting||!canSaveContent(draft)||record?.pendingEdit);
+    const rebase=draft.host.querySelector('[data-inline-rebase]');if(rebase)rebase.disabled=!!(draft.loading||draft.restoreError||draft.saving||draft.composing||draft.closing||draft.pasting||!canSaveContent(draft)||pendingConflict(record));
   }
   function keep(draft){
     if(!current(draft))return;
     draft.dirty=true;
     const snapshot={
       text:draft.text,textChanged:draft.text!==draft.original,expectedVersion:draft.expectedVersion,key:crypto.randomUUID(),
-      ...(draft.removedImages.size?{removedImages:[...draft.removedImages]}:{})
+      ...(draft.removedImages.size?{removedImages:[...draft.removedImages]}:{}),
+      ...(draft.capturePlace!==undefined?{capturePlace:draft.capturePlace}:{})
     }
     ;
     draft.latestKey=snapshot.key;
     draft.queue=draft.queue.catch(()=>{
     }
     ).then(async()=>{
-      if(current(draft)){await storage()?.save(key(draft.id),snapshot);if(current(draft))draft.savedKey=snapshot.key;}
+      if(current(draft)&&draft.latestKey===snapshot.key){
+        await storage()?.save(key(draft.id),snapshot);
+        if(current(draft))draft.savedKey=snapshot.key;
+      }
     }
     ).catch(error=>{
       if(current(draft)){
-        draft.error=error.message||'This draft could not be kept. Keep the editor open.';
+        draft.error=error.message||copy('capture.keepOpen');
         refresh(draft);
       }
     }
@@ -171,72 +246,91 @@ export function createInlineCardEditor({
     const host=document.createElement('div');
     host.className='inline-editor';
     host.dataset.inlineEditor=draft.id;
-    host.innerHTML='<div data-inline-writing></div><div class="inline-edit-footer"><div class="inline-edit-tools" role="toolbar" aria-label="Edit note tools"></div><span data-inline-count aria-hidden="true"></span><button type="button" data-inline-cancel aria-label="Cancel editing">Cancel</button><button type="button" data-inline-save title="Save changes (⌘ Return)">Save changes</button></div><p data-inline-status role="status"></p><button type="button" data-inline-retry hidden>Retry draft</button><div data-inline-conflict></div>';
-    if(!liveFormatting)host.querySelector('[data-inline-save]').setAttribute('aria-label','Save edit');
+    const cancelButton='<button type="button" data-inline-cancel aria-label="'+escape(copy('edit.cancelEditing'))+'">'+escape(copy('ios.cancel'))+'</button>';
+    host.innerHTML=`<div data-inline-writing></div><div class="inline-edit-footer" role="group" aria-label="${escape(copy('edit.controls'))}">
+      <div class="inline-edit-tools" role="toolbar" aria-label="${escape(copy('edit.tools'))}"></div>
+      ${iconSave?`<div class="inline-edit-actions">${cancelButton}<span data-inline-count class="note-character-count" title="${escape(copy('capture.characters'))}"></span>
+      <button type="button" data-inline-save data-save-icon aria-label="${escape(copy('ios.saveChanges'))}" title="${escape(copy('edit.saveChangesShortcut'))}">${icon('save',19)}</button></div>`
+      :`<div class="inline-edit-actions"><span data-inline-count aria-hidden="true"></span>${cancelButton}<button type="button" data-inline-save title="${escape(copy('edit.saveChangesShortcut'))}">${escape(copy('ios.saveChanges'))}</button></div>`}
+      </div><p data-inline-status role="status"></p><button type="button" data-inline-retry hidden>${escape(copy('edit.retryDraft'))}</button><div data-inline-conflict></div>`;
+    if(!liveFormatting)host.querySelector('[data-inline-save]').setAttribute('aria-label',copy('edit.saveEdit'));
     const writing=host.querySelector('[data-inline-writing]');
+    const footer=host.querySelector('.inline-edit-footer');
     const tools=host.querySelector('.inline-edit-tools');
     const slot=writing.appendChild(document.createElement('div'));
-    for(const [label,symbol,kind] of noteFormattingTools){
-      const button=document.createElement('button');
-      button.type='button';
-      button.dataset.inlineFormat=kind;
-      button.setAttribute('aria-label',label);
-      button.title=label;
-      button.innerHTML=icon(symbol,18);
-      tools.append(button);
+    if(noteToolsHost&&draft.mediaOptions){
+      tools.classList.add('capture-tools');
+      const row=document.createElement('div');
+      row.dataset.capturePlace='';
+      writing.after(row);
+      draft.noteTools=mountNoteTools({tools,locationRow:row,inputID:'edit-place-'+draft.id,host:noteToolsHost,identity:noteToolsHost.getIdentity(),
+        canChangePlace:()=>current(draft)&&!saveBlocked(draft)&&!draft.composing&&noteToolsHost.capabilities?.()?.note_capture_place_edits===true,
+        onPlaceChange:place=>{
+          draft.capturePlace=JSON.stringify(place)===JSON.stringify(draft.originalPlace)?undefined:place;
+          draft.revision++;
+          keep(draft);
+          refresh(draft);
+        }});
+      draft.noteTools.placePicker.set(draft.originalPlace);
     }
-    const source=tools.querySelector('[data-inline-format="source"]');
+    const source=mountNoteFormatting(draft.noteTools?.formatting||tools,()=>draft.editor,{
+      inline:true,iconButton:!!draft.noteTools,sourceToggle
+    });
     draft.host=host;
     const writerIdentity={key:draft.id,generation:draft.owner};
     const writer=draft.editor=createCaptureEditor({
       owner:()=>current(draft)?writerIdentity:null,
-      inputID:'edit-note-'+draft.id,accessibilityName:'Edit note',
-      sourceAccessibilityName:liveFormatting?'Edit note Markdown source':'Edit note',
-      placeholder:'',startInSource:!liveFormatting,canRenderLive,losslessSource:liveFormatting,loadRuntime:liveFormatting?loadEditor:undefined,
+      inputID:'edit-note-'+draft.id,accessibilityName:copy('edit.editNote'),
+      sourceAccessibilityName:liveFormatting?copy('edit.editNoteMarkdown'):copy('edit.editNote'),
+      placeholder:'',startInSource:!liveFormatting,canRenderLive:canRenderNoteLive,losslessSource:liveFormatting,loadRuntime:liveFormatting?loadEditor:undefined,
       change:value=>change(draft,value),save:()=>void save(draft),
       modeChanged(sourceMode,initialized,canSwitchMode){
-        draft.canSwitchMode=canSwitchMode;
-        source.hidden=!initialized;
-        source.title=canSwitchMode?'Markdown source':'Use Markdown source to preserve this note’s formatting.';
-        source.setAttribute('aria-pressed',String(sourceMode));
+        if(source){
+          draft.canSwitchMode=canSwitchMode;
+          source.hidden=!initialized;
+          source.title=canSwitchMode?copy('notes.markdown'):copy('edit.markdownHint');
+          source.setAttribute('aria-pressed',String(sourceMode));
+        }
         grow(draft);
         refresh(draft);
       }
     });
     writer.mount(slot,writerIdentity,draft.text);
-    let compositionEndedAt=-Infinity;
+    // Keep button styles steady across IME clauses and protect the marked text
+    // from toolbar actions, including the recorder's press-and-hold gesture.
+    function protectComposition(event){
+      if(!draft.composing)return;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    footer.addEventListener('pointerdown',protectComposition,true);
+    footer.addEventListener('click',protectComposition,true);
     writing.addEventListener('compositionstart',()=>{
       draft.composing=true;
+      footer.setAttribute('aria-busy','true');
       refresh(draft);
     },true);
-    writing.addEventListener('compositionend',event=>{
+    writing.addEventListener('compositionend',()=>{
       draft.composing=false;
-      compositionEndedAt=event.timeStamp;
+      footer.removeAttribute('aria-busy');
       queueMicrotask(()=>{
         if(!current(draft))return;
         change(draft,writer.read());
         refresh(draft);
       });
     });
-    writing.addEventListener('keydown',event=>{
-      if(event.isComposing||draft.composing||event.keyCode===229)return;
-      if(event.key==='Escape'){
+    host.addEventListener('keydown',event=>{
+      if(event.defaultPrevented||event.isComposing||draft.composing||event.keyCode===229)return;
+      if(event.key==='Escape'&&!host.querySelector(':popover-open')){
         event.preventDefault();
         event.stopPropagation();
-        void cancel(draft);
+        void closeEditor(draft);
         return;
       }
-      const sinceComposition=event.timeStamp-compositionEndedAt;
-      const recentlyComposed=sinceComposition>=0&&sinceComposition<50;
-      if(event.key!=='Enter'||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||recentlyComposed)return;
-      const input=field(draft);
-      const anchor=document.getSelection()?.anchorNode;
-      const liveList=input?.tagName!=='TEXTAREA'&&(anchor instanceof Element?anchor:anchor?.parentElement)?.closest('li');
-      const continued=input?.tagName==='TEXTAREA'&&continueNumberedList(input);
-      if(!continued&&(liveList||!canCloseUnchanged(draft)))return;
+      if(event.key!=='Enter'||!(event.metaKey||event.ctrlKey)||event.shiftKey||event.altKey)return;
       event.preventDefault();
       event.stopPropagation();
-      if(!continued)void cancel(draft);
+      if(!event.repeat)void save(draft);
     },true);
     host.addEventListener('click',event=>{
       const button=event.target.closest('button');
@@ -244,38 +338,51 @@ export function createInlineCardEditor({
       if(button.hasAttribute('data-inline-retry'))void restore(draft);
       if(button.hasAttribute('data-inline-save'))void save(draft);
       if(button.hasAttribute('data-inline-rebase'))void save(draft,true);
-      if(button.hasAttribute('data-inline-cancel'))void cancel(draft);
-      const format=button.dataset.inlineFormat;
-      if(format==='source')writer.toggleSource();
-      else if(format)writer.insert(format);
+      if(button.hasAttribute('data-inline-cancel'))void closeEditor(draft);
     });
     if(draft.mediaOptions){
       const slot=document.createElement('div');
       slot.dataset.inlineMedia='';
       writing.after(slot);
-      draft.media=createCaptureMedia({...draft.mediaOptions,draftKey:key(draft.id)+':media',compact:true,
+      let sharedMedia;
+      if(draft.noteTools){
+        const words=document.createElement('div');
+        words.className='capture-live-words';
+        words.setAttribute('role','region');
+        words.setAttribute('aria-label',copy('chat.liveTranscript'));
+        words.hidden=true;
+        slot.after(words);
+        const {mediaTools,secondaryMedia,captionTools,onSecondaryRecording}=draft.noteTools;
+        sharedMedia={...noteVoiceTools(noteToolsHost,words),deferTranscription:true,
+          toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,captionRoot:captionTools,noteTools:true,inline:true,voiceEdits:noteToolsHost.capabilities?.()?.note_voice_edits===true,onSecondaryRecording,icon,
+            canCapture:()=>current(draft)&&!saveBlocked(draft)&&draft.mediaOptions.canSave()}};
+      }
+      draft.media=createCaptureMedia({...draft.mediaOptions,...sharedMedia,attachmentTile,draftKey:key(draft.id)+':media',compact:!sharedMedia,
         onChange:(items,details)=>{
           if(!current(draft))return;
           draft.pasting=details.pendingPaste;
-          const signature=items.map(item=>item.id).join(',');
+          draft.recording=details.recording;
+          draft.pendingPermission=details.pendingPermission;
+          const signature=JSON.stringify(items.map(item=>[item.id,item.transcriptionRequested===true,item.transcript?.text]));
           if(!draft.loading&&!draft.saving&&!draft.closing&&signature!==draft.mediaSignature){
             if(signature)draft.error='';
             keep(draft);
           }
           draft.mediaSignature=signature;
-          slot.hidden=!items.length;
+          slot.hidden=!items.length&&!details.status&&!details.recording&&!details.pendingPermission;
           refresh(draft);
-        },
-        onError:error=>{if(current(draft)){draft.error=error.message;refresh(draft);}}
+        }
       });
-      const attach=document.createElement('button');
-      attach.type='button';attach.dataset.inlineAttach='';
-      attach.setAttribute('aria-label','Attach a file');attach.title='Attach a file';
-      attach.innerHTML=icon('paperclip',18);
-      attach.onclick=()=>draft.media.chooseFiles();
-      tools.prepend(attach);
+      if(!sharedMedia){
+        const attach=document.createElement('button');
+        attach.type='button';attach.dataset.inlineAttach='';
+        attach.setAttribute('aria-label',copy('edit.attachFile'));attach.title=copy('edit.attachFile');
+        attach.innerHTML=icon('paperclip',18);
+        attach.onclick=()=>draft.media.chooseFiles();
+        tools.prepend(attach);
+      }
       draft.media.mount(slot);
-      draft.media.bindInput(writing,{canReceive:()=>!draft.loading&&!draft.restoreError&&!draft.closing&&!draft.saving});
+      draft.media.bindInput(writing,{canReceive:()=>!saveBlocked(draft)&&!draft.saving&&draft.mediaOptions.canSave()});
     }
     if(window.ResizeObserver){let width=0;draft.resize=new ResizeObserver(()=>{if(!current(draft)||!host.isConnected)return;const next=writing.getBoundingClientRect().width;if(next!==width){width=next;grow(draft);}});draft.resize.observe(writing);}
     return host;
@@ -285,40 +392,73 @@ export function createInlineCardEditor({
     const attempt=(draft.restoreAttempt||0)+1;draft.restoreAttempt=attempt;draft.loading=true;draft.restoreError=false;draft.error='';refresh(draft);
     try{const [value]=await Promise.all([adapter.read(key(draft.id)),draft.media?.restore({strict:true})]);if(!current(draft)||draft.restoreAttempt!==attempt)return;
       if(value!==null&&value!==undefined){
-        if(typeof value.text!=='string'||!Number.isInteger(value.expectedVersion)||value.expectedVersion<1)throw new Error('This edit draft could not be read. Retry before writing.');
+        if(typeof value.text!=='string'||!Number.isInteger(value.expectedVersion)||value.expectedVersion<(draft.record.canCorrectVoice?0:1))throw new Error(copy('edit.readFailed'));
         draft.text=value.text;
         if(value.textChanged===false)draft.original=value.text;
         draft.expectedVersion=value.expectedVersion;
         draft.savedKey=value.key??null;
+        draft.capturePlace=value.capturePlace===undefined?undefined:capturePlaceContext(value.capturePlace);
+        draft.noteTools?.placePicker.set(draft.capturePlace===undefined?draft.originalPlace:draft.capturePlace);
         draft.removedImages=new Set(draft.mediaOptions&&Array.isArray(value.removedImages)
           ? value.removedImages.filter(id=>typeof id==='string') : []);
         draft.editor.setValue(value.text,true);draft.dirty=true;
       }
       draft.loading=false;grow(draft);refresh(draft);
+      if(draft.anchor&&draft.text===draft.original&&draft.editor.contains(document.activeElement)){
+        draft.editor.focusAt(draft.anchor);
+      }
+      draft.anchor=null;
       if(draft.removedImages.size)onChange();
-    }catch(error){if(current(draft)&&draft.restoreAttempt===attempt){draft.loading=false;draft.restoreError=true;draft.error=error.message||'This edit draft could not be restored. Retry before writing.';refresh(draft);}}
+    }catch(error){if(current(draft)&&draft.restoreAttempt===attempt){draft.loading=false;draft.restoreError=true;draft.error=error.message||copy('edit.restoreFailed');refresh(draft);}}
   }
-  function retire(draft){draft.media?.dispose();draft.resize?.disconnect();draft.editor.dispose();draft.host.remove();drafts.delete(draft.id);if(active===draft.id)active=null;}
-  function resume(id){const draft=drafts.get(id);if(draft&&current(draft)){active=id;draft.focus=true;onChange();}}
-  async function start(record,minimum=0){
+  function retire(draft){
+    draft.media?.dispose();
+    draft.noteTools?.dispose();
+    draft.resize?.disconnect();
+    draft.editor.dispose();
+    draft.host.remove();
+    drafts.delete(draft.id);
+    openDrafts.delete(draft.id);
+    if(focusDraft===draft.id)focusDraft=null;
+  }
+  function captureReturnFocus(draft){
+    if(!draft.host.contains(document.activeElement))return ()=>{};
+    const card=draft.host.closest('[data-record]');
+    return ()=>{
+      const focused=document.activeElement;
+      if(card?.isConnected&&draft.owner===getIdentity()&&(focused===document.body||focused===card)){
+        card.focus({preventScroll:true});
+      }
+    };
+  }
+  function open(draft){
+    if(!multiple)openDrafts.clear();
+    openDrafts.add(draft.id);
+    focusDraft=draft.id;
+    onChange();
+  }
+  function resume(id){const draft=drafts.get(id);if(draft&&current(draft))open(draft);}
+  async function start(record,minimum=0,anchor){
     if(!record||record.remoteDeleted)return;
     let draft=drafts.get(record.id);
     if(!draft||!current(draft)){
+      const preview=record.voicePreviewEdited?record.captureVoicePreview:spokenParagraphs(record.captureVoicePreview);
+      const initial=record.pendingEdit?savedText(record):readableNoteText(record)||(!record.meta?.transcript&&preview)||'';
       draft={
-        id:record.id,owner:getIdentity(),record:structuredClone(record),expectedVersion:record.version,original:savedText(record),text:savedText(record),mediaOptions:editMedia(),removedImages:new Set(),mediaSignature:'',minimum,revision:0,queue:Promise.resolve(),request:0
+        id:record.id,owner:getIdentity(),record:structuredClone(record),expectedVersion:record.version,originalPlace:capturePlaceContext(record.meta?.capture_context),original:initial,text:initial,mediaOptions:record.version===0?null:editMedia(),removedImages:new Set(),mediaSignature:'[]',minimum,revision:0,queue:Promise.resolve(),request:0
       }
       ;
       drafts.set(record.id,draft);
       createHost(draft);
       void restore(draft);
     }
-    active=record.id;
-    draft.focus=true;
-    onChange();
+    if(draft.text===draft.original)draft.anchor=anchor;
+    open(draft);
   }
-  async function cancel(draft){
-    if(!current(draft)||draft.saving||draft.closing||draft.composing)return;
+  async function closeEditor(draft,{onlyUnchanged=false}={}){
+    if(!current(draft)||draft.saving||draft.closing||draft.composing||draft.recording||draft.pendingPermission)return;
     const hadUnknownDraft=!!(draft.loading||draft.restoreError);
+    const returnFocus=captureReturnFocus(draft);
     draft.closing=true;
     refresh(draft);
     const owner=draft.owner;
@@ -329,15 +469,21 @@ export function createInlineCardEditor({
       if(!hadUnknownDraft){
         await draft.media?.settle();
         if(!current(draft))return;
+        if(onlyUnchanged&&hasEdits(draft)){
+          draft.closing=false;
+          refresh(draft);
+          return save(draft);
+        }
         const items=draft.media?.attachments()||[];
         if(items.length)await draft.media.clear({strict:true});
         if(!current(draft))return;
-        await storage()?.remove(key(draft.id),{expectedKey:draft.savedKey??null});
+        if(!onlyUnchanged||draft.dirty)await storage()?.remove(key(draft.id),{expectedKey:draft.savedKey??null});
       }
       if(!current(draft)||owner!==getIdentity())return;
       retire(draft);
       onDiscard(draft.id);
       onChange();
+      returnFocus();
     }
     catch(error){
       if(current(draft)){
@@ -348,17 +494,18 @@ export function createInlineCardEditor({
     }
   }
   async function save(draft,rebase=false){
-    if(!current(draft)||draft.saving||draft.closing||draft.loading||draft.restoreError||draft.composing||draft.pasting)return;
+    if(!current(draft)||saveBlocked(draft)||draft.composing)return;
     change(draft,draft.editor.read());
-    if(!canSaveContent(draft))return;
     const record=getRecord(draft.id);
-    if(!record||record.remoteDeleted){
-      draft.error='This original is unavailable. Your edit is kept.';
+    if(originalUnavailable(record)){
+      draft.error=copy('edit.originalUnavailable');
       refresh(draft);
       return;
     }
-    if(record.pendingEdit){
-      draft.error='This note is still syncing. Your edit is kept.';
+    if(!hasEdits(draft))return closeEditor(draft,{onlyUnchanged:true});
+    if(!hasContent(draft,record))return;
+    if(pendingConflict(record)){
+      draft.error=copy('edit.noteChanged');
       refresh(draft);
       return;
     }
@@ -367,21 +514,27 @@ export function createInlineCardEditor({
       return;
     }
     const version=rebase?record.version:draft.expectedVersion;
-    const attachmentOnly=hasMediaEdits(draft)&&draft.text===draft.original;
-    const text=attachmentOnly?savedText(record):draft.text;
+    const text=draft.text===draft.original?savedText(record):draft.text;
     const revision=draft.revision,submittedKey=draft.latestKey??draft.savedKey??null,request=++sequence;
+    const returnFocus=captureReturnFocus(draft);
+    draft.noteTools?.placePicker.close();
     draft.saving=true;
     draft.savingMedia=hasMediaEdits(draft);
+    const capturePlace=draft.capturePlace;
     draft.error='';
     draft.request=request;
     refresh(draft);
     try{
       await draft.queue;
       if(!current(draft))return;
-      const state=draft.savingMedia
+      const state=draft.savingMedia||capturePlace!==undefined
         ? await saveWithMedia(draft,record,text,version)
-        : await saveRecord(draft.id,{text,expectedVersion:version});
+        : await saveRecord(draft.id,{text,expectedVersion:version,...correction(draft,record),...(version===0?{baseline:draft.record.captureVoicePreview??draft.original}:{})});
       if(!current(draft)||draft.request!==request)return;
+      if(capturePlace!==undefined){
+        draft.originalPlace=capturePlace;
+        draft.capturePlace=undefined;
+      }
       if(draft.revision===revision&&!draft.composing){
         try{
           await storage()?.remove(key(draft.id),{expectedKey:submittedKey});
@@ -390,7 +543,7 @@ export function createInlineCardEditor({
             draft.expectedVersion=state.version;
             draft.original=state.text;
             draft.removedImages.clear();
-            draft.error='Saved. Draft cleanup could not be confirmed.';
+            draft.error=copy('edit.cleanupUnconfirmed');
             onSaved(state,draft.id);
           }
           return;
@@ -399,17 +552,19 @@ export function createInlineCardEditor({
       }
       if(draft.revision===revision&&!draft.composing){
         retire(draft);
+        onSaved(state,draft.id);
+        returnFocus();
       }else{
         draft.expectedVersion=state.version;
         draft.original=state.text;
         draft.removedImages.clear();
         keep(draft);
+        onSaved(state,draft.id);
       }
-      onSaved(state,draft.id);
     }
     catch(error){
       if(current(draft)){
-        draft.error=error.message||'The edit was not confirmed. Your text is kept.';
+        draft.error=error.message||copy('edit.notConfirmed');
         refresh(draft);
       }
     }
@@ -422,60 +577,90 @@ export function createInlineCardEditor({
   }
   function removeSavedImage(recordID,assetID){
     const draft=drafts.get(recordID),record=getRecord(recordID);
-    if(!draft||!current(draft)||active!==recordID||!draft.mediaOptions?.canRemoveImages?.()
+    if(!draft||!current(draft)||!openDrafts.has(recordID)||!draft.mediaOptions?.canRemoveImages?.()
       ||draft.saving||draft.closing||draft.loading||draft.restoreError||draft.composing||record?.pendingSync)return;
     if(!record?.assets?.some(asset=>asset.id===assetID&&asset.mime_type?.startsWith('image/')))return;
     draft.removedImages.add(assetID);
     draft.error='';
-    draft.focus=true;
+    focusDraft=draft.id;
     keep(draft);
     onChange();
   }
   function beforeRender(){
+    const focused=document.activeElement;
     for(const draft of drafts.values()){
-      const focused=document.activeElement;
       draft.focusTarget=draft.host?.contains(focused)&&!draft.editor.contains(focused)?focused:null;
       draft.editor.beforeRender();
     }
   }
-  function attach(){
-    if(!active)return;
-    const draft=drafts.get(active);
-    if(!draft||!current(draft))return;
-    const slot=[...document.querySelectorAll('[data-inline-slot]')].find(node=>node.dataset.inlineSlot===active);
-    if(slot)slot.replaceWith(draft.host);
-    else if(!draft.host.isConnected)return;
-    grow(draft);
-    refresh(draft);
-    draft.editor.restoreFocus();
-    if(draft.focusTarget)draft.focusTarget.focus({preventScroll:true});
-    if(draft.focus){
-      draft.editor.focus();
-      draft.focus=false;
+  function attach(root=document){
+    for(const id of openDrafts){
+      const draft=drafts.get(id);
+      if(!draft||!current(draft))continue;
+      const slot=root.querySelector('[data-inline-slot="'+CSS.escape(id)+'"]');
+      if(slot)slot.replaceWith(draft.host);
+      else if(!root.contains(draft.host))continue;
+      grow(draft);
+      refresh(draft);
+      draft.editor.restoreFocus();
+      draft.focusTarget?.focus({preventScroll:true});
+    }
+    const draft=drafts.get(focusDraft);
+    if(draft&&current(draft)&&root.contains(draft.host)){
+      draft.editor.focusAt(draft.loading?null:draft.anchor);
+      if(!draft.loading)draft.anchor=null;
+      focusDraft=null;
     }
   }
   function reset(){
     sequence++;
     for(const draft of drafts.values()){
       if(draft.host){
-        draft.media?.dispose();draft.resize?.disconnect();draft.editor.dispose();
+        draft.media?.dispose();draft.noteTools?.dispose();draft.resize?.disconnect();draft.editor.dispose();
         draft.host.remove();
       }
     }
     drafts.clear();
-    active=null;
+    openDrafts.clear();
+    focusDraft=null;
   }
   return {
     start,resume,beforeRender,attach,reset,removeSavedImage,
+    relabel(){
+      for(const draft of drafts.values()){
+        if(!current(draft)||!draft.host)continue;
+        const host=draft.host;
+        const saveButton=host.querySelector('[data-inline-save]');
+        if(saveButton){
+          saveButton.title=copy('edit.saveChangesShortcut');
+          if(iconSave)saveButton.setAttribute('aria-label',copy('ios.saveChanges'));
+          else saveButton.textContent=copy('ios.saveChanges');
+          if(!liveFormatting)saveButton.setAttribute('aria-label',copy('edit.saveEdit'));
+        }
+        host.querySelector('.inline-edit-footer')?.setAttribute('aria-label',copy('edit.controls'));
+        host.querySelector('.inline-edit-tools')?.setAttribute('aria-label',copy('edit.tools'));
+        const cancel=host.querySelector('[data-inline-cancel]');
+        if(cancel){cancel.setAttribute('aria-label',copy('edit.cancelEditing'));cancel.textContent=copy('ios.cancel');}
+        const countNode=host.querySelector('[data-inline-count]');
+        if(countNode&&iconSave)countNode.title=copy('capture.characters');
+        const retry=host.querySelector('[data-inline-retry]');if(retry)retry.textContent=copy('edit.retryDraft');
+        const attach=host.querySelector('[data-inline-attach]');if(attach){attach.setAttribute('aria-label',copy('edit.attachFile'));attach.title=copy('edit.attachFile');}
+        const live=host.querySelector('.capture-live-words');if(live)live.setAttribute('aria-label',copy('chat.liveTranscript'));
+        const source=host.querySelector('[data-source]');if(source)source.title=draft.canSwitchMode?copy('notes.markdown'):copy('edit.markdownHint');
+        updateInterfaceLabels(host,copy);
+        draft.conflictSignature=null;
+        refresh(draft);
+      }
+    },
     retained:()=>[...drafts.values()].filter(draft=>current(draft)&&draft.dirty).map(({id,text,expectedVersion})=>({id,text,expectedVersion})),
     visibleAssets:record=>drafts.has(record.id)?remainingAssets(drafts.get(record.id),record):record.assets||[],
     async prepareClose(){
       await Promise.all([...drafts.values()].map(async draft=>{
         await draft.media?.settle();
         await draft.queue;
-        if(current(draft)&&draft.media?.attachments().some(item=>!item.durable))throw Error('An attachment is still being kept. Keep the editor open.');
+        if(current(draft)&&draft.media?.attachments().some(item=>!item.durable))throw Error(copy('edit.keepOpen'));
       }));
-    },recoveries:()=>[...drafts.values()].filter(draft=>current(draft)&&draft.dirty&&(!getRecord(draft.id)||getRecord(draft.id).remoteDeleted)).map(draft=>({...draft.record,text:draft.text,inlineUnavailable:true})),isEditing:id=>active===id,markup:id=>'<div data-inline-slot="'+escape(id)+'"></div>'
+    },recoveries:()=>[...drafts.values()].filter(draft=>current(draft)&&draft.dirty&&(!getRecord(draft.id)||getRecord(draft.id).remoteDeleted)).map(draft=>({...draft.record,text:draft.text,inlineUnavailable:true})),isEditing:id=>openDrafts.has(id),markup:id=>'<div data-inline-slot="'+escape(id)+'"></div>'
   }
   ;
 }

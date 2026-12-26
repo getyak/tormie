@@ -21,6 +21,37 @@ import Foundation
   check(model.document.soul=="PEER_ONLY_SOUL","A former account’s delayed load cannot replace the active space")
   await model.activate(owner:owner,client:ownerClient)
   check(model.agents.count==2&&model.document.memory.count==1,"The shared Agent module returns owned agents and curated Memory")
+  var schedule=AgentTaskDraft()
+  schedule.title="A synthetic draft";schedule.prompt="Suggest a writing exercise."
+  schedule.rrule="DTSTART;TZID=Asia/Shanghai:20991201T090000\nRRULE:FREQ=DAILY;COUNT=1"
+  check(await model.saveTask(schedule),"Create a one-time schedule")
+  let review=AgentSpaceModel(disk:AgentSpaceDisk(root:root))
+  await review.openTaskReview(owner:owner,client:ownerClient)
+  check(review.tasks.first(where:{$0.id==schedule.id})?.card?.state=="draft","Read a fresh draft from the service")
+  var approval=review.tasks.first(where:{$0.id==schedule.id})!.draft;approval.enabled=true
+  check(await review.saveTask(approval),"Enable the reviewed version")
+  check(!(await model.saveTask(model.tasks.first(where:{$0.id==schedule.id})!.draft)),"A stale draft cannot replace an enabled task")
+  await model.reload()
+  check(model.tasks.first(where:{$0.id==schedule.id})?.card?.state=="active","Reload the current task after a conflict")
+  var pause=model.tasks.first(where:{$0.id==schedule.id})!.draft;pause.enabled=false
+  check(await model.saveTask(pause),"Pause a schedule")
+  check(model.tasks.first(where:{$0.id==schedule.id})?.card?.state=="paused","A paused task is distinct from a new draft")
+  check(await model.removeTask(schedule.id),"Remove a scheduled task")
+  await review.reload()
+  check(!review.tasks.contains(where:{$0.id==schedule.id}) && review.tasks.contains(where:{$0.rrule==nil}),"Review excludes removed tasks")
+  review.deactivate()
+  var follow=AgentTaskDraft(title:"Synthetic follow-up",prompt:"Report a useful next step.")
+  follow.trigger="note.created"
+  check(await model.saveTask(follow),"Save a paused note trigger without processing notes")
+  await model.reload()
+  var confirmed=model.tasks.first(where:{$0.id==follow.id})!.draft
+  check(confirmed.trigger=="note.created" && !confirmed.enabled,"Preserve trigger and paused state through reload")
+  confirmed.enabled=true
+  check(await model.saveTask(confirmed),"Enable an explicitly reviewed note trigger")
+  var stopped=model.tasks.first(where:{$0.id==follow.id})!.draft
+  stopped.enabled=false
+  check(await model.saveTask(stopped),"Pause a note trigger without turning it into a clock schedule")
+  check(await model.removeTask(follow.id),"Remove the synthetic follow-up")
   let before=model.document.version
   var edited=model.document;edited.prompt="A synthetic native edit."
   check(await model.commit(edited),"Native edits save through the real local module")

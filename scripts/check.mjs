@@ -37,6 +37,7 @@ async function documentLinks(directory) {
 }
 // Limit traversal to maintained source documents; dependencies and local outputs are excluded.
 await documentLinks('docs');
+execFileSync(process.execPath, [resolve(root,"scripts/i18n-codegen.mjs"),"--check"]);
 await documentLinks('contracts');
 await documentLinks('skills');
 for (const directory of ['apps/web', 'apps/ios']) {

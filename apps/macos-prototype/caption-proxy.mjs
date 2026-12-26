@@ -23,7 +23,7 @@ export function installCaptionProxy({server,account,getOrigin,cookie}) {
         const close=()=>{if(ended)return;ended=true;clearInterval(timer);clients.delete(close);signal.removeEventListener('abort',close);upstream.terminate();downstream.terminate();};
         const timer=setInterval(()=>{if(!valid())close();},500);timer.unref();clients.add(close);signal.addEventListener('abort',close,{once:true});
         downstream.on('message',(bytes,binary)=>{
-          if(!valid()||upstream.readyState!==WebSocket.OPEN||upstream.bufferedAmount>64000){close();return;}
+          if(!valid()||upstream.readyState!==WebSocket.OPEN||upstream.bufferedAmount>512000){close();return;}
           if(binary){if(bytes.length<2||bytes.length>12800||bytes.length%2){close();return;}upstream.send(bytes,{binary:true});}
           else{try{if(bytes.length>128||JSON.parse(bytes.toString()).type!=='finish')throw new Error();upstream.send(bytes,{binary:false});}catch{close();}}
         });
@@ -32,7 +32,16 @@ export function installCaptionProxy({server,account,getOrigin,cookie}) {
           if(downstream.readyState===WebSocket.OPEN)downstream.send(bytes.toString(),{binary:false});
         });
         const failed=()=>{if(valid()&&downstream.readyState===WebSocket.OPEN)downstream.send(JSON.stringify({type:'error',message:'Live text could not connect. Your original recording is kept.'}));close();};
-        upstream.on('error',failed);upstream.on('close',close);downstream.on('error',close);downstream.on('close',close);
+        // A reset here can drop the last queued caption in WKWebView. Send
+        // a normal close frame behind it while the same session is still valid.
+        upstream.on('error',failed);upstream.on('close',()=>{
+          if(ended)return;
+          if(!valid()||downstream.readyState!==WebSocket.OPEN){close();return;}
+          downstream.close();
+          const drain=setTimeout(close,1500);
+          drain.unref();
+          downstream.once('close',()=>clearTimeout(drain));
+        });downstream.on('error',close);downstream.on('close',close);
       });
     }catch{deny(socket,401);}
   };

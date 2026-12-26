@@ -20,6 +20,7 @@ struct ImportedCaptureMedia: Transferable {
 struct VideoDiarySheet: View {
   @Bindable var store: WorkspaceStore
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   @State private var drafts: [VideoDiaryDraft] = []
   @State private var selected: VideoDiaryDraft?
   @State private var file: URL?
@@ -32,6 +33,7 @@ struct VideoDiarySheet: View {
   @State private var busy = false
   @State private var error: String?
   @State private var permissionDenied = false
+  @State private var contentHeight: CGFloat = 232
   @State private var work: Task<Void, Never>?
   private let storage = VideoDiaryStore.shared
   private var owner: WorkspaceIdentity? { store.identity }
@@ -40,29 +42,35 @@ struct VideoDiarySheet: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           Button { work = Task { await openCamera() } } label: {
-            Label("Record a video diary", systemImage: "video")
-              .frame(maxWidth: .infinity, minHeight: 50)
-          }.buttonStyle(.borderedProminent).disabled(busy).accessibilityIdentifier("video-diary-record")
-          Button("Choose an existing video", systemImage: "photo.on.rectangle") {
+            Label(language.text(.iosVideoRecordDiary), systemImage: "video")
+              .frame(maxWidth: .infinity, minHeight: 50).inverseFilledLabel()
+          }.buttonStyle(.borderedProminent).tint(liveGreen).disabled(busy).accessibilityIdentifier("video-diary-record")
+          // Two ways in, so both read as buttons: a bare text row beside a filled one reads as a footnote.
+          Button {
             importOwner = owner; importVideo = true
-          }.frame(minHeight: 44).disabled(busy)
+          } label: {
+            Label(language.text(.iosVideoChooseExisting), systemImage: "photo.on.rectangle")
+              .frame(maxWidth: .infinity, minHeight: 50)
+          }.buttonStyle(.bordered).disabled(busy)
           if !UIImagePickerController.isSourceTypeAvailable(.camera) {
-            Text("The camera isn’t available on this device. You can choose an existing video.")
+            Text(language.text(.iosVideoCameraUnavailable))
               .font(.footnote).foregroundStyle(.secondary)
           }
           if let selected, selected.owner == owner, let file {
             if let player { VideoPlayer(player: player).frame(height: 280).clipShape(RoundedRectangle(cornerRadius: 16)) }
-            Button(busy ? "Saving…" : "Save video diary") { work = Task { await save(selected) } }
-              .buttonStyle(.borderedProminent).frame(minHeight: 44).disabled(busy || !selected.canUpload)
+            Button { work = Task { await save(selected) } } label: {
+              Text(busy ? language.text(.prefsSaving) : language.text(.iosVideoSaveDiary)).inverseFilledLabel()
+            }
+              .buttonStyle(.borderedProminent).tint(liveGreen).frame(minHeight: 44).disabled(busy || !selected.canUpload)
               .accessibilityIdentifier("video-diary-save")
-            ShareLink(item: file) { Label("Share original video", systemImage: "square.and.arrow.up") }.frame(minHeight: 44)
+            ShareLink(item: file) { Label(language.text(.iosVideoShareOriginal), systemImage: "square.and.arrow.up") }.frame(minHeight: 44)
             if !selected.canUpload {
-              Text("This original is larger than the 30 MB upload limit. It stays on this device; you can share it here.")
+              Text(language.text(.iosVideoTooLarge))
                 .font(.footnote).foregroundStyle(.secondary)
             }
           }
           if !drafts.isEmpty {
-            DisclosureGroup("Videos on this device") {
+            DisclosureGroup(language.text(.iosVideoOnDevice)) {
               ForEach(drafts) { draft in
                 Button { work = Task { await select(draft) } } label: {
                   HStack {
@@ -75,21 +83,21 @@ struct VideoDiarySheet: View {
             }
           }
           if busy { ProgressView().frame(maxWidth: .infinity) }
-          if let error { Text(error).font(.footnote).foregroundStyle(.red).accessibilityIdentifier("video-diary-error") }
+          if let error { Text(language.videoErrorText(error)).font(.footnote).foregroundStyle(.red).accessibilityIdentifier("video-diary-error") }
           if permissionDenied {
-            Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
+            Button(language.text(.navOpen)) { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
               .frame(minHeight: 44)
           }
-          Text("Originals stay on this device if sending is interrupted.")
+          Text(language.text(.iosVideoOriginalsStay))
             .font(.footnote).foregroundStyle(.secondary)
         }.padding(24)
-      }.navigationTitle("Video diary").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(busy) } }
+          .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
+      }.navigationTitle(language.text(.iosVideoDiaryTitle)).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button(language.text(.iosDone)) { dismiss() }.disabled(busy).tint(liveGreen) } }
     }
     .task(id: owner?.storageKey) {
       camera = false; player?.pause(); player = nil; selected = nil; file = nil; error = nil
       await reload()
-      if UIImagePickerController.isSourceTypeAvailable(.camera) { await openCamera() }
     }
     .fullScreenCover(isPresented: $camera) {
       VideoDiaryCamera(microphoneLease: cameraLease, onCapture: { url in
@@ -111,7 +119,12 @@ struct VideoDiarySheet: View {
       player?.pause(); work?.cancel()
       if cameraOwner != owner || !camera, let lease = cameraLease { CaptureMicrophoneGate.release(lease); cameraLease = nil }
     }
-    .tint(liveInk)
+    .tint(liveGreen)
+    // The panel holds two buttons and a footnote, so a full-height sheet left most of the
+    // screen empty. It opens at its measured height and still expands for drafts and playback.
+    .presentationDetents([.height(contentHeight + 54), .large]).presentationDragIndicator(.visible)
+    // Opaque: on the default material the blurred records behind bled through the buttons.
+    .presentationBackground(notesCanvas)
   }
   private func openCamera() async {
     guard let current = owner else { return }
@@ -214,4 +227,20 @@ private struct VideoDiaryCamera: UIViewControllerRepresentable {
       parent.onCapture(url)
     }
   }
+}
+
+extension InterfaceLanguage {
+ func videoErrorText(_ message:String)->String {
+  switch message {
+  case "A camera is unavailable here. Choose an existing video instead.": return text(.iosVideoErrorNoCamera)
+  case "Enable camera access in Settings to record a video diary.": return text(.iosVideoErrorCameraAccess)
+  case "Enable microphone access in Settings to record your video’s sound.": return text(.iosVideoErrorMicrophoneAccess)
+  case "Finish the active recording before opening the video camera.": return text(.iosVideoErrorActiveRecording)
+  case "This video couldn’t be retained. Keep its original and try again.": return text(.iosVideoErrorRetain)
+  case "Saved videos couldn’t be listed. Their originals have not been removed.": return text(.iosVideoErrorList)
+  case "The local video couldn’t be opened.": return text(.iosVideoErrorOpen)
+  case "This original is still on this device. Try saving it again or share it.": return text(.iosVideoErrorStillLocal)
+  default: return message
+  }
+ }
 }

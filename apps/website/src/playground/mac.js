@@ -1,5 +1,6 @@
 import './mac.css';
-import { exampleFor, seedRecords } from './examples.mjs';
+import { seedRecords } from './examples.mjs';
+import { sampleReadings } from './sample-replies.mjs';
 
 const escape = value => String(value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${{
@@ -11,7 +12,8 @@ const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
 }[name] || ''}</svg>`;
 
 export function mountMacPreview(key) {
-  const example = exampleFor(key), notes = seedRecords(key, 'sample');
+  const notes = seedRecords(key, 'sample');
+  const readings = sampleReadings(key, notes);
   let selected = notes[0], query = '', discussionTrigger;
   const discussions = new Map();
   const discussionKey = () => `${selected.id}:${selected.version}`;
@@ -105,7 +107,9 @@ export function mountMacPreview(key) {
   };
   $('#mac-input').onkeydown = event => { if (!event.isComposing && (event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); $('#mac-capture').requestSubmit(); } };
   $('#mac-analyze').onclick = () => {
-    const answer = selected.meta?.source === 'website-synthetic-example' ? example.answer : 'In the app, your chosen Agent can help you return to this thought. This public preview uses a fixed example and does not interpret what you type.';
+    const script = readings.get(selected.id);
+    const answer = script ? script.reading + ' ' + script.step
+      : 'This demo only has scripted replies for the sample notes. Your new note stays here until you reload.';
     discussions.set(discussionKey(), { answer });
     paintDiscussion();
     $('#mac-answer-source').focus();

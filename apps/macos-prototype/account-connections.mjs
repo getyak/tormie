@@ -1,7 +1,8 @@
+import {requiresSingleApproval} from '../../packages/capabilities/action-operation.mjs';
 import {randomUUID} from 'node:crypto';
 const fail=message=>Object.assign(new Error(message),{status:409,code:'connection_stale'});
 const array=value=>Array.isArray(value)?value:[];
-export const requiresReview=tool=>tool?.name==='gmail_send_message'||tool?.requiresConfirmation===true||tool?.requires_confirmation===true;
+export const requiresReview=tool=>requiresSingleApproval(tool)||tool?.requiresConfirmation===true||tool?.requires_confirmation===true;
 
 /** Credential-free account projection. Provider credentials stay in the service. */
 export class AccountConnections {
@@ -17,7 +18,7 @@ export class AccountConnections {
   state.pending=(async()=>{try{const result=await this.request(store,epoch,'connections');if((store.data.capabilityLibrary.accountMutationGeneration||0)!==mutation)return;this.project(store,result);this.publish(store);}catch(error){if(this.current(store,epoch)){store.data.capabilityLibrary.accountStatus='unavailable';this.publish(store);}}finally{state.pending=null;}})();return state.pending;
  }
  project(store,result){
-  const library=store.data.capabilityLibrary;const incoming=array(result.connections).map(row=>({id:row.id,name:row.name,kind:'mcp',accountOwned:true,provider:row.kind==='gmail'?'gmail':undefined,url:row.url,location:'remote',authType:row.kind==='gmail'?'oauth':row.auth_type||row.authType||'none',status:row.status,generation:row.generation,account:row.account?{email:row.account.email}:undefined,checkedAt:row.checked_at||row.updated_at,error:row.error,tools:array(row.tools).map(tool=>({name:tool.name,description:tool.description,inputSchema:tool.inputSchema||tool.input_schema,schemaHash:tool.schema_hash||tool.schemaHash,requiresConfirmation:requiresReview(tool)}))}));
+  const library=store.data.capabilityLibrary;const incoming=array(result.connections).map(row=>({id:row.id,name:row.name,kind:'mcp',accountOwned:true,presetId:row.preset_id,provider:row.kind==='gmail'?'gmail':undefined,url:row.url,location:'remote',authType:row.kind==='gmail'?'oauth':row.auth_type||row.authType||'none',status:row.status,generation:row.generation,account:row.account?{email:row.account.email}:undefined,checkedAt:row.checked_at||row.updated_at,error:row.error,tools:array(row.tools).map(tool=>({name:tool.name,description:tool.description,inputSchema:tool.inputSchema||tool.input_schema,schemaHash:tool.schema_hash||tool.schemaHash,requiresConfirmation:requiresReview(tool)}))}));
   const oldIDs=new Set(library.connections.filter(x=>x.accountOwned).map(x=>x.id));const ids=new Set(incoming.map(x=>x.id));
   library.connections=[...library.connections.filter(x=>!x.accountOwned&&!ids.has(x.id)),...incoming];library.gmail={available:result.gmail?.available===true};library.accountStatus='ready';
   for(const agent of store.data.agents){

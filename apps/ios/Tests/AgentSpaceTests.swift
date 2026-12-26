@@ -32,6 +32,14 @@ import Foundation
   let taskJSON=Data("{\"id\":\"synthetic-task\",\"title\":\"A task\",\"prompt\":\"Synthetic\",\"timezone\":\"UTC\",\"hour\":9,\"minute\":0,\"weekdays\":[1],\"enabled\":false,\"version\":1,\"agent_id\":\"custom-agent\"}".utf8)
   let decoder=JSONDecoder();decoder.keyDecodingStrategy = .convertFromSnakeCase
   check(try decoder.decode(AgentSpaceTask.self,from:taskJSON).draft.agentID=="custom-agent","A non-default task retains its Agent identity after wire decoding")
+  let schedules=try decoder.decode(AgentTasksResponse.self,from:Data(#"{"tasks":[],"paused":true,"schedules":[{"id":"rule","title":"Synthetic exercise","prompt":"A short exercise","agent_id":"tormie","timezone":"Asia/Shanghai","rrule":"DTSTART;TZID=Asia/Shanghai:20991201T090000\nRRULE:FREQ=DAILY;COUNT=1","scheduled_at":"2099-12-01T01:00:00.000Z","enabled":false,"pending_review":true,"version":2}]}"#.utf8))
+  let rule=schedules.all[0]
+  check(schedules.paused==true && rule.draft.expectedVersion==2 && rule.card?.state=="draft","Review a draft under account hold without a legacy clock")
+  let start=TaskRule.start(rule.rrule!,zone:rule.timezone)!
+  check(TaskRule.make(start,zone:rule.timezone)==rule.draft.rrule && TaskRule.cadence(rule.rrule!)=="Once","Preserve wall time and repeat")
+  let reply=try decoder.decode(ServiceMessage.self,from:Data(#"{"id":"reply","role":"assistant","text":"Review","created_at":"2026-12-01T01:00:00Z","schedule_cards":[{"id":"rule","title":"Synthetic exercise","timezone":"UTC","rrule":"DTSTART:20991201T010000Z\nRRULE:FREQ=DAILY","state":"active","version":3,"scheduled_at":"2099-12-01T01:00:00Z"}]}"#.utf8))
+  let cachedReply=try JSONDecoder().decode(ServiceMessage.self,from:JSONEncoder().encode(reply))
+  check(reply.scheduleCards?.first?.scheduledAt != nil && cachedReply==reply,"Chat schedule survives account cache")
   let legacyMessage=Data("{\"id\":\"synthetic-answer\",\"role\":\"assistant\",\"text\":\"A synthetic answer.\",\"created_at\":\"2026-11-03T00:00:00Z\"}".utf8)
   let oldMessage=try decoder.decode(ServiceMessage.self,from:legacyMessage)
   check(oldMessage.memorySources==nil&&oldMessage.spaceVersion==nil,"Older messages without Memory provenance remain readable")

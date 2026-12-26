@@ -13,6 +13,14 @@ extension ChatMediaStore {
       checks += 1
       if !value { print("FAIL \(label)"); exit(1) }
     }
+    check(ChatTranscript.heldVoice(final: nil, local: "wrong language", transcribe: true) == nil,
+      "A short local admission does not replace the requested Doubao file transcript")
+    check(ChatTranscript.heldVoice(final: "你好 Tormie", local: "wrong", transcribe: true) ==
+      ChatTranscript(text: "你好 Tormie", provider: "doubao"), "Keep a complete bilingual stream without a second request")
+    check(ChatTranscript.heldVoice(final: "  ", local: nil, transcribe: true) == nil,
+      "An empty final cannot suppress file transcription")
+    check(ChatTranscript.heldVoice(final: nil, local: "本机", transcribe: false) ==
+      ChatTranscript(text: "本机", provider: "apple-on-device"), "A disabled cloud preference stays local")
     let origin = URL(string: "https://synthetic.example.invalid")!
     let user = ServiceUser(id: UUID(), email: "synthetic@example.invalid")
     let owner = try WorkspaceIdentity(baseURL: origin, userID: user.id)
@@ -45,8 +53,16 @@ extension ChatMediaStore {
         "Primary follows content, independently of send size/capability validation")
     }
     check(store.canRecordChatVoice, "Unknown configuration keeps signed-in local original recording available")
+    check(!store.savesPersonalChatWithoutReplies, "Loading capabilities is not a personal server without AI")
     store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]), capabilities: .init(ai: false, voice: false, sync: true, chatMedia: false))
     check(!store.canRecordChatVoice, "Explicit unsupported chat-media capability does not advertise voice attachment")
+    check(!store.savesPersonalChatWithoutReplies, "Hosted downtime keeps the normal availability message")
+    store.config?.capabilities.phoneCodeV1 = true
+    check(store.savesPersonalChatWithoutReplies && !store.selectedConversationCanReply,
+      "A paired server with AI off saves messages without promising replies")
+    store.config?.capabilities.ai = true
+    check(!store.savesPersonalChatWithoutReplies && store.selectedConversationCanReply,
+      "Enabling a responder restores ordinary chat")
     store.config = nil
 
     var attempt = VoiceStartAttempt()

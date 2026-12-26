@@ -14,6 +14,7 @@ namespace Tormie.Windows.App.Views;
 
 public sealed partial class MainWindow : Window
 {
+    public InterfaceCopy Copy { get; } = new();
     private readonly IWorkspaceController _controller;
     private readonly MainViewModel _viewModel;
     private readonly LocalSettings _settings = new();
@@ -23,6 +24,7 @@ public sealed partial class MainWindow : Window
     private AppWindow? _appWindow;
     private string _currentKey = "notes";
     private QuickCaptureWindow? _quickCapture;
+    private bool _signingOut;
 
     public MainWindow(IWorkspaceController controller)
     {
@@ -39,6 +41,20 @@ public sealed partial class MainWindow : Window
 
         Nav.SelectedItem = NotesItem;
         ShowPage("notes");
+
+        // Finish the local draft before user-initiated shutdown. A failed draft
+        // write leaves the editor open. Sign-out already retired this workspace.
+        AppWindow.Closing += (_, args) =>
+        {
+            if (_quickCapture is not { } capture || !_controller.State.SignedIn) return;
+            args.Cancel = true;
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                if (_quickCapture != capture) return;
+                await capture.KeepAndCloseAsync();
+                if (_quickCapture is null && _controller.State.SignedIn) Close();
+            });
+        };
 
         // A floating capture window belongs to this workspace, so it closes with it.
         Closed += (_, _) =>
@@ -126,17 +142,43 @@ public sealed partial class MainWindow : Window
     {
         if (_quickCapture is not null)
         {
-            var capture = _quickCapture;
-            _quickCapture = null;
-            capture.Close();
+            _ = _quickCapture.KeepAndCloseAsync();
             return;
         }
 
         CurrentTarget()?.Dismiss();
     }
 
+    private async Task SignOutAsync()
+    {
+        if (_signingOut) return;
+        _signingOut = true;
+        var workspace = _controller.State;
+        try
+        {
+            if (_quickCapture is { } capture)
+            {
+                await capture.KeepAndCloseAsync();
+                if (_quickCapture is not null)
+                {
+                    _quickCapture.Activate();
+                    throw new InvalidOperationException("Finish saving your Quick capture draft before signing out.");
+                }
+            }
+
+            var current = _controller.State;
+            if (current.SignedIn && current.Origin == workspace.Origin && current.User?.Id == workspace.User?.Id)
+                await _controller.SignOutAsync();
+        }
+        finally
+        {
+            _signingOut = false;
+        }
+    }
+
     private void OpenQuickCapture()
     {
+        if (_signingOut || !_controller.State.SignedIn) return;
         if (_quickCapture is not null)
         {
             _quickCapture.Activate();
@@ -212,9 +254,10 @@ public sealed partial class MainWindow : Window
 
         Page page = key switch
         {
+            "places" => new PlacesPage(_controller, OpenNoteFromPlaceAsync),
             "chat" => new ChatPage(_controller),
             "spaces" => new SpacesPage(_controller),
-            "settings" => new SettingsPage(_controller),
+            "settings" => new SettingsPage(_controller, SignOutAsync),
             _ => new NotesPage(_controller, WindowNative.GetWindowHandle(this)),
         };
 
@@ -233,5 +276,15 @@ public sealed partial class MainWindow : Window
 
         _pages[key] = page;
         return page;
+    }
+
+    private async Task OpenNoteFromPlaceAsync(string recordId)
+    {
+        Nav.SelectedItem = NotesItem;
+        ShowPage("notes");
+        if (PageHost.Content is NotesPage notes)
+        {
+            await notes.OpenFromPlacesAsync(recordId);
+        }
     }
 }

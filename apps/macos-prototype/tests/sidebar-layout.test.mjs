@@ -20,7 +20,7 @@ async function fixture(t, engine, { preference, brokenStorage = false } = {}) {
   }, { preference, brokenStorage, preferenceKey });
   await page.route('http://sidebar.synthetic/**', async route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/work-ui.css"><link rel="stylesheet" href="/sidebar-layout.css"><style>body{margin:0}.shell{height:100dvh}.workspace{background:white}textarea{width:100%;height:120px}button{border:0}.nav svg{width:18px;height:18px;flex:none}</style>
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/desktop-application-base.css"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/work-ui.css"><link rel="stylesheet" href="/sidebar-layout.css"><style>body{margin:0}.shell{height:100dvh}.workspace{background:white}textarea{width:100%;height:120px}button{border:0}.nav svg{width:18px;height:18px;flex:none}</style>
     <div class="shell sidebar-hidden"><aside class="sidebar"><div class="sidebar-scroll" tabindex="-1"><nav class="nav">${Array.from({ length: 25 }, (_, i) => `<button aria-label="Synthetic navigation ${i}"><svg aria-hidden="true"><circle cx="8" cy="8" r="6"/></svg><span>Synthetic navigation ${i}</span></button>`).join('')}</nav><button class="agent-nav" aria-label="Synthetic Agent"><svg></svg><span class="agent-nav-copy"><span class="name">Synthetic Agent</span><span class="agent-nav-caption">Local workspace</span></span></button></div><footer class="sidebar-bottom"><button class="account-row" aria-label="Synthetic account"><span class="account-avatar">S</span><span class="account-row-copy">Synthetic account</span></button></footer></aside><button class="sidebar-scrim" aria-label="Close navigation"></button><div data-sidebar-resize tabindex="0" role="separator" aria-label="Resize navigation" aria-orientation="vertical"></div><main class="workspace"><textarea aria-label="Synthetic draft"># Exact 中文 👩🏽‍💻\n\nDraft **original**</textarea><button id="outside">Outside</button></main></div><button id="toggle">Toggle navigation</button>
     <script type="module">import {createSidebarLayout} from '/sidebar-layout.mjs';window.identity={key:'synthetic:a',generation:1};window.layout=createSidebarLayout({getIdentity:()=>identity});window.shell=document.querySelector('.shell');layout.attach(shell);document.querySelector('#toggle').onclick=()=>layout.toggle();window.ready=true;</script>` });
     try { return route.fulfill({ contentType: path.endsWith('.mjs') ? 'text/javascript' : 'text/css', body: await readFile(new URL((path.startsWith('/desktop-')?'../../web':'../web') + path, import.meta.url)) }); }
@@ -79,15 +79,19 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await page.locator('.shell').getAttribute('data-sidebar-dragging'), null);
     assert.deepEqual(await page.evaluate(() => settlements), [null, null, null, null]);
   });
-  test(`${engine.name()}: rail preview waits for hover, floats without moving main, and respects focus/modal Escape`, async t => {
+  test(`${engine.name()}: hover keeps the rail compact and keyboard preview respects focus/modal Escape`, async t => {
     const page = await fixture(t, engine, { preference: JSON.stringify({ width: 300, collapsed: true }) });
     const before = await mainBounds(page);
-    await page.mouse.move(25, 70); assert.equal(await state(page), 'rail');
-    await page.waitForTimeout(180); assert.equal(await state(page), 'peek');
+    const first = page.getByRole('button', { name: 'Synthetic navigation 0', exact: true });
+    await first.hover();
+    await page.waitForTimeout(300);
+    assert.equal(await state(page), 'rail');
+    assert.equal(Math.round((await page.locator('.sidebar').boundingBox()).width), 60);
+    await page.mouse.move(600, 100);
+    await first.focus();
+    assert.equal(await state(page), 'peek');
     assert.deepEqual(await mainBounds(page), before);
     assert.equal(Math.round((await page.locator('.sidebar').boundingBox()).width), 300);
-    await page.mouse.move(600, 100); await page.waitForTimeout(270); assert.equal(await state(page), 'rail');
-    await page.getByRole('button', { name: 'Synthetic navigation 0', exact: true }).focus(); assert.equal(await state(page), 'peek');
     await page.mouse.move(20, 70); await page.mouse.move(600, 100); await page.waitForTimeout(270); assert.equal(await state(page), 'peek');
     await page.evaluate(() => { const dialog = document.createElement('dialog'); dialog.innerHTML='<button>Dialog</button>'; document.body.append(dialog); dialog.showModal(); });
     await page.keyboard.press('Escape'); assert.equal(await state(page), 'peek');
@@ -155,7 +159,7 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await state(page), 'closed');
     await page.setViewportSize({ width: 1000, height: 540 }); await page.waitForFunction(() => shell.dataset.sidebarMode === 'desktop');
     await page.getByRole('button', { name: 'Outside', exact: true }).focus();
-    await page.mouse.move(25, 70); await page.waitForTimeout(180); assert.equal(await state(page), 'peek');
+    await page.mouse.move(25, 70); await page.evaluate(() => layout.revealRail()); assert.equal(await state(page), 'peek');
     const bounds = await mainBounds(page);
     await page.evaluate(() => replaceShell());
     assert.equal(await state(page), 'peek'); assert.deepEqual(await mainBounds(page), bounds);
@@ -172,13 +176,13 @@ for (const engine of [chromium, webkit]) {
       };
     });
     await page.getByRole('button', { name: 'Outside', exact: true }).focus();
-    await page.mouse.move(25, 70); await page.waitForTimeout(180); assert.equal(await state(page), 'peek');
+    await page.mouse.move(25, 70); await page.evaluate(() => layout.revealRail()); assert.equal(await state(page), 'peek');
     await page.mouse.move(600, 100); await page.waitForTimeout(50);
     await page.evaluate(() => refreshSidebar()); assert.equal(await state(page), 'peek');
     await page.waitForTimeout(90); await page.evaluate(() => refreshSidebar());
     await page.waitForTimeout(120); assert.equal(await state(page), 'rail');
     // Replacing a node beneath the actual pointer must keep its preview open.
-    await page.mouse.move(25, 70); await page.waitForTimeout(180);
+    await page.mouse.move(25, 70); await page.evaluate(() => layout.revealRail());
     await page.evaluate(() => refreshSidebar()); await page.waitForTimeout(300);
     assert.equal(await state(page), 'peek');
     assert.equal(await page.locator('.sidebar').evaluate(node => node.matches(':hover')), true);

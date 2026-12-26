@@ -16,6 +16,7 @@ use crate::{
 
 mod attachments;
 mod memory;
+mod pages;
 
 const RECORDS_READ: &str = "records:read";
 const SPACE_READ: &str = "space:read";
@@ -43,7 +44,7 @@ pub(crate) enum KnowledgeCommand {
         #[command(subcommand)]
         command: MemoryCommand,
     },
-    /// Read typed entries in the account Library.
+    /// Read Library entries and manage private pages.
     Library {
         #[command(subcommand)]
         command: LibraryCommand,
@@ -318,6 +319,8 @@ pub(crate) struct MemoryReadArgs {
 
 #[derive(Subcommand)]
 pub(crate) enum LibraryCommand {
+    /// Manage private, versioned Library Pages.
+    Pages(pages::PageArgs),
     /// Find entities and typed entries.
     Search(LibrarySearchArgs),
     /// Read an entity timeline, organization status, or correction proposal.
@@ -383,6 +386,9 @@ pub(crate) struct LibraryRecallArgs {
     entity_ids: Option<Value>,
     #[arg(long, value_parser = json_flag)]
     entry_types: Option<Value>,
+    /// JSON array of literal search terms for original notes.
+    #[arg(long, value_parser = json_flag)]
+    terms: Option<Value>,
     #[arg(long)]
     known_before: Option<String>,
     #[arg(long)]
@@ -439,6 +445,7 @@ impl KnowledgeCommand {
                 MemoryCommand::Read(args) => args.input.prepare("memory read", &args),
             },
             Self::Library { command } => match command {
+                LibraryCommand::Pages(args) => return args.execute(connection),
                 LibraryCommand::Search(args) => args.input.prepare("library search", None, &args),
                 LibraryCommand::Read(args) => args.input.prepare("library read", None, &args),
                 LibraryCommand::Recall(args) => args.input.prepare("library recall", None, &args),
@@ -595,8 +602,10 @@ fn trim_library(args: &mut Map<String, Value>) {
             trim(value);
         }
     }
-    if let Some(values) = args.get_mut("entry_types").and_then(Value::as_array_mut) {
-        values.iter_mut().for_each(trim);
+    for key in ["entry_types", "terms"] {
+        if let Some(values) = args.get_mut(key).and_then(Value::as_array_mut) {
+            values.iter_mut().for_each(trim);
+        }
     }
 }
 

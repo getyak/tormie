@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {mkdtemp,rm}=require('node:fs/promises');
+const {mkdtemp,rm,readFile}=require('node:fs/promises');
 const {join}=require('node:path');
 const {tmpdir}=require('node:os');
 const {randomUUID}=require('node:crypto');
@@ -114,10 +114,11 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await notes();
   app.store.updateRecord(owner,record.id,{text:'Revised field observation',expected_version:1},randomUUID());
   await globalChat();await showList();await page.getByLabel('Conversation filter').selectOption('All');await page.locator('.conversation-directory').getByRole('button',{name:'First draft',exact:true}).click();
-  await page.getByText('Based on an earlier version',{exact:true}).waitFor();await page.getByRole('button',{name:'View source',exact:true}).click();
-  await page.locator('.discussion-inspection').getByText('Synthetic field observation',{exact:true}).waitFor();assert.equal(providerCalls,3);
+  await page.getByRole('button',{name:'View source',exact:true}).click();
+  await page.locator('.discussion-inspection').getByText('Revised field observation',{exact:true}).waitFor();assert.equal(providerCalls,3);
   if(process.env.TORMIE_CARD_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_CARD_SCREENSHOTS,'discussion-'+name+'.png')});
-  await page.getByRole('button',{name:'Discuss latest'}).click();await page.getByRole('button',{name:'Start new discussion'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();await composerReady();assert.equal(await message.inputValue(),'');
+  assert.equal(await page.getByRole('button',{name:'Discuss latest'}).count(),0);
+  assert.equal((await readContext()).context.anchor.version,2);
   await notes();
   const requested=new Promise(resolve=>started=resolve);holdResponse=new Promise(resolve=>releaseHeld=resolve);failNext=true;await capture.fill('Recover failed feedback');await page.locator('#askAfterSave').check();await page.locator('#saveCapture').click();
   await requested;
@@ -297,6 +298,118 @@ test('CID-only selection keeps its custom Agent when using updated settings',asy
  assert.equal(f.writes[0].body.agent_id,agent.id);assert.equal(f.writes[0].body.card_context.space_version,2);
 });
 
+
+test('earlier provisional draft is offered on a revised note without replacing the new draft or sending',async t=>{
+ const f=await reviewWorkspace(t);
+ await f.discuss();await f.msg.fill('First draft from version one');await f.attach();await f.back();
+ await f.request('/records/'+f.a.id,'PATCH',{text:'Synthetic revised anchor',expected_version:1});
+ await f.page.reload();await f.page.locator('[data-card-menu]').first().waitFor();
+ await f.discuss();
+ const notice=f.page.locator('[data-draft-recovery]');
+ await notice.getByText('An unsent draft from version 1 is kept on this device.',{exact:true}).waitFor();
+ assert.equal(await f.msg.inputValue(),'');
+ await f.msg.fill('Second draft from version two');
+ await f.page.locator('.conversation-attachments summary').click();
+ await f.page.locator('.conversation-media input[type=file]').first().setInputFiles({name:'review-v2.bin',mimeType:'application/octet-stream',buffer:Buffer.from([7,8,9])});
+ await f.page.locator('.conversation-media').getByText('review-v2.bin',{exact:true}).waitFor();
+ assert.equal(await f.page.locator('.conversation-media').getByText('review-original.bin',{exact:true}).count(),0);
+ assert.equal(f.writes.length,0);
+ await notice.getByRole('button',{name:'Open version 1 draft',exact:true}).click();
+ await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='First draft from version one');
+ await f.page.locator('.conversation-media').getByText('review-original.bin',{exact:true}).waitFor();
+ assert.equal(await f.page.locator('.conversation-media').getByText('review-v2.bin',{exact:true}).count(),0);
+ await f.page.getByRole('button',{name:'Preview review-original.bin'}).click();
+ const download=f.page.waitForEvent('download');
+ await f.page.getByRole('button',{name:'Download original',exact:true}).click();
+ assert.deepEqual(await readFile(await (await download).path()),Buffer.from([13,55,255,0]));
+ await f.page.keyboard.press('Escape');
+ await f.page.getByRole('dialog',{name:'Preview review-original.bin'}).waitFor({state:'hidden'});
+ assert.equal(f.writes.length,0);
+ assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='card'").get().n,0);
+ assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM runs').get().n,0);
+ await f.back();await f.discuss();
+ assert.equal(await f.msg.inputValue(),'Second draft from version two');
+ await f.page.locator('.conversation-media').getByText('review-v2.bin',{exact:true}).waitFor();
+ await f.page.locator('[data-draft-recovery]').getByRole('button',{name:'Open version 1 draft',exact:true}).click();
+ await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='First draft from version one');
+ assert.equal(f.writes.length,0);
+ await f.page.getByRole('button',{name:'Send',exact:true}).click();
+ await f.page.locator('[data-account-messages]').getByText('First draft from version one',{exact:true}).waitFor();
+ assert.equal(f.writes.length,1);
+ assert.equal(f.writes[0].body.conversation_id,undefined);
+ assert.equal(f.writes[0].body.card_context.version,1);
+ assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM runs').get().n,0);
+ const conversation=f.app.store.db.prepare("SELECT conversation_id FROM conversation_contexts WHERE user_id=? AND kind='card' AND record_id=?").get(f.owner,f.a.id);
+ const {context}=await f.request('/conversations/'+conversation.conversation_id+'/context');
+ assert.deepEqual(context.anchor,{record_id:f.a.id,version:1,coordinate:'original_text'});
+});
+
+test('attachment-only provisional draft is recoverable from a later revision',async t=>{
+ const f=await reviewWorkspace(t);
+ await f.discuss();
+ await f.page.locator('.conversation-attachments summary').click();
+ await f.page.locator('.conversation-media input[type=file]').first().setInputFiles({name:'review-attachment-only.bin',mimeType:'application/octet-stream',buffer:Buffer.from([21,22,23])});
+ await f.page.locator('.conversation-media').getByText('review-attachment-only.bin',{exact:true}).waitFor();
+ assert.equal(await f.msg.inputValue(),'');
+ await f.back();
+ await f.request('/records/'+f.a.id,'PATCH',{text:'Synthetic revised attachment note',expected_version:1});
+ await f.page.reload();await f.page.locator('[data-card-menu]').first().waitFor();await f.discuss();
+ const notice=f.page.locator('[data-draft-recovery]');
+ await notice.getByRole('button',{name:'Open version 1 draft',exact:true}).waitFor();
+ assert.equal(await f.msg.inputValue(),'');
+ await notice.getByRole('button',{name:'Open version 1 draft',exact:true}).click();
+ await f.page.locator('.conversation-media').getByText('review-attachment-only.bin',{exact:true}).waitFor();
+ assert.equal(await f.msg.inputValue(),'');
+ await f.back();await f.discuss();assert.equal(await f.page.locator('.conversation-media').getByText('review-attachment-only.bin',{exact:true}).count(),0);
+ assert.equal(f.writes.length,0);
+});
+
+test('provisional draft recovery isolates configuration, Agent, account and workspace scope',async t=>{
+ const f=await reviewWorkspace(t);
+ await f.discuss();await f.msg.fill('Old configuration draft');await f.back();
+ f.saveSettings('Changed synthetic instructions');
+ await f.request('/records/'+f.a.id,'PATCH',{text:'Synthetic revised after settings',expected_version:1});
+ await f.page.reload();await f.page.locator('[data-card-menu]').first().waitFor();await f.discuss();
+ assert.equal(await f.page.locator('[data-draft-recovery]').count(),0);
+ assert.equal(await f.msg.inputValue(),'');
+ await f.back();
+ await f.request('/records/'+f.b.id,'PATCH',{text:'Synthetic isolated note revision',expected_version:1});
+ const lookup=await f.request('/conversations/card-context?record_id='+f.b.id+'&version=2&coordinate=original_text&agent_id=tormie');
+ const scope=await f.page.evaluate(async({configuration,recordID})=>{
+   const ref={record_id:recordID,version:1,coordinate:'original_text'};
+   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([ref,false,configuration])));
+   return 'card:'+Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
+ },{configuration:lookup.latest_configuration_key,recordID:f.b.id});
+ const otherAccount='22222222-2222-4222-8222-222222222222';
+ await f.page.evaluate(async({owner,scope,otherAccount})=>{
+   const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+   const origin=location.origin;
+   const write=async(identity,key,value)=>{
+     const store=new WorkspaceDrafts({getIdentity:()=>identity});
+     try{await store.save(key,value);}finally{await store.close();}
+   };
+   await write({origin,userId:owner,generation:1},'account-conversation:cedar:'+scope,{text:'Other Agent draft',references:[],reply:null});
+   await write({origin,userId:otherAccount,generation:1},'account-conversation:tormie:'+scope,{text:'Other account draft',references:[],reply:null});
+   await write({origin,userId:owner,generation:1,workspaceKey:'other-workspace'},'account-conversation-media:tormie:'+scope,{version:1,attachments:[{name:'other-workspace.bin',mime:'application/octet-stream'}]});
+ },{owner:f.owner,scope,otherAccount});
+ await f.page.reload();await f.page.locator('[data-card-menu="'+f.b.id+'"]').click();
+ await f.page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
+ await f.msg.waitFor();await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
+ assert.equal(await f.page.locator('[data-draft-recovery]').count(),0);
+ assert.equal(await f.msg.inputValue(),'');
+ await f.back();
+ await f.page.evaluate(async({owner,scope})=>{
+   const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+   const store=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:owner,generation:1})});
+   try{await store.save('account-conversation:tormie:'+scope,{text:'Same scope draft',references:[],reply:null});}finally{await store.close();}
+ },{owner:f.owner,scope});
+ await f.page.locator('[data-card-menu="'+f.b.id+'"]').click();await f.page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
+ await f.msg.waitFor();await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
+ assert.equal(await f.page.locator('[data-draft-recovery]').getByRole('button',{name:'Open version 1 draft',exact:true}).count(),1);
+ assert.equal(await f.msg.inputValue(),'');
+ assert.equal(f.writes.length,0);
+});
+
 test('older shared service keeps explicit daily reference independent of unsupported Discuss',async t=>{
  const f=await reviewWorkspace(t,{legacy:true});
  await f.openMenu();await f.page.getByRole('menuitem',{name:'Discuss',exact:true}).click();await f.page.getByText('Card discussions require an updated service.').waitFor();
@@ -304,6 +417,31 @@ test('older shared service keeps explicit daily reference independent of unsuppo
  await f.page.locator('.conversation-reference').getByText(f.a.text,{exact:true}).waitFor();assert.equal(f.writes.length,0);
  await f.msg.fill('Explicit legacy message');await f.page.getByRole('button',{name:'Send',exact:true}).click();await f.page.locator('[data-account-messages]').getByText('Explicit legacy message',{exact:true}).waitFor();
  assert.equal(f.writes[0].body.conversation_id,f.app.store.primaryConversation(f.owner).id);assert.equal(f.writes[0].body.sources[0].version,1);
+});
+
+test('legacy unlabeled audio keeps one derived layer across search and discussion without rewriting history',async t=>{
+ const f=await reviewWorkspace(t),{app,owner,page,store}=f,storeRef=app.store;
+ const legacy=storeRef.createRecord(owner,{text:'去 北 京 看 展 览。',kind:'audio',meta:{source:'ios',text_layer:null,transcript:{derived:true,text:'去 北 京 看 展 览。'}}},'legacy-null');
+ const malformed=storeRef.createRecord(owner,{text:'Synthetic malformed caption.',kind:'audio',meta:{source:'ios',text_layer:'derived_transcript\u0000suffix',transcript:{derived:true,text:'Synthetic attached words.'}}},'malformed-layer');
+ const before=JSON.stringify(storeRef.getRecord(owner,legacy.id));
+ await page.reload();
+ await page.locator('[data-record="'+legacy.id+'"]').waitFor();
+ const discuss=async id=>{await page.locator('[data-card-menu="'+id+'"]').click();await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();await f.msg.waitFor();await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));};
+ await discuss(legacy.id);
+ await f.msg.fill('Synthetic legacy layer question');await page.getByRole('button',{name:'Send',exact:true}).click();
+ await page.locator('[data-account-messages]').getByText('Synthetic legacy layer question',{exact:true}).waitFor();
+ const legacySourced=JSON.parse(app.store.db.prepare('SELECT sources FROM messages WHERE user_id=? AND text=?').get(owner,'Synthetic legacy layer question').sources);
+ assert.equal(legacySourced[0].coordinate,'derived_transcript');
+ assert.equal(legacySourced[0].quote,'去 北 京 看 展 览。');
+ assert.equal(JSON.stringify(storeRef.getRecord(owner,legacy.id)),before);
+ await f.page.getByRole('button',{name:'Back to note'}).click();
+ await page.locator('[data-card-menu="'+malformed.id+'"]').waitFor();
+ await discuss(malformed.id);
+ await f.msg.fill('Synthetic malformed layer question');await page.getByRole('button',{name:'Send',exact:true}).click();
+ await page.locator('[data-account-messages]').getByText('Synthetic malformed layer question',{exact:true}).waitFor();
+ const malformedSourced=JSON.parse(app.store.db.prepare('SELECT sources FROM messages WHERE user_id=? AND text=?').get(owner,'Synthetic malformed layer question').sources);
+ assert.equal(malformedSourced[0].coordinate,'original_text');
+ assert.equal(malformedSourced[0].quote,'Synthetic malformed caption.');
 });
 
 test('provisional card requires explicit Send after IME confirmation and a deleted anchor keeps readable history',async t=>{
@@ -339,7 +477,10 @@ test('historical work opens its own settings-bound discussion and layer after th
  f.saveSettings('Updated configuration');
  const second=await f.request('/messages','POST',{text:'Current transcript discussion',card_context:{...card,space_version:1},request_ai:true});
  const written=await f.request('/messages','POST',{text:'Caption discussion',card_context:{...card,coordinate:'original_text'},request_ai:true});
- assert.equal(new Set([first.conversation.id,second.conversation.id,written.conversation.id]).size,3);
+ assert.notEqual(first.conversation.id,second.conversation.id);
+ assert.equal(second.conversation.id,written.conversation.id);
+ assert.equal(written.message.sources[0].coordinate,'original_text');
+ assert.equal(second.message.sources[0].coordinate,'derived_transcript');
  const {work}=await f.request('/record-work?record_ids='+note.id);
  assert.equal(work.find(r=>r.run_id===first.run.id).coordinate,'derived_transcript');
  assert.equal(work.find(r=>r.run_id===written.run.id).coordinate,'original_text');
@@ -444,7 +585,9 @@ test('desktop reply recovery keeps one saved message after a provider timeout an
  await viewport.getByRole('button',{name:'Send',exact:true}).click();
  const original=viewport.locator('[data-account-messages]').getByText('Synthetic message awaiting retry',{exact:true});
  await original.waitFor();
- const interrupted=viewport.getByText('Reply interrupted. Your message is saved.',{exact:true});
+ const timeout=viewport.locator('.chat-timeout > summary');
+ await timeout.click();
+ const interrupted=viewport.getByText(/^The reply timed out( after \d+ attempts)?\. Your message is saved\.$/);
  await interrupted.waitFor();
  const failedAttempts=attempts;
  assert.ok(failedAttempts>=1);
@@ -499,20 +642,182 @@ test('the desktop note menu attaches a draft to the primary conversation without
  assert.deepEqual(f.writes[0].body.sources.map(source=>[source.record_id,source.version]),[[f.a.id,1],[f.b.id,1]]);
 });
 
-test('pinning the latest note from the version chooser resumes the prior card discussion',async t=>{
+test('opening an edited note resumes its discussion without a chooser or a write',async t=>{
  const f=await reviewWorkspace(t);
  const first=await f.request('/messages','POST',{text:'Original discussion',card_context:{record_id:f.a.id,version:1},request_ai:false});
  await f.request('/records/'+f.a.id,'PATCH',{text:'New synthetic version',expected_version:1});
  await f.page.reload();
  await f.page.locator('[data-card-menu="'+f.a.id+'"]').click();
  await f.page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
- await f.page.getByText('The existing discussion is anchored to version 1. You opened version 2.').waitFor();
- assert.equal(f.writes.length,0);
- await f.page.getByRole('button',{name:'Pin version 2 in existing discussion'}).click();
  await f.page.locator('[data-account-messages]').getByText('Original discussion',{exact:true}).waitFor();
  const {context}=await f.request('/conversations/'+first.conversation.id+'/context');
- assert.equal(context.anchor.version,1);
- assert.deepEqual(context.sources.map(source=>source.version),[2]);
+ assert.equal(context.anchor.version,2);
+ assert.deepEqual(context.sources,[]);
  assert.equal(f.writes.length,0);
  assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='card'").get().n,1);
+});
+
+test('one voice card keeps its first reply after two corrections and uses the latest transcript on follow-up',async t=>{
+ const calls=[];
+ const provider=async(_url,{body})=>{
+  calls.push(JSON.parse(body));
+  const content=calls.length===1
+   ? JSON.stringify({decision:'send',text:'Synthetic original voice response.',sources:[1]})
+   : 'Synthetic response after corrections.';
+  return Response.json({choices:[{message:{content},finish_reason:'stop'}]});
+ };
+ const f=await reviewWorkspace(t,{desktop:true,provider});
+ const {page,app,owner}=f;
+ app.onboarding.save(owner,{expected_version:app.onboarding.get(owner).version,
+  proactive:{enabled:true,timezone:'UTC',start:'',end:'',cards:false}},randomUUID());
+ const id=randomUUID();
+ app.store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(id,owner,require('node:crypto').createHash('sha256').update(id).digest('hex'),
+  'synthetic.wav','audio/wav',64,'/synthetic/voice.wav',new Date().toISOString());
+ const {record}=await f.request('/records','POST',{kind:'audio',text:'Synthetic voice one',assets:[id],task_capture:'new',
+  meta:{source:'web',text_layer:'derived_transcript',transcript:{original_asset_id:id,provider:'doubao',derived:true}}});
+ app.tasks.tick();
+ await page.reload();
+ const card=page.locator('[data-record="'+record.id+'"]');
+ await require('./helpers/ui.cjs').showAgentReplies(page);
+ const preview=card.locator('[data-desktop-work]');
+ await preview.waitFor();
+ const first=app.agents.contexts.lookupCard(owner,'tormie',{record_id:record.id,version:1}).conversation;
+ for(const version of [1,2])
+  await f.request('/records/'+record.id,'PATCH',{expected_version:version,text:'Synthetic corrected voice '+(version+1)});
+ app.tasks.tick();
+ await page.reload();
+ await preview.waitFor();
+ assert.equal(await preview.count(),1);
+ assert.match(await preview.getAttribute('aria-label'),/Based on version 1/);
+ await preview.click();
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ await pane.getByText('Synthetic original voice response.',{exact:true}).waitFor();
+ assert.equal(calls.length,1);
+ assert.equal(f.writes.length,0);
+ await pane.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic follow-up question');
+ await pane.getByRole('button',{name:'Send',exact:true}).click();
+ await pane.getByText('Synthetic response after corrections.',{exact:true}).waitFor();
+ assert.equal(calls.length,2);
+ assert.match(JSON.stringify(calls[1].messages),/Synthetic corrected voice 3/);
+ assert.match(JSON.stringify(calls[1].messages),/Synthetic original voice response/);
+ assert.equal(f.writes[0].body.conversation_id,first.id);
+ assert.equal(app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE record_id=? AND kind='card'").get(record.id).n,1);
+});
+
+test('discussion input stays available while recorded activity is loading',async t=>{
+ const f=await reviewWorkspace(t);
+ const earlier=await f.request('/messages','POST',{text:'Earlier synthetic activity',card_context:{record_id:f.a.id,version:1},request_ai:true});
+ const preview=await f.request('/record-work?record_ids='+f.a.id);
+ assert.ok(preview.work.some(row=>row.run_id===earlier.run.id));
+ let releaseWork,requestedWork;
+ const waiting=new Promise(resolve=>releaseWork=resolve),requested=new Promise(resolve=>requestedWork=resolve);
+ t.after(()=>releaseWork());
+ let calls=0;
+ await f.page.route('**/api/v1/record-work**',async route=>{
+  if((new URL(route.request().url()).searchParams.get('record_ids')||'')!==f.a.id)return route.continue();
+  calls++;
+  requestedWork();
+  await waiting;
+  await route.continue();
+ });
+ await f.openMenu();
+ await f.page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
+ await f.msg.waitFor();
+ await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
+ await requested;
+ assert.equal(calls,1);
+ const send=f.page.getByRole('button',{name:'Send',exact:true});
+ assert.equal(await f.page.locator('.discussion-toolbar').getByRole('button',{name:/Discussion reply/}).count(),0);
+ await f.msg.fill('Reply while activity loads');
+ await send.click();
+ await f.page.locator('[data-account-messages]').getByText('Reply while activity loads',{exact:true}).waitFor();
+ assert.equal(f.writes.length,1);
+ assert.equal(await f.page.locator('.discussion-toolbar').getByRole('button',{name:/Discussion reply/}).count(),0);
+ releaseWork();
+ await f.page.locator('.discussion-toolbar').getByRole('button',{name:/Discussion reply/}).first().waitFor();
+ assert.equal(f.writes.length,1);
+ assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM messages WHERE text=?').get('Reply while activity loads').n,1);
+});
+
+test('failed recorded activity keeps the discussion composer usable and retries once',async t=>{
+ const f=await reviewWorkspace(t);
+ await f.request('/messages','POST',{text:'Earlier synthetic activity',card_context:{record_id:f.a.id,version:1},request_ai:true});
+ let workCalls=0;
+ await f.page.route('**/api/v1/record-work**',async route=>{
+  if((new URL(route.request().url()).searchParams.get('record_ids')||'')!==f.a.id)return route.continue();
+  workCalls++;
+  if(workCalls===1)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:{code:'unavailable',message:'Synthetic activity unavailable'}})});
+  return route.continue();
+ });
+ await f.openMenu();
+ await f.page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
+ await f.msg.waitFor();
+ await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
+ const retry=f.page.locator('.discussion-toolbar').getByRole('button',{name:'Try again',exact:true});
+ await retry.waitFor();
+ assert.match(await f.page.locator('.discussion-workspace > [role=status]').innerText(),/Synthetic activity unavailable/);
+ await f.msg.fill('Reply despite activity failure');
+ await f.page.getByRole('button',{name:'Send',exact:true}).click();
+ await f.page.locator('[data-account-messages]').getByText('Reply despite activity failure',{exact:true}).waitFor();
+ assert.equal(f.writes.length,1);
+ await retry.click();
+ await f.page.locator('.discussion-toolbar').getByRole('button',{name:/Discussion reply/}).first().waitFor();
+ assert.equal(workCalls,2);
+ assert.equal(await f.page.locator('.discussion-toolbar').getByRole('button',{name:'Try again',exact:true}).count(),0);
+ assert.doesNotMatch(await f.page.locator('.discussion-workspace > [role=status]').innerText(),/Synthetic activity unavailable/);
+ assert.equal(f.writes.length,1);
+});
+
+test('a late activity response for a previous note never appears in the next discussion',async t=>{
+ const f=await reviewWorkspace(t);
+ await f.request('/messages','POST',{text:'Earlier synthetic activity',card_context:{record_id:f.a.id,version:1},request_ai:true});
+ let releaseA,requestedA;
+ const held=new Promise(resolve=>releaseA=resolve),started=new Promise(resolve=>requestedA=resolve);
+ t.after(()=>releaseA());
+ await f.page.route('**/api/v1/record-work**',async route=>{
+  const ids=new URL(route.request().url()).searchParams.get('record_ids')||'';
+  if(ids===f.a.id){requestedA();await held;}
+  await route.continue();
+ });
+ await f.openMenu();
+ await f.page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
+ await f.msg.waitFor();
+ await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
+ await started;
+ await f.msg.fill('Draft on the first note');
+ await f.back();
+ await f.page.locator('[data-card-menu="'+f.b.id+'"]').click();
+ await f.page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
+ await f.msg.waitFor();
+ await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
+ await f.msg.fill('Draft on the second note');
+ const late=f.page.waitForResponse(response=>response.url().includes('/api/v1/record-work')&&response.url().includes(f.a.id));
+ releaseA();
+ await late;
+ await f.page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ assert.equal(await f.msg.inputValue(),'Draft on the second note');
+ assert.equal(await f.page.locator('.discussion-toolbar').getByRole('button',{name:/Discussion reply/}).count(),0);
+ assert.equal(await f.page.locator('.discussion-toolbar').getByRole('button',{name:'Try again',exact:true}).count(),0);
+ assert.equal(f.writes.length,0);
+});
+
+test('recovering an updated-settings draft keeps the reviewed configuration', async t => {
+ const f = await reviewWorkspace(t);
+ await f.request('/messages','POST',{text:'Start prior discussion',card_context:{record_id:f.a.id,version:1},request_ai:false});
+ f.saveSettings('Synthetic updated instructions');
+ const updated = async () => {
+   await f.discuss();
+   await f.page.getByRole('button',{name:'Use updated settings'}).click();
+   await f.page.getByRole('heading',{name:'Discuss note'}).waitFor();
+   await f.msg.waitFor();
+ };
+ await updated();
+ await f.msg.fill('Draft on updated settings');
+ await f.back();
+ await f.request('/records/'+f.a.id,'PATCH',{text:'Synthetic revised after draft',expected_version:1});
+ await f.page.reload();
+ await updated();
+ await f.page.locator('[data-draft-recovery] button').click();
+ await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Draft on updated settings');
+ assert.equal(f.writes.length,0);
 });

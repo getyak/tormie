@@ -22,6 +22,36 @@ public sealed class LocalStoreTests
     }
 
     [Fact]
+    public async Task Chat_pages_survive_restart_without_crossing_threads_accounts_or_the_sync_cursor()
+    {
+        using var directory = new TempDirectory();
+        var files = new WorkspaceFileSystem(Path.Combine(directory.Path, "workspaces"));
+        var owner = new WorkspaceKey("https://synthetic.invalid", "user-a");
+        var now = DateTimeOffset.UtcNow;
+        var thread = new Conversation("card", "Synthetic discussion", now);
+        var message = new ChatMessage("turn", thread.Id, "assistant", "Answer",
+            new[] { new MessageSource("note", 2, "Synthetic", "original_text") }, now, "complete");
+        await using (var store = new SqliteLocalStore(owner, files))
+        {
+            await store.SetSyncCursorAsync("14");
+            await store.WriteChatPageAsync("directory", new[] { thread });
+            await store.WriteChatPageAsync("messages:card", new[] { message });
+        }
+
+        await using var restored = new SqliteLocalStore(owner, files);
+        Assert.Equal(thread, Assert.Single(await restored.ReadChatPageAsync<Conversation>("directory")));
+        var row = Assert.Single(await restored.ReadChatPageAsync<ChatMessage>("messages:card"));
+        Assert.Equal(message.Id, row.Id);
+        Assert.Equal("note", Assert.Single(row.Sources).RecordId);
+        Assert.Empty(await restored.ReadChatPageAsync<ChatMessage>("messages:main"));
+        await using var other = new SqliteLocalStore(owner with { UserId = "user-b" }, files);
+        Assert.Empty(await other.ReadChatPageAsync<ChatMessage>("messages:card"));
+        await restored.WriteChatPageAsync("messages:card", Array.Empty<ChatMessage>());
+        Assert.Empty(await restored.ReadChatPageAsync<ChatMessage>("messages:card"));
+        Assert.Equal("14", await restored.GetSyncCursorAsync());
+    }
+
+    [Fact]
     public async Task Drafts_are_isolated_per_context()
     {
         var (store, directory) = Open();

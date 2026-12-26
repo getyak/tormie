@@ -11,22 +11,36 @@ export async function collaborationRoute(tools,request,response,{path,method,ses
     validateID(settings[1]);const input=await data(request);
     json(response,200,settings[2]==='claim'?tools.remoteSettings.claim(user,hash,settings[1]):tools.remoteSettings.complete(user,hash,settings[1],validateID(settings[3]),input));return true;
   }
-  const toolPath=path.match(/^\/agent-hosts\/([^/]+)\/chats\/([^/]+)\/tools\/(discover|call)$/);
+  const toolPath=path.match(/^\/agent-hosts\/([^/]+)\/chats\/([^/]+)\/tools\/(discover|check|call)$/);
   if(toolPath&&method==='POST'&&remoteChat?.tools){
     validateID(toolPath[1]);validateID(toolPath[2]);const input=await data(request);
-    const result=toolPath[3]==='discover'?remoteChat.tools.discover(user,hash,toolPath[1],toolPath[2],input):await remoteChat.tools.invoke(user,hash,toolPath[1],toolPath[2],input);
+    const operation=toolPath[3]==='call'?'invoke':toolPath[3];
+    const result=await remoteChat.tools[operation](user,hash,toolPath[1],toolPath[2],input);
     json(response,200,result);return true;
   }
   const chat=path.match(/^\/agent-hosts\/([^/]+)\/chats\/(claim|([^/]+)\/result)$/);
   if(chat&&method==='POST'&&remoteChat){
     validateID(chat[1]);const input=await data(request);
-    json(response,200,chat[2]==='claim'?remoteChat.claim(user,hash,chat[1]):{task:remoteChat.complete(user,hash,chat[1],validateID(chat[3]),input)});return true;
+    const {review_runtime,...result}=input;
+    json(response,200,chat[2]==='claim'?remoteChat.claim(user,hash,chat[1]):{task:remoteChat.complete(user,hash,chat[1],validateID(chat[3]),result,review_runtime)});return true;
   }
   const host=path.match(/^\/agent-hosts\/([^/]+)(?:\/(heartbeat|claim|tasks\/([^/]+)\/result))?$/);
   if(host){
     validateID(host[1]);
     if(!host[2]&&method==='DELETE'){json(response,200,tools.revokeHost(user,hash,host[1]));return true;}
-    if(method==='POST'&&host[2]==='heartbeat'){const result=tools.heartbeatHost(user,hash,host[1],await data(request));remoteChat?.reconcile();result.cancel_task_ids.push(...(remoteChat?.cancelIDs(user,host[1])||[]));json(response,200,result);return true;}
+    if(method==='POST'&&host[2]==='heartbeat'){
+      const body=await data(request);
+      const leases=body?.chat_leases;
+      if(leases!==undefined)delete body.chat_leases;
+      const result=tools.heartbeatHost(user,hash,host[1],body);
+      if(remoteChat?.renew){
+        remoteChat.renew(user,host[1],leases);
+        result.renewable_chats=true;
+      }
+      remoteChat?.reconcile();
+      result.cancel_task_ids.push(...(remoteChat?.cancelIDs(user,host[1])||[]));
+      json(response,200,result);return true;
+    }
     if(method==='POST'&&host[2]==='claim'){await data(request);json(response,200,tools.claimTask(user,hash,host[1]));return true;}
     if(method==='POST'&&host[3]){validateID(host[3]);json(response,200,{task:tools.completeTask(user,hash,host[1],host[3],await data(request))});return true;}
   }

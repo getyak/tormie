@@ -34,6 +34,30 @@ enum WatchPhoneConnectionState: Equatable, Sendable {
     case .needsAttention: "Your originals are kept. Try the connection again."
     }
   }
+  func localizedTitle(language: InterfaceLanguage) -> String {
+    switch self {
+    case .unsupported: language.text(.iosWatchUnavailable)
+    case .checking: language.text(.iosWatchChecking)
+    case .unpaired: language.text(.iosWatchUnpaired)
+    case .notInstalled: language.text(.iosWatchNotInstalled)
+    case .signedOut: language.text(.iosWatchSignIn)
+    case .ready: language.text(.iosWatchReady)
+    case .offline: language.text(.iosWatchWaiting)
+    case .needsAttention: language.text(.iosWatchAttention)
+    }
+  }
+  func localizedGuidance(language: InterfaceLanguage) -> String {
+    switch self {
+    case .unsupported: language.text(.iosWatchUnsupportedGuidance)
+    case .checking: language.text(.iosWatchCheckingGuidance)
+    case .unpaired: language.text(.iosWatchUnpairedGuidance)
+    case .notInstalled: language.text(.iosWatchNotInstalledGuidance)
+    case .signedOut: language.text(.iosWatchSignedOutGuidance)
+    case .ready: language.text(.iosWatchReadyGuidance)
+    case .offline: language.text(.iosWatchOfflineGuidance)
+    case .needsAttention: language.text(.iosWatchAttentionGuidance)
+    }
+  }
 }
 
 struct WatchPhoneOriginal: Codable, Identifiable, Equatable, Sendable {
@@ -188,6 +212,38 @@ struct WatchPhoneStore: Sendable {
   /// original's immutable liveText intention. Original intake remains separate.
   func allowsText(for capture: WatchCaptureManifest, context: SystemCaptureContext) throws -> Bool {
     try current(context).allowsLiveText(for: capture)
+  }
+  func erase(_ account: SystemCaptureAccount) throws {
+    try Self.originalLock.withLock {
+      let fm = FileManager.default
+      guard fm.fileExists(atPath: root.path) else { return }
+      var failed = false
+      do {
+        var value = try approvals()
+        if value.active?.account == account { value.active = nil }
+        value.known.removeAll { $0.account == account }
+        try write(value, to: approvalsURL)
+      } catch { failed = true }
+      for url in try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+        guard let id = UUID(uuidString: url.lastPathComponent) else { continue }
+        do {
+          if try original(id).capture.binding.account == account { try fm.removeItem(at: url) }
+        } catch { failed = true }
+      }
+      let actions = root.appendingPathComponent("actions")
+      if fm.fileExists(atPath: actions.path) {
+        for url in try fm.contentsOfDirectory(at: actions, includingPropertiesForKeys: nil)
+          where url.pathExtension == "json" {
+          do {
+            if try read(WatchReminderAction.self, at: url).pointer.accountKey == account.key {
+              try fm.removeItem(at: url)
+            }
+          } catch { failed = true }
+        }
+      }
+      // Unknown or corrupt obligations cannot safely be attributed to an owner.
+      if failed { throw WatchCaptureError.damaged }
+    }
   }
   func deactivate() throws {
     var value = try approvals(); value.active = nil; try write(value, to: approvalsURL)

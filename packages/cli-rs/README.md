@@ -12,6 +12,8 @@ tormie schema read
 
 Use `tormie help FAMILY` to discover commands. Ordinary note reads and source-grounded search/read, Memory, Library and attachment operations use their existing service contracts. Conversations, sync, token administration, drafts for connection/tool reviews, flomo import and private export run in Rust as well. See [the full CLI guide](../cli/README.md).
 
+Append `--help` at any depth, for example `tormie auth --help` or `tormie agent workspace files --help`. A missing subcommand, typo or invalid argument prints the matching help on stderr and exits with code 2. Suggested corrections never run automatically. With `--json` or redirected stderr, the same help is available as `error.help` in a single JSON diagnostic.
+
 ## Authorization
 
 On macOS, sign in through Tormie Web and store the result in Keychain.
@@ -26,6 +28,18 @@ tormie auth logout
 Choose read or write when creating the grant. Copy the terminal's one-time code into **Developer access**, then confirm the signed-in account and permissions. The default is read-only. A write grant can also update and delete notes, so approve it only on the intended terminal. Use `--expected-email` to require a particular Web account. `--no-open` prints the instructions without opening a browser. For a self-hosted service, specify `--base-url` and, if needed, `--web-url`.
 
 The command can resume the same pending approval after an interruption. Use status to check access and expiry, and logout to cancel or revoke this CLI's grant. To renew an active grant or change its scope, log out first and approve a fresh one. An active saved credential nearing expiry produces a JSON notice on stderr. The withdrawal of a grant does not sign the browser out. New device sign-in requires a Tormie service that advertises `cli_device_login`.
+
+### Chat on macOS
+
+Browser approval grants note access. Chat needs permission to read and send messages and run the Agent. Sign in to the same workspace in the Mac app, then run
+
+```sh
+tormie auth connect --access chat
+tormie auth status --access chat
+tormie chat
+```
+
+This separate grant also reads notes and Space. Review it in **Settings → Developer access**, or revoke it with `tormie auth disconnect --access chat`. An explicit `TORMIE_TOKEN` takes precedence over saved grants.
 
 ### Explicit credentials for automation
 
@@ -61,3 +75,7 @@ tormie notes import --format jsonl --input ./notes.jsonl \
 Import accepts `--input-stdin` in place of `--input`. Preview validates input structure, original text and capture metadata and reports the original line numbers. On apply the service also checks existing asset ownership, derived tags and idempotency. Maximum batch size is 1,000 nonblank records or 16 MiB of input. The client uses one HTTP session for the batch and writes in order. On the first service failure, it exits nonzero with completed receipts, the failed line and pending lines. Replay the same unchanged file with the same key after an unconfirmed result. Replaying successful lines returns their original receipts.
 
 Run the crate checks with `cargo test --locked --manifest-path packages/cli-rs/Cargo.toml`. The integration tests use an isolated fixture service and synthetic content.
+
+### Library Pages
+
+Run `tormie library pages --help` to manage private HTML and block pages. See [Library Pages](../../docs/library-pages.md) for scopes, stable write keys, file imports and optimistic edits. The default read-only Notes session cannot read or write Pages.
