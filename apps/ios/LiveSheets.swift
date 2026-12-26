@@ -1723,6 +1723,7 @@ struct LiveRecordEditor: View {
   @State private var owner: WorkspaceIdentity?
   @State private var editorSession: UUID
   @State private var base: ServiceRecord
+  @State private var captionAssetID: String?
   @State private var latest: ServiceRecord?
   @State private var comparing = false
   @State private var review: NoteEditComparison?
@@ -1760,7 +1761,9 @@ struct LiveRecordEditor: View {
     _draft = State(initialValue: editable.text)
     _base = State(initialValue: editable)
   }
-  private var changed: Bool { !draft.utf8.elementsEqual(base.text.utf8) || !removedPhotos.isEmpty || !addedMedia.isEmpty }
+  private var changed: Bool {
+    captionAssetID != nil || !draft.utf8.elementsEqual(base.text.utf8) || !removedPhotos.isEmpty || !addedMedia.isEmpty
+  }
   private var isCurrent: Bool { owner != nil && store.identity == owner && store.writingSessionID == editorSession }
   private var attachments: [ServiceAsset] { (base.assets ?? []).filter { !removedPhotos.contains($0.id) } }
   private var slot: RecordEditDraft.Slot? {
@@ -1859,6 +1862,7 @@ struct LiveRecordEditor: View {
         let current = store.recordForEditing(record)
         base = saved.base
         draft = saved.text
+        captionAssetID = saved.captionAssetID
         removedPhotos = saved.removedImages
         addedMedia = saved.additions
         requestID = saved.operation
@@ -1877,7 +1881,7 @@ struct LiveRecordEditor: View {
     guard ready, !closing, !saving, isCurrent, let slot else { return }
     requestID = UUID()
     let value = changed ? RecordEditDraft(slot: slot, base: base, text: draft, removedImages: removedPhotos,
-      additions: addedMedia, operation: requestID) : nil
+      additions: addedMedia, operation: requestID, captionAssetID: captionAssetID) : nil
     guard let write = store.checkpointEditorDraft(value, in: slot, editor: editorID, sessionID: editorSession,
       retiring: retiring, immediate: immediate) else { return }
     let ticket = requestID
@@ -2021,8 +2025,8 @@ struct LiveRecordEditor: View {
         Label(language.text(.iosEditRecovered), systemImage: "clock.arrow.circlepath")
           .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("record-edit-recovered")
-      } else if base.version == 0, base.hasOriginalAudio, !conflict, failure == nil,
-        store.pending.contains(where: { $0.recordID == base.id && $0.canWriteAudioCaption }) {
+      } else if !conflict, failure == nil, captionAssetID != nil || (base.version == 0 && base.hasOriginalAudio &&
+        store.pending.contains(where: { $0.recordID == base.id && $0.canWriteAudioCaption })) {
         Text(language.text(.iosVoiceCaptionSeparate))
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("record-caption-explanation")
@@ -2214,11 +2218,23 @@ struct LiveRecordEditor: View {
           .accessibilityIdentifier("record-review-confirm")
       } else {
         reviewButton(.iosUseDraftNextVersion) {
+          let writesCaption = captionAssetID != nil || (base.kind == "audio" && !base.bodyIsDerivedTranscript &&
+            !draft.utf8.elementsEqual(base.text.utf8))
+          if writesCaption && latest.bodyIsDerivedTranscript {
+            guard let source = latest.captionSource(from: base, existing: captionAssetID) else {
+              failure = language.text(.iosCaptionRecordingChanged)
+              comparing = false
+              return
+            }
+            captionAssetID = source
+          } else {
+            captionAssetID = nil
+          }
           let selected = (base.assets ?? []).filter { removedPhotos.contains($0.id) }
           removedPhotos = Set((latest.assets ?? []).filter { photo in
             photo.isImage && selected.contains { $0.id == photo.id || (base.version == 0 && $0.representsSameUpload(as: photo)) }
           }.map(\.id))
-          draft = RecordEditDraft.reviewedBody(draft, from: base, on: latest)
+          if !writesCaption { draft = RecordEditDraft.reviewedBody(draft, from: base, on: latest) }
           base = latest; failure = nil; comparing = false
           checkpoint(immediate: true)
         }.accessibilityIdentifier("record-review-use-draft")
@@ -2309,7 +2325,8 @@ struct LiveRecordEditor: View {
               saving = true; failure = nil
               Task {
                 if await store.edit(record: base, text: final, removingImages: removedPhotos,
-                  addingMedia: addedMedia, requestID: operation, sessionID: editorSession) { closeEditor(afterSave: true) }
+                  addingMedia: addedMedia, requestID: operation, sessionID: editorSession,
+                  captionAssetID: captionAssetID) { closeEditor(afterSave: true) }
                 else { failure = store.error ?? language.text(.iosVersionSaveFailed) }
                 saving = false
               }

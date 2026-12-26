@@ -1573,6 +1573,67 @@ import XCTest
     snapshot("pending-recording-restored-and-synced")
   }
 
+  func testRecordingDraftSurvivesSpeechArrivingWhileWriting() async throws {
+    let (id, baseline) = try await saveFreshOfflineVoice()
+    defer {
+      control("shared-voice-gate", ["hold": false])
+      control("capture-gate", ["offline": false])
+    }
+    let menu = app.buttons["record-more-" + id].firstMatch
+    XCTAssertTrue(menu.waitForExistence(timeout: 8))
+    menu.tap()
+    let add = app.buttons["Add a caption"].firstMatch
+    XCTAssertTrue(add.waitForExistence(timeout: 4))
+    add.tap()
+    let editor = app.textViews["record-edit-draft"].firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    let caption = "Synthetic mist above the harbor"
+    editor.tap(); editor.typeText(caption)
+    control("shared-voice-gate", ["hold": false])
+    control("capture-gate", ["offline": false])
+    let authBytes = try Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))
+    let auth = try XCTUnwrap(JSONSerialization.jsonObject(with: authBytes) as? [String: Any])
+    let token = try XCTUnwrap(auth["access_token"] as? String)
+    let origin = try XCTUnwrap(config["origin"] as? String)
+    var request = URLRequest(url: try XCTUnwrap(URL(string: origin + "/api/v1/records/" + id)))
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    var arrived = false
+    for _ in 0..<100 {
+      let (bytes, response) = try await URLSession.shared.data(for: request)
+      if (response as? HTTPURLResponse)?.statusCode == 200,
+        let value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+        let note = value["record"] as? [String: Any], note["version"] as? Int == 2,
+        note["text"] as? String == "SYNTHETIC shared recognized words." { arrived = true; break }
+      try await Task.sleep(for: .milliseconds(300))
+    }
+    XCTAssertTrue(arrived, "The shared transcript must be committed before the writer saves")
+    XCTAssertEqual(editor.value as? String, caption)
+    XCUIDevice.shared.press(.home)
+    app.terminate()
+    launch(requireFirstFixture: false, offlineRecorder: true)
+    let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    let speech = saved.staticTexts["SYNTHETIC shared recognized words."].firstMatch
+    XCTAssertTrue(speech.waitForExistence(timeout: 25))
+    menu.tap()
+    let edit = app.buttons["record-focus-edit"]
+    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    edit.tap()
+    let retain = app.buttons["record-review-use-draft"]
+    XCTAssertTrue(retain.waitForExistence(timeout: 8))
+    snapshot("caption-after-recognition-compare")
+    retain.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 6))
+    XCTAssertEqual(editor.value as? String, caption)
+    app.buttons["record-edit-save"].tap()
+    XCTAssertTrue(saved.staticTexts[caption].waitForExistence(timeout: 15))
+    XCTAssertTrue(speech.waitForExistence(timeout: 8))
+    try await assertSyncedVoiceBytes(recordID: id, fixtureName: "SYNTHETIC-offline-original-445.m4a",
+      expectTranscription: true, authoredCaption: caption)
+    let status = try await sharedVoiceStatus()
+    XCTAssertEqual(status["provider"] as? Int, baseline + 1)
+    snapshot("caption-after-recognition-saved")
+  }
+
   func testPendingRecordingKeepsTwoOfflineCaptionsThroughTranscription() async throws {
     let (id, baseline) = try await saveFreshOfflineVoice()
     defer {

@@ -951,6 +951,66 @@ extension WorkspaceDisk {
       try await checkConflictAction(scenario)
     }
 
+    @MainActor func captionRace(_ path: String) async throws {
+      let name = "caption-handoff-" + path
+      let cache = WorkspaceCache(root: root.appendingPathComponent(name))
+      let phone = makeStore(name, disk: WorkspaceDisk(cache: cache))
+      let seeded: RecordResponse = try await peer.request("qa-voice-arrives")
+      let before = seeded.record
+      let latest = try await peer.record(before.id).record
+      let source = latest.transcriptSourceIDs.first!
+      let writing = path == "same" ? latest.text : "Synthetic caption at dusk"
+      var local = before
+      local.version = 0
+      phone.syncing = true
+      phone.state?.records = [latest]
+      phone.config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
+        capabilities: .init(ai: true, voice: true, sync: true, voiceCaptionEdits: true))
+      phone.aiAfterCapture = true
+      if path == "conflict" {
+        phone.state?.records = [before]
+        check(await phone.edit(record: before, text: writing), "M-05 queue the caption just before ASR wins the race")
+        await Task.yield()
+        phone.syncing = false
+        await phone.flush()
+        guard let pending = phone.pending.first?.localRecord else { check(false, "M-05 expect comparison"); return }
+        phone.syncing = true
+        check(phone.pendingTextEditNeedsComparison(pending), "M-05 a late PATCH must compare both versions")
+        check(await phone.rebasePendingText(pending, after: latest, text: writing, sessionID: phone.writingSessionID),
+          "M-05 reviewing the late transcript preserves its original source")
+      } else if path == "restored" {
+        let slot = RecordEditDraft.Slot(owner: owner, recordID: before.id, field: .body)
+        let draft = RecordEditDraft(slot: slot, base: latest, text: writing, operation: UUID(),
+          captionAssetID: latest.captionSource(from: local))
+        let reopened = try JSONDecoder().decode(RecordEditDraft.self, from: JSONEncoder().encode(draft))
+        check(reopened.validates(slot) && reopened.captionAssetID == source, "M-05 relaunch keeps the caption intent")
+        var changed = latest
+        changed.assets?[0].id = UUID().uuidString.lowercased()
+        check(changed.captionSource(from: local) == nil, "M-05 a replacement recording cannot inherit the caption")
+        check(await phone.edit(record: reopened.base, text: reopened.text, requestID: reopened.operation,
+          captionAssetID: reopened.captionAssetID), "M-05 commit a recovered comparison without changing the transcript")
+      } else {
+        check(await phone.edit(record: local, text: writing), "M-05 finish typing after the shared job completed")
+      }
+      let queued = phone.pending.first
+      check(queued?.textRevisions?.last?.captionAssetID == source && queued?.localRecord.text == writing &&
+        queued?.localRecord.editableTranscript == latest.text, "M-05 both layers remain visible before delivery")
+      phone.pause()
+      let reopened = makeStore(name, disk: WorkspaceDisk(cache: cache))
+      reopened.state = try cache.load(identity: owner)
+      reopened.config = phone.config
+      await reopened.flush()
+      let result = try await peer.record(before.id).record
+      check(reopened.pending.isEmpty && result.version == 3 && result.text == writing &&
+        result.editableTranscript == latest.text && result.meta?.transcript?.edited != true &&
+        result.transcriptSourceIDs == [source], "M-05 one caption receipt preserves recognized words and source")
+      check(reopened.state?.recordFeedbackQueue?[before.id] == nil &&
+        reopened.state?.pendingVoiceFeedback?.contains(where: { $0.recordID == before.id }) != true,
+        "G-04 the edited version cannot produce a creation-only reply")
+      reopened.pause()
+    }
+    for path in ["open", "same", "restored", "conflict"] { try await captionRace(path) }
+
     @MainActor func checkConflictReopen(_ reopen: Bool) async throws {
       let name = reopen ? "media-before-first-transcript" : "media-before-caption"
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))
@@ -1470,6 +1530,9 @@ extension WorkspaceDisk {
       let source = root.appendingPathComponent(name + ".m4a")
       let bytes = Data(repeating: 19, count: 4096)
       try bytes.write(to: source)
+      phone.aiAfterCapture = true
+      phone.config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
+        capabilities: .init(ai: true, voice: true, sync: true), voice: .init(provider: "doubao", recordTranscript: true))
       phone.syncing = true
       check(await phone.queueMediaCapture(source, owner: owner, mime: "audio/mp4", id: id,
         createdAt: "2026-12-26T11:22:00Z", timezone: "UTC", transcribe: wantsSpeech, duration: 445),
@@ -1494,7 +1557,7 @@ extension WorkspaceDisk {
       let resumed = makeStore(name, disk: WorkspaceDisk(cache: cache), files: files)
       resumed.state = try cache.load(identity: owner)
       resumed.config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
-        capabilities: .init(ai: false, voice: true, sync: true), voice: .init(provider: "doubao", recordTranscript: true))
+        capabilities: .init(ai: true, voice: true, sync: true), voice: .init(provider: "doubao", recordTranscript: true))
       if writingDuringSync {
         let slot = RecordEditDraft.Slot(owner: owner, recordID: original.id, field: .body)
         _ = try await resumed.openEditorDraft(in: slot, editor: UUID(), sessionID: resumed.writingSessionID)
@@ -1517,6 +1580,11 @@ extension WorkspaceDisk {
       }
       check(resumed.pending.isEmpty && saved.text == final && saved.version == (writingDuringSync ? 2 : 3),
         "M-05 both handwriting and original receipt survive the handoff")
+      if !writingDuringSync {
+        let replies = try await control("status")["feedback_record_ids"] as! [String]
+        check(!replies.contains(original.id) && resumed.state?.recordFeedbackQueue?[original.id] == nil,
+          "G-04 edited captions do not schedule creation-only replies, even with automatic replies on")
+      }
       check(saved.assets?.count == 1 && saved.assets?.first?.sha256 == media.sha256 &&
         saved.meta?.textLayer == "original_text" && !saved.bodyIsDerivedTranscript,
         "M-05 the caption is independent from the original audio")

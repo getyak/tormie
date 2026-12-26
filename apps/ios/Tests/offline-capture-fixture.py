@@ -228,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not config_release.wait(10):
                     return self.reply(503, {})
             return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {
-                'ai': False, 'voice': False, 'sync': True, 'note_attachment_edits': True,
+                'ai': False, 'voice': False, 'sync': True, 'note_attachment_edits': True, 'voice_caption_edits': True,
                 'shared_library': library_enabled.is_set()}})
         if route == '/api/v1/library/settings':
             with lock:
@@ -301,9 +301,17 @@ class Handler(BaseHTTPRequestHandler):
                 if 'text' in value and 'transcript_text' in value:
                     return self.reply(400, {'error': {'code': 'invalid_edit'}})
                 edited = dict(current, text=value.get('text', current['text']), assets=assets, version=current['version'] + 1)
+                if 'audio_caption' in value:
+                    caption = value['audio_caption']
+                    if ('text' in value or 'transcript_text' in value or
+                            current['meta']['text_layer'] != 'derived_transcript' or
+                            current['meta']['transcript'].get('original_asset_id') != caption['asset_id']):
+                        return self.reply(409, {'error': {'code': 'version_conflict'}})
+                    edited['text'] = caption['text']
+                    edited['meta'] = dict(current['meta'], text_layer='original_text')
                 if edited['text'] == 'Synthetic change before Undo':
                     edited['updated_at'] = '2026-11-18T00:00:01.000Z'
-                if current['kind'] == 'audio' and current.get('meta', {}).get('transcript'):
+                if 'audio_caption' not in value and current['kind'] == 'audio' and current.get('meta', {}).get('transcript'):
                     if 'transcript_text' in value or (
                             current['meta']['text_layer'] == 'derived_transcript' and edited['text'] != current['text']):
                         words = value.get('transcript_text', edited['text'])

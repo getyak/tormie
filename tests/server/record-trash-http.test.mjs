@@ -106,6 +106,39 @@ test('A-07 system shares and quick-editor file receipts are save-only even on ol
   }
 });
 
+test('M-05 a caption after recognition preserves the original transcript even when both read the same', async t => {
+  const { store, user, send } = await fixture(t);
+  const audio = store.createAsset(user.id, { filename:'synthetic.wav', mimeType:'audio/wav', bytes:Buffer.from('Synthetic audio') });
+  const words = 'Synthetic recognized words';
+  const transcript = { provider:'doubao', original_asset_id:audio.id, derived:true, text:words, edited:false };
+  const save = receipt => store.createRecord(user.id, { text:words, kind:'audio', assets:[audio],
+    meta:{source:'ios',text_layer:'derived_transcript',transcript} },receipt);
+  for (const [index,text] of [words,'Handwritten at the pier'].entries()) {
+    const record = save('record-' + index);
+    const path = '/records/' + record.id;
+    const patch = (receipt,body,auth) => send(path,{method:'PATCH',body,receipt,auth});
+    const edit = {audio_caption:{asset_id:audio.id,text},expected_version:1,expected_updated_at:record.updated_at};
+    const write = store.issueSession(user.id,{kind:'api',scopes:['records:write']}).token;
+    assert.equal((await patch('no-read',edit,write)).status,403);
+    assert.equal((await patch('mixed',{...edit, text:'Attempt to change transcript'})).status,400);
+    assert.equal((await patch('wrong-source',{...edit,audio_caption:{asset_id:record.id,text}})).status,409);
+    const response = await patch('caption',edit);
+    assert.equal(response.status,200);
+    const saved = (await response.json()).record;
+    assert.equal(saved.version,2);
+    assert.equal(saved.text,text);
+    assert.equal(saved.meta.text_layer,'original_text');
+    assert.deepEqual(saved.meta.transcript,transcript);
+    assert.equal((await (await patch('caption',edit)).json()).record.version,2);
+    assert.equal((await patch('late',edit)).status,409);
+    const next = await patch('correction',{expected_version:2,transcript_text:'Corrected speech'});
+    const corrected = (await next.json()).record;
+    assert.equal(corrected.text,text);
+    assert.equal(corrected.meta.transcript.text,'Corrected speech');
+    assert.equal(corrected.meta.transcript.edited,true);
+  }
+});
+
 test('C-06 a queued PATCH cannot overwrite an unobserved Undo at the same version', async t => {
   const { store, user, send, setTime } = await fixture(t);
   const original = store.createRecord(user.id, { text: 'Synthetic original' }, 'create');

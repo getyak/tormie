@@ -3795,10 +3795,14 @@ private struct SavedVoiceTextKey: Hashable {
           if state?.savedNoteAudio == nil { state?.savedNoteAudio = [:] }
           state?.savedNoteAudio?[savedRecord.id] = location
         }
+        // A later edit is never a new capture event. It must not schedule
+        // another reply or leave a permanently rejected note.created request.
+        let newNoteFeedback = capture.requestsCaptureFeedback && savedRecord.version == 1 &&
+          capture.textRevisions?.isEmpty != false
         if sharedVoiceAdmission {
           guard let selectedAssetID = capture.asset?.id else { throw WorkspaceError.invalidResponse }
           enqueueVoiceAdmission(savedRecord, assetID: selectedAssetID, id: capture.localMedia!.id)
-          if capture.requestsCaptureFeedback {
+          if newNoteFeedback {
             if state?.pendingVoiceFeedback == nil { state?.pendingVoiceFeedback = [] }
             if state?.pendingVoiceFeedback?.contains(where: { $0.id == capture.id }) != true {
               state?.pendingVoiceFeedback?.append(.init(id: capture.id, recordID: savedRecord.id,
@@ -3806,7 +3810,7 @@ private struct SavedVoiceTextKey: Hashable {
             }
           }
         }
-        let feedbackRequested = !sharedVoiceAdmission && capture.requestsCaptureFeedback &&
+        let feedbackRequested = !sharedVoiceAdmission && newNoteFeedback &&
           (capture.kind != "audio" || !savedRecord.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         let tracksReply = feedbackRequested && config?.capabilities.recordActivity == true
         if tracksReply { enqueueRecordFeedback(savedRecord, id: capture.id, captureEvent: true) }
@@ -3973,12 +3977,13 @@ private struct SavedVoiceTextKey: Hashable {
     try await persist()
   }
   private enum AttachmentDeliveryError: LocalizedError {
-    case unavailable, incomplete, differentTranscript
+    case unavailable, incomplete, differentTranscript, captionUnavailable
     var errorDescription: String? {
       switch self {
       case .unavailable: "This server cannot add attachments yet. Your edit is saved here."
       case .incomplete: "The server did not confirm all attachments. Your edit is saved here."
       case .differentTranscript: "The recordings for this transcript changed. Compare the note before syncing this correction."
+      case .captionUnavailable: "This server cannot save captions separately yet. Your edit is saved here."
       }
     }
   }
@@ -4099,9 +4104,22 @@ private struct SavedVoiceTextKey: Hashable {
             applied += 1
             continue
           }
+          if let source = revision.captionAssetID {
+            guard latest.derivedCaptionSource == source, revision.transcriptText == nil else {
+              throw AttachmentDeliveryError.differentTranscript
+            }
+            if config == nil { await discoverConfiguration() }
+            guard generation == stamp, !Task.isCancelled, !committingCaptures.contains(id) else { return nil }
+            guard config?.capabilities.voiceCaptionEdits == true else { throw AttachmentDeliveryError.captionUnavailable }
+          }
           let result = try await client.replayCaptureRevision(revision, of: latest, removingImages: removed).record
           let expected = revision.comparedVersion ?? latest.version
           guard result.id == latest.id, result.version == expected + 1 else { throw WorkspaceError.invalidResponse }
+          if let source = revision.captionAssetID {
+            guard result.text.utf8.elementsEqual(revision.text.utf8), !result.bodyIsDerivedTranscript,
+              result.editableTranscript?.utf8.elementsEqual(latest.text.utf8) == true,
+              result.transcriptSourceIDs == [source] else { throw AttachmentDeliveryError.differentTranscript }
+          }
           // Older servers can acknowledge a text PATCH while ignoring unknown
           // attachment fields. Keep the only local bytes until every ID matches.
           guard revision.confirmsAttachments(result, from: latest, uploadedIDs: removed)
@@ -4175,6 +4193,12 @@ private struct SavedVoiceTextKey: Hashable {
     var remaining = compared.assets ?? []
     var rebased: [QueuedCaptureRevision] = []
     var caption = compared.text
+    // A capture can acquire its first transcript while an older caption
+    // PATCH is waiting for a receipt. Only the first authored body change
+    // needs to separate speech. Following changes edit that caption.
+    let priorBasis = revisions.first?.comparisonSource ?? capture.acknowledgedOriginal ?? capture.localRecord
+    var needsSeparation = compared.bodyIsDerivedTranscript && priorBasis.kind == "audio" &&
+      (!priorBasis.bodyIsDerivedTranscript || revisions.first?.captionAssetID != nil)
     let preceding = revisions.startIndex > 0 ? capture.textRevisions?[revisions.startIndex - 1].text : nil
     var previousLocalText = capture.comparisonBaseText ?? preceding ?? capture.acknowledgedOriginal?.text ?? capture.text
     // Remove only local previews explicitly deselected in the editor.
@@ -4247,7 +4271,15 @@ private struct SavedVoiceTextKey: Hashable {
       guard OriginalText.canSaveEdit(caption, hasSavedAttachment: !remaining.isEmpty) else {
         throw WorkspaceError.server("Add text before saving a version without attachments.")
       }
-      rebased.append(QueuedCaptureRevision(id: UUID(), text: caption, comparedVersion: version,
+      var captionSource: String?
+      if needsSeparation && !mediaOnly {
+        guard let source = compared.captionSource(from: priorBasis, existing: revisions.first?.captionAssetID) else {
+          throw AttachmentDeliveryError.differentTranscript
+        }
+        captionSource = source
+        needsSeparation = false
+      }
+      rebased.append(QueuedCaptureRevision(id: UUID(), text: caption, captionAssetID: captionSource, comparedVersion: version,
         removedImageIDs: revision.removedImageIDs, comparedRemovedImageIDs: local.isEmpty ? removed : nil,
         comparedRemainingAssets: remaining, appendedMedia: revision.appendedMedia))
     }
@@ -4890,6 +4922,12 @@ private struct SavedVoiceTextKey: Hashable {
     guard generation == stamp, state?.identity == owner, config?.capabilities.voiceJobs == true else { return }
     for request in state?.pendingVoiceFeedback ?? [] {
       guard request.needsReview != true, let jobID = request.jobID, generation == stamp, state?.identity == owner else { continue }
+      if request.expectedVersion != 1 {
+        // Restored requests for an already edited capture require a fresh
+        // decision. They can never satisfy the creation-only contract.
+        await retainFeedbackForReview(request, owner: owner, generation: stamp)
+        continue
+      }
       let retirement = voiceFeedbackRetirements[request.recordID]
       guard state?.pendingVoiceFeedback?.contains(request) == true else { continue }
       do {
@@ -5630,7 +5668,10 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private func editPendingRecord(_ record: ServiceRecord, text: String, removingImages: Set<String>, compared: ServiceRecord? = nil,
     acknowledged: ServiceRecord? = nil, requestID: UUID = UUID(), transcriptText: String? = nil,
-    addingMedia: [ChatMediaDraft] = [], omittingAdditions: Set<String> = []) async -> Bool {
+    addingMedia: [ChatMediaDraft] = [], omittingAdditions: Set<String> = [], captionAssetID: String? = nil) async -> Bool {
+    if let captionAssetID {
+      guard record.derivedCaptionSource == captionAssetID, transcriptText == nil else { return false }
+    }
     let assets = record.assets ?? []
     let retained = assets.filter { !removingImages.contains($0.id) && !omittingAdditions.contains($0.id) }
     guard removingImages.isSubset(of: Set(assets.filter(\.isImage).map(\.id))),
@@ -5647,7 +5688,7 @@ private struct SavedVoiceTextKey: Hashable {
       original = pending[index]
       if let prior = original.textRevisions?.first(where: { $0.id == requestID }) {
         let sameTranscript = prior.transcriptText.map { Data($0.utf8) } == transcriptText.map { Data($0.utf8) }
-        return sameTranscript && prior.text.utf8.elementsEqual(text.utf8)
+        return sameTranscript && prior.captionAssetID == captionAssetID && prior.text.utf8.elementsEqual(text.utf8)
           && Set(prior.removedImageIDs ?? []) == removingImages
           && (prior.appendedMedia ?? []).map(\.previewAsset) == addingMedia.map(\.previewAsset)
           && addingMedia.allSatisfy { $0.owner == owner }
@@ -5710,8 +5751,9 @@ private struct SavedVoiceTextKey: Hashable {
       revisions.append(QueuedCaptureRevision(id: requestID, text: local.text, transcriptText: words,
         transcriptAssetID: local.meta?.transcript?.originalAssetID,
         transcriptAssetIDs: local.meta?.transcript?.originalAssetIDs))
-    } else if compared == nil, !local.text.utf8.elementsEqual(text.utf8) || !removed.isEmpty || !addingMedia.isEmpty {
-      revisions.append(QueuedCaptureRevision(id: requestID, text: text, removedImageIDs: removed.isEmpty ? nil : removed,
+    } else if compared == nil, captionAssetID != nil || !local.text.utf8.elementsEqual(text.utf8) || !removed.isEmpty || !addingMedia.isEmpty {
+      revisions.append(QueuedCaptureRevision(id: requestID, text: text, captionAssetID: captionAssetID,
+        removedImageIDs: removed.isEmpty ? nil : removed,
         appendedMedia: addingMedia.isEmpty ? nil : addingMedia))
     }
     let stamp = generation
@@ -5822,7 +5864,8 @@ private struct SavedVoiceTextKey: Hashable {
   /// A connectivity failure keeps a text-only edit on this device as a pending
   /// local revision, so later offline edits can stack instead of being refused.
   func edit(record: ServiceRecord, text: String, removingImages: Set<String> = [],
-    addingMedia: [ChatMediaDraft] = [], requestID: UUID = UUID(), sessionID: UUID? = nil) async -> Bool {
+    addingMedia: [ChatMediaDraft] = [], requestID: UUID = UUID(), sessionID: UUID? = nil,
+    captionAssetID: String? = nil) async -> Bool {
     let assets = record.assets ?? []
     let removed = assets.filter { $0.isImage && removingImages.contains($0.id) }.map(\.id)
     guard sessionID == nil || sessionID == generation,
@@ -5831,10 +5874,18 @@ private struct SavedVoiceTextKey: Hashable {
     if record.version == 0 {
       if pending.contains(where: { $0.recordID == record.id }) {
         return await editPendingRecord(record, text: text, removingImages: removingImages, requestID: requestID,
-          addingMedia: addingMedia)
+          addingMedia: addingMedia, captionAssetID: captionAssetID)
       }
       // Delivery can finish while the local editor is open. An unchanged
       // acknowledgement supplies its version without discarding the draft.
+      if record.text.isEmpty, !text.isEmpty, removingImages.isEmpty, assets.count == 1,
+        let synced = records.first(where: { $0.id == record.id }), synced.version == 2,
+        synced.meta?.transcript?.edited != true, synced.assets?.count == 1,
+        let captured = RecordTimestamp.date(record.capturedAt), RecordTimestamp.date(synced.capturedAt) == captured,
+        let source = synced.captionSource(from: record) {
+        return await editPendingRecord(synced, text: text, removingImages: [], acknowledged: synced,
+          requestID: requestID, addingMedia: addingMedia, captionAssetID: source)
+      }
       guard let synced = records.first(where: { $0.id == record.id }),
         synced.text.utf8.elementsEqual(record.text.utf8),
         let captured = RecordTimestamp.date(record.capturedAt),
@@ -5852,7 +5903,7 @@ private struct SavedVoiceTextKey: Hashable {
     // Every saved note, including videos and files, uses one durable
     // operation for the first PATCH and every retry.
     return await editPendingRecord(record, text: text, removingImages: removingImages,
-      acknowledged: record, requestID: requestID, addingMedia: addingMedia)
+      acknowledged: record, requestID: requestID, addingMedia: addingMedia, captionAssetID: captionAssetID)
   }
   func editTranscript(record: ServiceRecord, text: String, sessionID: UUID? = nil, requestID: UUID = UUID()) async -> Bool {
     guard sessionID == nil || sessionID == generation,
@@ -5914,7 +5965,8 @@ private struct SavedVoiceTextKey: Hashable {
           try await persist()
         } catch let error as ServiceRequestError where (400..<500).contains(error.status) && error.status != 401 && error.status != 429 {
           guard generation == stamp, state?.identity == owner, state?.recordFeedbackQueue?[request.recordID]?.id == request.id else { return }
-          if error.code == "feedback_source_changed" {
+          if error.code == "feedback_source_changed" ||
+            (request.isCaptureFeedback && error.code == "version_conflict") {
             state?.recordFeedbackQueue?[request.recordID] = nil
             try? await persist()
             continue

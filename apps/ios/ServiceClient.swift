@@ -75,6 +75,7 @@ struct ServiceConfig: Decodable, Sendable {
     var recordTags: Bool? = nil
     var notePlaces: Bool? = nil
     var noteAttachmentEdits: Bool? = nil
+    var voiceCaptionEdits: Bool? = nil
     var voiceJobs: Bool? = nil
     var voiceWaveforms: Bool? = nil
     var sharedLibrary: Bool? = nil
@@ -299,6 +300,24 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
   }
   var bodyIsDerivedTranscript: Bool {
     meta?.bodyIsDerived(kind: kind, text: text) == true
+  }
+  var derivedCaptionSource: String? {
+    guard kind == "audio", bodyIsDerivedTranscript, recordingIDs.count == 1,
+      let asset = recordingIDs.first, transcriptSourceIDs == [asset],
+      assets?.contains(where: { $0.id == asset && $0.mimeType?.hasPrefix("audio/") == true }) == true else { return nil }
+    return asset
+  }
+  func captionSource(from earlier: ServiceRecord, existing: String? = nil) -> String? {
+    guard earlier.id == id, earlier.kind == "audio", earlier.recordingIDs.count == 1,
+      let source = derivedCaptionSource, let audio = assets?.first(where: { $0.id == source }),
+      let original = earlier.assets?.first(where: { $0.id == earlier.recordingIDs.first }),
+      !earlier.bodyIsDerivedTranscript || existing == original.id else { return nil }
+    if original.id == source { return source }
+    // Only the local preview changes identity when the server acknowledges
+    // it. Never substitute a second uploaded recording with equal bytes.
+    guard earlier.version == 0, original.sizeBytes != nil, original.sizeBytes == audio.sizeBytes,
+      original.representsSameUpload(as: audio) else { return nil }
+    return source
   }
   var reference: SourceReference { SourceReference(recordID: id, version: version, quote: text) }
   var noteEditSource: SourceReference? {
@@ -1443,9 +1462,11 @@ struct ServiceClient: Sendable {
       basis.version = revision.comparedVersion ?? record.version
       return try await editTranscript(basis, text: words, idempotency: revision.id, observedUpdate: stamp)
     }
-    var input: [String: Any] = [
-      "text": revision.text, "expected_version": revision.comparedVersion ?? record.version,
-    ]
+    var input: [String: Any] = ["expected_version": revision.comparedVersion ?? record.version]
+    if let asset = revision.captionAssetID {
+      guard source.derivedCaptionSource == asset else { throw WorkspaceError.invalidResponse }
+      input["audio_caption"] = ["text":revision.text, "asset_id":asset]
+    } else { input["text"] = revision.text }
     if let stamp { input["expected_updated_at"] = stamp }
     let images = revision.removedImages(from: record, uploadedIDs: removingImages)
     if !images.isEmpty { input["remove_image_asset_ids"] = images }

@@ -290,6 +290,9 @@ struct RecordEditDraft: Codable, Sendable {
   var removedImages: Set<String> = []
   var additions: [ChatMediaDraft] = []
   let operation: UUID
+  // A draft which started on a recording without speech may have been
+  // compared with a version whose visible body is now the transcript.
+  var captionAssetID: String? = nil
   // All debounced snapshots of one unsaved edit share a local identity.
   // The service idempotency key still identifies the exact submitted body.
   var checkpointID: UUID? = nil
@@ -308,6 +311,9 @@ struct RecordEditDraft: Codable, Sendable {
       Set(additions.map(\.id)).count == additions.count,
       additions.allSatisfy({ $0.owner == target.owner && $0.asset == nil }),
       removedImages.isSubset(of: Set((base.assets ?? []).filter(\.isImage).map(\.id))) else { return false }
+    if let captionAssetID {
+      return slot.field == .body && base.derivedCaptionSource == captionAssetID
+    }
     return slot.field == .body || (removedImages.isEmpty && additions.isEmpty && base.editableTranscript != nil)
   }
 
@@ -327,6 +333,7 @@ struct RecordEditDraft: Codable, Sendable {
 struct QueuedCaptureRevision: Codable, Equatable, Sendable {
   let id: UUID
   let text: String
+  var captionAssetID: String? = nil
   // nil is a body edit. An empty string is an intentional correction that
   // clears only the attached transcript. Never serialize both text layers.
   var transcriptText: String? = nil

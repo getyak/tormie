@@ -73,11 +73,17 @@ extension QueuedCapture {
       metadata.textLayer = "original_text"
       metadata.transcript = TranscriptProvenance(provider: speech.provider, derived: true,
         originalAssetID: asset?.id, text: speech.text, edited: false)
+    } else if hasPendingVoicePlayer, let transcriptProvider {
+      metadata.textLayer = "derived_transcript"
+      metadata.transcript = TranscriptProvenance(provider: transcriptProvider, derived: true,
+        originalAssetID: asset?.id, text: body, edited: transcriptProvider.hasSuffix("-edited"))
     }
     if let original = basis, original.meta?.transcript?.derived == true {
       // Decide which layer was spoken before applying edits. A handwritten
       // caption can be identical to the transcript and still be independent.
-      let derived = original.bodyIsDerivedTranscript
+      let addingCaption = active.contains { $0.captionAssetID != nil }
+      let derived = original.bodyIsDerivedTranscript && !addingCaption
+      if addingCaption { metadata.transcript?.text = original.text }
       metadata.textLayer = derived ? "derived_transcript" : "original_text"
       if let correction = active.last(where: { $0.transcriptText != nil })?.transcriptText {
         metadata.transcript?.text = correction

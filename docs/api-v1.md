@@ -317,6 +317,16 @@ Startup rejects stored provider-email/account mismatches with `identity_email_mi
 
 ## Records and assets
 
+If `voice_caption_edits` is available, a writer who started before
+transcription finished can add a caption to an audio record whose current
+body is speech. Send `PATCH /records/:id` with `expected_version`, the
+observed `expected_updated_at`, and `audio_caption` containing `asset_id`
+and `text`. Both record read and write access are required. The exact
+single source must still match. The response keeps the spoken words and
+their provenance in `meta.transcript`, with the caption in the original
+text layer. An outdated basis returns a conflict. Do not fall back to
+editing transcript text on servers without this capability.
+
 On `POST /records` and `POST /library/captures`, clients saving imports or
 recovery copies set `meta.capture_mode` to `save_only`. The original is stored
 without triggering automatic task capture, proactive replies, panel sorting

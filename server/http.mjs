@@ -386,7 +386,7 @@ function assembleApplication({
       voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled, live_lead_frames: voiceBridge.enabled ? LIVE_LEAD_FRAMES : 0 },
       // Older status clients retain the first 64 capability flags. Append new flags.
       capabilities: {
-        shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true,
+        shared_library: true, image_previews: true, note_attachment_edits: true, note_image_removal: true, voice_caption_edits: true,
         desktop_application: true, unified_capabilities: true, portable_skills: true, workspace_setup: true,
         setup_suggestions: setupSuggestions.supported, note_stats: true, conversation_contexts: true,
         conversation_context_management: true, focused_card_discussions: true, shared_card_discussions: true,
@@ -1203,7 +1203,7 @@ function assembleApplication({
         scope(session, 'records:write'); const input = await data(request);
         agentSource(id);
         if (['restore_text_from_version', 'apply_note_edit_message_id'].some(field => Object.hasOwn(input, field))) fail(400, 'invalid_edit', 'Use the dedicated version update endpoint.');
-        if (['transcript_text', 'voice_correction_asset_id', 'append_transcripts', 'append_asset_ids', 'remove_image_asset_ids', 'metadata_tags', 'capture_place'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
+        if (['audio_caption', 'transcript_text', 'voice_correction_asset_id', 'append_transcripts', 'append_asset_ids', 'remove_image_asset_ids', 'metadata_tags', 'capture_place'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
         if (Object.hasOwn(input, 'append_asset_ids')) checkAssetReferences([{ assets: input.append_asset_ids }]);
         const requireUnrestored = request.headers['x-tormie-require-unrestored'] === '1';
         return json(response, 200, { record: store.updateRecord(user, id, input, key(request), { requireUnrestored }) });

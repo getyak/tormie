@@ -734,6 +734,22 @@ export class Store {
     const isRestoration = Object.hasOwn(input, 'restore_text_from_version');
     const appliesNoteEdit = Object.hasOwn(input, 'apply_note_edit_message_id');
     const bodyDerived = !isRestoration && !appliesNoteEdit && hasDerivedBody(record);
+    const addingCaption = Object.hasOwn(input, 'audio_caption');
+    if (addingCaption) {
+      const { asset_id: source, text } = input.audio_caption ?? {};
+      const allowed = ['audio_caption','expected_version','expected_updated_at','remove_image_asset_ids','append_asset_ids'];
+      if (!uuid(source) || typeof text !== 'string' || Object.keys(input).some(field => !allowed.includes(field))) {
+        fail(400, 'invalid_edit', 'Save a caption separately from a transcript correction.');
+      }
+      const speech = record.meta.transcript;
+      const recordings = record.assets.filter(asset => /^(audio|video)\//.test(asset.mime_type));
+      if (!bodyDerived || record.kind !== 'audio' || !speech?.derived || speech.original_asset_id !== source ||
+          speech.original_asset_ids != null || recordings.length !== 1 || recordings[0].id !== source ||
+          !recordings[0].mime_type.startsWith('audio/') || (speech.text != null && speech.text !== record.text)) {
+        fail(409, 'version_conflict', 'Check the current recording and transcript before adding a caption.');
+      }
+      input = { ...input, text };
+    }
     let textRestoration, noteEdit;
     if (isRestoration) {
       const version = input.restore_text_from_version;
@@ -825,7 +841,12 @@ export class Store {
       && !assets.some(asset => (typeof asset === 'string' ? asset : asset.id) === meta.viewing_copy.source_asset_id)) {
       delete meta.viewing_copy;
     }
-    if (Object.hasOwn(input, 'transcript_text')) {
+    if (addingCaption) {
+      // The old body was speech. Move those exact words into its existing
+      // provenance, including timing and any corrections, before replacing it.
+      meta.text_layer = 'original_text';
+      meta.transcript = { ...record.meta.transcript, text:record.text };
+    } else if (Object.hasOwn(input, 'transcript_text')) {
       if (Object.hasOwn(input, 'text')) fail(400, 'invalid_edit', 'Edit either the original words or the transcript at a time.');
       if (typeof input.transcript_text !== 'string' || Buffer.byteLength(input.transcript_text) > 1024 * 1024) fail(413, 'transcript_too_large', 'Transcript text must be at most 1 MiB.');
       if (!record.meta.transcript?.derived || (!bodyDerived && typeof record.meta.transcript.text !== 'string')) fail(409, 'transcript_missing', 'Create a transcript before correcting it.');

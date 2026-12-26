@@ -4518,6 +4518,7 @@ export default {
   "ios.voiceOneUnclear": ["One recording had no clear speech. Originals saved.", "有一段录音未听清人声，已保留全部原音。", "有一段錄音未聽清人聲，已保留全部原音。", "聞き取れない録音がありました。元の録音はすべて保存済みです。"],
   "ios.voiceAddCaption": ["Add a caption", "添加说明", "加入說明", "説明を追加"],
   "ios.voiceCaptionSeparate": ["Your caption stays separate from any transcript.", "说明会单独保存，转录不会覆盖它。", "說明會分開儲存，轉錄不會覆蓋它。", "説明は文字起こしとは別に保存されます。"],
+  "ios.captionRecordingChanged": ["The recording changed. Your caption is still in this draft.", "录音已更换，说明仍保留在草稿中。", "錄音已更換，說明仍保留在草稿中。", "録音が変更されました。説明は下書きに残っています。"],
   "ios.voiceReviewAccess": ["Review transcription access", "查看转写权限", "查看轉寫權限", "文字起こしの権限を確認"],
   "ios.voicePermissionOff": ["Recording synced · Transcription is off", "录音已同步 · 转写已关闭", "錄音已同步 · 轉寫已關閉", "録音を同期済み · 文字起こしはオフです"],
   "ios.voiceRequestWaiting": ["Recording synced · Waiting to transcribe", "录音已同步 · 等待转写", "錄音已同步 · 等待轉寫", "録音を同期済み · 文字起こし待ち"],
