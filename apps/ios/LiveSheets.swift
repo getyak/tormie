@@ -177,8 +177,17 @@ struct NoteWritingEntry: View {
   var body: some View {
     Group {
       if ready {
-        LiveCaptureSheet(store: store, startWithAttachment: entry == .files,
-          startWithPhotos: entry == .photos, focusOnOpen: false)
+        LiveCaptureSheet(store: store, startWithAttachment: entry == .files && !store.hasActiveWritingRecording,
+          startWithPhotos: entry == .photos && !store.hasActiveWritingRecording, focusOnOpen: false)
+      } else if store.hasActiveWritingRecording {
+        NavigationStack {
+          VStack(spacing: 16) {
+            Text(language.text(.iosWritingAudioPending)).multilineTextAlignment(.center)
+            Button(language.text(.iosWritingReturnAudio)) { ready = true }
+              .buttonStyle(.borderedProminent).tint(liveGreen)
+          }.padding(24)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(language.text(.notesClose)) { dismiss() } } }
+        }
       } else if choosing || failed {
         NavigationStack {
           VStack(alignment: .leading, spacing: 18) {
@@ -205,6 +214,7 @@ struct NoteWritingEntry: View {
     .task {
       guard session == nil else { return }
       session = store.writingSessionID
+      if store.hasActiveWritingRecording { choosing = true; return }
       if case .resume = entry { await open(continuing: false) }
       else if store.hasWritingDraft { choosing = true }
       else { await open(continuing: false) }
@@ -318,11 +328,17 @@ struct LiveCaptureSheet: View {
               defer { saving = false }
               guard writingIsCurrent else { return }
               let saved: Bool
-              if let capture = stagedAttachment {
+              let attachment = stagedAttachment
+              if let capture = attachment {
                 saved = await store.resendCapture(capture, text: store.recordDraft, context: store.recordContext, clearsWritingDraft: true)
               } else { saved = await store.saveRecord() }
               guard writingIsCurrent else { return }
-              if saved { dismiss() } else {
+              if saved {
+                if let capture = attachment, capture.recordedWhileWriting == true {
+                  store.reviewedRecordingID = capture.recordID
+                }
+                dismiss()
+              } else {
                 localError = store.error
               }
             }
@@ -415,12 +431,6 @@ struct LiveCaptureSheet: View {
       defer { preparingVoice = false }
       guard await store.saveWritingDraft() else { if writingIsCurrent { localError = store.error }; return }
       guard writingIsCurrent, store.writingRecordingTarget == target, canOpenVoice else { return }
-      if voicePending {
-        let recorder = SystemRecordingCoordinator.shared
-        voicePresentation = .init(requestedID: recorder.state.id ?? recorder.result?.id,
-          startsRecording: false, destination: .writing)
-        return
-      }
       let delivery = SystemRecordingDelivery(writingTarget: target) { [weak store] draft, url, duration, speech, transcribe in
         guard let store, target.owner.origin == draft.account.origin, target.owner.userID == draft.account.userID else { return false }
         let recording = WritingRecording(target: target, id: draft.id,
@@ -428,7 +438,10 @@ struct LiveCaptureSheet: View {
           duration: duration, transcript: speech, transcribe: transcribe)
         return await store.stageWritingRecording(url, recording: recording)
       }
-      voicePresentation = .init(startsRecording: true, destination: .writing, delivery: delivery)
+      let recorder = SystemRecordingCoordinator.shared
+      let resumeID = voicePending ? recorder.state.id ?? recorder.result?.id : nil
+      voicePresentation = .init(requestedID: resumeID, startsRecording: !voicePending,
+        destination: .writing, delivery: delivery)
     }
   }
 

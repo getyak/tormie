@@ -135,13 +135,14 @@ struct RecordMetadata: Codable, Equatable, Sendable {
   var textSha256: String?
   var transcript: TranscriptProvenance?
   var textLayer: String?
+  var transcriptPlacement: String? = nil
   var transcriptionFailed: Bool? = nil
   var audioDurationSeconds: Double? = nil
   var noteEdit: NoteEditProvenance? = nil
   var textRestoration: RestoredWords? = nil
   var transcriptRestoration: RestoredWords? = nil
   enum CodingKeys: String, CodingKey {
-    case textRestoration, transcriptRestoration
+    case textRestoration, transcriptRestoration, transcriptPlacement
     case source, sourceHash, schemaVersion, textSha256, transcript, textLayer, systemCapture, transcriptionFailed, audioDurationSeconds, captureContext, noteEdit
     case sourceID = "sourceId"
     case timezone
@@ -177,6 +178,7 @@ extension RecordMetadata {
       textSha256: try values.decodeIfPresent(String.self, forKey: .textSha256),
       transcript: try values.decodeIfPresent(TranscriptProvenance.self, forKey: .transcript),
       textLayer: try values.decodeIfPresent(String.self, forKey: .textLayer),
+      transcriptPlacement: try? values.decodeIfPresent(String.self, forKey: .transcriptPlacement),
       transcriptionFailed: try values.decodeIfPresent(Bool.self, forKey: .transcriptionFailed),
       audioDurationSeconds: try values.decodeIfPresent(Double.self, forKey: .audioDurationSeconds),
       noteEdit: try? values.decodeIfPresent(NoteEditProvenance.self, forKey: .noteEdit),
@@ -1401,6 +1403,7 @@ struct ServiceClient: Sendable {
         ? "original_text" : "derived_transcript",
     ]
     if capture.savesWithoutProcessing { metadata["capture_mode"] = "save_only" }
+    if capture.recordedWhileWriting == true { metadata["transcript_placement"] = "attachment" }
     if let context = capture.captureContext {
       let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
       metadata["capture_context"] = try JSONSerialization.jsonObject(with: encoder.encode(context))

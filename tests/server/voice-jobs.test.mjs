@@ -165,6 +165,27 @@ test('processing and final text synchronize while originals and version one rema
   assert.equal(f.jobs.submit(f.user.id, record.id, { expected_version: 1 }, 'admit').job.id, admitted.job.id, 'Lost acknowledgement replays the completed admission.');
 });
 
+test('K-10 clearing the body before the first upload keeps a recording attached to the writing draft', async t => {
+  const f = fixture(t, async () => transcript('Synthetic spoken observation.'));
+  const user = f.user.id;
+  const record = f.store.createRecord(user, { kind:'audio', text:'', assets:[f.asset.id],
+    meta:{source:'ios', text_layer:'original_text', transcript_placement:'attachment'} }, randomUUID());
+  assert.throws(() => f.store.voiceRecord(user, record.id, 1), {code:'original_caption'});
+  f.jobs.submit(user, record.id, { expected_version:1, asset_id:f.asset.id }, 'writer-attachment');
+  f.jobs.start();
+  const done = await eventually(() => f.jobs.get(user, record.id), r => r.job?.status === 'complete');
+  assert.equal(done.record.text, '');
+  assert.equal(done.record.meta.text_layer, 'original_text');
+  assert.equal(done.record.meta.transcript.text, 'Synthetic spoken observation.');
+  assert.equal(done.record.meta.transcript.original_asset_id, f.asset.id);
+  assert.equal(f.store.listRecords(user, { q:'spoken observation' }).records[0].id, record.id);
+  const standalone = f.save();
+  f.jobs.submit(user, standalone.id, { expected_version:1 }, 'standalone-recording');
+  const next = await eventually(() => f.jobs.get(user, standalone.id), r => r.job?.status === 'complete');
+  assert.equal(next.record.text, 'Synthetic spoken observation.');
+  assert.equal(next.record.meta.text_layer, 'derived_transcript');
+});
+
 test('typed original caption and attached recognized words coexist and both remain searchable', async t => {
   const f = fixture(t, async () => transcript('Synthetic audible pineapple.'));
   const record = f.save('Original written caption.');
@@ -581,6 +602,25 @@ test('job timestamps order progress and the next admission even within one wall-
   assert.ok(done.updated_at > processing.updated_at);
   const next = f.jobs.submit(f.user.id, record.id, { expected_version: 2 }, 'next-ms');
   assert.ok(next.job.updated_at > done.updated_at);
+});
+
+test('A-05 late recognition stays a candidate after a person corrects a homophone in an attachment', async t => {
+  const late = deferred(), f = fixture(t, () => late.promise), user = f.user.id;
+  const note = f.store.createRecord(user, {kind:'audio', text:'Synthetic interview notes', assets:[f.asset.id],
+    meta:{source:'ios', text_layer:'original_text', transcript_placement:'attachment',
+      transcript:{derived:true, text:'约林小见面', provider:'doubao', original_asset_id:f.asset.id}}}, randomUUID());
+  f.jobs.submit(user, note.id, {expected_version:1, asset_id:f.asset.id}, 'late-homophone');
+  f.jobs.start();
+  await eventually(() => f.jobs.latest(user, note.id), job => job?.status === 'processing');
+  f.store.updateRecord(user, note.id, {expected_version:1, transcript_text:'约林晓见面'}, 'correct-name');
+  late.resolve(transcript('约林小见面。'));
+  const result = await eventually(() => f.jobs.get(user, note.id), row => row.job?.status === 'needs_review');
+  assert.equal(result.record.version, 2);
+  assert.equal(result.record.text, 'Synthetic interview notes');
+  assert.equal(result.record.meta.transcript.text, '约林晓见面');
+  assert.equal(result.record.meta.transcript.edited, true);
+  assert.equal(result.job.result_text, '约林小见面。');
+  assert.equal(f.store.getRecordVersion(user, note.id, 1).record.meta.transcript.text, '约林小见面');
 });
 
 test('even a manually retried single voice cannot replace a human correction', async t=>{

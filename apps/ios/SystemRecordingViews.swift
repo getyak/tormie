@@ -56,7 +56,9 @@ struct SystemRecordingView: View {
             saveID: "system-recording-save", discardID: "system-recording-discard",
             keep: { try recording.updateDraftTranscript($0, id: review.id) },
             complete: {
-              let transcribe = finishedHere == review.id && store?.shouldTranscribeNewVoice == true
+              let currentWriter = review.destination == .writing && review.allowsTranscriptionOnSave &&
+                recording.writingTarget != nil && recording.writingTarget == store?.writingRecordingTarget
+              let transcribe = (finishedHere == review.id || currentWriter) && store?.shouldTranscribeNewVoice == true
               await recording.saveReview(id: review.id, transcribe: transcribe)
               if recording.result?.id == review.id, recording.result?.isSaved == true {
                 if review.destination == .notes, finishedHere == review.id,

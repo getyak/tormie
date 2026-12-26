@@ -32,7 +32,7 @@ extension ServiceRecord {
     assets?.contains(where: { $0.mimeType?.lowercased().hasPrefix("audio/") == true }) == true
   }
   var canTranscribeOriginalAudio: Bool {
-    kind == "audio" && (text.isEmpty || bodyIsDerivedTranscript)
+    kind == "audio" && meta?.transcriptPlacement != "attachment" && (text.isEmpty || bodyIsDerivedTranscript)
       && assets?.contains(where: { $0.mimeType?.lowercased().hasPrefix("audio/") == true }) == true
   }
 }
@@ -69,6 +69,7 @@ extension QueuedCapture {
     let body = active.last?.text ?? text
     var metadata = basis?.meta ?? RecordMetadata(captureContext: captureContext, timezone: timezone)
     if hasPendingVoicePlayer { metadata.audioDurationSeconds = localMedia?.durationSeconds }
+    if recordedWhileWriting == true { metadata.transcriptPlacement = "attachment" }
     if separateVoiceTranscript == true, let speech = localMedia?.transcript {
       metadata.textLayer = "original_text"
       metadata.transcript = TranscriptProvenance(provider: speech.provider, derived: true,

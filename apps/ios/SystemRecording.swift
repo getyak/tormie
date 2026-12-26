@@ -133,7 +133,17 @@ struct SystemRecordingResult: Identifiable {
     delivery: SystemRecordingDelivery? = nil, captionStore: WorkspaceStore? = nil) async throws -> UUID {
     try Task.checkCancellation()
     let journal = try SystemCaptureJournal.live(), expected = try journal.currentContext()
-    if let id = state.id, state.account == expected.account, isRecording || isPaused { return id }
+    if destination == .writing {
+      guard let target = delivery?.writingTarget, let captionStore, target == captionStore.writingRecordingTarget,
+        target.owner.origin == expected.account.origin, target.owner.userID == expected.account.userID else {
+        throw SystemRecordingError.inactive
+      }
+      captionStore.currentWritingRecorder = { [weak self] in self?.writingTarget }
+    }
+    if let id = state.id, state.account == expected.account, isRecording || isPaused {
+      if destination == .writing && delivery?.writingTarget != writingTarget { throw SystemRecordingError.busy }
+      return id
+    }
     guard !isActive, !savingDraft, result?.isSaved != false else { throw SystemRecordingError.busy }
     let activitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
     guard activitiesEnabled || allowPermissionRequest else { throw SystemRecordingError.activity }
@@ -474,6 +484,7 @@ struct SystemRecordingResult: Identifiable {
     guard state.id == request.id, context == expected, let voice = request.sealed,
       try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.inactive }
     if !request.handedOff {
+      guard destination != .writing || delivery?.writingTarget != nil else { throw SystemRecordingError.inactive }
       if let delivery {
         let transcript = voice.onDeviceText.map { ChatTranscript(text: $0, provider: voice.provider) }
         guard await delivery.save(draft, storage.audioURL(draft), voice.duration, transcript, voice.transcribe)
@@ -532,6 +543,7 @@ struct SystemRecordingResult: Identifiable {
         review.needsReviewCheckpoint = false
         result = review
       }
+      guard review.destination != .writing || reviewDelivery?.writingTarget != nil else { throw SystemRecordingError.inactive }
       if let reviewDelivery {
         let transcript = review.transcript.map { ChatTranscript(text: $0, provider: review.draft.voice?.provider ?? FinishedVoiceRecording.transcriptProvider) }
         guard await reviewDelivery.save(review.draft, storage.audioURL(review.draft), review.duration, transcript,

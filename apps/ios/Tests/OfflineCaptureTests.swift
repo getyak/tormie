@@ -2272,12 +2272,20 @@ extension WorkspaceDisk {
       let speech = ChatTranscript(text: "Synthetic speech: 林晓。", provider: "user-edited")
       let recording = WritingRecording(target: target, id: UUID(), createdAt: "2026-12-26T20:00:00Z",
         timezone: "Asia/Shanghai", duration: 445, transcript: speech, transcribe: true)
+      phone.currentWritingRecorder = { target }
+      check(!(await phone.openWritingDraft(nil, session: target.session)) && phone.writingRecordingTarget == target,
+        "K-10 a minimized recording retains its original writing document")
+      let blocked = await phone.stageRecordAttachment(url, mime: "audio/mp4", owner: owner, writingSession: target.session)
+      check(blocked == nil && phone.captureDrafts.isEmpty, "K-10 Files cannot replace an active recording")
+      check(!(await phone.saveRecord()) && phone.recordDraft == words && phone.pending.isEmpty,
+        "K-10 an unfinished recording cannot be separated from the note by a second save action")
       let added = words + "\nAdded while recording"
       phone.recordDraft = added
       check(await phone.stageWritingRecording(url, recording: recording),
         "K-10 attach audio to the same document, including later writing")
       check(await phone.stageWritingRecording(url, recording: recording),
         "K-10 a repeated completion returns the same local receipt")
+      phone.currentWritingRecorder = nil
       let saved = try cache.load(identity: owner)!
       guard let draft = saved.mediaDrafts?.first, let original = draft.localMedia else { fatalError("K-10 original missing") }
       check(saved.mediaDrafts?.count == 1 && saved.writingDraft?.attachmentID == draft.id &&
@@ -2310,6 +2318,7 @@ extension WorkspaceDisk {
       let metadata = body["meta"] as! [String: Any]
       let transcript = metadata["transcript"] as! [String: Any]
       check(body["text"] as? String == corrected && metadata["text_layer"] as? String == "original_text" &&
+        metadata["transcript_placement"] as? String == "attachment" &&
         transcript["text"] as? String == speech.text && transcript["edited"] as? Bool == true &&
         transcript["original_asset_id"] as? String == item.asset?.id, "K-10 the upload keeps all three layers linked")
       var delayed = item

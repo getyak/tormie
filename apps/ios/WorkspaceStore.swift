@@ -894,6 +894,13 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var recordAttachmentMutation: UUID?
   @ObservationIgnored private var writingRevision = UUID()
   private var writingDocumentID = UUID()
+  // The live coordinator owns this binding. A dismissed sheet cannot release
+  // a recording that is still in progress or awaiting review.
+  @ObservationIgnored var currentWritingRecorder: (() -> WritingRecordingTarget?)?
+  var hasActiveWritingRecording: Bool {
+    guard let target = currentWritingRecorder?() else { return false }
+    return target.owner == identity && target.session == generation && target.document == writingDocumentID
+  }
   var writingRecordingTarget: WritingRecordingTarget? {
     guard let owner = identity, activation == nil, submittingRevision == nil, recordAttachmentID == nil else { return nil }
     return WritingRecordingTarget(owner: owner, session: generation, document: writingDocumentID)
@@ -2676,7 +2683,7 @@ private struct SavedVoiceTextKey: Hashable {
   // Only an explicit choice may combine a new photo with the active note.
   // Park text-only drafts in the same owner-bound journal as media drafts.
   func openWritingDraft(_ id: UUID?, appendPhoto: Bool = false, session: UUID) async -> Bool {
-    guard session == generation, activation == nil, let owner = identity,
+    guard session == generation, activation == nil, let owner = identity, !hasActiveWritingRecording,
       recordAttachmentMutation == nil, !Task.isCancelled else { return false }
     let incoming = captureDrafts.first { $0.id == id }
     if id != nil {
@@ -2794,7 +2801,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func saveRecord() async -> Bool {
-    guard submittingRevision == nil, recordAttachmentMutation == nil else { return false }
+    guard submittingRevision == nil, recordAttachmentMutation == nil, !hasActiveWritingRecording else { return false }
     guard let text = OriginalText.validate(recordDraft), let owner = state?.identity else { return false }
     let stamp = generation
     let capture = QueuedCapture(text: text, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier,
@@ -2825,7 +2832,8 @@ private struct SavedVoiceTextKey: Hashable {
   /// Choosing a photo keeps an unsent, owner-bound original on disk first.
   func stageRecordAttachment(_ url: URL, mime: String, owner: WorkspaceIdentity, writingSession: UUID? = nil,
     input: AttachmentInput = .files) async -> QueuedCapture? {
-    await stageWritingOriginal(url, mime: mime, owner: owner, writingSession: writingSession, input: input, recording: nil)
+    guard writingSession == nil || !hasActiveWritingRecording else { return nil }
+    return await stageWritingOriginal(url, mime: mime, owner: owner, writingSession: writingSession, input: input, recording: nil)
   }
 
   // A recorder can be minimized. Never attach its result to a different
@@ -3150,7 +3158,7 @@ private struct SavedVoiceTextKey: Hashable {
       !pending.contains(where: { $0.id == draft.id }), !records.contains(where: { $0.id == draft.id.uuidString.lowercased() }) else { return false }
     let stamp = generation
     let closesWritingDraft = clearsWritingDraft || recordAttachmentID == saved.id
-    guard !closesWritingDraft || submittingRevision == nil else { return false }
+    guard !closesWritingDraft || (submittingRevision == nil && !hasActiveWritingRecording) else { return false }
     var capture = saved
     if let context { capture.captureContext = context }
     capture.text = text

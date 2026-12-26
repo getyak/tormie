@@ -396,7 +396,9 @@ export class VoiceJobService {
       // A single-source transcript carries its offsets on the aggregate. With
       // multiple attached originals, offset tables live only on their source.
       if (media.length === 1 && results[knownIDs[0]]?.cues) transcript.cues = results[knownIDs[0]].cues;
-      const bodyDerived = !record.text || derivedRecordBody(record);
+      // A recording added in the writer never takes over a cleared caption.
+      // Standalone recordings still use speech as their initial readable body.
+      const bodyDerived = record.meta.transcript_placement !== 'attachment' && (!record.text || derivedRecordBody(record));
       const text = bodyDerived ? transcript.text : record.text;
       const meta = { ...record.meta, text_layer: bodyDerived ? 'derived_transcript' : 'original_text', transcription_failed: false,
         transcript, ...(media.length > 1 ? { transcripts } : {}),
