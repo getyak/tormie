@@ -109,6 +109,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Range', f'bytes {start}-{end}/{len(value)}')
             self.send_header('Content-Length', str(len(part))); self.end_headers(); self.wfile.write(part); return
         return self.reply(404, {'error': 'synthetic_missing'})
+    def do_PUT(self):
+        raw = self.rfile.read(int(self.headers.get('Content-Length', '0')))
+        body = json.loads(raw or '{}')
+        if (not self.path.endswith('/privacy') or latest_mode != 'settings-held' or
+                body.get('previous_voice_transcription') is not True or
+                body.get('previous_ai_processing') is not True or body.get('ai_only') is not True or
+                body.get('ai_processing') is not False or body.get('voice_transcription') is not True):
+            return self.reply(400, {'error': 'synthetic_expected_scoped_settings'})
+        privacy_started.set()
+        privacy_release.wait(12)
+        provider = {'provider': 'Synthetic', 'model': 'synthetic', 'description': 'Synthetic fixture only'}
+        return self.reply(200, {'user_id': '12345678-1234-4234-8234-123456789012',
+            'ai_processing': False, 'voice_transcription': True,
+            'disclosure': {'version': 'synthetic-v1', 'ai': provider, 'voice': provider,
+                'terms': 'Synthetic permission', 'policy_url': 'https://example.invalid/privacy'}})
     def do_POST(self):
         global latest_mode
         raw = self.rfile.read(int(self.headers.get('Content-Length', '0')))
@@ -146,6 +161,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {'ok': True})
         if self.path.endswith('/qa-mode'):
             latest_mode = body.get('mode', '')
+            if latest_mode in ('privacy-held', 'settings-held'):
+                privacy_started.clear()
+                privacy_release.clear()
             return self.reply(200, {'ok': True})
         if self.path.endswith('/voice/transcribe') and latest_mode == 'legacy-approved':
             state['legacy'] += 1

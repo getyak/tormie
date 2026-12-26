@@ -274,6 +274,43 @@ import Foundation
     check(try await WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cache"))).load(identity: owner)?.messageDrafts?.contains(where: { $0.attachments?.first?.id == conflictMediaID && $0.attachments?.first?.source?.version == 1 }) == true,
       "The permanent admission review preserves its exact original on disk after later chat sends")
     let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": ""]))
+    do {
+      let api = recovered.client!
+      grantSyntheticProcessing(recovered)
+      let _: Ack = try await api.request("qa-mode", method: "POST", body: api.json(["mode": "privacy-held"]))
+      let prior = Task { @MainActor in try? await recovered.readProcessingPermission(api) }
+      let barrier: Ack = try await api.request("qa-privacy-barrier")
+      check(barrier.ok, "A-02 chat begins while a previous permission read is in flight")
+      let _: Ack = try await api.request("qa-mode", method: "POST", body: api.json(["mode": "voice-consent-denied"]))
+      check(await recovered.stageChatMedia(input, mime: "audio/wav", transcribe: true), "A-02 stage a synthetic voice attachment")
+      let held = recovered.chatMedia.first!
+      let message = "SYNTHETIC keep my unsent words and voice together"
+      let beforeDenied = recovered.messages.count
+      recovered.messageDraft = message
+      await recovered.sendMessage()
+      let _: Ack = try await api.request("qa-release-privacy", method: "POST", body: api.json([:]))
+      let returned = await prior.value
+      let unsent = recovered.unsentMessageDrafts.first { $0.attachments?.first?.id == held.id }
+      let bytes = try await files.bytes(held, owner: owner)
+      check(unsent?.text == message && unsent?.attachments?.first?.transcriptionFailed == true &&
+        unsent?.attachments?.first?.transcribeOnSend == false && recovered.pendingMessages.isEmpty &&
+        recovered.messages.count == beforeDenied && returned?.voiceTranscription != true &&
+        !recovered.canQueueVoiceTranscription && bytes == (try? Data(contentsOf: input)),
+        "A-02 a Chat denial retires a late allow read and keeps the message and recording together for review")
+      grantSyntheticProcessing(recovered)
+      let _: Ack = try await api.request("qa-mode", method: "POST", body: api.json(["mode": "settings-held"]))
+      let oldUpdate = Task { @MainActor in try await recovered.updateProcessingPermission(ai: false, voice: true, model: nil) }
+      let updating: Ack = try await api.request("qa-privacy-barrier")
+      check(updating.ok, "A-02 settings submit one scoped change with both observed permissions")
+      let _: Ack = try await api.request("qa-mode", method: "POST", body: api.json(["mode": "legacy-revoked"]))
+      try await recovered.readProcessingPermission(api)
+      let _: Ack = try await api.request("qa-release-privacy", method: "POST", body: api.json([:]))
+      try await oldUpdate.value
+      check(!recovered.canQueueVoiceTranscription && !recovered.voiceProcessingAllowed,
+        "A-02 a late settings response cannot undo a newer permission read")
+      grantSyntheticProcessing(recovered)
+      let _: Ack = try await api.request("qa-mode", method: "POST", body: api.json(["mode": ""]))
+    }
     let chosenID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
     let multiID = UUID().uuidString.lowercased()
     let multi: RecordResponse = try await recovered.client!.request("records", method: "POST", body: recovered.client!.json([
@@ -456,6 +493,12 @@ import Foundation
       let reads: [String: Int] = try await control.request("qa-result-reads")
       return reads[hotRecordID] == (beforeReads[hotRecordID] ?? 0) + 1
     }, "N-09 the existing job read encounters a service cooldown")
+    let feedbackProbe = QueuedVoiceFeedback(id: UUID(), recordID: hotRecordID,
+      expectedVersion: awaitingResult.version, jobID: awaitingResult.voiceProcessing?.id)
+    hot.state?.pendingVoiceFeedback = [feedbackProbe]
+    await hot.flush()
+    check(hot.state?.pendingVoiceFeedback == [feedbackProbe], "N-09 the pending feedback remains intact during cooldown")
+    hot.state?.pendingVoiceFeedback = []
     for _ in 0..<3 {
       hot.networkPathChanged(available: false, epoch: epoch)
       hot.networkPathChanged(available: true, epoch: epoch)

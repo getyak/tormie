@@ -228,10 +228,15 @@ import Observation
         }
         guard accepts(expected), !Task.isCancelled else { return }
         let input = QueuedCapture(id: receipt.id, text: receipt.text, createdAt: ISO8601DateFormatter().string(from: receipt.createdAt))
-        let response = try await client.create(input, frozenBody: receipt.frozenBody)
+        let response: RecordResponse
+        do {
+          response = try await client.create(input, frozenBody: receipt.frozenBody)
+        } catch let failure as ServiceRequestError where !receipt.files.isEmpty && failure.rejectedOriginal {
+          throw SystemCaptureError.damaged
+        }
         guard accepts(expected), !Task.isCancelled else { return }
-        guard response.record.id.lowercased() == receipt.id.uuidString.lowercased(), response.record.text == receipt.text,
-          Set(response.record.assets?.map(\.id) ?? []) == Set(try receipt.uploadedAssets.values.map { try JSONDecoder.systemCaptureAsset.decode(ServiceAsset.self, from: $0).id })
+        guard receipt.matchesDelivery(id: response.record.id, text: response.record.text,
+          assets: (response.record.assets ?? []).map { ($0.id, $0.sha256, $0.sizeBytes, $0.userID) })
         else { throw SystemCaptureError.damaged }
         try await store.acceptSystemRecord(response.record, owner: owner,
           transcribeOriginal: receipt.voice?.transcribe == true ? receipt.id : nil)
@@ -249,10 +254,6 @@ import Observation
   }
 
 }
-private extension JSONDecoder {
-  static var systemCaptureAsset: JSONDecoder { let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase; return decoder }
-}
-
 extension SystemCaptureFile {
   var localAsset: ServiceAsset {
     ServiceAsset(id: id.uuidString.lowercased(), sha256: sha256, filename: filename,

@@ -870,6 +870,11 @@ private struct FailureResponse: Decodable {
 // Preserve status for delivery decisions; product copy remains the service's
 // bounded message. Authentication is handled before this error is constructed.
 struct ServiceRequestError: LocalizedError {
+  var voiceDenied: Bool { status == 403 && code == "voice_consent_required" }
+  var rejectedOriginal: Bool {
+    (status == 409 && code == "asset_mismatch") ||
+      (status == 404 && (code == "asset_not_found" || (code == "not_found" && message == "Asset not found.")))
+  }
   let status: Int
   let message: String
   let code: String?
@@ -2109,8 +2114,21 @@ extension ServiceClient {
     let response: ProcessingPrivacy = try await request("privacy", timeout:15)
     guard let expectedUserID else { throw WorkspaceError.invalidResponse }; try response.validate(owner:expectedUserID); return response
   }
-  func updateProcessingPrivacy(ai: Bool, voice: Bool, disclosureVersion: String, model: String? = nil, previous: String? = nil) async throws -> ProcessingPrivacy {
+  func updateProcessingPrivacy(ai: Bool, voice: Bool, disclosureVersion: String, model: String? = nil,
+    previous: String? = nil, observed: ProcessingPrivacy? = nil) async throws -> ProcessingPrivacy {
     var body: [String: Any] = ["ai_processing":ai,"voice_transcription":voice,"disclosure_version":disclosureVersion]
+    if let observed {
+      guard observed.userId == expectedUserID, observed.disclosure.version == disclosureVersion else {
+        throw WorkspaceError.invalidResponse
+      }
+      let changes = [observed.aiProcessing != ai, observed.voiceTranscription != voice, model != nil]
+      guard changes.filter({ $0 }).count == 1, model == nil || previous == observed.chatModel && previous != nil else {
+        throw WorkspaceError.invalidResponse
+      }
+      body["previous_ai_processing"] = observed.aiProcessing
+      body["previous_voice_transcription"] = observed.voiceTranscription
+      body[changes[0] ? "ai_only" : changes[1] ? "voice_only" : "model_only"] = true
+    }
     if let model, let previous { body["chat_model"] = model; body["previous_chat_model"] = previous }
     let response: ProcessingPrivacy = try await request("privacy", method:"PUT", body:json(body), timeout:15)
     guard let expectedUserID else { throw WorkspaceError.invalidResponse }; try response.validate(owner:expectedUserID); return response

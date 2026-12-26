@@ -108,9 +108,10 @@ private struct SavedVoiceTextKey: Hashable {
   var requestedPersonalReplies = false
   var requestedConnectionSetup = false
   @ObservationIgnored private var processingRead: (id: UUID, generation: UUID, task: Task<ProcessingPrivacy, Error>)?
-  @ObservationIgnored private var processingDenial = UUID()
+  @ObservationIgnored private var processingRevision = UUID()
   var processingPrivacy: ProcessingPrivacy? {
     didSet {
+      processingRevision = UUID()
       processingRead?.task.cancel()
       processingRead = nil
       rememberVoiceTranscriptionAvailability(); onVoiceProcessingPermissionChange?()
@@ -148,7 +149,12 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var voiceResultRead: Task<Void, Never>?
   @ObservationIgnored private var voiceResultReadID: UUID?
   @ObservationIgnored private var nextVoiceRead: [String: ContinuousClock.Instant] = [:]
-  @ObservationIgnored private var voiceReadBackoff: [String: (job: String, until: Date)] = [:]
+  private struct VoiceReadKey: Hashable {
+    let record: String
+    let job: String
+  }
+  @ObservationIgnored private var voiceReads: [VoiceReadKey: (id: UUID, task: Task<VoiceJobResponse, Error>)] = [:]
+  @ObservationIgnored private var voiceReadBackoff: [VoiceReadKey: Date] = [:]
   @ObservationIgnored private var reconnectDuringVoiceRead = false
   private var pendingVoiceFeedback: [QueuedVoiceFeedback] = []
   private var recordFeedbackQueue: [String: QueuedRecordFeedback] = [:]
@@ -936,7 +942,6 @@ private struct SavedVoiceTextKey: Hashable {
       }
       let active = Set(activeVoiceJobs.map(\.recordID))
       nextVoiceRead = nextVoiceRead.filter { active.contains($0.key) }
-      voiceReadBackoff = voiceReadBackoff.filter { active.contains($0.key) }
     }
     if pendingVoiceTranscriptions != (next?.pendingTranscriptions ?? []) { pendingVoiceTranscriptions = next?.pendingTranscriptions ?? [] }
     if pendingVoiceFeedback != next?.pendingVoiceFeedback ?? [] { pendingVoiceFeedback = next?.pendingVoiceFeedback ?? [] }
@@ -1800,6 +1805,8 @@ private struct SavedVoiceTextKey: Hashable {
   /// and retire request state in one actor turn before touching disk or network.
   private func retireWorkspace(openingAnotherSession: Bool) -> UUID {
     generation = UUID()
+    voiceReads.values.forEach { $0.task.cancel() }
+    voiceReads.removeAll()
     voiceReadBackoff.removeAll()
     activation = openingAnotherSession ? generation : nil
     storageRecoveryRequired = false
@@ -3667,7 +3674,13 @@ private struct SavedVoiceTextKey: Hashable {
         }
         try await checkpointChatMessage(item)
         try checkChatRequest(owner: owner, generation: stamp)
-        let original = try await client.create(capture, frozenBody: media.recordBody)
+        let original: RecordResponse
+        do {
+          original = try await client.create(capture, frozenBody: media.recordBody)
+        } catch let error as ServiceRequestError where error.rejectedOriginal {
+          try await retainMessageForReview(item, owner: owner, generation: stamp)
+          throw error
+        }
         guard stamp == generation else { return }
         try await applyRecords([original.record])
         guard stamp == generation else { return }
@@ -3692,9 +3705,12 @@ private struct SavedVoiceTextKey: Hashable {
           if media.voiceJobID == nil {
             result = try await client.requestTranscription(recordID: source.recordID,
               expectedVersion: media.voiceJobExpectedVersion!, assetID: media.voiceJobAssetID, id: media.id)
-          } else { result = try await client.transcription(source.recordID) }
-        } catch let error as ServiceRequestError where [400, 404, 409, 415, 422].contains(error.status) {
+          } else if let jobID = media.voiceJobID {
+            result = try await readVoiceJob(source.recordID, job: jobID, client: client)
+          } else { throw WorkspaceError.invalidResponse }
+        } catch let error as ServiceRequestError where [400, 404, 409, 415, 422].contains(error.status) || error.voiceDenied {
           guard stamp == generation, state?.identity == owner else { return }
+          observeVoiceDenial(error, generation: stamp)
           media.transcribeOnSend = false; media.transcriptionFailed = true
           item.attachments![index] = media
           try await retainMessageForReview(item, owner: owner, generation: stamp)
@@ -3833,7 +3849,7 @@ private struct SavedVoiceTextKey: Hashable {
   private static func isIndependentCaptureFailure(_ error: Error) -> Bool {
     if error is ChatMediaError { return true }
     if let error = error as? ServiceRequestError {
-      return [400, 409, 413, 415, 422].contains(error.status)
+      return error.rejectedOriginal || [400, 409, 413, 415, 422].contains(error.status)
     }
     let cocoa = error as NSError
     return cocoa.domain == NSCocoaErrorDomain && cocoa.code == NSFileReadNoSuchFileError
@@ -3896,12 +3912,44 @@ private struct SavedVoiceTextKey: Hashable {
   func updateProcessingPermission(ai: Bool, voice: Bool, model: String?) async throws {
     guard let user = session?.user.id, let client, let current = processingPrivacy,
       current.userId == user else { throw WorkspaceError.notAuthenticated }
-    let stamp = generation, denial = processingDenial
-    let next = try await client.updateProcessingPrivacy(ai: ai, voice: voice,
-      disclosureVersion: current.disclosure.version, model: model, previous: current.chatModel)
-    guard stamp == generation, session?.user.id == user, next.userId == user,
-      denial == processingDenial else { throw CancellationError() }
+    let stamp = generation, revision = processingRevision
+    let next: ProcessingPrivacy
+    do {
+      next = try await client.updateProcessingPrivacy(ai: ai, voice: voice,
+        disclosureVersion: current.disclosure.version, model: model, previous: current.chatModel, observed: current)
+    } catch let failure as ServiceRequestError where failure.status == 409 && failure.code == "privacy_disclosure_changed" {
+      guard stamp == generation, session?.user.id == user else { throw CancellationError() }
+      if revision == processingRevision {
+        state?.lastVerifiedVoiceTranscriptionAvailability = false
+        state?.lastVerifiedCardAI = false
+        processingPrivacy = nil
+        try? await persist()
+        if stamp == generation { _ = try? await readProcessingPermission(client) }
+      }
+      throw failure
+    }
+    guard stamp == generation, session?.user.id == user, next.userId == user else { throw CancellationError() }
+    guard revision == processingRevision else {
+      // A newer read or explicit denial wins over a late PUT response.
+      // Reconcile with a new server read before displaying a saved choice.
+      try await readProcessingPermission(client)
+      return
+    }
     processingPrivacy = next
+  }
+
+  private func observeVoiceDenial(_ error: Error, generation stamp: UUID) {
+    guard (error as? ServiceRequestError)?.voiceDenied == true, generation == stamp,
+      let owner = voiceTranscriptionOwner else { return }
+    state?.lastVerifiedVoiceTranscriptionAvailability = false
+    var current = processingPrivacy.flatMap { $0.userId == owner.userID ? $0 : nil }
+    current?.voiceTranscription = false
+    // Even nil -> nil retires an outstanding allow read and old settings PUT.
+    processingPrivacy = current
+    Task { [weak self] in
+      guard let self, generation == stamp, state?.identity == owner else { return }
+      try? await persist()
+    }
   }
 
   private func prepareVoiceTranscript(_ media: ChatMediaDraft, client: ServiceClient) async throws -> ChatMediaDraft {
@@ -3932,6 +3980,7 @@ private struct SavedVoiceTextKey: Hashable {
       result.transcript = ChatTranscript(text: response.transcript.text, provider: response.transcript.provider)
       result.transcriptionFailed = false
     } catch {
+      observeVoiceDenial(error, generation: stamp)
       result.transcript = nil
       result.transcriptionFailed = true
     }
@@ -3985,12 +4034,7 @@ private struct SavedVoiceTextKey: Hashable {
       } catch let error as ServiceRequestError where [400, 404, 409, 415, 422].contains(error.status) ||
         (error.status == 403 && error.code == "voice_consent_required") {
         guard generation == stamp, state?.identity == owner else { throw CancellationError() }
-        if error.code == "voice_consent_required" {
-          processingDenial = UUID()
-          state?.lastVerifiedVoiceTranscriptionAvailability = false
-          // Even nil -> nil invalidates a still-running, earlier allow read.
-          processingPrivacy = nil
-        }
+        observeVoiceDenial(error, generation: stamp)
         state?.pendingVoiceFeedback?.removeAll { $0.recordID == obligation.recordID && $0.expectedVersion == obligation.expectedVersion }
         if let index = state?.pendingTranscriptions?.firstIndex(where: { $0.id == obligation.id }) {
           state?.pendingTranscriptions?[index].blocked = true
@@ -4004,6 +4048,33 @@ private struct SavedVoiceTextKey: Hashable {
       }
     }
   }
+  // The Notes card, a requested follow-up and a chat attachment can observe
+  // the same job. Use one GET and one server cooldown across all three.
+  private func readVoiceJob(_ recordID: String, job: String, client: ServiceClient) async throws -> VoiceJobResponse {
+    guard let owner = voiceTranscriptionOwner, !Task.isCancelled else { throw CancellationError() }
+    let key = VoiceReadKey(record: recordID, job: job), stamp = generation
+    let now = Date()
+    voiceReadBackoff = voiceReadBackoff.filter { $0.value > now }
+    if let deadline = voiceReadBackoff[key] {
+      throw ServiceRequestError(status: 429, message: "Waiting to check this recording.", retryAfter: deadline)
+    }
+    if voiceReads[key] == nil {
+      voiceReads[key] = (UUID(), Task { try await client.transcription(recordID) })
+    }
+    guard let read = voiceReads[key] else { throw CancellationError() }
+    let result = await read.task.result
+    guard generation == stamp, voiceTranscriptionOwner == owner else { throw CancellationError() }
+    if voiceReads[key]?.id == read.id {
+      voiceReads[key] = nil
+      if case let .failure(error) = result {
+        if let deadline = (error as? ServiceRequestError)?.retryAfter { voiceReadBackoff[key] = deadline }
+        observeVoiceDenial(error, generation: stamp)
+      }
+    }
+    try Task.checkCancellation()
+    return try result.get()
+  }
+
   private func flushVoiceFeedback(client: ServiceClient, generation stamp: UUID) async {
     guard let owner = state?.identity,
       state?.pendingVoiceFeedback?.contains(where: { $0.needsReview != true }) == true else { return }
@@ -4012,7 +4083,7 @@ private struct SavedVoiceTextKey: Hashable {
     for request in state?.pendingVoiceFeedback ?? [] {
       guard request.needsReview != true, let jobID = request.jobID, generation == stamp, state?.identity == owner else { continue }
       do {
-        let result = try await client.transcription(request.recordID)
+        let result = try await readVoiceJob(request.recordID, job: jobID, client: client)
         guard generation == stamp, state?.identity == owner else { return }
         guard let job = result.job else { continue }
         if job.id == jobID, job.isActive { continue }
@@ -4101,6 +4172,7 @@ private struct SavedVoiceTextKey: Hashable {
       return true
     } catch {
       if generation == stamp, state?.identity == owner {
+        observeVoiceDenial(error, generation: stamp)
         savedVoiceTextStates[key] = .failed
         detailError = "The recording is saved. Transcription didn’t finish; try again."
       }
@@ -5006,7 +5078,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
     let now = ContinuousClock.now
     let due = activeVoiceJobs.filter { job in
-      if let wait = voiceReadBackoff[job.recordID], wait.job == job.id, wait.until > Date() { return false }
+      if let wait = voiceReadBackoff[.init(record: job.recordID, job: job.id)], wait > Date() { return false }
       return reconnected || nextVoiceRead[job.recordID].map { $0 <= now } ?? true
     }.sorted { lhs, rhs in
       (nextVoiceRead[lhs.recordID] ?? now) < (nextVoiceRead[rhs.recordID] ?? now)
@@ -5034,7 +5106,7 @@ private struct SavedVoiceTextKey: Hashable {
         // record and keep requests off the write and feed tasks.
         nextVoiceRead[job.recordID] = ContinuousClock.now + .seconds(20)
         do {
-          let response = try await client.transcription(job.recordID)
+          let response = try await readVoiceJob(job.recordID, job: job.id, client: client)
           guard let result = response.job, result.id == job.id, result.recordID == job.recordID,
             result.expectedVersion == job.expectedVersion, result.sourceAssetIDs == job.sourceAssetIDs,
             response.record.id == job.recordID, response.record.voiceProcessing == result,
@@ -5054,10 +5126,7 @@ private struct SavedVoiceTextKey: Hashable {
           // Authentication and feed errors are handled by normal sync.
           guard generation == stamp, voiceResultReadID == readID, !Task.isCancelled else { return }
           if let request = error as? ServiceRequestError {
-            if let deadline = request.retryAfter {
-              voiceReadBackoff[job.recordID] = (job.id, deadline)
-              return
-            }
+            if request.retryAfter != nil { return }
             if [401, 429].contains(request.status) { return }
           }
         }
@@ -5773,7 +5842,11 @@ private struct SavedVoiceTextKey: Hashable {
       chatMedia[index].asset = result.asset
       chatMedia[index].transcript = ChatTranscript(text: result.transcript.text, provider: result.transcript.provider)
       scheduleChatDraftSave(immediate: true); return true
-    } catch { if stamp == generation { composerError = "The recording is still here. Transcription didn’t finish; retry only when you choose." }; return false }
+    } catch {
+      observeVoiceDenial(error, generation: stamp)
+      if stamp == generation { composerError = "The recording is still here. Transcription didn’t finish; retry only when you choose." }
+      return false
+    }
   }
   private func checkpointChatMessage(_ item: QueuedMessage) async throws {
     guard let index = state?.pendingMessages.firstIndex(where: { $0.id == item.id }) else { throw CancellationError() }
