@@ -707,7 +707,7 @@ struct ChatVoiceSheet: View {
                 ForEach(capture.drafts) { draft in
                   Button { attachedID = nil; capture.select(draft.id) } label: {
                     HStack {
-                      Text(language.text(draft.phase == "recording" ? .iosInterruptedRecording : .iosAttRecording))
+                      Text(language.text(draft.phase == "recording" || draft.interrupted == true ? .iosInterruptedRecording : .iosAttRecording))
                       if let date = RecordTimestamp.date(draft.createdAt) { Text(date, style: .date).foregroundStyle(.secondary) }
                       Spacer()
                       if capture.selectedID == draft.id { Image(systemName: "checkmark") }

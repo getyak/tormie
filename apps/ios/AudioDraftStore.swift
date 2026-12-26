@@ -12,15 +12,18 @@ struct AudioDraft: Codable, Identifiable, Sendable {
   var reviewedTranscript: String? = nil
   var streamFinal: Bool? = nil
   var manuallyEdited: Bool? = nil
+  var interrupted: Bool? = nil
+
+  var finishedCleanly: Bool { phase == "ready" && interrupted != true }
 
   var canSkipEmptyRecording: Bool {
-    phase == "ready" && pendingCapture == nil && linkedRecordID == nil && manuallyEdited != true &&
+    finishedCleanly && pendingCapture == nil && linkedRecordID == nil && manuallyEdited != true &&
       streamFinal != true && reviewedTranscript == nil &&
       transcript?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
   }
 
   func allowsAutomaticTranscription(freshRecordingID: UUID?) -> Bool {
-    id == freshRecordingID && phase == "ready" && pendingCapture == nil && reviewedTranscript == nil && manuallyEdited != true
+    id == freshRecordingID && finishedCleanly && pendingCapture == nil && reviewedTranscript == nil && manuallyEdited != true
   }
 }
 enum AudioDraftError: LocalizedError {
@@ -133,18 +136,19 @@ struct AudioDraftStore: Sendable {
     try write(draft)
     return draft
   }
-  func finish(identity: WorkspaceIdentity, id: UUID) throws {
+  func finish(identity: WorkspaceIdentity, id: UUID, interrupted: Bool = false) throws {
     var draft = try load(identity: identity, id: id)
     let audio = try audioURL(identity: identity, draft: draft)
     guard (try audio.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 > 0 else {
       throw AudioDraftError.missingAudio
     }
     draft.phase = "ready"
+    if interrupted { draft.interrupted = true }
     try write(draft)
   }
   func keepStreamFinal(identity: WorkspaceIdentity, id: UUID, text: String) throws {
     var draft = try load(identity: identity, id: id)
-    guard draft.phase == "ready", draft.pendingCapture == nil, draft.linkedRecordID == nil,
+    guard draft.finishedCleanly, draft.pendingCapture == nil, draft.linkedRecordID == nil,
       draft.manuallyEdited != true, draft.reviewedTranscript == nil,
       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 256_000 else { return }
     draft.transcript = nil

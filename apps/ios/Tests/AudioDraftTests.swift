@@ -154,6 +154,16 @@ import Foundation
       !isolated.drafts.contains(where: { $0.id == corrupted.id }),
       "S-04 a damaged manifest does not hide healthy originals or recover unverified media")
     check(try Data(contentsOf: damagedAudio) == bytes, "S-04 scanning a broken recording never deletes its original")
+    let partial = try drafts.begin(identity: owner)
+    let url = try drafts.audioURL(identity: owner, draft: partial)
+    try bytes.write(to: url)
+    try drafts.finish(identity: owner, id: partial.id, interrupted: true)
+    try drafts.keepStreamFinal(identity: owner, id: partial.id, text: "Synthetic late result")
+    let retained = try reopened.load(identity: owner, id: partial.id)
+    check(!retained.finishedCleanly && !retained.canSkipEmptyRecording &&
+      !retained.allowsAutomaticTranscription(freshRecordingID: partial.id) && retained.reviewedTranscript == nil,
+      "B-04 stopping before the input monitor runs cannot send, auto-transcribe, finalize or skip an interrupted take")
+    check(try Data(contentsOf: url) == bytes, "The interrupted take remains available for explicit review")
     print("\(checks) audio recovery checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

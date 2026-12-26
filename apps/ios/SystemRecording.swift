@@ -268,8 +268,9 @@ struct SystemRecordingResult: Identifiable {
   // The engine has no AVAudioRecorder deadline or failure delegate. Observe the
   // active take only, including sessions started without a Live Activity.
   private func observeAudio(id: UUID) {
+    guard let writer = sink else { return }
     inputProgress = VoiceInputProgress(at: ProcessInfo.processInfo.systemUptime)
-    inputEvents = VoiceInputEvents { [weak self] reason in
+    inputEvents = VoiceInputEvents(writer: writer) { [weak self] reason in
       guard let self, self.state.id == id else { return }
       self.interrupt(self.language.text((self.sink?.writtenFrames ?? 0) > 0 ? reason : .iosRecStartFailed))
     }
@@ -277,6 +278,7 @@ struct SystemRecordingResult: Identifiable {
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
         guard let self, state.id == id else { return }
+        if isPaused, sink?.failed == true { interrupt(language.text(.iosRecInterrupted)); return }
         guard isRecording else { continue }
         if captionSession != nil && !canStream {
           endCaptions()
@@ -298,6 +300,11 @@ struct SystemRecordingResult: Identifiable {
     guard let id = state.id, let recorder, let context,
       try SystemCaptureJournal.live().currentContext() == context else { throw SystemRecordingError.inactive }
     let now = ProcessInfo.processInfo.systemUptime
+    guard let sink, !sink.failed,
+      !isRecording || (recorder.isRunning && inputProgress.receiving(sink.writtenFrames, at: now)) else {
+      interrupt(language.text(.iosRecInputStopped))
+      throw SystemRecordingError.failed
+    }
     if state.pause(id: id) {
       recorder.pause(); endCaptions(); clock.pause(at: now); pausedElapsed = clock.accumulated
     } else if isPaused {
@@ -305,7 +312,7 @@ struct SystemRecordingResult: Identifiable {
       guard remaining > 0 else { throw SystemRecordingError.failed }
       try recorder.start()
       guard state.resume(id: id) else { recorder.pause(); throw SystemRecordingError.inactive }
-      inputProgress = VoiceInputProgress(at: ProcessInfo.processInfo.systemUptime, frames: sink?.writtenFrames ?? 0)
+      inputProgress = VoiceInputProgress(at: ProcessInfo.processInfo.systemUptime, frames: sink.writtenFrames)
       startedAt = Date().addingTimeInterval(-clock.accumulated)
       clock.resume(at: now)
       beginCaptions()
@@ -340,6 +347,7 @@ struct SystemRecordingResult: Identifiable {
   }
   func finish(id: UUID, forReview: Bool = false) async throws {
     if state.id == id, state.phase == .finishing { return }
+    let paused = isPaused
     // Closing the microphone must not require opening a protected manifest.
     guard let expected = context, let draft = activeDraft, draft.id == id, draft.account == expected.account,
       state.claimFinish(id: id, account: expected.account) else { throw SystemRecordingError.inactive }
@@ -361,7 +369,17 @@ struct SystemRecordingResult: Identifiable {
       sink?.detachCaptions()
       captionTask = nil; captionSession = nil
     }
-    stopAudio()
+    // Read the writer after the last tap has drained, even if a pause or
+    // Finish intent beat the first hardware monitor tick.
+    let running = recorder?.isRunning == true
+    let writer = sink
+    let closed = stopAudio()
+    let frames = writer?.writtenFrames ?? 0
+    guard closed, paused || (running && inputProgress.receiving(frames, at: ProcessInfo.processInfo.systemUptime)) else {
+      stream?.cancel()
+      interrupt(language.text(frames > 0 ? .iosRecInterrupted : .iosRecStartFailed), cancelFinish: true)
+      throw SystemRecordingError.failed
+    }
     CaptureMicrophoneGate.release(id)
     try await finishStopped(request, draft: draft, stream: stream)
   }
@@ -678,18 +696,20 @@ struct SystemRecordingResult: Identifiable {
   func cancelPendingStart(requestID: UUID) {
     if state.phase == .preparing, startRequestID == requestID { interrupt(nil) }
   }
-  private func stopAudio() {
+  @discardableResult private func stopAudio() -> Bool {
     recordingMonitor?.cancel(); recordingMonitor = nil
     inputEvents = nil
     endCaptions()
     captionStore = nil; captionSource = .off; cloudInterrupted = false
     captions = RecordingCaptionText()
     recorder?.stop(); recorder?.inputNode.removeTap(onBus: 0); recorder = nil
-    sink?.close(); sink = nil
+    let closed = sink?.close() == true
+    sink = nil
     if audioSessionActive {
       try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
       audioSessionActive = false
     }
+    return closed
   }
   private func interrupt(_ message: String?, cancelFinish: Bool = false) {
     guard isActive, state.phase != .finishing || cancelFinish else { return }

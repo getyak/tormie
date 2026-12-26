@@ -260,23 +260,23 @@ struct VoiceInputProgress {
 // are checked against the owner's lease again before they can stop recording.
 final class VoiceInputEvents {
   private var observers: [NSObjectProtocol] = []
-  @MainActor init(interrupt: @escaping @MainActor @Sendable (InterfaceMessage) -> Void) {
+  @MainActor init(writer: VoiceAudioSink, interrupt: @escaping @MainActor @Sendable (InterfaceMessage) -> Void) {
     let inputs = AVAudioSession.sharedInstance().currentRoute.inputs.map(\.uid)
     let center = NotificationCenter.default
     observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { event in
       guard (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
+      writer.interrupt()
       Task { @MainActor in interrupt(.iosSysRecInterruptedAudio) }
     })
     observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { event in
       let lost = (event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
-      Task { @MainActor in
-        if lost || (!inputs.isEmpty && AVAudioSession.sharedInstance().currentRoute.inputs.map(\.uid) != inputs) {
-          interrupt(.iosRecInputChanged)
-        }
-      }
+      guard lost || (!inputs.isEmpty && AVAudioSession.sharedInstance().currentRoute.inputs.map(\.uid) != inputs) else { return }
+      writer.interrupt()
+      Task { @MainActor in interrupt(.iosRecInputChanged) }
     })
     for name in [AVAudioSession.mediaServicesWereLostNotification, AVAudioSession.mediaServicesWereResetNotification] {
       observers.append(center.addObserver(forName: name, object: nil, queue: nil) { _ in
+        writer.interrupt()
         Task { @MainActor in interrupt(.iosSysRecAudioReset) }
       })
     }
@@ -389,11 +389,16 @@ final class VoiceAudioSink: @unchecked Sendable {
   // Stop the tap without destroying PCM still waiting to be sent.
   func detachCaptions() { lock.withLock { captions?.finishInput(); captions = nil } }
   func endCaptions() { lock.withLock { captions?.close(); captions = nil } }
-  func close() {
+  // Invalidate automatic delivery before dispatching the main-actor notice.
+  // Touch-up and system intents can win the race against that notification.
+  func interrupt() { lock.withLock { if file != nil { failWrite() } } }
+  @discardableResult func close() -> Bool {
     lock.withLock {
+      let complete = file != nil && !writeFailed && frames > 0
       captions?.close(); captions = nil
       devicePreview?.close(); devicePreview = nil
       converter = nil; file = nil
+      return complete
     }
   }
 }

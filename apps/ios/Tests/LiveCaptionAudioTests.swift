@@ -35,7 +35,8 @@ import Foundation
     check(queue.overflowed, "A stalled network reaches the preview's explicit memory bound")
     check(!device.overflowed && device.take() != nil, "A slow cloud stream cannot starve device recognition")
     check(!writer.failed, "Preview overflow does not report an original-file failure")
-    writer.endCaptions(); writer.close()
+    writer.endCaptions()
+    check(writer.close(), "A clean original remains eligible for the requested handoff")
     check(device.isClosed && device.take() == nil, "Sealing the original clears unsent device preview buffers")
     check(!writer.setCaptions(LivePCMQueue(), format: format), "A closed original writer cannot restart cloud preview")
     let duration = try await AVURLAsset(url: url).load(.duration).seconds
@@ -71,9 +72,20 @@ import Foundation
     check(beforeChange.failed && preview.isClosed && live.isClosed, "A new sample rate stops both preview paths")
     beforeChange.append(input)
     check(beforeChange.writtenFrames == count, "Late buffers cannot splice a second take into the original")
-    beforeChange.close()
+    check(!beforeChange.close(), "Finish before the next timer tick cannot admit a truncated recording")
     let partialDuration = try await AVURLAsset(url: partial).load(.duration).seconds
     check(partialDuration > 0.95 && partialDuration < 1.2, "The earlier frames still decode at their original speed")
+    for name in ["empty", "interrupted"] {
+      let local = root.appendingPathComponent("SYNTHETIC-" + name + ".m4a")
+      let take = VoiceAudioSink(file: try AVAudioFile(forWriting: local, settings: [
+        AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1
+      ], commonFormat: .pcmFormatFloat32, interleaved: false))
+      if name == "interrupted" {
+        for _ in 0..<256 { take.append(input) }
+        take.interrupt()
+      }
+      check(!take.close(), "An empty or interrupted take stays local even if Finish arrives before the monitor")
+    }
     if #available(iOS 26.0, macOS 26.0, *) {
       check(FinishedVoiceRecording.dictationHint(keyboard: "en-US", interface: "zh-Hans") == "zh-Hans",
         "An English keyboard on a Chinese interface cannot force English dictation")

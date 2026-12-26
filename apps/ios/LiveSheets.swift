@@ -743,7 +743,7 @@ struct LiveVoiceSheet: View {
                   HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 5) {
                       Text(
-                        draft.phase == "recording"
+                        draft.phase == "recording" || draft.interrupted == true
                           ? language.text(.iosInterruptedRecording)
                           : language.text(draft.pendingCapture == nil ? .iosOriginalRecording : .desktopPendingSave))
                       Text(draft.createdAt).font(.caption.monospacedDigit()).foregroundStyle(

@@ -56,6 +56,7 @@ import Observation
   @ObservationIgnored private var captionSession: LiveCaptionSession?
   @ObservationIgnored private var captionAttempt: UUID?
   @ObservationIgnored private var inputEvents: VoiceInputEvents?
+  @ObservationIgnored private var inputProgress = VoiceInputProgress(at: 0)
   @ObservationIgnored private var recordingMonitor: Task<Void, Never>?
   @ObservationIgnored private var startAttempt = VoiceStartAttempt()
   @ObservationIgnored private var microphoneLease: UUID?
@@ -168,16 +169,17 @@ import Observation
     }
   }
   private func observeAudio(lease: UUID) {
-    inputEvents = VoiceInputEvents { [weak self] reason in
+    guard let sink else { return }
+    inputProgress = VoiceInputProgress(at: ProcessInfo.processInfo.systemUptime)
+    inputEvents = VoiceInputEvents(writer: sink) { [weak self] reason in
       self?.interrupt(lease: lease, reason: reason)
     }
     recordingMonitor = Task { [weak self] in
-      var progress = VoiceInputProgress(at: ProcessInfo.processInfo.systemUptime)
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
         guard let self, microphoneLease == lease, recording else { return }
-        guard let sink, !sink.failed, engine?.isRunning == true,
-          progress.receiving(sink.writtenFrames, at: ProcessInfo.processInfo.systemUptime) else {
+        guard !sink.failed, engine?.isRunning == true,
+          inputProgress.receiving(sink.writtenFrames, at: ProcessInfo.processInfo.systemUptime) else {
           interrupt(lease: lease, reason: .iosRecInputStopped)
           return
         }
@@ -187,10 +189,9 @@ import Observation
   private func interrupt(lease: UUID, reason: InterfaceMessage) {
     guard microphoneLease == lease, recording else { return }
     let captured = (sink?.writtenFrames ?? 0) > 0
-    stop()
-    if error == nil { error = language.text(captured ? reason : .iosRecStartFailed) }
+    stop(interruption: captured ? reason : .iosRecStartFailed)
   }
-  func stop() {
+  func stop(interruption: InterfaceMessage? = nil) {
     recordingMonitor?.cancel(); recordingMonitor = nil
     inputEvents = nil
     requestingMicrophonePermission = false
@@ -201,19 +202,23 @@ import Observation
     devicePreview.stop()
     stopLiveCaptions()
     guard let engine else { return }
+    let running = engine.isRunning
     engine.stop(); engine.inputNode.removeTap(onBus: 0)
     self.engine = nil
-    let writeFailed = sink?.failed == true
-    sink?.close(); sink = nil
+    let closed = sink?.close() == true
+    let frames = sink?.writtenFrames ?? 0
+    sink = nil
+    let interrupted = interruption != nil || !closed || !running ||
+      !inputProgress.receiving(frames, at: ProcessInfo.processInfo.systemUptime)
     duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0
     recording = false
     startedAt = nil
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     guard let owner = identity, let id = selectedID else { return }
     do {
-      try storage.finish(identity: owner, id: id)
+      try storage.finish(identity: owner, id: id, interrupted: interrupted)
       if !liveTranscript.isEmpty { try storage.keepTranscript(identity: owner, id: id, text: liveTranscript) }
-      if writeFailed { error = language.text(.iosRecInterrupted) }
+      if interrupted { error = language.text(interruption ?? (frames == 0 ? .iosRecStartFailed : .iosRecInterrupted)) }
       reload()
     } catch {
       self.error = language.text(.iosRecStoppedStateFailed)
@@ -229,6 +234,7 @@ import Observation
       captionAttempt = nil; captionSession = nil; captionTask = nil
     }
     stop()
+    guard selectedID == id, selected?.finishedCleanly == true else { session?.cancel(); return nil }
     guard let words = await session?.finishTranscript(),
       !Task.isCancelled, identity == owner, selectedID == id, !recording else { return nil }
     if !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lastCaptionedID = id }

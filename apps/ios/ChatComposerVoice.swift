@@ -69,7 +69,7 @@ import Observation
     finishTask = Task {
       let final = await capture.finish()
       guard handoff === token, !Task.isCancelled else { return }
-      guard capture.selectedID == draft.id, let original = capture.savedURL else {
+      guard capture.selectedID == draft.id, capture.selected?.finishedCleanly == true, let original = capture.savedURL else {
         interrupt(); notice = retainedNotice; return
       }
       let admission = await FinishedVoiceRecording.inspect(original, language: capture.dictationLanguage)
@@ -122,7 +122,7 @@ import Observation
         defer { if !Task.isCancelled { active = false; finishing = false } }
         var words = await capture.finish()
         guard !Task.isCancelled, card.visible, store.currentDiscussion(card), store.canTranscribeVoice,
-          capture.selectedID == id, let url = capture.savedURL else { return }
+          capture.selectedID == id, capture.selected?.finishedCleanly == true, let url = capture.savedURL else { return }
         if words == nil, explicit || store.shouldTranscribeNewVoice {
           do {
             let data = try await Task.detached { try Data(contentsOf: url) }.value
