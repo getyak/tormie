@@ -208,12 +208,24 @@ extension WorkspaceDisk {
       "OFFLINE-E04 replay after relaunch creates exactly A, B, C without a spurious conflict")
     resumeEdits.pause()
 
-    for separate in [false, true] {
-      let name = separate ? "qa-voice-attached" : "qa-voice-body"
+    for name in ["qa-voice-body", "qa-voice-attached", "qa-voice-multiple"] {
+      let separate = name != "qa-voice-body"
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))
       let voiceNote = makeStore(name, disk: WorkspaceDisk(cache: cache))
       let seeded: RecordResponse = try await voiceNote.client!.request(name)
       let a = seeded.record
+      if name == "qa-voice-multiple" {
+        let ids = (a.assets ?? []).map(\.id)
+        var peer = a
+        peer.version += 1; peer.text = "Synthetic peer caption"
+        check(ids.count == 2 && a.transcriptSourceIDs == ids && peer.canRebaseCorrection(from: a),
+          "M-02 a peer caption preserves the ordered recording sources")
+        peer.meta?.transcript?.originalAssetIDs = Array(ids.reversed())
+        check(!peer.canRebaseCorrection(from: a), "C-06 reordered recordings require a fresh correction")
+        peer.meta?.transcript?.originalAssetIDs = ids
+        peer.assets = Array((a.assets ?? []).prefix(1))
+        check(!peer.canRebaseCorrection(from: a), "C-06 a missing recording cannot accept the old correction")
+      }
       let b = "Synthetic voice B"
       let c = "Synthetic voice C"
       let d = "Synthetic handwritten D"
@@ -279,6 +291,12 @@ extension WorkspaceDisk {
       let restored = makeStore(name, disk: WorkspaceDisk(cache: cache))
       restored.state = try await WorkspaceDisk(cache: cache).load(identity: owner)
       let local = restored.localNoteCaptures.first?.localRecord
+      if separate {
+        let sources = restored.localNoteCaptures.first?.textRevisions?.filter { $0.transcriptText != nil }
+          .map(\.transcriptSourceIDs)
+        check(sources == [a.transcriptSourceIDs, a.transcriptSourceIDs],
+          "M-02 keep the exact sources of both corrections through restart")
+      }
       check(local?.meta?.transcript?.text == c && local?.text == (separate ? d : c)
         && local?.assets == a.assets, "M-02 reloading keeps caption, words and audio together (\(name))")
       _ = try await control("synced-offline-off")

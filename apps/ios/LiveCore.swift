@@ -307,7 +307,7 @@ struct RecordEditDraft: Codable, Sendable {
     case .body: return base.text.utf8.elementsEqual(latest.text.utf8)
     case .transcript:
       guard let words = base.editableTranscript, let current = latest.editableTranscript else { return false }
-      return base.meta?.transcript?.originalAssetID == latest.meta?.transcript?.originalAssetID &&
+      return base.transcriptSourceIDs == latest.transcriptSourceIDs &&
         words.utf8.elementsEqual(current.utf8)
     }
   }
@@ -320,6 +320,8 @@ struct QueuedCaptureRevision: Codable, Equatable, Sendable {
   // clears only the attached transcript. Never serialize both text layers.
   var transcriptText: String? = nil
   var transcriptAssetID: String? = nil
+  var transcriptAssetIDs: [String]? = nil
+  var transcriptSourceIDs: [String] { transcriptAssetIDs ?? transcriptAssetID.map { [$0] } ?? [] }
   var comparedVersion: Int? = nil
   // Only the first revision after each explicit comparison holds the basis.
   // Independent captions, transcript corrections, tags and media start here.

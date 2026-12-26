@@ -194,11 +194,14 @@ struct TranscriptProvenance: Codable, Equatable, Sendable {
   var provider: String
   var derived: Bool
   var originalAssetID: String?
+  var originalAssetIDs: [String]? = nil
+  var sourceAssetIDs: [String] { originalAssetIDs ?? originalAssetID.map { [$0] } ?? [] }
   var text: String? = nil
   var edited: Bool? = nil
   enum CodingKeys: String, CodingKey {
     case provider, derived, text, edited
     case originalAssetID = "originalAssetId"
+    case originalAssetIDs = "originalAssetIds"
   }
 }
 struct ServiceAsset: Codable, Equatable, Identifiable, Sendable {
@@ -249,6 +252,14 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
   var editableTranscript: String? {
     guard !bodyIsDerivedTranscript, let transcript = meta?.transcript, transcript.derived else { return nil }
     return transcript.text
+  }
+  var transcriptSourceIDs: [String] { meta?.transcript?.sourceAssetIDs ?? [] }
+  func canRebaseCorrection(from previous: ServiceRecord) -> Bool {
+    let ids = previous.transcriptSourceIDs
+    guard id == previous.id, editableTranscript != nil, previous.editableTranscript != nil,
+      !ids.isEmpty, ids == transcriptSourceIDs, Set(ids).count == ids.count else { return false }
+    let available = Set((assets ?? []).map(\.id))
+    return ids.allSatisfy { !$0.isEmpty && available.contains($0) }
   }
   var bodyIsDerivedTranscript: Bool {
     meta?.bodyIsDerived(kind: kind, text: text) == true
@@ -1336,7 +1347,7 @@ struct ServiceClient: Sendable {
   func replayCaptureRevision(_ revision: QueuedCaptureRevision, of record: ServiceRecord,
     removingImages: Set<String>) async throws -> RecordResponse {
     if let words = revision.transcriptText {
-      guard record.editableTranscript != nil, record.meta?.transcript?.originalAssetID == revision.transcriptAssetID,
+      guard record.editableTranscript != nil, record.transcriptSourceIDs == revision.transcriptSourceIDs,
         removingImages.isEmpty, revision.comparedRemovedImageIDs == nil,
         revision.appendedMedia == nil else { throw WorkspaceError.invalidResponse }
       var basis = record

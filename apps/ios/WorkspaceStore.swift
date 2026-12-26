@@ -3739,13 +3739,15 @@ private struct SavedVoiceTextKey: Hashable {
       if let words = revision.transcriptText {
         // Keep a peer's caption and other attachments. A correction can
         // only be replayed against its own original recording.
-        guard let source = revision.transcriptAssetID, compared.editableTranscript != nil,
-          compared.meta?.transcript?.originalAssetID == source,
-          remaining.contains(where: { $0.id == source }) else {
+        let sources = revision.transcriptSourceIDs
+        guard !sources.isEmpty, compared.editableTranscript != nil,
+          compared.transcriptSourceIDs == sources, Set(sources).count == sources.count,
+          Set(sources).isSubset(of: Set(remaining.map(\.id))) else {
           throw WorkspaceError.server("This note changed on another device. Compare the latest version before syncing your edits.")
         }
         rebased.append(QueuedCaptureRevision(id: UUID(), text: caption, transcriptText: words,
-          transcriptAssetID: source, comparedVersion: version, comparedRemainingAssets: remaining))
+          transcriptAssetID: revision.transcriptAssetID, transcriptAssetIDs: revision.transcriptAssetIDs,
+          comparedVersion: version, comparedRemainingAssets: remaining))
         return
       }
       let selected = Set(revision.removedImageIDs ?? [])
@@ -4891,7 +4893,7 @@ private struct SavedVoiceTextKey: Hashable {
     if let transcriptText {
       guard transcriptText.utf8.count <= 256_000, removingImages.isEmpty, addingMedia.isEmpty, let basis = record.editableTranscript,
         local.editableTranscript?.utf8.elementsEqual(basis.utf8) == true,
-        record.meta?.transcript?.originalAssetID == local.meta?.transcript?.originalAssetID else {
+        record.transcriptSourceIDs == local.transcriptSourceIDs else {
         error = "This note already has a newer local edit. Reopen it before editing."
         return false
       }
@@ -4929,7 +4931,8 @@ private struct SavedVoiceTextKey: Hashable {
     if let words = transcriptText {
       if local.editableTranscript?.utf8.elementsEqual(words.utf8) == true { return true }
       revisions.append(QueuedCaptureRevision(id: requestID, text: local.text, transcriptText: words,
-        transcriptAssetID: local.meta?.transcript?.originalAssetID))
+        transcriptAssetID: local.meta?.transcript?.originalAssetID,
+        transcriptAssetIDs: local.meta?.transcript?.originalAssetIDs))
     } else if compared == nil, !local.text.utf8.elementsEqual(text.utf8) || !removed.isEmpty || !addingMedia.isEmpty {
       revisions.append(QueuedCaptureRevision(id: requestID, text: text, removedImageIDs: removed.isEmpty ? nil : removed,
         appendedMedia: addingMedia.isEmpty ? nil : addingMedia))

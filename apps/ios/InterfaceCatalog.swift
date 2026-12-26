@@ -3078,6 +3078,8 @@ enum InterfaceMessage: CaseIterable {
   case iosVersionSaveFailed
   case iosDiscardChangesTitle
   case iosEditRecovered
+  case iosKeepLocalDraft
+  case iosTranscriptReviewChanges
   case iosEditRecoveryFailed
   case iosEditCheckpointFailed
   case iosDiscardChanges
@@ -8770,6 +8772,8 @@ enum InterfaceMessage: CaseIterable {
     case .iosVersionSaveFailed: return ["This version wasn’t saved. Your draft is still here.","此版本未保存。你的草稿仍在这里。","此版本未儲存。你的草稿仍在這裡。","このバージョンは保存されませんでした。下書きはここに残っています。"]
     case .iosDiscardChangesTitle: return ["Discard your changes?","放弃你的修改？","放棄你的修改？","変更を破棄しますか？"]
     case .iosEditRecovered: return ["Your unsaved changes are back. Save when ready.","已恢复上次的修改，确认后再保存。","已復原上次的修改，確認後再儲存。","前回の変更を復元しました。確認してから保存してください。"]
+    case .iosKeepLocalDraft: return ["Keep draft","保留草稿","保留草稿","下書きを残す"]
+    case .iosTranscriptReviewChanges: return ["This note changed. Compare the latest transcript with your draft, or keep your draft on this device for later.","记录有更新。可对照最新转写，也可先把草稿保留在本机。","記錄有更新。可對照最新轉寫，也可先將草稿保留在本機。","記録が更新されました。最新の文字起こしと見比べるか、この端末に下書きを残せます。"]
     case .iosEditRecoveryFailed: return ["Couldn’t open the draft on this device. Close and reopen this note to try again.","暂时打不开本机草稿。请关闭后重新打开这条笔记。","暫時無法開啟本機草稿。請關閉後重新開啟這則筆記。","この端末の下書きを開けませんでした。メモを閉じてもう一度開いてください。"]
     case .iosEditCheckpointFailed: return ["The last changes aren’t saved on this device. Keep the editor open and try saving again.","最新修改还没存到本机。请保持编辑页打开，再试一次保存。","最新修改還沒儲存到本機。請保持編輯頁開啟，再試一次儲存。","最新の変更が端末に保存されていません。編集画面を閉じずにもう一度保存してください。"]
     case .iosDiscardChanges: return ["Discard changes","放弃修改","放棄修改","変更を破棄"]

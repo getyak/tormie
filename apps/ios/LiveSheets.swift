@@ -828,7 +828,27 @@ struct LiveRecordDetail: View {
     let latest = current
     guard let updated = latest.editableTranscript else { return true }
     return source.version != latest.version || !original.utf8.elementsEqual(updated.utf8) ||
-      source.meta?.transcript?.originalAssetID != latest.meta?.transcript?.originalAssetID
+      source.transcriptSourceIDs != latest.transcriptSourceIDs
+  }
+  private var keepCorrectionOnClose: Bool {
+    editingTranscript && (needsCorrectionReview || transcriptDraft.utf8.count > 256_000)
+  }
+  private func keepCorrection() {
+    guard !saving, let basis = transcriptBasis, let slot = correctionSlot, let session = detailSession,
+      session == store.writingSessionID, detailOwner == store.identity,
+      let words = transcriptControl.finishInput(fallback: transcriptDraft) else { return }
+    updateCorrection(words)
+    let draft = correctionChanged
+      ? RecordEditDraft(slot: slot, base: basis, text: words, operation: correctionID) : nil
+    guard let write = store.checkpointEditorDraft(draft, in: slot, editor: correctionEditor,
+      sessionID: session, immediate: true) else { return }
+    saving = true
+    Task {
+      defer { saving = false }
+      let saved = await write.value
+      guard session == store.writingSessionID else { return }
+      if saved { dismiss() } else { correctionError = language.text(.iosEditCheckpointFailed) }
+    }
   }
   private func openCorrection() async {
     guard !saving, !editingTranscript, let slot = correctionSlot,
@@ -897,14 +917,15 @@ struct LiveRecordDetail: View {
     }
     if needsCorrectionReview {
       VStack(alignment: .leading, spacing: 8) {
-        Text(language.text(.iosTranscriptionChanged)).font(.footnote).foregroundStyle(.secondary)
+        Text(language.text(.iosTranscriptReviewChanges)).font(.footnote).foregroundStyle(.secondary)
         if let words = current.editableTranscript {
           Text(words).textSelection(.enabled).accessibilityIdentifier("transcript-review-current")
-          if let source = transcriptBasis?.meta?.transcript?.originalAssetID,
-            current.meta?.transcript?.originalAssetID == source {
+          if let basis = transcriptBasis, current.canRebaseCorrection(from: basis) {
             Button(language.text(.iosUseDraftNextVersion)) {
+              guard current.canRebaseCorrection(from: basis),
+                let final = transcriptControl.finishInput(fallback: transcriptDraft) else { return }
               transcriptBasis = current
-              updateCorrection(transcriptDraft, rebasing: true)
+              updateCorrection(final, rebasing: true)
             }.frame(minHeight: 44).disabled(saving).accessibilityIdentifier("transcript-review-use-draft")
           }
         }
@@ -1141,9 +1162,11 @@ struct LiveRecordDetail: View {
           records: { [current] }, share: presentShare))
         .toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Button(language.text(.iosDone)) {
-            if editingTranscript { saveCorrection(close: true) } else { dismiss() }
-          }.disabled(saving || (editingTranscript && (needsCorrectionReview || transcriptDraft.utf8.count > 256_000)))
+          Button(language.text(keepCorrectionOnClose ? .iosKeepLocalDraft : .iosDone)) {
+            if keepCorrectionOnClose { keepCorrection() }
+            else if editingTranscript { saveCorrection(close: true) }
+            else { dismiss() }
+          }.disabled(saving)
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button(language.text(.iosRecEdit)) { editingBasis = current }.disabled(saving || editingTranscript)
