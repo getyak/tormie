@@ -40,9 +40,13 @@ extension ServiceRecord {
 extension QueuedCapture {
   var presentsInRecordFeed: Bool { acknowledgedOriginal != nil || (kind != "audio" && kind != "video") }
   var localRecord: ServiceRecord {
-    let originals = recordOriginals.isEmpty ? acknowledgedOriginal?.assets ?? asset.map { [$0] } : recordOriginals.map(\.previewAsset)
+    let revisions = textRevisions ?? []
+    let start = revisions.lastIndex { $0.comparisonSource != nil } ?? revisions.startIndex
+    let active = revisions[start...]
+    let basis = active.first?.comparisonSource ?? acknowledgedOriginal
+    let originals = recordOriginals.isEmpty ? basis?.assets ?? asset.map { [$0] } : recordOriginals.map(\.previewAsset)
     var visible = originals
-    for revision in textRevisions ?? [] {
+    for revision in active {
       if let compared = revision.comparedRemainingAssets {
         visible = compared
         continue
@@ -54,14 +58,14 @@ extension QueuedCapture {
         visible = (visible ?? []) + additions.map(\.previewAsset)
       }
     }
-    let body = textRevisions?.last?.text ?? text
-    var metadata = acknowledgedOriginal?.meta ?? RecordMetadata(captureContext: captureContext, timezone: timezone)
-    if let original = acknowledgedOriginal, original.meta?.transcript?.derived == true {
+    let body = active.last?.text ?? text
+    var metadata = basis?.meta ?? RecordMetadata(captureContext: captureContext, timezone: timezone)
+    if let original = basis, original.meta?.transcript?.derived == true {
       // Decide which layer was spoken before applying edits. A handwritten
       // caption can be identical to the transcript and still be independent.
       let derived = original.bodyIsDerivedTranscript
       metadata.textLayer = derived ? "derived_transcript" : "original_text"
-      if let correction = textRevisions?.last(where: { $0.transcriptText != nil })?.transcriptText {
+      if let correction = active.last(where: { $0.transcriptText != nil })?.transcriptText {
         metadata.transcript?.text = correction
         metadata.transcript?.edited = true
       } else if derived, !original.text.utf8.elementsEqual(body.utf8) {
@@ -69,11 +73,11 @@ extension QueuedCapture {
         metadata.transcript?.edited = true
       }
     }
-    if !body.utf8.elementsEqual(text.utf8) {
+    if !body.utf8.elementsEqual((basis?.text ?? text).utf8) {
       metadata.originalHTML = nil; metadata.textSha256 = nil; metadata.noteEdit = nil
     }
-    let tags = RecordTags.edited(body, original: acknowledgedOriginal?.text ?? "", tags: acknowledgedOriginal?.tags ?? [])
-    return ServiceRecord(id: id.uuidString.lowercased(), text: body, kind: kind ?? "text",
+    let tags = RecordTags.edited(body, original: basis?.text ?? "", tags: basis?.tags ?? [])
+    return ServiceRecord(id: recordID, text: body, kind: basis?.kind ?? kind ?? "text",
       capturedAt: createdAt, version: 0, tags: tags.isEmpty ? nil : tags, assets: visible, meta: metadata)
   }
 }

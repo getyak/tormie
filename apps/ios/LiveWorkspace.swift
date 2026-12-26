@@ -1595,7 +1595,7 @@ struct LiveRecords: View {
     let localRecords = localNotes.map(\.localRecord) + systemNotes.compactMap(\.localRecord)
     let localIDs = Set(localRecords.map(\.id))
     let replacements = Set(localNotes.filter { $0.acknowledgedOriginal != nil || store.canEditPendingRecord($0) }
-      .map { $0.id.uuidString.lowercased() })
+      .map(\.recordID))
     let rows = scope.isActive
       ? scope.rows(including: localRecords, replacing: replacements)
       : feed.rows(including: localRecords.map(RecordCardItem.init), replacingWithLocal: replacements)
@@ -1612,7 +1612,7 @@ struct LiveRecords: View {
         if !scope.isActive { PendingRecordSection(store: store, onEdit: onEdit) }
         ForEach(rows) { item in
           let pending = item.record.version == 0 && localIDs.contains(item.id)
-          let local = pending ? localNotes.first { $0.id.uuidString.lowercased() == item.id } : nil
+          let local = pending ? localNotes.first { $0.recordID == item.id } : nil
           WorkspaceRow(value: NoteRowInput(item: item, owner: owner, scopeKey: scope.scopeKey,
             active: isActive, reply: replyIndex[item.id], local: local, pending: pending),
             session: store.writingSessionID) {
@@ -1772,7 +1772,8 @@ struct LiveRecords: View {
     guard let id = UUID(uuidString: item.id) else { return nil }
     let document = ShareCardDocument.record(item.record)
     let share: (() -> Void)? = document.hasContent ? { onShareLocal(document) } : nil
-    if let capture = native.first(where: { $0.id == id }) {
+    if let capture = native.first(where: { $0.recordID == item.id }) {
+      let id = capture.id
       if capture.conflictedTextRevision != nil, store.canEditPendingRecord(capture) {
         let edit = { onEdit(item.record) }
         return LocalRecordActions(status: language.text(capture.originalUnavailable == true ? .iosReviewLocalDraft : .iosReviewTwoVersions),

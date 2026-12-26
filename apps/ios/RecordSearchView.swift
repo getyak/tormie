@@ -1024,7 +1024,7 @@ struct RecordSearchReader: View {
   @Environment(\.calendar) private var calendar
 
   private var pending: QueuedCapture? {
-    store.searchPendingCaptures.first { $0.id.uuidString.lowercased() == snapshot.id }
+    store.searchPendingCaptures.first { $0.recordID == snapshot.id }
   }
   private var current: ServiceRecord? {
     guard let epoch, epoch == store.connectionOwnerEpoch, !store.searchDeletedRecordIDs.contains(snapshot.id) else { return nil }

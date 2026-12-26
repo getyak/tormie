@@ -828,7 +828,7 @@ struct LiveRecordDetail: View {
   }
   var current: ServiceRecord {
     // An unsynced edit outranks the server version it was based on.
-    if let local = store.localNoteCaptures.first(where: { $0.id.uuidString.lowercased() == record.id }) {
+    if let local = store.localNoteCaptures.first(where: { $0.recordID == record.id }) {
       return local.localRecord
     }
     let detail = store.inspectedRecord?.record ?? record
@@ -1760,6 +1760,13 @@ struct LiveRecordEditor: View {
   }
 
   @ViewBuilder private var reviewContent: some View {
+    if let rejected = review?.rejectedTagsText {
+      Label(language.text(.iosStoreTagLimit), systemImage: "tag").font(.subheadline.weight(.medium))
+        .fixedSize(horizontal: false, vertical: true)
+      if !rejected.utf8.elementsEqual(draft.utf8) {
+        Text(rejected).textSelection(.enabled).accessibilityIdentifier("record-review-rejected-tags")
+      }
+    }
     if let latest {
       VStack(alignment: .leading, spacing: 8) {
         reviewTitle(language.text(.iosLatestVersion).replacingOccurrences(of: "{version}", with: String(latest.version)))

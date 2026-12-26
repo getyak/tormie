@@ -58,6 +58,14 @@ class Handler(BaseHTTPRequestHandler):
         if route == '/qa/revision-continue':
             revision_continue.set()
             return self.reply(200, {})
+        if route in ('/api/v1/qa-id-upper', '/api/v1/qa-id-lower'):
+            record_id = 'af0aaf0a-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+            if route.endswith('upper'): record_id = record_id.upper()
+            note = {'id': record_id, 'kind': 'text', 'version': 1, 'text': 'Synthetic ' + route[-5:],
+                    'captured_at': '2026-11-18T00:00:00Z', 'assets': [], 'tags': ['#separate']}
+            with lock:
+                records[(self.headers.get('X-Tormie-User-ID'), '/api/v1/records', record_id)] = ({}, {'record': note})
+            return self.reply(200, {'record': note})
         if route in ('/api/v1/qa-voice-body', '/api/v1/qa-voice-attached'):
             separate = route.endswith('attached')
             record_id, asset_id = str(uuid.uuid4()), str(uuid.uuid4())
@@ -146,6 +154,8 @@ class Handler(BaseHTTPRequestHandler):
         if route.startswith('/api/v1/records/'):
             if synced_offline.is_set():
                 return self.reply(503, {'error': {'message': 'Synthetic synced edit unavailable.'}})
+            if value.get('text') == 'Synthetic rejected tag count':
+                return self.reply(400, {'error': {'code': 'invalid_tags', 'message': 'Synthetic over limit.'}})
             if value.get('text') == 'Synthetic draft saved after reconnect' and not offline_handoff_release.is_set():
                 return self.reply(503, {'error': {'message': 'Synthetic edit delivery unavailable.'}})
             record_id = route.split('/')[-1]

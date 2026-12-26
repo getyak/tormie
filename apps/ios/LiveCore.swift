@@ -246,6 +246,7 @@ struct NoteEditComparison: Equatable, Sendable {
   let local: String
   let canCopyText: Bool
   let unavailable: Bool
+  var rejectedTagsText: String? = nil
 
   // Offer a draft only when each line has a single unambiguous author.
   // This is a preview, never an automatic replacement of either original.
@@ -273,6 +274,9 @@ struct QueuedCaptureRevision: Codable, Equatable, Sendable {
   var transcriptText: String? = nil
   var transcriptAssetID: String? = nil
   var comparedVersion: Int? = nil
+  // Only the first revision after each explicit comparison holds the basis.
+  // Independent captions, transcript corrections, tags and media start here.
+  var comparisonSource: ServiceRecord? = nil
   // IDs from the saved local note. Delivery uses that note's upload receipts.
   var removedImageIDs: [String]? = nil
   // An explicit comparison pins the subset still present on that version.
@@ -311,10 +315,14 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   // Original creation bytes and each edited revision have separate receipts.
   var textRevisions: [QueuedCaptureRevision]? = nil
   var conflictedTextRevision: UUID? = nil
+  var rejectedTagsRevision: UUID? = nil
   var comparisonBaseText: String? = nil
   var originalUnavailable: Bool? = nil
   // The create may finish while an editor still holds its local snapshot.
   var acknowledgedOriginal: ServiceRecord? = nil
+  // The local queue uses a UUID. A service record has an opaque string ID,
+  // including its original spelling when the server accepted uppercase hex.
+  var recordID: String { acknowledgedOriginal?.id ?? id.uuidString.lowercased() }
   var recordOriginals: [ChatMediaDraft] {
     get { (localMedia.map { [$0] } ?? []) + (additionalMedia ?? []) }
     set {
