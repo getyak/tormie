@@ -247,6 +247,7 @@ struct PendingAudioReadKey: Hashable {
 private struct NoteRecordingReadKey: Equatable {
   let source: PendingAudioReadKey
   let recordID: String
+  let owner: WorkspaceIdentity?
   let asset: ServiceAsset
 }
 
@@ -271,7 +272,7 @@ struct NoteRecordingPlayer: View {
     let file = usePreview ? preview?.file : nil
     let key = NoteRecordingReadKey(
       source: PendingAudioReadKey(session: session, media: pending?.localMedia?.id, attempt: readAttempt),
-      recordID: recordID, asset: asset)
+      recordID: recordID, owner: owner, asset: asset)
     let canStream = pending == nil && !usePreview && (store == nil || remoteOnly == key)
     Group {
       if pending != nil, !usePreview, let readFailure {

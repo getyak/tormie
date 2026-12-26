@@ -1711,6 +1711,16 @@ import XCTest
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: local, object: play)], timeout: 8)
     assertOfflineVoicePlayback(in: card)
     snapshot("synced-recording-playing-offline")
+    play.tap()
+    tapAndWait(app.buttons["record-more-" + id], for: app.buttons["record-focus-original"])
+    let focus = app.descendants(matching: .any)["record-focus-content"].firstMatch
+    let focusPlay = focus.buttons["voice-play"].firstMatch
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: local, object: focusPlay)], timeout: 8)
+    tapAndWait(app.buttons["record-focus-original"], for: app.buttons["record-detail-share"])
+    let original = app.buttons["voice-play"].firstMatch
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: local, object: original)], timeout: 8)
+    XCTAssertTrue(original.isEnabled, "The inspector acquires its account after it first appears")
+    snapshot("synced-recording-original-offline")
     let status = try await sharedVoiceStatus()
     XCTAssertEqual(status["observed_recording"] as? Bool, true)
     XCTAssertEqual(status["offline_recording_reads"] as? Int, 0)
