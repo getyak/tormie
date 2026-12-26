@@ -53,9 +53,10 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(value)
         except (BrokenPipeError, ConnectionResetError):
             stream_state['closed'] += 1
-    def reply(self, status, value):
+    def reply(self, status, value, retry=None):
         data = json.dumps(value).encode()
         self.send_response(status)
+        if retry is not None: self.send_header('Retry-After', str(retry))
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(data)))
         self.end_headers(); self.wfile.write(data)
@@ -90,6 +91,17 @@ class Handler(BaseHTTPRequestHandler):
         global latest_mode
         raw = self.rfile.read(int(self.headers.get('Content-Length', '0')))
         if self.path.endswith('/assets'):
+            state['attempts'] = state.get('attempts', 0) + 1
+            if latest_mode == 'portal':
+                page = b'<html><title>Synthetic guest access</title></html>'
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Content-Length', str(len(page)))
+                self.end_headers()
+                self.wfile.write(page)
+                return
+            if latest_mode == 'maintenance':
+                return self.reply(503, {'error': {'message': 'Synthetic maintenance'}}, retry=2)
             if latest_mode == 'offline-capture': return self.reply(503, {'error': 'synthetic_transport_unavailable'})
             state['uploads'] = state.get('uploads', 0) + 1
             state['last_upload_digest'] = hashlib.sha256(raw).hexdigest()
@@ -122,6 +134,8 @@ class Handler(BaseHTTPRequestHandler):
             record_id = self.path.split('/')[4]
             state['admissions'] += 1; state['keys'].append(self.headers.get('Idempotency-Key', ''))
             state['selected_assets'].append(body.get('asset_id'))
+            if latest_mode == 'speech-wait':
+                return self.reply(429, {'error': {'message': 'Synthetic speech throttling'}}, retry=2)
             if latest_mode == 'voice-consent-denied':
                 return self.reply(403, {'error': {'code': 'voice_consent_required', 'message': 'SYNTHETIC voice permission revoked'}})
             if latest_mode == 'admission-conflict': return self.reply(409, {'error': {'code': 'version_conflict', 'message': 'SYNTHETIC source changed before admission'}})

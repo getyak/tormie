@@ -57,19 +57,29 @@ extension QueuedCapture {
   }
 }
 
-enum SavedVoiceTextState: Equatable { case idle, inProgress, failed, needsReview }
+enum SavedVoiceTextState: Equatable {
+  case idle, inProgress, waiting(Date), failed, needsReview
+  var isPending: Bool {
+    if case .waiting = self { return true }
+    return self == .inProgress
+  }
+}
 
 // Live diagnostics only. The durable capture and its frozen request remain the
 // sole authority for delivery. A network path is a wake-up hint, never proof
 // that the service is reachable or that an upload has been acknowledged.
 enum CaptureWaitReason: Equatable {
-  case connection, service, rateLimited, earlierCapture, unconfirmed
+  case connection, dataRestricted, service, rateLimited, earlierCapture, unconfirmed
   init(_ error: Error) {
     if let failure = error as? ServiceRequestError {
       self = failure.status == 429 ? .rateLimited : .service
-    } else if let failure = error as? URLError,
-      [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed].contains(failure.code) {
-      self = .connection
+    } else if let failure = error as? URLError {
+      switch failure.code {
+      case .dataNotAllowed, .internationalRoamingOff: self = .dataRestricted
+      case .notConnectedToInternet, .networkConnectionLost: self = .connection
+      case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .secureConnectionFailed: self = .service
+      default: self = .unconfirmed
+      }
     } else {
       self = .unconfirmed
     }
@@ -491,7 +501,9 @@ private struct SavedVoiceTextKey: Hashable {
     let id = capture.id
     guard !committingCaptures.contains(id), captureDeliveryStages[id] == nil,
       capture.syncBlocked != true else { return nil }
+    if lastCaptureFailure[id] == .dataRestricted { return .dataRestricted }
     if availableNetworkPath == false { return .connection }
+    if let retry = capture.retryAfter, retry > Date() { return .rateLimited }
     if deliveryPass?.deferredUpload == id { return lastCaptureFailure[id] }
     if nextCapture(.capture(capture))?.id != id { return .earlierCapture }
     return lastCaptureFailure[id]
@@ -506,7 +518,7 @@ private struct SavedVoiceTextKey: Hashable {
         ($0.id == capture.id || $0.syncBlocked != true) && DeliveryLane.capture($0) == lane
       })?.id == capture.id
     }
-    if lastCaptureFailure[capture.id] == .rateLimited { return false }
+    if let deadline = capture.retryAfter, deadline > now { return false }
     return nextCapture(lane)?.id == capture.id && (!syncing || deliveryPass?.canRetry(lane) == true)
   }
   func pendingAudioURL(_ id: UUID) async throws -> URL {
@@ -794,7 +806,10 @@ private struct SavedVoiceTextKey: Hashable {
     if savedVoiceTextStates.contains(where: { key, phase in
       phase == .inProgress && key.origin == owner.origin && key.userID == owner.userID && key.recordID == record.id
     }) { return .inProgress }
-    if pendingVoiceTranscriptions.contains(where: { $0.recordID == record.id && $0.blocked != true }) == true { return .inProgress }
+    if let obligation = pendingVoiceTranscriptions.first(where: { $0.recordID == record.id && $0.blocked != true }) {
+      if let deadline = obligation.retryAfter, deadline > Date() { return .waiting(deadline) }
+      return .inProgress
+    }
     if let job = current.voiceProcessing {
       if job.isActive { return .inProgress }
       if job.status == "failed" { return .failed }
@@ -2556,12 +2571,16 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private func scheduleCaptureDelivery() {
     captureDeliveryTask?.cancel(); captureDeliveryTask = nil
-    guard let deadline = (pending.compactMap(\.notBefore) + pendingMessages.compactMap(\.notBefore)).filter({ $0 > Date() && $0 < .distantFuture }).min() else { return }
+    let undo = pending.compactMap(\.notBefore) + pendingMessages.compactMap(\.notBefore)
+    let retries = pending.compactMap(\.retryAfter) + pendingVoiceTranscriptions.compactMap(\.retryAfter)
+    let now = Date()
+    guard let deadline = (undo + retries).filter({ $0 > now && $0 < .distantFuture }).min() else { return }
     let stamp = generation
     captureDeliveryTask = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }
       guard let self, self.generation == stamp, !Task.isCancelled else { return }
       self.captureDeliveryTask = nil
+      if self.syncPaused && !undo.contains(deadline) { return }
       await self.flush()
     }
   }
@@ -3197,7 +3216,9 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   private static func canResumeAfterReconnect(_ error: Error) -> Bool {
-    if let error = error as? ServiceRequestError { return error.status == 408 || (500...599).contains(error.status) }
+    if let error = error as? ServiceRequestError {
+      return error.retryAfter == nil && (error.status == 408 || (500...599).contains(error.status))
+    }
     guard let error = error as? URLError else { return false }
     return [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost,
       .cannotConnectToHost, .dnsLookupFailed, .dataNotAllowed].contains(error.code)
@@ -3220,6 +3241,7 @@ private struct SavedVoiceTextKey: Hashable {
       !Task.isCancelled, var capture = nextCapture(lane) {
       if committingCaptures.contains(capture.id) { break }
       if let deadline = capture.notBefore, Date() < deadline { break }
+      if let deadline = capture.retryAfter, Date() < deadline { break }
       let id = capture.id
       defer {
         if stamp == generation {
@@ -3375,6 +3397,12 @@ private struct SavedVoiceTextKey: Hashable {
         // unavailable. A 503, rate limit, or authority failure never yields.
         guard Self.isIndependentCaptureFailure(error) else {
           if pending.contains(where: { $0.id == id }) { lastCaptureFailure[id] = CaptureWaitReason(error) }
+          if let deadline = (error as? ServiceRequestError)?.retryAfter,
+            let index = state?.pending.items.firstIndex(where: { $0.id == id }) {
+            state?.pending.items[index].retryAfter = deadline
+            try await persist()
+            guard generation == stamp else { throw CancellationError() }
+          }
           let timedOut = (error as? URLError)?.code == .timedOut ||
             (error as? ServiceRequestError).map { [408, 504].contains($0.status) } == true
           if timedOut, lane == .media, captureDeliveryStages[id] == .uploading,
@@ -3875,6 +3903,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
     for obligation in state?.pendingTranscriptions ?? [] where obligation.blocked != true {
       guard generation == stamp, state?.identity == owner else { throw CancellationError() }
+      if let deadline = obligation.retryAfter, deadline > Date() { return }
       // Reaffirm durability even after a previous failed checkpoint.
       try await persist()
       do {
@@ -3891,6 +3920,15 @@ private struct SavedVoiceTextKey: Hashable {
           if generation == stamp, state?.identity == owner { state?.pendingTranscriptions?.append(obligation) }
           throw error
         }
+      } catch let error as ServiceRequestError where error.retryAfter != nil {
+        guard generation == stamp, state?.identity == owner else { throw CancellationError() }
+        if let index = state?.pendingTranscriptions?.firstIndex(where: { $0.id == obligation.id }) {
+          state?.pendingTranscriptions?[index].retryAfter = error.retryAfter
+          try await persist()
+        }
+        // The recording is already acknowledged. Do not pause independent
+        // original uploads while the speech service is rate limited.
+        return
       } catch let error as ServiceRequestError where [400, 404, 409, 415, 422].contains(error.status) ||
         (error.status == 403 && error.code == "voice_consent_required") {
         guard generation == stamp, state?.identity == owner else { throw CancellationError() }
@@ -3974,7 +4012,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard let current = [cached, inspected].compactMap({ $0 }).max(by: { $0.version < $1.version }),
       current.version == record.version, eligible(current) else { return false }
     let key = voiceTextKey(record, owner: owner)
-    guard voiceTextState(for: record) != .inProgress else { return false }
+    guard !voiceTextState(for: record).isPending else { return false }
     guard let client, canTranscribeVoice, config?.voice?.recordTranscript == true else {
       savedVoiceTextStates[key] = .failed
       return false

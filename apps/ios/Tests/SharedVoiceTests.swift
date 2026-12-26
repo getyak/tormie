@@ -494,6 +494,73 @@ import Foundation
       "PRODUCT-02 new recordings remain original-only after authoritative denial")
     resumedVoice.pause()
 
+    do {
+      let now = Date(timeIntervalSince1970: 1_800_000_000)
+      check(ServiceRequestError.retryDate(" 90 ", now: now) == now.addingTimeInterval(90),
+        "N-09 relative delays use the receipt time")
+      check(ServiceRequestError.retryDate("Sun, 06 Nov 1994 08:49:37 GMT",
+        serverDate: "Sun, 06 Nov 1994 08:49:07 GMT", now: now) == now.addingTimeInterval(30),
+        "N-09 an HTTP date follows the server clock despite a skewed device")
+      for value in ["", "0", "-5", "2.3", "nan", "9999999999999999999999"] {
+        check(ServiceRequestError.retryDate(value) == nil, "N-09 malformed delays never strand the queue")
+      }
+      check(CaptureWaitReason(URLError(.dataNotAllowed)) == .dataRestricted &&
+        CaptureWaitReason(URLError(.cannotFindHost)) == .service, "N-02 N-05 distinguish service failure from data restrictions")
+      struct Attempts: Decodable, Sendable { var attempts: Int; var admissions: Int; var creates: Int; var keys: [String] }
+      let folder = root.appendingPathComponent("portal")
+      let portal = makeStore(cacheRoot: folder)
+      portal.config = try await control.config()
+      let epoch = portal.connectionOwnerEpoch!
+      let id = UUID(), key = id.uuidString.lowercased()
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "portal"]))
+      check(await portal.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: id,
+        createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: id, transcribe: true),
+        "N-01 save an original behind a guest network")
+      check(try await waitForReconnect {
+        guard !portal.syncing, let capture = portal.pending.first else { return false }
+        return portal.captureWaitReason(capture) == .service
+      }, "N-01 HTML status 200 is never an upload receipt or a reason to discard the session")
+      let held = try await portal.pendingAudioURL(id)
+      check(try Data(contentsOf: held) == originalBytes && portal.records.isEmpty && portal.identity == owner,
+        "N-01 the account and playable original remain local")
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "maintenance"]))
+      portal.networkPathChanged(available: false, epoch: epoch)
+      portal.networkPathChanged(available: true, epoch: epoch)
+      check(try await waitForReconnect { !portal.syncing && portal.pending.first?.retryAfter != nil },
+        "N-09 a maintenance response schedules another attempt")
+      let disk = WorkspaceDisk(cache: WorkspaceCache(root: folder))
+      let paused = try await disk.load(identity: owner)
+      check(paused?.pending.items.first?.retryAfter != nil && !portal.canRetryCapture(portal.pending[0]) &&
+        !portal.pending[0].canUndo(at: Date()), "N-09 deadline survives on disk without reopening Undo")
+      let before: Attempts = try await control.request("qa-counts")
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "speech-wait"]))
+      for _ in 0..<5 {
+        portal.networkPathChanged(available: false, epoch: epoch)
+        portal.networkPathChanged(available: true, epoch: epoch)
+        await portal.retryCapture(id)
+        await portal.flush()
+      }
+      let during: Attempts = try await control.request("qa-counts")
+      check(during.attempts == before.attempts, "N-03 N-11 repeated reconnects, manual retry and flush honor Retry-After")
+      check(try await waitForReconnect { !portal.syncing && portal.pending.isEmpty &&
+        portal.state?.pendingTranscriptions?.first?.retryAfter != nil }, "T-05 upload wakes without a tap and speech waits independently")
+      let card = portal.records.first { $0.id == key }!
+      if case .waiting = portal.voiceTextState(for: card) {} else { fatalError("T-05 show the retry time on the same card") }
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": ""]))
+      await portal.flush()
+      let speechWaiting: Attempts = try await control.request("qa-counts")
+      check(speechWaiting.admissions == before.admissions + 1 && speechWaiting.creates == before.creates + 1,
+        "T-05 refresh cannot duplicate admission before the speech deadline")
+      check(try await waitForReconnect { !portal.syncing &&
+        portal.records.contains { $0.id == key && $0.voiceProcessing?.isActive == true } },
+        "T-05 the same pending transcription resumes after the advertised wait")
+      let resumed: Attempts = try await control.request("qa-counts")
+      check(resumed.attempts == before.attempts + 1 && resumed.admissions == before.admissions + 2 &&
+        Set(resumed.keys.suffix(2)).count == 1 && resumed.creates == speechWaiting.creates,
+        "T-05 reuse the original upload, card and speech request identifier")
+      portal.pause()
+    }
+
     // Older services perform recognition before creating the record. A path
     // can become available before the account permission read has returned.
     struct LegacyCounts: Decodable, Sendable { var uploads: Int; var creates: Int; var legacy: Int }

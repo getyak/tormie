@@ -4289,6 +4289,9 @@ enum InterfaceMessage: CaseIterable {
   case iosOutboxConnection
   case iosOutboxService
   case iosOutboxRateLimited
+  case iosOutboxRetryAt
+  case iosOutboxSpeechAt
+  case iosOutboxDataRestricted
   case iosOutboxEarlier
   case iosOutboxUnconfirmed
   case iosOutboxResume
@@ -9956,6 +9959,9 @@ enum InterfaceMessage: CaseIterable {
     case .iosOutboxConnection: return ["Saved · Waiting for a connection","已保存 · 等待联网","已儲存 · 等待連線","保存済み · 接続待ち"]
     case .iosOutboxService: return ["Saved · Service unavailable","已保存 · 服务暂不可用","已儲存 · 服務暫時無法使用","保存済み · サービス一時停止中"]
     case .iosOutboxRateLimited: return ["Saved · Retrying later","已保存 · 稍后重试","已儲存 · 稍後重試","保存済み · 後で再試行"]
+    case .iosOutboxRetryAt: return ["Saved · Retrying at {time}","已保存 · {time} 重试","已儲存 · {time} 重試","保存済み · {time} に再試行"]
+    case .iosOutboxSpeechAt: return ["Audio saved · Retrying transcription at {time}","原音已保存 · {time} 重试转写","原始錄音已儲存 · {time} 重試轉錄","音声は保存済み · {time} に文字起こしを再試行"]
+    case .iosOutboxDataRestricted: return ["Saved · Waiting for an allowed network","已保存 · 等待可用的网络连接","已儲存 · 等待允許使用的網路","保存済み · 使用可能なネットワークを待っています"]
     case .iosOutboxEarlier: return ["Saved · Waiting in line","已保存 · 前一条同步后继续","已儲存 · 上一筆同步後繼續","保存済み · 前の同期を待機中"]
     case .iosOutboxUnconfirmed: return ["Saved · Sync unconfirmed","已保存 · 同步尚未确认","已儲存 · 同步尚未確認","保存済み · 同期未確認"]
     case .iosOutboxResume: return ["This iPhone will retry automatically when Tormie is open and connected.","打开 Tormie 并联网后，这台 iPhone 会自动重试。","開啟 Tormie 並連線後，這部 iPhone 會自動重試。","接続中に Tormie を開くと、この iPhone が自動で再試行します。"]
