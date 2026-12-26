@@ -20,12 +20,25 @@ struct SystemRecordingEntry {
   }
 }
 
+// A stop request is bound to the recording and the exact published account
+// generation. Only the in-memory request may resume after unlock. A process
+// restart recovers the original as a draft without granting permission to send.
+struct SystemRecordingFinish {
+  let id: UUID
+  let context: SystemCaptureContext
+  let forReview: Bool
+  let preview: String
+  let usedCloud: Bool
+  let allowsFileTranscription: Bool
+}
+
 struct SystemRecordingState {
   static let maximumDuration: TimeInterval = 3600
   enum Phase { case idle, preparing, recording, paused, finishing }
   private(set) var phase: Phase = .idle
   private(set) var id: UUID?
   private(set) var account: SystemCaptureAccount?
+  private(set) var waitingForUnlock: SystemRecordingFinish?
   mutating func begin(id: UUID, account: SystemCaptureAccount) -> Bool {
     guard phase == .idle else { return false }
     self.id = id; self.account = account; phase = .preparing; return true
@@ -47,10 +60,22 @@ struct SystemRecordingState {
     phase = .finishing; return true
   }
   mutating func completeFinish(id: UUID, account: SystemCaptureAccount) -> Bool {
-    guard self.id == id, self.account == account, phase == .finishing else { return false }
+    guard self.id == id, self.account == account, phase == .finishing, waitingForUnlock == nil else { return false }
     end(); return true
   }
-  mutating func end() { phase = .idle; id = nil; account = nil }
+  mutating func waitForUnlock(_ request: SystemRecordingFinish) -> Bool {
+    guard phase == .finishing, request.id == id, request.context.account == account,
+      waitingForUnlock == nil else { return false }
+    waitingForUnlock = request
+    return true
+  }
+  mutating func takeAfterUnlock(current: SystemCaptureContext?) -> SystemRecordingFinish? {
+    guard let request = waitingForUnlock, request.id == id, phase == .finishing,
+      request.context == current, request.context.account == account else { return nil }
+    waitingForUnlock = nil
+    return request
+  }
+  mutating func end() { phase = .idle; id = nil; account = nil; waitingForUnlock = nil }
 }
 
 struct SystemRecordingClock {

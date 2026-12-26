@@ -257,6 +257,14 @@ struct LiveWorkspace: View {
     .tint(liveGreen)
     .menuOrder(.fixed)
     .task {
+      // Background launch may precede the first unlock. Do not interpret an
+      // inaccessible Keychain or cache as a signed-out or damaged workspace.
+      if !UIApplication.shared.isProtectedDataAvailable {
+        for await _ in NotificationCenter.default.notifications(named: UIApplication.protectedDataDidBecomeAvailableNotification) {
+          if UIApplication.shared.isProtectedDataAvailable { break }
+        }
+        guard !Task.isCancelled, UIApplication.shared.isProtectedDataAvailable else { return }
+      }
       RecordReminders.shared.register()
       store.onIdentityChange = { [weak store] expected in
         let current = try? SystemCaptureJournal.live().currentContext().account.key
@@ -293,8 +301,12 @@ struct LiveWorkspace: View {
     .onReceive(NotificationCenter.default.publisher(for: .tormieSystemCapture)) { _ in
       Task { await SystemCaptureBridge.shared.resume(store) }
     }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+      guard store.session != nil else { return }
+      Task { await SystemCaptureBridge.shared.resume(store) }
+    }
     .onChange(of: phase) { _, next in
-      if next == .active {
+      if next == .active, UIApplication.shared.isProtectedDataAvailable {
         Task {
           if store.session != nil {
             await SystemCaptureBridge.shared.resume(store)

@@ -127,6 +127,7 @@ struct SystemRecordingView: View {
         if let review {
           RecordingReview(result: review, store: store)
         }
+        else if recording.state.waitingForUnlock != nil { pending(language.text(.iosRecordingUnlock)) }
         else if recording.state.phase == .finishing || recording.savingDraft { pending(language.text(recording.savingDraft ? .iosSavingRecording : .iosPreparingRecording)) }
         else if !currentSession && recording.isActive { message(language.text(.iosRecordingEnded), symbol: "mic") }
         else if recording.isActive || startRequestID != nil { pending(language.text(.iosStartingMicrophone)) }
