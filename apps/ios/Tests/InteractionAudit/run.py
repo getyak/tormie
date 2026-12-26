@@ -58,6 +58,17 @@ def validate_test_summary(data, selected):
         raise ValueError('The native UI run did not execute and pass its required test selection.')
 
 
+def validate_test_phase(root, phase):
+    # XCTest can report all expected methods passing while executing a cached
+    # runner from another build. Require receipts from both compiled targets.
+    with (root / f'ui-{phase}.log').open(errors='replace') as log:
+        observed = {found.group(1) for line in log
+                    if (found := re.search(r'Audit harness phase: ([A-Za-z0-9-]+)', line))}
+    receipt = root / f'{phase}-host.txt'
+    if observed != {phase} or not receipt.is_file() or receipt.read_text() != phase:
+        raise ValueError('The QA runner or app did not execute the requested phase. Use a fresh isolated QA bundle.')
+
+
 def phase_evidence(root, phase):
     exact = {f'{phase}.xcresult', f'.phase-{phase}.started.json'}
     exact.update(f'{kind}-{phase}{suffix}' for kind, suffix in [
@@ -623,6 +634,7 @@ exec "$@"
             '--path', str(root / f'{args.phase}.xcresult'), '--format', 'json']))
         (root / f'{args.phase}-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
         validate_test_summary(summary, args.only)
+        validate_test_phase(root, args.phase)
         print(json.dumps({'phase': args.phase, 'ui_tests': 'passed', 'executed': summary['totalTestCount'],
                          'passed': summary['passedTests'], 'skipped': summary['skippedTests'], 'artifact': str(root)}))
 

@@ -215,6 +215,8 @@ extension UIApplication {
 }
 @main struct QAHost: App {
   init() {
+    try? Data("__AUDIT_PHASE__".utf8).write(
+      to: URL(fileURLWithPath: QAMetrics.root + "/__AUDIT_PHASE__-host.txt"), options: .atomic)
     let env = ProcessInfo.processInfo.environment
     if env["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] == "1" {
       UserDefaults.standard.set(CaptureShortcuts.encode(CaptureShortcuts.defaults), forKey: CaptureShortcuts.key)

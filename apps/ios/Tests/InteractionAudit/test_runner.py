@@ -20,6 +20,21 @@ class StopAtPreparation(Exception):
 
 
 class RunnerBoundaryTests(unittest.TestCase):
+    def test_reusing_a_previous_runner_or_host_cannot_validate_the_new_phase(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            log = root / 'ui-second.log'
+            log.write_text('Audit harness phase: second\n')
+            with self.assertRaises(ValueError):
+                audit.validate_test_phase(root, 'second')
+            (root / 'second-host.txt').write_text('second')
+            audit.validate_test_phase(root, 'second')
+            for contents in ['', 'Audit harness phase: first\n',
+                             'Audit harness phase: first\nAudit harness phase: second\n']:
+                log.write_text(contents)
+                with self.assertRaises(ValueError):
+                    audit.validate_test_phase(root, 'second')
+
     def test_chat_recorder_substitution_preserves_language_preparation(self):
         source = '''case .voice: openRecorder()
 tap: { prepareVoiceLanguage(); focused = false; openRecorder() }, activation: .hold
