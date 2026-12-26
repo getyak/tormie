@@ -106,6 +106,63 @@ extension WorkspaceDisk {
       check(try Data(contentsOf: otherFile) == payload, "S-04 invalid envelope remains byte-for-byte intact")
     }
   }
+  private static func checkLongQueue(root: URL, owner: WorkspaceIdentity, session: ServiceSession,
+    check: (Bool, String) -> Void) async throws {
+    let cache = WorkspaceCache(root: root.appendingPathComponent("long-queue"))
+    let files = ChatMediaStore(root: root.appendingPathComponent("long-queue-files"))
+    let clock = ContinuousClock()
+    var initial = CachedWorkspace(identity: owner)
+    var recordings = [ChatMediaDraft]()
+    let stamp = "2026-12-26T11:00:00Z"
+    for index in 0..<200 {
+      let text = "Synthetic note \(index) · 离线长队列\n\nA walk along the river."
+      initial.pending.enqueue(QueuedCapture(text: text, createdAt: stamp, kind: "text", askFeedback: false))
+      guard index.isMultiple(of: 10) else { continue }
+      let url = root.appendingPathComponent("synthetic-many-\(index).m4a")
+      try Data(repeating: UInt8(index), count: 4096).write(to: url)
+      var media = try await files.stage(url, owner: owner, mime: "audio/mp4", createdAt: stamp, timezone: "UTC")
+      try FileManager.default.removeItem(at: url)
+      let id = UUID()
+      media.recordingID = id; media.transcribeOnSend = false
+      recordings.append(media)
+      initial.pending.enqueue(QueuedCapture(id: id, text: "", createdAt: stamp, kind: "audio",
+        localMedia: media, askFeedback: false))
+    }
+    try cache.save(initial)
+    var expected = initial.pending.items.map(\.id)
+    for pass in 1...3 {
+      let start = clock.now
+      let phone = WorkspaceStore(cache: WorkspaceDisk(cache: cache), chatFiles: files)
+      phone.serverAddress = owner.origin
+      try await phone.activate(session)
+      phone.syncing = true; phone.aiAfterCapture = false
+      let captures = phone.localNoteCaptures + phone.pending.filter(\.hasPendingVoicePlayer)
+      let cards = captures.map { RecordCardItem($0.localRecord) }
+      let rows = phone.recordFeed.rows(including: cards, replacingWithLocal: Set(captures.map(\.recordID)))
+      let opened = start.duration(to: clock.now)
+      check(rows.count == 219 + pass && Set(rows.map(\.id)) == Set(expected.map { $0.uuidString.lowercased() }) &&
+        phone.pending.map(\.id) == expected && phone.pending.compactMap(\.localMedia) == recordings,
+        "S-10 launch \(pass) keeps every record and audio identity once, including prior new notes")
+      let writing = clock.now
+      let words = "Synthetic offline save after opening \(pass)"
+      phone.recordDraft = words
+      check(await phone.saveRecord(), "S-10 launch \(pass) accepts a fresh note before any reconnect")
+      let saved = writing.duration(to: clock.now)
+      let last = phone.pending.last!
+      expected.append(last.id)
+      let readBack = try cache.load(identity: owner)!
+      check(last.text == words && readBack.pending.items.map(\.id) == expected &&
+        readBack.writingDraft == nil && readBack.pending.isolated == nil,
+        "S-10 launch \(pass) commits exactly one new note and consumes only its own draft")
+      print("S-10 launch \(pass): rows=\(rows.count), open through feed=\(opened), save=\(saved)")
+      phone.pause()
+    }
+    for (index, audio) in recordings.enumerated() {
+      check(try await files.bytes(audio, owner: owner) == Data(repeating: UInt8(index * 10), count: 4096),
+        "S-10 audio \(index) still has its original local bytes after three launches")
+    }
+  }
+
   static func main() async throws {
     var checks = 0, failures = 0
     func check(_ condition: Bool, _ title: String) {
@@ -1922,6 +1979,8 @@ extension WorkspaceDisk {
       && restoredWriting.pending.last?.captureContext?.place == nil, "A removed place is absent from the saved capture")
     writing.pause(); restoredWriting.pause()
     try await checkDamagedQueue(root: root, owner: owner,
+      session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)
+    try await checkLongQueue(root: root, owner: owner,
       session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)
     print("\(checks) offline capture checks, \(failures) failures")
     if failures > 0 { exit(1) }
