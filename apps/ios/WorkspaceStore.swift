@@ -4277,7 +4277,7 @@ private struct SavedVoiceTextKey: Hashable {
     return routes
   }
   private func flushChatRoute(_ route: DeliveryLane, client: ServiceClient, owner: WorkspaceIdentity, generation stamp: UUID) async {
-    while generation == stamp, hasCurrentConversationOwner(owner), deliveryPass?.stopped == false, !Task.isCancelled,
+    while !recordingOnly, generation == stamp, hasCurrentConversationOwner(owner), deliveryPass?.stopped == false, !Task.isCancelled,
       let item = pendingMessages.first(where: { chatDeliveryRoute($0) == route }), chatHeadReady(item, on: route) {
       defer { if generation == stamp { messageDeliveryStages[item.id] = nil } }
       do {
@@ -4686,7 +4686,7 @@ private struct SavedVoiceTextKey: Hashable {
     return rebased
   }
   private func checkChatRequest(owner: WorkspaceIdentity, generation stamp: UUID) throws {
-    guard stamp == generation, hasCurrentConversationOwner(owner), deliveryPass?.stopped == false else {
+    guard !recordingOnly, stamp == generation, hasCurrentConversationOwner(owner), deliveryPass?.stopped == false else {
       throw CancellationError()
     }
     try Task.checkCancellation()
@@ -5316,6 +5316,7 @@ private struct SavedVoiceTextKey: Hashable {
     if config == nil { await discoverConfiguration() }
     guard generation == stamp, state?.identity == owner, config?.capabilities.voiceJobs == true else { return }
     for request in state?.pendingVoiceFeedback ?? [] {
+      guard !recordingOnly else { return }
       guard request.needsReview != true, let jobID = request.jobID, generation == stamp, state?.identity == owner else { continue }
       if request.expectedVersion != 1 {
         // Restored requests for an already edited capture require a fresh
@@ -5327,6 +5328,7 @@ private struct SavedVoiceTextKey: Hashable {
       guard state?.pendingVoiceFeedback?.contains(request) == true else { continue }
       do {
         let result = try await readVoiceJob(request.recordID, job: jobID, client: client)
+        guard !recordingOnly else { return }
         guard generation == stamp, state?.identity == owner else { return }
         guard retirement == voiceFeedbackRetirements[request.recordID], state?.pendingVoiceFeedback?.contains(request) == true else { continue }
         guard let job = result.job else {
@@ -6585,7 +6587,7 @@ private struct SavedVoiceTextKey: Hashable {
       retryRunID: retryRunID, expectedUpdatedAt: record.updatedAt, verifiedCaptureSource: captureEvent ? true : nil)
   }
   private func flushRecordFeedback(client: ServiceClient, generation stamp: UUID) async {
-    guard generation == stamp, let owner = state?.identity, config?.capabilities.recordActivity == true else { return }
+    guard !recordingOnly, generation == stamp, let owner = state?.identity, config?.capabilities.recordActivity == true else { return }
     let queued = Array(state?.recordFeedbackQueue?.values ?? [:].values)
     if aiProcessingAllowed, config?.capabilities.ai == true {
       for var request in queued where request.runID == nil && request.issue == nil {
@@ -6596,6 +6598,7 @@ private struct SavedVoiceTextKey: Hashable {
           // The intent and idempotency key must survive a lost admission response.
           try await persist()
           guard generation == stamp, state?.identity == owner, aiProcessingAllowed, !Task.isCancelled else { return }
+          guard !recordingOnly else { return }
           guard state?.recordFeedbackQueue?[request.recordID] == request else { continue }
           let result = try await client.feedback(recordID: request.recordID, version: request.version,
             idempotency: request.id, includeTranscript: request.includeTranscript, captureEvent: request.isCaptureFeedback,
@@ -6619,7 +6622,7 @@ private struct SavedVoiceTextKey: Hashable {
         } catch { /* Keep the same durable request for the next connection. */ }
       }
     }
-    guard generation == stamp, state?.identity == owner else { return }
+    guard !recordingOnly, generation == stamp, state?.identity == owner else { return }
     let active = recordFeedbackQueue.values.filter { $0.runID != nil }.map(\.recordID)
       + recordFeedbackWork.values.filter { $0.indicator == .working }.map(\.recordID)
       + noteDiscussions.values.filter { $0.indicator == .working }.map(\.recordID)
@@ -6870,24 +6873,20 @@ private struct SavedVoiceTextKey: Hashable {
   private func continueBackgroundRecording() {
     guard syncPaused, let window = recordingWindow, connectionOwnerEpoch == window.epoch,
       !networkPathOffline, !Task.isCancelled else { return }
-    guard let capture = pending.first(where: { $0.id == window.capture }),
-      capture.localMedia?.id == window.media, !capture.isHeldVoiceDraft, capture.syncBlocked != true else {
-      if !pendingVoiceTranscriptions.contains(where: { $0.id == window.media }) { endRecordingWindow(window.id) }
+    guard let capture = pending.first(where: { $0.id == window.capture }) else {
+      // Creation and speech have separate durable receipts. A fresh path
+      // can arrive after creation but before the speech request is admitted.
+      guard let request = nextVoiceAdmission, maySubmitSpeech(request),
+        request.retryAfter.map({ $0 <= Date() }) ?? true else { return }
+      deliveryPass?.reconnect(.voice, head: request.id)
+      _ = startDelivery(only: .voice)
       return
     }
-    guard nextCapture(.media)?.id == capture.id, !committingCaptures.contains(capture.id),
+    guard mayDeliverCapture(capture.id), nextCapture(.media)?.id == capture.id, !committingCaptures.contains(capture.id),
       capture.notBefore.map({ $0 <= Date() }) ?? true,
       capture.retryAfter.map({ $0 <= Date() }) ?? true else { return }
     deliveryPass?.reconnect(.media, head: window.capture)
-    let work = startDelivery(only: .media)
-    guard !work.isEmpty else { return }
-    Task { [weak self] in
-      // Observe completion without cancelling an upload that the foreground
-      // may already have joined. It owns its checkpoint and retry identity.
-      for task in work { await task.value }
-      guard let self, !self.networkPathOffline else { return }
-      self.endRecordingWindow(window.id)
-    }
+    _ = startDelivery(only: .media)
   }
   func pause() {
     expediteEditorWrites()

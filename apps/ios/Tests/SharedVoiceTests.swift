@@ -1272,6 +1272,43 @@ import Foundation
       phone.pause()
     }
     try await checkProbeWhileUploading()
+    @MainActor func checkAdmissionWhileAway() async throws {
+      let phone = makeStore(cacheRoot: root.appendingPathComponent("maps-admission"))
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": ""]))
+      phone.config = try await control.config()
+      phone.transcribeNewVoice = true
+      let epoch = phone.connectionOwnerEpoch!
+      let id = UUID(), key = id.uuidString.lowercased()
+      let before: Counts = try await control.request("qa-counts")
+      phone.networkPathChanged(available: false, epoch: epoch)
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "offline-capture"]))
+      check(await phone.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: id,
+        createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: id),
+        "V-08 keep the offline recording before switching apps")
+      check(try await waitForReconnect { !phone.syncing && phone.syncDeliveryIssue != nil },
+        "V-08 foreground upload finished offline")
+      guard let media = phone.pending.first?.localMedia else { throw WorkspaceError.invalidResponse }
+      var released = 0
+      check(phone.beginRecordingWindow(release: { released += 1 }) != nil, "V-08 request background time")
+      phone.pause()
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "admission-uncertain"]))
+      phone.networkPathChanged(available: true, epoch: epoch)
+      check(try await waitForReconnect {
+        !phone.syncing && phone.pending.isEmpty && phone.state?.pendingTranscriptions?.first?.recordID == key
+      }, "V-08 the original crossed the wire but the speech receipt was lost")
+      phone.networkPathChanged(available: false, epoch: epoch)
+      phone.networkPathChanged(available: true, epoch: epoch)
+      check(try await waitForReconnect {
+        !phone.syncing && phone.records.contains { $0.id == key && $0.voiceProcessing?.assetID == audio.id }
+      }, "V-08 the second path restores only the missing speech receipt")
+      let after: Counts = try await control.request("qa-counts")
+      check(after.creates == before.creates + 1 && after.admissions == before.admissions + 2 &&
+        Set(after.keys.suffix(2).map { $0.lowercased() }) == [media.id.uuidString.lowercased()] &&
+        after.feedback == before.feedback && released == 1,
+        "V-08 no second note, unrelated feedback or duplicate operation key")
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": ""]))
+    }
+    try await checkAdmissionWhileAway()
     print("\(checks) shared voice model checks, 0 failures")
   }
 }

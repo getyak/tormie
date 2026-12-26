@@ -146,6 +146,30 @@ extension WorkspaceDisk {
       active.endRecordingWindow()
       check(released == baseline + 1, "V-08 release each in-flight grant once")
     }
+    let chatURL = root.appendingPathComponent("synthetic-background-held-chat.m4a")
+    try Data(repeating: 11, count: 2048).write(to: chatURL)
+    let chatAudio = try await files.stage(chatURL, owner: owner, mime: "audio/mp4", createdAt: stamp, timezone: "UTC")
+    let message = QueuedMessage(text: "Synthetic chat with audio", sources: [], requestAI: false,
+      createdAt: stamp, attachments: [chatAudio])
+    let chat = try fixture("chat", [])
+    chat.state?.pendingMessages = [message]
+    _ = try await gate("prepare")
+    chat.networkPathChanged(available: true, epoch: chat.writingSessionID)
+    var sending = false
+    for _ in 0..<200 {
+      if try await gate("status") { sending = true; break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    chat.state?.pending = CaptureOutbox(items: [delayed])
+    let window = chat.beginRecordingWindow { released += 1 }
+    chat.pause()
+    _ = try await gate("release")
+    for _ in 0..<300 where chat.syncing { try await Task.sleep(for: .milliseconds(20)) }
+    check(sending && window != nil && !chat.syncing && chat.messages.isEmpty && chat.records.isEmpty &&
+      chat.pendingMessages.first?.attachments?.first?.asset != nil &&
+      chat.pendingMessages.first?.attachments?.first?.source == nil,
+      "V-08 retain an earlier Chat upload receipt without sending a message or creating a Chat original")
+    chat.endRecordingWindow()
   }
   // Keep the corruption harness separate from the live delivery scenarios.
   private static func checkDamagedQueue(root: URL, owner: WorkspaceIdentity, session: ServiceSession,
