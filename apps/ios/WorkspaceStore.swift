@@ -108,6 +108,7 @@ private struct SavedVoiceTextKey: Hashable {
   var requestedPersonalReplies = false
   var requestedConnectionSetup = false
   @ObservationIgnored private var processingRead: (id: UUID, generation: UUID, task: Task<ProcessingPrivacy, Error>)?
+  @ObservationIgnored private var processingDenial = UUID()
   var processingPrivacy: ProcessingPrivacy? {
     didSet {
       processingRead?.task.cancel()
@@ -147,6 +148,7 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var voiceResultRead: Task<Void, Never>?
   @ObservationIgnored private var voiceResultReadID: UUID?
   @ObservationIgnored private var nextVoiceRead: [String: ContinuousClock.Instant] = [:]
+  @ObservationIgnored private var voiceReadBackoff: [String: (job: String, until: Date)] = [:]
   @ObservationIgnored private var reconnectDuringVoiceRead = false
   private var pendingVoiceFeedback: [QueuedVoiceFeedback] = []
   private var recordFeedbackQueue: [String: QueuedRecordFeedback] = [:]
@@ -940,6 +942,7 @@ private struct SavedVoiceTextKey: Hashable {
       }
       let active = Set(activeVoiceJobs.map(\.recordID))
       nextVoiceRead = nextVoiceRead.filter { active.contains($0.key) }
+      voiceReadBackoff = voiceReadBackoff.filter { active.contains($0.key) }
     }
     if pendingVoiceTranscriptions != (next?.pendingTranscriptions ?? []) { pendingVoiceTranscriptions = next?.pendingTranscriptions ?? [] }
     if pendingVoiceFeedback != next?.pendingVoiceFeedback ?? [] { pendingVoiceFeedback = next?.pendingVoiceFeedback ?? [] }
@@ -1493,10 +1496,9 @@ private struct SavedVoiceTextKey: Hashable {
     let stamp = generation
     let next = try await client.config()
     guard stamp == generation, owner == identity, next.capabilities.phoneCodeV1 == true else { throw CancellationError() }
-    let privacy = try await client.processingPrivacy()
+    let privacy = try await readProcessingPermission(client)
     try Task.checkCancellation()
     guard stamp == generation, owner == identity, privacy.userId == session?.user.id else { throw CancellationError() }
-    processingPrivacy = privacy
     config = next
     return next.capabilities.ai
   }
@@ -1804,6 +1806,7 @@ private struct SavedVoiceTextKey: Hashable {
   /// and retire request state in one actor turn before touching disk or network.
   private func retireWorkspace(openingAnotherSession: Bool) -> UUID {
     generation = UUID()
+    voiceReadBackoff.removeAll()
     activation = openingAnotherSession ? generation : nil
     storageRecoveryRequired = false
     openingConversationDraft = openingAnotherSession
@@ -3189,7 +3192,10 @@ private struct SavedVoiceTextKey: Hashable {
         case .voice:
           try await flushVoiceAdmissions(client: client, generation: stamp)
           guard stamp == generation, !Task.isCancelled else { return }
+          let wasDrained = recoveryHead(.voice) == nil
           await flushVoiceFeedback(client: client, generation: stamp)
+          // An explicit request or new upload can join during feedback.
+          if wasDrained, recoveryHead(.voice) != nil { continue }
         case .feedback:
           await flushRecordFeedback(client: client, generation: stamp)
         case .text, .media:
@@ -3992,7 +3998,8 @@ private struct SavedVoiceTextKey: Hashable {
   // Refresh and both voice delivery paths share one account-bound read.
   // An intervening permission change invalidates that read, including when
   // the old response has already left the server and cancellation is late.
-  private func readProcessingPermission(_ client: ServiceClient) async throws {
+  @discardableResult
+  func readProcessingPermission(_ client: ServiceClient) async throws -> ProcessingPrivacy {
     guard let user = session?.user.id else { throw WorkspaceError.notAuthenticated }
     if processingRead?.generation != generation {
       processingRead?.task.cancel()
@@ -4001,16 +4008,33 @@ private struct SavedVoiceTextKey: Hashable {
     guard let read = processingRead else { throw CancellationError() }
     let result = await read.task.result
     guard generation == read.generation, session?.user.id == user else { throw CancellationError() }
-    guard processingRead?.id == read.id else { return }
+    guard processingRead?.id == read.id else {
+      // A coalesced reader may already have published the response. Never
+      // return the old payload after a write, revocation or session change.
+      guard let current = processingPrivacy, current.userId == user else { throw CancellationError() }
+      return current
+    }
     processingRead = nil
     do {
       let privacy = try result.get()
       guard privacy.userId == user else { throw WorkspaceError.invalidResponse }
       processingPrivacy = privacy
+      return privacy
     } catch {
       processingPrivacy = nil
       throw error
     }
+  }
+
+  func updateProcessingPermission(ai: Bool, voice: Bool, model: String?) async throws {
+    guard let user = session?.user.id, let client, let current = processingPrivacy,
+      current.userId == user else { throw WorkspaceError.notAuthenticated }
+    let stamp = generation, denial = processingDenial
+    let next = try await client.updateProcessingPrivacy(ai: ai, voice: voice,
+      disclosureVersion: current.disclosure.version, model: model, previous: current.chatModel)
+    guard stamp == generation, session?.user.id == user, next.userId == user,
+      denial == processingDenial else { throw CancellationError() }
+    processingPrivacy = next
   }
 
   private func prepareVoiceTranscript(_ media: ChatMediaDraft, client: ServiceClient) async throws -> ChatMediaDraft {
@@ -4060,11 +4084,14 @@ private struct SavedVoiceTextKey: Hashable {
     guard config?.capabilities.voiceJobs == true else {
       throw WorkspaceError.server("Audio saved. Its shared transcription request is waiting for the service.")
     }
-    for obligation in state?.pendingTranscriptions ?? [] where obligation.blocked != true {
-      guard generation == stamp, state?.identity == owner else { throw CancellationError() }
+    while let obligation = state?.pendingTranscriptions?.first(where: { $0.blocked != true }) {
+      guard generation == stamp, state?.identity == owner, !Task.isCancelled,
+        deliveryPass?.stopped != true else { throw CancellationError() }
       if let deadline = obligation.retryAfter, deadline > Date() { return }
       // Reaffirm durability even after a previous failed checkpoint.
       try await persist()
+      guard generation == stamp, state?.identity == owner, !Task.isCancelled,
+        deliveryPass?.stopped != true else { throw CancellationError() }
       do {
         let response = try await client.requestTranscription(recordID: obligation.recordID,
           expectedVersion: obligation.expectedVersion, assetID: obligation.assetID, id: obligation.id)
@@ -4092,8 +4119,10 @@ private struct SavedVoiceTextKey: Hashable {
         (error.status == 403 && error.code == "voice_consent_required") {
         guard generation == stamp, state?.identity == owner else { throw CancellationError() }
         if error.code == "voice_consent_required" {
+          processingDenial = UUID()
           state?.lastVerifiedVoiceTranscriptionAvailability = false
-          if processingPrivacy?.userId == owner.userID { processingPrivacy = nil }
+          // Even nil -> nil invalidates a still-running, earlier allow read.
+          processingPrivacy = nil
         }
         state?.pendingVoiceFeedback?.removeAll { $0.recordID == obligation.recordID && $0.expectedVersion == obligation.expectedVersion }
         if let index = state?.pendingTranscriptions?.firstIndex(where: { $0.id == obligation.id }) {
@@ -4185,10 +4214,13 @@ private struct SavedVoiceTextKey: Hashable {
         // This is the same primary audio rendered by LiveRecordRow's waveform.
         let selected = record.assets?.first { $0.mimeType?.lowercased().hasPrefix("audio/") == true }
         guard let selected else { throw WorkspaceError.invalidResponse }
-        enqueueVoiceAdmission(record, assetID: selected.id, id: requestID)
+        enqueueVoiceAdmission(record, assetID: selected.id, id: stableID)
+        // Manual and automatic work share one writer. Join without inheriting
+        // cancellation from an inspector that the user has already dismissed.
+        let writer = deliveryPass?.voiceWork ?? startDelivery(only: .voice).first
         try await persist()
         guard generation == stamp, state?.identity == owner else { return false }
-        try await flushVoiceAdmissions(client: client, generation: stamp)
+        await writer?.value
         guard generation == stamp, state?.identity == owner else { return false }
         savedVoiceTextStates.removeValue(forKey: key); savedVoiceRequestIDs.removeValue(forKey: key)
         return state?.pendingTranscriptions?.contains(where: { $0.recordID == record.id && $0.expectedVersion == record.version }) != true
@@ -5230,7 +5262,8 @@ private struct SavedVoiceTextKey: Hashable {
     }
     let now = ContinuousClock.now
     let due = activeVoiceJobs.filter { job in
-      reconnected || nextVoiceRead[job.recordID].map { $0 <= now } ?? true
+      if let wait = voiceReadBackoff[job.recordID], wait.job == job.id, wait.until > Date() { return false }
+      return reconnected || nextVoiceRead[job.recordID].map { $0 <= now } ?? true
     }.sorted { lhs, rhs in
       (nextVoiceRead[lhs.recordID] ?? now) < (nextVoiceRead[rhs.recordID] ?? now)
     }.prefix(3)
@@ -5275,7 +5308,14 @@ private struct SavedVoiceTextKey: Hashable {
         } catch {
           // A missed read leaves the existing card and its job untouched.
           // Authentication and feed errors are handled by normal sync.
-          if let request = error as? ServiceRequestError, [401, 429].contains(request.status) { return }
+          guard generation == stamp, voiceResultReadID == readID, !Task.isCancelled else { return }
+          if let request = error as? ServiceRequestError {
+            if let deadline = request.retryAfter {
+              voiceReadBackoff[job.recordID] = (job.id, deadline)
+              return
+            }
+            if [401, 429].contains(request.status) { return }
+          }
         }
       }
     }
@@ -6154,9 +6194,8 @@ private struct SavedVoiceTextKey: Hashable {
             store.stageCard(self)
             return
           }
-          let privacy = try await client.processingPrivacy()
+          try await store.readProcessingPermission(client)
           guard store.currentDiscussion(self), pending?.id == request.id else { return }
-          store.processingPrivacy = privacy
           guard store.aiProcessingAllowed else {
             pending?.blocked = "Allow AI processing in Settings before retrying."
             problem = pending?.blocked

@@ -100,6 +100,7 @@ enum DeliveryLane: Hashable {
   // Adding a photo while a create is in flight can move a note between lanes.
   var activeCaptures: Set<UUID> = []
   var isIdle: Bool { tasks.isEmpty }
+  var voiceWork: Work? { tasks[.voice] }
   func canRetry(_ lane: DeliveryLane) -> Bool {
     !stopped && tasks[lane] == nil
   }

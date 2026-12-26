@@ -312,7 +312,19 @@ import Foundation
       try await Task.sleep(for: .milliseconds(5))
     }
     check(recovered.voiceTextState(for: failed) == .inProgress, "An explicit retry overrides an older shared failure while admission is pending")
+    let manualKey = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    let manualControl = recovered.client!
+    for _ in 0..<200 {
+      let receipts: Counts = try await recovered.client!.request("qa-counts")
+      if receipts.keys.last?.lowercased() == manualKey { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    await recovered.flush()
+    let racing: Counts = try await recovered.client!.request("qa-counts")
+    check(racing.keys.filter { $0.lowercased() == manualKey }.count == 1,
+      "T-01 an automatic wake-up during explicit retry shares one admission and key")
     await recovered.logout(revoke: false)
+    let _: Ack = try await manualControl.request("qa-release-manual", method: "POST", body: manualControl.json([:]))
     check(!(await late.value) && recovered.state == nil, "A late shared-job acknowledgement cannot reopen a closed account")
     check(recovered.voiceTextState(for: saved) == .idle, "Account closure clears shared presentation progress")
     func waitForReconnect(_ condition: () async throws -> Bool) async throws -> Bool {
@@ -437,6 +449,22 @@ import Foundation
     guard let awaitingResult = hot.records.first(where: { $0.id == hotRecordID }),
       awaitingResult.voiceProcessing?.isActive == true else { throw WorkspaceError.invalidResponse }
     let beforeReads: [String: Int] = try await control.request("qa-result-reads")
+    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "result-throttled"]))
+    hot.networkPathChanged(available: false, epoch: epoch)
+    hot.networkPathChanged(available: true, epoch: epoch)
+    check(try await waitForReconnect {
+      let reads: [String: Int] = try await control.request("qa-result-reads")
+      return reads[hotRecordID] == (beforeReads[hotRecordID] ?? 0) + 1
+    }, "N-09 the existing job read encounters a service cooldown")
+    for _ in 0..<3 {
+      hot.networkPathChanged(available: false, epoch: epoch)
+      hot.networkPathChanged(available: true, epoch: epoch)
+      try await Task.sleep(for: .milliseconds(60))
+    }
+    let duringCooldown: [String: Int] = try await control.request("qa-result-reads")
+    check(duringCooldown[hotRecordID] == (beforeReads[hotRecordID] ?? 0) + 1,
+      "N-09 rapid network switches cannot cut short the job's Retry-After")
+    try await Task.sleep(for: .milliseconds(2100))
     let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "result-ready"]))
     hot.networkPathChanged(available: false, epoch: epoch)
     hot.networkPathChanged(available: true, epoch: epoch)
@@ -458,7 +486,7 @@ import Foundation
     hot.networkPathChanged(available: true, epoch: epoch)
     let afterReads: [String: Int] = try await control.request("qa-result-reads")
     let finalCounts: Counts = try await control.request("qa-counts")
-    check(afterReads[hotRecordID] == (beforeReads[hotRecordID] ?? 0) + 1 &&
+    check(afterReads[hotRecordID] == (duringCooldown[hotRecordID] ?? 0) + 1 &&
       finalCounts.admissions == hotCounts.admissions && finalCounts.feedback == hotCounts.feedback &&
       finalCounts.creates == hotCounts.creates && finalCounts.legacy == hotCounts.legacy,
       "T-02 a result refresh only reads the active job, never submitting or processing twice")
@@ -467,6 +495,12 @@ import Foundation
 
     grantSyntheticProcessing(resumedVoice)
     resumedVoice.transcribeNewVoice = true
+    resumedVoice.processingPrivacy = nil
+    check(resumedVoice.canQueueVoiceTranscription, "A-02 an offline choice can use this owner's last verified permission")
+    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "privacy-held"]))
+    let priorRead = Task { @MainActor in try? await resumedVoice.readProcessingPermission(control) }
+    let privacyBarrier: Ack = try await control.request("qa-privacy-barrier")
+    check(privacyBarrier.ok, "A-02 the older privacy read was already outstanding")
     let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "voice-consent-denied"]))
     let deniedID = UUID()
     check(await resumedVoice.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: deniedID,
@@ -478,8 +512,12 @@ import Foundation
     await resumedVoice.flush()
     check(resumedVoice.pending.isEmpty && resumedVoice.records.first(where: { $0.id == deniedID.uuidString.lowercased() })?.hasOriginalAudio == true,
       "PRODUCT-02 denied transcription leaves the original available")
-    check(!resumedVoice.canTranscribeVoice && !resumedVoice.canUseLiveCaptions,
-      "PRODUCT-02 authoritative denial clears previously cached live permission")
+    let _: Ack = try await control.request("qa-release-privacy", method: "POST", body: control.json([:]))
+    let staleAllow = await priorRead.value
+    let rejectedCheckpoint = try await reconnectDisk.load(identity: owner)
+    check(staleAllow == nil && !resumedVoice.canTranscribeVoice && !resumedVoice.canUseLiveCaptions &&
+      !resumedVoice.canQueueVoiceTranscription && rejectedCheckpoint?.lastVerifiedVoiceTranscriptionAvailability == false,
+      "A-02 an older allow response cannot undo a denial in memory, live captions or the offline checkpoint")
     let afterDenial: Counts = try await control.request("qa-counts")
     let nextID = UUID()
     check(await resumedVoice.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: nextID,

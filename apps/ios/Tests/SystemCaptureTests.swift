@@ -99,9 +99,9 @@ import Foundation
     let restored = try journal.activate(a)
     precondition(restored.generation != context.generation)
     check(try journal.pending(account: a).first?.id == id)
-    var frozen = saved; frozen.frozenBody = Data("frozen-original".utf8)
+    var frozen = saved; frozen.frozenBody = try saved.recordBody()
     try journal.checkpoint(frozen, context: restored)
-    check(try SystemCaptureJournal(root: root).pending(account: a).first?.frozenBody == Data("frozen-original".utf8))
+    check(try SystemCaptureJournal(root: root).pending(account: a).first?.frozenBody == frozen.frozenBody)
     let file = root.appendingPathComponent("input.txt")
     try Data([0, 1, 2, 255]).write(to: file)
     let shareFolder = root.appendingPathComponent("share-copy")
@@ -192,9 +192,34 @@ import Foundation
     let brokenURL = root.appendingPathComponent(a.key).appendingPathComponent(broken.id.uuidString.lowercased())
       .appendingPathComponent("receipt.json")
     try Data("incomplete".utf8).write(to: brokenURL)
+    var invalidUpload = captured
+    let original = captured.files[0]
+    let intactBytes = try journal.bytes(original, receipt: captured)
+    invalidUpload.uploadedAssets[original.id] = Data("{}".utf8)
+    try journal.checkpoint(invalidUpload, context: restored)
+    var mismatched = try journal.stage(context: restored, text: "Synthetic second record")
+    mismatched.frozenBody = frozen.frozenBody
+    try journal.checkpoint(mismatched, context: restored)
+    var partial = try journal.stage(context: restored, text: "Synthetic two attachments", files: [audio, audio])
+    partial.uploadedAssets[partial.files[0].id] = spoken.uploadedAssets[spoken.files[0].id]
+    try journal.checkpoint(partial, context: restored)
+    let replayable = try journal.inspectPending(account: a)
+    check(replayable.receipts.contains { $0.id == partial.id && $0.uploadedAssets.count == 1 })
+    for invalidField in [["id": "invalid"], ["sha256": "wrong"], ["user_id": b.userID.uuidString]] {
+      var bad = partial
+      var object = try JSONSerialization.jsonObject(with: partial.uploadedAssets[partial.files[0].id]!) as! [String: Any]
+      invalidField.forEach { object[$0.key] = $0.value }
+      bad.uploadedAssets[partial.files[0].id] = try JSONSerialization.data(withJSONObject: object)
+      do { try bad.validateCheckpoint(); fatalError("An invalid inner upload was accepted") }
+      catch SystemCaptureError.damaged {}
+    }
     let healthy = try journal.stage(context: restored, text: "Synthetic surviving receipt")
     let scan = try journal.inspectPending(account: a)
-    check(scan.unreadable == 1 && scan.receipts.contains { $0.id == healthy.id })
+    check(scan.unreadable == 3 && scan.receipts.contains { $0.id == healthy.id })
+    check(!scan.receipts.contains { $0.id == captured.id || $0.id == mismatched.id })
+    check(try journal.bytes(original, receipt: captured) == intactBytes)
+    do { _ = try journal.pending(account: a); fatalError("Strict inventory concealed damaged entries") }
+    catch SystemCaptureError.damaged {}
     check(!scan.receipts.contains { $0.id == broken.id })
     check(try Data(contentsOf: brokenURL) == Data("incomplete".utf8))
     check(try journal.inspectPending(account: b).unreadable == 0)

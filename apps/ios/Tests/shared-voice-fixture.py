@@ -18,6 +18,9 @@ uncertain_records = set()
 result_reads = {}
 stream_state = {'mode': '', 'requests': 0, 'waiting': '', 'closed': 0}
 stream_release = threading.Event()
+privacy_started = threading.Event()
+privacy_release = threading.Event()
+manual_release = threading.Event()
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_): pass
@@ -61,8 +64,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.end_headers(); self.wfile.write(data)
     def do_GET(self):
-        if self.path.endswith('/privacy') and latest_mode.startswith('legacy-'):
+        if self.path.endswith('/qa-privacy-barrier'):
+            return self.reply(200, {'ok': privacy_started.wait(5)})
+        if self.path.endswith('/privacy') and (latest_mode.startswith('legacy-') or latest_mode == 'privacy-held'):
             state['privacy_reads'] = state.get('privacy_reads', 0) + 1
+            if latest_mode == 'privacy-held':
+                privacy_started.set()
+                privacy_release.wait(12)
             if latest_mode == 'legacy-unavailable':
                 return self.reply(503, {'error': 'synthetic_privacy_unavailable'})
             provider = {'provider': 'Synthetic', 'model': 'synthetic', 'description': 'Synthetic fixture only'}
@@ -83,6 +91,8 @@ class Handler(BaseHTTPRequestHandler):
             if latest_mode == 'original-unavailable': return self.reply(404, {'error': {'code': 'not_found', 'message': 'SYNTHETIC original removed'}})
             record_id = self.path.split('/')[4]
             result_reads[record_id] = result_reads.get(record_id, 0) + 1
+            if latest_mode == 'result-throttled':
+                return self.reply(429, {'error': {'message': 'Synthetic result cooldown'}}, retry=2)
             record = dict(records[record_id]); job = dict(jobs[record_id]); job['status'] = 'complete'; job['updated_at'] = '2026-11-11T00:00:05Z'
             record.update({'version': 2, 'text': 'SYNTHETIC shared chat recognized words', 'meta': {'text_layer': 'derived_transcript', 'transcript': {'provider': 'synthetic', 'derived': True, 'original_asset_id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}}, 'voice_processing': job})
             if latest_mode in ('other-job', 'human-edit'):
@@ -128,6 +138,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.endswith('/qa-stream-release'):
             stream_release.set()
             return self.reply(200, {'ok': True})
+        if self.path.endswith('/qa-release-privacy'):
+            privacy_release.set()
+            return self.reply(200, {'ok': True})
+        if self.path.endswith('/qa-release-manual'):
+            manual_release.set()
+            return self.reply(200, {'ok': True})
         if self.path.endswith('/qa-mode'):
             latest_mode = body.get('mode', '')
             return self.reply(200, {'ok': True})
@@ -154,7 +170,8 @@ class Handler(BaseHTTPRequestHandler):
             if latest_mode == 'admission-uncertain' and record_id not in uncertain_records:
                 uncertain_records.add(record_id)
                 return self.reply(503, {'error': 'synthetic_uncertain_ack'})
-            if self.headers.get('Idempotency-Key', '').lower() == 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb': time.sleep(.3)
+            if self.headers.get('Idempotency-Key', '').lower() == 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb':
+                manual_release.wait(12)
             state['saved_before_admission'] &= record_id in records
             if state['admissions'] == 1: return self.reply(503, {'error': 'synthetic_lost_admission_ack'})
             record = dict(records[record_id])
