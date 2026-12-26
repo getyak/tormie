@@ -262,6 +262,34 @@ test('sidebar review only writes a confirmed version and rebases a stale merge w
   assert.equal(models,2);
 });
 
+test('T-10 an in-flight transcript comparison blocks ordinary deletion only until the comparison settles',async t=>{
+  const started=deferred(), release=deferred();
+  let speech=0;
+  const f=await fixture(t,async url=>{
+    if(String(url).endsWith('/chat/completions')){
+      started.resolve(); await release.promise;
+      return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({text:'Reviewed.'})}}]});
+    }
+    return Response.json({result:{text:++speech===1?'Earlier speech.':'New speech.'}},{headers:{'X-Api-Status-Code':'20000000'}});
+  },{DEEPSEEK_API_KEY:'synthetic'});
+  const record=await f.save(''), base='/records/'+record.id, path=base+'/transcript-review';
+  const poll=()=>f.request(base+'/transcription',null,f.token);
+  await f.request(base+'/transcription',{expected_version:1},f.token,'first');
+  await settle(poll,'complete');
+  const admission=await f.request(path,{action:'start',asset_id:f.asset.id,expected_version:2},f.token,'review');
+  await settle(poll,'needs_review');
+  assert.equal((await f.request(base,{text:'Manual correction.',expected_version:2},f.token,'correct','PATCH')).status,200);
+  const comparison=f.request(path,{action:'prepare',job_id:admission.body.job.id},f.token,'prepare');
+  const remove=()=>f.request(base,{expected_version:3},f.token,'trash','DELETE');
+  try {
+    await Promise.race([started.promise,comparison.then(()=>assert.fail('Expected a pending comparison'))]);
+    const blocked=await remove();
+    assert.equal(blocked.status,409);assert.equal(blocked.body.error.code,'record_busy');
+  } finally { release.resolve(); await comparison; }
+  assert.equal((await comparison).status,200);
+  assert.equal((await remove()).status,200);
+});
+
 test('sidebar review respects AI consent, resumes an existing result and protects written captions',async t=>{
   let calls=0;
   const f=await fixture(t,async(url)=>{

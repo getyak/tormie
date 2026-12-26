@@ -300,6 +300,8 @@ test('T-10 a delayed cancellation cannot consume an intervening review or chat b
   const job = f.jobs.submit(user, note.id, { expected_version: 1 }, 'enqueue').job;
   const removal = { expected_version: 1, cancel_voice_job_id: job.id };
   const set = f.store.db.prepare('UPDATE record_voice_jobs SET status=?,review_state=?,chat_request_id=?,chat_reply_id=? WHERE id=?');
+  set.run('needs_review', '{}', randomUUID(), null, job.id);
+  assert.throws(() => f.store.deleteRecord(user, note.id, { expected_version: 1 }, 'ordinary-trash'), { code: 'record_busy' });
   for (const fields of [['needs_review', null, null, null], ['failed', 'requested', null, null],
     ['failed', null, randomUUID(), null], ['failed', null, null, randomUUID()]]) {
     set.run(...fields, job.id);

@@ -70,6 +70,11 @@ export class VoiceJobService {
   // Called inside the DELETE receipt transaction. A background request or
   // a different discussion cannot grant authority over an active job.
   retireForTrash(user, id, version, selected) {
+    if (this.isComparing?.(user, id) || this.store.db.prepare(`SELECT 1 FROM record_voice_jobs
+      WHERE user_id=? AND record_id=? AND status IN ('needs_review','failed')
+      AND chat_request_id IS NOT NULL AND chat_reply_id IS NULL LIMIT 1`).get(user, id)) {
+      fail(409, 'record_busy', 'Finish the transcript review before deleting this original.');
+    }
     const jobs = this.store.db.prepare("SELECT * FROM record_voice_jobs WHERE user_id=? AND record_id=? AND status IN ('queued','processing')").all(user, id);
     if (!jobs.length) {
       if (selected) {

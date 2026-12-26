@@ -197,6 +197,7 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
       .finally(()=>running.delete(jobID));
   }
   voiceJobs.onSettled=schedule;
+  voiceJobs.isComparing=(user,id)=>Array.from(active.values()).some(item=>item.user===user && item.id===id);
   const service = {
     resume(){
       for(const {id} of store.db.prepare(`SELECT id FROM record_voice_jobs WHERE chat_request_id IS NOT NULL
@@ -236,7 +237,7 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
         if (!active.has(identity)) {
           const controller = new AbortController();
           const promise = prepare(user,id,jobID,controller).finally(()=>active.delete(identity));
-          active.set(identity,{user,controller,promise});
+          active.set(identity,{user,id,controller,promise});
         }
         return active.get(identity).promise;
       }
