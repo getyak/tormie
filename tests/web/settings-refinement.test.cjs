@@ -58,7 +58,7 @@ test('a clean privacy view follows external revocation before another permission
  await page.getByRole('switch',{name:'Allow audio transcription',exact:true}).check();
  await page.getByRole('button',{name:'Save permissions',exact:true}).click();
  await page.getByText('Processing permissions saved. No records were sent by this change.',{exact:true}).waitFor();
- assert.deepEqual(await page.evaluate(()=>calls.find(c=>c.path==='/privacy'&&c.options.method==='PUT').options.body),{ai_processing:false,voice_transcription:true,disclosure_version:'synthetic-v1'});
+ assert.deepEqual(await page.evaluate(()=>calls.find(c=>c.path==='/privacy'&&c.options.method==='PUT').options.body),{ai_processing:false,voice_transcription:true,disclosure_version:'synthetic-v1',previous_ai_processing:false,previous_voice_transcription:false,voice_only:true});
 });
 
 test('editing audio does not restore an untouched AI permission revoked on another device',async t=>{
@@ -74,7 +74,7 @@ test('editing audio does not restore an untouched AI permission revoked on anoth
  assert.equal(await page.getByRole('switch',{name:'Allow audio transcription',exact:true}).isChecked(),true);
  await page.getByRole('button',{name:'Save permissions',exact:true}).click();
  await page.getByText('Processing permissions saved. No records were sent by this change.',{exact:true}).waitFor();
- assert.deepEqual(await page.evaluate(()=>calls.find(c=>c.path==='/privacy'&&c.options.method==='PUT').options.body),{ai_processing:false,voice_transcription:true,disclosure_version:'synthetic-v1'});
+ assert.deepEqual(await page.evaluate(()=>calls.find(c=>c.path==='/privacy'&&c.options.method==='PUT').options.body),{ai_processing:false,voice_transcription:true,disclosure_version:'synthetic-v1',previous_ai_processing:false,previous_voice_transcription:false,voice_only:true});
 });
 
 for(const engine of [chromium,webkit]){
@@ -103,7 +103,7 @@ for(const engine of [chromium,webkit]){
   assert.equal(await page.getByRole('button',{name:'Save permissions',exact:true}).isDisabled(),true);
   const writes=await page.evaluate(()=>calls.filter(c=>c.path==='/privacy'&&c.options.method==='PUT'));
   assert.equal(writes.length,2);
-  assert.deepEqual(writes[1].options.body,{ai_processing:true,voice_transcription:false,disclosure_version:'synthetic-v1'});
+  assert.deepEqual(writes[1].options.body,{ai_processing:true,voice_transcription:false,disclosure_version:'synthetic-v1',previous_ai_processing:false,previous_voice_transcription:false,ai_only:true});
   assert.equal(writes[1].options.expectedUserID,'10000000-0000-4000-8000-000000000001');
   assert.equal(await page.locator('[data-account-delete-form]').count(),0);
  });
