@@ -1410,7 +1410,8 @@ struct ServiceClient: Sendable {
     let page: RecordReplySummaryPage = try await request("record-replies", query: [URLQueryItem(name: "record_ids", value: ids.joined(separator: ","))])
     return page.replySummaries
   }
-  func captureBody(_ capture: QueuedCapture) throws -> Data {
+  func captureBody(_ capture: QueuedCapture) throws -> Data { try Self.encodedCapture(capture) }
+  static func encodedCapture(_ capture: QueuedCapture) throws -> Data {
     var metadata: [String: Any] = [
       "source": "ios", "timezone": capture.timezone ?? TimeZone.current.identifier,
       "text_layer": capture.transcriptProvider == nil || capture.separateVoiceTranscript == true
@@ -1466,7 +1467,7 @@ struct ServiceClient: Sendable {
       encoder.keyEncodingStrategy = .convertToSnakeCase
       value["assets"] = try JSONSerialization.jsonObject(with: encoder.encode([asset] + extraAssets))
     }
-    return try json(value)
+    return try JSONSerialization.data(withJSONObject: value)
   }
   func create(_ capture: QueuedCapture, frozenBody: Data? = nil) async throws -> RecordResponse {
     let body = try frozenBody ?? captureBody(capture)

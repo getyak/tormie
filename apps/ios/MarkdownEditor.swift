@@ -196,6 +196,7 @@ struct MarkdownEditor: UIViewRepresentable {
     guard view.markedTextRange == nil else { return nil }
     return view.text ?? fallback
   }
+  private(set) var supportsFormatting = true
   private(set) var canUndo = false
   private(set) var canRedo = false
   /// Markup already wrapping the caret or selection, so a control can show it and tap again to undo it.
@@ -213,7 +214,10 @@ struct MarkdownEditor: UIViewRepresentable {
   func refresh() {
     canUndo = view?.undoManager?.canUndo ?? false
     canRedo = view?.undoManager?.canRedo ?? false
-    formats = view.map { WritingEditorControl.active(in: $0) } ?? []
+    // Paste, refocus and selection changes all run on the main actor.
+    // Keep plain-source editing, undo and tag completion for long notes.
+    supportsFormatting = (view?.text.utf8.count ?? 0) <= 256_000
+    formats = supportsFormatting ? (view.map { WritingEditorControl.active(in: $0) } ?? []) : []
     guard let view, view.isFirstResponder else { tagCompletion = nil; return }
     let text = view.text ?? ""
     let selection = view.selectedRange
@@ -268,7 +272,7 @@ struct MarkdownEditor: UIViewRepresentable {
   }
   /// Applies the format, or removes it when the selection already sits inside that markup.
   func toggle(_ format: Format) {
-    guard let view, view.markedTextRange == nil else { return }
+    guard let view, view.markedTextRange == nil, view.text.utf8.count <= 256_000 else { return }
     let ns = (view.text ?? "") as NSString
     let selection = WritingEditorControl.clamped(view.selectedRange, in: ns)
     view.becomeFirstResponder()
@@ -319,6 +323,7 @@ struct MarkdownEditor: UIViewRepresentable {
     guard ns.length > 0 else { return [] }
     let selection = clamped(view.selectedRange, in: ns)
     let block = ns.paragraphRange(for: selection)
+    guard block.length <= 16_384 else { return [] }
     let lines = WritingEditorControl.lines(of: ns, in: block)
     var result: Set<Format> = []
     for format in [Format.heading, .list, .quote] {
@@ -444,7 +449,7 @@ struct WritingTools: View {
         Toggle(language.text(.captureQuote), systemImage: "text.quote", isOn: binding(.quote))
         Toggle(language.text(.captureCode), systemImage: "chevron.left.forwardslash.chevron.right", isOn: binding(.code))
       } label: { WritingToolGlyph(symbol: "textformat", on: !control.formats.isDisjoint(with: formatting), tint: tint) }
-        .menuOrder(.fixed)
+        .menuOrder(.fixed).disabled(!control.supportsFormatting)
         .accessibilityLabel(language.text(.iosFormattingLabel)).accessibilityIdentifier("writing-format")
       Button { control.insertTag() } label: {
         WritingToolGlyph(symbol: "number", on: control.tagCompletion != nil, tint: tint)

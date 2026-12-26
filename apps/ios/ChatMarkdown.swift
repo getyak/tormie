@@ -347,17 +347,25 @@ enum MarkdownWriting {
             spans.append(.init(range: NSRange(location: offset + position, length: 1), kind: .marker))
           }
         }
+        // Regex results and code spans are each ordered. Walk the spans
+        // once per expression even for a paragraph full of inline markup.
+        func outsideCode(_ matches: [NSTextCheckingResult]) -> [NSTextCheckingResult] {
+          var cursor = 0
+          return matches.filter { match in
+            while cursor < code.count && NSMaxRange(code[cursor].range) <= match.range.location { cursor += 1 }
+            return cursor == code.count || code[cursor].range.location >= NSMaxRange(match.range)
+          }
+        }
         for (pattern, kind) in [("(?<!\\\\)(\\*\\*|__)(?=\\S)(.+?\\S|\\S)\\1", WritingSpan.Kind.strong),
                                 ("(?<![\\\\*])\\*(?!\\*)([^*\\n]+?)(?<!\\s)\\*(?!\\*)", .emphasis)] {
-          for match in matches(pattern, line) where !code.contains(where: { NSIntersectionRange($0.range, match.range).length > 0 }) {
+          for match in outsideCode(matches(pattern, line)) {
             let inner = match.range(at: kind == .strong ? 2 : 1)
             spans.append(.init(range: NSRange(location: offset + inner.location, length: inner.length), kind: kind))
             spans.append(.init(range: NSRange(location: offset + match.range.location, length: inner.location - match.range.location), kind: .marker))
             spans.append(.init(range: NSRange(location: offset + NSMaxRange(inner), length: NSMaxRange(match.range) - NSMaxRange(inner)), kind: .marker))
           }
         }
-        for match in matches("(?<!\\\\)\\[([^\\[\\]\\n]+)\\]\\((?:https?://|mailto:)[^\\s)]+\\)", line)
-          where !code.contains(where: { NSIntersectionRange($0.range, match.range).length > 0 }) {
+        for match in outsideCode(matches("(?<!\\\\)\\[([^\\[\\]\\n]+)\\]\\((?:https?://|mailto:)[^\\s)]+\\)", line)) {
           let inner = match.range(at: 1)
           spans.append(.init(range: NSRange(location: offset + match.range.location, length: 1), kind: .marker))
           spans.append(.init(range: NSRange(location: offset + NSMaxRange(inner), length: NSMaxRange(match.range)-NSMaxRange(inner)), kind: .marker))

@@ -2865,6 +2865,12 @@ private struct SavedVoiceTextKey: Hashable {
     let capture = QueuedCapture(text: text, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier,
       askFeedback: !hasImportedWritingText && requestCaptureFeedback, importedText: hasImportedWritingText ? true : nil,
       captureContext: recordContext, route: .resolve)
+    // Escaped control bytes can expand a legal note past the HTTP envelope.
+    // Check the actual payload before the first operation becomes immutable.
+    guard let body = try? ServiceClient.encodedCapture(capture), body.count <= 4 * 1024 * 1024 else {
+      error = "This note exceeds the sync request size limit."
+      return false
+    }
     beginWritingCommit()
     // The visible in-memory row is not a saved receipt until its journal commits.
     committingCaptures.insert(capture.id)

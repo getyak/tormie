@@ -51,6 +51,13 @@ import Foundation
     check(mapped.first.map { (rendered as NSString).substring(with: $0.range) } == "#Work/reading", "Rendered tag ranges resolve against the displayed Unicode text")
     let cut = "## Heading\n#Complete/Long"
     check(RecordTags.renderedSpans(original: cut, preview: "## Heading\n#Complete", rendered: "Heading\n#Complete").isEmpty, "Formatting cannot turn a truncated source tag into a shorter action")
+    let afterURL = "https://example.invalid/#anchor #中文"
+    check(RecordTags.completion(in: afterURL, caret: afterURL.utf16.count)?.query == "中文",
+      "I-11 an earlier URL cannot suppress a later tag after a space")
+    let distant = String(repeating: "录", count: 350_000) + " #末段"
+    check(RecordTags.completion(in: distant, caret: distant.utf16.count)?.query == "末段"
+      && RecordTags.completion(in: distant, caret: 349_990) == nil,
+      "I-11 completion looks back only within the current tag in a long paragraph")
     let completion = RecordTags.completion(in: "Synthetic #wo", caret: 13)
     check(completion?.range == NSRange(location: 10, length: 3) && completion?.query == "wo",
       "Tag completion recognizes an unfinished boundary tag at the caret")

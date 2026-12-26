@@ -34,6 +34,7 @@ enum RecordTags {
     let index = String.Index(utf16Offset: caret, in: text)
     if index < text.endIndex, !boundary(text[index]) { return nil }
     var cursor = index
+    var queryUnits = 0
     while cursor > text.startIndex {
       let previous = text.index(before: cursor)
       let character = text[previous]
@@ -41,13 +42,25 @@ enum RecordTags {
         if previous > text.startIndex, !boundary(text[text.index(before: previous)]) { return nil }
         let query = String(text[text.index(after: previous)..<index])
         guard query.utf16.count <= 80, query.allSatisfy(isTagQueryCharacter) else { return nil }
-        let token = text[..<previous].split(whereSeparator: { $0.isWhitespace }).last.map(String.init) ?? ""
+        // Look only at the token touching this hash. Earlier URLs on the
+        // line must not suppress a separate tag after whitespace.
+        var start = previous
+        var remaining = 2048
+        while start > text.startIndex {
+          let before = text.index(before: start)
+          if text[before].isWhitespace { break }
+          remaining -= 1
+          guard remaining >= 0 else { return nil }
+          start = before
+        }
+        let token = String(text[start..<previous])
         if !token.isEmpty, urlPattern.firstMatch(in: token, range: NSRange(token.startIndex..<token.endIndex, in: token)) != nil {
           return nil
         }
         return RecordTagCompletion(range: NSRange(previous..<index, in: text), query: query)
       }
-      guard isTagQueryCharacter(character) else { return nil }
+      queryUnits += String(character).utf16.count
+      guard queryUnits <= 80, isTagQueryCharacter(character) else { return nil }
       cursor = previous
     }
     return nil

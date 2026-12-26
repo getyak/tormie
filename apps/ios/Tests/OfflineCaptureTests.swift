@@ -317,6 +317,10 @@ extension WorkspaceDisk {
     let second = try await open()
     check(second.recordDraft.utf8.elementsEqual(over.utf8),
       "I-04 paragraphs, decomposed accents, spaces and the excess character survive a cold open")
+    let escaped = String(repeating: "\u{1}", count: 699_040)
+    second.recordDraft = escaped
+    check(!(await second.saveRecord()) && second.pending.isEmpty && second.recordDraft == escaped,
+      "I-09 account for capture metadata before queuing an escape-heavy JSON request")
     second.recordDraft = legal
     check(await second.saveRecord(), "I-09 removing one CJK character reaches exactly one MiB and can save")
     guard let created = second.pending.first else { check(false, "I-09 missing saved record"); return }
