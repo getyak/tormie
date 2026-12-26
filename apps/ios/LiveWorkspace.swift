@@ -1764,9 +1764,8 @@ struct LiveRecords: View {
         // Saving from the middle of a long list otherwise preserves the old
         // viewport, leaving even the local receipt outside the realized rows.
         readingChrome.restoreHeader()
-        let first = rows.first?.id == id && !scope.isActive
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
-          proxy.scrollTo(first ? "records-start" : id, anchor: first ? .top : .center)
+          proxy.scrollTo(id, anchor: .center)
         }
       }
       .onChange(of: scope.scopeKey) { _, next in
