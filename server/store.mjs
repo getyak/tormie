@@ -377,7 +377,20 @@ export class Store {
     return assets.map(value => {
       const id = typeof value === 'string' ? value : value?.id;
       if (!uuid(id)) fail(400, 'invalid_assets', 'Each original asset needs its UUID.');
-      const { path, ...asset } = this.asset(user, id);
+      const asserted = typeof value === 'object' && (Object.hasOwn(value, 'sha256') || Object.hasOwn(value, 'size_bytes'));
+      let stored;
+      try { stored = this.asset(user, id); }
+      catch (error) {
+        if (asserted && error instanceof Fault && error.status === 404)
+          fail(404, 'asset_not_found', 'An original from this saved capture is unavailable.');
+        throw error;
+      }
+      const { path, ...asset } = stored;
+      // An upload receipt is an assertion about the original. Resolve the
+      // owned asset before comparing so foreign IDs reveal no file metadata.
+      if (asserted && ((Object.hasOwn(value, 'sha256') && value.sha256 !== asset.sha256) ||
+          (Object.hasOwn(value, 'size_bytes') && value.size_bytes !== asset.size_bytes)))
+        fail(409, 'asset_mismatch', 'The saved receipt does not match the original upload.');
       return asset;
     });
   }
