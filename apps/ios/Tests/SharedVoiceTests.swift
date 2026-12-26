@@ -115,6 +115,11 @@ import Foundation
       phone.state?.records = [failed]
       check(phone.syncNoteItems.first?.status == .noSpeech && phone.hasSyncNoteIssue,
         "U-10 an empty result remains reachable without an automated retry")
+      phone.state?.pendingTranscriptions = [QueuedVoiceTranscription(id: UUID(), recordID: record.id,
+        expectedVersion: record.version, retryAfter: Date().addingTimeInterval(90))]
+      check(phone.syncNoteItems.first?.group == .transcription && !phone.hasSyncNoteIssue,
+        "U-10 the menu and the list agree when a retry supersedes a visible failure")
+      phone.state?.pendingTranscriptions = []
       var resolved = record
       resolved.voiceProcessing = nil
       phone.state?.records = [resolved]
@@ -1052,6 +1057,30 @@ import Foundation
       let bytes = try await files.bytes(media, owner: owner)
       check(bytes == (try Data(contentsOf: input)), "S-03 acknowledgement recovery never changes the local audio bytes")
       retry.pause()
+    }
+    for mode in ["receipt-failed", "receipt-review"] {
+      let phone = makeStore(cacheRoot: root.appendingPathComponent(mode))
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "admission-uncertain"]))
+      phone.config = try await control.config()
+      let id = UUID().uuidString.lowercased()
+      let original: RecordResponse = try await control.request("records", method: "POST", body: control.json([
+        "id": id, "text": "", "kind": "audio", "assets": [audio.id], "captured_at": "2026-11-11T00:00:00Z"]))
+      phone.state?.records = [original.record]
+      let key = UUID()
+      phone.state?.pendingTranscriptions = [.init(id: key, recordID: id, expectedVersion: 1, assetID: audio.id)]
+      await phone.flush()
+      check(phone.syncNoteItems.map(\.id) == [id] && phone.syncNoteItems.first?.status == .requested,
+        "T-03 a lost receipt stays in the list under its original note identity")
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": mode]))
+      await phone.flush()
+      let expected: SyncNoteItem.Status = mode == "receipt-failed" ? .failed : .review
+      check(phone.state?.pendingTranscriptions?.isEmpty == true && phone.hasSyncNoteActivity && phone.hasSyncNoteIssue &&
+        phone.syncNoteItems.map(\.id) == [id] && phone.syncNoteItems.first?.status == expected,
+        "U-10 the first receipt can already be a terminal result that needs attention")
+      let final: Counts = try await control.request("qa-counts")
+      check(final.keys.filter { $0.lowercased() == key.uuidString.lowercased() }.count == 2,
+        "T-03 recovering the first result reuses the original request key")
+      phone.pause()
     }
     print("\(checks) shared voice model checks, 0 failures")
   }

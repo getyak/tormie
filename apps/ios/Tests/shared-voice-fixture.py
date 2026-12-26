@@ -250,6 +250,10 @@ class Handler(BaseHTTPRequestHandler):
             record = dict(records[record_id])
             selected = body.get('asset_id') or record['assets'][0]['id']
             job = {'id': 'synthetic-job', 'record_id': record_id, 'asset_id': selected, 'asset_ids': [selected], 'expected_version': body['expected_version'], 'status': 'processing', 'attempt': 1, 'updated_at': '2026-11-11T00:00:01Z'}
+            if latest_mode == 'receipt-failed':
+                job.update(status='failed', error={'message': 'Synthetic failed recognition', 'retryable': True})
+            if latest_mode == 'receipt-review':
+                job.update(status='needs_review', result_text='Synthetic words for review')
             jobs[record_id] = job
             record['voice_processing'] = job
             return self.reply(202, {'job': job, 'record': record})

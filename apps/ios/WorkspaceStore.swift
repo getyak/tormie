@@ -999,6 +999,9 @@ private struct SavedVoiceTextKey: Hashable {
     if let known = records.first(where: { $0.id == record.id }), known != record {
       current = RecordMerge.apply(existing: [known], incoming: [record]).first ?? record
     } else { current = record }
+    return voiceTextState(for: record, current: current, owner: owner)
+  }
+  private func voiceTextState(for record: ServiceRecord, current: ServiceRecord, owner: WorkspaceIdentity) -> SavedVoiceTextState {
     if savedVoiceTextStates.contains(where: { key, phase in
       phase == .inProgress && key.origin == owner.origin && key.userID == owner.userID && key.recordID == record.id
     }) { return .inProgress }
@@ -1130,10 +1133,13 @@ private struct SavedVoiceTextKey: Hashable {
       records = next?.records ?? []
       // Keep the outcome of a job seen in flight. Old failures loaded with
       // history belong on their own cards, not on a permanent menu badge.
-      let observed: Set<String> = previous?.identity == next?.identity ? Set(recentVoiceWork.compactMap { $0.voiceProcessing?.id }) : []
+      var observed = [String: String]()
+      if previous?.identity == next?.identity {
+        for note in recentVoiceWork { observed[note.id] = note.voiceProcessing?.id }
+      }
       let activity = records.filter { record in
         guard let job = record.voiceProcessing, job.recordID == record.id, record.hasOriginalAudio else { return false }
-        return job.isActive || (observed.contains(job.id) &&
+        return job.isActive || (observed[record.id] == job.id &&
           (record.unresolvedVoiceFailure != nil || job.status == "needs_review"))
       }
       if recentVoiceWork != activity { recentVoiceWork = activity }
@@ -1485,29 +1491,35 @@ private struct SavedVoiceTextKey: Hashable {
       + pendingMessages.filter { !committingMessages.contains($0.id) }.count
   }
   var hasSyncNoteIssue: Bool {
-    pending.contains { !committingCaptures.contains($0.id) && ($0.syncBlocked == true || $0.conflictedTextRevision != nil) }
-      || pendingVoiceTranscriptions.contains { $0.blocked == true }
-      || recentVoiceWork.contains { $0.voiceProcessing?.isActive == false }
-      || savedVoiceTextStates.values.contains(.failed)
+    let local = searchPendingCaptures
+    return local.contains { $0.syncBlocked == true || $0.conflictedTextRevision != nil }
+      || syncVoiceItems(excluding: Set(local.map(\.recordID))).contains { $0.group == .attention }
   }
   var hasSyncNoteActivity: Bool {
     !recentVoiceWork.isEmpty || !previousLocalEdits.isEmpty ||
-      ((!pendingVoiceTranscriptions.isEmpty || !savedVoiceTextStates.isEmpty) && !syncNoteItems.isEmpty)
+      ((!pendingVoiceTranscriptions.isEmpty || !savedVoiceTextStates.isEmpty) && !syncVoiceItems(excluding: []).isEmpty)
   }
   var syncNoteItems: [SyncNoteItem] {
-    guard let owner = identity else { return [] }
+    guard identity != nil else { return [] }
     var seen = Set<String>()
-    var items = searchPendingCaptures.compactMap { item -> SyncNoteItem? in
+    let items = searchPendingCaptures.compactMap { item -> SyncNoteItem? in
       guard seen.insert(item.recordID).inserted else { return nil }
       return SyncNoteItem(capture: item, delivery: deliveryStatus(item.id))
     }
+    return items + syncVoiceItems(excluding: seen)
+  }
+  private func syncVoiceItems(excluding otherNotes: Set<String>) -> [SyncNoteItem] {
+    guard let owner = identity else { return [] }
+    var seen = otherNotes
+    var items = [SyncNoteItem]()
     var candidates = recentVoiceWork
     let requests = Set(pendingVoiceTranscriptions.map(\.recordID)).union(savedVoiceTextStates.keys.compactMap { key in
       key.origin == owner.origin && key.userID == owner.userID ? key.recordID : nil
     })
     if !requests.isEmpty { candidates += records.filter { requests.contains($0.id) } }
     for record in candidates where !recordTrashTombstones.contains(record.id) && seen.insert(record.id).inserted {
-      if let item = SyncNoteItem(saved: record, state: voiceTextState(for: record)) { items.append(item) }
+      let phase = voiceTextState(for: record, current: record, owner: owner)
+      if phase != .idle, let item = SyncNoteItem(saved: record, state: phase) { items.append(item) }
     }
     return items
   }
@@ -4664,6 +4676,14 @@ private struct SavedVoiceTextKey: Hashable {
         try await applyRecords([response.record], accepting: { self.voiceRetirements[obligation.recordID] == retirement })
         guard generation == stamp else { throw CancellationError() }
         guard retirement == voiceRetirements[obligation.recordID] else { continue }
+        // A replay can be the first receipt seen after reconnect. A completed
+        // failure or review belongs to this request even without a live poll.
+        if let saved = records.first(where: { $0.id == obligation.recordID }),
+          let result = saved.voiceProcessing, result.id == admitted.id, result.recordID == saved.id,
+          saved.hasOriginalAudio, saved.unresolvedVoiceFailure != nil || result.status == "needs_review",
+          !recentVoiceWork.contains(where: { $0.id == saved.id }) {
+          recentVoiceWork.append(saved)
+        }
         if let index = state?.pendingVoiceFeedback?.firstIndex(where: { $0.recordID == obligation.recordID && $0.expectedVersion == obligation.expectedVersion }) {
           state?.pendingVoiceFeedback?[index].jobID = response.job?.id
         }
