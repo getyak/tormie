@@ -1115,6 +1115,58 @@ extension WorkspaceDisk {
       phone.pause()
     }
     try await checkUnknownQuoteOutcome()
+    @MainActor func checkInterleavedEdits() async throws {
+      let cache = WorkspaceCache(root: root.appendingPathComponent("batch-restore"))
+      let phone = makeStore("batch-restore", disk: WorkspaceDisk(cache: cache))
+      var notes: [ServiceRecord] = []
+      for index in 0..<10 {
+        let note = try await peer.create(QueuedCapture(text: "  Synthetic original \(index)\n",
+          createdAt: "2026-11-18T00:0\(index):00Z", kind: "text", askFeedback: false, route: .records)).record
+        notes.insert(note, at: 0)
+      }
+      phone.state?.records = notes
+      phone.syncing = true
+      var operations = [String: UUID]()
+      for (index, note) in notes.enumerated() {
+        let key = UUID()
+        operations[note.id] = key
+        let revised = "Synthetic B \(index) · 修订"
+        check(await phone.edit(record: note, text: revised, requestID: key), "E-11 queue the correct note \(index)")
+        if index == 4, let first = phone.pending.first(where: { $0.recordID == notes[0].id }) {
+          check(await phone.edit(record: first.localRecord, text: notes[0].text),
+            "E-09 explicitly return the first edit to its exact original")
+          check(await phone.edit(record: notes[0], text: "Synthetic B 0 · 修订", requestID: operations[notes[0].id]!),
+            "E-10 repeating the earlier save event only confirms its own operation")
+        }
+      }
+      await Task.yield()
+      check(phone.pending.count == notes.count, "E-11 ten independent record queues")
+      phone.pause()
+      let cold = makeStore("batch-restore", disk: WorkspaceDisk(cache: cache))
+      cold.state = try await WorkspaceDisk(cache: cache).load(identity: owner)
+      let first = cold.pending.first(where: { $0.recordID == notes[0].id })
+      check(first?.localRecord.text == notes[0].text && first?.textRevisions?.count == 2,
+        "E-09 A to B to A survives an offline relaunch without dropping either change")
+      await cold.flush()
+      check(try await eventually { cold.pending.isEmpty && !cold.syncing }, "E-11 drain all ten notes")
+      for (index, note) in notes.enumerated() {
+        let history = try await peer.record(note.id)
+        var expected = [note.text, "Synthetic B \(index) · 修订"]
+        if index == 0 { expected.append(note.text) }
+        check(history.record.id == note.id && history.versions?.map(\.text) == expected &&
+          cold.records.first(where: { $0.id == note.id })?.text == expected.last,
+          "E-11 distinct history and visible text for note \(index)")
+        if index == 0, let op = operations[note.id] {
+          let old = try await peer.replayCaptureRevision(
+            QueuedCaptureRevision(id: op, text: expected[1]), of: note, removingImages: []).record
+          let merged = RecordMerge.apply(existing: [history.record], incoming: [old])
+          check(old.version == 2 && merged.first?.version == 3 && merged.first?.text == note.text,
+            "C-10 a late B receipt cannot replace the newer A")
+        }
+      }
+      cold.pause()
+    }
+    try await checkInterleavedEdits()
     @MainActor func checkComparedVoiceCaption() async throws {
       let name = "compared-voice-caption"
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))
