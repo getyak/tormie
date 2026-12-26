@@ -60,8 +60,9 @@ import XCTest
       !frame.isEmpty && [frame.minX, frame.minY, frame.width, frame.height].allSatisfy { $0.isFinite }
     }
     func inVisibleScrollArea() -> Bool {
-      guard element.exists else { return false }
-      let frame = element.frame
+      // The proposed settings load asynchronously. The placeholder row
+      // can be replaced between two queries, even when both use the same id.
+      guard element.exists, let frame = try? element.snapshot().frame else { return false }
       guard finiteFrame(frame) else { return false }
       var viewport = app.frame
       let list = app.collectionViews.firstMatch
@@ -365,6 +366,11 @@ import XCTest
     XCTAssertEqual(proposed["runs"] as? Int, before["runs"] as? Int)
     XCTAssertEqual(proposed["setupProviderRequests"] as? Int, (before["setupProviderRequests"] as! Int) + 1)
     app.buttons["Review setup"].tap()
+    let button = app.buttons["capability-review"]
+    let prepared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"), object: button)
+    // A lazy form may not have materialized the row yet. In that case the
+    // same scroll helper will locate it, then wait for the actual proposal.
+    if button.exists { _ = XCTWaiter.wait(for: [prepared], timeout: 5) }
     let review = settingsControl("capability-review")
     let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: review)
     XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed, "The proposed access is ready to review")
@@ -4042,6 +4048,9 @@ import XCTest
     let before = try await referenceStatus()
     let text = "SYNTHETIC GET-412 first line\nSecond line 中文 🌿"
     typeDraft(text, into: input)
+    let complete = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: input)
+    XCTAssertEqual(XCTWaiter.wait(for: [complete], timeout: 5), .completed,
+      "Both lines and the composed characters must reach the text view")
     XCTAssertEqual(input.value as? String, text, "Shift-Return inserts a native newline without sending")
     XCTAssertTrue(app.buttons["message-send"].isEnabled)
     XCTAssertFalse(app.buttons["chat-voice"].exists)

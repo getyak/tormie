@@ -36,9 +36,27 @@ private final class ChatTextView: UITextView {
     return [line, send]
   }
   @objc func newLine() {
-    guard markedTextRange == nil, let range = selectedTextRange else { return }
-    replace(range, withText: "\n")
+    guard isEditable, markedTextRange == nil, selectedTextRange != nil else { return }
+    // Use the text view's regular edit transaction. A bare replace can
+    // leave SwiftUI holding the preceding value until the next keystroke.
+    // Calling super also avoids treating this explicit line break as Send.
+    super.insertText("\n")
     scrollRangeToVisible(selectedRange)
+  }
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    // Some keyboard layouts deliver modified Return as a press instead of
+    // dispatching the menu command. Consume just that press, once.
+    guard markedTextRange == nil, let line = presses.first(where: { press in
+      guard let key = press.key else { return false }
+      let modifiers = key.modifierFlags.intersection([.shift, .control, .alternate, .command])
+      return modifiers == .shift && (key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter)
+    }) else {
+      super.pressesBegan(presses, with: event)
+      return
+    }
+    newLine()
+    let remaining = presses.subtracting([line])
+    if !remaining.isEmpty { super.pressesBegan(remaining, with: event) }
   }
   @objc private func sendDraft() { if markedTextRange == nil { submit?() } }
 }
