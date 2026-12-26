@@ -972,10 +972,11 @@ import Foundation
         retry = makeStore(cacheRoot: folder)
         retry.state = try cache.load(identity: owner)
       } else { retry = capture }
-      retry.config = try await retry.client!.config()
-      check(retry.config?.capabilities.voiceJobs == false, "S-03 the service temporarily withdrew shared jobs")
+      if !relaunch { retry.config = try await retry.client!.config() }
+      else { check(retry.config == nil, "S-03 a cold replay starts without a configuration snapshot") }
       await retry.flush()
       check(try await waitForReconnect { !retry.syncing }, "S-03 replay settles after restoring storage")
+      check(retry.config?.capabilities.voiceJobs == false, "S-03 the service temporarily withdrew shared jobs")
       let paused: ReceiptCounts = try await control.request("qa-counts")
       let waitingLedger = try cache.load(identity: owner)
       check(paused.admissions == held.admissions && retry.pending.isEmpty &&

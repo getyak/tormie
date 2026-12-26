@@ -720,6 +720,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     // An explicit deletion retires the old viewer and any in-flight reads.
     // Keep unsent editor text but never replay a write or reopen stale media.
     missingOriginal = { id: record.id, version: record.version, token: ++revision, checking: false };
+    busy = false; // The retiring operation can no longer clear its own controls.
     clearTimeout(voiceTimer);
     releaseMedia();
     result = selected = latest = null;

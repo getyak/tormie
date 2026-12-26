@@ -4528,15 +4528,19 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   private func refreshSharedVoiceCapability(_ client: ServiceClient, owner: WorkspaceIdentity, stamp: UUID) async throws {
-    if config == nil {
-      await discoverConfiguration()
-      return
-    }
     guard config?.capabilities.voiceJobs != true else { voiceCapabilityProbe = nil; return }
     if let gate = voiceCapabilityProbe, gate.until > Date(), gate.path == nil || gate.path == pathRecovery { return }
     // Probe a temporarily unavailable feature only for queued work. A new
     // connection may wake the probe early, except for a server retry deadline.
     voiceCapabilityProbe = (Date().addingTimeInterval(60), pathRecovery)
+    if config == nil {
+      // On a cold launch the first capability read may itself find the
+      // temporary downgrade. Keep the lane available for the next connection.
+      await discoverConfiguration()
+      guard generation == stamp, state?.identity == owner, !Task.isCancelled else { throw CancellationError() }
+      if config?.capabilities.voiceJobs == true { voiceCapabilityProbe = nil }
+      return
+    }
     do {
       let current = try await client.config()
       guard generation == stamp, state?.identity == owner, !Task.isCancelled else { throw CancellationError() }
