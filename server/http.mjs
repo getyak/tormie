@@ -419,7 +419,7 @@ function assembleApplication({
         answer_view_v1:true, chat_timeline:true, chat_run_events:true, card_reflection:true, proactive_mode:true, agenda:true, agent_task_triggers:true, note_words:true,
         note_voice_edits: true, transcript_review: true, transcript_chat: true, writing_companion:true, writing_sessions:true, note_import:true,
         connector_credentials_v1:true,
-        voice_caption_edits: true,
+        voice_caption_edits: true, record_layer_restoration: true,
       },
     };
   }
@@ -1117,12 +1117,15 @@ function assembleApplication({
       if (page.record && session.kind === 'session') page.record = library.decorate(user, page.record);
       return json(response, 200, page);
     }
-    const recordTextRestorationPath = path.match(/^\/records\/([0-9a-f-]+)\/text-restoration$/i);
+    const recordTextRestorationPath = path.match(/^\/records\/([0-9a-f-]+)\/(text|transcript)-restoration$/i);
     if (recordTextRestorationPath && method === 'POST') {
       scope(session, 'records:read'); scope(session, 'records:write');
       const id = validateID(recordTextRestorationPath[1]);
       const input = await data(request);
-      if (!Object.hasOwn(input, 'restore_text_from_version')) fail(400, 'invalid_restoration', 'Choose one earlier version to restore its written text.');
+      const speech = recordTextRestorationPath[2].toLowerCase() === 'transcript';
+      if (!Object.hasOwn(input, speech ? 'restore_transcript_from_version' : 'restore_text_from_version')) {
+        fail(400, 'invalid_restoration', 'Choose one earlier version and one layer to restore.');
+      }
       agentSource(id);
       return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
     }
@@ -1203,7 +1206,7 @@ function assembleApplication({
       if (method === 'PATCH') {
         scope(session, 'records:write'); const input = await data(request);
         agentSource(id);
-        if (['restore_text_from_version', 'apply_note_edit_message_id'].some(field => Object.hasOwn(input, field))) fail(400, 'invalid_edit', 'Use the dedicated version update endpoint.');
+        if (['restore_text_from_version', 'restore_transcript_from_version', 'apply_note_edit_message_id'].some(field => Object.hasOwn(input, field))) fail(400, 'invalid_edit', 'Use the dedicated version update endpoint.');
         if (['audio_caption', 'transcript_text', 'voice_correction_asset_id', 'append_transcripts', 'append_asset_ids', 'remove_image_asset_ids', 'metadata_tags', 'capture_place'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
         if (Object.hasOwn(input, 'append_asset_ids')) checkAssetReferences([{ assets: input.append_asset_ids }]);
         const requireUnrestored = request.headers['x-tormie-require-unrestored'] === '1';
