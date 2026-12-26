@@ -1637,6 +1637,51 @@ extension WorkspaceDisk {
       check(legacyRequest.canRestore(in: []), "A-07 a verified new recording survives cache eviction")
       returned.pause()
     }
+    do {
+      let cache = WorkspaceCache(root: root.appendingPathComponent("imported-body"))
+      let files = ChatMediaStore(root: root.appendingPathComponent("imported-text-files"))
+      let phone = makeStore("imported-body", disk: WorkspaceDisk(cache: cache), files: files)
+      phone.aiAfterCapture = true; phone.syncing = true; feedbackReady(phone)
+      let session = phone.writingSessionID
+      let words = "Synthetic imported words\n\n# Original"
+      let file = root.appendingPathComponent("synthetic-body.md")
+      try Data(words.utf8).write(to: file)
+      let staged = await phone.stageRecordAttachment(file, mime: "text/markdown", owner: owner,
+        writingSession: session, input: .files)!
+      phone.recordDraft = words
+      phone.updateUnsentCapture(staged.id, text: words, immediate: true)
+      check(await phone.removeWritingAttachment(staged.localMedia!.id, owner: owner, session: session),
+        "A-07 the copied Markdown remains editable after removing the file")
+      let retained = try cache.load(identity: owner)
+      check(retained?.writingDraft?.text == words && retained?.writingDraft?.attachmentID == nil &&
+        retained?.writingDraft?.importedText == true, "A-07 the body keeps its own on-disk origin after detaching the file")
+      check(await phone.openWritingDraft(nil, session: session), "A-07 park imported text before composing a different note")
+      let parked = phone.captureDrafts.first { $0.text == words }!
+      check(parked.hasImportedText, "A-07 parked text keeps the same processing boundary")
+      phone.pause()
+      let reopened = makeStore("imported-body", disk: WorkspaceDisk(cache: cache), files: files)
+      reopened.state = try cache.load(identity: owner)
+      reopened.aiAfterCapture = true; reopened.syncing = true; feedbackReady(reopened)
+      let epoch = reopened.writingSessionID
+      check(await reopened.openWritingDraft(parked.id, session: epoch), "A-07 resume the parked import on a new launch")
+      let photo = root.appendingPathComponent("synthetic-body.png")
+      try Data(repeating: 30, count: 100).write(to: photo)
+      let attached = await reopened.stageRecordAttachment(photo, mime: "image/png", owner: owner,
+        writingSession: epoch, input: .photoPicker)!
+      check(!attached.requestsCaptureFeedback, "A-07 a new photo cannot authorize automatic replies to the imported text")
+      check(await reopened.removeWritingAttachment(attached.localMedia!.id, owner: owner, session: epoch),
+        "A-07 remove the second attachment")
+      check(await reopened.saveRecord(), "A-07 detached text can be saved offline")
+      let body = reopened.pending.first!
+      let payload = try JSONSerialization.jsonObject(with: reopened.client!.captureBody(body)) as! [String: Any]
+      check(body.text == words && !body.requestsCaptureFeedback && payload["task_capture"] == nil,
+        "A-07 neither a reply nor an automatic task is requested for detached imported text")
+      reopened.recordDraft = "Synthetic new note after saving an import"
+      check(await reopened.saveRecord(), "A-07 a new draft has independent settings")
+      check(reopened.pending.last?.requestsCaptureFeedback == true,
+        "A-07 an import never disables the owner's preference for subsequent notes")
+      reopened.pause()
+    }
     let intentCache = WorkspaceCache(root: root.appendingPathComponent("feedback-choice"))
     let intentDisk = WorkspaceDisk(cache: intentCache)
     let intentStore = makeStore("feedback-choice", disk: intentDisk)

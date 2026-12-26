@@ -240,6 +240,7 @@ struct RecordWritingDraft: Codable, Sendable {
   var text: String
   var context: RecordCaptureContext
   var attachmentID: UUID? = nil
+  var importedText: Bool? = nil
 }
 enum CaptureRoute: String, Codable, Sendable {
   case resolve, records, library
@@ -403,10 +404,16 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var askFeedback: Bool? = nil
   // Set only when a new Notes recording enters the outbox.
   var reviewVoiceNote: Bool? = nil
+  // The editor may have copied file contents into the body before the user
+  // removed that attachment. This origin belongs to the words, not the file.
+  var importedText: Bool? = nil
+  var hasImportedText: Bool {
+    importedText == true || localMedia.map { ["txt", "md", "markdown"].contains($0.fileExtension) } == true
+  }
   // Older Files drafts could inherit the global reply preference. A caption
   // or a picker flag on another photo is never consent to process an import.
   var requestsCaptureFeedback: Bool {
-    guard askFeedback == true, revisionMedia.isEmpty else { return false }
+    guard askFeedback == true, !hasImportedText, revisionMedia.isEmpty else { return false }
     guard localMedia != nil else {
       return (asset == nil && (kind == nil || kind == "text")) || (kind == "audio" && reviewVoiceNote == true)
     }

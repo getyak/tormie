@@ -1292,7 +1292,7 @@ struct ServiceClient: Sendable {
     let voiceNote = capture.kind == "audio" && capture.askFeedback != nil &&
       capture.reviewVoiceNote == true &&
       (capture.transcriptProvider != nil || capture.localMedia?.transcribeOnSend == true)
-    if capture.kind == "text" || capture.kind == nil || voiceNote {
+    if !capture.hasImportedText, capture.revisionMedia.isEmpty, capture.kind == "text" || capture.kind == nil || voiceNote {
       value["task_capture"] = capture.requestsCaptureFeedback ? "digest" : "new"
     }
     let extraOriginals = capture.additionalMedia ?? []

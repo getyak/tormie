@@ -802,6 +802,8 @@ private struct SavedVoiceTextKey: Hashable {
   var referenceSelectionRevision = 0
   private var sentReferenceAssets: [String: [ServiceAsset]] = [:]
   @ObservationIgnored private var sentReferenceOrder: [String] = []
+  @ObservationIgnored private var importedWritingText = false
+  private var hasImportedWritingText: Bool { importedWritingText || recordAttachment?.hasImportedText == true }
   var recordDraft = "" {
     didSet {
       guard !recordDraft.utf8.elementsEqual(oldValue.utf8) else { return }
@@ -1988,6 +1990,7 @@ private struct SavedVoiceTextKey: Hashable {
       (try? WorkspaceIdentity(baseURL: currentURL, userID: next.user.id)) == identity
     else { throw CancellationError() }
     storageRecoveryRequired = false
+    importedWritingText = local.writingDraft?.importedText == true
     recordDraft = local.writingDraft?.text ?? ""
     recordContext = local.writingDraft?.context ?? RecordCaptureContext()
     recordAttachmentID = local.writingDraft?.attachmentID
@@ -2168,6 +2171,7 @@ private struct SavedVoiceTextKey: Hashable {
     selectingMessages = false
     clearReference()
     clearSentReferenceAssets()
+    importedWritingText = false
     recordDraft = ""; recordContext = RecordCaptureContext(); recordAttachmentID = nil
     messageDraft = ""
     chatMedia = []; analyzeChatImages = false; restoredChatDraftOwner = nil; restoredChatDraftAgentID = nil
@@ -2503,16 +2507,18 @@ private struct SavedVoiceTextKey: Hashable {
         next = group
       }
       next?.text = recordDraft
+      if previous?.importedText == true { next?.importedText = true }
       next?.captureContext = recordContext
       if let next { updated = updated.map { $0.id == next.id ? next : $0 } }
     } else {
       if let previous {
         if let active, let i = updated.firstIndex(where: { $0.id == active.id }) {
           updated[i].text = previous.text
+          if previous.importedText == true { updated[i].importedText = true }
           updated[i].captureContext = previous.context
         } else {
           let parked = QueuedCapture(text: previous.text, createdAt: Self.timestamp(),
-            kind: "text", captureContext: previous.context)
+            kind: "text", importedText: previous.importedText, captureContext: previous.context)
           touched.insert(parked.id)
           updated.append(parked)
         }
@@ -2524,7 +2530,7 @@ private struct SavedVoiceTextKey: Hashable {
     let oldDrafts = captureDrafts
     state?.mediaDrafts = updated
     applyWritingDraft(next.map { RecordWritingDraft(text: $0.text, context: $0.captureContext ?? RecordCaptureContext(),
-      attachmentID: $0.kind == "text" ? nil : $0.id) })
+      attachmentID: $0.kind == "text" ? nil : $0.id, importedText: $0.hasImportedText ? true : nil) })
     do { try await persist() } catch {
       if generation == session {
         // A voice recovery may have been added while disk I/O was suspended.
@@ -2537,6 +2543,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
 
   private func applyWritingDraft(_ draft: RecordWritingDraft?) {
+    importedWritingText = draft?.importedText == true
     recordDraft = draft?.text ?? ""
     recordContext = draft?.context ?? RecordCaptureContext()
     recordAttachmentID = draft?.attachmentID
@@ -2569,6 +2576,7 @@ private struct SavedVoiceTextKey: Hashable {
 
   func beginWriting() {
     guard activation == nil, state != nil, currentWritingDraft == nil else { return }
+    importedWritingText = false
     recordContext = RecordCaptureContext()
   }
   // Consume the editor revision in the same snapshot as its outbox entry.
@@ -2592,7 +2600,8 @@ private struct SavedVoiceTextKey: Hashable {
     guard let text = OriginalText.validate(recordDraft), let owner = state?.identity else { return false }
     let stamp = generation
     let capture = QueuedCapture(text: text, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier,
-      askFeedback: requestCaptureFeedback, captureContext: recordContext, route: .resolve)
+      askFeedback: !hasImportedWritingText && requestCaptureFeedback, importedText: hasImportedWritingText ? true : nil,
+      captureContext: recordContext, route: .resolve)
     beginWritingCommit()
     // The visible in-memory row is not a saved receipt until its journal commits.
     committingCaptures.insert(capture.id)
@@ -2654,6 +2663,7 @@ private struct SavedVoiceTextKey: Hashable {
       var draft = previous ?? QueuedCapture(text: writing ? recordDraft : "", createdAt: media.createdAt, kind: media.kind,
         timezone: media.timezone, localMedia: media, askFeedback: feedbackChoice,
         captureContext: writing ? recordContext : RecordCaptureContext())
+      if writing && hasImportedWritingText { draft.importedText = true }
       if let previous {
         // A Files import anywhere in the note makes delivery save-only.
         if !feedbackChoice { draft.askFeedback = false }
@@ -2693,6 +2703,7 @@ private struct SavedVoiceTextKey: Hashable {
     revised.asset = revised.localMedia?.asset
     revised.frozenBody = nil
     if revised.recordOriginals.isEmpty {
+      if draft.hasImportedText && !recordDraft.isEmpty { importedWritingText = true }
       state?.mediaDrafts?.remove(at: index)
       recordAttachmentID = nil
     } else {
@@ -6750,7 +6761,8 @@ private struct SavedVoiceTextKey: Hashable {
   private var currentWritingDraft: RecordWritingDraft? {
     guard !recordDraft.isEmpty || recordContext.savedLocationLabel != nil
       || recordAttachmentID != nil else { return nil }
-    return RecordWritingDraft(text: recordDraft, context: recordContext, attachmentID: recordAttachmentID)
+    return RecordWritingDraft(text: recordDraft, context: recordContext, attachmentID: recordAttachmentID,
+      importedText: hasImportedWritingText ? true : nil)
   }
   private func scheduleWritingDraftSave() {
     writingRevision = UUID()
