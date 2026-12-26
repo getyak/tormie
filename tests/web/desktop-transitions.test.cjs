@@ -666,7 +666,9 @@ test('Web inline transcription waits for the saved edit and only requests the se
  const [{body,record}]=admissions;
  assert.equal(record.version,2);
  assert.equal(record.assets.length,2);
- assert.deepEqual(body,{expected_version:2,asset_ids:[record.assets.find(asset=>asset.filename==='selected.wav').id]});
+ assert.ok(record.updated_at, 'the selected audio belongs to a timestamped saved edition');
+ assert.deepEqual(body,{expected_version:2,expected_updated_at:record.updated_at,
+  asset_ids:[record.assets.find(asset=>asset.filename==='selected.wav').id]});
 });
 
 test('Desktop re-transcription sends a card Chat turn and auto-publishes unedited words',async t=>{

@@ -190,7 +190,7 @@ test(`a delayed local ${kind} completion cannot lock the next account (${syncFir
     const waiting = new Promise(resolve => { window.releaseSyntheticEnqueue = resolve; });
     Outbox.prototype.enqueue = async function (...args) {
       const result = await enqueue.apply(this, args);
-      if (hold) { hold = false; window.syntheticEnqueueCommitted = true; await waiting; window.syntheticEnqueueReleased = true; }
+      if (hold) { hold = false; window.syntheticEnqueueCommitted = result.id; await waiting; window.syntheticEnqueueReleased = true; }
       return result;
     };
   });
@@ -202,11 +202,21 @@ test(`a delayed local ${kind} completion cannot lock the next account (${syncFir
   await page.waitForFunction(() => window.syntheticEnqueueCommitted);
   try {
     if(syncFirst){
-      await page.evaluate(()=>window.dispatchEvent(new Event('online')));
-      await page.waitForFunction(async owner=>{
-        const {Outbox}=await import('/outbox.mjs');
-        return !(await new Outbox().list(owner)).length;
-      },a.id);
+      // waitForFunction treats the Promise itself as truthy. Wait for the
+      // actual IndexedDB transaction and the matching server receipt instead.
+      const receipt = await page.evaluate(async owner => {
+        const { Outbox } = await import('/outbox.mjs');
+        const outbox = new Outbox(), id = window.syntheticEnqueueCommitted;
+        window.dispatchEvent(new Event('online'));
+        const deadline = performance.now() + 10_000;
+        while ((await outbox.list(owner)).some(item => item.id === id)) {
+          if (performance.now() > deadline) throw new Error('The first account did not finish delivery');
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }
+        return id;
+      }, a.id);
+      const received = kind === 'record' ? app.store.listRecords(a.id).records : app.store.listMessages(a.id).messages;
+      assert.deepEqual(received.map(item => [item.id, item.text]), [[receipt, 'Synthetic delayed account A original.']]);
     }
     if (kind === 'message') await chooseView(page, 'records');
     await signOut(); await signIn(b);
