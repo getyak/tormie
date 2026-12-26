@@ -50,6 +50,15 @@ import Foundation
     precondition(results("meeting", [], [transcribed], []) == [transcribed])
     precondition(results("meeting", [], [voice], []).isEmpty, "Respect a completed remote search for unchanged notes")
     precondition(RecordSearchResults.effective(cached: [base, old], pending: [revision]) == [revision, old])
+    edit.textRevisions?.append(.init(id: UUID(), text: "城市丙 #east"))
+    let editedFromSearch = edit.localRecord
+    precondition(results("城市乙", [revision], [base], [editedFromSearch]).isEmpty)
+    precondition(results("城市甲", [base], [base], [editedFromSearch]).isEmpty)
+    precondition(results("城市丙", [base], [base], [editedFromSearch]) == [editedFromSearch])
+    precondition(results("城市", [base], [base], [editedFromSearch], source: true).isEmpty)
+    var latest = editedFromSearch
+    latest.version = 9
+    precondition(results("城市丙", [received], [latest], []) == [latest])
     precondition(hit.excerpt?.contains("设计检查 before release") == true && hit.excerpt?.hasPrefix("…") == true)
     let transcript = RecordSearchHit(voice, query: "MEETING")
     precondition(transcript.context == "Transcript" && transcript.excerpt?.contains("meeting") == true)

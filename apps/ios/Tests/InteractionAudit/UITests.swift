@@ -3179,6 +3179,62 @@ import XCTest
     XCTAssertTrue(local.waitForExistence(timeout: 5))
   }
 
+  func testEditLatestOfflineVersionFromSearch() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("edit-probe", ["id": id, "action": "compare"])
+    launch(reduced: true, dark: true, requireFirstFixture: false)
+    let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(saved.waitForExistence(timeout: 10))
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["hold": false]) }
+    let b = "SYNTHETIC Lantern", c = "SYNTHETIC Forest"
+    editWhileDisconnected(id, from: "SYNTHETIC A", to: b)
+    let query = app.textFields["record-search-query"]
+    tapAndWait(app.buttons["workspace-search"], for: query)
+    query.tap()
+    query.typeText("Lantern")
+    let hit = app.buttons["record-search-hit-" + id]
+    let edit = app.buttons["record-search-edit"]
+    XCTAssertTrue(hit.waitForExistence(timeout: 8))
+    tapAndWait(hit, for: edit)
+    snapshot("search-pending-reader")
+    let editor = app.textViews["record-edit-draft"]
+    tapAndWait(edit, for: editor)
+    XCTAssertEqual(editor.value as? String, b)
+    editor.press(forDuration: 0.05)
+    editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: b.count) + c)
+    XCTAssertEqual(editor.value as? String, c)
+    snapshot("search-second-edit")
+    app.buttons["record-edit-save"].tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    let visible = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", c)).firstMatch
+    XCTAssertTrue(visible.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["record-search-reference"].exists)
+    snapshot("search-updated-reader")
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(query.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["record-search-retry"].waitForExistence(timeout: 12))
+    XCTAssertFalse(hit.exists, "A removed word cannot resurrect the previous local match")
+    app.buttons["record-search-clear"].tap()
+    query.tap()
+    query.typeText("Forest")
+    XCTAssertTrue(hit.waitForExistence(timeout: 8))
+    XCTAssertEqual(app.buttons.matching(identifier: "record-search-hit-" + id).count, 1)
+    app.terminate()
+    launch(requireFirstFixture: false)
+    XCTAssertTrue(visible.waitForExistence(timeout: 10))
+    XCTAssertFalse(saved.exists)
+    control("capture-gate", ["hold": false])
+    XCTAssertTrue(saved.waitForExistence(timeout: 25))
+    let result = try await serviceRecord(id)
+    XCTAssertEqual(result["text"] as? String, c)
+    let probe = URL(string: (config["origin"] as! String) + "/qa/edit-probe")!
+    let (data, _) = try await URLSession.shared.data(from: probe)
+    let versions = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["versions"] as? [String])
+    XCTAssertEqual(versions, ["SYNTHETIC A", b, c])
+    snapshot("search-edit-synced")
+  }
+
   func testOfflineEditWhileCommittedReplyIsMissing() async throws {
     let id = UUID().uuidString.lowercased()
     control("edit-probe", ["id": id])

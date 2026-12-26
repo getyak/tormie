@@ -2752,6 +2752,7 @@ struct LiveRecordEditor: View {
             }.disabled(!ready || closing || !isCurrent || saving || importing || loadingLatest || !changed ||
               !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty || !addedMedia.isEmpty))
               .buttonStyle(.borderedProminent).tint(liveGreen)
+              .keyboardShortcut(.return, modifiers: .command)
               .accessibilityIdentifier("record-edit-save")
           }
         }.alert(language.text(.iosDiscardChangesTitle), isPresented: $confirmDiscard) {

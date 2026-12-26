@@ -1021,6 +1021,8 @@ struct RecordSearchReader: View {
   var searchTerm = ""
   @State private var refreshed: ServiceRecord?
   @State private var opened = false
+  @State private var editing: ServiceRecord?
+  @State private var registration = RecordEditorRegistration()
   @Environment(\.scenePhase) private var scene
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.timeZone) private var timeZone
@@ -1028,6 +1030,16 @@ struct RecordSearchReader: View {
 
   private var pending: QueuedCapture? {
     store.searchPendingCaptures.first { $0.recordID == snapshot.id }
+  }
+  private var editable: ServiceRecord? {
+    // The Places reader manages associations. Only browse results open
+    // the Notes editor. A shared-extension receipt is not an editor slot.
+    guard onManagePlaces == nil, let record = current else { return nil }
+    if let pending {
+      return store.canEditPendingRecord(pending) ? pending.localRecord : nil
+    }
+    guard record.version > 0, !store.pending.contains(where: { $0.recordID == record.id }) else { return nil }
+    return record
   }
   private var current: ServiceRecord? {
     guard let epoch, epoch == store.connectionOwnerEpoch, !store.searchDeletedRecordIDs.contains(snapshot.id) else { return nil }
@@ -1081,6 +1093,18 @@ struct RecordSearchReader: View {
     }.navigationTitle(language.text(.iosPlacesNoteTitle)).navigationBarTitleDisplayMode(.inline)
       .toolbar(.visible, for: .navigationBar)
       .toolbar {
+        if editable != nil {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button {
+              // Sync may have acknowledged the edit while the button was
+              // visible. Resolve the current basis again at the actual tap.
+              guard editing == nil, let latest = editable else { return }
+              editing = latest
+            } label: { Label(language.text(.iosCardEditRecord), systemImage: "pencil") }
+              .labelStyle(.iconOnly)
+              .accessibilityIdentifier("record-search-edit")
+          }
+        }
         if let onManagePlaces, (current?.version ?? 0) > 0 {
           ToolbarItem(placement: .topBarTrailing) {
             Button(language.text(.iosPlacesManage), systemImage: "mappin.and.ellipse", action: onManagePlaces)
@@ -1105,6 +1129,14 @@ struct RecordSearchReader: View {
           }
         }
       }.accessibilityIdentifier("record-search-reader")
+      .sheet(item: $editing, onDismiss: { registration.close() }) { record in
+        LiveRecordEditor(store: store, record: record, registration: registration)
+          .presentationDragIndicator(.visible)
+      }
+      .onChange(of: store.connectionOwnerEpoch) {
+        registration.close()
+        editing = nil
+      }
       .task(id: scene == .active && !store.networkPathOffline) {
         guard scene == .active, !store.networkPathOffline, let epoch, epoch == store.connectionOwnerEpoch,
           snapshot.version > 0, pending == nil else { return }
