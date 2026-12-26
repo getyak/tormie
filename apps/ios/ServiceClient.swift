@@ -1621,11 +1621,13 @@ struct ServiceClient: Sendable {
     try await request("records/" + record.id + "/transcript", method: "POST",
       body: json(["expected_version": record.version]), idempotency: id.uuidString)
   }
-  func requestTranscription(recordID: String, expectedVersion: Int, assetID: String?, id: UUID) async throws -> VoiceJobResponse {
+  func requestTranscription(recordID: String, expectedVersion: Int, assetID: String?, id: UUID,
+    expectedUpdatedAt: String? = nil) async throws -> VoiceJobResponse {
     guard UUID(uuidString: recordID) != nil, expectedVersion > 0,
       assetID == nil || UUID(uuidString: assetID!) != nil else { throw WorkspaceError.invalidResponse }
     var payload: [String: Any] = ["expected_version": expectedVersion]
     if let assetID { payload["asset_id"] = assetID }
+    if let expectedUpdatedAt { payload["expected_updated_at"] = expectedUpdatedAt }
     return try await request("records/" + recordID + "/transcription", method: "POST",
       body: json(payload), idempotency: id.uuidString)
   }

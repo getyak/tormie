@@ -91,6 +91,10 @@ class Handler(BaseHTTPRequestHandler):
             if latest_mode == 'original-unavailable': return self.reply(404, {'error': {'code': 'not_found', 'message': 'SYNTHETIC original removed'}})
             record_id = self.path.split('/')[4]
             result_reads[record_id] = result_reads.get(record_id, 0) + 1
+            if latest_mode == 'restored-without-job':
+                record = dict(records[record_id], updated_at='2026-11-11T00:00:15.000Z')
+                record.pop('voice_processing', None)
+                return self.reply(200, {'job': None, 'record': record})
             if latest_mode == 'result-throttled':
                 return self.reply(429, {'error': {'message': 'Synthetic result cooldown'}}, retry=2)
             record = dict(records[record_id]); job = dict(jobs[record_id]); job['status'] = 'complete'; job['updated_at'] = '2026-11-11T00:00:05Z'
@@ -174,12 +178,16 @@ class Handler(BaseHTTPRequestHandler):
             assets = body.get('assets') or [{'id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'mime_type': 'audio/wav'}]
             assets = [{'id': value, 'mime_type': 'audio/wav'} if isinstance(value, str) else value for value in assets]
             record = {'id': body['id'], 'text': body.get('text', ''), 'kind': 'audio', 'captured_at': '2026-11-11T00:00:00Z', 'version': 1, 'assets': assets}
+            if latest_mode == 'restored-without-job':
+                record['updated_at'] = '2026-11-11T00:00:00.010Z'
             records[record['id']] = record
             return self.reply(201, {'record': record})
         if self.path.endswith('/transcription'):
             record_id = self.path.split('/')[4]
             state['admissions'] += 1; state['keys'].append(self.headers.get('Idempotency-Key', ''))
             state['selected_assets'].append(body.get('asset_id'))
+            if latest_mode == 'restored-without-job' and body.get('expected_updated_at') != records[record_id]['updated_at']:
+                return self.reply(400, {'error': {'code': 'invalid_updated_at', 'message': 'Missing original revision'}})
             if latest_mode == 'speech-wait':
                 return self.reply(429, {'error': {'message': 'Synthetic speech throttling'}}, retry=2)
             if latest_mode == 'voice-consent-denied':

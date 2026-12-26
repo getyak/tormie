@@ -54,6 +54,14 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(200, {'records': page, 'next_cursor': None if cursor or len(values) <= 2 else 'synthetic-next', 'total': len(values), 'retention_days': 7})
         elif path.endswith('/sync'):
             token = self.headers.get('Authorization', '').removeprefix('Bearer ')
+            if token in ('synthetic-hold-voice-undo', 'synthetic-hold-voice-fresh'):
+                item = dict(id='synthetic-voice', text='Synthetic caption', kind='audio', version=1,
+                    captured_at='2026-11-11T00:00:00Z', updated_at='2026-11-11T00:02:00.001Z',
+                    assets=[{'id': 'test-wav', 'mime_type': 'audio/wav'}])
+                changes = [
+                    dict(seq=14, entity='record', id=item['id'], operation='delete'),
+                    dict(seq=15, entity='record', id=item['id'], operation='upsert', data=item)]
+                return self.answer(200, {'changes': changes, 'cursor': '15', 'has_more': False})
             if token in ('synthetic-readback-active', 'synthetic-readback-missing'):
                 action = token.removeprefix('synthetic-readback-')
                 record_id = 'synthetic-readback-' + action

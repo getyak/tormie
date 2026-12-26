@@ -111,6 +111,7 @@ private struct SavedVoiceTextKey: Hashable {
   let userID: UUID
   let recordID: String
   let version: Int
+  let updatedAt: String?
 }
 
 @MainActor @Observable final class WorkspaceStore {
@@ -919,7 +920,8 @@ private struct SavedVoiceTextKey: Hashable {
     return savedVoiceTextStates[voiceTextKey(record, owner: owner)] ?? .idle
   }
   private func voiceTextKey(_ record: ServiceRecord, owner: WorkspaceIdentity) -> SavedVoiceTextKey {
-    SavedVoiceTextKey(origin: owner.origin, userID: owner.userID, recordID: record.id, version: record.version)
+    SavedVoiceTextKey(origin: owner.origin, userID: owner.userID, recordID: record.id,
+      version: record.version, updatedAt: record.updatedAt)
   }
   @ObservationIgnored var onVoiceProcessingPermissionChange: (() -> Void)?
   @ObservationIgnored private let endpointDefaults: UserDefaults
@@ -4024,6 +4026,7 @@ private struct SavedVoiceTextKey: Hashable {
         try await applyRecords([original.record])
         guard stamp == generation else { return }
         var source = original.record.attachmentReference; source.viewingAsset = media.visionAsset
+        if media.transcribeOnSend == true { media.voiceJobExpectedUpdatedAt = original.record.updatedAt }
         media.source = source; item.attachments![index] = media
         try await checkpointChatMessage(item)
         if let id = media.recordingID { try? AudioDraftStore().confirmLinked(identity: owner, id: id, recordID: original.record.id) }
@@ -4043,7 +4046,8 @@ private struct SavedVoiceTextKey: Hashable {
           try checkChatRequest(owner: owner, generation: stamp)
           if media.voiceJobID == nil {
             result = try await client.requestTranscription(recordID: source.recordID,
-              expectedVersion: media.voiceJobExpectedVersion!, assetID: media.voiceJobAssetID, id: media.id)
+              expectedVersion: media.voiceJobExpectedVersion!, assetID: media.voiceJobAssetID, id: media.id,
+              expectedUpdatedAt: media.voiceJobExpectedUpdatedAt)
           } else if let jobID = media.voiceJobID {
             result = try await readVoiceJob(source.recordID, job: jobID, client: client)
           } else { throw WorkspaceError.invalidResponse }
@@ -4058,7 +4062,14 @@ private struct SavedVoiceTextKey: Hashable {
         guard stamp == generation, state?.identity == owner else { return }
         try await applyRecords([result.record])
         guard stamp == generation, state?.identity == owner else { return }
-        guard let job = result.job else { throw WorkspaceError.invalidResponse }
+        guard let job = result.job, job.status != "cancelled" else {
+          // The same original may have returned from Trash without the
+          // previously admitted job. Preserve the message without sending it.
+          media.transcribeOnSend = false; media.transcriptionFailed = true
+          item.attachments![index] = media
+          try await retainMessageForReview(item, owner: owner, generation: stamp)
+          throw WorkspaceError.server("Transcription stopped. Review your unsent message before sending.")
+        }
         let expected = media.voiceJobExpectedVersion!
         let selectedAssetID = media.voiceJobAssetID ?? media.asset?.id
         let sameSource = job.recordID == source.recordID && job.assetID == selectedAssetID
@@ -4329,7 +4340,8 @@ private struct SavedVoiceTextKey: Hashable {
     if state?.pendingTranscriptions == nil { state?.pendingTranscriptions = [] }
     state?.pendingTranscriptions?.removeAll { $0.recordID == record.id && $0.expectedVersion == record.version && $0.blocked == true }
     guard state?.pendingTranscriptions?.contains(where: { $0.recordID == record.id && $0.expectedVersion == record.version }) != true else { return }
-    state?.pendingTranscriptions?.append(.init(id: id, recordID: record.id, expectedVersion: record.version, assetID: assetID))
+    state?.pendingTranscriptions?.append(.init(id: id, recordID: record.id, expectedVersion: record.version,
+      assetID: assetID, expectedUpdatedAt: record.updatedAt))
   }
   private func flushVoiceAdmissions(client: ServiceClient, generation stamp: UUID) async throws {
     guard let owner = state?.identity,
@@ -4352,7 +4364,8 @@ private struct SavedVoiceTextKey: Hashable {
       else { continue }
       do {
         let response = try await client.requestTranscription(recordID: obligation.recordID,
-          expectedVersion: obligation.expectedVersion, assetID: obligation.assetID, id: obligation.id)
+          expectedVersion: obligation.expectedVersion, assetID: obligation.assetID, id: obligation.id,
+          expectedUpdatedAt: obligation.expectedUpdatedAt)
         guard generation == stamp, state?.identity == owner else { throw CancellationError() }
         guard retirement == voiceRetirements[obligation.recordID] else { continue }
         try await applyRecords([response.record], accepting: { self.voiceRetirements[obligation.recordID] == retirement })
@@ -4385,7 +4398,11 @@ private struct SavedVoiceTextKey: Hashable {
         guard retirement == voiceRetirements[obligation.recordID] else { continue }
         state?.pendingVoiceFeedback?.removeAll { $0.recordID == obligation.recordID && $0.expectedVersion == obligation.expectedVersion }
         if let index = state?.pendingTranscriptions?.firstIndex(where: { $0.id == obligation.id }) {
-          state?.pendingTranscriptions?[index].blocked = true
+          if error.code == "voice_source_changed" || error.code == "transcription_receipt_missing" {
+            state?.pendingTranscriptions?.remove(at: index)
+          } else {
+            state?.pendingTranscriptions?[index].blocked = true
+          }
           try await persist()
         }
         // A changed/deleted source is a terminal admission failure. It cannot
@@ -4462,6 +4479,7 @@ private struct SavedVoiceTextKey: Hashable {
           }
           throw error
         }
+        guard generation == stamp, state?.identity == owner, !Task.isCancelled else { return }
         if let run, retirement == voiceRetirements[request.recordID] { watch(run) }
       } catch let error as ServiceRequestError where error.status == 409 {
         await retainFeedbackForReview(request, owner: owner, generation: stamp)
@@ -4490,7 +4508,7 @@ private struct SavedVoiceTextKey: Hashable {
     let cached = state?.records.first(where: { $0.id == record.id })
     let inspected = selectedRecord?.id == record.id && inspectedRecord?.record.id == record.id ? inspectedRecord?.record : nil
     guard let current = [cached, inspected].compactMap({ $0 }).max(by: { $0.version < $1.version }),
-      current.version == record.version, eligible(current) else { return false }
+      current.version == record.version, current.updatedAt == record.updatedAt, eligible(current) else { return false }
     // A failed job can belong to another original (or several). Never
     // reinterpret "retry" as permission to send whichever file is first.
     let target: String
@@ -5699,9 +5717,11 @@ private struct SavedVoiceTextKey: Hashable {
       // wins; grouping every delete before every upsert would resurrect a record
       // whose later event is a deletion.
       var recordChanges: [String: SyncChange] = [:]
+      var crossedDeletions = Set<String>()
       var messageChanges: [String: SyncChange] = [:]
       for change in page.changes {
         if change.entity == "record", change.seq > (state?.recordTrashSyncBarriers?[change.id] ?? 0) {
+          if change.operation == "delete" { crossedDeletions.insert(change.id) }
           recordChanges[change.id] = change
         }
         if change.entity == "message" { messageChanges[change.id] = change }
@@ -5726,6 +5746,7 @@ private struct SavedVoiceTextKey: Hashable {
           if recordTrashNotice?.receipt.recordID == change.id { recordTrashNotice = nil }
         }
         try await applyRecords(recordChanges.values.compactMap(\.record), deleting: deleted, restoring: restoredIDs,
+          crossedDeletions: crossedDeletions,
           accepting: { self.recordTrashMutation == mutation },
           syncSequences: recordChanges.mapValues(\.seq))
         try checkRecordTrashSync(stamp, mutation: mutation)
@@ -5848,7 +5869,7 @@ private struct SavedVoiceTextKey: Hashable {
     workspace.pendingVoiceFeedback?.removeAll { $0.recordID == id }
   }
   private func applyRecords(_ values: [ServiceRecord], deleting: Set<String> = [],
-    restoring: Set<String> = [], accepting: () -> Bool = { true },
+    restoring: Set<String> = [], crossedDeletions: Set<String> = [], accepting: () -> Bool = { true },
     syncSequences: [String: Int] = [:]) async throws {
     guard let identity = state?.identity, accepting() else { throw CancellationError() }
     let stamp = generation
@@ -5876,6 +5897,20 @@ private struct SavedVoiceTextKey: Hashable {
           var barriers = workspace.recordTrashSyncBarriers ?? [:]
           for (id, sequence) in syncSequences { barriers[id] = max(barriers[id] ?? 0, sequence) }
           workspace.recordTrashSyncBarriers = barriers
+        }
+        // The last event controls visibility. An intervening deletion still
+        // retires pre-Undo work, even when both changes share one sync page.
+        for id in crossedDeletions.subtracting(deleting) {
+          let before = original.first { $0.id == id }
+          let after = prepared.records.first { $0.id == id }
+          if let current = after, let updatedAt = current.updatedAt,
+            before?.updatedAt == updatedAt, before?.version == current.version,
+            !(workspace.pendingTranscriptions ?? []).contains(where: {
+              $0.recordID == id && $0.expectedUpdatedAt != updatedAt
+            }), !(workspace.pendingVoiceFeedback ?? []).contains(where: {
+              $0.recordID == id && $0.jobID != current.voiceProcessing?.id
+            }) { continue }
+          retireVoiceWork(id, in: &workspace)
         }
         workspace.records = prepared.records
         for id in deleting {

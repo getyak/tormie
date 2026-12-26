@@ -235,6 +235,17 @@ test('T-10 deleting the exact running transcript suppresses late words even afte
   assert.throws(() => f.store.deleteRecord(user, note.id, { ...removal, expected_version: 2 }, 'wrong-version'),
     { code: 'version_conflict' });
   assert.equal(signal.aborted, false);
+  for (const [state, field] of [['waiting_for_agent', 'sources'], ['running', 'conversation_record_sources'],
+    ['pending', 'card_record_sources']]) {
+    const run = randomUUID();
+    f.store.db.prepare('INSERT INTO runs(id,user_id,kind,input,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)')
+      .run(run, user, 'feedback', JSON.stringify({ [field]: [{ record_id: note.id, version: 1 }] }), state, note.updated_at, note.updated_at);
+    assert.throws(() => f.store.deleteRecord(user, note.id, removal, 'trash'), { code: 'record_busy' });
+    assert.equal(signal.aborted, false);
+    assert.equal(f.jobs.latest(user, note.id).status, 'processing');
+    assert.equal(f.store.db.prepare('SELECT 1 FROM record_trash WHERE record_id=?').get(note.id), undefined);
+    f.store.db.prepare('DELETE FROM runs WHERE id=?').run(run);
+  }
   const deleted = f.store.deleteRecord(user, note.id, removal, 'trash');
   assert.equal(signal.aborted, true);
   assert.deepEqual(f.store.deleteRecord(user, note.id, removal, 'trash'), deleted);
@@ -281,6 +292,42 @@ test('T-10 queued cancellation is transactional and never consumes work owned by
   f.jobs.start(); await f.jobs.run();
   assert.equal(dispatches, 0);
   assert.equal(f.store.listRecords(user).records.length, 0);
+});
+
+test('T-10 a delayed cancellation cannot consume an intervening review or chat binding', t => {
+  const f = fixture(t, async () => transcript('Synthetic'));
+  const note = f.save(), user = f.user.id;
+  const job = f.jobs.submit(user, note.id, { expected_version: 1 }, 'enqueue').job;
+  const removal = { expected_version: 1, cancel_voice_job_id: job.id };
+  const set = f.store.db.prepare('UPDATE record_voice_jobs SET status=?,review_state=?,chat_request_id=?,chat_reply_id=? WHERE id=?');
+  for (const fields of [['needs_review', null, null, null], ['failed', 'requested', null, null],
+    ['failed', null, randomUUID(), null], ['failed', null, null, randomUUID()]]) {
+    set.run(...fields, job.id);
+    assert.throws(() => f.store.deleteRecord(user, note.id, removal, 'trash'), { code: 'record_busy' });
+    assert.equal(f.store.getRecord(user, note.id).record.version, 1);
+  }
+  set.run('failed', null, null, null, job.id);
+  assert.equal(f.store.deleteRecord(user, note.id, removal, 'trash').deleted, true);
+});
+
+test('T-10 a pending request predating Undo cannot start recognition even within the same millisecond', async t => {
+  let dispatches = 0;
+  const f = fixture(t, async () => { dispatches++; return transcript('Synthetic'); });
+  const note = f.save(), user = f.user.id;
+  f.store.recordTrash.clock = () => new Date(note.updated_at);
+  const request = { expected_version: note.version, expected_updated_at: note.updated_at };
+  const deleted = f.store.deleteRecord(user, note.id, { expected_version: note.version }, 'trash');
+  const { record } = f.store.restoreRecord(user, note.id, { expected_deleted_at: deleted.deleted_at }, 'undo');
+  assert.equal(record.version, note.version);
+  assert.throws(() => f.jobs.submit(user, note.id, request, 'offline'), { code: 'voice_source_changed' });
+  assert.throws(() => f.jobs.submit(user, note.id, { ...request, expected_updated_at: 1 }, 'malformed'), { status: 400 });
+  assert.equal(f.jobs.latest(user, note.id), null);
+  assert.equal(dispatches, 0);
+  const current = { ...request, expected_updated_at: record.updated_at };
+  const admitted = f.jobs.submit(user, note.id, current, 'fresh');
+  assert.equal(f.jobs.submit(user, note.id, current, 'fresh').job.id, admitted.job.id);
+  assert.throws(() => f.jobs.submit(user, note.id, request, 'fresh'), { code: 'idempotency_mismatch' });
+  f.jobs.start(); await eventually(() => dispatches, value => value === 1);
 });
 
 test('ownership, input versions and deleted originals are checked before dispatch or result application', async t => {

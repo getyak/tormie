@@ -282,13 +282,17 @@ import Foundation
     recovered.config = availableConfig
     await recovered.flush()
     check(recovered.pendingMessages.isEmpty && recovered.messages.last?.sources?.last?.version == 2, "The same admitted voice message resumes after configuration recovers")
-    for mode in ["other-job", "human-edit", "original-unavailable"] {
+    for mode in ["other-job", "human-edit", "original-unavailable", "restored-without-job"] {
       let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": mode]))
       let beforeMessages = recovered.messages.count
       check(await recovered.stageChatMedia(input, mime: "audio/wav", transcribe: true), "A second explicit voice message can wait for its own shared job")
       await recovered.sendMessage()
       let pending = recovered.pendingMessages.first!
       let admittedID = pending.attachments!.first!.voiceJobID
+      if mode == "restored-without-job" {
+        check(pending.attachments?.first?.voiceJobExpectedUpdatedAt == "2026-11-11T00:00:00.010Z",
+          "T-10 chat pins the original observed before speech starts")
+      }
       await recovered.flush()
       check(recovered.messages.count == beforeMessages && recovered.pendingMessages.isEmpty,
         "A newer job or human edit cannot substitute its words into an already queued message")

@@ -467,6 +467,8 @@ struct QueuedVoiceTranscription: Codable, Equatable, Identifiable, Sendable {
   // Nil belongs only to an older admitted/retry body which omitted selection.
   var assetID: String? = nil
   var retryAfter: Date? = nil
+  // Keep a pre-upgrade retry byte-compatible. Never infer this from a later read.
+  var expectedUpdatedAt: String? = nil
 }
 struct QueuedVoiceFeedback: Codable, Equatable, Identifiable, Sendable {
   var id: UUID
@@ -1251,8 +1253,19 @@ enum RecordMerge {
     var changed = false
     for var record in incoming {
       if let current = map[record.id], current.version > record.version { continue }
-      if let current = map[record.id], current.version == record.version,
-        let prior = current.voiceProcessing {
+      if let current = map[record.id], current.version == record.version {
+        // Restoring an original changes its timestamp without adding a version.
+        // A delayed response from before the deletion must not resurrect its job.
+        if current.updatedAt != record.updatedAt,
+          let before = current.updatedAt.flatMap(RecordTimestamp.date),
+          let after = record.updatedAt.flatMap(RecordTimestamp.date), before != after {
+          if after > before { map[record.id] = record; changed = true }
+          continue
+        }
+        guard let prior = current.voiceProcessing else {
+          if current != record { map[record.id] = record; changed = true }
+          continue
+        }
         let before = RecordTimestamp.date(prior.updatedAt) ?? .distantPast
         let after = record.voiceProcessing.flatMap { RecordTimestamp.date($0.updatedAt) } ?? .distantPast
         let regressesSameJob = record.voiceProcessing.map {

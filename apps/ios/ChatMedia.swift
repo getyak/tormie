@@ -43,6 +43,7 @@ struct ChatMediaDraft: Codable, Identifiable, Equatable, Sendable {
   var voiceJobID: String? = nil
   var voiceJobExpectedVersion: Int? = nil
   var voiceJobAssetID: String? = nil
+  var voiceJobExpectedUpdatedAt: String? = nil
   var previewAsset: ServiceAsset {
     ServiceAsset(id: id.uuidString.lowercased(), sha256: sha256, filename: filename,
       mimeType: mime, sizeBytes: size, url: nil)

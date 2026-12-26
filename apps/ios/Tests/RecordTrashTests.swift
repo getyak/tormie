@@ -316,6 +316,30 @@ import Foundation
         check(phone.records.first?.text == recording.text && phone.records.first?.voiceProcessing == nil &&
           phone.state?.pendingTranscriptions == [unrelated], "T-10 Undo cannot enroll a new speech request")
       } else { check(false, "T-10 a successful move to Trash offers Undo") }
+      recording.updatedAt = "2026-11-11T00:01:59.999Z"
+      let peer = try await raceStore("voice-undo")
+      peer.state?.records = [recording]
+      peer.state?.pendingTranscriptions = [.init(id: UUID(), recordID: job.recordID, expectedVersion: 1, blocked: true,
+        expectedUpdatedAt: recording.updatedAt), unrelated]
+      peer.state?.pendingVoiceFeedback = [.init(id: UUID(), recordID: job.recordID, expectedVersion: 1, jobID: job.id)]
+      await peer.synchronize()
+      let restoredStamp = "2026-11-11T00:02:00.001Z"
+      check(peer.records.first?.updatedAt == restoredStamp && peer.records.first?.voiceProcessing == nil,
+        "T-10 a delete followed by Undo on the same page restores the original without its old spinner")
+      check(peer.state?.pendingTranscriptions == [unrelated] && peer.state?.pendingVoiceFeedback?.isEmpty == true,
+        "T-10 coalescing visibility does not erase the retirement boundary")
+      check(RecordMerge.apply(existing: peer.records, incoming: [recording]) == peer.records,
+        "T-10 a delayed old read cannot reactivate the previous task")
+      let saved = try await WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("voice-undo"))).load(identity: owner)
+      check(saved?.pendingTranscriptions == [unrelated] && saved?.pendingVoiceFeedback?.isEmpty == true,
+        "T-10 same-page retirement persists before the cursor advances")
+      let fresh = try await raceStore("voice-fresh")
+      fresh.state?.records = peer.records
+      let choice = QueuedVoiceTranscription(id: UUID(), recordID: job.recordID, expectedVersion: 1,
+        blocked: true, expectedUpdatedAt: restoredStamp)
+      fresh.state?.pendingTranscriptions = [choice]
+      await fresh.synchronize()
+      check(fresh.state?.pendingTranscriptions == [choice], "T-10 keep an explicit choice already made after Undo")
     }
     print("\(checks) native Trash checks, 0 failures")
   }

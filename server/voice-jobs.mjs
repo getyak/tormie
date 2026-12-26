@@ -73,8 +73,9 @@ export class VoiceJobService {
     const jobs = this.store.db.prepare("SELECT * FROM record_voice_jobs WHERE user_id=? AND record_id=? AND status IN ('queued','processing')").all(user, id);
     if (!jobs.length) {
       if (selected) {
-        const latest = this.latest(user, id);
-        if (latest?.id !== selected || latest.expected_version !== version) {
+        const latest = this.store.db.prepare('SELECT * FROM record_voice_jobs WHERE user_id=? AND record_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1').get(user, id);
+        if (latest?.id !== selected || latest.expected_version !== version ||
+            !['failed', 'complete'].includes(latest.status) || latest.review_state || latest.chat_request_id || latest.chat_reply_id) {
           fail(409, 'record_busy', 'The transcription changed. Refresh this note before deleting it.');
         }
       }
@@ -111,6 +112,13 @@ export class VoiceJobService {
     if (this.closed) fail(503, 'voice_unavailable', 'Transcription is unavailable. The original is retained.', true);
     if (!Number.isSafeInteger(input?.expected_version) || input.expected_version < 1) fail(400, 'invalid_version', 'Choose a saved record version.');
     const payload = { expected_version: input.expected_version, ...selectedInput(input) }, route = 'records:transcription:' + id;
+    if (Object.hasOwn(input, 'expected_updated_at')) {
+      const stamp = input.expected_updated_at;
+      if (typeof stamp !== 'string' || stamp.length > 64 || !Number.isFinite(Date.parse(stamp))) {
+        fail(400, 'invalid_updated_at', 'Choose a saved record timestamp.');
+      }
+      payload.expected_updated_at = stamp;
+    }
     if (reviewOnly) payload.review_only = true;
     if (bindChat) payload.card_chat = true;
     if (includeTimestamps) {
@@ -128,6 +136,12 @@ export class VoiceJobService {
     const { assets } = this.original(user, id, input.expected_version, payload.asset_ids || (payload.asset_id ? [payload.asset_id] : undefined));
     const ids = assets.map(asset => asset.id);
     const receipt = this.store.receipt(user, route, key, payload, () => {
+      if (payload.expected_updated_at) {
+        const source = this.store.db.prepare('SELECT version,updated_at FROM records WHERE user_id=? AND id=? AND deleted_at IS NULL').get(user, id);
+        if (source?.updated_at !== payload.expected_updated_at || source.version !== payload.expected_version) {
+          fail(409, 'voice_source_changed', 'This original changed. Review it before requesting transcription again.');
+        }
+      }
       const previous = this.store.db.prepare('SELECT * FROM record_voice_jobs WHERE user_id=? AND record_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1').get(user, id);
       const sameRequest = previous?.expected_version === input.expected_version && sameSources(previous, ids) && !!previous.include_timestamps === includeTimestamps && !!previous.review_state === reviewOnly;
       if (bindChat && previous && sameSources(previous,ids) &&

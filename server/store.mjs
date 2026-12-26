@@ -895,10 +895,11 @@ export class Store {
           this.db.prepare("SELECT 1 FROM record_voice_jobs WHERE user_id=? AND record_id=? AND status IN ('queued','processing')").get(user,id)) {
         fail(409, 'record_busy', 'Finish transcription of this original before deleting it.');
       }
-      const pending = this.db.prepare("SELECT input FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval')").all(user);
+      const pending = this.db.prepare("SELECT input FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent')").all(user);
       for (const row of pending) {
         const value = parsed(row.input);
-        const references = [...(value.sources || []), ...(value.context_sources || []), ...(value.memory_sources || []), ...(value.space_references || [])];
+        const references = [...(value.sources || []), ...(value.context_sources || []), ...(value.memory_sources || []),
+          ...(value.space_references || []), ...(value.conversation_record_sources || []), ...(value.card_record_sources || [])];
         if (value.record_id === id || references.some(source => source.record_id === id)) fail(409, 'record_busy', 'Finish active work on this original before deleting it.');
       }
       const deleted_at = this.recordTrash.deletionTime(id);
