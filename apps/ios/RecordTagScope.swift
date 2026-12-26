@@ -270,6 +270,12 @@ struct NoteMonth: Equatable {
     requestID == requested && self.owner == owner && RecordTags.same(selectedTag ?? "", tag ?? "")
       && RecordTags.same(self.query, query)
   }
+  // Pending changes shadow the saved row even when the new body no longer
+  // satisfies this scope. Keep server paging and totals independent.
+  func rows(including local: [ServiceRecord], replacing ids: Set<String>) -> [RecordCardItem] {
+    let visible = local.filter { matches($0, tag: selectedTag, query: query) }
+    return snapshot.rows(including: visible.map(RecordCardItem.init), replacingWithLocal: ids, oldestFirst: oldestFirst)
+  }
   private func matches(_ record: ServiceRecord, tag: String?, query: String) -> Bool {
     guard kind.matches(record) else { return false }
     if let day = selectedDay {

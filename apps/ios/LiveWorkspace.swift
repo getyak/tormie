@@ -1589,13 +1589,16 @@ struct LiveRecords: View {
   var body: some View {
     let replyIndex = store.recordReplyIndex
     let owner = feed.identity ?? store.identity
-    let localNotes = !scope.isActive ? store.localNoteCaptures : []
-    let systemNotes = !scope.isActive && owner != nil &&
+    let localNotes = owner == store.identity ? store.localNoteCaptures : []
+    let systemNotes = owner != nil &&
       systemCapture.context?.account.key == owner?.storageKey ? systemCapture.pending : []
     let localRecords = localNotes.map(\.localRecord) + systemNotes.compactMap(\.localRecord)
     let localIDs = Set(localRecords.map(\.id))
-    let editableLocalIDs = Set(localNotes.filter { store.canEditPendingRecord($0) }.map { $0.id.uuidString.lowercased() })
-    let rows = feed.rows(including: localRecords.map(RecordCardItem.init), replacingWithLocal: editableLocalIDs)
+    let replacements = Set(localNotes.filter { $0.acknowledgedOriginal != nil || store.canEditPendingRecord($0) }
+      .map { $0.id.uuidString.lowercased() })
+    let rows = scope.isActive
+      ? scope.rows(including: localRecords, replacing: replacements)
+      : feed.rows(including: localRecords.map(RecordCardItem.init), replacingWithLocal: replacements)
     ScrollViewReader { proxy in
     List {
         Color.clear.frame(height: scope.isActive ? headerClearance + 1 : 1).id("records-start").accessibilityHidden(true)
@@ -1608,7 +1611,7 @@ struct LiveRecords: View {
         }
         if !scope.isActive { PendingRecordSection(store: store, onEdit: onEdit) }
         ForEach(rows) { item in
-          let pending = localIDs.contains(item.id)
+          let pending = item.record.version == 0 && localIDs.contains(item.id)
           let local = pending ? localNotes.first { $0.id.uuidString.lowercased() == item.id } : nil
           WorkspaceRow(value: NoteRowInput(item: item, owner: owner, scopeKey: scope.scopeKey,
             active: isActive, reply: replyIndex[item.id], local: local, pending: pending),
@@ -1629,7 +1632,7 @@ struct LiveRecords: View {
             }
           }
         }
-        if scope.isActive, scope.snapshot.isEmpty, !scope.loading, scope.nextCursor == nil {
+        if scope.isActive, rows.isEmpty, !scope.loading, scope.nextCursor == nil {
           Text(language.text(scope.cachedOnly ? .calendarCachedEmpty : .notesEmpty))
             .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 20)
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
@@ -1640,7 +1643,7 @@ struct LiveRecords: View {
             HStack {
               if scope.loading { ProgressView().controlSize(.small) }
               else if scope.error != nil { Image(systemName: "arrow.clockwise") }
-              Text(language.text(scope.snapshot.isEmpty ? .notesKeepSearching : .notesLoadNext))
+              Text(language.text(rows.isEmpty ? .notesKeepSearching : .notesLoadNext))
             }.frame(maxWidth: .infinity, minHeight: 48)
           }.disabled(scope.loading).foregroundStyle(liveGreen)
             .accessibilityIdentifier("record-scope-more")

@@ -1375,6 +1375,10 @@ enum InterfaceMessage: CaseIterable {
   case iosSearchClearHistory
   case iosSearchEmptyHint
   case iosSearchOnDevice
+  case iosSearchUnsynced
+  case iosSearchCachedEmpty
+  case iosSearchCachedOnly
+  case iosSearchBothLayers
   case iosSearchMatches
   case iosSearchSearchingMore
   case iosSearchRetry
@@ -7039,6 +7043,10 @@ enum InterfaceMessage: CaseIterable {
     case .iosSearchClearHistory: return ["Clear search history","清除搜索历史","清除搜尋紀錄","検索履歴を消去"]
     case .iosSearchEmptyHint: return ["Search words, tags, or transcripts","搜索文字、标签或转写","搜尋文字、標籤或轉錄","文字・タグ・文字起こしを検索"]
     case .iosSearchOnDevice: return ["On this iPhone","仅此 iPhone","僅此 iPhone","この iPhone 内"]
+    case .iosSearchUnsynced: return ["Not synced yet","尚未同步","尚未同步","未同期"]
+    case .iosSearchCachedEmpty: return ["No matches on this iPhone","本机笔记里没有匹配项","本機筆記裡沒有符合項目","この iPhone に一致するノートはありません"]
+    case .iosSearchCachedOnly: return ["Only notes saved on this iPhone could be searched.","本次仅搜索了这台 iPhone 上的笔记。","這次只搜尋了儲存在這台 iPhone 上的筆記。","この iPhone に保存したノートのみ検索できました。"]
+    case .iosSearchBothLayers: return ["Note and transcript","正文和转写文本","內文和轉錄文字","本文と文字起こし"]
     case .iosSearchMatches: return ["Matches","匹配项","符合項目","一致"]
     case .iosSearchSearchingMore: return ["Searching more notes","正在搜索更多笔记","正在搜尋更多筆記","ノートをさらに検索中"]
     case .iosSearchRetry: return ["Retry search","重试搜索","重試搜尋","検索を再試行"]

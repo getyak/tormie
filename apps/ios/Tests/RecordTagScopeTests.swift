@@ -54,6 +54,16 @@ import Foundation
     check(scope.total == 0 && scope.snapshot.isEmpty && scope.selectedTag == "#Work", "Day excludes the next midnight and intersects the tag")
     await scope.selectDay(nil)
     check(scope.selectedTag == "#Work" && scope.total == 65, "Clearing just the day preserves the tag")
+    if let saved = scope.snapshot.rows.first?.record {
+      var edited = saved
+      edited.text = "Synthetic #Home"; edited.tags = ["#Home"]; edited.version = 0
+      let local = QueuedCapture(text: "Synthetic #Work/waiting", createdAt: saved.capturedAt).localRecord
+      let rows = scope.rows(including: [edited, local], replacing: [edited.id, local.id])
+      check(!rows.contains { $0.id == edited.id } && rows.filter { $0.id == local.id }.count == 1,
+        "Removing an inline tag hides its old card and an unsent matching child tag appears immediately")
+      check(scope.snapshot.rows.first?.record == saved && scope.total == 65,
+        "Filtering pending revisions never overwrites the canonical page")
+    } else { check(false, "Missing tag fixture") }
     await scope.toggleDay(month.day(29))
     scope.query = "Synthetic"
     await scope.clearTag()

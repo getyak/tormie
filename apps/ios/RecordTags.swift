@@ -145,6 +145,14 @@ enum RecordTags {
     same(candidate, scope) || candidate.utf8.starts(with: (scope + "/").utf8)
   }
   static func same(_ lhs: String, _ rhs: String) -> Bool { lhs.utf8.elementsEqual(rhs.utf8) }
+  // Mirror the service edit rule. Retain separately supplied labels, discard
+  // old inline labels, and recognize the ones in the new body only.
+  static func edited(_ body: String, original: String, tags: [String]) -> [String] {
+    let inline = Set(spans(original, catalog: tags).map { Data($0.tag.utf8) })
+    var seen = Set<Data>()
+    let retained = tags.compactMap(normalize).filter { !inline.contains(Data($0.utf8)) }
+    return (retained + spans(body, catalog: tags).map(\.tag)).filter { seen.insert(Data($0.utf8)).inserted }
+  }
   static func visibleSpans(original: String, displayed: String, catalog: [String] = []) -> [RecordTagSpan] {
     guard displayed.utf8.contains(UInt8(ascii: "#")), original.utf8.starts(with: displayed.utf8) else { return [] }
     // A tag is at most 200 UTF-16 units. This look-ahead can determine whether
