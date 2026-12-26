@@ -1069,7 +1069,7 @@ private struct SavedVoiceTextKey: Hashable {
     }) { return .inProgress }
     if let obligation = pendingVoiceTranscriptions.first(where: { $0.recordID == record.id && $0.blocked != true }) {
       if let deadline = obligation.retryAfter, deadline > Date() { return .waiting(deadline) }
-      if config?.capabilities.voiceJobs != true, let probe = voiceCapabilityProbe, probe.until > Date() {
+      if let probe = voiceCapabilityProbe, probe.until > Date(), probe.path == nil || config?.capabilities.voiceJobs != true {
         return .waiting(probe.until)
       }
       return .inProgress
@@ -2977,7 +2977,8 @@ private struct SavedVoiceTextKey: Hashable {
     let undo = pending.compactMap(\.notBefore) + pendingMessages.compactMap(\.notBefore)
     let retries = pending.compactMap(\.retryAfter) + pendingVoiceTranscriptions.compactMap(\.retryAfter)
     let now = Date()
-    guard let deadline = (undo + retries).filter({ $0 > now && $0 < .distantFuture }).min() else { return }
+    let probes = nextVoiceAdmission == nil ? [] : [voiceCapabilityProbe?.until].compactMap { $0 }
+    guard let deadline = (undo + retries + probes).filter({ $0 > now && $0 < .distantFuture }).min() else { return }
     let stamp = generation
     captureDeliveryTask = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }
@@ -4732,29 +4733,27 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   private func refreshSharedVoiceCapability(_ client: ServiceClient, owner: WorkspaceIdentity, stamp: UUID) async throws {
+    if let gate = voiceCapabilityProbe, gate.until > Date(), gate.path == nil { return }
     guard config?.capabilities.voiceJobs != true else { voiceCapabilityProbe = nil; return }
-    if let gate = voiceCapabilityProbe, gate.until > Date(), gate.path == nil || gate.path == pathRecovery { return }
-    // Probe a temporarily unavailable feature only for queued work. A new
-    // connection may wake the probe early, except for a server retry deadline.
-    voiceCapabilityProbe = (Date().addingTimeInterval(60), pathRecovery)
-    if config == nil {
-      // On a cold launch the first capability read may itself find the
-      // temporary downgrade. Keep the lane available for the next connection.
-      await discoverConfiguration()
-      guard generation == stamp, state?.identity == owner, !Task.isCancelled else { throw CancellationError() }
-      if config?.capabilities.voiceJobs == true { voiceCapabilityProbe = nil }
-      return
-    }
+    if let gate = voiceCapabilityProbe, gate.until > Date(), gate.path == pathRecovery { return }
+    // Missing configuration is not an observed downgrade. Propagate transport
+    // failures to the delivery lane so manual retry and reconnect can act now.
+    let path = pathRecovery
+    voiceCapabilityProbe = nil
     do {
       let current = try await client.config()
       guard generation == stamp, state?.identity == owner, !Task.isCancelled else { throw CancellationError() }
-      guard current.capabilities.voiceJobs == true,
-        config?.capabilities.phoneCodeV1 != true || current.capabilities.phoneCodeV1 == true else { return }
-      if config?.capabilities.voiceJobs != true { config = current }
-      voiceCapabilityProbe = nil
+      if config == nil || (config?.capabilities.voiceJobs != true && current.capabilities.voiceJobs == true &&
+        (config?.capabilities.phoneCodeV1 != true || current.capabilities.phoneCodeV1 == true)) {
+        config = current
+      }
+      if config?.capabilities.voiceJobs != true {
+        voiceCapabilityProbe = (Date().addingTimeInterval(60), path)
+      }
     } catch {
       if generation == stamp, state?.identity == owner, let deadline = (error as? ServiceRequestError)?.retryAfter {
         voiceCapabilityProbe = (deadline, nil)
+        scheduleCaptureDelivery()
       }
       throw error
     }
@@ -4764,6 +4763,7 @@ private struct SavedVoiceTextKey: Hashable {
     attempt = DeliveryAttempt(id: first.id, path: pathRecovery)
     try await refreshSharedVoiceCapability(client, owner: owner, stamp: stamp)
     guard generation == stamp, state?.identity == owner else { throw CancellationError() }
+    if let gate = voiceCapabilityProbe, gate.until > Date(), gate.path == nil { return }
     guard config?.capabilities.voiceJobs == true else {
       // Leave this lane available to the next probe, including during an
       // unrelated long upload. The card exposes the next check time.
