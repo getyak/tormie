@@ -208,6 +208,17 @@ struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
     }
     return asset
   }
+  func matchesDelivery(id: String, text: String,
+    assets: [(id: String, sha256: String?, size: Int?, owner: String?)]) -> Bool {
+    guard id.lowercased() == self.id.uuidString.lowercased(), text.utf8.elementsEqual(self.text.utf8),
+      assets.count == files.count else { return false }
+    for (file, delivered) in zip(files, assets) {
+      guard let original = try? verifiedAsset(file),
+        original["id"] as? String == delivered.id, delivered.sha256 == file.sha256, delivered.size == file.size,
+        delivered.owner == nil || delivered.owner.flatMap(UUID.init(uuidString:)) == account.userID else { return false }
+    }
+    return true
+  }
   func validateCheckpoint() throws {
     let ids = Set(files.map(\.id))
     guard ids.count == files.count, Set(uploadedAssets.keys).isSubset(of: ids) else { throw SystemCaptureError.damaged }

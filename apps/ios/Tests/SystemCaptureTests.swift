@@ -152,6 +152,15 @@ import Foundation
       "id": uploadedID, "sha256": spoken.files[0].sha256, "size_bytes": spoken.files[0].size,
     ])
     let spokenBody = try JSONSerialization.jsonObject(with: spoken.recordBody()) as! [String: Any]
+    let proof = spoken.files[0]
+    check(spoken.matchesDelivery(id: spoken.id.uuidString, text: spoken.text,
+      assets: [(uploadedID, proof.sha256, proof.size, a.userID.uuidString)]))
+    check(!spoken.matchesDelivery(id: spoken.id.uuidString, text: spoken.text,
+      assets: [(uploadedID, String(repeating: "0", count: 64), proof.size, a.userID.uuidString)]))
+    check(!spoken.matchesDelivery(id: spoken.id.uuidString, text: spoken.text,
+      assets: [(uploadedID, proof.sha256, proof.size + 1, a.userID.uuidString)]))
+    check(!spoken.matchesDelivery(id: spoken.id.uuidString, text: spoken.text,
+      assets: [(uploadedID, proof.sha256, proof.size, b.userID.uuidString)]))
     let spokenMeta = spokenBody["meta"] as! [String: Any]
     check(spokenMeta["text_layer"] as? String == "derived_transcript")
     check((spokenMeta["transcript"] as? [String: Any])?["original_asset_id"] as? String == uploadedID)
