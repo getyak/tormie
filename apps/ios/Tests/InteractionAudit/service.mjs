@@ -337,11 +337,16 @@ const server = createServer(async (req, res) => {
         return;
       }
       let body = ''; for await (const chunk of req) body += chunk;
-      const {id} = JSON.parse(body);
+      const {id, action} = JSON.parse(body);
       if (!/^[a-f0-9-]{36}$/.test(id)) { res.writeHead(400).end(); return; }
+      if (action === 'peer') {
+        if (editProbe?.id !== id || !editProbe.compare) { res.writeHead(409).end(); return; }
+        store.updateRecord(user.id, id, {expected_version:1, text:'SYNTHETIC C'}, randomUUID());
+        res.writeHead(200).end('{}'); return;
+      }
       releaseEditProbe();
       store.insertRecord(user.id, {id, kind:'text', text:'SYNTHETIC A', captured_at:new Date().toISOString()});
-      editProbe = {id, committed:0, held:new Set()};
+      editProbe = {id, committed:0, held:new Set(), compare:action === 'compare'};
       res.writeHead(200).end('{}'); return;
     }
     if (req.url === '/qa/capture-gate') {
@@ -504,7 +509,7 @@ const server = createServer(async (req, res) => {
     req.socket.destroy(); return;
   }
   if (captureGate && isTextCapture) await new Promise(resolve => heldCaptures.push(resolve));
-  if (editProbe && req.method === 'PATCH' && req.url === '/api/v1/records/' + editProbe.id) {
+  if (editProbe && !editProbe.compare && req.method === 'PATCH' && req.url === '/api/v1/records/' + editProbe.id) {
     // Withhold only the successful acknowledgement. The normal HTTP handler
     // must have committed B before the user edits C and kills the client.
     const probe = editProbe, end = res.end;

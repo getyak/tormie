@@ -1770,6 +1770,11 @@ struct LiveRecords: View {
     let document = ShareCardDocument.record(item.record)
     let share: (() -> Void)? = document.hasContent ? { onShareLocal(document) } : nil
     if let capture = native.first(where: { $0.id == id }) {
+      if capture.conflictedTextRevision != nil, store.canEditPendingRecord(capture) {
+        let edit = { onEdit(item.record) }
+        return LocalRecordActions(status: language.text(capture.originalUnavailable == true ? .iosReviewLocalDraft : .iosReviewTwoVersions),
+          share: share, edit: edit, review: edit)
+      }
       let retry: (() -> Void)? = capture.syncBlocked == true && capture.conflictedTextRevision == nil && !store.syncing
         ? { Task { await store.retryCapture(id) } } : nil
       return LocalRecordActions(status: localizedDeliveryStatus(store.deliveryStatus(id), language), share: share, retry: retry,

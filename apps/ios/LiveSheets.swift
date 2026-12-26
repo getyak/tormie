@@ -1548,6 +1548,10 @@ struct LiveRecordEditor: View {
   @State private var base: ServiceRecord
   @State private var latest: ServiceRecord?
   @State private var comparing = false
+  @State private var review: NoteEditComparison?
+  @State private var proposal: String?
+  @State private var showingBase = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var loadingLatest = false
   @State private var draft: String
   @State private var removedPhotos: Set<String> = []
@@ -1579,7 +1583,9 @@ struct LiveRecordEditor: View {
   private var isCurrent: Bool { owner != nil && store.identity == owner && store.writingSessionID == editorSession }
   private var attachments: [ServiceAsset] { (base.assets ?? []).filter { !removedPhotos.contains($0.id) } }
   private var photos: [ServiceAsset] { attachments.filter(\.isImage) }
-  private var canAppend: Bool { isCurrent && store.config?.capabilities.noteAttachmentEdits == true }
+  private var canAppend: Bool {
+    isCurrent && store.config?.capabilities.noteAttachmentEdits == true && store.noteEditComparison(base)?.unavailable != true
+  }
   private var remainingAttachments: Int { max(0, min(20, 100 - attachments.count) - addedMedia.count) }
   private var remainingPhotos: Int {
     max(0, min(remainingAttachments, QueuedCapture.maximumRecordPhotos - photos.count - addedMedia.filter { $0.kind == "image" }.count))
@@ -1638,7 +1644,7 @@ struct LiveRecordEditor: View {
       .padding(.horizontal, 4)
       .frame(height: max(88, height - 16))
       .padding(.horizontal, 20).padding(.vertical, 8)
-      .disabled(saving)
+      .disabled(saving || loadingLatest)
   }
 
   private func prepareAttachments(_ load: @escaping @MainActor () async -> Int) {
@@ -1675,30 +1681,181 @@ struct LiveRecordEditor: View {
     addedMedia.append(media)
   }
 
+  private func showComparison() {
+    guard isCurrent, !saving, !importing, !loadingLatest else { return }
+    guard let final = editorControl.finishInput(fallback: draft) else {
+      failure = language.text(.iosChangesNotSaved); return
+    }
+    if !draft.utf8.elementsEqual(final.utf8) { draft = final; requestID = UUID() }
+    focused = false
+    let snapshot = store.noteEditComparison(base)
+    review = snapshot; latest = nil; proposal = nil; showingBase = false
+    if snapshot?.unavailable == true { comparing = true; return }
+    guard let client = store.client else {
+      failure = language.text(.iosLatestLoadFailed)
+      comparing = snapshot != nil
+      return
+    }
+    loadingLatest = true
+    Task {
+      defer { loadingLatest = false }
+      do {
+        let loaded = try await client.record(record.id).record
+        guard isCurrent, loaded.id == base.id else { return }
+        latest = loaded
+        if let snapshot, snapshot.canCopyText, loaded.kind == "text",
+          loaded.assets?.isEmpty != false, addedMedia.isEmpty {
+          proposal = NoteEditComparison.proposal(base: snapshot.base, local: draft, latest: loaded.text)
+        }
+        comparing = true
+      } catch {
+        guard isCurrent else { return }
+        failure = language.text(.iosLatestLoadFailed)
+        // Reviewing or copying local text never requires a new remote read.
+        comparing = snapshot != nil
+      }
+    }
+  }
+
+  private func resolveComparison(copy: Bool) {
+    guard !saving, isCurrent else { return }
+    saving = true
+    Task {
+      let saved: Bool
+      if copy {
+        saved = await store.keepDraftAsSeparateNote(base, text: draft, sessionID: editorSession)
+      } else if let latest {
+        saved = await store.rebasePendingText(base, after: latest, text: draft,
+          removingImages: removedPhotos, addingMedia: addedMedia, sessionID: editorSession)
+      } else { saved = false }
+      saving = false
+      comparing = false
+      if saved { closeEditor() }
+      else { failure = store.error ?? language.text(.iosChangesNotSaved) }
+    }
+  }
+
   private var editStatus: some View {
-    VStack(alignment: .leading, spacing: 4) {
+    let conflict = store.pendingTextEditNeedsComparison(base)
+    return VStack(alignment: .leading, spacing: 4) {
       if let failure {
         Text(language.workspaceMessageText(failure)).font(.footnote).foregroundStyle(.red)
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("record-edit-error")
       }
-      if failure != nil {
-        Button(language.text(loadingLatest ? .iosLoadingLatestVersion : .iosCompareLatestVersion)) {
-          guard isCurrent, let client = store.client else { return }
-          loadingLatest = true
-          Task {
-            defer { loadingLatest = false }
-            do {
-              let loaded = try await client.record(record.id).record
-              guard isCurrent else { return }
-              latest = loaded; comparing = true
-            } catch {
-              if isCurrent { failure = language.text(.iosLatestLoadFailed) }
-            }
-          }
-        }.font(.footnote).frame(minHeight: 44).disabled(loadingLatest || saving || importing)
+      if conflict || failure != nil {
+        Button(action: showComparison) {
+          Label(language.text(loadingLatest ? .iosLoadingLatestVersion : (conflict ? .iosCompareVersions : .iosCompareLatestVersion)),
+            systemImage: "rectangle.on.rectangle")
+            .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+        }.disabled(loadingLatest || saving || importing)
+          .accessibilityIdentifier("record-compare-versions")
       }
     }.padding(.horizontal, 20).padding(.top, failure == nil ? 0 : 8)
+  }
+
+  private func reviewTitle(_ title: String) -> some View {
+    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+      .accessibilityAddTraits(.isHeader)
+  }
+
+  @ViewBuilder private var reviewContent: some View {
+    if let latest {
+      VStack(alignment: .leading, spacing: 8) {
+        reviewTitle(language.text(.iosLatestVersion).replacingOccurrences(of: "{version}", with: String(latest.version)))
+        Text(latest.text).textSelection(.enabled).accessibilityIdentifier("record-review-latest")
+        if let words = latest.editableTranscript {
+          Text(language.text(.iosFromAudio)).font(.caption).foregroundStyle(.secondary)
+          Text(words).textSelection(.enabled)
+        }
+        RecordPhotoGroup(client: store.client, identity: owner, assets: (latest.assets ?? []).filter(\.isImage),
+          recordID: latest.id)
+      }
+    } else {
+      Text(language.text(review?.unavailable == true ? .iosRemoteOriginalMissing : .iosLatestLoadFailed))
+        .font(.subheadline).foregroundStyle(.secondary)
+    }
+    Divider()
+    VStack(alignment: .leading, spacing: 8) {
+      reviewTitle(language.text(.agentYourDraft))
+      Text(draft).textSelection(.enabled).accessibilityIdentifier("record-review-local")
+      if let words = base.editableTranscript {
+        Text(language.text(.iosCorrectedFromAudio)).font(.caption).foregroundStyle(.secondary)
+        Text(words).textSelection(.enabled)
+      }
+      if review?.unavailable != true {
+        RecordPhotoGroup(client: store.client, identity: owner, assets: photos, recordID: base.id)
+      }
+      ForEach(addedMedia) { media in
+        Label(media.filename, systemImage: media.kind == "image" ? "photo" : "paperclip")
+          .font(.caption).lineLimit(2)
+      }
+    }
+    if let review, !review.base.isEmpty {
+      DisclosureGroup(isExpanded: $showingBase) {
+        Text(review.base).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.vertical, 8).accessibilityIdentifier("record-review-base")
+      } label: {
+        reviewTitle(language.text(.iosBeforeEdits)).frame(minHeight: 44)
+      }.accessibilityIdentifier("record-review-show-base")
+    }
+    if let proposal {
+      VStack(alignment: .leading, spacing: 10) {
+        reviewTitle(language.text(.iosCombinedDraft))
+        Text(proposal).textSelection(.enabled).accessibilityIdentifier("record-review-proposal")
+        Button(language.text(.iosEditCombinedDraft)) {
+          draft = proposal
+          requestID = UUID()
+          failure = nil; comparing = false; focused = true
+        }.frame(minHeight: 44).accessibilityIdentifier("record-review-merge")
+      }.frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16).background(liveGreen.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+    }
+  }
+
+  @ViewBuilder private var reviewActions: some View {
+    if let latest {
+      if review != nil {
+        Button(language.text(.iosSyncEditsAfter)) { resolveComparison(copy: false) }
+          .buttonStyle(.borderedProminent).accessibilityIdentifier("record-review-confirm")
+      } else {
+        Button(language.text(.iosUseDraftNextVersion)) {
+          let selected = (base.assets ?? []).filter { removedPhotos.contains($0.id) }
+          removedPhotos = Set((latest.assets ?? []).filter { photo in
+            photo.isImage && selected.contains { $0.id == photo.id || (base.version == 0 && $0.representsSameUpload(as: photo)) }
+          }.map(\.id))
+          base = latest; failure = nil; comparing = false
+        }.buttonStyle(.borderedProminent)
+      }
+    }
+    if review?.canCopyText == true && addedMedia.isEmpty && removedPhotos.isEmpty {
+      Button(language.text(.iosKeepTextAsCopy)) { resolveComparison(copy: true) }
+        .frame(minHeight: 44).accessibilityIdentifier("record-review-copy")
+    }
+    if latest != nil {
+      Text(language.text(.iosReviewLatestBeforeSaving)).font(.footnote).foregroundStyle(.secondary)
+    }
+  }
+
+  private var comparisonSheet: some View {
+    NavigationStack {
+      ScrollView {
+        if isCurrent {
+          VStack(alignment: .leading, spacing: 18) {
+            reviewContent
+            Divider()
+            reviewActions
+            if saving { ProgressView().accessibilityLabel(language.text(.captureSaving)) }
+          }.disabled(saving).frame(maxWidth: 608, alignment: .leading).padding(20)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showingBase)
+        }
+      }.navigationTitle(language.text(.iosCompareVersions)).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button(language.text(.libraryBack)) { comparing = false }.disabled(saving)
+          }
+        }
+    }.tint(liveGreen).interactiveDismissDisabled(saving)
   }
 
   var body: some View {
@@ -1731,7 +1888,7 @@ struct LiveRecordEditor: View {
           }
           ToolbarItem(placement: .confirmationAction) {
             Button {
-              guard !saving, !importing, isCurrent else { return }
+              guard !saving, !importing, !loadingLatest, isCurrent else { return }
               guard let final = editorControl.finishInput(fallback: draft) else {
                 failure = language.text(.iosChangesNotSaved)
                 return
@@ -1739,6 +1896,7 @@ struct LiveRecordEditor: View {
               if !draft.utf8.elementsEqual(final.utf8) { draft = final; requestID = UUID() }
               guard changed, OriginalText.canSaveEdit(final,
                 hasSavedAttachment: !attachments.isEmpty || !addedMedia.isEmpty) else { return }
+              if store.pendingTextEditNeedsComparison(base) { showComparison(); return }
               let operation = requestID
               saving = true; failure = nil
               Task {
@@ -1749,7 +1907,7 @@ struct LiveRecordEditor: View {
               }
             } label: {
               if saving { ProgressView().tint(Color(.systemBackground)) } else { Text(language.text(.iosSave)).inverseFilledLabel() }
-            }.disabled(!isCurrent || saving || importing || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty || !addedMedia.isEmpty))
+            }.disabled(!isCurrent || saving || importing || loadingLatest || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty || !addedMedia.isEmpty))
               .buttonStyle(.borderedProminent).tint(liveGreen)
               .accessibilityIdentifier("record-edit-save")
           }
@@ -1758,65 +1916,7 @@ struct LiveRecordEditor: View {
           Button(language.text(.iosKeepEditing), role: .cancel) {}
         } message: {
           Text(language.text(.iosEditsNotSaved))
-        }.sheet(isPresented: $comparing) {
-          if let latest {
-            NavigationStack {
-              ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                  Text(language.text(.iosLatestVersion).replacingOccurrences(of: "{version}", with: String(latest.version))).font(.headline)
-                  Text(latest.text).textSelection(.enabled)
-                  if let words = latest.editableTranscript {
-                    Text(language.text(.iosFromAudio)).font(.caption).foregroundStyle(.secondary)
-                    Text(words).textSelection(.enabled)
-                  }
-                  RecordPhotoGroup(client: store.client, identity: owner, assets: (latest.assets ?? []).filter(\.isImage),
-                    recordID: latest.id)
-                  Divider()
-                  Text(language.text(.agentYourDraft)).font(.headline)
-                  Text(draft).textSelection(.enabled)
-                  RecordPhotoGroup(client: store.client, identity: owner, assets: photos,
-                    recordID: base.id)
-                  if !addedMedia.isEmpty {
-                    RecordAttachmentRail {
-                      ForEach(addedMedia) { media in
-                        Label(media.filename, systemImage: media.kind == "image" ? "photo" : "paperclip")
-                          .font(.caption).lineLimit(2).frame(maxWidth: 180)
-                      }
-                    }
-                  }
-                  if let words = base.editableTranscript {
-                    Text(language.text(.iosCorrectedFromAudio)).font(.caption).foregroundStyle(.secondary)
-                    Text(words).textSelection(.enabled)
-                  }
-                  if store.pendingTextEditNeedsComparison(base) {
-                    Button(language.text(.iosSyncEditsAfter)) {
-                      saving = true
-                      Task {
-                        let saved = await store.rebasePendingText(base, after: latest, text: draft,
-                          removingImages: removedPhotos, addingMedia: addedMedia, sessionID: editorSession)
-                        saving = false
-                        comparing = false
-                        if saved { closeEditor() }
-                        else { failure = store.error ?? language.text(.iosChangesNotSaved) }
-                      }
-                    }.buttonStyle(.borderedProminent).disabled(saving || !isCurrent)
-                  } else {
-                    Button(language.text(.iosUseDraftNextVersion)) {
-                      let selected = (base.assets ?? []).filter { removedPhotos.contains($0.id) }
-                      removedPhotos = Set((latest.assets ?? []).filter { photo in
-                        photo.isImage && selected.contains { $0.id == photo.id || (base.version == 0 && $0.representsSameUpload(as: photo)) }
-                      }.map(\.id))
-                      base = latest; failure = nil; comparing = false
-                    }.buttonStyle(.borderedProminent)
-                  }
-                  Text(language.text(.iosReviewLatestBeforeSaving))
-                    .font(.footnote).foregroundStyle(.secondary)
-                }.padding(20)
-              }.navigationTitle(language.text(.iosCompareVersions)).navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(language.text(.libraryBack)) { comparing = false } } }
-            }
-          }
-        }
+        }.sheet(isPresented: $comparing) { comparisonSheet }
         .photosPicker(isPresented: $choosePhoto, selection: $pickedPhotos, maxSelectionCount: max(1, remainingPhotos),
           selectionBehavior: .ordered, matching: .images, preferredItemEncoding: .current)
         .onChange(of: pickedPhotos) { _, items in
@@ -1861,7 +1961,8 @@ struct LiveRecordEditor: View {
         .task {
           tagCatalog = store.writingTagCatalog
           if store.pendingTextEditNeedsComparison(base) {
-            failure = language.text(.iosNoteChangedElsewhere)
+            showComparison()
+            return
           }
           // Focus requested while the sheet is still being presented is dropped,
           // because the editor is not in a window yet.

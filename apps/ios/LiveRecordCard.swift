@@ -52,6 +52,7 @@ struct LocalRecordActions {
   var retry: (() -> Void)? = nil
   var edit: (() -> Void)? = nil
   var original: (() -> Void)? = nil
+  var review: (() -> Void)? = nil
 }
 
 struct LiveRecordRow: View {
@@ -164,8 +165,19 @@ struct LiveRecordRow: View {
         RecordPlaceLabel(label: location).padding(.top, 4)
       }
       if let localActions, replyState == nil {
-        Text(localActions.status).font(.caption).foregroundStyle(.secondary).padding(.top, 4)
-          .accessibilityIdentifier("capture-delivery-status")
+        if let review = localActions.review {
+          Button(action: review) {
+            HStack(spacing: 6) {
+              Image(systemName: "rectangle.on.rectangle")
+              Text(localActions.status).multilineTextAlignment(.leading)
+              Image(systemName: "chevron.forward").font(.caption2)
+            }.font(.subheadline.weight(.medium)).foregroundStyle(liveVoiceTint)
+              .frame(minHeight: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).accessibilityIdentifier("record-review-edits")
+        } else {
+          Text(localActions.status).font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+            .accessibilityIdentifier("capture-delivery-status")
+        }
       }
     }.foregroundStyle(.primary).padding(.horizontal, 16).padding(.top, showsFullText ? 8 : 0)
       .padding(.bottom, disclosureEndsCard ? 0 : (audioAsset == nil ? 12 : 6))

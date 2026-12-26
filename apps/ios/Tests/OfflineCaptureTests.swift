@@ -346,6 +346,88 @@ extension WorkspaceDisk {
     }
     conflict.pause()
 
+    let baseWords = " first line\n第二段\n#walk\n"
+    let phoneWords = " first line on phone\n第二段\n#walk\n"
+    let webWords = " first line\n第二段\n#walk #tea\n"
+    let combined = " first line on phone\n第二段\n#walk #tea\n"
+    check(NoteEditComparison.proposal(base: baseWords, local: phoneWords, latest: webWords) == combined,
+      "C-02 C-09 propose only disjoint line edits, preserving whitespace and tags")
+    check(NoteEditComparison.proposal(base: baseWords, local: phoneWords, latest: " web\n第二段\n#walk\n") == nil,
+      "C-01 never pick a winner for overlapping changes")
+    check(NoteEditComparison.proposal(base: baseWords, local: phoneWords, latest: "another\n" + webWords) == nil,
+      "C-02 refuse an ambiguous line alignment")
+    check(NoteEditComparison.proposal(base: "é\ncat", local: "e\u{301}\ncat", latest: "dog\ncat") == nil,
+      "C-01 byte-distinct Unicode edits still conflict")
+    for scenario in ["compare", "equal", "copy", "withdraw"] {
+      let store = makeStore("conflict-" + scenario)
+      let original = try await peer.create(QueuedCapture(text: baseWords, createdAt: "2026-11-18T00:00:00Z",
+        kind: "text", askFeedback: false, route: .records)).record
+      store.state?.records = [original]
+      store.syncing = true
+      check(await store.edit(record: original, text: phoneWords), "C-01 stage a correction to a synced original")
+      var latest = original
+      if scenario == "withdraw" {
+        _ = try await control("withdraw-record/" + original.id)
+        store.recordDraft = "Independent note after withdrawal"
+        check(await store.saveRecord(), "C-03 independent text still saves")
+      } else {
+        latest = try await peer.edit(original, text: scenario == "equal" ? phoneWords : webWords).record
+      }
+      await Task.yield()
+      store.syncing = false
+      await store.flush()
+      if scenario == "equal" {
+        let result = try await peer.record(original.id)
+        check(store.pending.isEmpty && store.records.first?.version == latest.version &&
+          result.versions?.count == 2, "C-07 equal edits converge without a duplicate version")
+        store.pause()
+        continue
+      }
+      guard let local = store.localNoteCaptures.first?.localRecord else {
+        check(false, "C-01 retain a local correction until explicitly resolved")
+        continue
+      }
+      let review = store.noteEditComparison(local)
+      check(review?.base == baseWords && review?.local == phoneWords && review?.canCopyText == true,
+        "C-01 retain both the base and exact phone draft for review")
+      if scenario == "compare" {
+        let newer = try await peer.edit(latest, text: webWords + "another change").record
+        store.state?.records = [newer]
+        check(!(await store.rebasePendingText(local, after: latest, text: combined, sessionID: store.writingSessionID)),
+          "C-06 the visible comparison is stale after a later remote update")
+        check(store.pendingTextEditNeedsComparison(local) && store.pending.first?.localRecord.text == phoneWords,
+          "C-11 a stale review never discards the queued text")
+        check(await store.rebasePendingText(local, after: newer, text: combined + "another change", sessionID: store.writingSessionID),
+          "C-02 after another comparison the user can explicitly save a combined draft")
+        check(try await eventually { store.pending.isEmpty }, "C-02 the accepted draft reaches the shared record")
+        let result = try await peer.record(original.id)
+        check(result.record.text == combined + "another change" &&
+          result.versions?.contains(where: { $0.text == newer.text }) == true, "C-06 the peer revision stays in history")
+      } else {
+        check(review?.unavailable == (scenario == "withdraw"), "C-03 distinguish a withdrawn original from a changed version")
+        if scenario == "withdraw" {
+          check(store.records.contains { $0.text == "Independent note after withdrawal" },
+            "C-03 a withdrawn note does not hold up the next note")
+        }
+        check(!(await store.keepDraftAsSeparateNote(local, text: phoneWords, sessionID: UUID())),
+          "C-01 a stale editor cannot copy another session's draft")
+        check(await store.keepDraftAsSeparateNote(local, text: phoneWords, sessionID: store.writingSessionID),
+          "C-01 C-03 a separate note owns the local text after durable confirmation")
+        check(try await eventually { store.pending.isEmpty }, "C-03 an independent note syncs with a fresh ID")
+        check(store.records.filter { $0.id != original.id && $0.text == phoneWords }.count == 1 &&
+          store.records.allSatisfy { $0.id != original.id || $0.text != phoneWords },
+          "C-01 a copy never reuses the original ID")
+        if scenario == "withdraw" {
+          let missing = try? await peer.record(original.id)
+          check(missing == nil, "C-03 keeping text does not recreate a withdrawn original")
+        } else {
+          let untouched = try await peer.record(original.id)
+          check(untouched.record == latest, "C-01 keeping both preserves the exact server version")
+        }
+      }
+      store.pause()
+    }
+
     for (needsCaption, clearsCaption) in [(false, false), (true, false), (true, true)] {
       let photoStore = makeStore(clearsCaption ? "photo-conflict-caption" : needsCaption ? "photo-conflict-last" : "photo-conflict-chain")
       let stamp = "2026-11-30T00:00:00Z"

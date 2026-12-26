@@ -241,6 +241,30 @@ struct RecordWritingDraft: Codable, Sendable {
 enum CaptureRoute: String, Codable, Sendable {
   case resolve, records, library
 }
+struct NoteEditComparison: Equatable, Sendable {
+  let base: String
+  let local: String
+  let canCopyText: Bool
+  let unavailable: Bool
+
+  // Offer a draft only when each line has a single unambiguous author.
+  // This is a preview, never an automatic replacement of either original.
+  static func proposal(base: String, local: String, latest: String) -> String? {
+    let values = [base, local, latest]
+    guard values.allSatisfy({ $0.utf8.count <= 256_000 }) else { return nil }
+    let lines = values.map { Data($0.utf8).split(separator: 10, maxSplits: 2048, omittingEmptySubsequences: false) }
+    guard lines[0].count <= 2048, lines[0].count == lines[1].count, lines[0].count == lines[2].count else { return nil }
+    var result = Data()
+    for index in lines[0].indices {
+      let before = lines[0][index], here = lines[1][index], there = lines[2][index]
+      guard here == before || there == before || here == there else { return nil }
+      if index > 0 { result.append(10) }
+      result.append(here == before ? there : here)
+    }
+    guard result != Data(local.utf8), result != Data(latest.utf8), result.count <= 256_000 else { return nil }
+    return String(decoding: result, as: UTF8.self)
+  }
+}
 struct QueuedCaptureRevision: Codable, Equatable, Sendable {
   let id: UUID
   let text: String
@@ -287,6 +311,8 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   // Original creation bytes and each edited revision have separate receipts.
   var textRevisions: [QueuedCaptureRevision]? = nil
   var conflictedTextRevision: UUID? = nil
+  var comparisonBaseText: String? = nil
+  var originalUnavailable: Bool? = nil
   // The create may finish while an editor still holds its local snapshot.
   var acknowledgedOriginal: ServiceRecord? = nil
   var recordOriginals: [ChatMediaDraft] {

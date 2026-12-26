@@ -3278,7 +3278,8 @@ private struct SavedVoiceTextKey: Hashable {
         guard stamp == generation, !Task.isCancelled else { return }
         // Only a known item-specific rejection may yield to independent
         // captures in this lane. Other endpoints keep their own receipts.
-        guard Self.isIndependentCaptureFailure(error) else { throw error }
+        let missingOriginal = pending.first(where: { $0.id == id })?.originalUnavailable == true
+        guard missingOriginal || Self.isIndependentCaptureFailure(error) else { throw error }
         deliveryFailures[capture.id] = friendly(error)
         if let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) {
           state?.pending.items[index].syncBlocked = true
@@ -3406,9 +3407,31 @@ private struct SavedVoiceTextKey: Hashable {
           let expected = revision.comparedVersion ?? latest.version
           guard result.id == latest.id, result.version == expected + 1 else { throw WorkspaceError.invalidResponse }
           latest = result
-        } catch let error as ServiceRequestError where error.code == "version_conflict" {
+        } catch let error as ServiceRequestError where error.code == "version_conflict" ||
+          (error.status == 404 && error.code == "not_found") {
+          let missing = error.status == 404
+          guard generation == stamp, !Task.isCancelled else { throw CancellationError() }
+          if !missing, let peer = try? await client.record(latest.id).record,
+            peer.id == latest.id, peer.version > (revision.comparedVersion ?? latest.version) {
+            guard generation == stamp, !Task.isCancelled else { throw CancellationError() }
+            try await applyRecords([peer])
+            guard generation == stamp, !committingCaptures.contains(id) else { return nil }
+            // Equal words only settle a final, text-only correction.
+            if latest.kind == "text", peer.kind == "text", latest.assets?.isEmpty != false,
+              peer.assets?.isEmpty != false, revision.appendedMedia == nil, revision.transcriptText == nil,
+              revision.removedImageIDs == nil, peer.text.utf8.elementsEqual(revision.text.utf8),
+              pending.first(where: { $0.id == id })?.textRevisions?.last?.id == revision.id {
+              latest = peer
+              applied += 1
+              continue
+            }
+          }
           if generation == stamp, let index = pending.firstIndex(where: { $0.id == id }) {
             state?.pending.items[index].conflictedTextRevision = revision.id
+            state?.pending.items[index].originalUnavailable = missing ? true : nil
+            if revision.comparedVersion == nil || revision.comparedVersion == latest.version {
+              state?.pending.items[index].comparisonBaseText = latest.text
+            }
           }
           throw error
         }
@@ -4323,9 +4346,72 @@ private struct SavedVoiceTextKey: Hashable {
       $0.id.uuidString.lowercased() == record.id && $0.conflictedTextRevision != nil
     }
   }
+  func noteEditComparison(_ record: ServiceRecord) -> NoteEditComparison? {
+    guard record.version == 0, let capture = pending.first(where: { $0.id.uuidString.lowercased() == record.id }),
+      let changes = capture.textRevisions, let first = changes.firstIndex(where: { $0.id == capture.conflictedTextRevision })
+      else { return nil }
+    let baseline = capture.comparisonBaseText ?? (first > 0 ? changes[first - 1].text : capture.text)
+    let canCopy = (capture.kind ?? "text") == "text" && capture.retainedMedia.isEmpty &&
+      capture.asset == nil && capture.acknowledgedOriginal?.assets?.isEmpty != false &&
+      changes.allSatisfy { $0.transcriptText == nil && $0.removedImageIDs == nil && $0.comparedRemainingAssets?.isEmpty != false }
+    return NoteEditComparison(base: baseline, local: capture.localRecord.text, canCopyText: canCopy,
+      unavailable: capture.originalUnavailable == true)
+  }
+  func keepDraftAsSeparateNote(_ record: ServiceRecord, text: String, sessionID: UUID) async -> Bool {
+    guard generation == sessionID, let owner = state?.identity, hasCurrentConversationOwner(owner),
+      let review = noteEditComparison(record), review.canCopyText, review.local.utf8.elementsEqual(record.text.utf8),
+      let id = UUID(uuidString: record.id), !committingCaptures.contains(id),
+      let index = pending.firstIndex(where: { $0.id == id && $0.syncBlocked == true }),
+      let revisions = pending[index].textRevisions,
+      let first = revisions.firstIndex(where: { $0.id == pending[index].conflictedTextRevision }),
+      OriginalText.validate(text) != nil, validRevisionBody(text, checkingTags: true) else { return false }
+    let existing = pending[index]
+    // Use a new identity for the explicit copy. Preserve each local version,
+    // including any correction typed while reviewing. Never copy a media
+    // reference or create a processing request for the withdrawn note.
+    var copy = QueuedCapture(text: revisions[first].text, createdAt: Self.timestamp(), kind: "text",
+      timezone: TimeZone.current.identifier, askFeedback: false, route: .records)
+    var remaining = revisions.dropFirst(first + 1).map { QueuedCaptureRevision(id: UUID(), text: $0.text) }
+    if !text.utf8.elementsEqual(review.local.utf8) {
+      remaining.append(QueuedCaptureRevision(id: UUID(), text: text))
+    }
+    copy.textRevisions = remaining.isEmpty ? nil : remaining
+    committingCaptures.insert(id)
+    committingCaptures.insert(copy.id)
+    previousLocalEdits[copy.id] = existing
+    state?.pending.items[index] = copy
+    defer {
+      if generation == sessionID {
+        committingCaptures.remove(id)
+        committingCaptures.remove(copy.id)
+        previousLocalEdits[copy.id] = nil
+      }
+    }
+    do {
+      try await persist()
+    } catch {
+      if generation == sessionID, let current = pending.firstIndex(where: { $0.id == copy.id }) {
+        state?.pending.items[current] = existing
+        self.error = WorkspaceError.storage.localizedDescription
+      }
+      return false
+    }
+    guard generation == sessionID, state?.identity == owner else { return false }
+    deliveryFailures[id] = nil
+    notice = "Saved on this device. Waiting to sync."
+    Task { [weak self] in
+      guard let self, self.generation == sessionID else { return }
+      await self.flush()
+    }
+    return true
+  }
   func rebasePendingText(_ record: ServiceRecord, after compared: ServiceRecord, text: String,
     removingImages: Set<String> = [], addingMedia: [ChatMediaDraft] = [], sessionID: UUID) async -> Bool {
     guard sessionID == generation, record.id == compared.id, compared.version > 0 else { return false }
+    if let newer = records.first(where: { $0.id == record.id }), newer.version > compared.version {
+      error = "This note changed on another device. Compare the latest version before syncing your edits."
+      return false
+    }
     return await editPendingRecord(record, text: text, removingImages: removingImages, compared: compared, addingMedia: addingMedia)
   }
   private func canAppend(_ additions: [ChatMediaDraft], to retained: [ServiceAsset]) -> Bool {
@@ -4350,19 +4436,7 @@ private struct SavedVoiceTextKey: Hashable {
     let retained = assets.filter { !removingImages.contains($0.id) }
     guard removingImages.isSubset(of: Set(assets.filter(\.isImage).map(\.id))),
       OriginalText.canSaveEdit(text, hasSavedAttachment: !retained.isEmpty || !addingMedia.isEmpty) else { return false }
-    guard text.utf8.count <= 1024 * 1024 else {
-      error = "Record text must be at most 1 MiB."
-      return false
-    }
-    guard let body = try? JSONSerialization.data(withJSONObject: ["text": text, "expected_version": Int.max]),
-      body.count <= 4 * 1024 * 1024 else {
-      error = "This note exceeds the sync request size limit."
-      return false
-    }
-    guard transcriptText != nil || Set(RecordTags.spans(text).map { Data($0.tag.utf8) }).count <= 200 else {
-      error = "A record can have at most 200 tags."
-      return false
-    }
+    guard validRevisionBody(text, checkingTags: transcriptText == nil) else { return false }
     guard let owner = state?.identity, hasCurrentConversationOwner(owner), let id = UUID(uuidString: record.id),
       !committingCaptures.contains(id) else { return false }
     let index = pending.firstIndex { $0.id == id }
@@ -4412,7 +4486,8 @@ private struct SavedVoiceTextKey: Hashable {
     let removed = paired.compactMap { first, second in removingImages.contains(first.id) ? second.id : nil }
     var revisions = original.textRevisions ?? []
     if let compared {
-      guard let conflict = revisions.firstIndex(where: { $0.id == original.conflictedTextRevision }) else {
+      guard original.originalUnavailable != true,
+        let conflict = revisions.firstIndex(where: { $0.id == original.conflictedTextRevision }) else {
         error = "This note’s sync status changed. Reopen it before saving."
         return false
       }
@@ -4441,7 +4516,8 @@ private struct SavedVoiceTextKey: Hashable {
     committingCaptures.insert(id)
     if let index {
       state?.pending.items[index].textRevisions = revisions
-      if compared != nil {
+      if let compared {
+        state?.pending.items[index].comparisonBaseText = compared.text
         state?.pending.items[index].conflictedTextRevision = nil
         state?.pending.items[index].syncBlocked = nil
       }
@@ -4472,6 +4548,7 @@ private struct SavedVoiceTextKey: Hashable {
         else {
           state?.pending.items[current].textRevisions = original.textRevisions
           if compared != nil {
+            state?.pending.items[current].comparisonBaseText = original.comparisonBaseText
             state?.pending.items[current].conflictedTextRevision = original.conflictedTextRevision
             state?.pending.items[current].syncBlocked = original.syncBlocked
           }
@@ -4480,6 +4557,22 @@ private struct SavedVoiceTextKey: Hashable {
       }
       return false
     }
+  }
+  private func validRevisionBody(_ text: String, checkingTags: Bool) -> Bool {
+    guard text.utf8.count <= 1024 * 1024 else {
+      error = "Record text must be at most 1 MiB."
+      return false
+    }
+    guard let body = try? JSONSerialization.data(withJSONObject: ["text": text, "expected_version": Int.max]),
+      body.count <= 4 * 1024 * 1024 else {
+      error = "This note exceeds the sync request size limit."
+      return false
+    }
+    guard !checkingTags || Set(RecordTags.spans(text).map { Data($0.tag.utf8) }).count <= 200 else {
+      error = "A record can have at most 200 tags."
+      return false
+    }
+    return true
   }
   func stageEditAttachment(_ url: URL, mime: String, owner: WorkspaceIdentity, sessionID: UUID) async throws -> ChatMediaDraft {
     guard generation == sessionID, identity == owner else { throw CancellationError() }

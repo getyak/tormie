@@ -2383,6 +2383,55 @@ import XCTest
     XCTAssertEqual(transcripts.compactMap { $0["original_asset_id"] as? String }, ids)
   }
 
+  func testOfflineConflictShowsBaseAndBothEdits() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("edit-probe", ["id": id, "action": "compare"])
+    launch(reduced: true, requireFirstFixture: false)
+    let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    let pending = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    app.buttons["record-more-" + id].tap()
+    let action = app.buttons["record-focus-edit"].firstMatch
+    XCTAssertTrue(action.waitForExistence(timeout: 5))
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "hittable == true"), object: action)], timeout: 5), .completed)
+    action.tap()
+    let editor = app.textViews["record-edit-draft"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, "SYNTHETIC A")
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["hold": false]) }
+    editor.press(forDuration: 0.05)
+    editor.typeText(XCUIKeyboardKey.delete.rawValue + "B")
+    XCTAssertEqual(editor.value as? String, "SYNTHETIC B")
+    app.buttons["record-edit-save"].tap()
+    XCTAssertTrue(pending.waitForExistence(timeout: 5))
+    control("edit-probe", ["id": id, "action": "peer"])
+    control("capture-gate", ["hold": false])
+    let compare = app.buttons["record-review-edits"].firstMatch
+    XCTAssertTrue(compare.waitForExistence(timeout: 30))
+    snapshot("conflict-one-card")
+    compare.tap()
+    let remote = app.staticTexts["record-review-latest"].firstMatch
+    XCTAssertTrue(remote.waitForExistence(timeout: 8))
+    XCTAssertEqual(remote.label, "SYNTHETIC C")
+    XCTAssertEqual(app.staticTexts["record-review-local"].firstMatch.label, "SYNTHETIC B")
+    XCTAssertFalse(app.buttons["record-review-merge"].exists)
+    XCTAssertTrue(app.buttons["record-review-copy"].exists)
+    app.buttons["record-review-show-base"].firstMatch.tap()
+    let baseline = app.staticTexts["record-review-base"].firstMatch
+    XCTAssertTrue(baseline.waitForExistence(timeout: 3))
+    XCTAssertEqual(baseline.label, "SYNTHETIC A")
+    snapshot("conflict-three-versions")
+    app.buttons["record-review-confirm"].tap()
+    XCTAssertTrue(card.waitForExistence(timeout: 15))
+    XCTAssertFalse(pending.exists)
+    let probe = URL(string: (config["origin"] as! String) + "/qa/edit-probe")!
+    let (data, _) = try await URLSession.shared.data(from: probe)
+    let after = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertEqual(after["versions"] as? [String], ["SYNTHETIC A", "SYNTHETIC C", "SYNTHETIC B"])
+  }
+
   func testOfflineEditWhileCommittedReplyIsMissing() async throws {
     let id = UUID().uuidString.lowercased()
     control("edit-probe", ["id": id])

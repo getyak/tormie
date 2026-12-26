@@ -18,6 +18,7 @@ synced_patch_applied = threading.Event()
 synced_patch_release = threading.Event()
 synced_patch_keys = []
 record_edits = {}
+unavailable_records = set()
 edit_receipts = {}
 records = {}
 messages = {}
@@ -99,6 +100,9 @@ class Handler(BaseHTTPRequestHandler):
         if route == '/qa/synced-patch-release':
             synced_patch_release.set()
             return self.reply(200, {})
+        if route.startswith('/qa/withdraw-record/'):
+            unavailable_records.add(route.rsplit('/', 1)[1])
+            return self.reply(200, {})
         if route == '/qa/status':
             with lock:
                 return self.reply(200, {'attempts': list(attempts), 'capture_routes': list(capture_routes), 'upload_attempts': list(upload_attempts), 'upload_keys': list(upload_keys), 'feedback_record_ids': list(feedback_record_ids), 'records': len(records), 'messages': len(messages)})
@@ -128,6 +132,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(404, {})
 
     def record_versions(self, record_id):
+        if record_id in unavailable_records:
+            return []
         owner = self.headers.get('X-Tormie-User-ID')
         original = records.get((owner, '/api/v1/records', record_id))
         if not original:
@@ -156,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, receipt) if supplied == value else self.reply(409, {})
                 versions = self.record_versions(record_id)
                 if not versions:
-                    return self.reply(404, {})
+                    return self.reply(404, {'error': {'code': 'not_found', 'message': 'Record not found.'}})
                 current = versions[-1]
                 if value.get('expected_version') != current['version']:
                     return self.reply(409, {'error': {'code': 'version_conflict', 'message': 'Synthetic newer version.'}})
