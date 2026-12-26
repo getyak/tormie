@@ -798,7 +798,7 @@ private struct SavedVoiceTextKey: Hashable {
     let ids = record.recordingIDs
     guard ids.count == 1, let only = ids.first else { return nil }
     if let failed = record.voiceProcessing, failed.status == "failed" {
-      guard failed.expectedVersion == record.version, failed.recordID == record.id,
+      guard failed.expectedVersion > 0, failed.expectedVersion <= record.version, failed.recordID == record.id,
         failed.sourceAssetIDs == [only] else { return nil }
     }
     if pendingVoiceTranscriptions.contains(where: {
@@ -970,7 +970,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
     if let job = current.voiceProcessing {
       if job.isActive { return .inProgress }
-      if job.status == "failed" { return .failed }
+      if job.status == "failed", job.expectedVersion == current.version { return .failed }
       if job.status == "needs_review" { return .needsReview }
     }
     if let pending = pendingVoiceTranscriptions.first(where: { $0.recordID == record.id && $0.expectedVersion == current.version }) {

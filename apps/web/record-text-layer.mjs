@@ -8,6 +8,52 @@ export function guardUnstampedSource(body) {
   return body?.expected_updated_at ? {} : { headers: { 'X-Tormie-Require-Unrestored': '1' } };
 }
 
+function progressVersion(record) { return record.version || record.currentVersion || 1; }
+function matchingJob(record) {
+  const job = record?.voice_processing;
+  if (job?.record_id && job.record_id !== (record.id || record.uuid)) return;
+  return job;
+}
+export function visibleVoiceJob(record) {
+  const job = matchingJob(record);
+  // A saved caption supersedes a prior failure. A late successful result may
+  // still need review against the edited note, so keep that action available.
+  if (job?.status === 'failed' && job.expected_version < progressVersion(record)) return;
+  return job;
+}
+
+const jobStages = new Map([['queued', 0], ['processing', 1], ['needs_review', 2], ['complete', 3], ['failed', 3], ['cancelled', 3]]);
+function keepPreviousJob(previous, next) {
+  if (!next) return true;
+  if (previous.id === next.id) {
+    const a = jobStages.get(previous.status), b = jobStages.get(next.status);
+    if (a !== undefined && b !== undefined && a !== b) return a > b;
+  } else {
+    // The service restarts attempt numbering for each saved version.
+    for (const field of ['expected_version', 'attempt']) {
+      if (!Number.isSafeInteger(previous[field]) || !Number.isSafeInteger(next[field])) break;
+      if (previous[field] !== next[field]) return previous[field] > next[field];
+    }
+  }
+  const before = Date.parse(previous.updated_at), after = Date.parse(next.updated_at);
+  return Number.isFinite(before) && (!Number.isFinite(after) || before > after);
+}
+
+export function mergeRecordProgress(current, incoming) {
+  if (!current || !(current.id || current.uuid) || (current.id || current.uuid) !== (incoming.id || incoming.uuid)) return incoming;
+  if (progressVersion(current) !== progressVersion(incoming)) {
+    return progressVersion(current) > progressVersion(incoming) ? current : incoming;
+  }
+  // Undo restores the same content version with a new stamp and no old job.
+  const before = Date.parse(current.updated_at ?? current.updatedAt);
+  const after = Date.parse(incoming.updated_at ?? incoming.updatedAt);
+  if (Number.isFinite(before) && Number.isFinite(after) && before !== after) return before > after ? current : incoming;
+  const previous = matchingJob(current);
+  return previous && keepPreviousJob(previous, matchingJob(incoming))
+    ? { ...incoming, voice_processing: previous }
+    : incoming;
+}
+
 // One provenance rule for stored notes, shared by the service and every client
 // view. Keep DOM and presentation code out of this module. Accepted explicit meta.text_layer values are original_text and
 // derived_transcript. Missing, null or empty values are legacy unlabeled

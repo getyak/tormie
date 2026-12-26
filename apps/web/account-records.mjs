@@ -1,7 +1,7 @@
 import {voiceStateLabel} from './voice-player.mjs';
 import { escapeHTML as esc, supportsImagePreview } from './api.mjs';
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
-import { derivedRecordBody, observedSource, guardUnstampedSource } from './record-text-layer.mjs';
+import { derivedRecordBody, observedSource, guardUnstampedSource, mergeRecordProgress, visibleVoiceJob } from './record-text-layer.mjs';
 import {activeTranslator} from './interface-language.mjs';
 const say=(key,args)=>activeTranslator()(key,args);
 
@@ -184,7 +184,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
   }
   function applySavedVersion(record) {
     const versions = [...snapshots(result), record];
-    result = { ...result, record: record.version >= result.record.version ? record : result.record, versions };
+    result = { ...result, record: mergeRecordProgress(result.record, record), versions };
   }
   function renderHistoryUpdate() {
     const active = document.activeElement;
@@ -214,14 +214,15 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     const previous = result;
     const known = new Set(previous.history?.versions || []);
     const newer = fresh.record.version > previous.record.version;
-    if (!previous.cached && !newer && fresh.history?.versions.every(version => known.has(version))) return;
-    const record = newer || previous.cached ? fresh.record : previous.record;
+    const record = mergeRecordProgress(previous.record, fresh.record);
+    const progressChanged = voiceProgressChanged(previous.record, record);
+    if (!previous.cached && !newer && !progressChanged && fresh.history?.versions.every(version => known.has(version))) return;
     result = fresh.history ? mergeVersionHistory({ ...fresh, record }, previous)
       : { ...fresh, record, versions: [...snapshots(previous), ...snapshots(fresh)] };
     if (selectedVersion === record.version) selected = record;
     if (newer && edit) resumeEdit(edit);
     renderHistoryUpdate();
-    if (newer) onChanged(record);
+    if (newer || progressChanged) { onChanged(record); watchVoice(token); }
   }
   async function changeVersion(version, token) {
     const ticket = ++versionRevision;
@@ -362,7 +363,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     return normalButtons + timedButtons + discard;
   }
   function transcriptionStatus() {
-    const job = result.record.voice_processing;
+    const job = visibleVoiceJob(result.record);
     if (job?.status === 'complete' && job.include_timestamps && selected.version === (job.result_version ?? job.expected_version + 1)
       && !timedSources(selected).some(source => source.asset.id === job.asset_id)) return say('record.timingUnavailable');
     return voiceStateLabel(job);
@@ -684,8 +685,9 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
       }
       await storage.remove(transcriptKey(), { expectedKey: intent.key });
       if (!valid(token)) return;
-      transcription = null; result = { ...result, record: saved.record }; selectSaved(saved.record.version);
-      status(voiceStateLabel(saved.record.voice_processing)); onChanged(saved.record); watchVoice(token); return;
+      const record = mergeRecordProgress(result.record, saved.record);
+      transcription = null; result = { ...result, record }; selectSaved(record.version);
+      status(voiceStateLabel(visibleVoiceJob(record))); onChanged(record); watchVoice(token); return;
     }
     if (saved.record?.id !== id || saved.record.version !== intent.expected_version + 1) throw new Error(say('record.transcriptionUnconfirmed'));
     if (versionPages) applySavedVersion(saved.record);
@@ -694,18 +696,25 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     transcription = null; reviewedTranscriptVersion = null; selectSaved(saved.record.version); status(say('record.transcriptSavedNewVersion')); onChanged(saved.record);
     if (versionPages) void reconcileVersionPages(token);
   }
-  function watchVoice(token = revision) {
+  function voiceProgressChanged(previous, record) {
+    const before = visibleVoiceJob(previous), after = visibleVoiceJob(record);
+    return record.updated_at !== previous.updated_at || after?.id !== before?.id
+      || after?.status !== before?.status || after?.updated_at !== before?.updated_at;
+  }
+  function watchVoice(token = revision, delay = 2000) {
     if (!valid(token)) return;
     clearTimeout(voiceTimer);
     if (capabilities.voice_jobs !== true || !['queued', 'processing'].includes(result?.record?.voice_processing?.status)) return;
     voiceTimer = setTimeout(async () => {
       try {
-        const { record } = await call(recordPath(result.record.id) + '/transcription', {}, token);
-        if (!valid(token)) return;
-        const previous = result.record, before = previous.voice_processing, after = record?.voice_processing;
-        const advanced = record?.version > previous.version;
-        const jobChanged = after?.id !== before?.id || after?.status !== before?.status || after?.updated_at !== before?.updated_at;
-        if (record?.id === previous.id && record.version >= previous.version && (advanced || jobChanged)) {
+        const { record: incoming } = await call(recordPath(result.record.id) + '/transcription', {}, token);
+        if (!valid(token) || !result?.record) return;
+        const previous = result.record;
+        if (incoming?.id !== previous.id || !validVersion(incoming.version)) throw new Error(say('record.transcriptionUnconfirmed'));
+        const record = mergeRecordProgress(previous, incoming);
+        const advanced = record.version > previous.version;
+        if (advanced || voiceProgressChanged(previous, record)) {
+          if (message === voiceStateLabel(visibleVoiceJob(previous)) || message === say('record.savedWordsRetained')) status('');
           result = { ...result, record };
           if (selectedVersion === previous.version) selectSaved(record.version);
           onChanged(record);
@@ -713,8 +722,12 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
           if (versionPages && advanced) void reconcileVersionPages(token);
         }
         watchVoice(token);
-      } catch { if (valid(token)) status(say('record.savedWordsRetained')); }
-    }, 2000);
+      } catch (error) {
+        if (!valid(token)) return;
+        if (!message || message === voiceStateLabel(visibleVoiceJob(result?.record))) status(say('record.savedWordsRetained'));
+        if (!error.status || [408, 429].includes(error.status) || error.status >= 500) watchVoice(token, Math.min(delay * 2, 30000));
+      }
+    }, delay);
   }
   async function inspectAsset(asset, download = false, fromMs = null) {
     const token = revision, ticket = download ? mediaRevision : ++mediaRevision;

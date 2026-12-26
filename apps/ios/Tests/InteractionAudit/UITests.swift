@@ -1459,6 +1459,40 @@ import XCTest
     snapshot("pending-recording-restored-and-synced")
   }
 
+  func testSilentRecordingCaptionSurvivesReopenWithoutRetry() async throws {
+    let (id, baseline) = try await saveFreshOfflineVoice()
+    defer {
+      control("shared-voice-gate", ["hold": false])
+      control("capture-gate", ["offline": false])
+    }
+    control("shared-voice-gate", ["no_speech": true])
+    control("capture-gate", ["offline": false])
+    let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    let action = card.buttons["record-add-caption"].firstMatch
+    XCTAssertTrue(action.waitForExistence(timeout: 25))
+    action.tap()
+    let editor = app.textViews["record-edit-draft"].firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    let caption = "Synthetic rain from a train window"
+    editor.tap()
+    editor.typeText(caption)
+    app.buttons["record-edit-save"].firstMatch.tap()
+    XCTAssertTrue(card.staticTexts[caption].waitForExistence(timeout: 15))
+    XCTAssertFalse(card.buttons["record-retry-transcription"].exists)
+    snapshot("silent-recording-caption-saved")
+    try await assertSyncedVoiceBytes(recordID: id, fixtureName: "SYNTHETIC-offline-original-445.m4a",
+      expectTranscription: false, authoredCaption: caption)
+    app.terminate()
+    launch(requireFirstFixture: false, offlineRecorder: true)
+    XCTAssertTrue(card.staticTexts[caption].waitForExistence(timeout: 15))
+    XCTAssertFalse(action.exists || card.buttons["record-retry-transcription"].exists)
+    XCTAssertFalse(card.staticTexts["record-transcription-status"].exists)
+    assertOfflineVoicePlayback(in: card)
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["provider"] as? Int, baseline + 1)
+    snapshot("silent-recording-caption-reopened")
+  }
+
   func testNoClearSpeechPreservesAudioAndOffersCaptionOrExplicitRetry() async throws {
     let (id, baseline) = try await saveFreshOfflineVoice()
     defer {
@@ -1619,14 +1653,22 @@ import XCTest
       "The actual media position must advance while the transport is disconnected")
   }
 
-  private func assertSyncedVoiceBytes(recordID: String, fixtureName: String, expectTranscription: Bool) async throws {
+  private func assertSyncedVoiceBytes(recordID: String, fixtureName: String, expectTranscription: Bool, authoredCaption: String? = nil) async throws {
     let authBytes = try Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))
     let auth = try XCTUnwrap(JSONSerialization.jsonObject(with: authBytes) as? [String: Any])
     let token = try XCTUnwrap(auth["access_token"] as? String)
     let origin = try XCTUnwrap(config["origin"] as? String)
     var request = URLRequest(url: try XCTUnwrap(URL(string: origin + "/api/v1/records/" + recordID)))
     request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-    let (recordBytes, recordResponse) = try await URLSession.shared.data(for: request)
+    var (recordBytes, recordResponse) = try await URLSession.shared.data(for: request)
+    if let authoredCaption {
+      for _ in 0..<60 {
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: recordBytes) as? [String: Any])
+        if (body["record"] as? [String: Any])?["text"] as? String == authoredCaption { break }
+        try await Task.sleep(for: .milliseconds(200))
+        (recordBytes, recordResponse) = try await URLSession.shared.data(for: request)
+      }
+    }
     XCTAssertEqual((recordResponse as? HTTPURLResponse)?.statusCode, 200)
     let detail = try XCTUnwrap(JSONSerialization.jsonObject(with: recordBytes) as? [String: Any])
     let record = try XCTUnwrap(detail["record"] as? [String: Any])
@@ -1645,7 +1687,13 @@ import XCTest
     let (jobBytes, jobResponse) = try await URLSession.shared.data(for: request)
     XCTAssertEqual((jobResponse as? HTTPURLResponse)?.statusCode, 200)
     let jobReceipt = try XCTUnwrap(JSONSerialization.jsonObject(with: jobBytes) as? [String: Any])
-    if expectTranscription {
+    if let authoredCaption {
+      XCTAssertEqual(record["text"] as? String, authoredCaption)
+      XCTAssertNil((record["meta"] as? [String: Any])?["transcript"] as? [String: Any])
+      let job = try XCTUnwrap(jobReceipt["job"] as? [String: Any])
+      XCTAssertEqual(job["status"] as? String, "failed")
+      XCTAssertEqual(job["asset_id"] as? String, assetID)
+    } else if expectTranscription {
       let job = try XCTUnwrap(jobReceipt["job"] as? [String: Any])
       XCTAssertEqual(job["status"] as? String, "complete")
       XCTAssertEqual(job["asset_id"] as? String, assetID)

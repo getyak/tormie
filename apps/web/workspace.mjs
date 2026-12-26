@@ -3,7 +3,7 @@ import {presentation, activeTranslator} from './interface-language.mjs';
 import {createRecordTrash} from './record-trash.mjs';
 import {openingScreen} from './opening-screen.mjs';
 import {workTarget} from './work-target.mjs';
-import {derivedRecordBody,guardUnstampedSource} from './record-text-layer.mjs';
+import {derivedRecordBody,guardUnstampedSource,mergeRecordProgress} from './record-text-layer.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import { createCaptureMedia, createLiveCaptionBridge } from './capture-media.mjs';
 import { createCaptionTransport } from './live-caption-host.mjs';
@@ -136,7 +136,7 @@ let shareStudio;
 const inlineEditReceipts=new Map();
 const retainedCardDrafts=new Map();
 let webInlineEditor;
-const voiceRecords=createVoiceRecords({request,getIdentity:()=>state.user?{origin:location.origin,userId:state.user.id,generation:state.epoch}:null,capabilities:()=>state.config?.capabilities||{},loadAudio:async asset=>safeMediaURL('/api/v1/assets/'+encodeURIComponent(asset.id),state.user?.id),onRecord:record=>{const index=state.records.findIndex(item=>recordID(item)===record.id);if(index>=0&&version(state.records[index])<=record.version){state.records[index]=record;renderRecords();}},drafts:{forIdentity:bound=>commonWorkspace().voiceDrafts.forIdentity(bound),read:async key=>(await commonWorkspace()).voiceDrafts.read(key),save:async(key,value)=>(await commonWorkspace()).voiceDrafts.save(key,value),remove:async key=>(await commonWorkspace()).voiceDrafts.remove(key)}});
+const voiceRecords=createVoiceRecords({request,getIdentity:()=>state.user?{origin:location.origin,userId:state.user.id,generation:state.epoch}:null,capabilities:()=>state.config?.capabilities||{},loadAudio:async asset=>safeMediaURL('/api/v1/assets/'+encodeURIComponent(asset.id),state.user?.id),onRecord:record=>{const index=state.records.findIndex(item=>recordID(item)===record.id);if(index>=0&&version(state.records[index])<=record.version){state.records[index]=mergeRecordProgress(state.records[index],record);renderRecords();}},drafts:{forIdentity:bound=>commonWorkspace().voiceDrafts.forIdentity(bound),read:async key=>(await commonWorkspace()).voiceDrafts.read(key),save:async(key,value)=>(await commonWorkspace()).voiceDrafts.save(key,value),remove:async key=>(await commonWorkspace()).voiceDrafts.remove(key)}});
 let composingRecord=null,pendingRecordRender=false,fullCaptureLease=null;
 let onboardingGuide, connections, chatTools, assistantChat, chatAttachments, capabilitySession;
 let accountDeletionEpoch, signOutConfirmation;
@@ -1359,7 +1359,7 @@ async function loadRecords(cursor = null, { silent = false, append = false, relo
     const total = result.total ?? result.totalCount ?? incoming.length;
     if (append && nextCursor && (nextCursor === cursor || state.recordCursors?.has(nextCursor) || !incoming.length)) throw new APIError('The next page did not advance. Try loading more notes again.');
     const currentByID = new Map(state.records.map(record => [recordID(record), record]));
-    const fresh = incoming.map(record=>{const current=currentByID.get(recordID(record));if(current&&version(current)>version(record))return current;if(current&&version(current)===version(record)&&current.voice_processing&&(!record.voice_processing||String(record.voice_processing.updated_at)<String(current.voice_processing.updated_at)||record.voice_processing.id===current.voice_processing.id&&['failed','complete','needs_review'].includes(current.voice_processing.status)&&['queued','processing'].includes(record.voice_processing.status)))return {...record,voice_processing:current.voice_processing};return record;});
+    const fresh = incoming.map(record => mergeRecordProgress(currentByID.get(recordID(record)), record));
     // Poll the head without discarding pages already reached by the reader.
     // The fresh boundary removes disappeared head rows; only the older suffix
     // survives. If the head no longer overlaps, refill from its fresh cursor.

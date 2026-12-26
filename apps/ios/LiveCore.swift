@@ -1270,6 +1270,29 @@ actor WorkspaceDisk {
 }
 
 enum RecordMerge {
+  private static func stage(_ status: String) -> Int? {
+    switch status {
+    case "queued": return 0
+    case "processing": return 1
+    case "needs_review": return 2
+    case "complete", "failed", "cancelled": return 3
+    default: return nil
+    }
+  }
+
+  private static func keepJob(_ prior: VoiceProcessing, over incoming: VoiceProcessing?) -> Bool {
+    guard let incoming, incoming.recordID == prior.recordID else { return true }
+    if prior.id == incoming.id {
+      if let from = stage(prior.status), let to = stage(incoming.status), from != to { return from > to }
+    } else {
+      // Attempt numbers restart for each saved version.
+      if prior.expectedVersion != incoming.expectedVersion { return prior.expectedVersion > incoming.expectedVersion }
+      if prior.attempt != incoming.attempt { return prior.attempt > incoming.attempt }
+    }
+    return (RecordTimestamp.date(prior.updatedAt) ?? .distantPast) >
+      (RecordTimestamp.date(incoming.updatedAt) ?? .distantPast)
+  }
+
   static func apply(existing: [ServiceRecord], incoming: [ServiceRecord]) -> [ServiceRecord] {
     guard !incoming.isEmpty else { return existing }
     var map = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
@@ -1285,16 +1308,7 @@ enum RecordMerge {
           if after > before { map[record.id] = record; changed = true }
           continue
         }
-        guard let prior = current.voiceProcessing else {
-          if current != record { map[record.id] = record; changed = true }
-          continue
-        }
-        let before = RecordTimestamp.date(prior.updatedAt) ?? .distantPast
-        let after = record.voiceProcessing.flatMap { RecordTimestamp.date($0.updatedAt) } ?? .distantPast
-        let regressesSameJob = record.voiceProcessing.map {
-          $0.id == prior.id && before == after && ((!prior.isActive && $0.isActive) || (prior.status == "processing" && $0.status == "queued"))
-        } ?? false
-        if record.voiceProcessing == nil || before > after || regressesSameJob {
+        if let prior = current.voiceProcessing, prior.recordID == record.id, keepJob(prior, over: record.voiceProcessing) {
           record.voiceProcessing = prior
         }
       }

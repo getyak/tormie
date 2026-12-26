@@ -294,6 +294,37 @@ test('use latest after a restore conflict keeps the newest source when an older 
  assert.equal(await page.evaluate(() => references.at(-1).version), 4);
 });
 
+test('T-11 the open inspector survives a network gap and a delayed failure without resubmitting audio', async t => {
+ const { page } = await fixture(t);
+ await page.clock.install();
+ await page.evaluate(async () => {
+  window.recordCapabilities = { voice_jobs: true };
+  const stamp = '2026-12-25T06:12:00Z';
+  const active = { id: 'job-b', record_id: id, expected_version: 3, status: 'processing', attempt: 2, updated_at: stamp };
+  const current = versions.at(-1);
+  current.voice_processing = active;
+  window.checks = [];
+  const base = request;
+  request = async (path, options = {}) => {
+   if (!path.endsWith('/transcription')) return base(path, options);
+   checks.push(options.method || 'GET');
+   if (checks.length === 1) throw new TypeError('Synthetic offline');
+   if (checks.length === 2) return { record: { ...current, voice_processing: { ...active, id: 'job-a', attempt: 1, status: 'failed' } } };
+   return { record: { ...current, version: 4, text: 'Synthetic clean words', voice_processing: { ...active, status: 'complete' } } };
+  };
+  records.dispose(); makeRecords(); await records.open({ record: { id } });
+ });
+ for (const [index, delay] of [2100, 4100, 2100].entries()) {
+  await page.clock.fastForward(delay);
+  assert.deepEqual(await page.evaluate(() => checks), Array(index + 1).fill('GET'));
+  assert.equal(await page.evaluate(() => changed), index < 2 ? 0 : 1);
+ }
+ assert.equal(await page.locator('[data-record-text]').textContent(), 'Synthetic clean words');
+ assert.equal(await page.locator('[data-status]').first().textContent(), '');
+ await page.clock.fastForward(60000);
+ assert.equal(await page.evaluate(() => checks.length), 3);
+});
+
 test('an audio polling jump by more than a page leaves intervening versions reachable', async t => {
  const { page } = await fixture(t);
  await page.clock.install();

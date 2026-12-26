@@ -188,6 +188,37 @@ import Foundation
     var tied = record; tied.voiceProcessing?.updatedAt = terminal.voiceProcessing!.updatedAt
     check(RecordMerge.apply(existing: [terminal], incoming: [tied]).first?.voiceProcessing?.status == "complete",
       "A same-millisecond receipt from the same job cannot regress terminal shared processing")
+    do {
+      var failed = terminal
+      failed.voiceProcessing?.status = "failed"
+      var retry = record
+      retry.voiceProcessing?.id = "job-2"
+      retry.voiceProcessing?.attempt = 2
+      for pair in [(failed, retry), (retry, failed)] {
+        check(RecordMerge.apply(existing: [pair.0], incoming: [pair.1]).first == retry,
+          "T-11 a new attempt outranks the earlier failure in both arrival orders")
+      }
+      var stale = record
+      stale.voiceProcessing?.updatedAt = "2026-11-11T00:00:10Z"
+      check(RecordMerge.apply(existing: [terminal], incoming: [stale]).first == terminal,
+        "T-11 a delayed active response cannot reopen the same completed job")
+      var next = retry
+      next.voiceProcessing?.expectedVersion = 2
+      next.voiceProcessing?.attempt = 1
+      next.voiceProcessing?.id = "job-3"
+      next.version = 2
+      retry.version = 2
+      check(RecordMerge.apply(existing: [next], incoming: [retry]).first == next,
+        "T-11 retry numbering restarts on a newer version")
+      retry.updatedAt = "2026-11-11T00:00:04Z"
+      var restored = retry
+      restored.voiceProcessing = nil
+      restored.updatedAt = "2026-11-11T00:00:05Z"
+      for pair in [(restored, retry), (retry, restored)] {
+        check(RecordMerge.apply(existing: [pair.0], incoming: [pair.1]).first == restored,
+          "T-11 restoring the same version clears all earlier jobs")
+      }
+    }
     let input = root.appendingPathComponent("synthetic.wav")
     try Data("SYNTHETIC transport bytes; waveform test does not decode audio".utf8).write(to: input)
     let id = UUID()
@@ -455,6 +486,24 @@ import Foundation
     let reconnectDisk = WorkspaceDisk(cache: WorkspaceCache(root: reconnectRoot))
     let onlineVoice = makeStore(cacheRoot: reconnectRoot)
     onlineVoice.config = try await onlineVoice.client!.config()
+    do {
+      var caption = record
+      caption.meta?.transcript = nil
+      caption.voiceProcessing?.status = "failed"
+      caption.voiceProcessing?.error = VoiceServiceError(code: "voice_no_speech", message: "Synthetic silence", retryable: false)
+      check(onlineVoice.voiceTextState(for: caption) == .failed, "T-06 an unresolved failure remains visible")
+      caption.version += 1
+      check(onlineVoice.voiceTextState(for: caption) == .idle &&
+        VoiceCardStatus(caption, state: onlineVoice.voiceTextState(for: caption)) == .none,
+        "T-06 saving a caption resolves the card without retrying recognition")
+      check(onlineVoice.voiceCardAccess(for: caption) == .available,
+        "T-06 the one unchanged original remains available for a later explicit request")
+      caption.voiceProcessing?.assetID = UUID().uuidString
+      check(onlineVoice.voiceCardAccess(for: caption) == .choose,
+        "T-06 never silently redirect a previous failed job to another original")
+      caption.voiceProcessing?.status = "needs_review"
+      check(onlineVoice.voiceTextState(for: caption) == .needsReview, "T-06 late words still need review after editing")
+    }
     check(onlineVoice.transcribeNewVoice, "A fresh device defaults to transcribing new recordings")
     for _ in 0..<200 {
       if try await reconnectDisk.load(identity: owner)?.lastVerifiedVoiceTranscriptionAvailability == true { break }

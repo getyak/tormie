@@ -8,7 +8,7 @@ import { ClientDraftStore } from './client-drafts.mjs';
 import { clearLibraryBrowseCache, hasLibraryBrowseCache } from './library-browse-cache.mjs';
 // Packaged builds put the shared desktop assets inside prototype/web.
 const desktopRoot = existsSync(new URL('./web/desktop-assets.json', import.meta.url)) ? './web/' : '../web/';
-const { derivedRecordBody, observedSource } = await import(new URL(desktopRoot + 'record-text-layer.mjs', import.meta.url));
+const { derivedRecordBody, observedSource, mergeRecordProgress } = await import(new URL(desktopRoot + 'record-text-layer.mjs', import.meta.url));
 
 const normalizedEmail = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const equalIdentity = (a, b) => a?.id === b?.id && normalizedEmail(a?.email) && normalizedEmail(a?.email) === normalizedEmail(b?.email);
@@ -63,7 +63,7 @@ function observeRecordSeq(store,id,seq){
 export function mergeRemoteRecord(store, remote, seq = null, {authoritative=false}={}) {
   if (!remote || !validUUID(remote.id)) return;
   if (store.data.owner?.id && remote.user_id !== store.data.owner.id) throw failure('A record could not be verified for this workspace.', 502);
-  const incoming = normalizeRecord(remote);
+  let incoming = normalizeRecord(remote);
   const barrier=store.data.cardState?.mutationSeq?.[remote.id];
   if(!authoritative&&seq!==null&&Number.isSafeInteger(barrier)&&seq<=barrier)return;
   const marker=store.data.cardState?.deleted?.[remote.id];
@@ -74,7 +74,11 @@ export function mergeRemoteRecord(store, remote, seq = null, {authoritative=fals
   const current = store.data.records[index];
   if (current?.cloudSeq && seq !== null && current.cloudSeq >= seq) return;
   if (current && current.version > incoming.version) { if (seq !== null) current.cloudSeq = seq; return; }
-  if(current?.version===incoming.version&&current.voice_processing&&(!incoming.voice_processing||String(incoming.voice_processing.updated_at)<String(current.voice_processing.updated_at)||incoming.voice_processing.id===current.voice_processing.id&&['failed','complete','needs_review'].includes(current.voice_processing.status)&&['queued','processing'].includes(incoming.voice_processing.status)))incoming.voice_processing=structuredClone(current.voice_processing);
+  incoming = mergeRecordProgress(current, incoming);
+  if (incoming === current) {
+    if (seq !== null) current.cloudSeq = seq;
+    return;
+  }
   if(current?.localDemo===true)incoming.localDemo=true;else delete incoming.localDemo;
   if (current?.pendingEdit) incoming.pendingEdit = current.pendingEdit;
   const rejected = store.data.outbox?.find(item => item.recordId === remote.id && item.kind === 'create' && item.status === 'conflict');

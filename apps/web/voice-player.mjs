@@ -1,4 +1,4 @@
-import {derivedRecordBody,spokenParagraphs,observedSource,guardUnstampedSource} from './record-text-layer.mjs';
+import {derivedRecordBody,spokenParagraphs,observedSource,guardUnstampedSource,mergeRecordProgress,visibleVoiceJob} from './record-text-layer.mjs';
 import {activeTranslator} from './interface-language.mjs';
 const langText=(key,args={})=>activeTranslator()(key,args);
 // Shared Web/WebKit voice controls. Rendering never decodes or downloads originals.
@@ -179,6 +179,12 @@ export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),lo
  const outside=event=>{for(const entry of entries.values())if(entry.options?.open&&!entry.options.contains(event.target))entry.options.open=false;};document.addEventListener('pointerdown',outside);
  const cachedRequest=async(path,options)=>{const key=identity+path;if(waveCache.has(key))return waveCache.get(key);const response=await request(path,options);if(response.waveform?.status==='complete'){if(waveCache.size>=128)waveCache.delete(waveCache.keys().next().value);waveCache.set(key,response);}return response;};
  const current=bound=>!disposed&&bound===owner(getIdentity());
+ function receive(entry, records, incoming) {
+  const index=records.findIndex(item=>item.id===incoming.id);
+  entry.record=mergeRecordProgress(entry.record,mergeRecordProgress(records[index],incoming));
+  if(index>=0)records[index]=entry.record;
+  onRecord(entry.record);
+ }
  async function openTranscriptEditor(entry,actions,options,root,records,bound){
   if(!current(bound)||actions.querySelector('form'))return;
   options.open=false;
@@ -207,8 +213,7 @@ export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),lo
     const result=await request('/records/'+encodeURIComponent(saved.id),{method:'PATCH',body:{expected_version:sent.expected_version,transcript_text:sent.text},idempotencyKey:sent.key});if(!current(bound))return;
     if(result.record?.id!==saved.id||result.record.version!==sent.expected_version+1||result.record.text!==sent.baseline_text||result.record.meta?.transcript?.text!==sent.text)throw new Error(langText('desktop.transcriptCorrectionUnconfirmed'));
     await storage?.remove(storageKey,{expectedKey:sent.key});if(!current(bound))return;
-    const index=records.findIndex(item=>item.id===saved.id);if(index>=0&&records[index].version<=result.record.version)records[index]=result.record;
-    entry.record=result.record;form.remove();onRecord(result.record);sync(root,records);
+    form.remove();receive(entry,records,result.record);sync(root,records);
    }catch(error){
     if(current(bound)){
      if(error.status===409){draft.conflict=true;latest=null;comparison.hidden=true;await persistDraft().catch(()=>{});message.textContent=langText('desktop.savedVersionChanged');}
@@ -226,7 +231,7 @@ export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),lo
     for(const [label,text] of [[langText('desktop.latestTranscript',{n:latest.version}),latest.meta?.transcript?.text||langText('desktop.noAttachedTranscript')],[langText('desktop.latestCaption'),latest.text||'']]){const heading=document.createElement('h4'),body=document.createElement('pre');heading.textContent=label;body.textContent=text;comparison.append(heading,body);}
     const apply=document.createElement('button');apply.type='button';apply.textContent=langText('desktop.saveDraftNewVersion');apply.disabled=typeof latest.meta?.transcript?.text!=='string';
     apply.onclick=()=>{if(saving||!latest||!current(bound))return;draft.expected_version=latest.version;draft.baseline_text=latest.text;draft.key=crypto.randomUUID();draft.conflict=false;comparison.hidden=true;controls();void save();};comparison.append(apply);
-    if(entry.record.version<=latest.version)entry.record=latest;onRecord(latest);message.textContent=langText('desktop.draftUnchangedReview');
+    receive(entry,records,latest);message.textContent=langText('desktop.draftUnchangedReview');
    }catch{if(current(bound))message.textContent=langText('desktop.latestLoadFailed');}
    finally{if(current(bound)){saving=false;controls();}}
   };
@@ -250,7 +255,7 @@ export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),lo
      isCurrent:()=>current(bound)});
     entries.set(key,entry);
    }
-   if(entry.record?.version>record.version)record=entry.record;
+   record=mergeRecordProgress(entry.record,record);
    entry.record=record;entry.asset=asset;entry.localAudio=asset.localAudio;entry.player.setAsset(asset);
    if(slot.firstChild!==entry.player.element)slot.replaceChildren(entry.player.element);
    if(asset.localAudio){entry.player.update();continue;}
@@ -260,7 +265,7 @@ export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),lo
    const optionActions=options.querySelector('.voice-options-actions');
    let actions=entry.player.element.querySelector('.voice-processing');if(!actions){actions=document.createElement('div');actions.className='voice-processing';actions.innerHTML='<span role="status"></span><button type="button"></button><pre hidden></pre>';entry.player.element.append(actions);}
    let sourceLabel=entry.player.element.querySelector('.voice-source-label');if(!sourceLabel){sourceLabel=document.createElement('span');sourceLabel.className='voice-source-label voice-layer';entry.player.element.prepend(sourceLabel);}sourceLabel.hidden=audioAssets(record).length<2;sourceLabel.textContent=asset.filename||langText('ios.originalRecording');entry.player.element.setAttribute('role','group');entry.player.element.setAttribute('aria-label',langText('desktop.originalRecordingNamed',{name:asset.filename||'audio'}));
-   const job=record.voice_processing,label=actions.querySelector('span'),action=entry.action||actions.querySelector('button'),review=entry.review||actions.querySelector('pre');entry.action=action;entry.review=review;
+   const job=visibleVoiceJob(record),label=actions.querySelector('span'),action=entry.action||actions.querySelector('button'),review=entry.review||actions.querySelector('pre');entry.action=action;entry.review=review;
    const jobSelected=!job?false:job.asset_ids?job.asset_ids.includes(asset.id):job.asset_id?job.asset_id===asset.id:audioAssets(record).length===1;
    const hasTranscript=!!record.meta?.transcripts?.[asset.id]||record.meta?.transcript?.original_asset_id===asset.id||audioAssets(record).length===1&&(!!record.meta?.transcript||derivedRecordBody(record));
    const reviewing=jobSelected&&job?.status==='needs_review'&&job.asset_ids?.length===1;
@@ -291,7 +296,7 @@ export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),lo
     if(!intent){intent={expected_version:saved.version,...observedSource(saved),asset_id:asset.id,key:crypto.randomUUID()};await storage?.save(storageKey,intent);}entry.key=intent.key;
     const result=await request('/records/'+encodeURIComponent(saved.id)+(values.voice_jobs===true?'/transcription':'/transcript'),{method:'POST',...guardUnstampedSource(intent),body:{expected_version:intent.expected_version,...observedSource({updated_at:intent.expected_updated_at}),asset_id:intent.asset_id},idempotencyKey:intent.key});if(!current(bound))return;
     if(result.record?.id!==saved.id||result.record.version<intent.expected_version||values.voice_jobs===true&&!result.job?.id)throw new Error(langText('desktop.transcriptionUnconfirmed'));
-    await storage?.remove(storageKey);if(!current(bound))return;entry.key=null;entry.record=result.record;const index=records.findIndex(item=>item.id===saved.id);if(index>=0&&records[index].version<=result.record.version)records[index]=result.record;onRecord(result.record);
+    await storage?.remove(storageKey);if(!current(bound))return;entry.key=null;receive(entry,records,result.record);
    }catch(error){if(current(bound)){entry.error=error.status===409?langText('desktop.transcriptionConflict'):langText('desktop.transcriptionDidNotFinish');if(error.status===409)await storage?.remove(storageKey);onError(error);}}finally{if(current(bound)){entry.busy=false;sync(root,records);}}};
    let editAction=optionActions.querySelector('[data-edit-transcript]');
    const attached=asset.id===audioAssets(record)[0]?.id&&values.voice_jobs===true&&!derivedRecordBody(record)&&typeof record.meta?.transcript?.text==='string';
