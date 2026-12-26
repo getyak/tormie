@@ -108,6 +108,9 @@ test('A-07 system shares and quick-editor file receipts are save-only even on ol
 
 test('M-05 a caption after recognition preserves the original transcript even when both read the same', async t => {
   const { store, user, send } = await fixture(t);
+  const { capabilities } = await (await send('/config')).json();
+  assert.equal(capabilities.voice_caption_edits, true);
+  assert.ok(Object.keys(capabilities).slice(0,64).includes('voice_sentence_timing'));
   const audio = store.createAsset(user.id, { filename:'synthetic.wav', mimeType:'audio/wav', bytes:Buffer.from('Synthetic audio') });
   const words = 'Synthetic recognized words';
   const transcript = { provider:'doubao', original_asset_id:audio.id, derived:true, text:words, edited:false };
