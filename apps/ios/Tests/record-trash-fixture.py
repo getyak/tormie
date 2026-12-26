@@ -149,6 +149,7 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(200, {'ok': True})
         elif '/records/' in path:
             record_id = path.rsplit('/', 1)[-1]
+            if record_id == 'synthetic-deferred-proxy': return self.answer(404, {})
             if record_id.startswith('synthetic-deferred-') and record_id not in records:
                 item = dict(id=record_id, text='Synthetic original', kind='text', captured_at='2026-11-11T00:00:00Z',
                             version=1, updated_at='2026-11-11T00:01:00Z')

@@ -430,12 +430,19 @@ import Foundation
         "T-10 same-page retirement persists before the cursor advances")
       let fresh = try await raceStore("voice-fresh")
       fresh.state?.records = peer.records
+      guard let restored = peer.records.first, let postRestore = DeferredRecordDeletion(restored) else {
+        throw WorkspaceError.invalidResponse
+      }
+      fresh.networkPathChanged(available: false, epoch: fresh.writingSessionID)
+      fresh.state?.deferredDeletions = [postRestore]
       let choice = QueuedVoiceTranscription(id: UUID(), recordID: job.recordID, expectedVersion: 1,
         blocked: true, expectedUpdatedAt: restoredStamp)
       fresh.state?.pendingTranscriptions = [choice]
       let feedback = QueuedRecordFeedback(id: UUID(), recordID: job.recordID, version: 1, expectedUpdatedAt: restoredStamp)
       fresh.state?.recordFeedbackQueue = [job.recordID: feedback]
       await fresh.synchronize()
+      check(fresh.deferredDeletions == [postRestore],
+        "D-03 an old sync page never retires a deletion authorized on the already restored version")
       check(fresh.state?.pendingTranscriptions == [choice] && fresh.state?.recordFeedbackQueue?[job.recordID] == feedback,
         "T-10 keep an explicit choice already made after Undo")
       let split = try await raceStore("voice-split")
@@ -500,6 +507,17 @@ import Foundation
           "D-08 a protected draft and its original remain independent")
         return
       }
+      if path == "close" {
+        for field in [RecordEditDraft.Field.body, .transcript] {
+          let slot = RecordEditDraft.Slot(owner: owner, recordID: name, field: field)
+          let old = UUID(), editor = UUID(), epoch = phone.writingSessionID
+          _ = try await phone.openEditorDraft(in: slot, editor: old, sessionID: epoch)
+          _ = try await phone.openEditorDraft(in: slot, editor: editor, sessionID: epoch)
+          phone.closeEditorSession(in: slot, editor: old, sessionID: epoch)
+          check(!(await phone.deleteRecord(note, owner: owner)), "D-08 a prior sheet cannot retire a later editor")
+          phone.closeEditorSession(in: slot, editor: editor, sessionID: epoch)
+        }
+      }
       check(await phone.deleteRecord(note, owner: owner), "D-03 persist a deletion request offline (\(path))")
       check(phone.records == [note] && phone.recordTrashNotice == nil && phone.trashRecords.isEmpty && !didSend(),
         "D-03 retain the note until the service confirms deletion")
@@ -511,7 +529,26 @@ import Foundation
       next.state = try cache.load(identity: owner)
       next.config = try await next.client!.config()
       check(next.deferredDeletions == [intent] && next.records == [note], "D-03 reopening keeps the same request and note")
-      if path == "undo" {
+      if path == "proxy" {
+        await next.reconcileDeferredDeletions()
+        await next.reconcileDeferredDeletions()
+        check(next.deferredDeletions == [intent] && next.records == [note] && !didSend(),
+          "D-03 an intermediary's empty 404 cannot remove the original, request or access")
+      } else if path == "disk" {
+        let base = cache.root.appendingPathComponent(owner.storageKey + ".json")
+        let backup = cache.root.appendingPathComponent("before-submit")
+        try FileManager.default.moveItem(at: base, to: backup)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: false)
+        await next.reconcileDeferredDeletions()
+        await next.reconcileDeferredDeletions()
+        check(next.deferredDeletions == [intent] && next.records == [note] && !didSend(),
+          "D-03 retry cannot dispatch an uncommitted submission marker")
+        try FileManager.default.removeItem(at: base)
+        try FileManager.default.moveItem(at: backup, to: base)
+        check(try cache.load(identity: owner)?.deferredDeletions == [intent],
+          "D-03 the persisted queue remains cancellable")
+        check(await next.keepDeferredRecord(intent, owner: owner), "D-04 keep the original after a failed submission")
+      } else if path == "undo" || path == "close" {
         next.networkPathChanged(available: false, epoch: next.writingSessionID)
         check(await next.keepDeferredRecord(intent, owner: owner), "D-04 undo the unsent operation")
         next.networkPathChanged(available: true, epoch: next.writingSessionID)
@@ -563,7 +600,7 @@ import Foundation
       }
       next.pause()
     }
-    for scenario in ["draft", "undo", "slow", "changed", "restored", "edit", "late", "lost", "go"] {
+    for scenario in ["draft", "close", "undo", "slow", "proxy", "disk", "changed", "restored", "edit", "late", "lost", "go"] {
       try await checkDeferred(scenario)
     }
     print("\(checks) native Trash checks, 0 failures")

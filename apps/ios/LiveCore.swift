@@ -1467,6 +1467,7 @@ enum UncommittedWorkspaceDecision: Sendable {
   case voiceHold(id: UUID, held: Bool?, blocked: Bool?)
   case queuedDeletion(UUID)
   case cancelledDeletion(DeferredRecordDeletion)
+  case submittedDeletion(UUID)
 
   func restorePrevious(in value: inout CachedWorkspace) {
     switch self {
@@ -1476,6 +1477,10 @@ enum UncommittedWorkspaceDecision: Sendable {
       value.pending.items[index].syncBlocked = blocked
     case let .queuedDeletion(id):
       value.deferredDeletions?.removeAll { $0.id == id }
+    case let .submittedDeletion(id):
+      if let index = value.deferredDeletions?.firstIndex(where: { $0.id == id && $0.phase == .submitted }) {
+        value.deferredDeletions?[index].phase = .waiting
+      }
     case let .cancelledDeletion(item):
       if value.deferredDeletions?.contains(where: { $0.recordID == item.recordID }) != true {
         value.deferredDeletions = (value.deferredDeletions ?? []) + [item]

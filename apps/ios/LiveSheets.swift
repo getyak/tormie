@@ -854,7 +854,10 @@ struct LiveRecordDetail: View {
     guard !saving, !editingTranscript, let slot = correctionSlot,
       let session = detailSession, session == store.writingSessionID, detailOwner == store.identity else { return }
     saving = true; correctionError = nil
-    defer { saving = false }
+    defer {
+      if !editingTranscript { store.closeEditorSession(in: slot, editor: correctionEditor, sessionID: session) }
+      saving = false
+    }
     do {
       let draft = try await store.openEditorDraft(in: slot, editor: correctionEditor, sessionID: session)
       guard session == store.writingSessionID, !Task.isCancelled else { return }
@@ -909,6 +912,7 @@ struct LiveRecordDetail: View {
         guard await clearing?.value == true else { correctionError = language.text(.iosEditCheckpointFailed); return }
       }
       guard session == store.writingSessionID else { return }
+      store.closeEditorSession(in: slot, editor: correctionEditor, sessionID: session)
       editingTranscript = false; transcriptBasis = nil; correctionError = nil
       if close || correctOnOpen { dismiss() }
     }
@@ -1168,7 +1172,12 @@ struct LiveRecordDetail: View {
           if correctOnOpen { await openCorrection() }
         }
         .onAppear { isReadingDetail = true }
-        .onDisappear { isReadingDetail = false }
+        .onDisappear {
+          isReadingDetail = false
+          if let slot = correctionSlot, let session = detailSession {
+            store.closeEditorSession(in: slot, editor: correctionEditor, sessionID: session)
+          }
+        }
         .onChange(of: scenePhase == .active && !store.networkPathOffline) { _, ready in
           guard ready, isReadingDetail, !editingTranscript, editingBasis == nil,
             record.version > 0, store.selectedRecord?.id == record.id,
@@ -1976,7 +1985,10 @@ struct LiveRecordEditor: View {
     guard let clearing = store.checkpointEditorDraft(nil, in: slot, editor: editorID, sessionID: editorSession,
       retiring: addedMedia, immediate: true) else { dismiss(); return }
     Task {
-      if await clearing.value || !isCurrent { dismiss() }
+      if await clearing.value || !isCurrent {
+        store.closeEditorSession(in: slot, editor: editorID, sessionID: editorSession)
+        dismiss()
+      }
       else { closing = false; checkpointFailed = true }
     }
   }
@@ -2462,6 +2474,11 @@ struct LiveRecordEditor: View {
           dismiss()
         }
         .interactiveDismissDisabled(changed || closing || saving || importing)
+        .onDisappear {
+          if let slot, !comparing, !choosePhoto, !chooseFile, !importing, !saving {
+            store.closeEditorSession(in: slot, editor: editorID, sessionID: editorSession)
+          }
+        }
         .task {
           await restoreEditor()
           guard ready, isCurrent, !comparing, !closing, !Task.isCancelled else { return }
