@@ -665,7 +665,12 @@ private struct SavedVoiceTextKey: Hashable {
     let task: Task<Bool, Never>
   }
   @ObservationIgnored private var editorWrites: [String: EditorWrite] = [:]
-  @ObservationIgnored private var openEditors: [String: UUID] = [:]
+  private struct ActiveEditor {
+    let id: UUID
+    var checkpointID: UUID
+    var operation: UUID?
+  }
+  @ObservationIgnored private var openEditors: [String: ActiveEditor] = [:]
   var messageDraft = "" {
     didSet {
       if feedbackReplyID != nil && selectedFeedbackReplyID == nil { feedbackReplyID = nil }
@@ -5802,13 +5807,13 @@ private struct SavedVoiceTextKey: Hashable {
   private func persistEditorAcceptance(_ id: String, field: RecordEditDraft.Field, requestID: UUID) async throws {
     guard let owner = identity else { throw CancellationError() }
     let key = RecordEditDraft.Slot(owner: owner, recordID: id, field: field).key
-    guard openEditors[key] != nil else { try await persist(); return }
+    guard let editor = openEditors[key], editor.operation == requestID else { try await persist(); return }
     let stamp = generation, previous = state?.acceptedEditorDrafts?[key]
     if state?.acceptedEditorDrafts == nil { state?.acceptedEditorDrafts = [:] }
-    state?.acceptedEditorDrafts?[key] = requestID
+    state?.acceptedEditorDrafts?[key] = editor.checkpointID
     do { try await persist() }
     catch {
-      if generation == stamp, state?.acceptedEditorDrafts?[key] == requestID {
+      if generation == stamp, state?.acceptedEditorDrafts?[key] == editor.checkpointID {
         state?.acceptedEditorDrafts?[key] = previous
       }
       throw error
@@ -5833,7 +5838,7 @@ private struct SavedVoiceTextKey: Hashable {
         try Task.checkCancellation()
         try await cache.writeEditorDraft(draft, in: slot)
         if let self, self.generation == stamp, self.editorWrites[key]?.ticket == ticket,
-          let accepted, self.state?.acceptedEditorDrafts?[key] == accepted, draft?.operation != accepted {
+          let accepted, self.state?.acceptedEditorDrafts?[key] == accepted, draft?.localID != accepted {
           self.state?.acceptedEditorDrafts?[key] = nil
         }
         if !media.isEmpty {
@@ -5862,26 +5867,32 @@ private struct SavedVoiceTextKey: Hashable {
   func openEditorDraft(in slot: RecordEditDraft.Slot, editor: UUID, sessionID: UUID) async throws -> RecordEditDraft? {
     guard generation == sessionID, hasCurrentConversationOwner(slot.owner) else { throw CancellationError() }
     let key = slot.key
-    openEditors[key] = editor
+    openEditors[key] = ActiveEditor(id: editor, checkpointID: UUID())
     if let pending = editorWrites[key] { _ = await pending.task.value }
     let saved = try await cache.editorDraft(slot)
-    guard generation == sessionID, hasCurrentConversationOwner(slot.owner), openEditors[key] == editor
+    guard generation == sessionID, hasCurrentConversationOwner(slot.owner), openEditors[key]?.id == editor
     else { throw CancellationError() }
     // An acknowledged local save may have been interrupted immediately before
     // retiring the checkpoint. Never offer it again as an additional edit.
-    if let saved, state?.acceptedEditorDrafts?[key] == saved.operation || pending.contains(where: {
+    if let saved, state?.acceptedEditorDrafts?[key] == saved.localID || pending.contains(where: {
       $0.recordID == slot.recordID && $0.textRevisions?.contains(where: { $0.id == saved.operation }) == true
     }) {
       _ = enqueueEditorWrite(nil, slot: slot, retiring: [], immediate: true)
       return nil
+    }
+    if let saved {
+      openEditors[key] = ActiveEditor(id: editor, checkpointID: saved.localID, operation: saved.operation)
     }
     return saved
   }
   @discardableResult func checkpointEditorDraft(_ draft: RecordEditDraft?, in slot: RecordEditDraft.Slot,
     editor: UUID, sessionID: UUID, retiring: [ChatMediaDraft] = [], immediate: Bool = false) -> Task<Bool, Never>? {
     guard generation == sessionID, hasCurrentConversationOwner(slot.owner),
-      openEditors[slot.key] == editor, draft?.validates(slot) != false else { return nil }
-    return enqueueEditorWrite(draft, slot: slot, retiring: retiring, immediate: immediate)
+      let access = openEditors[slot.key], access.id == editor, draft?.validates(slot) != false else { return nil }
+    var scoped = draft
+    scoped?.checkpointID = access.checkpointID
+    openEditors[slot.key]?.operation = draft?.operation
+    return enqueueEditorWrite(scoped, slot: slot, retiring: retiring, immediate: immediate)
   }
   var writingSessionID: UUID { generation }
   private var currentWritingDraft: RecordWritingDraft? {

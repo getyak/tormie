@@ -121,14 +121,20 @@ extension WorkspaceDisk {
       let interrupted = RecordEditDraft.Slot(owner: identity, recordID: before.id, field: .body)
       let editor = UUID(), savedOperation = UUID()
       _ = try await expired.openEditorDraft(in: interrupted, editor: editor, sessionID: expired.writingSessionID)
-      let checkpoint = RecordEditDraft(slot: interrupted, base: before, text: "Synthetic owner edit", operation: savedOperation)
+      let checkpoint = RecordEditDraft(slot: interrupted, base: before, text: "Synthetic earlier text", operation: UUID())
       let writing = expired.checkpointEditorDraft(checkpoint, in: interrupted,
         editor: editor, sessionID: expired.writingSessionID, immediate: true)
       check(await writing?.value == true, "E-08 the draft file is durable before committing the edit")
+      let persisted = WorkspaceCache(root: diskRoot)
+      let older = try persisted.editorDraft(interrupted)
+      let lastKeys = RecordEditDraft(slot: interrupted, base: before, text: "Synthetic owner edit", operation: savedOperation)
+      expired.checkpointEditorDraft(lastKeys, in: interrupted, editor: editor, sessionID: expired.writingSessionID)
       check(await expired.edit(record: before, text: "Synthetic owner edit", requestID: savedOperation),
         "An offline owner edit is durable before reauthentication")
-      // Intentionally skip editor dismissal. The first open after saving
-      // will happen after reauthentication and successful delivery.
+      // Recreate the exact disk cut after accepting the edit, before the
+      // last keystrokes replace an older checkpoint from the same editor.
+      check(older?.localID != nil && older?.localID == expired.state?.acceptedEditorDrafts?[interrupted.key],
+        "E-08 accepting the edit retires all snapshots of this editor, even before its debounce ends")
       let input = root.appendingPathComponent("synthetic.m4a"), audioID = UUID()
       let original = Data("Synthetic owner audio, preserved before session expiry.".utf8)
       try original.write(to: input)
@@ -147,6 +153,7 @@ extension WorkspaceDisk {
           "Reauthentication preserves every original byte")
       }
       let restored = open(origin)
+      if let older { try persisted.writeEditorDraft(older, in: interrupted) }
       await restored.configure()
       check(restored.needsSessionRenewal && restored.session == nil && restored.pending.isEmpty,
         "A cold launch remembers the sign-in hint without exposing a queue")

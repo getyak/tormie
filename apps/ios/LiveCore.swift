@@ -286,6 +286,10 @@ struct RecordEditDraft: Codable, Sendable {
   var removedImages: Set<String> = []
   var additions: [ChatMediaDraft] = []
   let operation: UUID
+  // All debounced snapshots of one unsaved edit share a local identity.
+  // The service idempotency key still identifies the exact submitted body.
+  var checkpointID: UUID? = nil
+  var localID: UUID { checkpointID ?? operation }
 
   func validates(_ target: Slot) -> Bool {
     guard slot == target, base.id.utf8.elementsEqual(target.recordID.utf8),
