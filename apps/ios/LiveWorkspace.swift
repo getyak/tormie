@@ -574,6 +574,9 @@ private struct WorkspaceMenuSheet<Content: View>: View {
               .padding(.top, epoch == nil ? 28 : 0)
           }
         }
+        // The grid expands above the menu rows. Keep the first week at
+        // the top as the sheet resizes, then allow ordinary scrolling.
+        .defaultScrollAnchor(.top, for: .sizeChanges)
         .scrollBounceBehavior(.basedOnSize)
       }
       .navigationTitle(language.text(.iosMenu))
