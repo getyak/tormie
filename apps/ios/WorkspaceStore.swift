@@ -1140,7 +1140,9 @@ private struct SavedVoiceTextKey: Hashable {
   private(set) var storageRecoveryRequired = false
   @ObservationIgnored private var configuring = false
   @ObservationIgnored private var detailRequestID = UUID()
-  @ObservationIgnored private var latestRecordRead: [String: UUID] = [:]
+  // Only a verified result can supersede an older read. Starting another
+  // request, losing the connection or cancellation proves nothing.
+  @ObservationIgnored private var recordReads: [String: [UUID]] = [:]
   @ObservationIgnored private var syncTask: Task<Void, Never>?
   @ObservationIgnored private var pollingGeneration: UUID?
   // Pending rows observe these through deliveryStatus. A local commit must
@@ -5027,7 +5029,7 @@ private struct SavedVoiceTextKey: Hashable {
     return (try? WorkspaceIdentity(baseURL: url, userID: session.user.id)) == owner
   }
   private func resetRecordTrash() {
-    latestRecordRead.removeAll()
+    recordReads.removeAll()
     invalidateTrashLoad()
     trashRecords = []; nextTrashCursor = nil; hasLoadedRecordTrash = false
     recordTrashError = nil; recordTrashNotice = nil; recordTrashBusy = []
@@ -5041,7 +5043,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   private func beginRecordTrashMutation(_ id: String) {
-    latestRecordRead[id] = nil
+    recordReads[id] = nil
     recordTrashMutation = UUID()
     resetRecordPaging()
   }
@@ -5342,8 +5344,11 @@ private struct SavedVoiceTextKey: Hashable {
     let barrier = state?.recordTrashSyncBarriers?[id]
     let previous = currentSavedRecord(id, owner: owner)
     let request = UUID()
-    latestRecordRead[id] = request
-    defer { if latestRecordRead[id] == request { latestRecordRead[id] = nil } }
+    recordReads[id, default: []].append(request)
+    defer {
+      recordReads[id]?.removeAll { $0 == request }
+      if recordReads[id]?.isEmpty == true { recordReads[id] = nil }
+    }
     do {
       let result = try await client.record(id)
       guard !Task.isCancelled, epoch == connectionOwnerEpoch, hasCurrentConversationOwner(owner),
@@ -5351,15 +5356,18 @@ private struct SavedVoiceTextKey: Hashable {
         else { throw CancellationError() }
       guard result.record.id == id, result.record.version > 0
         else { throw WorkspaceError.invalidResponse }
+      guard let index = recordReads[id]?.firstIndex(of: request) else { throw CancellationError() }
+      recordReads[id]?.removeFirst(index)
       return result
     } catch let failure as ServiceRequestError where failure.recordReadUnavailable {
       // Removing a search result can cancel its SwiftUI task. Complete the
       // accepted cache mutation independently, still bound to the login.
       await Task { @MainActor in
-        guard self.latestRecordRead[id] == request, epoch == self.connectionOwnerEpoch,
+        let current = self.currentSavedRecord(id, owner: owner)
+        guard self.recordReads[id]?.contains(request) == true, epoch == self.connectionOwnerEpoch,
           self.hasCurrentConversationOwner(owner), !self.recordTrashTombstones.contains(id),
           self.state?.recordTrashSyncBarriers?[id] == barrier,
-          self.currentSavedRecord(id, owner: owner) == previous else { return }
+          current?.version == previous?.version, current?.updatedAt == previous?.updatedAt else { return }
         self.beginRecordTrashMutation(id)
         self.recordTrashTombstones.insert(id)
         do {
@@ -5384,6 +5392,8 @@ private struct SavedVoiceTextKey: Hashable {
       let result = try? await readRecordForDisplay(id, epoch: epoch),
       detailRequestID == requestID, selectedRecord?.id == id,
       epoch == connectionOwnerEpoch, !recordTrashTombstones.contains(id) else { return }
+    detailRequestID = UUID()
+    detailLoading = false
     inspectedRecord = result
     detailError = nil
   }
@@ -5405,6 +5415,8 @@ private struct SavedVoiceTextKey: Hashable {
       let result = try await readRecordForDisplay(record.id, epoch: epoch)
       guard generation == stamp, detailRequestID == requestID else { return }
       inspectedRecord = result
+    } catch is CancellationError {
+      return
     } catch {
       guard generation == stamp, detailRequestID == requestID else { return }
       detailError = friendly(error)
@@ -5451,16 +5463,17 @@ private struct SavedVoiceTextKey: Hashable {
       capture.asset == nil && capture.acknowledgedOriginal?.assets?.isEmpty != false &&
       changes.allSatisfy { $0.transcriptText == nil && $0.removedImageIDs == nil && $0.comparedRemainingAssets?.isEmpty != false }
     return NoteEditComparison(base: baseline, local: capture.localRecord.text, canCopyText: canCopy,
-      unavailable: capture.originalUnavailable == true,
+      unavailable: capture.originalUnavailable == true || recordTrashTombstones.contains(record.id),
       rejectedTagsText: changes[first].id == capture.rejectedTagsRevision ? changes[first].text : nil)
   }
-  // A 404 establishes unavailability at that moment. Only an explicit read
+  // An explicit denial establishes unavailability at that moment. Only a read
   // from the same account may reopen comparison after Trash or access changes.
   // The conflict stays blocked until a person confirms the new basis.
   func reloadMissingOriginal(_ local: ServiceRecord, sessionID: UUID) async throws -> ServiceRecord {
     guard generation == sessionID, let owner = identity, hasCurrentConversationOwner(owner),
       let client, let item = pending.first(where: { $0.recordID == local.id }),
-      item.originalUnavailable == true, item.syncBlocked == true, item.conflictedTextRevision != nil,
+      item.originalUnavailable == true || recordTrashTombstones.contains(local.id),
+      item.syncBlocked == true, item.conflictedTextRevision != nil,
       item.localRecord == local, !committingCaptures.contains(item.id) else { throw CancellationError() }
     let mutation = recordTrashMutation
     let barrier = state?.recordTrashSyncBarriers?[local.id]
@@ -6585,6 +6598,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard let identity = state?.identity, accepting() else { throw CancellationError() }
     let stamp = generation
     recordTrashTombstones.formUnion(deleting)
+    for id in deleting { recordReads[id] = nil }
     // A sync deletion can beat the detail GET. Invalidate the read before
     // suspending so a late response cannot reopen the captured snapshot.
     // Device-only drafts have their own owner-scoped recovery path.
@@ -6653,6 +6667,12 @@ private struct SavedVoiceTextKey: Hashable {
         workspace.records = prepared.records
         if !deleting.isEmpty {
           workspace.recordSearchHistory?.openedIDs.removeAll { deleting.contains($0) }
+          for index in workspace.pending.items.indices {
+            let item = workspace.pending.items[index]
+            if item.syncBlocked == true, item.conflictedTextRevision != nil, deleting.contains(item.recordID) {
+              workspace.pending.items[index].originalUnavailable = true
+            }
+          }
         }
         for id in deleting {
           // Keep only the staged-file locator through Trash. No URL resolves

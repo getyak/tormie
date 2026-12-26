@@ -854,7 +854,19 @@ extension WorkspaceDisk {
       let review = store.noteEditComparison(local)
       check(review?.base == baseWords && review?.local == phoneWords && review?.canCopyText == true,
         "C-01 retain both the base and exact phone draft for review")
-      if scenario == "same-version" {
+      if scenario == "late-denial" {
+        check(review?.unavailable == false, "Q-07 first receive an ordinary edit conflict")
+        _ = try await control("withdraw-record/" + original.id)
+        let result = try? await store.readRecordForDisplay(original.id, epoch: store.connectionOwnerEpoch)
+        check(result == nil && store.noteEditComparison(local)?.unavailable == true &&
+          store.pending.first?.originalUnavailable == true,
+          "Q-07 losing access only when the comparison opens still offers Check original")
+        _ = try await control("restore-record/" + original.id)
+        let resumed = try await store.reloadMissingOriginal(local, sessionID: store.writingSessionID)
+        check(resumed == latest && store.noteEditComparison(local)?.unavailable == false &&
+          store.pending.first?.syncBlocked == true && store.pending.first?.localRecord.text == phoneWords,
+          "Q-07 explicit read recovers without an upsert and still waits for the user's choice")
+      } else if scenario == "same-version" {
         store.syncing = true
         check(await store.rebasePendingText(local, after: latest, text: phoneWords, sessionID: store.writingSessionID),
           "C-06 the comparison can be accepted while offline")
@@ -934,7 +946,9 @@ extension WorkspaceDisk {
       }
       store.pause()
     }
-    for scenario in ["compare", "equal", "copy", "withdraw", "same-version"] { try await checkConflictAction(scenario) }
+    for scenario in ["compare", "equal", "copy", "withdraw", "same-version", "late-denial"] {
+      try await checkConflictAction(scenario)
+    }
 
     @MainActor func checkConflictReopen(_ reopen: Bool) async throws {
       let name = reopen ? "media-before-first-transcript" : "media-before-caption"

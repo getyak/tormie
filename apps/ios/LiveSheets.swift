@@ -1948,9 +1948,10 @@ struct LiveRecordEditor: View {
         comparing = true
       } catch {
         guard isCurrent else { return }
+        review = store.noteEditComparison(base)
         failure = language.text(.iosLatestLoadFailed)
         // Reviewing or copying local text never requires a new remote read.
-        comparing = snapshot != nil
+        comparing = review != nil
       }
     }
   }
@@ -2245,7 +2246,10 @@ struct LiveRecordEditor: View {
           focusComparisonHeading = true
         }
         .onChange(of: store.searchDeletedRecordIDs.contains(base.id)) { _, unavailable in
-          if unavailable { latest = nil; proposal = nil; originalCheckMessage = .iosOriginalStillMissing }
+          if unavailable {
+            latest = nil; proposal = nil; originalCheckMessage = .iosOriginalStillMissing
+            review = store.noteEditComparison(base)
+          }
         }
       }.navigationTitle(language.text(.iosCompareVersions)).navigationBarTitleDisplayMode(.inline)
         .toolbar {

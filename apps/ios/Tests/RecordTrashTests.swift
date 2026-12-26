@@ -197,6 +197,24 @@ import Foundation
         check(reader.selectedRecord == nil && reader.recordTrashNotice == nil,
           "A stale tap cannot reopen the snapshot or manufacture an Undo: " + suffix)
       }
+      for order in ["deny", "old", "allowed"] {
+        let reader = try await raceStore("access-ordered-" + order)
+        let previous = item("ordered-" + order)
+        reader.state?.records = [previous, second]
+        let firstRead = Task { await reader.open(previous) }
+        try await waitFor(previous.id + "-started")
+        await reader.refreshDisplayedRecord(previous.id, epoch: reader.writingSessionID)
+        try Data().write(to: markers.appendingPathComponent(previous.id + "-release"))
+        await firstRead.value
+        if order == "deny" {
+          check(reader.selectedRecord == nil && reader.records == [second] && reader.searchDeletedRecordIDs.contains(previous.id),
+            "Q-07 a later outage cannot mask the first explicit denial")
+        } else {
+          check(reader.selectedRecord == previous && reader.inspectedRecord?.record.version == 2 &&
+            reader.detailError == nil && !reader.detailLoading && !reader.searchDeletedRecordIDs.contains(previous.id),
+            "Q-07 a fresh success supersedes a late older response: " + order)
+        }
+      }
       let delayedReader = try await raceStore("access-race")
       let stale = item("delayed"), replacement = item("delayed", version: 2)
       delayedReader.state?.records = [stale]

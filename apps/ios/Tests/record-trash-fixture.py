@@ -154,6 +154,17 @@ class Handler(BaseHTTPRequestHandler):
             if record_id == 'synthetic-access-outage': return self.failure(503, 'unavailable')
             if record_id == 'synthetic-access-proxy': return self.answer(404, {})
             if record_id == 'synthetic-access-mismatch': return self.answer(200, {'record': records['synthetic-a']})
+            if record_id.startswith('synthetic-access-ordered-'):
+                started = root / (record_id + '-started')
+                if not started.exists():
+                    started.write_text('ready')
+                    deadline = time.monotonic() + 15
+                    while not (root / (record_id + '-release')).exists() and time.monotonic() < deadline: time.sleep(.01)
+                    if record_id.endswith('-old'):
+                        return self.answer(200, {'record': dict(records['synthetic-a'], id=record_id, version=1)})
+                    return self.failure(403, 'forbidden')
+                if record_id.endswith('-deny'): return self.failure(503, 'unavailable')
+                return self.answer(200, {'record': dict(records['synthetic-a'], id=record_id, version=2)})
             if record_id == 'synthetic-access-delayed':
                 (root / 'access-started').write_text('ready')
                 deadline = time.monotonic() + 15
