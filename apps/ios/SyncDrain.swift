@@ -86,14 +86,15 @@ enum DeliveryLane: Hashable {
   private var tasks: [DeliveryLane: Work] = [:]
   private var failed: Set<DeliveryLane> = []
   private(set) var stopped = false
-  private(set) var hadIssue = false
+  private var reported: Set<DeliveryLane> = []
+  private var reconnectHeads: [DeliveryLane: UUID] = [:]
+  var hadIssue: Bool { deferredUpload != nil || !reported.isEmpty }
   // At most one timed-out upload steps aside per pass. Its durable order
   // and upload key remain unchanged for the next automatic retry.
   private(set) var deferredUpload: UUID?
   func deferUpload(_ id: UUID) -> Bool {
     guard deferredUpload == nil, !stopped else { return false }
     deferredUpload = id
-    hadIssue = true
     return true
   }
   var awaitingReceipt: Set<UUID> = []
@@ -105,12 +106,23 @@ enum DeliveryLane: Hashable {
     !stopped && tasks[lane] == nil
   }
 
-  func fail(_ lane: DeliveryLane, reportIssue: Bool = false, stopAll: Bool = false) {
+  func fail(_ lane: DeliveryLane, reportIssue: Bool = false, stopAll: Bool = false, reconnectHead: UUID? = nil) {
     failed.insert(lane)
-    hadIssue = hadIssue || reportIssue
+    if reportIssue { reported.insert(lane) }
+    reconnectHeads[lane] = reconnectHead
     stopped = stopped || stopAll
   }
-  func retry(_ lane: DeliveryLane) { failed.remove(lane) }
+  func retry(_ lane: DeliveryLane) {
+    failed.remove(lane)
+    reported.remove(lane)
+    reconnectHeads[lane] = nil
+  }
+  func reconnect(_ lane: DeliveryLane, head: UUID?) {
+    // Other lanes may still own this pass. Only release the failed receipt
+    // that was waiting for connectivity, never a replacement or blocked item.
+    guard let head, canRetry(lane), reconnectHeads[lane] == head else { return }
+    retry(lane)
+  }
 
   func start(_ lanes: [DeliveryLane],
     drain: @escaping @MainActor (DeliveryLane, inout [Work]) async -> Void,

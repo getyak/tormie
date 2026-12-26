@@ -3444,7 +3444,10 @@ private struct SavedVoiceTextKey: Hashable {
     syncDeliveryIssue = friendly(error)
     // An endpoint's 5xx is not evidence that the account lost authority.
     let endpointFailure = (error as? ServiceRequestError).map { $0.status >= 500 } ?? false
-    deliveryPass?.fail(lane, reportIssue: true, stopAll: !endpointFailure && Self.isAccountWideDeliveryFailure(error))
+    let recoverable = Self.canResumeAfterReconnect(error)
+    deliveryPass?.fail(lane, reportIssue: true,
+      stopAll: !recoverable && !endpointFailure && Self.isAccountWideDeliveryFailure(error),
+      reconnectHead: recoverable ? recoveryHead(lane) : nil)
   }
 
   private func nextCapture(_ lane: DeliveryLane) -> QueuedCapture? {
@@ -5945,6 +5948,11 @@ private struct SavedVoiceTextKey: Hashable {
       !pendingVoiceFeedback.isEmpty || !pendingMessages.isEmpty else { return }
     // Don't wait behind a slow first page, session refresh, or sync cursor.
     // The pass already coalesces overlapping automatic and manual attempts.
+    if let pass = deliveryPass {
+      for lane in [DeliveryLane.text, .media, .voice] {
+        pass.reconnect(lane, head: recoveryHead(lane))
+      }
+    }
     _ = startDelivery()
   }
   func synchronize(waitForWrites: Bool = true) async {

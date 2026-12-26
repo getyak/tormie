@@ -12,6 +12,8 @@ release = threading.Event()
 ack_release = threading.Event()
 message_ack_release = threading.Event()
 network_transition_release = threading.Event()
+fast_note_connected = threading.Event()
+long_upload_release = threading.Event()
 offline_edit_release = threading.Event()
 offline_handoff_release = threading.Event()
 synced_offline = threading.Event()
@@ -143,6 +145,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {})
         if route == '/qa/release-transition':
             network_transition_release.set()
+            return self.reply(200, {})
+        if route == '/qa/reconnect-text':
+            fast_note_connected.set()
+            return self.reply(200, {})
+        if route == '/qa/release-long-upload':
+            long_upload_release.set()
             return self.reply(200, {})
         if route == '/qa/release-offline-edit':
             offline_edit_release.set()
@@ -318,7 +326,9 @@ class Handler(BaseHTTPRequestHandler):
             if 'outage' in self.headers.get('X-Filename', ''):
                 return self.reply(503, {'error': {'message': 'Synthetic service outage.'}})
             name = self.headers.get('X-Filename', '')
-            if name.startswith(('synthetic-timeout-', 'synthetic-reappeared-')):
+            if name == 'synthetic-interleaved-long.m4a':
+                long_upload_release.wait(30)
+            if name.startswith(('synthetic-timeout-', 'synthetic-reappeared-', 'synthetic-interleaved-')):
                 key = self.headers.get('Idempotency-Key', '').lower()
                 digest = hashlib.sha256(raw).hexdigest()
                 if not key or digest != self.headers.get('X-Content-SHA256'):
@@ -344,6 +354,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(503, {'error': {'message': 'Synthetic record delivery unavailable.'}})
         if value.get('text') == 'Synthetic held original':
             release.wait(10)
+        if value.get('text') == 'Synthetic short note between recordings' and not fast_note_connected.is_set():
+            return self.reply(503, {'error': {'message': 'Synthetic path interrupted before text delivery.'}})
         if value.get('text') == 'Synthetic old connection' and not network_transition_release.is_set():
             network_transition_release.wait(10)
             return self.reply(503, {'error': {'message': 'Synthetic old path returned after reconnect.'}})

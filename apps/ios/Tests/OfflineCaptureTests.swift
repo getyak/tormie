@@ -1209,6 +1209,58 @@ extension WorkspaceDisk {
       "N-07 relaunch reuses the exact key and bytes after the original was stored but the receipt was lost")
     timeoutRecovery.pause()
 
+    // Keep one HTTP upload open through both a failed text request and the
+    // network transition. Neither a new pass nor a poll may be required.
+    do {
+      let queue = makeStore("interleaved-notes")
+      let epoch = queue.connectionOwnerEpoch!
+      queue.syncing = true
+      let firstID = UUID(), lastID = UUID()
+      let words = "Synthetic short note between recordings"
+      for (id, name, count, date) in [(firstID, "long", 65_536, "2026-11-06T00:00:00Z"),
+          (lastID, "short", 512, "2026-11-06T00:02:00Z")] {
+        let url = root.appendingPathComponent("synthetic-interleaved-\(name).m4a")
+        try Data(repeating: 6, count: count).write(to: url)
+        check(await queue.queueMediaCapture(url, owner: owner, mime: "audio/mp4", id: id,
+          createdAt: date, timezone: "UTC", transcribe: false), "V-09 each recording commits independently")
+        if id == firstID {
+          queue.recordDraft = words
+          check(await queue.saveRecord(), "V-09 writing between recordings needs no network")
+        }
+      }
+      let original = queue.pending
+      let keys = original.compactMap { $0.localMedia?.id.uuidString.lowercased() }
+      let text = original.first { $0.text == words }!
+      await Task.yield()
+      queue.syncing = false
+      queue.networkPathChanged(available: false, epoch: epoch)
+      let draining = Task { await queue.flush() }
+      check(try await eventually {
+        let attempted = try await control("status")["upload_keys"] as! [String]
+        return queue.syncDeliveryIssue != nil && queue.canRetryCapture(text) &&
+          attempted.filter { keys.contains($0) } == Array(keys.prefix(1))
+      }, "V-09 the failed text lane settles while the first recording is still uploading")
+      _ = try await control("reconnect-text")
+      queue.networkPathChanged(available: true, epoch: UUID())
+      await queue.flush()
+      check(queue.records.isEmpty, "V-09 unrelated wake-ups cannot replay a failed note")
+      queue.networkPathChanged(available: true, epoch: epoch)
+      queue.networkPathChanged(available: true, epoch: epoch)
+      check(try await eventually { queue.records.first?.id == text.recordID && queue.pending.map(\.id) == [firstID, lastID] },
+        "V-09 reconnection delivers short text while both recordings remain pending")
+      _ = try await control("release-long-upload")
+      await draining.value
+      check(try await eventually { !queue.syncing && queue.pending.isEmpty }, "V-09 the audio queue finishes without a manual retry")
+      let receipts = try await control("status")
+      check((receipts["upload_keys"] as! [String]).filter { keys.contains($0) } == keys &&
+        (receipts["attempts"] as! [String]).filter { $0 == words }.count == 2,
+        "V-09 no duplicate uploads or retries after a repeated path event")
+      check(queue.records.count == 3 && queue.syncDeliveryIssue == nil && original.allSatisfy { item in
+        queue.records.contains { $0.id == item.recordID && $0.capturedAt == item.createdAt }
+      }, "V-09 each original retains its capture time and recovery clears the obsolete error")
+      queue.pause()
+    }
+
     do {
       let recovery = WorkspaceCache(root: root.appendingPathComponent("read-again"))
       let files = ChatMediaStore(root: root.appendingPathComponent("read-again-files"))
