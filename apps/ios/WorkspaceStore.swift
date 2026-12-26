@@ -4000,7 +4000,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard let client, let owner = state?.identity, hasCurrentConversationOwner(owner),
       !Task.isCancelled, !syncing || deliveryPass != nil else { return [] }
     let stamp = generation
-    if deliveryPass == nil { deliveryPass = DeliveryPass(); syncing = true }
+    if deliveryPass == nil { deliveryPass = DeliveryPass(captures: pending); syncing = true }
     if let requested {
       let started = startLanes([requested], client: client, owner: owner, generation: stamp)
       finishPassIfIdle()
@@ -4110,8 +4110,10 @@ private struct SavedVoiceTextKey: Hashable {
   }
 
   private func nextCapture(_ lane: DeliveryLane) -> QueuedCapture? {
-    pending.first { !$0.isHeldVoiceDraft && $0.syncBlocked != true && $0.id != deliveryPass?.deferredUpload && DeliveryLane.capture($0) == lane
-      && deliveryPass?.activeCaptures.contains($0.id) != true }
+    if let deliveryPass {
+      return deliveryPass.captureHead(lane, in: pending, foreground: !syncPaused)
+    }
+    return pending.first { !$0.isHeldVoiceDraft && $0.syncBlocked != true && DeliveryLane.capture($0) == lane }
   }
 
   private func flushCaptures(_ lane: DeliveryLane, client: ServiceClient, owner: WorkspaceIdentity,
@@ -4323,6 +4325,7 @@ private struct SavedVoiceTextKey: Hashable {
         }
         guard stamp == generation else { return }
         deliveryPass?.awaitingReceipt.remove(capture.id)
+        deliveryPass?.savedCapture(id, lane: lane, in: pending, committing: committingCaptures)
         lastCaptureAttempt[id] = nil
         lastCaptureFailure[id] = nil
         if recordingOnly {

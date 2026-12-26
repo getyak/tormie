@@ -21,6 +21,52 @@ private final class FeedInvalidation: @unchecked Sendable {
         print("FAIL \(name)")
       }
     }
+    do {
+      let date = "2026-12-26T19:00:00Z"
+      let history = (0..<100).map { QueuedCapture(text: "Synthetic history " + String($0), createdAt: date) }
+      let today = QueuedCapture(text: "Synthetic first note today", createdAt: date)
+      let second = QueuedCapture(text: "Synthetic second note today", createdAt: date)
+      func replay(_ arrivals: [QueuedCapture], committing: Set<UUID> = []) -> (DeliveryPass, [QueuedCapture]) {
+        let pass = DeliveryPass(captures: history)
+        var queue = history + arrivals
+        for _ in 0..<4 {
+          let first = queue.removeFirst()
+          pass.savedCapture(first.id, lane: .text, in: queue, committing: committing)
+        }
+        return (pass, queue)
+      }
+      let (recovery, pending) = replay([today, second])
+      check(recovery.captureHead(.text, in: pending, foreground: true)?.id == today.id,
+        "L-07 a fresh original gets a turn during a hundred-note replay")
+      check(recovery.captureHead(.text, in: pending, foreground: false)?.id == history[4].id,
+        "L-07 a foreground reservation cannot broaden a background window")
+      var order = pending.filter { $0.id != today.id }
+      recovery.savedCapture(today.id, lane: .text, in: order, committing: [])
+      for i in 4..<8 {
+        check(recovery.captureHead(.text, in: order, foreground: true)?.id == history[i].id,
+          "L-07 earlier originals still make progress in their original order")
+        let saved = order.removeFirst()
+        recovery.savedCapture(saved.id, lane: .text, in: order, committing: [])
+      }
+      check(recovery.captureHead(.text, in: order, foreground: true)?.id == second.id,
+        "L-07 subsequent fresh arrivals share the same bounded turn")
+      var waiting = today
+      waiting.notBefore = Date().addingTimeInterval(120)
+      var held = today
+      held.syncBlocked = true
+      var retry = today
+      retry.frozenBody = Data([1])
+      for row in [waiting, held, retry, today] {
+        let (pass, items) = replay([row], committing: row == today ? [row.id] : [])
+        check(pass.captureHead(.text, in: items, foreground: true)?.id == history[4].id,
+          "L-07 new arrivals cannot skip Undo, blocked status, replay or a local write")
+      }
+      var limited = today
+      limited.retryAfter = Date().addingTimeInterval(60)
+      let delayed = history + [limited]
+      check(DeliveryPass(captures: delayed).captureHead(.text, in: delayed, foreground: true)?.id == limited.id,
+        "L-07 a fresh note's service cooldown survives a new pass without reordering the journal")
+    }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(
       "tormie-sync-tests-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

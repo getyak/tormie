@@ -90,6 +90,51 @@ enum DeliveryLane: Hashable {
 // through the drain closure, without making the scheduler a workspace observer.
 @MainActor final class DeliveryPass {
   typealias Work = Task<Void, Never>
+
+  // Leave the journal in arrival order. During a long replay, after four
+  // committed receipts reserve one turn for a newly written original. Never
+  // split a note from its revisions or reorder conversations and speech work.
+  private let initial: Set<UUID>
+  private var completed: [DeliveryLane: Int] = [:]
+  private var reserved: [DeliveryLane: UUID] = [:]
+  init(captures: [QueuedCapture]) {
+    initial = Set(captures.map(\.id))
+    // A rate-limited turn might not have been the oldest item. Respect the
+    // server's pause across a new pass or relaunch as well.
+    let now = Date()
+    for row in captures where row.syncBlocked != true && !row.isHeldVoiceDraft {
+      guard let deadline = row.retryDeadline, deadline > now else { continue }
+      reserved[.capture(row)] = row.id
+    }
+  }
+  func captureHead(_ lane: DeliveryLane, in queue: [QueuedCapture], foreground: Bool) -> QueuedCapture? {
+    func eligible(_ row: QueuedCapture) -> Bool {
+      !row.isHeldVoiceDraft && row.syncBlocked != true && row.id != deferredUpload
+        && !activeCaptures.contains(row.id) && DeliveryLane.capture(row) == lane
+    }
+    guard let first = queue.first(where: eligible) else { return nil }
+    guard let id = reserved[lane], id != first.id,
+      let next = queue.first(where: { $0.id == id && eligible($0) }) else { return first }
+    if let deadline = first.retryDeadline, deadline > Date() { return first }
+    if !foreground && next.retryDeadline == nil { return first }
+    return next
+  }
+  func savedCapture(_ id: UUID, lane: DeliveryLane, in queue: [QueuedCapture], committing: Set<UUID>) {
+    reserved[lane] = nil
+    guard initial.contains(id) else { completed[lane] = 0; return }
+    completed[lane] = min(4, (completed[lane] ?? 0) + 1)
+    guard completed[lane] == 4, queue.count > 1,
+      let last = queue.last, !initial.contains(last.id) else { return }
+    let now = Date()
+    guard let fresh = queue.first(where: { row in
+      !initial.contains(row.id) && row.id != deferredUpload && !activeCaptures.contains(row.id)
+        && !row.isHeldVoiceDraft && row.syncBlocked != true && DeliveryLane.capture(row) == lane
+        && row.acknowledgedOriginal == nil && row.frozenBody == nil && row.retryAfter == nil
+        && row.importedText != true && row.recoveryCopy != true
+    }), !committing.contains(fresh.id), fresh.undoDeadline.map({ $0 <= now }) ?? true else { return }
+    reserved[lane] = fresh.id
+    completed[lane] = 0
+  }
   private var tasks: [DeliveryLane: Work] = [:]
   private var failed: Set<DeliveryLane> = []
   private(set) var stopped = false
