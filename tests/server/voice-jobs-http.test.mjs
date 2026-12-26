@@ -53,8 +53,8 @@ test('J-05 a private dictation, an older audio import and account changes cannot
   const { body: old } = await f.request('/records', imported, f.token, 'older-take');
   assert.equal((await f.request('/records', imported, f.token, 'older-take')).body.record.id, old.record.id);
   const path = '/records/' + old.record.id;
-  const attempt = () => f.request(path + '/transcription', { expected_version: 1 }, f.token, 'disabled-voice');
-  const denied = await attempt();
+  const attempt = token => f.request(path + '/transcription', { expected_version: 1 }, token, 'disabled-voice');
+  const denied = await attempt(f.token);
   assert.equal(denied.status, 403);
   assert.equal(denied.body.error.code, 'voice_consent_required');
   const { body: other } = await f.request('/auth/email/register', {
@@ -71,7 +71,7 @@ test('J-05 a private dictation, an older audio import and account changes cannot
   const resumed = await f.request('/sync?cursor=0', null, again.access_token);
   assert.ok(resumed.body.changes.some(change => change.id === saved.record.id && change.data.text === text));
   assert.ok(resumed.body.changes.some(change => change.id === old.record.id && !change.data.voice_processing));
-  assert.equal((await attempt()).status, 403);
+  assert.equal((await attempt(again.access_token)).status, 403);
   assert.equal(f.app.voiceJobs.latest(f.user.id, old.record.id) ?? null, null);
   assert.deepEqual(activity(), before);
   assert.equal(calls, 0);
