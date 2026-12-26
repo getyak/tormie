@@ -6047,6 +6047,7 @@ import XCTest
   func testWriterKeepsOneRecordingAndTheLatestWordsWhileOffline() async throws {
     launch(requireFirstFixture: false, resetCaptureShortcuts: true, systemJournal: true, recordingDraft: true)
     control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["offline": false]) }
     let editor = app.textViews["record-draft"]
     tapAndWait(app.buttons["capture-shortcut-write"], for: editor)
     let words = "SYNTHETIC morning walk"
@@ -6067,11 +6068,11 @@ import XCTest
     XCTAssertTrue(resume.waitForExistence(timeout: 6))
     XCTAssertFalse(app.buttons["record-save"].isEnabled)
     XCTAssertEqual(editor.value as? String, words)
-    editor.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     editor.typeText(addition)
     snapshot("writing-voice-minimized")
     tapAndWait(resume, for: review)
-    XCTAssertEqual(currentRunEvents().filter { $0["event"] as? String == "recording-draft-fixture" }.count, 1)
+    XCTAssertEqual(try currentRunEvents().filter { $0["event"] as? String == "recording-draft-fixture" }.count, 1)
     let remove = app.buttons["writing-voice-remove"]
     tapAndWait(app.buttons["system-recording-save"], for: remove)
     XCTAssertEqual(editor.value as? String, words + addition)
