@@ -3893,6 +3893,11 @@ import XCTest
     XCTAssertFalse(app.buttons["message-send"].exists)
     let before = try await referenceStatus()
     let text = "SYNTHETIC GET-412 first line\nSecond line 中文 🌿"
+    // Clearing an empty composer can leave the simulator's software
+    // keyboard unfocused. The first simulated modified Return then arrives
+    // as an ordinary Send. Establish the same editing target as test03.
+    input.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
     typeDraft(text, into: input)
     let complete = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: input)
     XCTAssertEqual(XCTWaiter.wait(for: [complete], timeout: 5), .completed,
