@@ -4286,6 +4286,16 @@ enum InterfaceMessage: CaseIterable {
   case iosLiveSavedNeedsAttention
   case iosLiveSavedWaitingSync
   case iosLiveSavedWaitingSend
+  case iosOutboxConnection
+  case iosOutboxService
+  case iosOutboxRateLimited
+  case iosOutboxEarlier
+  case iosOutboxUnconfirmed
+  case iosOutboxResume
+  case iosOutboxTranscribe
+  case iosOutboxOriginal
+  case iosOutboxLastAttempt
+  case iosOutboxUnavailable
   case iosLiveShareNote
   case iosLiveChooseNote
   case iosLiveDismissShareSuggestion
@@ -9943,6 +9953,16 @@ enum InterfaceMessage: CaseIterable {
     case .iosLiveSavedNeedsAttention: return ["Saved here · needs attention","已保存在本机 · 需要处理","已儲存在本機 · 需要處理","ここに保存済み · 対応が必要"]
     case .iosLiveSavedWaitingSync: return ["Saved here · waiting to sync","已保存在本机 · 等待同步","已儲存在本機 · 等待同步","ここに保存済み · 同期待ち"]
     case .iosLiveSavedWaitingSend: return ["Saved here · waiting to send","已保存在本机 · 等待发送","已儲存在本機 · 等待傳送","ここに保存済み · 送信待ち"]
+    case .iosOutboxConnection: return ["Saved · Waiting for a connection","已保存 · 等待联网","已儲存 · 等待連線","保存済み · 接続待ち"]
+    case .iosOutboxService: return ["Saved · Service unavailable","已保存 · 服务暂不可用","已儲存 · 服務暫時無法使用","保存済み · サービス一時停止中"]
+    case .iosOutboxRateLimited: return ["Saved · Retrying later","已保存 · 稍后重试","已儲存 · 稍後重試","保存済み · 後で再試行"]
+    case .iosOutboxEarlier: return ["Saved · Waiting in line","已保存 · 前一条同步后继续","已儲存 · 上一筆同步後繼續","保存済み · 前の同期を待機中"]
+    case .iosOutboxUnconfirmed: return ["Saved · Sync unconfirmed","已保存 · 同步尚未确认","已儲存 · 同步尚未確認","保存済み · 同期未確認"]
+    case .iosOutboxResume: return ["This iPhone will retry automatically when Tormie is open and connected.","打开 Tormie 并联网后，这台 iPhone 会自动重试。","開啟 Tormie 並連線後，這部 iPhone 會自動重試。","接続中に Tormie を開くと、この iPhone が自動で再試行します。"]
+    case .iosOutboxTranscribe: return ["Transcription requested for this recording.","已为这条录音选择转写。","已為這段錄音選擇轉寫。","この録音は文字起こしを希望しています。"]
+    case .iosOutboxOriginal: return ["No automatic transcription for this recording.","这条录音不会自动转写。","這段錄音不會自動轉寫。","この録音は自動で文字起こしされません。"]
+    case .iosOutboxLastAttempt: return ["Last attempt · {time}","上次尝试 · {time}","上次嘗試 · {time}","前回の試行 · {time}"]
+    case .iosOutboxUnavailable: return ["The local audio can’t be opened right now.","暂时无法打开本机录音。","暫時無法開啟本機錄音。","今はこの端末の録音を開けません。"]
     case .iosLiveShareNote: return ["Share a note","分享一条笔记","分享一則筆記","メモを共有"]
     case .iosLiveChooseNote: return ["Choose a note","选择一条笔记","選擇一則筆記","メモを選択"]
     case .iosLiveDismissShareSuggestion: return ["Dismiss sharing suggestion","关闭分享建议","關閉分享建議","共有の提案を閉じる"]
