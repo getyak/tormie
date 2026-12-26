@@ -514,7 +514,7 @@ public sealed class FakeWorkspaceController : IWorkspaceController
         return new NoteVersionSnapshot(snapshot, version, "original_text");
     }
 
-    public async Task<NoteRecord> RestoreVersionTextAsync(string recordId, int fromVersion, int expectedVersion, DateTimeOffset expectedUpdatedAt, CancellationToken ct = default)
+    public async Task<NoteRecord?> RestoreVersionTextAsync(string recordId, int fromVersion, int expectedVersion, DateTimeOffset expectedUpdatedAt, CancellationToken ct = default)
     {
         await DelayAsync(ct);
         var note = _notes.FirstOrDefault(n => n.Id == recordId);

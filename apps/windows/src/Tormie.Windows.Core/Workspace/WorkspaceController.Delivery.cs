@@ -362,7 +362,7 @@ public sealed partial class WorkspaceController
         return new RestoreReceipt(record, record.SyncSeq);
     }
 
-    public async Task<NoteRecord> RestoreVersionTextAsync(string recordId, int fromVersion, int expectedVersion, DateTimeOffset expectedUpdatedAt, CancellationToken ct = default)
+    public async Task<NoteRecord?> RestoreVersionTextAsync(string recordId, int fromVersion, int expectedVersion, DateTimeOffset expectedUpdatedAt, CancellationToken ct = default)
     {
         var store = RequireStore();
         var now = _clock.UtcNow;
@@ -390,10 +390,9 @@ public sealed partial class WorkspaceController
         Publish();
         await DrainAsync(ct).ConfigureAwait(false);
         var stored = await store.GetOperationAsync(restorationId, ct).ConfigureAwait(false);
-        if (stored?.State != OutboxState.Completed)
-            throw new InvalidOperationException(stored?.State == OutboxState.FailedTerminal
-                ? "The note could not be restored. Review the current version."
-                : "Restoration is waiting for confirmation. Check sync before trying again.");
+        if (stored?.State == OutboxState.FailedTerminal)
+            throw new InvalidOperationException("The note could not be restored. Review the current version.");
+        if (stored?.State != OutboxState.Completed) return null;
         var confirmed = await store.GetNoteAsync(recordId, ct).ConfigureAwait(false);
         if (confirmed is null || confirmed.IsDeleted || confirmed.Version != expectedVersion + 1)
             throw new InvalidOperationException("The note changed again. Reopen it to review the current version.");
@@ -780,9 +779,14 @@ public sealed partial class WorkspaceController
                     operation.StableKey, payload.ExpectedUpdatedAt, ct).ConfigureAwait(false);
                 if (record.Id != payload.RecordId || record.Version != payload.ExpectedVersion + 1 || record.IsDeleted)
                     throw new ApiException(409, "version_conflict", "The restored revision could not be confirmed.", false, null);
-                var current = await store.GetNoteAsync(payload.RecordId, ct).ConfigureAwait(false);
-                if (current is null || (!current.IsDeleted && current.Version < record.Version))
-                    await store.ForceUpsertNotesAsync(new[] { record }, ct).ConfigureAwait(false);
+                // Another save may already own this row. Keep its draft and
+                // pending operation linked even if the restoration won remotely.
+                await store.ExecuteInTransactionAsync(async token =>
+                {
+                    var current = await store.GetNoteAsync(payload.RecordId, token).ConfigureAwait(false);
+                    if (current is null || (!current.IsDeleted && current.Version < record.Version))
+                        await store.UpsertNotesAsync(new[] { record }, token).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
                 return "{\"record\":{\"id\":\"" + record.Id + "\",\"version\":" + record.Version + "}}";
             }
 

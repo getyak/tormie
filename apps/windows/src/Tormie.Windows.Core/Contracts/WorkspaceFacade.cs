@@ -97,7 +97,7 @@ public interface IWorkspaceController : IAsyncDisposable
     Task<RestoreReceipt> RestoreNoteAsync(string recordId, DateTimeOffset expectedDeletedAt, CancellationToken ct = default);
     Task<NoteVersionsPage> LoadVersionsAsync(string recordId, int? beforeVersion = null, CancellationToken ct = default);
     Task<NoteVersionSnapshot> OpenVersionAsync(string recordId, int version, CancellationToken ct = default);
-    Task<NoteRecord> RestoreVersionTextAsync(string recordId, int fromVersion, int expectedVersion, DateTimeOffset expectedUpdatedAt, CancellationToken ct = default);
+    Task<NoteRecord?> RestoreVersionTextAsync(string recordId, int fromVersion, int expectedVersion, DateTimeOffset expectedUpdatedAt, CancellationToken ct = default);
     Task<IReadOnlyList<RelatedNote>> LoadRelatedAsync(string recordId, int version, string coordinate, CancellationToken ct = default);
     Task<StagedAsset> StageAssetAsync(string sourcePath, string fileName, string mimeType, CancellationToken ct = default);
     Task<string> ExportNoteAsync(string recordId, string destinationPath, CancellationToken ct = default);

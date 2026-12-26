@@ -859,9 +859,20 @@ public sealed class NotesViewModel : ObservableObject
         }
 
         var version = result.Operation?.ExpectedVersion ?? _baseVersion ?? note.Version;
+        NoteRecord? confirmed = null;
         if (result.Stage == SaveStage.Acknowledged)
         {
-            version++;
+            var generation = _editorGeneration;
+            var savedText = EditorText;
+            var latest = await _controller.OpenNoteAsync(note.Id, preferLocal: true);
+            if (generation != _editorGeneration || _selectedRecordId != note.Id || EditorText != savedText) return;
+            if (latest.Note.Version != version + 1 || latest.Note.Text != savedText || latest.Note.IsDeleted ||
+                latest.Stage != SaveStage.Acknowledged || latest.Note.UserId != note.UserId)
+            {
+                await SaveDraftAsync();
+                return;
+            }
+            confirmed = latest.Note;
         }
 
         _hasDraft = false;
@@ -871,7 +882,7 @@ public sealed class NotesViewModel : ObservableObject
             _stagedAssets.Clear();
         }
 
-        SetSelectedNote(note with { Text = EditorText, Version = version });
+        SetSelectedNote(confirmed ?? (note with { Text = EditorText, Version = version }));
         await _controller.SaveDraftAsync(new Draft(DraftContext(note.Id), DraftKind.Note, string.Empty,
             Array.Empty<StagedAsset>(), null, null, DateTimeOffset.UtcNow, Array.Empty<MessageSource>()));
     }
@@ -1187,6 +1198,15 @@ public sealed class NotesViewModel : ObservableObject
                 return;
             }
             var updated = await _controller.RestoreVersionTextAsync(note.Id, from, note.Version, note.UpdatedAt);
+            if (generation != _editorGeneration || _selectedRecordId != note.Id) return;
+            if (updated is null)
+            {
+                _deliveryPending = true;
+                SetSaveStage(SaveStage.PendingSync);
+                StatusText = "Restoration is waiting for confirmation. Your draft stays on this device.";
+                await SaveDraftAsync();
+                return;
+            }
             if (!SameEditor()) return;
             if (updated.Text != snapshot.Record.Text || updated.UserId != note.UserId)
             {
