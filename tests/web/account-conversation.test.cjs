@@ -447,7 +447,13 @@ test('stop command bypasses a busy conversation and cancels only the live run',a
  await page.waitForFunction(()=>window.cancelPath==='/runs/'+ids.run+'/cancel');
  await input.fill('A newer draft');
  await page.evaluate(()=>confirmStop());
- await page.locator('.conversation-reply-activity').waitFor({state:'hidden'});
+ const activity=page.locator('.conversation-reply-activity');
+ await activity.waitFor({state:'hidden'});
+ // The messages fixture still advertises the old waiting snapshot. Read it
+ // explicitly instead of depending on the background refresh beating the test.
+ await page.evaluate(()=>chat.refresh());
+ assert.ok(await activity.isHidden(),'a stale timeline must not resurrect the cancelled reply');
+ assert.ok(await page.getByRole('button',{name:'Send',exact:true}).isEnabled());
  assert.equal(await input.inputValue(),'A newer draft');
  assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/messages').length),0);
 });

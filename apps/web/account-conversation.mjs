@@ -641,7 +641,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     tools?.dispose();tools=null;ui.tools?.replaceChildren();
     for (const controller of requests) controller.abort(); requests.clear();
     for(const id of runStreams.keys())stopStream(id);
-    for (const timer of runTimers.values()) clearTimeout(timer); runTimers.clear(); runs.clear();supersededRuns.clear();announcedRunStatuses.clear();ui.partials?.replaceChildren();
+    for (const timer of runTimers.values()) clearTimeout(timer); runTimers.clear(); runs.clear();supersededRuns.clear();stoppedRuns.clear();announcedRunStatuses.clear();ui.partials?.replaceChildren();
     ui.runAnnouncement?.replaceChildren();
     for (const url of urls) URL.revokeObjectURL(url); urls.clear();for(const url of deliveryURLs)URL.revokeObjectURL(url);deliveryURLs.clear();
   }
@@ -2294,6 +2294,9 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       const advertised=new Map(priorRuns.map(run=>[run.id,run]));
       const received=(result.runs||[]).filter(run=>!run.conversation_id||run.conversation_id===conversationID)
         .map(run=>{
+          // A list replica can lag behind an acknowledged stop even on a
+          // fresh read. Retry gets a distinct run ID, so it remains visible.
+          if(stoppedRuns.has(run.id)&&!terminalReply(run))return stoppedRuns.get(run.id);
           const live=citationRuns.get(run.id);
           return live && runTimers.has(run.id) && live!==advertised.get(run.id) && !terminalReply(run) ? live : run;
         });
@@ -2606,7 +2609,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     visible.find(run=>run.status==='waiting_for_agent') ||
     visible.find(run=>!terminalReply(run)&&run.status!=='not_requested');
   const retryConnectionMessage=findRetryConnectionMessage();
-  const activeRunActions=new Set(),supersededRuns=new Set();
+  const activeRunActions=new Set(),supersededRuns=new Set(),stoppedRuns=new Map();
   function retireRun(id){
     if(!id)return;
     supersededRuns.add(id);stopStream(id);clearTimeout(runTimers.get(id));runTimers.delete(id);runs.delete(id);
@@ -2628,6 +2631,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       }
       else {stopStream(run.id);clearTimeout(runTimers.get(run.id));runTimers.delete(run.id);runs.delete(run.id);}
       composer.pendingRuns=composer.pendingRuns.filter(item=>item.id!==run.id);
+      if(action==='cancel'&&next.status==='cancelled')stoppedRuns.set(next.id,next);
       if(terminalReply(next))rememberRunUpdate(next);
       if(next.status==='complete')await loadMessages(cursor,{quiet:true});
       else if(terminalReply(next))runs.set(next.id,next);
@@ -2843,6 +2847,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     nextFocus?.focus({preventScroll:true});citations.reconcile();
   }
   function rememberRunUpdate(run){
+    if(stoppedRuns.has(run.id)&&!terminalReply(run))return false;
     const previous=citationRuns.get(run.id);
     if(previous?.status==='complete'&&run.status!=='complete')return false;
     // A send receipt and an older event for the same run can cross in flight.
