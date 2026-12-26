@@ -5698,6 +5698,36 @@ import XCTest
     return current
   }
 
+  func testPhotoViewerDoesNotEndTheEditorCheckpoint() async throws {
+    let id = beginEdgeEdit(photos: 1)
+    let photo = app.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "record-edit-photo-", "Image preview")).firstMatch
+    XCTAssertTrue(photo.waitForExistence(timeout: 8))
+    photo.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.68)).tap()
+    XCTAssertTrue(app.navigationBars["Photo"].waitForExistence(timeout: 6))
+    app.buttons["Done"].tap()
+    XCTAssertTrue(app.navigationBars["Photo"].waitForNonExistence(timeout: 6))
+    let editor = app.textViews["record-edit-draft"]
+    editor.tap()
+    editor.typeText("ynthetic words after preview")
+    let caption = try XCTUnwrap(editor.value as? String)
+    XCTAssertTrue(caption.contains("after preview"))
+    XCUIDevice.shared.press(.home)
+    app.terminate()
+    launch(requireFirstFixture: false, editPhoto: true)
+    let menu = app.buttons["record-more-" + id]
+    XCTAssertTrue(menu.waitForExistence(timeout: 12))
+    menu.tap()
+    tapAndWait(app.buttons["record-focus-edit"], for: editor)
+    XCTAssertTrue(app.descendants(matching: .any)["record-edit-recovered"].firstMatch.waitForExistence(timeout: 6))
+    XCTAssertEqual(editor.value as? String, caption)
+    XCTAssertTrue(photo.waitForExistence(timeout: 8))
+    snapshot("edit-draft-after-photo")
+    let original = try await serviceRecord(id)
+    XCTAssertEqual(original["version"] as? Int, 1)
+    XCTAssertEqual(original["text"] as? String, "S")
+  }
+
   func testEmptyNoteRestoresOriginalTextWithoutDiscarding() async throws {
     let id = beginEdgeEdit(photos: 0)
     let editor = app.textViews["record-edit-draft"]

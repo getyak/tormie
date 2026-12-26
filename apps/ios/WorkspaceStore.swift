@@ -5347,8 +5347,18 @@ private struct SavedVoiceTextKey: Hashable {
       catch {
         guard generation == stamp, ownsRecordTrash(owner), deferredDeletions.contains(item) else { continue }
         if let error = error as? ServiceRequestError, error.recordReadUnavailable {
-          await requireTrashReview(item)
-          if generation == stamp, ownsRecordTrash(owner) {
+          // A committed deletion makes the preflight read return 404. Replay
+          // only its durable key and exact basis to recover the Undo receipt.
+          // Never offer "keep" while the server may already have moved it.
+          if error.status == 404, item.phase == .submitted,
+            let saved = currentSavedRecord(id, owner: owner), item.matches(saved),
+            await mayTrashWithoutLosingEdits(id, owner: owner, stamp: stamp),
+            generation == stamp, ownsRecordTrash(owner), !syncPaused, !networkPathOffline,
+            !Task.isCancelled, supportsRecordTrash, deferredDeletions.contains(item),
+            !recordTrashBusy.contains(id), !recordTrashTombstones.contains(id),
+            currentSavedRecord(id, owner: owner).map(item.matches) == true {
+            _ = await sendRecordDeletion(saved, owner: owner, client: client, deferred: item)
+          } else if generation == stamp, ownsRecordTrash(owner), deferredDeletions.contains(item) {
             await reconcileRecordTrashConflict(id, client: client, owner: owner, stamp: stamp)
           }
         }
@@ -5466,17 +5476,22 @@ private struct SavedVoiceTextKey: Hashable {
       }
       let message = friendly(error)
       if let deferred, let failure = error as? ServiceRequestError,
-        (400..<500).contains(failure.status), ![408, 429].contains(failure.status) {
+        (400..<500).contains(failure.status), ![408, 429].contains(failure.status),
+        !failure.recordReadUnavailable, failure.status != 409 {
         await requireTrashReview(deferred)
         guard generation == stamp, ownsRecordTrash(owner) else { return false }
       }
-      if let service = error as? ServiceRequestError, [409, 410].contains(service.status) {
+      if let service = error as? ServiceRequestError, [409, 410].contains(service.status)
+        || (deferred != nil && service.recordReadUnavailable) {
         // A proved obsolete operation is retired only for the next independent
         // user action. This call never retries with a new deletion identity.
         if service.code == "stale_deletion", recordDeleteKeys[key] == request {
           recordDeleteKeys[key] = nil
         }
         await reconcileRecordTrashConflict(record.id, client: client, owner: owner, stamp: stamp)
+        if let deferred, service.status == 409, generation == stamp, ownsRecordTrash(owner) {
+          await requireTrashReview(deferred)
+        }
       }
       if generation == stamp, ownsRecordTrash(owner) { recordTrashError = message }
       return false

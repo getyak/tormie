@@ -207,6 +207,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.failure(409, 'stale_deletion')
             if record_id == 'synthetic-deferred-lost' and first:
                 return self.failure(503, 'lost_ack')
+            if record_id == 'synthetic-deferred-committed' and not first:
+                (root / 'receipt-retry').write_text('ready')
+                deadline = time.monotonic() + 12
+                while not (root / 'receipt-release').exists() and time.monotonic() < deadline: time.sleep(.01)
             if record_id == 'synthetic-deferred-late':
                 records[record_id].update(text='Synthetic peer during submit', version=2, updated_at='2026-11-11T00:04:00Z')
         if record_id == 'synthetic-voice':
@@ -240,6 +244,8 @@ class Handler(BaseHTTPRequestHandler):
             deleted[record_id] = cycle
             receipts[key] = {'deleted': True, 'record_id': record_id, 'version': records[record_id]['version'], 'deleted_at': cycle, 'expires_at': '2099-11-18T00:00:00.123Z'}
         if record_id.startswith('synthetic-seq-') or record_id.startswith('synthetic-ack-'): receipts[key]['sync_seq'] = 10
+        if record_id == 'synthetic-deferred-committed' and first:
+            return self.failure(503, 'lost_committed_ack')
         if record_id == 'synthetic-ack-delete':
             del deleted[record_id]
             (root / 'ack-delete-started').write_text('ready')

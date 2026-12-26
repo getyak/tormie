@@ -578,11 +578,20 @@ import Foundation
         check(await next.keepDeferredRecord(stopped, owner: owner), "C-04 keep the note without another Delete")
         check(next.deferredDeletions.isEmpty && next.recordTrashNotice == nil, "C-04 review never creates a deletion receipt")
       } else {
-        if path == "lost" {
+        if path == "lost" || path == "committed" {
           await next.reconcileDeferredDeletions()
           check(next.deferredDeletions.first?.phase == .submitted && next.records == [note],
             "D-03 a missing receipt cannot return to a cancellable waiting state")
           check(!(await next.keepDeferredRecord(intent, owner: owner)), "D-03 stale Undo cannot hide a possibly sent request")
+          if path == "committed" {
+            let replay = Task { await next.reconcileDeferredDeletions() }
+            try await waitFor("receipt-retry")
+            guard let submitted = next.deferredDeletions.first else { throw WorkspaceError.invalidResponse }
+            check(submitted.phase == .submitted, "D-03 committed deletion stays non-cancellable while fetching receipt")
+            check(!(await next.keepDeferredRecord(submitted, owner: owner)), "D-03 cannot claim an already deleted note was kept")
+            try Data().write(to: markers.appendingPathComponent("receipt-release"))
+            await replay.value
+          }
         }
         next.networkPathChanged(available: false, epoch: next.writingSessionID)
         next.networkPathChanged(available: true, epoch: next.writingSessionID)
@@ -600,7 +609,7 @@ import Foundation
       }
       next.pause()
     }
-    for scenario in ["draft", "close", "undo", "slow", "proxy", "disk", "changed", "restored", "edit", "late", "lost", "go"] {
+    for scenario in ["draft", "close", "undo", "slow", "proxy", "disk", "changed", "restored", "edit", "late", "lost", "committed", "go"] {
       try await checkDeferred(scenario)
     }
     print("\(checks) native Trash checks, 0 failures")

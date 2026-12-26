@@ -738,6 +738,8 @@ struct AccountWorkspace: View {
   @State private var revealInFeed: SyncNoteTarget?
   @State private var chatLatestRequest = 0
   @State private var discussion: CardDiscussion?
+  @State private var editorRegistration = RecordEditorRegistration()
+  @State private var detailRegistration = RecordEditorRegistration()
   @State private var editingRecord: ServiceRecord?
   @State private var focusedRecord: RecordCardItem?
   @State private var focusedIdentity: WorkspaceIdentity?
@@ -963,8 +965,8 @@ struct AccountWorkspace: View {
       } else { consumePendingEntry() }
     }) { workspaceSheet($0) }
     .sheet(isPresented: $showingMenu, onDismiss: finishMenuDismissal) { workspaceMenuSheet }
-    .sheet(item: $editingRecord, onDismiss: { consumePendingEntry() }) { record in
-      LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
+    .sheet(item: $editingRecord, onDismiss: { editorRegistration.close(); consumePendingEntry() }) { record in
+      LiveRecordEditor(store: store, record: record, registration: editorRegistration).presentationDragIndicator(.visible)
     }
     .sheet(item: $systemCaptureSheet, onDismiss: { systemCapture.finishRoute(); consumePendingEntry() }) { request in SystemCaptureEditor(request: request) }
     .sheet(item: $remindedRecord, onDismiss: { reminders.finishOpen(); consumePendingEntry() }) { reminder in
@@ -974,7 +976,9 @@ struct AccountWorkspace: View {
       SystemRecordingView(requestedID: presentation.requestedID, startImmediately: presentation.startsRecording,
         destination: presentation.destination, delivery: presentation.delivery, store: store)
     }
-    .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
+    .sheet(item: $store.selectedRecord, onDismiss: { detailRegistration.close(); consumePendingEntry() }) { record in
+      LiveRecordDetail(registration: detailRegistration, store: store, record: record)
+    }
     .sheet(item: $recordShare) { request in
       if request.isCurrent(in: store) {
         ShareCardStudio(document: request.document, client: store.client, owner: request.owner,

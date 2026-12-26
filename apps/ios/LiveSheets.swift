@@ -787,7 +787,20 @@ struct LiveVoiceSheet: View {
   }
 
 }
+/// Owned by the presenting sheet. Previewing a photo also makes an editor
+/// disappear, but only dismissing the sheet ends its checkpoint session.
+@MainActor final class RecordEditorRegistration {
+  private var release: (() -> Void)?
+  func register(_ store: WorkspaceStore, slot: RecordEditDraft.Slot, editor: UUID, session: UUID) {
+    close()
+    release = { [weak store] in store?.closeEditorSession(in: slot, editor: editor, sessionID: session) }
+  }
+  func close() { release?(); release = nil }
+}
+
 struct LiveRecordDetail: View {
+  let registration: RecordEditorRegistration
+  @State private var bodyRegistration = RecordEditorRegistration()
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.interfaceLanguage) private var agendaLanguage
   @Environment(\.timeZone) private var deviceTimeZone
@@ -859,6 +872,7 @@ struct LiveRecordDetail: View {
       saving = false
     }
     do {
+      registration.register(store, slot: slot, editor: correctionEditor, session: session)
       let draft = try await store.openEditorDraft(in: slot, editor: correctionEditor, sessionID: session)
       guard session == store.writingSessionID, !Task.isCancelled else { return }
       let basis = draft?.base ?? current
@@ -1172,20 +1186,15 @@ struct LiveRecordDetail: View {
           if correctOnOpen { await openCorrection() }
         }
         .onAppear { isReadingDetail = true }
-        .onDisappear {
-          isReadingDetail = false
-          if let slot = correctionSlot, let session = detailSession {
-            store.closeEditorSession(in: slot, editor: correctionEditor, sessionID: session)
-          }
-        }
+        .onDisappear { isReadingDetail = false }
         .onChange(of: scenePhase == .active && !store.networkPathOffline) { _, ready in
           guard ready, isReadingDetail, !editingTranscript, editingBasis == nil,
             record.version > 0, store.selectedRecord?.id == record.id,
             let session = detailSession, session == store.connectionOwnerEpoch else { return }
           Task { await store.refreshDisplayedRecord(record.id, epoch: session) }
         }
-        .sheet(item: $editingBasis) { basis in
-          LiveRecordEditor(store: store, record: basis).presentationDragIndicator(.visible)
+        .sheet(item: $editingBasis, onDismiss: { bodyRegistration.close() }) { basis in
+          LiveRecordEditor(store: store, record: basis, registration: bodyRegistration).presentationDragIndicator(.visible)
         }
         .sheet(item: $reminderTarget) { RecordReminderEditor(target: $0) }
         .sheet(isPresented: $editingPlaces) {
@@ -1774,7 +1783,9 @@ struct LiveRecordEditor: View {
   @State private var tagCatalog: [String] = []
   @Environment(\.dismiss) private var dismiss
   @Environment(\.interfaceLanguage) private var language
-  init(store: WorkspaceStore, record: ServiceRecord) {
+  let registration: RecordEditorRegistration
+  init(store: WorkspaceStore, record: ServiceRecord, registration: RecordEditorRegistration) {
+    self.registration = registration
     let editable = store.recordForEditing(record)
     self.store = store; self.record = editable
     _owner = State(initialValue: store.identity)
@@ -1940,6 +1951,7 @@ struct LiveRecordEditor: View {
   private func restoreEditor() async {
     guard let slot, isCurrent, !ready else { return }
     do {
+      registration.register(store, slot: slot, editor: editorID, session: editorSession)
       let saved = try await store.openEditorDraft(in: slot, editor: editorID, sessionID: editorSession)
       guard isCurrent, !Task.isCancelled, !closing else { return }
       if let saved {
@@ -2474,11 +2486,6 @@ struct LiveRecordEditor: View {
           dismiss()
         }
         .interactiveDismissDisabled(changed || closing || saving || importing)
-        .onDisappear {
-          if let slot, !comparing, !choosePhoto, !chooseFile, !importing, !saving {
-            store.closeEditorSession(in: slot, editor: editorID, sessionID: editorSession)
-          }
-        }
         .task {
           await restoreEditor()
           guard ready, isCurrent, !comparing, !closing, !Task.isCancelled else { return }

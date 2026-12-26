@@ -670,6 +670,7 @@ private struct RecordingReview: View {
   var store: WorkspaceStore?
   @Environment(\.interfaceLanguage) private var language
   @State private var recording = SystemRecordingCoordinator.shared
+  @State private var editorRegistration = RecordEditorRegistration()
   @State private var editSource: ServiceRecord?
   @State private var editSession: UUID?
   @State private var working = false
@@ -683,6 +684,7 @@ private struct RecordingReview: View {
     return store.records.first { $0.id == id }
   }
   private func endEditing() {
+    editorRegistration.close()
     editSource = nil
     editSession = nil
     failed = false
@@ -713,9 +715,9 @@ private struct RecordingReview: View {
           // Notes and the recording result must recover the same unsaved
           // correction. A spoken body and an attached transcript stay distinct.
           if source.bodyIsDerivedTranscript {
-            LiveRecordEditor(store: store, record: source).presentationDragIndicator(.visible)
+            LiveRecordEditor(store: store, record: source, registration: editorRegistration).presentationDragIndicator(.visible)
           } else {
-            LiveRecordDetail(store: store, record: source, correctOnOpen: true)
+            LiveRecordDetail(registration: editorRegistration, store: store, record: source, correctOnOpen: true)
               .presentationDragIndicator(.visible)
           }
         }
