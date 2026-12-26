@@ -679,15 +679,26 @@ test('one voice card keeps its first reply after two corrections and uses the la
  await page.reload();
  const card=page.locator('[data-record="'+record.id+'"]');
  await require('./helpers/ui.cjs').showAgentReplies(page);
+ // Rendering precedes the IndexedDB receipt. The second load must prove
+ // the saved preference, without toggling it again or racing the write.
+ const shown=page.locator('[data-note-replies]:checked:enabled:not([aria-disabled="true"])');
+ await shown.waitFor({state:'attached'});
  const preview=card.locator('[data-desktop-work]');
  await preview.waitFor();
+ const originalRun=await preview.getAttribute('data-desktop-work');
+ assert.ok(originalRun);
  const first=app.agents.contexts.lookupCard(owner,'tormie',{record_id:record.id,version:1}).conversation;
  for(const version of [1,2])
   await f.request('/records/'+record.id,'PATCH',{expected_version:version,text:'Synthetic corrected voice '+(version+1)});
  app.tasks.tick();
+ const {work}=await f.request('/record-work?record_ids='+record.id);
+ assert.equal(work.filter(item=>item.run_id===originalRun).length,1);
  await page.reload();
+ await shown.waitFor({state:'attached'});
+ await card.scrollIntoViewIfNeeded();
  await preview.waitFor();
  assert.equal(await preview.count(),1);
+ assert.equal(await preview.getAttribute('data-desktop-work'),originalRun);
  assert.match(await preview.getAttribute('aria-label'),/Based on version 1/);
  await preview.click();
  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
