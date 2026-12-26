@@ -1011,6 +1011,43 @@ extension WorkspaceDisk {
     }
     for path in ["open", "same", "restored", "conflict"] { try await captionRace(path) }
 
+    @MainActor func captionAndCorrection(_ correcting: Bool) async throws {
+      let name = "caption-then-edit-" + String(correcting)
+      let phone = makeStore(name, files: ChatMediaStore(root: root.appendingPathComponent(name + "-files")))
+      let seed: RecordResponse = try await peer.request("qa-voice-arrives")
+      let voice = try await peer.record(seed.record.id).record
+      let source = voice.transcriptSourceIDs.first!
+      phone.state?.records = [voice]
+      phone.state?.lastVerifiedNoteAttachmentEdits = true
+      phone.syncing = true
+      let url = root.appendingPathComponent("synthetic-revision-late-" + name + ".png")
+      try Data([0x89, 0x50, 0x4e, 0x47, 31]).write(to: url)
+      let photo = try await phone.stageEditAttachment(url, mime: "image/png", owner: owner, sessionID: phone.writingSessionID)
+      check(await phone.edit(record: voice, text: voice.text, addingMedia: [photo], captionAssetID: source),
+        "M-05 same words are an explicit caption even when accompanied by a photo")
+      guard let first = phone.pending.first?.localRecord else { throw WorkspaceError.invalidResponse }
+      let corrected = "Synthetic phone correction"
+      if correcting {
+        check(await phone.editTranscript(record: first, text: corrected), "M-05 offline correction follows caption separation")
+      }
+      let other = try await peer.edit(voice, text: "Synthetic peer correction").record
+      await Task.yield()
+      phone.syncing = false
+      await phone.flush()
+      guard let draft = phone.pending.first?.localRecord else { throw WorkspaceError.invalidResponse }
+      check(phone.pendingTextEditNeedsComparison(draft), "M-05 the peer's correction requires comparison")
+      check(await phone.rebasePendingText(draft, after: other, text: draft.text, sessionID: phone.writingSessionID),
+        "M-05 resolve the caption and any later correction in chronological order")
+      check(try await eventually { phone.pending.isEmpty }, "M-05 the comparison can deliver")
+      let result = try await peer.record(voice.id).record
+      check(result.text == voice.text && result.editableTranscript == (correcting ? corrected : other.text) &&
+        result.transcriptSourceIDs == [source] && result.version == (correcting ? 5 : 4) &&
+        result.assets?.last?.sha256 == photo.sha256, "M-05 both layers and the photo survive an intervening edit")
+      phone.pause()
+    }
+    try await captionAndCorrection(false)
+    try await captionAndCorrection(true)
+
     @MainActor func checkConflictReopen(_ reopen: Bool) async throws {
       let name = reopen ? "media-before-first-transcript" : "media-before-caption"
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))

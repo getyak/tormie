@@ -4227,7 +4227,10 @@ private struct SavedVoiceTextKey: Hashable {
         // Keep a peer's caption and other attachments. A correction can
         // only be replayed against its own original recording.
         let sources = revision.transcriptSourceIDs
-        guard !sources.isEmpty, compared.editableTranscript != nil,
+        // Earlier operations in this replay may already have moved the
+        // spoken body into its separate layer on this exact source.
+        let separated = rebased.contains { $0.captionAssetID != nil }
+        guard !sources.isEmpty, compared.editableTranscript != nil || separated,
           compared.transcriptSourceIDs == sources, Set(sources).count == sources.count,
           Set(sources).isSubset(of: Set(remaining.map(\.id))) else {
           throw WorkspaceError.server("This note changed on another device. Compare the latest version before syncing your edits.")
@@ -4286,7 +4289,8 @@ private struct SavedVoiceTextKey: Hashable {
     for var revision in revisions {
       defer { previousLocalText = revision.text }
       if revision.acceptsComparisonOnly == true { continue }
-      let mediaOnly = (revision.appendedMedia != nil || revision.removedImageIDs != nil)
+      let mediaOnly = revision.captionAssetID == nil &&
+        (revision.appendedMedia != nil || revision.removedImageIDs != nil)
         && revision.text.utf8.elementsEqual(previousLocalText.utf8)
       if let media = revision.appendedMedia, !dropped.isEmpty {
         let kept = media.filter { !dropped.contains($0.previewAsset.id) }
