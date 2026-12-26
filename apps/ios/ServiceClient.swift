@@ -1048,6 +1048,16 @@ private struct FailureResponse: Decodable {
 // Preserve status for delivery decisions; product copy remains the service's
 // bounded message. Authentication is handled before this error is constructed.
 struct ServiceRequestError: LocalizedError {
+  // Definitive rejections of a selected source on POST /messages. A generic
+  // route failure and an interrupted response are not source decisions.
+  var rejectedQuote: Bool {
+    switch (status, code) {
+    case (400, "invalid_source_quote"), (404, "source_unavailable"), (404, "source_version_missing"),
+      (409, "source_version_missing"), (409, "source_version_conflict"), (409, "source_excluded"): return true
+    case (404, "not_found"): return message == "Record not found."
+    default: return false
+    }
+  }
   // Applies only to a direct GET of an individual, unversioned record.
   // A proxy error page, a missing historical version and a rejected write
   // are not evidence that access to the original has been withdrawn.

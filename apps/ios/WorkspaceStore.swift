@@ -4296,6 +4296,22 @@ private struct SavedVoiceTextKey: Hashable {
         do {
           try await deliverMessage(item, client: client, generation: stamp)
         } catch let review as LocalQuoteReview {
+          // A previous POST may have succeeded before its response was lost.
+          // Do not turn an unknown send into an editable draft under the same
+          // key. Only a typed absence from this owner's message endpoint lets
+          // recovery proceed; transport and authorization errors keep it frozen.
+          if item.wireBody != nil {
+            do {
+              let accepted = try await client.inspectedMessage(item.id.uuidString.lowercased())
+              guard accepted.role == "user" else { throw WorkspaceError.invalidResponse }
+              try await acceptChatReceipt(SendResponse(message: accepted, run: nil),
+                for: item, owner: owner, generation: stamp)
+              continue
+            } catch let failure as ServiceRequestError where failure.status == 404 &&
+                failure.code == "not_found" && failure.message == "Message not found." {
+              try Task.checkCancellation()
+            }
+          }
           try await retainMessageForReview(review.message, owner: owner, generation: stamp)
           guard generation == stamp else { return }
           if messageBelongsToSelection(item) {
@@ -4960,9 +4976,7 @@ private struct SavedVoiceTextKey: Hashable {
           text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, frozenBody: item.wireBody,
           agentID: item.agentID, conversationID: item.conversationID,
           voiceJobIDs: (item.attachments ?? []).compactMap(\.voiceJobID))
-      } catch let error as ServiceRequestError where item.canReviewQuotes &&
-        (error.status == 404 || error.status == 409) &&
-        (error.code == "source_unavailable" || error.code == "source_version_missing") {
+      } catch let error as ServiceRequestError where item.canReviewQuotes && error.rejectedQuote {
         // This refusal is definitive. A timeout or unknown response must
         // keep the original bytes and key in the queue instead.
         item.rejectedQuote = true
@@ -4978,6 +4992,10 @@ private struct SavedVoiceTextKey: Hashable {
         return
       }
     }
+    try await acceptChatReceipt(response, for: item, owner: owner, generation: stamp)
+  }
+  private func acceptChatReceipt(_ response: SendResponse, for item: QueuedMessage,
+    owner: WorkspaceIdentity, generation stamp: UUID) async throws {
     guard stamp == generation, hasCurrentConversationOwner(owner) else { return }
     let targetAgent = item.agentID ?? "tormie"
     guard response.message.id.lowercased() == item.id.uuidString.lowercased(),

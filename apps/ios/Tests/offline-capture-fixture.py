@@ -71,6 +71,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         route = urlsplit(self.path).path
+        if route.startswith('/api/v1/messages/') and route.endswith('/inspection'):
+            identity = self.headers.get('X-Tormie-User-ID')
+            message_id = route.rsplit('/', 2)[1]
+            with lock:
+                response = next((result for (owner, _, key), (_, result) in messages.items()
+                                 if owner == identity and key == message_id), None)
+            if not response:
+                return self.reply(404, {'error': {'code': 'not_found', 'message': 'Message not found.'}})
+            return self.reply(200, {'message': response['message']})
         if route == '/qa/hold-feed':
             release_feed.clear()
             feed_waiting.clear()
@@ -456,6 +465,8 @@ class Handler(BaseHTTPRequestHandler):
             if is_capture:
                 capture_routes.append({'path': route, 'id': value['id'], 'key': self.headers.get('Idempotency-Key', '').lower(),
                                        'save_only': self.headers.get('X-Tormie-Save-Only', '')})
+        if value.get('text') == 'Synthetic removed context' and route.endswith('/messages'):
+            return self.reply(409, {'error': {'code': 'source_excluded', 'message': 'Synthetic source removed.'}})
         if value.get('text') == 'Synthetic excluded source' and route.endswith('/messages'):
             return self.reply(404, {'error': {'code': 'source_unavailable', 'message': 'Synthetic source unavailable.'}})
         if value.get('text') == 'Synthetic missing version' and route.endswith('/messages'):
@@ -495,6 +506,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 return self.reply(404, {})
             store[key] = (raw, result)
+        if value.get('text') == 'Synthetic question committed before withdrawal':
+            return self.reply(503, {'error': {'message': 'Synthetic question response lost.'}})
         if value.get('text') in ('Synthetic checkpoint original', 'Synthetic Library lost acknowledgement'):
             return self.reply(503, {'error': {'message': 'Synthetic lost acknowledgement after remote commit.'}})
         return self.reply(200, result)

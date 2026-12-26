@@ -1084,6 +1084,37 @@ extension WorkspaceDisk {
     }
     try await checkRejectedQuote("Synthetic excluded source")
     try await checkRejectedQuote("Synthetic missing version")
+    try await checkRejectedQuote("Synthetic removed context")
+    @MainActor func checkUnknownQuoteOutcome() async throws {
+      let name = "lost-quoted-send"
+      let phone = makeStore(name, files: ChatMediaStore(root: root.appendingPathComponent(name + "-files")))
+      phone.syncing = true
+      phone.recordDraft = "Synthetic source before exclusion"
+      check(await phone.saveRecord(), "G-06 prepare note for uncertain delivery")
+      guard let item = phone.pending.first, let quote = phone.localQuote(for: item) else {
+        check(false, "G-06 select the pending source"); return
+      }
+      phone.selectLocalQuote(quote, epoch: phone.connectionOwnerEpoch)
+      let question = "Synthetic question committed before withdrawal"
+      phone.messageDraft = question
+      await phone.sendMessage(deliveryInBackground: true)
+      await Task.yield()
+      phone.syncing = false
+      await phone.flush()
+      check(try await eventually { !phone.syncing && phone.pendingMessages.first?.wireBody != nil },
+        "G-06 an ambiguous acknowledgement keeps the frozen request")
+      _ = try await control("withdraw-record/" + item.recordID)
+      _ = try? await phone.readRecordForDisplay(item.recordID, epoch: phone.connectionOwnerEpoch)
+      await phone.flush()
+      let attempts = try await control("status")["attempts"] as? [String] ?? []
+      check(phone.pendingMessages.isEmpty && phone.unsentMessageDrafts.isEmpty &&
+        phone.messages.filter { $0.text == question }.count == 1 &&
+        attempts.filter { $0 == question }.count == 1,
+        "G-06 inspecting a committed ID after source withdrawal prevents duplicate delivery or editing")
+      _ = try await control("restore-record/" + item.recordID)
+      phone.pause()
+    }
+    try await checkUnknownQuoteOutcome()
     @MainActor func checkComparedVoiceCaption() async throws {
       let name = "compared-voice-caption"
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))
