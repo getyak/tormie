@@ -4197,8 +4197,11 @@ private struct SavedVoiceTextKey: Hashable {
     // PATCH is waiting for a receipt. Only the first authored body change
     // needs to separate speech. Following changes edit that caption.
     let priorBasis = revisions.first?.comparisonSource ?? capture.acknowledgedOriginal ?? capture.localRecord
-    var needsSeparation = compared.bodyIsDerivedTranscript && priorBasis.kind == "audio" &&
-      (!priorBasis.bodyIsDerivedTranscript || revisions.first?.captionAssetID != nil)
+    let arrivedDuringEdit = priorBasis.kind == "audio" && !priorBasis.bodyIsDerivedTranscript
+    var bodyIsSpeech = compared.bodyIsDerivedTranscript
+    // A second comparison may start with one or more photo-only edits.
+    // Bind the intent at its own operation, never to the first queued edit.
+    var requestedCaptionSource: String?
     let preceding = revisions.startIndex > 0 ? capture.textRevisions?[revisions.startIndex - 1].text : nil
     var previousLocalText = capture.comparisonBaseText ?? preceding ?? capture.acknowledgedOriginal?.text ?? capture.text
     // Remove only local previews explicitly deselected in the editor.
@@ -4229,8 +4232,7 @@ private struct SavedVoiceTextKey: Hashable {
         let sources = revision.transcriptSourceIDs
         // Earlier operations in this replay may already have moved the
         // spoken body into its separate layer on this exact source.
-        let separated = rebased.contains { $0.captionAssetID != nil }
-        guard !sources.isEmpty, compared.editableTranscript != nil || separated,
+        guard !sources.isEmpty, !bodyIsSpeech, compared.editableTranscript != nil || compared.bodyIsDerivedTranscript,
           compared.transcriptSourceIDs == sources, Set(sources).count == sources.count,
           Set(sources).isSubset(of: Set(remaining.map(\.id))) else {
           throw WorkspaceError.server("This note changed on another device. Compare the latest version before syncing your edits.")
@@ -4274,13 +4276,14 @@ private struct SavedVoiceTextKey: Hashable {
         throw WorkspaceError.server("Add text before saving a version without attachments.")
       }
       var captionSource: String?
-      if needsSeparation && !mediaOnly {
-        guard let source = compared.captionSource(from: priorBasis, existing: revisions.first?.captionAssetID) else {
+      if bodyIsSpeech && !mediaOnly && (arrivedDuringEdit || requestedCaptionSource != nil) {
+        guard let source = compared.captionSource(from: priorBasis, existing: requestedCaptionSource) else {
           throw AttachmentDeliveryError.differentTranscript
         }
         captionSource = source
-        needsSeparation = false
+        bodyIsSpeech = false
       }
+      if !mediaOnly { requestedCaptionSource = nil }
       rebased.append(QueuedCaptureRevision(id: UUID(), text: caption, captionAssetID: captionSource, comparedVersion: version,
         removedImageIDs: revision.removedImageIDs, comparedRemovedImageIDs: local.isEmpty ? removed : nil,
         comparedRemainingAssets: remaining, appendedMedia: revision.appendedMedia))
@@ -4288,6 +4291,13 @@ private struct SavedVoiceTextKey: Hashable {
     for var revision in revisions {
       defer { previousLocalText = revision.text }
       if revision.acceptsComparisonOnly == true { continue }
+      if let source = revision.captionAssetID {
+        guard compared.recordingIDs == [source], compared.transcriptSourceIDs == [source],
+          compared.bodyIsDerivedTranscript || compared.editableTranscript != nil else {
+          throw AttachmentDeliveryError.differentTranscript
+        }
+        requestedCaptionSource = source
+      }
       let mediaOnly = revision.captionAssetID == nil &&
         (revision.appendedMedia != nil || revision.removedImageIDs != nil)
         && revision.text.utf8.elementsEqual(previousLocalText.utf8)
@@ -4309,7 +4319,7 @@ private struct SavedVoiceTextKey: Hashable {
           usedReviewedCaption = true
         } else if revision.removedImageIDs != nil || revision.appendedMedia != nil {
           try append(QueuedCaptureRevision(id: UUID(), text: caption, removedImageIDs: revision.removedImageIDs,
-            appendedMedia: revision.appendedMedia))
+            appendedMedia: revision.appendedMedia), mediaOnly: true)
         }
         continue
       }

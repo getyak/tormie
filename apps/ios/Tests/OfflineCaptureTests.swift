@@ -1092,6 +1092,54 @@ extension WorkspaceDisk {
     try await captionAndCorrection(false)
     try await captionAndCorrection(true)
 
+    @MainActor func checkRepeatedCaptionComparison() async throws {
+      let name = "photo-then-caption-then-two-conflicts"
+      let phone = makeStore(name, files: ChatMediaStore(root: root.appendingPathComponent(name + "-files")))
+      let seed: RecordResponse = try await peer.request("qa-voice-arrives")
+      let original = seed.record
+      phone.state?.records = [original]
+      phone.state?.lastVerifiedNoteAttachmentEdits = true
+      phone.syncing = true
+      let url = root.appendingPathComponent("synthetic-revision-" + name + ".png")
+      try Data([0x89, 0x50, 0x4e, 0x47, 32]).write(to: url)
+      let photo = try await phone.stageEditAttachment(url, mime: "image/png", owner: owner, sessionID: phone.writingSessionID)
+      check(await phone.edit(record: original, text: "", addingMedia: [photo]), "M-05 add a photo before ASR")
+      guard let withPhoto = phone.pending.first?.localRecord else { throw WorkspaceError.invalidResponse }
+      let words = "Synthetic independent caption"
+      check(await phone.edit(record: withPhoto, text: words), "M-05 add the words in a separate offline save")
+      await Task.yield()
+      phone.syncing = false
+      await phone.flush()
+      let spoken = try await peer.record(original.id).record
+      guard let first = phone.pending.first?.localRecord else { throw WorkspaceError.invalidResponse }
+      check(phone.pendingTextEditNeedsComparison(first), "M-05 speech arrived before the photo")
+      phone.syncing = true
+      check(await phone.rebasePendingText(first, after: spoken, text: words, sessionID: phone.writingSessionID),
+        "M-05 keep the photo before the handwritten words")
+      guard let expected = spoken.derivedCaptionSource else { throw WorkspaceError.invalidResponse }
+      check(phone.pending.first?.textRevisions?.compactMap(\.captionAssetID) == [expected],
+        "M-05 mark the caption after the attachment")
+      let corrected = try await peer.edit(spoken, text: "Synthetic later correction").record
+      await Task.yield()
+      phone.syncing = false
+      await phone.flush()
+      guard let second = phone.pending.first?.localRecord else { throw WorkspaceError.invalidResponse }
+      check(phone.pendingTextEditNeedsComparison(second), "M-05 another change requires a second review")
+      var unrelated = corrected
+      unrelated.assets?[0].id = UUID().uuidString
+      check(!(await phone.rebasePendingText(second, after: unrelated, text: words, sessionID: phone.writingSessionID)),
+        "M-05 never attach a caption to a replacement recording")
+      check(await phone.rebasePendingText(second, after: corrected, text: words, sessionID: phone.writingSessionID),
+        "M-05 review the corrected words without replacing the caption")
+      check(try await eventually { phone.pending.isEmpty }, "M-05 finish photo and caption exactly once")
+      let result = try await peer.record(original.id).record
+      check(result.version == 5 && result.text == words && result.editableTranscript == corrected.text &&
+        result.assets?.last?.sha256 == photo.sha256 && result.transcriptSourceIDs == spoken.transcriptSourceIDs,
+        "M-05 successive conflicts preserve the photo, caption, and latest correction")
+      phone.pause()
+    }
+    try await checkRepeatedCaptionComparison()
+
     @MainActor func checkConflictReopen(_ reopen: Bool) async throws {
       let name = reopen ? "media-before-first-transcript" : "media-before-caption"
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))
