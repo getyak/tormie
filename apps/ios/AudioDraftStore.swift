@@ -25,6 +25,9 @@ struct AudioDraft: Codable, Identifiable, Sendable {
   var streamFinal: Bool? = nil
   var manuallyEdited: Bool? = nil
   var interrupted: Bool? = nil
+  // Only a completed writer can attest to the size. A shorter surviving file
+  // remains available for review but cannot trigger automatic recognition.
+  var finishedBytes: Int? = nil
   var source: AudioDraftSource? = nil
 
   var finishedCleanly: Bool { phase == "ready" && interrupted != true }
@@ -73,6 +76,21 @@ struct AudioDraftStore: Sendable {
     return draft
   }
   func load(identity: WorkspaceIdentity, id: UUID) throws -> AudioDraft {
+    var draft = try readManifest(identity: identity, id: id)
+    if draft.phase == "ready", let expected = draft.finishedBytes {
+      let current = try? originalSize(identity: identity, draft: draft)
+      if current != expected { draft.interrupted = true }
+    }
+    return draft
+  }
+  private func originalSize(identity: WorkspaceIdentity, draft: AudioDraft) throws -> Int {
+    let url = try audioURL(identity: identity, draft: draft)
+    let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+    guard info.isRegularFile == true, info.isSymbolicLink != true,
+      let bytes = info.fileSize, bytes > 0 else { throw AudioDraftError.missingAudio }
+    return bytes
+  }
+  private func readManifest(identity: WorkspaceIdentity, id: UUID) throws -> AudioDraft {
     let draft = try JSONDecoder().decode(
       AudioDraft.self, from: Data(contentsOf: manifestURL(identity: identity, id: id)))
     guard draft.identity == identity else { throw AudioDraftError.wrongOwner }
@@ -106,12 +124,10 @@ struct AudioDraftStore: Sendable {
           let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else {
           throw AudioDraftError.invalidManifest
         }
-        let draft = try load(identity: identity, id: id)
+        var draft = try readManifest(identity: identity, id: id)
         guard draft.linkedRecordID == nil, draft.phase != "canceled", draft.phase != "linked" else { continue }
-        let audio = try audioURL(identity: identity, draft: draft)
-        let fileInfo = try audio.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
-        guard fileInfo.isRegularFile == true, fileInfo.isSymbolicLink != true,
-          (fileInfo.fileSize ?? 0) > 0 else { throw AudioDraftError.missingAudio }
+        let bytes = try originalSize(identity: identity, draft: draft)
+        if let expected = draft.finishedBytes, expected != bytes { draft.interrupted = true }
         drafts.append(draft)
       } catch { unreadable += 1 }
     }
@@ -140,8 +156,8 @@ struct AudioDraftStore: Sendable {
     var draft = try load(identity: identity, id: id)
     guard ["ready", "recording"].contains(draft.phase), draft.pendingCapture == nil, draft.linkedRecordID == nil,
       text.utf8.count <= 256_000 else { throw AudioDraftError.pendingMismatch }
-    let url = try audioURL(identity: identity, draft: draft)
-    guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0 else { throw AudioDraftError.missingAudio }
+    _ = try originalSize(identity: identity, draft: draft)
+    if draft.phase == "recording" { draft.interrupted = true }
     draft.phase = "ready"
     draft.transcript = nil
     draft.manuallyEdited = true
@@ -151,10 +167,12 @@ struct AudioDraftStore: Sendable {
   }
   func finish(identity: WorkspaceIdentity, id: UUID, interrupted: Bool = false) throws {
     var draft = try load(identity: identity, id: id)
-    let audio = try audioURL(identity: identity, draft: draft)
-    guard (try audio.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 > 0 else {
-      throw AudioDraftError.missingAudio
-    }
+    guard draft.phase == "recording" || draft.phase == "ready",
+      draft.pendingCapture == nil, draft.linkedRecordID == nil else { throw AudioDraftError.pendingMismatch }
+    let bytes = try originalSize(identity: identity, draft: draft)
+    // A second stop can never certify changed bytes or reopen a retired take.
+    if let expected = draft.finishedBytes, expected != bytes { draft.interrupted = true }
+    if draft.finishedBytes == nil { draft.finishedBytes = bytes }
     draft.phase = "ready"
     if interrupted { draft.interrupted = true }
     try write(draft)
@@ -179,7 +197,7 @@ struct AudioDraftStore: Sendable {
   }
   func keepPending(identity: WorkspaceIdentity, id: UUID, capture: QueuedCapture) throws {
     var draft = try load(identity: identity, id: id)
-    guard capture.id == id, draft.linkedRecordID == nil else {
+    guard capture.id == id, draft.phase != "canceled", draft.linkedRecordID == nil else {
       throw AudioDraftError.pendingMismatch
     }
     let encoder = JSONEncoder()

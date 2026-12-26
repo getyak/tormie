@@ -12,7 +12,8 @@ import Foundation
     let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
     var original: AVAudioFile? = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC,
       AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1], commonFormat: .pcmFormatFloat32, interleaved: false)
-    let writer = VoiceAudioSink(file: original!); original = nil
+    let writer = VoiceAudioSink(file: original!)
+    if #unavailable(iOS 18, macOS 15) { original = nil }
     let queue = LivePCMQueue()
     check(writer.setCaptions(queue, format: format), "One resampler accepts the original microphone format")
     let device = LivePCMQueue(capacitySeconds: 12)
@@ -41,6 +42,11 @@ import Foundation
     check(!writer.setCaptions(LivePCMQueue(), format: format), "A closed original writer cannot restart cloud preview")
     let duration = try await AVURLAsset(url: url).load(.duration).seconds
     check(duration > 5 && duration < 5.6, "The complete original survives after caption overflow")
+    if #available(iOS 18, macOS 15, *) {
+      check(original != nil && !writer.close(),
+        "The recording is readable before the last writer reference leaves scope, and a second close is inert")
+    }
+    original = nil
     var startup = VoiceInputProgress(at: 10)
     check(startup.receiving(0, at: 13.99), "Allow the first hardware buffer to arrive")
     check(!startup.receiving(0, at: 14), "An engine without buffers does not record forever")

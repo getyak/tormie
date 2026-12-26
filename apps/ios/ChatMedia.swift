@@ -196,6 +196,13 @@ actor ChatMediaStore {
         try bytes.write(to: target, options: .atomic)
       }
       try protect(target)
+      if draft.mime.lowercased().hasPrefix("audio/") {
+        // This actor owns the new private copy. Flush it before allowing an
+        // outbox receipt, away from both the microphone and the UI actor.
+        let output = try FileHandle(forWritingTo: target)
+        defer { try? output.close() }
+        try output.synchronize()
+      }
       return draft
     } catch {
       try? FileManager.default.removeItem(at: target)

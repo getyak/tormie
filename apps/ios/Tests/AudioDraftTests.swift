@@ -164,6 +164,46 @@ import Foundation
       !retained.allowsAutomaticTranscription(freshRecordingID: partial.id) && retained.reviewedTranscript == nil,
       "B-04 stopping before the input monitor runs cannot send, auto-transcribe, finalize or skip an interrupted take")
     check(try Data(contentsOf: url) == bytes, "The interrupted take remains available for explicit review")
+    do {
+      let lowPower = AudioDraftStore(root: root.appendingPathComponent("J07"))
+      let take = try lowPower.begin(identity: owner)
+      let recording = try lowPower.audioURL(identity: owner, draft: take)
+      try bytes.write(to: recording)
+      try lowPower.finish(identity: owner, id: take.id)
+      let nextBoot = AudioDraftStore(root: lowPower.root)
+      let afterBoot = try nextBoot.recoverable(identity: owner)
+      check(afterBoot.first?.finishedBytes == bytes.count && afterBoot.first?.finishedCleanly == true
+        && afterBoot.first?.allowsAutomaticTranscription(freshRecordingID: nil) == false,
+        "A complete file survives reopening without renewed permission to start recognition")
+      let fragment = Data(bytes.prefix(17))
+      try fragment.write(to: recording)
+      let recovered = try nextBoot.recoverable(identity: owner)
+      check(recovered.first?.interrupted == true && recovered.first?.finishedCleanly == false
+        && recovered.first?.allowsAutomaticTranscription(freshRecordingID: take.id) == false,
+        "Changed length retains the partial original for inspection without automatic recognition")
+      try nextBoot.keepStreamFinal(identity: owner, id: take.id, text: "Synthetic delayed final")
+      try nextBoot.finish(identity: owner, id: take.id)
+      let interruptedAgain = try nextBoot.load(identity: owner, id: take.id)
+      check(try Data(contentsOf: recording) == fragment && interruptedAgain.reviewedTranscript == nil
+        && interruptedAgain.interrupted == true && interruptedAgain.finishedBytes == bytes.count,
+        "Late final words and another stop cannot recertify a changed recording")
+      try nextBoot.cancel(identity: owner, id: take.id)
+      do {
+        try nextBoot.finish(identity: owner, id: take.id)
+        check(false, "A stale stop cannot revive a cancelled recording")
+      } catch AudioDraftError.pendingMismatch {
+        check(try nextBoot.recoverable(identity: owner).isEmpty && Data(contentsOf: recording) == fragment,
+          "A stale stop cannot revive a cancelled recording or remove its retained bytes")
+      }
+      let nextTake = try lowPower.begin(identity: owner)
+      let replacement = try lowPower.audioURL(identity: owner, draft: nextTake)
+      try bytes.write(to: replacement)
+      try lowPower.finish(identity: owner, id: nextTake.id)
+      try nextBoot.keepTranscript(identity: owner, id: take.id, text: "Previous take")
+      let retained = try nextBoot.recoverable(identity: owner)
+      check(retained.count == 1 && retained.first?.id == nextTake.id && retained.first?.transcript == nil,
+        "K-09 cancelling one take and immediately beginning another keeps late text isolated")
+    }
     let sourceStore = AudioDraftStore(root: root.appendingPathComponent("G08"))
     let sources: [AudioDraftSource] = [.chat("main"), .notes, .discussion("record-v1"), .chat("second")]
     var identifiers: [UUID] = []

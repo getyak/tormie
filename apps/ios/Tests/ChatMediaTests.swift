@@ -11,6 +11,13 @@ import Foundation
   let original=Data("Synthetic original bytes, unchanged. 中文 🌿".utf8)
   let file=root.appendingPathComponent("original.txt");try original.write(to:file)
   let storage=ChatMediaStore(root:root.appendingPathComponent("drafts"))
+  let voiceFile = root.appendingPathComponent("synthetic.m4a")
+  try original.write(to: voiceFile)
+  let voice = try await storage.stage(voiceFile, owner: owner, mime: "audio/mp4")
+  try Data("Synthetic later replacement".utf8).write(to: voiceFile)
+  let reopened = ChatMediaStore(root: root.appendingPathComponent("drafts"))
+  check(try await reopened.bytes(voice, owner: owner) == original,
+    "After reopening, the saved audio copy has its original bytes even if the source is replaced")
   let media=try await storage.stage(file,owner:owner,mime:"text/plain")
   check(try await storage.bytes(media,owner:owner)==original,"Staged originals retain exact bytes")
   do{_=try await storage.bytes(media,owner:other);check(false,"Owner boundary")}catch{check(true,"Owner boundary")}

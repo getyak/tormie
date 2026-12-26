@@ -397,6 +397,9 @@ final class VoiceAudioSink: @unchecked Sendable {
       let complete = file != nil && !writeFailed && frames > 0
       captions?.close(); captions = nil
       devicePreview?.close(); devicePreview = nil
+      // Finalize the container before publishing the size, even if another
+      // reference to the writer survives this call.
+      if #available(iOS 18, macOS 15, *) { file?.close() }
       converter = nil; file = nil
       return complete
     }
