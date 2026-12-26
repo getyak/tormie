@@ -197,6 +197,8 @@ test('same-tab layout is scoped to the signed-in account and deliberate restart 
  await page.reload();await page.locator('#workspace[data-view="records"]').waitFor();
  const restored=await context.request.post(origin+'/api/v1/auth/email/login',{data:{email:user.email,password:'synthetic-password',client:'web'}});assert.equal(restored.status(),200);
  await page.reload();await page.locator('#workspace[data-view="chat"]').waitFor();
+ // The legacy account dialog snapshots guide availability when opened.
+ await page.locator('#onboardingGuide').waitFor({state:'attached'});
  await page.getByRole('button',{name:'Open account',exact:true}).click();await page.getByRole('button',{name:'Open getting started guide',exact:true}).click();
  await page.locator('#accountDialog').waitFor({state:'hidden'});await page.locator('#onboardingGuide').waitFor();
  assert.equal((await(await context.request.get(origin+'/api/v1/onboarding',{headers:{'X-Tormie-User-ID':user.id}})).json()).onboarding.status,'active');
