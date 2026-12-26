@@ -27,9 +27,19 @@ extension WorkspaceDisk {
 @main @MainActor struct OfflineCaptureTests {
   static func main() async throws {
     var checks = 0, failures = 0
+    var lastCheck = "fixture startup", finished = false
+    defer {
+      if !finished {
+        FileHandle.standardError.write(Data("Offline suite stopped after \(checks) checks. Last case: \(lastCheck)\n".utf8))
+      }
+    }
     func check(_ condition: Bool, _ title: String) {
       checks += 1
-      if !condition { failures += 1; print("FAIL \(title)") }
+      lastCheck = title
+      if !condition {
+        failures += 1
+        FileHandle.standardError.write(Data("FAIL \(title)\n".utf8))
+      }
       else if title.hasPrefix("OFFLINE-") { print("PASS " + title) }
     }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("tormie-offline-" + UUID().uuidString)
@@ -1636,6 +1646,7 @@ extension WorkspaceDisk {
     check(restoredWriting.pending.last?.text == "Synthetic writing after removing its place"
       && restoredWriting.pending.last?.captureContext?.place == nil, "A removed place is absent from the saved capture")
     writing.pause(); restoredWriting.pause()
+    finished = true
     print("\(checks) offline capture checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }
