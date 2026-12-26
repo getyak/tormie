@@ -59,6 +59,17 @@ import Foundation
     check(success.nextRecordCursor == "prefetch-done" && success.error == nil,
       "Successful prefetch advances its cursor without a full-page status")
 
+    let returning = try await workspace("return")
+    let epoch = returning.writingSessionID
+    returning.networkPathChanged(available: false, epoch: epoch)
+    await returning.loadMoreRecords()
+    check(returning.recordPageError != nil && returning.nextRecordCursor == "prefetch-return",
+      "A manual attempt during an outage keeps the current cursor")
+    returning.networkPathChanged(available: true, epoch: epoch)
+    check(returning.recordPageError == nil, "A new path can automatically resume an interrupted page")
+    await returning.loadMoreRecords(automatically: true)
+    check(try await stats()["prefetch-return"] == 2 && returning.records.count == 90,
+      "The visible footer can fetch the same page after a transient manual failure")
     let failure = try await workspace("failure")
     await failure.prefetchRecords(near: "prefetch-59", isActive: true)
     check(failure.records.count == 60 && failure.error == nil && failure.recordPageError != nil,

@@ -245,14 +245,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/v1/records":
             query = parse_qs(parsed.query)
             cursor = query.get("cursor", [""])[0]
-            if cursor in ["prefetch-success", "prefetch-failure", "prefetch-slow"]:
+            if cursor in ["prefetch-success", "prefetch-failure", "prefetch-slow", "prefetch-return"]:
                 if not hasattr(self.server, "prefetch_counts"):
                     self.server.prefetch_counts = {}
                 counts = self.server.prefetch_counts
                 counts[cursor] = counts.get(cursor, 0) + 1
                 if cursor == "prefetch-slow":
                     time.sleep(0.2)
-                if cursor == "prefetch-failure" and counts[cursor] == 1:
+                if cursor in ["prefetch-failure", "prefetch-return"] and counts[cursor] == 1:
                     return self.reply(503, {"error": {"code": "unavailable", "message": "Synthetic page unavailable."}})
                 if query.get("limit") != ["30"]:
                     return self.reply(422, {"error": {"code": "invalid", "message": "Expected thirty records."}})

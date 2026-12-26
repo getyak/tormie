@@ -513,6 +513,7 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var recordLoadID: UUID?
   @ObservationIgnored private var notesRefreshID: UUID?
   @ObservationIgnored private var lastRecordPageAttempt: RecordPageAttempt?
+  @ObservationIgnored private var interruptedRecordPage: RecordPageAttempt?
   private struct RecordPageAttempt: Equatable {
     let generation: UUID
     let cursor: String
@@ -2681,7 +2682,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private func resetRecordPaging() {
     notesRefreshID = nil
-    recordLoadID = nil; lastRecordPageAttempt = nil
+    recordLoadID = nil; lastRecordPageAttempt = nil; interruptedRecordPage = nil
     loadingRecords = false; recordPageError = nil
   }
   func prefetchRecords(near recordID: String, isActive: Bool) async {
@@ -2699,6 +2700,7 @@ private struct SavedVoiceTextKey: Hashable {
     let requestID = UUID()
     recordLoadID = requestID
     lastRecordPageAttempt = attempt
+    interruptedRecordPage = nil
     loadingRecords = true
     recordPageError = nil
     defer {
@@ -2733,7 +2735,10 @@ private struct SavedVoiceTextKey: Hashable {
         // A recycled row or a page reversal can cancel prefetch. A later
         // visible row is allowed to resume; cancellation is not a load error.
         if lastRecordPageAttempt == attempt { lastRecordPageAttempt = nil }
-      } else { recordPageError = friendly(error) }
+      } else {
+        if Self.canResumeAfterReconnect(error) { interruptedRecordPage = attempt }
+        recordPageError = friendly(error)
+      }
     }
   }
   func loadOlderMessages() async {
@@ -7224,6 +7229,13 @@ private struct SavedVoiceTextKey: Hashable {
     availableNetworkPath = available
     if restored {
       pathRecovery = UUID()
+      // Release only a transient miss on this exact page, once per path
+      // recovery. Storage failures and explicit service waits stay manual.
+      if let interrupted = interruptedRecordPage, interrupted == lastRecordPageAttempt,
+        interrupted.generation == generation, interrupted.query == query,
+        interrupted.cursor == nextRecordCursor {
+        interruptedRecordPage = nil; lastRecordPageAttempt = nil; recordPageError = nil
+      }
       if syncPaused { continueBackgroundRecording(); return }
       resumePendingDelivery()
       refreshActiveVoiceResults(reconnected: true)
