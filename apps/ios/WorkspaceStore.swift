@@ -952,7 +952,10 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var acceptedVoiceRequests: [SavedVoiceTextKey: UUID] = [:]
   func voiceTextState(for record: ServiceRecord) -> SavedVoiceTextState {
     guard let owner = identity else { return .idle }
-    let current = records.first(where: { $0.id == record.id && $0.version >= record.version }) ?? record
+    let current: ServiceRecord
+    if let known = records.first(where: { $0.id == record.id }), known != record {
+      current = RecordMerge.apply(existing: [known], incoming: [record]).first ?? record
+    } else { current = record }
     if savedVoiceTextStates.contains(where: { key, phase in
       phase == .inProgress && key.origin == owner.origin && key.userID == owner.userID && key.recordID == record.id
     }) { return .inProgress }
@@ -4626,6 +4629,19 @@ private struct SavedVoiceTextKey: Hashable {
       if supportsJobs {
         defer {
           if generation == stamp, acceptedVoiceRequests[key] == stableID { acceptedVoiceRequests[key] = nil }
+        }
+        if !records.contains(current) {
+          // A filtered page or inspector may be the only place this restored
+          // edition has appeared. Pin that verified snapshot with the request
+          // so sync can check it even after the filter closes or we relaunch.
+          try await applyRecords([current], accepting: {
+            self.generation == stamp && self.voiceTranscriptionOwner == owner &&
+              self.savedVoiceRequestIDs[key] == stableID && !self.recordTrashTombstones.contains(record.id)
+          })
+          guard generation == stamp, voiceTranscriptionOwner == owner,
+            savedVoiceRequestIDs[key] == stableID, records.contains(current),
+            canTranscribeVoice, config?.capabilities.voiceJobs == true,
+            config?.voice?.recordTranscript == true else { throw CancellationError() }
         }
         enqueueVoiceAdmission(record, assetID: target, id: stableID)
         // Manual and automatic work share one writer. Join without inheriting

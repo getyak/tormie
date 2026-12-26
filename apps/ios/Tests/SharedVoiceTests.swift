@@ -836,6 +836,32 @@ import Foundation
       check(accepted.admissions == rejected.admissions + 1 && accepted.keys.last?.lowercased() == freshRequest.uuidString.lowercased(),
         "T-10 a later explicit request has its own identity")
       manual.pause()
+
+      let filtered = makeStore(cacheRoot: root.appendingPathComponent("only-filter-saw-restore"))
+      filtered.config = try await filtered.client!.config()
+      filtered.state?.pendingVoiceFeedback = [.init(id: UUID(), recordID: originalOnly.id, expectedVersion: 1)]
+      var latest = originalOnly
+      latest.updatedAt = "2026-11-11T00:01:00.001Z"
+      filtered.recordTagScope.bind(owner: owner, client: nil)
+      await filtered.recordTagScope.updateCache([latest])
+      await filtered.recordTagScope.setKind(.audio)
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "filtered-restore"]))
+      let exactID = UUID()
+      let held = Task { await filtered.transcribeSavedVoice(latest, requestID: exactID) }
+      let barrier: Ack = try await control.request("qa-filtered-barrier")
+      check(barrier.ok && filtered.records.first?.updatedAt == latest.updatedAt,
+        "T-10 accepting the filtered action pins the version that actually authorized it")
+      filtered.recordTagScope.clear()
+      await filtered.synchronize(waitForWrites: false)
+      check(filtered.state?.syncCursor == "1" && filtered.state?.pendingTranscriptions?.first?.id == exactID &&
+        filtered.state?.pendingVoiceFeedback?.isEmpty == true && filtered.records.first?.updatedAt == latest.updatedAt,
+        "T-10 late deletion after closing the filter drops only the obsolete feedback")
+      let _: Ack = try await control.request("qa-release-filtered", method: "POST", body: control.json([String: String]()))
+      check(await held.value, "T-10 the accepted in-flight request still reaches the originating action")
+      let last: Counts = try await control.request("qa-counts")
+      check(last.keys.filter { $0.lowercased() == exactID.uuidString.lowercased() }.count == 1 &&
+        filtered.records.first?.voiceProcessing?.isActive == true, "T-10 filtering and Undo cannot duplicate a live job")
+      filtered.pause()
     }
     print("\(checks) shared voice model checks, 0 failures")
   }

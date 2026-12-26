@@ -21,6 +21,9 @@ stream_release = threading.Event()
 privacy_started = threading.Event()
 privacy_release = threading.Event()
 manual_release = threading.Event()
+filtered_started = threading.Event()
+filtered_release = threading.Event()
+filtered_record = {}
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_): pass
@@ -64,6 +67,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.end_headers(); self.wfile.write(data)
     def do_GET(self):
+        if self.path.endswith('/qa-filtered-barrier'):
+            return self.reply(200, {'ok': filtered_started.wait(5)})
+        if '/sync?' in self.path and latest_mode == 'filtered-restore':
+            record_id = filtered_record['id']
+            data = {'id': record_id, 'deleted_at': '2026-11-11T00:01:00.000Z',
+                    'restored_at': filtered_record['updated_at']}
+            return self.reply(200, {'changes': [{'seq': 1, 'entity': 'record', 'operation': 'delete',
+                'id': record_id, 'data': data}], 'cursor': '1', 'has_more': False})
         if self.path.endswith('/qa-privacy-barrier'):
             return self.reply(200, {'ok': privacy_started.wait(5)})
         if self.path.endswith('/privacy') and (latest_mode.startswith('legacy-') or latest_mode == 'privacy-held'):
@@ -166,6 +177,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.endswith('/qa-release-manual'):
             manual_release.set()
             return self.reply(200, {'ok': True})
+        if self.path.endswith('/qa-release-filtered'):
+            filtered_release.set()
+            return self.reply(200, {'ok': True})
         if self.path.endswith('/qa-mode'):
             latest_mode = body.get('mode', '')
             if latest_mode in ('privacy-held', 'settings-held'):
@@ -189,6 +203,13 @@ class Handler(BaseHTTPRequestHandler):
             record_id = self.path.split('/')[4]
             state['admissions'] += 1; state['keys'].append(self.headers.get('Idempotency-Key', ''))
             state['selected_assets'].append(body.get('asset_id'))
+            if latest_mode == 'filtered-restore':
+                filtered_record.update(id=record_id, updated_at='2026-11-11T00:01:00.001Z')
+                if body.get('expected_updated_at') != filtered_record['updated_at']:
+                    return self.reply(409, {'error': {'code': 'voice_source_changed', 'message': 'Wrong restored edition'}})
+                records[record_id].update(filtered_record)
+                filtered_started.set()
+                filtered_release.wait(10)
             if latest_mode == 'restored-without-job' and body.get('expected_updated_at') != records[record_id]['updated_at']:
                 return self.reply(400, {'error': {'code': 'invalid_updated_at', 'message': 'Missing original revision'}})
             if latest_mode == 'speech-wait':
