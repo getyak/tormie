@@ -52,7 +52,7 @@ final class ShareViewController: UIViewController {
   }
   var canRetry: Bool { selection?.ready == false && !sessionEnded && (!loading || slow) }
   enum Representation: Equatable {
-    case fileURL, original(String), webURL, text, unsupported
+    case fileURL, original(String), webURL(String), text(String), unsupported
     var replaceable: Bool {
       switch self { case .fileURL, .original: true; default: false }
     }
@@ -63,11 +63,11 @@ final class ShareViewController: UIViewController {
     let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
     if types.contains(where: { $0.conforms(to: .fileURL) }) { return .fileURL }
     for type in types {
-      if type.conforms(to: .url) { return .webURL }
+      if type.conforms(to: .url) { return .webURL(type.identifier) }
       // A file can itself be text (CSV, a contact card, Markdown). Only
       // plain string representations are interchangeable with the editor.
       if type == .plainText || type == .text || type == .utf8PlainText ||
-        type == .utf16PlainText || type == .utf16ExternalPlainText { return .text }
+        type == .utf16PlainText || type == .utf16ExternalPlainText { return .text(type.identifier) }
       if type != .data && type.conforms(to: .data) { return .original(type.identifier) }
     }
     if let file = types.first(where: { $0.conforms(to: .data) }) { return .original(file.identifier) }
@@ -141,11 +141,11 @@ final class ShareViewController: UIViewController {
             switch Self.representation(provider) {
             case .fileURL:
               content = try await Self.content(provider, type: UTType.fileURL.identifier, into: temporary)
-            case .webURL:
-              content = try await Self.content(provider, type: UTType.url.identifier, into: temporary)
+            case .webURL(let type):
+              content = try await Self.content(provider, type: type, into: temporary)
               link = true
-            case .text:
-              content = try await Self.content(provider, type: UTType.plainText.identifier, into: temporary)
+            case .text(let type):
+              content = try await Self.content(provider, type: type, into: temporary)
             case .original(let type):
               content = .file(try await Self.file(provider, type: type, into: temporary))
             case .unsupported: throw SystemCaptureError.unsupported
@@ -206,6 +206,13 @@ final class ShareViewController: UIViewController {
         if let error { continuation.resume(throwing: error); return }
         do {
           var original: Any? = value
+          if let bytes = value as? Data, type == UTType.utf16PlainText.identifier ||
+            type == UTType.utf16ExternalPlainText.identifier {
+            guard bytes.count <= 512_000 else { throw SystemCaptureError.tooLarge }
+            let encoding: String.Encoding = type == UTType.utf16PlainText.identifier ? .utf16LittleEndian : .utf16
+            guard let text = String(data: bytes, encoding: encoding) else { throw SystemCaptureError.unsupported }
+            original = text
+          }
           if type == UTType.fileURL.identifier {
             if let data = value as? Data, let text = String(data: data, encoding: .utf8) { original = URL(string: text) }
             else if let text = value as? String { original = URL(string: text) }

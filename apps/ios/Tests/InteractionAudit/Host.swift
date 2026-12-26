@@ -276,6 +276,14 @@ private struct QAOrderedShare: View {
             let account = try SystemCaptureAccount(origin: "https://share.example.invalid", userID: UUID())
             _ = try SystemCaptureJournal.live().activate(account)
             owner = account
+            let generic = NSItemProvider()
+            generic.registerDataRepresentation(forTypeIdentifier: "public.text", visibility: .all) { complete in
+              complete(Data("Synthetic text".utf8), nil)
+              return nil
+            }
+            guard SharedCaptureModel.representation(generic) == .text("public.text") else {
+              result = "Text representation was narrowed"; return
+            }
             for type in ["public.vcard", "public.comma-separated-values-text"] {
               let mixed = NSItemProvider()
               mixed.registerFileRepresentation(forTypeIdentifier: type, fileOptions: [], visibility: .all) { complete in
