@@ -1268,6 +1268,7 @@ private struct SavedVoiceTextKey: Hashable {
   // request, losing the connection or cancellation proves nothing.
   @ObservationIgnored private var recordReads: [String: [UUID]] = [:]
   @ObservationIgnored private var syncTask: Task<Void, Never>?
+  @ObservationIgnored private var syncWait: Task<Void, Never>?
   @ObservationIgnored private var pollingGeneration: UUID?
   // Pending rows observe these through deliveryStatus. A local commit must
   // refresh its receipt even when an earlier network operation is still held.
@@ -7171,19 +7172,39 @@ private struct SavedVoiceTextKey: Hashable {
     guard syncTask == nil, !syncPaused, session != nil, state != nil else { return }
     recheckUnavailableRecordings()
     syncTask = Task { @MainActor [weak self] in
+      var cadence = ForegroundSyncCadence()
       while !Task.isCancelled {
-        do {
-          let delay = self?.syncIssue == nil ? 2 : 8
-          try await Task.sleep(for: .seconds(delay))
-          guard let self, self.session != nil, !Task.isCancelled else { return }
-          if self.workspaceRefreshIssue != nil {
-            await self.refresh()
-          } else {
-            await self.synchronize(waitForWrites: false)
-          }
-        } catch { return }
+        guard let delay = self?.nextSyncDelay(cadence) else { return }
+        let wait = Task<Void, Never> {
+          do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+        }
+        self?.syncWait = wait
+        await wait.value
+        guard let self, !Task.isCancelled, !self.syncPaused, self.session != nil else { return }
+        self.syncWait = nil
+        // A known offline path needs no periodic HTTP request. The path
+        // callback wakes this sleep without cancelling a request in flight.
+        guard !self.networkPathOffline else { continue }
+        let restored = wait.isCancelled
+        if restored { cadence = ForegroundSyncCadence() }
+        let before = self.state?.syncCursor
+        if self.workspaceRefreshIssue != nil {
+          await self.refresh()
+        } else {
+          // Network restoration already resumed the outbox. Avoid a second
+          // automatic submission when that first attempt fails immediately.
+          await self.performSync(waitForWrites: false, deliver: !restored)
+        }
+        cadence.observe(progressed: before != self.state?.syncCursor, failed: self.syncIssue != nil)
       }
     }
+  }
+  private func nextSyncDelay(_ cadence: ForegroundSyncCadence) -> Int {
+    let busy = syncing || !activeRuns.isEmpty || !activeVoiceJobs.isEmpty ||
+      !pendingMessages.isEmpty || !pendingVoiceFeedback.isEmpty ||
+      pendingVoiceTranscriptions.contains { $0.blocked != true } ||
+      pending.contains { !$0.isHeldVoiceDraft && $0.syncBlocked != true }
+    return cadence.delay(offline: networkPathOffline, failed: syncIssue != nil, busy: busy)
   }
   // Reserve a short opportunity while the scene is still leaving the
   // foreground. Never skip a queued photo, a held draft or service backoff.
@@ -7242,6 +7263,8 @@ private struct SavedVoiceTextKey: Hashable {
   private func stopSyncPolling() {
     syncTask?.cancel()
     syncTask = nil
+    syncWait?.cancel()
+    syncWait = nil
     recordingRecheck?.task.cancel()
     recordingRecheck = nil
     voiceResultRead?.cancel()
@@ -7273,6 +7296,7 @@ private struct SavedVoiceTextKey: Hashable {
         interruptedRecordPage = nil; lastRecordPageAttempt = nil; recordPageError = nil
       }
       if syncPaused { continueBackgroundRecording(); return }
+      syncWait?.cancel()
       resumePendingDelivery()
       refreshActiveVoiceResults(reconnected: true)
     }
@@ -7435,6 +7459,9 @@ private struct SavedVoiceTextKey: Hashable {
     _ = startDelivery()
   }
   func synchronize(waitForWrites: Bool = true) async {
+    await performSync(waitForWrites: waitForWrites, deliver: true)
+  }
+  private func performSync(waitForWrites: Bool, deliver: Bool) async {
     let stamp = generation
     guard !syncPaused, pollingGeneration != stamp, let client, state != nil else {
       return
@@ -7443,7 +7470,7 @@ private struct SavedVoiceTextKey: Hashable {
     onSyncCycle?()
     // Polling owns the feed only. Explicit callers can wait for writes they
     // started, never for a pre-existing upload or a different conversation.
-    let started = startDelivery()
+    let started = deliver ? startDelivery() : []
     await pullChanges(client, generation: stamp)
     if stamp == generation, !deferredDeletions.isEmpty { await reconcileDeferredDeletions() }
     if stamp == generation { refreshActiveVoiceResults() }

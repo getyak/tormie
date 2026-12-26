@@ -69,6 +69,27 @@ private final class FeedInvalidation: @unchecked Sendable {
         cooling.active(.text, at: Date().addingTimeInterval(90)) == nil,
         "L-07 a fresh note's service cooldown survives a new pass without reordering the journal")
     }
+    do {
+      var cadence = ForegroundSyncCadence()
+      func delay(busy: Bool = false, failed: Bool = false) -> Int {
+        cadence.delay(offline: false, failed: failed, busy: busy)
+      }
+      check(delay() == 2, "L-06 the first foreground pull stays responsive")
+      for _ in 0..<6 { cadence.observe(progressed: false, failed: false) }
+      check(delay() == 4, "L-06 six empty cycles reduce idle polling")
+      for _ in 0..<90 { cadence.observe(progressed: false, failed: false) }
+      check(delay() == 6 && delay(busy: true) == 2,
+        "L-06 quiet reads remain bounded and active work retains the fast interval")
+      cadence.observe(progressed: true, failed: false)
+      check(delay() == 2, "L-06 a new cursor resets the idle interval")
+      for expected in [8, 16, 32, 60, 60] {
+        cadence.observe(progressed: false, failed: true)
+        check(delay(busy: true, failed: true) == expected, "L-10 repeated failures back off at a bounded rate")
+      }
+      check(cadence.delay(offline: true, failed: false, busy: true) == 60, "L-05 the offline watchdog stays quiet")
+      cadence.observe(progressed: true, failed: false)
+      check(delay() == 2 && delay(failed: true) == 8, "L-10 a successful pull clears accumulated failures")
+    }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(
       "tormie-sync-tests-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -869,6 +890,32 @@ private final class FeedInvalidation: @unchecked Sendable {
     ordering.pause()
     store.pause()
     failed.pause()
+    do {
+      let phone = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("heartbeat"))))
+      phone.serverAddress = origin.absoluteString
+      phone.session = ServiceSession(user: user, accessToken: "synthetic-session")
+      phone.state = CachedWorkspace(identity: identity, syncCursor: "4516")
+      let epoch = phone.writingSessionID
+      var cycles = 0
+      phone.onSyncCycle = { cycles += 1 }
+      phone.networkPathChanged(available: false, epoch: epoch)
+      phone.startSync()
+      phone.startSync()
+      try await Task.sleep(for: .milliseconds(80))
+      phone.networkPathChanged(available: true, epoch: UUID())
+      check(cycles == 0 && phone.networkPathOffline, "L-05 stale path changes do not wake offline polling")
+      phone.networkPathChanged(available: true, epoch: epoch)
+      phone.networkPathChanged(available: true, epoch: epoch)
+      let until = ContinuousClock.now.advanced(by: .seconds(1))
+      while cycles == 0 && ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(20)) }
+      check(cycles == 1, "L-05 one restored path wakes the current account before the normal polling interval")
+      phone.pause()
+      phone.networkPathChanged(available: false, epoch: epoch)
+      phone.networkPathChanged(available: true, epoch: epoch)
+      try await Task.sleep(for: .milliseconds(80))
+      check(cycles == 1, "L-05 an inactive workspace never restarts the foreground loop")
+      phone.onSyncCycle = nil
+    }
     print("\(checks) sync drain checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

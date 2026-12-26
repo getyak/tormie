@@ -1,5 +1,29 @@
 import Foundation
 
+// One foreground heartbeat per signed-in workspace. Local commits, manual
+// retries and recording acknowledgements have their own immediate triggers.
+struct ForegroundSyncCadence {
+  private var quietCycles = 0
+  private var consecutiveFailures = 0
+
+  mutating func observe(progressed: Bool, failed: Bool) {
+    if failed {
+      quietCycles = 0
+      consecutiveFailures = min(4, consecutiveFailures + 1)
+    } else {
+      consecutiveFailures = 0
+      quietCycles = progressed ? 0 : min(12, quietCycles + 1)
+    }
+  }
+
+  func delay(offline: Bool, failed: Bool, busy: Bool) -> Int {
+    if offline { return 60 }
+    if failed { return [8, 8, 16, 32, 60][consecutiveFailures] }
+    if busy || quietCycles < 6 { return 2 }
+    return quietCycles < 12 ? 4 : 6
+  }
+}
+
 struct SyncDrainProgress: Sendable {
   var cursor: String
   var caughtUp: Bool
