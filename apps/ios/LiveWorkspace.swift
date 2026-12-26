@@ -1106,7 +1106,7 @@ struct AccountWorkspace: View {
           } : nil, deletionBusy: store.recordTrashBusy.contains(item.id),
           screenshotSession: canSuggestScreenshotShare ? session : nil)
           .onChange(of: store.voiceTextState(for: item.record)) { old, next in
-            if old == .inProgress, next == .idle, focusedRecord?.id == item.id,
+            if old.isPending, next == .idle, focusedRecord?.id == item.id,
               let updated = store.records.first(where: { $0.id == item.id }), updated.version > item.record.version {
               focusedRecord = RecordCardItem(updated)
             }
@@ -1793,8 +1793,9 @@ private extension WorkspaceStore {
   func pendingStatus(_ capture: QueuedCapture, _ language: InterfaceLanguage) -> String {
     switch captureWaitReason(capture) {
     case .connection: language.text(.iosOutboxConnection)
+    case .dataRestricted: language.text(.iosOutboxDataRestricted)
     case .service: language.text(.iosOutboxService)
-    case .rateLimited: language.text(.iosOutboxRateLimited)
+    case .rateLimited: capture.retryAfter.map { language.retryMessage(at: $0) } ?? language.text(.iosOutboxRateLimited)
     case .earlierCapture: language.text(.iosOutboxEarlier)
     case .unconfirmed: language.text(.iosOutboxUnconfirmed)
     case nil: localizedDeliveryStatus(deliveryStatus(capture.id), language)
@@ -1986,6 +1987,7 @@ private struct PendingMediaStatus: View {
     if capture.syncBlocked == true { return "exclamationmark.circle" }
     switch store.captureWaitReason(capture) {
     case .connection: return "wifi.slash"
+    case .dataRestricted: return "antenna.radiowaves.left.and.right.slash"
     case .service, .unconfirmed: return "icloud.slash"
     case .rateLimited, .earlierCapture: return "clock"
     case nil: return store.lastCaptureAttempt[capture.id] == nil ? "clock" : "arrow.up.circle"

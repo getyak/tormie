@@ -873,8 +873,30 @@ struct ServiceRequestError: LocalizedError {
   let status: Int
   let message: String
   let code: String?
-  init(status: Int, message: String, code: String? = nil) {
+  let retryAfter: Date?
+  init(status: Int, message: String, code: String? = nil, retryAfter: Date? = nil) {
     self.status = status; self.message = message; self.code = code
+    self.retryAfter = retryAfter
+  }
+  /// Retry-After can be a delay or an HTTP date. Prefer the server's clock
+  /// for the latter, especially after a device has been offline for days.
+  static func retryDate(_ header: String?, serverDate: String? = nil, now: Date = .now) -> Date? {
+    guard let raw = header?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !raw.isEmpty, raw.utf8.count <= 64 else { return nil }
+    let delay: TimeInterval
+    if raw.utf8.allSatisfy({ (48...57).contains($0) }), let seconds = UInt(raw) {
+      delay = TimeInterval(seconds)
+    } else {
+      let format = DateFormatter()
+      format.locale = Locale(identifier: "en_US_POSIX")
+      format.timeZone = TimeZone(secondsFromGMT: 0)
+      format.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss 'GMT'"
+      guard let deadline = format.date(from: raw) else { return nil }
+      delay = deadline.timeIntervalSince(serverDate.flatMap { format.date(from: $0) } ?? now)
+    }
+    // Do not let an overflowing or corrupt response strand local originals.
+    guard delay > 0, delay <= 7 * 24 * 3600 else { return nil }
+    return now.addingTimeInterval(delay)
   }
   var errorDescription: String? { message }
 }
@@ -968,11 +990,19 @@ struct ServiceClient: Sendable {
     let (data, response) = try await transport.data(for: req)
     guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
     try await checkAuthentication(status: http.statusCode, data: data)
+    // A hotel sign-in page can be a successful HTTP response. It is never
+    // an API receipt. Keep the session and never follow the portal redirect.
+    if (200..<300).contains(http.statusCode) && ["text/html", "application/xhtml+xml"].contains(http.mimeType ?? "") ||
+      (300..<400).contains(http.statusCode) || [407, 511].contains(http.statusCode) {
+      throw URLError(.cannotConnectToHost)
+    }
     guard (200...299).contains(http.statusCode) else {
       let failure = try? decoder.decode(FailureResponse.self, from: data)
       let message = failure?.error.message ?? "The service could not complete this request. Try again."
+      let retry = [429, 503].contains(http.statusCode) ? ServiceRequestError.retryDate(
+        http.value(forHTTPHeaderField: "Retry-After"), serverDate: http.value(forHTTPHeaderField: "Date")) : nil
       throw ServiceRequestError(status: http.statusCode, message: String(message.prefix(400)),
-        code: failure?.error.code)
+        code: failure?.error.code, retryAfter: retry ?? (http.statusCode == 429 ? Date().addingTimeInterval(30) : nil))
     }
     do { return try decoder.decode(T.self, from: data) } catch {
       throw WorkspaceError.invalidResponse

@@ -263,6 +263,8 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var viewingAsset: ServiceAsset? = nil
   var localMedia: ChatMediaDraft? = nil
   var notBefore: Date? = nil
+  // Service backoff is independent of the user's undo window.
+  var retryAfter: Date? = nil
   var frozenBody: Data? = nil
   // A confirmed item validation failure needs an explicit retry. Global
   // connectivity and storage errors never set this durable per-item flag.
@@ -352,6 +354,7 @@ struct QueuedVoiceTranscription: Codable, Equatable, Identifiable, Sendable {
   var blocked: Bool? = nil
   // Nil belongs only to an older admitted/retry body which omitted selection.
   var assetID: String? = nil
+  var retryAfter: Date? = nil
 }
 struct QueuedVoiceFeedback: Codable, Equatable, Identifiable, Sendable {
   var id: UUID

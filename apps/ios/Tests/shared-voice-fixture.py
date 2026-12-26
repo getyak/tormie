@@ -15,6 +15,7 @@ records = {}
 jobs = {}
 latest_mode = ''
 uncertain_records = set()
+result_reads = {}
 stream_state = {'mode': '', 'requests': 0, 'waiting': '', 'closed': 0}
 stream_release = threading.Event()
 
@@ -52,9 +53,10 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(value)
         except (BrokenPipeError, ConnectionResetError):
             stream_state['closed'] += 1
-    def reply(self, status, value):
+    def reply(self, status, value, retry=None):
         data = json.dumps(value).encode()
         self.send_response(status)
+        if retry is not None: self.send_header('Retry-After', str(retry))
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(data)))
         self.end_headers(); self.wfile.write(data)
@@ -75,10 +77,12 @@ class Handler(BaseHTTPRequestHandler):
             if latest_mode in ('config-unavailable', 'offline-capture'): return self.reply(503, {'error': 'synthetic_config_unavailable'})
             return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': True, 'voice': True, 'sync': True, 'voice_jobs': True, 'voice_waveforms': True}, 'voice': {'provider': 'doubao', 'record_transcript': True}})
         if self.path.endswith('/qa-counts'): return self.reply(200, state)
+        if self.path.endswith('/qa-result-reads'): return self.reply(200, result_reads)
         if self.path.endswith('/qa-stream-status'): return self.reply(200, stream_state)
         if self.path.endswith('/transcription'):
             if latest_mode == 'original-unavailable': return self.reply(404, {'error': {'code': 'not_found', 'message': 'SYNTHETIC original removed'}})
             record_id = self.path.split('/')[4]
+            result_reads[record_id] = result_reads.get(record_id, 0) + 1
             record = dict(records[record_id]); job = dict(jobs[record_id]); job['status'] = 'complete'; job['updated_at'] = '2026-11-11T00:00:05Z'
             record.update({'version': 2, 'text': 'SYNTHETIC shared chat recognized words', 'meta': {'text_layer': 'derived_transcript', 'transcript': {'provider': 'synthetic', 'derived': True, 'original_asset_id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}}, 'voice_processing': job})
             if latest_mode in ('other-job', 'human-edit'):
@@ -99,6 +103,17 @@ class Handler(BaseHTTPRequestHandler):
         global latest_mode
         raw = self.rfile.read(int(self.headers.get('Content-Length', '0')))
         if self.path.endswith('/assets'):
+            state['attempts'] = state.get('attempts', 0) + 1
+            if latest_mode == 'portal':
+                page = b'<html><title>Synthetic guest access</title></html>'
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Content-Length', str(len(page)))
+                self.end_headers()
+                self.wfile.write(page)
+                return
+            if latest_mode == 'maintenance':
+                return self.reply(503, {'error': {'message': 'Synthetic maintenance'}}, retry=2)
             if latest_mode == 'offline-capture': return self.reply(503, {'error': 'synthetic_transport_unavailable'})
             state['uploads'] = state.get('uploads', 0) + 1
             state['last_upload_digest'] = hashlib.sha256(raw).hexdigest()
@@ -131,6 +146,8 @@ class Handler(BaseHTTPRequestHandler):
             record_id = self.path.split('/')[4]
             state['admissions'] += 1; state['keys'].append(self.headers.get('Idempotency-Key', ''))
             state['selected_assets'].append(body.get('asset_id'))
+            if latest_mode == 'speech-wait':
+                return self.reply(429, {'error': {'message': 'Synthetic speech throttling'}}, retry=2)
             if latest_mode == 'voice-consent-denied':
                 return self.reply(403, {'error': {'code': 'voice_consent_required', 'message': 'SYNTHETIC voice permission revoked'}})
             if latest_mode == 'admission-conflict': return self.reply(409, {'error': {'code': 'version_conflict', 'message': 'SYNTHETIC source changed before admission'}})

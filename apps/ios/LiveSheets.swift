@@ -891,7 +891,7 @@ struct LiveRecordDetail: View {
                 if completed { transcriptionRequest = UUID() }
                 transcribing = false
               }
-            }.disabled(transcribing || saving || editingTranscript || store.voiceTextState(for: current) == .inProgress).frame(minHeight: 44)
+            }.disabled(transcribing || saving || editingTranscript || store.voiceTextState(for: current).isPending).frame(minHeight: 44)
               .accessibilityIdentifier("record-transcribe")
           }
           if let meta = current.meta {

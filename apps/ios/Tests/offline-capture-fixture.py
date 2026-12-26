@@ -1,5 +1,7 @@
 """Disposable, synthetic-only service for local-first delivery boundaries."""
 import json
+import hashlib
+import uuid
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler
@@ -23,6 +25,8 @@ library_enabled = threading.Event()
 library_preferences = {'enabled': True, 'agent_read_enabled': False}
 upload_attempts = []
 upload_keys = []
+interrupted_uploads = {}
+resume_interrupted = threading.Event()
 feedback_record_ids = []
 lock = threading.Lock()
 
@@ -71,6 +75,9 @@ class Handler(BaseHTTPRequestHandler):
         if route == '/qa/status':
             with lock:
                 return self.reply(200, {'attempts': list(attempts), 'capture_routes': list(capture_routes), 'upload_attempts': list(upload_attempts), 'upload_keys': list(upload_keys), 'feedback_record_ids': list(feedback_record_ids), 'records': len(records), 'messages': len(messages)})
+        if route == '/qa/resume-interrupted':
+            resume_interrupted.set()
+            return self.reply(200, {'receipts': len(interrupted_uploads)})
         if route == '/qa/library-on':
             library_enabled.set()
             return self.reply(200, {})
@@ -165,6 +172,20 @@ class Handler(BaseHTTPRequestHandler):
                 upload_keys.append(self.headers.get('Idempotency-Key', '').lower())
             if 'outage' in self.headers.get('X-Filename', ''):
                 return self.reply(503, {'error': {'message': 'Synthetic service outage.'}})
+            name = self.headers.get('X-Filename', '')
+            if name.startswith('synthetic-timeout-'):
+                key = self.headers.get('Idempotency-Key', '').lower()
+                digest = hashlib.sha256(raw).hexdigest()
+                if not key or digest != self.headers.get('X-Content-SHA256'):
+                    return self.reply(422, {'error': {'message': 'Missing upload identity.'}})
+                asset = {'id': str(uuid.uuid5(uuid.NAMESPACE_URL, 'fixture/' + key)),
+                         'mime_type': 'audio/mp4', 'sha256': digest, 'size_bytes': len(raw), 'filename': name}
+                with lock:
+                    if interrupted_uploads.setdefault(key, asset) != asset:
+                        return self.reply(409, {'error': {'message': 'Changed retry bytes.'}})
+                if name == 'synthetic-timeout-long.m4a' and not resume_interrupted.is_set():
+                    return self.reply(504, {'error': {'message': 'Synthetic timeout after storing original.'}})
+                return self.reply(201, {'asset': asset})
             return self.reply(422, {'error': {'message': 'Synthetic media rejected; independent items remain valid.'}})
         value = json.loads(raw)
         is_capture = route in ('/api/v1/records', '/api/v1/library/captures')

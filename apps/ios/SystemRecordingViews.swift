@@ -654,6 +654,9 @@ private struct RecordingReview: View {
       } else {
         Text(text).font(.body).lineSpacing(5).textSelection(.enabled)
       }
+    } else if case .waiting(let deadline) = store.voiceTextState(for: record) {
+      Label(language.retryMessage(at: deadline, speech: true), systemImage: "clock")
+        .font(.footnote).foregroundStyle(.secondary)
     } else if store.voiceTextState(for: record) == .inProgress || working {
       ProgressView(language.text(.iosCardTranscribing))
     } else if store.canTranscribeVoice && (record.canTranscribeOriginalAudio || (store.config?.capabilities.voiceJobs == true && record.hasOriginalAudio)) {

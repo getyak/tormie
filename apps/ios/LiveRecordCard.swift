@@ -1,6 +1,16 @@
 import SwiftUI
 import UIKit
 
+extension InterfaceLanguage {
+  func retryMessage(at deadline: Date, speech: Bool = false) -> String {
+    let when = deadline.formatted(Date.FormatStyle(
+      date: Calendar.current.isDateInToday(deadline) ? .omitted : .abbreviated,
+      time: deadline.timeIntervalSinceNow < 60 ? .standard : .shortened,
+      locale: Locale(identifier: rawValue)))
+    return text(speech ? .iosOutboxSpeechAt : .iosOutboxRetryAt).replacingOccurrences(of: "{time}", with: when)
+  }
+}
+
 private let recordMetadataInk = Color.secondary
 
 private struct NoteCardSurface: ViewModifier {
@@ -300,27 +310,33 @@ struct LiveRecordRow: View {
   }
   private var transcriptionRecovery: some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 8) {
-        Image(systemName: "text.bubble").foregroundStyle(.secondary)
-        Text(transcriptionState == .inProgress ? language.text(.iosCardTurningText)
-          : transcriptionState == .needsReview ? language.text(.iosCardReviewReady)
-          : (record.text.isEmpty ? language.text(.iosCardTextUnavailable) : language.text(.iosCardTextUpdateFailed)))
-          .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        Spacer(minLength: 0)
-        if transcriptionState == .inProgress { ProgressView().controlSize(.small) }
-        else if transcriptionState == .needsReview {
-          Button(language.text(.iosCardReview), action: onOpen).frame(minHeight: 44)
-        } else {
-          Button(language.text(.iosCardRetry), systemImage: "arrow.clockwise") {
-            guard let onRetryTranscription else { onOpen(); return }
-            Task { @MainActor in
-              _ = await onRetryTranscription(UUID())
-            }
-          }.labelStyle(.iconOnly).frame(width: 44, height: 44)
-            .accessibilityLabel(language.text(.iosCardRetrySpeech))
-            .accessibilityIdentifier("record-retry-transcription")
-        }
-      }.font(.caption).frame(minHeight: 44)
+      if case .waiting(let deadline) = transcriptionState {
+        Label(language.retryMessage(at: deadline, speech: true), systemImage: "clock")
+          .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          .frame(minHeight: 44).accessibilityIdentifier("record-transcription-wait")
+      } else {
+        HStack(spacing: 8) {
+          Image(systemName: "text.bubble").foregroundStyle(.secondary)
+          Text(transcriptionState == .inProgress ? language.text(.iosCardTurningText)
+            : transcriptionState == .needsReview ? language.text(.iosCardReviewReady)
+            : (record.text.isEmpty ? language.text(.iosCardTextUnavailable) : language.text(.iosCardTextUpdateFailed)))
+            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          Spacer(minLength: 0)
+          if transcriptionState == .inProgress { ProgressView().controlSize(.small) }
+          else if transcriptionState == .needsReview {
+            Button(language.text(.iosCardReview), action: onOpen).frame(minHeight: 44)
+          } else {
+            Button(language.text(.iosCardRetry), systemImage: "arrow.clockwise") {
+              guard let onRetryTranscription else { onOpen(); return }
+              Task { @MainActor in
+                _ = await onRetryTranscription(UUID())
+              }
+            }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+              .accessibilityLabel(language.text(.iosCardRetrySpeech))
+              .accessibilityIdentifier("record-retry-transcription")
+          }
+        }.font(.caption).frame(minHeight: 44)
+      }
       if transcriptionState == .failed {
         Text(record.text.isEmpty ? language.text(.iosCardAudioSafe) : language.text(.iosCardAudioAndTextKept))
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -436,11 +452,15 @@ struct FocusedRecordView: View {
           Task { @MainActor in _ = await onRetryTranscription(UUID()) }
         } label: {
           HStack(spacing: 0) {
-            actionLabel(language.text(transcriptionState == .inProgress ? .iosCardTranscribing
-              : (item.record.text.isEmpty ? .iosRecTranscribe : .iosCardTranscribeAgain)), symbol: "text.bubble")
+            if case .waiting(let deadline) = transcriptionState {
+              actionLabel(language.retryMessage(at: deadline, speech: true), symbol: "clock")
+            } else {
+              actionLabel(language.text(transcriptionState == .inProgress ? .iosCardTranscribing
+                : (item.record.text.isEmpty ? .iosRecTranscribe : .iosCardTranscribeAgain)), symbol: "text.bubble")
+            }
             if transcriptionState == .inProgress { ProgressView().controlSize(.small).padding(.trailing, 16) }
           }
-        }.disabled(transcriptionState == .inProgress)
+        }.disabled(transcriptionState.isPending)
           .accessibilityIdentifier("record-focus-transcribe")
       }
       Button(action: onReference) { actionLabel(language.text(.iosDiscussNote), symbol: "bubble.left") }
