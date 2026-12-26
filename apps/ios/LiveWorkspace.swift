@@ -236,8 +236,6 @@ struct LiveWorkspace: View {
     ZStack {
       if store.session != nil {
         AccountWorkspace(store: store).modifier(WorkspaceLanguage(owner: store.identity?.storageKey ?? "pending")).id(store.connectionOwnerEpoch).transition(handoff)
-          .environment(\.voiceWaveformsEnabled, store.config?.capabilities.voiceWaveforms == true)
-          .environment(\.sharedVoiceJobsEnabled, store.config?.capabilities.voiceJobs == true)
       } else if store.restoringSession {
         WorkspaceStateView(kind: .loading, title: language.text(.iosLiveOpening))
       } else if store.storageRecoveryRequired {
@@ -1016,7 +1014,12 @@ struct AccountWorkspace: View {
     }
   }
   var body: some View {
-    workspaceCaptureLifecycle.onChange(of: scenePhase) { _, next in
+    // The recovery scene also mounts AccountWorkspace directly. Supply the
+    // same verified capabilities to its overlay, sheets and hosted pages.
+    workspaceCaptureLifecycle
+    .environment(\.voiceWaveformsEnabled, store.config?.capabilities.voiceWaveforms == true)
+    .environment(\.sharedVoiceJobsEnabled, store.config?.capabilities.voiceJobs == true)
+    .onChange(of: scenePhase) { _, next in
       let waitingForPermission = next == .inactive &&
         (voiceCapture.requestingMicrophonePermission || chatVoice.capture.requestingMicrophonePermission)
       store.setChatVoiceActive((next == .active || waitingForPermission) && tab == 1 && discussion == nil)

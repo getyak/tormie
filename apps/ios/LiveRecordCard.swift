@@ -447,7 +447,7 @@ struct FocusedRecordView: View {
           .accessibilityIdentifier("record-focus-edit")
       }.padding(.bottom, 4)
       Divider().padding(.horizontal, 12)
-      if (sharedJobs ? item.record.hasOriginalAudio : item.record.canTranscribeOriginalAudio), let onRetryTranscription {
+      if supportsTranscription, let onRetryTranscription {
         Button {
           Task { @MainActor in _ = await onRetryTranscription(UUID()) }
         } label: {
@@ -480,8 +480,11 @@ struct FocusedRecordView: View {
       }
     }.buttonStyle(TormiePressStyle())
   }
+  private var supportsTranscription: Bool {
+    sharedJobs ? item.record.hasOriginalAudio : item.record.canTranscribeOriginalAudio
+  }
   private func actionHeight(_ height: CGFloat) -> CGFloat {
-    let hasTranscription = item.record.canTranscribeOriginalAudio && onRetryTranscription != nil
+    let hasTranscription = supportsTranscription && onRetryTranscription != nil
     let additionalActions: CGFloat = (onDelete == nil ? 0 : 48) + (onManagePlaces == nil ? 0 : 48)
     return min(typeSize.isAccessibilitySize ? 420 : (hasTranscription ? 280 : 220) + additionalActions, height * 0.55)
   }
