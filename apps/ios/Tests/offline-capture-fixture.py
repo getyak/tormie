@@ -389,7 +389,8 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             attempts.append(value.get('text', ''))
             if is_capture:
-                capture_routes.append({'path': route, 'id': value['id'], 'key': self.headers.get('Idempotency-Key', '').lower()})
+                capture_routes.append({'path': route, 'id': value['id'], 'key': self.headers.get('Idempotency-Key', '').lower(),
+                                       'save_only': self.headers.get('X-Tormie-Save-Only', '')})
         if value.get('text') == 'Synthetic rejected first message' and route.endswith('/messages'):
             return self.reply(422, {'error': {'message': 'Synthetic first chat message rejected.'}})
         if value.get('text') == 'Synthetic offline edit original' and not offline_edit_release.is_set():

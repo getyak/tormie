@@ -39,6 +39,38 @@ test('HTTP advertises Trash, guards read/write scopes and exact-cycle restore, a
   assert.equal((await (await send('/records')).json()).total,1);
 });
 
+test('A-07 frozen requests retain their text and receipt while the save-only header suppresses both routes', async t => {
+  const { store, send } = await fixture(t);
+  const calls = [];
+  store.taskInbox.capture = () => calls.push('task');
+  store.proactive.capture = () => calls.push('reply');
+  store.panels.enqueue = () => calls.push('panel');
+  const legacy = { text:'Synthetic imported text', meta:{source:'ios', text_layer:'original_text'}, task_capture:'digest' };
+  for (const [index,path] of ['/records','/library/captures'].entries()) {
+    const post = (body,receipt,headers) => send(path,{method:'POST',body,receipt,headers});
+    const key = 'frozen-' + index;
+    const response = await post(legacy,key,{'X-Tormie-Save-Only':'1'});
+    assert.equal(response.status,201);
+    const saved = await response.json();
+    assert.equal(saved.record.meta.capture_mode,'save_only');
+    assert.equal(saved.record.text,legacy.text);
+    const replay = await post(legacy,key);
+    assert.equal(replay.status,201);
+    assert.equal((await replay.json()).record.id,saved.record.id);
+    const imported = { ...legacy,meta:{ ...legacy.meta,capture_mode:'save_only' } };
+    assert.equal((await post(imported,'new-import-' + index)).status,201);
+    assert.deepEqual(calls,[]);
+    const ordinary = await post(legacy,'ordinary-' + index);
+    assert.equal(ordinary.status,201);
+    assert.deepEqual(calls.splice(0),['task','reply','panel']);
+    // Lost acknowledgement from before the upgrade must not trigger a second save.
+    const old = await post(legacy,'ordinary-' + index,{'X-Tormie-Save-Only':'1'});
+    assert.equal(old.status,201);
+    assert.equal((await old.json()).record.id,(await ordinary.json()).record.id);
+    assert.deepEqual(calls,[]);
+  }
+});
+
 test('C-06 a queued PATCH cannot overwrite an unobserved Undo at the same version', async t => {
   const { store, user, send, setTime } = await fixture(t);
   const original = store.createRecord(user.id, { text: 'Synthetic original' }, 'create');

@@ -421,12 +421,13 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   }
   // Older Files drafts could inherit the global reply preference. A caption
   // or a picker flag on another photo is never consent to process an import.
-  var requestsCaptureFeedback: Bool {
-    guard askFeedback == true, recoveryCopy != true, !hasImportedText, revisionMedia.isEmpty else { return false }
+  var savesWithoutProcessing: Bool {
+    if hasImportedText || recoveryCopy == true { return true }
     guard localMedia != nil else {
-      return (asset == nil && (kind == nil || kind == "text")) || (kind == "audio" && reviewVoiceNote == true)
+      if asset == nil && (kind == nil || kind == "text") { return !revisionMedia.isEmpty }
+      return kind != "audio" || reviewVoiceNote != true
     }
-    return recordOriginals.allSatisfy { original in
+    return !retainedMedia.allSatisfy { original in
       if let input = original.attachmentInput { return input == .photoPicker && ["image", "video"].contains(original.kind) }
       // Live captures froze a choice even when transcription was off. Files
       // didn't. An unmarked photo might be from either picker, so save only.
@@ -436,6 +437,9 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
       default: return false
       }
     }
+  }
+  var requestsCaptureFeedback: Bool {
+    askFeedback == true && !savesWithoutProcessing && revisionMedia.isEmpty
   }
   var captureContext: RecordCaptureContext? = nil
   // Old queue entries have no route and keep using the original Records API.

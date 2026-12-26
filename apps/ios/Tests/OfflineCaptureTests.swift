@@ -927,7 +927,8 @@ extension WorkspaceDisk {
           "C-01 C-03 a separate note owns the local text after durable confirmation")
         if let copy = store.pending.first(where: { $0.id != UUID(uuidString: original.id) && $0.recoveryCopy == true }) {
           let body = try JSONSerialization.jsonObject(with: peer.captureBody(copy)) as! [String: Any]
-          check(body["task_capture"] == nil && !copy.requestsCaptureFeedback,
+          check(body["task_capture"] == nil && !copy.requestsCaptureFeedback &&
+            (body["meta"] as? [String: Any])?["capture_mode"] as? String == "save_only",
             "A-07 conflict recovery never enrolls words of unknown origin in automatic review")
         } else { check(false, "A-07 a recovery copy has an explicit save-only origin") }
         store.syncing = false
@@ -1841,7 +1842,8 @@ extension WorkspaceDisk {
         "A-07 captioned audio can be saved while offline")
       let outgoing = returned.pending.first!
       let body = try JSONSerialization.jsonObject(with: returned.client!.captureBody(outgoing)) as! [String: Any]
-      check(body["task_capture"] == nil && outgoing.localMedia?.transcribeOnSend != true,
+      check(body["task_capture"] == nil && outgoing.localMedia?.transcribeOnSend != true &&
+        (body["meta"] as? [String: Any])?["capture_mode"] as? String == "save_only",
         "A-07 caption edits cannot authorize task review or speech recognition")
       returned.syncing = false
       await returned.flush()
@@ -1928,11 +1930,24 @@ extension WorkspaceDisk {
       check(await reopened.saveRecord(), "A-07 detached text can be saved offline")
       let body = reopened.pending.first!
       let payload = try JSONSerialization.jsonObject(with: reopened.client!.captureBody(body)) as! [String: Any]
-      check(body.text == words && !body.requestsCaptureFeedback && payload["task_capture"] == nil,
-        "A-07 neither a reply nor an automatic task is requested for detached imported text")
+      check(body.text == words && !body.requestsCaptureFeedback && payload["task_capture"] == nil &&
+        (payload["meta"] as? [String: Any])?["capture_mode"] as? String == "save_only",
+        "A-07 detached text skips replies, tasks, panels and automatic Library organization")
+      var frozen = body
+      frozen.route = .library
+      frozen.importedText = nil
+      let previous = try reopened.client!.captureBody(frozen)
+      frozen.importedText = true
+      let accepted = try await reopened.client!.create(frozen, frozenBody: previous).record
+      let replayed = try await reopened.client!.create(frozen, frozenBody: previous).record
+      let requests = (try await control("status")["capture_routes"] as! [[String: String]]).filter { $0["id"] == accepted.id }
+      check(replayed.id == accepted.id && requests.count == 2 &&
+        requests.allSatisfy { $0["save_only"] == "1" && $0["key"] == accepted.id &&
+          $0["path"] == "/api/v1/library/captures" },
+        "A-07 the restriction also travels on an older frozen request without changing its receipt")
       reopened.recordDraft = "Synthetic new note after saving an import"
       check(await reopened.saveRecord(), "A-07 a new draft has independent settings")
-      check(reopened.pending.last?.requestsCaptureFeedback == true,
+      check(reopened.pending.last?.requestsCaptureFeedback == true && reopened.pending.last?.savesWithoutProcessing == false,
         "A-07 an import never disables the owner's preference for subsequent notes")
       reopened.pause()
     }

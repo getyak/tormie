@@ -412,8 +412,11 @@ export class Store {
       return asset;
     });
   }
-  insertRecord(user, input) {
+  insertRecord(user, input, { saveOnly = false } = {}) {
     const value = this.prepareRecord(input); const id = input.id ? validateID(input.id) : randomUUID();
+    // Set this on the validated copy. A previously frozen request must retain
+    // exactly the same input for its idempotency receipt after an upgrade.
+    if (saveOnly) value.meta.capture_mode = 'save_only';
     if (this.db.prepare('SELECT id FROM records WHERE id=?').get(id)) fail(409, 'record_exists', 'This record ID already exists. Reuse the original idempotency key.');
     value.assets = this.resolveRecordAssets(user, value.assets);
     const date = now();
@@ -430,17 +433,21 @@ export class Store {
     if (version > 1) this.recordRevised(user, record);
     this.event(user, 'record', id, record); return record;
   }
-  createRecord(user, input, key, { organizePanel = false, interactive = false } = {}) {
-    return this.receipt(user, 'records:create', key, input, () => {
-      const record = this.insertRecord(user, input);
-      if(interactive && record.meta?.source==='macos')this.cardContexts?.bindWriting(user,record);
-      if(interactive && !this.proactive?.paused(user)){
-        this.taskInbox?.capture(user,record,input.task_capture);
-        this.proactive?.capture(user,record,input.task_capture);
-      }
-      if (organizePanel && !this.proactive?.paused(user)) this.panels?.enqueue(user, record);
-      return record;
-    });
+  insertCapture(user, input, { saveOnly = false, interactive = false, organizePanel = false, bindWriting = false } = {}) {
+    const record = this.insertRecord(user, input, { saveOnly });
+    if (record.meta.capture_mode === 'save_only') return { record, automatic:false };
+    if (bindWriting && interactive && record.meta.source === 'macos') this.cardContexts?.bindWriting(user, record);
+    if (this.proactive?.paused(user)) return { record, automatic:false };
+    if (interactive) {
+      this.taskInbox?.capture(user, record, input.task_capture);
+      this.proactive?.capture(user, record, input.task_capture);
+    }
+    if (organizePanel) this.panels?.enqueue(user, record);
+    return { record, automatic:true };
+  }
+  createRecord(user, input, key, options = {}) {
+    return this.receipt(user, 'records:create', key, input, () =>
+      this.insertCapture(user, input, { ...options, bindWriting:true }).record);
   }
   importRecords(user, records, batch) {
     if (!Array.isArray(records) || records.length > 100 || !records.length) fail(400, 'invalid_batch', 'Import 1 to 100 records per batch.');

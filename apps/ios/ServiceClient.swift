@@ -1030,7 +1030,7 @@ struct ServiceClient: Sendable {
     _ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil,
     contentType: String = "application/json", idempotency: String? = nil, filename: String? = nil,
     sha256: String? = nil, timeout: TimeInterval = 60, chatTools: Bool = true,
-    requireUnrestored: Bool = false, voiceJobIDs: [String] = []
+    requireUnrestored: Bool = false, voiceJobIDs: [String] = [], saveOnly: Bool = false
   ) async throws -> T {
     let url = baseURL.appendingPathComponent("api/v1").appendingPathComponent(path)
     guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
@@ -1053,6 +1053,7 @@ struct ServiceClient: Sendable {
     #endif
     if chatTools { req.setValue("1", forHTTPHeaderField: "X-Tormie-Chat-Tools") }
     if requireUnrestored { req.setValue("1", forHTTPHeaderField: "X-Tormie-Require-Unrestored") }
+    if saveOnly { req.setValue("1", forHTTPHeaderField: "X-Tormie-Save-Only") }
     if !voiceJobIDs.isEmpty {
       guard voiceJobIDs.allSatisfy({ id in !id.isEmpty && id.utf8.count <= 128 &&
         id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
@@ -1277,6 +1278,7 @@ struct ServiceClient: Sendable {
       "source": "ios", "timezone": capture.timezone ?? TimeZone.current.identifier,
       "text_layer": capture.transcriptProvider == nil ? "original_text" : "derived_transcript",
     ]
+    if capture.savesWithoutProcessing { metadata["capture_mode"] = "save_only" }
     if let context = capture.captureContext {
       let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
       metadata["capture_context"] = try JSONSerialization.jsonObject(with: encoder.encode(context))
@@ -1304,7 +1306,7 @@ struct ServiceClient: Sendable {
     let voiceNote = capture.kind == "audio" && capture.askFeedback != nil &&
       capture.reviewVoiceNote == true &&
       (capture.transcriptProvider != nil || capture.localMedia?.transcribeOnSend == true)
-    if !capture.hasImportedText, capture.recoveryCopy != true, capture.revisionMedia.isEmpty,
+    if !capture.savesWithoutProcessing, capture.revisionMedia.isEmpty,
       capture.kind == "text" || capture.kind == nil || voiceNote {
       value["task_capture"] = capture.requestsCaptureFeedback ? "digest" : "new"
     }
@@ -1324,7 +1326,10 @@ struct ServiceClient: Sendable {
     let body = try frozenBody ?? captureBody(capture)
     guard capture.route != .resolve else { throw WorkspaceError.invalidResponse }
     let path = capture.route == .library ? "library/captures" : "records"
-    return try await request(path, method: "POST", body: body, idempotency: capture.id.uuidString)
+    // Older pending requests are byte-for-byte replays. Carry any known
+    // restriction separately so a lost acknowledgement never forks the note.
+    return try await request(path, method: "POST", body: body, idempotency: capture.id.uuidString,
+      saveOnly: capture.savesWithoutProcessing)
   }
 
   func librarySearch(query: String = "", entityType: String? = nil, cursor: String? = nil) async throws -> LibrarySearchPage {

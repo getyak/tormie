@@ -992,7 +992,10 @@ function assembleApplication({
     }
     if (path === '/records' && method === 'POST') {
       scope(session, 'records:write'); const input = await data(request); checkAssetReferences([input]);
-      const record = store.createRecord(user, input, key(request), { organizePanel: session.kind === 'session', interactive: session.kind === 'session' }); agentSource(record.id);
+      const record = store.createRecord(user, input, key(request), {
+        organizePanel: session.kind === 'session', interactive: session.kind === 'session',
+        saveOnly: request.headers['x-tormie-save-only'] === '1'
+      }); agentSource(record.id);
       return json(response, 201, { record, feedback: { status: 'not_requested', text: null } });
     }
     if (path === '/records/import' && method === 'POST') {

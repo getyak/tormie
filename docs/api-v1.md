@@ -317,6 +317,16 @@ Startup rejects stored provider-email/account mismatches with `identity_email_mi
 
 ## Records and assets
 
+On `POST /records` and `POST /library/captures`, clients saving imports or
+recovery copies set `meta.capture_mode` to `save_only`. The original is stored
+without triggering automatic task capture, proactive replies, panel sorting
+or Library organization. This restriction wins over `task_capture`.
+When retrying a previously frozen payload, keep its body and idempotency key
+unchanged and send `X-Tormie-Save-Only: 1`. On first acceptance the server
+persists the same restriction. Replaying a completed request returns the
+existing receipt and does not repeat or undo previous work. This controls
+creation only. Later explicit transcription and review have their own checks.
+
 A historical record deletion in `GET /sync` can include `data.restored_at` when that same account has already restored the record. This timestamp identifies the latest restoration. The operation stays `delete` and the event contains no note text. If a newer list read already shows an original updated at or after that restoration, keep that original and its new requests across the page boundary. Retire requests from before deletion. A timestamp alone cannot restore a missing original. When the record is back in Trash or purged, deletion events omit the marker.
 
 The service advertises `capabilities.record_trash: true` and `limits.trash_retention_days: 7`. Note Delete moves the acknowledged version into recoverable Trash without a confirmation step in clients. The bottom `Deleted. Recover from Trash within 7 days.` notification offers Undo for six seconds.
