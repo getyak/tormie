@@ -56,6 +56,10 @@ extension WorkspaceDisk {
     held.syncBlocked = true
     var backoff = note
     backoff.retryAfter = Date().addingTimeInterval(120)
+    let cooling = try fixture("cooldown", [second, backoff])
+    check(!cooling.canRetryCapture(second) && cooling.captureWaitReason(second) == .rateLimited &&
+      cooling.beginRecordingWindow(release: {}) == nil,
+      "L-07 a delayed fresh turn blocks misleading retries and background grants for the earlier recording")
     for (index, row) in [held, backoff, writing].enumerated() {
       let phone = try fixture("excluded-\(index)", [row])
       check(phone.beginRecordingWindow(release: { released += 1 }) == nil,

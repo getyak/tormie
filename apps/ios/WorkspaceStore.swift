@@ -441,6 +441,7 @@ private struct SavedVoiceTextKey: Hashable {
     usesSharedConversation || selectedConversationAgentID == "tormie" ? primaryMessages : (agentMessageSnapshots[selectedConversationAgentID] ?? [])
   }
   private(set) var pending: [QueuedCapture] = []
+  private var captureCooldowns = CaptureCooldowns()
   private(set) var isolatedCaptures: [IsolatedCapture] = []
   @ObservationIgnored private var isolatedCaptureIDs = Set<UUID>()
   @ObservationIgnored private var isolatedMediaIDs = Set<UUID>()
@@ -727,7 +728,7 @@ private struct SavedVoiceTextKey: Hashable {
       capture.syncBlocked != true else { return nil }
     if lastCaptureFailure[id] == .dataRestricted { return .dataRestricted }
     if availableNetworkPath == false { return .connection }
-    if let retry = capture.retryDeadline, retry > Date() { return .rateLimited }
+    if captureCooldowns.active(.capture(capture)) != nil { return .rateLimited }
     if deliveryPass?.deferredUpload == id { return lastCaptureFailure[id] }
     if nextCapture(.capture(capture))?.id != id { return .earlierCapture }
     return lastCaptureFailure[id]
@@ -737,6 +738,7 @@ private struct SavedVoiceTextKey: Hashable {
       captureDeliveryStages[capture.id] == nil,
       capture.undoDeadline.map({ $0 <= now }) ?? true else { return false }
     let lane = DeliveryLane.capture(capture)
+    guard captureCooldowns.active(lane, at: now) == nil else { return false }
     if capture.syncBlocked == true {
       return !syncing && pending.first(where: {
         ($0.id == capture.id || $0.syncBlocked != true) && DeliveryLane.capture($0) == lane
@@ -1411,7 +1413,10 @@ private struct SavedVoiceTextKey: Hashable {
       isolatedCaptureIDs = Set(held.flatMap { $0.captures })
       isolatedMediaIDs = Set(held.flatMap { $0.media })
     }
-    if previous?.pending.items != next?.pending.items { pending = next?.pending.items ?? [] }
+    if previous?.pending.items != next?.pending.items {
+      pending = next?.pending.items ?? []
+      captureCooldowns = CaptureCooldowns(pending)
+    }
     if previous?.pendingMessages != next?.pendingMessages { pendingMessages = next?.pendingMessages ?? [] }
     if previous?.mediaDrafts != next?.mediaDrafts { captureDrafts = next?.mediaDrafts ?? [] }
     if previous?.messageDrafts != next?.messageDrafts { unsentMessageDrafts = next?.messageDrafts ?? [] }
@@ -4110,6 +4115,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
 
   private func nextCapture(_ lane: DeliveryLane) -> QueuedCapture? {
+    if let waiting = captureCooldowns.active(lane) { return waiting }
     if let deliveryPass {
       return deliveryPass.captureHead(lane, in: pending, foreground: !syncPaused)
     }
@@ -7182,7 +7188,8 @@ private struct SavedVoiceTextKey: Hashable {
   // Reserve a short opportunity while the scene is still leaving the
   // foreground. Never skip a queued photo, a held draft or service backoff.
   func beginRecordingWindow(release: @escaping @MainActor () -> Void) -> UUID? {
-    guard recordingWindow == nil, !syncPaused, let epoch = connectionOwnerEpoch,
+    guard recordingWindow == nil, !syncPaused, captureCooldowns.active(.media) == nil,
+      let epoch = connectionOwnerEpoch,
       let owner = identity, hasCurrentConversationOwner(owner),
       let first = pending.first(where: { !$0.isHeldVoiceDraft && $0.syncBlocked != true &&
         DeliveryLane.capture($0) == .media }),

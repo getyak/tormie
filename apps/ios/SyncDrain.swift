@@ -86,6 +86,23 @@ enum DeliveryLane: Hashable {
   }
 }
 
+// A fresh turn can be rate-limited later in the journal. Buttons, background
+// admission and automatic delivery consult the same deadline even between passes.
+struct CaptureCooldowns {
+  private var rows: [DeliveryLane: QueuedCapture] = [:]
+  init(_ items: [QueuedCapture] = []) {
+    let now = Date()
+    for row in items where row.retryAfter != nil && !row.isHeldVoiceDraft && row.syncBlocked != true {
+      let lane = DeliveryLane.capture(row)
+      if let deadline = row.retryDeadline, deadline > (rows[lane]?.retryDeadline ?? now) { rows[lane] = row }
+    }
+  }
+  func active(_ lane: DeliveryLane, at now: Date = Date()) -> QueuedCapture? {
+    guard let row = rows[lane], let when = row.retryDeadline, when > now else { return nil }
+    return row
+  }
+}
+
 // The pass owns task lifetimes. Network and disk operations remain injectable
 // through the drain closure, without making the scheduler a workspace observer.
 @MainActor final class DeliveryPass {
@@ -99,13 +116,6 @@ enum DeliveryLane: Hashable {
   private var reserved: [DeliveryLane: UUID] = [:]
   init(captures: [QueuedCapture]) {
     initial = Set(captures.map(\.id))
-    // A rate-limited turn might not have been the oldest item. Respect the
-    // server's pause across a new pass or relaunch as well.
-    let now = Date()
-    for row in captures where row.syncBlocked != true && !row.isHeldVoiceDraft {
-      guard let deadline = row.retryDeadline, deadline > now else { continue }
-      reserved[.capture(row)] = row.id
-    }
   }
   func captureHead(_ lane: DeliveryLane, in queue: [QueuedCapture], foreground: Bool) -> QueuedCapture? {
     func eligible(_ row: QueuedCapture) -> Bool {
@@ -113,10 +123,9 @@ enum DeliveryLane: Hashable {
         && !activeCaptures.contains(row.id) && DeliveryLane.capture(row) == lane
     }
     guard let first = queue.first(where: eligible) else { return nil }
-    guard let id = reserved[lane], id != first.id,
-      let next = queue.first(where: { $0.id == id && eligible($0) }) else { return first }
+    guard foreground, let id = reserved[lane], id != first.id,
+      let next = queue.last(where: { $0.id == id && eligible($0) }) else { return first }
     if let deadline = first.retryDeadline, deadline > Date() { return first }
-    if !foreground && next.retryDeadline == nil { return first }
     return next
   }
   func savedCapture(_ id: UUID, lane: DeliveryLane, in queue: [QueuedCapture], committing: Set<UUID>) {
@@ -126,8 +135,11 @@ enum DeliveryLane: Hashable {
     guard completed[lane] == 4, queue.count > 1,
       let last = queue.last, !initial.contains(last.id) else { return }
     let now = Date()
-    guard let fresh = queue.first(where: { row in
-      !initial.contains(row.id) && row.id != deferredUpload && !activeCaptures.contains(row.id)
+    // New captures append to the journal. A held or unrelated arrival
+    // must not force another scan through all remaining historical rows.
+    let start = queue.lastIndex(where: { initial.contains($0.id) }).map { $0 + 1 } ?? 0
+    guard let fresh = queue[start...].first(where: { row in
+      row.id != deferredUpload && !activeCaptures.contains(row.id)
         && !row.isHeldVoiceDraft && row.syncBlocked != true && DeliveryLane.capture(row) == lane
         && row.acknowledgedOriginal == nil && row.frozenBody == nil && row.retryAfter == nil
         && row.importedText != true && row.recoveryCopy != true

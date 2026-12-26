@@ -64,7 +64,9 @@ private final class FeedInvalidation: @unchecked Sendable {
       var limited = today
       limited.retryAfter = Date().addingTimeInterval(60)
       let delayed = history + [limited]
-      check(DeliveryPass(captures: delayed).captureHead(.text, in: delayed, foreground: true)?.id == limited.id,
+      let cooling = CaptureCooldowns(delayed)
+      check(cooling.active(.text)?.id == limited.id && cooling.active(.media) == nil &&
+        cooling.active(.text, at: Date().addingTimeInterval(90)) == nil,
         "L-07 a fresh note's service cooldown survives a new pass without reordering the journal")
     }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(
