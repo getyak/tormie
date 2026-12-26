@@ -3081,6 +3081,42 @@ import XCTest
     wait(for: [readback], timeout: 5)
   }
 
+  func testSentenceSelectionSeeksTheAttachedOriginal() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("voice-edit-note", ["id": id, "timing": true])
+    launch(requireFirstFixture: false)
+    let menu = app.buttons["record-more-" + id].firstMatch
+    XCTAssertTrue(menu.waitForExistence(timeout: 12))
+    let open = app.buttons["record-focus-original"]
+    tapAndWait(menu, for: open)
+    open.tap()
+    let picker = app.buttons["recording-passages"].firstMatch
+    XCTAssertTrue(picker.waitForExistence(timeout: 10))
+    let baseline = try await sharedVoiceStatus()
+    picker.tap()
+    let middle = app.buttons["recording-passage-13"].firstMatch
+    XCTAssertTrue(middle.waitForExistence(timeout: 5))
+    XCTAssertTrue(middle.label.contains("中间一句。"))
+    if !middle.isHittable { app.swipeUp(velocity: .slow) }
+    middle.tap()
+    let seek = app.descendants(matching: .any)["voice-seek"].firstMatch
+    let play = app.buttons["voice-play"].firstMatch
+    let reached = NSPredicate { element, _ in
+      guard let value = (element as? XCUIElement)?.value as? String,
+        let first = value.split(separator: " ").first, let time = Int(first) else { return false }
+      return time >= 5 && time < 12
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: reached, object: seek)], timeout: 12)
+    XCTAssertTrue(play.label.hasPrefix("Pause"))
+    play.tap()
+    let selected = try sharedVoiceEvents().last { $0["event"] as? String == "waveform-commit" }
+    XCTAssertEqual((selected?["seconds"] as? NSNumber)?.doubleValue ?? -1, 4.25, accuracy: 0.001)
+    snapshot("timed-recording-sentence")
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["provider"] as? Int, baseline["provider"] as? Int)
+    XCTAssertEqual(after["job_submissions"] as? Int, baseline["job_submissions"] as? Int)
+  }
+
   func testOfflineCorrectAttachedVoiceWithoutChangingCaption() async throws {
     let id = UUID().uuidString.lowercased()
     control("voice-edit-note", ["id": id])

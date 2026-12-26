@@ -272,6 +272,8 @@ struct NoteRecordingPlayer: View {
   let client: ServiceClient?
   @Binding var readAttempt: UInt
   var onLocalDuration: ((Double) -> Void)? = nil
+  var passages: [RecordingPassage] = []
+  var passageVersion: Int = 0
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var preview: NoteAudioPreview?
@@ -305,7 +307,7 @@ struct NoteRecordingPlayer: View {
         VStack(alignment: .leading, spacing: 4) {
           ChatAudioPlayer(localURL: file, client: client, asset: canStream ? asset : nil,
             owner: owner, durationHint: duration, style: pending == nil ? .note : .standard, showLocalWaveform: usePreview,
-            onLocalDuration: onLocalDuration)
+            onLocalDuration: onLocalDuration, passages: passages, passageVersion: passageVersion)
           if pending == nil, store?.networkPathOffline == true, usePreview || canStream {
             Label(language.text(usePreview ? .iosAudioOnDevice : .iosAudioNeedsConnection),
               systemImage: usePreview ? "checkmark.circle" : "icloud.slash")

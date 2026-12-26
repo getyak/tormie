@@ -90,6 +90,52 @@ private extension WorkspaceDisk {
     }
     let store = makeStore(); store.config = try await store.client!.config()
     let audio = record.assets!.first!
+    @MainActor func checkTiming() throws {
+      func timed(_ wire: String) throws -> TranscriptTiming {
+        try decoder.decode(TranscriptTiming.self, from: Data(wire.utf8))
+      }
+      var note = record
+      note.voiceProcessing = nil
+      let words = "甲🌱。\n中段。\n尾声。"
+      note.meta?.transcript?.text = words
+      note.meta?.transcript?.cues = try timed("[[0,4,0,1500],[5,8,4250,7200],[9,12,8600,11000]]")
+      let lines = note.recordingPassages(for: audio, owner: owner)
+      check(lines.count == 3 && lines[1].text == "中段。" && lines[1].start == 4.25 && lines.last?.end == 11,
+        "P-07 UTF-16 sentence ranges retain the exact millisecond target after an emoji")
+      let cached = try JSONDecoder().decode(ServiceRecord.self, from: JSONEncoder().encode(note))
+      check(cached.recordingPassages(for: audio, owner: owner) == lines, "P-07 exact offline timing round trip")
+      check(note.recordingPassages(for: audio, owner: nil).isEmpty, "P-07 no timeline without a current owner")
+      for wire in ["{}", "[[0,4,1,20],null]", "[[0,4,100,20]]", "[[0,2,0,300]]", "[[0,14,0,200]]",
+        "[[0,4,1,10],[2,4,11,20]]", "[[0,4,1,10],[5,8,8,30]]", "[[0,4,1,1000000000000]]"] {
+        var invalid = note
+        invalid.meta?.transcript?.cues = try timed(wire)
+        check(invalid.recordingPassages(for: audio, owner: owner).isEmpty && invalid.editableTranscript == words,
+          "P-08 partial, overlapping and non-character spans leave the original readable without seeking")
+      }
+      var edited = note
+      edited.meta?.transcript?.edited = true
+      check(edited.recordingPassages(for: audio, owner: owner).isEmpty, "P-08 edited words retire all prior timings")
+      edited = note
+      edited.meta?.textLayer = "derived_transcript"
+      check(edited.recordingPassages(for: audio, owner: owner).isEmpty, "P-08 mismatched derived body cannot reuse offsets")
+      var other = audio
+      other.id = UUID().uuidString.lowercased()
+      note.assets = [audio, other]
+      check(note.recordingPassages(for: other, owner: owner).isEmpty && note.recordingPassages(for: audio, owner: owner).isEmpty,
+        "P-07 combined offsets never substitute for per-original timing")
+      let first = note.meta!.transcript!
+      var next = first
+      next.text = "第二条"; next.originalAssetID = other.id; next.cues = try timed("[[0,3,10,200]]")
+      note.meta?.transcript?.originalAssetIDs = [audio.id, other.id]
+      note.meta?.transcript?.originalAssetID = nil
+      note.meta?.transcript?.text = words + "\n\n第二条"
+      note.meta?.transcripts = [audio.id: first, other.id: next]
+      check(note.recordingPassages(for: other, owner: owner).first?.text == "第二条" &&
+        note.recordingPassages(for: audio, owner: owner) == lines, "P-07 each audio track uses only its own verified offsets")
+      note.meta?.transcripts?[other.id]?.originalAssetID = audio.id
+      check(note.recordingPassages(for: other, owner: owner).isEmpty, "P-08 swapped source identity suppresses timing")
+    }
+    try checkTiming()
     @MainActor func checkSyncNoteSections() throws {
       let phone = makeStore()
       var captures = (0..<10).map { index in

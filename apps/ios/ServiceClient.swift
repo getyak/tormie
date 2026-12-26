@@ -138,6 +138,7 @@ struct RecordMetadata: Codable, Equatable, Sendable {
   var schemaVersion: Int?
   var textSha256: String?
   var transcript: TranscriptProvenance?
+  var transcripts: [String: TranscriptProvenance]? = nil
   var textLayer: String?
   var transcriptPlacement: String? = nil
   var transcriptionFailed: Bool? = nil
@@ -146,7 +147,7 @@ struct RecordMetadata: Codable, Equatable, Sendable {
   var textRestoration: RestoredWords? = nil
   var transcriptRestoration: RestoredWords? = nil
   enum CodingKeys: String, CodingKey {
-    case textRestoration, transcriptRestoration, transcriptPlacement
+    case textRestoration, transcriptRestoration, transcriptPlacement, transcripts
     case source, sourceHash, schemaVersion, textSha256, transcript, textLayer, systemCapture, transcriptionFailed, audioDurationSeconds, captureContext, noteEdit
     case sourceID = "sourceId"
     case timezone
@@ -181,6 +182,7 @@ extension RecordMetadata {
       schemaVersion: try values.decodeIfPresent(Int.self, forKey: .schemaVersion),
       textSha256: try values.decodeIfPresent(String.self, forKey: .textSha256),
       transcript: try values.decodeIfPresent(TranscriptProvenance.self, forKey: .transcript),
+      transcripts: try? values.decodeIfPresent([String: TranscriptProvenance].self, forKey: .transcripts),
       textLayer: try values.decodeIfPresent(String.self, forKey: .textLayer),
       transcriptPlacement: try? values.decodeIfPresent(String.self, forKey: .transcriptPlacement),
       transcriptionFailed: try values.decodeIfPresent(Bool.self, forKey: .transcriptionFailed),
@@ -208,6 +210,81 @@ struct SystemCaptureProvenance: Codable, Equatable, Sendable {
   var suppliedText: String?
   enum CodingKeys: String, CodingKey { case channel, suppliedText; case sourceURLs = "sourceUrls" }
 }
+/// Optional timing is not part of the original text. Bad provider data must
+/// not prevent decoding a note or make a future sentence look trustworthy.
+struct TranscriptTiming: Codable, Equatable, Sendable {
+  private(set) var rows: [[Int]] = []
+  init(from decoder: Decoder) throws {
+    guard var values = try? decoder.unkeyedContainer() else { return }
+    var accepted: [[Int]] = []
+    while !values.isAtEnd {
+      guard accepted.count < 2_000, var row = try? values.nestedUnkeyedContainer(), row.count == 4,
+        let start = try? row.decode(Int.self), let end = try? row.decode(Int.self),
+        let from = try? row.decode(Int.self), let to = try? row.decode(Int.self),
+        start >= (accepted.last?[1] ?? 0), end > start,
+        from >= (accepted.last?[3] ?? 0), to > from, to <= 86_400_000 else { return }
+      accepted.append([start, end, from, to])
+    }
+    rows = accepted
+  }
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rows)
+  }
+}
+
+struct RecordingPassage: Equatable, Identifiable, Sendable {
+  let id: Int
+  let text: String
+  let start: Double
+  let end: Double
+}
+
+extension ServiceRecord {
+  func recordingPassages(for asset: ServiceAsset, owner: WorkspaceIdentity?) -> [RecordingPassage] {
+    guard let owner, version > 0, let meta, meta.transcriptRestoration == nil,
+      let aggregate = meta.transcript, aggregate.derived, aggregate.edited != true,
+      let words = aggregate.text, !words.isEmpty,
+      !bodyIsDerivedTranscript || words.utf8.elementsEqual(text.utf8),
+      asset.mimeType?.lowercased().hasPrefix("audio/") == true,
+      asset.userID.map({ UUID(uuidString: $0) == owner.userID }) ?? true,
+      assets?.filter({ $0.id == asset.id }) == [asset] else { return [] }
+    let ids = aggregate.sourceAssetIDs
+    guard ids.contains(asset.id), Set(recordingIDs).count == recordingIDs.count,
+      recordingIDs.filter({ ids.contains($0) }) == ids else { return [] }
+
+    let track: TranscriptProvenance
+    if recordingIDs.count == 1 {
+      guard aggregate.originalAssetID == asset.id, aggregate.originalAssetIDs == nil else { return [] }
+      track = aggregate
+    } else {
+      // The combined paragraph offsets are not offsets within an individual
+      // recording. Require matching sources, ordering and exact wording.
+      guard let parts = meta.transcripts, let selected = parts[asset.id], parts.count == ids.count,
+        ids.allSatisfy({ id in
+          guard let part = parts[id] else { return false }
+          return part.originalAssetID == id && part.originalAssetIDs == nil &&
+            part.edited != true && part.derived && part.text != nil
+        }),
+        ids.compactMap({ parts[$0]?.text }).joined(separator: "\n\n").utf8.elementsEqual(words.utf8)
+      else { return [] }
+      track = selected
+    }
+    guard let source = track.text, let rows = track.cues?.rows, !rows.isEmpty else { return [] }
+    let count = source.utf16.count
+    var passages: [RecordingPassage] = []
+    for row in rows {
+      guard row[1] <= count,
+        let range = Range(NSRange(location: row[0], length: row[1] - row[0]), in: source) else { return [] }
+      let sentence = String(source[range])
+      guard !sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+      passages.append(RecordingPassage(id: row[0], text: sentence,
+        start: Double(row[2]) / 1_000, end: Double(row[3]) / 1_000))
+    }
+    return passages
+  }
+}
+
 struct TranscriptProvenance: Codable, Equatable, Sendable {
   var provider: String
   var derived: Bool
@@ -216,8 +293,9 @@ struct TranscriptProvenance: Codable, Equatable, Sendable {
   var sourceAssetIDs: [String] { originalAssetIDs ?? originalAssetID.map { [$0] } ?? [] }
   var text: String? = nil
   var edited: Bool? = nil
+  var cues: TranscriptTiming? = nil
   enum CodingKeys: String, CodingKey {
-    case provider, derived, text, edited
+    case provider, derived, text, edited, cues
     case originalAssetID = "originalAssetId"
     case originalAssetIDs = "originalAssetIds"
   }

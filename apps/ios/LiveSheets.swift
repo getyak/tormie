@@ -1406,7 +1406,11 @@ struct LiveRecordDetail: View {
           }
           ForEach((voiceSource.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") != true }) { asset in
             LiveAssetView(client: store.client, asset: asset, identity: detailOwner, audioStore: store,
-              noteID: voiceSource.id, audioDuration: voiceSource.meta?.audioDurationSeconds)
+              noteID: voiceSource.id,
+              audioDuration: voiceSource.recordingIDs.count == 1 ? voiceSource.meta?.audioDurationSeconds : nil,
+              passages: editingTranscript || detailSession != store.writingSessionID || detailOwner != store.identity
+                ? [] : voiceSource.recordingPassages(for: asset, owner: detailOwner),
+              passageVersion: voiceSource.version)
             if access == .choose, let index = voiceSource.recordingIDs.firstIndex(of: asset.id) {
               Button(language.text(.iosTranscribePart).replacingOccurrences(of: "{number}", with: String(index + 1)),
                 systemImage: "text.bubble") {
@@ -1972,6 +1976,8 @@ struct LiveAssetView: View {
   var audioStore: WorkspaceStore? = nil
   var noteID: String? = nil
   var audioDuration: Double? = nil
+  var passages: [RecordingPassage] = []
+  var passageVersion: Int = 0
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.recordPhotoLoader) private var recordPhotoLoader
   @State private var previewFailed = false
@@ -2009,7 +2015,8 @@ struct LiveAssetView: View {
       } else if asset.mimeType?.hasPrefix("audio/") == true {
         if let noteID, let audioStore {
           NoteRecordingPlayer(store: audioStore, recordID: noteID, pending: nil, asset: asset,
-            duration: audioDuration, owner: identity, client: client, readAttempt: .constant(0))
+            duration: audioDuration, owner: identity, client: client, readAttempt: .constant(0),
+            passages: passages, passageVersion: passageVersion)
             .id(audioStore.writingSessionID)
         } else { ChatAudioPlayer(client: client, asset: asset, owner: identity) }
       }

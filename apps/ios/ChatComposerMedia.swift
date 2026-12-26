@@ -173,9 +173,18 @@ struct ChatLocalImage: View {
         try Task.checkCancellation()
         guard requestID == request else { throw CancellationError() }
         if position > 0 {
-          await next.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-          try Task.checkCancellation()
-          guard requestID == request else { throw CancellationError() }
+          // A later tap during the initial remote seek supersedes its target,
+          // including a jump back to zero. Never start at the previous sentence.
+          while true {
+            let target = position
+            let completed = await next.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+              toleranceBefore: .zero, toleranceAfter: .zero)
+            try Task.checkCancellation()
+            guard requestID == request else { throw CancellationError() }
+            if position != target { continue }
+            guard completed else { throw WorkspaceError.invalidResponse }
+            break
+          }
         }
         downloadedFile = temporary; player = next
         timeObserver = next.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self, weak next] _ in
@@ -214,7 +223,7 @@ struct ChatLocalImage: View {
       } catch {
         if let temporary { try? FileManager.default.removeItem(at: temporary) }
         guard requestID == request else { return }
-        loading = false
+        loading = false; stream?.cancel(); stream = nil
         if !Task.isCancelled { self.error = language.text(.iosAttAudioLoadFailed) }
       }
     }
@@ -265,6 +274,73 @@ struct ChatLocalImage: View {
   }
 }
 
+/// Sentence navigation belongs to the same player as the waveform.
+/// Keep the original selectable text intact and expand timings on request.
+private struct RecordingPassagePicker: View {
+  let passages: [RecordingPassage]
+  let position: Double
+  let clock: (Double) -> String
+  let choose: (Double) -> Void
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @State private var expanded = false
+  @State private var visible = 12
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Button {
+        expanded.toggle()
+        if !expanded { visible = 12 }
+      } label: {
+        HStack(spacing: 8) {
+          Image(systemName: "text.alignleft")
+          Text(language.text(.iosVoiceFindSentence)).multilineTextAlignment(.leading)
+          Spacer(minLength: 4)
+          Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+            .rotationEffect(.degrees(expanded ? 90 : 0))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: expanded)
+        }.font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+      }.buttonStyle(.plain).foregroundStyle(liveVoiceTint)
+        .accessibilityValue(language.text(expanded ? .iosExpanded : .iosCollapsed))
+        .accessibilityIdentifier("recording-passages")
+      if expanded {
+        ForEach(passages.prefix(visible)) { passage in
+          let active = position >= passage.start && position < passage.end
+          let stamp = clock(passage.start)
+          let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+          Button { choose(passage.start) } label: {
+            layout {
+              Text(stamp).font(.footnote.weight(.medium).monospacedDigit())
+                .foregroundStyle(liveVoiceTint).fixedSize()
+              Text(verbatim: passage.text).font(.body).multilineTextAlignment(.leading)
+                .foregroundStyle(liveInk).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(liveVoiceTint.opacity(active ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(alignment: .leading) {
+              if active { Capsule().fill(liveVoiceTint).frame(width: 2).padding(.vertical, 10) }
+            }
+            .contentShape(Rectangle())
+          }.buttonStyle(.plain)
+            .accessibilityLabel(language.text(.iosVoicePlaySentence).replacingOccurrences(of: "{time}", with: stamp)
+              + ", " + passage.text)
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .accessibilityIdentifier("recording-passage-" + String(passage.id))
+        }
+        if visible < passages.count {
+          Button { visible += 12 } label: {
+            Text(language.text(.iosVoiceMoreSentences)).font(.subheadline)
+              .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).foregroundStyle(liveVoiceTint)
+        }
+      }
+    }
+  }
+}
+
 struct ChatAudioPlayer: View {
   enum Style { case standard, compact, note }
   var localURL: URL? = nil
@@ -276,6 +352,8 @@ struct ChatAudioPlayer: View {
   var style: Style = .standard
   var showLocalWaveform = false
   var onLocalDuration: ((Double) -> Void)? = nil
+  var passages: [RecordingPassage] = []
+  var passageVersion: Int = 0
   @Environment(\.interfaceLanguage) private var language
   private var compact: Bool { style != .standard }
   private var note: Bool { style == .note }
@@ -412,6 +490,13 @@ struct ChatAudioPlayer: View {
             .fill(liveVoiceTint.opacity(0.055))
             .padding(.vertical, typeSize.isAccessibilitySize ? 0 : 7)
         }
+      }
+      if let last = passages.last, last.end <= playback.duration,
+        localURL != nil || asset != nil {
+        RecordingPassagePicker(passages: passages, position: playback.position, clock: clock) { [seekGeneration] seconds in
+          guard phase == .active, seekGeneration == self.seekGeneration else { return }
+          seekAndPlay(seconds)
+        }.id(key + "@sentences-" + String(passageVersion) + "-" + String(seekGeneration))
       }
       if waveformUnavailable {
         Text(language.text(playback.duration > 0 ? .iosAudioWaveformUnavailable : .iosAudioWaveformUnavailableShort))

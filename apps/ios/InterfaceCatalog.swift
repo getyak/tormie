@@ -1339,6 +1339,9 @@ enum InterfaceMessage: CaseIterable {
   case iosAudioPause
   case iosAudioCancelLoading
   case iosAudioTimeRemaining
+  case iosVoiceFindSentence
+  case iosVoiceMoreSentences
+  case iosVoicePlaySentence
   case iosAudioTimePreview
   case iosAudioLoading
   case iosAudioWaveformUnavailable
@@ -7192,6 +7195,9 @@ enum InterfaceMessage: CaseIterable {
     case .iosAudioPause: return ["Pause {title}","暂停{title}","暫停{title}","{title} を一時停止"]
     case .iosAudioCancelLoading: return ["Cancel loading recording","取消加载录音","取消載入錄音","録音の読み込みをキャンセル"]
     case .iosAudioTimeRemaining: return ["Time remaining","剩余时间","剩餘時間","残り時間"]
+    case .iosVoiceFindSentence: return ["Play by sentence","按句回听","按句回聽","文ごとに再生"]
+    case .iosVoiceMoreSentences: return ["More sentences","更多句子","更多句子","続きを表示"]
+    case .iosVoicePlaySentence: return ["Play from {time}","从 {time} 开始播放","從 {time} 開始播放","{time} から再生"]
     case .iosAudioTimePreview: return ["Preview time","预览时间","預覽時間","プレビュー位置"]
     case .iosAudioLoading: return ["Loading…","正在加载…","正在載入…","読み込み中…"]
     case .iosAudioWaveformUnavailable: return ["Waveform unavailable. You can still play and seek.","波形不可用，仍可播放并定位。","波形不可用，仍可播放並定位。","波形を表示できません。再生とシークは可能です。"]
