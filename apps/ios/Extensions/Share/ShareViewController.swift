@@ -7,8 +7,8 @@ final class ShareViewController: UIViewController {
     super.viewDidLoad()
     let host = UIHostingController(rootView: SharedCaptureView(model: model,
       cancel: { [weak self] in
-        self?.model.cancel()
-        self?.extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
+        guard let self, self.model.cancel() else { return }
+        self.extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
       }, complete: { [weak self] in
         UIAccessibility.post(notification: .announcement, argument: self?.model.language.text(.iosShareReceipt))
         self?.extensionContext?.completeRequest(returningItems: nil)
@@ -31,7 +31,8 @@ final class ShareViewController: UIViewController {
   @Published var visibleSource = ""
   @Published private(set) var selection: SystemShareSelection?
   @Published private(set) var loading = true
-  @Published private(set) var saving = false
+  @Published private var completion: SystemShareCompletion = .editing
+  var saving: Bool { completion == .saving }
   @Published private(set) var error: String?
   @Published private(set) var slow = false
   @Published private(set) var sessionEnded = false
@@ -50,12 +51,29 @@ final class ShareViewController: UIViewController {
     }
   }
   var canRetry: Bool { selection?.ready == false && !sessionEnded && (!loading || slow) }
+  private enum Representation {
+    case fileURL, original(String), webURL, text, unsupported
+    var replaceable: Bool {
+      switch self { case .fileURL, .original: true; default: false }
+    }
+  }
+  private static func representation(_ provider: NSItemProvider) -> Representation {
+    // Providers publish representations in fidelity order. Once a file has
+    // been selected, its alternate link or description cannot fill its slot.
+    let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+    if types.contains(where: { $0.conforms(to: .fileURL) }) { return .fileURL }
+    for type in types {
+      if type.conforms(to: .url) { return .webURL }
+      if type.conforms(to: .plainText) { return .text }
+      if type.conforms(to: .image) || type.conforms(to: .audiovisualContent) ||
+        type.conforms(to: .pdf) || type.conforms(to: .archive) { return .original(type.identifier) }
+    }
+    if let file = types.first(where: { $0.conforms(to: .data) }) { return .original(file.identifier) }
+    return .unsupported
+  }
   var canReplace: Bool {
     guard canRetry, let slot = selection?.completed, providers.indices.contains(slot) else { return false }
-    let provider = providers[slot]
-    return provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) ||
-      (!provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) &&
-       !provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier))
+    return Self.representation(providers[slot]).replaceable
   }
   func message(_ key: InterfaceMessage) -> String {
     language.text(key).replacingOccurrences(of: "{number}", with: String((selection?.completed ?? 0) + 1))
@@ -117,18 +135,19 @@ final class ShareViewController: UIViewController {
               return try SystemSharedContent.decode(replacement, mime: Self.mime(type: UTType.data.identifier,
                 url: replacement), into: folder)
             }.value
-          } else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-            content = try await Self.content(provider, type: UTType.fileURL.identifier, into: temporary)
-          } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-            content = try await Self.content(provider, type: UTType.url.identifier, into: temporary)
-            link = true
-          } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-            content = try await Self.content(provider, type: UTType.plainText.identifier, into: temporary)
           } else {
-            let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }.filter { $0.conforms(to: .data) }
-            guard let type = types.first(where: { $0.preferredMIMEType?.hasPrefix("image/") == true }) ?? types.first
-              else { throw SystemCaptureError.unsupported }
-            content = .file(try await Self.file(provider, type: type.identifier, into: temporary))
+            switch Self.representation(provider) {
+            case .fileURL:
+              content = try await Self.content(provider, type: UTType.fileURL.identifier, into: temporary)
+            case .webURL:
+              content = try await Self.content(provider, type: UTType.url.identifier, into: temporary)
+              link = true
+            case .text:
+              content = try await Self.content(provider, type: UTType.plainText.identifier, into: temporary)
+            case .original(let type):
+              content = .file(try await Self.file(provider, type: type, into: temporary))
+            case .unsupported: throw SystemCaptureError.unsupported
+            }
           }
           do {
             try Task.checkCancellation()
@@ -156,8 +175,8 @@ final class ShareViewController: UIViewController {
     }
   }
   func save() async -> Bool {
-    guard canSave, let selection else { return false }
-    saving = true; error = nil; defer { saving = false }
+    guard canSave, let selection, completion.begin() else { return false }
+    error = nil
     do {
       let journal = try SystemCaptureJournal.live()
       let id = id, note = annotation, source = visibleSource
@@ -167,14 +186,15 @@ final class ShareViewController: UIViewController {
       guard try journal.currentContext() == selection.context else { throw SystemCaptureError.signIn }
       sessionEnded = true
       cleanup()
-      return true
-    } catch { explain(error); return false }
+      return completion.finish()
+    } catch { completion.failed(); explain(error); return false }
   }
-  func cancel() {
-    guard !saving else { return }
+  @discardableResult func cancel() -> Bool {
+    guard completion.cancel() else { return false }
     sessionEnded = true; loadID = nil
     loadTask?.cancel(); loadTask = nil
     cleanup()
+    return true
   }
   private func cleanup() { try? FileManager.default.removeItem(at: temporary) }
 

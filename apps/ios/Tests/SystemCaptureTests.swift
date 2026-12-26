@@ -90,6 +90,16 @@ import Foundation
     print("X-06 X-10 three originals survive provider cleanup in order, with one receipt and both text layers")
   }
   static func main() throws {
+    var handoff = SystemShareCompletion.editing
+    check(handoff.begin())
+    check(!handoff.cancel() && !handoff.begin())
+    check(handoff.finish())
+    check(!handoff.cancel() && !handoff.finish())
+    var interrupted = SystemShareCompletion.editing
+    check(interrupted.begin())
+    interrupted.failed()
+    check(interrupted.cancel())
+    check(!interrupted.finish() && !interrupted.begin() && !interrupted.cancel())
     try orderedShareAfterCloudRetry()
     try sharedTextPreservesOriginalOccurrences()
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

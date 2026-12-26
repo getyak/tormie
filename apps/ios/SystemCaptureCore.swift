@@ -125,6 +125,28 @@ struct SystemCaptureFileInput: Sendable {
   let filename: String
   let mime: String
 }
+// Only the transition that wins may notify NSExtensionContext. Disabling a
+// button is insufficient when a second action is already on the main queue.
+enum SystemShareCompletion {
+  case editing, saving, saved, cancelled
+
+  mutating func begin() -> Bool {
+    guard self == .editing else { return false }
+    self = .saving; return true
+  }
+  mutating func finish() -> Bool {
+    guard self == .saving else { return false }
+    self = .saved; return true
+  }
+  mutating func failed() {
+    if self == .saving { self = .editing }
+  }
+  mutating func cancel() -> Bool {
+    guard self == .editing else { return false }
+    self = .cancelled; return true
+  }
+}
+
 // A share is one ordered selection. A provider can be slow, disappear or
 // supply a cloud placeholder. Advance only after a verified private copy.
 struct SystemShareSelection: Sendable {

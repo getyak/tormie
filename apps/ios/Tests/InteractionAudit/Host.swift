@@ -290,6 +290,12 @@ private struct QAOrderedShare: View {
                 } else { complete(file, false, nil) }
                 return nil
               }
+              if index == 1 {
+                provider.registerDataRepresentation(forTypeIdentifier: "public.plain-text", visibility: .all) { complete in
+                  complete(Data("Synthetic alternate description".utf8), nil)
+                  return nil
+                }
+              }
               return provider
             }
             model.load([input])
