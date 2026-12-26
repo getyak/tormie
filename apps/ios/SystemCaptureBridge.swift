@@ -62,6 +62,13 @@ import UIKit
       identity.origin == expected.account.origin, identity.userID == expected.account.userID else { return false }
     return (try? SystemCaptureJournal.live().currentContext()) == expected
   }
+  // Read only the already-bound in-memory account while closing a recording.
+  // The protected manifest is checked again when the original is handed off.
+  func canRequestTranscription(_ expected: SystemCaptureContext) -> Bool {
+    guard context == expected, let store, let owner = store.identity,
+      owner.origin == expected.account.origin, owner.userID == expected.account.userID else { return false }
+    return store.shouldTranscribeNewVoice
+  }
   private func replacePending(_ receipts: [SystemCaptureReceipt]) {
     pending = receipts
     pendingRevision += 1

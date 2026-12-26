@@ -30,6 +30,21 @@ struct SystemRecordingFinish {
   let preview: String
   let usedCloud: Bool
   let allowsFileTranscription: Bool
+  var sealed: SystemVoiceCapture?
+  var handedOff = false
+
+  init(id: UUID, context: SystemCaptureContext, forReview: Bool, preview: String,
+    usedCloud: Bool, deviceOnly: Bool, requested: Bool, accountAllows: Bool) {
+    self.id = id; self.context = context; self.forReview = forReview
+    self.preview = preview; self.usedCloud = usedCloud
+    allowsFileTranscription = !deviceOnly && requested && accountAllows
+  }
+
+  mutating func seal(duration: Double, text: String?, streamFinal: Bool) {
+    guard !forReview, sealed == nil else { return }
+    sealed = SystemVoiceCapture(duration: duration, onDeviceText: text,
+      transcribe: allowsFileTranscription && text == nil, streamFinal: streamFinal)
+  }
 }
 
 struct SystemRecordingState {

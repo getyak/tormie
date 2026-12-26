@@ -41,7 +41,7 @@ import Foundation
     let lockedContext = SystemCaptureContext(account: a, generation: UUID(), expiresAt: .distantFuture)
     let sameUserAgain = SystemCaptureContext(account: a, generation: UUID(), expiresAt: .distantFuture)
     let lockedFinish = SystemRecordingFinish(id: id, context: lockedContext, forReview: true,
-      preview: "Synthetic fragment", usedCloud: true, allowsFileTranscription: false)
+      preview: "Synthetic fragment", usedCloud: true, deviceOnly: false, requested: false, accountAllows: true)
     precondition(state.waitForUnlock(lockedFinish))
     precondition(!state.waitForUnlock(lockedFinish))
     precondition(!state.completeFinish(id: id, account: a))
@@ -66,11 +66,24 @@ import Foundation
     precondition(state.id == replacement && state.phase == .recording)
     precondition(state.claimFinish(id: replacement, account: b))
     precondition(!state.waitForUnlock(lockedFinish))
-    let saveRequest = SystemRecordingFinish(id: replacement,
+    var saveRequest = SystemRecordingFinish(id: replacement,
       context: .init(account: b, generation: UUID(), expiresAt: .distantFuture),
-      forReview: false, preview: "", usedCloud: false, allowsFileTranscription: true)
+      forReview: false, preview: "", usedCloud: false, deviceOnly: false, requested: true, accountAllows: true)
+    saveRequest.seal(duration: 445, text: nil, streamFinal: false)
     precondition(state.waitForUnlock(saveRequest))
-    precondition(state.takeAfterUnlock(current: saveRequest.context)?.forReview == false)
+    var beforeWrite = state.takeAfterUnlock(current: saveRequest.context)!
+    precondition(!beforeWrite.forReview && beforeWrite.sealed?.transcribe == true && !beforeWrite.handedOff)
+    beforeWrite.handedOff = true
+    precondition(state.waitForUnlock(beforeWrite))
+    let afterWrite = state.takeAfterUnlock(current: saveRequest.context)!
+    precondition(afterWrite.handedOff && afterWrite.sealed == saveRequest.sealed)
+    for (local, requested, accountAllows) in [(true, true, true), (false, false, true), (false, true, false)] {
+      var denied = SystemRecordingFinish(id: replacement, context: saveRequest.context,
+        forReview: false, preview: "", usedCloud: false, deviceOnly: local, requested: requested, accountAllows: accountAllows)
+      denied.seal(duration: 445, text: nil, streamFinal: false)
+      precondition(state.waitForUnlock(denied))
+      precondition(state.takeAfterUnlock(current: saveRequest.context)?.sealed?.transcribe == false)
+    }
     precondition(!state.completeFinish(id: replacement, account: a))
     precondition(state.completeFinish(id: replacement, account: b))
     precondition(state.phase == .idle)

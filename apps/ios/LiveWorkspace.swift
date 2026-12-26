@@ -218,6 +218,7 @@ struct WorkspaceStateView: View {
 }
 
 struct LiveWorkspace: View {
+  @State private var resumeID: UUID?
   @State private var store = WorkspaceStore(additionalStores: { owner in
     try await DeviceAccountStores().erase(owner)
   })
@@ -302,23 +303,34 @@ struct LiveWorkspace: View {
       Task { await SystemCaptureBridge.shared.resume(store) }
     }
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
-      guard store.session != nil else { return }
-      Task { await SystemCaptureBridge.shared.resume(store) }
+      if phase == .active { resumeIfReady() }
+      else if store.session != nil { Task { await SystemCaptureBridge.shared.resume(store) } }
     }
     .onChange(of: phase) { _, next in
-      if next == .active, UIApplication.shared.isProtectedDataAvailable {
-        Task {
-          if store.session != nil {
-            await SystemCaptureBridge.shared.resume(store)
-            await store.resume()
-          } else if store.config == nil { await store.configure() }
-          await RecordReminders.shared.bind(SystemCaptureBridge.shared.context?.account)
-          await WatchPhoneBridge.shared.resume()
-        }
-      } else if next == .background {
+      if next == .active { resumeIfReady(); return }
+      resumeID = nil
+      if next == .background {
         AgentUpdates.shared.background()
         store.pause()
       }
+    }
+  }
+  // Scene activation and protected-data availability can arrive in either
+  // order. Run one foreground pass, and retire it before a later background.
+  private func resumeIfReady() {
+    guard phase == .active, UIApplication.shared.isProtectedDataAvailable, resumeID == nil else { return }
+    let id = UUID(), account = store.connectionOwnerEpoch
+    resumeID = id
+    Task {
+      if store.session != nil {
+        await SystemCaptureBridge.shared.resume(store)
+        guard resumeID == id, phase == .active, UIApplication.shared.isProtectedDataAvailable,
+          store.connectionOwnerEpoch == account else { return }
+        await store.resume()
+      } else if store.config == nil { await store.configure() }
+      guard resumeID == id, phase == .active else { return }
+      await RecordReminders.shared.bind(SystemCaptureBridge.shared.context?.account)
+      await WatchPhoneBridge.shared.resume()
     }
   }
 }
