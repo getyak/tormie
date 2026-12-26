@@ -343,16 +343,21 @@ const server = createServer(async (req, res) => {
         return;
       }
       let body = ''; for await (const chunk of req) body += chunk;
-      const {id, action} = JSON.parse(body);
+      const {id, action, other} = JSON.parse(body);
       if (!/^[a-f0-9-]{36}$/.test(id)) { res.writeHead(400).end(); return; }
       if (action === 'peer') {
         if (editProbe?.id !== id || !editProbe.compare) { res.writeHead(409).end(); return; }
         store.updateRecord(user.id, id, {expected_version:1, text:'SYNTHETIC C'}, randomUUID());
+        if (editProbe.other) store.updateRecord(user.id, editProbe.other, {expected_version:1, text:'SYNTHETIC E'}, randomUUID());
         res.writeHead(200).end('{}'); return;
       }
       releaseEditProbe();
       store.insertRecord(user.id, {id, kind:'text', text:'SYNTHETIC A', captured_at:new Date().toISOString()});
       editProbe = {id, committed:0, held:new Set(), compare:action === 'compare'};
+      if (editProbe.compare && /^[a-f0-9-]{36}$/.test(other) && other !== id) {
+        store.insertRecord(user.id, {id:other, kind:'text', text:'SYNTHETIC A', captured_at:new Date(Date.now()+1000).toISOString()});
+        editProbe.other = other;
+      }
       res.writeHead(200).end('{}'); return;
     }
     if (req.url === '/qa/capture-gate') {

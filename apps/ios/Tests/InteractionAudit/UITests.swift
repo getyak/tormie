@@ -2538,7 +2538,7 @@ import XCTest
     XCTAssertTrue(pending.waitForExistence(timeout: 5))
     control("edit-probe", ["id": id, "action": "peer"])
     control("capture-gate", ["hold": false])
-    let compare = app.buttons["record-review-edits"].firstMatch
+    let compare = pending.buttons["record-review-edits"].firstMatch
     XCTAssertTrue(compare.waitForExistence(timeout: 30))
     snapshot("conflict-one-card")
     compare.tap()
@@ -2548,11 +2548,17 @@ import XCTest
     XCTAssertEqual(app.staticTexts["record-review-local"].firstMatch.label, "SYNTHETIC B")
     XCTAssertFalse(app.buttons["record-review-merge"].exists)
     XCTAssertTrue(app.buttons["record-review-copy"].exists)
-    app.buttons["record-review-show-base"].firstMatch.tap()
+    let disclosure = app.buttons["record-review-show-base"].firstMatch
+    XCTAssertGreaterThanOrEqual(disclosure.frame.height, 44)
+    disclosure.tap()
     let baseline = app.staticTexts["record-review-base"].firstMatch
     XCTAssertTrue(baseline.waitForExistence(timeout: 3))
     XCTAssertEqual(baseline.label, "SYNTHETIC A")
+    XCTAssertEqual(disclosure.value as? String, "Expanded")
     snapshot("conflict-three-versions")
+    disclosure.tap()
+    XCTAssertTrue(baseline.waitForNonExistence(timeout: 3))
+    XCTAssertEqual(disclosure.value as? String, "Collapsed")
     app.buttons["record-review-confirm"].tap()
     XCTAssertTrue(card.waitForExistence(timeout: 15))
     XCTAssertFalse(pending.exists)
@@ -2564,20 +2570,27 @@ import XCTest
 
   func testOfflineInterruptedComparisonRecoversUnsavedWordsAndPhoto() async throws {
     let id = UUID().uuidString.lowercased()
-    control("edit-probe", ["id": id, "action": "compare"])
+    let other = UUID().uuidString.lowercased()
+    control("edit-probe", ["id": id, "action": "compare", "other": other])
     launch(reduced: true, requireFirstFixture: false, editPhoto: true)
     let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
     XCTAssertTrue(card.waitForExistence(timeout: 12))
     control("capture-gate", ["offline": true])
     defer { control("capture-gate", ["offline": false]) }
     editWhileDisconnected(id, from: "SYNTHETIC A", to: "SYNTHETIC B")
+    editWhileDisconnected(other, from: "SYNTHETIC A", to: "SYNTHETIC D")
     control("edit-probe", ["id": id, "action": "peer"])
     control("capture-gate", ["offline": false])
-    let compare = app.buttons["record-review-edits"].firstMatch
+    let first = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let second = app.descendants(matching: .any)["pending-record-" + other].firstMatch
+    let compare = first.buttons["record-review-edits"].firstMatch
     XCTAssertTrue(compare.waitForExistence(timeout: 30))
+    XCTAssertTrue(second.buttons["record-review-edits"].firstMatch.waitForExistence(timeout: 15))
+    snapshot("conflict-two-local-notes")
     let back = app.buttons["record-review-back"]
     let editor = app.textViews["record-edit-draft"]
     tapAndWait(compare, for: back)
+    XCTAssertEqual(app.staticTexts["record-review-local"].firstMatch.label, "SYNTHETIC B")
     tapAndWait(back, for: editor)
     tapAndWait(app.buttons["record-insert-image"], for: app.buttons["Remove synthetic-portrait.png"])
     editor.press(forDuration: 0.05)
@@ -2607,6 +2620,9 @@ import XCTest
     XCTAssertEqual(untouched["text"] as? String, "SYNTHETIC C")
     XCTAssertEqual(untouched["version"] as? Int, 2)
     XCTAssertTrue((untouched["assets"] as? [[String: Any]] ?? []).isEmpty)
+    let neighbor = try await serviceRecord(other)
+    XCTAssertEqual(neighbor["text"] as? String, "SYNTHETIC E")
+    XCTAssertTrue((neighbor["assets"] as? [[String: Any]] ?? []).isEmpty)
   }
 
   private func editWhileDisconnected(_ id: String, from: String, to: String, addPhoto: Bool = false) {

@@ -2014,12 +2014,26 @@ struct LiveRecordEditor: View {
       }
     }
     if let review, !review.base.isEmpty {
-      DisclosureGroup(isExpanded: $showingBase) {
-        Text(review.base).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.vertical, 8).accessibilityIdentifier("record-review-base")
-      } label: {
-        reviewTitle(language.text(.iosBeforeEdits)).frame(minHeight: 44)
-      }.accessibilityIdentifier("record-review-show-base")
+      VStack(alignment: .leading, spacing: 4) {
+        Button { showingBase.toggle() } label: {
+          HStack(spacing: 8) {
+            Text(language.text(.iosBeforeEdits)).font(.subheadline.weight(.semibold))
+              .multilineTextAlignment(.leading)
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
+              .rotationEffect(.degrees(showingBase ? 90 : 0)).accessibilityHidden(true)
+          }.foregroundStyle(liveVoiceTint).frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }.buttonStyle(TormiePressStyle())
+          .accessibilityValue(language.text(showingBase ? .iosExpanded : .iosCollapsed))
+          .accessibilityIdentifier("record-review-show-base")
+        if showingBase {
+          Text(review.base).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+            .accessibilityIdentifier("record-review-base")
+            .transition(reduceMotion ? .identity : .opacity)
+        }
+      }
     }
     if let proposal {
       VStack(alignment: .leading, spacing: 10) {
