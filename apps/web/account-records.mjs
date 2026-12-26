@@ -68,7 +68,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
   let versionRevision = 0, mediaRevision = 0, readingVersion = false;
   const versionPages = capabilities.record_version_pages === true && capabilities.exact_record_versions === true;
   const transcribable=record=>canTranscribe(record)||(capabilities.voice_jobs===true&&record?.assets?.some(asset=>/^(audio|video)\//.test(asset.mime_type||'')));
-  let voiceTimer;
+  let voiceTimer, missingOriginal = null;
   const urls = new Set(), viewers = new Map(), native = new Map();
   const ownerOptions = () => ({ identity: clone(identity), expectedUserID: identity?.userId, expectedOrigin: identity?.origin, expectedGeneration: identity?.generation });
   function releaseMedia() { mediaRevision++; for (const close of viewers.values()) close(); for (const url of urls) URL.revokeObjectURL(url); urls.clear(); }
@@ -87,6 +87,9 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
   const monitor = setInterval(() => { if (identity && !disposed) valid(); }, 500);
   const onLanguageChange = () => { if (!disposed && identity && (result || mode)) renderHistoryUpdate(); };
   window.addEventListener('tormie-interface-change', onLanguageChange);
+  window.addEventListener('focus', recheckOriginal);
+  window.addEventListener('online', recheckOriginal);
+  document.addEventListener('visibilitychange', recheckOriginal);
   function status(text) { message = text; const node = root.querySelector('[data-status]'); if (node) node.textContent = text; }
   function persist(key, value) {
     const retained = clone(value), ownerStorage = storage, token = revision;
@@ -512,6 +515,14 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     root.classList.add('account-records'); root.hidden = false;
     root.innerHTML = `<header class="ar-header"><span>${say('record.savedOriginals')}</span><button type="button" data-close>${say('notes.close')}</button></header>${mode === 'tags' ? tagUI() : result ? (args.quickReminder?reminderUI():inspectorUI()) : message ? `<p>${say('agent.originalOpenFailed')}</p>` : `<p>${say('record.loadingOriginal')}</p>`}<p data-status role="status">${esc(message)}</p>`;
     decorateNote();
+    if (missingOriginal && missingOriginal.token === revision) {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = say('library.refresh');
+      retry.disabled = missingOriginal.checking;
+      retry.addEventListener('click', recheckOriginal);
+      root.append(retry);
+    }
     root.setAttribute('aria-busy', String(busy));
     root.querySelectorAll('button,input,textarea,select').forEach(control => { if (busy && !control.hasAttribute('data-close')) control.disabled = true; });
     if (selected&&!args.quickReminder) bindSentenceTimings();
@@ -701,13 +712,52 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     return record.updated_at !== previous.updated_at || after?.id !== before?.id
       || after?.status !== before?.status || after?.updated_at !== before?.updated_at;
   }
+  function showMissingOriginal(record) {
+    // An explicit deletion retires the old viewer and any in-flight reads.
+    // Keep unsent editor text but never replay a write or reopen stale media.
+    missingOriginal = { id: record.id, version: record.version, token: ++revision, checking: false };
+    clearTimeout(voiceTimer);
+    releaseMedia();
+    result = selected = latest = null;
+    message = say('record.originalGone');
+    render();
+  }
+  async function recheckOriginal() {
+    const missing = missingOriginal;
+    if (!missing || missing.checking || document.hidden || root.hidden || !valid(missing.token)) return;
+    const { id, version, token } = missing;
+    missing.checking = true;
+    try {
+      const fresh = await readRecordState(id, token);
+      if (!valid(token) || fresh.record?.id !== id || !validVersion(fresh.record.version) || fresh.record.version < version) return;
+      const target = selectedVersion === version ? fresh.record.version : selectedVersion;
+      const snapshot = await readVersion(fresh, target, token);
+      if (!valid(token) || !snapshot) return;
+      retainVersion(fresh, snapshot);
+      result = fresh;
+      missingOriginal = null;
+      message = '';
+      selectSaved(target);
+      resumeEdit(edit);
+      render();
+      onChanged(fresh.record);
+      watchVoice(token);
+    } catch {
+      // Stay closed when the record still cannot be verified for this account.
+    } finally {
+      missing.checking = false;
+      if (missingOriginal === missing && valid(token)) render();
+    }
+  }
   function watchVoice(token = revision, delay = 2000) {
     if (!valid(token)) return;
     clearTimeout(voiceTimer);
     if (capabilities.voice_jobs !== true || !['queued', 'processing'].includes(result?.record?.voice_processing?.status)) return;
     voiceTimer = setTimeout(async () => {
+      if (!valid(token) || !result?.record) return;
+      const monitored = result.record;
       try {
-        const { record: incoming } = await call(recordPath(result.record.id) + '/transcription', {}, token);
+        const { record: incoming } = await call(recordPath(monitored.id) + '/transcription', {}, token);
         if (!valid(token) || !result?.record) return;
         const previous = result.record;
         if (incoming?.id !== previous.id || !validVersion(incoming.version)) throw new Error(say('record.transcriptionUnconfirmed'));
@@ -724,6 +774,11 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
         watchVoice(token);
       } catch (error) {
         if (!valid(token)) return;
+        if (error.status === 404 && error.code === 'not_found') {
+          if (result?.record === monitored && !busy) showMissingOriginal(monitored);
+          else watchVoice(token);
+          return;
+        }
         if (!message || message === voiceStateLabel(visibleVoiceJob(result?.record))) status(say('record.savedWordsRetained'));
         if (!error.status || [408, 429].includes(error.status) || error.status >= 500) watchVoice(token, Math.min(delay * 2, 30000));
       }
@@ -840,6 +895,8 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     const nextIdentity = workspaceIdentity(getIdentity());
     if (!nextIdentity) { releaseMedia(); root.textContent = say('record.signInToInspect'); return; }
     await writeQueue; if(disposed)return;
+    missingOriginal = null;
+    clearTimeout(voiceTimer);
     releaseMedia();
     if (identityKey(identity) !== identityKey(nextIdentity)) revokeReminders();
     identity = nextIdentity; storage = drafts.forIdentity?.(identity) || drafts; revision++; const token = revision; loadRevision++;
@@ -878,5 +935,10 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     } catch (error) { if (valid(token)) { message = error.message || say('record.originalOpenFailedLower'); render(); } }
   }
   const unsubscribeReminders=reminderManager?.subscribe(value=>{reminders=value;if(!disposed&&identity&&valid())render();});
-  return { open, refresh: () => open(args), dispose() { if (disposed) return; disposed = true;window.removeEventListener('tormie-interface-change', onLanguageChange);clearTimeout(voiceTimer); revision++; clearInterval(monitor); unsubscribeReminders?.(); revokeReminders(); releaseMedia(); root.replaceChildren(); } };
+  return { open, refresh: () => open(args), dispose() { if (disposed) return; disposed = true;
+    window.removeEventListener('tormie-interface-change', onLanguageChange);
+    window.removeEventListener('focus', recheckOriginal);
+    window.removeEventListener('online', recheckOriginal);
+    document.removeEventListener('visibilitychange', recheckOriginal);
+    clearTimeout(voiceTimer); revision++; clearInterval(monitor); unsubscribeReminders?.(); revokeReminders(); releaseMedia(); root.replaceChildren(); } };
 }

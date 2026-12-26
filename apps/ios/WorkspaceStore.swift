@@ -76,8 +76,7 @@ enum VoiceCardStatus: Equatable {
     case .inProgress: self = record.voiceProcessing?.status == "processing" ? .processing : .requested
     case .needsReview: self = .review
     case .failed:
-      if let job = record.voiceProcessing, job.recordID == record.id, job.expectedVersion == record.version,
-        job.status == "failed", job.error?.code == "voice_no_speech", !job.sourceAssetIDs.isEmpty,
+      if let job = record.unresolvedVoiceFailure, job.error?.code == "voice_no_speech", !job.sourceAssetIDs.isEmpty,
         Set(job.sourceAssetIDs).isSubset(of: Set(record.recordingIDs)) {
         self = .noSpeech
       } else { self = .failed }
@@ -970,7 +969,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
     if let job = current.voiceProcessing {
       if job.isActive { return .inProgress }
-      if job.status == "failed", job.expectedVersion == current.version { return .failed }
+      if current.unresolvedVoiceFailure != nil { return .failed }
       if job.status == "needs_review" { return .needsReview }
     }
     if let pending = pendingVoiceTranscriptions.first(where: { $0.recordID == record.id && $0.expectedVersion == current.version }) {

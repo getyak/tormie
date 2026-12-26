@@ -202,6 +202,11 @@ import Foundation
       stale.voiceProcessing?.updatedAt = "2026-11-11T00:00:10Z"
       check(RecordMerge.apply(existing: [terminal], incoming: [stale]).first == terminal,
         "T-11 a delayed active response cannot reopen the same completed job")
+      stale.voiceProcessing?.status = "queued"
+      for pair in [(record, stale), (stale, record)] {
+        check(RecordMerge.apply(existing: [pair.0], incoming: [pair.1]).first == stale,
+          "T-11 a later busy-provider receipt may move an active job back to queued")
+      }
       var next = retry
       next.voiceProcessing?.expectedVersion = 2
       next.voiceProcessing?.attempt = 1
@@ -498,7 +503,13 @@ import Foundation
         "T-06 saving a caption resolves the card without retrying recognition")
       check(onlineVoice.voiceCardAccess(for: caption) == .available,
         "T-06 the one unchanged original remains available for a later explicit request")
+      caption.text = ""
+      caption.assets?.append(ServiceAsset(id: UUID().uuidString, mimeType: "image/jpeg"))
+      check(onlineVoice.voiceTextState(for: caption) == .failed &&
+        VoiceCardStatus(caption, state: onlineVoice.voiceTextState(for: caption)) == .noSpeech,
+        "T-06 adding only a photo retains the recording's caption and retry options")
       caption.voiceProcessing?.assetID = UUID().uuidString
+      check(onlineVoice.voiceTextState(for: caption) == .idle, "T-06 replaced audio has no inherited failure")
       check(onlineVoice.voiceCardAccess(for: caption) == .choose,
         "T-06 never silently redirect a previous failed job to another original")
       caption.voiceProcessing?.status = "needs_review"

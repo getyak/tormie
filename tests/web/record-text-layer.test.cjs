@@ -24,6 +24,15 @@ test('T-11 new attempts win tied callbacks and Undo clears the previous lifecycl
   assert.equal(mergeRecordProgress({...note,version:3,text:'Corrected'},done).text,'Corrected');
   assert.equal(visibleVoiceJob({...a,version:3}),undefined);
   assert.equal(visibleVoiceJob(a).id,'A');
+  const queued={...note,voice_processing:{...second,status:'queued',updated_at:later}};
+  assert.equal(mergeRecordProgress(b,queued).voice_processing.status,'queued','Provider busy can legitimately restart the queue');
+  assert.equal(mergeRecordProgress(queued,b).voice_processing.status,'queued');
+  assert.equal(mergeRecordProgress(done,queued).voice_processing.status,'complete');
+  const photo={...a,version:3,text:'',voice_processing:{...first,asset_id:'sound'},
+    assets:[{id:'sound',mime_type:'audio/wav'},{id:'image',mime_type:'image/jpeg'}]};
+  assert.equal(visibleVoiceJob(photo)?.id,'A','Adding a photo does not replace a missing caption');
+  assert.equal(visibleVoiceJob({...photo,assets:[{id:'another',mime_type:'audio/wav'}]}),undefined);
+  assert.equal(visibleVoiceJob({...photo,text:'Boarding the train'}),undefined);
   assert.equal(mergeRecordProgress(b,{...note,id:'other'}).voice_processing,undefined);
 });
 

@@ -325,6 +325,52 @@ test('T-11 the open inspector survives a network gap and a delayed failure witho
  assert.equal(await page.evaluate(() => checks.length), 3);
 });
 
+for(const action of ['focus','close','switch']) test('T-11 a deleted original stops voice progress and rechecks only the same open account on '+action, async t => {
+ const { page } = await fixture(t);
+ await page.clock.install();
+ await page.evaluate(async () => {
+  window.recordCapabilities = { voice_jobs: true };
+  const original = versions.at(-1);
+  original.updated_at = '2026-12-25T06:00:00Z';
+  original.voice_processing = {id:'old',status:'processing',expected_version:original.version};
+  window.reads = 0;
+  window.polls = 0;
+  const base = request;
+  request = async (path, options = {}) => {
+   if (path.endsWith('/transcription')) {
+    polls++;
+    throw Object.assign(new Error('Synthetic delete'), { status:404, code:'not_found' });
+   }
+   if (path === '/records/'+id) {
+    reads++;
+    if (reads > 1) {
+     const restored = {...original,updated_at:'2026-12-25T06:01:00Z'};
+     delete restored.voice_processing;
+     return {record:restored,versions:[]};
+    }
+   }
+   return base(path,options);
+  };
+  records.dispose(); makeRecords(); await records.open({ record:{id} });
+ });
+ await page.clock.fastForward(2100);
+ assert.equal(await page.locator('[data-record-text]').count(),0);
+ assert.match(await page.locator('[data-status]').textContent(),/no longer available/);
+ assert.equal(await page.locator('[data-transcribe]').count(),0);
+ if (action === 'close') await page.locator('[data-close]').click();
+ await page.evaluate(mode => {
+  if (mode === 'switch') identity={...identity,generation:identity.generation+1};
+  window.dispatchEvent(new Event('focus'));
+  window.dispatchEvent(new Event('online'));
+ },action);
+ if (action === 'focus') {
+  await page.locator('[data-record-text]').waitFor();
+  assert.ok(await page.locator('[data-transcribe]').first().isEnabled());
+ }
+ await page.clock.fastForward(15000);
+ assert.deepEqual(await page.evaluate(()=>[reads,polls,changed]),action==='focus'?[2,1,1]:[1,1,0]);
+});
+
 test('an audio polling jump by more than a page leaves intervening versions reachable', async t => {
  const { page } = await fixture(t);
  await page.clock.install();

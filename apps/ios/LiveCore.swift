@@ -1282,15 +1282,18 @@ enum RecordMerge {
 
   private static func keepJob(_ prior: VoiceProcessing, over incoming: VoiceProcessing?) -> Bool {
     guard let incoming, incoming.recordID == prior.recordID else { return true }
+    let before = RecordTimestamp.date(prior.updatedAt) ?? .distantPast
+    let after = RecordTimestamp.date(incoming.updatedAt) ?? .distantPast
     if prior.id == incoming.id {
+      // A busy provider can return a processing job to the queue.
+      if prior.isActive && incoming.isActive && before != after { return before > after }
       if let from = stage(prior.status), let to = stage(incoming.status), from != to { return from > to }
     } else {
       // Attempt numbers restart for each saved version.
       if prior.expectedVersion != incoming.expectedVersion { return prior.expectedVersion > incoming.expectedVersion }
       if prior.attempt != incoming.attempt { return prior.attempt > incoming.attempt }
     }
-    return (RecordTimestamp.date(prior.updatedAt) ?? .distantPast) >
-      (RecordTimestamp.date(incoming.updatedAt) ?? .distantPast)
+    return before > after
   }
 
   static func apply(existing: [ServiceRecord], incoming: [ServiceRecord]) -> [ServiceRecord] {

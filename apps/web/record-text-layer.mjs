@@ -18,15 +18,23 @@ export function visibleVoiceJob(record) {
   const job = matchingJob(record);
   // A saved caption supersedes a prior failure. A late successful result may
   // still need review against the edited note, so keep that action available.
-  if (job?.status === 'failed' && job.expected_version < progressVersion(record)) return;
+  if (job?.status === 'failed' && job.expected_version < progressVersion(record)) {
+    if (!(job.expected_version > 0) || String(record.text || '').trim() || record.meta?.transcript) return;
+    const ids = job.asset_ids ?? [job.asset_id];
+    const originals = new Set((record.assets || []).filter(asset => /^(audio|video)\//i.test(asset?.mime_type || asset?.mimeType)).map(asset => asset.id));
+    if (!Array.isArray(ids) || !ids.length || !ids.every(id => id && originals.has(id))) return;
+  }
   return job;
 }
 
 const jobStages = new Map([['queued', 0], ['processing', 1], ['needs_review', 2], ['complete', 3], ['failed', 3], ['cancelled', 3]]);
 function keepPreviousJob(previous, next) {
   if (!next) return true;
+  const before = Date.parse(previous.updated_at), after = Date.parse(next.updated_at);
   if (previous.id === next.id) {
     const a = jobStages.get(previous.status), b = jobStages.get(next.status);
+    // A busy provider can move an active job back to queued.
+    if (a < 2 && b < 2 && Number.isFinite(before) && Number.isFinite(after) && before !== after) return before > after;
     if (a !== undefined && b !== undefined && a !== b) return a > b;
   } else {
     // The service restarts attempt numbering for each saved version.
@@ -35,7 +43,6 @@ function keepPreviousJob(previous, next) {
       if (previous[field] !== next[field]) return previous[field] > next[field];
     }
   }
-  const before = Date.parse(previous.updated_at), after = Date.parse(next.updated_at);
   return Number.isFinite(before) && (!Number.isFinite(after) || before > after);
 }
 

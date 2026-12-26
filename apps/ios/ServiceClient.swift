@@ -254,6 +254,15 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
     return transcript.text
   }
   var transcriptSourceIDs: [String] { meta?.transcript?.sourceAssetIDs ?? [] }
+  var unresolvedVoiceFailure: VoiceProcessing? {
+    guard let job = voiceProcessing, job.status == "failed", job.recordID == id else { return nil }
+    if job.expectedVersion == version { return job }
+    // Adding a photo alone leaves the very same recording without words.
+    guard job.expectedVersion > 0, job.expectedVersion < version, meta?.transcript == nil,
+      text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !job.sourceAssetIDs.isEmpty,
+      Set(job.sourceAssetIDs).isSubset(of: Set(recordingIDs)) else { return nil }
+    return job
+  }
   var voiceJobToRetire: String? {
     guard let job = voiceProcessing, job.isActive, job.recordID == id, job.expectedVersion == version,
       job.reviewOnly != true, UUID(uuidString: job.id) != nil else { return nil }
