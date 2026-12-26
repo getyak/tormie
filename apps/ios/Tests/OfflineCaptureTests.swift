@@ -218,11 +218,11 @@ extension WorkspaceDisk {
       let c = "Synthetic voice C"
       let d = "Synthetic handwritten D"
       _ = try await control("synced-offline-on")
-      let correctionID = UUID()
+      let correctionID = UUID(), words = UUID(), nextID = UUID()
       let captionSlot = RecordEditDraft.Slot(owner: owner, recordID: a.id, field: .body)
       let transcriptSlot = RecordEditDraft.Slot(owner: owner, recordID: a.id, field: .transcript)
       if separate {
-        let caption = UUID(), words = UUID()
+        let caption = UUID()
         let session = voiceNote.writingSessionID
         _ = try await voiceNote.openEditorDraft(in: captionSlot, editor: caption, sessionID: session)
         _ = try await voiceNote.openEditorDraft(in: transcriptSlot, editor: words, sessionID: session)
@@ -249,8 +249,23 @@ extension WorkspaceDisk {
         check(localB.meta?.transcript?.edited == true && localB.meta?.transcript?.text == b &&
           localB.text == (separate ? a.text : b) && localB.bodyIsDerivedTranscript != separate,
           "M-02 project the edited words onto their own layer only (\(name))")
+        if separate {
+          // Leave B's file in place as if retirement failed after the
+          // outbox was committed. The same editor keeps accepting input.
+          let persisted = WorkspaceDisk(cache: cache)
+          let accepted = try await persisted.load(identity: owner)
+          let typing = voiceNote.checkpointEditorDraft(.init(slot: transcriptSlot, base: localB, text: c,
+            operation: nextID), in: transcriptSlot, editor: words, sessionID: voiceNote.writingSessionID, immediate: true)
+          check(await typing?.value == true, "E-08 a new correction can be saved after failed retirement")
+          let reopened = makeStore(name, disk: WorkspaceDisk(cache: cache))
+          reopened.state = accepted
+          let recovered = try await reopened.openEditorDraft(in: transcriptSlot, editor: UUID(),
+            sessionID: reopened.writingSessionID)
+          check(recovered?.text == c && recovered?.operation == nextID,
+            "E-08 the previous receipt cannot consume newer words typed before closing")
+        }
         let savedC = separate
-          ? await voiceNote.editTranscript(record: localB, text: c)
+          ? await voiceNote.editTranscript(record: localB, text: c, requestID: nextID)
           : await voiceNote.edit(record: localB, text: c)
         check(savedC, "M-01 M-02 a second correction queues on the first (\(name))")
         if separate, let current = voiceNote.localNoteCaptures.first?.localRecord {

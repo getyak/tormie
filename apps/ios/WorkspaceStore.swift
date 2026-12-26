@@ -5818,6 +5818,12 @@ private struct SavedVoiceTextKey: Hashable {
       }
       throw error
     }
+    // A failed file cleanup can leave this editor visible. The durable
+    // receipt covers only input up to the save, never subsequent typing.
+    if generation == stamp, let current = openEditors[key], current.id == editor.id,
+      current.operation == requestID, current.checkpointID == editor.checkpointID {
+      openEditors[key] = ActiveEditor(id: editor.id, checkpointID: UUID())
+    }
   }
   // Draft writes are serialized by the same disk actor as account erasure.
   // Replacing a keystroke cancels the older delayed write. Signing out drains
