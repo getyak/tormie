@@ -356,7 +356,9 @@ struct ChatAudioPlayer: View {
           },
           onDetail: waveformsEnabled && asset != nil && phase == .active ? showDetail : nil)
           .id(key + "@" + String(seekGeneration))
-          .frame(minHeight: 44)
+          // A flexible UIKit view can absorb several lines of empty height
+          // from a large-text row. Keep seeking broad and the next action near.
+          .frame(minHeight: 44, maxHeight: typeSize.isAccessibilitySize ? 58 : nil)
           .task(id: detail) {
             guard let detail, let client, let asset, let owner,
               (try? WorkspaceIdentity(baseURL: client.baseURL, userID: owner.userID)) == owner else { return }
