@@ -369,9 +369,15 @@ test('Mac sparkle explores directly while proactive replies and Library reads ar
  await page.keyboard.press('Escape');
  assert.equal(await miniature.locator('.discussion-note-open').evaluate(el=>el===document.activeElement),true);
  const id=await card.getAttribute('data-record');
+ // The Mac feed polls independently of the transition. Start navigation
+ // after a complete, fresh read, not in the gap before the next poll.
+ const refreshed=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/records/page');
  await pane.locator('.conversation-back').click();
  // The close transition restores Notes asynchronously. Reload only after it finishes.
  await pane.waitFor({state:'detached'});
+ const response=await refreshed;
+ assert.ok(response.ok()||response.status()===304);
+ assert.equal(await response.finished(),null);
  await finishNoteReads();
  app.store.updateRecord(user.id,id,{expected_version:1,text:'Synthetic revision for the next turn.'},randomUUID());
  await page.reload();
@@ -387,6 +393,7 @@ test('Mac sparkle explores directly while proactive replies and Library reads ar
  assert.match(JSON.stringify(calls[0].messages),/## Deep Reflection/);
  assert.doesNotMatch(JSON.stringify(calls[0]),/tormie_library_recall/);
  assert.equal(app.store.listMessages(user.id).messages.length,0);
+ await finishNoteReads();
 });
 
 test('A citation shows a readable whole note or locates only the exact passage',async t=>{
