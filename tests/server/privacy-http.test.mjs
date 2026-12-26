@@ -125,6 +125,56 @@ test('trusted Cloudflare clients keep independent authentication rate buckets on
  const peer=await login('198.51.100.8');assert.equal(peer.status,401);await peer.arrayBuffer();
 });
 
+test('a one-setting privacy change cannot undo a newer choice from another device',async t=>{
+ const {request,calls}=await fixture(t);
+ const disclosure_version=(await request('/privacy')).data.disclosure.version;
+ const put=body=>request('/privacy',{method:'PUT',body:{disclosure_version,...body}});
+ const both={ai_processing:true,voice_transcription:true};
+ assert.equal((await put(both)).status,200);
+ const voice={...both,voice_only:true,voice_transcription:false};
+ const ai={...both,ai_only:true,ai_processing:false};
+ assert.equal((await put(ai)).status,200);
+ assert.equal((await put(voice)).status,409);
+ let current=(await request('/privacy')).data;
+ assert.equal(current.ai_processing,false);
+ assert.equal(current.voice_transcription,true);
+ assert.equal((await put({...voice,ai_processing:false})).status,200);
+ assert.equal((await put({...ai,ai_processing:true})).status,409);
+ assert.equal((await put({...voice,ai_processing:false,voice_transcription:true,
+   previous_ai_processing:false,previous_voice_transcription:true})).status,409);
+ assert.equal((await put({...voice,ai_processing:false,voice_transcription:true,ai_only:true})).status,400);
+ current=(await request('/privacy')).data;
+ assert.equal(current.ai_processing,false);
+ assert.equal(current.voice_transcription,false);
+ assert.equal(calls(),0);
+});
+
+test('a record cannot substitute another owned asset under the original receipt',async t=>{
+ const {app,user,peer,request,calls}=await fixture(t);
+ const upload=(owner,name)=>app.store.createAsset(owner.id,{
+   filename:name+'.wav',mimeType:'audio/wav',bytes:Buffer.from('Synthetic '+name)
+ });
+ const first=upload(user,'one'),other=upload(user,'two'),foreign=upload(peer,'one');
+ const id=crypto.randomUUID(),key=crypto.randomUUID();
+ const create=asset=>request('/records',{method:'POST',headers:{'Idempotency-Key':key},
+   body:{id,text:'',kind:'audio',assets:[asset]}});
+ const receipt={id:first.id,sha256:first.sha256,size_bytes:first.size_bytes};
+ for(const [change,status,code] of [
+   [{id:other.id},409,'asset_mismatch'],[{size_bytes:first.size_bytes+1},409,'asset_mismatch'],
+   [{id:foreign.id},404,'asset_not_found'],[{id:crypto.randomUUID()},404,'asset_not_found']
+ ]){
+   const result=await create({...receipt,...change});
+   assert.equal(result.status,status);
+   assert.equal(result.data.error.code,code);
+   assert.equal(app.store.db.prepare('SELECT 1 FROM records WHERE id=?').get(id),undefined);
+ }
+ const ok=await create(receipt);
+ assert.equal(ok.status,201);
+ assert.equal(ok.data.record.assets[0].sha256,first.sha256);
+ assert.equal((await create(receipt)).data.record.id,id);
+ assert.equal(calls(),0);
+});
+
 test('chat consent survives model upgrades but does not change voice or authorize new recipients',async t=>{
  const {app,user,peer,request}=await fixture(t);
  const privacy=app.store.privacy;

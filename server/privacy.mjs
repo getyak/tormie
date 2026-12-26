@@ -134,9 +134,26 @@ export class AccountPrivacy {
   return {...chat,user_id:user,ai_processing:current&&!!row.ai_processing,voice_transcription:!!voiceCurrent&&!!row?.voice_transcription,updated_at:row?.updated_at||null,disclosure};
  }
  update(user,input){
+  // Compare and write under the same SQLite lock. Revocation handlers may
+  // start their own transactions, so notify them only after the write.
+  const write=()=>this.#updateChoices(user,input);
+  const changed=this.store.db.isTransaction?write():this.store.transaction(write);
+  this.onRevoke?.(user,changed);
+  return this.read(user);
+ }
+ #updateChoices(user,input){
   this.assertOpen(user);
   if(typeof input.ai_processing!=='boolean'||typeof input.voice_transcription!=='boolean')fail(400,'invalid_privacy','Choose both processing permissions explicitly.');
   const previous=this.read(user);const disclosure=this.disclosure();if((input.ai_processing||input.voice_transcription)&&input.disclosure_version!==disclosure.version)fail(409,'privacy_disclosure_changed','Review the current processing disclosure before allowing access.');
+  const scopes=[input.ai_only,input.voice_only,input.model_only,input.thinking_only];
+  if(scopes.filter(value=>value===true).length>1)
+   fail(400,'invalid_privacy','Choose one setting at a time.');
+  if((input.previous_ai_processing!==undefined && input.previous_ai_processing!==previous.ai_processing) ||
+     (input.previous_voice_transcription!==undefined && input.previous_voice_transcription!==previous.voice_transcription))
+   fail(409,'privacy_disclosure_changed','Your processing choices changed. Review the current permissions.');
+  if(input.voice_only===true && (input.ai_processing!==previous.ai_processing ||
+     input.chat_model!==undefined || input.chat_thinking!==undefined))
+   fail(409,'privacy_disclosure_changed','Review your current settings before changing audio transcription.');
   if(input.ai_only===true && input.voice_transcription!==previous.voice_transcription)
    fail(409,'privacy_disclosure_changed','Your audio permission changed. Review the current permissions.');
   const change=input.chat_model!==undefined && previous.chat_model!==input.chat_model;
@@ -176,8 +193,8 @@ export class AccountPrivacy {
    if(input.model_only===true || input.thinking_only===true)return;
    this.store.db.prepare('INSERT INTO account_privacy VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET ai_processing=excluded.ai_processing,voice_transcription=excluded.voice_transcription,disclosure_version=excluded.disclosure_version,updated_at=excluded.updated_at').run(user,input.ai_processing?1:0,input.voice_transcription?1:0,this.consentScope(disclosure),new Date().toISOString());
   };
-  if((change||thinkingChange||input.chat_thinking!==undefined)&&!this.store.db.isTransaction)this.store.transaction(write);else write();
-  this.onRevoke?.(user,{modelChanged:change,ai:previous.ai_processing&&!input.ai_processing,voice:previous.voice_transcription&&!input.voice_transcription});return this.read(user);
+  write();
+  return {modelChanged:change,ai:previous.ai_processing&&!input.ai_processing,voice:previous.voice_transcription&&!input.voice_transcription};
  }
  assertOpen(user){this.store.publicUser(user);if(this.deleting.has(user))fail(409,'account_deleting','Account deletion is in progress. Try again shortly.');}
  require(user,kind){this.assertOpen(user);const value=this.read(user);if(!value[kind])fail(403,kind==='ai_processing'?'ai_consent_required':'voice_consent_required',kind==='ai_processing'?'Review AI processing in Settings > Privacy before requesting a reply.':'Review audio transcription in Settings > Privacy before transcribing or using live captions.');}

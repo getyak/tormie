@@ -314,7 +314,19 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     bind('[data-privacy-form] select','change',editPermission);
     bind('[data-privacy-form]','submit',(event,form)=>{
       event.preventDefault();if(!privacy||busy||privacyLoading||!privacyDirty()||!form.isConnected||!root.contains(form)||form.dataset.disclosureVersion!==privacy.disclosure.version)return;
-      const body={...(privacyDraft.model?{chat_model:privacyDraft.model,previous_chat_model:privacy.chat_model}:{}),ai_processing:privacyDraft.ai,voice_transcription:privacyDraft.voice,disclosure_version:privacyDraft.version};
+      const modelChanged=(privacyDraft.model??privacy.chat_model)!==privacy.chat_model;
+      const aiChanged=privacyDraft.ai!==privacy.ai_processing;
+      const voiceChanged=privacyDraft.voice!==privacy.voice_transcription;
+      const body={
+        ai_processing:privacyDraft.ai,voice_transcription:privacyDraft.voice,disclosure_version:privacyDraft.version,
+        previous_ai_processing:privacy.ai_processing,previous_voice_transcription:privacy.voice_transcription,
+        ...(modelChanged?{chat_model:privacyDraft.model,previous_chat_model:privacy.chat_model}:{}),
+      };
+      // Preserve an explicit multi-setting edit, but never carry an untouched
+      // permission across a concurrent change from another device.
+      if([aiChanged,voiceChanged,modelChanged].filter(Boolean).length===1){
+        body[aiChanged?'ai_only':voiceChanged?'voice_only':'model_only']=true;
+      }
       return act(async token=>{
         try{
           const next=validatePrivacy(await call('/privacy',{method:'PUT',body},token),identity.userId);
