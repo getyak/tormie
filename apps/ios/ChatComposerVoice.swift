@@ -123,12 +123,18 @@ import Observation
         defer { if !Task.isCancelled { active = false; finishing = false } }
         var words = await capture.finish()
         guard !Task.isCancelled, card.visible, store.currentDiscussion(card), store.canTranscribeVoice,
-          capture.selectedID == id, capture.selected?.source == .discussion(card.key),
-          capture.selected?.finishedCleanly == true, let url = capture.savedURL else { return }
+          capture.selectedID == id, let stopped = capture.selected, stopped.source == .discussion(card.key),
+          stopped.finishedCleanly, let url = capture.savedURL else { return }
         if words == nil, explicit || store.shouldTranscribeNewVoice {
           do {
             let data = try await Task.detached { try Data(contentsOf: url) }.value
-            guard !Task.isCancelled, card.visible, store.currentDiscussion(card), store.canTranscribeVoice else { return }
+            guard !Task.isCancelled, card.visible, store.currentDiscussion(card), store.canTranscribeVoice,
+              capture.selectedID == id, capture.savedURL == url else { return }
+            guard stopped.handoffBytes == data.count, !data.isEmpty else {
+              capture.reload()
+              notice = language.text(.iosRecInterrupted)
+              return
+            }
             let response = try await client.transcribe(data: data, filename: url.lastPathComponent)
             if response.transcript.derived, response.transcript.provider == "doubao" { words = response.transcript.text }
           } catch { words = nil }

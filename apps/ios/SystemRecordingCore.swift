@@ -26,10 +26,10 @@ struct SystemRecordingEntry {
 struct SystemRecordingFinish {
   let id: UUID
   let context: SystemCaptureContext
-  let forReview: Bool
+  private(set) var forReview: Bool
   let preview: String
   let usedCloud: Bool
-  let allowsFileTranscription: Bool
+  private(set) var allowsFileTranscription: Bool
   // A finished continuous stream may arrive just as the device locks.
   // Preserve it only in this account's in-memory finish request.
   var terminalCaption: String?
@@ -56,6 +56,17 @@ struct SystemRecordingFinish {
     self.id = id; self.context = context; self.forReview = forReview
     self.preview = preview; self.usedCloud = usedCloud
     allowsFileTranscription = !deviceOnly && requested && accountAllows
+  }
+
+  mutating func recordClosedSize(_ bytes: Int?) {
+    guard let bytes, bytes > 0 else {
+      // If locked storage cannot attest to the closed original, review it
+      // on unlock. Do not automatically send or discard what reappears.
+      forReview = true
+      allowsFileTranscription = false
+      return
+    }
+    finishedBytes = bytes
   }
 
   mutating func seal(duration: Double, text: String?, streamFinal: Bool) {
@@ -266,6 +277,10 @@ struct SystemRecordingDraftStore: Sendable {
   private func markDiscarded(_ draft: SystemRecordingDraft) throws {
     var next = draft; next.phase = "discarded"; try write(next)
     try? FileManager.default.removeItem(at: origin(draft))
+  }
+  func discardEmptyRecording(_ draft: SystemRecordingDraft) throws {
+    guard let expected = draft.finishedBytes else { throw SystemCaptureError.damaged }
+    try discard(measured(draft, expecting: expected))
   }
   func discard(_ draft: SystemRecordingDraft) throws {
     try markDiscarded(draft)

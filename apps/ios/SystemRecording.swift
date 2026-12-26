@@ -381,6 +381,7 @@ struct SystemRecordingResult: Identifiable {
       throw SystemRecordingError.failed
     }
     CaptureMicrophoneGate.release(id)
+    request.recordClosedSize((try? storage.measured(draft))?.finishedBytes)
     try await finishStopped(request, draft: draft, stream: stream)
   }
 
@@ -475,7 +476,7 @@ struct SystemRecordingResult: Identifiable {
       }
       guard case let .ready(duration, localText) = admission else {
         let empty = admission == .noWords
-        if empty { try storage.discard(draft) }
+        if empty { try storage.discardEmptyRecording(draft) }
         else if final != nil || !preview.isEmpty {
           var saved = draft
           saved.prepareReview(duration: clock.accumulated, terminal: final, continuous: final != nil,

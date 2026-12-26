@@ -131,6 +131,15 @@ import Foundation
       _ = try store.measured(draft, expecting: recovered[0].finishedBytes)
       preconditionFailure("Unlock must not replace the measured length of a stopped file")
     } catch SystemCaptureError.damaged {}
+    do {
+      try store.discardEmptyRecording(recovered[0])
+      preconditionFailure("No automatic removal after the file changes while waiting for a final transcript")
+    } catch SystemCaptureError.damaged {}
+    var lockedStop = SystemRecordingFinish(id: draft.id, context: lockedContext, forReview: false,
+      preview: "", usedCloud: false, deviceOnly: false, requested: true, accountAllows: true)
+    lockedStop.recordClosedSize(nil)
+    lockedStop.seal(duration: 5, text: nil, streamFinal: false)
+    precondition(lockedStop.forReview && !lockedStop.allowsFileTranscription && lockedStop.sealed == nil)
     let surviving = try Data(contentsOf: url)
     precondition(surviving == Data([1,2]))
     try Data([1,2,3,4]).write(to: url)
