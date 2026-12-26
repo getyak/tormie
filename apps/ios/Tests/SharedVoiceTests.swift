@@ -1309,6 +1309,59 @@ import Foundation
       let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": ""]))
     }
     try await checkAdmissionWhileAway()
+    @MainActor func checkWithdrawDuringRecognition(diskFault: Bool) async throws {
+      struct ChatCounts: Decodable, Sendable { let chatPosts: Int }
+      let folder = root.appendingPathComponent(UUID().uuidString)
+      let phone = makeStore(cacheRoot: folder)
+      let before: ChatCounts = try await control.request("qa-counts")
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "hold-chat-result"]))
+      phone.config = try await phone.client!.config()
+      check(await phone.stageChatMedia(input, mime: "audio/wav", transcribe: true),
+        "G-09 the new voice message has its own recording")
+      await phone.sendMessage()
+      guard let pending = phone.pendingMessages.first, let media = pending.attachments?.first,
+        media.voiceJobID != nil, phone.canKeepVoiceMessage(pending) else { throw WorkspaceError.invalidResponse }
+      var frozen = pending
+      frozen.wireBody = Data("already sent or waiting for its receipt".utf8)
+      check(!phone.canKeepVoiceMessage(frozen), "G-09 an ambiguous send can never promise recall")
+      let read = Task { await phone.flush() }
+      let ready: Ack = try await control.request("qa-chat-result-ready")
+      check(ready.ok, "G-09 recognition result is held in flight")
+      phone.messageDraft = "Synthetic next message"
+      if diskFault {
+        let backup = root.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.moveItem(at: folder, to: backup)
+        try Data("Synthetic no space".utf8).write(to: folder)
+        check(await phone.keepVoiceMessage(pending.id) == .failed,
+          "G-09 failed persistence cannot produce a successful draft receipt")
+        try FileManager.default.removeItem(at: folder)
+        try FileManager.default.moveItem(at: backup, to: folder)
+        check(phone.pendingMessages.first?.id == pending.id && phone.unsentMessageDrafts.isEmpty,
+          "G-09 rollback restores the previous queue, with sending paused")
+      }
+      var replacement: UUID?
+      if !diskFault, case let .saved(id) = await phone.keepVoiceMessage(pending.id) { replacement = id }
+      let _: Ack = try await control.request("qa-release-chat-result", method: "POST", body: control.json([String:String]()))
+      await read.value
+      await phone.flush()
+      if diskFault, case let .saved(id) = await phone.keepVoiceMessage(pending.id) { replacement = id }
+      guard let replacement, let snapshot = try WorkspaceCache(root: folder).load(identity: owner),
+        let draft = snapshot.messageDrafts?.first, let kept = draft.attachments?.first else {
+        throw WorkspaceError.invalidResponse
+      }
+      check(draft.id == replacement && replacement != pending.id && snapshot.pendingMessages.isEmpty &&
+        snapshot.messageDrafts?.count == 1 && kept.id == media.id && kept.source == media.source &&
+        kept.transcribeOnSend == false && kept.voiceJobID == nil && kept.transcript == nil,
+        "G-09 cold recovery preserves the exact original without accepting delayed words or restarting speech")
+      let originalBytes = try Data(contentsOf: input)
+      check(try await files.bytes(kept, owner: owner) == originalBytes, "G-09 the recording is still available offline")
+      let after: ChatCounts = try await control.request("qa-counts")
+      check(after.chatPosts == before.chatPosts && phone.messages.isEmpty && phone.messageDraft == "Synthetic next message",
+        "G-09 no message POST and no overwrite of later writing")
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": ""]))
+    }
+    try await checkWithdrawDuringRecognition(diskFault: false)
+    try await checkWithdrawDuringRecognition(diskFault: true)
     print("\(checks) shared voice model checks, 0 failures")
   }
 }

@@ -1256,6 +1256,8 @@ private struct SavedVoiceTextKey: Hashable {
   private var previousLocalEdits: [UUID: QueuedCapture] = [:]
   @ObservationIgnored private let mediaReceipts = MediaReceipts()
   private var committingMessages: Set<UUID> = []
+  private var holdingVoiceMessages: Set<UUID> = []
+  private var withdrawingVoiceRoutes: Set<DeliveryLane> = []
   @ObservationIgnored private var undoneDraftTask: Task<Void, Never>?
   @ObservationIgnored private var captureDeliveryTask: Task<Void, Never>?
   @ObservationIgnored private var deliveryPass: DeliveryPass?
@@ -2404,6 +2406,7 @@ private struct SavedVoiceTextKey: Hashable {
     mediaReceipts.retire()
     submittingRevision = nil
     committingCaptures = []; committingMessages = []; previousLocalEdits = [:]
+    holdingVoiceMessages = []; withdrawingVoiceRoutes = []
     savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; acceptedVoiceRequests = [:]
     reactingMessages = []; deliveryFailures = [:]
     recordReplyRefreshIDs = []; recordReplyRefreshSession = nil
@@ -3744,6 +3747,61 @@ private struct SavedVoiceTextKey: Hashable {
     guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return false }
     return messages[(index + 1)...].contains { $0.role == "user" }
   }
+  func canKeepVoiceMessage(_ message: QueuedMessage) -> Bool {
+    message.wireBody == nil && message.messageOnlyText == nil && message.messageOnlyDeliveryAttempted != true
+      && messageBelongsToSelection(message) && !committingMessages.contains(message.id)
+      && !withdrawingVoiceRoutes.contains(chatDeliveryRoute(message))
+      && message.attachments?.contains(where: { $0.kind == "audio" }) == true
+  }
+
+  enum VoiceDraftMove: Equatable { case saved(UUID), tooLate, failed }
+  func keepVoiceMessage(_ id: UUID) async -> VoiceDraftMove {
+    guard let owner = state?.identity, hasCurrentConversationOwner(owner),
+      let index = pendingMessages.firstIndex(where: { $0.id == id }) else { return .tooLate }
+    let message = pendingMessages[index]
+    guard canKeepVoiceMessage(message) else { return .tooLate }
+    let route = chatDeliveryRoute(message), stamp = generation, token = UUID()
+    let successors = Set(pendingMessages.dropFirst(index + 1).map(\.id))
+    // No message body was frozen, so nothing can have been POSTed to Chat.
+    // Earlier original uploads and speech admission are separate operations.
+    // A new local message ID prevents a late result from finding a subsequent
+    // explicit resend. Keep each original's stable idempotency key and bytes.
+    var draft = message
+    draft.id = UUID(); draft.notBefore = nil
+    for i in (message.attachments ?? []).indices where message.attachments?[i].kind == "audio" {
+      draft.attachments?[i].transcribeOnSend = false
+      draft.attachments?[i].voiceJobID = nil
+    }
+    holdingVoiceMessages.insert(id); withdrawingVoiceRoutes.insert(route)
+    committingMessages.insert(draft.id)
+    diskDecisions[token] = .unsentVoice(message: message, replacement: draft.id, successors: successors)
+    defer {
+      if stamp == generation {
+        diskDecisions[token] = nil
+        committingMessages.remove(draft.id)
+        withdrawingVoiceRoutes.remove(route)
+        scheduleCaptureDelivery()
+      }
+    }
+    state?.pendingMessages.remove(at: index)
+    state?.messageDrafts = unsentMessageDrafts + [draft]
+    do { try await persist(confirming: token) } catch {
+      if stamp == generation, state?.identity == owner {
+        state?.messageDrafts?.removeAll { $0.id == draft.id }
+        restoreChatHead(message, formerSuccessors: successors)
+        // Keep this process paused until a deliberate retry. Do not report
+        // success: the last durable snapshot may still contain the message.
+        deliveryFailures[id] = "The move to drafts couldn’t be saved. Sending is paused here. Try again before closing the app."
+      }
+      return .failed
+    }
+    guard generation == stamp, state?.identity == owner else { return .failed }
+    holdingVoiceMessages.remove(id)
+    deliveryFailures[id] = nil
+    deliveryPass?.retry(route)
+    return .saved(draft.id)
+  }
+
   func undoMessage(_ id: UUID, at now: Date = Date()) async -> QueuedMessage? {
     guard let message = pendingMessages.first(where: { $0.id == id }), message.canUndo(at: now) else { return nil }
     let stamp = generation
@@ -4275,6 +4333,7 @@ private struct SavedVoiceTextKey: Hashable {
     return .conversation(id.lowercased())
   }
   private func chatHeadReady(_ item: QueuedMessage, on route: DeliveryLane) -> Bool {
+    guard !holdingVoiceMessages.contains(item.id), !withdrawingVoiceRoutes.contains(route) else { return false }
     if !continuousChatAvailable, route == .primary, let shared = state?.sharedConversationID,
       activeRuns.contains(where: { runConversationIDs[$0] == shared }) { return false }
     return DeliveryLane.canSend(item, now: Date(), committing: committingMessages, pending: pending,
@@ -4322,6 +4381,7 @@ private struct SavedVoiceTextKey: Hashable {
         }
       } catch {
         guard generation == stamp, hasCurrentConversationOwner(owner), !Task.isCancelled, !(error is CancellationError) else { return }
+        guard !holdingVoiceMessages.contains(item.id) else { return }
         if Self.isAccountWideDeliveryFailure(error) {
           recordDeliveryIssue(error, lane: route)
         } else {
@@ -4346,6 +4406,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   func retryMessage(_ id: UUID) async {
     guard let item = pendingMessages.first(where: { $0.id == id }), deliveryFailures[id] != nil else { return }
+    holdingVoiceMessages.remove(id)
     deliveryPass?.retry(chatDeliveryRoute(item))
     await flush()
   }
@@ -4736,6 +4797,9 @@ private struct SavedVoiceTextKey: Hashable {
     return exact
   }
   private func checkChatRequest(_ item: QueuedMessage, owner: WorkspaceIdentity, generation stamp: UUID) throws {
+    guard !holdingVoiceMessages.contains(item.id), pendingMessages.contains(where: { $0.id == item.id }) else {
+      throw CancellationError()
+    }
     guard !recordingOnly, stamp == generation, hasCurrentConversationOwner(owner), deliveryPass?.stopped == false else {
       throw CancellationError()
     }
@@ -4891,8 +4955,10 @@ private struct SavedVoiceTextKey: Hashable {
           throw WorkspaceError.server("The original couldn’t be transcribed. Review your unsent message before sending.")
         }
         guard stamp == generation, state?.identity == owner else { return }
+        try checkChatRequest(item, owner: owner, generation: stamp)
         try await applyRecords([result.record])
         guard stamp == generation, state?.identity == owner else { return }
+        try checkChatRequest(item, owner: owner, generation: stamp)
         guard let job = result.job, job.status != "cancelled" else {
           // The same original may have returned from Trash without the
           // previously admitted job. Preserve the message without sending it.
@@ -5050,7 +5116,7 @@ private struct SavedVoiceTextKey: Hashable {
     return cocoa.domain == NSCocoaErrorDomain && cocoa.code == NSFileReadNoSuchFileError
   }
   private func retainMessageForReview(_ message: QueuedMessage, owner: WorkspaceIdentity, generation stamp: UUID) async throws {
-    guard generation == stamp, state?.identity == owner,
+    guard generation == stamp, state?.identity == owner, !holdingVoiceMessages.contains(message.id),
       let index = state?.pendingMessages.firstIndex(where: { $0.id == message.id }) else { throw CancellationError() }
     let original = state!.pendingMessages[index]
     let successors = Set(pendingMessages.dropFirst(index + 1).map(\.id))
@@ -8212,7 +8278,8 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   private func checkpointChatMessage(_ item: QueuedMessage) async throws {
-    guard let index = state?.pendingMessages.firstIndex(where: { $0.id == item.id }) else { throw CancellationError() }
+    guard !holdingVoiceMessages.contains(item.id),
+      let index = state?.pendingMessages.firstIndex(where: { $0.id == item.id }) else { throw CancellationError() }
     let stamp = generation
     state?.pendingMessages[index] = item
     for media in item.attachments ?? [] {

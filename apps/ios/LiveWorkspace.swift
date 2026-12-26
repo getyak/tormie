@@ -2459,6 +2459,8 @@ struct LiveConversation: View {
   @State private var latest = LatestScrollState()
   @State private var quotedExcerpt: ChatReplyText?
   @State private var reacting: ServiceMessage?
+  @State private var voiceMove: WorkspaceStore.VoiceDraftMove?
+  @State private var reviewingVoiceDrafts = false
   private var selecting: Bool { store.selectingMessages }
   @State private var selectedMessages: Set<String> = []
   @State private var sharingMessages: ShareCardDocument?
@@ -2583,7 +2585,35 @@ struct LiveConversation: View {
       ForEach(message.sources) { ref in
         pendingSourceButton(ref, message: message)
       }
-      PendingChatStatus(store: store, message: message)
+      PendingChatStatus(store: store, message: message) { result in
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { voiceMove = result }
+      }
+    }
+  }
+  @ViewBuilder private var voiceMoveReceipt: some View {
+    if let voiceMove {
+      HStack(spacing: 8) {
+        switch voiceMove {
+        case let .saved(id):
+          if store.conversationUnsentMessageDrafts.contains(where: { $0.id == id }) {
+            Button {
+              self.voiceMove = nil
+              reviewingVoiceDrafts = true
+            } label: {
+              Label(language.text(.iosVoiceMovedDraft), systemImage: "tray")
+                .frame(minHeight: 44)
+            }.buttonStyle(TormiePressStyle()).foregroundStyle(liveGreen)
+              .accessibilityIdentifier("open-unsent-voice")
+          }
+        case .failed: Text(language.text(.iosVoiceMoveFailed))
+        case .tooLate: Text(language.text(.iosVoiceMoveLate))
+        }
+        Button { self.voiceMove = nil } label: {
+          Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(language.text(.settingsClose))
+      }.font(.footnote.weight(.medium)).multilineTextAlignment(.leading)
+        .padding(.leading, 14).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .padding(.horizontal, 12).transition(.opacity)
     }
   }
   private func pendingSourceButton(_ ref: SourceReference, message: QueuedMessage) -> some View {
@@ -2809,7 +2839,10 @@ struct LiveConversation: View {
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if selecting { selectionShelf }
+      else { voiceMoveReceipt }
     }
+    .onChange(of: store.conversationPresentationKey) { _, _ in voiceMove = nil; reviewingVoiceDrafts = false }
+    .sheet(isPresented: $reviewingVoiceDrafts) { CaptureDraftLibrary(store: store) }
     .sheet(item: $reacting) { message in ChatReactionSheet(store: store, message: message) }
     .sheet(item: $sharingMessages) { document in
       let owner = store.identity, epoch = store.connectionOwnerEpoch
@@ -3032,11 +3065,26 @@ struct ChatSentText: View {
 private struct PendingChatStatus: View {
   @Bindable var store: WorkspaceStore
   let message: QueuedMessage
+  let moved: (WorkspaceStore.VoiceDraftMove) -> Void
   @Environment(\.interfaceLanguage) private var language
   @State private var showingIssue = false
   var body: some View {
     HStack {
       Spacer(minLength: 0)
+      if store.canKeepVoiceMessage(message) {
+        Button {
+          let key = store.conversationPresentationKey, owner = store.identity
+          Task {
+            let result = await store.keepVoiceMessage(message.id)
+            if key == store.conversationPresentationKey, owner == store.identity { moved(result) }
+          }
+        } label: {
+          Label(language.text(.iosVoiceMoveDraft), systemImage: "tray.and.arrow.down")
+            .font(.footnote.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(TormiePressStyle()).foregroundStyle(liveGreen)
+          .accessibilityHint(language.text(.iosVoiceMoveHint))
+          .accessibilityIdentifier("voice-to-drafts-" + message.id.uuidString.lowercased())
+      }
       if store.deliveryFailures[message.id] != nil {
         Button { showingIssue = true } label: {
           ReplyStateGlyph(state: .attention).frame(width: 44, height: 44)
@@ -3049,7 +3097,7 @@ private struct PendingChatStatus: View {
       .alert(language.text(.iosSendMessage), isPresented: $showingIssue) {
         Button(language.text(.iosLiveRetrySending)) { Task { await store.retryMessage(message.id) } }
         Button(language.text(.iosDone), role: .cancel) {}
-      } message: { Text(store.deliveryFailures[message.id] ?? language.text(.iosLiveMessageSavedHere)) }
+      } message: { Text(store.deliveryFailures[message.id].map(language.workspaceMessageText) ?? language.text(.iosLiveMessageSavedHere)) }
   }
 }
 
@@ -3503,6 +3551,7 @@ extension InterfaceLanguage {
   case "Tormie couldn’t finish this reply.": return text(.iosStoreTormieReplyFailed)
   case "Undo couldn’t be saved. The original is still waiting to send.": return text(.iosStoreUndoFailedOriginal)
   case "Undo couldn’t be saved. Your message is still waiting to send.": return text(.iosStoreUndoFailedMessage)
+  case "The move to drafts couldn’t be saved. Sending is paused here. Try again before closing the app.": return text(.iosVoiceMoveFailed)
   case "Use at most twenty note references and attachments.": return text(.iosStoreMaxReferences)
   case "Video saved and synced.": return text(.iosStoreVideoSynced)
   case "Wait for the conversation to sync, then try again.": return text(.iosStoreWaitConversationSync)

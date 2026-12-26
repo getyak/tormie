@@ -25,6 +25,9 @@ filtered_started = threading.Event()
 filtered_release = threading.Event()
 receipt_started = threading.Event()
 receipt_release = threading.Event()
+chat_result_started = threading.Event()
+chat_result_release = threading.Event()
+state['chat_posts'] = 0
 receipt_requests = {}
 upload_release = threading.Event()
 filtered_record = {}
@@ -105,12 +108,17 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.endswith('/qa-counts'): return self.reply(200, state)
         if self.path.endswith('/qa-receipt-ready'):
             return self.reply(200, {'ok': receipt_started.wait(6)})
+        if self.path.endswith('/qa-chat-result-ready'):
+            return self.reply(200, {'ok': chat_result_started.wait(6)})
         if self.path.endswith('/qa-result-reads'): return self.reply(200, result_reads)
         if self.path.endswith('/qa-stream-status'): return self.reply(200, stream_state)
         if self.path.endswith('/transcription'):
             if latest_mode == 'original-unavailable': return self.reply(404, {'error': {'code': 'not_found', 'message': 'SYNTHETIC original removed'}})
             record_id = self.path.split('/')[4]
             result_reads[record_id] = result_reads.get(record_id, 0) + 1
+            if latest_mode == 'hold-chat-result':
+                chat_result_started.set()
+                chat_result_release.wait(12)
             if latest_mode == 'result-pending':
                 time.sleep(0.15)
                 return self.reply(200, {'job': jobs[record_id], 'record': dict(records[record_id], voice_processing=jobs[record_id])})
@@ -198,8 +206,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.endswith('/qa-release-receipt'):
             receipt_release.set()
             return self.reply(200, {'ok': True})
+        if self.path.endswith('/qa-release-chat-result'):
+            chat_result_release.set()
+            return self.reply(200, {'ok': True})
         if self.path.endswith('/qa-mode'):
             latest_mode = body.get('mode', '')
+            if latest_mode == 'hold-chat-result':
+                chat_result_started.clear()
+                chat_result_release.clear()
             if latest_mode == 'hold-original-receipt':
                 receipt_started.clear()
                 receipt_release.clear()
@@ -275,6 +289,7 @@ class Handler(BaseHTTPRequestHandler):
             record['voice_processing'] = job
             return self.reply(202, {'job': job, 'record': record})
         if self.path.endswith('/messages'):
+            state['chat_posts'] += 1
             if latest_mode == 'restored-before-send' and self.headers.get('X-Tormie-Voice-Jobs') == 'synthetic-job':
                 return self.reply(409, {'error': {'code': 'voice_source_changed', 'message': 'Synthetic restore before delivery'}})
             return self.reply(201, {'message': {'id': body['id'], 'role': 'user', 'text': body.get('text', ''), 'sources': body.get('sources', []), 'conversation_id': 'synthetic-conversation', 'created_at': '2026-11-11T00:00:00Z'}})

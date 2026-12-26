@@ -4468,6 +4468,11 @@ enum InterfaceMessage: CaseIterable {
   case iosLiveSelectedCount
   case iosLiveMessageNeedsAttention
   case iosLiveRetrySending
+  case iosVoiceMoveDraft
+  case iosVoiceMoveHint
+  case iosVoiceMovedDraft
+  case iosVoiceMoveLate
+  case iosVoiceMoveFailed
   case iosLiveMessageSavedHere
   case iosLiveOpenInComposer
   case iosLiveCheckReplyIssue
@@ -10309,6 +10314,11 @@ enum InterfaceMessage: CaseIterable {
     case .iosLiveSelectedCount: return ["{count} selected","已选择 {count} 条","已選取 {count} 則","{count} 件選択中"]
     case .iosLiveMessageNeedsAttention: return ["Message needs attention","消息需要处理","訊息需要處理","メッセージの対応が必要"]
     case .iosLiveRetrySending: return ["Retry sending","重试发送","重試傳送","送信を再試行"]
+    case .iosVoiceMoveDraft: return ["Move to drafts","移到草稿","移至草稿","下書きに戻す"]
+    case .iosVoiceMoveHint: return ["Keep this message unsent. Transcription already in progress may finish.","保留消息，不再发送。已经开始的转录可能会完成。","保留訊息，不再傳送。已開始的轉錄可能會完成。","送信せずに残します。開始済みの文字起こしは完了する場合があります。"]
+    case .iosVoiceMovedDraft: return ["Saved in Unsent captures","已移到未发送的记录","已移至尚未傳送的記錄","未送信の記録に移動しました"]
+    case .iosVoiceMoveLate: return ["Already sending. Check the conversation for delivery.","已开始发送，请在对话里确认结果。","已開始傳送，請在對話中確認結果。","送信が始まりました。チャットで結果を確認してください。"]
+    case .iosVoiceMoveFailed: return ["The move to drafts couldn’t be saved. Sending is paused here. Try again before closing the app.","草稿未能保存，当前已暂停发送。请在关闭应用前重试。","草稿無法儲存，已暫停傳送。請在關閉 App 前重試。","下書きを保存できず、送信を一時停止しました。アプリを閉じる前にもう一度お試しください。"]
     case .iosLiveMessageSavedHere: return ["The message is still saved here.","这条消息仍保存在本机。","這則訊息仍儲存在本機。","メッセージはここに保存されています。"]
     case .iosLiveOpenInComposer: return ["Open in composer","在输入框中打开","在輸入框中開啟","入力欄で開く"]
     case .iosLiveCheckReplyIssue: return ["Check this reply in the conversation.","请在对话中检查这条回复。","請在對話中檢查這則回覆。","会話でこの返信を確認してください。"]
