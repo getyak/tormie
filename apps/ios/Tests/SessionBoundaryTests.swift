@@ -102,10 +102,11 @@ extension WorkspaceDisk {
       defer {
         for key in [signInKey, signInKey + ".expired"] { UserDefaults.standard.removeObject(forKey: key) }
       }
-      let disk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("renewal")))
-      let files = ChatMediaStore(root: root.appendingPathComponent("renewal-files"))
+      let diskRoot = root.appendingPathComponent("renewal")
+      let mediaRoot = root.appendingPathComponent("renewal-files")
       func open(_ server: URL) -> WorkspaceStore {
-        let app = WorkspaceStore(cache: disk, chatFiles: files)
+        let app = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: diskRoot)),
+          chatFiles: ChatMediaStore(root: mediaRoot))
         app.serverAddress = server.absoluteString
         return app
       }
@@ -113,7 +114,7 @@ extension WorkspaceDisk {
       let before = ServiceRecord(id: UUID().uuidString.lowercased(), text: "Synthetic owner note",
         kind: "text", capturedAt: "2026-11-01T00:00:00Z", version: 1)
       initial.records = [before]
-      try await disk.save(initial, revision: 0)
+      try await WorkspaceDisk(cache: WorkspaceCache(root: diskRoot)).save(initial, revision: 0)
       let expired = open(origin)
       try await expired.activate(ServiceSession(user: owner, accessToken: "synthetic-queue-expired"))
       expired.syncing = true // Keep both changes local until the first reconnect.
@@ -128,11 +129,12 @@ extension WorkspaceDisk {
       await expired.flush()
       check(expired.session == nil && expired.state == nil && expired.recordFeed.isEmpty && expired.needsSessionRenewal,
         "A delivery 401 hides both cards and explains the pause")
-      let saved = try await disk.load(identity: identity)
+      let saved = try await WorkspaceDisk(cache: WorkspaceCache(root: diskRoot)).load(identity: identity)
       let media = saved?.pending.items.first(where: { $0.id == audioID })?.localMedia
       check(saved?.pending.items.count == 2 && media != nil, "Expired delivery retains both obligations")
       if let media {
-        check(try await files.bytes(media, owner: identity) == original, "Reauthentication preserves every original byte")
+        check(try await ChatMediaStore(root: mediaRoot).bytes(media, owner: identity) == original,
+          "Reauthentication preserves every original byte")
       }
       let restored = open(origin)
       await restored.configure()
@@ -154,13 +156,19 @@ extension WorkspaceDisk {
       await relaunch.flush()
       await relaunch.flush()
       struct QueueCounts: Decodable, Sendable { let edits, uploads, creates, rejected, wrongOwner: Int }
+      let fresh = open(origin)
+      try await fresh.activate(ServiceSession(user: owner, accessToken: "synthetic-queue-current"))
+      check(fresh.pending.isEmpty && fresh.records.contains { $0.id == before.id && $0.version == 2 }
+        && fresh.records.contains { $0.id == audioID.uuidString.lowercased() && $0.assets?.count == 1 },
+        "Opening new disk actors recovers both receipts without outstanding work")
+      await fresh.flush()
       let counts: QueueCounts = try await fixture.request("__test__/queue")
       check(counts.rejected > 0 && counts.wrongOwner == 0 && counts.edits == 1 && counts.uploads == 1 && counts.creates == 1,
         "The verified workspace sends exactly one edit, one original and one note, with no cross-account delivery")
       check(relaunch.pending.isEmpty && relaunch.records.contains { $0.id == before.id && $0.text == "Synthetic owner edit" && $0.version == 2 }
         && relaunch.records.contains { $0.id == audioID.uuidString.lowercased() && $0.kind == "audio" },
         "Renewal converges to the corrected text and the original audio card")
-      await relaunch.logout(revoke: false)
+      await fresh.logout(revoke: false)
       let signedOut = open(origin)
       await signedOut.configure()
       check(!signedOut.needsSessionRenewal && signedOut.session == nil, "Voluntary sign-out does not warn of expiry")
