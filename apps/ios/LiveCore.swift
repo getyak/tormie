@@ -433,6 +433,10 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   // A confirmed item validation failure needs an explicit retry. Global
   // connectivity and storage errors never set this durable per-item flag.
   var syncBlocked: Bool? = nil
+  // A deliberate hold also sets syncBlocked so older clients cannot
+  // automatically deliver a draft after an app downgrade.
+  var heldVoiceDraft: Bool? = nil
+  var isHeldVoiceDraft: Bool { heldVoiceDraft == true }
   // Keep a confirmed payload limit separate from device file availability.
   // Never persist a server error body or change the frozen original.
   var exceededServiceLimit: Bool? = nil
@@ -478,7 +482,7 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
     }
   }
   var requestsCaptureFeedback: Bool {
-    askFeedback == true && !savesWithoutProcessing && revisionMedia.isEmpty
+    !isHeldVoiceDraft && askFeedback == true && !savesWithoutProcessing && revisionMedia.isEmpty
   }
   var captureContext: RecordCaptureContext? = nil
   // Old queue entries have no route and keep using the original Records API.

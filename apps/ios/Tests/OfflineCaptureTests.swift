@@ -1648,8 +1648,87 @@ extension WorkspaceDisk {
       "N-07 relaunch reuses the exact key and bytes after the original was stored but the receipt was lost")
     timeoutRecovery.pause()
 
-    // Two taps on separate recordings are independent even with the same
-    // filename, time and bytes. Only a retry of the same save may coalesce.
+    @MainActor func checkReturnToDraft(duringUpload: Bool) async throws {
+      let id = UUID(), nextID = UUID()
+      let name = duringUpload ? "synthetic-caption-in-flight" : "synthetic-caption-before-sync"
+      let cache = WorkspaceCache(root: root.appendingPathComponent(name))
+      let files = ChatMediaStore(root: root.appendingPathComponent(name + "-files"))
+      let phone = makeStore(name, disk: WorkspaceDisk(cache: cache), files: files)
+      let config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
+        capabilities: .init(ai: true, voice: true, sync: true), voice: .init(provider: "doubao", recordTranscript: true))
+      phone.config = config
+      phone.syncing = true
+      let url = root.appendingPathComponent(name + ".m4a")
+      let original = Data(repeating: 41, count: 17_000)
+      try original.write(to: url)
+      check(await phone.queueMediaCapture(url, owner: owner, mime: "audio/mp4", id: id,
+        createdAt: "2026-12-26T11:22:00Z", timezone: "UTC", transcribe: true, duration: 445),
+        "D-01 commit the recording with its original transcription preference")
+      let next = root.appendingPathComponent("synthetic-caption-next-" + name + ".m4a")
+      try Data(repeating: 42, count: 512).write(to: next)
+      check(await phone.queueMediaCapture(next, owner: owner, mime: "audio/mp4", id: nextID,
+        createdAt: "2026-12-26T11:24:00Z", timezone: "UTC", transcribe: false), "D-02 queue another original")
+      guard let item = phone.pending.first, let media = item.localMedia else { throw WorkspaceError.invalidResponse }
+      let record = item.recordID, key = media.id.uuidString.lowercased()
+      let baseline = try await control("voice-draft-requests")["speech"] as! [String]
+      let epoch = phone.writingSessionID
+      await Task.yield()
+      let upload: Task<Void, Never>?
+      if duringUpload {
+        phone.syncing = false
+        upload = Task { await phone.flush() }
+        check(try await eventually {
+          let sent = try await control("voice-draft-requests")["uploads"] as! [String]
+          return sent.contains(key)
+        }, "D-02 hold the file receipt after the server has the bytes")
+      } else { upload = nil }
+      check(!(await phone.setVoiceHold(true, capture: item, sessionID: UUID())), "D-01 stale account actions cannot change delivery")
+      check(await phone.setVoiceHold(true, capture: item, sessionID: epoch), "D-01 return to draft before note creation")
+      if let upload {
+        _ = try await control("release-voice-draft")
+        await upload.value
+      } else {
+        phone.syncing = false
+        await phone.flush()
+      }
+      check(try await eventually { !phone.syncing && phone.pending.count == 1 }, "D-02 the next recording can sync")
+      guard let draft = phone.pending.first, draft.id == id else { throw WorkspaceError.invalidResponse }
+      check(draft.isHeldVoiceDraft && !phone.canRetryCapture(draft) && phone.savedPendingCount == 0 &&
+        !phone.hasSyncNoteIssue && phone.syncNoteItems.isEmpty, "D-01 a draft does not show as a sync failure or retry")
+      let words = "Synthetic recording\n晚风"
+      check(await phone.edit(record: draft.localRecord, text: words), "D-01 keep writing in the draft")
+      await phone.retryCapture(id)
+      phone.pause()
+      let resumed = makeStore(name, disk: WorkspaceDisk(cache: cache), files: files)
+      resumed.state = try cache.load(identity: owner)
+      resumed.config = config
+      await resumed.flush()
+      let requests = try await control("voice-draft-requests")
+      let creates = requests["created"] as! [String]
+      let count = (requests["uploads"] as! [String]).filter { $0 == key }.count
+      check(!creates.contains(record) && creates.contains(nextID.uuidString.lowercased()) &&
+        requests["speech"] as? [String] == baseline && count == (duringUpload ? 1 : 0),
+        "D-02 late file success, retry, and reopen cannot create the note or start speech")
+      guard let saved = resumed.localFeedCaptures.first else { throw WorkspaceError.invalidResponse }
+      check(saved.isHeldVoiceDraft && saved.localRecord.text == words && saved.localMedia?.transcribeOnSend == true,
+        "D-01 relaunch keeps the draft, caption and earlier choice")
+      check(try await files.bytes(media, owner: owner) == original, "D-01 a draft retains all playable bytes")
+      check(await resumed.setVoiceHold(false, capture: saved, sessionID: resumed.writingSessionID),
+        "D-01 explicitly resume one recording")
+      check(try await eventually { resumed.pending.isEmpty && !resumed.syncing }, "D-01 resume to completion")
+      let after = try await control("voice-draft-requests")
+      let delivered = resumed.records.first { $0.id == record }
+      check((after["created"] as! [String]).filter { $0 == record }.count == 1 &&
+        (after["speech"] as! [String]).count == baseline.count + 1 &&
+        delivered?.text == words && delivered?.editableTranscript == "Synthetic spoken words" &&
+        delivered?.assets?.first?.sha256 == media.sha256, "D-02 restore exactly one original, caption and transcription")
+      check(!(await resumed.setVoiceHold(true, capture: item, sessionID: resumed.writingSessionID)),
+        "D-02 a stale action cannot withdraw an acknowledged note")
+      resumed.pause()
+    }
+    try await checkReturnToDraft(duringUpload: false)
+    try await checkReturnToDraft(duringUpload: true)
+
     @MainActor func checkCaptionBeforeSpeech(_ wantsSpeech: Bool, writingDuringSync: Bool = false) async throws {
       let id = UUID()
       let name = "synthetic-caption-" + id.uuidString

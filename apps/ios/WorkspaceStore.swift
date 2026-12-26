@@ -646,7 +646,7 @@ private struct SavedVoiceTextKey: Hashable {
     return lastCaptureFailure[id]
   }
   func canRetryCapture(_ capture: QueuedCapture, at now: Date = Date()) -> Bool {
-    guard capture.conflictedTextRevision == nil, !capture.waitingForLocalRecording, !committingCaptures.contains(capture.id),
+    guard !capture.isHeldVoiceDraft, capture.conflictedTextRevision == nil, !capture.waitingForLocalRecording, !committingCaptures.contains(capture.id),
       captureDeliveryStages[capture.id] == nil,
       capture.notBefore.map({ $0 <= now }) ?? true else { return false }
     let lane = DeliveryLane.capture(capture)
@@ -1560,9 +1560,11 @@ private struct SavedVoiceTextKey: Hashable {
       recordReplyRefreshIDs.subtract(ids)
     } catch { /* Keep the IDs for the next foreground sync; retain cached replies. */ }
   }
+  var syncingNoteCount: Int {
+    pending.filter { !$0.isHeldVoiceDraft && !committingCaptures.contains($0.id) }.count
+  }
   var savedPendingCount: Int {
-    pending.filter { !committingCaptures.contains($0.id) }.count
-      + pendingMessages.filter { !committingMessages.contains($0.id) }.count
+    syncingNoteCount + pendingMessages.filter { !committingMessages.contains($0.id) }.count
   }
   func recoveryContents(_ id: UUID, epoch: UUID) -> IsolatedCapture.Contents? {
     guard let owner = identity, WorkspaceSessionAccess(store: self, epoch: epoch).isCurrent else { return nil }
@@ -1577,7 +1579,7 @@ private struct SavedVoiceTextKey: Hashable {
   var hasSyncNoteIssue: Bool {
     if !isolatedCaptures.isEmpty { return true }
     let local = searchPendingCaptures
-    return local.contains { $0.syncBlocked == true || $0.conflictedTextRevision != nil }
+    return local.contains { !$0.isHeldVoiceDraft && ($0.syncBlocked == true || $0.conflictedTextRevision != nil) }
       || syncVoiceItems(excluding: Set(local.map(\.recordID))).contains { $0.group == .attention }
   }
   var hasSyncNoteActivity: Bool {
@@ -1588,7 +1590,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard identity != nil else { return [] }
     var seen = Set<String>()
     let items = searchPendingCaptures.compactMap { item -> SyncNoteItem? in
-      guard seen.insert(item.recordID).inserted else { return nil }
+      guard seen.insert(item.recordID).inserted, !item.isHeldVoiceDraft else { return nil }
       return SyncNoteItem(capture: item, delivery: deliveryStatus(item.id))
     }
     return items + syncVoiceItems(excluding: seen)
@@ -2826,6 +2828,49 @@ private struct SavedVoiceTextKey: Hashable {
       return false
     }
   }
+  // Only before the durable asset receipt. Once the next stage has started,
+  // a missing note receipt cannot prove that creation or speech was cancelled.
+  func canChangeVoiceHold(_ capture: QueuedCapture) -> Bool {
+    guard capture.hasPendingVoicePlayer, let media = capture.localMedia, media.owner == identity,
+      capture.asset == nil, media.asset == nil, capture.frozenBody == nil, media.recordBody == nil,
+      media.transcript == nil, capture.transcriptProvider == nil, capture.notBefore == nil,
+      !committingCaptures.contains(capture.id), capture.conflictedTextRevision == nil else { return false }
+    if capture.isHeldVoiceDraft { return captureDeliveryStages[capture.id] == nil }
+    return capture.syncBlocked != true
+  }
+  @discardableResult func setVoiceHold(_ held: Bool, capture: QueuedCapture, sessionID: UUID) async -> Bool {
+    guard sessionID == generation, let owner = identity, hasCurrentConversationOwner(owner),
+      let index = pending.firstIndex(where: { $0.id == capture.id }),
+      pending[index].localMedia?.id == capture.localMedia?.id else { return false }
+    let previous = pending[index]
+    guard previous.isHeldVoiceDraft != held else { return true }
+    guard canChangeVoiceHold(previous) else { return false }
+    let id = previous.id
+    previousLocalEdits[id] = previous
+    committingCaptures.insert(id)
+    defer {
+      if generation == sessionID {
+        committingCaptures.remove(id)
+        previousLocalEdits[id] = nil
+        Task { [weak self] in
+          guard let self, self.generation == sessionID else { return }
+          await self.flush()
+        }
+      }
+    }
+    state?.pending.items[index].heldVoiceDraft = held ? true : nil
+    state?.pending.items[index].syncBlocked = held ? true : nil
+    do { try await persist() } catch {
+      if generation == sessionID, let position = pending.firstIndex(where: { $0.id == id }) {
+        state?.pending.items[position] = previous
+      }
+      return false
+    }
+    guard generation == sessionID, hasCurrentConversationOwner(owner) else { return false }
+    deliveryFailures[id] = nil
+    lastCaptureFailure[id] = nil
+    return true
+  }
   func retryCapture(_ id: UUID) async {
     guard !syncPaused, let owner = state?.identity, hasCurrentConversationOwner(owner),
       let index = state?.pending.items.firstIndex(where: { $0.id == id }),
@@ -3650,7 +3695,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
 
   private func nextCapture(_ lane: DeliveryLane) -> QueuedCapture? {
-    pending.first { $0.syncBlocked != true && $0.id != deliveryPass?.deferredUpload && DeliveryLane.capture($0) == lane
+    pending.first { !$0.isHeldVoiceDraft && $0.syncBlocked != true && $0.id != deliveryPass?.deferredUpload && DeliveryLane.capture($0) == lane
       && deliveryPass?.activeCaptures.contains($0.id) != true }
   }
 
@@ -3688,8 +3733,13 @@ private struct SavedVoiceTextKey: Hashable {
             }
             if media.kind == "image" { try await chatFiles.retainRecordPhoto(media, owner: owner) }
             guard stamp == generation else { return }
+            if media.kind == "audio", pending.contains(where: { $0.id == id && $0.isHeldVoiceDraft }) { continue }
             let asset = try await client.upload(data: bytes, filename: media.filename, contentType: media.mime, sha256: media.sha256, id: media.id)
             guard stamp == generation else { return }
+            // A file transport can finish after a person returns this row
+            // to Draft. Do not advance to speech or note creation. A manual
+            // resume can reconcile the same stable upload identity.
+            if media.kind == "audio", pending.contains(where: { $0.id == id && $0.isHeldVoiceDraft }) { continue }
             media.asset = asset; capture.asset = asset; capture.localMedia = media
           } else if media.kind == "image" {
             // An older checkpoint may have uploaded before local retention
@@ -3877,6 +3927,7 @@ private struct SavedVoiceTextKey: Hashable {
         }
       } catch {
         guard stamp == generation, !Task.isCancelled else { return }
+        if pending.contains(where: { $0.id == id && $0.isHeldVoiceDraft }) { continue }
         // A transfer timeout need not mean the whole media endpoint is
         // unavailable. A 503, rate limit, or authority failure never yields.
         let missingOriginal = pending.first(where: { $0.id == id })?.originalUnavailable == true
@@ -3970,6 +4021,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private func checkpointUploadedCapture(_ capture: QueuedCapture) async throws {
     guard let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
+    guard state?.pending.items[index].isHeldVoiceDraft == false else { throw CancellationError() }
     var checkpoint = capture
     checkpoint.textRevisions = state?.pending.items[index].textRevisions
     checkpoint.conflictedTextRevision = state?.pending.items[index].conflictedTextRevision
@@ -5803,7 +5855,7 @@ private struct SavedVoiceTextKey: Hashable {
         await releaseUnreferencedCopies(dropped, owner: owner)
         guard generation == stamp, state?.identity == owner else { return false }
       }
-      notice = "Changes saved on this device. Waiting to sync."
+      notice = original.isHeldVoiceDraft ? "Draft saved here" : "Changes saved on this device. Waiting to sync."
       return true
     } catch {
       if generation == stamp, state?.identity == owner,

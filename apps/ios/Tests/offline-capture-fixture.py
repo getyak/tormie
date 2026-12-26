@@ -14,6 +14,8 @@ message_ack_release = threading.Event()
 network_transition_release = threading.Event()
 fast_note_connected = threading.Event()
 long_upload_release = threading.Event()
+voice_draft_release = threading.Event()
+speech_requests = []
 next_note_release = threading.Event()
 second_reconnect = threading.Event()
 offline_edit_release = threading.Event()
@@ -170,6 +172,13 @@ class Handler(BaseHTTPRequestHandler):
         if route == '/qa/reconnect-text':
             fast_note_connected.set()
             return self.reply(200, {})
+        if route == '/qa/release-voice-draft':
+            voice_draft_release.set()
+            return self.reply(200, {})
+        if route == '/qa/voice-draft-requests':
+            with lock:
+                return self.reply(200, {'speech': list(speech_requests), 'uploads': list(upload_keys),
+                                        'created': [item['id'] for item in capture_routes]})
         if route == '/qa/release-long-upload':
             long_upload_release.set()
             return self.reply(200, {})
@@ -373,6 +382,8 @@ class Handler(BaseHTTPRequestHandler):
             name = self.headers.get('X-Filename', '')
             if name == 'synthetic-over-limit.m4a':
                 return self.reply(413, {'error': {'code': 'too_large', 'message': 'Synthetic payload limit.'}})
+            if name == 'synthetic-caption-in-flight.m4a':
+                voice_draft_release.wait(30)
             if name == 'synthetic-interleaved-long.m4a':
                 long_upload_release.wait(30)
             if name.startswith(('synthetic-timeout-', 'synthetic-reappeared-', 'synthetic-interleaved-', 'synthetic-twin-', 'synthetic-caption-')):
@@ -392,6 +403,7 @@ class Handler(BaseHTTPRequestHandler):
         value = json.loads(raw)
         if route == '/api/v1/voice/transcribe':
             with lock:
+                speech_requests.append(value.get('asset_id'))
                 asset = next((a for a in interrupted_uploads.values()
                               if a['id'] == value.get('asset_id') and a['filename'].startswith('synthetic-caption-')), None)
             if not asset:

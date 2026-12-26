@@ -1973,6 +1973,7 @@ struct LiveRecords: View {
 
 private extension WorkspaceStore {
   func pendingStatus(_ capture: QueuedCapture, _ language: InterfaceLanguage) -> String {
+    if capture.isHeldVoiceDraft { return language.text(.iosOutboxHeld) }
     if capture.blockedBySize { return language.text(.iosOutboxSizeLimit) }
     if capture.waitingForLocalRecording { return language.text(.iosOutboxWaitingForFile) }
     return switch captureWaitReason(capture) {
@@ -2155,6 +2156,30 @@ private struct PendingRecordSection: View {
     }
   }
 }
+struct VoiceDraftAction: View {
+  let store: WorkspaceStore
+  let capture: QueuedCapture
+  @Environment(\.interfaceLanguage) private var language
+  var body: some View {
+    let epoch = store.writingSessionID
+    let hold = !capture.isHeldVoiceDraft
+    Button {
+      Task { @MainActor in
+        let saved = await store.setVoiceHold(hold, capture: capture, sessionID: epoch)
+        if !saved, store.writingSessionID == epoch {
+          store.error = hold ? "Couldn’t pause sync. Check the recording’s latest status." :
+            "Sync couldn’t resume. Your draft is still here."
+        }
+      }
+    } label: {
+      Label(language.text(hold ? .iosOutboxKeepDraft : .iosOutboxResumeDraft),
+        systemImage: hold ? "pause.circle" : "arrow.up.circle")
+    }
+    .accessibilityIdentifier(hold ? "pending-keep-draft" : "pending-resume-sync")
+    .disabled(!store.canChangeVoiceHold(capture))
+  }
+}
+
 struct PendingMediaStatus: View {
   let store: WorkspaceStore
   let capture: QueuedCapture
@@ -2168,6 +2193,7 @@ struct PendingMediaStatus: View {
   @State private var unavailable = false
 
   private var symbol: String {
+    if capture.isHeldVoiceDraft { return "pause.circle" }
     if capture.syncBlocked == true { return "exclamationmark.circle" }
     switch store.captureWaitReason(capture) {
     case .connection: return "wifi.slash"
@@ -2203,7 +2229,12 @@ struct PendingMediaStatus: View {
         .accessibilityLabel(status + ", " + language.text(.iosSyncDetails))
         .accessibilityValue(language.text(expanded ? .iosExpanded : .iosCollapsed))
         .accessibilityIdentifier("capture-delivery-status")
-        if store.canRetryCapture(capture) {
+        if capture.isHeldVoiceDraft {
+          VoiceDraftAction(store: store, capture: capture)
+            .labelStyle(.titleOnly).buttonStyle(.plain).font(.footnote.weight(.medium))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minWidth: 44, minHeight: 44).foregroundStyle(liveGreen)
+        } else if store.canRetryCapture(capture) {
           Button { Task { await store.retryCapture(capture.id) } } label: {
             Text(language.text(.iosCardRetry)).font(.footnote.weight(.medium))
               .fixedSize().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
@@ -2219,7 +2250,7 @@ struct PendingMediaStatus: View {
             .accessibilityIdentifier("pending-add-caption")
         }
       }
-      if capture.syncBlocked == true, !capture.blockedBySize, !capture.waitingForLocalRecording,
+      if capture.syncBlocked == true, !capture.isHeldVoiceDraft, !capture.blockedBySize, !capture.waitingForLocalRecording,
         let failure = store.deliveryFailures[capture.id] {
         Text(language.workspaceMessageText(failure)).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
       }
@@ -2232,7 +2263,9 @@ struct PendingMediaStatus: View {
 
   private var details: some View {
     VStack(alignment: .leading, spacing: 6) {
-      if capture.blockedBySize {
+      if capture.isHeldVoiceDraft {
+        Text(language.text(.iosOutboxHeldDetail))
+      } else if capture.blockedBySize {
         Text(language.text(.iosOutboxSizeLimitDetail))
       } else if store.captureWaitReason(capture) == .unverifiedConnection {
         Text(language.text(.iosOutboxSecureDetail))
@@ -2242,9 +2275,18 @@ struct PendingMediaStatus: View {
           with: attempt.formatted(date: .omitted, time: .standard))).monospacedDigit()
       }
       if let media = capture.localMedia, media.kind == "audio", media.owner == store.identity {
-        if media.transcript == nil {
+        if media.transcript == nil, !capture.isHeldVoiceDraft {
           Text(language.text(media.transcribeOnSend == true ? .iosOutboxTranscribe : .iosOutboxOriginal))
             .accessibilityIdentifier("pending-transcription-intent")
+        }
+        if store.canChangeVoiceHold(capture) || capture.isHeldVoiceDraft {
+          if store.lastCaptureAttempt[capture.id] != nil {
+            Text(language.text(.iosOutboxFileInFlight))
+          }
+          if !capture.isHeldVoiceDraft {
+            VoiceDraftAction(store: store, capture: capture)
+              .buttonStyle(.borderless).foregroundStyle(liveGreen).frame(minHeight: 44)
+          }
         }
         if let original {
           ShareLink(item: original) {
@@ -3303,6 +3345,9 @@ extension InterfaceLanguage {
   case "Cannot reach the service. Saved items remain on this device. Try again when connected.": return text(.iosStoreOffline)
   case "Could not verify a secure connection to this service.": return text(.iosOutboxSecureDetail)
   case "Changes saved on this device. Waiting to sync.": return text(.iosStoreSavedWaiting)
+  case "Draft saved here": return text(.iosRecordingDraftSaved)
+  case "Couldn’t pause sync. Check the recording’s latest status.": return text(.iosOutboxHoldFailed)
+  case "Sync couldn’t resume. Your draft is still here.": return text(.iosOutboxResumeFailed)
   case "Check your email to confirm your account, then sign in.": return text(.iosStoreConfirmEmail)
   case "Choose Tormie in Main to send this note update.": return text(.iosStoreChooseTormieMain)
   case "Connect to a service that supports this shared conversation. Your draft stays here.": return text(.iosStoreSharedNeedsService)

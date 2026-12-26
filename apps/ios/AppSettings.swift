@@ -534,7 +534,7 @@ struct DevicesSyncSettings: View {
       if let revealNote {
         if !items.isEmpty {
           SyncNoteSections(items: items, reveal: revealNote)
-        } else if hadNotes, store.syncIssue == nil, store.pending.isEmpty, !store.hasSyncNoteActivity {
+        } else if hadNotes, store.syncIssue == nil, store.syncingNoteCount == 0, !store.hasSyncNoteActivity {
           Section {
             Label(language.text(.iosSyncFinished), systemImage: "checkmark.circle")
               .foregroundStyle(liveGreen).accessibilityIdentifier("sync-notes-finished")
@@ -547,8 +547,8 @@ struct DevicesSyncSettings: View {
         }.accessibilityIdentifier("settings-device-sessions")
       } footer: { Text(language.text(.iosSigningOutAnotherDevice)) }
       Section {
-        if revealNote == nil && !store.pending.isEmpty {
-          LabeledContent(language.text(.iosNotesWaiting), value: store.pending.count.formatted())
+        if revealNote == nil && store.syncingNoteCount > 0 {
+          LabeledContent(language.text(.iosNotesWaiting), value: store.syncingNoteCount.formatted())
         }
         if !store.pendingMessages.isEmpty {
           LabeledContent(language.text(.iosMessagesWaiting), value: store.pendingMessages.count.formatted())

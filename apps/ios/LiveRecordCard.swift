@@ -451,6 +451,9 @@ struct LiveRecordRow: View {
                 if let original = localActions.original { Button(language.text(.iosCardOriginal), systemImage: "doc.text", action: original) }
                 if let share = localActions.share { Button(language.text(.iosCardSharePlain), systemImage: "square.and.arrow.up", action: share) }
                 if let retry = localActions.retry { Button(language.text(.iosCardRetrySync), systemImage: "arrow.clockwise", action: retry) }
+                if let pendingRecording, let audioStore, audioStore.canChangeVoiceHold(pendingRecording) {
+                  VoiceDraftAction(store: audioStore, capture: pendingRecording)
+                }
               } label: { moreLabel }
               .buttonStyle(.borderless).tint(liveInk).padding(.trailing, -10)
               .accessibilityLabel(language.text(.iosCardMore)).accessibilityIdentifier("record-more-" + record.id)

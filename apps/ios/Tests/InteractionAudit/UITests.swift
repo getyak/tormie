@@ -1634,6 +1634,44 @@ import XCTest
     snapshot("caption-after-recognition-saved")
   }
 
+  func testVoiceDraftWaitsForExplicitResumeAcrossRelaunch() async throws {
+    let (id, baseline) = try await saveFreshOfflineVoice()
+    defer {
+      control("shared-voice-gate", ["hold": false])
+      control("capture-gate", ["offline": false])
+    }
+    let local = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let disclosure = local.buttons["capture-delivery-status"].firstMatch
+    let keep = local.buttons["pending-keep-draft"].firstMatch
+    let resume = local.buttons["pending-resume-sync"].firstMatch
+    tapAndWait(disclosure, for: keep)
+    XCTAssertTrue(keep.isEnabled)
+    snapshot("voice-return-to-draft")
+    keep.tap()
+    XCTAssertTrue(resume.waitForExistence(timeout: 6))
+    XCTAssertTrue(disclosure.label.contains("Draft"))
+    XCTAssertFalse(local.buttons["pending-capture-retry"].exists)
+    snapshot("voice-held-here")
+    app.terminate()
+    control("shared-voice-gate", ["hold": false])
+    control("capture-gate", ["offline": false])
+    launch(requireFirstFixture: false, offlineRecorder: true)
+    XCTAssertTrue(resume.waitForExistence(timeout: 12))
+    XCTAssertTrue(resume.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+    assertOfflineVoicePlayback(in: local)
+    let still = try await sharedVoiceStatus()
+    XCTAssertEqual(still["provider"] as? Int, baseline)
+    XCTAssertTrue(local.exists)
+    snapshot("voice-draft-online")
+    resume.tap()
+    let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(saved.staticTexts["SYNTHETIC shared recognized words."].firstMatch.waitForExistence(timeout: 35))
+    XCTAssertFalse(local.exists)
+    let final = try await sharedVoiceStatus()
+    XCTAssertEqual(final["provider"] as? Int, baseline + 1)
+    try await assertSyncedVoiceBytes(recordID: id, fixtureName: "SYNTHETIC-offline-original-445.m4a", expectTranscription: true)
+  }
+
   func testPendingRecordingKeepsTwoOfflineCaptionsThroughTranscription() async throws {
     let (id, baseline) = try await saveFreshOfflineVoice()
     defer {
