@@ -97,6 +97,15 @@ import Foundation
         == .ready(duration: 2, text: "静静的一句话"), "On-device words can admit short audio without live text")
       check(await FinishedVoiceRecording.inspect(shortSound) { _ in " \n… " } == .noWords,
         "A successful recognition with no words does not admit a short recording")
+      let disagreement = await FinishedVoiceRecording.inspect(shortSound) { _ in "…" }
+      check(disagreement.preservingCaptions(final: "明早买票", preview: "") == .needsReview,
+        "K-01 a final from the live stream protects a short take from another recognizer's empty result")
+      check(disagreement.preservingCaptions(final: nil, preview: "Buy tickets") == .needsReview,
+        "K-01 a partial chat caption protects the original without admitting it for upload")
+      check(disagreement.preservingCaptions(final: nil, preview: " \n ") == .noWords,
+        "K-03 a blank preview alone does not keep a confirmed empty recording")
+      check(FinishedVoiceRecording.ready(duration: 5, text: nil).preservingCaptions(final: "Words", preview: nil)
+        == .ready(duration: 5, text: nil), "K-04 a protected recording keeps its ordinary admission")
       var phrase = LiveCaptionWindow.Dictation()
       _ = phrase.update("明天上午", final: false)
       _ = phrase.update("明天上午去公园散步", final: false)

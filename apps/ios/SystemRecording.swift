@@ -391,22 +391,24 @@ struct SystemRecordingResult: Identifiable {
       // The protected recording manifest already exists from before capture.
       if !forReview { try storage.ready(draft) }
       let original = storage.audioURL(draft)
-      let admission = await FinishedVoiceRecording.inspect(original)
-      let received = await stream?.finishTranscript()
+      let inspection = await FinishedVoiceRecording.inspect(original)
+      if let received = await stream?.finishTranscript(), !received.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        request.terminalCaption = received
+      }
       if deferWhileLocked(request) { return }
-      let final = ownerStore?.canUseLiveCaptions == true &&
-        received?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? received : nil
+      let admission = inspection.preservingCaptions(final: request.terminalCaption, preview: preview)
+      let final = (ownerStore ?? captionStore)?.canUseLiveCaptions == true ? request.terminalCaption : nil
       guard state.id == id, try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.inactive }
       if forReview {
         let duration: TimeInterval
         var ready = draft
         if case let .ready(measured, words) = admission {
           duration = measured
-          ready.prepareReview(duration: measured, terminal: final, continuous: stream != nil,
+          ready.prepareReview(duration: measured, terminal: final, continuous: final != nil,
             localText: usedCloud ? nil : words, provisional: preview)
         } else {
           duration = clock.accumulated
-          ready.prepareReview(duration: duration, terminal: nil, continuous: false,
+          ready.prepareReview(duration: duration, terminal: final, continuous: final != nil,
             localText: nil, provisional: preview)
         }
         let checkpoint = try storage.checkpointForReview(ready)
@@ -424,6 +426,12 @@ struct SystemRecordingResult: Identifiable {
       guard case let .ready(duration, localText) = admission else {
         let empty = admission == .noWords
         if empty { try storage.discard(draft) }
+        else if final != nil || !preview.isEmpty {
+          var saved = draft
+          saved.prepareReview(duration: clock.accumulated, terminal: final, continuous: final != nil,
+            localText: nil, provisional: preview)
+          _ = try storage.checkpointForReview(saved)
+        }
         if state.completeFinish(id: id, account: expected.account) {
           activeDraft = nil; context = nil; delivery = nil
           notice = empty ? language.text(.iosRecSkipped) : language.text(.iosRecCheckFailed)

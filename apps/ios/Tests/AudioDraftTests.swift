@@ -66,6 +66,7 @@ import Foundation
     try drafts.keepStreamFinal(identity: owner, id: newDraft.id, text: "Complete words")
     try drafts.keepTranscript(identity: owner, id: newDraft.id, text: "Late preview")
     let final = try reopened.load(identity: owner, id: newDraft.id)
+    check(!final.canSkipEmptyRecording, "An empty later check cannot hide a completed live caption")
     check(final.reviewedTranscript == "Complete words" && final.streamFinal == true && final.transcript == nil &&
       !final.allowsAutomaticTranscription(freshRecordingID: final.id), "A terminal caption survives restart without a second recognition job")
     try drafts.keepReviewedTranscript(identity: owner, id: newDraft.id, text: "**Corrected**")
@@ -77,6 +78,7 @@ import Foundation
     try drafts.keepStreamFinal(identity: owner, id: newDraft.id, text: "Late result")
     try drafts.keepTranscript(identity: owner, id: newDraft.id, text: "Late preview")
     let cleared = try reopened.load(identity: owner, id: newDraft.id)
+    check(!cleared.canSkipEmptyRecording, "Deliberately clearing words never clears the original")
     check(cleared.reviewedTranscript == nil && cleared.transcript == nil &&
       !cleared.allowsAutomaticTranscription(freshRecordingID: newDraft.id),
       "Clearing text preserves the original without scheduling replacement words")

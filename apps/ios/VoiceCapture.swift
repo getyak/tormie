@@ -13,6 +13,7 @@ import Observation
   var error: String?
   var startedAt: Date?
   var liveTranscript = ""
+  private var lastCaptionedID: UUID?
   let devicePreview = DeviceCaptionPreview()
   var dictationLanguage: String?
   private(set) var devicePreviewEnabled = DeviceCaptionPreview.enabled
@@ -185,8 +186,10 @@ import Observation
       captionAttempt = nil; captionSession = nil; captionTask = nil
     }
     stop()
-    guard let words = await session?.finishTranscript(), liveCaptionsAvailable,
+    guard let words = await session?.finishTranscript(),
       !Task.isCancelled, identity == owner, selectedID == id, !recording else { return nil }
+    if !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lastCaptionedID = id }
+    guard liveCaptionsAvailable else { return nil }
     do {
       try storage.keepStreamFinal(identity: owner, id: id, text: words)
       reload()
@@ -218,13 +221,17 @@ import Observation
     guard let index = drafts.firstIndex(where: { $0.id == draft.id }) else { throw AudioDraftError.missingAudio }
     drafts[index] = try storage.keepReviewedTranscript(identity: draft.identity, id: draft.id, text: text)
   }
-  func skipEmptyRecording(_ draft: AudioDraft) {
-    guard identity == draft.identity else { return }
+  func skipEmptyRecording(_ draft: AudioDraft) -> Bool {
+    guard identity == draft.identity, !recording, selectedID == draft.id, lastCaptionedID != draft.id else { return false }
     do {
+      let current = try storage.load(identity: draft.identity, id: draft.id)
+      guard current.canSkipEmptyRecording else { return false }
       try storage.cancel(identity: draft.identity, id: draft.id)
       reload()
+      return true
     } catch {
       self.error = language.text(.iosRecEmptyClearFailed)
+      return false
     }
   }
   func setDevicePreview(_ enabled: Bool) {

@@ -14,6 +14,15 @@ enum FinishedVoiceRecording: Equatable {
   static let transcriptProvider = "apple-on-device"
   static let discardedNotice = "No speech captured. Recording skipped."
   static let reviewNotice = "Speech couldn’t be checked. The original is saved on this device."
+  // One recognizer cannot erase evidence of speech from another. Conflicting
+  // results protect the original without admitting it to a delivery queue.
+  func preservingCaptions(final: String?, preview: String?) -> Self {
+    guard self == .noWords else { return self }
+    for value in [final, preview] {
+      if value?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false { return .needsReview }
+    }
+    return self
+  }
   @MainActor private static var preparingModel = false
 
   @MainActor static func prepareOnDeviceModel(language: String? = nil) {

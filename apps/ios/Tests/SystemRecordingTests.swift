@@ -40,8 +40,9 @@ import Foundation
     precondition(!state.claimFinish(id: id, account: a))
     let lockedContext = SystemCaptureContext(account: a, generation: UUID(), expiresAt: .distantFuture)
     let sameUserAgain = SystemCaptureContext(account: a, generation: UUID(), expiresAt: .distantFuture)
-    let lockedFinish = SystemRecordingFinish(id: id, context: lockedContext, forReview: true,
+    var lockedFinish = SystemRecordingFinish(id: id, context: lockedContext, forReview: true,
       preview: "Synthetic fragment", usedCloud: true, deviceOnly: false, requested: false, accountAllows: true)
+    lockedFinish.terminalCaption = "Synthetic final words"
     precondition(state.waitForUnlock(lockedFinish))
     precondition(!state.waitForUnlock(lockedFinish))
     precondition(!state.completeFinish(id: id, account: a))
@@ -49,6 +50,7 @@ import Foundation
     precondition(state.takeAfterUnlock(current: sameUserAgain) == nil)
     precondition(state.takeAfterUnlock(current: .init(account: b, generation: lockedContext.generation, expiresAt: .distantFuture)) == nil)
     let resumedFinish = state.takeAfterUnlock(current: lockedContext)
+    precondition(resumedFinish?.terminalCaption == "Synthetic final words" && resumedFinish?.sealed == nil)
     precondition(resumedFinish?.id == id && resumedFinish?.forReview == true && resumedFinish?.allowsFileTranscription == false)
     for _ in 0..<10 { precondition(state.takeAfterUnlock(current: lockedContext) == nil) }
     // A second lock between inspection and handoff must not outlive sign-out.

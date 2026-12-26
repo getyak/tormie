@@ -13,6 +13,12 @@ struct AudioDraft: Codable, Identifiable, Sendable {
   var streamFinal: Bool? = nil
   var manuallyEdited: Bool? = nil
 
+  var canSkipEmptyRecording: Bool {
+    phase == "ready" && pendingCapture == nil && linkedRecordID == nil && manuallyEdited != true &&
+      streamFinal != true && reviewedTranscript == nil &&
+      transcript?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+  }
+
   func allowsAutomaticTranscription(freshRecordingID: UUID?) -> Bool {
     id == freshRecordingID && phase == "ready" && pendingCapture == nil && reviewedTranscript == nil && manuallyEdited != true
   }

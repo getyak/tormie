@@ -30,6 +30,9 @@ struct SystemRecordingFinish {
   let preview: String
   let usedCloud: Bool
   let allowsFileTranscription: Bool
+  // A finished continuous stream may arrive just as the device locks.
+  // Preserve it only in this account's in-memory finish request.
+  var terminalCaption: String?
   var sealed: SystemVoiceCapture?
   var handedOff = false
 

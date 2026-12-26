@@ -65,6 +65,7 @@ import Observation
     finishing = true
     startTask?.cancel(); resetGesture()
     let transcribe = store.shouldTranscribeNewVoice
+    let preview = capture.visiblePreview
     finishTask = Task {
       let final = await capture.finish()
       guard handoff === token, !Task.isCancelled else { return }
@@ -74,14 +75,15 @@ import Observation
       let admission = await FinishedVoiceRecording.inspect(original, language: capture.dictationLanguage)
       guard handoff === token, !Task.isCancelled, store.identity == draft.identity else { return }
       let result: ChatVoiceFinishResult
-      switch admission {
+      let evidence = final ?? capture.selected?.reviewedTranscript
+      let retainedPreview = capture.selected?.transcript ?? preview
+      switch admission.preservingCaptions(final: evidence, preview: retainedPreview) {
       case let .ready(duration, text):
         let transcript = ChatTranscript.heldVoice(final: final, local: text, transcribe: transcribe)
         result = await store.finishChatVoice(token, original: original, draft: draft,
           duration: duration, transcribe: transcribe && transcript == nil, transcript: transcript)
       case .noWords:
-        capture.skipEmptyRecording(draft)
-        notice = language.text(.iosRecSkipped)
+        notice = capture.skipEmptyRecording(draft) ? language.text(.iosRecSkipped) : retainedNotice
         handoff = nil; active = false; finishing = false
         return
       case .needsReview:
