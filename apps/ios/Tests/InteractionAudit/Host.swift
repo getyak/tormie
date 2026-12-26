@@ -276,6 +276,20 @@ private struct QAOrderedShare: View {
             let account = try SystemCaptureAccount(origin: "https://share.example.invalid", userID: UUID())
             _ = try SystemCaptureJournal.live().activate(account)
             owner = account
+            for type in ["public.vcard", "public.comma-separated-values-text"] {
+              let mixed = NSItemProvider()
+              mixed.registerFileRepresentation(forTypeIdentifier: type, fileOptions: [], visibility: .all) { complete in
+                complete(nil, false, URLError(.notConnectedToInternet))
+                return nil
+              }
+              mixed.registerDataRepresentation(forTypeIdentifier: "public.plain-text", visibility: .all) { complete in
+                complete(Data("Synthetic fallback".utf8), nil)
+                return nil
+              }
+              guard SharedCaptureModel.representation(mixed) == .original(type) else {
+                result = "A typed original would be lost"; return
+              }
+            }
             let input = NSExtensionItem()
             input.attributedContentText = NSAttributedString(string: "Synthetic source description")
             let second = QAShareAttempt()

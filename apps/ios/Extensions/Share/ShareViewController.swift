@@ -51,22 +51,24 @@ final class ShareViewController: UIViewController {
     }
   }
   var canRetry: Bool { selection?.ready == false && !sessionEnded && (!loading || slow) }
-  private enum Representation {
+  enum Representation: Equatable {
     case fileURL, original(String), webURL, text, unsupported
     var replaceable: Bool {
       switch self { case .fileURL, .original: true; default: false }
     }
   }
-  private static func representation(_ provider: NSItemProvider) -> Representation {
+  static func representation(_ provider: NSItemProvider) -> Representation {
     // Providers publish representations in fidelity order. Once a file has
     // been selected, its alternate link or description cannot fill its slot.
     let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
     if types.contains(where: { $0.conforms(to: .fileURL) }) { return .fileURL }
     for type in types {
       if type.conforms(to: .url) { return .webURL }
-      if type.conforms(to: .plainText) { return .text }
-      if type.conforms(to: .image) || type.conforms(to: .audiovisualContent) ||
-        type.conforms(to: .pdf) || type.conforms(to: .archive) { return .original(type.identifier) }
+      // A file can itself be text (CSV, a contact card, Markdown). Only
+      // plain string representations are interchangeable with the editor.
+      if type == .plainText || type == .text || type == .utf8PlainText ||
+        type == .utf16PlainText || type == .utf16ExternalPlainText { return .text }
+      if type != .data && type.conforms(to: .data) { return .original(type.identifier) }
     }
     if let file = types.first(where: { $0.conforms(to: .data) }) { return .original(file.identifier) }
     return .unsupported
