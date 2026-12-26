@@ -65,6 +65,27 @@ enum SavedVoiceTextState: Equatable {
   }
 }
 
+// A sync receipt and permission to start a transcript are separate facts.
+// Only show processing once the shared service reports an active job.
+enum VoiceCardStatus: Equatable {
+  case none, original, requested, processing, waiting(Date), failed, review
+  init(_ record: ServiceRecord, state: SavedVoiceTextState) {
+    guard record.version > 0, record.hasOriginalAudio else { self = .none; return }
+    switch state {
+    case .waiting(let date): self = .waiting(date)
+    case .inProgress: self = record.voiceProcessing?.status == "processing" ? .processing : .requested
+    case .needsReview: self = .review
+    case .failed: self = .failed
+    case .idle:
+      if record.meta?.transcriptionFailed == true { self = .failed }
+      else if record.meta?.transcript == nil, record.voiceProcessing == nil { self = .original }
+      else { self = .none }
+    }
+  }
+}
+
+enum VoiceCardAccess: Equatable { case available, off, unavailable }
+
 // Live diagnostics only. The durable capture and its frozen request remain the
 // sole authority for delivery. A network path is a wake-up hint, never proof
 // that the service is reachable or that an upload has been acknowledged.
@@ -703,6 +724,12 @@ private struct SavedVoiceTextKey: Hashable {
   var shouldTranscribeNewVoice: Bool { transcribeNewVoice && canQueueVoiceTranscription }
   var voiceCaptionContextKey: String { (identity?.storageKey ?? "") + "|" + String(canUseLiveCaptions) }
   var canTranscribeVoice: Bool { voiceProcessingAllowed && config?.capabilities.voice == true && config?.voice?.provider == "doubao" }
+  func voiceCardAccess(for record: ServiceRecord) -> VoiceCardAccess {
+    guard record.version > 0, record.hasOriginalAudio, config?.voice?.recordTranscript == true,
+      config?.capabilities.voiceJobs == true || record.canTranscribeOriginalAudio else { return .unavailable }
+    if let choices = processingPrivacy, choices.userId == session?.user.id, !choices.voiceTranscription { return .off }
+    return canTranscribeVoice ? .available : .unavailable
+  }
   private var voiceTranscriptionOwner: WorkspaceIdentity? {
     guard let owner = state?.identity, session?.user.id == owner.userID,
       let url = URL(string: serverAddress),

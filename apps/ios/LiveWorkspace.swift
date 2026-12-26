@@ -1124,6 +1124,7 @@ struct AccountWorkspace: View {
             guard store.identity == owner else { return false }
             return await store.transcribeSavedVoice(item.record, requestID: request)
           }, transcriptionState: store.voiceTextState(for: item.record),
+          voiceAccess: store.voiceCardAccess(for: item.record),
           onShare: { presentShare($0, owner: owner, session: session) },
           onManagePlaces: item.record.version > 0 && store.config?.capabilities.notePlaces == true ? {
             guard let epoch = store.connectionOwnerEpoch, epoch == session else { return }
@@ -1794,6 +1795,7 @@ struct LiveRecords: View {
       // Only the audio control renders recovery state. Other cells should
       // not observe the entire record collection for transcription changes.
       transcriptionState: item.record.hasOriginalAudio ? store.voiceTextState(for: item.record) : .idle,
+      voiceAccess: item.record.hasOriginalAudio ? store.voiceCardAccess(for: item.record) : .unavailable,
       localActions: isLocal ? localActions(for: item, native: localNotes) : nil,
       onRecordAnchor: { screenshotRows.setObject($0, forKey: item.id as NSString) })
     return row

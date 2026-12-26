@@ -13,6 +13,85 @@ extension InterfaceLanguage {
 
 private let recordMetadataInk = Color.secondary
 
+private struct NoteVoiceStatus: View {
+  let status: VoiceCardStatus
+  let access: VoiceCardAccess
+  let hasText: Bool
+  let review: () -> Void
+  let request: ((UUID) async -> Bool)?
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dynamicTypeSize) private var size
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var requesting = false
+
+  private var message: String {
+    switch status {
+    case .none: return ""
+    case .original: return language.text(access == .off ? .iosVoicePermissionOff : .iosVoiceOriginalOnly)
+    case .requested: return language.text(.iosVoiceRequestWaiting)
+    case .processing: return language.text(.iosVoiceSyncProcessing)
+    case .waiting(let date): return language.retryMessage(at: date, speech: true)
+    case .review: return language.text(.iosCardReviewReady)
+    case .failed: return language.text(access == .off ? .iosVoicePermissionOff : .iosVoiceSyncFailed)
+    }
+  }
+  private var symbol: String {
+    switch status {
+    case .none, .original: "checkmark.icloud"
+    case .processing: "waveform"
+    case .requested, .waiting: "clock"
+    case .review: "text.bubble"
+    case .failed: access == .off ? "checkmark.icloud" : "exclamationmark.circle"
+    }
+  }
+  private var waiting: Bool { if case .waiting = status { return true }; return false }
+  var body: some View {
+    let stacked = size.isAccessibilitySize || size >= .xxLarge
+    let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) :
+      AnyLayout(HStackLayout(alignment: .center, spacing: 10))
+    VStack(alignment: .leading, spacing: 0) {
+      layout {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+          Image(systemName: symbol)
+            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: status == .processing && !reduceMotion)
+            .accessibilityHidden(true)
+          Text(message).fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier(waiting ? "record-transcription-wait" : "record-transcription-status")
+        }
+        .foregroundStyle(.secondary)
+        .contentTransition(reduceMotion ? .identity : .opacity)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: status)
+        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+        if status == .review {
+          Button(language.text(.iosCardReview), action: review).frame(minHeight: 44)
+        } else if status == .original || status == .failed, access == .available, let request {
+          Button {
+            guard !requesting else { return }
+            requesting = true
+            Task { @MainActor in
+              defer { requesting = false }
+              _ = await request(UUID())
+            }
+          } label: {
+            Text(language.text(status == .original ? .iosRecTranscribe : .iosVoiceRetryText))
+              .font(.subheadline.weight(.medium))
+              .fixedSize(horizontal: false, vertical: true)
+              .frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+          }
+          .disabled(requesting).layoutPriority(1)
+          .accessibilityLabel(language.text(status == .original ? .iosTranscribeDoubao : .iosCardRetrySpeech))
+          .accessibilityIdentifier(status == .original ? "record-start-transcription" : "record-retry-transcription")
+        }
+      }
+      if status == .failed && hasText && access != .off {
+        Text(language.text(.iosCardAudioAndTextKept)).foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+    .font(.caption).buttonStyle(TormiePressStyle()).tint(liveVoiceTint)
+  }
+}
+
 private struct NoteCardSurface: ViewModifier {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.colorSchemeContrast) private var contrast
@@ -82,6 +161,7 @@ struct LiveRecordRow: View {
   var onReplies: (() -> Void)? = nil
   var onRetryTranscription: ((UUID) async -> Bool)? = nil
   var transcriptionState: SavedVoiceTextState = .idle
+  var voiceAccess: VoiceCardAccess = .available
   var showsFullText = false
   var localActions: LocalRecordActions? = nil
   var onRecordAnchor: ((SwipePriorityView) -> Void)? = nil
@@ -253,8 +333,12 @@ struct LiveRecordRow: View {
       }
       if let audioAsset {
         ChatAudioPlayer(client: client, asset: audioAsset, owner: identity, durationHint: record.meta?.audioDurationSeconds, style: .note)
-        if localActions == nil && (record.meta?.transcriptionFailed == true || transcriptionState != .idle) {
-          transcriptionRecovery
+        if localActions == nil {
+          let status = VoiceCardStatus(record, state: transcriptionState)
+          if status != .none && !(showsFullText && status == .original) {
+            NoteVoiceStatus(status: status, access: voiceAccess, hasText: !record.text.isEmpty,
+              review: onOpen, request: showsFullText ? nil : onRetryTranscription)
+          }
         }
       }
       if !photoFirst { photoGroup }
@@ -324,41 +408,6 @@ struct LiveRecordRow: View {
     longPressedAt = ProcessInfo.processInfo.systemUptime
     onFocus()
   }
-  private var transcriptionRecovery: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      if case .waiting(let deadline) = transcriptionState {
-        Label(language.retryMessage(at: deadline, speech: true), systemImage: "clock")
-          .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-          .frame(minHeight: 44).accessibilityIdentifier("record-transcription-wait")
-      } else {
-        HStack(spacing: 8) {
-          Image(systemName: "text.bubble").foregroundStyle(.secondary)
-          Text(transcriptionState == .inProgress ? language.text(.iosCardTurningText)
-            : transcriptionState == .needsReview ? language.text(.iosCardReviewReady)
-            : (record.text.isEmpty ? language.text(.iosCardTextUnavailable) : language.text(.iosCardTextUpdateFailed)))
-            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-          Spacer(minLength: 0)
-          if transcriptionState == .inProgress { ProgressView().controlSize(.small) }
-          else if transcriptionState == .needsReview {
-            Button(language.text(.iosCardReview), action: onOpen).frame(minHeight: 44)
-          } else {
-            Button(language.text(.iosCardRetry), systemImage: "arrow.clockwise") {
-              guard let onRetryTranscription else { onOpen(); return }
-              Task { @MainActor in
-                _ = await onRetryTranscription(UUID())
-              }
-            }.labelStyle(.iconOnly).frame(width: 44, height: 44)
-              .accessibilityLabel(language.text(.iosCardRetrySpeech))
-              .accessibilityIdentifier("record-retry-transcription")
-          }
-        }.font(.caption).frame(minHeight: 44)
-      }
-      if transcriptionState == .failed {
-        Text(record.text.isEmpty ? language.text(.iosCardAudioSafe) : language.text(.iosCardAudioAndTextKept))
-          .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-      }
-    }
-  }
   private func toggleExpansion() {
     guard ProcessInfo.processInfo.systemUptime - longPressedAt > 0.6,
       ProcessInfo.processInfo.systemUptime - tagActivatedAt > 0.6 else { return }
@@ -387,6 +436,7 @@ struct FocusedRecordView: View {
   let onEdit: () -> Void
   let onRetryTranscription: ((UUID) async -> Bool)?
   var transcriptionState: SavedVoiceTextState = .idle
+  var voiceAccess: VoiceCardAccess = .available
   var onShare: (ShareCardDocument) -> Void
   var onManagePlaces: (() -> Void)? = nil
   var onDelete: (() -> Void)? = nil
@@ -421,7 +471,8 @@ struct FocusedRecordView: View {
           ScrollView {
             LiveRecordRow(item: item, client: client, identity: identity, isActive: false,
               onReference: onReference, onOpen: onOpen, onEdit: onEdit,
-              onRetryTranscription: onRetryTranscription, transcriptionState: transcriptionState, showsFullText: true)
+              onRetryTranscription: onRetryTranscription, transcriptionState: transcriptionState,
+              voiceAccess: voiceAccess, showsFullText: true)
               .padding(1)
               .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
           }.scrollBounceBehavior(.basedOnSize)
@@ -463,7 +514,8 @@ struct FocusedRecordView: View {
           .accessibilityIdentifier("record-focus-edit")
       }.padding(.bottom, 4)
       Divider().padding(.horizontal, 12)
-      if (sharedJobs ? item.record.hasOriginalAudio : item.record.canTranscribeOriginalAudio), let onRetryTranscription {
+      if voiceAccess == .available, (sharedJobs ? item.record.hasOriginalAudio : item.record.canTranscribeOriginalAudio),
+        let onRetryTranscription {
         Button {
           Task { @MainActor in _ = await onRetryTranscription(UUID()) }
         } label: {
@@ -472,7 +524,8 @@ struct FocusedRecordView: View {
               actionLabel(language.retryMessage(at: deadline, speech: true), symbol: "clock")
             } else {
               actionLabel(language.text(transcriptionState == .inProgress ? .iosCardTranscribing
-                : (item.record.text.isEmpty ? .iosRecTranscribe : .iosCardTranscribeAgain)), symbol: "text.bubble")
+                : (item.record.meta?.transcript == nil && !item.record.bodyIsDerivedTranscript
+                  ? .iosRecTranscribe : .iosCardTranscribeAgain)), symbol: "text.bubble")
             }
             if transcriptionState == .inProgress { ProgressView().controlSize(.small).padding(.trailing, 16) }
           }
@@ -496,7 +549,8 @@ struct FocusedRecordView: View {
     }.buttonStyle(TormiePressStyle())
   }
   private func actionHeight(_ height: CGFloat) -> CGFloat {
-    let hasTranscription = item.record.canTranscribeOriginalAudio && onRetryTranscription != nil
+    let hasTranscription = voiceAccess == .available && onRetryTranscription != nil &&
+      (sharedJobs ? item.record.hasOriginalAudio : item.record.canTranscribeOriginalAudio)
     let additionalActions: CGFloat = (onDelete == nil ? 0 : 48) + (onManagePlaces == nil ? 0 : 48)
     return min(typeSize.isAccessibilitySize ? 420 : (hasTranscription ? 280 : 220) + additionalActions, height * 0.55)
   }

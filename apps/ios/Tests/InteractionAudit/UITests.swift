@@ -1439,10 +1439,17 @@ import XCTest
     let disconnected = try await sharedVoiceStatus()
     XCTAssertEqual(disconnected["provider"] as? Int, providerBefore)
 
-    control("shared-voice-gate", ["hold": false])
+    control("shared-voice-gate", ["hold": true])
     control("capture-gate", ["offline": false])
     let synced = app.descendants(matching: .any)["record-card-" + recordID].firstMatch
     XCTAssertTrue(synced.waitForExistence(timeout: 25), "The note must sync without a manual retry")
+    let progress = synced.staticTexts["record-transcription-status"].firstMatch
+    let active = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Recording synced · Transcribing…"), object: progress)
+    let result = XCTWaiter.wait(for: [active], timeout: 20)
+    XCTAssertEqual(result, .completed, "The synced card reports actual processing while text is held")
+    XCTAssertFalse(pending.exists, "The pending version must leave after acknowledgement")
+    snapshot("voice-offline-synced-processing")
+    control("shared-voice-gate", ["hold": false])
     XCTAssertTrue(synced.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 30),
       "The transcription must appear on the same note without a second action")
     let reconnected = try await sharedVoiceStatus()
@@ -1852,7 +1859,11 @@ import XCTest
     let pausedProbe = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }!
     XCTAssertEqual(pausedProbe["ticks"] as? Int, activeProbe["ticks"] as? Int, "Paused playback must leave no display-link loop")
     let prepareCount = try sharedVoiceEvents().filter { $0["event"] as? String == "voice-player-prepare" }.count
-    app.buttons["qa-shared-transcribe"].tap()
+    let start = app.buttons["record-start-transcription"].firstMatch
+    XCTAssertTrue(start.waitForExistence(timeout: 5))
+    XCTAssertEqual(app.staticTexts["record-transcription-status"].firstMatch.label, "Recording synced · No transcript")
+    snapshot("voice-original-without-transcript")
+    start.tap()
     for _ in 0..<100 {
       status = try await sharedVoiceStatus()
       if (status["job"] as? [String: Any])?["status"] as? String == "processing" { break }
@@ -1861,7 +1872,10 @@ import XCTest
     XCTAssertEqual((status["job"] as? [String: Any])?["status"] as? String, "processing")
     XCTAssertEqual(status["version"] as? Int, 1)
     XCTAssertEqual(app.staticTexts["qa-shared-version"].label, "Version 1")
-    XCTAssertTrue(app.staticTexts["Turning audio into text…"].waitForExistence(timeout: 8), "Same-version job updates must reach the production card")
+    let progress = app.staticTexts["record-transcription-status"].firstMatch
+    let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Recording synced · Transcribing…"), object: progress)
+    XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 8), .completed, "Same-version job updates must reach the production card")
+    XCTAssertFalse(start.exists, "The same recording cannot open another admission during processing")
     control("shared-voice-gate", ["hold": false])
     XCTAssertTrue(app.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 20))
     XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC typed voice caption.")).firstMatch.exists)

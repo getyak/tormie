@@ -17,6 +17,22 @@ import Foundation
     let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
     let payload = Data(#"{"id":"11111111-1111-4111-8111-111111111111","text":"Synthetic typed caption","kind":"audio","captured_at":"2026-11-11T00:00:00Z","version":1,"assets":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","mime_type":"audio/wav"}],"meta":{"text_layer":"original_text","transcript":{"provider":"synthetic","derived":true,"text":"Synthetic recognized words","original_asset_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}},"voice_processing":{"id":"job-1","record_id":"11111111-1111-4111-8111-111111111111","asset_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","expected_version":1,"status":"processing","attempt":1,"updated_at":"2026-11-11T00:00:01Z"}}"#.utf8)
     let record = try decoder.decode(ServiceRecord.self, from: payload)
+    do {
+      var note = record
+      note.voiceProcessing = nil
+      check(VoiceCardStatus(note, state: .idle) == .none, "U-04 a transcript already present needs no prompt")
+      note.meta?.transcript = nil
+      check(VoiceCardStatus(note, state: .idle) == .original, "U-04 unrequested text stays still with an explicit action")
+      check(VoiceCardStatus(note, state: .inProgress) == .requested, "U-03 missing admission is not proof of active speech")
+      check(VoiceCardStatus(record, state: .inProgress) == .processing, "U-03 only a processing job animates")
+      let deadline = Date().addingTimeInterval(900)
+      check(VoiceCardStatus(note, state: .waiting(deadline)) == .waiting(deadline),
+        "U-05 retain the actual backoff instead of asking for another upload")
+      check(VoiceCardStatus(note, state: .failed) == .failed && VoiceCardStatus(note, state: .needsReview) == .review,
+        "U-05 keep review and failed recognition separate")
+      note.version = 0
+      check(VoiceCardStatus(note, state: .failed) == .none, "U-05 a local original never claims to have synced")
+    }
     let oldFeedback = try JSONSerialization.data(withJSONObject: ["id": record.id, "recordID": record.id, "version": 1, "includeTranscript": false])
     var legacyEvent = try JSONDecoder().decode(QueuedRecordFeedback.self, from: oldFeedback)
     check(legacyEvent.captureEvent == nil && legacyEvent.isCaptureFeedback, "An older automatic feedback checkpoint keeps its creation event identity")
