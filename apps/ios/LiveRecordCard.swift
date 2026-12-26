@@ -456,7 +456,8 @@ struct FocusedRecordView: View {
               actionLabel(language.retryMessage(at: deadline, speech: true), symbol: "clock")
             } else {
               actionLabel(language.text(transcriptionState == .inProgress ? .iosCardTranscribing
-                : (item.record.text.isEmpty ? .iosRecTranscribe : .iosCardTranscribeAgain)), symbol: "text.bubble")
+                : (item.record.meta?.transcript == nil && !item.record.bodyIsDerivedTranscript
+                  ? .iosRecTranscribe : .iosCardTranscribeAgain)), symbol: "text.bubble")
             }
             if transcriptionState == .inProgress { ProgressView().controlSize(.small).padding(.trailing, 16) }
           }
