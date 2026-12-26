@@ -44,6 +44,9 @@ extension QueuedCapture {
   var hasPendingVoicePlayer: Bool {
     acknowledgedOriginal == nil && kind == "audio" && localMedia?.kind == "audio"
   }
+  var canWriteAudioCaption: Bool {
+    hasPendingVoicePlayer && (transcriptProvider == nil || separateVoiceTranscript == true)
+  }
   var localRecord: ServiceRecord {
     let revisions = textRevisions ?? []
     let start = revisions.lastIndex { $0.comparisonSource != nil } ?? revisions.startIndex
@@ -66,6 +69,11 @@ extension QueuedCapture {
     let body = active.last?.text ?? text
     var metadata = basis?.meta ?? RecordMetadata(captureContext: captureContext, timezone: timezone)
     if hasPendingVoicePlayer { metadata.audioDurationSeconds = localMedia?.durationSeconds }
+    if separateVoiceTranscript == true, let speech = localMedia?.transcript {
+      metadata.textLayer = "original_text"
+      metadata.transcript = TranscriptProvenance(provider: speech.provider, derived: true,
+        originalAssetID: asset?.id, text: speech.text, edited: false)
+    }
     if let original = basis, original.meta?.transcript?.derived == true {
       // Decide which layer was spoken before applying edits. A handwritten
       // caption can be identical to the transcript and still be independent.

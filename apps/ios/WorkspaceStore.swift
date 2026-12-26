@@ -619,8 +619,11 @@ private struct SavedVoiceTextKey: Hashable {
   private var messageDeliveryStages: [UUID: VoiceDeliveryStage] = [:]
   private(set) var deliveryFailures: [UUID: String] = [:]
   var localNoteCaptures: [QueuedCapture] {
+    localFeedCaptures.filter(\.presentsInRecordFeed)
+  }
+  var localFeedCaptures: [QueuedCapture] {
     pending.compactMap { capture in
-      guard capture.presentsInRecordFeed else { return nil }
+      guard capture.presentsInRecordFeed || capture.hasPendingVoicePlayer else { return nil }
       return committingCaptures.contains(capture.id) ? previousLocalEdits[capture.id] : capture
     }
   }
@@ -3719,9 +3722,12 @@ private struct SavedVoiceTextKey: Hashable {
             captureDeliveryStages[capture.id] = .transcribing
             media = try await prepareVoiceTranscript(media, client: client)
             guard stamp == generation, state?.identity == owner else { return }
-            capture.localMedia = media
-            capture.text = media.transcript?.text ?? ""
-            capture.transcriptProvider = media.transcript?.provider
+            // A caption can arrive during upload or recognition. Resolve the
+            // writer after the last suspension, before freezing the original.
+            guard let current = pending.first(where: { $0.id == capture.id }) else { return }
+            capture.textRevisions = current.textRevisions
+            let slot = RecordEditDraft.Slot(owner: owner, recordID: capture.recordID, field: .body)
+            capture.acceptRecognition(media, writingCaption: openEditors[slot.key] != nil)
           }
         }
         for (index, var original) in (capture.additionalMedia ?? []).enumerated() {
@@ -3792,7 +3798,7 @@ private struct SavedVoiceTextKey: Hashable {
         if sharedVoiceAdmission {
           guard let selectedAssetID = capture.asset?.id else { throw WorkspaceError.invalidResponse }
           enqueueVoiceAdmission(savedRecord, assetID: selectedAssetID, id: capture.localMedia!.id)
-          if capture.requestsCaptureFeedback, savedRecord.text.isEmpty {
+          if capture.requestsCaptureFeedback {
             if state?.pendingVoiceFeedback == nil { state?.pendingVoiceFeedback = [] }
             if state?.pendingVoiceFeedback?.contains(where: { $0.id == capture.id }) != true {
               state?.pendingVoiceFeedback?.append(.init(id: capture.id, recordID: savedRecord.id,
@@ -3800,7 +3806,7 @@ private struct SavedVoiceTextKey: Hashable {
             }
           }
         }
-        let feedbackRequested = capture.requestsCaptureFeedback &&
+        let feedbackRequested = !sharedVoiceAdmission && capture.requestsCaptureFeedback &&
           (capture.kind != "audio" || !savedRecord.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         let tracksReply = feedbackRequested && config?.capabilities.recordActivity == true
         if tracksReply { enqueueRecordFeedback(savedRecord, id: capture.id, captureEvent: true) }
@@ -5434,8 +5440,8 @@ private struct SavedVoiceTextKey: Hashable {
       return !committingCaptures.contains(capture.id)
     }
     if capture.kind == "audio" {
-      return capture.transcriptProvider != nil && capture.localMedia?.transcribeOnSend != true
-        && !committingCaptures.contains(capture.id)
+      return !committingCaptures.contains(capture.id) && (capture.canWriteAudioCaption ||
+        (capture.transcriptProvider != nil && capture.localMedia?.transcribeOnSend != true))
     }
     if capture.kind == "image" {
       let originals = capture.recordOriginals
@@ -5445,7 +5451,7 @@ private struct SavedVoiceTextKey: Hashable {
     return (capture.kind == nil || capture.kind == "text") && capture.recordOriginals.isEmpty && capture.asset == nil
   }
   func recordForEditing(_ record: ServiceRecord) -> ServiceRecord {
-    guard let capture = localNoteCaptures.first(where: { $0.recordID == record.id }),
+    guard let capture = localFeedCaptures.first(where: { $0.recordID == record.id }),
       canEditPendingRecord(capture) else { return record }
     return capture.localRecord
   }
@@ -5803,7 +5809,7 @@ private struct SavedVoiceTextKey: Hashable {
       guard let value = RecordTags.normalize(raw), seen.insert(Data(value.utf8)).inserted else { return }
       tags.append(value)
     }
-    let local = localNoteCaptures.map(\.localRecord)
+    let local = localFeedCaptures.map(\.localRecord)
     let localIDs = Set(local.map(\.id))
     for record in local + records.prefix(300).filter({ !localIDs.contains($0.id) }) {
       if tags.count >= 120 { break }

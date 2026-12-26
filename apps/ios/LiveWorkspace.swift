@@ -1716,7 +1716,7 @@ struct LiveRecords: View {
     let owner = feed.identity ?? store.identity
     // Apply the same day, kind and tag tests to unsent recordings as to
     // their receipts. The stable ID replaces a stale server row in either list.
-    let localNotes = owner == store.identity ? store.localNoteCaptures + store.pending.filter(\.hasPendingVoicePlayer) : []
+    let localNotes = owner == store.identity ? store.localFeedCaptures : []
     let systemNotes = owner != nil &&
       systemCapture.context?.account.key == owner?.storageKey ? systemCapture.pending : []
     let localRecords = localNotes.map(\.localRecord) + systemNotes.compactMap(\.localRecord)
@@ -2159,6 +2159,7 @@ struct PendingMediaStatus: View {
   let store: WorkspaceStore
   let capture: QueuedCapture
   var audioReadAttempt: UInt = 0
+  var addCaption: (() -> Void)? = nil
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -2209,6 +2210,13 @@ struct PendingMediaStatus: View {
           }.buttonStyle(.plain).foregroundStyle(liveGreen)
             .accessibilityLabel(language.text(.iosCardRetrySync))
             .accessibilityIdentifier("pending-capture-retry")
+        } else if let addCaption {
+          Button(action: addCaption) {
+            Text(language.text(.iosVoiceAddCaption)).font(.footnote.weight(.medium))
+              .fixedSize(horizontal: false, vertical: true)
+              .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).foregroundStyle(liveGreen)
+            .accessibilityIdentifier("pending-add-caption")
         }
       }
       if capture.syncBlocked == true, !capture.blockedBySize, !capture.waitingForLocalRecording,

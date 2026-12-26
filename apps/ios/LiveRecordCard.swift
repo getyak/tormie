@@ -371,6 +371,9 @@ struct LiveRecordRow: View {
   var localActions: LocalRecordActions? = nil
   var audioStore: WorkspaceStore? = nil
   var pendingRecording: QueuedCapture? = nil
+  private var canAddCaption: Bool {
+    pendingRecording?.canWriteAudioCaption == true && pendingRecording?.conflictedTextRevision == nil && item.record.text.isEmpty
+  }
   @State private var audioReadAttempt: UInt = 0
   @Environment(\.scenePhase) private var scenePhase
   var onRecordAnchor: ((SwipePriorityView) -> Void)? = nil
@@ -442,7 +445,9 @@ struct LiveRecordRow: View {
           if let localActions {
             if localActions.share != nil || localActions.retry != nil || localActions.edit != nil || localActions.original != nil {
               Menu {
-                if let edit = localActions.edit { Button(language.text(.iosCardEditRecord), systemImage: "pencil", action: edit) }
+                if let edit = localActions.edit {
+                  Button(language.text(canAddCaption ? .iosVoiceAddCaption : .iosCardEditRecord), systemImage: "pencil", action: edit)
+                }
                 if let original = localActions.original { Button(language.text(.iosCardOriginal), systemImage: "doc.text", action: original) }
                 if let share = localActions.share { Button(language.text(.iosCardSharePlain), systemImage: "square.and.arrow.up", action: share) }
                 if let retry = localActions.retry { Button(language.text(.iosCardRetrySync), systemImage: "arrow.clockwise", action: retry) }
@@ -463,7 +468,8 @@ struct LiveRecordRow: View {
         RecordPlaceLabel(label: location).padding(.top, 4)
       }
       if let pendingRecording, let audioStore {
-        PendingMediaStatus(store: audioStore, capture: pendingRecording, audioReadAttempt: audioReadAttempt)
+        PendingMediaStatus(store: audioStore, capture: pendingRecording, audioReadAttempt: audioReadAttempt,
+          addCaption: canAddCaption ? localActions?.edit : nil)
       } else if let localActions, replyState == nil {
         if let review = localActions.review {
           Button(action: review) {

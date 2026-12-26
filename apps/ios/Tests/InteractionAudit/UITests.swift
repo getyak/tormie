@@ -1573,6 +1573,59 @@ import XCTest
     snapshot("pending-recording-restored-and-synced")
   }
 
+  func testPendingRecordingKeepsTwoOfflineCaptionsThroughTranscription() async throws {
+    let (id, baseline) = try await saveFreshOfflineVoice()
+    defer {
+      control("shared-voice-gate", ["hold": false])
+      control("capture-gate", ["offline": false])
+    }
+    let local = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let menu = app.buttons["record-more-" + id].firstMatch
+    let editor = app.textViews["record-edit-draft"].firstMatch
+    let first = "Synthetic north pier"
+    let caption = "Synthetic north pier at dusk"
+    XCTAssertTrue(menu.waitForExistence(timeout: 8))
+    menu.tap()
+    let add = app.buttons["Add a caption"].firstMatch
+    XCTAssertTrue(add.waitForExistence(timeout: 4))
+    add.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["record-caption-explanation"].waitForExistence(timeout: 5))
+    editor.tap(); editor.typeText(first)
+    snapshot("pending-caption-editor")
+    app.buttons["record-edit-save"].firstMatch.tap()
+    XCTAssertTrue(local.staticTexts[first].waitForExistence(timeout: 8))
+    app.terminate()
+    launch(requireFirstFixture: false, offlineRecorder: true)
+    XCTAssertTrue(local.staticTexts[first].waitForExistence(timeout: 10))
+    menu.tap()
+    let edit = app.buttons["Edit record"].firstMatch
+    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    edit.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, first)
+    editor.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.15)).tap()
+    editor.typeText(" at dusk")
+    app.buttons["record-edit-save"].firstMatch.tap()
+    XCTAssertTrue(local.staticTexts[caption].waitForExistence(timeout: 8))
+    assertOfflineVoicePlayback(in: local)
+    snapshot("pending-caption-edited")
+    let offline = try await sharedVoiceStatus()
+    XCTAssertEqual(offline["provider"] as? Int, baseline)
+    control("shared-voice-gate", ["hold": false])
+    control("capture-gate", ["offline": false])
+    let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(saved.staticTexts[caption].waitForExistence(timeout: 25))
+    XCTAssertTrue(saved.staticTexts["SYNTHETIC shared recognized words."].firstMatch.waitForExistence(timeout: 30))
+    XCTAssertTrue(saved.staticTexts[caption].exists)
+    XCTAssertFalse(local.exists)
+    let online = try await sharedVoiceStatus()
+    XCTAssertEqual(online["provider"] as? Int, baseline + 1)
+    try await assertSyncedVoiceBytes(recordID: id, fixtureName: "SYNTHETIC-offline-original-445.m4a",
+      expectTranscription: true, authoredCaption: caption)
+    snapshot("pending-caption-and-speech")
+  }
+
   func testSilentRecordingCaptionSurvivesReopenWithoutRetry() async throws {
     let (id, baseline) = try await saveFreshOfflineVoice()
     defer {
@@ -1837,13 +1890,21 @@ import XCTest
     let (jobBytes, jobResponse) = try await URLSession.shared.data(for: request)
     XCTAssertEqual((jobResponse as? HTTPURLResponse)?.statusCode, 200)
     let jobReceipt = try XCTUnwrap(JSONSerialization.jsonObject(with: jobBytes) as? [String: Any])
-    if let authoredCaption {
-      XCTAssertEqual(record["text"] as? String, authoredCaption)
+    if let authoredCaption { XCTAssertEqual(record["text"] as? String, authoredCaption) }
+    if authoredCaption != nil && !expectTranscription {
       XCTAssertNil((record["meta"] as? [String: Any])?["transcript"] as? [String: Any])
       let job = try XCTUnwrap(jobReceipt["job"] as? [String: Any])
       XCTAssertEqual(job["status"] as? String, "failed")
       XCTAssertEqual(job["asset_id"] as? String, assetID)
     } else if expectTranscription {
+      if authoredCaption != nil {
+        let meta = try XCTUnwrap(record["meta"] as? [String: Any])
+        let transcript = try XCTUnwrap(meta["transcript"] as? [String: Any])
+        XCTAssertEqual(meta["text_layer"] as? String, "original_text")
+        XCTAssertEqual(transcript["text"] as? String, "SYNTHETIC shared recognized words.")
+        XCTAssertEqual(transcript["original_asset_id"] as? String, assetID)
+        XCTAssertNotEqual(transcript["edited"] as? Bool, true)
+      }
       let job = try XCTUnwrap(jobReceipt["job"] as? [String: Any])
       XCTAssertEqual(job["status"] as? String, "complete")
       XCTAssertEqual(job["asset_id"] as? String, assetID)

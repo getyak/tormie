@@ -1276,7 +1276,8 @@ struct ServiceClient: Sendable {
   func captureBody(_ capture: QueuedCapture) throws -> Data {
     var metadata: [String: Any] = [
       "source": "ios", "timezone": capture.timezone ?? TimeZone.current.identifier,
-      "text_layer": capture.transcriptProvider == nil ? "original_text" : "derived_transcript",
+      "text_layer": capture.transcriptProvider == nil || capture.separateVoiceTranscript == true
+        ? "original_text" : "derived_transcript",
     ]
     if capture.savesWithoutProcessing { metadata["capture_mode"] = "save_only" }
     if let context = capture.captureContext {
@@ -1284,10 +1285,17 @@ struct ServiceClient: Sendable {
       metadata["capture_context"] = try JSONSerialization.jsonObject(with: encoder.encode(context))
     }
     if let provider = capture.transcriptProvider {
-      metadata["transcript"] = [
+      var provenance: [String: Any] = [
         "provider": provider, "derived": true, "original_asset_id": capture.asset?.id ?? "",
         "edited": provider.hasSuffix("-edited"),
       ]
+      if capture.separateVoiceTranscript == true {
+        guard let speech = capture.localMedia?.transcript, speech.provider == provider else {
+          throw WorkspaceError.invalidResponse
+        }
+        provenance["text"] = speech.text
+      }
+      metadata["transcript"] = provenance
     }
     if capture.localMedia?.transcriptionFailed == true { metadata["transcription_failed"] = true }
     if let duration = capture.localMedia?.durationSeconds, duration.isFinite, duration > 0 {

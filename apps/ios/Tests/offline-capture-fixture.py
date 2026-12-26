@@ -367,7 +367,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(413, {'error': {'code': 'too_large', 'message': 'Synthetic payload limit.'}})
             if name == 'synthetic-interleaved-long.m4a':
                 long_upload_release.wait(30)
-            if name.startswith(('synthetic-timeout-', 'synthetic-reappeared-', 'synthetic-interleaved-', 'synthetic-twin-')):
+            if name.startswith(('synthetic-timeout-', 'synthetic-reappeared-', 'synthetic-interleaved-', 'synthetic-twin-', 'synthetic-caption-')):
                 key = self.headers.get('Idempotency-Key', '').lower()
                 digest = hashlib.sha256(raw).hexdigest()
                 if not key or digest != self.headers.get('X-Content-SHA256'):
@@ -382,6 +382,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(201, {'asset': asset})
             return self.reply(422, {'error': {'message': 'Synthetic media rejected; independent items remain valid.'}})
         value = json.loads(raw)
+        if route == '/api/v1/voice/transcribe':
+            with lock:
+                asset = next((a for a in interrupted_uploads.values()
+                              if a['id'] == value.get('asset_id') and a['filename'].startswith('synthetic-caption-')), None)
+            if not asset:
+                return self.reply(404, {})
+            return self.reply(200, {'asset': asset, 'transcript': {
+                'text': 'Synthetic spoken words', 'derived': True, 'provider': 'doubao'}})
         is_capture = route in ('/api/v1/records', '/api/v1/library/captures')
         wait_for_path_change = None
         if value.get('text') == 'Synthetic second short note' and not second_reconnect.is_set():

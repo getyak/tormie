@@ -1461,6 +1461,79 @@ extension WorkspaceDisk {
 
     // Two taps on separate recordings are independent even with the same
     // filename, time and bytes. Only a retry of the same save may coalesce.
+    @MainActor func checkCaptionBeforeSpeech(_ wantsSpeech: Bool, writingDuringSync: Bool = false) async throws {
+      let id = UUID()
+      let name = "synthetic-caption-" + id.uuidString
+      let cache = WorkspaceCache(root: root.appendingPathComponent(name))
+      let files = ChatMediaStore(root: root.appendingPathComponent(name + "-files"))
+      let phone = makeStore(name, disk: WorkspaceDisk(cache: cache), files: files)
+      let source = root.appendingPathComponent(name + ".m4a")
+      let bytes = Data(repeating: 19, count: 4096)
+      try bytes.write(to: source)
+      phone.syncing = true
+      check(await phone.queueMediaCapture(source, owner: owner, mime: "audio/mp4", id: id,
+        createdAt: "2026-12-26T11:22:00Z", timezone: "UTC", transcribe: wantsSpeech, duration: 445),
+        "M-05 the original and speech choice are saved on this device")
+      try FileManager.default.removeItem(at: source)
+      guard let capture = phone.localFeedCaptures.first, let media = capture.localMedia else {
+        check(false, "M-05 local audio must appear in the feed"); return
+      }
+      let original = capture.localRecord
+      let first = "Synthetic north pier"
+      let final = "Synthetic north pier\n海边 #路上"
+      check(original.text.isEmpty && original.hasOriginalAudio && phone.canEditPendingRecord(capture),
+        "M-05 a pending recording accepts a caption without waiting for recognition")
+      if !writingDuringSync {
+        check(await phone.edit(record: original, text: first), "M-05 first caption is durable")
+        let updated = phone.recordForEditing(original)
+        check(updated.text == first && updated.version == 0, "M-05 reopening uses the most recent local caption")
+        check(await phone.edit(record: updated, text: final), "M-05 a second offline edit is durable")
+        check(!(await phone.edit(record: original, text: "Older editor")), "M-05 stale captions cannot overwrite newer work")
+      }
+      phone.pause()
+      let resumed = makeStore(name, disk: WorkspaceDisk(cache: cache), files: files)
+      resumed.state = try cache.load(identity: owner)
+      resumed.config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
+        capabilities: .init(ai: false, voice: true, sync: true), voice: .init(provider: "doubao", recordTranscript: true))
+      if writingDuringSync {
+        let slot = RecordEditDraft.Slot(owner: owner, recordID: original.id, field: .body)
+        _ = try await resumed.openEditorDraft(in: slot, editor: UUID(), sessionID: resumed.writingSessionID)
+      } else {
+        check(resumed.localFeedCaptures.first?.localRecord.text == final &&
+          resumed.pending.first?.localMedia?.transcribeOnSend == wantsSpeech,
+          "M-05 relaunch retains the latest caption and does not opt into speech")
+      }
+      check(try await files.bytes(media, owner: owner) == bytes, "M-05 both edits keep the playable original")
+      await resumed.flush()
+      if writingDuringSync {
+        check(resumed.records.first?.text == "" && resumed.records.first?.editableTranscript == "Synthetic spoken words",
+          "M-05 late recognition cannot claim the body while the caption editor is open")
+        check(await resumed.edit(record: original, text: final), "M-05 finish typing after the original is acknowledged")
+        await resumed.flush()
+        check(try await eventually { resumed.pending.isEmpty && !resumed.syncing }, "M-05 finish the late caption")
+      }
+      guard let saved = resumed.records.first(where: { $0.id == original.id }) else {
+        check(false, "M-05 reconnect confirms the recording"); return
+      }
+      check(resumed.pending.isEmpty && saved.text == final && saved.version == (writingDuringSync ? 2 : 3),
+        "M-05 both handwriting and original receipt survive the handoff")
+      check(saved.assets?.count == 1 && saved.assets?.first?.sha256 == media.sha256 &&
+        saved.meta?.textLayer == "original_text" && !saved.bodyIsDerivedTranscript,
+        "M-05 the caption is independent from the original audio")
+      if wantsSpeech {
+        check(saved.editableTranscript == "Synthetic spoken words" && saved.meta?.transcript?.edited != true &&
+          saved.meta?.transcript?.originalAssetID == saved.assets?.first?.id,
+          "M-05 recognition stays attached to its recording without replacing either version of the caption")
+      } else {
+        check(saved.meta?.transcript == nil && resumed.state?.pendingTranscriptions?.isEmpty != false,
+          "M-05 writing does not start a new transcription")
+      }
+      resumed.pause()
+    }
+    try await checkCaptionBeforeSpeech(false)
+    try await checkCaptionBeforeSpeech(true)
+    try await checkCaptionBeforeSpeech(true, writingDuringSync: true)
+
     @MainActor func checkTwinRecordings() async throws {
       let cache = WorkspaceCache(root: root.appendingPathComponent("twin-cache"))
       let disk = WorkspaceDisk(cache: cache)

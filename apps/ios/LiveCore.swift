@@ -384,6 +384,19 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var kind: String? = nil
   var asset: ServiceAsset? = nil
   var transcriptProvider: String? = nil
+  // A legacy service returns words before creating the note. Keep them on
+  // the audio when the body belongs to a writer, even across lost receipts.
+  var separateVoiceTranscript: Bool? = nil
+  mutating func acceptRecognition(_ media: ChatMediaDraft, writingCaption: Bool) {
+    localMedia = media
+    guard let transcript = media.transcript else { return }
+    if writingCaption || !text.isEmpty || textRevisions?.isEmpty == false {
+      separateVoiceTranscript = true
+    } else {
+      text = transcript.text
+    }
+    transcriptProvider = transcript.provider
+  }
   var timezone: String? = nil
   var viewingAsset: ServiceAsset? = nil
   var localMedia: ChatMediaDraft? = nil

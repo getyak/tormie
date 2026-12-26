@@ -2021,6 +2021,11 @@ struct LiveRecordEditor: View {
         Label(language.text(.iosEditRecovered), systemImage: "clock.arrow.circlepath")
           .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("record-edit-recovered")
+      } else if base.version == 0, base.hasOriginalAudio, !conflict, failure == nil,
+        store.pending.contains(where: { $0.recordID == base.id && $0.canWriteAudioCaption }) {
+        Text(language.text(.iosVoiceCaptionSeparate))
+          .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("record-caption-explanation")
       }
       if let failure {
         Text(language.workspaceMessageText(failure)).font(.footnote).foregroundStyle(.red)
