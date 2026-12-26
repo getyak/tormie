@@ -371,11 +371,12 @@ test('Mac sparkle explores directly while proactive replies and Library reads ar
  const id=await card.getAttribute('data-record');
  // The Mac feed polls independently of the transition. Start navigation
  // after a complete, fresh read, not in the gap before the next poll.
- const refreshed=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/records/page');
- await pane.locator('.conversation-back').click();
+ const [response]=await Promise.all([
+  page.waitForResponse(r=>new URL(r.url()).pathname==='/api/shared/records'),
+  pane.locator('.conversation-back').click(),
+ ]);
  // The close transition restores Notes asynchronously. Reload only after it finishes.
  await pane.waitFor({state:'detached'});
- const response=await refreshed;
  assert.ok(response.ok()||response.status()===304);
  assert.equal(await response.finished(),null);
  await finishNoteReads();
