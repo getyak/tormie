@@ -5325,6 +5325,14 @@ import XCTest
   }
 
   func testOfflineCityWalkRestoresVoicePhotosAndEditsTogether() async throws {
+    try await restoreOfflineWalk(clearingPreviews: false)
+  }
+
+  func testClearingPreviewsKeepsAnOfflineRecordingPhotosAndEdits() async throws {
+    try await restoreOfflineWalk(clearingPreviews: true)
+  }
+
+  private func restoreOfflineWalk(clearingPreviews: Bool) async throws {
     let photoID = UUID().uuidString.lowercased()
     let first = "SYNTHETIC walk", middle = "SYNTHETIC cafe", latest = "SYNTHETIC courtyard"
     control("share-photo", ["id": photoID, "caption": first])
@@ -5336,6 +5344,21 @@ import XCTest
     let (audioID, providerBefore) = try await saveFreshOfflineVoice(alongside: photoID)
     editWhileDisconnected(photoID, from: first, to: middle, addPhoto: true)
     editWhileDisconnected(photoID, from: middle, to: latest)
+    if clearingPreviews {
+      openSettingsHome()
+      settingsControl("settings-devices").tap()
+      let clear = settingsControl("settings-clear-previews")
+      XCTAssertTrue(clear.waitForExistence(timeout: 6))
+      snapshot("preview-storage-offline")
+      clear.tap()
+      let confirm = app.buttons["settings-confirm-clear-previews"].firstMatch
+      if confirm.waitForExistence(timeout: 3) { confirm.tap() }
+      else { app.sheets.buttons["Clear photo previews"].firstMatch.tap() }
+      let done = app.descendants(matching: .any)["settings-previews-cleared"].firstMatch
+      XCTAssertTrue(done.waitForExistence(timeout: 6))
+      snapshot("preview-storage-cleared")
+      app.buttons["settings-done"].tap()
+    }
     app.terminate()
     launch(requireFirstFixture: false, offlineRecorder: true)
     let voice = app.descendants(matching: .any)["pending-record-" + audioID].firstMatch
@@ -5346,6 +5369,10 @@ import XCTest
     XCTAssertTrue(voice.staticTexts["record-timestamp-" + audioID].exists)
     XCTAssertTrue(photos.staticTexts["record-timestamp-" + photoID].exists)
     snapshot("walk-reopened-offline")
+    if clearingPreviews {
+      assertOfflineVoicePlayback(in: voice)
+      voice.buttons["voice-play"].firstMatch.tap()
+    }
     let search = app.textFields["record-search-query"]
     tapAndWait(app.buttons["workspace-search"], for: search)
     search.tap()

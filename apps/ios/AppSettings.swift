@@ -345,6 +345,67 @@ private struct SyncNoteSections: View {
   }
 }
 
+private struct PhotoPreviewSettings: View {
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  let access: WorkspaceSessionAccess
+  let owner: WorkspaceIdentity
+  @State private var bytes: Int64?
+  @State private var confirming = false
+  @State private var busy = false
+  @State private var cleared = false
+  @State private var issue: InterfaceMessage?
+  private func refresh(removing: Bool = false) async {
+    guard !busy, access.isCurrent, access.store.identity == owner else { return }
+    busy = true
+    defer { busy = false }
+    do {
+      if removing { try await MediaPreviewCache.shared.erase(ownerKey: owner.storageKey) }
+      let size = try await MediaPreviewCache.shared.diskBytes(ownerKey: owner.storageKey)
+      guard !Task.isCancelled, access.isCurrent, access.store.identity == owner else { return }
+      bytes = size; cleared = removing && size == 0; issue = nil
+    } catch is CancellationError { return }
+    catch {
+      guard access.isCurrent, access.store.identity == owner else { return }
+      issue = removing ? .iosPreviewsNotCleared : .iosPreviewsUnavailable
+      bytes = nil; cleared = false
+    }
+  }
+  var body: some View {
+    Section {
+      LabeledContent(language.text(.iosPreviewStorage)) {
+        if busy { ProgressView().controlSize(.small) }
+        else if let bytes {
+          Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)).monospacedDigit()
+            .accessibilityIdentifier("settings-preview-bytes")
+        }
+      }
+      if let issue {
+        Button { Task { await refresh() } } label: {
+          Label(language.text(issue), systemImage: "arrow.clockwise")
+            .fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
+        }.disabled(busy)
+      } else if cleared {
+        Label(language.text(.iosPhotoPreviewsCleared), systemImage: "checkmark.circle")
+          .foregroundStyle(liveGreen).frame(minHeight: 44).accessibilityIdentifier("settings-previews-cleared")
+      } else if let bytes, bytes > 0 {
+        Button(language.text(.iosClearPhotoPreviews)) { confirming = true }
+          .disabled(busy).frame(minHeight: 44).accessibilityIdentifier("settings-clear-previews")
+          .confirmationDialog(language.text(.iosClearPhotoPreviews), isPresented: $confirming, titleVisibility: .visible) {
+            Button(language.text(.iosClearPhotoPreviews), role: .destructive) {
+              Task { await refresh(removing: true) }
+            }.accessibilityIdentifier("settings-confirm-clear-previews")
+            Button(language.text(.iosCancel), role: .cancel) {}
+          } message: { Text(language.text(.iosClearPreviewsDetail)) }
+      }
+    } footer: {
+      if (bytes ?? 0) > 0 { Text(language.text(.iosClearPreviewsDetail)) }
+    }
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: cleared)
+    .task { await refresh() }
+  }
+}
+
 struct DevicesSyncSettings: View {
   @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
@@ -401,6 +462,10 @@ struct DevicesSyncSettings: View {
       } header: { Text(language.text(.iosSyncThisIphone)) }
 
       WatchSettings(store: store)
+      if !isRoot, let owner = store.identity, let session = store.connectionOwnerEpoch {
+        PhotoPreviewSettings(access: WorkspaceSessionAccess(store: store, epoch: session), owner: owner)
+          .id(session)
+      }
     }.onChange(of: items.isEmpty, initial: true) { _, empty in
       if !empty { hadNotes = true }
     }

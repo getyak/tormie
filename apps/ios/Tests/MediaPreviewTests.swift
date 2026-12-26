@@ -197,7 +197,37 @@ private actor DeferredImage {
     check(await diskCount.value == 1, "A fresh cache instance reuses the account-bound disk thumbnail without downloading")
     _ = try await relaunched.thumbnail(for: MediaPreviewKey(identity: peer, asset: asset), fetch: diskFetch)
     check(await diskCount.value == 2, "Disk cache never reuses another account's thumbnail")
+    let peerBytes = try await relaunched.diskBytes(ownerKey: peer.storageKey)
+    let mine = try await relaunched.diskBytes(ownerKey: key.ownerKey)
+    check(mine > 0 && peerBytes > 0, "S-05 preview usage is measured independently for each account")
+    let take = photoRoot.appendingPathComponent("synthetic-take.m4a")
+    let unsubmitted = Data(repeating: 7, count: 16_384)
+    try unsubmitted.write(to: take)
+    let voice = try await originals.stage(take, owner: owner, mime: "audio/mp4")
+    let draft = ChatDraftSnapshot(owner: owner, text: "Synthetic text still being edited", media: [voice])
+    try await originals.save(draft, revision: 1)
+    let journal = WorkspaceCache(root: photoRoot.appendingPathComponent("pending"))
+    var workspace = CachedWorkspace(identity: owner)
+    let picture = try await originals.stage(input, owner: owner, mime: "image/jpeg")
+    workspace.pending.items = [
+      QueuedCapture(text: "", createdAt: voice.createdAt, kind: "audio", localMedia: voice),
+      QueuedCapture(text: "Synthetic revised caption", createdAt: picture.createdAt, kind: "image", localMedia: picture)
+    ]
+    try journal.save(workspace)
     await relaunched.clear(ownerKey: key.ownerKey)
+    check(try await relaunched.diskBytes(ownerKey: key.ownerKey) == 0,
+      "S-05 clearing previews removes this account's disk thumbnails")
+    check(try await relaunched.diskBytes(ownerKey: peer.storageKey) == peerBytes,
+      "S-05 another account's previews are not cleared")
+    let reopenedFiles = ChatMediaStore(root: originalsRoot)
+    let saved = try await reopenedFiles.load(owner: owner)
+    let queued = try journal.load(identity: owner)
+    check(saved?.text == draft.text && saved?.media == [voice] && queued?.pending.items == workspace.pending.items,
+      "S-05 an offline restart retains all pending records and unsent draft text")
+    check(try await reopenedFiles.bytes(voice, owner: owner) == unsubmitted,
+      "S-05 clearing previews retains the byte-exact recording")
+    check(try await reopenedFiles.bytes(picture, owner: owner) == original,
+      "S-05 clearing previews retains the original offline photo")
     let afterLogout = MediaPreviewCache(diskDirectory: diskRoot)
     _ = try await afterLogout.thumbnail(for: key, fetch: diskFetch)
     check(await diskCount.value == 3, "Signing out removes this account's disk previews")
