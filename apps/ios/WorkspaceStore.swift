@@ -1535,17 +1535,20 @@ private struct SavedVoiceTextKey: Hashable {
     guard generation == stamp else { return }
     let vault = sessionVault(url.absoluteString)
     var saved: ServiceSession?
-    let requiresSignIn = UserDefaults.standard.bool(forKey: offlineAccessKey(url))
+    var requiresSignIn = UserDefaults.standard.bool(forKey: offlineAccessKey(url))
     renewalKey = requiresSignIn && UserDefaults.standard.bool(forKey: offlineAccessKey(url) + ".expired")
       ? offlineAccessKey(url) : nil
     do {
       // Explicit sign-out gates online restoration too, even if Keychain deletion failed.
       if !requiresSignIn { saved = try vault.read() }
-      if let saved, await cleanup.isRetired(try WorkspaceIdentity(baseURL: url, userID: saved.user.id)) {
+      if let candidate = saved, await cleanup.isRetired(try WorkspaceIdentity(baseURL: url, userID: candidate.user.id)) {
         // Crash after acknowledgement but before logout. Never reopen the
         // obsolete offline credential or clear a different account's vault.
         guard generation == stamp else { return }
-        throw WorkspaceError.notAuthenticated
+        requireLogin(url, expired: false)
+        requiresSignIn = true
+        saved = nil
+        try? vault.clear()
       }
       guard generation == stamp else { return }
       if saved != nil && !fixedService { endpointDefaults.set(serverAddress, forKey: ProductionEndpoint.serverKey) }

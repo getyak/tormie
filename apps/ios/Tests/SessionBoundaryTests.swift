@@ -172,6 +172,25 @@ extension WorkspaceDisk {
       let signedOut = open(origin)
       await signedOut.configure()
       check(!signedOut.needsSessionRenewal && signedOut.session == nil, "Voluntary sign-out does not warn of expiry")
+      // Simulate interruption after server-side deletion, before sign-out.
+      final class RetiredVault: SessionPersistence {
+        var saved: ServiceSession?
+        func read() throws -> ServiceSession? { saved }
+        func save(_ session: ServiceSession) throws { saved = session }
+        func clear() throws { saved = nil }
+      }
+      let vault = RetiredVault()
+      vault.saved = ServiceSession(user: owner, accessToken: "synthetic-queue-current")
+      UserDefaults.standard.removeObject(forKey: signInKey)
+      let retiredDisk = WorkspaceDisk(cache: WorkspaceCache(root: diskRoot))
+      let retiredFiles = ChatMediaStore(root: mediaRoot)
+      let cleanup = WorkspaceCleanup(cache: retiredDisk, chat: retiredFiles, additional: { _ in })
+      try await cleanup.recordDeletion(identity)
+      let deleted = WorkspaceStore(cache: retiredDisk, chatFiles: retiredFiles, sessionVault: { _ in vault })
+      deleted.serverAddress = origin.absoluteString
+      await deleted.configure()
+      check(!deleted.needsSessionRenewal && deleted.session == nil && vault.saved == nil && deleted.pending.isEmpty,
+        "An interrupted deletion retires the credential without promising recovery")
     }
     let (old, _) = try await workspace("synthetic-late-401")
     let oldClient = old.client!
