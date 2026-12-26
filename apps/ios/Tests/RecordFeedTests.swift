@@ -60,6 +60,41 @@ import Foundation
     check(!readAhead.shouldPrefetch(near: "reading-59", total: 60)
       && !readAhead.shouldPrefetch(near: "missing", total: 90),
       "A complete sync-filled cache or a recycled unknown row cannot start redundant paging")
+    // Keep the waiting card separate from service versions, even while two
+    // overlapping pages are replacing a portion of a long, warm cache.
+    let library = (0..<5_000).map { i in
+      ServiceRecord(id: "library-\(i)", text: "Synthetic note \(i)", kind: "text",
+        capturedAt: Date(timeIntervalSince1970: 1_800_000_000 - Double(i) * 60).formatted(.iso8601), version: 1)
+    }
+    let large = RecordFeedBuilder()
+    let clock = ContinuousClock()
+    let start = clock.now
+    let cached = await large.merge(existing: library, incoming: [], deleting: [], identity: owner)
+    let warmed = clock.now
+    let updates = library.prefix(100).map { item in
+      var copy = item; copy.version = 2; copy.text += " revised"; return copy
+    }
+    let pageOne = await large.merge(existing: cached.records, incoming: Array(updates.prefix(60)), deleting: [], identity: owner)
+    let pageTwo = await large.merge(existing: pageOne.records,
+      incoming: Array(updates.suffix(60)) + Array(library.prefix(20)), deleting: [], identity: owner)
+    let merged = clock.now
+    let replayed = await large.merge(existing: pageTwo.records, incoming: Array(updates.suffix(60)), deleting: [], identity: owner)
+    check(cached.snapshot.count == 5_000 && replayed.snapshot.count == cached.snapshot.count
+      && replayed.records == pageTwo.records && replayed.records.prefix(100).allSatisfy { $0.version == 2 },
+      "Two overlapping pages, stale first versions and a repeated page leave exactly 100 updates")
+    let newRows = (0..<20).map { i in
+      RecordCardItem(QueuedCapture(text: "Synthetic thought \(i)",
+        createdAt: Date(timeIntervalSince1970: 1_800_000_001 + Double(i)).formatted(.iso8601)).localRecord)
+    }
+    let visible = replayed.snapshot.rows(including: newRows + newRows)
+    check(visible.count == 5_020 && Array(visible.prefix(20).map(\.id)) == newRows.reversed().map(\.id)
+      && visible[20].id == library[0].id, "Twenty new notes remain immediately readable ahead of 5,000 originals")
+    var moved = library.last!
+    moved.capturedAt = "2035-01-01T00:00:00Z"; moved.version += 1
+    let corrected = await large.merge(existing: replayed.records, incoming: [moved], deleting: [], identity: owner)
+    check(corrected.records.first?.id == moved.id && corrected.snapshot.rows.first?.id == moved.id,
+      "A correction to an instant invalidates the old cached date and updates canonical order")
+    print("Synthetic 5000 notes: prepare \(start.duration(to: warmed)), two overlapping pages \(warmed.duration(to: merged))")
     let preview = first.snapshot.rows.first { $0.record.id == long.id }!
     check(preview.preview.hasOmittedText && preview.preview.text.count <= 400,
       "Long originals receive a 400-grapheme-safe presentation preview")

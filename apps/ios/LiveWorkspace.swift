@@ -1748,6 +1748,7 @@ struct LiveRecords: View {
   @State private var latest = LatestScrollState()
   @State private var systemCapture = SystemCaptureBridge.shared
   @State private var paging = RecordPagingTracker()
+  @State private var earlierPageVisible = false
   @State private var returnRecordID: String?
   @State private var replyContext: RecordReplyContext?
   @State private var screenshotRows = NSMapTable<NSString, SwipePriorityView>.strongToWeakObjects()
@@ -1823,6 +1824,11 @@ struct LiveRecords: View {
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
         } else if !scope.isActive, store.hasEarlierRecords {
           VStack(spacing: 8) {
+            if store.networkPathOffline && !store.loadingRecords {
+              Label(language.text(.iosEarlierNotesOffline), systemImage: "wifi.slash")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("earlier-notes-offline")
+            }
             Button { Task { await store.loadMoreRecords() } } label: {
               HStack {
                 Spacer()
@@ -1832,6 +1838,14 @@ struct LiveRecords: View {
                 Spacer()
               }.frame(minHeight: 48)
             }.disabled(store.loadingRecords)
+          }.onScrollVisibilityChange(threshold: 0.1) { earlierPageVisible = $0 }
+          .onChange(of: store.networkPathOffline) { wasOffline, offline in
+            guard wasOffline, !offline, earlierPageVisible, isActive, !scope.isActive, store.recordPageError == nil,
+              let cursor = store.nextRecordCursor, let owner = store.connectionOwnerEpoch else { return }
+            Task {
+              guard earlierPageVisible, isActive, owner == store.connectionOwnerEpoch, cursor == store.nextRecordCursor else { return }
+              await store.loadMoreRecords(automatically: true)
+            }
           }.listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
     }.listStyle(.plain).environment(\.defaultMinListRowHeight, 0)
@@ -1855,7 +1869,7 @@ struct LiveRecords: View {
       latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)
       let scoped = scope.isActive
       let cursor = scoped ? scope.nextCursor : (store.hasEarlierRecords ? store.nextRecordCursor : nil)
-      if isActive, (!scoped || (!scope.cachedOnly && scope.error == nil)),
+      if isActive, (scoped ? (!scope.cachedOnly && scope.error == nil) : !store.networkPathOffline),
         paging.policy.request(cursor: cursor, loading: scoped ? scope.loading : store.loadingRecords,
           offset: new.offset, previousOffset: old.offset, viewport: new.viewportHeight,
           content: new.contentHeight, bottomInset: new.bottomInset) {

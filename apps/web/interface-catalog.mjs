@@ -4419,6 +4419,7 @@ export default {
   "ios.liveRecordingFailed": ["This recording couldn’t be prepared. Check saved recordings.", "无法准备这段录音，请检查已保存的录音。", "無法準備這段錄音，請檢查已儲存的錄音。", "この録音を準備できませんでした。保存済みの録音を確認してください。"],
   "ios.liveDismissMessage": ["Dismiss message", "关闭提示", "關閉提示", "メッセージを閉じる"],
   "ios.liveLoadEarlierRecords": ["Load earlier records", "加载更早的记录", "載入更早的紀錄", "以前の記録を読み込む"],
+  "ios.earlierNotesOffline": ["Earlier notes aren’t on this iPhone yet. Reconnect to load them.", "还有更早的笔记未下载，联网后可继续查看。", "還有更早的筆記尚未下載，連線後可繼續查看。", "以前の記録は未ダウンロードです。接続すると続きを読めます。"],
   "ios.liveRetryEarlierRecords": ["Retry earlier records", "重试加载更早的记录", "重試載入更早的紀錄", "以前の記録を再読み込み"],
   "ios.liveSavedNeedsAttention": ["Saved here · needs attention", "已保存在本机 · 需要处理", "已儲存在本機 · 需要處理", "ここに保存済み · 対応が必要"],
   "ios.liveSavedWaitingSync": ["Saved here · waiting to sync", "已保存在本机 · 等待同步", "已儲存在本機 · 等待同步", "ここに保存済み · 同期待ち"],

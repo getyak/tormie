@@ -2694,7 +2694,8 @@ private struct SavedVoiceTextKey: Hashable {
       let identity = state?.identity else { return }
     let stamp = generation
     let attempt = RecordPageAttempt(generation: stamp, cursor: cursor, query: query)
-    guard !automatically || (!recordTagScope.isActive && hasEarlierRecords && lastRecordPageAttempt != attempt) else { return }
+    guard !automatically || (!networkPathOffline && !syncPaused && !recordTagScope.isActive && hasEarlierRecords
+      && lastRecordPageAttempt != attempt) else { return }
     let requestID = UUID()
     recordLoadID = requestID
     lastRecordPageAttempt = attempt

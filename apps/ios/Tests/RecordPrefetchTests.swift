@@ -43,6 +43,14 @@ import Foundation
     await success.prefetchRecords(near: "prefetch-59", isActive: true)
     check(try await stats()["prefetch-success"] == nil, "A complete sync-filled cache avoids redundant network pages")
     success.totalRecords = 120
+    success.networkPathChanged(available: false, epoch: success.writingSessionID)
+    for _ in 0..<3 { await success.prefetchRecords(near: "prefetch-59", isActive: true) }
+    check(try await stats()["prefetch-success"] == nil && success.networkPathOffline && success.hasEarlierRecords
+      && success.nextRecordCursor == "prefetch-success" && success.records.count == 60 && success.recordPageError == nil,
+      "The end of an offline cache leaves the next page untouched without repeated network requests")
+    success.networkPathChanged(available: true, epoch: UUID())
+    check(success.networkPathOffline, "An earlier session cannot resume the current reader")
+    success.networkPathChanged(available: true, epoch: success.writingSessionID)
     async let first: Void = success.prefetchRecords(near: "prefetch-59", isActive: true)
     async let second: Void = success.prefetchRecords(near: "prefetch-58", isActive: true)
     _ = await (first, second)

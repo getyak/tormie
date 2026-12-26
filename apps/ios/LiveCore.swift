@@ -1741,7 +1741,8 @@ enum RecordMerge {
     return before > after
   }
 
-  static func apply(existing: [ServiceRecord], incoming: [ServiceRecord]) -> [ServiceRecord] {
+  static func apply(existing: [ServiceRecord], incoming: [ServiceRecord],
+    instant: (ServiceRecord) -> Date? = { RecordTimestamp.date($0.capturedAt) }) -> [ServiceRecord] {
     guard !incoming.isEmpty else { return existing }
     var map = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
     var changed = false
@@ -1768,7 +1769,7 @@ enum RecordMerge {
     let timed: [(record: ServiceRecord, time: Double)] = map.values.map { record in
       (
         record: record,
-        time: RecordTimestamp.date(record.capturedAt)?.timeIntervalSince1970 ?? 0
+        time: instant(record)?.timeIntervalSince1970 ?? 0
       )
     }
     return timed.sorted { a, b in a.time > b.time || (a.time == b.time && a.record.id > b.record.id)

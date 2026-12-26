@@ -236,7 +236,14 @@ actor RecordFeedBuilder {
     if let prepared, deleting.isEmpty, prepared.records == existing,
       incoming.allSatisfy({ items[$0.id]?.record == $0 }) { return prepared }
     let retained = deleting.isEmpty ? existing : existing.filter { !deleting.contains($0.id) }
-    let records = RecordMerge.apply(existing: retained, incoming: incoming)
+    // Reuse the parsed instant for unchanged source timestamps on warm
+    // refresh. The cache belongs to this account and is cleared on switch.
+    let records = RecordMerge.apply(existing: retained, incoming: incoming) { record in
+      if let item = self.items[record.id], item.record.capturedAt == record.capturedAt {
+        return item.capturedDate
+      }
+      return RecordTimestamp.date(record.capturedAt)
+    }
     if let prepared, prepared.records == records { return prepared }
     var current: [String: RecordCardItem] = [:]
     current.reserveCapacity(records.count)
