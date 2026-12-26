@@ -247,8 +247,14 @@ extension WorkspaceDisk {
     var collision = rows[0]; collision["id"] = broken.id.uuidString
     var damagedOwner = wire
     damagedOwner["pending"] = ["items": [missingOwner, collision, rows[2]]]
-    try JSONSerialization.data(withJSONObject: damagedOwner).write(to: otherFile, options: .atomic)
-    let locked = WorkspaceStore(cache: WorkspaceDisk(cache: otherCache), chatFiles: files)
+    // Pausing a live workspace schedules a final asynchronous checkpoint.
+    // Give that writer its own cache, never the file mutated below by the
+    // invalid-envelope tests, even while the main actor is suspended.
+    let lockedCache = WorkspaceCache(root: root.appendingPathComponent("damaged-ownership"))
+    try lockedCache.save(CachedWorkspace(identity: owner))
+    let lockedFile = lockedCache.root.appendingPathComponent(owner.storageKey + ".json")
+    try JSONSerialization.data(withJSONObject: damagedOwner).write(to: lockedFile, options: .atomic)
+    let locked = WorkspaceStore(cache: WorkspaceDisk(cache: lockedCache), chatFiles: files)
     locked.serverAddress = owner.origin
     try await locked.activate(session)
     locked.syncing = true
