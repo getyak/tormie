@@ -309,8 +309,9 @@ def prepare(root, revision, phase, *, product04=False):
             for entry, stand_in in [
                 ('case .voice: openRecorder()',
                  'case .voice: if QAMetrics.chatVoiceStandIn { voice = true } else { openRecorder() }'),
-                ('tap: { focused = false; openRecorder() }',
-                 'tap: { focused = false; if QAMetrics.chatVoiceStandIn { chatVoice.handsFree(store) } else { openRecorder() } }'),
+                # Keep the production language setup before the device-only recorder.
+                ('focused = false; openRecorder()',
+                 'focused = false; if QAMetrics.chatVoiceStandIn { chatVoice.handsFree(store) } else { openRecorder() }'),
             ]:
                 if text.count(entry) != 1:
                     raise RuntimeError('Update the synthetic chat recorder entry point: ' + entry)

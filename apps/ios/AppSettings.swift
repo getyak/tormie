@@ -344,11 +344,6 @@ struct HelpSettings: View {
   }
 }
 
-extension EnvironmentValues {
-  @Entry var interfaceLanguage = InterfaceLanguage.resolve("system")
-  @Entry var interfacePreference: Binding<String> = .constant("system")
-}
-
 struct WorkspaceLanguage: ViewModifier {
   @AppStorage private var choice: String
   @Environment(\.locale) private var systemLocale

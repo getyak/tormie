@@ -1,4 +1,12 @@
 import Foundation
+#if os(iOS)
+import SwiftUI
+
+extension EnvironmentValues {
+  @Entry var interfaceLanguage = InterfaceLanguage.resolve("system")
+  @Entry var interfacePreference: Binding<String> = .constant("system")
+}
+#endif
 
 enum InterfaceLanguage: String, CaseIterable, Sendable {
   case english = "en", simplified = "zh-Hans", traditional = "zh-Hant", japanese = "ja"
