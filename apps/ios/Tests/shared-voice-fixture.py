@@ -91,6 +91,9 @@ class Handler(BaseHTTPRequestHandler):
             if latest_mode == 'original-unavailable': return self.reply(404, {'error': {'code': 'not_found', 'message': 'SYNTHETIC original removed'}})
             record_id = self.path.split('/')[4]
             result_reads[record_id] = result_reads.get(record_id, 0) + 1
+            if latest_mode == 'result-pending':
+                time.sleep(0.15)
+                return self.reply(200, {'job': jobs[record_id], 'record': dict(records[record_id], voice_processing=jobs[record_id])})
             if latest_mode == 'restored-without-job':
                 record = dict(records[record_id], updated_at='2026-11-11T00:00:15.000Z')
                 record.pop('voice_processing', None)

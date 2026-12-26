@@ -275,6 +275,10 @@ def prepare(root, revision, phase, *, product04=False):
         recording.reloadDrafts()
 """, 1)
         if name == 'LiveRecordCard.swift':
+            # Only compress the elapsed-time threshold in the isolated host.
+            # GET and POST still pass through the real workspace and HTTP routes.
+            text = text.replace('let delay = progress.timeIntervalSinceNow + 90',
+                'let delay = progress.timeIntervalSinceNow + 0.5')
             text = text.replace('private func setExpansion(_ next: Bool) {', 'private func setExpansion(_ next: Bool) {\n    QAMetrics.mark("set-expansion", ["id": record.id, "old": expanded, "next": next])')
             text = text.replace('longPressedAt = ProcessInfo.processInfo.systemUptime', 'QAMetrics.mark("card-long-press", ["id": record.id]); longPressedAt = ProcessInfo.processInfo.systemUptime')
             text = text.replace('private func toggleExpansion() {', 'private func toggleExpansion() {\n    QAMetrics.mark("expansion-request", ["id": record.id, "expanded": !expanded])')

@@ -86,6 +86,10 @@ enum VoiceCardStatus: Equatable {
 
 enum VoiceCardAccess: Equatable { case available, choose, off, unavailable }
 
+enum VoiceProgressCheck: Equatable, Sendable {
+  case unchanged, updated, waiting(Date), unavailable, retired
+}
+
 // Live diagnostics only. The durable capture and its frozen request remain the
 // sole authority for delivery. A network path is a wake-up hint, never proof
 // that the service is reachable or that an upload has been acknowledged.
@@ -5587,6 +5591,47 @@ private struct SavedVoiceTextKey: Hashable {
   }
   // A completed job can outlive its lost change event. Read the existing
   // job only. A read never enqueues transcription, feedback, or a new job.
+  // Both a manual check and a missed-event repair inspect the existing job.
+  // Neither operation enters the admission or upload queues.
+  private func inspectVoiceProgress(_ job: VoiceProcessing, client: ServiceClient,
+    accepting: () -> Bool) async throws -> VoiceProgressCheck {
+    guard accepting(), activeVoiceJobs.contains(job) else { return .retired }
+    let response = try await readVoiceJob(job.recordID, job: job.id, client: client)
+    guard accepting(), activeVoiceJobs.contains(job) else { return .retired }
+    guard let result = response.job, result.id == job.id, result.recordID == job.recordID,
+      result.expectedVersion == job.expectedVersion, result.sourceAssetIDs == job.sourceAssetIDs,
+      response.record.id == job.recordID, response.record.voiceProcessing == result,
+      response.record.version >= job.expectedVersion else { return .unavailable }
+    let sources = Set((response.record.assets ?? []).map(\.id))
+    guard !result.sourceAssetIDs.isEmpty, Set(result.sourceAssetIDs).isSubset(of: sources) else { return .unavailable }
+    guard result != job else { return .unchanged }
+    try await applyRecords([response.record], accepting: {
+      accepting() && self.activeVoiceJobs.contains(job)
+    })
+    guard accepting() else { return .retired }
+    try await persist()
+    return .updated
+  }
+
+  func checkTranscriptionStatus(_ job: VoiceProcessing, sessionID: UUID) async -> VoiceProgressCheck {
+    guard generation == sessionID, !syncPaused, !Task.isCancelled,
+      let owner = voiceTranscriptionOwner, let client, activeVoiceJobs.contains(job) else { return .retired }
+    do {
+      let result = try await inspectVoiceProgress(job, client: client) {
+        self.generation == sessionID && self.voiceTranscriptionOwner == owner && !self.syncPaused && !Task.isCancelled
+      }
+      if generation == sessionID, activeVoiceJobs.contains(job), result == .unchanged {
+        nextVoiceRead[job.recordID] = ContinuousClock.now + .seconds(20)
+      }
+      return result
+    } catch is CancellationError { return .retired }
+    catch {
+      guard generation == sessionID, voiceTranscriptionOwner == owner, activeVoiceJobs.contains(job) else { return .retired }
+      if let retry = (error as? ServiceRequestError)?.retryAfter { return .waiting(retry) }
+      return .unavailable
+    }
+  }
+
   private func refreshActiveVoiceResults(reconnected: Bool = false) {
     guard !syncPaused, !Task.isCancelled, !activeVoiceJobs.isEmpty,
       let owner = voiceTranscriptionOwner, let client else { return }
@@ -5624,19 +5669,10 @@ private struct SavedVoiceTextKey: Hashable {
         // record and keep requests off the write and feed tasks.
         nextVoiceRead[job.recordID] = ContinuousClock.now + .seconds(20)
         do {
-          let response = try await readVoiceJob(job.recordID, job: job.id, client: client)
-          guard let result = response.job, result.id == job.id, result.recordID == job.recordID,
-            result.expectedVersion == job.expectedVersion, result.sourceAssetIDs == job.sourceAssetIDs,
-            response.record.id == job.recordID, response.record.voiceProcessing == result,
-            response.record.version >= job.expectedVersion, result != job else { continue }
-          let sources = Set((response.record.assets ?? []).map(\.id))
-          guard !result.sourceAssetIDs.isEmpty, Set(result.sourceAssetIDs).isSubset(of: sources) else { continue }
-          try await applyRecords([response.record], accepting: {
+          _ = try await inspectVoiceProgress(job, client: client) {
             self.generation == stamp && self.voiceTranscriptionOwner == owner && self.voiceResultReadID == readID
-              && !self.syncPaused && self.activeVoiceJobs.contains(job)
-          })
-          guard generation == stamp, voiceResultReadID == readID else { return }
-          try await persist()
+              && !self.syncPaused && !Task.isCancelled
+          }
         } catch is CancellationError {
           if Task.isCancelled { return }
         } catch {

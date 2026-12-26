@@ -1522,11 +1522,23 @@ import XCTest
     XCTAssertTrue(playing.label.hasPrefix("Pause"), "Upload acknowledgement must not pause local playback")
     let afterUpload = try XCTUnwrap((resumed.value as? String)?.split(separator: " ").first.flatMap { Int($0) })
     XCTAssertGreaterThanOrEqual(afterUpload, atReceipt, "Upload acknowledgement must not reset the playhead")
+    let check = synced.buttons["record-check-transcription"].firstMatch
+    XCTAssertTrue(check.waitForExistence(timeout: 4))
+    XCTAssertTrue(synced.staticTexts["record-last-voice-progress"].firstMatch.waitForExistence(timeout: 6))
+    let beforeCheck = try await sharedVoiceStatus()
+    check.tap()
+    XCTAssertTrue(synced.staticTexts["record-voice-checked"].firstMatch.waitForExistence(timeout: 6))
+    let afterCheck = try await sharedVoiceStatus()
+    XCTAssertGreaterThan(try XCTUnwrap(afterCheck["job_reads"] as? Int), try XCTUnwrap(beforeCheck["job_reads"] as? Int))
+    XCTAssertEqual(afterCheck["job_submissions"] as? Int, beforeCheck["job_submissions"] as? Int)
+    XCTAssertEqual(afterCheck["provider"] as? Int, providerBefore + 1)
+    XCTAssertTrue(playing.label.hasPrefix("Pause"), "Checking status cannot replace the active player")
     snapshot("voice-offline-synced-processing")
     control("shared-voice-gate", ["hold": false])
     XCTAssertTrue(synced.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 30),
       "The transcription must appear on the same note without a second action")
     XCTAssertTrue(playing.label.hasPrefix("Pause"), "Recognition must leave the same player running")
+    XCTAssertTrue(check.waitForNonExistence(timeout: 3))
     let advancing = NSPredicate { element, _ in
       guard let raw = (element as? XCUIElement)?.value as? String, let word = raw.split(separator: " ").first,
         let value = Int(word) else { return false }

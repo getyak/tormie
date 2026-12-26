@@ -17,12 +17,46 @@ private struct NoteVoiceStatus: View {
   let status: VoiceCardStatus
   let access: VoiceCardAccess
   let hasText: Bool
+  let job: VoiceProcessing?
+  let store: WorkspaceStore?
   let review: () -> Void
   let request: ((UUID) async -> Bool)?
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.dynamicTypeSize) private var size
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var requesting = false
+  @State private var lastCheck: Date?
+  @State private var lastProgress: Date?
+  @State private var reading = false
+  @State private var retryAt: Date?
+  @State private var readFailed = false
+
+  private func timed(_ key: InterfaceMessage, _ date: Date, seconds: Bool = false) -> String {
+    let formatted = date.formatted(Date.FormatStyle(
+      date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated,
+      time: seconds ? .standard : .shortened, locale: Locale(identifier: language.rawValue)))
+    return language.text(key).replacingOccurrences(of: "{time}", with: formatted)
+  }
+
+  private var observedJob: VoiceProcessing? {
+    guard status == .processing || status == .requested, let job, job.isActive, store != nil else { return nil }
+    return job
+  }
+
+  private func check(_ current: VoiceProcessing) {
+    guard !reading, retryAt == nil, let store, let session = store.connectionOwnerEpoch else { return }
+    reading = true
+    Task { @MainActor in
+      defer { reading = false }
+      let result = await store.checkTranscriptionStatus(current, sessionID: session)
+      guard store.connectionOwnerEpoch == session, result != .retired else { return }
+      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+        lastCheck = result == .unchanged ? Date() : nil
+        readFailed = result == .unavailable
+        if case .waiting(let until) = result { retryAt = until }
+      }
+    }
+  }
 
   private var message: String {
     switch status {
@@ -62,7 +96,14 @@ private struct NoteVoiceStatus: View {
         .contentTransition(reduceMotion ? .identity : .opacity)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: status)
         .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-        if status == .review {
+        if let current = observedJob {
+          Button { check(current) } label: {
+            Text(language.text(reading ? .iosVoiceCheckingStatus : .iosVoiceCheckStatus))
+              .font(.footnote.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+              .frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+          }.layoutPriority(1).disabled(reading || retryAt != nil)
+            .accessibilityIdentifier("record-check-transcription")
+        } else if status == .review {
           Button(language.text(.iosCardReview), action: review).frame(minHeight: 44)
         } else if status == .original || status == .failed, access == .choose, request != nil {
           Button(language.text(.iosChooseRecording), action: review).frame(minHeight: 44)
@@ -85,6 +126,33 @@ private struct NoteVoiceStatus: View {
           .accessibilityLabel(language.text(status == .original ? .iosTranscribeDoubao : .iosCardRetrySpeech))
           .accessibilityIdentifier(status == .original ? "record-start-transcription" : "record-retry-transcription")
         }
+      }
+      if let current = observedJob {
+        VStack(alignment: .leading, spacing: 4) {
+          if let lastProgress {
+            Text(timed(.iosVoiceLastProgress, lastProgress)).accessibilityIdentifier("record-last-voice-progress")
+          }
+          if let retryAt {
+            Text(timed(.iosVoiceCheckAfter, retryAt, seconds: true))
+          } else if readFailed {
+            Text(language.text(.iosVoiceCheckFailed))
+          } else if let lastCheck {
+            Text(timed(.iosVoiceCheckedAt, lastCheck, seconds: true))
+              .accessibilityIdentifier("record-voice-checked")
+          }
+        }.foregroundStyle(.secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+          .task(id: current.updatedAt) {
+            guard let progress = RecordTimestamp.date(current.updatedAt) else { return }
+            let delay = progress.timeIntervalSinceNow + 90
+            if delay > 0 { try? await Task.sleep(for: .seconds(min(delay, 90))) }
+            guard !Task.isCancelled else { return }
+            lastProgress = progress
+          }
+          .task(id: retryAt) {
+            guard let deadline = retryAt else { return }
+            try? await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
+            if !Task.isCancelled && retryAt == deadline { retryAt = nil }
+          }
       }
       if status == .failed && hasText && access != .off {
         Text(language.text(.iosCardAudioAndTextKept)).foregroundStyle(.secondary)
@@ -422,7 +490,9 @@ struct LiveRecordRow: View {
           let status = VoiceCardStatus(record, state: transcriptionState)
           if status != .none && !(showsFullText && status == .original) {
             NoteVoiceStatus(status: status, access: voiceAccess, hasText: !record.text.isEmpty,
+              job: record.voiceProcessing, store: audioStore,
               review: onOpen, request: showsFullText ? nil : onRetryTranscription)
+              .id([record.voiceProcessing?.id, record.voiceProcessing?.updatedAt])
           }
         }
       }

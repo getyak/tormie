@@ -551,7 +551,20 @@ import Foundation
     // Only a read of this job may update the card after a dropped event.
     guard let awaitingResult = hot.records.first(where: { $0.id == hotRecordID }),
       awaitingResult.voiceProcessing?.isActive == true else { throw WorkspaceError.invalidResponse }
+    guard let activeJob = awaitingResult.voiceProcessing else { throw WorkspaceError.invalidResponse }
+    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "result-pending"]))
+    let initialReads: [String: Int] = try await control.request("qa-result-reads")
+    check(await hot.checkTranscriptionStatus(activeJob, sessionID: UUID()) == .retired,
+      "T-04 an old sign-in cannot request another reading")
+    async let firstCheck = hot.checkTranscriptionStatus(activeJob, sessionID: epoch)
+    async let secondCheck = hot.checkTranscriptionStatus(activeJob, sessionID: epoch)
+    let manualChecks = await [firstCheck, secondCheck]
     let beforeReads: [String: Int] = try await control.request("qa-result-reads")
+    let afterCheck: Counts = try await control.request("qa-counts")
+    check(manualChecks == [.unchanged, .unchanged] && beforeReads[hotRecordID] == (initialReads[hotRecordID] ?? 0) + 1 &&
+      afterCheck.admissions == hotCounts.admissions && afterCheck.creates == hotCounts.creates &&
+      hot.voiceTextState(for: awaitingResult) == .inProgress,
+      "T-04 repeated checks share one GET, leave the original and do not request recognition again")
     let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "result-throttled"]))
     hot.networkPathChanged(available: false, epoch: epoch)
     hot.networkPathChanged(available: true, epoch: epoch)
@@ -565,6 +578,10 @@ import Foundation
     await hot.flush()
     check(hot.state?.pendingVoiceFeedback == [feedbackProbe], "N-09 the pending feedback remains intact during cooldown")
     hot.state?.pendingVoiceFeedback = []
+    let coolingDown = await hot.checkTranscriptionStatus(activeJob, sessionID: epoch)
+    if case .waiting(let until) = coolingDown {
+      check(until > Date(), "T-04 manual status checks respect the shared Retry-After deadline")
+    } else { check(false, "T-04 expected delayed reading instead of a new request") }
     for _ in 0..<3 {
       hot.networkPathChanged(available: false, epoch: epoch)
       hot.networkPathChanged(available: true, epoch: epoch)
@@ -595,6 +612,8 @@ import Foundation
     hot.networkPathChanged(available: true, epoch: epoch)
     let afterReads: [String: Int] = try await control.request("qa-result-reads")
     let finalCounts: Counts = try await control.request("qa-counts")
+    check(await hot.checkTranscriptionStatus(activeJob, sessionID: epoch) == .retired,
+      "T-04 a stale progress button no longer reads a completed job")
     check(afterReads[hotRecordID] == (duringCooldown[hotRecordID] ?? 0) + 1 &&
       finalCounts.admissions == hotCounts.admissions && finalCounts.feedback == hotCounts.feedback &&
       finalCounts.creates == hotCounts.creates && finalCounts.legacy == hotCounts.legacy,

@@ -4477,6 +4477,12 @@ enum InterfaceMessage: CaseIterable {
   case iosVoicePermissionOff
   case iosVoiceRequestWaiting
   case iosVoiceSyncProcessing
+  case iosVoiceCheckStatus
+  case iosVoiceCheckingStatus
+  case iosVoiceLastProgress
+  case iosVoiceCheckedAt
+  case iosVoiceCheckFailed
+  case iosVoiceCheckAfter
   case iosVoiceSyncFailed
   case iosVoiceRetryText
   case iosChooseRecording
@@ -10183,6 +10189,12 @@ enum InterfaceMessage: CaseIterable {
     case .iosVoicePermissionOff: return ["Recording synced · Transcription is off","录音已同步 · 转写已关闭","錄音已同步 · 轉寫已關閉","録音を同期済み · 文字起こしはオフです"]
     case .iosVoiceRequestWaiting: return ["Recording synced · Waiting to transcribe","录音已同步 · 等待转写","錄音已同步 · 等待轉寫","録音を同期済み · 文字起こし待ち"]
     case .iosVoiceSyncProcessing: return ["Recording synced · Transcribing…","录音已同步 · 正在转写…","錄音已同步 · 正在轉寫…","録音を同期済み · 文字起こし中…"]
+    case .iosVoiceCheckStatus: return ["Check status","检查进度","檢查進度","進捗を確認"]
+    case .iosVoiceCheckingStatus: return ["Checking…","正在查询…","正在查詢…","確認中…"]
+    case .iosVoiceLastProgress: return ["Last update · {time}","上次有进展 · {time}","上次有進展 · {time}","前回の更新 · {time}"]
+    case .iosVoiceCheckedAt: return ["Checked at {time} · No change yet","{time} 已查询，进度暂无变化","{time} 已查詢，進度暫無變化","{time} に確認 · 変化はありません"]
+    case .iosVoiceCheckFailed: return ["Couldn’t check right now. Your recording is synced.","暂时查不到进度，录音已同步。","暫時查不到進度，錄音已同步。","進捗を確認できませんでした。録音は同期済みです。"]
+    case .iosVoiceCheckAfter: return ["Check again at {time}","{time} 后可再次查询","{time} 後可再次查詢","{time} 以降に再確認できます"]
     case .iosVoiceSyncFailed: return ["Recording synced · Transcription failed","录音已同步 · 转写失败","錄音已同步 · 轉寫失敗","録音を同期済み · 文字起こしに失敗しました"]
     case .iosVoiceRetryText: return ["Retry transcription","重试转写","重試轉寫","文字起こしを再試行"]
     case .iosChooseRecording: return ["Choose recording","选择原音","選擇原音","録音を選択"]

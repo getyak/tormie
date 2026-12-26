@@ -55,6 +55,7 @@ const voicePath = join(voiceFolder, voiceSHA); writeFileSync(voicePath, voiceByt
 store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(voiceAssetID, user.id, voiceSHA, 'SYNTHETIC-waveform.wav', 'audio/wav', voiceBytes.length, voicePath, new Date().toISOString());
 const voiceRecord = store.insertRecord(user.id, { id: '51100000-0000-4000-8000-000000000001', kind: 'audio', text: 'SYNTHETIC typed voice caption.', captured_at: '2026-01-01T00:00:00Z', assets: [voiceAssetID], meta: { source: 'synthetic-audit', text_layer: 'original_text', audio_duration_seconds: 12 } });
 let voiceGate = true, heldVoice = [], voiceProviderRequests = 0, voiceRangeRequests = 0, voiceWaveformRequests = 0;
+let voiceStatusReads = 0, voiceSubmissions = 0;
 const releaseVoice = () => { for (const release of heldVoice.splice(0)) release(); };
 const app = createApplication({ config, store, fetchImpl: async (url, options) => {
   if (String(url).startsWith('https://openspeech.bytedance.com/')) {
@@ -164,6 +165,10 @@ function restoreSetupBaseline() {
   setupBaseline = undefined;
 }
 const server = createServer(async (req, res) => {
+  if (/^\/api\/v1\/records\/[0-9a-f-]+\/transcription$/.test(req.url)) {
+    if (req.method === 'GET') voiceStatusReads++;
+    if (req.method === 'POST') voiceSubmissions++;
+  }
   if (req.url === '/synthetic-provider/v1/chat/completions') {
     let body = '';
     for await (const chunk of req) { body += chunk; if (body.length > 2_000_000) { res.writeHead(413).end(); return; } }
@@ -254,6 +259,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
         ranges: voiceRangeRequests, waveforms: voiceWaveformRequests, waveform_status: waveformStatus,
         provider: voiceProviderRequests, job: record.voice_processing || null, version: record.version,
+        job_reads: voiceStatusReads, job_submissions: voiceSubmissions,
         offline_uploads: [...offlineAudioUploads.values()].reduce((total, n) => total + n, 0),
         offline_upload_keys: offlineAudioUploads.size,
       })); return;
