@@ -571,6 +571,9 @@ private struct SavedVoiceTextKey: Hashable {
   func messageRecoveryDisabledReason(_ message: QueuedMessage, text: String) -> String? {
     guard messageBelongsToSelection(message) else { return "Open this Agent’s conversation before sending." }
     let saved = conversationUnsentMessageDrafts.first { $0.id == message.id } ?? message
+    if saved.rejectedQuote == true {
+      return "This local version can’t be confirmed. Remove the quote and choose the note again."
+    }
     if saved.messageOnlyText != nil {
       guard messageOnlyAvailable, saved.agentID == "tormie", saved.conversationID == selectedConversationID else {
         return "Open the main Tormie conversation on a service that can send only this message."
@@ -4335,6 +4338,7 @@ private struct SavedVoiceTextKey: Hashable {
     var checkpoint = capture
     checkpoint.textRevisions = state?.pending.items[index].textRevisions
     checkpoint.conflictedTextRevision = state?.pending.items[index].conflictedTextRevision
+    checkpoint.revokedQuoteOperations = state?.pending.items[index].revokedQuoteOperations
     state?.pending.items[index] = checkpoint
     try await persist()
   }
@@ -4707,7 +4711,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private struct LocalQuoteReview: Error { let message: QueuedMessage }
   private func confirmedChatSources(_ item: QueuedMessage) throws -> [SourceReference] {
-    guard item.sources.contains(where: { $0.localOperation != nil || $0.version <= 0 }) else { return item.sources }
+    guard item.canReviewQuotes || item.sources.contains(where: { $0.version <= 0 }) else { return item.sources }
     let exact = item.sources.compactMap { confirmedReference($0) }
     guard exact.count == item.sources.count, !item.requestAI || aiProcessingAllowed,
       !exact.contains(where: { recordTrashTombstones.contains($0.recordID) })
@@ -4956,6 +4960,13 @@ private struct SavedVoiceTextKey: Hashable {
           text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, frozenBody: item.wireBody,
           agentID: item.agentID, conversationID: item.conversationID,
           voiceJobIDs: (item.attachments ?? []).compactMap(\.voiceJobID))
+      } catch let error as ServiceRequestError where item.canReviewQuotes &&
+        (error.status == 404 || error.status == 409) &&
+        (error.code == "source_unavailable" || error.code == "source_version_missing") {
+        // This refusal is definitive. A timeout or unknown response must
+        // keep the original bytes and key in the queue instead.
+        item.rejectedQuote = true
+        throw LocalQuoteReview(message: item)
       } catch let error as ServiceRequestError where error.code == "voice_source_changed" {
         try await retainMessageForReview(item, owner: owner, generation: stamp)
         if connectionOwnerEpoch == stamp { composerError = "A recording changed. Review your unsent message before sending." }
@@ -5916,7 +5927,10 @@ private struct SavedVoiceTextKey: Hashable {
     requestedNoteChat = RecordReplyContext(record: record, owner: owner, sessionID: writingSessionID)
   }
   private func confirmLocalQuote(_ operation: UUID, text: String, record: ServiceRecord) {
-    guard let receipt = NoteQuoteReceipt(operation: operation, record: record, text: text) else { return }
+    guard !recordTrashTombstones.contains(record.id),
+      let capture = pending.first(where: { $0.recordID == record.id }),
+      capture.originalUnavailable != true, capture.revokedQuoteOperations?.contains(operation) != true,
+      let receipt = NoteQuoteReceipt(operation: operation, record: record, text: text) else { return }
     let active = references
     state?.rememberQuote(receipt, protecting: active)
   }
@@ -5930,7 +5944,8 @@ private struct SavedVoiceTextKey: Hashable {
     guard !recordTrashTombstones.contains(source.recordID) else { return false }
     guard let operation = source.localOperation else { return source.version > 0 }
     guard source.version == 0, !recordTrashTombstones.contains(source.recordID) else { return false }
-    if pending.contains(where: { $0.recordID == source.recordID && $0.syncBlocked == true }) { return false }
+    if pending.contains(where: { $0.recordID == source.recordID &&
+      ($0.syncBlocked == true || $0.revokedQuoteOperations?.contains(operation) == true) }) { return false }
     if state?.confirmedQuote(source) != nil { return true }
     guard let capture = pending.first(where: { $0.recordID == source.recordID }),
       capture.syncBlocked != true, capture.originalUnavailable != true else { return false }
@@ -5943,9 +5958,9 @@ private struct SavedVoiceTextKey: Hashable {
   }
   func changeRecoveredQuote(_ source: SourceReference, in draft: QueuedMessage,
     to replacement: ServiceRecord?, epoch: UUID) async throws {
-    guard epoch == connectionOwnerEpoch, source.localOperation != nil,
+    guard epoch == connectionOwnerEpoch, draft.canReviewQuotes,
       let saved = conversationUnsentMessageDrafts.first(where: { $0.id == draft.id }),
-      saved.sources == draft.sources, saved.noteEditTarget == nil, saved.messageOnlyText == nil,
+      saved.canReviewQuotes, saved.sources == draft.sources, saved.noteEditTarget == nil, saved.messageOnlyText == nil,
       saved.wireBody == nil, saved.noteResearch != true, !committingMessages.contains(saved.id),
       let index = state?.messageDrafts?.firstIndex(where: { $0.id == saved.id }),
       let position = saved.sources.firstIndex(of: source) else { throw CancellationError() }
@@ -5961,12 +5976,16 @@ private struct SavedVoiceTextKey: Hashable {
     committingMessages.insert(saved.id)
     defer { if generation == epoch { committingMessages.remove(saved.id) } }
     state?.messageDrafts?[index].sources = next
+    state?.messageDrafts?[index].reviewingQuotes = next.isEmpty ? nil : true
+    state?.messageDrafts?[index].rejectedQuote = nil
     if next.isEmpty { state?.messageDrafts?[index].referenceDay = nil }
     do { try await persist() }
     catch {
       if generation == epoch, let i = state?.messageDrafts?.firstIndex(where: { $0.id == saved.id }),
         state?.messageDrafts?[i].sources == next {
         state?.messageDrafts?[i].sources = saved.sources
+        state?.messageDrafts?[i].reviewingQuotes = saved.reviewingQuotes
+        state?.messageDrafts?[i].rejectedQuote = saved.rejectedQuote
         state?.messageDrafts?[i].referenceDay = saved.referenceDay
       }
       throw error
@@ -5986,8 +6005,9 @@ private struct SavedVoiceTextKey: Hashable {
     guard record.kind == "text", record.assets?.isEmpty != false, record.meta?.transcript == nil,
       !record.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       record.text.utf8.count <= 16_000 else { return nil }
-    return SourceReference(recordID: capture.recordID, version: 0, quote: record.text,
-      localOperation: capture.textRevisions?.last?.id ?? capture.id)
+    let operation = capture.textRevisions?.last?.id ?? capture.id
+    guard capture.revokedQuoteOperations?.contains(operation) != true else { return nil }
+    return SourceReference(recordID: capture.recordID, version: 0, quote: record.text, localOperation: operation)
   }
   func selectLocalQuote(_ source: SourceReference, epoch: UUID?) {
     guard let epoch, epoch == connectionOwnerEpoch else { return }
@@ -7571,7 +7591,12 @@ private struct SavedVoiceTextKey: Hashable {
           workspace.recordSearchHistory?.openedIDs.removeAll { deleting.contains($0) }
           for index in workspace.pending.items.indices {
             let item = workspace.pending.items[index]
-            if item.syncBlocked == true, item.conflictedTextRevision != nil, deleting.contains(item.recordID) {
+            guard deleting.contains(item.recordID) else { continue }
+            var revoked = item.revokedQuoteOperations ?? []
+            revoked.insert(item.id)
+            revoked.formUnion((item.textRevisions ?? []).map(\.id))
+            workspace.pending.items[index].revokedQuoteOperations = revoked
+            if item.syncBlocked == true, item.conflictedTextRevision != nil {
               workspace.pending.items[index].originalUnavailable = true
             }
           }

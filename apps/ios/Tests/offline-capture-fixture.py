@@ -11,6 +11,8 @@ from fixture_server import LoopbackHTTPServer
 release = threading.Event()
 ack_release = threading.Event()
 message_ack_release = threading.Event()
+quote_patch_waiting = threading.Event()
+quote_patch_release = threading.Event()
 network_transition_release = threading.Event()
 fast_note_connected = threading.Event()
 long_upload_release = threading.Event()
@@ -211,6 +213,11 @@ class Handler(BaseHTTPRequestHandler):
         if route == '/qa/synced-offline-off':
             synced_offline.clear()
             return self.reply(200, {})
+        if route == '/qa/quote-patch-waiting':
+            return self.reply(200, {'waiting': quote_patch_waiting.is_set()})
+        if route == '/qa/quote-patch-release':
+            quote_patch_release.set()
+            return self.reply(200, {})
         if route == '/qa/synced-patch':
             return self.reply(200, {'applied': synced_patch_applied.is_set(), 'keys': list(synced_patch_keys)})
         if route.startswith('/qa/recover-same-version/'):
@@ -356,6 +363,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, {'record': dict(edited, assets=[*current['assets'], assets[-1]])})
                 if edited['text'] == 'Synthetic offline edit first revision':
                     return self.reply(503, {'error': {'message': 'Synthetic edit committed before response was lost.'}})
+            if edited['text'] == 'Synthetic delayed B after withdrawal':
+                quote_patch_waiting.set()
+                quote_patch_release.wait(30)
             if edited['text'] == 'Synthetic committed edit B':
                 # The server has already committed. Other requests (including
                 # a retry after relaunch) must still be able to read the receipt.
@@ -446,6 +456,10 @@ class Handler(BaseHTTPRequestHandler):
             if is_capture:
                 capture_routes.append({'path': route, 'id': value['id'], 'key': self.headers.get('Idempotency-Key', '').lower(),
                                        'save_only': self.headers.get('X-Tormie-Save-Only', '')})
+        if value.get('text') == 'Synthetic excluded source' and route.endswith('/messages'):
+            return self.reply(404, {'error': {'code': 'source_unavailable', 'message': 'Synthetic source unavailable.'}})
+        if value.get('text') == 'Synthetic missing version' and route.endswith('/messages'):
+            return self.reply(409, {'error': {'code': 'source_version_missing', 'message': 'Synthetic missing version.'}})
         if value.get('text') == 'Synthetic rejected first message' and route.endswith('/messages'):
             return self.reply(422, {'error': {'message': 'Synthetic first chat message rejected.'}})
         if value.get('text') == 'Synthetic offline edit original' and not offline_edit_release.is_set():

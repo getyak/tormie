@@ -1018,6 +1018,72 @@ extension WorkspaceDisk {
       phone.pause()
     }
     try await checkBlockedQuote()
+    @MainActor func checkLateQuoteReceipt() async throws {
+      let disk = WorkspaceCache(root: root.appendingPathComponent("quote-in-flight"))
+      let phone = makeStore("quote-in-flight", disk: WorkspaceDisk(cache: disk))
+      let original = try await peer.create(QueuedCapture(text: "Synthetic delayed A",
+        createdAt: "2026-11-18T00:00:00Z", kind: "text", askFeedback: false, route: .records)).record
+      phone.state?.records = [original]
+      phone.syncing = true
+      check(await phone.edit(record: original, text: "Synthetic delayed B after withdrawal"), "G-02 save B")
+      guard let item = phone.pending.first, let quote = phone.localQuote(for: item) else {
+        check(false, "G-02 missing local selection for held PATCH"); return
+      }
+      phone.syncing = false
+      let sending = Task { await phone.flush() }
+      check(try await eventually { try await control("quote-patch-waiting")["waiting"] as? Bool == true },
+        "G-02 hold the committed acknowledgement")
+      _ = try await control("withdraw-record/" + original.id)
+      _ = try? await phone.readRecordForDisplay(original.id, epoch: phone.connectionOwnerEpoch)
+      let cold = makeStore("quote-in-flight", disk: WorkspaceDisk(cache: disk))
+      cold.state = try await WorkspaceDisk(cache: disk).load(identity: owner)
+      check(!cold.canQueueQuote(quote) && cold.pending.first.flatMap { cold.localQuote(for: $0) } == nil,
+        "G-02 a relaunch during withdrawal cannot quote a pending revoked revision")
+      _ = try await control("quote-patch-release")
+      await sending.value
+      check(try await eventually { !phone.syncing }, "G-02 finish a held operation")
+      cold.state = try await WorkspaceDisk(cache: disk).load(identity: owner)
+      check(cold.confirmedReference(quote) == nil && !cold.canQueueQuote(quote),
+        "G-02 a delayed success cannot resurrect the withdrawn version on relaunch")
+      _ = try await control("restore-record/" + original.id)
+      phone.pause()
+      cold.pause()
+    }
+    try await checkLateQuoteReceipt()
+    @MainActor func checkRejectedQuote(_ text: String) async throws {
+      let name = "quotation-" + text
+      let files = ChatMediaStore(root: root.appendingPathComponent(name + "-files"))
+      let phone = makeStore(name, files: files)
+      phone.syncing = true
+      phone.recordDraft = "Synthetic queued original for " + text
+      check(await phone.saveRecord(), "G-02 add an offline original before a definitive rejection")
+      guard let item = phone.pending.first, let quote = phone.localQuote(for: item) else {
+        check(false, "G-02 expected a pending quote for " + text); return
+      }
+      phone.selectLocalQuote(quote, epoch: phone.connectionOwnerEpoch)
+      phone.messageDraft = text
+      await phone.sendMessage(deliveryInBackground: true)
+      let later = "Synthetic independent message after " + text
+      phone.messageDraft = later
+      await phone.sendMessage(deliveryInBackground: true)
+      await Task.yield()
+      phone.syncing = false
+      await phone.flush()
+      check(try await eventually { phone.pendingMessages.isEmpty && phone.messages.contains { $0.text == later } },
+        "G-07 a definitive source refusal must release the queue")
+      guard let draft = phone.conversationUnsentMessageDrafts.first, let epoch = phone.connectionOwnerEpoch else {
+        check(false, "G-02 recover the rejected question " + text); return
+      }
+      check(draft.text == text && draft.rejectedQuote == true &&
+        phone.messageRecoveryDisabledReason(draft, text: text) != nil, "G-02 review the rejected source first")
+      try await phone.changeRecoveredQuote(quote, in: draft, to: nil, epoch: epoch)
+      let cleaned = phone.conversationUnsentMessageDrafts.first
+      check(cleaned?.sources.isEmpty == true && cleaned?.text == text && cleaned?.rejectedQuote == nil &&
+        !phone.messages.contains(where: { $0.text == text }), "G-02 removing a reference does not send the draft")
+      phone.pause()
+    }
+    try await checkRejectedQuote("Synthetic excluded source")
+    try await checkRejectedQuote("Synthetic missing version")
     @MainActor func checkComparedVoiceCaption() async throws {
       let name = "compared-voice-caption"
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))

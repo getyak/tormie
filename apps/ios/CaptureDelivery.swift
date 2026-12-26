@@ -177,9 +177,9 @@ struct CaptureDraftEditor: View {
   @ViewBuilder private func recoveryQuotes(_ draft: QueuedMessage) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       ForEach(draft.sources, id: \.citationKey) { source in
-        if source.localOperation != nil {
+        if draft.canReviewQuotes {
           VStack(alignment: .leading, spacing: 6) {
-            if store.canQueueQuote(source) {
+            if store.canQueueQuote(source), draft.rejectedQuote != true {
               Text(source.quote).lineLimit(3).font(.subheadline)
             } else {
               Label(language.text(.iosReferenceLocalUnavailable), systemImage: "quote.bubble")

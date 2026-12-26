@@ -528,6 +528,9 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var rejectedTagsRevision: UUID? = nil
   var comparisonBaseText: String? = nil
   var originalUnavailable: Bool? = nil
+  // An acknowledgement can arrive after revocation or be replayed after a
+  // restart. Restoring access must not re-authorize these earlier selections.
+  var revokedQuoteOperations: Set<UUID>? = nil
   // The create may finish while an editor still holds its local snapshot.
   var acknowledgedOriginal: ServiceRecord? = nil
   // The local queue uses a UUID. A service record has an opaque string ID,
@@ -1321,6 +1324,10 @@ struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var noteResearch: Bool? = nil
   var noteEditTarget: NoteEditTarget? = nil
   var noteEditTargetChanged: Bool? = nil
+  var reviewingQuotes: Bool? = nil
+  var rejectedQuote: Bool? = nil
+  var hasLocalQuotes: Bool { sources.contains { $0.localOperation != nil } }
+  var canReviewQuotes: Bool { hasLocalQuotes || reviewingQuotes == true }
   var referenceDay: ChatReferenceDay? = nil
   // Keep these words out of the legacy text and wire body. An older app
   // reopening this outbox can only attempt an empty ordinary send.
