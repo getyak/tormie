@@ -53,7 +53,7 @@ test('PRODUCT-12 three deliveries of one note.created event admit one feedback r
   const note = create.data.record;
   const path = `/records/${note.id}/feedback`;
   const event = { trigger: 'note.created', expected_version: note.version };
-  const deliveries = await Promise.all([event, { ...event, agent_id: 'tormie' }, { trigger: 'note.created' }]
+  const deliveries = await Promise.all([{ ...event, expected_updated_at: note.updated_at }, { ...event, agent_id: 'tormie' }, { trigger: 'note.created' }]
     .map((body, index) => request(path, body, token, `event-delivery-${index}`)));
   assert.deepEqual(deliveries.map(result => result.response.status), [202, 202, 202]);
   const runID = deliveries[0].data.run.id;

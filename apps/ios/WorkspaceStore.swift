@@ -3216,6 +3216,9 @@ private struct SavedVoiceTextKey: Hashable {
       }
       for index in (message.attachments ?? []).indices {
         let media = message.attachments![index]
+        // Sending a reviewed draft is a fresh choice. It no longer depends
+        // on the job that stopped the original automatic delivery.
+        if media.transcribeOnSend != true { message.attachments?[index].voiceJobID = nil }
         guard media.source == nil, media.transcript?.provider.hasSuffix("-edited") == true else { continue }
         let file = try await chatFiles.url(media, owner: owner)
         var copy = try await chatFiles.stage(file, owner: owner, mime: media.mime, createdAt: media.createdAt, timezone: media.timezone)
@@ -4144,7 +4147,12 @@ private struct SavedVoiceTextKey: Hashable {
       do {
         response = try await client.send(
           text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, frozenBody: item.wireBody,
-          agentID: item.agentID, conversationID: item.conversationID)
+          agentID: item.agentID, conversationID: item.conversationID,
+          voiceJobIDs: (item.attachments ?? []).compactMap(\.voiceJobID))
+      } catch let error as ServiceRequestError where error.code == "voice_source_changed" {
+        try await retainMessageForReview(item, owner: owner, generation: stamp)
+        if connectionOwnerEpoch == stamp { composerError = "A recording changed. Review your unsent message before sending." }
+        return
       } catch let error as ServiceRequestError where item.noteEditTarget != nil && error.code == "note_edit_target_changed" {
         item.noteEditTargetChanged = true
         try await retainMessageForReview(item, owner: owner, generation: stamp)
@@ -4453,7 +4461,11 @@ private struct SavedVoiceTextKey: Hashable {
         let result = try await readVoiceJob(request.recordID, job: jobID, client: client)
         guard generation == stamp, state?.identity == owner else { return }
         guard retirement == voiceRetirements[request.recordID], state?.pendingVoiceFeedback?.contains(request) == true else { continue }
-        guard let job = result.job else { continue }
+        guard let job = result.job else {
+          state?.pendingVoiceFeedback?.removeAll { $0.id == request.id }
+          try await persist()
+          continue
+        }
         if job.id == jobID, job.isActive { continue }
         if job.id != jobID || job.status == "needs_review" || (job.status == "complete" && result.record.version != request.expectedVersion + 1) {
           await retainFeedbackForReview(request, owner: owner, generation: stamp)
@@ -5279,10 +5291,12 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   private func enqueueRecordFeedback(_ record: ServiceRecord, id: UUID, includeTranscript: Bool = false, captureEvent: Bool = false, retryRunID: String? = nil) {
-    if let existing = state?.recordFeedbackQueue?[record.id], existing.version == record.version { return }
+    if let existing = state?.recordFeedbackQueue?[record.id], existing.version == record.version,
+      existing.expectedUpdatedAt == nil || existing.expectedUpdatedAt == record.updatedAt { return }
     if state?.recordFeedbackQueue == nil { state?.recordFeedbackQueue = [:] }
     state?.recordFeedbackQueue?[record.id] = QueuedRecordFeedback(id: id, recordID: record.id,
-      version: record.version, includeTranscript: includeTranscript, captureEvent: captureEvent ? true : nil, retryRunID: retryRunID)
+      version: record.version, includeTranscript: includeTranscript, captureEvent: captureEvent ? true : nil,
+      retryRunID: retryRunID, expectedUpdatedAt: record.updatedAt)
   }
   private func flushRecordFeedback(client: ServiceClient, generation stamp: UUID) async {
     guard generation == stamp, let owner = state?.identity, config?.capabilities.recordActivity == true else { return }
@@ -5295,8 +5309,10 @@ private struct SavedVoiceTextKey: Hashable {
           // The intent and idempotency key must survive a lost admission response.
           try await persist()
           guard generation == stamp, state?.identity == owner, aiProcessingAllowed, !Task.isCancelled else { return }
+          guard state?.recordFeedbackQueue?[request.recordID] == request else { continue }
           let result = try await client.feedback(recordID: request.recordID, version: request.version,
-            idempotency: request.id, includeTranscript: request.includeTranscript, captureEvent: request.isCaptureFeedback, retryRunID: request.retryRunID)
+            idempotency: request.id, includeTranscript: request.includeTranscript, captureEvent: request.isCaptureFeedback,
+            retryRunID: request.retryRunID, expectedUpdatedAt: request.expectedUpdatedAt)
           guard generation == stamp, state?.identity == owner, state?.recordFeedbackQueue?[request.recordID]?.id == request.id else { return }
           guard let runID = result.id else { throw WorkspaceError.invalidResponse }
           request.runID = runID
@@ -5304,6 +5320,11 @@ private struct SavedVoiceTextKey: Hashable {
           try await persist()
         } catch let error as ServiceRequestError where (400..<500).contains(error.status) && error.status != 401 && error.status != 429 {
           guard generation == stamp, state?.identity == owner, state?.recordFeedbackQueue?[request.recordID]?.id == request.id else { return }
+          if error.code == "feedback_source_changed" {
+            state?.recordFeedbackQueue?[request.recordID] = nil
+            try? await persist()
+            continue
+          }
           request.issue = friendly(error)
           state?.recordFeedbackQueue?[request.recordID] = request
           try? await persist()
@@ -5903,6 +5924,11 @@ private struct SavedVoiceTextKey: Hashable {
         for id in crossedDeletions.subtracting(deleting) {
           let before = original.first { $0.id == id }
           let after = prepared.records.first { $0.id == id }
+          if let request = workspace.recordFeedbackQueue?[id],
+            request.expectedUpdatedAt == nil || request.expectedUpdatedAt != after?.updatedAt {
+            workspace.recordFeedbackQueue?[id] = nil
+            workspace.recordFeedbackWork?[id] = nil
+          }
           if let current = after, let updatedAt = current.updatedAt,
             before?.updatedAt == updatedAt, before?.version == current.version,
             !(workspace.pendingTranscriptions ?? []).contains(where: {

@@ -999,7 +999,8 @@ struct ServiceClient: Sendable {
   func request<T: Decodable & Sendable>(
     _ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil,
     contentType: String = "application/json", idempotency: String? = nil, filename: String? = nil,
-    sha256: String? = nil, timeout: TimeInterval = 60, chatTools: Bool = true
+    sha256: String? = nil, timeout: TimeInterval = 60, chatTools: Bool = true,
+    requireUnrestored: Bool = false, voiceJobIDs: [String] = []
   ) async throws -> T {
     let url = baseURL.appendingPathComponent("api/v1").appendingPathComponent(path)
     guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
@@ -1021,6 +1022,13 @@ struct ServiceClient: Sendable {
     req.setValue(deviceClient, forHTTPHeaderField: "X-Tormie-Client")
     #endif
     if chatTools { req.setValue("1", forHTTPHeaderField: "X-Tormie-Chat-Tools") }
+    if requireUnrestored { req.setValue("1", forHTTPHeaderField: "X-Tormie-Require-Unrestored") }
+    if !voiceJobIDs.isEmpty {
+      guard voiceJobIDs.allSatisfy({ id in !id.isEmpty && id.utf8.count <= 128 &&
+        id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+      }) else { throw WorkspaceError.invalidResponse }
+      req.setValue(voiceJobIDs.joined(separator: ","), forHTTPHeaderField: "X-Tormie-Voice-Jobs")
+    }
     if chatTools && path == "messages" && method == "POST" {
       req.setValue("1", forHTTPHeaderField: "X-Tormie-Answer-View")
       req.setValue("1", forHTTPHeaderField: "X-Tormie-Schedule-Cards")
@@ -1550,10 +1558,10 @@ struct ServiceClient: Sendable {
     }
     return try json(value)
   }
-  func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, frozenBody: Data? = nil, agentID: String? = nil, conversationID: String? = nil) async throws -> SendResponse {
+  func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, frozenBody: Data? = nil, agentID: String? = nil, conversationID: String? = nil, voiceJobIDs: [String] = []) async throws -> SendResponse {
     // A retry never derives a request from the current selection or draft.
     let body = try frozenBody ?? messageBody(text: text, sources: sources, requestAI: requestAI, id: id, agentID: agentID, conversationID: conversationID)
-    return try await request("messages", method: "POST", body: body, idempotency: id.uuidString)
+    return try await request("messages", method: "POST", body: body, idempotency: id.uuidString, voiceJobIDs: voiceJobIDs)
   }
   func sendMessageOnly(text: String, id: UUID, conversationID: String, acceptWhileReplying: Bool) async throws -> SendResponse {
     var payload: [String: Any] = ["id": id.uuidString.lowercased(), "text": text,
@@ -1573,10 +1581,13 @@ struct ServiceClient: Sendable {
     return response.run
   }
   func feedback(_ record: ServiceRecord, idempotency: UUID? = nil, includeTranscript: Bool = false, captureEvent: Bool = false) async throws -> ServiceRun {
-    try await feedback(recordID: record.id, version: record.version, idempotency: idempotency ?? UUID(), includeTranscript: includeTranscript, captureEvent: captureEvent)
+    try await feedback(recordID: record.id, version: record.version, idempotency: idempotency ?? UUID(),
+      includeTranscript: includeTranscript, captureEvent: captureEvent, expectedUpdatedAt: record.updatedAt)
   }
-  func feedback(recordID: String, version: Int, idempotency: UUID, includeTranscript: Bool = false, captureEvent: Bool = false, retryRunID: String? = nil) async throws -> ServiceRun {
+  func feedback(recordID: String, version: Int, idempotency: UUID, includeTranscript: Bool = false, captureEvent: Bool = false,
+    retryRunID: String? = nil, expectedUpdatedAt: String? = nil) async throws -> ServiceRun {
     var payload: [String: Any] = ["expected_version": version]
+    if let expectedUpdatedAt { payload["expected_updated_at"] = expectedUpdatedAt }
     if let retryRunID { payload["retry_run_id"] = retryRunID }
     else {
       if includeTranscript { payload["include_transcript"] = true }
@@ -1584,7 +1595,7 @@ struct ServiceClient: Sendable {
     }
     let response: RunResponse = try await request(
       "records/" + recordID + "/feedback", method: "POST", body: json(payload),
-      idempotency: idempotency.uuidString)
+      idempotency: idempotency.uuidString, requireUnrestored: expectedUpdatedAt == nil)
     return response.run
   }
   func transcribe(data: Data, filename: String) async throws -> VoiceResponse {
@@ -1629,7 +1640,7 @@ struct ServiceClient: Sendable {
     if let assetID { payload["asset_id"] = assetID }
     if let expectedUpdatedAt { payload["expected_updated_at"] = expectedUpdatedAt }
     return try await request("records/" + recordID + "/transcription", method: "POST",
-      body: json(payload), idempotency: id.uuidString)
+      body: json(payload), idempotency: id.uuidString, requireUnrestored: expectedUpdatedAt == nil)
   }
   func transcription(_ recordID: String) async throws -> VoiceJobResponse {
     guard UUID(uuidString: recordID) != nil else { throw WorkspaceError.invalidResponse }

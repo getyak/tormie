@@ -547,6 +547,7 @@ struct QueuedRecordFeedback: Codable, Equatable, Sendable {
   var retryRunID: String? = nil
   var runID: String? = nil
   var issue: String? = nil
+  var expectedUpdatedAt: String? = nil
   // Older automatic requests used the original capture UUID as their key.
   var isCaptureFeedback: Bool { captureEvent ?? (retryRunID == nil && UUID(uuidString: recordID) == id) }
 }

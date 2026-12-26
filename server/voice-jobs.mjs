@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { fail, sha } from './store.mjs';
+import { fail, sha, expectedRecordUpdate } from './store.mjs';
 import { derivedRecordBody } from '../apps/web/record-text-layer.mjs';
 
 const now = previous => {
@@ -46,6 +46,7 @@ export class VoiceJobService {
     const columns = new Set(store.db.prepare('PRAGMA table_info(record_voice_jobs)').all().map(column => column.name));
     for (const name of ['asset_ids', 'partial_results', 'review_state', 'chat_request_id', 'chat_reply_id']) if (!columns.has(name)) store.db.exec(`ALTER TABLE record_voice_jobs ADD COLUMN ${name} TEXT`);
     if (!columns.has('include_timestamps')) store.db.exec('ALTER TABLE record_voice_jobs ADD COLUMN include_timestamps INTEGER NOT NULL DEFAULT 0');
+    if (!columns.has('detached')) store.db.exec('ALTER TABLE record_voice_jobs ADD COLUMN detached INTEGER NOT NULL DEFAULT 0');
     store.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS voice_chat_request ON record_voice_jobs(chat_request_id) WHERE chat_request_id IS NOT NULL;
       CREATE UNIQUE INDEX IF NOT EXISTS voice_chat_reply ON record_voice_jobs(chat_reply_id) WHERE chat_reply_id IS NOT NULL;`);
     store.voiceJobs = this;
@@ -55,7 +56,7 @@ export class VoiceJobService {
     for (const job of interrupted) this.change(job, 'failed', publicFailure('transcription_interrupted'));
   }
   view(row) {
-    if (!row || row.status === 'cancelled') return null;
+    if (!row || row.status === 'cancelled' || row.detached) return null;
     return { id: row.id, record_id: row.record_id, asset_id: row.asset_id, asset_ids: sourceIDs(row),
       expected_version: row.expected_version, status: row.status, attempt: row.attempt,
       ...(row.review_state ? { review_only: true } : {}),
@@ -96,6 +97,25 @@ export class VoiceJobService {
     this.store.proactive?.cancelVoice(user, id);
     return true;
   }
+  detachTerminalJobs(user, id) {
+    // Keep completed wording and the original history, but never let a
+    // pre-deletion result authorize a new message after Undo.
+    this.store.db.prepare("UPDATE record_voice_jobs SET detached=1,partial_results=NULL WHERE user_id=? AND record_id=? AND status IN ('complete','failed') AND detached=0").run(user, id);
+  }
+  requireMessageJobs(user, header, sources) {
+    if (header === undefined) return;
+    const ids = header.split(',');
+    if (!Array.isArray(sources) || !ids.length || ids.length > sources.length || ids.length > 64) {
+      fail(400, 'invalid_voice_jobs', 'Choose the recordings attached to this message.');
+    }
+    const read = this.store.db.prepare("SELECT record_id FROM record_voice_jobs WHERE user_id=? AND id=? AND detached=0 AND status IN ('failed','complete')");
+    for (const id of ids) {
+      const job = read.get(user, id.trim());
+      if (!job || !sources.some(source => source?.record_id === job.record_id)) {
+        fail(409, 'voice_source_changed', 'A recording changed. Review the unsent message.');
+      }
+    }
+  }
   abortRetired(id) {
     if (this.inflight?.id === id) this.inflight.controller.abort();
   }
@@ -113,17 +133,12 @@ export class VoiceJobService {
     for (const asset of assets) this.store.asset(user, asset.id);
     return { record, assets };
   }
-  submit(user, id, input, key, { includeTimestamps = false, reviewOnly = false, bindChat, authorizeTimedAdmission } = {}) {
+  submit(user, id, input, key, { includeTimestamps = false, reviewOnly = false, bindChat, authorizeTimedAdmission, requireUnrestored = false } = {}) {
     if (this.closed) fail(503, 'voice_unavailable', 'Transcription is unavailable. The original is retained.', true);
     if (!Number.isSafeInteger(input?.expected_version) || input.expected_version < 1) fail(400, 'invalid_version', 'Choose a saved record version.');
     const payload = { expected_version: input.expected_version, ...selectedInput(input) }, route = 'records:transcription:' + id;
-    if (Object.hasOwn(input, 'expected_updated_at')) {
-      const stamp = input.expected_updated_at;
-      if (typeof stamp !== 'string' || stamp.length > 64 || !Number.isFinite(Date.parse(stamp))) {
-        fail(400, 'invalid_updated_at', 'Choose a saved record timestamp.');
-      }
-      payload.expected_updated_at = stamp;
-    }
+    const expectedUpdate = expectedRecordUpdate(input);
+    if (expectedUpdate) payload.expected_updated_at = expectedUpdate;
     if (reviewOnly) payload.review_only = true;
     if (bindChat) payload.card_chat = true;
     if (includeTimestamps) {
@@ -141,12 +156,7 @@ export class VoiceJobService {
     const { assets } = this.original(user, id, input.expected_version, payload.asset_ids || (payload.asset_id ? [payload.asset_id] : undefined));
     const ids = assets.map(asset => asset.id);
     const receipt = this.store.receipt(user, route, key, payload, () => {
-      if (payload.expected_updated_at) {
-        const source = this.store.db.prepare('SELECT version,updated_at FROM records WHERE user_id=? AND id=? AND deleted_at IS NULL').get(user, id);
-        if (source?.updated_at !== payload.expected_updated_at || source.version !== payload.expected_version) {
-          fail(409, 'voice_source_changed', 'This original changed. Review it before requesting transcription again.');
-        }
-      }
+      this.store.requireObservedSource(user, id, expectedUpdate, requireUnrestored, 'voice_source_changed');
       const previous = this.store.db.prepare('SELECT * FROM record_voice_jobs WHERE user_id=? AND record_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1').get(user, id);
       const sameRequest = previous?.expected_version === input.expected_version && sameSources(previous, ids) && !!previous.include_timestamps === includeTimestamps && !!previous.review_state === reviewOnly;
       if (bindChat && previous && sameSources(previous,ids) &&

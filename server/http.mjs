@@ -21,7 +21,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
 import {renameSync} from 'node:fs';
 import { join } from 'node:path';
-import { Store, Fault, fail, sha, validateID } from './store.mjs';
+import { Store, Fault, fail, sha, validateID, expectedRecordUpdate } from './store.mjs';
 import { configuration } from './config.mjs';
 import { RecordPlaces } from './record-places.mjs';
 import { OAuthBroker } from './oauth.mjs';
@@ -1028,7 +1028,9 @@ function assembleApplication({
         if (!supportsSentenceTiming(config.voice)) fail(503, 'voice_sentence_timing_unavailable', 'Sentence timing is unavailable for the configured transcription service.');
         privacy.require(user, 'voice_transcription');
       };
-      return json(response, 202, voiceJobs.submit(user, id, input, key(request), { includeTimestamps, authorizeTimedAdmission }));
+      return json(response, 202, voiceJobs.submit(user, id, input, key(request), {
+        includeTimestamps, authorizeTimedAdmission, requireUnrestored: request.headers['x-tormie-require-unrestored'] === '1'
+      }));
     }
     const transcriptPath = path.match(/^\/records\/([0-9a-f-]+)\/transcript$/i);
     if (transcriptPath && method === 'POST') {
@@ -1159,12 +1161,16 @@ function assembleApplication({
         if(Object.hasOwn(input,'trigger')&&(!captureEvent||retryID))
           fail(400,'invalid_feedback_trigger','Choose a note creation event or a separate retry.');
         const selectedVersion=captureEvent?(input.expected_version??1):input.expected_version;
+        const expectedUpdate=expectedRecordUpdate(input);
+        if(expectedUpdate&&!expected)fail(400,'source_version_required','Choose the saved version before requesting feedback.');
         if(retryID&&(!expected||Object.hasOwn(input,'include_transcript')))fail(400,'invalid_feedback_retry','Retry the selected attempt and saved version.');
         if(retryID&&Object.hasOwn(input,'agent_id'))fail(400,'invalid_feedback_retry','Retry retains its original Agent.');
         const payload = { record_id: id,...(Object.hasOwn(input,'agent_id')?{agent_id:input.agent_id}:{}),...(retryID?{retry_run_id:retryID}:{}), ...(expected ? { expected_version: input.expected_version } : {}), ...(input.include_transcript === true ? { include_transcript: true } : {}) };
         const receiptKey=key(request);
+        if(expectedUpdate && !retryID)payload.expected_updated_at=expectedUpdate;
         if(retryID&&(!receiptKey||receiptKey.length>200))fail(400,'idempotency_required','A bounded Idempotency-Key is required.');
         const create = () => {
+          store.requireObservedSource(user,id,expectedUpdate,request.headers['x-tormie-require-unrestored']==='1','feedback_source_changed');
           if (selectedVersion!==undefined && store.getCurrentRecord(user, id).version !== selectedVersion) fail(409, 'version_conflict', 'This record changed. Review it before requesting feedback.');
           if(captureEvent && selectedVersion!==1){
             // A recording's first provider transcript can complete the original capture.
@@ -1578,6 +1584,7 @@ function assembleApplication({
       if(remoteChat.binding(user,input.agent_id)){
         sessionOnly(session);if(!useAI)fail(400,'remote_reply_required','Send this message when the Mac Agent is online.');
         remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>{
+          voiceJobs.requireMessageJobs(user,request.headers['x-tormie-voice-jobs'],input.sources);
           ensureResearchMode();
           return remoteChat.send(user,session.hash,input,origin,{defaultToPrimary:true,acceptWhileReplying,noteResearchScope});
         });
@@ -1585,6 +1592,7 @@ function assembleApplication({
       }
       const receiptInput=messageOnly?{input,context_mode:'message_only'}:terminalReadTools?{input,terminal_read_tools:true}:input;
       const result = store.receipt(user, 'messages:withrun', key(request), receiptInput, () => {
+        voiceJobs.requireMessageJobs(user,request.headers['x-tormie-voice-jobs'],input.sources);
         if(opening){
           if(store.db.prepare('SELECT 1 FROM conversations WHERE id=?').get(requested.id))
             fail(409,'research_topic_exists','Reopen this Notes search to continue.');

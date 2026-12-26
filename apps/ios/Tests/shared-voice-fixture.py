@@ -207,6 +207,8 @@ class Handler(BaseHTTPRequestHandler):
             record['voice_processing'] = job
             return self.reply(202, {'job': job, 'record': record})
         if self.path.endswith('/messages'):
+            if latest_mode == 'restored-before-send' and self.headers.get('X-Tormie-Voice-Jobs') == 'synthetic-job':
+                return self.reply(409, {'error': {'code': 'voice_source_changed', 'message': 'Synthetic restore before delivery'}})
             return self.reply(201, {'message': {'id': body['id'], 'role': 'user', 'text': body.get('text', ''), 'sources': body.get('sources', []), 'conversation_id': 'synthetic-conversation', 'created_at': '2026-11-11T00:00:00Z'}})
         if self.path.endswith('/feedback'):
             state['feedback_includes'].append(body.get('include_transcript'))

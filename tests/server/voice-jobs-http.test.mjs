@@ -262,6 +262,58 @@ test('sidebar review only writes a confirmed version and rebases a stale merge w
   assert.equal(models,2);
 });
 
+async function trashAndUndo(f,record) {
+  const path='/records/'+record.id;
+  const removed=await f.request(path,{expected_version:record.version},f.token,'delete','DELETE');
+  assert.equal(removed.status,200);
+  const undo=await f.request(path+'/restore',{expected_deleted_at:removed.body.deleted_at},f.token,'restore');
+  assert.equal(undo.status,200);
+  return undo.body.record;
+}
+
+test('T-10 an upgraded offline client can recover a legacy receipt but cannot infer a new choice after Undo',async t=>{
+  const f=await fixture(t), note=await f.save(''), path='/records/'+note.id+'/transcription';
+  const legacy={'X-Tormie-Require-Unrestored':'1'}, body={expected_version:1};
+  const current=await trashAndUndo(f,note);
+  const blocked=await f.request(path,body,f.token,'unadmitted','POST',legacy);
+  assert.equal(blocked.status,409);assert.equal(blocked.body.error.code,'voice_source_changed');
+  const accepted=await f.request(path,body,f.token,'already-accepted');
+  assert.equal(accepted.status,202);
+  const replay=await f.request(path,body,f.token,'already-accepted','POST',legacy);
+  assert.equal(replay.body.job.id,accepted.body.job.id);
+  assert.notEqual(current.updated_at,note.updated_at);
+});
+
+test('T-10 feedback cannot start after Undo with either a stale source or an unconfirmed legacy choice',async t=>{
+  const f=await fixture(t), note=await f.save(''), path='/records/'+note.id+'/feedback';
+  await trashAndUndo(f,note);
+  const body={trigger:'note.created',expected_version:note.version};
+  const stale=await f.request(path,{...body,expected_updated_at:note.updated_at},f.token,'stale');
+  assert.equal(stale.status,409);assert.equal(stale.body.error.code,'feedback_source_changed');
+  const old=await f.request(path,body,f.token,'old','POST',{'X-Tormie-Require-Unrestored':'1'});
+  assert.equal(old.status,409);assert.equal(old.body.error.code,'feedback_source_changed');
+  assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM runs WHERE user_id=? AND kind='feedback'").get(f.user.id).n,0);
+});
+
+test('T-10 a chat waiting for a terminal voice job keeps an existing delivery receipt but cannot send anew after Undo',async t=>{
+  const f=await fixture(t), note=await f.save(''), path='/records/'+note.id+'/transcription';
+  const admission=await f.request(path,{expected_version:1},f.token,'recognize');
+  const result=await settle(()=>f.request(path,null,f.token),'complete');
+  const headers={'X-Tormie-Voice-Jobs':admission.body.job.id};
+  const body={text:'Synthetic message',request_ai:false,sources:[{record_id:note.id,version:2,purpose:'attachment',quote:''}]};
+  const send=key=>f.request('/messages',body,f.token,key,'POST',headers);
+  const sent=await send('accepted');
+  assert.equal(sent.status,201);
+  await trashAndUndo(f,result.body.record);
+  const replay=await send('accepted');
+  assert.equal(replay.body.message.id,sent.body.message.id);
+  const late=await send('late');
+  assert.equal(late.status,409);assert.equal(late.body.error.code,'voice_source_changed');
+  const read=await f.request(path,null,f.token);
+  assert.equal(read.body.job,null);
+  assert.equal(read.body.record.text,result.body.record.text);
+});
+
 test('T-10 an in-flight transcript comparison blocks ordinary deletion only until the comparison settles',async t=>{
   const started=deferred(), release=deferred();
   let speech=0;

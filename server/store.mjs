@@ -26,6 +26,14 @@ export class Fault extends Error {
   constructor(status, code, message, retryable = false) { super(message); Object.assign(this, { status, code, retryable }); }
 }
 export const fail = (status, code, message, retryable = false) => { throw new Fault(status, code, message, retryable); };
+export function expectedRecordUpdate(input) {
+  if (!Object.hasOwn(input, 'expected_updated_at')) return undefined;
+  const stamp = input.expected_updated_at;
+  if (typeof stamp !== 'string' || stamp.length > 64 || !Number.isFinite(Date.parse(stamp))) {
+    fail(400, 'invalid_updated_at', 'Choose a saved record timestamp.');
+  }
+  return stamp;
+}
 const json = value => JSON.stringify(value);
 const orderedJSON = value => Array.isArray(value) ? value.map(orderedJSON)
   : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, orderedJSON(value[key])])) : value;
@@ -179,11 +187,21 @@ export class Store {
       return result;
     });
   }
+  requireObservedSource(user, id, stamp, requireUnrestored, errorCode) {
+    // Called only for a new delivery, inside its receipt transaction.
+    if (stamp ? this.db.prepare('SELECT updated_at FROM records WHERE user_id=? AND id=? AND deleted_at IS NULL').get(user, id)?.updated_at !== stamp
+      : requireUnrestored && this.db.prepare('SELECT 1 FROM record_trash WHERE user_id=? AND record_id=? AND restored_at IS NOT NULL').get(user, id)) {
+      fail(409, errorCode, 'This original changed. Review it before continuing.');
+    }
+  }
   captureFeedbackReceipt(user, recordID, agentID, version, key, payload, create) {
     const deliveryRoute = 'feedback:' + recordID;
     const eventRoute = 'feedback:note.created:' + recordID + ':' + agentID;
     const eventKey = 'note.created';
     const eventPayload = { ...payload, agent_id: agentID, expected_version: version };
+    // A device's freshness check belongs to its delivery, not to the
+    // account-wide note.created event shared with existing clients.
+    delete eventPayload.expected_updated_at;
     return this.transaction(() => {
       let delivered;
       try {
@@ -903,6 +921,7 @@ export class Store {
         if (value.record_id === id || references.some(source => source.record_id === id)) fail(409, 'record_busy', 'Finish active work on this original before deleting it.');
       }
       const deleted_at = this.recordTrash.deletionTime(id);
+      this.voiceJobs?.detachTerminalJobs?.(user, id);
       const retention=this.recordTrash.admit(user,id,deleted_at);
       this.db.prepare('UPDATE records SET deleted_at=? WHERE id=? AND user_id=? AND deleted_at IS NULL').run(deleted_at, id, user);
       const sync_seq=this.event(user, 'record', id, { id, deleted_at, version: record.version }, 'delete');

@@ -322,6 +322,8 @@ import Foundation
       peer.state?.pendingTranscriptions = [.init(id: UUID(), recordID: job.recordID, expectedVersion: 1, blocked: true,
         expectedUpdatedAt: recording.updatedAt), unrelated]
       peer.state?.pendingVoiceFeedback = [.init(id: UUID(), recordID: job.recordID, expectedVersion: 1, jobID: job.id)]
+      peer.state?.recordFeedbackQueue = [job.recordID: .init(id: UUID(), recordID: job.recordID, version: 1,
+        includeTranscript: true, expectedUpdatedAt: recording.updatedAt)]
       await peer.synchronize()
       let restoredStamp = "2026-11-11T00:02:00.001Z"
       check(peer.records.first?.updatedAt == restoredStamp && peer.records.first?.voiceProcessing == nil,
@@ -331,15 +333,19 @@ import Foundation
       check(RecordMerge.apply(existing: peer.records, incoming: [recording]) == peer.records,
         "T-10 a delayed old read cannot reactivate the previous task")
       let saved = try await WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("voice-undo"))).load(identity: owner)
-      check(saved?.pendingTranscriptions == [unrelated] && saved?.pendingVoiceFeedback?.isEmpty == true,
+      check(saved?.pendingTranscriptions == [unrelated] && saved?.pendingVoiceFeedback?.isEmpty == true &&
+        saved?.recordFeedbackQueue?[job.recordID] == nil,
         "T-10 same-page retirement persists before the cursor advances")
       let fresh = try await raceStore("voice-fresh")
       fresh.state?.records = peer.records
       let choice = QueuedVoiceTranscription(id: UUID(), recordID: job.recordID, expectedVersion: 1,
         blocked: true, expectedUpdatedAt: restoredStamp)
       fresh.state?.pendingTranscriptions = [choice]
+      let feedback = QueuedRecordFeedback(id: UUID(), recordID: job.recordID, version: 1, expectedUpdatedAt: restoredStamp)
+      fresh.state?.recordFeedbackQueue = [job.recordID: feedback]
       await fresh.synchronize()
-      check(fresh.state?.pendingTranscriptions == [choice], "T-10 keep an explicit choice already made after Undo")
+      check(fresh.state?.pendingTranscriptions == [choice] && fresh.state?.recordFeedbackQueue?[job.recordID] == feedback,
+        "T-10 keep an explicit choice already made after Undo")
     }
     print("\(checks) native Trash checks, 0 failures")
   }

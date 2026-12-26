@@ -282,7 +282,7 @@ import Foundation
     recovered.config = availableConfig
     await recovered.flush()
     check(recovered.pendingMessages.isEmpty && recovered.messages.last?.sources?.last?.version == 2, "The same admitted voice message resumes after configuration recovers")
-    for mode in ["other-job", "human-edit", "original-unavailable", "restored-without-job"] {
+    for mode in ["other-job", "human-edit", "original-unavailable", "restored-without-job", "restored-before-send"] {
       let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": mode]))
       let beforeMessages = recovered.messages.count
       check(await recovered.stageChatMedia(input, mime: "audio/wav", transcribe: true), "A second explicit voice message can wait for its own shared job")
@@ -297,7 +297,8 @@ import Foundation
       check(recovered.messages.count == beforeMessages && recovered.pendingMessages.isEmpty,
         "A newer job or human edit cannot substitute its words into an already queued message")
       let review = recovered.unsentMessageDrafts.first { $0.id == pending.id }
-      check(review?.attachments?.first?.source?.version == 1 && review?.attachments?.first?.voiceJobID == admittedID,
+      check(review?.attachments?.first?.source?.version == (mode == "restored-before-send" ? 2 : 1)
+        && review?.attachments?.first?.voiceJobID == admittedID,
         "A changed-source message keeps its original exact-version context and admitted job in a durable review draft")
       check(try await WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cache"))).load(identity: owner)?.messageDrafts?.contains(where: { $0.id == pending.id }) == true,
         "Required message review survives client closure")
