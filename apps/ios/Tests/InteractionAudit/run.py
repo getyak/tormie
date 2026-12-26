@@ -216,6 +216,20 @@ def prepare(root, revision, phase, *, product04=False):
               }
             } else { focused = false; choosePhoto = true }
           }.disabled(!canAppend""", 1)
+        if name == 'SystemCaptureBridge.swift':
+            # Leave the same closed audio and recording-phase manifest that
+            # survive an interruption. Never open a real microphone.
+            text = text.replace('    context = next\n    discoverRecordings()', '''    context = next
+    let interrupt = URL(fileURLWithPath: QAMetrics.root + "/seed-interrupted-voice")
+    if ProcessInfo.processInfo.environment["TORMIE_QA_SYSTEM_JOURNAL"] == "1",
+      FileManager.default.fileExists(atPath: interrupt.path) {
+      try FileManager.default.removeItem(at: interrupt)
+      let storage = SystemRecordingDraftStore()
+      let draft = try storage.begin(account: next.account)
+      try QAMetrics.writeOfflineVoiceFixture(to: storage.audioURL(draft))
+      QAMetrics.mark("interrupted-original", ["id": draft.id.uuidString.lowercased(), "url": storage.audioURL(draft).path])
+    }
+    discoverRecordings()''', 1)
         if name == 'SystemRecordingCore.swift':
             # Fail only the selected synthetic recording's metadata write.
             # No capacity, permissions or protection settings change on disk.
@@ -523,6 +537,7 @@ def run(args):
     config_path = root / 'synthetic-config.json'
     if config_path.exists(): config_path.rename(root / f'synthetic-config-before-{args.phase}-{time.time_ns()}.json')
     focused_fixture = len(only) == 1 and only[0] in {
+        'testInterruptedOriginalIsOfferedAfterColdLaunch',
         PRODUCT04_TEST, 'testPRODUCT05CaptureRetriesAreIdempotent', 'testPRODUCT07OfflineLocalSharing',
         'testNoteCalendar', 'testNoteViewOptions', 'testProduct22CitationsReturnToSameReadingPosition',
         'testProduct23MainReferenceUsesGrantedTodayAndSpaceContext',

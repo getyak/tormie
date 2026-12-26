@@ -1197,7 +1197,7 @@ struct AccountWorkspace: View {
     let stack = typeSize.isAccessibilitySize || epoch == nil || !(canOpenLibrary || canOpenPlaces)
     let destinationRows = 1 + (epoch != nil && canOpenLibrary ? 1 : 0) + (epoch != nil && canOpenPlaces ? 1 : 0)
     var noteRows = 1 + (tab == 1 ? 1 : 0)
-    if !SystemRecordingCoordinator.shared.drafts.isEmpty { noteRows += 1 }
+    if SystemRecordingCoordinator.shared.hasDraftsToReview { noteRows += 1 }
     if !store.recoverableCaptures.isEmpty { noteRows += 1 }
     if store.supportsRecordTrash { noteRows += 1 }
     var preferenceRows = 1
@@ -1276,10 +1276,10 @@ struct AccountWorkspace: View {
           .foregroundStyle(.tertiary).accessibilityHidden(true)
       }.contentShape(Rectangle())
     }.accessibilityIdentifier("workspace-menu-new-note")
-    if !SystemRecordingCoordinator.shared.drafts.isEmpty {
+    if SystemRecordingCoordinator.shared.hasDraftsToReview {
       Button(language.text(.iosRecordings), systemImage: "waveform") {
         closeMenu { systemRecording = .init(startsRecording: false) }
-      }
+      }.accessibilityIdentifier("workspace-menu-recordings")
     }
     if !store.recoverableCaptures.isEmpty {
       Button(language.text(.iosUnsent), systemImage: "tray") { closeMenu { sheet = .captureDrafts } }

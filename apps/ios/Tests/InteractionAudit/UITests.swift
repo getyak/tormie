@@ -4809,6 +4809,46 @@ import XCTest
     XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404)
   }
 
+  func testInterruptedOriginalIsOfferedAfterColdLaunch() async throws {
+    try Data().write(to: URL(fileURLWithPath: root + "/seed-interrupted-voice"))
+    launch(requireFirstFixture: false, systemJournal: true)
+    let written = NSPredicate { _, _ in
+      (try? self.currentRunEvents())?.contains { $0["event"] as? String == "interrupted-original" } == true
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: written, object: nil)], timeout: 10)
+    let event = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "interrupted-original" })
+    let id = try XCTUnwrap(event["id"] as? String)
+    let audio = URL(fileURLWithPath: try XCTUnwrap(event["url"] as? String))
+    let manifest = audio.deletingPathExtension().appendingPathExtension("json")
+    let before = try Data(contentsOf: audio)
+    let original = try Data(contentsOf: manifest)
+    XCTAssertFalse(before.isEmpty)
+    app.terminate()
+    let status = try await sharedVoiceStatus()
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["offline": false]) }
+    launch(requireFirstFixture: false, systemJournal: true)
+    let recordings = app.buttons["workspace-menu-recordings"]
+    tapAndWait(app.buttons["workspace-menu"], for: recordings, atCenter: true)
+    let review = app.buttons["review-recording-" + id]
+    tapAndWait(recordings, for: review)
+    XCTAssertEqual(try Data(contentsOf: manifest), original)
+    snapshot("interrupted-recording-found")
+    let save = app.buttons["system-recording-save"]
+    tapAndWait(review, for: save)
+    assertOfflineVoicePlayback(in: app)
+    XCTAssertEqual(try Data(contentsOf: audio), before)
+    snapshot("interrupted-recording-recovered")
+    let held = try await sharedVoiceStatus()
+    XCTAssertEqual(held["offline_uploads"] as? Int, 0)
+    XCTAssertEqual(held["provider"] as? Int, status["provider"] as? Int)
+    save.tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    let receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+    XCTAssertEqual(receipt["phase"] as? String, "staged")
+    XCTAssertEqual(try Data(contentsOf: audio), before)
+  }
+
   func testOfflineRecordingStorageFailureKeepsReviewAndOriginal() throws {
     launch(reduced: true, requireFirstFixture: false, resetCaptureShortcuts: true,
       systemJournal: true, recordingDraft: true)
