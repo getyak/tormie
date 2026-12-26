@@ -103,6 +103,10 @@ struct SourceReference: Codable, Equatable, Sendable {
   var localOperation: UUID? = nil
   var contextKey: String { recordID + ":" + (localOperation?.uuidString ?? String(version)) }
   var citationKey: String { contextKey.lowercased() + ":" + (coordinate ?? "original_text") }
+  func isRecordingWithoutWords(_ attached: [ServiceAsset]) -> Bool {
+    guard quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+    return kind == "audio" || attached.contains { $0.mimeType?.lowercased().hasPrefix("audio/") == true }
+  }
   enum CodingKeys: String, CodingKey {
     case recordID = "recordId"
     case version, quote, purpose, kind, assets, coordinate, viewingAsset, sourceHash, attachmentUpdatedAt, localOperation

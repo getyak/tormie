@@ -19,6 +19,12 @@ import Foundation
     check(RecordCardItem(mixed).previewLines == 4, "A photo leaves four lines for a caption")
     mixed.assets = [ServiceAsset(id: "asset", mimeType: "audio/mp4")]
     check(RecordCardItem(mixed).previewLines == 4, "A voice card leaves room for playback")
+    var silentReference = mixed.reference
+    silentReference.quote = "　\n"
+    check(silentReference.isRecordingWithoutWords(mixed.assets ?? [])
+      && !silentReference.isRecordingWithoutWords([ServiceAsset(id: "photo", mimeType: "image/jpeg")])
+      && !mixed.reference.isRecordingWithoutWords(mixed.assets ?? []),
+      "G-03 explain a recording without words while retaining captions and photo references")
     mixed.meta = RecordMetadata(transcript: TranscriptProvenance(provider: "fixture", derived: true, text: "Voice"))
     check(RecordCardItem(mixed).previewLines == 2, "An original and separate transcript split the preview")
     mixed.text = ""

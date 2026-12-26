@@ -386,8 +386,10 @@ struct LiveMessageComposer: View {
         .replacingOccurrences(of: "{version}", with: String(resolved.version))
       : language.text(.iosReferenceLocalDraft)
     let available = store.canQueueQuote(reference)
-    let preview = !available ? language.text(.iosSearchNoteUnavailable) : reference.quote.isEmpty
-      ? (store.referenceAssets(for: reference).first?.filename ?? language.text(.chatOriginalAttachment))
+    let assets = available ? store.referenceAssets(for: resolved) : []
+    let preview = !available ? language.text(.iosSearchNoteUnavailable)
+      : resolved.isRecordingWithoutWords(assets) ? language.text(.iosReferenceRecordingNeedsWords)
+      : reference.quote.isEmpty ? (assets.first?.filename ?? language.text(.chatOriginalAttachment))
       : String(reference.quote.prefix(100))
     return HStack(alignment: .center, spacing: 4) {
       Button {

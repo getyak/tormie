@@ -81,6 +81,25 @@ test('media context describes unavailable pixels without sending asset URLs or b
  const c=compileContext({sources:[{record_id:'synthetic-photo',version:1,quote:'',kind:'image',purpose:'attachment',assets:[{url:'https://private.invalid/never-model',filename:'never-model.png'}]}]});
  const prompt=JSON.stringify(c.messages);assert.match(prompt,/image/);assert.match(prompt,/not available|unavailable/i);assert.doesNotMatch(prompt,/never-model/);
 });
+test('G-03 a cited recording without words cannot stand in for its speech', () => {
+  const source = { record_id: 'synthetic-original', version: 1, coordinate: 'original_text', kind: 'audio',
+    quote: '', assets: [{ filename: 'SYNTHETIC_DO_NOT_SEND.wav', url: 'https://private.invalid/recording' }] };
+  for (const budget of [2000, 16000]) {
+    const prompt = JSON.stringify(compileContext({ budget, sources: [source],
+      messages: [{ role: 'user', text: 'What was the last word?' }] }).messages);
+    assert.match(prompt, /no speech is available/i);
+    assert.match(prompt, /transcript or details/i);
+    assert.doesNotMatch(prompt, /SYNTHETIC_DO_NOT_SEND|private\.invalid/);
+  }
+  const speech = { ...source, quote: 'Synthetic last words', coordinate: 'derived_transcript' };
+  const paired = JSON.stringify(compileContext({ sources: [source, speech] }).messages);
+  assert.match(paired, /Synthetic last words/);
+  assert.doesNotMatch(paired, /no speech is available/i);
+  const later = { ...speech, version: 2 };
+  const distinct = JSON.stringify(compileContext({ sources: [source, later] }).messages);
+  assert.match(distinct, /no speech is available/i);
+});
+
 test('a captionless voice attachment is a current input, without promoting an ordinary quoted note',()=>{
  const voice=compileContext({messages:[{role:'user',text:'',sources:[{record_id:'voice',version:1,kind:'audio',purpose:'attachment',coordinate:'derived_transcript',quote:'Synthetic spoken words'}]}]});
  assert.match(voice.messages.at(-1).content,/voice message/i);

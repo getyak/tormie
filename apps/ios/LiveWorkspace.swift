@@ -3056,9 +3056,12 @@ struct ReferencePreviewContent: View {
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
   private var referenceWords: some View {
-    Text(!store.canQueueQuote(reference) ? language.text(.iosSearchNoteUnavailable)
-      : reference.quote.isEmpty ? (assets.first?.filename ?? language.text(.chatOriginalAttachment)) : reference.quote)
-      .font(.footnote).lineSpacing(3).lineLimit(compact ? 2 : 3)
+    let needsWords = draft && store.canQueueQuote(reference) && reference.isRecordingWithoutWords(assets)
+    let words = !store.canQueueQuote(reference) ? language.text(.iosSearchNoteUnavailable)
+      : needsWords ? language.text(.iosReferenceRecordingNeedsWords)
+      : reference.quote.isEmpty ? (assets.first?.filename ?? language.text(.chatOriginalAttachment)) : reference.quote
+    return Text(words)
+      .font(.footnote).lineSpacing(3).lineLimit(needsWords ? nil : (compact ? 2 : 3))
       .foregroundStyle(liveInk).frame(maxWidth: .infinity, alignment: .leading)
   }
 }

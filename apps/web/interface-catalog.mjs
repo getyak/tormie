@@ -656,6 +656,7 @@ export default {
   "ios.referenceLocal": ["Quote in Chat", "引用到对话", "引用到對話", "チャットに引用"],
   "ios.referenceLocalDraft": ["On this device · Not sent", "仅在本机 · 未发送", "僅在本機 · 未傳送", "この端末のみ・未送信"],
   "ios.referenceLocalWaiting": ["Waiting for this version to sync", "等待这版笔记同步", "等待這版筆記同步", "この版の同期を待っています"],
+  "ios.referenceRecordingNeedsWords": ["Chat can’t hear this recording. Add details or quote a transcript.", "聊天无法听取原音。请补充细节，或转写后再引用。", "聊天無法聽取原音。請補充細節，或轉寫後再引用。", "チャットでは録音を聞けません。内容を補足するか、文字起こしを引用してください。"],
   "ios.referenceLocalChanged": ["This version changed. Open the note to quote it again.", "这版笔记有变化。请重新打开笔记再引用。", "這版筆記有變更。請重新開啟筆記再引用。", "この版は変更されました。ノートを開き直して引用してください。"],
   "ios.referenceLocalMissing": ["This local version can’t be confirmed. Remove the quote and choose the note again.", "无法确认本机的这个版本。请移除引用后重新选择笔记。", "無法確認本機的這個版本。請移除引用後重新選擇筆記。", "この端末の版を確認できません。引用を削除し、ノートを選び直してください。"],
   "ios.referenceDraft": ["Reference · version {version} · not sent", "引用笔记 · 第 {version} 版 · 未发送", "引用筆記 · 第 {version} 版 · 未傳送", "引用 · バージョン {version} · 未送信"],
