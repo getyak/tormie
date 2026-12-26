@@ -124,6 +124,15 @@ extension WorkspaceDisk {
       check(recovered?.edit == expected && recovered?.transcriptEdit == expected,
         "S-04 edits through one MiB, intentional clears and unreadable changes never revert to an earlier value")
     }
+    editCases["text"] = "é"
+    editCases["textRevisions"] = [["text": "e\u{301}"]]
+    var unicode = wire
+    unicode["pending"] = ["items": [editCases]]
+    try JSONSerialization.data(withJSONObject: unicode).write(to: otherFile, options: .atomic)
+    let visible = try otherCache.load(identity: owner)?.pending.isolated?.first?.contents(for: owner)
+    if case let .words(edit)? = visible?.edit {
+      check(edit.utf8.elementsEqual("e\u{301}".utf8), "S-04 a canonically equivalent edit retains its exact bytes")
+    } else { check(false, "S-04 never hide an edit with different original bytes") }
     var invalid = wire
     invalid["pending"] = ["items": ["truncated": true]]
     var wrongOwner = wire

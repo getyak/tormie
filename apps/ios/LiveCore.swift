@@ -566,7 +566,11 @@ struct IsolatedCapture: Codable, Identifiable, Equatable, Sendable {
     let all = row["textRevisions"] as? [Any] ?? []
     let latest = all.last.map { Edit(($0 as? [String: Any])?["text"]) }
     let transcript = revisions.reversed().first { $0.keys.contains("transcriptText") }.map { Edit($0["transcriptText"]) }
-    return Contents(original: original, edit: latest == original.map(Edit.words) ? nil : latest,
+    let duplicate: Bool
+    if case let .words(edit)? = latest, let original {
+      duplicate = edit.utf8.elementsEqual(original.utf8)
+    } else { duplicate = false }
+    return Contents(original: original, edit: duplicate ? nil : latest,
       transcriptEdit: transcript, media: media)
   }
 }
