@@ -2325,6 +2325,64 @@ import XCTest
     wait(for: [readback], timeout: 5)
   }
 
+  func testOfflineCorrectAttachedVoiceWithoutChangingCaption() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("voice-edit-note", ["id": id])
+    launch(requireFirstFixture: false)
+    let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    let pending = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    XCTAssertTrue(saved.waitForExistence(timeout: 10))
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["hold": false]) }
+    for (from, to) in [("SYNTHETIC voice A","SYNTHETIC voice B"), ("SYNTHETIC voice B","SYNTHETIC voice C")] {
+      let local = pending.exists
+      let more = app.buttons["record-more-" + id].firstMatch
+      XCTAssertTrue(more.waitForExistence(timeout: 6))
+      more.tap()
+      let original = app.buttons[local ? "View original and versions" : "record-focus-original"].firstMatch
+      XCTAssertTrue(original.waitForExistence(timeout: 5))
+      original.tap()
+      let correct = app.buttons["record-correct-transcript"]
+      XCTAssertTrue(correct.waitForExistence(timeout: 6))
+      correct.tap()
+      let editor = app.textViews["record-edit-transcript"]
+      XCTAssertTrue(editor.waitForExistence(timeout: 5))
+      XCTAssertEqual(editor.value as? String, from)
+      editor.tap()
+      editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: from.count) + to)
+      XCTAssertEqual(editor.value as? String, to)
+      app.navigationBars["Original record"].buttons["Done"].tap()
+      XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(pending.waitForExistence(timeout: 6))
+      XCTAssertTrue(pending.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC handwritten A")).firstMatch.waitForExistence(timeout: 5))
+      XCTAssertTrue(pending.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", to)).firstMatch.waitForExistence(timeout: 5))
+      if !local {
+        app.terminate()
+        launch(requireFirstFixture: false)
+        XCTAssertTrue(pending.waitForExistence(timeout: 6))
+      }
+    }
+    snapshot("offline-corrected-voice")
+    control("capture-gate", ["hold": false])
+    XCTAssertTrue(saved.waitForExistence(timeout: 25))
+    let auth = try XCTUnwrap(JSONSerialization.jsonObject(with:
+      Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))) as? [String: Any])
+    var request = URLRequest(url: URL(string: (config["origin"] as! String) + "/api/v1/records/" + id)!)
+    request.setValue("Bearer " + (auth["access_token"] as! String), forHTTPHeaderField: "Authorization")
+    request.setValue((auth["user"] as! [String: Any])["id"] as? String, forHTTPHeaderField: "X-Tormie-User-ID")
+    let (data, response) = try await URLSession.shared.data(for: request)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let versions = try XCTUnwrap(body["versions"] as? [[String: Any]])
+    XCTAssertEqual(versions.compactMap { $0["text"] as? String }, Array(repeating:"SYNTHETIC handwritten A",count:3))
+    let transcripts = versions.compactMap { ($0["meta"] as? [String: Any])?["transcript"] as? [String: Any] }
+    XCTAssertEqual(transcripts.compactMap { $0["text"] as? String }, ["SYNTHETIC voice A", "SYNTHETIC voice B", "SYNTHETIC voice C"])
+    let ids = versions.compactMap { ($0["assets"] as? [[String: Any]])?.first?["id"] as? String }
+    XCTAssertEqual(ids.count, 3)
+    XCTAssertEqual(Set(ids).count, 1)
+    XCTAssertEqual(transcripts.compactMap { $0["original_asset_id"] as? String }, ids)
+  }
+
   func testOfflineEditWhileCommittedReplyIsMissing() async throws {
     let id = UUID().uuidString.lowercased()
     control("edit-probe", ["id": id])
@@ -2340,9 +2398,12 @@ import XCTest
     func edit(from: String, to: String) throws {
       let more = app.buttons["record-more-" + id].firstMatch
       XCTAssertTrue(more.waitForExistence(timeout: 6))
+      let pending = local.exists
       more.tap()
-      let action = app.buttons["Edit record"].firstMatch
+      let action = app.buttons[pending ? "Edit record" : "record-focus-edit"].firstMatch
       XCTAssertTrue(action.waitForExistence(timeout: 5))
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+        predicate: NSPredicate(format: "hittable == true"), object: action)], timeout: 5), .completed)
       action.tap()
       XCTAssertTrue(editor.waitForExistence(timeout: 5))
       XCTAssertEqual(editor.value as? String, from)

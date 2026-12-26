@@ -208,6 +208,54 @@ extension WorkspaceDisk {
       "OFFLINE-E04 replay after relaunch creates exactly A, B, C without a spurious conflict")
     resumeEdits.pause()
 
+    for separate in [false, true] {
+      let name = separate ? "qa-voice-attached" : "qa-voice-body"
+      let cache = WorkspaceCache(root: root.appendingPathComponent(name))
+      let voiceNote = makeStore(name, disk: WorkspaceDisk(cache: cache))
+      let seeded: RecordResponse = try await voiceNote.client!.request(name)
+      let a = seeded.record
+      let b = "Synthetic voice B"
+      let c = "Synthetic voice C"
+      let d = "Synthetic handwritten D"
+      _ = try await control("synced-offline-on")
+      let savedB = separate
+        ? await voiceNote.editTranscript(record: a, text: b)
+        : await voiceNote.edit(record: a, text: b)
+      check(savedB, "M-01 M-02 a voice correction saves locally without a reply (\(name))")
+      if let localB = voiceNote.localNoteCaptures.first?.localRecord {
+        check(localB.id == a.id && localB.assets == a.assets && localB.meta?.audioDurationSeconds == 445,
+          "M-01 keep the attached audio identity and duration (\(name))")
+        check(localB.meta?.transcript?.edited == true && localB.meta?.transcript?.text == b &&
+          localB.text == (separate ? a.text : b) && localB.bodyIsDerivedTranscript != separate,
+          "M-02 project the edited words onto their own layer only (\(name))")
+        let savedC = separate
+          ? await voiceNote.editTranscript(record: localB, text: c)
+          : await voiceNote.edit(record: localB, text: c)
+        check(savedC, "M-01 M-02 a second correction queues on the first (\(name))")
+        if separate, let current = voiceNote.localNoteCaptures.first?.localRecord {
+          check(!(await voiceNote.editTranscript(record: localB, text: "Stale correction")),
+            "M-02 a stale transcript editor cannot replace C even if the caption still matches")
+          check(await voiceNote.edit(record: current, text: d), "T-09 writing a caption preserves pending corrected words")
+        }
+      } else { check(false, "M-01 M-02 edited voice remains a single editable note in the feed (\(name))") }
+      check(try await eventually { !voiceNote.syncing }, "M-01 save attempts finish offline")
+      voiceNote.pause(); voiceNote.session = nil
+      let restored = makeStore(name, disk: WorkspaceDisk(cache: cache))
+      restored.state = try await WorkspaceDisk(cache: cache).load(identity: owner)
+      let local = restored.localNoteCaptures.first?.localRecord
+      check(local?.meta?.transcript?.text == c && local?.text == (separate ? d : c)
+        && local?.assets == a.assets, "M-02 reloading keeps caption, words and audio together (\(name))")
+      _ = try await control("synced-offline-off")
+      await restored.flush()
+      let remote = try await restored.client!.record(a.id)
+      let history = remote.versions ?? []
+      check(restored.pending.isEmpty && remote.record.id == a.id && remote.record.assets == a.assets &&
+        history.map(\.text) == (separate ? [a.text, a.text, a.text, d] : [a.text, b, c]) &&
+        history.compactMap { $0.meta?.transcript?.text } == (separate ? ["Synthetic voice A", b, c, c] : [a.text, b, c]),
+        "M-01 M-02 replay the right layer on each version of the same audio (\(name))")
+      restored.pause()
+    }
+
     let conflict = makeStore("offline-edit-conflict")
     conflict.syncing = true
     conflict.recordDraft = "Synthetic original for cross-device conflict"

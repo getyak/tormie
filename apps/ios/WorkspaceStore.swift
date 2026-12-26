@@ -4219,6 +4219,9 @@ private struct SavedVoiceTextKey: Hashable {
     detailLoading = false
   }
   func canEditPendingRecord(_ capture: QueuedCapture) -> Bool {
+    if let original = capture.acknowledgedOriginal, original.kind == "audio" || original.editableTranscript != nil {
+      return !committingCaptures.contains(capture.id)
+    }
     if capture.kind == "audio" {
       return capture.transcriptProvider != nil && capture.localMedia?.transcribeOnSend != true
         && !committingCaptures.contains(capture.id)
@@ -4247,7 +4250,7 @@ private struct SavedVoiceTextKey: Hashable {
     return await editPendingRecord(record, text: text, removingImages: removingImages, compared: compared)
   }
   private func editPendingRecord(_ record: ServiceRecord, text: String, removingImages: Set<String>, compared: ServiceRecord? = nil,
-    acknowledged: ServiceRecord? = nil, requestID: UUID = UUID()) async -> Bool {
+    acknowledged: ServiceRecord? = nil, requestID: UUID = UUID(), transcriptText: String? = nil) async -> Bool {
     let assets = record.assets ?? []
     guard removingImages.isSubset(of: Set(assets.filter(\.isImage).map(\.id))),
       OriginalText.canSaveEdit(text, hasSavedAttachment: assets.contains { !removingImages.contains($0.id) }) else { return false }
@@ -4260,7 +4263,7 @@ private struct SavedVoiceTextKey: Hashable {
       error = "This note exceeds the sync request size limit."
       return false
     }
-    guard Set(RecordTags.spans(text).map { Data($0.tag.utf8) }).count <= 200 else {
+    guard transcriptText != nil || Set(RecordTags.spans(text).map { Data($0.tag.utf8) }).count <= 200 else {
       error = "A record can have at most 200 tags."
       return false
     }
@@ -4271,14 +4274,16 @@ private struct SavedVoiceTextKey: Hashable {
     if let index, canEditPendingRecord(pending[index]) {
       original = pending[index]
       if let prior = original.textRevisions?.first(where: { $0.id == requestID }) {
-        return prior.text.utf8.elementsEqual(text.utf8) && Set(prior.removedImageIDs ?? []) == removingImages
+        let sameTranscript = prior.transcriptText.map { Data($0.utf8) } == transcriptText.map { Data($0.utf8) }
+        return sameTranscript && prior.text.utf8.elementsEqual(text.utf8)
+          && Set(prior.removedImageIDs ?? []) == removingImages
       }
       guard record.version == 0 else {
         error = "This note already has a newer local edit. Reopen it before editing."
         return false
       }
     } else if index == nil, let acknowledged {
-      original = QueuedCapture(id: id, text: record.text, createdAt: record.capturedAt,
+      original = QueuedCapture(id: id, text: acknowledged.text, createdAt: record.capturedAt,
         kind: acknowledged.kind, timezone: record.meta?.timezone, askFeedback: false, captureContext: record.meta?.captureContext,
         route: .records, acknowledgedOriginal: acknowledged)
     } else {
@@ -4286,6 +4291,14 @@ private struct SavedVoiceTextKey: Hashable {
       return false
     }
     let local = original.localRecord
+    if let transcriptText {
+      guard transcriptText.utf8.count <= 256_000, removingImages.isEmpty, let basis = record.editableTranscript,
+        local.editableTranscript?.utf8.elementsEqual(basis.utf8) == true,
+        record.meta?.transcript?.originalAssetID == local.meta?.transcript?.originalAssetID else {
+        error = "This note already has a newer local edit. Reopen it before editing."
+        return false
+      }
+    }
     let localAssets = local.assets ?? []
     let paired = Array(zip(assets, localAssets))
     guard local.text.utf8.elementsEqual(record.text.utf8),
@@ -4305,7 +4318,23 @@ private struct SavedVoiceTextKey: Hashable {
         return false
       }
       let pendingRemovals = Set(revisions[conflict...].flatMap { $0.removedImageIDs ?? [] }).union(removed)
-      if original.kind != "image" && pendingRemovals.isEmpty {
+      if revisions[conflict...].contains(where: { $0.transcriptText != nil }) {
+        // A correction must remain attached to the exact recording. Preserve
+        // a peer's caption unless the user has also queued a body edit.
+        guard let source = original.acknowledgedOriginal, compared.editableTranscript != nil,
+          source.meta?.transcript?.originalAssetID == compared.meta?.transcript?.originalAssetID,
+          source.assets?.map(\.id) == compared.assets?.map(\.id), pendingRemovals.isEmpty else {
+          error = "This note changed on another device. Compare the latest version before syncing your edits."
+          return false
+        }
+        var body = compared.text
+        for index in conflict..<revisions.count {
+          let old = revisions[index]
+          if old.transcriptText == nil { body = old.text }
+          revisions[index] = QueuedCaptureRevision(id: UUID(), text: body, transcriptText: old.transcriptText,
+            transcriptAssetID: old.transcriptAssetID, comparedVersion: compared.version + index - conflict)
+        }
+      } else if original.kind != "image" && pendingRemovals.isEmpty {
         revisions[conflict] = QueuedCaptureRevision(id: UUID(), text: revisions[conflict].text,
           comparedVersion: compared.version)
       } else {
@@ -4323,7 +4352,11 @@ private struct SavedVoiceTextKey: Hashable {
       error = "This note changed on another device. Compare the latest version before syncing your edits."
       return false
     }
-    if !rebasedPhotos, !local.text.utf8.elementsEqual(text.utf8) || !removed.isEmpty {
+    if let words = transcriptText {
+      if local.editableTranscript?.utf8.elementsEqual(words.utf8) == true { return true }
+      revisions.append(QueuedCaptureRevision(id: requestID, text: local.text, transcriptText: words,
+        transcriptAssetID: local.meta?.transcript?.originalAssetID))
+    } else if !rebasedPhotos, !local.text.utf8.elementsEqual(text.utf8) || !removed.isEmpty {
       revisions.append(QueuedCaptureRevision(id: requestID, text: text, removedImageIDs: removed.isEmpty ? nil : removed))
     }
     let stamp = generation
@@ -4433,7 +4466,7 @@ private struct SavedVoiceTextKey: Hashable {
       error = "This note changed while you were editing. Compare the latest version before saving."
       return false
     }
-    if addingMedia.isEmpty, record.kind == "text" || record.kind == "image" {
+    if addingMedia.isEmpty, record.kind == "text" || record.kind == "image" || record.kind == "audio" {
       // One persisted operation owns the first PATCH and every retry. A lost
       // response can be replayed without inventing a second identity or body.
       return await editPendingRecord(record, text: text, removingImages: removingImages,
@@ -4489,17 +4522,21 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func editTranscript(record: ServiceRecord, text: String) async -> Bool {
-    guard text.utf8.count <= 256_000, let client, record.attachedTranscriptText != nil else { return false }
-    let stamp = generation
-    do {
-      let result = try await client.editTranscript(record, text: text)
-      guard stamp == generation else { return false }
-      try await applyRecords([result.record]); try await persist()
-      guard stamp == generation else { return false }
-      if selectedRecord?.id == record.id { selectedRecord = result.record; inspectedRecord = result }
-      notice = "Corrected text saved; previous versions retained."
-      return true
-    } catch { if stamp == generation { self.error = friendly(error) }; return false }
+    guard text.utf8.count <= 256_000, record.editableTranscript != nil else { return false }
+    let latest = records.first(where: { $0.id == record.id })
+    var acknowledged: ServiceRecord?
+    if record.version > 0 {
+      guard (latest?.version ?? 0) <= record.version else {
+        error = "This note changed while you were editing. Compare the latest version before saving."
+        return false
+      }
+      acknowledged = record
+    } else if !pending.contains(where: { $0.localRecord.id == record.id }) {
+      guard let latest, latest.version > 0, latest.capturedAt == record.capturedAt else { return false }
+      acknowledged = latest
+    }
+    return await editPendingRecord(record, text: record.text, removingImages: [],
+      acknowledged: acknowledged, transcriptText: text)
   }
   func setPassword(_ password: String) async -> Bool {
     guard let client else { return false }

@@ -1731,8 +1731,11 @@ struct LiveRecords: View {
   }
   private func recordRow(_ item: RecordCardItem, owner: WorkspaceIdentity?, isLocal: Bool,
     localNotes: [QueuedCapture], replySummary: RecordReplySummary?) -> some View {
+    let hasSyncedOriginal = isLocal && localNotes.contains {
+      $0.acknowledgedOriginal?.id == item.id && $0.recordOriginals.isEmpty
+    }
     let row = LiveRecordRow(
-      item: item, client: isLocal ? nil : store.client, identity: owner, isActive: isActive,
+      item: item, client: !isLocal || hasSyncedOriginal ? store.client : nil, identity: owner, isActive: isActive,
       onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
       onEdit: { onEdit(item.record) }, onFocus: { onFocus(item) },
       replyState: store.recordFeedbackIndicator(item.id, local: isLocal ? localNotes.first { $0.localRecord.id == item.id } : nil),
@@ -1770,7 +1773,8 @@ struct LiveRecords: View {
       let retry: (() -> Void)? = capture.syncBlocked == true && capture.conflictedTextRevision == nil && !store.syncing
         ? { Task { await store.retryCapture(id) } } : nil
       return LocalRecordActions(status: localizedDeliveryStatus(store.deliveryStatus(id), language), share: share, retry: retry,
-        edit: store.canEditPendingRecord(capture) ? { onEdit(item.record) } : nil)
+        edit: store.canEditPendingRecord(capture) ? { onEdit(item.record) } : nil,
+        original: capture.acknowledgedOriginal.map { original in { onOpen(original) } })
     }
     let status = systemCapture.deliveringID == id ? language.text(.iosSyncing) :
       systemCapture.failedID == id ? language.text(.iosLiveSavedNeedsAttention) : language.text(.iosLiveSavedWaitingSync)

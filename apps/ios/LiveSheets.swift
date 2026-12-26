@@ -806,8 +806,26 @@ struct LiveRecordDetail: View {
   @State private var transcriptionRequest = UUID()
   @State private var editingTranscript = false
   @State private var transcriptDraft = ""
+  @State private var transcriptFocused = false
+  @State private var transcriptControl = WritingEditorControl()
   @State private var editingBasis: ServiceRecord?
   @State private var transcriptBasis: ServiceRecord?
+  private func saveCorrection(close: Bool = false) {
+    guard !saving, let basis = transcriptBasis, let session = detailSession,
+      session == store.writingSessionID, detailOwner == store.identity,
+      let words = transcriptControl.finishInput(fallback: transcriptDraft) else { return }
+    transcriptDraft = words
+    guard words.utf8.count <= 256_000 else { return }
+    saving = true
+    Task {
+      defer { saving = false }
+      guard session == store.writingSessionID else { return }
+      if await store.editTranscript(record: basis, text: words) {
+        editingTranscript = false
+        if close { dismiss() }
+      }
+    }
+  }
   var current: ServiceRecord {
     // An unsynced edit outranks the server version it was based on.
     if let local = store.localNoteCaptures.first(where: { $0.id.uuidString.lowercased() == record.id }) {
@@ -837,25 +855,27 @@ struct LiveRecordDetail: View {
           Text(capturedAtLabel).font(.subheadline).foregroundStyle(.secondary)
           if let location = current.meta?.captureContext?.savedLocationLabel { RecordPlaceLabel(label: location) }
           RecordTaggedText(text: current.text, catalog: current.tags ?? []).textSelection(.enabled)
-          if let words = current.attachedTranscriptText {
+          if let words = editingTranscript ? transcriptDraft : current.editableTranscript ?? current.attachedTranscriptText {
             VStack(alignment: .leading, spacing: 8) {
               Text(language.text(current.meta?.transcript?.edited == true ? .iosCorrectedFromAudio : .iosFromAudio)).font(.caption).foregroundStyle(.secondary)
               if editingTranscript {
-                TextEditor(text: $transcriptDraft).font(.body).frame(minHeight: 180)
+                MarkdownEditor(text: $transcriptDraft, focused: $transcriptFocused, sourceMode: true,
+                  control: transcriptControl, accessibilityName: language.text(.iosCorrectRecognizedText),
+                  accessibilityID: "record-edit-transcript")
+                  .frame(minHeight: 180).disabled(saving)
                 HStack {
                   Button(language.text(.iosCancel)) { editingTranscript = false }.disabled(saving)
                   Spacer()
-                  Button(language.text(.iosSaveCorrectedText)) {
-                    saving = true
-                    Task {
-                      if await store.editTranscript(record: transcriptBasis ?? current, text: transcriptDraft) { editingTranscript = false }
-                      saving = false
-                    }
-                  }.disabled(saving || transcriptDraft.utf8.count > 256_000)
+                  Button(language.text(.iosSaveCorrectedText)) { saveCorrection() }
+                    .disabled(saving || transcriptDraft.utf8.count > 256_000)
+                    .accessibilityIdentifier("record-edit-transcript-save")
                 }.frame(minHeight: 44)
               } else {
-                Text(words).font(.body).lineSpacing(5).textSelection(.enabled)
-                Button(language.text(.iosCorrectRecognizedText)) { transcriptDraft = words; transcriptBasis = current; editingTranscript = true }.frame(minHeight: 44).disabled(saving)
+                if !words.isEmpty { Text(words).font(.body).lineSpacing(5).textSelection(.enabled) }
+                if current.editableTranscript != nil {
+                  Button(language.text(.iosCorrectRecognizedText)) { transcriptDraft = words; transcriptBasis = current; editingTranscript = true }
+                    .frame(minHeight: 44).disabled(saving).accessibilityIdentifier("record-correct-transcript")
+                }
               }
             }
           }
@@ -882,7 +902,7 @@ struct LiveRecordDetail: View {
           ForEach((current.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") != true }) { asset in
             LiveAssetView(client: store.client, asset: asset, identity: detailOwner)
           }
-          if (store.config?.capabilities.voiceJobs == true ? current.hasOriginalAudio : current.canTranscribeOriginalAudio), store.canTranscribeVoice, store.config?.voice?.recordTranscript == true {
+          if current.version > 0, (store.config?.capabilities.voiceJobs == true ? current.hasOriginalAudio : current.canTranscribeOriginalAudio), store.canTranscribeVoice, store.config?.voice?.recordTranscript == true {
             Button(language.text(transcribing ? .iosCardTranscribing : .iosTranscribeDoubao), systemImage: "text.bubble") {
               let original = current
               transcribing = true
@@ -926,12 +946,16 @@ struct LiveRecordDetail: View {
               }
             }
           }
-          Text(language.text(.iosVersionNumber).replacingOccurrences(of: "{version}", with: String(current.version))).font(.footnote).foregroundStyle(.secondary)
+          if current.version > 0 {
+            Text(language.text(.iosVersionNumber).replacingOccurrences(of: "{version}", with: String(current.version))).font(.footnote).foregroundStyle(.secondary)
+          } else {
+            Label(language.text(.iosLiveSavedWaitingSync), systemImage: "clock").font(.footnote).foregroundStyle(.secondary)
+          }
           if store.voiceFeedbackNeedsReview(for: current) {
             Text(language.text(.iosFeedbackRecordChanged))
               .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           }
-          let versions = (store.inspectedRecord?.versions ?? []).filter { $0.version < current.version }
+          let versions = previousVersions
           if !versions.isEmpty {
             Divider()
             Text(language.text(.iosPreviousVersions)).font(.headline)
@@ -963,14 +987,14 @@ struct LiveRecordDetail: View {
             Button(language.text(.iosPlacesManage), systemImage: "mappin.and.ellipse") { editingPlaces = true }
               .frame(minHeight: 44).accessibilityIdentifier("record-detail-places")
           }
-          if store.config?.capabilities.sharedLibrary == true, detailOwner == store.identity,
+          if current.version > 0, store.config?.capabilities.sharedLibrary == true, detailOwner == store.identity,
             let epoch = store.connectionOwnerEpoch {
             NavigationLink {
               LibraryOrganizationDetail(access: LibraryAccess(store: store, epoch: epoch), record: current)
             } label: { Label(language.text(.iosLibraryOrganization), systemImage: "books.vertical") }
               .frame(minHeight: 44).accessibilityIdentifier("record-library-organization")
           }
-          if let owner = detailOwner, owner == store.identity {
+          if current.version > 0, let owner = detailOwner, owner == store.identity {
             if current.version > 0, store.onboarding.progress?.proactive != nil {
               NavigationLink { TormieAgenda(store: store, recordID: current.id) } label: {
                 Label(agendaLanguage.text(.agendaTitle), systemImage: "calendar.badge.plus")
@@ -982,11 +1006,13 @@ struct LiveRecordDetail: View {
               }
             }.frame(minHeight: 44).accessibilityIdentifier("record-remind-me")
           }
-          Button(language.text(.iosReferenceInMainChat)) {
-            store.referenceRecord(current)
-            dismiss()
-          }.frame(minHeight: 44)
-          if store.config?.capabilities.ai == true {
+          if current.version > 0 {
+            Button(language.text(.iosReferenceInMainChat)) {
+              store.referenceRecord(current)
+              dismiss()
+            }.frame(minHeight: 44)
+          }
+          if current.version > 0, store.config?.capabilities.ai == true {
             Button(language.text(.iosAskAboutRecord)) {
               Task { await store.requestFeedback(current) }
             }.frame(minHeight: 44)
@@ -1015,7 +1041,11 @@ struct LiveRecordDetail: View {
           session: store.writingSessionID, surface: current.id, bottomInset: 16,
           records: { [current] }, share: presentShare))
         .toolbar {
-        ToolbarItem(placement: .topBarLeading) { Button(language.text(.iosDone)) { dismiss() }.disabled(saving) }
+        ToolbarItem(placement: .topBarLeading) {
+          Button(language.text(.iosDone)) {
+            if editingTranscript { saveCorrection(close: true) } else { dismiss() }
+          }.disabled(saving || (editingTranscript && transcriptDraft.utf8.count > 256_000))
+        }
         ToolbarItem(placement: .topBarTrailing) {
           Button(language.text(.iosRecEdit)) { editingBasis = current }.disabled(saving || editingTranscript)
         }
@@ -1025,11 +1055,21 @@ struct LiveRecordDetail: View {
         }
       }
     }
+    .interactiveDismissDisabled(saving || editingTranscript)
     .onChange(of: store.writingSessionID) { _, _ in shareRequest = nil; dismiss() }
   }
   private var canShareCard: Bool {
     isReadingDetail && detailOwner != nil && detailOwner == store.identity && detailSession == store.writingSessionID && editingBasis == nil
       && !editingTranscript && !saving && reminderTarget == nil && !editingPlaces && ShareCardDocument.record(current).hasContent
+  }
+  private var previousVersions: [RecordVersion] {
+    let known = store.inspectedRecord?.versions ?? []
+    if current.version > 0 { return known.filter { $0.version < current.version } }
+    guard let original = store.localNoteCaptures.first(where: { $0.acknowledgedOriginal?.id == record.id })?.acknowledgedOriginal
+      else { return [] }
+    let snapshot = RecordVersion(version: original.version, text: original.text, createdAt: original.createdAt,
+      assets: original.assets, meta: original.meta, kind: original.kind)
+    return known.filter { $0.version < original.version } + [snapshot]
   }
   private func presentShare(_ document: ShareCardDocument) {
     guard canShareCard, let owner = detailOwner, let session = detailSession else { return }
@@ -1725,11 +1765,19 @@ struct LiveRecordEditor: View {
                 VStack(alignment: .leading, spacing: 20) {
                   Text(language.text(.iosLatestVersion).replacingOccurrences(of: "{version}", with: String(latest.version))).font(.headline)
                   Text(latest.text).textSelection(.enabled)
+                  if let words = latest.editableTranscript {
+                    Text(language.text(.iosFromAudio)).font(.caption).foregroundStyle(.secondary)
+                    Text(words).textSelection(.enabled)
+                  }
                   RecordPhotoGroup(client: store.client, identity: owner, assets: (latest.assets ?? []).filter(\.isImage),
                     recordID: latest.id)
                   Divider()
                   Text(language.text(.agentYourDraft)).font(.headline)
                   Text(draft).textSelection(.enabled)
+                  if let words = base.editableTranscript {
+                    Text(language.text(.iosCorrectedFromAudio)).font(.caption).foregroundStyle(.secondary)
+                    Text(words).textSelection(.enabled)
+                  }
                   if store.pendingTextEditNeedsComparison(base) {
                     Button(language.text(.iosSyncEditsAfter)) {
                       saving = true

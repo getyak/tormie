@@ -38,15 +38,32 @@ extension ServiceRecord {
 }
 
 extension QueuedCapture {
-  var presentsInRecordFeed: Bool { kind != "audio" && kind != "video" }
+  var presentsInRecordFeed: Bool { acknowledgedOriginal != nil || (kind != "audio" && kind != "video") }
   var localRecord: ServiceRecord {
     let originals = recordOriginals.isEmpty ? acknowledgedOriginal?.assets ?? asset.map { [$0] } : recordOriginals.map(\.previewAsset)
     let reviewed = textRevisions?.last(where: { $0.comparedRemainingAssets != nil })?.comparedRemainingAssets
     let removed = Set((textRevisions ?? []).flatMap { $0.removedImageIDs ?? [] })
     let visible = (reviewed ?? originals)?.filter { !$0.isImage || !removed.contains($0.id) }
-    return ServiceRecord(id: id.uuidString.lowercased(), text: textRevisions?.last?.text ?? text, kind: kind ?? "text",
-      capturedAt: createdAt, version: 0, assets: visible,
-      meta: RecordMetadata(captureContext: captureContext, timezone: timezone))
+    let body = textRevisions?.last?.text ?? text
+    var metadata = acknowledgedOriginal?.meta ?? RecordMetadata(captureContext: captureContext, timezone: timezone)
+    if let original = acknowledgedOriginal, original.meta?.transcript?.derived == true {
+      // Decide which layer was spoken before applying edits. A handwritten
+      // caption can be identical to the transcript and still be independent.
+      let derived = original.bodyIsDerivedTranscript
+      metadata.textLayer = derived ? "derived_transcript" : "original_text"
+      if let correction = textRevisions?.last(where: { $0.transcriptText != nil })?.transcriptText {
+        metadata.transcript?.text = correction
+        metadata.transcript?.edited = true
+      } else if derived, textRevisions?.isEmpty == false {
+        metadata.transcript?.text = body
+        metadata.transcript?.edited = true
+      }
+    }
+    if !body.utf8.elementsEqual(text.utf8) {
+      metadata.originalHTML = nil; metadata.textSha256 = nil; metadata.noteEdit = nil
+    }
+    return ServiceRecord(id: id.uuidString.lowercased(), text: body, kind: kind ?? "text",
+      capturedAt: createdAt, version: 0, tags: acknowledgedOriginal?.tags, assets: visible, meta: metadata)
   }
 }
 

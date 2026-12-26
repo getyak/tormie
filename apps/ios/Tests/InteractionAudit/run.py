@@ -515,6 +515,7 @@ def run(args):
     focused_fixture = len(only) == 1 and only[0] in {
         PRODUCT04_TEST, 'testPRODUCT05CaptureRetriesAreIdempotent', 'testPRODUCT07OfflineLocalSharing',
         'testOfflineEditWhileCommittedReplyIsMissing',
+        'testOfflineCorrectAttachedVoiceWithoutChangingCaption',
         'testNoteCalendar', 'testNoteViewOptions', 'testProduct22CitationsReturnToSameReadingPosition',
         'testProduct23MainReferenceUsesGrantedTodayAndSpaceContext',
         'testProduct24ReviewsEditsAndSavesOneNote',

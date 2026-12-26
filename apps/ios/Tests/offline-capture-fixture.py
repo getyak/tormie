@@ -2,6 +2,7 @@
 import json
 import sys
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlsplit
 from fixture_server import LoopbackHTTPServer
@@ -46,6 +47,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         route = urlsplit(self.path).path
+        if route in ('/api/v1/qa-voice-body', '/api/v1/qa-voice-attached'):
+            separate = route.endswith('attached')
+            record_id, asset_id = str(uuid.uuid4()), str(uuid.uuid4())
+            words = 'Synthetic voice A'
+            record = {'id': record_id, 'kind': 'audio', 'version': 1,
+                      'text': 'Synthetic handwritten A' if separate else words,
+                      'captured_at': '2026-11-18T00:00:00Z',
+                      'assets': [{'id': asset_id, 'mime_type': 'audio/mp4'}],
+                      'meta': {'source': 'ios', 'audio_duration_seconds': 445,
+                               'text_layer': 'original_text' if separate else 'derived_transcript',
+                               'transcript': {'original_asset_id': asset_id, 'provider': 'doubao',
+                                              'derived': True, 'text': words}}}
+            result = {'record': record, 'versions': [record]}
+            with lock:
+                records[(self.headers.get('X-Tormie-User-ID'), '/api/v1/records', record_id)] = ({}, result)
+            return self.reply(200, result)
         if route == '/qa/release':
             release.set()
             return self.reply(200, {})
@@ -142,7 +159,13 @@ class Handler(BaseHTTPRequestHandler):
                     assets = [item for item in assets if item['id'] not in removed]
                     if not assets and not value['text'].strip():
                         return self.reply(400, {'error': {'message': 'A note needs text or an attachment.'}})
-                edited = dict(current, text=value['text'], assets=assets, version=current['version'] + 1)
+                if 'text' in value and 'transcript_text' in value:
+                    return self.reply(400, {'error': {'code': 'invalid_edit'}})
+                edited = dict(current, text=value.get('text', current['text']), assets=assets, version=current['version'] + 1)
+                if current['kind'] == 'audio' and current.get('meta', {}).get('transcript'):
+                    if 'transcript_text' in value or current['meta']['text_layer'] == 'derived_transcript':
+                        words = value.get('transcript_text', edited['text'])
+                        edited['meta'] = dict(current['meta'], transcript=dict(current['meta']['transcript'], text=words, edited=True))
                 record_edits.setdefault((owner, record_id), []).append(edited)
                 receipt = {'record': edited, 'versions': [*versions, edited]}
                 edit_receipts[key] = (value, receipt)

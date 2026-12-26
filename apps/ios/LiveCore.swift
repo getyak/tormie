@@ -244,6 +244,10 @@ enum CaptureRoute: String, Codable, Sendable {
 struct QueuedCaptureRevision: Codable, Equatable, Sendable {
   let id: UUID
   let text: String
+  // nil is a body edit. An empty string is an intentional correction that
+  // clears only the attached transcript. Never serialize both text layers.
+  var transcriptText: String? = nil
+  var transcriptAssetID: String? = nil
   var comparedVersion: Int? = nil
   // IDs from the saved local note. Delivery uses that note's upload receipts.
   var removedImageIDs: [String]? = nil

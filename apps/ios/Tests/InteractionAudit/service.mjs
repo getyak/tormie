@@ -316,6 +316,17 @@ const server = createServer(async (req, res) => {
         anchor:{id:anchor.id,version:anchor.version},spaceVersion,run:ready?{id:run.id,spaceVersion:run.space_version,status:run.status,grounding:run.grounding}:run?.status||null}));
       return;
     }
+    if (req.url === '/qa/voice-edit-note') {
+      let body = ''; for await (const chunk of req) body += chunk;
+      const {id} = JSON.parse(body);
+      if (!/^[a-f0-9-]{36}$/.test(id)) { res.writeHead(400).end(); return; }
+      store.insertRecord(user.id, {id, kind:'audio', text:'SYNTHETIC handwritten A',
+        captured_at:new Date().toISOString(), assets:[voiceAssetID], meta:{
+          source:'ios', text_layer:'original_text', audio_duration_seconds:12,
+          transcript:{provider:'doubao', derived:true, original_asset_id:voiceAssetID, text:'SYNTHETIC voice A'},
+        }});
+      res.writeHead(200).end('{}'); return;
+    }
     if (req.url === '/qa/edit-probe') {
       if (req.method === 'GET') {
         const {id, held, committed} = editProbe ?? {};
