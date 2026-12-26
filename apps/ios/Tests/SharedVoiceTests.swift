@@ -17,7 +17,7 @@ import Foundation
     let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
     let payload = Data(#"{"id":"11111111-1111-4111-8111-111111111111","text":"Synthetic typed caption","kind":"audio","captured_at":"2026-11-11T00:00:00Z","version":1,"assets":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","mime_type":"audio/wav"}],"meta":{"text_layer":"original_text","transcript":{"provider":"synthetic","derived":true,"text":"Synthetic recognized words","original_asset_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}},"voice_processing":{"id":"job-1","record_id":"11111111-1111-4111-8111-111111111111","asset_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","expected_version":1,"status":"processing","attempt":1,"updated_at":"2026-11-11T00:00:01Z"}}"#.utf8)
     let record = try decoder.decode(ServiceRecord.self, from: payload)
-    do {
+    @MainActor func checkVoiceCardLabels() {
       var note = record
       note.voiceProcessing = nil
       check(VoiceCardStatus(note, state: .idle) == .none, "U-04 a transcript already present needs no prompt")
@@ -48,6 +48,7 @@ import Foundation
       note.version = 0
       check(VoiceCardStatus(note, state: .failed) == .none, "U-05 a local original never claims to have synced")
     }
+    checkVoiceCardLabels()
     let oldFeedback = try JSONSerialization.data(withJSONObject: ["id": record.id, "recordID": record.id, "version": 1, "includeTranscript": false])
     var legacyEvent = try JSONDecoder().decode(QueuedRecordFeedback.self, from: oldFeedback)
     check(legacyEvent.captureEvent == nil && legacyEvent.isCaptureFeedback, "An older automatic feedback checkpoint keeps its creation event identity")
@@ -82,7 +83,7 @@ import Foundation
     }
     let store = makeStore(); store.config = try await store.client!.config()
     let audio = record.assets!.first!
-    do {
+    @MainActor func checkSyncNoteSections() throws {
       let phone = makeStore()
       var captures = (0..<10).map { index in
         QueuedCapture(text: "Synthetic note \(index)", createdAt: record.capturedAt, kind: "text")
@@ -135,7 +136,8 @@ import Foundation
       check(phone.syncNoteItems.isEmpty && !phone.hasSyncNoteActivity && !phone.hasSyncNoteIssue,
         "U-10 signing out clears all source previews and counters")
     }
-    do {
+    try checkSyncNoteSections()
+    @MainActor func checkRecordingLocator() {
       let session = store.writingSessionID
       let media = ChatMediaDraft(owner: owner, filename: "Synthetic.wav", fileExtension: "wav",
         mime: "audio/wav", size: 4096, sha256: String(repeating: "a", count: 64),
@@ -165,6 +167,7 @@ import Foundation
         before[1].record.version == 0 && feed.rows[1].record.version == 1,
         "U-08 a simultaneous sync receipt and local copy share the same position and a single ID")
     }
+    checkRecordingLocator()
     var voice = QueuedCapture(text: "Spoken note", createdAt: "2026-12-20T00:00:00Z", kind: "audio",
       asset: audio, transcriptProvider: "doubao", askFeedback: false)
     func reviewIntent(_ value: QueuedCapture) throws -> String? {
@@ -193,7 +196,7 @@ import Foundation
     struct StreamAck: Decodable { var ok: Bool }
     struct StreamStatus: Decodable { var requests: Int; var waiting: String; var closed: Int }
     let streamingClient = store.client!
-    for kind in ["audio", "preview"] {
+    @MainActor func checkStream(_ kind: String) async throws {
       for phase in ["headers", "body"] {
         let _: StreamAck = try await streamingClient.request("qa-stream-mode", method: "POST",
           body: streamingClient.json(["mode": kind + ":" + phase]))
@@ -225,6 +228,7 @@ import Foundation
         check(state.closed == 1, "Cancelling \(kind) must close its actual HTTP stream, not just discard a late result")
       }
     }
+    for kind in ["audio", "preview"] { try await checkStream(kind) }
     let _: StreamAck = try await streamingClient.request("qa-stream-mode", method: "POST", body: streamingClient.json(["mode": ""]))
     let other = try WorkspaceIdentity(baseURL: origin, userID: UUID())
     do { _ = try store.client!.audioPlaybackRequest(asset: audio, owner: other); check(false, "Cross-account streams must be rejected") }
@@ -241,7 +245,7 @@ import Foundation
     var tied = record; tied.voiceProcessing?.updatedAt = terminal.voiceProcessing!.updatedAt
     check(RecordMerge.apply(existing: [terminal], incoming: [tied]).first?.voiceProcessing?.status == "complete",
       "A same-millisecond receipt from the same job cannot regress terminal shared processing")
-    do {
+    @MainActor func checkTerminalReceipts() throws {
       var failed = terminal
       failed.voiceProcessing?.status = "failed"
       var retry = record
@@ -277,6 +281,7 @@ import Foundation
           "T-11 restoring the same version clears all earlier jobs")
       }
     }
+    try checkTerminalReceipts()
     let input = root.appendingPathComponent("synthetic.wav")
     try Data("SYNTHETIC transport bytes; waveform test does not decode audio".utf8).write(to: input)
     let id = UUID()
@@ -383,7 +388,7 @@ import Foundation
     recovered.config = availableConfig
     await recovered.flush()
     check(recovered.pendingMessages.isEmpty && recovered.messages.last?.sources?.last?.version == 2, "The same admitted voice message resumes after configuration recovers")
-    for mode in ["other-job", "human-edit", "original-unavailable", "restored-without-job", "restored-before-send"] {
+    @MainActor func checkChangedJob(_ mode: String) async throws {
       let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": mode]))
       let beforeMessages = recovered.messages.count
       check(await recovered.stageChatMedia(input, mime: "audio/wav", transcribe: true), "A second explicit voice message can wait for its own shared job")
@@ -404,6 +409,7 @@ import Foundation
       check(try await WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cache"))).load(identity: owner)?.messageDrafts?.contains(where: { $0.id == pending.id }) == true,
         "Required message review survives client closure")
     }
+    for mode in ["other-job", "human-edit", "original-unavailable", "restored-without-job", "restored-before-send"] { try await checkChangedJob(mode) }
     let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": ""]))
     let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": "admission-uncertain"]))
     check(await recovered.stageChatMedia(input, mime: "audio/wav", transcribe: true), "A new shared message can lose its admission acknowledgement")
@@ -429,7 +435,7 @@ import Foundation
     check(try await WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cache"))).load(identity: owner)?.messageDrafts?.contains(where: { $0.attachments?.first?.id == conflictMediaID && $0.attachments?.first?.source?.version == 1 }) == true,
       "The permanent admission review preserves its exact original on disk after later chat sends")
     let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": ""]))
-    do {
+    @MainActor func checkRevokedFeedback() async throws {
       let api = recovered.client!
       grantSyntheticProcessing(recovered)
       let _: Ack = try await api.request("qa-mode", method: "POST", body: api.json(["mode": "privacy-held"]))
@@ -466,6 +472,7 @@ import Foundation
       grantSyntheticProcessing(recovered)
       let _: Ack = try await api.request("qa-mode", method: "POST", body: api.json(["mode": ""]))
     }
+    try await checkRevokedFeedback()
     let chosenID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
     let multiID = UUID().uuidString.lowercased()
     let multi: RecordResponse = try await recovered.client!.request("records", method: "POST", body: recovered.client!.json([
@@ -544,7 +551,7 @@ import Foundation
     let reconnectDisk = WorkspaceDisk(cache: WorkspaceCache(root: reconnectRoot))
     let onlineVoice = makeStore(cacheRoot: reconnectRoot)
     onlineVoice.config = try await onlineVoice.client!.config()
-    do {
+    @MainActor func checkSilenceAfterChanges() throws {
       var caption = record
       caption.meta?.transcript = nil
       caption.voiceProcessing?.status = "failed"
@@ -568,6 +575,7 @@ import Foundation
       caption.voiceProcessing?.status = "needs_review"
       check(onlineVoice.voiceTextState(for: caption) == .needsReview, "T-06 late words still need review after editing")
     }
+    try checkSilenceAfterChanges()
     check(onlineVoice.transcribeNewVoice, "A fresh device defaults to transcribing new recordings")
     for _ in 0..<200 {
       if try await reconnectDisk.load(identity: owner)?.lastVerifiedVoiceTranscriptionAvailability == true { break }
@@ -642,150 +650,156 @@ import Foundation
 
     // No refresh or periodic polling. The foreground path event alone must
     // wake the saved capture and then its uncertain transcription receipt.
-    let hot = makeStore(cacheRoot: root.appendingPathComponent("hot-reconnect"))
-    hot.config = try await control.config()
-    hot.transcribeNewVoice = true
-    let epoch = hot.connectionOwnerEpoch!
-    let hotID = UUID()
-    let hotRecordID = hotID.uuidString.lowercased()
-    hot.networkPathChanged(available: false, epoch: epoch)
-    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "offline-capture"]))
-    check(await hot.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: hotID,
-      createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: hotID),
-      "V-01 a foreground recording saves during an outage")
-    check(try await waitForReconnect { !hot.syncing && hot.syncDeliveryIssue != nil },
-      "V-01 the original survives an interrupted upload")
-    let hotMedia = hot.pending.first!.localMedia!
-    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "admission-uncertain"]))
-    hot.networkPathChanged(available: true, epoch: epoch)
-    check(try await waitForReconnect {
-      !hot.syncing && hot.pending.isEmpty && hot.state?.pendingTranscriptions?.first?.recordID == hotRecordID
-    }, "T-01 an uncertain transcription stays attached to the acknowledged original")
-    hot.networkPathChanged(available: false, epoch: epoch)
-    hot.networkPathChanged(available: true, epoch: epoch)
-    hot.networkPathChanged(available: true, epoch: epoch)
-    check(try await waitForReconnect {
-      !hot.syncing && hot.records.contains { $0.id == hotRecordID && $0.voiceProcessing?.assetID == audio.id }
-    }, "T-01 the next connection resumes transcription without user action")
-    let hotCounts: Counts = try await control.request("qa-counts")
-    check(hotCounts.creates == syncedVoice.creates + 1 && hotCounts.admissions == syncedVoice.admissions + 2
-      && Set(hotCounts.keys.suffix(2).map { $0.lowercased() }) == [hotMedia.id.uuidString.lowercased()],
-      "V-01 the recording creates once and both transcription attempts use the original key")
-    check(try await files.bytes(hotMedia, owner: owner) == originalBytes, "V-01 reconnect retains the local audio unchanged")
-    // There is no active sync stream, feedback request, or pending upload.
-    // Only a read of this job may update the card after a dropped event.
-    guard let awaitingResult = hot.records.first(where: { $0.id == hotRecordID }),
-      awaitingResult.voiceProcessing?.isActive == true else { throw WorkspaceError.invalidResponse }
-    guard let activeJob = awaitingResult.voiceProcessing else { throw WorkspaceError.invalidResponse }
-    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "result-pending"]))
-    let initialReads: [String: Int] = try await control.request("qa-result-reads")
-    check(await hot.checkTranscriptionStatus(activeJob, sessionID: UUID()) == .retired,
-      "T-04 an old sign-in cannot request another reading")
-    async let firstCheck = hot.checkTranscriptionStatus(activeJob, sessionID: epoch)
-    async let secondCheck = hot.checkTranscriptionStatus(activeJob, sessionID: epoch)
-    let manualChecks = await [firstCheck, secondCheck]
-    let beforeReads: [String: Int] = try await control.request("qa-result-reads")
-    let afterCheck: Counts = try await control.request("qa-counts")
-    check(manualChecks == [.unchanged, .unchanged] && beforeReads[hotRecordID] == (initialReads[hotRecordID] ?? 0) + 1 &&
-      afterCheck.admissions == hotCounts.admissions && afterCheck.creates == hotCounts.creates &&
-      hot.voiceTextState(for: awaitingResult) == .inProgress,
-      "T-04 repeated checks share one GET, leave the original and do not request recognition again")
-    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "result-throttled"]))
-    hot.networkPathChanged(available: false, epoch: epoch)
-    hot.networkPathChanged(available: true, epoch: epoch)
-    check(try await waitForReconnect {
-      let reads: [String: Int] = try await control.request("qa-result-reads")
-      return reads[hotRecordID] == (beforeReads[hotRecordID] ?? 0) + 1
-    }, "N-09 the existing job read encounters a service cooldown")
-    let feedbackProbe = QueuedVoiceFeedback(id: UUID(), recordID: hotRecordID,
-      expectedVersion: awaitingResult.version, jobID: awaitingResult.voiceProcessing?.id)
-    hot.state?.pendingVoiceFeedback = [feedbackProbe]
-    await hot.flush()
-    check(hot.state?.pendingVoiceFeedback == [feedbackProbe], "N-09 the pending feedback remains intact during cooldown")
-    hot.state?.pendingVoiceFeedback = []
-    let coolingDown = await hot.checkTranscriptionStatus(activeJob, sessionID: epoch)
-    if case .waiting(let until) = coolingDown {
-      check(until > Date(), "T-04 manual status checks respect the shared Retry-After deadline")
-    } else { check(false, "T-04 expected delayed reading instead of a new request") }
-    for _ in 0..<3 {
+    @MainActor func checkForegroundReconnect() async throws {
+      let hot = makeStore(cacheRoot: root.appendingPathComponent("hot-reconnect"))
+      hot.config = try await control.config()
+      hot.transcribeNewVoice = true
+      let epoch = hot.connectionOwnerEpoch!
+      let hotID = UUID()
+      let hotRecordID = hotID.uuidString.lowercased()
+      hot.networkPathChanged(available: false, epoch: epoch)
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "offline-capture"]))
+      check(await hot.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: hotID,
+        createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: hotID),
+        "V-01 a foreground recording saves during an outage")
+      check(try await waitForReconnect { !hot.syncing && hot.syncDeliveryIssue != nil },
+        "V-01 the original survives an interrupted upload")
+      let hotMedia = hot.pending.first!.localMedia!
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "admission-uncertain"]))
+      hot.networkPathChanged(available: true, epoch: epoch)
+      check(try await waitForReconnect {
+        !hot.syncing && hot.pending.isEmpty && hot.state?.pendingTranscriptions?.first?.recordID == hotRecordID
+      }, "T-01 an uncertain transcription stays attached to the acknowledged original")
       hot.networkPathChanged(available: false, epoch: epoch)
       hot.networkPathChanged(available: true, epoch: epoch)
-      try await Task.sleep(for: .milliseconds(60))
+      hot.networkPathChanged(available: true, epoch: epoch)
+      check(try await waitForReconnect {
+        !hot.syncing && hot.records.contains { $0.id == hotRecordID && $0.voiceProcessing?.assetID == audio.id }
+      }, "T-01 the next connection resumes transcription without user action")
+      let hotCounts: Counts = try await control.request("qa-counts")
+      check(hotCounts.creates == syncedVoice.creates + 1 && hotCounts.admissions == syncedVoice.admissions + 2
+        && Set(hotCounts.keys.suffix(2).map { $0.lowercased() }) == [hotMedia.id.uuidString.lowercased()],
+        "V-01 the recording creates once and both transcription attempts use the original key")
+      check(try await files.bytes(hotMedia, owner: owner) == originalBytes, "V-01 reconnect retains the local audio unchanged")
+      // There is no active sync stream, feedback request, or pending upload.
+      // Only a read of this job may update the card after a dropped event.
+      guard let awaitingResult = hot.records.first(where: { $0.id == hotRecordID }),
+        awaitingResult.voiceProcessing?.isActive == true else { throw WorkspaceError.invalidResponse }
+      guard let activeJob = awaitingResult.voiceProcessing else { throw WorkspaceError.invalidResponse }
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "result-pending"]))
+      let initialReads: [String: Int] = try await control.request("qa-result-reads")
+      check(await hot.checkTranscriptionStatus(activeJob, sessionID: UUID()) == .retired,
+        "T-04 an old sign-in cannot request another reading")
+      async let firstCheck = hot.checkTranscriptionStatus(activeJob, sessionID: epoch)
+      async let secondCheck = hot.checkTranscriptionStatus(activeJob, sessionID: epoch)
+      let manualChecks = await [firstCheck, secondCheck]
+      let beforeReads: [String: Int] = try await control.request("qa-result-reads")
+      let afterCheck: Counts = try await control.request("qa-counts")
+      check(manualChecks == [.unchanged, .unchanged] && beforeReads[hotRecordID] == (initialReads[hotRecordID] ?? 0) + 1 &&
+        afterCheck.admissions == hotCounts.admissions && afterCheck.creates == hotCounts.creates &&
+        hot.voiceTextState(for: awaitingResult) == .inProgress,
+        "T-04 repeated checks share one GET, leave the original and do not request recognition again")
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "result-throttled"]))
+      hot.networkPathChanged(available: false, epoch: epoch)
+      hot.networkPathChanged(available: true, epoch: epoch)
+      check(try await waitForReconnect {
+        let reads: [String: Int] = try await control.request("qa-result-reads")
+        return reads[hotRecordID] == (beforeReads[hotRecordID] ?? 0) + 1
+      }, "N-09 the existing job read encounters a service cooldown")
+      let feedbackProbe = QueuedVoiceFeedback(id: UUID(), recordID: hotRecordID,
+        expectedVersion: awaitingResult.version, jobID: awaitingResult.voiceProcessing?.id)
+      hot.state?.pendingVoiceFeedback = [feedbackProbe]
+      await hot.flush()
+      check(hot.state?.pendingVoiceFeedback == [feedbackProbe], "N-09 the pending feedback remains intact during cooldown")
+      hot.state?.pendingVoiceFeedback = []
+      let coolingDown = await hot.checkTranscriptionStatus(activeJob, sessionID: epoch)
+      if case .waiting(let until) = coolingDown {
+        check(until > Date(), "T-04 manual status checks respect the shared Retry-After deadline")
+      } else { check(false, "T-04 expected delayed reading instead of a new request") }
+      for _ in 0..<3 {
+        hot.networkPathChanged(available: false, epoch: epoch)
+        hot.networkPathChanged(available: true, epoch: epoch)
+        try await Task.sleep(for: .milliseconds(60))
+      }
+      let duringCooldown: [String: Int] = try await control.request("qa-result-reads")
+      check(duringCooldown[hotRecordID] == (beforeReads[hotRecordID] ?? 0) + 1,
+        "N-09 rapid network switches cannot cut short the job's Retry-After")
+      try await Task.sleep(for: .milliseconds(2100))
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "result-ready"]))
+      hot.networkPathChanged(available: false, epoch: epoch)
+      hot.networkPathChanged(available: true, epoch: epoch)
+      hot.networkPathChanged(available: true, epoch: epoch)
+      let resultDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("hot-reconnect")))
+      for _ in 0..<200 {
+        if let saved = try await resultDisk.load(identity: owner),
+          saved.records.first(where: { $0.id == hotRecordID })?.voiceProcessing?.status == "complete" { break }
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      let reloaded = try await resultDisk.load(identity: owner)
+      let finalCard = hot.recordFeed.rows.filter { $0.id == hotRecordID }
+      check(finalCard.count == 1 && finalCard.first?.record.version == 2 &&
+        finalCard.first?.record.text == "SYNTHETIC shared chat recognized words" &&
+        reloaded?.records.first(where: { $0.id == hotRecordID }) == finalCard.first?.record &&
+        hot.voiceTextState(for: awaitingResult) != .inProgress,
+        "T-02 a missing completion event reconciles the same card and disk without leaving Notes")
+      hot.networkPathChanged(available: false, epoch: epoch)
+      hot.networkPathChanged(available: true, epoch: epoch)
+      let afterReads: [String: Int] = try await control.request("qa-result-reads")
+      let reconnectedCounts: Counts = try await control.request("qa-counts")
+      check(await hot.checkTranscriptionStatus(activeJob, sessionID: epoch) == .retired,
+        "T-04 a stale progress button no longer reads a completed job")
+      check(afterReads[hotRecordID] == (duringCooldown[hotRecordID] ?? 0) + 1 &&
+        reconnectedCounts.admissions == hotCounts.admissions && reconnectedCounts.feedback == hotCounts.feedback &&
+        reconnectedCounts.creates == hotCounts.creates && reconnectedCounts.legacy == hotCounts.legacy,
+        "T-02 a result refresh only reads the active job, never submitting or processing twice")
+      hot.pause()
     }
-    let duringCooldown: [String: Int] = try await control.request("qa-result-reads")
-    check(duringCooldown[hotRecordID] == (beforeReads[hotRecordID] ?? 0) + 1,
-      "N-09 rapid network switches cannot cut short the job's Retry-After")
-    try await Task.sleep(for: .milliseconds(2100))
-    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "result-ready"]))
-    hot.networkPathChanged(available: false, epoch: epoch)
-    hot.networkPathChanged(available: true, epoch: epoch)
-    hot.networkPathChanged(available: true, epoch: epoch)
-    let resultDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("hot-reconnect")))
-    for _ in 0..<200 {
-      if let saved = try await resultDisk.load(identity: owner),
-        saved.records.first(where: { $0.id == hotRecordID })?.voiceProcessing?.status == "complete" { break }
-      try await Task.sleep(for: .milliseconds(20))
-    }
-    let reloaded = try await resultDisk.load(identity: owner)
-    let finalCard = hot.recordFeed.rows.filter { $0.id == hotRecordID }
-    check(finalCard.count == 1 && finalCard.first?.record.version == 2 &&
-      finalCard.first?.record.text == "SYNTHETIC shared chat recognized words" &&
-      reloaded?.records.first(where: { $0.id == hotRecordID }) == finalCard.first?.record &&
-      hot.voiceTextState(for: awaitingResult) != .inProgress,
-      "T-02 a missing completion event reconciles the same card and disk without leaving Notes")
-    hot.networkPathChanged(available: false, epoch: epoch)
-    hot.networkPathChanged(available: true, epoch: epoch)
-    let afterReads: [String: Int] = try await control.request("qa-result-reads")
-    let reconnectedCounts: Counts = try await control.request("qa-counts")
-    check(await hot.checkTranscriptionStatus(activeJob, sessionID: epoch) == .retired,
-      "T-04 a stale progress button no longer reads a completed job")
-    check(afterReads[hotRecordID] == (duringCooldown[hotRecordID] ?? 0) + 1 &&
-      reconnectedCounts.admissions == hotCounts.admissions && reconnectedCounts.feedback == hotCounts.feedback &&
-      reconnectedCounts.creates == hotCounts.creates && reconnectedCounts.legacy == hotCounts.legacy,
-      "T-02 a result refresh only reads the active job, never submitting or processing twice")
-    hot.pause()
+    try await checkForegroundReconnect()
     check(syncedVoice.lastUploadDigest == offlineMedia.sha256, "PRODUCT-02 the uploaded original and offline file have the same digest")
 
-    grantSyntheticProcessing(resumedVoice)
-    resumedVoice.transcribeNewVoice = true
-    resumedVoice.processingPrivacy = nil
-    check(resumedVoice.canQueueVoiceTranscription, "A-02 an offline choice can use this owner's last verified permission")
-    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "privacy-held"]))
-    let priorRead = Task { @MainActor in try? await resumedVoice.readProcessingPermission(control) }
-    let privacyBarrier: Ack = try await control.request("qa-privacy-barrier")
-    check(privacyBarrier.ok, "A-02 the older privacy read was already outstanding")
-    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "voice-consent-denied"]))
-    let deniedID = UUID()
-    check(await resumedVoice.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: deniedID,
-      createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: deniedID),
-      "PRODUCT-02 revocation does not prevent saving an original audio card")
-    for _ in 0..<200 {
-      if !resumedVoice.syncing { break }; try await Task.sleep(for: .milliseconds(10))
+    @MainActor func checkRevokedVoicePermission() async throws {
+      grantSyntheticProcessing(resumedVoice)
+      resumedVoice.transcribeNewVoice = true
+      resumedVoice.processingPrivacy = nil
+      check(resumedVoice.canQueueVoiceTranscription, "A-02 an offline choice can use this owner's last verified permission")
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "privacy-held"]))
+      let priorRead = Task { @MainActor in try? await resumedVoice.readProcessingPermission(control) }
+      let privacyBarrier: Ack = try await control.request("qa-privacy-barrier")
+      check(privacyBarrier.ok, "A-02 the older privacy read was already outstanding")
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "voice-consent-denied"]))
+      let deniedID = UUID()
+      check(await resumedVoice.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: deniedID,
+        createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: deniedID),
+        "PRODUCT-02 revocation does not prevent saving an original audio card")
+      for _ in 0..<200 {
+        if !resumedVoice.syncing { break }; try await Task.sleep(for: .milliseconds(10))
+      }
+      await resumedVoice.flush()
+      check(resumedVoice.pending.isEmpty && resumedVoice.records.first(where: { $0.id == deniedID.uuidString.lowercased() })?.hasOriginalAudio == true,
+        "PRODUCT-02 denied transcription leaves the original available")
+      let _: Ack = try await control.request("qa-release-privacy", method: "POST", body: control.json([:]))
+      let staleAllow = await priorRead.value
+      let rejectedCheckpoint = try await reconnectDisk.load(identity: owner)
+      check(staleAllow == nil && !resumedVoice.canTranscribeVoice && !resumedVoice.canUseLiveCaptions &&
+        !resumedVoice.canQueueVoiceTranscription && rejectedCheckpoint?.lastVerifiedVoiceTranscriptionAvailability == false,
+        "A-02 an older allow response cannot undo a denial in memory, live captions or the offline checkpoint")
+      let afterDenial: Counts = try await control.request("qa-counts")
+      let nextID = UUID()
+      check(await resumedVoice.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: nextID,
+        createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: nextID),
+        "PRODUCT-02 a second recording still saves after explicit revocation")
+      for _ in 0..<200 {
+        if !resumedVoice.syncing { break }; try await Task.sleep(for: .milliseconds(10))
+      }
+      await resumedVoice.flush()
+      let nextCounts: Counts = try await control.request("qa-counts")
+      check(nextCounts.admissions == afterDenial.admissions && nextCounts.creates == afterDenial.creates + 1,
+        "PRODUCT-02 new recordings remain original-only after authoritative denial")
+      resumedVoice.pause()
     }
-    await resumedVoice.flush()
-    check(resumedVoice.pending.isEmpty && resumedVoice.records.first(where: { $0.id == deniedID.uuidString.lowercased() })?.hasOriginalAudio == true,
-      "PRODUCT-02 denied transcription leaves the original available")
-    let _: Ack = try await control.request("qa-release-privacy", method: "POST", body: control.json([:]))
-    let staleAllow = await priorRead.value
-    let rejectedCheckpoint = try await reconnectDisk.load(identity: owner)
-    check(staleAllow == nil && !resumedVoice.canTranscribeVoice && !resumedVoice.canUseLiveCaptions &&
-      !resumedVoice.canQueueVoiceTranscription && rejectedCheckpoint?.lastVerifiedVoiceTranscriptionAvailability == false,
-      "A-02 an older allow response cannot undo a denial in memory, live captions or the offline checkpoint")
-    let afterDenial: Counts = try await control.request("qa-counts")
-    let nextID = UUID()
-    check(await resumedVoice.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: nextID,
-      createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: nextID),
-      "PRODUCT-02 a second recording still saves after explicit revocation")
-    for _ in 0..<200 {
-      if !resumedVoice.syncing { break }; try await Task.sleep(for: .milliseconds(10))
-    }
-    await resumedVoice.flush()
-    let nextCounts: Counts = try await control.request("qa-counts")
-    check(nextCounts.admissions == afterDenial.admissions && nextCounts.creates == afterDenial.creates + 1,
-      "PRODUCT-02 new recordings remain original-only after authoritative denial")
-    resumedVoice.pause()
+    try await checkRevokedVoicePermission()
 
-    do {
+    @MainActor func checkRetryDelays() async throws {
       let now = Date(timeIntervalSince1970: 1_800_000_000)
       check(ServiceRequestError.retryDate(" 90 ", now: now) == now.addingTimeInterval(90),
         "N-09 relative delays use the receipt time")
@@ -851,73 +865,77 @@ import Foundation
         "T-05 reuse the original upload, card and speech request identifier")
       portal.pause()
     }
+    try await checkRetryDelays()
 
     // Older services perform recognition before creating the record. A path
     // can become available before the account permission read has returned.
-    struct LegacyCounts: Decodable, Sendable { var uploads: Int; var creates: Int; var legacy: Int; var privacyReads: Int? }
-    let legacyRoot = root.appendingPathComponent("legacy-reconnect")
-    let legacy = makeStore(cacheRoot: legacyRoot)
-    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "legacy-unavailable"]))
-    legacy.config = try await control.config()
-    legacy.config?.capabilities.voiceJobs = false
-    let legacyID = UUID()
-    let beforeLegacyReconnect: LegacyCounts = try await control.request("qa-counts")
-    legacy.syncing = true
-    check(await legacy.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: legacyID,
-      createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: legacyID, transcribe: true),
-      "V-05 a legacy capture retains its authorized choice")
-    legacy.processingPrivacy = nil
-    legacy.syncing = false
-    await legacy.flush()
-    let waitingLegacy: LegacyCounts = try await control.request("qa-counts")
-    let savedLegacy = try await WorkspaceDisk(cache: WorkspaceCache(root: legacyRoot)).load(identity: owner)
-    check(waitingLegacy.legacy == beforeLegacyReconnect.legacy && waitingLegacy.creates == beforeLegacyReconnect.creates
-      && savedLegacy?.pending.items.first?.localMedia?.transcribeOnSend == true
-      && savedLegacy?.pending.items.first?.asset?.id == audio.id,
-      "V-05 a slow permission read cannot consume the intent or lose the original upload receipt")
-    check(waitingLegacy.privacyReads == (beforeLegacyReconnect.privacyReads ?? 0) + 1,
-      "A-10 the blocked head checks its own missing permission without a global refresh")
-    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "legacy-approved"]))
-    let legacyEpoch = legacy.connectionOwnerEpoch!
-    legacy.networkPathChanged(available: false, epoch: legacyEpoch)
-    legacy.networkPathChanged(available: true, epoch: legacyEpoch)
-    check(try await waitForReconnect { !legacy.syncing && legacy.pending.isEmpty },
-      "A-10 the recovered path re-reads permission without foregrounding or changing the preference")
-    let completedLegacy: LegacyCounts = try await control.request("qa-counts")
-    check(completedLegacy.legacy == beforeLegacyReconnect.legacy + 1 && completedLegacy.uploads == beforeLegacyReconnect.uploads + 1
-      && completedLegacy.creates == beforeLegacyReconnect.creates + 1 && legacy.pending.isEmpty
-      && legacy.records.first?.text == "SYNTHETIC approved transcript",
-      "V-05 once permission is known the legacy recording finishes without a second upload")
-    legacy.pause()
-    let revoked = makeStore(cacheRoot: root.appendingPathComponent("legacy-denied"))
-    revoked.config = legacy.config
-    let revokedID = UUID()
-    revoked.syncing = true
-    check(await revoked.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: revokedID,
-      createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: revokedID, transcribe: true),
-      "A-02 queue the original before a later permission change")
-    revoked.processingPrivacy = nil
-    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "legacy-other-owner"]))
-    // Let the automatic delivery attempt observe the fixture barrier before
-    // releasing the lane. A second flush does not join an existing pass.
-    revoked.syncing = false
-    await revoked.flush()
-    check(try await waitForReconnect { !revoked.syncing }, "Q-02 the wrong-owner response is fully handled")
-    let rejectedPrivacy: LegacyCounts = try await control.request("qa-counts")
-    check(!revoked.pending.isEmpty && revoked.processingPrivacy == nil &&
-      rejectedPrivacy.privacyReads == (completedLegacy.privacyReads ?? 0) + 1 &&
-      rejectedPrivacy.creates == completedLegacy.creates && rejectedPrivacy.legacy == completedLegacy.legacy,
-      "Q-02 another account's permission is ineligible for this recording")
-    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "legacy-revoked"]))
-    await revoked.flush()
-    let revokedCounts: LegacyCounts = try await control.request("qa-counts")
-    check(revoked.processingPrivacy?.voiceTranscription == false &&
-      revokedCounts.privacyReads == (rejectedPrivacy.privacyReads ?? 0) + 1, "A-02 re-read the correct owner's denial")
-    check(revoked.pending.isEmpty && revokedCounts.creates == completedLegacy.creates + 1 &&
-      revokedCounts.uploads == completedLegacy.uploads + 1, "A-02 a denial syncs the original once")
-    check(revokedCounts.legacy == completedLegacy.legacy, "A-02 a denial never attempts a provider request")
-    revoked.pause()
-    do {
+    @MainActor func checkLegacyVoiceDelivery() async throws {
+      struct LegacyCounts: Decodable, Sendable { var uploads: Int; var creates: Int; var legacy: Int; var privacyReads: Int? }
+      let legacyRoot = root.appendingPathComponent("legacy-reconnect")
+      let legacy = makeStore(cacheRoot: legacyRoot)
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "legacy-unavailable"]))
+      legacy.config = try await control.config()
+      legacy.config?.capabilities.voiceJobs = false
+      let legacyID = UUID()
+      let beforeLegacyReconnect: LegacyCounts = try await control.request("qa-counts")
+      legacy.syncing = true
+      check(await legacy.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: legacyID,
+        createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: legacyID, transcribe: true),
+        "V-05 a legacy capture retains its authorized choice")
+      legacy.processingPrivacy = nil
+      legacy.syncing = false
+      await legacy.flush()
+      let waitingLegacy: LegacyCounts = try await control.request("qa-counts")
+      let savedLegacy = try await WorkspaceDisk(cache: WorkspaceCache(root: legacyRoot)).load(identity: owner)
+      check(waitingLegacy.legacy == beforeLegacyReconnect.legacy && waitingLegacy.creates == beforeLegacyReconnect.creates
+        && savedLegacy?.pending.items.first?.localMedia?.transcribeOnSend == true
+        && savedLegacy?.pending.items.first?.asset?.id == audio.id,
+        "V-05 a slow permission read cannot consume the intent or lose the original upload receipt")
+      check(waitingLegacy.privacyReads == (beforeLegacyReconnect.privacyReads ?? 0) + 1,
+        "A-10 the blocked head checks its own missing permission without a global refresh")
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "legacy-approved"]))
+      let legacyEpoch = legacy.connectionOwnerEpoch!
+      legacy.networkPathChanged(available: false, epoch: legacyEpoch)
+      legacy.networkPathChanged(available: true, epoch: legacyEpoch)
+      check(try await waitForReconnect { !legacy.syncing && legacy.pending.isEmpty },
+        "A-10 the recovered path re-reads permission without foregrounding or changing the preference")
+      let completedLegacy: LegacyCounts = try await control.request("qa-counts")
+      check(completedLegacy.legacy == beforeLegacyReconnect.legacy + 1 && completedLegacy.uploads == beforeLegacyReconnect.uploads + 1
+        && completedLegacy.creates == beforeLegacyReconnect.creates + 1 && legacy.pending.isEmpty
+        && legacy.records.first?.text == "SYNTHETIC approved transcript",
+        "V-05 once permission is known the legacy recording finishes without a second upload")
+      legacy.pause()
+      let revoked = makeStore(cacheRoot: root.appendingPathComponent("legacy-denied"))
+      revoked.config = legacy.config
+      let revokedID = UUID()
+      revoked.syncing = true
+      check(await revoked.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: revokedID,
+        createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: revokedID, transcribe: true),
+        "A-02 queue the original before a later permission change")
+      revoked.processingPrivacy = nil
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "legacy-other-owner"]))
+      // Let the automatic delivery attempt observe the fixture barrier before
+      // releasing the lane. A second flush does not join an existing pass.
+      revoked.syncing = false
+      await revoked.flush()
+      check(try await waitForReconnect { !revoked.syncing }, "Q-02 the wrong-owner response is fully handled")
+      let rejectedPrivacy: LegacyCounts = try await control.request("qa-counts")
+      check(!revoked.pending.isEmpty && revoked.processingPrivacy == nil &&
+        rejectedPrivacy.privacyReads == (completedLegacy.privacyReads ?? 0) + 1 &&
+        rejectedPrivacy.creates == completedLegacy.creates && rejectedPrivacy.legacy == completedLegacy.legacy,
+        "Q-02 another account's permission is ineligible for this recording")
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "legacy-revoked"]))
+      await revoked.flush()
+      let revokedCounts: LegacyCounts = try await control.request("qa-counts")
+      check(revoked.processingPrivacy?.voiceTranscription == false &&
+        revokedCounts.privacyReads == (rejectedPrivacy.privacyReads ?? 0) + 1, "A-02 re-read the correct owner's denial")
+      check(revoked.pending.isEmpty && revokedCounts.creates == completedLegacy.creates + 1 &&
+        revokedCounts.uploads == completedLegacy.uploads + 1, "A-02 a denial syncs the original once")
+      check(revokedCounts.legacy == completedLegacy.legacy, "A-02 a denial never attempts a provider request")
+      revoked.pause()
+    }
+    try await checkLegacyVoiceDelivery()
+    @MainActor func checkFilteredRecordings() async throws {
       let scoped = makeStore(cacheRoot: root.appendingPathComponent("filtered-job"))
       scoped.config = try await scoped.client!.config()
       let scope = scoped.recordTagScope
@@ -988,7 +1006,8 @@ import Foundation
         filtered.records.first?.voiceProcessing?.isActive == true, "T-10 filtering and Undo cannot duplicate a live job")
       filtered.pause()
     }
-    for relaunch in [false, true] {
+    try await checkFilteredRecordings()
+    @MainActor func checkReceiptRecovery(_ relaunch: Bool) async throws {
       struct ReceiptCounts: Decodable, Sendable {
         let uploads: Int, creates: Int, admissions: Int, keys: [String]
         let receiptReplays: Int?
@@ -1058,7 +1077,8 @@ import Foundation
       check(bytes == (try Data(contentsOf: input)), "S-03 acknowledgement recovery never changes the local audio bytes")
       retry.pause()
     }
-    for mode in ["receipt-failed", "receipt-review"] {
+    for relaunch in [false, true] { try await checkReceiptRecovery(relaunch) }
+    @MainActor func checkImmediateReceipt(_ mode: String) async throws {
       let phone = makeStore(cacheRoot: root.appendingPathComponent(mode))
       let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "admission-uncertain"]))
       phone.config = try await control.config()
@@ -1082,7 +1102,8 @@ import Foundation
         "T-03 recovering the first result reuses the original request key")
       phone.pause()
     }
-    do {
+    for mode in ["receipt-failed", "receipt-review"] { try await checkImmediateReceipt(mode) }
+    @MainActor func checkFirstOfflineRecording() async throws {
       let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": ""]))
       let before: Counts = try await control.request("qa-counts")
       let coldRoot = root.appendingPathComponent("no-prior-voice-permission")
@@ -1132,6 +1153,7 @@ import Foundation
         "V-06 only the selected recording is admitted once and no reply is requested")
       fresh.pause()
     }
+    try await checkFirstOfflineRecording()
     print("\(checks) shared voice model checks, 0 failures")
   }
 }

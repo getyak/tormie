@@ -377,7 +377,7 @@ extension WorkspaceDisk {
       "OFFLINE-E04 replay after relaunch creates exactly A, B, C without a spurious conflict")
     resumeEdits.pause()
 
-    for name in ["qa-voice-body", "qa-voice-attached", "qa-voice-multiple"] {
+    @MainActor func checkVoiceEdit(_ name: String) async throws {
       let separate = name != "qa-voice-body"
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))
       let voiceNote = makeStore(name, disk: WorkspaceDisk(cache: cache))
@@ -488,8 +488,9 @@ extension WorkspaceDisk {
         "M-01 M-02 replay the right layer on each version of the same audio (\(name))")
       restored.pause()
     }
+    for name in ["qa-voice-body", "qa-voice-attached", "qa-voice-multiple"] { try await checkVoiceEdit(name) }
 
-    do {
+    @MainActor func checkLegacyCorrectionReplay() async throws {
       let name = "legacy-correction-queue"
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))
       let phone = makeStore(name, disk: WorkspaceDisk(cache: cache))
@@ -547,6 +548,7 @@ extension WorkspaceDisk {
       } else { check(false, "C-06 launching the app must keep a pre-existing conflict") }
       resumed.pause()
     }
+    try await checkLegacyCorrectionReplay()
 
     let attachmentCache = WorkspaceCache(root: root.appendingPathComponent("offline-add-media"))
     let attachmentFiles = ChatMediaStore(root: root.appendingPathComponent("offline-add-media-files"))
@@ -643,7 +645,7 @@ extension WorkspaceDisk {
       cold.pause()
     } else { check(false, "M-03 the pending photo revision must stay in Notes") }
 
-    for kind in ["video", "file"] {
+    @MainActor func checkAttachmentKind(_ kind: String) async throws {
       let name = "qa-mixed-" + kind
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))
       let files = ChatMediaStore(root: root.appendingPathComponent(name + "-files"))
@@ -676,6 +678,7 @@ extension WorkspaceDisk {
         && result.record.assets?.last?.sha256 == image.sha256, "M-06 a \(kind) replay preserves the main file and replaces only the image")
       reopened.pause()
     }
+    for kind in ["video", "file"] { try await checkAttachmentKind(kind) }
 
     let conflict = makeStore("offline-edit-conflict")
     conflict.syncing = true
@@ -686,7 +689,7 @@ extension WorkspaceDisk {
     check(await conflict.edit(record: editBase, text: "Synthetic offline conflict edit"),
       "PRODUCT-01 journals the upcoming conflicting local edit")
     let peer = conflict.client!
-    do {
+    @MainActor func checkRecordIDSpelling() async throws {
       let upperPage: RecordResponse = try await peer.request("qa-id-upper")
       let lowerPage: RecordResponse = try await peer.request("qa-id-lower")
       let upper = upperPage.record, lower = lowerPage.record
@@ -725,7 +728,8 @@ extension WorkspaceDisk {
         savedUpper.version == 2 && savedLower.version == 2, "C-06 both independent records keep their own edit")
       mixed.pause()
     }
-    do {
+    try await checkRecordIDSpelling()
+    @MainActor func checkComparedVoiceCaption() async throws {
       let name = "compared-voice-caption"
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))
       let phone = makeStore(name, disk: WorkspaceDisk(cache: cache))
@@ -770,6 +774,7 @@ extension WorkspaceDisk {
         "M-02 one original, one peer correction, one caption and one later correction")
       reopened.pause()
     }
+    try await checkComparedVoiceCaption()
     var peerCapture = waiting
     peerCapture.route = .records
     let frozenCreate = try peer.captureBody(peerCapture)
@@ -806,7 +811,7 @@ extension WorkspaceDisk {
       "C-02 refuse an ambiguous line alignment")
     check(NoteEditComparison.proposal(base: "é\ncat", local: "e\u{301}\ncat", latest: "dog\ncat") == nil,
       "C-01 byte-distinct Unicode edits still conflict")
-    for scenario in ["compare", "equal", "copy", "withdraw"] {
+    @MainActor func checkConflictAction(_ scenario: String) async throws {
       let store = makeStore("conflict-" + scenario)
       let original = try await peer.create(QueuedCapture(text: baseWords, createdAt: "2026-11-18T00:00:00Z",
         kind: "text", askFeedback: false, route: .records)).record
@@ -829,11 +834,11 @@ extension WorkspaceDisk {
         check(store.pending.isEmpty && store.records.first?.version == latest.version &&
           result.versions?.count == 2, "C-07 equal edits converge without a duplicate version")
         store.pause()
-        continue
+        return
       }
       guard let local = store.localNoteCaptures.first?.localRecord else {
         check(false, "C-01 retain a local correction until explicitly resolved")
-        continue
+        return
       }
       let review = store.noteEditComparison(local)
       check(review?.base == baseWords && review?.local == phoneWords && review?.canCopyText == true,
@@ -883,8 +888,9 @@ extension WorkspaceDisk {
       }
       store.pause()
     }
+    for scenario in ["compare", "equal", "copy", "withdraw"] { try await checkConflictAction(scenario) }
 
-    for reopen in [false, true] {
+    @MainActor func checkConflictReopen(_ reopen: Bool) async throws {
       let name = reopen ? "media-before-first-transcript" : "media-before-caption"
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))
       let files = ChatMediaStore(root: root.appendingPathComponent(name + "-files"))
@@ -930,9 +936,10 @@ extension WorkspaceDisk {
         "M-03 no false human correction when a photo reaches the server")
       resumed.pause()
     }
+    for reopen in [false, true] { try await checkConflictReopen(reopen) }
 
-    for scenario in ["peer-caption", "explicit-clear", "new-transcript", "review-caption", "duplicate", "limit", "limit-edit",
-      "limit-withdrawn", "duplicate-withdrawn", "document"] {
+    @MainActor func checkConflictMedia(_ scenario: String) async throws {
+
       let name = "media-only-" + scenario
       let store = makeStore(name, files: ChatMediaStore(root: root.appendingPathComponent(name + "-files")))
       let document = scenario == "document", cancelled = scenario.hasSuffix("withdrawn")
@@ -985,7 +992,7 @@ extension WorkspaceDisk {
           && result.versions?.count == (changed ? 3 : 2),
           "M-03 \(scenario) preserves every peer photo and sends only reviewed changes")
         store.pause()
-        continue
+        return
       }
       let reviewed = scenario == "review-caption" ? phoneWords : local.text
       check(await store.rebasePendingText(local, after: latest, text: reviewed, sessionID: store.writingSessionID),
@@ -1000,8 +1007,10 @@ extension WorkspaceDisk {
         "M-03 an intermediate photo revision must never restore stale words (\(scenario))")
       store.pause()
     }
+    for scenario in ["peer-caption", "explicit-clear", "new-transcript", "review-caption", "duplicate", "limit", "limit-edit",
+      "limit-withdrawn", "duplicate-withdrawn", "document"] { try await checkConflictMedia(scenario) }
 
-    for source in ["qa-mixed-file", "qa-voice-attached"] {
+    @MainActor func checkMixedOriginal(_ source: String) async throws {
       let name = "missing-" + source
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))
       let store = makeStore(name, disk: WorkspaceDisk(cache: cache))
@@ -1040,8 +1049,9 @@ extension WorkspaceDisk {
         "C-03 preserve original media and both edits exactly once")
       cold.pause()
     }
+    for source in ["qa-mixed-file", "qa-voice-attached"] { try await checkMixedOriginal(source) }
 
-    for (needsCaption, clearsCaption) in [(false, false), (true, false), (true, true)] {
+    @MainActor func checkPhotoRevision(_ needsCaption: Bool, _ clearsCaption: Bool) async throws {
       let photoStore = makeStore(clearsCaption ? "photo-conflict-caption" : needsCaption ? "photo-conflict-last" : "photo-conflict-chain")
       let stamp = "2026-11-30T00:00:00Z"
       let originalCount = clearsCaption ? 1 : needsCaption ? 2 : 4
@@ -1079,7 +1089,7 @@ extension WorkspaceDisk {
       await photoStore.flush()
       guard let local = photoStore.pending.first?.localRecord else {
         check(false, "PRODUCT-03 keeps the conflicting photo edit local until review")
-        continue
+        return
       }
       let photoDelivery = photoStore.deliveryFailures[photoCapture.id] ?? photoStore.syncDeliveryIssue ?? "no error"
       check(photoStore.pendingTextEditNeedsComparison(local), "PRODUCT-03 requires explicit review after a peer removal (\(photoDelivery))")
@@ -1113,6 +1123,7 @@ extension WorkspaceDisk {
         "PRODUCT-03 an explicit comparison preserves the peer version and leaves exactly the selected remaining originals")
       photoStore.pause()
     }
+    for (needsCaption, clearsCaption) in [(false, false), (true, false), (true, true)] { try await checkPhotoRevision(needsCaption, clearsCaption) }
 
     let handoffCache = WorkspaceCache(root: root.appendingPathComponent("offline-edit-handoff"))
     let editingThroughReconnect = makeStore("offline-edit-handoff", disk: WorkspaceDisk(cache: handoffCache))
@@ -1265,7 +1276,7 @@ extension WorkspaceDisk {
     check(!(try await control("status")["attempts"] as! [String]).contains("Synthetic checkpoint message"), "Repeated message flush also requires its frozen body to be durable")
     check(wiring.pendingMessages.count == 1, "A failed message checkpoint retains its obligation")
 
-    for isMessage in [false, true] {
+    @MainActor func checkLateReceipt(_ isMessage: Bool) async throws {
       let name = isMessage ? "message-ack" : "record-ack"
       let words = isMessage ? "Synthetic ack checkpoint message" : "Synthetic ack checkpoint original"
       let ackFolder = root.appendingPathComponent(name)
@@ -1293,6 +1304,7 @@ extension WorkspaceDisk {
       check(isMessage ? ackStore.pendingMessages.isEmpty && ackStore.messages.count == 1 : ackStore.pending.isEmpty && ackStore.records.count == 1, "\(name) storage recovery acknowledges the same original once")
       ackStore.pause()
     }
+    for isMessage in [false, true] { try await checkLateReceipt(isMessage) }
 
     let mediaDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("media")))
     let mediaFiles = ChatMediaStore(root: root.appendingPathComponent("media-files"))
@@ -1388,7 +1400,7 @@ extension WorkspaceDisk {
 
     // Two taps on separate recordings are independent even with the same
     // filename, time and bytes. Only a retry of the same save may coalesce.
-    do {
+    @MainActor func checkTwinRecordings() async throws {
       let cache = WorkspaceCache(root: root.appendingPathComponent("twin-cache"))
       let disk = WorkspaceDisk(cache: cache)
       let files = ChatMediaStore(root: root.appendingPathComponent("twin-files"))
@@ -1459,8 +1471,9 @@ extension WorkspaceDisk {
       }
       cold.pause()
     }
+    try await checkTwinRecordings()
 
-    do {
+    @MainActor func checkLegacyOriginal() async throws {
       let legacyRoot = root.appendingPathComponent("legacy-originals")
       let linked = AudioDraftStore(root: legacyRoot.appendingPathComponent("Tormie-Account-Audio"))
       let draft = try linked.begin(identity: owner)
@@ -1481,10 +1494,11 @@ extension WorkspaceDisk {
       check(local?.file == source, "S-07 pre-upgrade recordings can use the verified linked original")
       phone.pause()
     }
+    try await checkLegacyOriginal()
 
     // Keep one HTTP upload open through both a failed text request and the
     // network transition. Neither a new pass nor a poll may be required.
-    do {
+    @MainActor func checkIndependentDelivery() async throws {
       let queue = makeStore("interleaved-notes")
       let epoch = queue.connectionOwnerEpoch!
       queue.syncing = true
@@ -1556,8 +1570,9 @@ extension WorkspaceDisk {
       }, "V-09 each original retains its capture time and recovery clears the obsolete error")
       queue.pause()
     }
+    try await checkIndependentDelivery()
 
-    do {
+    @MainActor func checkReappearingFiles() async throws {
       let recovery = WorkspaceCache(root: root.appendingPathComponent("read-again"))
       let files = ChatMediaStore(root: root.appendingPathComponent("read-again-files"))
       let first = makeStore("read-again", disk: WorkspaceDisk(cache: recovery), files: files)
@@ -1623,6 +1638,7 @@ extension WorkspaceDisk {
         "S-08 only the restored recording is sent, once, with its saved identity and checksum")
       resumed.pause()
     }
+    try await checkReappearingFiles()
 
     let outage = makeStore("outage")
     let outageInput = root.appendingPathComponent("synthetic-outage.m4a")
@@ -1737,7 +1753,7 @@ extension WorkspaceDisk {
       let value = try JSONSerialization.jsonObject(with: JSONEncoder().encode(capture)) as! [String: Any]
       return value["askFeedback"] as? Bool
     }
-    do {
+    @MainActor func checkImportedRecordings() async throws {
       let cache = WorkspaceCache(root: root.appendingPathComponent("import-choice"))
       let files = ChatMediaStore(root: root.appendingPathComponent("import-files"))
       let initial = makeStore("import", disk: WorkspaceDisk(cache: cache), files: files)
@@ -1814,7 +1830,8 @@ extension WorkspaceDisk {
       check(legacyRequest.canRestore(in: []), "A-07 a verified new recording survives cache eviction")
       returned.pause()
     }
-    do {
+    try await checkImportedRecordings()
+    @MainActor func checkDetachedMarkdown() async throws {
       let cache = WorkspaceCache(root: root.appendingPathComponent("imported-body"))
       let files = ChatMediaStore(root: root.appendingPathComponent("imported-text-files"))
       let phone = makeStore("imported-body", disk: WorkspaceDisk(cache: cache), files: files)
@@ -1859,6 +1876,7 @@ extension WorkspaceDisk {
         "A-07 an import never disables the owner's preference for subsequent notes")
       reopened.pause()
     }
+    try await checkDetachedMarkdown()
     let intentCache = WorkspaceCache(root: root.appendingPathComponent("feedback-choice"))
     let intentDisk = WorkspaceDisk(cache: intentCache)
     let intentStore = makeStore("feedback-choice", disk: intentDisk)
