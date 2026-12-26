@@ -78,13 +78,13 @@ enum VoiceCardStatus: Equatable {
     case .failed: self = .failed
     case .idle:
       if record.meta?.transcriptionFailed == true { self = .failed }
-      else if record.meta?.transcript == nil, record.voiceProcessing == nil { self = .original }
+      else if !record.bodyIsDerivedTranscript, record.meta?.transcript == nil, record.voiceProcessing == nil { self = .original }
       else { self = .none }
     }
   }
 }
 
-enum VoiceCardAccess: Equatable { case available, off, unavailable }
+enum VoiceCardAccess: Equatable { case available, choose, off, unavailable }
 
 // Live diagnostics only. The durable capture and its frozen request remain the
 // sole authority for delivery. A network path is a wake-up hint, never proof
@@ -728,7 +728,22 @@ private struct SavedVoiceTextKey: Hashable {
     guard record.version > 0, record.hasOriginalAudio, config?.voice?.recordTranscript == true,
       config?.capabilities.voiceJobs == true || record.canTranscribeOriginalAudio else { return .unavailable }
     if let choices = processingPrivacy, choices.userId == session?.user.id, !choices.voiceTranscription { return .off }
-    return canTranscribeVoice ? .available : .unavailable
+    guard canTranscribeVoice else { return .unavailable }
+    if singleVoiceTarget(record) == nil {
+      return config?.capabilities.voiceJobs == true ? .choose : .unavailable
+    }
+    return .available
+  }
+  private func singleVoiceTarget(_ record: ServiceRecord) -> String? {
+    let ids = record.recordingIDs
+    guard ids.count == 1, let only = ids.first else { return nil }
+    if let failed = record.voiceProcessing, failed.status == "failed" {
+      guard failed.expectedVersion == record.version, failed.recordID == record.id,
+        failed.sourceAssetIDs == [only] else { return nil }
+    }
+    if let blocked = pendingVoiceTranscriptions.first(where: { $0.recordID == record.id && $0.blocked == true }),
+      blocked.expectedVersion != record.version || (blocked.assetID != nil && blocked.assetID != only) { return nil }
+    return only
   }
   private var voiceTranscriptionOwner: WorkspaceIdentity? {
     guard let owner = state?.identity, session?.user.id == owner.userID,
@@ -4443,7 +4458,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard generation == stamp else { return }
     detailError = "The record changed before your requested AI feedback. Review it and ask again when ready."
   }
-  func transcribeSavedVoice(_ record: ServiceRecord, requestID: UUID) async -> Bool {
+  func transcribeSavedVoice(_ record: ServiceRecord, requestID: UUID, assetID: String? = nil) async -> Bool {
     let supportsJobs = config?.capabilities.voiceJobs == true
     func eligible(_ value: ServiceRecord) -> Bool { supportsJobs ? value.hasOriginalAudio : value.canTranscribeOriginalAudio }
     guard let owner = state?.identity, eligible(record) else { return false }
@@ -4451,22 +4466,31 @@ private struct SavedVoiceTextKey: Hashable {
     let inspected = selectedRecord?.id == record.id && inspectedRecord?.record.id == record.id ? inspectedRecord?.record : nil
     guard let current = [cached, inspected].compactMap({ $0 }).max(by: { $0.version < $1.version }),
       current.version == record.version, eligible(current) else { return false }
+    // A failed job can belong to another original (or several). Never
+    // reinterpret "retry" as permission to send whichever file is first.
+    let target: String
+    if let assetID {
+      guard supportsJobs, record.recordingIDs.contains(assetID), current.recordingIDs.contains(assetID) else { return false }
+      target = assetID
+    } else {
+      guard let only = singleVoiceTarget(record), singleVoiceTarget(current) == only else { return false }
+      target = only
+    }
     let key = voiceTextKey(record, owner: owner)
     guard !voiceTextState(for: record).isPending else { return false }
     guard let client, canTranscribeVoice, config?.voice?.recordTranscript == true else {
       savedVoiceTextStates[key] = .failed
       return false
     }
-    let stableID = savedVoiceRequestIDs[key] ?? requestID
+    // For shared jobs the outbox owns the retry key. A distinct explicit
+    // selection must never inherit another original's idempotency body.
+    let stableID = supportsJobs ? requestID : (savedVoiceRequestIDs[key] ?? requestID)
     savedVoiceRequestIDs[key] = stableID
     savedVoiceTextStates[key] = .inProgress
     let stamp = generation
     do {
       if supportsJobs {
-        // This is the same primary audio rendered by LiveRecordRow's waveform.
-        let selected = record.assets?.first { $0.mimeType?.lowercased().hasPrefix("audio/") == true }
-        guard let selected else { throw WorkspaceError.invalidResponse }
-        enqueueVoiceAdmission(record, assetID: selected.id, id: stableID)
+        enqueueVoiceAdmission(record, assetID: target, id: stableID)
         // Manual and automatic work share one writer. Join without inheriting
         // cancellation from an inspector that the user has already dismissed.
         let writer = deliveryPass?.voiceWork ?? startDelivery(only: .voice).first

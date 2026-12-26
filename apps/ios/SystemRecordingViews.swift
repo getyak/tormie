@@ -716,7 +716,12 @@ private struct RecordingReview: View {
         .font(.footnote).foregroundStyle(.secondary)
     } else if store.voiceTextState(for: record) == .inProgress || working {
       ProgressView(language.text(.iosCardTranscribing))
-    } else if store.canTranscribeVoice && (record.canTranscribeOriginalAudio || (store.config?.capabilities.voiceJobs == true && record.hasOriginalAudio)) {
+    } else if store.voiceCardAccess(for: record) == .choose {
+      Button(language.text(.iosChooseRecording)) {
+        editSession = store.writingSessionID
+        editSource = record
+      }.frame(minHeight: 44)
+    } else if store.voiceCardAccess(for: record) == .available {
       Button(language.text(.iosRecTranscribe), systemImage: "quote.bubble") {
         Task {
           working = true

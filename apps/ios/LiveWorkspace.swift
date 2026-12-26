@@ -1113,7 +1113,9 @@ struct AccountWorkspace: View {
     }
   }
   @ViewBuilder private var recordFocusOverlay: some View {
-      if let item = focusedRecord, let owner = focusedIdentity, owner == store.identity {
+      if let focused = focusedRecord, let owner = focusedIdentity, owner == store.identity {
+        let item = store.records.first { $0.id == focused.id && $0.version == focused.record.version }
+          .map(RecordCardItem.init) ?? focused
         let session = store.writingSessionID
         FocusedRecordView(item: item, client: store.client, identity: owner,
           onClose: closeFocusedRecord,
@@ -1121,7 +1123,7 @@ struct AccountWorkspace: View {
           onOpen: { closeFocusedRecord(); Task { await store.open(item.record) } },
           onEdit: { closeFocusedRecord(); editingRecord = item.record },
           onRetryTranscription: { request in
-            guard store.identity == owner else { return false }
+            guard store.identity == owner, session == store.writingSessionID else { return false }
             return await store.transcribeSavedVoice(item.record, requestID: request)
           }, transcriptionState: store.voiceTextState(for: item.record),
           voiceAccess: store.voiceCardAccess(for: item.record),
@@ -1791,7 +1793,10 @@ struct LiveRecords: View {
         if let onDiscuss { onDiscuss(context) }
         else { replyContext = context }
       },
-      onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
+      onRetryTranscription: { [session = store.writingSessionID] request in
+        guard session == store.writingSessionID, store.identity == owner else { return false }
+        return await store.transcribeSavedVoice(item.record, requestID: request)
+      },
       // Only the audio control renders recovery state. Other cells should
       // not observe the entire record collection for transcription changes.
       transcriptionState: item.record.hasOriginalAudio ? store.voiceTextState(for: item.record) : .idle,
