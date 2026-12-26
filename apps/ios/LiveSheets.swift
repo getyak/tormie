@@ -1370,21 +1370,31 @@ struct LiveSourceSheet: View {
     guard originalOwner == store.identity, let citedVersion else { return source.quote }
     return citedVersion.text(for: source)
   }
+  private var captureDate: String? {
+    guard let original = currentOriginal, let date = RecordTimestamp.date(original.capturedAt) else { return nil }
+    let style: Date.FormatStyle = .dateTime.year().month().day().hour().minute()
+    return date.formatted(style.locale(Locale(identifier: language.rawValue)))
+  }
+  private var citationHeader: some View {
+    let layer = source.coordinate == "derived_transcript" ? language.text(.viewTranscript) : language.text(.chatOriginalText)
+    let version = language.text(.chatSourceVersion).replacingOccurrences(of: "{n}", with: String(source.version))
+    return HStack {
+      Text(layer + " · " + version)
+      Spacer(minLength: 4)
+      if let captureDate { Text(captureDate) }
+    }.font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
+      .accessibilityIdentifier("source-version")
+  }
+  private var loadKey: String {
+    let owner = store.identity?.storageKey ?? ""
+    let network = store.networkPathOffline ? ".offline" : ""
+    return source.citationKey + "|" + owner + network
+  }
   var body: some View {
     NavigationStack {
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 14) {
-          let layer = source.coordinate == "derived_transcript" ? language.text(.viewTranscript) : language.text(.chatOriginalText)
-          let version = language.text(.chatSourceVersion).replacingOccurrences(of: "{n}", with: String(source.version))
-          HStack {
-            Text(layer + " · " + version)
-            Spacer(minLength: 4)
-            if let original = currentOriginal, let date = RecordTimestamp.date(original.capturedAt) {
-              Text(date.formatted(.dateTime.year().month().day().hour().minute()
-                .locale(Locale(identifier: language.rawValue))))
-            }
-          }.font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
-            .accessibilityIdentifier("source-version")
+          citationHeader
           if !exactText.isEmpty {
             RecordTaggedText(text: exactText).textSelection(.enabled)
           }
@@ -1438,7 +1448,7 @@ struct LiveSourceSheet: View {
         }
       }
     }.tint(.primary)
-      .task(id: source.citationKey + "|" + (store.identity?.storageKey ?? "") + (store.networkPathOffline ? ".offline" : "")) {
+      .task(id: loadKey) {
         await loadOriginal()
       }
   }
