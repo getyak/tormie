@@ -20,6 +20,28 @@ class StopAtPreparation(Exception):
 
 
 class RunnerBoundaryTests(unittest.TestCase):
+    def test_recording_fixture_requires_exactly_one_reload(self):
+        source = audit.source_text('SystemRecordingViews.swift', None)
+        current = '        recording.reloadDrafts(store: store)\n'
+        prior = '        recording.reloadDrafts()\n'
+        self.assertEqual(source.count(current), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for phase, anchor in [('current', current), ('baseline', prior), ('missing', ''), ('two', prior + current)]:
+                with self.subTest(phase=phase), \
+                     mock.patch.object(audit, 'source_names', return_value=['SystemRecordingViews.swift']), \
+                     mock.patch.object(audit, 'source_text', return_value=source.replace(current, anchor)), \
+                     mock.patch.object(audit, 'command'):
+                    if phase in ('missing', 'two'):
+                        with self.assertRaisesRegex(RuntimeError, 'single recording reload'):
+                            audit.prepare(root, None, phase)
+                        continue
+                    audit.prepare(root, None, phase)
+                    generated = (root / f'qa-src-{phase}/SystemRecordingViews.swift').read_text()
+                    self.assertEqual(generated.count('QAMetrics.mark("recording-draft-fixture"'), 1)
+                    self.assertEqual(generated.count(anchor.strip() + '\n'), 2)
+                    self.assertEqual(generated.count('recording.qaBindWriter'), int(phase == 'current'))
+
     def test_product04_marks_only_durable_outbox_writes(self):
         workspace = audit.source_text('WorkspaceStore.swift', None)
         current = 'try await cache.save(state, revision: diskRevision, decisions: diskDecisions, confirming: decision)'

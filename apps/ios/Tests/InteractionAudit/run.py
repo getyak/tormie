@@ -255,25 +255,47 @@ def prepare(root, revision, phase, *, product04=False):
       throw CocoaError(.fileWriteOutOfSpace)
     }
 """ + point, 1)
+        if name == 'SystemRecording.swift' and 'func reloadDrafts(store:' in text:
+            seam = '  func openDraft(_ draft: SystemRecordingDraft) {'
+            if text.count(seam) != 1:
+                raise RuntimeError('Expected a single recording review opener')
+            text = text.replace(seam, """  func qaBindWriter(_ delivery: SystemRecordingDelivery?, store: WorkspaceStore?) {
+    guard let delivery, let target = delivery.writingTarget, let store,
+      target == store.writingRecordingTarget, result?.isSaved == false else { return }
+    reviewDelivery = delivery
+    result?.destination = .writing
+    result?.allowsTranscriptionOnSave = true
+    store.currentWritingRecorder = { [weak self] in self?.writingTarget }
+  }
+""" + seam, 1)
         if name == 'SystemRecordingViews.swift':
             # Seed the real local journal without depending on the simulator microphone.
-            text = text.replace('        recording.reloadDrafts()\n', """        if ProcessInfo.processInfo.environment["TORMIE_QA_RECORDING_DRAFT"] == "1", sessionID == nil,
+            reloads = ('        recording.reloadDrafts(store: store)\n', '        recording.reloadDrafts()\n')
+            if sum(text.count(p) for p in reloads) != 1:
+                raise RuntimeError('Expected a single recording reload in SystemRecordingViews')
+            reload = next(p for p in reloads if p in text)
+            writer = reload == reloads[0]
+            prepare_writer = """            if destination == .writing {
+              draft.prepareReview(duration: 445, terminal: nil, continuous: false,
+                localText: nil, provisional: draft.preview ?? "")
+            }
+""" if writer else ''
+            bind_writer = '            if destination == .writing { recording.qaBindWriter(delivery, store: store) }\n' if writer else ''
+            text = text.replace(reload, """        if ProcessInfo.processInfo.environment["TORMIE_QA_RECORDING_DRAFT"] == "1", sessionID == nil,
           let context = try? SystemCaptureJournal.live().currentContext() {
           do {
             let storage = SystemRecordingDraftStore()
             var draft = try storage.begin(account: context.account)
             draft.preview = "明天上午去看展。回来的路上，记得去街角的书店取书。\\n\\n下午三点，和小林聊聊新项目的第一版。"
             try QAMetrics.writeOfflineVoiceFixture(to: storage.audioURL(draft))
-            try storage.ready(draft)
-            recording.reloadDrafts()
-            recording.openDraft(draft)
-            sessionID = draft.id
+""" + prepare_writer + """            try storage.ready(draft)
+    """ + reload + """            recording.openDraft(draft)
+""" + bind_writer + """            sessionID = draft.id
             QAMetrics.mark("recording-draft-fixture", ["id": draft.id.uuidString.lowercased(), "url": storage.audioURL(draft).path])
             return
           } catch { recording.error = error.localizedDescription }
         }
-        recording.reloadDrafts()
-""", 1)
+""" + reload, 1)
         if name == 'LiveRecordCard.swift':
             # Only compress the elapsed-time threshold in the isolated host.
             # GET and POST still pass through the real workspace and HTTP routes.

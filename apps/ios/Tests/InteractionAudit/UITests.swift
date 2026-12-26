@@ -6044,6 +6044,51 @@ import XCTest
     XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404)
   }
 
+  func testWriterKeepsOneRecordingAndTheLatestWordsWhileOffline() async throws {
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, systemJournal: true, recordingDraft: true)
+    control("capture-gate", ["offline": true])
+    let editor = app.textViews["record-draft"]
+    tapAndWait(app.buttons["capture-shortcut-write"], for: editor)
+    let words = "SYNTHETIC morning walk"
+    let addition = " by the canal"
+    editor.tap()
+    editor.typeText(words)
+    let attach = app.buttons["record-attach-voice"]
+    let review = app.textViews["recording-draft-text"]
+    tapAndWait(attach, for: review)
+    let event = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "recording-draft-fixture" })
+    let url = URL(fileURLWithPath: try XCTUnwrap(event["url"] as? String))
+    let manifest = url.deletingPathExtension().appendingPathExtension("json")
+    let bytes = try Data(contentsOf: url)
+    snapshot("writing-voice-review")
+    app.buttons["recording-draft-options"].tap()
+    app.buttons["Keep as draft"].tap()
+    let resume = app.buttons["writing-voice-review"]
+    XCTAssertTrue(resume.waitForExistence(timeout: 6))
+    XCTAssertFalse(app.buttons["record-save"].isEnabled)
+    XCTAssertEqual(editor.value as? String, words)
+    editor.tap()
+    editor.typeText(addition)
+    snapshot("writing-voice-minimized")
+    tapAndWait(resume, for: review)
+    XCTAssertEqual(currentRunEvents().filter { $0["event"] as? String == "recording-draft-fixture" }.count, 1)
+    let remove = app.buttons["writing-voice-remove"]
+    tapAndWait(app.buttons["system-recording-save"], for: remove)
+    XCTAssertEqual(editor.value as? String, words + addition)
+    XCTAssertTrue(remove.isHittable)
+    XCTAssertTrue(app.buttons["record-save"].isEnabled)
+    XCTAssertFalse(attach.exists)
+    let staged = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+    XCTAssertEqual(staged["phase"] as? String, "staged")
+    XCTAssertEqual(try Data(contentsOf: url), bytes)
+    snapshot("writing-voice-attached")
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    XCTAssertTrue(remove.waitForExistence(timeout: 8))
+    XCTAssertEqual(editor.value as? String, words + addition)
+    XCTAssertFalse(review.exists)
+  }
+
   func testRecordingDraftSurvivesImmediateBackgroundAndOfflineReopen() async throws {
     launch(requireFirstFixture: false, resetCaptureShortcuts: true, systemJournal: true, recordingDraft: true)
     let editor = app.textViews["recording-draft-text"]
