@@ -926,6 +926,40 @@ import XCTest
     XCTAssertTrue(current.contains { $0["event"] as? String == "press-state" && $0["pressed"] as? Bool == true }, "Explicit expansion must use its Button press feedback")
     XCTAssertFalse(current.contains { $0["event"] as? String == "single-tap" }, "Explicit button must not wait for the card double-tap recognizer")
   }
+  func testDelayedWithdrawalClosesSearchEditorWithoutSubmitting() async throws {
+    launch(reduced: true, dark: true, requireFirstFixture: false)
+    let rows = try XCTUnwrap(config["fixtures"] as? [[String: Any]])
+    let id = try XCTUnwrap(rows.first { $0["index"] as? Int == 2 }?["id"] as? String)
+    control("short-note-read", ["status": 403, "hold": true])
+    defer { control("short-note-read", ["status": 0]) }
+    let query = app.textFields["record-search-query"]
+    tapAndWait(app.buttons["workspace-search"], for: query)
+    query.tap()
+    query.typeText("SYNTHETIC GET-366 SHORT")
+    let edit = app.buttons["record-search-edit"]
+    tapAndWait(app.buttons["record-search-hit-" + id], for: edit)
+    let editor = app.textViews["record-edit-draft"]
+    tapAndWait(edit, for: editor)
+    editor.tap()
+    editor.typeText(" Private draft")
+    let text = try XCTUnwrap(editor.value as? String)
+    XCTAssertTrue(text.contains("Private draft"))
+    let persisted = NSPredicate { _, _ in
+      (try? self.currentRunEvents())?.contains {
+        $0["event"] as? String == "record-editor-checkpoint" && $0["id"] as? String == id &&
+          $0["bytes"] as? Int == text.utf8.count
+      } == true
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: persisted, object: nil)], timeout: 6)
+    let save = app.buttons["record-edit-save"]
+    XCTAssertTrue(save.isEnabled)
+    control("short-note-read", ["status": 403])
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["record-search-unavailable"].waitForExistence(timeout: 5))
+    XCTAssertFalse(save.exists || edit.exists || app.buttons["record-search-copy"].exists)
+    snapshot("search-revoked-while-editing")
+  }
+
   func testSearchReaderRetainsOfflineTextUntilExplicitDenial() throws {
     launch(reduced: true, large: true, dark: true, requireFirstFixture: false)
     let rows = try XCTUnwrap(config["fixtures"] as? [[String: Any]])

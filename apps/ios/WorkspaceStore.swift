@@ -6313,6 +6313,12 @@ private struct SavedVoiceTextKey: Hashable {
   private func editPendingRecord(_ record: ServiceRecord, text: String, removingImages: Set<String>, compared: ServiceRecord? = nil,
     acknowledged: ServiceRecord? = nil, requestID: UUID = UUID(), transcriptText: String? = nil,
     addingMedia: [ChatMediaDraft] = [], omittingAdditions: Set<String> = [], captionAssetID: String? = nil) async -> Bool {
+    // A delayed reader response can revoke access after the editor opened.
+    // Checking here also covers a Save action already dispatched to the actor.
+    guard !recordTrashTombstones.contains(record.id) else {
+      error = "This note is no longer available."
+      return false
+    }
     if let captionAssetID {
       guard record.derivedCaptionSource == captionAssetID, transcriptText == nil else { return false }
     }

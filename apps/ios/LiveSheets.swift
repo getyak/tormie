@@ -286,6 +286,22 @@ struct LiveCaptureSheet: View {
   private var canChoosePhotos: Bool { remainingPhotos > 0 && (stagedAttachment == nil || stagedAttachment?.kind == "image") }
   private var writingIsCurrent: Bool { pickerOwner != nil && pickerOwner == store.identity && writingSession == store.writingSessionID }
   var body: some View {
+    // A pending conflict has its own recovery path for the user's local text.
+    // Never display a revoked server snapshot while the sheet animates out.
+    let withdrawn = record.version > 0 && store.searchDeletedRecordIDs.contains(record.id)
+    return Group {
+      if withdrawn { Color.clear } else { editorContent }
+    }
+    .onChange(of: withdrawn, initial: true) { _, revoked in
+      guard revoked else { return }
+      importTask?.cancel()
+      // Do not use closeEditor(), which would discard the personal draft.
+      if changed { checkpoint(immediate: true) }
+      dismiss()
+    }
+  }
+
+  private var editorContent: some View {
     NavigationStack {
       RecordWritingSurface { height in
         writingContent(height: height)
