@@ -44,7 +44,10 @@ import XCTest
     let back = bar.buttons["source-return-to-chat"]
     (back.exists ? back : bar.buttons["Done"]).tap()
   }
-  override func setUpWithError() throws { continueAfterFailure = false }
+  override func setUpWithError() throws {
+    continueAfterFailure = false
+    print("Audit harness phase: \(phase)")
+  }
   func openSettingsHome() {
     app.buttons["workspace-menu"].tap(); app.buttons["workspace-menu-settings"].tap()
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
@@ -426,7 +429,6 @@ import XCTest
   }
 
   func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, recordingDraft: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false, waitForInitialRecordsLayout: Bool = false, editPhoto: Bool = false) {
-    print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_EDIT_PHOTO"] = editPhoto ? "1" : "0"

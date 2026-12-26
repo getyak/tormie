@@ -466,10 +466,10 @@ import Foundation
 
     // Older services perform recognition before creating the record. A path
     // can become available before the account permission read has returned.
-    struct LegacyCounts: Decodable, Sendable { var uploads: Int; var creates: Int; var legacy: Int }
+    struct LegacyCounts: Decodable, Sendable { var uploads: Int; var creates: Int; var legacy: Int; var privacyReads: Int? }
     let legacyRoot = root.appendingPathComponent("legacy-reconnect")
     let legacy = makeStore(cacheRoot: legacyRoot)
-    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "legacy-approved"]))
+    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "legacy-unavailable"]))
     legacy.config = try await control.config()
     legacy.config?.capabilities.voiceJobs = false
     let legacyID = UUID()
@@ -487,14 +487,48 @@ import Foundation
       && savedLegacy?.pending.items.first?.localMedia?.transcribeOnSend == true
       && savedLegacy?.pending.items.first?.asset?.id == audio.id,
       "V-05 a slow permission read cannot consume the intent or lose the original upload receipt")
-    grantSyntheticProcessing(legacy)
-    await legacy.flush()
+    check(waitingLegacy.privacyReads == (beforeLegacyReconnect.privacyReads ?? 0) + 1,
+      "A-10 the blocked head checks its own missing permission without a global refresh")
+    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "legacy-approved"]))
+    let legacyEpoch = legacy.connectionOwnerEpoch!
+    legacy.networkPathChanged(available: false, epoch: legacyEpoch)
+    legacy.networkPathChanged(available: true, epoch: legacyEpoch)
+    check(try await waitForReconnect { !legacy.syncing && legacy.pending.isEmpty },
+      "A-10 the recovered path re-reads permission without foregrounding or changing the preference")
     let completedLegacy: LegacyCounts = try await control.request("qa-counts")
     check(completedLegacy.legacy == beforeLegacyReconnect.legacy + 1 && completedLegacy.uploads == beforeLegacyReconnect.uploads + 1
       && completedLegacy.creates == beforeLegacyReconnect.creates + 1 && legacy.pending.isEmpty
       && legacy.records.first?.text == "SYNTHETIC approved transcript",
       "V-05 once permission is known the legacy recording finishes without a second upload")
     legacy.pause()
+    let revoked = makeStore(cacheRoot: root.appendingPathComponent("legacy-denied"))
+    revoked.config = legacy.config
+    let revokedID = UUID()
+    revoked.syncing = true
+    check(await revoked.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: revokedID,
+      createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: revokedID, transcribe: true),
+      "A-02 queue the original before a later permission change")
+    revoked.processingPrivacy = nil
+    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "legacy-other-owner"]))
+    // Let the automatic delivery attempt observe the fixture barrier before
+    // releasing the lane. A second flush does not join an existing pass.
+    revoked.syncing = false
+    await revoked.flush()
+    check(try await waitForReconnect { !revoked.syncing }, "Q-02 the wrong-owner response is fully handled")
+    let rejectedPrivacy: LegacyCounts = try await control.request("qa-counts")
+    check(!revoked.pending.isEmpty && revoked.processingPrivacy == nil &&
+      rejectedPrivacy.privacyReads == (completedLegacy.privacyReads ?? 0) + 1 &&
+      rejectedPrivacy.creates == completedLegacy.creates && rejectedPrivacy.legacy == completedLegacy.legacy,
+      "Q-02 another account's permission is ineligible for this recording")
+    let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "legacy-revoked"]))
+    await revoked.flush()
+    let revokedCounts: LegacyCounts = try await control.request("qa-counts")
+    check(revoked.processingPrivacy?.voiceTranscription == false &&
+      revokedCounts.privacyReads == (rejectedPrivacy.privacyReads ?? 0) + 1, "A-02 re-read the correct owner's denial")
+    check(revoked.pending.isEmpty && revokedCounts.creates == completedLegacy.creates + 1 &&
+      revokedCounts.uploads == completedLegacy.uploads + 1, "A-02 a denial syncs the original once")
+    check(revokedCounts.legacy == completedLegacy.legacy, "A-02 a denial never attempts a provider request")
+    revoked.pause()
     print("\(checks) shared voice model checks, 0 failures")
   }
 }

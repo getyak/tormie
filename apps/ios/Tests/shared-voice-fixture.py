@@ -59,6 +59,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.end_headers(); self.wfile.write(data)
     def do_GET(self):
+        if self.path.endswith('/privacy') and latest_mode.startswith('legacy-'):
+            state['privacy_reads'] = state.get('privacy_reads', 0) + 1
+            if latest_mode == 'legacy-unavailable':
+                return self.reply(503, {'error': 'synthetic_privacy_unavailable'})
+            provider = {'provider': 'Synthetic', 'model': 'synthetic', 'description': 'Synthetic fixture only'}
+            owner = '12345678-1234-4234-8234-123456789012'
+            if latest_mode == 'legacy-other-owner':
+                owner = '22222222-2222-4222-8222-222222222222'
+            return self.reply(200, {'user_id': owner, 'ai_processing': False,
+                'voice_transcription': latest_mode != 'legacy-revoked',
+                'disclosure': {'version': 'synthetic-v1', 'ai': provider, 'voice': provider,
+                    'terms': 'Synthetic permission', 'policy_url': 'https://example.invalid/privacy'}})
         if self.path.endswith('/config'):
             if latest_mode in ('config-unavailable', 'offline-capture'): return self.reply(503, {'error': 'synthetic_config_unavailable'})
             return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': True, 'voice': True, 'sync': True, 'voice_jobs': True, 'voice_waveforms': True}, 'voice': {'provider': 'doubao', 'record_transcript': True}})

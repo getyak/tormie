@@ -97,8 +97,11 @@ private struct SavedVoiceTextKey: Hashable {
   var requestedProcessingPrivacy = false
   var requestedPersonalReplies = false
   var requestedConnectionSetup = false
+  @ObservationIgnored private var processingRead: (id: UUID, generation: UUID, task: Task<ProcessingPrivacy, Error>)?
   var processingPrivacy: ProcessingPrivacy? {
     didSet {
+      processingRead?.task.cancel()
+      processingRead = nil
       rememberVoiceTranscriptionAvailability(); onVoiceProcessingPermissionChange?()
       if let processingPrivacy, processingPrivacy.userId == state?.identity.userID {
         state?.lastVerifiedCardAI = processingPrivacy.aiProcessing
@@ -1913,16 +1916,10 @@ private struct SavedVoiceTextKey: Hashable {
         guard stamp == generation else { return }
         if let next, next.capabilities.phoneCodeV1 == true { config = next }
       }
-      do {
-        let privacy = try await client.processingPrivacy()
-        guard stamp == generation else { return }
-        processingPrivacy = privacy
-      } catch WorkspaceError.notAuthenticated { throw WorkspaceError.notAuthenticated }
-      catch {
-        guard stamp == generation else { return }
-        // Basic original sync stays available; unverified processing stays off.
-        processingPrivacy = nil
-      }
+      do { try await readProcessingPermission(client) }
+      catch WorkspaceError.notAuthenticated { throw WorkspaceError.notAuthenticated }
+      catch { /* Original sync can continue without processing permission. */ }
+      guard stamp == generation else { return }
       await onboarding.load(available: config?.capabilities.onboarding == true, resolveEntry: pendingConversationEntry == nil)
       guard stamp == generation else { return }
       var noteReadError: Error?
@@ -3808,10 +3805,39 @@ private struct SavedVoiceTextKey: Hashable {
     let index = pendingMessages.firstIndex { formerSuccessors.contains($0.id) || chatDeliveryRoute($0) == route } ?? pendingMessages.count
     state?.pendingMessages.insert(item, at: index)
   }
+  // Refresh and both voice delivery paths share one account-bound read.
+  // An intervening permission change invalidates that read, including when
+  // the old response has already left the server and cancellation is late.
+  private func readProcessingPermission(_ client: ServiceClient) async throws {
+    guard let user = session?.user.id else { throw WorkspaceError.notAuthenticated }
+    if processingRead?.generation != generation {
+      processingRead?.task.cancel()
+      processingRead = (UUID(), generation, Task { try await client.processingPrivacy() })
+    }
+    guard let read = processingRead else { throw CancellationError() }
+    let result = await read.task.result
+    guard generation == read.generation, session?.user.id == user else { throw CancellationError() }
+    guard processingRead?.id == read.id else { return }
+    processingRead = nil
+    do {
+      let privacy = try result.get()
+      guard privacy.userId == user else { throw WorkspaceError.invalidResponse }
+      processingPrivacy = privacy
+    } catch {
+      processingPrivacy = nil
+      throw error
+    }
+  }
+
   private func prepareVoiceTranscript(_ media: ChatMediaDraft, client: ServiceClient) async throws -> ChatMediaDraft {
     let stamp = generation
     if config == nil { await discoverConfiguration() }
     guard stamp == generation else { throw CancellationError() }
+    if config != nil, knownVoiceTranscriptionAvailability == nil, let owner = voiceTranscriptionOwner {
+      try await readProcessingPermission(client)
+      guard stamp == generation, voiceTranscriptionOwner == owner else { throw CancellationError() }
+    }
+    try Task.checkCancellation()
     // Foreground recovery may run before this account's permission refresh.
     // Retain the uploaded asset and its choice until support and permission
     // are known. An explicit denial still delivers only the original.
