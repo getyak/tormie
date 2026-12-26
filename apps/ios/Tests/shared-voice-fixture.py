@@ -23,6 +23,9 @@ privacy_release = threading.Event()
 manual_release = threading.Event()
 filtered_started = threading.Event()
 filtered_release = threading.Event()
+receipt_started = threading.Event()
+receipt_release = threading.Event()
+receipt_requests = {}
 filtered_record = {}
 
 class Handler(BaseHTTPRequestHandler):
@@ -96,6 +99,8 @@ class Handler(BaseHTTPRequestHandler):
             if latest_mode in ('config-unavailable', 'offline-capture'): return self.reply(503, {'error': 'synthetic_config_unavailable'})
             return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': True, 'voice': True, 'sync': True, 'voice_jobs': True, 'voice_waveforms': True}, 'voice': {'provider': 'doubao', 'record_transcript': True}})
         if self.path.endswith('/qa-counts'): return self.reply(200, state)
+        if self.path.endswith('/qa-receipt-ready'):
+            return self.reply(200, {'ok': receipt_started.wait(6)})
         if self.path.endswith('/qa-result-reads'): return self.reply(200, result_reads)
         if self.path.endswith('/qa-stream-status'): return self.reply(200, stream_state)
         if self.path.endswith('/transcription'):
@@ -180,8 +185,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.endswith('/qa-release-filtered'):
             filtered_release.set()
             return self.reply(200, {'ok': True})
+        if self.path.endswith('/qa-release-receipt'):
+            receipt_release.set()
+            return self.reply(200, {'ok': True})
         if self.path.endswith('/qa-mode'):
             latest_mode = body.get('mode', '')
+            if latest_mode == 'hold-original-receipt':
+                receipt_started.clear()
+                receipt_release.clear()
             if latest_mode in ('privacy-held', 'settings-held'):
                 privacy_started.clear()
                 privacy_release.clear()
@@ -191,6 +202,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {'asset': {'id': body['asset_id'], 'mime_type': 'audio/wav'},
                 'transcript': {'text': 'SYNTHETIC approved transcript', 'provider': 'doubao', 'derived': True}})
         if self.path.endswith('/records'):
+            if latest_mode == 'hold-original-receipt':
+                key = self.headers.get('Idempotency-Key', '').lower()
+                digest = hashlib.sha256(raw).hexdigest()
+                if not key or key != body['id'].lower() or receipt_requests.setdefault(key, digest) != digest:
+                    return self.reply(409, {'error': {'message': 'Synthetic replay did not match original.'}})
+                if key in records:
+                    state['receipt_replays'] = state.get('receipt_replays', 0) + 1
+                    return self.reply(200, {'record': records[key]})
             state['creates'] += 1
             assets = body.get('assets') or [{'id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'mime_type': 'audio/wav'}]
             assets = [{'id': value, 'mime_type': 'audio/wav'} if isinstance(value, str) else value for value in assets]
@@ -198,6 +217,9 @@ class Handler(BaseHTTPRequestHandler):
             if latest_mode == 'restored-without-job':
                 record['updated_at'] = '2026-11-11T00:00:00.010Z'
             records[record['id']] = record
+            if latest_mode == 'hold-original-receipt':
+                receipt_started.set()
+                receipt_release.wait(12)
             return self.reply(201, {'record': record})
         if self.path.endswith('/transcription'):
             record_id = self.path.split('/')[4]

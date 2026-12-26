@@ -935,6 +935,58 @@ import Foundation
         filtered.records.first?.voiceProcessing?.isActive == true, "T-10 filtering and Undo cannot duplicate a live job")
       filtered.pause()
     }
+    for relaunch in [false, true] {
+      struct ReceiptCounts: Decodable, Sendable {
+        let uploads: Int, creates: Int, admissions: Int, keys: [String]
+        let receiptReplays: Int?
+      }
+      let folder = root.appendingPathComponent(relaunch ? "cold-receipt" : "warm-receipt")
+      let backup = root.appendingPathComponent(UUID().uuidString)
+      let cache = WorkspaceCache(root: folder)
+      let capture = makeStore(cacheRoot: folder)
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "hold-original-receipt"]))
+      capture.config = try await capture.client!.config()
+      let before: ReceiptCounts = try await control.request("qa-counts")
+      let captureID = UUID()
+      check(await capture.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: captureID,
+        createdAt: "2026-11-11T00:00:00Z", timezone: "UTC", transcribe: true),
+        "S-03 the original and explicit choice are durable before delivery")
+      let ready: Ack = try await control.request("qa-receipt-ready")
+      guard ready.ok, let sent = try cache.load(identity: owner)?.pending.items.first,
+        let media = sent.localMedia, sent.asset != nil, sent.frozenBody != nil else { throw WorkspaceError.invalidResponse }
+      try FileManager.default.moveItem(at: folder, to: backup)
+      try Data("Synthetic disk failure at receipt".utf8).write(to: folder)
+      let _: Ack = try await control.request("qa-release-receipt", method: "POST", body: control.json([String:String]()))
+      check(try await waitForReconnect { !capture.syncing }, "S-03 the failed local acknowledgement settles")
+      check(capture.pending.first?.frozenBody == sent.frozenBody && capture.pending.first?.id == captureID &&
+        capture.state?.pendingTranscriptions?.isEmpty != false, "S-03 no premature recognition can race recovery")
+      let held: ReceiptCounts = try await control.request("qa-counts")
+      check(held.creates == before.creates + 1 && held.admissions == before.admissions,
+        "S-03 the remote original exists once while the local acknowledgement is unavailable")
+      try FileManager.default.removeItem(at: folder)
+      try FileManager.default.moveItem(at: backup, to: folder)
+      let retry: WorkspaceStore
+      if relaunch {
+        capture.pause()
+        retry = makeStore(cacheRoot: folder)
+        retry.state = try cache.load(identity: owner)
+        retry.config = try await retry.client!.config()
+      } else { retry = capture }
+      await retry.flush()
+      check(try await waitForReconnect { !retry.syncing }, "S-03 replay settles after restoring storage")
+      let settled: ReceiptCounts = try await control.request("qa-counts")
+      check(settled.creates == held.creates && settled.uploads == before.uploads + 1 &&
+        (settled.receiptReplays ?? 0) == (before.receiptReplays ?? 0) + 1 &&
+        settled.admissions == before.admissions + 1 && settled.keys.last?.lowercased() == media.id.uuidString.lowercased(),
+        "S-03 replay only the frozen request, never its upload or a second transcription")
+      let ledger = try cache.load(identity: owner)
+      check(ledger?.pending.items.isEmpty == true && ledger?.pendingTranscriptions?.isEmpty != false &&
+        ledger?.records.count == 1 && ledger?.records.first?.id == sent.recordID &&
+        ledger?.records.first?.voiceProcessing?.isActive == true, "S-03 one verified recording survives a second reopen")
+      let bytes = try await files.bytes(media, owner: owner)
+      check(bytes == (try Data(contentsOf: input)), "S-03 acknowledgement recovery never changes the local audio bytes")
+      retry.pause()
+    }
     print("\(checks) shared voice model checks, 0 failures")
   }
 }

@@ -3367,7 +3367,7 @@ private struct SavedVoiceTextKey: Hashable {
       if let head = nextCapture(lane), !committingCaptures.contains(head.id),
         head.notBefore.map({ $0 <= Date() }) ?? true { lanes.append(lane) }
     }
-    if pendingVoiceTranscriptions.contains(where: { $0.blocked != true }) || !pendingVoiceFeedback.isEmpty {
+    if nextVoiceAdmission != nil || !pendingVoiceFeedback.isEmpty {
       lanes.append(.voice)
     }
     if !recordFeedbackQueue.isEmpty || !recordFeedbackWork.isEmpty { lanes.append(.feedback) }
@@ -3429,7 +3429,7 @@ private struct SavedVoiceTextKey: Hashable {
   private func recoveryHead(_ lane: DeliveryLane) -> UUID? {
     switch lane {
     case .text, .media: nextCapture(lane)?.id
-    case .voice: pendingVoiceTranscriptions.first { $0.blocked != true }?.id
+    case .voice: nextVoiceAdmission?.id
     default: nil
     }
   }
@@ -3575,6 +3575,13 @@ private struct SavedVoiceTextKey: Hashable {
         guard let acknowledgedIndex = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
         capture.textRevisions = state?.pending.items[acknowledgedIndex].textRevisions
         guard capture.textRevisions?.last?.id == completed.lastRevision else { continue }
+        // The original and its follow-up work share one local checkpoint.
+        // Keep the exact earlier requests in case only this write fails.
+        let priorVoice = sharedVoiceAdmission ? pendingVoiceTranscriptions.filter {
+          $0.recordID == savedRecord.id && $0.expectedVersion == savedRecord.version
+        } : []
+        let priorVoiceFeedback = pendingVoiceFeedback.first { $0.id == capture.id }
+        let priorFeedback = state?.recordFeedbackQueue?[savedRecord.id]
         if sharedVoiceAdmission {
           guard let selectedAssetID = capture.asset?.id else { throw WorkspaceError.invalidResponse }
           enqueueVoiceAdmission(savedRecord, assetID: selectedAssetID, id: capture.localMedia!.id)
@@ -3590,12 +3597,29 @@ private struct SavedVoiceTextKey: Hashable {
           (capture.kind != "audio" || !savedRecord.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         let tracksReply = feedbackRequested && config?.capabilities.recordActivity == true
         if tracksReply { enqueueRecordFeedback(savedRecord, id: capture.id, captureEvent: true) }
+        let stagedFeedback = state?.recordFeedbackQueue?[savedRecord.id]
         deliveryPass?.awaitingReceipt.insert(capture.id)
         state?.pending.items.remove(at: acknowledgedIndex)
         do { try await persist() } catch {
           if generation == stamp, !pending.contains(where: { $0.id == capture.id }) {
             let restoreIndex = min(acknowledgedIndex, pending.count)
             state?.pending.items.insert(capture, at: restoreIndex)
+            // Do not erase a concurrent manual request, another capture's
+            // work, or a later decision to retire this recording.
+            if sharedVoiceAdmission, let mediaID = capture.localMedia?.id,
+              let index = state?.pendingTranscriptions?.firstIndex(where: {
+                $0.id == mediaID && $0.recordID == savedRecord.id && $0.expectedVersion == savedRecord.version &&
+                  $0.blocked != true && $0.expectedUpdatedAt == savedRecord.updatedAt
+              }), !priorVoice.contains(where: { $0.id == mediaID && $0.blocked != true }) {
+              state?.pendingTranscriptions?.replaceSubrange(index...index, with: priorVoice)
+            }
+            if sharedVoiceAdmission, priorVoiceFeedback == nil {
+              state?.pendingVoiceFeedback?.removeAll { $0.id == capture.id && $0.jobID == nil && $0.recordID == savedRecord.id }
+            }
+            if tracksReply, stagedFeedback?.id == capture.id,
+              state?.recordFeedbackQueue?[savedRecord.id] == stagedFeedback {
+              state?.recordFeedbackQueue?[savedRecord.id] = priorFeedback
+            }
           }
           throw error
         }
@@ -4487,15 +4511,22 @@ private struct SavedVoiceTextKey: Hashable {
     state?.pendingTranscriptions?.append(.init(id: id, recordID: record.id, expectedVersion: record.version,
       assetID: assetID, expectedUpdatedAt: record.updatedAt))
   }
+  private var nextVoiceAdmission: QueuedVoiceTranscription? {
+    pendingVoiceTranscriptions.first { request in
+      guard request.blocked != true else { return false }
+      if let original = UUID(uuidString: request.recordID), deliveryPass?.awaitingReceipt.contains(original) == true { return false }
+      return true
+    }
+  }
   private func flushVoiceAdmissions(client: ServiceClient, generation stamp: UUID, attempt: inout DeliveryAttempt?) async throws {
     guard let owner = state?.identity,
-      state?.pendingTranscriptions?.contains(where: { $0.blocked != true }) == true else { return }
+      nextVoiceAdmission != nil else { return }
     if config == nil { await discoverConfiguration() }
     guard generation == stamp, state?.identity == owner else { throw CancellationError() }
     guard config?.capabilities.voiceJobs == true else {
       throw WorkspaceError.server("Audio saved. Its shared transcription request is waiting for the service.")
     }
-    while let obligation = state?.pendingTranscriptions?.first(where: { $0.blocked != true }) {
+    while let obligation = nextVoiceAdmission {
       guard generation == stamp, state?.identity == owner, !Task.isCancelled,
         deliveryPass?.stopped != true else { throw CancellationError() }
       if let deadline = obligation.retryAfter, deadline > Date() { return }
@@ -5527,6 +5558,7 @@ private struct SavedVoiceTextKey: Hashable {
     if aiProcessingAllowed, config?.capabilities.ai == true {
       for var request in queued where request.runID == nil && request.issue == nil {
         guard generation == stamp, state?.identity == owner, !Task.isCancelled else { return }
+        if deliveryPass?.awaitingReceipt.contains(request.id) == true { continue }
         guard state?.recordFeedbackQueue?[request.recordID] == request, aiProcessingAllowed else { continue }
         do {
           // The intent and idempotency key must survive a lost admission response.
