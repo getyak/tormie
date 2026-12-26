@@ -35,6 +35,7 @@ struct ChatMediaDraft: Codable, Identifiable, Equatable, Sendable {
   var viewingSHA: String? = nil
   var viewingSize: Int? = nil
   var visionAsset: ServiceAsset? = nil
+  var attachmentInput: AttachmentInput? = nil
   var recordingID: UUID? = nil
   var videoDiaryID: UUID? = nil
   var transcribeOnSend: Bool? = nil

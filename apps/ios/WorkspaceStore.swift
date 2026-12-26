@@ -71,8 +71,8 @@ extension QueuedCapture {
   var canResumeWriting: Bool {
     if kind == "text" { return recordOriginals.isEmpty }
     guard transcriptProvider == nil, let media = localMedia else { return false }
-    if (kind ?? media.kind) == "audio" {
-      return media.recordingID == nil && media.transcribeOnSend == nil && reviewVoiceNote != true
+    if ["audio", "video"].contains(kind ?? media.kind) {
+      return media.recordingID == nil && media.videoDiaryID == nil && media.transcribeOnSend == nil && reviewVoiceNote != true
     }
     return ["image", "file"].contains(kind ?? media.kind)
   }
@@ -2637,7 +2637,8 @@ private struct SavedVoiceTextKey: Hashable {
     }
     let feedbackChoice = input == .photoPicker && requestCaptureFeedback
     do {
-      let media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier)
+      var media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier)
+      media.attachmentInput = input
       guard generation == stamp, state?.identity == owner, !Task.isCancelled,
         writingSession == nil || previousID == recordAttachmentID else {
         try? await chatFiles.remove(media, owner: owner); return nil
@@ -4851,7 +4852,8 @@ private struct SavedVoiceTextKey: Hashable {
         // This queue contains a deliberate per-capture AI choice, checkpointed
         // before save acknowledgement. Ordinary reads never manufacture it.
         if job.id == jobID, job.status == "complete", result.record.version == request.expectedVersion + 1,
-          !result.record.text.isEmpty, config?.capabilities.ai == true {
+          !result.record.text.isEmpty, config?.capabilities.ai == true,
+          result.record.recordingIDs.count == 1, result.record.assets?.count == 1 {
           if config?.capabilities.recordActivity == true {
             enqueueRecordFeedback(result.record, id: request.id, includeTranscript: request.includeTranscript == true, captureEvent: true)
           } else {
@@ -5748,7 +5750,7 @@ private struct SavedVoiceTextKey: Hashable {
     if state?.recordFeedbackQueue == nil { state?.recordFeedbackQueue = [:] }
     state?.recordFeedbackQueue?[record.id] = QueuedRecordFeedback(id: id, recordID: record.id,
       version: record.version, includeTranscript: includeTranscript, captureEvent: captureEvent ? true : nil,
-      retryRunID: retryRunID, expectedUpdatedAt: record.updatedAt)
+      retryRunID: retryRunID, expectedUpdatedAt: record.updatedAt, verifiedCaptureSource: captureEvent ? true : nil)
   }
   private func flushRecordFeedback(client: ServiceClient, generation stamp: UUID) async {
     guard generation == stamp, let owner = state?.identity, config?.capabilities.recordActivity == true else { return }

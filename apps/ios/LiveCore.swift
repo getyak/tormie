@@ -369,7 +369,7 @@ struct QueuedCaptureRevision: Codable, Equatable, Sendable {
   }
 }
 
-enum AttachmentInput { case files, photoPicker }
+enum AttachmentInput: String, Codable, Sendable { case files, photoPicker }
 
 struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   static let maximumRecordPhotos = 9
@@ -403,16 +403,23 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var askFeedback: Bool? = nil
   // Set only when a new Notes recording enters the outbox.
   var reviewVoiceNote: Bool? = nil
-  // Older Files drafts could inherit the global reply preference. They
-  // have neither a recording origin nor a frozen live capture choice.
-  // A caption added while offline is never consent to process an import.
+  // Older Files drafts could inherit the global reply preference. A caption
+  // or a picker flag on another photo is never consent to process an import.
   var requestsCaptureFeedback: Bool {
-    guard askFeedback == true else { return false }
-    guard let media = localMedia else { return true }
-    if media.kind == "file" { return false }
-    if media.kind == "audio", media.recordingID == nil, media.transcribeOnSend == nil,
-      transcriptProvider == nil, reviewVoiceNote != true { return false }
-    return true
+    guard askFeedback == true, revisionMedia.isEmpty else { return false }
+    guard localMedia != nil else {
+      return (asset == nil && (kind == nil || kind == "text")) || (kind == "audio" && reviewVoiceNote == true)
+    }
+    return recordOriginals.allSatisfy { original in
+      if let input = original.attachmentInput { return input == .photoPicker && ["image", "video"].contains(original.kind) }
+      // Live captures froze a choice even when transcription was off. Files
+      // didn't. An unmarked photo might be from either picker, so save only.
+      switch original.kind {
+      case "audio": return original.recordingID != nil || original.transcribeOnSend != nil || reviewVoiceNote == true
+      case "video": return original.videoDiaryID != nil || original.transcribeOnSend != nil
+      default: return false
+      }
+    }
   }
   var captureContext: RecordCaptureContext? = nil
   // Old queue entries have no route and keep using the original Records API.
@@ -584,8 +591,21 @@ struct QueuedRecordFeedback: Codable, Equatable, Sendable {
   var runID: String? = nil
   var issue: String? = nil
   var expectedUpdatedAt: String? = nil
+  // Only written after checking the original and every attachment revision.
+  var verifiedCaptureSource: Bool? = nil
   // Older automatic requests used the original capture UUID as their key.
   var isCaptureFeedback: Bool { captureEvent ?? (retryRunID == nil && UUID(uuidString: recordID) == id) }
+  func canRestore(in records: [ServiceRecord]) -> Bool {
+    guard isCaptureFeedback, runID == nil, verifiedCaptureSource != true else { return true }
+    // Legacy replies for Files and new media shared an idempotency format.
+    // Never infer consent from an attachment or a different edition.
+    guard let record = records.first(where: { $0.id == recordID }), record.version == version,
+      expectedUpdatedAt == nil || expectedUpdatedAt == record.updatedAt else { return false }
+    if includeTranscript {
+      return record.kind == "audio" && record.recordingIDs.count == 1 && record.assets?.count == 1
+    }
+    return record.kind == "text" && (record.assets ?? []).isEmpty
+  }
 }
 
 struct RecordFeedbackWork: Codable, Equatable, Sendable {
@@ -863,6 +883,11 @@ struct WorkspaceCache: Sendable {
     var value = try JSONDecoder().decode(CachedWorkspace.self, from: bytes)
     guard value.identity == identity, Set(value.records.map(\.id)).count == value.records.count else {
       throw WorkspaceError.storage
+    }
+    // Retire only ambiguous, unsubmitted legacy automation. Uploaded notes,
+    // manual requests, running work and the user's originals remain intact.
+    if let queue = value.recordFeedbackQueue {
+      value.recordFeedbackQueue = queue.filter { $0.value.canRestore(in: value.records) }
     }
     if let checkpoint {
       let saved = try JSONDecoder().decode(WritingCheckpoint.self, from: checkpoint)

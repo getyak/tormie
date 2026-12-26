@@ -1608,6 +1608,33 @@ extension WorkspaceDisk {
         writingSession: session, input: .files)
       check(first?.requestsCaptureFeedback == true && second?.requestsCaptureFeedback == false &&
         second?.recordOriginals.count == 2, "A-07 a Files import cannot inherit a previous photo's automatic reply")
+      var legacy = first!
+      legacy.localMedia?.attachmentInput = nil
+      check(!legacy.requestsCaptureFeedback, "A-07 an old photo has no evidence of which picker it came from")
+      let video = root.appendingPathComponent("synthetic-imported-video.mp4")
+      try Data(repeating: 33, count: 111).write(to: video)
+      var oldVideo = await returned.stageRecordAttachment(video, mime: "video/mp4", owner: owner)!
+      oldVideo.localMedia?.attachmentInput = nil; oldVideo.askFeedback = true
+      check(oldVideo.canResumeWriting && !oldVideo.requestsCaptureFeedback,
+        "A-07 old video imports never inherit the new diary preference")
+      var revised = QueuedCapture(text: "Synthetic offline note", createdAt: draft.createdAt, kind: "text", askFeedback: true)
+      revised.textRevisions = [QueuedCaptureRevision(id: UUID(), text: "Caption", appendedMedia: [draft.localMedia!])]
+      check(!revised.requestsCaptureFeedback, "A-07 an edit that adds a file also suppresses the original automatic reply")
+      let record = returned.records.first { $0.id == importedID }!
+      var legacyRequest = QueuedRecordFeedback(id: draft.id, recordID: importedID, version: record.version, captureEvent: true)
+      var old = CachedWorkspace(identity: owner, records: [record])
+      old.recordFeedbackQueue = [importedID: legacyRequest]
+      let oldCache = WorkspaceCache(root: root.appendingPathComponent("old-import-receipt"))
+      try oldCache.save(old)
+      let migrated = try oldCache.load(identity: owner)!
+      check(migrated.recordFeedbackQueue?.isEmpty == true && migrated.records == old.records,
+        "A-07 a crash between Files upload and automatic reply cannot authorize new processing after upgrade")
+      legacyRequest.runID = "synthetic-run"
+      check(legacyRequest.canRestore(in: []), "A-07 an accepted run remains observable")
+      legacyRequest.runID = nil; legacyRequest.captureEvent = false; legacyRequest.id = UUID()
+      check(legacyRequest.canRestore(in: old.records), "A-07 an intentional manual request remains eligible")
+      legacyRequest.captureEvent = true; legacyRequest.verifiedCaptureSource = true
+      check(legacyRequest.canRestore(in: []), "A-07 a verified new recording survives cache eviction")
       returned.pause()
     }
     let intentCache = WorkspaceCache(root: root.appendingPathComponent("feedback-choice"))
