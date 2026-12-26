@@ -261,10 +261,11 @@ def prepare(root, revision, phase, *, product04=False):
                 raise RuntimeError('Expected a single recording review opener')
             text = text.replace(seam, """  func qaBindWriter(_ delivery: SystemRecordingDelivery?, store: WorkspaceStore?) {
     guard let delivery, let target = delivery.writingTarget, let store,
-      target == store.writingRecordingTarget, result?.isSaved == false else { return }
+      target == store.writingRecordingTarget, let current = result, !current.isSaved else { return }
     reviewDelivery = delivery
-    result?.destination = .writing
-    result?.allowsTranscriptionOnSave = true
+    result = .init(draft: current.draft, duration: current.duration, destination: .writing,
+      transcript: current.transcript, isSaved: false, needsReviewCheckpoint: current.needsReviewCheckpoint,
+      allowsTranscriptionOnSave: true)
     store.currentWritingRecorder = { [weak self] in self?.writingTarget }
   }
 """ + seam, 1)
