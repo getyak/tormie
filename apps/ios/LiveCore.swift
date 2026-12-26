@@ -1532,7 +1532,7 @@ final class ChatTimeGroupCache {
 // These tokens travel with in-memory writes and never enter the JSON cache.
 enum UncommittedWorkspaceDecision: Sendable {
   case voiceHold(id: UUID, held: Bool?, blocked: Bool?)
-  case unsentVoice(message: QueuedMessage, replacement: UUID, successors: Set<UUID>)
+  case unsentVoice(message: QueuedMessage, replacement: UUID, predecessors: Set<UUID>)
   case queuedDeletion(UUID)
   case cancelledDeletion(DeferredRecordDeletion)
   case submittedDeletion(UUID)
@@ -1543,10 +1543,12 @@ enum UncommittedWorkspaceDecision: Sendable {
       guard let index = value.pending.items.firstIndex(where: { $0.id == id }) else { return }
       value.pending.items[index].heldVoiceDraft = held
       value.pending.items[index].syncBlocked = blocked
-    case let .unsentVoice(message, replacement, successors):
+    case let .unsentVoice(message, replacement, predecessors):
       value.messageDrafts?.removeAll { $0.id == replacement }
       guard !value.pendingMessages.contains(where: { $0.id == message.id }) else { return }
-      let index = value.pendingMessages.firstIndex { successors.contains($0.id) } ?? value.pendingMessages.count
+      // This may be a middle item. Keep surviving predecessors ahead of it
+      // and place it before every later arrival, even if the old tail left.
+      let index = value.pendingMessages.firstIndex { !predecessors.contains($0.id) } ?? value.pendingMessages.count
       value.pendingMessages.insert(message, at: index)
     case let .queuedDeletion(id):
       value.deferredDeletions?.removeAll { $0.id == id }

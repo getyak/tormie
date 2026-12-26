@@ -1,5 +1,12 @@
 import Foundation
 
+private extension WorkspaceDisk {
+  func holdVoiceMove(_ ready: AsyncStream<Void>.Continuation, release: DispatchSemaphore) {
+    ready.yield()
+    _ = release.wait(timeout: .now() + 10)
+  }
+}
+
 // These disposable fixtures deliberately exercise AI/ASR after account permission.
 @MainActor private func grantSyntheticProcessing(_ store: WorkspaceStore) {
   guard let user = store.session?.user.id else { preconditionFailure("Synthetic processing requires a bound account") }
@@ -73,9 +80,9 @@ import Foundation
     let owner = try WorkspaceIdentity(baseURL: origin, userID: user.id)
     let disk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cache")))
     let files = ChatMediaStore(root: root.appendingPathComponent("files"))
-    func makeStore(cacheRoot: URL? = nil) -> WorkspaceStore {
+    func makeStore(cacheRoot: URL? = nil, diskOverride: WorkspaceDisk? = nil) -> WorkspaceStore {
       let cache = WorkspaceCache(root: cacheRoot ?? root.appendingPathComponent("cache"))
-      let store = WorkspaceStore(cache: WorkspaceDisk(cache: cache), chatFiles: files)
+      let store = WorkspaceStore(cache: diskOverride ?? WorkspaceDisk(cache: cache), chatFiles: files)
       store.serverAddress = origin.absoluteString; store.session = ServiceSession(user: user, accessToken: "synthetic-only")
       grantSyntheticProcessing(store)
       store.state = CachedWorkspace(identity: owner); store.aiAfterCapture = false
@@ -1362,6 +1369,62 @@ import Foundation
     }
     try await checkWithdrawDuringRecognition(diskFault: false)
     try await checkWithdrawDuringRecognition(diskFault: true)
+    @MainActor func checkWithdrawBeforeLegacySpeech() async throws {
+      let phone = makeStore(cacheRoot: root.appendingPathComponent("legacy-withdraw"))
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": "privacy-held"]))
+      phone.config = try await control.config()
+      phone.config?.capabilities.voiceJobs = false
+      check(await phone.stageChatMedia(input, mime: "audio/wav", transcribe: true), "G-09 legacy attachment staged")
+      let item = QueuedMessage(text: "", sources: [], requestAI: false, createdAt: "2026-11-06T00:00:00Z",
+        attachments: phone.chatMedia)
+      phone.state?.pendingMessages = [item]
+      phone.chatMedia = []
+      phone.processingPrivacy = nil
+      let before: Counts = try await control.request("qa-counts")
+      let read = Task { await phone.flush() }
+      let blocked: Ack = try await control.request("qa-privacy-barrier")
+      check(blocked.ok, "G-09 the original waits for a fresh permission read")
+      guard case .saved = await phone.keepVoiceMessage(item.id) else { throw WorkspaceError.invalidResponse }
+      let _: Ack = try await control.request("qa-release-privacy", method: "POST", body: control.json([String:String]()))
+      await read.value
+      let after: Counts = try await control.request("qa-counts")
+      check(after.legacy == before.legacy && after.creates == before.creates && phone.messages.isEmpty &&
+        phone.pendingMessages.isEmpty && phone.conversationUnsentMessageDrafts.count == 1,
+        "G-09 a late legacy permission response cannot initiate recognition or send")
+      let _: Ack = try await control.request("qa-mode", method: "POST", body: control.json(["mode": ""]))
+    }
+    try await checkWithdrawBeforeLegacySpeech()
+    @MainActor func checkWithdrawMiddleMessage() async throws {
+      let folder = root.appendingPathComponent("held-middle")
+      try Data("Synthetic unwritable workspace".utf8).write(to: folder)
+      let disk = WorkspaceDisk(cache: WorkspaceCache(root: folder))
+      let phone = makeStore(diskOverride: disk)
+      phone.config = try await control.config()
+      check(await phone.stageChatMedia(input, mime: "audio/wav"), "G-09 middle attachment staged")
+      let original = ["A", "B", "C"].map { text in
+        QueuedMessage(text: text, sources: [], requestAI: false, createdAt: "2026-11-06T00:00:00Z",
+          attachments: text == "B" ? phone.chatMedia : nil, notBefore: .distantFuture)
+      }
+      phone.state?.pendingMessages = original
+      let ready = AsyncStream<Void>.makeStream(), release = DispatchSemaphore(value: 0)
+      let blocker = Task.detached { await disk.holdVoiceMove(ready.continuation, release: release) }
+      var events = ready.stream.makeAsyncIterator()
+      _ = await events.next()
+      let move = Task { await phone.keepVoiceMessage(original[1].id) }
+      for _ in 0..<1000 {
+        if !phone.unsentMessageDrafts.isEmpty { break }
+        await Task.yield()
+      }
+      let provisional = phone.unsentMessageDrafts.first
+      check(provisional != nil && phone.conversationUnsentMessageDrafts.isEmpty && phone.recoverableCaptures.isEmpty,
+        "G-09 a provisional replacement is not exposed for editing")
+      if let provisional { phone.updateUnsentCapture(provisional.id, text: "Should not reach disk") }
+      check(phone.unsentMessageDrafts.first?.text == "B", "G-09 no edit can target an uncommitted replacement")
+      release.signal(); await blocker.value
+      check(await move.value == .failed && phone.pendingMessages == original && phone.unsentMessageDrafts.isEmpty,
+        "G-09 failed withdrawal of B leaves A, B and C in the original order")
+    }
+    try await checkWithdrawMiddleMessage()
     print("\(checks) shared voice model checks, 0 failures")
   }
 }

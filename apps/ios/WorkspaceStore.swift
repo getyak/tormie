@@ -639,7 +639,9 @@ private struct SavedVoiceTextKey: Hashable {
   var conversationReplyOrder: [String] { replyOrder.filter { runBelongsToSelection($0) } }
   var conversationToolRuns: [String: ServiceRun] { toolRuns.filter { runBelongsToSelection($0.key) } }
   var conversationPendingMessages: [QueuedMessage] { pendingMessages.filter { messageBelongsToSelection($0) } }
-  var conversationUnsentMessageDrafts: [QueuedMessage] { unsentMessageDrafts.filter { messageBelongsToSelection($0) } }
+  var conversationUnsentMessageDrafts: [QueuedMessage] {
+    unsentMessageDrafts.filter { !provisionalVoiceDrafts.contains($0.id) && messageBelongsToSelection($0) }
+  }
   var conversationTimelineRows: [ChatTimelineRow] {
     ChatTimeline.rows(messages: messages, pending: conversationPendingMessages, active: conversationActiveRuns,
       drafts: runDrafts.filter { runBelongsToSelection($0.key) }, replyIDs: replyMessageIDs,
@@ -1258,6 +1260,7 @@ private struct SavedVoiceTextKey: Hashable {
   private var committingMessages: Set<UUID> = []
   private var holdingVoiceMessages: Set<UUID> = []
   private var withdrawingVoiceRoutes: Set<DeliveryLane> = []
+  private var provisionalVoiceDrafts: Set<UUID> = []
   @ObservationIgnored private var undoneDraftTask: Task<Void, Never>?
   @ObservationIgnored private var captureDeliveryTask: Task<Void, Never>?
   @ObservationIgnored private var deliveryPass: DeliveryPass?
@@ -2406,7 +2409,7 @@ private struct SavedVoiceTextKey: Hashable {
     mediaReceipts.retire()
     submittingRevision = nil
     committingCaptures = []; committingMessages = []; previousLocalEdits = [:]
-    holdingVoiceMessages = []; withdrawingVoiceRoutes = []
+    holdingVoiceMessages = []; withdrawingVoiceRoutes = []; provisionalVoiceDrafts = []
     savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; acceptedVoiceRequests = [:]
     reactingMessages = []; deliveryFailures = [:]
     recordReplyRefreshIDs = []; recordReplyRefreshSession = nil
@@ -3262,7 +3265,8 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func updateUnsentTranscript(_ id: UUID, mediaID: UUID, text: String) {
-    guard let index = state?.messageDrafts?.firstIndex(where: { $0.id == id && messageBelongsToSelection($0) }),
+    guard !provisionalVoiceDrafts.contains(id),
+      let index = state?.messageDrafts?.firstIndex(where: { $0.id == id && messageBelongsToSelection($0) }),
       let mediaIndex = state?.messageDrafts?[index].attachments?.firstIndex(where: { $0.id == mediaID }),
       let media = state?.messageDrafts?[index].attachments?[mediaIndex], media.owner == state?.identity,
       media.source == nil, let transcript = media.transcript, transcript.text != text else { return }
@@ -3761,7 +3765,7 @@ private struct SavedVoiceTextKey: Hashable {
     let message = pendingMessages[index]
     guard canKeepVoiceMessage(message) else { return .tooLate }
     let route = chatDeliveryRoute(message), stamp = generation, token = UUID()
-    let successors = Set(pendingMessages.dropFirst(index + 1).map(\.id))
+    let predecessors = Set(pendingMessages.prefix(index).map(\.id))
     // No message body was frozen, so nothing can have been POSTed to Chat.
     // Earlier original uploads and speech admission are separate operations.
     // A new local message ID prevents a late result from finding a subsequent
@@ -3773,13 +3777,16 @@ private struct SavedVoiceTextKey: Hashable {
       draft.attachments?[i].voiceJobID = nil
     }
     holdingVoiceMessages.insert(id); withdrawingVoiceRoutes.insert(route)
+    provisionalVoiceDrafts.insert(draft.id)
     committingMessages.insert(draft.id)
-    diskDecisions[token] = .unsentVoice(message: message, replacement: draft.id, successors: successors)
+    let decision = UncommittedWorkspaceDecision.unsentVoice(message: message, replacement: draft.id, predecessors: predecessors)
+    diskDecisions[token] = decision
     defer {
       if stamp == generation {
         diskDecisions[token] = nil
         committingMessages.remove(draft.id)
         withdrawingVoiceRoutes.remove(route)
+        provisionalVoiceDrafts.remove(draft.id)
         scheduleCaptureDelivery()
       }
     }
@@ -3787,8 +3794,10 @@ private struct SavedVoiceTextKey: Hashable {
     state?.messageDrafts = unsentMessageDrafts + [draft]
     do { try await persist(confirming: token) } catch {
       if stamp == generation, state?.identity == owner {
-        state?.messageDrafts?.removeAll { $0.id == draft.id }
-        restoreChatHead(message, formerSuccessors: successors)
+        if var restored = state {
+          decision.restorePrevious(in: &restored)
+          state = restored
+        }
         // Keep this process paused until a deliberate retry. Do not report
         // success: the last durable snapshot may still contain the message.
         deliveryFailures[id] = "The move to drafts couldn’t be saved. Sending is paused here. Try again before closing the app."
@@ -4897,7 +4906,7 @@ private struct SavedVoiceTextKey: Hashable {
         if media.transcribeOnSend == true, media.recordBody == nil, config?.capabilities.voiceJobs != true {
           messageDeliveryStages[item.id] = .transcribing
           try checkChatRequest(item, owner: owner, generation: stamp)
-          media = try await prepareVoiceTranscript(media, client: client)
+          media = try await prepareVoiceTranscript(media, client: client, message: item)
           guard stamp == generation, state?.identity == owner else { return }
           item.attachments![index] = media
           try await checkpointChatMessage(item)
@@ -5213,7 +5222,8 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
 
-  private func prepareVoiceTranscript(_ media: ChatMediaDraft, client: ServiceClient, captureID: UUID? = nil) async throws -> ChatMediaDraft {
+  private func prepareVoiceTranscript(_ media: ChatMediaDraft, client: ServiceClient, captureID: UUID? = nil,
+    message: QueuedMessage? = nil) async throws -> ChatMediaDraft {
     let stamp = generation
     if config == nil { await discoverConfiguration() }
     guard stamp == generation else { throw CancellationError() }
@@ -5232,6 +5242,9 @@ private struct SavedVoiceTextKey: Hashable {
     var result = media
     result.transcribeOnSend = false
     if recordingOnly, captureID.map(mayDeliverCapture) != true { throw CancellationError() }
+    // Both configuration discovery and permission reads can outlive the
+    // queued message. Revalidate outside the provider failure fallback.
+    if let message { try checkChatRequest(message, owner: media.owner, generation: stamp) }
     // A provider failure sends the original and exposes explicit retry in its
     // inspector. Sync retries never create a recognition storm or substitute
     // device captions for a Doubao transcript.
