@@ -320,7 +320,6 @@ struct LiveRecordRow: View {
   @Environment(\.timeZone) private var timeZone
   @Environment(\.locale) private var locale
   @Environment(\.calendar) private var calendar
-  @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
   private var record: ServiceRecord { item.record }
   private var previewLines: Int? { showsFullText || expanded ? nil : item.previewLines }
   private var canExpand: Bool {
@@ -604,7 +603,6 @@ struct FocusedRecordView: View {
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var typeSize
-  @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
   @State private var copied = false
   @State private var contentHeight: CGFloat = 200
   @AccessibilityFocusState private var closeFocused: Bool
@@ -676,7 +674,7 @@ struct FocusedRecordView: View {
       if voiceAccess == .choose {
         Button(action: onOpen) { actionLabel(language.text(.iosChooseRecording), symbol: "waveform") }
           .accessibilityIdentifier("record-focus-choose-transcription")
-      } else if voiceAccess == .available, (sharedJobs ? item.record.hasOriginalAudio : item.record.canTranscribeOriginalAudio),
+      } else if voiceAccess == .available, item.record.hasOriginalAudio,
         let onRetryTranscription {
         Button {
           Task { @MainActor in _ = await onRetryTranscription(UUID()) }
@@ -715,8 +713,10 @@ struct FocusedRecordView: View {
     }.buttonStyle(TormiePressStyle())
   }
   private func actionHeight(_ height: CGFloat) -> CGFloat {
-    let hasTranscription = (voiceAccess == .available || voiceAccess == .choose) && onRetryTranscription != nil &&
-      (sharedJobs ? item.record.hasOriginalAudio : item.record.canTranscribeOriginalAudio)
+    // Match the card's privacy, source selection and service capability.
+    // The focused menu lives outside the independently hosted Notes page.
+    let hasTranscription = (voiceAccess == .available || voiceAccess == .choose) &&
+      onRetryTranscription != nil && item.record.hasOriginalAudio
     let additionalActions: CGFloat = (onDelete == nil ? 0 : 48) + (onManagePlaces == nil ? 0 : 48)
     return min(typeSize.isAccessibilitySize ? 420 : (hasTranscription ? 280 : 220) + additionalActions, height * 0.55)
   }

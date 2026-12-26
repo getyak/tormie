@@ -1339,14 +1339,15 @@ import XCTest
     caption.press(forDuration: 0.7)
     XCTAssertTrue(app.buttons["record-focus-original"].waitForExistence(timeout: 5))
     let attach = app.buttons["record-focus-transcribe"]
-    XCTAssertTrue(attach.exists && attach.isEnabled)
+    snapshot("voice-caption-actions")
+    XCTAssertTrue(attach.waitForExistence(timeout: 5), "The original card and its actions agree about first transcription")
+    XCTAssertTrue(attach.isEnabled)
     XCTAssertTrue(attach.label.contains("Transcribe") && !attach.label.contains("again"),
       "A caption can receive a separate first transcript. Opening actions never requests it.")
     app.buttons["record-focus-close"].tap()
     XCTAssertTrue(caption.waitForExistence(timeout: 5))
 
     try await assertSyncedVoiceBytes(recordID: "deead372-0000-4000-8000-000000000001", fixtureName: "SYNTHETIC-recovery.wav", expectTranscription: false)
-    try await verifyFreshOfflineVoiceCapture()
   }
 
   private func saveFreshOfflineVoice(alongside companion: String? = nil) async throws -> (String, Int) {
@@ -1459,7 +1460,7 @@ import XCTest
     snapshot("pending-recording-restored-and-synced")
   }
 
-  private func verifyFreshOfflineVoiceCapture() async throws {
+  func testFreshOfflineVoiceAndProgressWithoutLeavingNotes() async throws {
     let (recordID, providerBefore) = try await saveFreshOfflineVoice()
     let pending = app.descendants(matching: .any)["pending-record-" + recordID].firstMatch
     app.terminate()
