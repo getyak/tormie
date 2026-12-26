@@ -5632,6 +5632,113 @@ import XCTest
     XCTAssertEqual(newAssets.last?["filename"] as? String, "synthetic-portrait.png")
   }
 
+  private func beginEdgeEdit(photos: Int, unavailable: Bool = false) -> String {
+    let id = UUID().uuidString.lowercased()
+    control("share-photo", ["id": id, "caption": "S", "count": photos, "unavailable": unavailable])
+    if !unavailable { control("share-photo", [:]) }
+    launch(requireFirstFixture: false, editPhoto: true)
+    let menu = app.buttons["record-more-" + id]
+    XCTAssertTrue(menu.waitForExistence(timeout: 12))
+    menu.tap()
+    let edit = app.buttons["record-focus-edit"]
+    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    edit.tap()
+    XCTAssertTrue(app.textViews["record-edit-draft"].waitForExistence(timeout: 6))
+    return id
+  }
+
+  private func waitForEdgeEdit(_ id: String) async throws -> [String: Any] {
+    let deadline = Date().addingTimeInterval(30)
+    var current = try await serviceRecord(id)
+    while current["version"] as? Int == 1, Date() < deadline {
+      try await Task.sleep(for: .milliseconds(250))
+      current = try await serviceRecord(id)
+    }
+    XCTAssertEqual(current["version"] as? Int, 2)
+    return current
+  }
+
+  func testEmptyNoteRestoresOriginalTextWithoutDiscarding() async throws {
+    let id = beginEdgeEdit(photos: 0)
+    let editor = app.textViews["record-edit-draft"]
+    editor.tap()
+    editor.typeText(XCUIKeyboardKey.delete.rawValue)
+    let restore = app.buttons["record-edit-restore-text"]
+    XCTAssertTrue(restore.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["record-edit-save"].isEnabled)
+    XCTAssertTrue(app.staticTexts["record-edit-guidance"].exists)
+    snapshot("edit-empty-text")
+    restore.tap()
+    XCTAssertEqual(editor.value as? String, "S")
+    XCTAssertFalse(restore.exists)
+    XCTAssertFalse(app.buttons["record-edit-save"].isEnabled)
+    let original = try await serviceRecord(id)
+    XCTAssertEqual(original["version"] as? Int, 1)
+  }
+
+  func testMissingPhotoCanStayWhileClearingCaptionOffline() async throws {
+    defer {
+      control("share-photo", [:])
+      control("capture-gate", ["offline": false])
+    }
+    let id = beginEdgeEdit(photos: 1, unavailable: true)
+    let hint = app.staticTexts["record-edit-guidance"]
+    XCTAssertTrue(hint.waitForExistence(timeout: 10))
+    XCTAssertTrue(hint.label.contains("Preview unavailable"))
+    snapshot("edit-photo-unavailable")
+    control("capture-gate", ["offline": true, "iosOnly": true])
+    let editor = app.textViews["record-edit-draft"]
+    editor.tap()
+    editor.typeText(XCUIKeyboardKey.delete.rawValue)
+    let save = app.buttons["record-edit-save"]
+    XCTAssertTrue(save.isEnabled)
+    app.buttons["Remove photo 1"].tap()
+    let undo = app.buttons["record-edit-restore-photo"]
+    XCTAssertTrue(undo.waitForExistence(timeout: 5))
+    XCTAssertFalse(save.isEnabled)
+    snapshot("edit-photo-restore")
+    undo.tap()
+    XCTAssertTrue(save.isEnabled)
+    save.tap()
+    XCTAssertTrue(app.navigationBars["Edit record"].waitForNonExistence(timeout: 10))
+    let before = try await serviceRecord(id)
+    XCTAssertEqual(before["version"] as? Int, 1)
+    let original = try XCTUnwrap((before["assets"] as? [[String: Any]])?.first?["id"] as? String)
+    control("share-photo", [:])
+    control("capture-gate", ["offline": false])
+    let after = try await waitForEdgeEdit(id)
+    XCTAssertEqual(after["text"] as? String, "")
+    XCTAssertEqual((after["assets"] as? [[String: Any]])?.compactMap { $0["id"] as? String }, [original])
+  }
+
+  func testFullPhotoRailKeepsWritingDuringReplacement() async throws {
+    let id = beginEdgeEdit(photos: 9)
+    let picker = app.buttons["record-insert-image"]
+    let editor = app.textViews["record-edit-draft"]
+    editor.tap()
+    editor.typeText("ynthetic revised text")
+    XCTAssertFalse(picker.isEnabled)
+    XCTAssertTrue(app.buttons["record-attach"].isEnabled)
+    XCTAssertEqual(app.staticTexts["record-edit-guidance"].label, "Remove a photo to add another.")
+    snapshot("edit-nine-photos")
+    app.buttons["Remove photo 1"].tap()
+    XCTAssertTrue(picker.isEnabled)
+    picker.tap()
+    XCTAssertTrue(app.buttons["Remove synthetic-portrait.png"].waitForExistence(timeout: 8))
+    XCTAssertEqual(editor.value as? String, "Synthetic revised text")
+    XCTAssertFalse(picker.isEnabled)
+    app.buttons["record-edit-save"].tap()
+    XCTAssertTrue(app.navigationBars["Edit record"].waitForNonExistence(timeout: 10))
+    let after = try await waitForEdgeEdit(id)
+    let before = try await serviceRecord(id, version: 1)
+    let initial = try XCTUnwrap(before["assets"] as? [[String: Any]])
+    let final = try XCTUnwrap(after["assets"] as? [[String: Any]])
+    XCTAssertEqual(after["text"] as? String, "Synthetic revised text")
+    XCTAssertEqual(final.count, 9)
+    XCTAssertEqual(final.dropLast().compactMap { $0["id"] as? String }, initial.dropFirst().compactMap { $0["id"] as? String })
+    XCTAssertEqual(final.last?["filename"] as? String, "synthetic-portrait.png")
+  }
+
   func test53RecordEditorCanAddPhotosToTheSameVersionedNote() async throws {
     let id = UUID().uuidString.lowercased()
     control("share-photo", ["id": id, "caption": "SYNTHETIC photo edit original."])

@@ -951,6 +951,50 @@ extension WorkspaceDisk {
       try await checkConflictAction(scenario)
     }
 
+    @MainActor func checkAttachmentCapacity() async throws {
+      let phone = makeStore("attachment-edges", files: ChatMediaStore(root: root.appendingPathComponent("edges-files")))
+      let seeded: RecordResponse = try await peer.request("qa-voice-limit")
+      let latest = try await peer.record(seeded.record.id).record
+      let saved = latest.assets ?? []
+      let ordered = saved.map(\.id)
+      guard let first = saved.first(where: \.isImage) else { throw WorkspaceError.invalidResponse }
+      phone.state?.records = [latest]
+      phone.state?.lastVerifiedNoteAttachmentEdits = true
+      phone.syncing = true
+      let url = root.appendingPathComponent("synthetic-revision-edges.png")
+      try Data([0x89, 0x50, 0x4e, 0x47, 97]).write(to: url)
+      let photo = try await phone.stageEditAttachment(url, mime: "image/png", owner: owner, sessionID: phone.writingSessionID)
+      let pdf = ServiceAsset(id: "synthetic", filename: "synthetic.pdf", mimeType: "application/pdf")
+      let full = RecordAttachmentCapacity(retaining: saved)
+      let freed = RecordAttachmentCapacity(retaining: saved.filter { $0.id != first.id })
+      let staged = RecordAttachmentCapacity(retaining: saved.filter { $0.id != first.id }, adding: [photo])
+      check(full.photos == 0 && full.attachments == 20 && !full.accepts([photo]),
+        "M-11 at nine saved images only the photo picker is full")
+      check(freed.photos == 1 && freed.accepts([photo]) && staged.photos == 0 && staged.attachments == 19,
+        "M-11 withdrawing and replacing a photo updates both independent limits")
+      check(RecordAttachmentCapacity(retaining: Array(repeating: pdf, count: 99)).photos == 1 &&
+        !RecordAttachmentCapacity(retaining: Array(repeating: pdf, count: 100)).accepts([photo]),
+        "M-11 all file types count towards the record limit")
+      check(RecordAttachmentCapacity(retaining: [], adding: Array(repeating: photo, count: 20)).attachments == 0,
+        "M-11 the per-change limit also counts already staged files")
+      let rejected = await phone.edit(record: latest, text: "Synthetic above limit", addingMedia: [photo])
+      check(!rejected && phone.pending.isEmpty && phone.records.first?.text == latest.text,
+        "M-11 rejecting excess photos neither partially submits the caption nor loses the note")
+      await phone.releaseEditAttachments([photo], owner: owner)
+      let after = "Synthetic text only with unavailable images"
+      check(await phone.edit(record: latest, text: after), "M-09 allow editing words without local image bytes")
+      let deferred = phone.pending.first?.localRecord
+      check(deferred?.assets?.map(\.id) == ordered && deferred?.text == after, "M-09 preserve image references while offline")
+      await Task.yield()
+      phone.syncing = false
+      await phone.flush()
+      let received = try await peer.record(latest.id).record
+      check(received.version == latest.version + 1 && received.text == after && received.assets?.map(\.id) == ordered,
+        "M-09 changing text while thumbnails are unavailable sends no removals")
+      phone.pause()
+    }
+    try await checkAttachmentCapacity()
+
     @MainActor func captionRace(_ path: String) async throws {
       let name = "caption-handoff-" + path
       let cache = WorkspaceCache(root: root.appendingPathComponent(name))

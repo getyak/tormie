@@ -383,6 +383,25 @@ struct QueuedCaptureRevision: Codable, Equatable, Sendable {
 
 enum AttachmentInput: String, Codable, Sendable { case files, photoPicker }
 
+// A revision can add 20 files. The note can hold 100 attachments in
+// total, of which the iPhone picker supports nine photos. Missing previews
+// still count as retained originals. Only an explicit removal frees space.
+struct RecordAttachmentCapacity {
+  let attachments: Int
+  let photos: Int
+  let usedPhotos: Int
+
+  init(retaining saved: [ServiceAsset], adding local: [ChatMediaDraft] = []) {
+    attachments = max(0, min(20, 100 - saved.count) - local.count)
+    usedPhotos = saved.filter(\.isImage).count + local.filter { $0.kind == "image" }.count
+    photos = max(0, min(attachments, QueuedCapture.maximumRecordPhotos - usedPhotos))
+  }
+
+  func accepts(_ additions: [ChatMediaDraft]) -> Bool {
+    additions.count <= attachments && additions.filter { $0.kind == "image" }.count <= photos
+  }
+}
+
 struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   static let maximumRecordPhotos = 9
   var id = UUID()

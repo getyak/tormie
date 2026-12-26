@@ -4250,8 +4250,7 @@ private struct SavedVoiceTextKey: Hashable {
       remaining.removeAll { removedIDs.contains($0.id) }
       if let media = revision.appendedMedia {
         let additions = media.map(\.previewAsset)
-        guard remaining.count + additions.count <= 100,
-          (remaining + additions).filter(\.isImage).count <= QueuedCapture.maximumRecordPhotos,
+        guard RecordAttachmentCapacity(retaining: remaining).accepts(media),
           Set(remaining.compactMap(\.sha256)).isDisjoint(with: media.map(\.sha256)) else {
           throw WorkspaceError.server("Remove an attachment before adding more to this record.")
         }
@@ -5658,13 +5657,11 @@ private struct SavedVoiceTextKey: Hashable {
   private func canAppend(_ additions: [ChatMediaDraft], to retained: [ServiceAsset]) -> Bool {
     guard !additions.isEmpty else { return true }
     guard canQueueAttachmentEdits, let owner = identity,
-      additions.count <= 20, additions.allSatisfy({ $0.owner == owner && $0.asset == nil }),
+      additions.allSatisfy({ $0.owner == owner && $0.asset == nil }),
       Set(additions.map(\.id)).count == additions.count,
       Set(additions.map(\.sha256)).count == additions.count,
       Set(retained.compactMap(\.sha256)).isDisjoint(with: additions.map(\.sha256)) else { return false }
-    let photos = additions.filter { $0.kind == "image" }.count
-    guard retained.count + additions.count <= 100,
-      photos == 0 || retained.filter(\.isImage).count + photos <= QueuedCapture.maximumRecordPhotos else {
+    guard RecordAttachmentCapacity(retaining: retained).accepts(additions) else {
       error = "Remove an attachment before adding more to this record."
       return false
     }

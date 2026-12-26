@@ -1737,6 +1737,8 @@ struct LiveRecordEditor: View {
   @State private var originalCheckMessage: InterfaceMessage?
   @State private var draft: String
   @State private var removedPhotos: Set<String> = []
+  @State private var lastRemovedPhoto: String?
+  @State private var missingPreviews: Set<String> = []
   @State private var addedMedia: [ChatMediaDraft] = []
   @State private var pickedPhotos: [PhotosPickerItem] = []
   @State private var choosePhoto = false
@@ -1773,9 +1775,70 @@ struct LiveRecordEditor: View {
   private var canAppend: Bool {
     isCurrent && store.canQueueAttachmentEdits && store.noteEditComparison(base)?.unavailable != true
   }
-  private var remainingAttachments: Int { max(0, min(20, 100 - attachments.count) - addedMedia.count) }
-  private var remainingPhotos: Int {
-    max(0, min(remainingAttachments, QueuedCapture.maximumRecordPhotos - photos.count - addedMedia.filter { $0.kind == "image" }.count))
+  private var capacity: RecordAttachmentCapacity {
+    RecordAttachmentCapacity(retaining: attachments, adding: addedMedia)
+  }
+  private var remainingAttachments: Int { capacity.attachments }
+  private var remainingPhotos: Int { capacity.photos }
+  private var photoToRestore: ServiceAsset? {
+    let removed = (base.assets ?? []).filter { $0.isImage && removedPhotos.contains($0.id) }
+    let recentlyRemoved = removed.first { $0.id == lastRemovedPhoto }
+    return ([recentlyRemoved].compactMap { $0 } + removed.reversed()).first { photo in
+      !addedMedia.contains { $0.sha256 == photo.sha256 } &&
+        RecordAttachmentCapacity(retaining: attachments + [photo]).accepts(addedMedia)
+    }
+  }
+  private enum EditHint: Equatable {
+    case empty, removedPhoto, full, photosFull, previewUnavailable, onePhotoLeft
+  }
+  private var editHint: EditHint? {
+    if changed && !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty || !addedMedia.isEmpty) {
+      return .empty
+    }
+    if photoToRestore != nil { return .removedPhoto }
+    if canAppend && remainingAttachments == 0 { return .full }
+    if canAppend && remainingPhotos == 0 { return .photosFull }
+    if photos.contains(where: { missingPreviews.contains($0.id) }) { return .previewUnavailable }
+    return canAppend && remainingPhotos == 1 ? .onePhotoLeft : nil
+  }
+  private func editHintLabel(_ value: EditHint) -> String {
+    switch value {
+    case .empty: return language.text(canAppend ? .iosEditNeedsContent : .iosEditNeedsWords)
+    case .removedPhoto: return language.text(.iosEditRemovedPhoto)
+    case .full: return language.text(.iosStoreRemoveAttachmentFirst)
+    case .photosFull: return language.text(.iosEditPhotosFull)
+    case .previewUnavailable: return language.text(.iosEditPhotoRetained)
+    case .onePhotoLeft: return language.text(.iosEditOnePhotoLeft)
+    }
+  }
+  @ViewBuilder private func guidance(_ value: EditHint) -> some View {
+    HStack(alignment: .center, spacing: 10) {
+      Text(editHintLabel(value))
+        .font(.caption).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("record-edit-guidance")
+      if let photo = photoToRestore {
+        Button {
+          removedPhotos.remove(photo.id)
+          lastRemovedPhoto = nil
+          checkpoint(immediate: true)
+        } label: {
+          Label(language.text(.iosEditRestorePhoto), systemImage: "arrow.uturn.backward")
+            .frame(minWidth: 44, minHeight: 44)
+        }.accessibilityIdentifier("record-edit-restore-photo")
+      } else if value == .empty, OriginalText.validate(base.text) != nil {
+        Button {
+          draft = base.text
+          checkpoint(immediate: true)
+        } label: {
+          Text(language.text(.iosEditRestoreText)).frame(minWidth: 44, minHeight: 44)
+        }.accessibilityIdentifier("record-edit-restore-text")
+      }
+    }
+    .font(.footnote.weight(.medium)).buttonStyle(.plain).foregroundStyle(liveGreen)
+    .disabled(saving || importing || closing || loadingLatest)
+    .transition(reduceMotion ? .identity : .opacity)
   }
 
   @ViewBuilder private var attachmentRail: some View {
@@ -1793,12 +1856,14 @@ struct LiveRecordEditor: View {
       RecordAttachmentRail {
         ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
           LiveImagePreview(client: store.client, identity: owner, asset: photo, height: 60,
-            compact: true, cropsThumbnail: true, opensViewer: true, allowsRetry: true)
+            compact: true, cropsThumbnail: true, opensViewer: true, allowsRetry: true,
+            onFailure: { missingPreviews.insert(photo.id) }, onLoaded: { missingPreviews.remove(photo.id) })
             .frame(width: 78, height: 60)
             .accessibilityIdentifier("record-edit-photo-" + photo.id)
             .overlay(alignment: .topTrailing) {
               RecordAttachmentRemove(label: language.text(.iosRemovePhotoNumber).replacingOccurrences(of: "{number}", with: String(index + 1))) {
                 removedPhotos.insert(photo.id)
+                lastRemovedPhoto = photo.id
                 checkpoint(immediate: true)
               }
                 .disabled(saving || importing)
@@ -2025,7 +2090,11 @@ struct LiveRecordEditor: View {
         Label(language.text(.iosEditRecovered), systemImage: "clock.arrow.circlepath")
           .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("record-edit-recovered")
-      } else if !conflict, failure == nil, captionAssetID != nil || (base.version == 0 && base.hasOriginalAudio &&
+      }
+      if ready, !conflict, failure == nil, !readFailed, !checkpointFailed, let hint = editHint {
+        guidance(hint)
+      } else if !recovered, !readFailed, !checkpointFailed, !conflict, failure == nil,
+        captionAssetID != nil || (base.version == 0 && base.hasOriginalAudio &&
         store.pending.contains(where: { $0.recordID == base.id && $0.canWriteAudioCaption })) {
         Text(language.text(.iosVoiceCaptionSeparate))
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

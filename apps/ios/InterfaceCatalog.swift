@@ -3091,6 +3091,14 @@ enum InterfaceMessage: CaseIterable {
   case iosRemoveNamed
   case iosEditOriginalRecord
   case iosAttachmentAddFailedOne
+  case iosEditNeedsContent
+  case iosEditNeedsWords
+  case iosEditRemovedPhoto
+  case iosEditRestorePhoto
+  case iosEditRestoreText
+  case iosEditPhotosFull
+  case iosEditOnePhotoLeft
+  case iosEditPhotoRetained
   case iosAttachmentAddFailedMany
   case iosLoadingLatestVersion
   case iosCompareLatestVersion
@@ -8850,6 +8858,14 @@ enum InterfaceMessage: CaseIterable {
     case .iosRemoveNamed: return ["Remove {name}","移除 {name}","移除 {name}","{name} を削除"]
     case .iosEditOriginalRecord: return ["Edit original record","编辑原始记录","編輯原始記錄","元の記録を編集"]
     case .iosAttachmentAddFailedOne: return ["An attachment couldn’t be added.","有 1 个附件无法添加。","有 1 個附件無法加入。","1 件の添付ファイルを追加できませんでした。"]
+    case .iosEditNeedsContent: return ["Add text or an attachment to save this note.","填写内容或添加附件后即可保存。","輸入內容或加入附件後即可儲存。","本文か添付ファイルを追加すると保存できます。"]
+    case .iosEditNeedsWords: return ["Add text to save this note.","填写内容后即可保存。","輸入內容後即可儲存。","本文を入力すると保存できます。"]
+    case .iosEditRemovedPhoto: return ["Photo removed from this edit.","已从本次编辑中移除照片。","已從這次編輯中移除照片。","編集中のノートから写真を外しました。"]
+    case .iosEditRestorePhoto: return ["Restore photo","放回照片","放回照片","写真を戻す"]
+    case .iosEditRestoreText: return ["Restore text","恢复原文","還原原文","本文を戻す"]
+    case .iosEditPhotosFull: return ["Remove a photo to add another.","照片已达上限，移除一张后可继续添加。","照片已達上限，移除一張後可繼續加入。","別の写真を追加するには、1 枚外してください。"]
+    case .iosEditOnePhotoLeft: return ["You can add one more photo.","还可以添加 1 张照片。","還可以加入 1 張照片。","写真をあと 1 枚追加できます。"]
+    case .iosEditPhotoRetained: return ["Preview unavailable. You can still edit the text and keep your photos.","暂时无法预览。可以继续改文字，照片会保留。","暫時無法預覽。可以繼續編輯文字，照片會保留。","プレビューできません。写真を残したまま本文を編集できます。"]
     case .iosAttachmentAddFailedMany: return ["{count} attachments couldn’t be added.","有 {count} 个附件无法添加。","有 {count} 個附件無法加入。","{count} 件の添付ファイルを追加できませんでした。"]
     case .iosLoadingLatestVersion: return ["Loading latest version…","正在加载最新版本…","正在載入最新版本…","最新バージョンを読み込み中…"]
     case .iosCompareLatestVersion: return ["Compare latest version","对比最新版本","比對最新版本","最新バージョンと比較"]

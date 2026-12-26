@@ -68,9 +68,11 @@ const app = createApplication({ config, store, fetchImpl: async (url, options) =
 } });
 let delay = 0;
 let heldPhotoAsset;
+let photoUnavailable = false;
 const photoResponses = new Set();
 function releasePhotos() {
   heldPhotoAsset = undefined;
+  photoUnavailable = false;
   for (const release of photoResponses) release();
 }
 let spaceQAAgent;
@@ -425,7 +427,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === '/qa/share-photo') {
       let body = ''; for await (const chunk of req) body += chunk;
-      const { id, reopen, deviceCapture, caption, withPlace } = JSON.parse(body);
+      const { id, reopen, deviceCapture, caption, withPlace, count = 1, unavailable } = JSON.parse(body);
       if (deviceCapture) {
         const image = store.db.prepare("SELECT id FROM assets WHERE user_id=? AND filename='synthetic-image.png'").get(user.id);
         if (!image) { res.writeHead(404).end('Synthetic capture has not uploaded yet'); return; }
@@ -436,12 +438,17 @@ const server = createServer(async (req, res) => {
       } else if (!id) releasePhotos();
       else {
         const image = store.db.prepare("SELECT * FROM assets WHERE user_id=? AND filename='synthetic-get366.png'").get(user.id);
-        heldPhotoAsset = randomUUID();
-        store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(heldPhotoAsset, user.id, image.sha256,
-          heldPhotoAsset + '.png', image.mime_type, image.size_bytes, image.path, new Date().toISOString());
-        store.insertRecord(user.id, { id, kind: 'image',
-          text: typeof caption === 'string' && caption.startsWith('SYNTHETIC ') ? caption : 'SYNTHETIC share while the photo loads.',
-          assets: [heldPhotoAsset],
+        const assets = Array.from({ length: [0, 1, 9].includes(count) ? count : 1 }, () => {
+          const asset = randomUUID();
+          store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(asset, user.id, image.sha256,
+            asset + '.png', image.mime_type, image.size_bytes, image.path, new Date().toISOString());
+          return asset;
+        });
+        heldPhotoAsset = assets[0];
+        photoUnavailable = unavailable === true;
+        store.insertRecord(user.id, { id, kind: assets.length ? 'image' : 'text',
+          text: caption === 'S' || (typeof caption === 'string' && caption.startsWith('SYNTHETIC ')) ? caption : 'SYNTHETIC share while the photo loads.',
+          assets,
           ...(withPlace === true ? {meta:{capture_context:{format:'markdown',writing_started_at:new Date().toISOString(),timezone:'UTC',locale:'en',place:{city:'Synthetic City',district:'North District'}}}} : {}) });
       }
     }
@@ -543,6 +550,7 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (heldPhotoAsset && req.url.startsWith('/api/v1/assets/' + heldPhotoAsset)) {
+    if (photoUnavailable) { res.writeHead(503); res.end(); return; }
     await new Promise(resolve => {
       const release = () => { photoResponses.delete(release); resolve(); };
       photoResponses.add(release); res.once('close', release);
