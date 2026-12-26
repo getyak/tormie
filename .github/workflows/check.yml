@@ -12,7 +12,9 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # The serial Chromium/WebKit suite alone can exceed 40 minutes on
+    # hosted runners. Keep the terminal smoke test and all release gates.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
