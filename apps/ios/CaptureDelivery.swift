@@ -90,6 +90,10 @@ struct CaptureDraftEditor: View {
       draft.attachments?.isEmpty != false { return language.text(.iosDraftCapture) }
     return store.messageRecoveryDisabledReason(draft, text: text).map { language.workspaceMessageText($0) }
   }
+  private var textLimit: Int {
+    if case .record = selection { return OriginalText.maximumBytes }
+    return 256_000
+  }
   private var sendTitle: String {
     if case .message(let message) = selection, message.messageOnlyText != nil { return language.text(.chatOnly) }
     return language.text(.chatSend)
@@ -133,6 +137,7 @@ struct CaptureDraftEditor: View {
           }
           TextEditor(text: $text).font(.body).frame(minHeight: 160).scrollContentBackground(.hidden)
             .accessibilityLabel(language.text(.iosDraftCapture)).accessibilityIdentifier("capture-edit-text")
+          if case .record = selection { NoteSizeNotice(text: text) }
           if let sendDisabledReason { Text(sendDisabledReason).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("capture-edit-send-unavailable") }
           if let error { Text(language.draftErrorText(error)).font(.footnote).foregroundStyle(.red) }
         }.padding(20).disabled(sending)
@@ -150,9 +155,11 @@ struct CaptureDraftEditor: View {
                 case .message(let item): saved = await store.resendMessage(item, text: text)
                 }
                 sending = false
-                if saved { dismiss() } else { error = "Your original is still here. Try sending again." }
+                if saved { dismiss() }
+                else if case .record = selection, let reason = store.error { error = language.workspaceMessageText(reason) }
+                else { error = "Your original is still here. Try sending again." }
               }
-            }.disabled(sending || text.utf8.count > 256_000 || sendDisabledReason != nil).accessibilityIdentifier("capture-edit-send")
+            }.disabled(sending || text.utf8.count > textLimit || sendDisabledReason != nil).accessibilityIdentifier("capture-edit-send")
           }
         }
     }.task {

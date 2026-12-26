@@ -20,6 +20,44 @@ private struct RecordWritingSurface<Content: View, Footer: View>: View {
   }
 }
 
+/// A draft can exceed the server limit while the writer trims or splits it.
+/// Never put private text on the clipboard without an explicit tap.
+struct NoteSizeNotice: View {
+  let text: String
+  var control: WritingEditorControl? = nil
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @State private var copied = false
+
+  var body: some View {
+    let rejected = control?.rejectedGrowth == true
+    if rejected || text.utf8.count > OriginalText.maximumBytes {
+      let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+        : AnyLayout(HStackLayout(spacing: 10))
+      layout {
+        Text(language.text(rejected ? .iosWritingRejected : .iosWritingOverLimit))
+          .font(.footnote).foregroundStyle(liveInk).fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .accessibilityIdentifier("record-size-explanation")
+        Button {
+          if rejected { control?.rejectedGrowth = false; return }
+          let current = control?.view?.text ?? text
+          UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: Data(current.utf8)]],
+            options: [.localOnly: true])
+          copied = true
+        } label: {
+          Text(language.text(rejected ? .iosDone : (copied ? .iosCardCopied : .iosWritingCopyAll)))
+            .font(.footnote.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(liveGreen)
+          .accessibilityIdentifier(rejected ? "record-size-dismiss" : "record-copy-all")
+      }
+      .onChange(of: text) { _, _ in copied = false }
+      .onDisappear { copied = false }
+    }
+  }
+}
+
 struct RecordWritingToolbar<ExtraTools: View>: View {
   let control: WritingEditorControl
   var tagCatalog: [String] = []
@@ -267,7 +305,7 @@ struct LiveCaptureSheet: View {
   @State private var chooseFile = false
   @State private var localError: String?
   @State private var focused = false
-  @State private var editorControl = WritingEditorControl()
+  @State private var editorControl = WritingEditorControl(draftByteLimit: OriginalText.maximumDraftBytes)
   @State private var tagCatalog: [String] = []
   @State private var location = CaptureLocation()
   @State private var choosingPlace = false
@@ -297,6 +335,7 @@ struct LiveCaptureSheet: View {
           Button(language.text(.notesClose), systemImage: "xmark") {
             cancelImport(); location.cancel()
             guard writingIsCurrent else { dismiss(); return }
+            guard finishWritingInput() else { return }
             Task {
               guard writingIsCurrent else { return }
               let saved = await store.saveWritingDraft()
@@ -321,7 +360,7 @@ struct LiveCaptureSheet: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button {
-            guard writingIsCurrent else { return }
+            guard writingIsCurrent, finishWritingInput() else { return }
             localError = nil
             saving = true
             Task {
@@ -345,7 +384,8 @@ struct LiveCaptureSheet: View {
           } label: {
             // The dark appearance lightens the accent, so its label inverts with the background.
             if saving { ProgressView().tint(Color(.systemBackground)) } else { Text(language.text(.iosSave)).inverseFilledLabel() }
-          }.disabled(saving || preparingVoice || voicePending || importing || removingAttachment || location.requesting || (stagedAttachment == nil && OriginalText.validate(store.recordDraft) == nil))
+          }.disabled(editorControl.rejectedGrowth || store.recordDraft.utf8.count > OriginalText.maximumBytes ||
+            saving || preparingVoice || voicePending || importing || removingAttachment || location.requesting || (stagedAttachment == nil && OriginalText.validate(store.recordDraft) == nil))
             .buttonStyle(.borderedProminent).tint(liveGreen)
             .accessibilityIdentifier("record-save")
         }
@@ -382,6 +422,7 @@ struct LiveCaptureSheet: View {
         .onChange(of: scenePhase) { _, next in if next == .background { location.cancel() } }
         .interactiveDismissDisabled(saving || removingAttachment)
         .onChange(of: store.recordDraft) { _, value in
+          if localError == "A record can have at most 200 tags." { localError = nil }
           if writingIsCurrent, let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: value, context: store.recordContext) }
         }
         .sheet(isPresented: $choosingPlace) {
@@ -492,7 +533,17 @@ struct LiveCaptureSheet: View {
     return 168
   }
 
+  private func finishWritingInput() -> Bool {
+    guard let final = editorControl.finishInput(fallback: store.recordDraft) else {
+      localError = language.text(.iosChangesNotSaved)
+      return false
+    }
+    if !store.recordDraft.utf8.elementsEqual(final.utf8) { store.recordDraft = final }
+    return true
+  }
+
   @ViewBuilder private var writingToolbar: some View {
+    NoteSizeNotice(text: store.recordDraft, control: editorControl).padding(.horizontal, 20)
     if let audio = originals.first, audio.kind == "audio" {
       HStack(spacing: 6) {
         LocalVoicePlayer(store: store, media: audio).id(audio.id)
@@ -2083,7 +2134,7 @@ struct LiveRecordEditor: View {
   @State private var failure: String?
   @State private var confirmDiscard = false
   @State private var focused = false
-  @State private var editorControl = WritingEditorControl()
+  @State private var editorControl = WritingEditorControl(draftByteLimit: OriginalText.maximumDraftBytes)
   @State private var tagCatalog: [String] = []
   @Environment(\.dismiss) private var dismiss
   @Environment(\.interfaceLanguage) private var language
@@ -2231,6 +2282,7 @@ struct LiveRecordEditor: View {
     MarkdownEditor(text: Binding(get: { draft }, set: { next in
       guard ready, isCurrent, !closing, !saving, !draft.utf8.elementsEqual(next.utf8) else { return }
       draft = next
+      if failure == "A record can have at most 200 tags." { failure = nil }
       checkpoint()
     }), focused: $focused, control: editorControl, tagTint: liveVoiceTint,
       tagCatalog: tagCatalog,
@@ -2443,7 +2495,7 @@ struct LiveRecordEditor: View {
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("record-edit-error")
       }
-      if conflict || failure != nil {
+      if conflict || (failure != nil && failure != "A record can have at most 200 tags.") {
         Button(action: showComparison) {
           Label(language.text(loadingLatest ? .iosLoadingLatestVersion : (conflict ? .iosCompareVersions : .iosCompareLatestVersion)),
             systemImage: "rectangle.on.rectangle")
@@ -2713,6 +2765,7 @@ struct LiveRecordEditor: View {
         attachmentRail
         if importing { ProgressView(language.text(.iosPreparingAttachments)).font(.footnote).padding(.horizontal, 20).padding(.top, 6) }
         if let importError { Text(importError).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.top, 6) }
+        NoteSizeNotice(text: draft, control: editorControl).padding(.horizontal, 20)
         editStatus
         RecordWritingToolbar(control: editorControl, tagCatalog: tagCatalog) {
           RecordAttachmentTool(symbol: "photo", label: language.text(.iosInsertImage), identifier: "record-insert-image") {
@@ -2755,7 +2808,8 @@ struct LiveRecordEditor: View {
               }
             } label: {
               if saving { ProgressView().tint(Color(.systemBackground)) } else { Text(language.text(.iosSave)).inverseFilledLabel() }
-            }.disabled(!ready || closing || !isCurrent || saving || importing || loadingLatest || !changed ||
+            }.disabled(editorControl.rejectedGrowth || draft.utf8.count > OriginalText.maximumBytes ||
+              !ready || closing || !isCurrent || saving || importing || loadingLatest || !changed ||
               !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty || !addedMedia.isEmpty))
               .buttonStyle(.borderedProminent).tint(liveGreen)
               .keyboardShortcut(.return, modifiers: .command)

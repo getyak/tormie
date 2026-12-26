@@ -41,7 +41,7 @@ struct MarkdownEditor: UIViewRepresentable {
     context.coordinator.parent = self
     control?.view = view
     view.accessibilityLabel = accessibilityName; view.accessibilityIdentifier = accessibilityID
-    if view.text != text, view.markedTextRange == nil {
+    if view.markedTextRange == nil, !view.text.utf8.elementsEqual(text.utf8) {
       let selection = view.selectedRange
       view.text = text
       view.selectedRange = NSRange(location: min(selection.location, (text as NSString).length), length: 0)
@@ -66,12 +66,16 @@ struct MarkdownEditor: UIViewRepresentable {
     init(_ parent: MarkdownEditor) { self.parent = parent }
     func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
       guard let range = Range(range, in: view.text) else { return false }
-      return view.text.utf8.count - view.text[range].utf8.count + text.utf8.count <= max(256_000, view.text.utf8.count)
+      let original = view.text.utf8.count
+      let next = original - view.text[range].utf8.count + text.utf8.count
+      if let control = parent.control { return control.acceptsEdit(from: original, to: next) }
+      return next <= max(256_000, original)
     }
     func textViewDidBeginEditing(_ view: UITextView) { parent.focused = true; decorate(view); parent.control?.refresh() }
     func textViewDidEndEditing(_ view: UITextView) { parent.focused = false; decorate(view) }
     func textViewDidChange(_ view: UITextView) {
       guard !styling else { return }
+      parent.control?.rejectedGrowth = false
       parent.text = view.text
       pendingDecoration?.cancel()
       guard view.markedTextRange == nil else { return }
@@ -81,7 +85,7 @@ struct MarkdownEditor: UIViewRepresentable {
         do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
         let parse = Task.detached(priority: .userInitiated) { Self.styleRanges(source, sourceMode: sourceMode, catalog: catalog) }
         let (spans, tags) = await withTaskCancellationHandler { await parse.value } onCancel: { parse.cancel() }
-        guard let self, let view, !Task.isCancelled, view.text == source,
+        guard let self, let view, !Task.isCancelled, view.text.utf8.elementsEqual(source.utf8),
           view.markedTextRange == nil, self.parent.sourceMode == sourceMode,
           self.parent.tagCatalog == catalog else { return }
         let needsStyle = !self.styledSpans.isEmpty || !spans.isEmpty || !self.styledTags.isEmpty || !tags.isEmpty
@@ -94,7 +98,7 @@ struct MarkdownEditor: UIViewRepresentable {
     func textViewDidChangeSelection(_ view: UITextView) {
       guard !styling, view.markedTextRange == nil else { return }
       parent.control?.refresh()
-      guard styledSource == view.text, !styledSpans.isEmpty else { return }
+      guard !styledSpans.isEmpty, styledSource?.utf8.elementsEqual(view.text.utf8) == true else { return }
       let next = MarkdownWriting.activeParagraph(in: view.text, selection: view.selectedRange)
       if lastActive != next { apply(to: view) }
     }
@@ -106,7 +110,9 @@ struct MarkdownEditor: UIViewRepresentable {
       apply(to: view)
     }
     private nonisolated static func styleRanges(_ text: String, sourceMode: Bool, catalog: [String]) -> ([WritingSpan], [RecordTagSpan]) {
-      guard !sourceMode else { return ([], []) }
+      // Never run whole-document Markdown decoration for a large paste.
+      // TextKit continues to edit the exact plain source and selection.
+      guard !sourceMode, text.utf8.count <= 256_000 else { return ([], []) }
       let spans = MarkdownWriting.spans(text)
       let code = spans.filter { $0.kind == .code }
       var index = code.startIndex
@@ -171,6 +177,14 @@ struct MarkdownEditor: UIViewRepresentable {
 
 @MainActor @Observable final class WritingEditorControl {
   enum Format: Hashable { case bold, italic, code, heading, list, quote }
+  private let draftByteLimit: Int
+  var rejectedGrowth = false
+  init(draftByteLimit: Int = 256_000) { self.draftByteLimit = draftByteLimit }
+  func acceptsEdit(from original: Int, to next: Int) -> Bool {
+    guard next > max(draftByteLimit, original) else { return true }
+    rejectedGrowth = true
+    return false
+  }
   weak var view: UITextView?
   /// UIKit may apply the last candidate or autocorrection while resigning.
   /// Read the view after that step rather than a previous SwiftUI snapshot.
@@ -400,7 +414,7 @@ struct MarkdownEditor: UIViewRepresentable {
     let originalBytes = view.text.utf8.count
     let resultingBytes = originalBytes - previous.utf8.count + value.utf8.count
     let undo = view.undoManager
-    guard undo?.isUndoing == true || undo?.isRedoing == true || resultingBytes <= max(256_000, originalBytes) else { return }
+    guard undo?.isUndoing == true || undo?.isRedoing == true || acceptsEdit(from: originalBytes, to: resultingBytes) else { return }
     let inverse = NSRange(location: range.location, length: value.utf16.count)
     // Register a toolbar edit separately from UIKit's coalesced keyboard typing.
     undo?.registerUndo(withTarget: self) { $0.replace(inverse, with: previous, selecting: previousSelection) }

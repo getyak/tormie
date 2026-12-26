@@ -143,6 +143,10 @@ enum RecordSwipeDirection {
 }
 
 enum OriginalText {
+ // The service limits a record's UTF-8 text separately from its JSON envelope.
+ // Leave room to undo, copy or shorten a paste before admitting it to sync.
+ static let maximumBytes = 1_048_576
+ static let maximumDraftBytes = 4 * maximumBytes
  static func inspectionText(current:String,citedSnapshot:String?=nil)->String {citedSnapshot ?? current}
  static func validate(_ text:String)->String? {let clean=text.trimmingCharacters(in:.whitespacesAndNewlines);return clean.isEmpty ? nil:text}
  static func canSaveEdit(_ text: String, hasSavedAttachment: Bool) -> Bool {

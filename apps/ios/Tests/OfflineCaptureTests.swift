@@ -292,6 +292,63 @@ extension WorkspaceDisk {
       check(try Data(contentsOf: otherFile) == payload, "S-04 invalid envelope remains byte-for-byte intact")
     }
   }
+  private static func checkWritingLimits(root: URL, owner: WorkspaceIdentity, session: ServiceSession,
+    check: (Bool, String) -> Void) async throws {
+    let cache = WorkspaceCache(root: root.appendingPathComponent("long-form-notes"))
+    try cache.save(CachedWorkspace(identity: owner))
+    @MainActor func open() async throws -> WorkspaceStore {
+      let phone = WorkspaceStore(cache: WorkspaceDisk(cache: cache))
+      phone.serverAddress = owner.origin
+      try await phone.activate(session)
+      phone.syncing = true
+      phone.aiAfterCapture = false
+      return phone
+    }
+    let first = try await open()
+    let raw = "  1. 中文  \r\n\r\n2. https://example.invalid/a#b \n👨‍👩‍👧‍👦 e\u{301}　繁體字  \n\n"
+    let rest = OriginalText.maximumBytes - raw.utf8.count
+    let legal = raw + String(repeating: "文", count: rest / 3) + String(repeating: " ", count: rest % 3)
+    let over = legal + "文"
+    first.recordDraft = over
+    check(await first.saveWritingDraft(), "I-09 the entire over-limit draft can be checkpointed")
+    check(!(await first.saveRecord()) && first.pending.isEmpty && first.recordDraft.utf8.elementsEqual(over.utf8),
+      "I-09 oversize text stays editable without sending a partial note")
+    first.pause()
+    let second = try await open()
+    check(second.recordDraft.utf8.elementsEqual(over.utf8),
+      "I-04 paragraphs, decomposed accents, spaces and the excess character survive a cold open")
+    second.recordDraft = legal
+    check(await second.saveRecord(), "I-09 removing one CJK character reaches exactly one MiB and can save")
+    guard let created = second.pending.first else { check(false, "I-09 missing saved record"); return }
+    let item = RecordCardItem(created.localRecord)
+    let target = second.recordForEditing(item.record)
+    check(item.preview.hasOmittedText && target.text.utf8.elementsEqual(legal.utf8),
+      "I-12 editing a collapsed card opens the original bytes rather than its shortened preview")
+    let replacement = "第一段\n\n" + String(repeating: "甲", count: 5_000) + raw + String(repeating: "乙", count: 5_000)
+    check(await second.edit(record: target, text: replacement), "I-06 a revision can replace the middle of a long note")
+    let tags = (1...201).map { "#topic\($0)" }
+    second.recordDraft = tags.joined(separator: " ")
+    check(!(await second.saveRecord()) && second.recordDraft == tags.joined(separator: " ") && second.pending.count == 1,
+      "I-10 201 distinct tags do not consume a new draft")
+    let permitted = (Array(tags.prefix(200)) + [tags[0]]).joined(separator: " ")
+    second.recordDraft = permitted
+    check(await second.saveRecord(), "I-10 the 200th tag and a duplicate are legal after correction")
+    let plain = String(repeating: "z", count: OriginalText.maximumBytes)
+    second.recordDraft = plain + "a"
+    check(!(await second.saveRecord()), "I-09 a single byte above the service limit cannot be submitted")
+    second.recordDraft = plain
+    check(await second.saveRecord(), "I-09 ASCII and Chinese have the same inclusive byte limit")
+    second.pause()
+    let restored = try await open()
+    check(restored.localNoteCaptures.contains { $0.recordID == created.recordID &&
+      $0.localRecord.text.utf8.elementsEqual(replacement.utf8) },
+      "I-06 a cold read recovers the exact interleaved CJK and emoji revision")
+    check(restored.pending.count == 3 && restored.pending.contains { $0.text == permitted } &&
+      restored.pending.contains { $0.text == plain } && restored.recordDraft.isEmpty,
+      "I-09 only the three accepted records survive as pending notes")
+    restored.pause()
+  }
+
   private static func checkLongQueue(root: URL, owner: WorkspaceIdentity, session: ServiceSession,
     check: (Bool, String) -> Void) async throws {
     let cache = WorkspaceCache(root: root.appendingPathComponent("long-queue"))
@@ -3086,6 +3143,8 @@ extension WorkspaceDisk {
     try await checkBackgroundRecording(root: root, owner: owner,
       session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)
     try await checkDamagedQueue(root: root, owner: owner,
+      session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)
+    try await checkWritingLimits(root: root, owner: owner,
       session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)
     try await checkLongQueue(root: root, owner: owner,
       session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)

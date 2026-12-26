@@ -2859,7 +2859,8 @@ private struct SavedVoiceTextKey: Hashable {
   }
   func saveRecord() async -> Bool {
     guard submittingRevision == nil, recordAttachmentMutation == nil, !hasActiveWritingRecording else { return false }
-    guard let text = OriginalText.validate(recordDraft), let owner = state?.identity else { return false }
+    guard let text = OriginalText.validate(recordDraft), let owner = state?.identity,
+      validRevisionBody(text, checkingTags: true) else { return false }
     let stamp = generation
     let capture = QueuedCapture(text: text, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier,
       askFeedback: !hasImportedWritingText && requestCaptureFeedback, importedText: hasImportedWritingText ? true : nil,
@@ -2940,7 +2941,7 @@ private struct SavedVoiceTextKey: Hashable {
       guard generation == stamp, state?.identity == owner, !Task.isCancelled,
         writingSession == nil || previousID == recordAttachmentID,
         recording == nil || (recording?.target == writingRecordingTarget && media.kind == "audio" &&
-          recordDraft.utf8.count <= 256_000) else {
+          recordDraft.utf8.count <= OriginalText.maximumDraftBytes) else {
         try? await chatFiles.remove(media, owner: owner); return nil
       }
       let previous = writingSession == nil ? nil : recordAttachment
@@ -3216,12 +3217,13 @@ private struct SavedVoiceTextKey: Hashable {
   }
   func resendCapture(_ draft: QueuedCapture, text: String, context: RecordCaptureContext? = nil, clearsWritingDraft: Bool = false) async -> Bool {
     guard let saved = captureDrafts.first(where: { $0.id == draft.id }), !saved.recordOriginals.isEmpty,
-      saved.recordOriginals.allSatisfy({ $0.owner == state?.identity }), text.utf8.count <= 256_000,
+      saved.recordOriginals.allSatisfy({ $0.owner == state?.identity }),
       recordAttachmentID != saved.id || recordAttachmentMutation != generation,
       !pending.contains(where: { $0.id == draft.id }), !records.contains(where: { $0.id == draft.id.uuidString.lowercased() }) else { return false }
     let stamp = generation
     let closesWritingDraft = clearsWritingDraft || recordAttachmentID == saved.id
-    guard !closesWritingDraft || (submittingRevision == nil && !hasActiveWritingRecording) else { return false }
+    guard !closesWritingDraft || (submittingRevision == nil && !hasActiveWritingRecording),
+      validRevisionBody(text, checkingTags: true) else { return false }
     var capture = saved
     if let context { capture.captureContext = context }
     capture.text = text
@@ -6706,7 +6708,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   private func validRevisionBody(_ text: String, checkingTags: Bool, basis: ServiceRecord? = nil) -> Bool {
-    guard text.utf8.count <= 1024 * 1024 else {
+    guard text.utf8.count <= OriginalText.maximumBytes else {
       error = "Record text must be at most 1 MiB."
       return false
     }
@@ -7941,7 +7943,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private func scheduleWritingDraftSave() {
     writingRevision = UUID()
-    guard activation == nil, state != nil, recordDraft.utf8.count <= 256_000 else { return }
+    guard activation == nil, state != nil, recordDraft.utf8.count <= OriginalText.maximumDraftBytes else { return }
     state?.writingDraft = currentWritingDraft
     writingDraftTask?.cancel()
     let stamp = generation
@@ -7954,7 +7956,11 @@ private struct SavedVoiceTextKey: Hashable {
   }
   @discardableResult func saveWritingDraft() async -> Bool {
     writingDraftTask?.cancel(); writingDraftTask = nil
-    guard activation == nil, state != nil, recordDraft.utf8.count <= 256_000 else { return false }
+    guard activation == nil, state != nil else { return false }
+    guard recordDraft.utf8.count <= OriginalText.maximumDraftBytes else {
+      error = "Your latest writing couldn’t be saved on this device. Keep the editor open and try again."
+      return false
+    }
     if submittingRevision == writingRevision { return false }
     state?.writingDraft = currentWritingDraft
     let stamp = generation
