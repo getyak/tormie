@@ -18,6 +18,14 @@ import Foundation
   let reopened = ChatMediaStore(root: root.appendingPathComponent("drafts"))
   check(try await reopened.bytes(voice, owner: owner) == original,
     "After reopening, the saved audio copy has its original bytes even if the source is replaced")
+  let fragment = Data(original.prefix(8))
+  try fragment.write(to: voiceFile)
+  do {
+    _ = try await reopened.stage(voiceFile, owner: owner, mime: "audio/mp4", recordingBytes: original.count)
+    check(false, "A stale open review cannot authorize a truncated copy")
+  } catch ChatMediaError.missing {
+    check(try Data(contentsOf: voiceFile) == fragment, "Rejecting a changed take leaves the original available")
+  }
   let media=try await storage.stage(file,owner:owner,mime:"text/plain")
   check(try await storage.bytes(media,owner:owner)==original,"Staged originals retain exact bytes")
   do{_=try await storage.bytes(media,owner:other);check(false,"Owner boundary")}catch{check(true,"Owner boundary")}

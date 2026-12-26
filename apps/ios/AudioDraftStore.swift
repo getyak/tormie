@@ -31,6 +31,9 @@ struct AudioDraft: Codable, Identifiable, Sendable {
   var source: AudioDraftSource? = nil
 
   var finishedCleanly: Bool { phase == "ready" && interrupted != true }
+  // Already interrupted originals remain available for deliberate salvage.
+  // A take presented as complete must still match the writer's byte count.
+  var handoffBytes: Int? { finishedCleanly ? finishedBytes : nil }
 
   var canSkipEmptyRecording: Bool {
     finishedCleanly && pendingCapture == nil && linkedRecordID == nil && manuallyEdited != true &&

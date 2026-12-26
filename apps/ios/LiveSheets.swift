@@ -911,7 +911,8 @@ struct LiveVoiceSheet: View {
     if await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id, createdAt: draft.createdAt,
       timezone: draft.timezone, text: draft.reviewedTranscript ?? "",
       transcriptProvider: draft.reviewedTranscript.map { _ in draft.manuallyEdited == true ? "user-edited" : draft.streamFinal == true ? "doubao" : FinishedVoiceRecording.transcriptProvider },
-      recordingID: draft.id, transcribe: draft.reviewedTranscript == nil ? transcribe : false, duration: capture.duration,
+      recordingID: draft.id, recordingBytes: draft.handoffBytes,
+      transcribe: draft.reviewedTranscript == nil ? transcribe : false, duration: capture.duration,
       recoveredCapture: draft.pendingCapture) {
       if freshRecordingID == draft.id, store.identity == draft.identity {
         store.reviewedRecordingID = draft.id.uuidString.lowercased()

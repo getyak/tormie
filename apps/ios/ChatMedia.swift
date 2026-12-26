@@ -162,7 +162,8 @@ actor ChatMediaStore {
     let directory=folder(owner)
     if FileManager.default.fileExists(atPath:directory.path) { try FileManager.default.removeItem(at:directory) }
   }
-  func stage(_ input: URL, owner: WorkspaceIdentity, mime: String, createdAt: String? = nil, timezone: String? = nil) throws -> ChatMediaDraft {
+  func stage(_ input: URL, owner: WorkspaceIdentity, mime: String, createdAt: String? = nil, timezone: String? = nil,
+    recordingBytes: Int? = nil) throws -> ChatMediaDraft {
     guard !erased.contains(owner.storageKey) else { throw ChatMediaError.wrongOwner }
     let access = input.startAccessingSecurityScopedResource()
     defer { if access { input.stopAccessingSecurityScopedResource() } }
@@ -194,6 +195,10 @@ actor ChatMediaStore {
               try self.bytes(draft, owner: owner).count == draft.size else { throw ChatMediaError.missing }
       } else {
         try bytes.write(to: target, options: .atomic)
+      }
+      if let expected = recordingBytes {
+        let copied = try target.resourceValues(forKeys: [.fileSizeKey])
+        guard draft.size == expected, copied.fileSize == expected else { throw ChatMediaError.missing }
       }
       try protect(target)
       if draft.mime.lowercased().hasPrefix("audio/") {

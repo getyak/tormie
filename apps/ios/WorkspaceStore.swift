@@ -3087,14 +3087,15 @@ private struct SavedVoiceTextKey: Hashable {
   /// Copy and journal before returning. Network work belongs to the serial
   /// outbox drain, independent of the recording control and next capture.
   func queueMediaCapture(_ url: URL, owner expectedOwner: WorkspaceIdentity, mime: String, id: UUID, createdAt: String, timezone: String,
-    text: String = "", transcriptProvider: String? = nil, recordingID: UUID? = nil, videoDiaryID: UUID? = nil,
+    text: String = "", transcriptProvider: String? = nil, recordingID: UUID? = nil, recordingBytes: Int? = nil, videoDiaryID: UUID? = nil,
     transcribe: Bool? = nil, duration: Double? = nil, undoWindow: TimeInterval? = nil,
     recoveredCapture: QueuedCapture? = nil, recoveredBody: Data? = nil) async -> Bool {
     guard let owner = state?.identity, owner == expectedOwner, text.utf8.count <= 256_000 else { return false }
     let stamp = generation
     let request = MediaSubmission(url: url, owner: owner, mime: mime, createdAt: createdAt, timezone: timezone,
       text: Data(text.utf8), transcriptProvider: transcriptProvider, recordingID: recordingID, videoDiaryID: videoDiaryID,
-      transcribe: transcribe, duration: duration, undoWindow: undoWindow, recoveredCapture: recoveredCapture, recoveredBody: recoveredBody)
+      transcribe: transcribe, duration: duration, undoWindow: undoWindow, recoveredCapture: recoveredCapture, recoveredBody: recoveredBody,
+      recordingBytes: recordingBytes)
     let saved = await mediaReceipts.submit(id: id, request: request) {
       guard !committingCaptures.contains(id), !isolatedCaptureIDs.contains(id) else { return false }
       if pending.contains(where: { $0.id == id }) || records.contains(where: { $0.id == id.uuidString.lowercased() }) { return true }
@@ -3112,7 +3113,8 @@ private struct SavedVoiceTextKey: Hashable {
     let autoTranscribe = recordingID != nil && shouldTranscribeNewVoice
     let transcribeChoice = request.transcribe ?? autoTranscribe
     do {
-      var media = try await chatFiles.stage(request.url, owner: owner, mime: request.mime, createdAt: request.createdAt, timezone: request.timezone)
+      var media = try await chatFiles.stage(request.url, owner: owner, mime: request.mime, createdAt: request.createdAt,
+        timezone: request.timezone, recordingBytes: request.recordingBytes)
       guard stamp == generation, state?.identity == owner, !Task.isCancelled else {
         try? await chatFiles.remove(media, owner: owner); return false
       }
@@ -8126,7 +8128,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard !Task.isCancelled, acceptsChatVoice(context), draft.finishedCleanly, draft.source == chatRecordingSource,
       handoff.canFinish(recordingID: draft.id, owner: draft.identity) else { return .retained }
     guard await stageChatMedia(original, mime: "audio/mp4", createdAt: draft.createdAt, timezone: draft.timezone,
-      recordingID: draft.id, transcript: transcript, transcribe: transcribe, duration: duration) else { return .retained }
+      recordingID: draft.id, recordingBytes: draft.handoffBytes, transcript: transcript, transcribe: transcribe, duration: duration) else { return .retained }
     guard let current = chatVoiceContext, current.owner == context.owner,
       let audio = current.media.first(where: { $0.recordingID == draft.id }) else { return .retained }
     let withoutAudio = ChatVoiceContext(owner: current.owner, activation: current.activation,
@@ -8246,7 +8248,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func stageChatMedia(_ url: URL, mime: String, createdAt: String? = nil, timezone: String? = nil, recordingID: UUID? = nil,
-    transcript: ChatTranscript? = nil, transcribe: Bool = false, duration: Double? = nil, keepDraft: Bool = false) async -> Bool {
+    recordingBytes: Int? = nil, transcript: ChatTranscript? = nil, transcribe: Bool = false, duration: Double? = nil, keepDraft: Bool = false) async -> Bool {
     guard hasCurrentComposer, canAttachChatMedia, let owner = state?.identity, !preparingChatMedia else { return false }
     guard chatMedia.count < ChatMediaStore.maximumItems else { composerError = "Attach up to four originals in one message."; return false }
     let stamp = generation, presentation = conversationPresentationKey
@@ -8254,7 +8256,8 @@ private struct SavedVoiceTextKey: Hashable {
     defer { if stamp == generation { preparingChatMedia = false } }
     var staged: ChatMediaDraft?
     do {
-      var media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: createdAt, timezone: timezone)
+      var media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: createdAt, timezone: timezone,
+        recordingBytes: recordingBytes)
       media.recordingID = recordingID; media.transcript = transcript; staged = media
       media.transcribeOnSend = transcribe
       media.durationSeconds = duration

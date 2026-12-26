@@ -894,7 +894,8 @@ struct ChatVoiceSheet: View {
     attaching = true
     defer { attaching = false }
     if attachedID == nil {
-      guard await store.stageChatMedia(url, mime: "audio/mp4", createdAt: draft.createdAt, timezone: draft.timezone, recordingID: draft.id) else { return }
+      guard await store.stageChatMedia(url, mime: "audio/mp4", createdAt: draft.createdAt, timezone: draft.timezone, recordingID: draft.id,
+        recordingBytes: draft.handoffBytes) else { capture.reload(); return }
       guard !Task.isCancelled, store.acceptsChatVoice(context), capture.selectedID == draft.id,
         let media = store.chatMedia.first(where: { $0.recordingID == draft.id }) else { return }
       attachedID = media.id

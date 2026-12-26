@@ -31,6 +31,13 @@ import Observation
   // reopening a saved draft can all put it out of step with the player.
   @discardableResult func readDuration(of draft: AudioDraft) async -> Bool {
     guard !recording, identity == draft.identity, selectedID == draft.id, let url = savedURL else { return false }
+    if let expected = draft.handoffBytes {
+      guard let fresh = try? storage.load(identity: draft.identity, id: draft.id), fresh.handoffBytes == expected else {
+        reload()
+        error = language.text(.iosRecInterrupted)
+        return false
+      }
+    }
     if measuredID == draft.id { return true }
     let seconds = await Task.detached(priority: .userInitiated) { () -> Double? in
       guard let file = try? AVAudioFile(forReading: url), file.processingFormat.sampleRate > 0 else { return nil }

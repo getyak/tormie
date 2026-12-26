@@ -601,6 +601,7 @@ struct MediaSubmission: Equatable {
   let duration, undoWindow: Double?
   let recoveredCapture: QueuedCapture?
   let recoveredBody: Data?
+  var recordingBytes: Int? = nil
 }
 
 // One owner per generation. A duplicate cannot observe success from an
