@@ -441,8 +441,10 @@ struct RecordingTrace: View {
 }
 
 /// The audio stays mounted while the same Notes editor moves between reading
-/// and writing. Only changes to the text qualify as reviewed transcription.
+/// and writing. Only edits or an explicit choice can accept a partial preview.
 struct RecordingDraftReview: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.scenePhase) private var scene
   @Environment(\.verticalSizeClass) private var heightClass
@@ -479,6 +481,13 @@ struct RecordingDraftReview: View {
   }
 
   private var busy: Bool { saving || finishing }
+  private var dirty: Bool { !words.utf8.elementsEqual(retained.utf8) }
+  private var keepPreview: some View {
+    Button(language.text(.iosRecKeepText)) { _ = flush(acceptPreview: true) }
+      .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+      .accessibilityHint(language.text(.iosRecKeepTextHint))
+      .accessibilityIdentifier("recording-draft-keep-preview")
+  }
   var body: some View {
     VStack(spacing: 0) {
       if heightClass != .compact || !focused {
@@ -489,10 +498,14 @@ struct RecordingDraftReview: View {
         Divider()
       }
       HStack {
-        Text(language.text(provisional ? .iosRecPreview : .iosRecText))
+        Text(language.text(provisional ? .iosRecPartial : .iosRecText))
           .font(.subheadline.weight(.semibold)).foregroundStyle(liveReadingAnnotation)
           .accessibilityAddTraits(.isHeader)
+          .contentTransition(.opacity)
         Spacer()
+        if provisional && !focused && !typeSize.isAccessibilitySize {
+          keepPreview.padding(.trailing, 8).transition(.opacity)
+        }
         // Change UIKit focus in the action. Resigning from updateUIView while
         // the keyboard inset is being removed can re-enter SwiftUI layout.
         Button {
@@ -508,6 +521,10 @@ struct RecordingDraftReview: View {
           }
         }.accessibilityIdentifier(focused ? "recording-draft-hide-keyboard" : "recording-draft-edit-transcript")
       }.padding(.top, focused ? 0 : 8)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: provisional)
+      if provisional && !focused && typeSize.isAccessibilitySize {
+        keepPreview.frame(maxWidth: .infinity, alignment: .leading)
+      }
       MarkdownEditor(text: $words, focused: $focused, control: control, tagTint: liveVoiceTint,
         accessibilityName: language.text(.iosRecText), accessibilityID: "recording-draft-text")
         .padding(.horizontal, -4)
@@ -559,9 +576,9 @@ struct RecordingDraftReview: View {
       }
     }
     .disabled(busy)
-    .interactiveDismissDisabled(busy || writeFailed || words != retained)
-    .task(id: words) {
-      guard words != retained else { return }
+    .interactiveDismissDisabled(busy || writeFailed || dirty)
+    .task(id: Data(words.utf8)) {
+      guard dirty else { return }
       do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
       if !Task.isCancelled && !busy && control.view?.markedTextRange == nil { _ = persist() }
     }
@@ -573,15 +590,15 @@ struct RecordingDraftReview: View {
     }
   }
 
-  private func flush() -> Bool {
-    control.view?.unmarkText()
-    control.view?.resignFirstResponder()
+  private func flush(acceptPreview: Bool = false) -> Bool {
+    guard let current = control.finishInput(fallback: words) else { writeFailed = true; return false }
+    words = current
     focused = false
-    return persist()
+    return persist(acceptPreview: acceptPreview)
   }
 
-  private func persist() -> Bool {
-    guard words != retained else { writeFailed = false; return true }
+  private func persist(acceptPreview: Bool = false) -> Bool {
+    guard dirty || (acceptPreview && provisional) else { writeFailed = false; return true }
     do {
       try keep(words)
       retained = words; provisional = false; writeFailed = false

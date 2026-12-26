@@ -12,6 +12,12 @@ import Foundation
       "Explicit device-only choice survives the next recording")
     check(RecordingCaptionSource.initial(authorized: true, cloudPreference: false, devicePreference: false) == .off,
       "An opt-out stays off")
+    check(RecordingCaptionSource.device.deviceOnly(explicitDevicePreference: true),
+      "A-06 an explicit on-device take excludes file transcription even when the server returns")
+    check(!RecordingCaptionSource.device.deviceOnly(explicitDevicePreference: nil),
+      "V-05 a local fallback on a shortcut is not a new transcription preference")
+    check(!RecordingCaptionSource.off.deviceOnly(explicitDevicePreference: false),
+      "V-01 disabling the live preview alone does not change file transcription")
     var captions = RecordingCaptionText()
     let first = captions.begin()
     captions.receive("明天", from: first)

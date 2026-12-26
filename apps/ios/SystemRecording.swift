@@ -64,6 +64,7 @@ struct SystemRecordingResult: Identifiable {
   private(set) var cloudInterrupted = false
   private var captions = RecordingCaptionText()
   private var continuousStream = false
+  private var deviceOnlyTake = false
   var preview: String { LiveCaptionWindow.continued(prefix: captions.words, stream: devicePreview.text) }
   var deviceUnavailable: Bool { devicePreview.unavailable }
   @ObservationIgnored private weak var captionStore: WorkspaceStore?
@@ -154,6 +155,8 @@ struct SystemRecordingResult: Identifiable {
             cloudPreference: defaults.object(forKey: "tormie.voice.live-captions.doubao") as? Bool,
             devicePreference: defaults.object(forKey: "tormie.voice.device-preview") as? Bool)
       continuousStream = captionSource == .doubao
+      deviceOnlyTake = captionSource.deviceOnly(
+        explicitDevicePreference: defaults.object(forKey: "tormie.voice.device-preview") as? Bool)
       beginCaptions()
       observeAudio(id: draft.id)
       startedAt = .now
@@ -186,8 +189,10 @@ struct SystemRecordingResult: Identifiable {
     captionSource = source
     cloudInterrupted = false
     let defaults = UserDefaults.standard
-    if canStream { defaults.set(source == .doubao, forKey: "tormie.voice.live-captions.doubao") }
-    if source != .doubao { defaults.set(source == .device, forKey: "tormie.voice.device-preview") }
+    if source == .device { deviceOnlyTake = true }
+    if source == .doubao { deviceOnlyTake = false }
+    if canStream || source == .device { defaults.set(source == .doubao, forKey: "tormie.voice.live-captions.doubao") }
+    defaults.set(source == .device, forKey: "tormie.voice.device-preview")
     if isRecording { beginCaptions() }
   }
 
@@ -315,6 +320,7 @@ struct SystemRecordingResult: Identifiable {
     clock.pause(at: ProcessInfo.processInfo.systemUptime)
     let preview = self.preview
     let usedCloud = captionSource == .doubao
+    let allowsFileTranscription = !deviceOnlyTake
     let stream = continuousStream && canStream && sink?.failed == false ? captionSession : nil
     let ownerStore = captionStore
     if stream != nil {
@@ -334,25 +340,26 @@ struct SystemRecordingResult: Identifiable {
       let original = storage.audioURL(draft)
       let admission = await FinishedVoiceRecording.inspect(original)
       let received = await stream?.finishTranscript()
-      let final = ownerStore?.canUseLiveCaptions == true ? received : nil
+      let final = ownerStore?.canUseLiveCaptions == true &&
+        received?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? received : nil
       guard state.id == id, try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.inactive }
       if forReview {
         let duration: TimeInterval
-        let text: String?
+        var ready = draft
         if case let .ready(measured, words) = admission {
           duration = measured
-          text = final ?? (usedCloud ? nil : words)
+          ready.prepareReview(duration: measured, terminal: final, continuous: stream != nil,
+            localText: usedCloud ? nil : words, provisional: preview)
+        } else {
+          duration = clock.accumulated
+          ready.prepareReview(duration: duration, terminal: nil, continuous: false,
+            localText: nil, provisional: preview)
         }
-        else { duration = clock.accumulated; text = nil }
-        let voice = SystemVoiceCapture(duration: duration, onDeviceText: text, transcribe: false, streamFinal: final != nil)
-        var ready = draft
-        ready.phase = "ready"; ready.voice = voice
-        ready.preview = text == nil && !preview.isEmpty ? preview : nil
         try storage.ready(ready)
         if state.completeFinish(id: id, account: expected.account) {
           result = SystemRecordingResult(draft: ready, duration: duration, destination: destination,
-            transcript: text, isSaved: false,
-            allowsTranscriptionOnSave: delivery != nil)
+            transcript: ready.voice?.onDeviceText, isSaved: false,
+            allowsTranscriptionOnSave: delivery != nil && allowsFileTranscription)
           reviewDelivery = delivery; reviewContext = expected
           activeDraft = nil; context = nil; delivery = nil; error = nil; notice = nil
           endActivity(phase: "draft"); reloadDrafts()
@@ -372,11 +379,11 @@ struct SystemRecordingResult: Identifiable {
       let text = final ?? localText
       let transcript = text.map { ChatTranscript(text: $0, provider: final == nil ? FinishedVoiceRecording.transcriptProvider : "doubao") }
       if let delivery {
-        guard await delivery.save(draft, original, duration, transcript, true),
+        guard await delivery.save(draft, original, duration, transcript, allowsFileTranscription && transcript == nil),
           try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.failed }
         try storage.markStaged(draft)
       } else {
-        let transcribe = WorkspaceStore.storedVoiceTranscriptionPreference
+        let transcribe = allowsFileTranscription && WorkspaceStore.storedVoiceTranscriptionPreference
         let voice = SystemVoiceCapture(duration: duration, onDeviceText: text, transcribe: transcribe && text == nil, streamFinal: final != nil)
         try storage.ready(draft, voice: voice)
         try await stage(draft, context: expected, voice: voice)
@@ -425,7 +432,7 @@ struct SystemRecordingResult: Identifiable {
       if let reviewDelivery {
         let transcript = review.transcript.map { ChatTranscript(text: $0, provider: review.draft.voice?.provider ?? FinishedVoiceRecording.transcriptProvider) }
         guard await reviewDelivery.save(review.draft, storage.audioURL(review.draft), review.duration, transcript,
-          review.allowsTranscriptionOnSave && review.draft.voice?.reviewed != true && transcribe && transcript == nil) else {
+          review.draft.shouldTranscribeOnSave(fresh: review.allowsTranscriptionOnSave, requested: transcribe) && transcript == nil) else {
           throw SystemRecordingError.failed
         }
         try? storage.markStaged(review.draft)

@@ -87,6 +87,23 @@ struct SystemRecordingDraft: Codable, Identifiable, Sendable {
   // The provisional stream belongs to this local draft, never to the upload.
   var preview: String? = nil
 
+  mutating func prepareReview(duration: Double, terminal: String?, continuous: Bool,
+    localText: String?, provisional: String) {
+    // A reconnected stream may return a perfectly valid final for its last
+    // segment. Only a stream spanning the whole take can finalize the note.
+    let final = continuous && terminal?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+      ? terminal : nil
+    let text = final ?? localText
+    phase = "ready"
+    voice = SystemVoiceCapture(duration: duration, onDeviceText: text, transcribe: false, streamFinal: final != nil)
+    preview = text == nil && !provisional.isEmpty ? provisional : nil
+  }
+
+  func shouldTranscribeOnSave(fresh: Bool, requested: Bool) -> Bool {
+    guard fresh, requested, let voice else { return false }
+    return voice.reviewed != true && voice.streamFinal != true && voice.onDeviceText == nil
+  }
+
   mutating func review(_ words: String, duration: Double) {
     let text = words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : words
     voice = SystemVoiceCapture(duration: duration, onDeviceText: text, transcribe: false, reviewed: true)

@@ -43,7 +43,10 @@ import XCTest
     let back = bar.buttons["source-return-to-chat"]
     (back.exists ? back : bar.buttons["Done"]).tap()
   }
-  override func setUpWithError() throws { continueAfterFailure = false }
+  override func setUpWithError() throws {
+    continueAfterFailure = false
+    print("Audit harness phase: \(phase)")
+  }
   func openSettingsHome() {
     app.buttons["workspace-menu"].tap(); app.buttons["workspace-menu-settings"].tap()
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
@@ -425,7 +428,6 @@ import XCTest
   }
 
   func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, recordingDraft: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false, waitForInitialRecordsLayout: Bool = false, editPhoto: Bool = false) {
-    print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_EDIT_PHOTO"] = editPhoto ? "1" : "0"
@@ -4741,6 +4743,43 @@ import XCTest
     request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
     let (_, response) = try await URLSession.shared.data(for: request)
     XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404)
+  }
+
+  func test56RecordingPreviewRequiresAnExplicitChoice() throws {
+    for accept in [false, true] {
+      launch(reduced: accept, requireFirstFixture: false, resetCaptureShortcuts: true,
+        systemJournal: true, recordingDraft: true)
+      let voice = app.buttons["capture-direct-voice"]
+      XCTAssertTrue(voice.waitForExistence(timeout: 8))
+      voice.tap()
+      let editor = app.textViews["recording-draft-text"]
+      XCTAssertTrue(editor.waitForExistence(timeout: 8))
+      let keep = app.buttons["recording-draft-keep-preview"]
+      XCTAssertTrue(keep.waitForExistence(timeout: 5))
+      let text = try XCTUnwrap(editor.value as? String)
+      XCTAssertTrue(text.contains("明天上午去看展"))
+      let event = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "recording-draft-fixture" })
+      let original = URL(fileURLWithPath: try XCTUnwrap(event["url"] as? String))
+      let bytes = try Data(contentsOf: original)
+      let manifest = original.deletingPathExtension().appendingPathExtension("json")
+      if accept {
+        keep.tap()
+        XCTAssertTrue(keep.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, text)
+        XCTAssertEqual(app.keyboards.count, 0)
+        snapshot("recording-review-accepted")
+      }
+      app.buttons["system-recording-save"].tap()
+      XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+      let draft = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+      XCTAssertEqual(draft["phase"] as? String, "staged")
+      let voiceData = draft["voice"] as? [String: Any]
+      XCTAssertEqual(voiceData?["onDeviceText"] as? String, accept ? text : nil)
+      XCTAssertEqual(voiceData?["reviewed"] as? Bool == true, accept)
+      XCTAssertNotEqual(voiceData?["transcribe"] as? Bool, true)
+      XCTAssertEqual(try Data(contentsOf: original), bytes)
+      app.terminate()
+    }
   }
 
   func test55RecordingReviewFinishesWhileEditing() throws {

@@ -86,6 +86,31 @@ import Foundation
     let cleared = try store.recover(account: a)
     precondition(cleared.first?.voice?.reviewed == true && cleared.first?.voice?.onDeviceText == nil)
     precondition(cleared.first?.preview == nil)
+    precondition(!cleared[0].shouldTranscribeOnSave(fresh: true, requested: true))
+    precondition(!edited[0].shouldTranscribeOnSave(fresh: true, requested: true))
+
+    var interrupted = draft
+    interrupted.prepareReview(duration: 445, terminal: "Synthetic C", continuous: false,
+      localText: nil, provisional: "Synthetic A C")
+    precondition(interrupted.voice?.onDeviceText == nil && interrupted.preview == "Synthetic A C")
+    precondition(interrupted.shouldTranscribeOnSave(fresh: true, requested: true))
+    precondition(!interrupted.shouldTranscribeOnSave(fresh: true, requested: false))
+    precondition(!interrupted.shouldTranscribeOnSave(fresh: false, requested: true))
+    try store.ready(interrupted)
+    let restoredGap = try store.recover(account: a)[0]
+    precondition(restoredGap.preview == "Synthetic A C" && restoredGap.voice?.onDeviceText == nil)
+    precondition(!restoredGap.shouldTranscribeOnSave(fresh: false, requested: true))
+    var complete = draft
+    complete.prepareReview(duration: 445, terminal: "Synthetic A B C", continuous: true,
+      localText: nil, provisional: "Synthetic A C")
+    precondition(complete.voice?.provider == "doubao" && complete.preview == nil)
+    precondition(complete.voice?.onDeviceText == "Synthetic A B C")
+    precondition(!complete.shouldTranscribeOnSave(fresh: true, requested: true))
+    var short = draft
+    short.prepareReview(duration: 2, terminal: nil, continuous: false, localText: "Buy tickets", provisional: "")
+    precondition(short.voice?.provider == "apple-on-device" && short.voice?.onDeviceText == "Buy tickets")
+    precondition(!short.shouldTranscribeOnSave(fresh: true, requested: true))
+    print("V-03 V-04 V-07 A-01 A-03 A-04 V-11 K-01 review transcript boundaries passed.")
     let retainedBytes = try Data(contentsOf: url)
     precondition(retainedBytes == Data([1,2,3,4]))
     try store.markStaged(draft)
