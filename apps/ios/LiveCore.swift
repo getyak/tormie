@@ -326,6 +326,9 @@ struct QueuedCaptureRevision: Codable, Equatable, Sendable {
   // Only the first revision after each explicit comparison holds the basis.
   // Independent captions, transcript corrections, tags and media start here.
   var comparisonSource: ServiceRecord? = nil
+  // Explicitly dropping an unconfirmed addition can leave no write at
+  // all. Re-read this exact basis before clearing the conflict locally.
+  var acceptsComparisonOnly: Bool? = nil
   // IDs from the saved local note. Delivery uses that note's upload receipts.
   var removedImageIDs: [String]? = nil
   // An explicit comparison pins the subset still present on that version.

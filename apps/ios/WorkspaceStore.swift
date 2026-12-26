@@ -3840,6 +3840,19 @@ private struct SavedVoiceTextKey: Hashable {
             latest.editableTranscript == nil || revision.transcriptSourceIDs != latest.transcriptSourceIDs {
             throw AttachmentDeliveryError.differentTranscript
           }
+          if revision.acceptsComparisonOnly == true {
+            guard revision.comparisonSource != nil, revision.transcriptText == nil,
+              revision.removedImageIDs == nil, revision.appendedMedia == nil,
+              revision.text.utf8.elementsEqual(latest.text.utf8) else { throw WorkspaceError.invalidResponse }
+            let current = try await client.record(latest.id).record
+            guard current.id == latest.id, current.version == latest.version, current.updatedAt == latest.updatedAt,
+              current.text.utf8.elementsEqual(latest.text.utf8), current.assets?.map(\.id) == latest.assets?.map(\.id) else {
+              throw ServiceRequestError(status: 409, message: "Compare the latest version.", code: "version_conflict")
+            }
+            latest = current
+            applied += 1
+            continue
+          }
           let result = try await client.replayCaptureRevision(revision, of: latest, removingImages: removed).record
           let expected = revision.comparedVersion ?? latest.version
           guard result.id == latest.id, result.version == expected + 1 else { throw WorkspaceError.invalidResponse }
@@ -3915,6 +3928,11 @@ private struct SavedVoiceTextKey: Hashable {
     var caption = compared.text
     let preceding = revisions.startIndex > 0 ? capture.textRevisions?[revisions.startIndex - 1].text : nil
     var previousLocalText = capture.comparisonBaseText ?? preceding ?? capture.acknowledgedOriginal?.text ?? capture.text
+    // Remove only local previews explicitly deselected in the editor.
+    // A matching digest or upload receipt may also belong to a peer photo.
+    let pendingPhotos = revisions.flatMap { $0.appendedMedia ?? [] }.filter { $0.kind == "image" }
+    let dropped = Set(removingImages).intersection(pendingPhotos.map { $0.previewAsset.id })
+    let remoteRemovals = removingImages.filter { !dropped.contains($0) }
     var localIDs = Set<String>()
     var usedReviewedCaption = false
     func append(_ revision: QueuedCaptureRevision, mediaOnly: Bool = false) throws {
@@ -3971,8 +3989,16 @@ private struct SavedVoiceTextKey: Hashable {
         removedImageIDs: revision.removedImageIDs, comparedRemovedImageIDs: local.isEmpty ? removed : nil,
         comparedRemainingAssets: remaining, appendedMedia: revision.appendedMedia))
     }
-    for revision in revisions {
+    for var revision in revisions {
       defer { previousLocalText = revision.text }
+      if revision.acceptsComparisonOnly == true { continue }
+      let mediaOnly = (revision.appendedMedia != nil || revision.removedImageIDs != nil)
+        && revision.text.utf8.elementsEqual(previousLocalText.utf8)
+      if let media = revision.appendedMedia, !dropped.isEmpty {
+        let kept = media.filter { !dropped.contains($0.previewAsset.id) }
+        revision.appendedMedia = kept.isEmpty ? nil : kept
+        if kept.isEmpty && mediaOnly && revision.removedImageIDs == nil && revision.transcriptText == nil { continue }
+      }
       if revision.id == capture.rejectedTagsRevision {
         // A confirmed rejection created no version. Replace its invalid
         // words only after explicit review, preserving its attachment work.
@@ -3986,14 +4012,16 @@ private struct SavedVoiceTextKey: Hashable {
         }
         continue
       }
-      let mediaOnly = (revision.appendedMedia != nil || revision.removedImageIDs != nil)
-        && revision.text.utf8.elementsEqual(previousLocalText.utf8)
       try append(revision, mediaOnly: mediaOnly)
     }
     let editedBody = !capture.localRecord.text.utf8.elementsEqual(text.utf8)
-    if (!usedReviewedCaption && editedBody) || !removingImages.isEmpty || !addingMedia.isEmpty {
-      try append(QueuedCaptureRevision(id: UUID(), text: text, removedImageIDs: removingImages.isEmpty ? nil : removingImages,
+    if (!usedReviewedCaption && editedBody) || !remoteRemovals.isEmpty || !addingMedia.isEmpty {
+      try append(QueuedCaptureRevision(id: UUID(), text: text, removedImageIDs: remoteRemovals.isEmpty ? nil : remoteRemovals,
         appendedMedia: addingMedia.isEmpty ? nil : addingMedia), mediaOnly: !editedBody)
+    }
+    if rebased.isEmpty, !dropped.isEmpty || revisions.first?.acceptsComparisonOnly == true {
+      return [QueuedCaptureRevision(id: UUID(), text: compared.text, comparedVersion: compared.version,
+        comparisonSource: compared, acceptsComparisonOnly: true, comparedRemainingAssets: remaining)]
     }
     guard !rebased.isEmpty else { throw WorkspaceError.invalidResponse }
     rebased[0].comparisonSource = compared
@@ -5313,6 +5341,12 @@ private struct SavedVoiceTextKey: Hashable {
     do {
       try await persistEditorAcceptance(record.id, field: transcriptText == nil ? .body : .transcript, requestID: requestID)
       guard generation == stamp, state?.identity == owner else { return false }
+      if compared != nil, !original.revisionMedia.isEmpty {
+        let retainedIDs = Set(revisions.flatMap { $0.appendedMedia ?? [] }.map(\.id))
+        let dropped = original.revisionMedia.filter { !retainedIDs.contains($0.id) }
+        await releaseUnreferencedCopies(dropped, owner: owner)
+        guard generation == stamp, state?.identity == owner else { return false }
+      }
       notice = "Changes saved on this device. Waiting to sync."
       return true
     } catch {
