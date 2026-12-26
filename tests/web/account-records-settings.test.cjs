@@ -371,6 +371,30 @@ for(const action of ['focus','close','switch']) test('T-11 a deleted original st
  assert.deepEqual(await page.evaluate(()=>[reads,polls,changed]),action==='focus'?[2,1,1]:[1,1,0]);
 });
 
+for (const status of [404,403]) test('T-11 the cached inspector recovers a deletion but never reopens a permission denial '+status, async t => {
+ const { page } = await fixture(t);
+ await page.evaluate(async code => {
+  const original = {...versions.at(-1),voice_processing:{id:'frozen',status:'processing'}};
+  window.refetches = 0;
+  const read = async () => {
+   if (++refetches === 1) throw Object.assign(new Error('Synthetic unavailable'),{status:code,code:code === 404?'not_found':'forbidden'});
+   return {record:versions.at(-1),versions};
+  };
+  records.dispose();
+  records=(await import('/account-records.mjs')).createAccountRecords({
+   root:document.querySelector('#records'),request:read,getIdentity:()=>identity,drafts,capabilities:{voice_jobs:true},
+   readLocalOriginal:async()=>({cached:true,record:original,versions:[]}),
+  });
+  await records.open({record:{id}});
+ },status);
+ await page.getByText('This original is no longer available in your account.').waitFor();
+ assert.equal(await page.locator('[data-transcribe]').count(),0);
+ assert.equal(await page.getByRole('button',{name:'Refresh'}).count(),status===404?1:0);
+ await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+ if (status===404) await page.locator('[data-record-text]').waitFor();
+ assert.equal(await page.evaluate(()=>refetches),status===404?2:1);
+});
+
 test('an audio polling jump by more than a page leaves intervening versions reachable', async t => {
  const { page } = await fixture(t);
  await page.clock.install();

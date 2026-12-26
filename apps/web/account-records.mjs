@@ -207,6 +207,10 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     try { fresh = await readRecordState(id, token); }
     catch (error) {
       if (result?.cached && valid(token) && [401,403,404].includes(error.status)) {
+        if (error.status === 404 && error.code === 'not_found' && result.record?.id === id) {
+          showMissingOriginal(result.record);
+          return;
+        }
         result = selected = null;
         message = say('record.originalGone');
         render();
