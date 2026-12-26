@@ -275,6 +275,7 @@ struct ChatAudioPlayer: View {
   var durationHint: Double? = nil
   var style: Style = .standard
   var showLocalWaveform = false
+  var onLocalDuration: ((Double) -> Void)? = nil
   @Environment(\.interfaceLanguage) private var language
   private var compact: Bool { style != .standard }
   private var note: Bool { style == .note }
@@ -298,7 +299,10 @@ struct ChatAudioPlayer: View {
   private var key: String { (owner?.storageKey ?? "local") + "|" + (asset?.id ?? localURL?.path ?? "") }
   var body: some View {
     content
-      .task(id: key) { await playback.prepare(localURL: localURL, durationHint: durationHint) }
+      .task(id: key) {
+        await playback.prepare(localURL: localURL, durationHint: durationHint)
+        if !Task.isCancelled, localURL != nil, playback.duration > 0 { onLocalDuration?(playback.duration) }
+      }
       .task(id: key + String(waveformsEnabled) + String(phase == .active)) {
         if phase == .active { await loadWaveform() }
       }
@@ -318,66 +322,87 @@ struct ChatAudioPlayer: View {
       .onChange(of: phase) { _, next in if next != .active { interrupt() } }
       .onDisappear { showDetail(nil); playback.release() }
   }
+  private var playControl: some View {
+    Button { [seekGeneration] in
+      guard phase == .active, seekGeneration == self.seekGeneration else { return }
+      playback.toggle(localURL: localURL, client: client, asset: asset, owner: owner, streaming: waveformsEnabled)
+    } label: {
+      Group {
+        if playback.loading { Image(systemName: "xmark") }
+        else { Image(systemName: playback.intendsPlayback ? "pause.fill" : "play.fill") }
+      }.font(note ? .footnote.weight(.medium) : .body.weight(playback.loading ? .medium : .semibold))
+        .frame(width: 44, height: 44).contentShape(Rectangle()).foregroundStyle(liveVoiceTint)
+        .background(liveVoiceTint.opacity(compact ? 0 : 0.09), in: Circle())
+    }.buttonStyle(.plain).disabled(localURL == nil && asset == nil)
+      .accessibilityLabel(playback.loading ? language.text(.iosAudioCancelLoading)
+        : language.text(playback.intendsPlayback ? .iosAudioPause : .iosAudioPlay)
+          .replacingOccurrences(of: "{title}", with: spokenTitle.lowercased()))
+      .accessibilityValue(note && localURL != nil ? language.text(.iosAudioOnDevice) : "")
+      .accessibilityIdentifier("voice-play")
+      .id(key + "@play-" + String(seekGeneration))
+  }
+  private var timeline: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      if playback.duration > 0 {
+        VoiceWaveformSeek(waveform: detail == nil ? waveform : detailedWaveform,
+          duration: playback.duration, position: playback.position,
+          start: detail?.start ?? 0, end: detail?.end ?? playback.duration,
+          compact: note, advancing: playback.advancing && phase == .active,
+          playbackTime: playbackClock, seekLabel: language.text(.iosWaveformPosition),
+          positionFormat: language.text(.iosWaveformSeconds), onPreview: preview,
+          onCommit: { [seekGeneration] seconds in
+            guard phase == .active, seekGeneration == self.seekGeneration else { return }
+            seekAndPlay(seconds)
+          },
+          onDetail: waveformsEnabled && asset != nil && phase == .active ? showDetail : nil)
+          .id(key + "@" + String(seekGeneration))
+          .frame(minHeight: 44)
+          .task(id: detail) {
+            guard let detail, let client, let asset, let owner,
+              (try? WorkspaceIdentity(baseURL: client.baseURL, userID: owner.userID)) == owner else { return }
+            let result = try? await client.waveform(asset: asset, start: detail.start, end: detail.end)
+            guard !Task.isCancelled, self.detail == detail else { return }
+            detailedWaveform = result
+          }
+        if !compact { HStack {
+          Text(clock(previewing ? seekPosition : playback.position)); Spacer(minLength: 8)
+          Text(clock(max(1, playback.duration.rounded())))
+            .accessibilityIdentifier("voice-duration")
+        }.font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(liveReadingAnnotation) }
+      } else if note {
+        // Reserve the seek lane without suggesting that unknown audio is seekable.
+        Capsule()
+          .fill(Color(uiColor: .secondaryLabel).opacity(0.45))
+          .frame(maxWidth: .infinity).frame(height: 1.5)
+          .allowsHitTesting(false).accessibilityHidden(true)
+      } else {
+        HStack(spacing: 8) {
+          if playback.loading { ProgressView().controlSize(.small) }
+          Text(playback.loading ? language.text(.iosAudioLoading) : spokenTitle).font(note ? .caption : .subheadline).foregroundStyle(.primary)
+        }
+      }
+    }
+  }
   private var content: some View {
     VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: note ? 4 : (compact ? 8 : 12)) {
-        Button { [seekGeneration] in
-          guard phase == .active, seekGeneration == self.seekGeneration else { return }
-          playback.toggle(localURL: localURL, client: client, asset: asset, owner: owner, streaming: waveformsEnabled)
-        } label: {
-          Group {
-            if playback.loading { Image(systemName: "xmark") }
-            else { Image(systemName: playback.intendsPlayback ? "pause.fill" : "play.fill") }
-          }.font(note ? .footnote.weight(.medium) : .body.weight(playback.loading ? .medium : .semibold))
-            .frame(width: 44, height: 44).contentShape(Rectangle()).foregroundStyle(liveVoiceTint)
-            .background(liveVoiceTint.opacity(compact ? 0 : 0.09), in: Circle())
-        }.buttonStyle(.plain).disabled(localURL == nil && asset == nil)
-          .accessibilityLabel(playback.loading ? language.text(.iosAudioCancelLoading)
-            : language.text(playback.intendsPlayback ? .iosAudioPause : .iosAudioPlay)
-              .replacingOccurrences(of: "{title}", with: spokenTitle.lowercased()))
-          .accessibilityValue(note && localURL != nil ? language.text(.iosAudioOnDevice) : "")
-          .accessibilityIdentifier("voice-play")
-          .id(key + "@play-" + String(seekGeneration))
-        VStack(alignment: .leading, spacing: 2) {
-          if playback.duration > 0 {
-            VoiceWaveformSeek(waveform: detail == nil ? waveform : detailedWaveform,
-              duration: playback.duration, position: playback.position,
-              start: detail?.start ?? 0, end: detail?.end ?? playback.duration,
-              compact: note, advancing: playback.advancing && phase == .active,
-              playbackTime: playbackClock, seekLabel: language.text(.iosWaveformPosition), onPreview: preview,
-              onCommit: { [seekGeneration] seconds in
-                guard phase == .active, seekGeneration == self.seekGeneration else { return }
-                seekAndPlay(seconds)
-              },
-              onDetail: waveformsEnabled && asset != nil && phase == .active ? showDetail : nil)
-              .id(key + "@" + String(seekGeneration))
-              .frame(minHeight: 44)
-              .task(id: detail) {
-                guard let detail, let client, let asset, let owner,
-                  (try? WorkspaceIdentity(baseURL: client.baseURL, userID: owner.userID)) == owner else { return }
-                let result = try? await client.waveform(asset: asset, start: detail.start, end: detail.end)
-                guard !Task.isCancelled, self.detail == detail else { return }
-                detailedWaveform = result
-              }
-            if !compact { HStack {
-              Text(clock(previewing ? seekPosition : playback.position)); Spacer(minLength: 8)
-              Text(clock(max(1, playback.duration.rounded())))
-                .accessibilityIdentifier("voice-duration")
-            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
-          } else if note {
-            // Reserve the seek lane without suggesting that unknown audio is seekable.
-            Capsule()
-              .fill(Color(uiColor: .secondaryLabel).opacity(0.45))
-              .frame(maxWidth: .infinity).frame(height: 1.5)
-              .allowsHitTesting(false).accessibilityHidden(true)
-          } else {
-            HStack(spacing: 8) {
-              if playback.loading { ProgressView().controlSize(.small) }
-              Text(playback.loading ? language.text(.iosAudioLoading) : spokenTitle).font(note ? .caption : .subheadline).foregroundStyle(.primary)
+      Group {
+        if typeSize.isAccessibilitySize {
+          // Reserve the full row for seeking before the clocks can collide.
+          VStack(spacing: 4) {
+            HStack {
+              playControl
+              Spacer(minLength: 8)
+              if note || playback.duration > 0 { speedControl }
             }
+            timeline
+          }
+        } else {
+          HStack(spacing: note ? 4 : (compact ? 8 : 12)) {
+            playControl
+            timeline
+            if note || playback.duration > 0 { speedControl }
           }
         }
-        if note || playback.duration > 0 { speedControl }
       }
       .frame(maxWidth: note ? .infinity : nil, alignment: .leading)
       .background {

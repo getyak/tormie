@@ -158,12 +158,14 @@ struct VoiceWaveformSeek: UIViewRepresentable {
   var advancing = false
   var playbackTime: (() -> Double?)? = nil
   var seekLabel: String = ""
+  var positionFormat: String
   var onPreview: (Double?) -> Void
   var onCommit: (Double) -> Void
   var onDetail: ((VoiceDetailWindow?) -> Void)?
   func makeUIView(context: Context) -> VoiceWaveformControl { VoiceWaveformControl() }
   func updateUIView(_ view: VoiceWaveformControl, context: Context) {
     view.seekLabel = seekLabel
+    view.positionFormat = positionFormat
     view.onDetail = onDetail
     view.configure(waveform: waveform, duration: duration, position: position, start: start, end: end,
       compact: compact, advancing: advancing, playbackTime: playbackTime)
@@ -206,6 +208,7 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
   var onPreview: ((Double?) -> Void)?
   var onCommit: ((Double) -> Void)?
   var onDetail: ((VoiceDetailWindow?) -> Void)?
+  var positionFormat = ""
   var seekLabel = "" { didSet { accessibilityLabel = seekLabel.isEmpty ? "Playback position" : seekLabel } }
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -226,7 +229,7 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     // failure dependencies on a disabled detail gesture or the list pan.
     tap.delegate = self; addGestureRecognizer(tap)
     addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
-    registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: VoiceWaveformControl, _: UITraitCollection) in view.rebuild() }
+    registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: VoiceWaveformControl, _: UITraitCollection) in view.rebuild() }
   }
   required init?(coder: NSCoder) { nil }
   func configure(waveform: VoiceWaveform?, duration: Double, position: Double, start: Double, end: Double,
@@ -299,7 +302,9 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     }
     CATransaction.begin(); CATransaction.setDisableActions(true)
     unplayed.path = path.cgPath; played.path = path.cgPath
-    unplayed.fillColor = UIColor.secondaryLabel.resolvedColor(with: traitCollection).withAlphaComponent(0.45).cgColor
+    let highContrast = traitCollection.accessibilityContrast == .high
+    unplayed.fillColor = UIColor.secondaryLabel.resolvedColor(with: traitCollection)
+      .withAlphaComponent(highContrast ? 0.9 : 0.6).cgColor
     played.fillColor = UIColor(liveVoiceTint).resolvedColor(with: traitCollection).cgColor
     playedMask.backgroundColor = UIColor.black.cgColor
     playhead.backgroundColor = compact ? played.fillColor : UIColor.label.resolvedColor(with: traitCollection).cgColor
@@ -323,7 +328,10 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     if updatesAccessibility {
       // Match the visible total for AAC durations just below a whole second.
       let total = duration > 0 ? max(1, Int(duration.rounded())) : 0
-      accessibilityValue = "\(value >= duration ? total : Int(value)) of \(total) seconds"
+      let current = value >= duration ? total : Int(value)
+      let spoken = positionFormat.replacingOccurrences(of: "{current}", with: String(current))
+        .replacingOccurrences(of: "{total}", with: String(total))
+      if accessibilityValue != spoken { accessibilityValue = spoken }
     }
   }
   private func seconds(at point: CGPoint) -> Double {

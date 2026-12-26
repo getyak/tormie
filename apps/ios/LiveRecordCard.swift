@@ -271,6 +271,7 @@ struct NoteRecordingPlayer: View {
   let owner: WorkspaceIdentity?
   let client: ServiceClient?
   @Binding var readAttempt: UInt
+  var onLocalDuration: ((Double) -> Void)? = nil
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var preview: NoteAudioPreview?
@@ -303,7 +304,8 @@ struct NoteRecordingPlayer: View {
       } else {
         VStack(alignment: .leading, spacing: 4) {
           ChatAudioPlayer(localURL: file, client: client, asset: canStream ? asset : nil,
-            owner: owner, durationHint: duration, style: pending == nil ? .note : .standard, showLocalWaveform: usePreview)
+            owner: owner, durationHint: duration, style: pending == nil ? .note : .standard, showLocalWaveform: usePreview,
+            onLocalDuration: onLocalDuration)
           if pending == nil, store?.networkPathOffline == true, usePreview || canStream {
             Label(language.text(usePreview ? .iosAudioOnDevice : .iosAudioNeedsConnection),
               systemImage: usePreview ? "checkmark.circle" : "icloud.slash")
@@ -377,6 +379,7 @@ struct LiveRecordRow: View {
     pendingRecording?.canWriteAudioCaption == true && pendingRecording?.conflictedTextRevision == nil && item.record.text.isEmpty
   }
   @State private var audioReadAttempt: UInt = 0
+  @State private var localDuration: (id: UUID, seconds: Double)?
   @Environment(\.scenePhase) private var scenePhase
   var onRecordAnchor: ((SwipePriorityView) -> Void)? = nil
   @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.noteLineSpacing
@@ -483,6 +486,7 @@ struct LiveRecordRow: View {
       }
       if let pendingRecording, let audioStore {
         PendingMediaStatus(store: audioStore, capture: pendingRecording, audioReadAttempt: audioReadAttempt,
+          measuredDuration: localDuration?.id == pendingRecording.id ? localDuration?.seconds : nil,
           addCaption: canAddCaption ? localActions?.edit : nil)
       } else if let localActions, replyState == nil {
         if let review = localActions.review {
@@ -575,7 +579,10 @@ struct LiveRecordRow: View {
       }
       if let audioAsset {
         NoteRecordingPlayer(store: audioStore, recordID: record.id, pending: pendingRecording, asset: audioAsset,
-          duration: record.meta?.audioDurationSeconds, owner: identity, client: client, readAttempt: $audioReadAttempt)
+          duration: record.meta?.audioDurationSeconds, owner: identity, client: client, readAttempt: $audioReadAttempt,
+          onLocalDuration: { seconds in
+            if let pendingRecording { localDuration = (pendingRecording.id, seconds) }
+          })
           .id(audioStore?.writingSessionID)
         if localActions == nil {
           let status = VoiceCardStatus(record, state: transcriptionState)

@@ -2025,7 +2025,13 @@ private extension WorkspaceStore {
     if capture.blockedBySize { return language.text(.iosOutboxSizeLimit) }
     if capture.waitingForLocalRecording { return language.text(.iosOutboxWaitingForFile) }
     return switch captureWaitReason(capture) {
-    case .connection: language.text(.iosOutboxConnection)
+    case .connection:
+      if capture.syncBlocked != true, let media = capture.localMedia, media.kind == "audio", media.owner == identity {
+        language.text(media.transcribeOnSend == true && media.transcript == nil
+          ? .iosOutboxSpeechConnection : .iosOutboxVoiceConnection)
+      } else {
+        language.text(.iosOutboxConnection)
+      }
     case .dataRestricted: language.text(.iosOutboxDataRestricted)
     case .unverifiedConnection: language.text(.iosOutboxSecure)
     case .service: language.text(.iosOutboxService)
@@ -2232,6 +2238,7 @@ struct PendingMediaStatus: View {
   let store: WorkspaceStore
   let capture: QueuedCapture
   var audioReadAttempt: UInt = 0
+  var measuredDuration: Double? = nil
   var addCaption: (() -> Void)? = nil
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2239,6 +2246,25 @@ struct PendingMediaStatus: View {
   @State private var expanded = false
   @State private var original: URL?
   @State private var unavailable = false
+  @Environment(\.timeZone) private var timeZone
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  // Rotor users can reach Retry directly. Give it the same recording context
+  // as the disclosure without speaking the private caption or a file name.
+  private var recordingContext: String {
+    guard let media = capture.localMedia, media.kind == "audio", media.owner == store.identity else { return "" }
+    let locale = Locale(identifier: language.rawValue)
+    var parts: [String] = []
+    if let date = RecordTimestamp.date(capture.createdAt) {
+      let format = Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, timeZone: timeZone)
+      parts.append(date.formatted(format))
+    }
+    if let duration = measuredDuration ?? media.durationSeconds, duration.isFinite, duration > 0, duration <= 86_400 {
+      parts.append(Duration.seconds(max(1, duration.rounded())).formatted(
+        .units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(locale)))
+    }
+    return parts.joined(separator: ", ")
+  }
 
   private var symbol: String {
     if capture.isHeldVoiceDraft { return "pause.circle" }
@@ -2255,6 +2281,8 @@ struct PendingMediaStatus: View {
 
   var body: some View {
     let status = store.pendingStatus(capture, language)
+    let context = recordingContext
+    let ink = contrast == .increased ? liveInk : liveReadingAnnotation
     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
       : AnyLayout(HStackLayout(spacing: 8))
     VStack(alignment: .leading, spacing: 2) {
@@ -2266,16 +2294,19 @@ struct PendingMediaStatus: View {
         } label: {
           HStack(spacing: 7) {
             Image(systemName: symbol).frame(minWidth: 16)
+              .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+              .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: symbol)
             Text(status).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
               .rotationEffect(.degrees(expanded ? 90 : 0))
               .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: expanded)
-          }.font(.caption).foregroundStyle(.secondary)
+          }.font(.caption).foregroundStyle(ink)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(status + ", " + language.text(.iosSyncDetails))
-        .accessibilityValue(language.text(expanded ? .iosExpanded : .iosCollapsed))
+        .accessibilityValue([language.text(expanded ? .iosExpanded : .iosCollapsed), context]
+          .filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityIdentifier("capture-delivery-status")
         if capture.isHeldVoiceDraft {
           VoiceDraftAction(store: store, capture: capture)
@@ -2287,7 +2318,8 @@ struct PendingMediaStatus: View {
             Text(language.text(.iosCardRetry)).font(.footnote.weight(.medium))
               .fixedSize().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
           }.buttonStyle(.plain).foregroundStyle(liveGreen)
-            .accessibilityLabel(language.text(.iosCardRetrySync))
+            .accessibilityLabel(language.text(capture.kind == "audio" ? .iosOutboxRetryVoice : .iosCardRetrySync))
+            .accessibilityValue(context)
             .accessibilityIdentifier("pending-capture-retry")
         } else if let addCaption {
           Button(action: addCaption) {
@@ -2345,8 +2377,8 @@ struct PendingMediaStatus: View {
           Text(language.text(.iosOutboxUnavailable))
         }
       }
-    }.font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-      .padding(.bottom, 8)
+    }.font(.footnote).foregroundStyle(contrast == .increased ? liveInk : liveReadingAnnotation)
+      .fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
       .task(id: PendingAudioReadKey(session: store.connectionOwnerEpoch, media: capture.localMedia?.id, attempt: audioReadAttempt)) {
         original = nil; unavailable = false
         guard capture.kind == "audio", capture.localMedia != nil else { return }

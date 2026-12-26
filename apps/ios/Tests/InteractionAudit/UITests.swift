@@ -1915,6 +1915,50 @@ import XCTest
     snapshot("offline-speed-interrupted")
   }
 
+  func testPendingVoiceAtMaximumTextKeepsPlaybackAndRetrySeparate() async throws {
+    let (id, before) = try await saveFreshOfflineVoice()
+    app.terminate()
+    launch(reduced: true, dark: true, requireFirstFixture: false, offlineRecorder: true,
+      maximumText: true, reduceTransparency: true)
+    let card = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 12))
+    let status = card.buttons["capture-delivery-status"].firstMatch
+    let retry = card.buttons["pending-capture-retry"].firstMatch
+    let play = card.buttons["voice-play"].firstMatch
+    let timeline = card.descendants(matching: .any)["voice-seek"].firstMatch
+    let speed = card.descendants(matching: .any)["voice-speed"].firstMatch
+    let duration = card.staticTexts["voice-duration"].firstMatch
+    let ready = NSPredicate(format: "exists AND value CONTAINS '7 minutes' AND value CONTAINS '25 seconds'")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: ready, object: status)], timeout: 12)
+    XCTAssertTrue(retry.waitForExistence(timeout: 10))
+    XCTAssertTrue(retry.label.contains("recording"))
+    XCTAssertTrue((retry.value as? String)?.contains("7 minutes") == true)
+    XCTAssertTrue(status.label.contains("Sync details"))
+    XCTAssertEqual(duration.label, "7:25")
+    let controls = [play, speed, timeline, status, retry]
+    for (index, element) in controls.enumerated() {
+      let rect = element.frame
+      XCTAssertGreaterThanOrEqual(rect.height, 43.5, element.identifier)
+      XCTAssertGreaterThanOrEqual(rect.width, 43.5, element.identifier)
+      XCTAssertGreaterThanOrEqual(rect.minX, app.frame.minX)
+      XCTAssertLessThanOrEqual(rect.maxX, app.frame.maxX)
+      for next in controls.dropFirst(index + 1) {
+        XCTAssertFalse(rect.insetBy(dx: 0.5, dy: 0.5).intersects(next.frame), element.identifier + " / " + next.identifier)
+      }
+    }
+    XCTAssertGreaterThan(timeline.frame.width, app.frame.width * 0.6)
+    snapshot("voice-accessible-offline")
+    XCTAssertTrue(status.isHittable)
+    status.tap()
+    let intent = card.staticTexts["pending-transcription-intent"].firstMatch
+    XCTAssertTrue(intent.waitForExistence(timeout: 6))
+    if !retry.isHittable { app.swipeUp(velocity: .slow) }
+    XCTAssertTrue(retry.isHittable)
+    snapshot("voice-accessible-disclosed")
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["provider"] as? Int, before, "Reading a status cannot request recognition")
+  }
+
   func testFreshOfflineVoiceAndProgressWithoutLeavingNotes() async throws {
     let (recordID, providerBefore) = try await saveFreshOfflineVoice()
     let pending = app.descendants(matching: .any)["pending-record-" + recordID].firstMatch
