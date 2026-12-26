@@ -92,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 records[(self.headers.get('X-Tormie-User-ID'), '/api/v1/records', record_id)] = ({}, {'record': note})
             return self.reply(200, {'record': note})
-        if route in ('/api/v1/qa-voice-body', '/api/v1/qa-voice-attached', '/api/v1/qa-voice-multiple'):
+        if route in ('/api/v1/qa-voice-body', '/api/v1/qa-voice-attached', '/api/v1/qa-voice-multiple', '/api/v1/qa-voice-same-provider'):
             separate = not route.endswith('body')
             record_id, asset_id = str(uuid.uuid4()), str(uuid.uuid4())
             words = 'Synthetic voice A'
@@ -104,10 +104,11 @@ class Handler(BaseHTTPRequestHandler):
                                'text_layer': 'original_text' if separate else 'derived_transcript',
                                'transcript': {'original_asset_id': asset_id, 'provider': 'doubao',
                                               'derived': True, 'text': words}}}
-            if route.endswith('multiple'):
+            if route.endswith(('multiple', 'same-provider')):
                 second = str(uuid.uuid4())
                 record['assets'].append({'id': second, 'mime_type': 'audio/mp4'})
-                record['meta']['transcript'] = {'original_asset_ids': [asset_id, second], 'provider': 'multiple',
+                provider = 'doubao' if route.endswith('same-provider') else 'multiple'
+                record['meta']['transcript'] = {'original_asset_ids': [asset_id, second], 'provider': provider,
                                                 'derived': True, 'text': words}
             result = {'record': record, 'versions': [record]}
             with lock:

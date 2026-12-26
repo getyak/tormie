@@ -326,9 +326,10 @@ extension WorkspaceDisk {
       let phone = makeStore(name, disk: WorkspaceDisk(cache: cache))
       let client = phone.client!
       var old = CachedWorkspace(identity: owner)
-      for index in 0..<3 {
-        let source: RecordResponse = try await client.request("qa-voice-multiple")
+      for index in 0..<4 {
+        let source: RecordResponse = try await client.request(index == 0 ? "qa-voice-multiple" : "qa-voice-same-provider")
         var a = source.record
+        if index == 3 { _ = try await client.edit(a, text: "Synthetic remote caption") }
         a.meta?.transcript?.originalAssetIDs = nil
         if index == 0 { a.assets = Array((a.assets ?? []).reversed()) }
         // Both the confirmed original and the revisions predate the
@@ -346,10 +347,24 @@ extension WorkspaceDisk {
       let later = try await client.record(old.pending.items[2].recordID).record
       check(received.version == 3 && received.editableTranscript == "Synthetic correction C" &&
         received.transcriptSourceIDs.count == 2, "M-02 both legacy corrections replay in order on the same audio")
-      check(phone.pending.count == 1 && phone.pending.first?.syncBlocked == true &&
+      check(phone.pending.count == 2 && phone.pending.first?.syncBlocked == true &&
         phone.pending.first?.conflictedTextRevision != nil && later.text == "Synthetic later caption",
         "U-06 a source mismatch is isolated and the next queued note can sync")
       phone.pause()
+      let resumed = makeStore(name, disk: WorkspaceDisk(cache: cache))
+      resumed.state = try await WorkspaceDisk(cache: cache).load(identity: owner)
+      let current = try await client.record(old.pending.items[3].recordID).record
+      if let conflict = resumed.pending.first(where: { $0.recordID == current.id }) {
+        check(conflict.textRevisions?.allSatisfy { $0.transcriptSourceIDs == current.transcriptSourceIDs } == true,
+          "C-06 a caption conflict retains both historical audio sources on disk")
+        check(await resumed.rebasePendingText(conflict.localRecord, after: current, text: conflict.localRecord.text,
+          sessionID: resumed.writingSessionID), "C-06 explicitly compare the two corrections against the peer caption")
+        check(try await eventually { !resumed.syncing && resumed.pending.count == 1 }, "C-06 replay both confirmed corrections")
+        let remote = try await client.record(current.id).record
+        check(remote.version == 4 && remote.text == current.text && remote.editableTranscript == "Synthetic correction C",
+          "C-06 preserve the peer caption and both revisions through comparison")
+      } else { check(false, "C-06 a changed remote version must require confirmation") }
+      resumed.pause()
     }
 
     let attachmentCache = WorkspaceCache(root: root.appendingPathComponent("offline-add-media"))

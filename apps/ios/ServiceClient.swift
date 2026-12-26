@@ -269,8 +269,10 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
       exact.meta = snapshot.meta; exact.assets = snapshot.assets; exact.text = snapshot.text
       exact.kind = snapshot.kind ?? kind
     }
-    guard exact.editableTranscript?.utf8.elementsEqual(words.utf8) == true,
-      exact.recordingIDs == recordingIDs, exact.transcriptSourceIDs == recordingIDs,
+    let confirmed = Set(exact.transcriptSourceIDs)
+    guard exact.editableTranscript?.utf8.elementsEqual(words.utf8) == true, !confirmed.isEmpty,
+      exact.recordingIDs == recordingIDs, exact.transcriptSourceIDs == recordingIDs.filter({ confirmed.contains($0) }),
+      transcriptSourceIDs.isEmpty || transcriptSourceIDs == exact.transcriptSourceIDs,
       !recordingIDs.isEmpty, Set(recordingIDs).count == recordingIDs.count else { return nil }
     return exact.transcriptSourceIDs
   }

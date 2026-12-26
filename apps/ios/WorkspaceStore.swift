@@ -3646,10 +3646,40 @@ private struct SavedVoiceTextKey: Hashable {
     ready.appendedMedia = additions
     return ready
   }
+  // Previous phone builds dropped original_asset_ids. A provider name
+  // cannot identify a combined transcript: one service may own every part.
+  // Recover the exact historical version before sending even a preceding
+  // caption. Any conflict must retain the sources for later comparison.
+  private func migrateTranscriptGroup(_ revisions: [QueuedCaptureRevision], startingAt start: Int,
+    from basis: ServiceRecord, captureID: UUID, client: ServiceClient, generation stamp: UUID) async throws -> Bool {
+    guard basis.recordingIDs.count > 1 || basis.meta?.transcript?.provider == "multiple" else { return false }
+    let end = revisions.dropFirst(start + 1).firstIndex { $0.comparisonSource != nil } ?? revisions.count
+    let legacy = (start..<end).filter { index in
+      let item = revisions[index]
+      return item.transcriptText != nil && item.transcriptAssetID == nil && item.transcriptAssetIDs == nil
+    }
+    guard !legacy.isEmpty else { return false }
+    let detail = try await client.record(basis.id)
+    guard stamp == generation, !Task.isCancelled, !committingCaptures.contains(captureID),
+      let item = pending.firstIndex(where: { $0.id == captureID }) else { throw CancellationError() }
+    guard pending[item].textRevisions == revisions else { return true }
+    guard let ids = basis.verifiedTranscriptSources(in: detail) else {
+      throw AttachmentDeliveryError.differentTranscript
+    }
+    var upgraded = revisions
+    for index in legacy { upgraded[index].transcriptAssetIDs = ids }
+    if upgraded[start].comparisonSource != nil {
+      upgraded[start].comparisonSource?.meta?.transcript?.originalAssetIDs = ids
+    } else {
+      state?.pending.items[item].acknowledgedOriginal?.meta?.transcript?.originalAssetIDs = ids
+    }
+    state?.pending.items[item].textRevisions = upgraded
+    try await persist()
+    return true
+  }
   private func finishCaptureRevisions(_ original: ServiceRecord, for id: UUID,
     lane: DeliveryLane, client: ServiceClient, generation stamp: UUID) async throws -> (record: ServiceRecord, lastRevision: UUID?)? {
     var latest = original
-    var basis = original
     var applied = 0
     while generation == stamp, !committingCaptures.contains(id),
       let capture = pending.first(where: { $0.id == id }) {
@@ -3668,26 +3698,18 @@ private struct SavedVoiceTextKey: Hashable {
             guard source.id == latest.id, source.version == revision.comparedVersion,
               source.version >= latest.version else { throw WorkspaceError.invalidResponse }
             latest = source
-            basis = source
           }
-          if revision.transcriptText != nil {
-            // Older queues retained a singular source only. Verify the
-            // exact version's audio order before binding a combined draft.
-            if revision.transcriptAssetID == nil, revision.transcriptAssetIDs == nil,
-              basis.meta?.transcript?.provider == "multiple" {
-              if latest.transcriptSourceIDs.isEmpty {
-                let detail = try await client.record(latest.id)
-                guard generation == stamp, !Task.isCancelled, !committingCaptures.contains(id) else { return nil }
-                guard let ids = latest.verifiedTranscriptSources(in: detail)
-                else { throw AttachmentDeliveryError.differentTranscript }
-                latest.meta?.transcript?.originalAssetIDs = ids
-              }
-              guard basis.recordingIDs == latest.recordingIDs, !basis.recordingIDs.isEmpty,
-                latest.transcriptSourceIDs == basis.recordingIDs else { throw AttachmentDeliveryError.differentTranscript }
-              revision.transcriptAssetIDs = latest.transcriptSourceIDs
+          if applied == 0 || revision.comparisonSource != nil {
+            if applied == 0, revision.comparisonSource == nil, let confirmed = capture.acknowledgedOriginal {
+              latest = confirmed
             }
-            guard latest.editableTranscript != nil, revision.transcriptSourceIDs == latest.transcriptSourceIDs
-            else { throw AttachmentDeliveryError.differentTranscript }
+            if try await migrateTranscriptGroup(revisions, startingAt: applied, from: latest, captureID: id,
+              client: client, generation: stamp) { continue }
+            guard generation == stamp, !Task.isCancelled, !committingCaptures.contains(id) else { return nil }
+          }
+          if revision.transcriptText != nil,
+            latest.editableTranscript == nil || revision.transcriptSourceIDs != latest.transcriptSourceIDs {
+            throw AttachmentDeliveryError.differentTranscript
           }
           let result = try await client.replayCaptureRevision(revision, of: latest, removingImages: removed).record
           let expected = revision.comparedVersion ?? latest.version
