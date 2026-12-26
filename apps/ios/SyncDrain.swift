@@ -64,7 +64,8 @@ enum DeliveryLane: Hashable {
   case text, media, voice, feedback, primary, conversation(String)
 
   static func capture(_ item: QueuedCapture) -> Self {
-    item.localMedia == nil && item.additionalMedia?.isEmpty != false ? .text : .media
+    item.localMedia == nil && item.additionalMedia?.isEmpty != false
+      && item.textRevisions?.contains(where: { $0.appendedMedia?.isEmpty == false }) != true ? .text : .media
   }
 
   static func canSend(_ message: QueuedMessage, now: Date, committing: Set<UUID>,
@@ -96,6 +97,8 @@ enum DeliveryLane: Hashable {
     return true
   }
   var awaitingReceipt: Set<UUID> = []
+  // Adding a photo while a create is in flight can move a note between lanes.
+  var activeCaptures: Set<UUID> = []
   var isIdle: Bool { tasks.isEmpty }
   func canRetry(_ lane: DeliveryLane) -> Bool {
     !stopped && tasks[lane] == nil

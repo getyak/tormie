@@ -108,6 +108,12 @@ function mobileReferenceReply(input) {
     exact.map((ref,index)=>`[Source ${index+1}](#tormie-source/${ref.record_id}/${ref.version}/${ref.coordinate||'original_text'})`).join(' · ')};
 }
 let providerRequests = 0, setupProviderRequests = 0;
+let editProbe;
+function releaseEditProbe() {
+  const previous = editProbe;
+  editProbe = undefined;
+  for (const socket of previous?.held || []) socket.destroy();
+}
 function releaseCaptures() { for (const release of heldCaptures.splice(0)) release(); }
 function product05Status() {
   const rows = store.db.prepare('SELECT id FROM records WHERE user_id=? AND text=?').all(user.id, product05.text);
@@ -229,6 +235,7 @@ const server = createServer(async (req, res) => {
   if (req.url.startsWith('/qa/')) {
     if (req.method === 'POST' && req.url === '/qa/reset-controls') {
       req.resume();
+      releaseEditProbe();
       delay = 0;
       captureGate = false;
       captureOffline = false;
@@ -314,6 +321,39 @@ const server = createServer(async (req, res) => {
       res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({day,bounds,inspected,exactAnchor,spaceSeen,hiddenSeen,expected,
         anchor:{id:anchor.id,version:anchor.version},spaceVersion,run:ready?{id:run.id,spaceVersion:run.space_version,status:run.status,grounding:run.grounding}:run?.status||null}));
       return;
+    }
+    if (req.url === '/qa/voice-edit-note') {
+      let body = ''; for await (const chunk of req) body += chunk;
+      const {id} = JSON.parse(body);
+      if (!/^[a-f0-9-]{36}$/.test(id)) { res.writeHead(400).end(); return; }
+      store.insertRecord(user.id, {id, kind:'audio', text:'SYNTHETIC handwritten A',
+        captured_at:new Date().toISOString(), assets:[voiceAssetID], meta:{
+          source:'ios', text_layer:'original_text', audio_duration_seconds:12,
+          transcript:{provider:'doubao', derived:true, original_asset_id:voiceAssetID, text:'SYNTHETIC voice A'},
+        }});
+      res.writeHead(200).end('{}'); return;
+    }
+    if (req.url === '/qa/edit-probe') {
+      if (req.method === 'GET') {
+        const {id, held, committed} = editProbe ?? {};
+        const current = id && store.getRecord(user.id, id);
+        res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({
+          held: held?.size ?? 0, committed, versions: current?.versions.map(version => version.text),
+        }));
+        return;
+      }
+      let body = ''; for await (const chunk of req) body += chunk;
+      const {id, action} = JSON.parse(body);
+      if (!/^[a-f0-9-]{36}$/.test(id)) { res.writeHead(400).end(); return; }
+      if (action === 'peer') {
+        if (editProbe?.id !== id || !editProbe.compare) { res.writeHead(409).end(); return; }
+        store.updateRecord(user.id, id, {expected_version:1, text:'SYNTHETIC C'}, randomUUID());
+        res.writeHead(200).end('{}'); return;
+      }
+      releaseEditProbe();
+      store.insertRecord(user.id, {id, kind:'text', text:'SYNTHETIC A', captured_at:new Date().toISOString()});
+      editProbe = {id, committed:0, held:new Set(), compare:action === 'compare'};
+      res.writeHead(200).end('{}'); return;
     }
     if (req.url === '/qa/capture-gate') {
       let body = ''; for await (const chunk of req) body += chunk;
@@ -480,6 +520,20 @@ const server = createServer(async (req, res) => {
     req.socket.destroy(); return;
   }
   if (captureGate && isTextCapture) await new Promise(resolve => heldCaptures.push(resolve));
+  if (editProbe && !editProbe.compare && req.method === 'PATCH' && req.url === '/api/v1/records/' + editProbe.id) {
+    // Withhold only the successful acknowledgement. The normal HTTP handler
+    // must have committed B before the user edits C and kills the client.
+    const probe = editProbe, end = res.end;
+    res.end = function (...args) {
+      if (probe === editProbe && !probe.committed && res.statusCode >= 200 && res.statusCode < 300) {
+        probe.committed++;
+        probe.held.add(req.socket);
+        res.once('close', () => probe.held.delete(req.socket));
+        return res;
+      }
+      return end.apply(this, args);
+    };
+  }
   if (delay && req.url.includes('/sync')) await new Promise(resolve => setTimeout(resolve, delay));
   dropProduct05Acknowledgment(req, res);
   if (webPreview && !req.url.startsWith('/api/v1/')) { webPreview.emit('request', req, res); return; }

@@ -1379,6 +1379,10 @@ enum InterfaceMessage: CaseIterable {
   case iosSearchClearHistory
   case iosSearchEmptyHint
   case iosSearchOnDevice
+  case iosSearchUnsynced
+  case iosSearchCachedEmpty
+  case iosSearchCachedOnly
+  case iosSearchBothLayers
   case iosSearchMatches
   case iosSearchSearchingMore
   case iosSearchRetry
@@ -3081,6 +3085,13 @@ enum InterfaceMessage: CaseIterable {
   case iosUseDraftNextVersion
   case iosReviewLatestBeforeSaving
   case iosCompareVersions
+  case iosReviewTwoVersions
+  case iosBeforeEdits
+  case iosCombinedDraft
+  case iosEditCombinedDraft
+  case iosKeepTextAsCopy
+  case iosRemoteOriginalMissing
+  case iosReviewLocalDraft
   case iosNoteChangedElsewhere
   case iosRecentPlaces
   case iosOnlineSearchUnavailable
@@ -7054,6 +7065,10 @@ enum InterfaceMessage: CaseIterable {
     case .iosSearchClearHistory: return ["Clear search history","清除搜索历史","清除搜尋紀錄","検索履歴を消去"]
     case .iosSearchEmptyHint: return ["Search words, tags, or transcripts","搜索文字、标签或转写","搜尋文字、標籤或轉錄","文字・タグ・文字起こしを検索"]
     case .iosSearchOnDevice: return ["On this iPhone","仅此 iPhone","僅此 iPhone","この iPhone 内"]
+    case .iosSearchUnsynced: return ["Not synced yet","尚未同步","尚未同步","未同期"]
+    case .iosSearchCachedEmpty: return ["No matches on this iPhone","本机笔记里没有匹配项","本機筆記裡沒有符合項目","この iPhone に一致するノートはありません"]
+    case .iosSearchCachedOnly: return ["Only notes saved on this iPhone could be searched.","本次仅搜索了这台 iPhone 上的笔记。","這次只搜尋了儲存在這台 iPhone 上的筆記。","この iPhone に保存したノートのみ検索できました。"]
+    case .iosSearchBothLayers: return ["Note and transcript","正文和转写文本","內文和轉錄文字","本文と文字起こし"]
     case .iosSearchMatches: return ["Matches","匹配项","符合項目","一致"]
     case .iosSearchSearchingMore: return ["Searching more notes","正在搜索更多笔记","正在搜尋更多筆記","ノートをさらに検索中"]
     case .iosSearchRetry: return ["Retry search","重试搜索","重試搜尋","検索を再試行"]
@@ -8756,6 +8771,13 @@ enum InterfaceMessage: CaseIterable {
     case .iosUseDraftNextVersion: return ["Use my draft for the next version","用我的草稿作为下一版本","用我的草稿作為下一版本","下書きを次のバージョンに使用"]
     case .iosReviewLatestBeforeSaving: return ["Review the latest version before saving. It will stay in your history.","保存前请先查看最新版本。它会保留在历史记录中。","儲存前請先檢視最新版本。它會保留在歷史記錄中。","保存する前に最新バージョンを確認してください。履歴に残ります。"]
     case .iosCompareVersions: return ["Compare versions","对比版本","比對版本","バージョンを比較"]
+    case .iosReviewTwoVersions: return ["Review both versions","对照两份修改","比對兩份修改","両方の変更を確認"]
+    case .iosBeforeEdits: return ["Before these edits","修改前的原文","修改前的原文","変更前の本文"]
+    case .iosCombinedDraft: return ["Suggested draft","合并稿预览","合併稿預覽","統合案のプレビュー"]
+    case .iosEditCombinedDraft: return ["Edit combined draft","编辑合并稿","編輯合併稿","統合案を編集"]
+    case .iosKeepTextAsCopy: return ["Save my draft as a new note","将本机稿另存为新笔记","將本機草稿另存為新筆記","この下書きを新しいノートに保存"]
+    case .iosRemoteOriginalMissing: return ["The original is unavailable. Your draft is still on this device.","原笔记已无法访问，草稿仍在本机。","原筆記已無法存取，草稿仍在本機。","元のノートにアクセスできません。下書きはこの端末に残っています。"]
+    case .iosReviewLocalDraft: return ["Review saved draft","查看本机稿","檢視本機草稿","保存した下書きを確認"]
     case .iosNoteChangedElsewhere: return ["This note changed on another device. Compare the latest version before syncing your edits.","这条笔记已在其他设备上更改。同步你的修改前请先对比最新版本。","這則筆記已在其他裝置上變更。同步你的修改前請先比對最新版本。","このノートは別のデバイスで変更されました。変更を同期する前に最新バージョンを比較してください。"]
     case .iosRecentPlaces: return ["Recent places","最近地点","最近地點","最近の場所"]
     case .iosOnlineSearchUnavailable: return ["Online search unavailable.","在线搜索不可用。","線上搜尋不可用。","オンライン検索は利用できません。"]

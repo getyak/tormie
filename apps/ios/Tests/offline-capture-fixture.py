@@ -1,9 +1,9 @@
 """Disposable, synthetic-only service for local-first delivery boundaries."""
 import json
 import hashlib
-import uuid
 import sys
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlsplit
 from fixture_server import LoopbackHTTPServer
@@ -15,7 +15,11 @@ network_transition_release = threading.Event()
 offline_edit_release = threading.Event()
 offline_handoff_release = threading.Event()
 synced_offline = threading.Event()
+synced_patch_applied = threading.Event()
+synced_patch_release = threading.Event()
+synced_patch_keys = []
 record_edits = {}
+unavailable_records = set()
 edit_receipts = {}
 records = {}
 messages = {}
@@ -27,6 +31,9 @@ upload_attempts = []
 upload_keys = []
 interrupted_uploads = {}
 resume_interrupted = threading.Event()
+revision_uploads = {}
+revision_attempts = {}
+revision_continue = threading.Event()
 feedback_record_ids = []
 lock = threading.Lock()
 
@@ -48,6 +55,28 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         route = urlsplit(self.path).path
+        if route == '/qa/revision-uploads':
+            with lock:
+                return self.reply(200, dict(revision_attempts))
+        if route == '/qa/revision-continue':
+            revision_continue.set()
+            return self.reply(200, {})
+        if route in ('/api/v1/qa-voice-body', '/api/v1/qa-voice-attached'):
+            separate = route.endswith('attached')
+            record_id, asset_id = str(uuid.uuid4()), str(uuid.uuid4())
+            words = 'Synthetic voice A'
+            record = {'id': record_id, 'kind': 'audio', 'version': 1,
+                      'text': 'Synthetic handwritten A' if separate else words,
+                      'captured_at': '2026-11-18T00:00:00Z',
+                      'assets': [{'id': asset_id, 'mime_type': 'audio/mp4'}],
+                      'meta': {'source': 'ios', 'audio_duration_seconds': 445,
+                               'text_layer': 'original_text' if separate else 'derived_transcript',
+                               'transcript': {'original_asset_id': asset_id, 'provider': 'doubao',
+                                              'derived': True, 'text': words}}}
+            result = {'record': record, 'versions': [record]}
+            with lock:
+                records[(self.headers.get('X-Tormie-User-ID'), '/api/v1/records', record_id)] = ({}, result)
+            return self.reply(200, result)
         if route == '/qa/release':
             release.set()
             return self.reply(200, {})
@@ -71,6 +100,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {})
         if route == '/qa/synced-offline-off':
             synced_offline.clear()
+            return self.reply(200, {})
+        if route == '/qa/synced-patch':
+            return self.reply(200, {'applied': synced_patch_applied.is_set(), 'keys': list(synced_patch_keys)})
+        if route == '/qa/synced-patch-release':
+            synced_patch_release.set()
+            return self.reply(200, {})
+        if route.startswith('/qa/withdraw-record/'):
+            unavailable_records.add(route.rsplit('/', 1)[1])
             return self.reply(200, {})
         if route == '/qa/status':
             with lock:
@@ -104,6 +141,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(404, {})
 
     def record_versions(self, record_id):
+        if record_id in unavailable_records:
+            return []
         owner = self.headers.get('X-Tormie-User-ID')
         original = records.get((owner, '/api/v1/records', record_id))
         if not original:
@@ -125,12 +164,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400, {})
             with lock:
                 key = (owner, record_id, request_id)
+                if value.get('text') == 'Synthetic committed edit B':
+                    synced_patch_keys.append(request_id.lower())
                 if key in edit_receipts:
                     supplied, receipt = edit_receipts[key]
                     return self.reply(200, receipt) if supplied == value else self.reply(409, {})
                 versions = self.record_versions(record_id)
                 if not versions:
-                    return self.reply(404, {})
+                    return self.reply(404, {'error': {'code': 'not_found', 'message': 'Record not found.'}})
                 current = versions[-1]
                 if value.get('expected_version') != current['version']:
                     return self.reply(409, {'error': {'code': 'version_conflict', 'message': 'Synthetic newer version.'}})
@@ -141,15 +182,32 @@ class Handler(BaseHTTPRequestHandler):
                     if not removed <= images:
                         return self.reply(400, {'error': {'code': 'invalid_assets', 'message': 'Choose an original photo.'}})
                     assets = [item for item in assets if item['id'] not in removed]
-                    if not assets and not value['text'].strip():
+                    if not assets and not value.get('append_asset_ids') and not value['text'].strip():
                         return self.reply(400, {'error': {'message': 'A note needs text or an attachment.'}})
-                edited = dict(current, text=value['text'], assets=assets, version=current['version'] + 1)
+                if 'append_asset_ids' in value:
+                    ids = value['append_asset_ids']
+                    if any(key not in revision_uploads for key in ids):
+                        return self.reply(422, {'error': {'message': 'Missing synthetic attachment.'}})
+                    assets = [*assets, *(revision_uploads[key] for key in ids)]
+                if 'text' in value and 'transcript_text' in value:
+                    return self.reply(400, {'error': {'code': 'invalid_edit'}})
+                edited = dict(current, text=value.get('text', current['text']), assets=assets, version=current['version'] + 1)
+                if current['kind'] == 'audio' and current.get('meta', {}).get('transcript'):
+                    if 'transcript_text' in value or current['meta']['text_layer'] == 'derived_transcript':
+                        words = value.get('transcript_text', edited['text'])
+                        edited['meta'] = dict(current['meta'], transcript=dict(current['meta']['transcript'], text=words, edited=True))
                 record_edits.setdefault((owner, record_id), []).append(edited)
                 receipt = {'record': edited, 'versions': [*versions, edited]}
                 edit_receipts[key] = (value, receipt)
                 if edited['text'] == 'Synthetic offline edit first revision':
                     return self.reply(503, {'error': {'message': 'Synthetic edit committed before response was lost.'}})
-                return self.reply(200, receipt)
+            if edited['text'] == 'Synthetic committed edit B':
+                # The server has already committed. Other requests (including
+                # a retry after relaunch) must still be able to read the receipt.
+                synced_patch_applied.set()
+                synced_patch_release.wait(60)
+                return self.reply(503, {'error': {'message': 'Synthetic lost edit response.'}})
+            return self.reply(200, receipt)
         if route != '/api/v1/library/settings':
             return self.reply(404, {})
         if len(value) != 1 or any(field not in library_preferences or type(enabled) is not bool for field, enabled in value.items()):
@@ -167,6 +225,22 @@ class Handler(BaseHTTPRequestHandler):
             # Count dispatch intent without a model, provider or asynchronous run.
             return self.reply(200, {'run': {'status': 'complete'}})
         if route.endswith('/assets'):
+            name = self.headers.get('X-Filename', '')
+            if name.startswith('synthetic-revision-'):
+                key = self.headers.get('Idempotency-Key', '').lower()
+                checksum = hashlib.sha256(raw).hexdigest()
+                if not key or self.headers.get('X-Content-SHA256') != checksum:
+                    return self.reply(422, {'error': {'message': 'Missing receipt or byte mismatch.'}})
+                with lock:
+                    revision_attempts[key] = revision_attempts.get(key, 0) + 1
+                    if name == 'synthetic-revision-2.png' and not revision_continue.is_set():
+                        return self.reply(503, {'error': {'message': 'Second attachment interrupted.'}})
+                    identifier = str(uuid.uuid5(uuid.NAMESPACE_URL, 'synthetic-asset/' + key))
+                    item = {'id': identifier, 'mime_type': self.headers.get('Content-Type'),
+                            'sha256': checksum, 'size_bytes': len(raw), 'filename': name}
+                    if revision_uploads.setdefault(identifier, item) != item:
+                        return self.reply(409, {'error': {'message': 'Changed synthetic retry.'}})
+                    return self.reply(201, {'asset': item})
             with lock:
                 upload_attempts.append(self.headers.get('X-Filename', ''))
                 upload_keys.append(self.headers.get('Idempotency-Key', '').lower())

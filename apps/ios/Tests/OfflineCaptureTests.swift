@@ -157,6 +157,162 @@ extension WorkspaceDisk {
     }
     synced.pause()
 
+    let lagCache = WorkspaceCache(root: root.appendingPathComponent("edit-ack-lag"))
+    let lag = makeStore("edit-ack-lag", disk: WorkspaceDisk(cache: lagCache))
+    lag.recordDraft = "Synthetic synced A"
+    check(await lag.saveRecord(), "E-03 an acknowledged note is available before the service stalls")
+    check(try await eventually { !lag.syncing && lag.pending.isEmpty && !lag.records.isEmpty },
+      "E-03 the original is acknowledged")
+    let confirmedA = lag.records[0]
+    let requestB = UUID(), requestC = UUID()
+    let start = ContinuousClock.now
+    var savedAfter: Duration?
+    let firstSave = Task { @MainActor in
+      let accepted = await lag.edit(record: confirmedA, text: "Synthetic committed edit B", requestID: requestB)
+      savedAfter = start.duration(to: .now)
+      return accepted
+    }
+    check(try await eventually { try await control("synced-patch")["applied"] as? Bool == true },
+      "E-03 the server committed B but has not responded")
+    let journalB = try await WorkspaceDisk(cache: lagCache).load(identity: owner)
+    check(savedAfter.map { $0 < .seconds(1) } == true && journalB?.pending.items.first?.textRevisions?.first?.id == requestB,
+      "OFFLINE-E03 B returns from durable local storage before the held network response")
+    if let editableB = lag.pending.first?.localRecord {
+      check(lag.recordForEditing(confirmedA).text == editableB.text,
+        "E-05 opening the outdated detail again starts with the local edit")
+      check(await lag.edit(record: confirmedA, text: "Synthetic committed edit B", requestID: requestB),
+        "E-10 a duplicate tap with the same receipt is already satisfied locally")
+      check(await lag.edit(record: editableB, text: "Synthetic subsequent C", requestID: requestC),
+        "E-03 the second edit can save while B is still in flight")
+      check(!(await lag.edit(record: confirmedA, text: "Synthetic stale overwrite")),
+        "E-05 an editor opened on the old server version cannot replace C")
+    } else {
+      check(false, "E-03 the saved local revision can be reopened immediately")
+    }
+    let journalC = try await WorkspaceDisk(cache: lagCache).load(identity: owner)
+    check(journalC?.pending.items.first?.textRevisions?.map(\.id) == [requestB, requestC],
+      "E-04 two distinct receipts are durable before the server releases B")
+    _ = try await control("synced-patch-release")
+    check(await firstSave.value, "E-04 the first local save succeeded despite a lost response")
+    check(try await eventually { !lag.syncing }, "E-04 the original pass ended")
+    lag.pause(); lag.session = nil
+    let resumeEdits = makeStore("edit-ack-lag", disk: WorkspaceDisk(cache: lagCache))
+    resumeEdits.state = try await WorkspaceDisk(cache: lagCache).load(identity: owner)
+    await resumeEdits.flush()
+    let receiptKeys = try await control("synced-patch")["keys"] as? [String] ?? []
+    let remoteEdits = try await resumeEdits.client!.record(confirmedA.id)
+    check(receiptKeys.count >= 2 && Set(receiptKeys) == [requestB.uuidString.lowercased()],
+      "OFFLINE-E04 a lost edit acknowledgement is retried with the first request identity")
+    check(resumeEdits.pending.isEmpty && remoteEdits.versions?.map(\.text)
+      == [confirmedA.text, "Synthetic committed edit B", "Synthetic subsequent C"],
+      "OFFLINE-E04 replay after relaunch creates exactly A, B, C without a spurious conflict")
+    resumeEdits.pause()
+
+    for separate in [false, true] {
+      let name = separate ? "qa-voice-attached" : "qa-voice-body"
+      let cache = WorkspaceCache(root: root.appendingPathComponent(name))
+      let voiceNote = makeStore(name, disk: WorkspaceDisk(cache: cache))
+      let seeded: RecordResponse = try await voiceNote.client!.request(name)
+      let a = seeded.record
+      let b = "Synthetic voice B"
+      let c = "Synthetic voice C"
+      let d = "Synthetic handwritten D"
+      _ = try await control("synced-offline-on")
+      let savedB = separate
+        ? await voiceNote.editTranscript(record: a, text: b)
+        : await voiceNote.edit(record: a, text: b)
+      check(savedB, "M-01 M-02 a voice correction saves locally without a reply (\(name))")
+      if let localB = voiceNote.localNoteCaptures.first?.localRecord {
+        check(localB.id == a.id && localB.assets == a.assets && localB.meta?.audioDurationSeconds == 445,
+          "M-01 keep the attached audio identity and duration (\(name))")
+        check(localB.meta?.transcript?.edited == true && localB.meta?.transcript?.text == b &&
+          localB.text == (separate ? a.text : b) && localB.bodyIsDerivedTranscript != separate,
+          "M-02 project the edited words onto their own layer only (\(name))")
+        let savedC = separate
+          ? await voiceNote.editTranscript(record: localB, text: c)
+          : await voiceNote.edit(record: localB, text: c)
+        check(savedC, "M-01 M-02 a second correction queues on the first (\(name))")
+        if separate, let current = voiceNote.localNoteCaptures.first?.localRecord {
+          check(!(await voiceNote.editTranscript(record: localB, text: "Stale correction")),
+            "M-02 a stale transcript editor cannot replace C even if the caption still matches")
+          check(await voiceNote.edit(record: current, text: d), "T-09 writing a caption preserves pending corrected words")
+        }
+      } else { check(false, "M-01 M-02 edited voice remains a single editable note in the feed (\(name))") }
+      check(try await eventually { !voiceNote.syncing }, "M-01 save attempts finish offline")
+      voiceNote.pause(); voiceNote.session = nil
+      let restored = makeStore(name, disk: WorkspaceDisk(cache: cache))
+      restored.state = try await WorkspaceDisk(cache: cache).load(identity: owner)
+      let local = restored.localNoteCaptures.first?.localRecord
+      check(local?.meta?.transcript?.text == c && local?.text == (separate ? d : c)
+        && local?.assets == a.assets, "M-02 reloading keeps caption, words and audio together (\(name))")
+      _ = try await control("synced-offline-off")
+      await restored.flush()
+      let remote = try await restored.client!.record(a.id)
+      let history = remote.versions ?? []
+      check(restored.pending.isEmpty && remote.record.id == a.id && remote.record.assets == a.assets &&
+        history.map(\.text) == (separate ? [a.text, a.text, a.text, d] : [a.text, b, c]) &&
+        history.compactMap { $0.meta?.transcript?.text } == (separate ? ["Synthetic voice A", b, c, c] : [a.text, b, c]),
+        "M-01 M-02 replay the right layer on each version of the same audio (\(name))")
+      restored.pause()
+    }
+
+    let attachmentCache = WorkspaceCache(root: root.appendingPathComponent("offline-add-media"))
+    let attachmentFiles = ChatMediaStore(root: root.appendingPathComponent("offline-add-media-files"))
+    let addMedia = makeStore("offline-add-media", disk: WorkspaceDisk(cache: attachmentCache), files: attachmentFiles)
+    addMedia.config = ServiceConfig(auth: .init(mode: "email", providers: [:]),
+      capabilities: .init(ai: false, voice: false, sync: true, noteAttachmentEdits: true))
+    addMedia.recordDraft = "Synthetic attachment anchor"
+    check(await addMedia.saveRecord(), "M-03 seed a saved text note")
+    check(try await eventually { addMedia.pending.isEmpty && !addMedia.syncing },
+      "M-03 the text original finishes before staging photos")
+    guard let anchor = addMedia.records.first else { throw WorkspaceError.invalidResponse }
+    var images: [ChatMediaDraft] = []
+    for n in 1...3 {
+      let photo = root.appendingPathComponent("synthetic-revision-\(n).png")
+      try Data([0x89, 0x50, 0x4e, 0x47, UInt8(n)]).write(to: photo)
+      images.append(try await addMedia.stageEditAttachment(photo, mime: "image/png",
+        owner: owner, sessionID: addMedia.writingSessionID))
+    }
+    let operation = UUID()
+    let withImages = "Synthetic caption and three photos"
+    check(await addMedia.edit(record: anchor, text: withImages, addingMedia: images,
+      requestID: operation, sessionID: addMedia.writingSessionID),
+      "M-03 a caption and attached photos commit to one local revision")
+    await addMedia.releaseEditAttachments(images, owner: owner)
+    check(try await eventually { !addMedia.syncing }, "M-07 an interrupted transfer returns control")
+    if let local = addMedia.localNoteCaptures.first?.localRecord {
+      check(local.text == withImages && local.assets?.map(\.id) == images.map { $0.previewAsset.id },
+        "M-03 local previews preserve attachment order and stable identity")
+      for image in images {
+        check((try? await addMedia.recordPhotoBytes(image.previewAsset, owner: owner))?.count == image.size,
+          "M-03 closing the editor keeps each pending original available")
+      }
+      let firstAttempts = try await control("revision-uploads")
+      check(firstAttempts[images[0].previewAsset.id] as? Int == 1 &&
+        firstAttempts[images[1].previewAsset.id] != nil && firstAttempts[images[2].previewAsset.id] == nil,
+        "M-07 the second upload was interrupted after the first receipt")
+      check(await addMedia.edit(record: local, text: "Synthetic caption removing middle",
+        removingImages: [images[1].previewAsset.id]), "M-06 a later revision removes only the middle photo")
+      check(try await eventually { !addMedia.syncing }, "M-06 the revised pending layer remains durable")
+      addMedia.pause(); addMedia.session = nil
+      let restored = makeStore("offline-add-media", disk: WorkspaceDisk(cache: attachmentCache), files: attachmentFiles)
+      restored.config = addMedia.config
+      restored.state = try await WorkspaceDisk(cache: attachmentCache).load(identity: owner)
+      check(restored.localNoteCaptures.first?.localRecord.assets?.map(\.id) == [images[0].previewAsset.id, images[2].previewAsset.id],
+        "M-06 the local removal survives an offline restart")
+      _ = try await control("revision-continue")
+      await restored.flush()
+      let after = try await control("revision-uploads")
+      let result = try await restored.client!.record(anchor.id)
+      check(after[images[0].previewAsset.id] as? Int == 1 && after[images[2].previewAsset.id] as? Int == 1,
+        "M-07 reopen skips the completed upload and resumes the missing originals only")
+      check(restored.pending.isEmpty && result.versions?.count == 3 && result.versions?[1].text == withImages &&
+        result.versions?[1].assets?.compactMap(\.sha256) == images.map(\.sha256) &&
+        result.record.assets?.compactMap(\.sha256) == [images[0].sha256, images[2].sha256],
+        "M-03 M-06 M-07 replay keeps all originals in their versions and removes one by uploaded identity")
+      restored.pause()
+    } else { check(false, "M-03 the pending photo revision must stay in Notes") }
+
     let conflict = makeStore("offline-edit-conflict")
     conflict.syncing = true
     conflict.recordDraft = "Synthetic original for cross-device conflict"
@@ -189,6 +345,88 @@ extension WorkspaceDisk {
       check(false, "PRODUCT-01 keeps the conflicted edit on the device")
     }
     conflict.pause()
+
+    let baseWords = " first line\n第二段\n#walk\n"
+    let phoneWords = " first line on phone\n第二段\n#walk\n"
+    let webWords = " first line\n第二段\n#walk #tea\n"
+    let combined = " first line on phone\n第二段\n#walk #tea\n"
+    check(NoteEditComparison.proposal(base: baseWords, local: phoneWords, latest: webWords) == combined,
+      "C-02 C-09 propose only disjoint line edits, preserving whitespace and tags")
+    check(NoteEditComparison.proposal(base: baseWords, local: phoneWords, latest: " web\n第二段\n#walk\n") == nil,
+      "C-01 never pick a winner for overlapping changes")
+    check(NoteEditComparison.proposal(base: baseWords, local: phoneWords, latest: "another\n" + webWords) == nil,
+      "C-02 refuse an ambiguous line alignment")
+    check(NoteEditComparison.proposal(base: "é\ncat", local: "e\u{301}\ncat", latest: "dog\ncat") == nil,
+      "C-01 byte-distinct Unicode edits still conflict")
+    for scenario in ["compare", "equal", "copy", "withdraw"] {
+      let store = makeStore("conflict-" + scenario)
+      let original = try await peer.create(QueuedCapture(text: baseWords, createdAt: "2026-11-18T00:00:00Z",
+        kind: "text", askFeedback: false, route: .records)).record
+      store.state?.records = [original]
+      store.syncing = true
+      check(await store.edit(record: original, text: phoneWords), "C-01 stage a correction to a synced original")
+      var latest = original
+      if scenario == "withdraw" {
+        _ = try await control("withdraw-record/" + original.id)
+        store.recordDraft = "Independent note after withdrawal"
+        check(await store.saveRecord(), "C-03 independent text still saves")
+      } else {
+        latest = try await peer.edit(original, text: scenario == "equal" ? phoneWords : webWords).record
+      }
+      await Task.yield()
+      store.syncing = false
+      await store.flush()
+      if scenario == "equal" {
+        let result = try await peer.record(original.id)
+        check(store.pending.isEmpty && store.records.first?.version == latest.version &&
+          result.versions?.count == 2, "C-07 equal edits converge without a duplicate version")
+        store.pause()
+        continue
+      }
+      guard let local = store.localNoteCaptures.first?.localRecord else {
+        check(false, "C-01 retain a local correction until explicitly resolved")
+        continue
+      }
+      let review = store.noteEditComparison(local)
+      check(review?.base == baseWords && review?.local == phoneWords && review?.canCopyText == true,
+        "C-01 retain both the base and exact phone draft for review")
+      if scenario == "compare" {
+        let newer = try await peer.edit(latest, text: webWords + "another change").record
+        store.state?.records = [newer]
+        check(!(await store.rebasePendingText(local, after: latest, text: combined, sessionID: store.writingSessionID)),
+          "C-06 the visible comparison is stale after a later remote update")
+        check(store.pendingTextEditNeedsComparison(local) && store.pending.first?.localRecord.text == phoneWords,
+          "C-11 a stale review never discards the queued text")
+        check(await store.rebasePendingText(local, after: newer, text: combined + "another change", sessionID: store.writingSessionID),
+          "C-02 after another comparison the user can explicitly save a combined draft")
+        check(try await eventually { store.pending.isEmpty }, "C-02 the accepted draft reaches the shared record")
+        let result = try await peer.record(original.id)
+        check(result.record.text == combined + "another change" &&
+          result.versions?.contains(where: { $0.text == newer.text }) == true, "C-06 the peer revision stays in history")
+      } else {
+        check(review?.unavailable == (scenario == "withdraw"), "C-03 distinguish a withdrawn original from a changed version")
+        if scenario == "withdraw" {
+          check(store.records.contains { $0.text == "Independent note after withdrawal" },
+            "C-03 a withdrawn note does not hold up the next note")
+        }
+        check(!(await store.keepDraftAsSeparateNote(local, text: phoneWords, sessionID: UUID())),
+          "C-01 a stale editor cannot copy another session's draft")
+        check(await store.keepDraftAsSeparateNote(local, text: phoneWords, sessionID: store.writingSessionID),
+          "C-01 C-03 a separate note owns the local text after durable confirmation")
+        check(try await eventually { store.pending.isEmpty }, "C-03 an independent note syncs with a fresh ID")
+        check(store.records.filter { $0.id != original.id && $0.text == phoneWords }.count == 1 &&
+          store.records.allSatisfy { $0.id != original.id || $0.text != phoneWords },
+          "C-01 a copy never reuses the original ID")
+        if scenario == "withdraw" {
+          let missing = try? await peer.record(original.id)
+          check(missing == nil, "C-03 keeping text does not recreate a withdrawn original")
+        } else {
+          let untouched = try await peer.record(original.id)
+          check(untouched.record == latest, "C-01 keeping both preserves the exact server version")
+        }
+      }
+      store.pause()
+    }
 
     for (needsCaption, clearsCaption) in [(false, false), (true, false), (true, true)] {
       let photoStore = makeStore(clearsCaption ? "photo-conflict-caption" : needsCaption ? "photo-conflict-last" : "photo-conflict-chain")

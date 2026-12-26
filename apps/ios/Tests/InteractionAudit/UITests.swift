@@ -2368,6 +2368,204 @@ import XCTest
     wait(for: [readback], timeout: 5)
   }
 
+  func testOfflineCorrectAttachedVoiceWithoutChangingCaption() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("voice-edit-note", ["id": id])
+    launch(requireFirstFixture: false)
+    let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    let pending = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    XCTAssertTrue(saved.waitForExistence(timeout: 10))
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["hold": false]) }
+    for (from, to) in [("SYNTHETIC voice A","SYNTHETIC voice B"), ("SYNTHETIC voice B","SYNTHETIC voice C")] {
+      let local = pending.exists
+      let more = app.buttons["record-more-" + id].firstMatch
+      XCTAssertTrue(more.waitForExistence(timeout: 6))
+      more.tap()
+      let original = app.buttons[local ? "View original and versions" : "record-focus-original"].firstMatch
+      XCTAssertTrue(original.waitForExistence(timeout: 5))
+      original.tap()
+      let correct = app.buttons["record-correct-transcript"]
+      XCTAssertTrue(correct.waitForExistence(timeout: 6))
+      correct.tap()
+      let editor = app.textViews["record-edit-transcript"]
+      XCTAssertTrue(editor.waitForExistence(timeout: 5))
+      XCTAssertEqual(editor.value as? String, from)
+      editor.tap()
+      editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: from.count) + to)
+      XCTAssertEqual(editor.value as? String, to)
+      app.navigationBars["Original record"].buttons["Done"].tap()
+      XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(pending.waitForExistence(timeout: 6))
+      XCTAssertTrue(pending.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC handwritten A")).firstMatch.waitForExistence(timeout: 5))
+      XCTAssertTrue(pending.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", to)).firstMatch.waitForExistence(timeout: 5))
+      if !local {
+        app.terminate()
+        launch(requireFirstFixture: false)
+        XCTAssertTrue(pending.waitForExistence(timeout: 6))
+      }
+    }
+    snapshot("offline-corrected-voice")
+    control("capture-gate", ["hold": false])
+    XCTAssertTrue(saved.waitForExistence(timeout: 25))
+    let auth = try XCTUnwrap(JSONSerialization.jsonObject(with:
+      Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))) as? [String: Any])
+    var request = URLRequest(url: URL(string: (config["origin"] as! String) + "/api/v1/records/" + id)!)
+    request.setValue("Bearer " + (auth["access_token"] as! String), forHTTPHeaderField: "Authorization")
+    request.setValue((auth["user"] as! [String: Any])["id"] as? String, forHTTPHeaderField: "X-Tormie-User-ID")
+    let (data, response) = try await URLSession.shared.data(for: request)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let versions = try XCTUnwrap(body["versions"] as? [[String: Any]])
+    XCTAssertEqual(versions.compactMap { $0["text"] as? String }, Array(repeating:"SYNTHETIC handwritten A",count:3))
+    let transcripts = versions.compactMap { ($0["meta"] as? [String: Any])?["transcript"] as? [String: Any] }
+    XCTAssertEqual(transcripts.compactMap { $0["text"] as? String }, ["SYNTHETIC voice A", "SYNTHETIC voice B", "SYNTHETIC voice C"])
+    let ids = versions.compactMap { ($0["assets"] as? [[String: Any]])?.first?["id"] as? String }
+    XCTAssertEqual(ids.count, 3)
+    XCTAssertEqual(Set(ids).count, 1)
+    XCTAssertEqual(transcripts.compactMap { $0["original_asset_id"] as? String }, ids)
+  }
+
+  func testOfflineConflictShowsBaseAndBothEdits() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("edit-probe", ["id": id, "action": "compare"])
+    launch(reduced: true, requireFirstFixture: false)
+    let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    let pending = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    app.buttons["record-more-" + id].tap()
+    let action = app.buttons["record-focus-edit"].firstMatch
+    XCTAssertTrue(action.waitForExistence(timeout: 5))
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "hittable == true"), object: action)], timeout: 5), .completed)
+    action.tap()
+    let editor = app.textViews["record-edit-draft"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, "SYNTHETIC A")
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["hold": false]) }
+    editor.press(forDuration: 0.05)
+    editor.typeText(XCUIKeyboardKey.delete.rawValue + "B")
+    XCTAssertEqual(editor.value as? String, "SYNTHETIC B")
+    app.buttons["record-edit-save"].tap()
+    XCTAssertTrue(pending.waitForExistence(timeout: 5))
+    control("edit-probe", ["id": id, "action": "peer"])
+    control("capture-gate", ["hold": false])
+    let compare = app.buttons["record-review-edits"].firstMatch
+    XCTAssertTrue(compare.waitForExistence(timeout: 30))
+    snapshot("conflict-one-card")
+    compare.tap()
+    let remote = app.staticTexts["record-review-latest"].firstMatch
+    XCTAssertTrue(remote.waitForExistence(timeout: 8))
+    XCTAssertEqual(remote.label, "SYNTHETIC C")
+    XCTAssertEqual(app.staticTexts["record-review-local"].firstMatch.label, "SYNTHETIC B")
+    XCTAssertFalse(app.buttons["record-review-merge"].exists)
+    XCTAssertTrue(app.buttons["record-review-copy"].exists)
+    app.buttons["record-review-show-base"].firstMatch.tap()
+    let baseline = app.staticTexts["record-review-base"].firstMatch
+    XCTAssertTrue(baseline.waitForExistence(timeout: 3))
+    XCTAssertEqual(baseline.label, "SYNTHETIC A")
+    snapshot("conflict-three-versions")
+    app.buttons["record-review-confirm"].tap()
+    XCTAssertTrue(card.waitForExistence(timeout: 15))
+    XCTAssertFalse(pending.exists)
+    let probe = URL(string: (config["origin"] as! String) + "/qa/edit-probe")!
+    let (data, _) = try await URLSession.shared.data(from: probe)
+    let after = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertEqual(after["versions"] as? [String], ["SYNTHETIC A", "SYNTHETIC C", "SYNTHETIC B"])
+  }
+
+  func testOfflineEditWhileCommittedReplyIsMissing() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("edit-probe", ["id": id])
+    launch(requireFirstFixture: false)
+    let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    let local = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let editor = app.textViews["record-edit-draft"]
+    let probe = URL(string: (config["origin"] as! String) + "/qa/edit-probe")!
+    func status() async throws -> [String: Any] {
+      let (data, _) = try await URLSession.shared.data(from: probe)
+      return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+    func edit(from: String, to: String) throws {
+      let more = app.buttons["record-more-" + id].firstMatch
+      XCTAssertTrue(more.waitForExistence(timeout: 6))
+      let pending = local.exists
+      more.tap()
+      let action = app.buttons[pending ? "Edit record" : "record-focus-edit"].firstMatch
+      XCTAssertTrue(action.waitForExistence(timeout: 5))
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+        predicate: NSPredicate(format: "hittable == true"), object: action)], timeout: 5), .completed)
+      action.tap()
+      XCTAssertTrue(editor.waitForExistence(timeout: 5))
+      XCTAssertEqual(editor.value as? String, from)
+      editor.press(forDuration: 0.05)
+      editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: from.count) + to)
+      XCTAssertEqual(editor.value as? String, to)
+      app.buttons["record-edit-save"].tap()
+      XCTAssertTrue(editor.waitForNonExistence(timeout: 3), "Done closes after local storage while the PATCH reply is held")
+      XCTAssertTrue(local.waitForExistence(timeout: 5))
+    }
+    XCTAssertTrue(saved.waitForExistence(timeout: 10))
+    try edit(from: "SYNTHETIC A", to: "SYNTHETIC B")
+    var snapshotB = try await status()
+    for _ in 0..<30 where snapshotB["held"] as? Int != 1 {
+      try await Task.sleep(for: .milliseconds(100))
+      snapshotB = try await status()
+    }
+    XCTAssertEqual(snapshotB["held"] as? Int, 1)
+    XCTAssertEqual(snapshotB["versions"] as? [String], ["SYNTHETIC A","SYNTHETIC B"])
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["hold": false]) }
+    try edit(from: "SYNTHETIC B", to: "SYNTHETIC C")
+    let showingC = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC C")).firstMatch
+    XCTAssertTrue(showingC.waitForExistence(timeout: 5))
+    snapshot("offline-edit-held-reply")
+    app.terminate()
+    launch(requireFirstFixture: false)
+    XCTAssertTrue(local.waitForExistence(timeout: 5))
+    XCTAssertTrue(showingC.waitForExistence(timeout: 5))
+    XCTAssertFalse(saved.exists)
+    snapshot("offline-edit-restored")
+    let query = app.textFields["record-search-query"]
+    let result = app.buttons["record-search-hit-" + id]
+    let retry = app.buttons["record-search-retry"]
+    tapAndWait(app.buttons["workspace-search"], for: query)
+    query.tap()
+    query.typeText("SYNTHETIC A")
+    XCTAssertTrue(retry.waitForExistence(timeout: 12))
+    XCTAssertFalse(result.exists, "The cached version must not match a removed phrase")
+    app.buttons["record-search-clear"].tap()
+    query.tap()
+    query.typeText("SYNTHETIC C")
+    XCTAssertTrue(result.waitForExistence(timeout: 5))
+    XCTAssertTrue(retry.waitForExistence(timeout: 12))
+    XCTAssertEqual(app.buttons.matching(identifier: "record-search-hit-" + id).count, 1)
+    XCTAssertTrue(result.label.contains("Not synced yet"))
+    snapshot("offline-search-local")
+    tapAndWait(result, for: app.buttons["record-search-copy"])
+    XCTAssertTrue(showingC.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["record-search-reference"].exists)
+    snapshot("offline-search-reader")
+    // Stay in the reader while the receipt arrives. The same note becomes
+    // selectable as a source only after the acknowledged version is visible.
+    control("capture-gate", ["hold": false])
+    XCTAssertTrue(app.buttons["record-search-reference"].waitForExistence(timeout: 25))
+    XCTAssertTrue(showingC.exists)
+    snapshot("offline-search-acknowledged")
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(result.waitForExistence(timeout: 5))
+    XCTAssertFalse(result.label.contains("Not synced yet"))
+    XCTAssertEqual(app.buttons.matching(identifier: "record-search-hit-" + id).count, 1)
+    app.buttons["record-search-done"].tap()
+    XCTAssertTrue(saved.waitForExistence(timeout: 25))
+    XCTAssertFalse(local.exists)
+    let after = try await status()
+    XCTAssertEqual(after["committed"] as? Int, 1)
+    XCTAssertEqual(after["versions"] as? [String], ["SYNTHETIC A","SYNTHETIC B","SYNTHETIC C"])
+    XCTAssertTrue(showingC.exists)
+  }
+
   func test28PartialInsightAndOpeningChatStayUnsent() async throws {
     launch(requireFirstFixture: false)
     try revealExactReferenceCard("partial-reference")

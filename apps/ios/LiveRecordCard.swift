@@ -61,6 +61,8 @@ struct LocalRecordActions {
   let share: (() -> Void)?
   var retry: (() -> Void)? = nil
   var edit: (() -> Void)? = nil
+  var original: (() -> Void)? = nil
+  var review: (() -> Void)? = nil
 }
 
 struct LiveRecordRow: View {
@@ -150,9 +152,10 @@ struct LiveRecordRow: View {
         }
         if !showsFullText {
           if let localActions {
-            if localActions.share != nil || localActions.retry != nil || localActions.edit != nil {
+            if localActions.share != nil || localActions.retry != nil || localActions.edit != nil || localActions.original != nil {
               Menu {
                 if let edit = localActions.edit { Button(language.text(.iosCardEditRecord), systemImage: "pencil", action: edit) }
+                if let original = localActions.original { Button(language.text(.iosCardOriginal), systemImage: "doc.text", action: original) }
                 if let share = localActions.share { Button(language.text(.iosCardSharePlain), systemImage: "square.and.arrow.up", action: share) }
                 if let retry = localActions.retry { Button(language.text(.iosCardRetrySync), systemImage: "arrow.clockwise", action: retry) }
               } label: { moreLabel }
@@ -172,8 +175,19 @@ struct LiveRecordRow: View {
         RecordPlaceLabel(label: location).padding(.top, 4)
       }
       if let localActions, replyState == nil {
-        Text(localActions.status).font(.caption).foregroundStyle(.secondary).padding(.top, 4)
-          .accessibilityIdentifier("capture-delivery-status")
+        if let review = localActions.review {
+          Button(action: review) {
+            HStack(spacing: 6) {
+              Image(systemName: "rectangle.on.rectangle")
+              Text(localActions.status).multilineTextAlignment(.leading)
+              Image(systemName: "chevron.forward").font(.caption2)
+            }.font(.subheadline.weight(.medium)).foregroundStyle(liveVoiceTint)
+              .frame(minHeight: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).accessibilityIdentifier("record-review-edits")
+        } else {
+          Text(localActions.status).font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+            .accessibilityIdentifier("capture-delivery-status")
+        }
       }
     }.foregroundStyle(.primary).padding(.horizontal, 16).padding(.top, showsFullText ? 8 : 0)
       .padding(.bottom, disclosureEndsCard ? 0 : (audioAsset == nil ? 12 : 6))
@@ -192,6 +206,7 @@ struct LiveRecordRow: View {
         }
         if let localActions {
           if let edit = localActions.edit { Button(language.text(.iosCardEditRecord), action: edit) }
+          if let original = localActions.original { Button(language.text(.iosCardOriginal), action: original) }
           if let share = localActions.share { Button(language.text(.iosCardSharePlain), action: share) }
           if let retry = localActions.retry { Button(language.text(.iosCardRetrySync), action: retry) }
         } else {
@@ -205,7 +220,8 @@ struct LiveRecordRow: View {
         }
       }
       .onChange(of: record.version) { previous, next in
-        if previous != 0 || next != 1 { expanded = false }
+        // Saving locally and receiving its acknowledgement are the same note.
+        if previous > 0 && next > 0 && !record.hasOriginalAudio { expanded = false }
       }
   }
   private var moreLabel: some View {
@@ -237,7 +253,7 @@ struct LiveRecordRow: View {
       }
       if let audioAsset {
         ChatAudioPlayer(client: client, asset: audioAsset, owner: identity, durationHint: record.meta?.audioDurationSeconds, style: .note)
-        if record.meta?.transcriptionFailed == true || transcriptionState != .idle {
+        if localActions == nil && (record.meta?.transcriptionFailed == true || transcriptionState != .idle) {
           transcriptionRecovery
         }
       }
