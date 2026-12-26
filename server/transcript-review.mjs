@@ -107,6 +107,8 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
       // original lifecycle only. They automatically retry version_conflict,
       // so a stale lifecycle must return a different, terminal response.
       const legacyKeep = action === 'keep' && !proposal_id && !expected;
+      if (action === 'apply' && row.chat_request_id && proposal.version !== record.version)
+        fail(409,'voice_source_changed','Check the latest edits before comparing this transcript.');
       if (action === 'keep' && (!proposal_id || expected || proposal.version !== record.version))
         store.requireObservedSource(user,id,expected,true,'voice_source_changed');
       if ((!legacyKeep && proposal.id !== proposal_id) ||
@@ -169,6 +171,12 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
   const pending = jobID=>store.db.prepare(`SELECT * FROM record_voice_jobs
     WHERE id=? AND chat_request_id IS NOT NULL AND chat_reply_id IS NULL AND status IN ('needs_review','failed')`).get(jobID);
   const running=new Set();
+  function requestedVersion(row) {
+    const message=store.db.prepare("SELECT sources FROM messages WHERE user_id=? AND id=? AND role='user'")
+      .get(row.user_id,row.chat_request_id);
+    const [source]=JSON.parse(message?.sources || '[]');
+    return source?.record_id===row.record_id ? source.version : null;
+  }
   async function finish(jobID) {
     if(shutdown.aborted)return;
     const row=pending(jobID);
@@ -182,11 +190,8 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
       if(voiceJobs.latest(user,id)?.id!==jobID)fail(409,'review_unavailable','A newer transcription has started.');
       // A Chat action can reuse an older pending recognition. Its message
       // pins the exact revision the reader selected, including after restart.
-      const message=store.db.prepare("SELECT sources FROM messages WHERE user_id=? AND id=? AND role='user'")
-        .get(user,row.chat_request_id);
-      const [source]=JSON.parse(message?.sources || '[]');
       const record=store.getCurrentRecord(user,id);
-      if(source?.record_id!==id || source.version!==record.version)
+      if(requestedVersion(row)!==record.version)
         fail(409,'version_conflict','The note changed before comparison.');
       const {proposal}=await service.request(user,id,{action:'prepare',job_id:jobID,expected_updated_at:record.updated_at});
       if(shutdown.aborted||!pending(jobID))return;
@@ -249,9 +254,14 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
         return {proposal:proposal.version===record.version ? proposal : null,proposal_id:proposal.id,record};
       }
       if (action === 'prepare') {
-        const {proposal,record}=read(user,id,jobID);
+        const {proposal,record,row}=read(user,id,jobID);
         if (proposal.version !== record.version) {
-          store.requireObservedSource(user,id,expectedRecordUpdate(input),true,'voice_source_changed');
+          const observed=expectedRecordUpdate(input);
+          // Shipped clients retry a stale decision with an unstamped prepare.
+          // Never let that retry authorize another version for the model.
+          if (row.chat_request_id && !observed && requestedVersion(row)!==record.version)
+            fail(409,'voice_source_changed','Check the latest edits before comparing this transcript.');
+          store.requireObservedSource(user,id,observed,true,'voice_source_changed');
         }
         const identity = [user,id,jobID].join('/');
         if (!active.has(identity)) {

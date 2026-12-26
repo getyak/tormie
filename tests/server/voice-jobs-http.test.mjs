@@ -644,7 +644,10 @@ test('card Chat admits one real turn, auto-publishes unedited words and verifies
   const post=(body,key)=>f.request(base+'/transcript-review',{job_id,...body},f.token,key);
   assert.equal(passes.length,0,'The change during recognition is outside the original request');
   assert.equal((await post({action:'inspect'},'inspect')).body.proposal,null);
-  const prepare=async()=> (await post({action:'prepare'},'prepare')).body.proposal;
+  const prepare=async()=>{
+    const {record}= (await post({action:'inspect'},'inspect')).body;
+    return (await post({action:'prepare',expected_updated_at:record.updated_at},'prepare')).body.proposal;
+  };
   const proposal=await prepare();
   assert.equal(passes.length,2);
   assert.equal(passes[0].previous_selected_words,'Recognition 2');
@@ -652,7 +655,13 @@ test('card Chat admits one real turn, auto-publishes unedited words and verifies
   assert.equal(proposal.text,'Corrected name. New.');
   assert.equal((await poll()).body.record.text,'Corrected name.');
   await edit('Latest name.',4);
-  assert.equal((await post({action:'apply',proposal_id:proposal.id},'stale')).status,409);
+  const stale=await post({action:'apply',proposal_id:proposal.id},'stale');
+  assert.equal(stale.status,409);
+  assert.equal(stale.body.error.code,'voice_source_changed','Legacy compare loops must stop on a new revision');
+  const replay=await post({action:'prepare'},'legacy-unobserved');
+  assert.equal(replay.status,409);
+  assert.equal(replay.body.error.code,'voice_source_changed');
+  assert.equal(passes.length,2,'Old clients cannot automatically resubmit newly edited text');
   const latest=await prepare();
   const result=await post({action:'apply',proposal_id:latest.id},'accepted');
   assert.equal(result.body.record.text,'Latest name. New.');
