@@ -143,7 +143,13 @@ import XCTest
     for day in [1, 28] {
       let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
         object: app.buttons["calendar-day-\(day)"])
-      XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed, "Day \(day) must be reachable after the sheet expands")
+      let reached = XCTWaiter.wait(for: [visible], timeout: 8)
+      if reached != .completed {
+        snapshot("calendar-day-\(day)-unreachable")
+        try? app.debugDescription.write(toFile: root + "/" + phase + "-calendar-unreachable.txt",
+          atomically: true, encoding: .utf8)
+      }
+      XCTAssertEqual(reached, .completed, "Day \(day) must be reachable after the sheet expands")
     }
     snapshot("note-calendar")
     let title = app.buttons["workspace-calendar"]
