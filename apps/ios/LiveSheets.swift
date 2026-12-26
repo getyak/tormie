@@ -686,6 +686,9 @@ struct LiveVoiceSheet: View {
         recorder
       }
     }.task(id: store.voiceCaptionContextKey) { capture.bind(identity: store.identity, client: store.client, liveCaptionsAvailable: store.canUseLiveCaptions) }
+      .task(id: capture.recording ? nil : capture.selectedID) {
+        if let draft = capture.selected { await capture.readDuration(of: draft) }
+      }
       .onAppear { capture.language = language }
       .onChange(of: language) { _, next in capture.language = next }
       .onDisappear { recordingTask?.cancel(); capture.stop() }
@@ -866,6 +869,7 @@ struct LiveVoiceSheet: View {
     guard let draft = capture.selected, let url = capture.savedURL, !saving else { return }
     saving = true
     defer { saving = false }
+    guard await capture.readDuration(of: draft), !Task.isCancelled, store.identity == draft.identity else { return }
     if await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id, createdAt: draft.createdAt,
       timezone: draft.timezone, text: draft.reviewedTranscript ?? "",
       transcriptProvider: draft.reviewedTranscript.map { _ in draft.manuallyEdited == true ? "user-edited" : draft.streamFinal == true ? "doubao" : FinishedVoiceRecording.transcriptProvider },
