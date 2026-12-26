@@ -101,6 +101,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def queue_write(self, path, body):
         token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+        if not token.startswith("synthetic-queue-"):
+            return self.reply(200, {})
         key = self.headers.get("Idempotency-Key")
         with GATES_LOCK:
             if token == "synthetic-queue-expired":
