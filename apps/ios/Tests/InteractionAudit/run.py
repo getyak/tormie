@@ -425,9 +425,13 @@ def prepare(root, revision, phase, *, product04=False):
     }
     guard !Task.isCancelled, epoch == connectionOwnerEpoch''', 1)
             if product04:
-                checkpoint = 'try await cache.save(state, revision: diskRevision)\n'
-                if text.count(checkpoint) != 1:
+                # Both pre-decision baselines and current workspaces report
+                # only after the throwing save returns. Never mark a draft write.
+                saves = re.findall(r'^      try await cache\.save\(state, revision: diskRevision'
+                                   r'(?:, decisions: diskDecisions, confirming: decision)?\)\n', text, re.M)
+                if len(saves) != 1:
                     raise RuntimeError('Expected a single durable workspace checkpoint for Product Eval instrumentation.')
+                checkpoint = saves[0]
                 text = text.replace(checkpoint, checkpoint + '      QAMetrics.saveProduct04Outbox(state.pending.items)\n', 1)
             # Count each reference invocation in the generated QA client only.
             # Log identity/version, never the record's original text or draft.
