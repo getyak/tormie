@@ -218,8 +218,29 @@ extension WorkspaceDisk {
       let c = "Synthetic voice C"
       let d = "Synthetic handwritten D"
       _ = try await control("synced-offline-on")
+      let correctionID = UUID()
+      let captionSlot = RecordEditDraft.Slot(owner: owner, recordID: a.id, field: .body)
+      let transcriptSlot = RecordEditDraft.Slot(owner: owner, recordID: a.id, field: .transcript)
+      if separate {
+        let caption = UUID(), words = UUID()
+        let session = voiceNote.writingSessionID
+        _ = try await voiceNote.openEditorDraft(in: captionSlot, editor: caption, sessionID: session)
+        _ = try await voiceNote.openEditorDraft(in: transcriptSlot, editor: words, sessionID: session)
+        let writing = voiceNote.checkpointEditorDraft(.init(slot: captionSlot, base: a,
+          text: "Synthetic unopened caption", operation: UUID()), in: captionSlot, editor: caption,
+          sessionID: session, immediate: true)
+        let correcting = voiceNote.checkpointEditorDraft(.init(slot: transcriptSlot, base: a, text: b, operation: correctionID),
+          in: transcriptSlot, editor: words, sessionID: session, immediate: true)
+        check(await writing?.value == true, "Q-05 preserve the handwritten caption checkpoint")
+        check(await correcting?.value == true, "Q-05 preserve the separate correction checkpoint")
+        let copy = WorkspaceDisk(cache: cache)
+        let captionText = try await copy.editorDraft(captionSlot)?.text
+        let transcriptText = try await copy.editorDraft(transcriptSlot)?.text
+        check(captionText == "Synthetic unopened caption" && transcriptText == b && voiceNote.pending.isEmpty,
+          "M-02 the caption and transcript can both be in progress without a submission")
+      }
       let savedB = separate
-        ? await voiceNote.editTranscript(record: a, text: b)
+        ? await voiceNote.editTranscript(record: a, text: b, requestID: correctionID)
         : await voiceNote.edit(record: a, text: b)
       check(savedB, "M-01 M-02 a voice correction saves locally without a reply (\(name))")
       if let localB = voiceNote.localNoteCaptures.first?.localRecord {
@@ -249,6 +270,12 @@ extension WorkspaceDisk {
       await restored.flush()
       let remote = try await restored.client!.record(a.id)
       let history = remote.versions ?? []
+      if separate {
+        let caption = try await restored.openEditorDraft(in: captionSlot, editor: UUID(), sessionID: restored.writingSessionID)
+        let correction = try await restored.openEditorDraft(in: transcriptSlot, editor: UUID(), sessionID: restored.writingSessionID)
+        check(caption?.text == "Synthetic unopened caption" && caption?.sameBasis(as: remote.record) == false &&
+          correction == nil, "M-02 delivering the correction retires only its own checkpoint")
+      }
       check(restored.pending.isEmpty && remote.record.id == a.id && remote.record.assets == a.assets &&
         history.map(\.text) == (separate ? [a.text, a.text, a.text, d] : [a.text, b, c]) &&
         history.compactMap { $0.meta?.transcript?.text } == (separate ? ["Synthetic voice A", b, c, c] : [a.text, b, c]),

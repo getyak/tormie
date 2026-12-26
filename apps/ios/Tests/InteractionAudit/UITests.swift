@@ -2386,8 +2386,8 @@ import XCTest
     XCTAssertTrue(saved.waitForExistence(timeout: 10))
     control("capture-gate", ["offline": true])
     defer { control("capture-gate", ["hold": false]) }
-    for (from, to) in [("SYNTHETIC voice A","SYNTHETIC voice B"), ("SYNTHETIC voice B","SYNTHETIC voice C")] {
-      let local = pending.exists
+    let editor = app.textViews["record-edit-transcript"]
+    func openCorrection(local: Bool) {
       let more = app.buttons["record-more-" + id].firstMatch
       XCTAssertTrue(more.waitForExistence(timeout: 6))
       more.tap()
@@ -2397,12 +2397,33 @@ import XCTest
       let correct = app.buttons["record-correct-transcript"]
       XCTAssertTrue(correct.waitForExistence(timeout: 6))
       correct.tap()
-      let editor = app.textViews["record-edit-transcript"]
       XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    }
+    for (from, to) in [("SYNTHETIC voice A","SYNTHETIC voice B"), ("SYNTHETIC voice B","SYNTHETIC voice C")] {
+      let local = pending.exists
+      openCorrection(local: local)
       XCTAssertEqual(editor.value as? String, from)
       editor.tap()
       editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: from.count) + to)
       XCTAssertEqual(editor.value as? String, to)
+      if !local {
+        let durable = NSPredicate { _, _ in
+          (try? self.currentRunEvents())?.contains {
+            $0["event"] as? String == "transcript-checkpoint" &&
+              $0["id"] as? String == id && $0["bytes"] as? Int == to.utf8.count
+          } == true
+        }
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: durable, object: nil)], timeout: 8)
+        app.terminate()
+        launch(requireFirstFixture: false)
+        XCTAssertTrue(saved.waitForExistence(timeout: 10))
+        XCTAssertFalse(pending.exists, "An unsaved correction cannot enter the delivery queue")
+        openCorrection(local: false)
+        XCTAssertTrue(app.descendants(matching: .any)["transcript-edit-recovered"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertEqual(editor.value as? String, to)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC handwritten A")).firstMatch.exists)
+        snapshot("offline-transcript-draft-restored")
+      }
       app.navigationBars["Original record"].buttons["Done"].tap()
       XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
       XCTAssertTrue(pending.waitForExistence(timeout: 6))

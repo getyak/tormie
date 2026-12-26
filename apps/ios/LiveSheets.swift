@@ -793,6 +793,7 @@ struct LiveRecordDetail: View {
   private var language: InterfaceLanguage { agendaLanguage }
   @Bindable var store: WorkspaceStore
   let record: ServiceRecord
+  var correctOnOpen = false
   @Environment(\.dismiss) private var dismiss
   @State private var saving = false
   @State private var detailOwner: WorkspaceIdentity?
@@ -810,28 +811,129 @@ struct LiveRecordDetail: View {
   @State private var transcriptControl = WritingEditorControl()
   @State private var editingBasis: ServiceRecord?
   @State private var transcriptBasis: ServiceRecord?
-  private func saveCorrection(close: Bool = false) {
-    guard !saving, let basis = transcriptBasis, let session = detailSession,
-      session == store.writingSessionID, detailOwner == store.identity,
-      let words = transcriptControl.finishInput(fallback: transcriptDraft) else { return }
-    transcriptDraft = words
-    guard words.utf8.count <= 256_000 else { return }
+  @State private var correctionEditor = UUID()
+  @State private var correctionID = UUID()
+  @State private var correctionRecovered = false
+  @State private var correctionError: String?
+  @State private var discardCorrection = false
+  private var correctionSlot: RecordEditDraft.Slot? {
+    detailOwner.map { RecordEditDraft.Slot(owner: $0, recordID: record.id, field: .transcript) }
+  }
+  private var correctionChanged: Bool {
+    guard let original = transcriptBasis?.editableTranscript else { return false }
+    return !transcriptDraft.utf8.elementsEqual(original.utf8)
+  }
+  private var needsCorrectionReview: Bool {
+    guard let source = transcriptBasis, let original = source.editableTranscript else { return false }
+    let latest = current
+    guard let updated = latest.editableTranscript else { return true }
+    return source.version != latest.version || !original.utf8.elementsEqual(updated.utf8) ||
+      source.meta?.transcript?.originalAssetID != latest.meta?.transcript?.originalAssetID
+  }
+  private func openCorrection() async {
+    guard !saving, !editingTranscript, let slot = correctionSlot,
+      let session = detailSession, session == store.writingSessionID, detailOwner == store.identity else { return }
+    saving = true; correctionError = nil
+    defer { saving = false }
+    do {
+      let draft = try await store.openEditorDraft(in: slot, editor: correctionEditor, sessionID: session)
+      guard session == store.writingSessionID, !Task.isCancelled else { return }
+      let basis = draft?.base ?? current
+      guard let words = basis.editableTranscript else { return }
+      transcriptBasis = basis
+      transcriptDraft = draft?.text ?? words
+      correctionID = draft?.operation ?? UUID()
+      correctionRecovered = draft != nil
+      editingTranscript = true
+    } catch is CancellationError { return }
+    catch { if session == store.writingSessionID { correctionError = language.text(.iosEditRecoveryFailed) } }
+  }
+  private func updateCorrection(_ value: String, rebasing: Bool = false) {
+    guard !saving, editingTranscript, let basis = transcriptBasis, let session = detailSession,
+      session == store.writingSessionID, let slot = correctionSlot, detailOwner == store.identity,
+      rebasing || !transcriptDraft.utf8.elementsEqual(value.utf8) else { return }
+    transcriptDraft = value
+    let operation = UUID()
+    correctionID = operation
+    let draft = correctionChanged ? RecordEditDraft(slot: slot, base: basis, text: value, operation: operation) : nil
+    guard let write = store.checkpointEditorDraft(draft, in: slot, editor: correctionEditor,
+      sessionID: session, immediate: rebasing) else { return }
+    Task {
+      let success = await write.value
+      guard session == store.writingSessionID, operation == correctionID, !write.isCancelled else { return }
+      correctionError = success ? nil : language.text(.iosEditCheckpointFailed)
+    }
+  }
+  private func saveCorrection(close: Bool = false, discard: Bool = false) {
+    guard !saving, let basis = transcriptBasis, let session = detailSession, let slot = correctionSlot,
+      session == store.writingSessionID, detailOwner == store.identity else { return }
+    if !discard {
+      guard !needsCorrectionReview, let words = transcriptControl.finishInput(fallback: transcriptDraft),
+        words.utf8.count <= 256_000 else { return }
+      updateCorrection(words)
+    }
+    let submit = !discard && correctionChanged
+    let value = transcriptDraft, operation = correctionID
     saving = true
     Task {
       defer { saving = false }
       guard session == store.writingSessionID else { return }
-      if await store.editTranscript(record: basis, text: words) {
-        editingTranscript = false
-        if close { dismiss() }
+      if submit {
+        guard await store.editTranscript(record: basis, text: value, sessionID: session, requestID: operation)
+        else { correctionError = language.text(.iosTranscriptUpdateFailed); return }
       }
+      guard session == store.writingSessionID else { return }
+      let clearing = store.checkpointEditorDraft(nil, in: slot, editor: correctionEditor, sessionID: session, immediate: true)
+      guard await clearing?.value == true else { correctionError = language.text(.iosEditCheckpointFailed); return }
+      guard session == store.writingSessionID else { return }
+      editingTranscript = false; transcriptBasis = nil; correctionError = nil
+      if close || correctOnOpen { dismiss() }
     }
+  }
+  @ViewBuilder private var correctionPanel: some View {
+    if correctionRecovered && correctionChanged {
+      Label(language.text(.iosEditRecovered), systemImage: "clock.arrow.circlepath")
+        .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("transcript-edit-recovered")
+    }
+    if needsCorrectionReview {
+      VStack(alignment: .leading, spacing: 8) {
+        Text(language.text(.iosTranscriptionChanged)).font(.footnote).foregroundStyle(.secondary)
+        if let words = current.editableTranscript {
+          Text(words).textSelection(.enabled).accessibilityIdentifier("transcript-review-current")
+          if let source = transcriptBasis?.meta?.transcript?.originalAssetID,
+            current.meta?.transcript?.originalAssetID == source {
+            Button(language.text(.iosUseDraftNextVersion)) {
+              transcriptBasis = current
+              updateCorrection(transcriptDraft, rebasing: true)
+            }.frame(minHeight: 44).disabled(saving).accessibilityIdentifier("transcript-review-use-draft")
+          }
+        }
+      }.padding(12).background(liveGreen.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+    }
+    MarkdownEditor(text: Binding(get: { transcriptDraft }, set: { updateCorrection($0) }),
+      focused: $transcriptFocused, sourceMode: true, control: transcriptControl,
+      accessibilityName: language.text(.iosCorrectRecognizedText), accessibilityID: "record-edit-transcript")
+      .frame(minHeight: 180).disabled(saving)
+    HStack {
+      Button(language.text(.iosCancel)) {
+        if correctionChanged { discardCorrection = true } else { saveCorrection(discard: true) }
+      }.disabled(saving)
+      Spacer()
+      Button(language.text(.iosSaveCorrectedText)) { saveCorrection() }
+        .disabled(saving || needsCorrectionReview || transcriptDraft.utf8.count > 256_000)
+        .accessibilityIdentifier("record-edit-transcript-save")
+    }.frame(minHeight: 44)
+      .alert(language.text(.iosDiscardChangesTitle), isPresented: $discardCorrection) {
+        Button(language.text(.iosDiscardChanges), role: .destructive) { saveCorrection(discard: true) }
+        Button(language.text(.iosKeepEditing), role: .cancel) {}
+      } message: { Text(language.text(.iosEditsNotSaved)) }
   }
   var current: ServiceRecord {
     // An unsynced edit outranks the server version it was based on.
     if let local = store.localNoteCaptures.first(where: { $0.recordID == record.id }) {
       return local.localRecord
     }
-    let detail = store.inspectedRecord?.record ?? record
+    let detail = store.inspectedRecord.flatMap { $0.record.id == record.id ? $0.record : nil } ?? record
     guard let synced = store.records.first(where: { $0.id == detail.id }) else { return detail }
     return RecordMerge.apply(existing: [detail], incoming: [synced]).first ?? detail
   }
@@ -859,25 +961,18 @@ struct LiveRecordDetail: View {
             VStack(alignment: .leading, spacing: 8) {
               Text(language.text(current.meta?.transcript?.edited == true ? .iosCorrectedFromAudio : .iosFromAudio)).font(.caption).foregroundStyle(.secondary)
               if editingTranscript {
-                MarkdownEditor(text: $transcriptDraft, focused: $transcriptFocused, sourceMode: true,
-                  control: transcriptControl, accessibilityName: language.text(.iosCorrectRecognizedText),
-                  accessibilityID: "record-edit-transcript")
-                  .frame(minHeight: 180).disabled(saving)
-                HStack {
-                  Button(language.text(.iosCancel)) { editingTranscript = false }.disabled(saving)
-                  Spacer()
-                  Button(language.text(.iosSaveCorrectedText)) { saveCorrection() }
-                    .disabled(saving || transcriptDraft.utf8.count > 256_000)
-                    .accessibilityIdentifier("record-edit-transcript-save")
-                }.frame(minHeight: 44)
+                correctionPanel
               } else {
                 if !words.isEmpty { Text(words).font(.body).lineSpacing(5).textSelection(.enabled) }
                 if current.editableTranscript != nil {
-                  Button(language.text(.iosCorrectRecognizedText)) { transcriptDraft = words; transcriptBasis = current; editingTranscript = true }
+                  Button(language.text(.iosCorrectRecognizedText)) { Task { await openCorrection() } }
                     .frame(minHeight: 44).disabled(saving).accessibilityIdentifier("record-correct-transcript")
                 }
               }
             }
+          }
+          if let correctionError {
+            Text(correctionError).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
           }
           if current.voiceProcessing?.status == "needs_review", let words = current.voiceProcessing?.resultText {
             VStack(alignment: .leading, spacing: 8) {
@@ -1019,7 +1114,11 @@ struct LiveRecordDetail: View {
           }
         }.padding(24)
       }.navigationTitle(language.text(.iosOriginalRecord)).navigationBarTitleDisplayMode(.inline)
-        .task { detailOwner = store.identity; detailSession = store.writingSessionID }
+        .task {
+          guard detailSession == nil else { return }
+          detailOwner = store.identity; detailSession = store.writingSessionID
+          if correctOnOpen { await openCorrection() }
+        }
         .onAppear { isReadingDetail = true }
         .onDisappear { isReadingDetail = false }
         .sheet(item: $editingBasis) { basis in
@@ -1044,7 +1143,7 @@ struct LiveRecordDetail: View {
         ToolbarItem(placement: .topBarLeading) {
           Button(language.text(.iosDone)) {
             if editingTranscript { saveCorrection(close: true) } else { dismiss() }
-          }.disabled(saving || (editingTranscript && transcriptDraft.utf8.count > 256_000))
+          }.disabled(saving || (editingTranscript && (needsCorrectionReview || transcriptDraft.utf8.count > 256_000)))
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button(language.text(.iosRecEdit)) { editingBasis = current }.disabled(saving || editingTranscript)
@@ -1063,7 +1162,7 @@ struct LiveRecordDetail: View {
       && !editingTranscript && !saving && reminderTarget == nil && !editingPlaces && ShareCardDocument.record(current).hasContent
   }
   private var previousVersions: [RecordVersion] {
-    let known = store.inspectedRecord?.versions ?? []
+    let known = store.inspectedRecord.flatMap { $0.record.id == record.id ? $0.versions : nil } ?? []
     if current.version > 0 { return known.filter { $0.version < current.version } }
     guard let original = store.localNoteCaptures.first(where: { $0.acknowledgedOriginal?.id == record.id })?.acknowledgedOriginal
       else { return [] }

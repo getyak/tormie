@@ -644,7 +644,6 @@ private struct RecordingReview: View {
   var store: WorkspaceStore?
   @Environment(\.interfaceLanguage) private var language
   @State private var recording = SystemRecordingCoordinator.shared
-  @State private var editText: String?
   @State private var editSource: ServiceRecord?
   @State private var editSession: UUID?
   @State private var working = false
@@ -659,7 +658,6 @@ private struct RecordingReview: View {
     return store.records.first { $0.id == id }
   }
   private func endEditing() {
-    editText = nil
     editSource = nil
     editSession = nil
     failed = false
@@ -684,6 +682,19 @@ private struct RecordingReview: View {
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
       .onChange(of: store?.writingSessionID) { _, _ in endEditing() }
+      .sheet(item: $editSource, onDismiss: endEditing) { source in
+        if let store, editSession == store.writingSessionID,
+          store.identity?.storageKey == result.draft.account.key {
+          // Notes and the recording result must recover the same unsaved
+          // correction. A spoken body and an attached transcript stay distinct.
+          if source.bodyIsDerivedTranscript {
+            LiveRecordEditor(store: store, record: source).presentationDragIndicator(.visible)
+          } else {
+            LiveRecordDetail(store: store, record: source, correctOnOpen: true)
+              .presentationDragIndicator(.visible)
+          }
+        }
+      }
   }
 
   @ViewBuilder private func transcript(for record: ServiceRecord, store: WorkspaceStore) -> some View {
@@ -692,41 +703,13 @@ private struct RecordingReview: View {
       HStack {
         Text(language.text(.viewTranscript)).font(.headline)
         Spacer()
-        if editText == nil {
-          Button(language.text(.iosRecEdit)) {
-            editSource = record
-            editSession = store.writingSessionID
-            editText = text
-          }.frame(minHeight: 44)
-        }
+        Button(language.text(.iosRecEdit)) {
+          editSession = store.writingSessionID
+          editSource = record
+        }.frame(minHeight: 44).disabled(working || editSource != nil)
+          .accessibilityIdentifier("recording-correct-saved-text")
       }
-      if let current = editText {
-        TextEditor(text: Binding(get: { editText ?? current }, set: { editText = $0 }))
-          .disabled(working)
-          .scrollContentBackground(.hidden).frame(minHeight: 170).accessibilityLabel(language.text(.viewTranscript))
-        HStack {
-          Button(language.text(.iosCancel)) { endEditing() }.frame(minHeight: 44).disabled(working)
-          Spacer()
-          Button(language.text(.iosSaveChanges)) {
-            guard let source = editSource, let session = editSession, !working,
-              session == store.writingSessionID else { return }
-            working = true
-            Task {
-              defer { working = false }
-              let saved: Bool
-              if source.bodyIsDerivedTranscript {
-                saved = await store.edit(record: source, text: current, sessionID: session)
-              } else {
-                saved = await store.editTranscript(record: source, text: current, sessionID: session)
-              }
-              guard session == store.writingSessionID, editSession == session else { return }
-              if saved { endEditing() } else { failed = true }
-            }
-          }.frame(minHeight: 44).disabled(working || current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-      } else {
-        Text(text).font(.body).lineSpacing(5).textSelection(.enabled)
-      }
+      Text(text).font(.body).lineSpacing(5).textSelection(.enabled)
     } else if case .waiting(let deadline) = store.voiceTextState(for: record) {
       Label(language.retryMessage(at: deadline, speech: true), systemImage: "clock")
         .font(.footnote).foregroundStyle(.secondary)

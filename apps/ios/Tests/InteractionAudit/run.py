@@ -197,6 +197,11 @@ def prepare(root, revision, phase, *, product04=False):
         }.accessibilityIdentifier("qa-recent")
       } else if allowed, !recent.isEmpty {""", 1)
         if name == 'LiveSheets.swift':
+            text = text.replace('      correctionError = success ? nil : language.text(.iosEditCheckpointFailed)',
+                '''      if success, let draft {
+        QAMetrics.mark("transcript-checkpoint", ["id": draft.slot.recordID, "bytes": draft.text.utf8.count])
+      }
+      correctionError = success ? nil : language.text(.iosEditCheckpointFailed)''', 1)
             # A durable checkpoint, not a fixed delay, permits interruption.
             text = text.replace('let success = await write.value\n      if isCurrent, !closing, ticket == requestID, !write.isCancelled { checkpointFailed = !success }',
                 '''let success = await write.value
