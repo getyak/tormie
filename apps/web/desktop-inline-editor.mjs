@@ -1,4 +1,4 @@
-import {derivedRecordBody,readableNoteText,spokenParagraphs} from './record-text-layer.mjs';
+import {derivedRecordBody,readableNoteText,spokenParagraphs,observedSource,guardUnstampedSource} from './record-text-layer.mjs';
 import {createCaptureMedia} from './capture-media.mjs';
 import {chatAttachment as attachmentTile} from './chat-attachment.mjs';
 import {createCaptureEditor,canRenderNoteLive} from './writing-editor.mjs';
@@ -106,9 +106,10 @@ export function createInlineCardEditor({
         }
       }
       if(!current(draft))return saved;
+      const admission={expected_version:saved.version,...observedSource(saved),asset_ids:[...new Set(selected.map(value=>value.assetID))]};
       const result=await request('/records/'+encodeURIComponent(saved.id)+'/transcription',{
-        method:'POST',identity,idempotencyKey:selected[0].item.transcriptionKey,
-        body:{expected_version:saved.version,asset_ids:[...new Set(selected.map(value=>value.assetID))]},
+        method:'POST',identity,idempotencyKey:selected[0].item.transcriptionKey,...guardUnstampedSource(admission),
+        body:admission,
       });
       if(!result.job?.id||result.record?.id!==saved.id||!(result.record.version>=saved.version))
         throw Error(copy('edit.transcriptionAdmission'));

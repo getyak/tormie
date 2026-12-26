@@ -348,6 +348,32 @@ test('T-10 feedback cannot start after Undo with either a stale source or an unc
   assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM runs WHERE user_id=? AND kind='feedback'").get(f.user.id).n,0);
 });
 
+test('T-10 an unprocessed attachment cannot ride a different voice receipt across Undo',async t=>{
+  const f=await fixture(t);
+  const raw=await f.save('Synthetic live text.');
+  const other=(await f.request('/records',{kind:'audio',text:'',assets:[f.asset.id]},f.token,'second-original')).body.record;
+  const path='/records/'+other.id+'/transcription';
+  const admission=await f.request(path,{expected_version:1},f.token,'transcribe-second');
+  await settle(()=>f.request(path,null,f.token),'complete');
+  const header={'X-Tormie-Voice-Jobs':admission.body.job.id};
+  const selected={record_id:other.id,version:2,purpose:'attachment',quote:''};
+  const original={record_id:raw.id,version:1,purpose:'attachment',quote:raw.text,expected_updated_at:raw.updated_at};
+  const send=(key,src,mixed=false)=>f.request('/messages',{text:'Synthetic spoken note',request_ai:false,
+    sources:mixed?[selected,src]:[src]},f.token,key,'POST',mixed?header:{});
+  const first=await send('received',original);
+  assert.equal(first.status,201);
+  const fresh=await trashAndUndo(f,raw);
+  assert.equal((await send('received',original)).body.message.id,first.body.message.id);
+  for(const mixed of [false,true]){
+    for(const proof of [original.expected_updated_at,undefined]){
+      const delayed=await send('delayed-'+mixed+'-'+!!proof,{...original,expected_updated_at:proof},mixed);
+      assert.equal(delayed.status,409);assert.equal(delayed.body.error.code,'voice_source_changed');
+    }
+  }
+  assert.equal((await send('new-human-request',{...original,expected_updated_at:fresh.updated_at},true)).status,201);
+  assert.equal((await send('explicit-quote',{record_id:raw.id,version:1,purpose:'reference',quote:raw.text})).status,201);
+});
+
 test('T-10 a chat waiting for a terminal voice job keeps an existing delivery receipt but cannot send anew after Undo',async t=>{
   const f=await fixture(t), note=await f.save(''), path='/records/'+note.id+'/transcription';
   const admission=await f.request(path,{expected_version:1},f.token,'recognize');
@@ -365,6 +391,30 @@ test('T-10 a chat waiting for a terminal voice job keeps an existing delivery re
   const read=await f.request(path,null,f.token);
   assert.equal(read.body.job,null);
   assert.equal(read.body.record.text,result.body.record.text);
+});
+
+test('T-10 legacy Keep still works before deletion and an old comparison cannot enter a retry loop after Undo', async t=>{
+  const f=await fixture(t), note=await f.save(''), base='/records/'+note.id;
+  const post=(value,key)=>f.request(base+'/transcript-review',value,f.token,key);
+  const poll=()=>f.request(base+'/transcription',null,f.token);
+  await f.request(base+'/transcription',{expected_version:1},f.token,'first');
+  const {body:{record}}=await settle(poll,'complete');
+  const start=async key=>{
+    const result=await post({action:'start',asset_id:f.asset.id,expected_version:record.version},key);
+    assert.equal(result.status,200);
+    await settle(poll,'needs_review');
+    return result.body.job.id;
+  };
+  const old=await start('admit');
+  assert.equal((await post({action:'prepare',job_id:old},'prepare')).status,200);
+  assert.equal((await post({action:'keep',job_id:old},'keep')).status,200);
+  const pending=await start('again'), fresh=await trashAndUndo(f,record);
+  const stale=await post({action:'prepare',job_id:pending},'stale');
+  assert.equal(stale.status,409);
+  assert.equal(stale.body.error.code,'voice_source_changed');
+  const current=await post({action:'prepare',job_id:pending,expected_updated_at:fresh.updated_at},'review');
+  assert.equal(current.status,200);
+  assert.ok(current.body.proposal.id);
 });
 
 test('T-10 an in-flight transcript comparison blocks ordinary deletion only until the comparison settles',async t=>{

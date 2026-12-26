@@ -95,11 +95,14 @@ struct SourceReference: Codable, Equatable, Sendable {
   var coordinate: String? = nil
   var viewingAsset: ServiceAsset? = nil
   var sourceHash: String? = nil
+  // Only an attachment carries this local observation. A quoted version
+  // remains an ordinary citation after its original is restored.
+  var attachmentUpdatedAt: String? = nil
   var contextKey: String { recordID + ":" + String(version) }
   var citationKey: String { contextKey.lowercased() + ":" + (coordinate ?? "original_text") }
   enum CodingKeys: String, CodingKey {
     case recordID = "recordId"
-    case version, quote, purpose, kind, assets, coordinate, viewingAsset, sourceHash
+    case version, quote, purpose, kind, assets, coordinate, viewingAsset, sourceHash, attachmentUpdatedAt
   }
   static func citationKey(_ url: URL) -> String? {
     guard url.scheme == nil, url.path.isEmpty, let fragment = url.fragment else { return nil }

@@ -610,7 +610,7 @@ test('a finished live transcript becomes the derived text layer when the audio r
  const sha=async blob=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))].map(n=>n.toString(16).padStart(2,'0')).join('');
  const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{body}={})=>{
   if(path==='/assets')return {asset:{id:assetID,filename:'voice-3.webm',mime_type:body.type,size_bytes:body.size,sha256:await sha(body),url:'/api/v1/assets/'+assetID}};
-  if(path==='/records'){recordBody=structuredClone(body);recordID=body.id;return {record:{id:body.id,version:1,text:body.text,meta:body.meta,user_id:identity.userId}};}
+  if(path==='/records'){recordBody=structuredClone(body);recordID=body.id;return {record:{id:body.id,version:1,text:body.text,meta:body.meta,user_id:identity.userId,updated_at:'2026-12-25T05:12:43.002Z'}};}
   if(path.includes('/transcription'))transcriptions++;
   if(path==='/messages'){sentBody=structuredClone(body);return {message:{...body,id:body.id,user_id:identity.userId,role:'user',conversation_id:conversation},run:null};}
   throw new Error('Unexpected synthetic request: '+path);
@@ -622,7 +622,7 @@ test('a finished live transcript becomes the derived text layer when the audio r
  assert.equal(transcriptions,0);
  assert.equal(recordBody.text,'Already spoken.');
  assert.equal(recordBody.meta.text_layer,'derived_transcript');
- assert.deepEqual(sentBody.sources,[{record_id:recordID,version:1,quote:'Already spoken.',purpose:'attachment',coordinate:'derived_transcript'}]);
+ assert.deepEqual(sentBody.sources,[{record_id:recordID,version:1,quote:'Already spoken.',purpose:'attachment',coordinate:'derived_transcript',expected_updated_at:'2026-12-25T05:12:43.002Z'}]);
  assert.equal(sentBody.request_ai,true);
 });
 

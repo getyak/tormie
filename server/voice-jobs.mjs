@@ -135,16 +135,31 @@ export class VoiceJobService {
     for (const job of jobs) this.detachJob(job);
   }
   requireMessageJobs(user, header, sources) {
-    if (header === undefined) return;
-    const ids = header.split(',');
-    if (!Array.isArray(sources) || !ids.length || ids.length > sources.length || ids.length > 64) {
+    if (header === undefined && !sources?.length) return;
+    const ids = header === undefined ? [] : header.split(',');
+    if (!Array.isArray(sources) || ids.length > sources.length || ids.length > 64) {
       fail(400, 'invalid_voice_jobs', 'Choose the recordings attached to this message.');
     }
+    const bound = new Set();
     const read = this.store.db.prepare("SELECT record_id FROM record_voice_jobs WHERE user_id=? AND id=? AND detached=0 AND status IN ('failed','complete')");
     for (const id of ids) {
       const job = read.get(user, id.trim());
       if (!job || !sources.some(source => source?.record_id === job.record_id)) {
         fail(409, 'voice_source_changed', 'A recording changed. Review the unsent message.');
+      }
+      bound.add(job.record_id);
+    }
+    // Live captions and opt-out recordings have no job receipt. A different
+    // attachment's job cannot attest to these originals. Explicit citations
+    // remain references to a saved version, independent of this send.
+    const restored = this.store.db.prepare('SELECT 1 FROM record_trash WHERE user_id=? AND record_id=? AND restored_at IS NOT NULL');
+    for (const source of sources) {
+      if (source?.purpose !== 'attachment' || typeof source.record_id !== 'string' || bound.has(source.record_id) ||
+          !restored.get(user, source.record_id)) continue;
+      const record = this.store.getCurrentRecord(user, source.record_id);
+      if (record.kind === 'audio' || record.kind === 'video' ||
+          record.assets?.some(asset => /^(audio|video)\//.test(asset.mime_type))) {
+        this.store.requireObservedSource(user,record.id,expectedRecordUpdate(source),true,'voice_source_changed');
       }
     }
   }

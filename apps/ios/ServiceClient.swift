@@ -299,7 +299,8 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
   }
   var attachmentReference: SourceReference {
     SourceReference(recordID: id, version: version, quote: text, purpose: "attachment", kind: kind,
-      assets: assets, coordinate: bodyIsDerivedTranscript ? "derived_transcript" : "original_text")
+      assets: assets, coordinate: bodyIsDerivedTranscript ? "derived_transcript" : "original_text",
+      attachmentUpdatedAt: updatedAt)
   }
 }
 struct VoiceProcessing: Codable, Equatable, Identifiable, Sendable {
@@ -1539,6 +1540,7 @@ struct ServiceClient: Sendable {
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
+      if $0.purpose == "attachment", let stamp = $0.attachmentUpdatedAt { value["expected_updated_at"] = stamp }
       if let coordinate = $0.coordinate { value["coordinate"] = coordinate }
       if let hash = $0.sourceHash { value["source_hash"] = hash }
       return value

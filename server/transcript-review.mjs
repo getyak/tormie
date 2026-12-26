@@ -103,9 +103,14 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
       ...(expected ? { expected_updated_at:expected } : {})},()=>{
       const {record,row,proposal} = read(user,id,job_id);
       if (row.chat_request_id&&action==='apply')store.requireAgentSource(user,id);
+      // Old clients omit both proofs on Keep. Honor that choice for the
+      // original lifecycle only. They automatically retry version_conflict,
+      // so a stale lifecycle must return a different, terminal response.
+      const legacyKeep = action === 'keep' && !proposal_id && !expected;
       if (action === 'keep' && (!proposal_id || expected || proposal.version !== record.version))
-        store.requireObservedSource(user,id,expected,true,'version_conflict');
-      if (proposal.id !== proposal_id || (proposal.version !== record.version && (action === 'apply' || (proposal.id && !expected))))
+        store.requireObservedSource(user,id,expected,true,'voice_source_changed');
+      if ((!legacyKeep && proposal.id !== proposal_id) ||
+          (proposal.version !== record.version && (action === 'apply' || (proposal.id && !expected))))
         fail(409,'version_conflict','Review the updated transcript.');
       const apply = action === 'apply' && !proposal.unchanged;
       store.db.prepare("UPDATE record_voice_jobs SET status='complete',error=NULL,result_text=NULL,review_state=NULL,updated_at=? WHERE id=?")
@@ -242,7 +247,7 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
       if (action === 'prepare') {
         const {proposal,record}=read(user,id,jobID);
         if (proposal.version !== record.version) {
-          store.requireObservedSource(user,id,expectedRecordUpdate(input),true,'version_conflict');
+          store.requireObservedSource(user,id,expectedRecordUpdate(input),true,'voice_source_changed');
         }
         const identity = [user,id,jobID].join('/');
         if (!active.has(identity)) {

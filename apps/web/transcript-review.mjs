@@ -57,7 +57,7 @@ export function reviewTranscript({view,action,current,request,onRecord,refresh,r
       reveal();
     }catch(error){
       if(!current())return;
-      if(error.code==='version_conflict'){
+      if(error.code==='version_conflict'||error.code==='voice_source_changed'){
         busy(t('transcript.changedOrCheckFailed'));
         button(t('transcript.checkLatestEdits'),()=>submit('inspect'));
         return;

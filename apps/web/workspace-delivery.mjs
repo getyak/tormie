@@ -469,7 +469,9 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
           const recorded = m.record || {};
           const coordinate = recorded.coordinate === 'derived_transcript' || m.transcriptSettled ? 'derived_transcript' : 'original_text';
           const quote = coordinate === 'derived_transcript' ? String(m.transcript?.text ?? recorded.text ?? '') : String(recorded.text || '');
-          return { record_id: recorded.id, version: recorded.version, quote, purpose: 'attachment', coordinate };
+          const proof = !m.voiceJobID && /^(audio|video)\//.test(m.mime) && recorded.expected_updated_at
+            ? { expected_updated_at: recorded.expected_updated_at } : {};
+          return { record_id: recorded.id, version: recorded.version, quote, purpose: 'attachment', coordinate, ...proof };
         });
         body = { ...item.body, sources: [...item.body.sources, ...sources] };
         // A failed or revoked transcription never pretends the model heard the voice.
