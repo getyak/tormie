@@ -244,19 +244,134 @@ struct CaptureSettings: View {
   }
 }
 
+private struct SyncNoteRow: View {
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.timeZone) private var timeZone
+  @Environment(\.dynamicTypeSize) private var typeSize
+  let item: SyncNoteItem
+  private var symbol: String {
+    if item.record.hasOriginalAudio || item.record.kind == "audio" { return "waveform" }
+    switch item.record.kind {
+    case "photo", "image": return "photo"
+    case "video": return "video"
+    case "file": return "doc"
+    default: return "text.alignleft"
+    }
+  }
+  private var title: String {
+    let preview = String(item.record.text.prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines)
+    if !preview.isEmpty { return preview }
+    if item.record.hasOriginalAudio || item.record.kind == "audio" {
+      let label = language.text(.iosSyncRecording)
+      guard let seconds = item.record.meta?.audioDurationSeconds, seconds.isFinite, seconds > 0,
+        seconds < 86400 else { return label }
+      return label + " · " + Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))
+    }
+    switch item.record.kind {
+    case "photo", "image": return language.text(.capturePhoto)
+    case "video": return language.text(.iosLiveSavedVideo)
+    default: return language.text(.calendarAttachment)
+    }
+  }
+  private var detail: String {
+    switch item.status {
+    case .compare: language.text(.iosSyncCompare)
+    case .unavailable: language.text(.iosSyncReadAudio)
+    case .blocked: language.text(.iosLiveSavedNeedsAttention)
+    case .sending(let raw): localizedDeliveryStatus(raw, language)
+    case .requested: language.text(.iosVoiceRequestWaiting)
+    case .processing: language.text(.iosVoiceSyncProcessing)
+    case .failed: language.text(.iosVoiceSyncFailed)
+    case .noSpeech: language.text(.iosVoiceNoSpeech)
+    case .review: language.text(.iosCardReviewReady)
+    }
+  }
+  var body: some View {
+    HStack(spacing: 12) {
+      if !typeSize.isAccessibilitySize {
+        Image(systemName: symbol).font(.body).foregroundStyle(liveGreen)
+          .frame(width: 24).accessibilityHidden(true)
+      }
+      VStack(alignment: .leading, spacing: 4) {
+        if let date = RecordTimestamp.date(item.record.capturedAt) {
+          Text(RecordTimestamp.cardLabel(date, timeZone: timeZone))
+            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        }
+        Text(title).font(.body).lineLimit(typeSize.isAccessibilitySize ? 3 : 2).foregroundStyle(liveInk)
+        Text(detail).font(.footnote).foregroundStyle(liveReadingAnnotation).fixedSize(horizontal: false, vertical: true)
+      }.frame(maxWidth: .infinity, alignment: .leading)
+      Image(systemName: "chevron.forward").font(.footnote.weight(.medium)).foregroundStyle(.tertiary)
+        .accessibilityHidden(true)
+    }.padding(.vertical, 5).frame(minHeight: 44)
+      .contentShape(Rectangle()).accessibilityElement(children: .combine)
+  }
+}
+
+private struct SyncNoteSections: View {
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  let items: [SyncNoteItem]
+  let reveal: (String) -> Void
+  private func title(_ group: SyncNoteItem.Group) -> String {
+    switch group {
+    case .attention: language.text(.iosSyncReview)
+    case .delivery: language.text(.iosSyncSending)
+    case .transcription: language.text(.iosSyncTranscripts)
+    }
+  }
+  var body: some View {
+    ForEach(SyncNoteItem.Group.allCases, id: \.rawValue) { group in
+      let rows = items.filter { $0.group == group }
+      if !rows.isEmpty {
+        Section {
+          ForEach(rows) { item in
+            Button { reveal(item.id) } label: { SyncNoteRow(item: item) }
+              .buttonStyle(.plain).accessibilityHint(language.text(.iosSyncShowNote))
+              .accessibilityIdentifier("sync-note-" + item.id)
+          }
+        } header: {
+          HStack(spacing: 6) {
+            if group == .attention {
+              Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
+            }
+            Text(title(group))
+            Spacer()
+            Text(rows.count.formatted()).monospacedDigit()
+              .contentTransition(reduceMotion ? .opacity : .numericText())
+          }.textCase(nil).accessibilityElement(children: .combine)
+        }
+      }
+    }
+  }
+}
+
 struct DevicesSyncSettings: View {
   @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var isRoot = false
+  var revealNote: ((String) -> Void)? = nil
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var hadNotes = false
   var body: some View {
+    let items = revealNote == nil ? [] : store.syncNoteItems
     Form {
+      if let revealNote {
+        if !items.isEmpty {
+          SyncNoteSections(items: items, reveal: revealNote)
+        } else if hadNotes, store.syncIssue == nil, store.pending.isEmpty, !store.hasSyncNoteActivity {
+          Section {
+            Label(language.text(.iosSyncFinished), systemImage: "checkmark.circle")
+              .foregroundStyle(liveGreen).accessibilityIdentifier("sync-notes-finished")
+          }
+        }
+      }
       Section {
         NavigationLink { DeviceSettings(store: store) } label: {
           SettingsRow(language.text(.iosSignedInDevices), detail: language.text(.iosAccountSessionsAndRecent), symbol: "laptopcomputer.and.iphone")
         }.accessibilityIdentifier("settings-device-sessions")
       } footer: { Text(language.text(.iosSigningOutAnotherDevice)) }
       Section {
-        if !store.pending.isEmpty {
+        if revealNote == nil && !store.pending.isEmpty {
           LabeledContent(language.text(.iosNotesWaiting), value: store.pending.count.formatted())
         }
         if !store.pendingMessages.isEmpty {
@@ -286,7 +401,12 @@ struct DevicesSyncSettings: View {
       } header: { Text(language.text(.iosSyncThisIphone)) }
 
       WatchSettings(store: store)
-    }.navigationTitle(language.text(.iosDevices)).navigationBarTitleDisplayMode(.inline).settingsDone(isRoot: isRoot)
+    }.onChange(of: items.isEmpty, initial: true) { _, empty in
+      if !empty { hadNotes = true }
+    }
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: items.map(\.group))
+    .navigationTitle(language.text(revealNote == nil ? .iosDevices : .iosSync))
+    .navigationBarTitleDisplayMode(.inline).settingsDone(isRoot: isRoot)
       .accessibilityIdentifier("devices-sync-settings")
   }
 }

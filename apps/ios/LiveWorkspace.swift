@@ -736,6 +736,8 @@ struct AccountWorkspace: View {
   @State private var remindedRecord: RecordReminder?
   private var tab: Int { store.onboarding.page ?? 0 }
   @State private var sheet: WorkspaceSheet?
+  @State private var revealAfterDismiss: SyncNoteTarget?
+  @State private var revealInFeed: SyncNoteTarget?
   @State private var chatLatestRequest = 0
   @State private var discussion: CardDiscussion?
   @State private var editingRecord: ServiceRecord?
@@ -784,7 +786,7 @@ struct AccountWorkspace: View {
   }
   private var recordsPage: some View {
     let owner = store.identity, session = store.writingSessionID
-    return LiveRecords(store: store, isActive: tab == 0,
+    return LiveRecords(store: store, isActive: tab == 0, syncTarget: $revealInFeed,
         headerClearance: voiceOver ? 0 : workspaceHeaderHeight, readingChrome: readingChrome,
         captureDockClearance: captureDockClearance,
         screenshotSharingEnabled: canSuggestScreenshotShare && focusedRecord == nil,
@@ -956,7 +958,12 @@ struct AccountWorkspace: View {
         sheet = .personalReplies
       }
     }
-    .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { workspaceSheet($0) }
+    .sheet(item: $sheet, onDismiss: {
+      if let destination = revealAfterDismiss {
+        revealAfterDismiss = nil
+        revealSyncNote(destination)
+      } else { consumePendingEntry() }
+    }) { workspaceSheet($0) }
     .sheet(isPresented: $showingMenu, onDismiss: finishMenuDismissal) { workspaceMenuSheet }
     .sheet(item: $editingRecord, onDismiss: { consumePendingEntry() }) { record in
       LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
@@ -1055,6 +1062,7 @@ struct AccountWorkspace: View {
       if new == 0 { discussion = nil }
     }
     .onChange(of: store.writingSessionID) { _, _ in
+      revealAfterDismiss = nil; revealInFeed = nil
       discussion = nil
       editingRecord = nil; recordShare = nil; focusedRecord = nil; focusedIdentity = nil
     }
@@ -1074,7 +1082,14 @@ struct AccountWorkspace: View {
     case .voice: LiveVoiceSheet(store: store)
     case .settings: LiveSettings(store: store).environment(\.dynamicTypeSize, typeSize)
     case .syncSettings:
-      NavigationStack { DevicesSyncSettings(store: store, isRoot: true) }.tint(liveGreen)
+      let session = store.writingSessionID
+      NavigationStack {
+        DevicesSyncSettings(store: store, isRoot: true) { id in
+          guard session == store.writingSessionID, store.identity != nil else { return }
+          revealAfterDismiss = SyncNoteTarget(recordID: id, session: session)
+          sheet = nil
+        }
+      }.tint(liveGreen)
         .environment(\.closeSettings, { sheet = nil })
     case .privacy: NavigationStack { PrivacyAccountSettings(store: store, processingOnly: true) }
     case .personalReplies:
@@ -1155,7 +1170,22 @@ struct AccountWorkspace: View {
     let request = RecordShareRequest(document: document, owner: owner, session: session)
     if request.isCurrent(in: store) { recordShare = request }
   }
-  private var hasSyncNotice: Bool { store.syncIssue != nil || store.savedPendingCount > 0 }
+  private func revealSyncNote(_ target: SyncNoteTarget) {
+    guard store.identity != nil, store.writingSessionID == target.session else { return }
+    changePage(0)
+    readingChrome.restoreHeader()
+    if let current = store.localNoteCaptures.first(where: { $0.recordID == target.recordID }),
+       current.conflictedTextRevision != nil, store.canEditPendingRecord(current) {
+      editingRecord = current.localRecord
+    } else { revealInFeed = target }
+  }
+  private var hasSyncNotice: Bool { store.syncIssue != nil || store.savedPendingCount > 0 || store.hasSyncNoteActivity }
+  private var syncNoticeValue: String {
+    if store.hasSyncNoteIssue { return language.text(.iosSyncReview) }
+    if store.syncIssue != nil { return language.text(.iosSyncWillRetry) }
+    if store.savedPendingCount > 0 { return language.text(.iosLiveWaitingSync) }
+    return store.hasSyncNoteActivity ? language.text(.iosSyncTranscripts) : ""
+  }
   private var workspaceHeader: some View {
     HStack(spacing: 8) {
       Button {
@@ -1165,16 +1195,19 @@ struct AccountWorkspace: View {
       } label: {
         headerSymbol("line.3.horizontal").overlay(alignment: .topTrailing) {
           if hasSyncNotice {
-            Image(systemName: store.syncIssue == nil ? "clock.fill" : "arrow.triangle.2.circlepath")
-              .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+            Image(systemName: store.hasSyncNoteIssue ? "exclamationmark.circle.fill" :
+              (store.syncIssue == nil ? "clock.fill" : "arrow.triangle.2.circlepath"))
+              .font(.system(size: 11, weight: .medium)).foregroundStyle(store.hasSyncNoteIssue ? liveGreen : Color.secondary)
+              .contentTransition(.opacity)
               .padding(3).background(.regularMaterial, in: .circle)
               .accessibilityHidden(true).allowsHitTesting(false)
+              .transition(.opacity)
           }
-        }
+        }.animation(.easeOut(duration: 0.16), value: hasSyncNotice)
       }
         .buttonStyle(.plain).frame(width: 44, height: 44)
         .accessibilityLabel(language.text(.iosMenu))
-        .accessibilityValue(store.syncIssue != nil ? language.text(.iosSyncWillRetry) : store.savedPendingCount > 0 ? language.text(.iosLiveWaitingSync) : "")
+        .accessibilityValue(syncNoticeValue)
         .accessibilityIdentifier("workspace-menu")
       WorkspacePageSwitch(scope: store.recordTagScope, hasUpdate: store.onboarding.hasProactiveUpdate, selection: tab, select: changePage)
         .frame(maxWidth: .infinity)
@@ -1312,9 +1345,22 @@ struct AccountWorkspace: View {
         .accessibilityIdentifier("conversation-setup")
     }
     if hasSyncNotice {
-      Button(language.text(.iosSync), systemImage: "arrow.triangle.2.circlepath") {
+      let count = store.syncNoteItems.count
+      Button {
         closeMenu { sheet = .syncSettings }
-      }.accessibilityIdentifier("workspace-menu-sync")
+      } label: {
+        Label {
+          HStack {
+            Text(language.text(.iosSync))
+            if count > 0 {
+              Spacer()
+              Text(count.formatted()).monospacedDigit().foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+          }
+        } icon: { Image(systemName: store.hasSyncNoteIssue ? "exclamationmark.circle" : "arrow.triangle.2.circlepath") }
+      }.accessibilityValue(count == 0 ? syncNoticeValue :
+        language.text(.iosSyncTaskCount).replacingOccurrences(of: "{count}", with: count.formatted()))
+        .accessibilityIdentifier("workspace-menu-sync")
     }
     Button(language.text(.navSettings), systemImage: "gearshape") { closeMenu { sheet = .settings } }
       .accessibilityIdentifier("workspace-menu-settings")
@@ -1603,10 +1649,37 @@ private struct NoteRowInput: Equatable {
   let pending: Bool
 }
 
+struct SyncNoteTarget: Equatable {
+  let recordID: String
+  let session: UUID
+  let request = UUID()
+}
+
+private struct SyncNoteLocator: Equatable {
+  let target: SyncNoteTarget
+  let scopeKey: String
+  let visible: Bool
+}
+
+private struct SyncNoteHighlight: View {
+  let active: Bool
+  var body: some View {
+    if active {
+      RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .strokeBorder(liveGreen.opacity(0.54), lineWidth: 1.5)
+        .allowsHitTesting(false).accessibilityHidden(true)
+        .transition(.opacity)
+    }
+  }
+}
+
 struct LiveRecords: View {
   @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var isActive = true
+  @Binding var syncTarget: SyncNoteTarget?
+  @State private var highlightID: String?
+  @AccessibilityFocusState private var focusedSyncID: String?
   let headerClearance: CGFloat
   let readingChrome: ReadingChromeState
   let captureDockClearance: CGFloat
@@ -1654,7 +1727,7 @@ struct LiveRecords: View {
           RecordTagScopeHeader(scope: scope)
             .noteCardListRow()
         }
-        if !scope.isActive { PendingRecordSection(store: store) }
+        if !scope.isActive { PendingRecordSection(store: store, highlightID: highlightID) }
         ForEach(rows) { item in
           let pending = item.record.version == 0 && localIDs.contains(item.id)
           let local = pending ? localNotes.first { $0.recordID == item.id } : nil
@@ -1663,6 +1736,8 @@ struct LiveRecords: View {
             session: store.writingSessionID) {
             recordRow(item, owner: owner, isLocal: pending, localNotes: localNotes, replySummary: replyIndex[item.id])
           }.equatable()
+          .overlay { SyncNoteHighlight(active: highlightID == item.id) }
+          .accessibilityFocused($focusedSyncID, equals: item.id)
           .noteCardListRow()
           .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if !pending {
@@ -1752,9 +1827,45 @@ struct LiveRecords: View {
         if scope.isActive { await scope.reload(pulling: true) }
         else { await store.refreshNotes() }
       }.scrollDismissesKeyboard(.interactively)
+      .task(id: locator(in: rows)) {
+        guard let destination = locator(in: rows) else { return }
+        let target = destination.target
+        guard target.session == store.writingSessionID, store.identity != nil else { syncTarget = nil; return }
+        if !destination.visible, scope.isActive {
+          returnRecordID = nil
+          scope.clear()
+          return
+        }
+        // The receipt can replace the local original while the sheet
+        // dismisses. Wait for the feed snapshot rather than scrolling past it.
+        guard destination.visible else {
+          try? await Task.sleep(for: .seconds(2))
+          if !Task.isCancelled, syncTarget == target { syncTarget = nil }
+          return
+        }
+        await Task.yield()
+        guard !Task.isCancelled, syncTarget == target, target.session == store.writingSessionID else { return }
+        readingChrome.restoreHeader()
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+          proxy.scrollTo(target.recordID, anchor: .center)
+        }
+        withAnimation(.easeOut(duration: 0.16)) { highlightID = target.recordID }
+        try? await Task.sleep(for: .milliseconds(reduceMotion ? 80 : 320))
+        guard !Task.isCancelled, syncTarget == target else { return }
+        focusedSyncID = target.recordID
+        try? await Task.sleep(for: .milliseconds(1200))
+        guard !Task.isCancelled, syncTarget == target else { return }
+        withAnimation(.easeOut(duration: 0.26)) { highlightID = nil }
+        syncTarget = nil
+      }
+      .onChange(of: isActive) { _, active in
+        if !active { highlightID = nil; syncTarget = nil }
+      }
+      .onChange(of: syncTarget) { _, target in if target == nil { highlightID = nil } }
       .onChange(of: scope.scopeKey) { _, next in
         readingChrome.restoreHeader()
         paging.policy = RecordPagingPolicy()
+        if syncTarget != nil { return }
         if next.isEmpty, let id = returnRecordID { proxy.scrollTo(id, anchor: .top); returnRecordID = nil }
         else { proxy.scrollTo("records-start", anchor: .top) }
       }
@@ -1776,6 +1887,13 @@ struct LiveRecords: View {
         }
       },
       share: onShareLocal))
+  }
+  private func locator(in rows: [RecordCardItem]) -> SyncNoteLocator? {
+    guard isActive, let target = syncTarget else { return nil }
+    let present = rows.contains { $0.id == target.recordID } || (!scope.isActive && store.pending.contains {
+      $0.recordID == target.recordID && !$0.presentsInRecordFeed && !$0.hasPendingVoicePlayer
+    })
+    return SyncNoteLocator(target: target, scopeKey: scope.scopeKey, visible: present)
   }
   private func recordRow(_ item: RecordCardItem, owner: WorkspaceIdentity?, isLocal: Bool,
     localNotes: [QueuedCapture], replySummary: RecordReplySummary?) -> some View {
@@ -1859,7 +1977,7 @@ private extension WorkspaceStore {
   }
 }
 
-private func localizedDeliveryStatus(_ raw: String, _ language: InterfaceLanguage) -> String {
+func localizedDeliveryStatus(_ raw: String, _ language: InterfaceLanguage) -> String {
   switch raw {
   case "Saving on this device…": return language.text(.captureSaving)
   case "Uploading…": return language.text(.iosLiveUploading)
@@ -1988,6 +2106,7 @@ struct ScreenshotShareSuggestion: ViewModifier {
 
 private struct PendingRecordSection: View {
   @Bindable var store: WorkspaceStore
+  let highlightID: String?
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.timeZone) private var timeZone
   var body: some View {
@@ -2017,6 +2136,8 @@ private struct PendingRecordSection: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pending-record-" + capture.id.uuidString.lowercased())
             .noteCardSurface()
+            .overlay { SyncNoteHighlight(active: highlightID == capture.recordID) }
+            .id(capture.recordID)
             .noteCardListRow()
         }
       } header: { Text(language.text(.notesOnThisDevice)).font(.caption).textCase(nil) }

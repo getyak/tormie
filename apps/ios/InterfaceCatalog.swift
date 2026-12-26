@@ -726,6 +726,15 @@ enum InterfaceMessage: CaseIterable {
   case iosUnsent
   case iosAgent
   case iosSync
+  case iosSyncReview
+  case iosSyncSending
+  case iosSyncTranscripts
+  case iosSyncCompare
+  case iosSyncReadAudio
+  case iosSyncRecording
+  case iosSyncFinished
+  case iosSyncShowNote
+  case iosSyncTaskCount
   case iosLibraryAll
   case iosLibraryFilms
   case iosLibraryPeople
@@ -6448,6 +6457,15 @@ enum InterfaceMessage: CaseIterable {
     case .iosUnsent: return ["Unsent captures","未发送的记录","尚未傳送的記錄","未送信の記録"]
     case .iosAgent: return ["Agent Space","Agent 空间","Agent 空間","エージェントスペース"]
     case .iosSync: return ["Sync status","同步状态","同步狀態","同期状況"]
+    case .iosSyncReview: return ["Needs attention","需要处理","需要處理","確認が必要"]
+    case .iosSyncSending: return ["Syncing notes","笔记同步","筆記同步","ノートの同期"]
+    case .iosSyncTranscripts: return ["Transcription","录音转写","錄音轉寫","文字起こし"]
+    case .iosSyncCompare: return ["Compare edits","对比两处修改","比較兩處修改","変更を比較"]
+    case .iosSyncReadAudio: return ["Waiting for the original recording","等待原录音可用","等待原錄音可用","元の録音を待っています"]
+    case .iosSyncRecording: return ["Recording","录音","錄音","録音"]
+    case .iosSyncFinished: return ["Notes are up to date","笔记已同步","筆記已同步","ノートは最新です"]
+    case .iosSyncShowNote: return ["Find this note in Notes","在笔记中定位这条内容","在筆記中找出這則內容","ノートでこの項目を表示"]
+    case .iosSyncTaskCount: return ["Notes in progress · {count}","待处理笔记 · {count}","待處理筆記 · {count}","処理中のノート · {count}"]
     case .iosLibraryAll: return ["All","全部","全部","すべて"]
     case .iosLibraryFilms: return ["Films","电影","電影","映画"]
     case .iosLibraryPeople: return ["People","人物","人物","人物"]

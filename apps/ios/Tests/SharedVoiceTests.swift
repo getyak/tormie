@@ -83,6 +83,54 @@ import Foundation
     let store = makeStore(); store.config = try await store.client!.config()
     let audio = record.assets!.first!
     do {
+      let phone = makeStore()
+      var captures = (0..<10).map { index in
+        QueuedCapture(text: "Synthetic note \(index)", createdAt: record.capturedAt, kind: "text")
+      }
+      captures[3].syncBlocked = true
+      let rejected = captures[3].recordID
+      phone.state?.pending.items = captures
+      check(phone.syncNoteItems.count == 10 && phone.syncNoteItems.filter { $0.group == .attention }.map(\.id) == [rejected]
+        && phone.syncNoteItems.filter { $0.group == .delivery }.count == 9 && phone.hasSyncNoteIssue,
+        "U-06 only one invalid original needs attention among ten unsent notes")
+      phone.state?.pending.items = [captures[3]]
+      check(phone.syncNoteItems.map(\.id) == [rejected] && phone.syncNoteItems.first?.status == .blocked,
+        "U-06 completing nine uploads leaves the exact invalid card reachable")
+      var conflict = captures[3]
+      conflict.conflictedTextRevision = UUID()
+      phone.state?.pending.items = [conflict]
+      check(phone.syncNoteItems.first?.status == .compare, "U-10 a conflict takes precedence over retry")
+      var uploading = captures[0]
+      uploading.id = UUID(uuidString: record.id)!
+      phone.state?.pending.items = [uploading]
+      phone.state?.records = [record]
+      check(phone.syncNoteItems.count == 1 && phone.syncNoteItems.first?.group == .delivery,
+        "U-10 the first receipt cannot double the count during a local save")
+      phone.state?.pending.items = []
+      check(phone.syncNoteItems.map(\.id) == [record.id] && phone.syncNoteItems.first?.status == .processing,
+        "U-10 the upload becomes one processing job under the original note ID")
+      var failed = record
+      failed.voiceProcessing?.status = "failed"
+      failed.voiceProcessing?.error = VoiceServiceError(code: "voice_no_speech", message: "Synthetic silence", retryable: false)
+      phone.state?.records = [failed]
+      check(phone.syncNoteItems.first?.status == .noSpeech && phone.hasSyncNoteIssue,
+        "U-10 an empty result remains reachable without an automated retry")
+      var resolved = record
+      resolved.voiceProcessing = nil
+      phone.state?.records = [resolved]
+      check(phone.syncNoteItems.isEmpty && !phone.hasSyncNoteActivity && !phone.hasSyncNoteIssue,
+        "U-10 the completed recording leaves the list without manual cleanup")
+      phone.state?.records = [failed]
+      check(phone.syncNoteItems.isEmpty, "U-06 old failures loaded with history do not create fresh alerts")
+      phone.state?.pendingTranscriptions = [QueuedVoiceTranscription(id: UUID(), recordID: record.id,
+        expectedVersion: record.version, retryAfter: Date().addingTimeInterval(90))]
+      check(phone.syncNoteItems.first?.status == .requested && !phone.hasSyncNoteIssue,
+        "U-10 a pending explicit retry supersedes the previous failed job")
+      phone.state = nil
+      check(phone.syncNoteItems.isEmpty && !phone.hasSyncNoteActivity && !phone.hasSyncNoteIssue,
+        "U-10 signing out clears all source previews and counters")
+    }
+    do {
       let session = store.writingSessionID
       let media = ChatMediaDraft(owner: owner, filename: "Synthetic.wav", fileExtension: "wav",
         mime: "audio/wav", size: 4096, sha256: String(repeating: "a", count: 64),

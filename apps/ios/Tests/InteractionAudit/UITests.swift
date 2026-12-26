@@ -1396,6 +1396,57 @@ import XCTest
     return (recordID, providerBefore)
   }
 
+  private func openSyncNote(_ id: String) -> XCUIElement {
+    let action = app.buttons["workspace-menu-sync"]
+    tapAndWait(app.buttons["workspace-menu"], for: action)
+    let row = app.buttons["sync-note-" + id].firstMatch
+    tapAndWait(action, for: row)
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+    return row
+  }
+
+  func testSyncStatusFollowsAnOfflineRecordingToItsTranscript() async throws {
+    let (id, baseline) = try await saveFreshOfflineVoice()
+    defer {
+      control("shared-voice-gate", ["hold": false])
+      control("capture-gate", ["offline": false])
+    }
+    let pending = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let filter = app.buttons["notes-type-text"]
+    tapAndWait(pageButton("Records"), for: filter)
+    tapAndWait(filter, for: app.buttons["record-type-clear"])
+    XCTAssertTrue(pending.waitForNonExistence(timeout: 6))
+    conversation()
+    let waiting = openSyncNote(id)
+    XCTAssertTrue(waiting.label.contains("Recording"))
+    XCTAssertTrue(waiting.label.contains("7:25"))
+    XCTAssertFalse(waiting.label.contains("SYNTHETIC-offline-original"))
+    snapshot("sync-inbox-offline")
+    waiting.tap()
+    XCTAssertTrue(pending.waitForExistence(timeout: 8))
+    XCTAssertTrue(pending.buttons["voice-play"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertFalse(app.buttons["record-type-clear"].exists)
+    snapshot("sync-inbox-return")
+    let row = openSyncNote(id)
+    control("shared-voice-gate", ["hold": true])
+    control("capture-gate", ["offline": false])
+    let processing = NSPredicate(format: "label CONTAINS %@", "Transcribing")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: processing, object: row)], timeout: 35)
+    XCTAssertEqual(app.buttons.matching(identifier: "sync-note-" + id).count, 1)
+    snapshot("sync-inbox-processing")
+    control("shared-voice-gate", ["hold": false])
+    XCTAssertTrue(row.waitForNonExistence(timeout: 35))
+    let done = app.descendants(matching: .any)["sync-notes-finished"].firstMatch
+    XCTAssertTrue(done.waitForExistence(timeout: 8))
+    snapshot("sync-inbox-finished")
+    app.buttons["settings-done"].tap()
+    let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(card.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 8))
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["provider"] as? Int, baseline + 1)
+  }
+
   func testOfflinePlaybackRecoversWhenTheSameFileReturns() async throws {
     let (id, providerBefore) = try await saveFreshOfflineVoice()
     defer { control("capture-gate", ["offline": false]) }
@@ -2687,6 +2738,14 @@ import XCTest
   }
 
   func testOfflineConflictShowsBaseAndBothEdits() async throws {
+    try await reviewOfflineEdits(viaSync: false)
+  }
+
+  func testSyncStatusOpensTheRightVersionComparison() async throws {
+    try await reviewOfflineEdits(viaSync: true)
+  }
+
+  private func reviewOfflineEdits(viaSync: Bool) async throws {
     let id = UUID().uuidString.lowercased()
     control("edit-probe", ["id": id, "action": "compare"])
     launch(reduced: true, requireFirstFixture: false)
@@ -2714,7 +2773,13 @@ import XCTest
     let compare = pending.buttons["record-review-edits"].firstMatch
     XCTAssertTrue(compare.waitForExistence(timeout: 30))
     snapshot("conflict-one-card")
-    compare.tap()
+    if viaSync {
+      let row = openSyncNote(id)
+      XCTAssertTrue(row.label.contains("Compare edits"))
+      XCTAssertTrue(row.label.contains("SYNTHETIC B"))
+      snapshot("sync-inbox-conflict")
+      row.tap()
+    } else { compare.tap() }
     let remote = app.staticTexts["record-review-latest"].firstMatch
     XCTAssertTrue(remote.waitForExistence(timeout: 8))
     XCTAssertEqual(remote.label, "SYNTHETIC C")

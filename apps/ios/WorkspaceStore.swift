@@ -90,6 +90,43 @@ enum VoiceCardStatus: Equatable {
 
 enum VoiceCardAccess: Equatable { case available, choose, off, unavailable }
 
+// The outbox and the saved recording share one row. Only the source queues
+// own work. Opening this list must never submit or retry a request.
+struct SyncNoteItem: Identifiable, Equatable {
+  enum Group: Int, CaseIterable { case attention, delivery, transcription }
+  enum Status: Equatable {
+    case compare, unavailable, blocked, sending(String), requested, processing, failed, noSpeech, review
+  }
+  let record: ServiceRecord
+  let status: Status
+  var id: String { record.id }
+  var group: Group {
+    switch status {
+    case .sending: .delivery
+    case .requested, .processing: .transcription
+    default: .attention
+    }
+  }
+  init(capture: QueuedCapture, delivery: String) {
+    record = capture.localRecord
+    if capture.conflictedTextRevision != nil { status = .compare }
+    else if capture.waitingForLocalRecording { status = .unavailable }
+    else if capture.syncBlocked == true { status = .blocked }
+    else { status = .sending(delivery) }
+  }
+  init?(saved: ServiceRecord, state: SavedVoiceTextState) {
+    record = saved
+    switch VoiceCardStatus(saved, state: state) {
+    case .requested, .waiting: status = .requested
+    case .processing: status = .processing
+    case .review: status = .review
+    case .failed: status = .failed
+    case .noSpeech: status = .noSpeech
+    case .none, .original: return nil
+    }
+  }
+}
+
 enum VoiceProgressCheck: Equatable, Sendable {
   case unchanged, updated, waiting(Date), unavailable, retired
 }
@@ -185,6 +222,7 @@ private struct SavedVoiceTextKey: Hashable {
   private var firstOnboardingOriginalSnapshot: ServiceRecord?
   private var pendingVoiceTranscriptions: [QueuedVoiceTranscription] = []
   @ObservationIgnored private var activeVoiceJobs: [VoiceProcessing] = []
+  private var recentVoiceWork: [ServiceRecord] = []
   @ObservationIgnored private var voiceResultRead: Task<Void, Never>?
   @ObservationIgnored private var voiceResultReadID: UUID?
   @ObservationIgnored private var nextVoiceRead: [String: ContinuousClock.Instant] = [:]
@@ -1088,8 +1126,17 @@ private struct SavedVoiceTextKey: Hashable {
     if searchHistory != (next?.recordSearchHistory ?? RecordSearchHistory()) {
       searchHistory = next?.recordSearchHistory ?? RecordSearchHistory()
     }
-    if previous?.records != next?.records {
+    if previous?.records != next?.records || previous?.identity != next?.identity {
       records = next?.records ?? []
+      // Keep the outcome of a job seen in flight. Old failures loaded with
+      // history belong on their own cards, not on a permanent menu badge.
+      let observed: Set<String> = previous?.identity == next?.identity ? Set(recentVoiceWork.compactMap { $0.voiceProcessing?.id }) : []
+      let activity = records.filter { record in
+        guard let job = record.voiceProcessing, job.recordID == record.id, record.hasOriginalAudio else { return false }
+        return job.isActive || (observed.contains(job.id) &&
+          (record.unresolvedVoiceFailure != nil || job.status == "needs_review"))
+      }
+      if recentVoiceWork != activity { recentVoiceWork = activity }
       activeVoiceJobs = records.compactMap { record in
         guard let job = record.voiceProcessing, job.isActive, job.recordID == record.id else { return nil }
         return job
@@ -1436,6 +1483,33 @@ private struct SavedVoiceTextKey: Hashable {
   var savedPendingCount: Int {
     pending.filter { !committingCaptures.contains($0.id) }.count
       + pendingMessages.filter { !committingMessages.contains($0.id) }.count
+  }
+  var hasSyncNoteIssue: Bool {
+    pending.contains { !committingCaptures.contains($0.id) && ($0.syncBlocked == true || $0.conflictedTextRevision != nil) }
+      || pendingVoiceTranscriptions.contains { $0.blocked == true }
+      || recentVoiceWork.contains { $0.voiceProcessing?.isActive == false }
+      || savedVoiceTextStates.values.contains(.failed)
+  }
+  var hasSyncNoteActivity: Bool {
+    !recentVoiceWork.isEmpty || !previousLocalEdits.isEmpty ||
+      ((!pendingVoiceTranscriptions.isEmpty || !savedVoiceTextStates.isEmpty) && !syncNoteItems.isEmpty)
+  }
+  var syncNoteItems: [SyncNoteItem] {
+    guard let owner = identity else { return [] }
+    var seen = Set<String>()
+    var items = searchPendingCaptures.compactMap { item -> SyncNoteItem? in
+      guard seen.insert(item.recordID).inserted else { return nil }
+      return SyncNoteItem(capture: item, delivery: deliveryStatus(item.id))
+    }
+    var candidates = recentVoiceWork
+    let requests = Set(pendingVoiceTranscriptions.map(\.recordID)).union(savedVoiceTextStates.keys.compactMap { key in
+      key.origin == owner.origin && key.userID == owner.userID ? key.recordID : nil
+    })
+    if !requests.isEmpty { candidates += records.filter { requests.contains($0.id) } }
+    for record in candidates where !recordTrashTombstones.contains(record.id) && seen.insert(record.id).inserted {
+      if let item = SyncNoteItem(saved: record, state: voiceTextState(for: record)) { items.append(item) }
+    }
+    return items
   }
   var hasLocalWork: Bool {
     !pending.isEmpty || !pendingMessages.isEmpty || !captureDrafts.isEmpty ||
