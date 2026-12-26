@@ -741,8 +741,10 @@ private struct SavedVoiceTextKey: Hashable {
       guard failed.expectedVersion == record.version, failed.recordID == record.id,
         failed.sourceAssetIDs == [only] else { return nil }
     }
-    if let blocked = pendingVoiceTranscriptions.first(where: { $0.recordID == record.id && $0.blocked == true }),
-      blocked.expectedVersion != record.version || (blocked.assetID != nil && blocked.assetID != only) { return nil }
+    if pendingVoiceTranscriptions.contains(where: {
+      $0.recordID == record.id && $0.expectedVersion == record.version && $0.blocked == true &&
+        $0.assetID != nil && $0.assetID != only
+    }) { return nil }
     return only
   }
   private var voiceTranscriptionOwner: WorkspaceIdentity? {

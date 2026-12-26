@@ -649,7 +649,6 @@ private struct RecordingReview: View {
   @State private var editSession: UUID?
   @State private var working = false
   @State private var failed = false
-  @State private var requestID = UUID()
 
   private var record: ServiceRecord? {
     guard let store, store.identity?.storageKey == result.draft.account.key else { return nil }
@@ -723,10 +722,13 @@ private struct RecordingReview: View {
       }.frame(minHeight: 44)
     } else if store.voiceCardAccess(for: record) == .available {
       Button(language.text(.iosRecTranscribe), systemImage: "quote.bubble") {
+        guard !working, store.identity?.storageKey == result.draft.account.key else { return }
+        let session = store.writingSessionID
+        working = true
         Task {
-          working = true
-          failed = !(await store.transcribeSavedVoice(record, requestID: requestID))
-          working = false
+          defer { working = false }
+          guard session == store.writingSessionID else { return }
+          failed = !(await store.transcribeSavedVoice(record, requestID: UUID()))
         }
       }.frame(minHeight: 44)
     }

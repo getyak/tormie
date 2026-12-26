@@ -804,7 +804,6 @@ struct LiveRecordDetail: View {
   @State private var reminderTarget: ReminderEditorTarget?
   @State private var editingPlaces = false
   @State private var transcribing = false
-  @State private var transcriptionRequest = UUID()
   @State private var editingTranscript = false
   @State private var transcriptDraft = ""
   @State private var transcriptFocused = false
@@ -1045,8 +1044,7 @@ struct LiveRecordDetail: View {
               transcribing = true
               Task {
                 guard session == store.writingSessionID else { transcribing = false; return }
-                let completed = await store.transcribeSavedVoice(original, requestID: transcriptionRequest)
-                if completed { transcriptionRequest = UUID() }
+                _ = await store.transcribeSavedVoice(original, requestID: UUID())
                 transcribing = false
               }
             }.disabled(transcribing || saving || editingTranscript || store.voiceTextState(for: current).isPending).frame(minHeight: 44)

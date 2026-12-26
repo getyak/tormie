@@ -560,12 +560,16 @@ struct FocusedRecordView: View {
           HStack(spacing: 0) {
             if case .waiting(let deadline) = transcriptionState {
               actionLabel(language.retryMessage(at: deadline, speech: true), symbol: "clock")
+            } else if VoiceCardStatus(item.record, state: transcriptionState) == .requested {
+              actionLabel(language.text(.iosVoiceRequestWaiting), symbol: "clock")
             } else {
               actionLabel(language.text(transcriptionState == .inProgress ? .iosCardTranscribing
                 : (item.record.meta?.transcript == nil && !item.record.bodyIsDerivedTranscript
                   ? .iosRecTranscribe : .iosCardTranscribeAgain)), symbol: "text.bubble")
             }
-            if transcriptionState == .inProgress { ProgressView().controlSize(.small).padding(.trailing, 16) }
+            if VoiceCardStatus(item.record, state: transcriptionState) == .processing {
+              ProgressView().controlSize(.small).padding(.trailing, 16)
+            }
           }
         }.disabled(transcriptionState.isPending)
           .accessibilityIdentifier("record-focus-transcribe")
