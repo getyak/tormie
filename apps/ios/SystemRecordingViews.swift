@@ -52,6 +52,7 @@ struct SystemRecordingView: View {
           RecordingDraftReview(url: url, duration: review.duration, transcript: review.transcript,
             preview: review.draft.preview, destination: review.destination, saving: recording.savingDraft,
             failure: recording.error, needsCheckpoint: review.needsReviewCheckpoint,
+            savedEdit: review.draft.voice?.reviewed == true,
             saveID: "system-recording-save", discardID: "system-recording-discard",
             keep: { try recording.updateDraftTranscript($0, id: review.id) },
             complete: {
@@ -478,11 +479,12 @@ struct RecordingDraftReview: View {
   @State private var writeFailed = false
   @State private var outOfSpace = false
   @State private var pendingKeep = false
+  @State private var savedEdit: Bool
   @State private var finishing = false
 
   init(url: URL, duration: TimeInterval, transcript: String?, preview: String?,
        destination: SystemRecordingDestination, saving: Bool, failure: String?, needsCheckpoint: Bool = false,
-       saveID: String, discardID: String,
+       savedEdit: Bool = false, saveID: String, discardID: String,
        keep: @escaping (String) throws -> Void, complete: @escaping () async -> Void,
        minimize: @escaping () -> Void, discard: @escaping () -> Void) {
     self.url = url; self.duration = duration; self.destination = destination
@@ -492,6 +494,7 @@ struct RecordingDraftReview: View {
     let initial = transcript ?? preview ?? ""
     _words = State(initialValue: initial)
     _retained = State(initialValue: initial)
+    _savedEdit = State(initialValue: savedEdit)
     _provisional = State(initialValue: transcript == nil && !initial.isEmpty)
   }
 
@@ -521,6 +524,22 @@ struct RecordingDraftReview: View {
         Spacer()
         if provisional && !focused && !typeSize.isAccessibilitySize {
           keepPreview.padding(.trailing, 8).transition(.opacity)
+        } else if savedEdit && !needsCheckpoint && !writeFailed && !provisional && failure == nil {
+          // Keep the header's height and the keyboard action in place while
+          // typing. Only a durable checkpoint can display the confirmation.
+          ViewThatFits(in: .horizontal) {
+            Label(language.text(.iosRecordingDraftSaved), systemImage: "checkmark")
+              .fixedSize(horizontal: true, vertical: false)
+            Image(systemName: "checkmark")
+          }
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(language.text(.iosRecordingDraftSaved))
+          .accessibilityIdentifier("recording-draft-checkpoint")
+          .accessibilityHidden(dirty)
+          .font(.caption).foregroundStyle(liveGreen)
+          .opacity(dirty ? 0 : 1)
+          .animation(reduceMotion || dirty ? nil : .easeOut(duration: 0.16), value: dirty)
+          .transition(reduceMotion ? .identity : .opacity)
         }
         // Change UIKit focus in the action. Resigning from updateUIView while
         // the keyboard inset is being removed can re-enter SwiftUI layout.
@@ -538,6 +557,7 @@ struct RecordingDraftReview: View {
         }.accessibilityIdentifier(focused ? "recording-draft-hide-keyboard" : "recording-draft-edit-transcript")
       }.padding(.top, focused ? 0 : 8)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: provisional)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: savedEdit)
       if provisional && !focused && typeSize.isAccessibilitySize {
         keepPreview.frame(maxWidth: .infinity, alignment: .leading)
       }
@@ -612,7 +632,12 @@ struct RecordingDraftReview: View {
       if !active { if !busy { _ = persist() } }
     }
     .onChange(of: scene) { _, state in
-      if state == .background && !busy { _ = flush() }
+      guard !busy else { return }
+      if state == .inactive && dirty && control.view?.markedTextRange == nil {
+        // A voice call or lock can suspend the normal debounce. Do not end
+        // composition or dismiss the keyboard for a transient interruption.
+        _ = persist()
+      } else if state == .background { _ = flush() }
     }
   }
 
@@ -630,7 +655,7 @@ struct RecordingDraftReview: View {
     guard dirty || pendingKeep else { writeFailed = false; return true }
     do {
       try keep(words)
-      retained = words; provisional = false; writeFailed = false; pendingKeep = false
+      retained = words; provisional = false; writeFailed = false; pendingKeep = false; savedEdit = true
       return true
     } catch {
       outOfSpace = SystemRecordingDraftStore.isOutOfSpace(error)

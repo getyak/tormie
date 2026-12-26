@@ -148,6 +148,9 @@ struct AudioDraftStore: Sendable {
   }
   func keepTranscript(identity: WorkspaceIdentity, id: UUID, text: String) throws {
     var draft = try load(identity: identity, id: id)
+    guard draft.phase == "ready", draft.pendingCapture == nil, draft.linkedRecordID == nil,
+      draft.manuallyEdited != true, draft.reviewedTranscript == nil, draft.streamFinal != true,
+      text.utf8.count <= 256_000 else { return }
     draft.transcript = text
     try write(draft)
   }

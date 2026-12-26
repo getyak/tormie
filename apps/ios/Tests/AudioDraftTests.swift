@@ -64,6 +64,7 @@ import Foundation
     try drafts.finish(identity: owner, id: newDraft.id)
     try drafts.keepTranscript(identity: owner, id: newDraft.id, text: "Temporary preview")
     try drafts.keepStreamFinal(identity: owner, id: newDraft.id, text: "Complete words")
+    try drafts.keepTranscript(identity: owner, id: newDraft.id, text: "Late preview")
     let final = try reopened.load(identity: owner, id: newDraft.id)
     check(final.reviewedTranscript == "Complete words" && final.streamFinal == true && final.transcript == nil &&
       !final.allowsAutomaticTranscription(freshRecordingID: final.id), "A terminal caption survives restart without a second recognition job")
@@ -74,6 +75,7 @@ import Foundation
       "Inline corrections replace the provisional text on this draft")
     try drafts.keepReviewedTranscript(identity: owner, id: newDraft.id, text: "")
     try drafts.keepStreamFinal(identity: owner, id: newDraft.id, text: "Late result")
+    try drafts.keepTranscript(identity: owner, id: newDraft.id, text: "Late preview")
     let cleared = try reopened.load(identity: owner, id: newDraft.id)
     check(cleared.reviewedTranscript == nil && cleared.transcript == nil &&
       !cleared.allowsAutomaticTranscription(freshRecordingID: newDraft.id),
@@ -91,7 +93,10 @@ import Foundation
       kind: "audio", asset: ServiceAsset(id: "synthetic-audio-asset"),
       transcriptProvider: "synthetic-ASR")
     try drafts.keepPending(identity: owner, id: first.id, capture: pending)
+    let frozen = try reopened.load(identity: owner, id: first.id)
+    try drafts.keepTranscript(identity: owner, id: first.id, text: "Late preview")
     let retry = try reopened.load(identity: owner, id: first.id)
+    check(retry.transcript == frozen.transcript, "Provisional words cannot change the frozen draft")
     check(!retry.allowsAutomaticTranscription(freshRecordingID: first.id),
       "A pending save keeps its frozen transcription choice")
     check(

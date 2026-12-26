@@ -694,6 +694,7 @@ enum InterfaceMessage: CaseIterable {
   case iosRecPartial
   case iosRecKeepText
   case iosRecKeepTextHint
+  case iosRecordingDraftSaved
   case iosRecText
   case iosRecEdit
   case iosRecNote
@@ -6443,6 +6444,7 @@ enum InterfaceMessage: CaseIterable {
     case .iosRecPartial: return ["Partial preview","临时字幕","暫時字幕","字幕プレビュー"]
     case .iosRecKeepText: return ["Keep text","保留文字","保留文字","このまま使う"]
     case .iosRecKeepTextHint: return ["Uses these words as your transcript. The preview may have gaps.","把当前文字作为转写稿保存。临时字幕可能有遗漏。","將目前的文字存為逐字稿。暫時字幕可能有遺漏。","この字幕を文字起こしとして保存します。抜けている箇所があるかもしれません。"]
+    case .iosRecordingDraftSaved: return ["Draft saved here","草稿已存到本机","草稿已存到本機","下書きを端末に保存済み"]
     case .iosRecText: return ["Transcript","转写文本","轉錄文字","文字起こし"]
     case .iosRecEdit: return ["Edit","编辑","編輯","編集"]
     case .iosRecNote: return ["Voice note","语音笔记","語音筆記","音声ノート"]

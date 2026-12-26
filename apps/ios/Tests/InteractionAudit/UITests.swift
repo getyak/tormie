@@ -5535,6 +5535,65 @@ import XCTest
     XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404)
   }
 
+  func testRecordingDraftSurvivesImmediateBackgroundAndOfflineReopen() async throws {
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, systemJournal: true, recordingDraft: true)
+    let editor = app.textViews["recording-draft-text"]
+    tapAndWait(app.buttons["capture-direct-voice"], for: editor)
+    let saved = app.descendants(matching: .any)["recording-draft-checkpoint"].firstMatch
+    XCTAssertFalse(saved.exists, "A provisional preview is not a saved edit")
+    let event = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "recording-draft-fixture" })
+    let id = try XCTUnwrap(event["id"] as? String)
+    let audio = URL(fileURLWithPath: try XCTUnwrap(event["url"] as? String))
+    let manifest = audio.deletingPathExtension().appendingPathExtension("json")
+    let original = try Data(contentsOf: audio)
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["offline": false]) }
+    let baseline = try await sharedVoiceStatus()
+    tapAndWait(app.buttons["recording-draft-edit-transcript"], for: app.buttons["writing-format"])
+    editor.typeText("\nSynthetic Friday edit")
+    XCTAssertTrue(saved.waitForExistence(timeout: 6))
+    snapshot("recording-draft-local")
+    editor.typeText(" 5917")
+    XCUIDevice.shared.press(.home)
+    let onDisk = NSPredicate { _, _ in
+      guard let bytes = try? Data(contentsOf: manifest),
+        let row = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+        let voice = row["voice"] as? [String: Any], let words = voice["onDeviceText"] as? String
+      else { return false }
+      return words.contains("5917") && voice["reviewed"] as? Bool == true && row["phase"] as? String == "ready"
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: onDisk, object: nil)], timeout: 6)
+    app.terminate()
+    launch(reduced: true, large: true, dark: true, requireFirstFixture: false, systemJournal: true)
+    let recordings = app.buttons["workspace-menu-recordings"]
+    tapAndWait(app.buttons["workspace-menu"], for: recordings, atCenter: true)
+    let review = app.buttons["review-recording-" + id]
+    tapAndWait(recordings, for: review)
+    tapAndWait(review, for: editor)
+    XCTAssertTrue(saved.waitForExistence(timeout: 6))
+    XCTAssertTrue((editor.value as? String)?.contains("Friday edit") == true)
+    XCTAssertTrue((editor.value as? String)?.contains("5917") == true)
+    XCTAssertFalse(app.buttons["recording-draft-keep-preview"].exists)
+    XCTAssertEqual(try Data(contentsOf: audio), original)
+    snapshot("recording-draft-restored")
+    control("capture-gate", ["offline": false])
+    app.terminate()
+    launch(requireFirstFixture: false, systemJournal: true)
+    tapAndWait(app.buttons["workspace-menu"], for: recordings, atCenter: true)
+    tapAndWait(recordings, for: review)
+    tapAndWait(review, for: editor)
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["provider"] as? Int, baseline["provider"] as? Int)
+    XCTAssertEqual(after["offline_uploads"] as? Int, baseline["offline_uploads"] as? Int)
+    XCTAssertEqual(try Data(contentsOf: audio), original)
+    let row = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+    XCTAssertEqual(row["phase"] as? String, "ready")
+    app.buttons["recording-draft-options"].tap()
+    app.buttons["system-recording-discard"].tap()
+    app.alerts.buttons["Discard recording"].tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 6))
+  }
+
   func testInterruptedOriginalIsOfferedAfterColdLaunch() async throws {
     try Data().write(to: URL(fileURLWithPath: root + "/seed-interrupted-voice"))
     launch(requireFirstFixture: false, systemJournal: true)

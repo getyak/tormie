@@ -578,7 +578,7 @@ struct LiveVoiceSheet: View {
       if showingReview, let url = capture.savedURL, let draft = capture.selected, draft.pendingCapture == nil {
         RecordingDraftReview(url: url, duration: capture.duration, transcript: draft.reviewedTranscript,
           preview: draft.transcript, destination: .notes, saving: saving, failure: error ?? capture.error,
-          saveID: "voice-review-save", discardID: "voice-review-discard",
+          savedEdit: draft.manuallyEdited == true, saveID: "voice-review-save", discardID: "voice-review-discard",
           keep: { try capture.keepReviewedTranscript($0, draft: draft) },
           complete: { await saveOriginal(draft.id) }, minimize: { dismiss() },
           discard: { confirmDiscard = true }).id(draft.id)

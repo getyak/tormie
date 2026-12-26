@@ -694,6 +694,7 @@ export default {
   "ios.recPartial": ["Partial preview", "临时字幕", "暫時字幕", "字幕プレビュー"],
   "ios.recKeepText": ["Keep text", "保留文字", "保留文字", "このまま使う"],
   "ios.recKeepTextHint": ["Uses these words as your transcript. The preview may have gaps.", "把当前文字作为转写稿保存。临时字幕可能有遗漏。", "將目前的文字存為逐字稿。暫時字幕可能有遺漏。", "この字幕を文字起こしとして保存します。抜けている箇所があるかもしれません。"],
+  "ios.recordingDraftSaved": ["Draft saved here", "草稿已存到本机", "草稿已存到本機", "下書きを端末に保存済み"],
   "ios.recText": ["Transcript", "转写文本", "轉錄文字", "文字起こし"],
   "ios.recEdit": ["Edit", "编辑", "編輯", "編集"],
   "ios.recNote": ["Voice note", "语音笔记", "語音筆記", "音声ノート"],
