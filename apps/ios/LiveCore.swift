@@ -368,6 +368,9 @@ struct QueuedCaptureRevision: Codable, Equatable, Sendable {
     }
   }
 }
+
+enum AttachmentInput { case files, photoPicker }
+
 struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   static let maximumRecordPhotos = 9
   var id = UUID()
@@ -400,6 +403,17 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var askFeedback: Bool? = nil
   // Set only when a new Notes recording enters the outbox.
   var reviewVoiceNote: Bool? = nil
+  // Older Files drafts could inherit the global reply preference. They
+  // have neither a recording origin nor a frozen live capture choice.
+  // A caption added while offline is never consent to process an import.
+  var requestsCaptureFeedback: Bool {
+    guard askFeedback == true else { return false }
+    guard let media = localMedia else { return true }
+    if media.kind == "file" { return false }
+    if media.kind == "audio", media.recordingID == nil, media.transcribeOnSend == nil,
+      transcriptProvider == nil, reviewVoiceNote != true { return false }
+    return true
+  }
   var captureContext: RecordCaptureContext? = nil
   // Old queue entries have no route and keep using the original Records API.
   var route: CaptureRoute? = nil

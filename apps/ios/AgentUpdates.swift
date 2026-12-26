@@ -293,7 +293,7 @@ import WidgetKit
   private func awaitingReply(_ store: WorkspaceStore) -> Bool {
     // Saving starts an undo window. Keep the existing delivery task alive,
     // never bypass its deadline or submit another capture from this observer.
-    store.awaitingFeedback || store.pending.contains { $0.askFeedback == true && $0.syncBlocked != true }
+    store.awaitingFeedback || store.pending.contains { $0.requestsCaptureFeedback && $0.syncBlocked != true }
   }
   func background() {
     guard let owner = context, let store, current(owner), backgroundID == .invalid,

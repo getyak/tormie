@@ -71,6 +71,9 @@ extension QueuedCapture {
   var canResumeWriting: Bool {
     if kind == "text" { return recordOriginals.isEmpty }
     guard transcriptProvider == nil, let media = localMedia else { return false }
+    if (kind ?? media.kind) == "audio" {
+      return media.recordingID == nil && media.transcribeOnSend == nil && reviewVoiceNote != true
+    }
     return ["image", "file"].contains(kind ?? media.kind)
   }
 }
@@ -1245,7 +1248,7 @@ private struct SavedVoiceTextKey: Hashable {
     if recordReplyIndex != index { recordReplyIndex = index; onReplyChange?() }
   }
   func recordFeedbackIndicator(_ recordID: String, local: QueuedCapture? = nil) -> ReplyIndicatorState? {
-    if let local, local.askFeedback == true { return local.syncBlocked == true ? .attention : .queued }
+    if let local, local.requestsCaptureFeedback { return local.syncBlocked == true ? .attention : .queued }
     if let session = cardSessions.values.first(where: { $0.context.record.id == recordID }) {
       if session.problem != nil { return .attention }
       if session.unconfirmed { return .queued }
@@ -2488,6 +2491,7 @@ private struct SavedVoiceTextKey: Hashable {
       if var group = active {
         guard group.kind == "image", group.recordOriginals.count < QueuedCapture.maximumRecordPhotos,
           !group.recordOriginals.contains(where: { $0.sha256 == photo.sha256 }) else { return false }
+        if !incoming.requestsCaptureFeedback { group.askFeedback = false }
         group.recordOriginals.append(photo)
         updated.removeAll { $0.id == incoming.id }
         next = group
@@ -2606,7 +2610,8 @@ private struct SavedVoiceTextKey: Hashable {
     return true
   }
   /// Choosing a photo keeps an unsent, owner-bound original on disk first.
-  func stageRecordAttachment(_ url: URL, mime: String, owner: WorkspaceIdentity, writingSession: UUID? = nil) async -> QueuedCapture? {
+  func stageRecordAttachment(_ url: URL, mime: String, owner: WorkspaceIdentity, writingSession: UUID? = nil,
+    input: AttachmentInput = .files) async -> QueuedCapture? {
     let stamp = generation
     guard activation == nil, state?.identity == owner, !Task.isCancelled,
       writingSession == nil || writingSession == stamp, recordAttachmentMutation != stamp else { return nil }
@@ -2624,7 +2629,7 @@ private struct SavedVoiceTextKey: Hashable {
         return nil
       }
     }
-    let feedbackChoice = requestCaptureFeedback
+    let feedbackChoice = input == .photoPicker && requestCaptureFeedback
     do {
       let media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier)
       guard generation == stamp, state?.identity == owner, !Task.isCancelled,
@@ -2643,6 +2648,8 @@ private struct SavedVoiceTextKey: Hashable {
         timezone: media.timezone, localMedia: media, askFeedback: feedbackChoice,
         captureContext: writing ? recordContext : RecordCaptureContext())
       if let previous {
+        // A Files import anywhere in the note makes delivery save-only.
+        if !feedbackChoice { draft.askFeedback = false }
         draft.recordOriginals = previous.recordOriginals + [media]
         draft.text = recordDraft
         draft.captureContext = recordContext
@@ -2934,7 +2941,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
     try await applyRecords([response.record])
     guard stamp == generation, state?.identity == identity else { throw AudioDraftError.wrongOwner }
-    let tracksReply = capture.askFeedback == true && config?.capabilities.recordActivity == true
+    let tracksReply = capture.requestsCaptureFeedback && config?.capabilities.recordActivity == true
     if tracksReply { enqueueRecordFeedback(response.record, id: capture.id, captureEvent: true) }
     try await persist()
     guard stamp == generation, state?.identity == identity, !Task.isCancelled else {
@@ -2945,7 +2952,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard stamp == generation, state?.identity == identity else { throw CancellationError() }
     if tracksReply {
       await flush()
-    } else if capture.askFeedback == true, config?.capabilities.ai == true {
+    } else if capture.requestsCaptureFeedback, config?.capabilities.ai == true {
       do {
         let run = try await client.feedback(response.record, idempotency: capture.id, captureEvent: true)
         guard stamp == generation, state?.identity == identity, !Task.isCancelled else {
@@ -3728,7 +3735,7 @@ private struct SavedVoiceTextKey: Hashable {
         if sharedVoiceAdmission {
           guard let selectedAssetID = capture.asset?.id else { throw WorkspaceError.invalidResponse }
           enqueueVoiceAdmission(savedRecord, assetID: selectedAssetID, id: capture.localMedia!.id)
-          if capture.askFeedback == true, savedRecord.text.isEmpty {
+          if capture.requestsCaptureFeedback, savedRecord.text.isEmpty {
             if state?.pendingVoiceFeedback == nil { state?.pendingVoiceFeedback = [] }
             if state?.pendingVoiceFeedback?.contains(where: { $0.id == capture.id }) != true {
               state?.pendingVoiceFeedback?.append(.init(id: capture.id, recordID: savedRecord.id,
@@ -3736,7 +3743,7 @@ private struct SavedVoiceTextKey: Hashable {
             }
           }
         }
-        let feedbackRequested = capture.askFeedback == true &&
+        let feedbackRequested = capture.requestsCaptureFeedback &&
           (capture.kind != "audio" || !savedRecord.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         let tracksReply = feedbackRequested && config?.capabilities.recordActivity == true
         if tracksReply { enqueueRecordFeedback(savedRecord, id: capture.id, captureEvent: true) }

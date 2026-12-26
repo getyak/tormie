@@ -1560,6 +1560,56 @@ extension WorkspaceDisk {
       let value = try JSONSerialization.jsonObject(with: JSONEncoder().encode(capture)) as! [String: Any]
       return value["askFeedback"] as? Bool
     }
+    do {
+      let cache = WorkspaceCache(root: root.appendingPathComponent("import-choice"))
+      let files = ChatMediaStore(root: root.appendingPathComponent("import-files"))
+      let initial = makeStore("import", disk: WorkspaceDisk(cache: cache), files: files)
+      initial.syncing = true; initial.aiAfterCapture = true; initial.transcribeNewVoice = true
+      feedbackReady(initial)
+      let url = root.appendingPathComponent("synthetic-twin-import.m4a")
+      try Data(repeating: 7, count: 1024).write(to: url)
+      guard let draft = await initial.stageRecordAttachment(url, mime: "audio/mp4", owner: owner, input: .files)
+        else { fatalError("A-07 Files import must stage its original") }
+      check(draft.canResumeWriting && draft.askFeedback == false && draft.localMedia?.transcribeOnSend == nil,
+        "A-07 imported audio keeps a resumable caption without opting into either processor")
+      initial.pause()
+      try FileManager.default.removeItem(at: url)
+      var before = try cache.load(identity: owner)!
+      before.mediaDrafts?[0].askFeedback = true
+      try cache.save(before)
+      let returned = makeStore("import", disk: WorkspaceDisk(cache: cache), files: files)
+      returned.state = try cache.load(identity: owner)
+      returned.syncing = true; returned.aiAfterCapture = true; returned.transcribeNewVoice = true
+      feedbackReady(returned)
+      let restored = returned.captureDrafts.first!
+      check(restored.askFeedback == true && !restored.requestsCaptureFeedback,
+        "A-07 an older Files draft never inherits the automatic reply preference")
+      check(await returned.resendCapture(restored, text: "Synthetic caption on an old audio file"),
+        "A-07 captioned audio can be saved while offline")
+      let outgoing = returned.pending.first!
+      let body = try JSONSerialization.jsonObject(with: returned.client!.captureBody(outgoing)) as! [String: Any]
+      check(body["task_capture"] == nil && outgoing.localMedia?.transcribeOnSend != true,
+        "A-07 caption edits cannot authorize task review or speech recognition")
+      returned.syncing = false
+      await returned.flush()
+      let importedID = draft.id.uuidString.lowercased()
+      let replies = try await control("status")["feedback_record_ids"] as! [String]
+      check(returned.pending.isEmpty && returned.records.contains { $0.id == importedID && $0.text == outgoing.text } &&
+        returned.state?.pendingTranscriptions?.isEmpty != false && !replies.contains(importedID),
+        "A-07 reconnect saves the original and caption without a voice job or automatic reply")
+      let session = returned.writingSessionID
+      let a = root.appendingPathComponent("synthetic-a07-1.png")
+      let b = root.appendingPathComponent("synthetic-a07-2.png")
+      try Data(repeating: 11, count: 111).write(to: a)
+      try Data(repeating: 22, count: 111).write(to: b)
+      let first = await returned.stageRecordAttachment(a, mime: "image/png", owner: owner,
+        writingSession: session, input: .photoPicker)
+      let second = await returned.stageRecordAttachment(b, mime: "image/png", owner: owner,
+        writingSession: session, input: .files)
+      check(first?.requestsCaptureFeedback == true && second?.requestsCaptureFeedback == false &&
+        second?.recordOriginals.count == 2, "A-07 a Files import cannot inherit a previous photo's automatic reply")
+      returned.pause()
+    }
     let intentCache = WorkspaceCache(root: root.appendingPathComponent("feedback-choice"))
     let intentDisk = WorkspaceDisk(cache: intentCache)
     let intentStore = makeStore("feedback-choice", disk: intentDisk)

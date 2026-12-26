@@ -997,7 +997,7 @@ struct AccountWorkspace: View {
         text: { captureAttachmentDestination = .capture; showCaptureAttachments = false },
         selectRecent: { url, mime in
           guard let owner = capturePickerOwner, owner == store.identity else { return }
-          if let draft = await store.stageRecordAttachment(url, mime: mime, owner: owner), store.identity == owner {
+          if let draft = await store.stageRecordAttachment(url, mime: mime, owner: owner, input: .photoPicker), store.identity == owner {
             recentCaptureDraft = draft; showCaptureAttachments = false
           }
         }, onPreparing: { preparingCapturePhoto = $0 }, isNote: true, canvas: notesCanvas)

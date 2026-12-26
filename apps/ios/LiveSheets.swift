@@ -513,7 +513,7 @@ struct LiveCaptureSheet: View {
           guard let imported = try await item.loadTransferable(type: ImportedCaptureMedia.self) else { throw ChatMediaError.unsupported }
           defer { try? FileManager.default.removeItem(at: imported.url.deletingLastPathComponent()) }
           guard !Task.isCancelled, importSession.accepts(attempt), writingIsCurrent else { return }
-          if !(await stageAttachment(imported.url)) { failures += 1; singleFailure = store.error.map(language.workspaceMessageText) }
+          if !(await stageAttachment(imported.url, input: .photoPicker)) { failures += 1; singleFailure = store.error.map(language.workspaceMessageText) }
         } catch {
           failures += 1; singleFailure = language.text(.iosOriginalOpenFailed)
         }
@@ -532,14 +532,14 @@ struct LiveCaptureSheet: View {
     let resumeTyping = focusOnOpen || !store.recordDraft.isEmpty
     importing = true; localError = nil; focused = false
     defer { if importSession.accepts(attempt) { importing = false; focused = resumeTyping } }
-    if !(await stageAttachment(url)), !Task.isCancelled, importSession.accepts(attempt), writingIsCurrent {
+    if !(await stageAttachment(url, input: .files)), !Task.isCancelled, importSession.accepts(attempt), writingIsCurrent {
       localError = store.error ?? language.text(.iosOriginalAttachFailed)
     }
   }
-  private func stageAttachment(_ url: URL) async -> Bool {
+  private func stageAttachment(_ url: URL, input: AttachmentInput) async -> Bool {
     guard !Task.isCancelled, writingIsCurrent, let owner = pickerOwner, let session = writingSession else { return false }
     let mime = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType?.preferredMIMEType) ?? "application/octet-stream"
-    guard let draft = await store.stageRecordAttachment(url, mime: mime, owner: owner, writingSession: session),
+    guard let draft = await store.stageRecordAttachment(url, mime: mime, owner: owner, writingSession: session, input: input),
       !Task.isCancelled, writingIsCurrent else { return false }
     if let imported = WritingFile.read(url), !imported.isEmpty,
       store.recordDraft.utf8.count + imported.utf8.count + (store.recordDraft.isEmpty ? 0 : 2) <= 256_000 {
