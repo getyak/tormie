@@ -77,9 +77,21 @@ tap: { prepareVoiceLanguage(); focused = false; openRecorder() }, activation: .h
 
     @unittest.skipUnless(shutil.which('swiftc'), 'Swift compiler is unavailable on this host')
     def test_reference_instrumentation_only_targets_record_selection(self):
-        source = '''struct ServiceRecord { let id: String; let version: Int }
+        source = '''import Foundation
+struct ServiceRecord { let id: String; let version: Int }
+struct LocalAudio {
+  func url(_ media: URL, owner: UUID) async throws -> URL { media }
+}
 enum QAMetrics { static func mark(_ event: String, _ fields: [String: Any]) {} }
 struct WorkspaceStore {
+  let chatFiles = LocalAudio()
+  let connectionOwnerEpoch = UUID()
+  func pendingAudioURL(_ id: UUID, media: URL, owner: UUID) async throws -> URL {
+    let epoch = connectionOwnerEpoch
+    let file = try await chatFiles.url(media, owner: owner)
+    guard !Task.isCancelled, epoch == connectionOwnerEpoch else { throw CancellationError() }
+    return file
+  }
   var referenceSelectionRevision = 0
   var replySelectionRevision = 0
   mutating func changeConversation() {
@@ -105,6 +117,7 @@ struct WorkspaceStore {
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(generated.read_text().count('QAMetrics.mark("reference-selected"'), 1)
+            self.assertEqual(generated.read_text().count('QAMetrics.mark("verified-local-recording"'), 1)
 
     @unittest.skipUnless(shutil.which('swiftc'), 'Swift parser is unavailable on this host')
     def test_instrumented_single_line_tap_closure_remains_valid_swift(self):
