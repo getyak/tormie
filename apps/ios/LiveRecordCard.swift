@@ -248,6 +248,7 @@ private struct NoteRecordingReadKey: Equatable {
   let source: PendingAudioReadKey
   let recordID: String
   let owner: WorkspaceIdentity?
+  let retired: Bool
   let asset: ServiceAsset
 }
 
@@ -267,15 +268,18 @@ struct NoteRecordingPlayer: View {
   @State private var readFailure: InterfaceMessage?
   var body: some View {
     let session = store?.connectionOwnerEpoch
+    let retired = pending == nil && store?.searchDeletedRecordIDs.contains(recordID) == true
     let usePreview = pending?.waitingForLocalRecording != true &&
       preview?.matches(session: session, owner: owner, recordID: recordID, asset: asset) == true
     let file = usePreview ? preview?.file : nil
     let key = NoteRecordingReadKey(
       source: PendingAudioReadKey(session: session, media: pending?.localMedia?.id, attempt: readAttempt),
-      recordID: recordID, owner: owner, asset: asset)
+      recordID: recordID, owner: owner, retired: retired, asset: asset)
     let canStream = pending == nil && !usePreview && (store == nil || remoteOnly == key)
     Group {
-      if pending != nil, !usePreview, let readFailure {
+      if retired {
+        EmptyView()
+      } else if pending != nil, !usePreview, let readFailure {
         VStack(alignment: .leading, spacing: 2) {
           Label(language.text(readFailure), systemImage: "waveform")
             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -301,6 +305,7 @@ struct NoteRecordingPlayer: View {
       }
     }
     .task(id: key) {
+      if retired { preview = nil; remoteOnly = nil; return }
       if !usePreview { preview = nil }
       if pending == nil {
         guard let store, let session, let owner, store.identity == owner, !usePreview else { return }

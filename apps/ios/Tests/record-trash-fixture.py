@@ -1,4 +1,5 @@
 """Loopback-only synthetic Trash contract and lost-ack fixture; no credentials/providers."""
+import hashlib
 import json
 import pathlib
 import subprocess
@@ -165,8 +166,10 @@ class Handler(BaseHTTPRequestHandler):
             if body != {'expected_version': 1, 'expected_updated_at': '2026-11-11T00:01:59.999Z',
                         'cancel_voice_job_id': 'def00000-0000-4000-8000-000000000111'}:
                 return self.failure(409, 'record_busy')
+            original = b'Synthetic imported recording'
             records[record_id] = dict(id=record_id, text='Synthetic caption', kind='audio', version=1,
-                                      captured_at='2026-11-11T00:00:00Z', assets=[{'id': 'test-wav', 'mime_type': 'audio/wav'}])
+                                      captured_at='2026-11-11T00:00:00Z', assets=[{'id': 'test-wav', 'mime_type': 'audio/wav',
+                                      'sha256': hashlib.sha256(original).hexdigest(), 'size_bytes': len(original)}])
         key = self.headers.get('Idempotency-Key', '')
         if not key or not self.headers.get('X-Tormie-User-ID'): return self.failure(409, 'missing_owner')
         if record_id == 'synthetic-readback-missing': return self.failure(409, 'stale_deletion')

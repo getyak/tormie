@@ -6508,7 +6508,9 @@ private struct SavedVoiceTextKey: Hashable {
         }
         workspace.records = prepared.records
         for id in deleting {
-          workspace.savedNoteAudio?[id] = nil
+          // Keep only the staged-file locator through Trash. No URL resolves
+          // without a visible note and its matching asset. Undo can then
+          // verify imported audio too, even without an AudioDraft manifest.
           retireVoiceWork(id, in: &workspace)
           workspace.recordReplySummaries?[id] = nil; workspace.recordReplyReadIDs?[id] = nil; workspace.recordReplyMessages?[id] = nil
           cardSessions = cardSessions.filter { $0.value.context.record.id != id }

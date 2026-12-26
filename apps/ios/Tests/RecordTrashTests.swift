@@ -139,8 +139,8 @@ import Foundation
       "Conflict refresh reconciles the current saved version while preserving its error")
     let latest = store.records.first(where: { $0.id == older.id })!
     check(await store.deleteRecord(latest, owner: owner), "A later Delete of the latest source version has an independent attempt")
-    func raceStore(_ action: String) async throws -> WorkspaceStore {
-      let result = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent(action))))
+    func raceStore(_ action: String, files: ChatMediaStore? = nil) async throws -> WorkspaceStore {
+      let result = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent(action))), chatFiles: files)
       result.serverAddress = url.absoluteString
       result.session = ServiceSession(user: user, accessToken: "synthetic-hold-" + action)
       result.config = store.config
@@ -287,7 +287,8 @@ import Foundation
       && readbackMissing.state?.recordTrashSyncBarriers?[readbackMissingRecord.id] == 13,
       "A late canonical 404 cannot hide a newer observed restoration")
     do {
-      let phone = try await raceStore("voice")
+      let files = ChatMediaStore(root: root.appendingPathComponent("imported-audio"))
+      let phone = try await raceStore("voice", files: files)
       let job = VoiceProcessing(id: "def00000-0000-4000-8000-000000000111", recordID: "synthetic-voice",
         assetID: "test-wav", expectedVersion: 1, status: "processing", attempt: 1, updatedAt: first.capturedAt)
       var recording = ServiceRecord(id: job.recordID, text: "Synthetic caption", kind: "audio",
@@ -301,11 +302,24 @@ import Foundation
       check(recording.voiceJobToRetire == nil, "T-10 never cancel an unobserved newer job")
       recording.voiceProcessing = job
       recording.updatedAt = "2026-11-11T00:01:59.999Z"
+      let audio = root.appendingPathComponent("synthetic-import.wav")
+      try Data("Synthetic imported recording".utf8).write(to: audio)
+      var staged = try await files.stage(audio, owner: owner, mime: "audio/wav")
+      var asset = staged.previewAsset
+      asset.id = job.assetID
+      staged.asset = asset
+      recording.assets = [asset]
       phone.state?.records = [recording]
+      phone.state?.savedNoteAudio = [job.recordID: SavedNoteAudioLocation(media: staged, asset: asset, owner: owner)!]
+      let epoch = phone.writingSessionID
+      check(await phone.savedAudioPreview(recordID: job.recordID, asset: asset, owner: owner, session: epoch) != nil,
+        "S-07 imported audio has a verified copy before deletion")
       let unrelated = QueuedVoiceTranscription(id: UUID(), recordID: "synthetic-other", expectedVersion: 1, blocked: true)
       phone.state?.pendingTranscriptions = [.init(id: UUID(), recordID: job.recordID, expectedVersion: 1), unrelated]
       phone.state?.pendingVoiceFeedback = [.init(id: UUID(), recordID: job.recordID, expectedVersion: 1, jobID: job.id)]
       check(await phone.deleteRecord(recording, owner: owner), "T-10 a matching voice job can move to Trash")
+      check(await phone.savedAudioPreview(recordID: job.recordID, asset: asset, owner: owner, session: epoch) == nil,
+        "S-07 even an exact reference cannot reopen a recording in Trash")
       check(phone.records.isEmpty && phone.searchDeletedRecordIDs.contains(job.recordID) &&
         phone.trashRecords.first?.record.voiceProcessing == nil, "T-10 both Notes and Search hide the running job")
       let disk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("voice")))
@@ -314,6 +328,8 @@ import Foundation
         "T-10 delete retires just this record's feedback and speech work across launch")
       if let receipt = phone.recordTrashNotice?.receipt {
         check(await phone.restoreRecord(receipt, owner: owner), "T-10 Undo restores the original")
+        check(await phone.savedAudioPreview(recordID: job.recordID, asset: asset, owner: owner, session: epoch) != nil,
+          "S-07 Undo recovers the same verified import without an AudioDraft manifest")
         check(phone.records.first?.text == recording.text && phone.records.first?.voiceProcessing == nil &&
           phone.state?.pendingTranscriptions == [unrelated], "T-10 Undo cannot enroll a new speech request")
       } else { check(false, "T-10 a successful move to Trash offers Undo") }

@@ -1061,6 +1061,9 @@ struct AccountWorkspace: View {
       if old != new { focusedRecord = nil }
       if new == 0 { discussion = nil }
     }
+    .onChange(of: store.searchDeletedRecordIDs) { _, deleted in
+      if let focusedRecord, deleted.contains(focusedRecord.id) { closeFocusedRecord() }
+    }
     .onChange(of: store.writingSessionID) { _, _ in
       revealAfterDismiss = nil; revealInFeed = nil
       discussion = nil
@@ -1128,7 +1131,8 @@ struct AccountWorkspace: View {
     }
   }
   @ViewBuilder private var recordFocusOverlay: some View {
-      if let focused = focusedRecord, let owner = focusedIdentity, owner == store.identity {
+      if let focused = focusedRecord, let owner = focusedIdentity, owner == store.identity,
+        !store.searchDeletedRecordIDs.contains(focused.id) {
         let item = store.records.first { $0.id == focused.id && $0.version == focused.record.version }
           .map(RecordCardItem.init) ?? focused
         let session = store.writingSessionID
