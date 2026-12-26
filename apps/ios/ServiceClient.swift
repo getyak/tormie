@@ -271,12 +271,23 @@ extension ServiceRecord {
       track = selected
     }
     guard let source = track.text, let rows = track.cues?.rows, !rows.isEmpty else { return [] }
-    let count = source.utf16.count
+    // Service offsets are UTF-16, but a playable sentence must start and end
+    // on whole characters. Walk forward once, including gaps between cues.
+    guard let last = rows.last, last[1] <= source.utf16.count else { return [] }
+    var cursor = source.startIndex
+    var offset = 0
+    func advance(to requested: Int) -> String.Index? {
+      while offset < requested, cursor < source.endIndex {
+        let next = source.index(after: cursor)
+        offset += source[cursor..<next].utf16.count
+        cursor = next
+      }
+      return offset == requested ? cursor : nil
+    }
     var passages: [RecordingPassage] = []
     for row in rows {
-      guard row[1] <= count,
-        let range = Range(NSRange(location: row[0], length: row[1] - row[0]), in: source) else { return [] }
-      let sentence = String(source[range])
+      guard let start = advance(to: row[0]), let end = advance(to: row[1]) else { return [] }
+      let sentence = String(source[start..<end])
       guard !sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
       passages.append(RecordingPassage(id: row[0], text: sentence,
         start: Double(row[2]) / 1_000, end: Double(row[3]) / 1_000))
