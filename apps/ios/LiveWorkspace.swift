@@ -1051,7 +1051,7 @@ struct AccountWorkspace: View {
       NavigationStack {
         if let target {
           AutomationTasks(store: store, agentID: target.agentID, taskID: target.taskID).settingsDone()
-        } else { AutomationSettings(store: store).settingsDone() }
+        } else { AutomationSettings(store: store) }
       }
       .environment(\.closeSettings, { sheet = nil })
     case .agentSpace(let agentID): TormieAgentSpace(store: store, agentID: agentID).environment(\.dynamicTypeSize, typeSize)
