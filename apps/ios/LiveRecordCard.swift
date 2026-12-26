@@ -439,11 +439,13 @@ struct LiveRecordRow: View {
       }
     }.foregroundStyle(.primary).padding(.horizontal, 16).padding(.top, showsFullText ? 8 : 0)
       .padding(.bottom, disclosureEndsCard ? 0 : (audioAsset == nil ? 12 : 6))
-      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
       .noteCardSurface()
       // Card chrome that carries no control of its own opens the note too;
       // child buttons, links and the text gesture keep their own handling.
-      .onTapGesture { if localActions == nil { focus() } }
+      // Keep the same subtree through acknowledgement. A local row has
+      // nothing to open, so it must not win taps from the seek control.
+      .gesture(TapGesture().onEnded { focus() }, including: localActions == nil ? .all : .subviews)
       .background(RecordSwipePriority(recordID: record.id, isActive: isActive,
         onHold: showsFullText || localActions != nil ? nil : focus, onAnchor: onRecordAnchor))
       .accessibilityElement(children: .contain)

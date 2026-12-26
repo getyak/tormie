@@ -393,6 +393,17 @@ def prepare(root, revision, phase, *, product04=False):
             text = text.replace('if capture.savedURL == nil { voice.handsFree(store) }',
                 'if capture.savedURL == nil { voice.handsFree(store) }\n      if QAMetrics.chatVoiceStandIn { QAMetrics.voiceReviewEntry(capture, active: voice.active) }')
         if name == 'VoiceWaveform.swift':
+            text = text.replace('  @objc private func tapped(_ gesture: UITapGestureRecognizer) {', '''
+  func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    if recognizer is UITapGestureRecognizer {
+      let point = touch.location(in: self)
+      QAMetrics.mark("waveform-touch", ["x": Double(point.x), "width": Double(bounds.width)])
+    }
+    return true
+  }
+  @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+    QAMetrics.mark("waveform-tap", ["ready": onCommit != nil, "duration": duration])
+''')
             text = text.replace('@objc func step(_ link: CADisplayLink) {',
                 '@objc func step(_ link: CADisplayLink) {\n    QAMetrics.playheadTicks += 1')
             text = text.replace('position = min(duration, max(0, seconds))\n    updatePosition(updatesAccessibility: false)',

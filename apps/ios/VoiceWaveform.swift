@@ -222,8 +222,9 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     hold.delegate = self
     addGestureRecognizer(hold)
     let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
-    tap.require(toFail: hold)
-    tap.require(toFail: pan); tap.delegate = self; addGestureRecognizer(tap)
+    // A pan wins once it moves. Do not hold stationary taps behind
+    // failure dependencies on a disabled detail gesture or the list pan.
+    tap.delegate = self; addGestureRecognizer(tap)
     addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
     registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: VoiceWaveformControl, _: UITraitCollection) in view.rebuild() }
   }
@@ -382,6 +383,9 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     guard gestureRecognizer === pan else { return duration > 0 }
     let velocity = pan.velocity(in: self)
     return duration > 0 && abs(velocity.x) > abs(velocity.y) * 1.15
+  }
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+    gestureRecognizer is UITapGestureRecognizer && other === hold && hold.isEnabled
   }
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
     guard gestureRecognizer === pan, other is UIPanGestureRecognizer, let view = other.view else { return false }

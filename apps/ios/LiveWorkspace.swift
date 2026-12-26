@@ -2052,13 +2052,16 @@ struct PendingMediaStatus: View {
     VStack(alignment: .leading, spacing: 2) {
       layout {
         Button {
-          withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { expanded.toggle() }
+          // List centers the entire audio row during an animated height
+          // change. Keep playback anchored and animate the disclosure only.
+          expanded.toggle()
         } label: {
           HStack(spacing: 7) {
             Image(systemName: symbol).frame(minWidth: 16)
             Text(status).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
               .rotationEffect(.degrees(expanded ? 90 : 0))
+              .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: expanded)
           }.font(.caption).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
         }
@@ -2079,7 +2082,8 @@ struct PendingMediaStatus: View {
         Text(language.workspaceMessageText(failure)).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
       }
       if expanded {
-        details.transition(reduceMotion ? .identity : .opacity)
+        details.transition(reduceMotion ? .identity :
+          .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.14)), removal: .identity))
       }
     }
   }

@@ -1524,6 +1524,7 @@ import XCTest
     XCTAssertTrue(details.waitForExistence(timeout: 5))
     XCTAssertTrue(retry.waitForExistence(timeout: 8), "A transient failure leaves an actionable local card")
     XCTAssertTrue(pending.staticTexts["record-timestamp-" + recordID].firstMatch.exists)
+    let seekCenter = seek.frame.midY
     snapshot("voice-offline-waiting")
     details.tap()
     let intent = pending.staticTexts["pending-transcription-intent"].firstMatch
@@ -1544,8 +1545,10 @@ import XCTest
     XCTAssertEqual(attempted["offline_upload_keys"] as? Int, 1, "Retries reuse the original upload identity")
     XCTAssertTrue(retry.waitForExistence(timeout: 8))
     XCTAssertTrue(original.exists, "A failed retry must preserve the expanded card and original")
+    XCTAssertEqual(seek.frame.midY, seekCenter, accuracy: 2, "Details must not move the playback target")
     details.tap()
     XCTAssertTrue(intent.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(seek.frame.midY, seekCenter, accuracy: 2, "Collapsing status keeps the same seek target")
     let disconnected = try await sharedVoiceStatus()
     XCTAssertEqual(disconnected["provider"] as? Int, providerBefore)
 
@@ -1558,6 +1561,7 @@ import XCTest
       return value > expectedTotal / 3 && value < expectedTotal * 2 / 3
     }
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: middle, object: seek)], timeout: 6)
+    snapshot("voice-returned-to-middle")
     let atReceipt = try XCTUnwrap((seek.value as? String)?.split(separator: " ").first.flatMap { Int($0) })
     control("shared-voice-gate", ["hold": true])
     control("capture-gate", ["offline": false])
