@@ -1141,10 +1141,20 @@ export class Store {
   sync(user, cursor = '0', limit = 100) {
     if (!/^\d+$/.test(String(cursor)) || !Number.isSafeInteger(Number(cursor))) fail(400, 'invalid_cursor', 'Invalid sync cursor.');
     limit = Math.min(100, Math.max(1, Number(limit) || 100));
-    const rows = this.db.prepare("SELECT c.*,r.deleted_at current_record_deleted_at FROM changes c LEFT JOIN records r ON c.entity='record' AND r.id=c.id AND r.user_id=c.user_id WHERE c.user_id=? AND c.seq>? ORDER BY c.seq LIMIT ?").all(user, Number(cursor), limit + 1); const page = rows.slice(0, limit);
+    const rows = this.db.prepare(`SELECT c.*, r.deleted_at current_record_deleted_at, t.restored_at current_restore
+      FROM changes c
+      LEFT JOIN records r ON c.entity='record' AND r.id=c.id AND r.user_id=c.user_id
+      LEFT JOIN record_trash t ON c.operation='delete' AND r.deleted_at IS NULL
+        AND t.record_id=r.id AND t.user_id=r.user_id AND t.purged_at IS NULL
+      WHERE c.user_id=? AND c.seq>? ORDER BY c.seq LIMIT ?`).all(user, Number(cursor), limit + 1);
+    const page = rows.slice(0, limit);
     return { changes: page.map(row => {
       const deleted=row.current_record_deleted_at;
-      return {seq:row.seq,entity:row.entity,id:row.id,operation:deleted?'delete':row.operation,data:deleted?{id:row.id,deleted_at:deleted}:parsed(row.data)};
+      const data=deleted?{id:row.id,deleted_at:deleted}:parsed(row.data);
+      // A separate records read can already have observed an Undo beyond
+      // this page. Keep the historical event and cursor, never its old body.
+      if (row.current_restore && !deleted) data.restored_at=row.current_restore;
+      return {seq:row.seq,entity:row.entity,id:row.id,operation:deleted?'delete':row.operation,data};
     }), cursor: String(page.at(-1)?.seq || cursor), has_more: rows.length > limit, server_time: now() };
   }
   run(row) { return row ? { ...row, input: undefined, metrics: parsed(row.metrics), error: row.error ? parsed(row.error) : null } : null; }

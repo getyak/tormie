@@ -5862,7 +5862,21 @@ private struct SavedVoiceTextKey: Hashable {
       var messageChanges: [String: SyncChange] = [:]
       for change in page.changes {
         if change.entity == "record", change.seq > (state?.recordTrashSyncBarriers?[change.id] ?? 0) {
-          if change.operation == "delete" { crossedDeletions.insert(change.id) }
+          if change.operation == "delete" {
+            crossedDeletions.insert(change.id)
+            // The records page may already have shown the restored original.
+            // An older cursor must not cancel work explicitly started from
+            // that snapshot while we wait for the next page's upsert.
+            if let stamp = change.restoredAt.flatMap(RecordTimestamp.date),
+              let observed = records.first(where: { $0.id == change.id }),
+              let current = observed.updatedAt.flatMap(RecordTimestamp.date), current >= stamp {
+              var confirmed = change
+              confirmed.operation = "upsert"
+              confirmed.record = observed
+              recordChanges[change.id] = confirmed
+              continue
+            }
+          }
           recordChanges[change.id] = change
         }
         if change.entity == "message" { messageChanges[change.id] = change }
@@ -5992,11 +6006,11 @@ private struct SavedVoiceTextKey: Hashable {
       if change.seq > scheduledRunSequence(for: agent) { scheduledRunSequences[agent] = change.seq }
     }
   }
-  private func retireVoiceWork(_ id: String, in workspace: inout CachedWorkspace) {
+  private func retireVoiceWork(_ id: String, in workspace: inout CachedWorkspace, keeping restored: ServiceRecord? = nil) {
     // Undo may bring the same version back while a provider response is
     // still in flight. Only a fresh explicit request may start speech again.
     voiceRetirements[id] = UUID()
-    for job in activeVoiceJobs where job.recordID == id {
+    for job in activeVoiceJobs where job.recordID == id && job.id != restored?.voiceProcessing?.id {
       retiredVoiceReads.insert(.init(record: id, job: job.id))
     }
     for key in voiceReads.keys.filter({ $0.record == id }) {
@@ -6006,8 +6020,14 @@ private struct SavedVoiceTextKey: Hashable {
     nextVoiceRead[id] = nil
     savedVoiceTextStates = savedVoiceTextStates.filter { $0.key.recordID != id }
     savedVoiceRequestIDs = savedVoiceRequestIDs.filter { $0.key.recordID != id }
-    workspace.pendingTranscriptions?.removeAll { $0.recordID == id }
-    workspace.pendingVoiceFeedback?.removeAll { $0.recordID == id }
+    workspace.pendingTranscriptions?.removeAll { request in
+      guard request.recordID == id else { return false }
+      return request.expectedUpdatedAt == nil || request.expectedUpdatedAt != restored?.updatedAt ||
+        request.expectedVersion != restored?.version
+    }
+    workspace.pendingVoiceFeedback?.removeAll { request in
+      request.recordID == id && (request.jobID == nil || request.jobID != restored?.voiceProcessing?.id)
+    }
   }
   private func applyRecords(_ values: [ServiceRecord], deleting: Set<String> = [],
     restoring: Set<String> = [], crossedDeletions: Set<String> = [], accepting: () -> Bool = { true },
@@ -6050,13 +6070,16 @@ private struct SavedVoiceTextKey: Hashable {
             workspace.recordFeedbackWork?[id] = nil
           }
           if let current = after, let updatedAt = current.updatedAt,
-            before?.updatedAt == updatedAt, before?.version == current.version,
-            !(workspace.pendingTranscriptions ?? []).contains(where: {
-              $0.recordID == id && $0.expectedUpdatedAt != updatedAt
-            }), !(workspace.pendingVoiceFeedback ?? []).contains(where: {
-              $0.recordID == id && $0.jobID != current.voiceProcessing?.id
-            }) { continue }
-          retireVoiceWork(id, in: &workspace)
+            before?.updatedAt == updatedAt, before?.version == current.version {
+            let staleSpeech = (workspace.pendingTranscriptions ?? []).contains {
+              $0.recordID == id && ($0.expectedUpdatedAt != updatedAt || $0.expectedVersion != current.version)
+            }
+            let staleFeedback = (workspace.pendingVoiceFeedback ?? []).contains {
+              $0.recordID == id && ($0.jobID == nil || $0.jobID != current.voiceProcessing?.id)
+            }
+            if !staleSpeech && !staleFeedback { continue }
+          }
+          retireVoiceWork(id, in: &workspace, keeping: after)
         }
         workspace.records = prepared.records
         for id in deleting {

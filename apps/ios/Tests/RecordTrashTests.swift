@@ -346,6 +346,35 @@ import Foundation
       await fresh.synchronize()
       check(fresh.state?.pendingTranscriptions == [choice] && fresh.state?.recordFeedbackQueue?[job.recordID] == feedback,
         "T-10 keep an explicit choice already made after Undo")
+      let split = try await raceStore("voice-split")
+      split.state?.records = peer.records
+      split.state?.pendingTranscriptions = [choice]
+      split.state?.pendingVoiceFeedback = [.init(id: UUID(), recordID: job.recordID, expectedVersion: 1)]
+      split.state?.recordFeedbackQueue = [job.recordID: feedback]
+      await split.synchronize()
+      let splitDisk = try await WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("voice-split"))).load(identity: owner)
+      check(split.state?.syncCursor == "15" && split.state?.pendingTranscriptions == [choice] &&
+        splitDisk?.pendingTranscriptions == [choice] && splitDisk?.recordFeedbackQueue?[job.recordID] == feedback &&
+        splitDisk?.pendingVoiceFeedback?.isEmpty == true,
+        "T-10 when delete and restore straddle pages preserve work explicitly saved after the restore")
+      let active = try await raceStore("voice-live")
+      var current = peer.records[0]
+      let newer = VoiceProcessing(id: "def00000-0000-4000-8000-000000000222", recordID: job.recordID,
+        assetID: job.assetID, expectedVersion: 1, status: "processing", attempt: 1,
+        updatedAt: "2026-11-11T00:02:01.000Z")
+      current.voiceProcessing = newer
+      active.state?.records = [current]
+      await active.synchronize()
+      check(active.state?.syncCursor == "15" && active.records.first?.voiceProcessing?.id == newer.id,
+        "T-10 an active job observed after restore stays visible through a late deletion page")
+      let older = try await raceStore("voice-older")
+      older.state?.records = [recording]
+      older.state?.pendingTranscriptions = [.init(id: UUID(), recordID: job.recordID, expectedVersion: 1,
+        blocked: true, expectedUpdatedAt: recording.updatedAt)]
+      await older.synchronize()
+      check(older.state?.syncCursor == "15" && older.state?.pendingTranscriptions?.isEmpty == true &&
+        older.records.first?.updatedAt == restoredStamp && older.records.first?.voiceProcessing == nil,
+        "T-10 a hint of a later restore cannot preserve a pre-delete request")
     }
     print("\(checks) native Trash checks, 0 failures")
   }

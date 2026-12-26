@@ -881,6 +881,10 @@ struct SyncChange: Decodable, Sendable {
   var entity: String
   var id: String
   var operation: String
+  // A historical delete can be followed by a restore outside this page.
+  // This marker alone cannot restore a note or grant access to a record.
+  var restoredAt: String?
+  private struct Deletion: Decodable { let id: String?; let restoredAt: String? }
   var record: ServiceRecord?
   var message: ServiceMessage?
   var run: ServiceRun?
@@ -891,6 +895,10 @@ struct SyncChange: Decodable, Sendable {
     entity = try values.decode(String.self, forKey: .entity)
     id = try values.decode(String.self, forKey: .id)
     operation = try values.decode(String.self, forKey: .operation)
+    if entity == "record", operation == "delete",
+      let deletion = try? values.decode(Deletion.self, forKey: .data), deletion.id == id {
+      restoredAt = deletion.restoredAt
+    }
     if entity == "record", operation != "delete" {
       record = try values.decode(ServiceRecord.self, forKey: .data)
     }

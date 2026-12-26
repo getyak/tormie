@@ -54,13 +54,26 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(200, {'records': page, 'next_cursor': None if cursor or len(values) <= 2 else 'synthetic-next', 'total': len(values), 'retention_days': 7})
         elif path.endswith('/sync'):
             token = self.headers.get('Authorization', '').removeprefix('Bearer ')
-            if token in ('synthetic-hold-voice-undo', 'synthetic-hold-voice-fresh'):
+            if token in ('synthetic-hold-voice-undo', 'synthetic-hold-voice-fresh', 'synthetic-hold-voice-split',
+                         'synthetic-hold-voice-older', 'synthetic-hold-voice-live'):
                 item = dict(id='synthetic-voice', text='Synthetic caption', kind='audio', version=1,
                     captured_at='2026-11-11T00:00:00Z', updated_at='2026-11-11T00:02:00.001Z',
                     assets=[{'id': 'test-wav', 'mime_type': 'audio/wav'}])
                 changes = [
                     dict(seq=14, entity='record', id=item['id'], operation='delete'),
                     dict(seq=15, entity='record', id=item['id'], operation='upsert', data=item)]
+                if token.endswith(('-split', '-older', '-live')):
+                    changes[0]['data'] = dict(id=item['id'], deleted_at='2026-11-11T00:02:00.000Z', restored_at=item['updated_at'])
+                    cursor = parse_qs(urlparse(self.path).query).get('cursor', ['0'])[0]
+                    if cursor == '0':
+                        return self.answer(200, {'changes': changes[:1], 'cursor': '14', 'has_more': True})
+                    if cursor != '14':
+                        return self.answer(200, {'changes': [], 'cursor': cursor, 'has_more': False})
+                    if token.endswith('-live'):
+                        item['voice_processing'] = dict(id='def00000-0000-4000-8000-000000000222', record_id=item['id'],
+                            asset_id='test-wav', expected_version=1, status='processing', attempt=1,
+                            updated_at='2026-11-11T00:02:01.000Z')
+                    return self.answer(200, {'changes': changes[1:], 'cursor': '15', 'has_more': False})
                 return self.answer(200, {'changes': changes, 'cursor': '15', 'has_more': False})
             if token in ('synthetic-readback-active', 'synthetic-readback-missing'):
                 action = token.removeprefix('synthetic-readback-')
