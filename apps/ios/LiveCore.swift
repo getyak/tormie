@@ -502,8 +502,104 @@ struct MediaSubmission: Equatable {
   }
 }
 
+// Preserve an unreadable row inside the same protected, account-bound file.
+// Only a few safe fields can be recovered. Never infer an upload body, a new
+// record identity or a processing choice from a partial decode.
+struct IsolatedCapture: Codable, Identifiable, Equatable, Sendable {
+  let id: UUID
+  let owner: WorkspaceIdentity
+  private let snapshot: Data
+  fileprivate init(row: Any, owner: WorkspaceIdentity) throws {
+    id = UUID()
+    self.owner = owner
+    snapshot = try JSONSerialization.data(withJSONObject: row, options: [.fragmentsAllowed, .sortedKeys])
+  }
+  struct Contents: Sendable {
+    var captureID: UUID?
+    var createdAt: String?
+    var original: String?
+    var edit: String?
+    var transcriptEdit: String?
+    var media: [ChatMediaDraft] = []
+  }
+  func contents(for identity: WorkspaceIdentity) -> Contents? {
+    guard identity == owner,
+      let row = try? JSONSerialization.jsonObject(with: snapshot) as? [String: Any] else { return nil }
+    func words(_ value: Any?) -> String? {
+      guard let text = value as? String, !text.isEmpty, text.utf8.count <= 256_000 else { return nil }
+      return text
+    }
+    let revisions = (row["textRevisions"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+    var originals = [row["localMedia"]].compactMap { $0 } + (row["additionalMedia"] as? [Any] ?? [])
+    for revision in revisions { originals += revision["appendedMedia"] as? [Any] ?? [] }
+    var media = [ChatMediaDraft]()
+    for original in originals {
+      guard let fields = original as? [String: Any], let value = fields["owner"] as? [String: Any],
+        let encoded = try? JSONSerialization.data(withJSONObject: value),
+        (try? JSONDecoder().decode(WorkspaceIdentity.self, from: encoded)) == owner else { return nil }
+      if let encoded = try? JSONSerialization.data(withJSONObject: fields),
+        let file = try? JSONDecoder().decode(ChatMediaDraft.self, from: encoded),
+        file.owner == owner, !media.contains(where: { $0.id == file.id }) { media.append(file) }
+    }
+    let original = words(row["text"])
+    let latest = revisions.reversed().lazy.compactMap { words($0["text"]) }.first
+    return Contents(captureID: (row["id"] as? String).flatMap(UUID.init(uuidString:)),
+      createdAt: row["createdAt"] as? String, original: original, edit: latest == original ? nil : latest,
+      transcriptEdit: revisions.reversed().lazy.compactMap { words($0["transcriptText"]) }.first, media: media)
+  }
+}
+
+private struct CaptureRecoverySource: Sendable {
+  static let key = CodingUserInfoKey(rawValue: "tormie.workspace.captureRecovery")!
+  let owner: WorkspaceIdentity
+  let bytes: Data
+  func rows() throws -> [Any] {
+    guard let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+      let pending = root["pending"] as? [String: Any], let items = pending["items"] as? [Any]
+    else { throw WorkspaceError.storage }
+    return items
+  }
+}
+
 struct CaptureOutbox: Codable, Sendable {
-  var items: [QueuedCapture] = []
+  var items: [QueuedCapture]
+  private(set) var isolated: [IsolatedCapture]?
+  private enum CodingKeys: String, CodingKey { case items, isolated }
+  init(items: [QueuedCapture] = []) { self.items = items }
+  init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    isolated = try values.decodeIfPresent([IsolatedCapture].self, forKey: .isolated)
+    do {
+      items = try values.decode([QueuedCapture].self, forKey: .items)
+    } catch let error as DecodingError {
+      // The normal load takes a single typed pass. Only a well-formed array in
+      // the outer workspace may be split. A damaged container still fails shut.
+      guard decoder.codingPath.map(\.stringValue) == ["pending"],
+        let source = decoder.userInfo[CaptureRecoverySource.key] as? CaptureRecoverySource else { throw error }
+      let rows = try source.rows()
+      var input = try values.nestedUnkeyedContainer(forKey: .items)
+      guard input.count == rows.count else { throw error }
+      var healthy = [QueuedCapture](), damaged = [IsolatedCapture]()
+      while !input.isAtEnd {
+        let index = input.currentIndex
+        let element = try input.superDecoder()
+        do { healthy.append(try QueuedCapture(from: element)) }
+        catch is DecodingError { damaged.append(try IsolatedCapture(row: rows[index], owner: source.owner)) }
+      }
+      guard !damaged.isEmpty else { throw error }
+      // If damage introduced a duplicate identity, uploading its apparent
+      // neighbor could consume the same idempotency key for a different body.
+      let held = Set(((isolated ?? []) + damaged).compactMap { $0.contents(for: source.owner)?.captureID })
+      if !held.isEmpty {
+        for item in healthy where held.contains(item.id) {
+          let row = try JSONSerialization.jsonObject(with: JSONEncoder().encode(item))
+          damaged.append(try IsolatedCapture(row: row, owner: source.owner))
+        }
+      }
+      items = healthy.filter { !held.contains($0.id) }
+      isolated = (isolated ?? []) + damaged
+    }
+  }
   mutating func enqueue(_ item: QueuedCapture) {
     if !items.contains(where: { $0.id == item.id }) { items.append(item) }
   }
@@ -887,8 +983,11 @@ struct WorkspaceCache: Sendable {
       guard checkpoint == nil, try messageOnlyIntents(identity).isEmpty else { throw WorkspaceError.storage }
       return nil
     }
-    var value = try JSONDecoder().decode(CachedWorkspace.self, from: bytes)
-    guard value.identity == identity, Set(value.records.map(\.id)).count == value.records.count else {
+    let decoder = JSONDecoder()
+    decoder.userInfo[CaptureRecoverySource.key] = CaptureRecoverySource(owner: identity, bytes: bytes)
+    var value = try decoder.decode(CachedWorkspace.self, from: bytes)
+    guard value.identity == identity, Set(value.records.map(\.id)).count == value.records.count,
+      value.pending.isolated?.allSatisfy({ $0.owner == identity }) != false else {
       throw WorkspaceError.storage
     }
     // Retire only ambiguous, unsubmitted legacy automation. Uploaded notes,

@@ -25,6 +25,87 @@ extension WorkspaceDisk {
 }
 
 @main @MainActor struct OfflineCaptureTests {
+  // Keep the corruption harness separate from the live delivery scenarios.
+  private static func checkDamagedQueue(root: URL, owner: WorkspaceIdentity, session: ServiceSession,
+    check: (Bool, String) -> Void) async throws {
+    let cache = WorkspaceCache(root: root.appendingPathComponent("damaged-queue"))
+    let files = ChatMediaStore(root: root.appendingPathComponent("damaged-queue-originals"))
+    let source = root.appendingPathComponent("synthetic-twin-damaged.m4a")
+    let bytes = Data(repeating: 42, count: 1024)
+    try bytes.write(to: source)
+    let stamp = "2026-12-26T09:10:11Z"
+    let audio = try await files.stage(source, owner: owner, mime: "audio/mp4")
+    let a = QueuedCapture(text: "Synthetic before isolated item", createdAt: stamp)
+    let broken = QueuedCapture(text: "Synthetic original caption", createdAt: stamp, kind: "audio",
+      localMedia: audio, askFeedback: true, textRevisions: [.init(id: UUID(), text: "Synthetic latest caption")])
+    let b = QueuedCapture(text: "Synthetic after isolated item", createdAt: stamp)
+    var state = CachedWorkspace(identity: owner, pending: CaptureOutbox(items: [a, broken, b]))
+    state.writingDraft = RecordWritingDraft(text: "Synthetic separate draft", context: RecordCaptureContext())
+    try cache.save(state)
+    let file = cache.root.appendingPathComponent(owner.storageKey + ".json")
+    var wire = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+    var pending = wire["pending"] as! [String: Any]
+    var rows = pending["items"] as! [[String: Any]]
+    rows[1]["createdAt"] = ["broken": true]
+    rows[1]["unrecognized"] = ["synthetic": 42]
+    pending["items"] = rows; wire["pending"] = pending
+    let damaged = try JSONSerialization.data(withJSONObject: wire)
+    try damaged.write(to: file, options: .atomic)
+    let phone = WorkspaceStore(cache: WorkspaceDisk(cache: cache), chatFiles: files)
+    phone.serverAddress = owner.origin
+    try await phone.activate(session)
+    check(phone.pending == [a, b] && phone.recordDraft == "Synthetic separate draft" &&
+      phone.isolatedCaptures.count == 1 && phone.hasSyncNoteIssue && phone.hasSyncNoteActivity,
+      "S-04 one invalid field cannot hide adjacent pending notes, the writing draft or the recovery route")
+    let epoch = phone.writingSessionID
+    let entry = phone.isolatedCaptures[0]
+    let contents = phone.recoveryContents(entry.id, epoch: epoch)
+    check(contents?.original == broken.text && contents?.edit == broken.textRevisions?.first?.text &&
+      contents?.media == [audio], "S-04 readable original, edited words and recording remain separate")
+    let other = try WorkspaceIdentity(baseURL: URL(string: owner.origin)!, userID: UUID())
+    check(entry.contents(for: other) == nil && phone.recoveryContents(entry.id, epoch: UUID()) == nil,
+      "S-04 recovery cannot cross an account or login boundary")
+    let url = await phone.recoveryFile(audio, in: entry.id, epoch: epoch)
+    check(try Data(contentsOf: url!) == bytes, "S-04 only the verified recording can be exported")
+    check(!(await phone.queueMediaCapture(source, owner: owner, mime: audio.mime, id: broken.id,
+      createdAt: stamp, timezone: "UTC")), "S-04 a recorder retry cannot create a new intent from the isolated ID")
+    await phone.flush()
+    let savedIDs = Set(phone.records.map(\.id))
+    check(phone.pending.isEmpty && savedIDs.contains(a.recordID) && savedIDs.contains(b.recordID) &&
+      !savedIDs.contains(broken.recordID) && phone.hasLocalWork,
+      "S-04 both healthy neighbors sync and the damaged original stays local")
+    let wasSaved = try cache.load(identity: owner)!
+    check(wasSaved.pending.items.isEmpty && wasSaved.pending.isolated == [entry],
+      "S-04 acknowledgement checkpoints keep the exact isolated payload once")
+    try Data(repeating: 21, count: bytes.count).write(to: url!, options: .atomic)
+    check(await phone.recoveryFile(audio, in: entry.id, epoch: epoch) == nil,
+      "S-04 equal-length changed bytes never get an export link")
+    try bytes.write(to: url!, options: .atomic)
+    phone.pause()
+    let again = WorkspaceStore(cache: WorkspaceDisk(cache: cache), chatFiles: files)
+    again.serverAddress = owner.origin
+    try await again.activate(session)
+    check(again.isolatedCaptures == [entry] && again.pending.isEmpty && again.hasSyncNoteIssue,
+      "S-04 relaunch does not silently retry an unreadable row")
+    again.pause()
+    // Only a malformed item in a structurally valid list may be isolated.
+    // A different owner, damaged envelope or truncated file stays untouched.
+    let otherCache = WorkspaceCache(root: root.appendingPathComponent("invalid-envelope"))
+    try otherCache.save(CachedWorkspace(identity: owner))
+    let otherFile = otherCache.root.appendingPathComponent(owner.storageKey + ".json")
+    var invalid = wire
+    invalid["pending"] = ["items": ["truncated": true]]
+    var wrongOwner = wire
+    wrongOwner["identity"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(other))
+    for payload in [Data(damaged.dropLast(3)), try JSONSerialization.data(withJSONObject: invalid),
+      try JSONSerialization.data(withJSONObject: wrongOwner)] {
+      try payload.write(to: otherFile, options: .atomic)
+      let disk = WorkspaceDisk(cache: otherCache)
+      do { _ = try await disk.load(identity: owner); check(false, "S-04 invalid envelope must fail") } catch {}
+      do { try await disk.save(state, revision: 1); check(false, "S-04 invalid envelope must stay locked") } catch {}
+      check(try Data(contentsOf: otherFile) == payload, "S-04 invalid envelope remains byte-for-byte intact")
+    }
+  }
   static func main() async throws {
     var checks = 0, failures = 0
     func check(_ condition: Bool, _ title: String) {
@@ -1840,6 +1921,8 @@ extension WorkspaceDisk {
     check(restoredWriting.pending.last?.text == "Synthetic writing after removing its place"
       && restoredWriting.pending.last?.captureContext?.place == nil, "A removed place is absent from the saved capture")
     writing.pause(); restoredWriting.pause()
+    try await checkDamagedQueue(root: root, owner: owner,
+      session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)
     print("\(checks) offline capture checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

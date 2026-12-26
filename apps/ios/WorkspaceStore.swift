@@ -22,6 +22,13 @@ struct WorkspaceSessionAccess {
 }
 
 private extension ChatMediaStore {
+  func verifiedRecoveryFile(_ draft: ChatMediaDraft, owner: WorkspaceIdentity) throws -> URL {
+    let file = try url(draft, owner: owner)
+    let info = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+    guard info.isRegularFile == true, info.isSymbolicLink != true else { throw ChatMediaError.missing }
+    _ = try bytes(draft, owner: owner)
+    return file
+  }
   func recoverRecording(_ location: SavedNoteAudioLocation?, recordID: String, asset: ServiceAsset,
     owner: WorkspaceIdentity) async -> URL? {
     if let location {
@@ -363,6 +370,9 @@ private struct SavedVoiceTextKey: Hashable {
     usesSharedConversation || selectedConversationAgentID == "tormie" ? primaryMessages : (agentMessageSnapshots[selectedConversationAgentID] ?? [])
   }
   private(set) var pending: [QueuedCapture] = []
+  private(set) var isolatedCaptures: [IsolatedCapture] = []
+  @ObservationIgnored private var isolatedCaptureIDs = Set<UUID>()
+  @ObservationIgnored private var isolatedMediaIDs = Set<UUID>()
   private(set) var pendingMessages: [QueuedMessage] = []
   private(set) var captureDrafts: [QueuedCapture] = []
   private(set) var unsentMessageDrafts: [QueuedMessage] = []
@@ -1235,6 +1245,12 @@ private struct SavedVoiceTextKey: Hashable {
     }
     let agentMessages = (next?.agentChats ?? [:]).mapValues(\.messages)
     if agentMessageSnapshots != agentMessages { agentMessageSnapshots = agentMessages }
+    if previous?.pending.isolated != next?.pending.isolated {
+      isolatedCaptures = next?.pending.isolated ?? []
+      let held = isolatedCaptures.compactMap { $0.contents(for: $0.owner) }
+      isolatedCaptureIDs = Set(held.compactMap(\.captureID))
+      isolatedMediaIDs = Set(held.flatMap { $0.media.map(\.id) })
+    }
     if previous?.pending.items != next?.pending.items { pending = next?.pending.items ?? [] }
     if previous?.pendingMessages != next?.pendingMessages { pendingMessages = next?.pendingMessages ?? [] }
     if previous?.mediaDrafts != next?.mediaDrafts { captureDrafts = next?.mediaDrafts ?? [] }
@@ -1539,13 +1555,24 @@ private struct SavedVoiceTextKey: Hashable {
     pending.filter { !committingCaptures.contains($0.id) }.count
       + pendingMessages.filter { !committingMessages.contains($0.id) }.count
   }
+  func recoveryContents(_ id: UUID, epoch: UUID) -> IsolatedCapture.Contents? {
+    guard let owner = identity, WorkspaceSessionAccess(store: self, epoch: epoch).isCurrent else { return nil }
+    return isolatedCaptures.first { $0.id == id }?.contents(for: owner)
+  }
+  func recoveryFile(_ media: ChatMediaDraft, in id: UUID, epoch: UUID) async -> URL? {
+    guard recoveryContents(id, epoch: epoch)?.media.contains(media) == true,
+      let file = try? await chatFiles.verifiedRecoveryFile(media, owner: media.owner),
+      !Task.isCancelled, recoveryContents(id, epoch: epoch)?.media.contains(media) == true else { return nil }
+    return file
+  }
   var hasSyncNoteIssue: Bool {
+    if !isolatedCaptures.isEmpty { return true }
     let local = searchPendingCaptures
     return local.contains { $0.syncBlocked == true || $0.conflictedTextRevision != nil }
       || syncVoiceItems(excluding: Set(local.map(\.recordID))).contains { $0.group == .attention }
   }
   var hasSyncNoteActivity: Bool {
-    !recentVoiceWork.isEmpty || !previousLocalEdits.isEmpty ||
+    !isolatedCaptures.isEmpty || !recentVoiceWork.isEmpty || !previousLocalEdits.isEmpty ||
       ((!pendingVoiceTranscriptions.isEmpty || !savedVoiceTextStates.isEmpty) && !syncVoiceItems(excluding: []).isEmpty)
   }
   var syncNoteItems: [SyncNoteItem] {
@@ -1573,7 +1600,7 @@ private struct SavedVoiceTextKey: Hashable {
     return items
   }
   var hasLocalWork: Bool {
-    !pending.isEmpty || !pendingMessages.isEmpty || !captureDrafts.isEmpty ||
+    !isolatedCaptures.isEmpty || !pending.isEmpty || !pendingMessages.isEmpty || !captureDrafts.isEmpty ||
       !unsentMessageDrafts.isEmpty || !pendingVoiceTranscriptions.isEmpty || !pendingVoiceFeedback.isEmpty ||
       !recordDraft.isEmpty || recordAttachmentID != nil || !messageDraft.isEmpty || !chatMedia.isEmpty
   }
@@ -2739,7 +2766,7 @@ private struct SavedVoiceTextKey: Hashable {
       text: Data(text.utf8), transcriptProvider: transcriptProvider, recordingID: recordingID, videoDiaryID: videoDiaryID,
       transcribe: transcribe, duration: duration, undoWindow: undoWindow, recoveredCapture: recoveredCapture, recoveredBody: recoveredBody)
     let saved = await mediaReceipts.submit(id: id, request: request) {
-      guard !committingCaptures.contains(id) else { return false }
+      guard !committingCaptures.contains(id), !isolatedCaptureIDs.contains(id) else { return false }
       if pending.contains(where: { $0.id == id }) || records.contains(where: { $0.id == id.uuidString.lowercased() }) { return true }
       if let draft = captureDrafts.first(where: { $0.id == id }) { return await resendCapture(draft, text: draft.text) }
       return await commitMedia(request, id: id, generation: stamp)
@@ -7041,7 +7068,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   private func retainsLocalMedia(_ id: UUID) -> Bool {
-    chatMedia.contains { $0.id == id }
+    isolatedMediaIDs.contains(id) || chatMedia.contains { $0.id == id }
       || agentDraftMedia.values.contains { $0.contains { $0.id == id } }
       || pendingMessages.contains { ($0.attachments ?? []).contains { $0.id == id } }
       || unsentMessageDrafts.contains { ($0.attachments ?? []).contains { $0.id == id } }

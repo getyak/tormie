@@ -1406,6 +1406,31 @@ import XCTest
     return row
   }
 
+  func testRecoveryKeepsHealthyNotesAndOffersVerifiedFiles() {
+    for accessible in [false, true] {
+      app.terminate()
+      app.launchEnvironment = ["TORMIE_QA_RUN": runName, "TORMIE_QA_UNREADABLE_CAPTURE": "1",
+        "TORMIE_QA_ACCESSIBILITY_TEXT": accessible ? "1" : "0", "TORMIE_QA_DARK": accessible ? "1" : "0",
+        "TORMIE_QA_REDUCE_MOTION": accessible ? "1" : "0"]
+      app.launch()
+      let issue = app.buttons["sync-recover-note"].firstMatch
+      XCTAssertTrue(issue.waitForExistence(timeout: 20))
+      XCTAssertGreaterThanOrEqual(issue.frame.height, 44)
+      let healthy = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sync-note-'")).firstMatch
+      XCTAssertTrue(healthy.waitForExistence(timeout: 6))
+      snapshot(accessible ? "recovery-queue-accessible" : "recovery-queue")
+      let copy = app.buttons["recovery-copy"].firstMatch
+      tapAndWait(issue, for: copy)
+      XCTAssertTrue(app.staticTexts["Synthetic evening walk by the river"].waitForExistence(timeout: 8))
+      snapshot(accessible ? "recovery-detail-accessible" : "recovery-detail")
+      let export = app.buttons["recovery-export"].firstMatch
+      for _ in 0..<4 where !export.isHittable { app.swipeUp() }
+      XCTAssertTrue(export.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      XCTAssertGreaterThanOrEqual(export.frame.height, 44)
+      XCTAssertTrue(app.staticTexts["Synthetic note by the river"].exists)
+    }
+  }
+
   func testSyncStatusFollowsAnOfflineRecordingToItsTranscript() async throws {
     let (id, baseline) = try await saveFreshOfflineVoice()
     defer {

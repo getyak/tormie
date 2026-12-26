@@ -406,6 +406,99 @@ private struct PhotoPreviewSettings: View {
   }
 }
 
+private struct ReadableCaptureText: View {
+  let value: String
+  let access: WorkspaceSessionAccess
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var copied = false
+  @State private var expanded = false
+  var body: some View {
+    let long = value.utf8.count > 480 || value.prefix(481).filter { $0 == "\n" }.count > 6
+    VStack(alignment: .leading, spacing: 4) {
+      Text(verbatim: value).lineLimit(long && !expanded ? 8 : nil)
+        .fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 16) {
+        Button {
+          guard access.isCurrent else { return }
+          UIPasteboard.general.setItems([["public.utf8-plain-text": value]], options: [.localOnly: true])
+          copied = true
+        } label: {
+          Label(language.text(copied ? .iosCardCopied : .iosCardCopy),
+            systemImage: copied ? "checkmark" : "doc.on.doc").frame(minHeight: 44)
+        }.accessibilityIdentifier("recovery-copy")
+        if long {
+          Button(language.text(expanded ? .iosNotesLess : .iosNotesMore)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { expanded.toggle() }
+          }.frame(minHeight: 44)
+        }
+      }.buttonStyle(.borderless).font(.subheadline)
+    }
+  }
+}
+
+private struct ReadableCaptureFile: View {
+  let access: WorkspaceSessionAccess
+  let id: UUID
+  let media: ChatMediaDraft
+  @Environment(\.interfaceLanguage) private var language
+  @State private var verified: URL?
+  @State private var checked = false
+  var body: some View {
+    Group {
+      if let verified, access.isCurrent {
+        ShareLink(item: verified) {
+          Label {
+            VStack(alignment: .leading, spacing: 3) {
+              Text(verbatim: media.filename).lineLimit(2).foregroundStyle(liveInk)
+              Text(language.text(.iosOpenExportOriginal)).font(.footnote)
+            }
+          } icon: { Image(systemName: "square.and.arrow.up") }.frame(minHeight: 44)
+        }.accessibilityIdentifier("recovery-export")
+      } else if checked {
+        Text(language.text(.iosRecoveryFileMissing)).foregroundStyle(.secondary)
+      } else { ProgressView() }
+    }.task(id: media.id) {
+      let url = await access.store.recoveryFile(media, in: id, epoch: access.epoch)
+      guard !Task.isCancelled, access.isCurrent else { return }
+      verified = url; checked = true
+    }
+  }
+}
+
+private struct CaptureRecoveryDetail: View {
+  let access: WorkspaceSessionAccess
+  let id: UUID
+  @Environment(\.interfaceLanguage) private var language
+  var body: some View {
+    Form {
+      if access.isCurrent {
+        Section {
+          Text(language.text(.iosRecoveryGuide)).font(.subheadline).foregroundStyle(.secondary)
+        }
+        let item = access.store.recoveryContents(id, epoch: access.epoch)
+        if let edit = item?.edit {
+          Section(language.text(.iosRecoveryLatest)) { ReadableCaptureText(value: edit, access: access) }
+        }
+        if let original = item?.original {
+          Section(language.text(.chatOriginalText)) { ReadableCaptureText(value: original, access: access) }
+        }
+        if let transcript = item?.transcriptEdit {
+          Section(language.text(.iosRecText)) { ReadableCaptureText(value: transcript, access: access) }
+        }
+        if let files = item?.media, !files.isEmpty {
+          Section {
+            ForEach(files) { file in ReadableCaptureFile(access: access, id: id, media: file) }
+          }
+        } else if item?.original == nil && item?.edit == nil && item?.transcriptEdit == nil {
+          Text(language.text(.iosRecoveryEmpty)).foregroundStyle(.secondary)
+        }
+      }
+    }.navigationTitle(language.text(.iosRecoveryTitle)).navigationBarTitleDisplayMode(.inline)
+      .accessibilityIdentifier("sync-recovery-detail")
+  }
+}
+
 struct DevicesSyncSettings: View {
   @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
@@ -416,6 +509,20 @@ struct DevicesSyncSettings: View {
   var body: some View {
     let items = revealNote == nil ? [] : store.syncNoteItems
     Form {
+      if !store.isolatedCaptures.isEmpty, let epoch = store.connectionOwnerEpoch {
+        Section {
+          ForEach(Array(store.isolatedCaptures.enumerated()), id: \.element.id) { index, item in
+            NavigationLink {
+              CaptureRecoveryDetail(access: WorkspaceSessionAccess(store: store, epoch: epoch), id: item.id)
+                .id(epoch)
+            } label: {
+              Label(language.text(.iosRecoveryItem).replacingOccurrences(of: "{number}", with: (index + 1).formatted()),
+                systemImage: "doc.badge.clock").frame(minHeight: 44)
+            }.accessibilityIdentifier("sync-recover-note")
+          }
+        } header: { Text(language.text(.iosRecoveryTitle)) }
+        footer: { Text(language.text(.iosRecoveryHeld)) }
+      }
       if let revealNote {
         if !items.isEmpty {
           SyncNoteSections(items: items, reveal: revealNote)

@@ -275,6 +275,7 @@ extension UIApplication {
         else if ProcessInfo.processInfo.environment["TORMIE_QA_RECORD_TRANSCRIPTION"] == "1" { QARecordTranscriptionScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_VOICE_FOCUS"] == "1" { QAVoiceFocusScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureRecoveryScene() }
+        else if ProcessInfo.processInfo.environment["TORMIE_QA_UNREADABLE_CAPTURE"] == "1" { QAIsolatedCaptureScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_PREVIEW_LINES"] == "1" {
           ScrollView {
             ForEach(6...7, id: \.self) { count in
@@ -380,6 +381,49 @@ private struct QARecordTranscriptionScene: View {
     if attempts == 1 { textState = .failed; return false }
     record.text = "SYNTHETIC revised recognized words 中文"; record.version += 1
     textState = .idle; return true
+  }
+}
+
+// Only this synthetic container is damaged. Never write into the app's normal
+// account cache or start a network session for this view.
+private struct QAIsolatedCaptureScene: View {
+  @State private var display: WorkspaceStore?
+  @State private var failed = false
+  var body: some View {
+    Group {
+      if let display {
+        NavigationStack { DevicesSyncSettings(store: display, isRoot: true) { _ in } }.tint(liveGreen)
+      } else if failed { Text("Synthetic fixture unavailable") }
+      else { ProgressView() }
+    }.task {
+      guard display == nil else { return }
+      do {
+        let directory = URL(fileURLWithPath: QAMetrics.root).appendingPathComponent(UUID().uuidString)
+        let cache = WorkspaceCache(root: directory.appendingPathComponent("cache"))
+        let files = ChatMediaStore(root: directory.appendingPathComponent("files"))
+        let user = ServiceUser(id: UUID(), email: "synthetic-unreadable@example.invalid")
+        let owner = try WorkspaceIdentity(baseURL: URL(string: "http://127.0.0.1:1")!, userID: user.id)
+        let source = directory.appendingPathComponent("SYNTHETIC-walk.m4a")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try QAMetrics.writeOfflineVoiceFixture(to: source)
+        let audio = try await files.stage(source, owner: owner, mime: "audio/mp4")
+        let broken = QueuedCapture(text: "Synthetic note by the river", createdAt: audio.createdAt,
+          kind: "audio", localMedia: audio, textRevisions: [.init(id: UUID(), text: "Synthetic evening walk by the river")])
+        let waiting = QueuedCapture(text: "Synthetic note in the park", createdAt: audio.createdAt)
+        try cache.save(CachedWorkspace(identity: owner, pending: CaptureOutbox(items: [broken, waiting])))
+        let url = cache.root.appendingPathComponent(owner.storageKey + ".json")
+        var wire = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+        var rows = (wire["pending"] as! [String: Any])["items"] as! [[String: Any]]
+        rows[0]["syncBlocked"] = "invalid"
+        wire["pending"] = ["items": rows]
+        try JSONSerialization.data(withJSONObject: wire).write(to: url, options: .atomic)
+        let store = WorkspaceStore(cache: WorkspaceDisk(cache: cache), chatFiles: files)
+        store.serverAddress = owner.origin
+        store.session = ServiceSession(user: user, accessToken: "synthetic-only")
+        store.state = try cache.load(identity: owner)
+        display = store
+      } catch { failed = true }
+    }
   }
 }
 

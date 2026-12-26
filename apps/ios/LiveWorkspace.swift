@@ -1349,7 +1349,7 @@ struct AccountWorkspace: View {
         .accessibilityIdentifier("conversation-setup")
     }
     if hasSyncNotice {
-      let count = store.syncNoteItems.count
+      let count = store.syncNoteItems.count + store.isolatedCaptures.count
       Button {
         closeMenu { sheet = .syncSettings }
       } label: {
