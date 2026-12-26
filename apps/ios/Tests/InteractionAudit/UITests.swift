@@ -5815,7 +5815,13 @@ import XCTest
       XCTAssertTrue(text.contains("delivery."))
       XCTAssertFalse(text.localizedCaseInsensitiveContains(id))
       XCTAssertFalse(text.localizedCaseInsensitiveContains("SYNTHETIC"))
-      XCTAssertFalse(text.contains("7:25"))
+      for row in text.components(separatedBy: "\n") {
+        if row.hasPrefix("generated ") || row.hasPrefix("last_sync ") {
+          let value = String(row.drop(while: { $0 != " " }).dropFirst())
+          XCTAssertNotNil(ISO8601DateFormatter().date(from: value))
+          XCTAssertNotNil(value.range(of: #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"#, options: .regularExpression))
+        } else { XCTAssertFalse(row.contains("7:25")) }
+      }
       XCTAssertFalse(text.contains("http"))
       XCTAssertFalse(text.contains("@"))
       return text
