@@ -140,9 +140,10 @@ enum VoiceCardAccess: Equatable { case available, choose, off, unverified, unava
 // The outbox and the saved recording share one row. Only the source queues
 // own work. Opening this list must never submit or retry a request.
 struct SyncNoteItem: Identifiable, Equatable {
-  enum Group: Int, CaseIterable { case attention, delivery, transcription }
+  enum Group: Int, CaseIterable { case attention, delivery, transcription, held }
   enum Status: Equatable {
     case compare, unavailable, blocked, sending(String), requested, processing, failed, noSpeech, review
+    case held(unavailable: Bool)
   }
   let record: ServiceRecord
   let status: Status
@@ -150,13 +151,15 @@ struct SyncNoteItem: Identifiable, Equatable {
   var group: Group {
     switch status {
     case .sending: .delivery
+    case .held: .held
     case .requested, .processing: .transcription
     default: .attention
     }
   }
   init(capture: QueuedCapture, delivery: String) {
     record = capture.localRecord
-    if capture.conflictedTextRevision != nil { status = .compare }
+    if capture.isHeldVoiceDraft { status = .held(unavailable: capture.waitingForLocalRecording) }
+    else if capture.conflictedTextRevision != nil { status = .compare }
     else if capture.waitingForLocalRecording { status = .unavailable }
     else if capture.syncBlocked == true { status = .blocked }
     else { status = .sending(delivery) }
@@ -1719,6 +1722,16 @@ private struct SavedVoiceTextKey: Hashable {
   var hasSyncNoteActivity: Bool {
     !isolatedCaptures.isEmpty || !recentVoiceWork.isEmpty || !previousLocalEdits.isEmpty ||
       ((!pendingVoiceTranscriptions.isEmpty || !savedVoiceTextStates.isEmpty) && !syncVoiceItems(excluding: []).isEmpty)
+  }
+  // Held recordings are intentionally absent from the delivery count and
+  // error badges. They still matter when moving to another phone.
+  private func isHeldHere(_ capture: QueuedCapture) -> Bool {
+    guard let identity, let media = capture.localMedia else { return false }
+    return capture.isHeldVoiceDraft && media.kind == "audio" && media.owner == identity
+  }
+  var hasHeldRecordings: Bool { searchPendingCaptures.contains { isHeldHere($0) } }
+  var heldRecordingItems: [SyncNoteItem] {
+    searchPendingCaptures.filter { isHeldHere($0) }.map { SyncNoteItem(capture: $0, delivery: "") }
   }
   var syncNoteItems: [SyncNoteItem] {
     guard identity != nil else { return [] }

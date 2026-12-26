@@ -41,10 +41,11 @@ struct SettingsChoice<Options: View>: View {
 /// Retiring the whole navigation stack also retires secure fields and open reviews.
 struct LiveSettings: View {
   @Bindable var store: WorkspaceStore
+  var revealNote: ((String) -> Void)? = nil
   @Environment(\.dismiss) private var dismiss
   var body: some View {
     NavigationStack {
-      SettingsHome(store: store, close: { dismiss() })
+      SettingsHome(store: store, close: { dismiss() }, revealNote: revealNote)
     }.id(store.connectionOwnerEpoch)
       .environment(\.closeSettings, { dismiss() })
       .tint(settingsTint)
@@ -56,6 +57,7 @@ private struct SettingsHome: View {
   @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var close: () -> Void
+  let revealNote: ((String) -> Void)?
   var body: some View {
     List {
       Section {
@@ -110,7 +112,7 @@ private struct SettingsHome: View {
         }.accessibilityIdentifier("settings-capture")
       }
       Section(language.text(.iosApp)) {
-        NavigationLink { DevicesSyncSettings(store: store) } label: {
+        NavigationLink { DevicesSyncSettings(store: store, revealNote: revealNote) } label: {
           SettingsRow(language.text(.iosDevices), symbol: "iphone.and.arrow.forward")
             .accessibilityHint(language.text(.iosDeviceDetail))
         }.accessibilityIdentifier("settings-devices")
@@ -260,7 +262,7 @@ private struct SyncNoteRow: View {
   }
   private var title: String {
     let preview = String(item.record.text.prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines)
-    if !preview.isEmpty { return preview }
+    if item.group != .held, !preview.isEmpty { return preview }
     if item.record.hasOriginalAudio || item.record.kind == "audio" {
       let label = language.text(.iosSyncRecording)
       guard let seconds = item.record.meta?.audioDurationSeconds, seconds.isFinite, seconds > 0,
@@ -275,6 +277,7 @@ private struct SyncNoteRow: View {
   }
   private var detail: String {
     switch item.status {
+    case .held(let unavailable): language.text(unavailable ? .iosOutboxWaitingForFile : .iosOutboxHeld)
     case .compare: language.text(.iosSyncCompare)
     case .unavailable: language.text(.iosSyncReadAudio)
     case .blocked: language.text(.iosLiveSavedNeedsAttention)
@@ -317,6 +320,7 @@ private struct SyncNoteSections: View {
     case .attention: language.text(.iosSyncReview)
     case .delivery: language.text(.iosSyncSending)
     case .transcription: language.text(.iosSyncTranscripts)
+    case .held: language.text(.iosSyncHeldRecordings)
     }
   }
   var body: some View {
@@ -339,6 +343,10 @@ private struct SyncNoteSections: View {
             Text(rows.count.formatted()).monospacedDigit()
               .contentTransition(reduceMotion ? .opacity : .numericText())
           }.textCase(nil).accessibilityElement(children: .combine)
+        } footer: {
+          if group == .held {
+            Text(language.text(.iosSyncHeldGuide)).accessibilityIdentifier("sync-held-guide")
+          }
         }
       }
     }
@@ -573,7 +581,7 @@ struct DevicesSyncSettings: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var hadNotes = false
   var body: some View {
-    let items = revealNote == nil ? [] : store.syncNoteItems
+    let items = revealNote == nil ? [] : store.syncNoteItems + store.heldRecordingItems
     Form {
       if !store.isolatedCaptures.isEmpty, let epoch = store.connectionOwnerEpoch {
         Section {

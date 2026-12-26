@@ -292,6 +292,60 @@ extension WorkspaceDisk {
       check(try Data(contentsOf: otherFile) == payload, "S-04 invalid envelope remains byte-for-byte intact")
     }
   }
+  private static func checkPausedRecordings(root: URL, owner: WorkspaceIdentity, session: ServiceSession,
+    check: (Bool, String) -> Void) async throws {
+    let cache = WorkspaceCache(root: root.appendingPathComponent("old-phone"))
+    let files = ChatMediaStore(root: root.appendingPathComponent("old-phone-files"))
+    try cache.save(CachedWorkspace(identity: owner))
+    @MainActor func open(_ cache: WorkspaceCache, _ files: ChatMediaStore) async throws -> WorkspaceStore {
+      let phone = WorkspaceStore(cache: WorkspaceDisk(cache: cache), chatFiles: files)
+      phone.serverAddress = owner.origin
+      try await phone.activate(session)
+      phone.syncing = true
+      phone.aiAfterCapture = false
+      return phone
+    }
+    let phone = try await open(cache, files)
+    let ids = [UUID(), UUID(), UUID()]
+    let sample = root.appendingPathComponent("SYNTHETIC-reused-filename.m4a")
+    var originals: [UUID: Data] = [:]
+    for (index, id) in ids.enumerated() {
+      let bytes = Data(repeating: UInt8(41 + index), count: 12_000 + index)
+      originals[id] = bytes
+      try bytes.write(to: sample, options: .atomic)
+      check(await phone.queueMediaCapture(sample, owner: owner, mime: "audio/mp4", id: id,
+        createdAt: "2026-12-26T04:21:0\(index)Z", timezone: "Asia/Shanghai", recordingID: id,
+        transcribe: false, duration: Double(445 + index)), "J-10 each original has its own durable receipt")
+      guard let capture = phone.pending.first(where: { $0.id == id }) else { throw WorkspaceError.invalidResponse }
+      check(await phone.setVoiceHold(true, capture: capture, sessionID: phone.writingSessionID),
+        "J-10 pause this original before delivery")
+    }
+    try FileManager.default.removeItem(at: sample)
+    phone.pause()
+    let old = try await open(cache, files)
+    check(old.hasHeldRecordings && old.heldRecordingItems.map(\.id) == ids.map { $0.uuidString.lowercased() } &&
+      old.heldRecordingItems.allSatisfy { $0.group == .held } && old.syncNoteItems.isEmpty &&
+      old.hasLocalWork && !old.hasSyncNoteIssue && old.savedPendingCount == 0,
+      "J-10 all three local recordings are discoverable without a retry badge or delivery task")
+    let empty = WorkspaceCache(root: root.appendingPathComponent("other-phone"))
+    try empty.save(CachedWorkspace(identity: owner))
+    let other = try await open(empty, ChatMediaStore(root: root.appendingPathComponent("other-phone-files")))
+    check(!other.hasHeldRecordings && other.heldRecordingItems.isEmpty,
+      "J-10 a second installation of the same account cannot claim the unsent notes")
+    for id in ids {
+      let url = try await old.pendingAudioURL(id)
+      check(try Data(contentsOf: url) == originals[id], "M-10 reusing a file name cannot replace a paused original")
+      let absent = try? await other.pendingAudioURL(id)
+      check(absent == nil, "J-10 a second phone cannot export the first installation's file")
+    }
+    let first = old.pending[0]
+    check(await old.setVoiceHold(false, capture: first, sessionID: old.writingSessionID),
+      "J-10 explicit resume can select one of the recordings")
+    check(old.heldRecordingItems.count == 2 && old.syncNoteItems.map(\.id) == [first.recordID] && old.savedPendingCount == 1,
+      "J-10 resuming one file does not enroll the other two")
+    old.pause(); other.pause()
+  }
+
   private static func checkWritingLimits(root: URL, owner: WorkspaceIdentity, session: ServiceSession,
     check: (Bool, String) -> Void) async throws {
     let cache = WorkspaceCache(root: root.appendingPathComponent("long-form-notes"))
@@ -3147,6 +3201,8 @@ extension WorkspaceDisk {
     try await checkBackgroundRecording(root: root, owner: owner,
       session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)
     try await checkDamagedQueue(root: root, owner: owner,
+      session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)
+    try await checkPausedRecordings(root: root, owner: owner,
       session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)
     try await checkWritingLimits(root: root, owner: owner,
       session: ServiceSession(user: user, accessToken: "synthetic-offline"), check: check)

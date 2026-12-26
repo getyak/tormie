@@ -763,6 +763,8 @@
   "ios.audioRecordingActive": ["Finish recording before playing audio.", "正在录音，结束后再播放。", "正在錄音，結束後再播放。", "録音を終了してから再生してください。"],
   "ios.syncFinished": ["Notes are up to date", "笔记已同步", "筆記已同步", "ノートは最新です"],
   "ios.syncShowNote": ["Find this note in Notes", "在笔记中定位这条内容", "在筆記中找出這則內容", "ノートでこの項目を表示"],
+  "ios.syncHeldRecordings": ["Only on this iPhone", "仅此 iPhone", "僅在此 iPhone", "この iPhone のみ"],
+  "ios.syncHeldGuide": ["Paused recordings don’t appear on other devices. Before switching phones, open each one to share the original or resume sync.", "暂停同步的录音不会出现在其他设备上。换机前，点开录音分享原文件，或恢复同步。", "暫停同步的錄音不會出現在其他裝置上。換機前，點開錄音分享原始檔，或恢復同步。", "同期を一時停止した録音はほかのデバイスに表示されません。機種変更の前に録音を開き、元のファイルを共有するか同期を再開してください。"],
   "ios.syncTaskCount": ["Notes in progress · {count}", "待处理笔记 · {count}", "待處理筆記 · {count}", "処理中のノート · {count}"],
   "ios.libraryAll": ["All", "全部", "全部", "すべて"],
   "ios.libraryFilms": ["Films", "电影", "電影", "映画"],

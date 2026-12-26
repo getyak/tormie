@@ -1120,7 +1120,13 @@ struct AccountWorkspace: View {
       NoteWritingEntry(store: store, entry: .recent(id)).presentationDetents([.medium, .large])
     case .video: VideoDiarySheet(store: store)
     case .voice: LiveVoiceSheet(store: store)
-    case .settings: LiveSettings(store: store).environment(\.dynamicTypeSize, typeSize)
+    case .settings:
+      let session = store.writingSessionID
+      LiveSettings(store: store) { id in
+        guard session == store.writingSessionID, store.identity != nil else { return }
+        revealAfterDismiss = SyncNoteTarget(recordID: id, session: session)
+        sheet = nil
+      }.environment(\.dynamicTypeSize, typeSize)
     case .syncSettings:
       let session = store.writingSessionID
       NavigationStack {
@@ -1288,7 +1294,7 @@ struct AccountWorkspace: View {
     var preferenceRows = 1
     if tab == 0 { preferenceRows += 1 }
     else if store.config?.capabilities.setupSuggestions == true, store.setupAssistantContext != nil { preferenceRows += 1 }
-    if hasSyncNotice { preferenceRows += 1 }
+    if hasSyncNotice || store.hasHeldRecordings { preferenceRows += 1 }
     let dividerHeight: CGFloat = 17
     let bottomPadding: CGFloat = 12
     if stack {
@@ -1387,21 +1393,22 @@ struct AccountWorkspace: View {
       }.disabled(store.savingMessage || store.preparingChatMedia || chatVoice.active || chatVoice.finishing)
         .accessibilityIdentifier("conversation-setup")
     }
-    if hasSyncNotice {
+    if hasSyncNotice || store.hasHeldRecordings {
+      let heldOnly = !hasSyncNotice
       let count = store.syncNoteItems.count + store.isolatedCaptures.count
       Button {
         closeMenu { sheet = .syncSettings }
       } label: {
         Label {
           HStack {
-            Text(language.text(.iosSync))
+            Text(language.text(heldOnly ? .iosSyncHeldRecordings : .iosSync))
             if count > 0 {
               Spacer()
               Text(count.formatted()).monospacedDigit().foregroundStyle(.secondary).accessibilityHidden(true)
             }
           }
-        } icon: { Image(systemName: store.hasSyncNoteIssue ? "exclamationmark.circle" : "arrow.triangle.2.circlepath") }
-      }.accessibilityValue(count == 0 ? syncNoticeValue :
+        } icon: { Image(systemName: heldOnly ? "pause.circle" : (store.hasSyncNoteIssue ? "exclamationmark.circle" : "arrow.triangle.2.circlepath")) }
+      }.accessibilityValue(heldOnly ? language.text(.iosOutboxHeld) : count == 0 ? syncNoticeValue :
         language.text(.iosSyncTaskCount).replacingOccurrences(of: "{count}", with: count.formatted()))
         .accessibilityIdentifier("workspace-menu-sync")
     }
