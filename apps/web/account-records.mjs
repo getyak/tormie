@@ -363,7 +363,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
   }
   function transcriptionStatus() {
     const job = result.record.voice_processing;
-    if (job?.status === 'complete' && job.include_timestamps && selected.version === job.expected_version + 1
+    if (job?.status === 'complete' && job.include_timestamps && selected.version === (job.result_version ?? job.expected_version + 1)
       && !timedSources(selected).some(source => source.asset.id === job.asset_id)) return say('record.timingUnavailable');
     return voiceStateLabel(job);
   }

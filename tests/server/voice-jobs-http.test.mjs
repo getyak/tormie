@@ -105,6 +105,27 @@ test('HTTP attached transcript correction keeps the caption and exposes its curr
   const search=await f.request('/records?q='+encodeURIComponent('Human corrected'),null,f.token);assert.equal(search.body.records[0].id,record.id);
 });
 
+test('T-09 missing sentence timing belongs only to the new result version after a caption edit', async t => {
+  const started=deferred(),release=deferred();
+  const f=await fixture(t,async()=>{
+    started.resolve(); await release.promise;
+    return Response.json({result:{text:'Synthetic words without cues.'}},{headers:{'X-Api-Status-Code':'20000000'}});
+  });
+  const record=await f.save('Original caption.'), path='/records/'+record.id;
+  const body={expected_version:1,asset_id:f.asset.id};
+  try {
+    const job=await f.request(path+'/timed-transcription',body,f.token,'timed');
+    assert.equal(job.status,202);await started.promise;
+    assert.equal((await f.request(path,{expected_version:1,text:'Revised caption.'},f.token,'edit','PATCH')).status,200);
+  } finally { release.resolve(); }
+  const {body:done}=await settle(()=>f.request(path+'/transcription',null,f.token),'complete');
+  assert.equal(done.record.version,3);assert.equal(done.record.meta.transcript.cues,undefined);
+  assert.equal(done.job.expected_version,1);assert.equal(done.job.result_version,3);
+  const later=await f.request(path,{expected_version:3,text:'Later caption.'},f.token,'later','PATCH');
+  assert.equal(later.body.record.version,4);
+  assert.equal((await f.request(path+'/transcription',null,f.token)).body.job.result_version,3);
+});
+
 test('timed transcription binds the explicit original and saves cues only in the exact wording revision', async t => {
   const began = deferred(), complete = deferred();
   let calls = 0;

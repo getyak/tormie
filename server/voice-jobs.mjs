@@ -46,6 +46,7 @@ export class VoiceJobService {
     const columns = new Set(store.db.prepare('PRAGMA table_info(record_voice_jobs)').all().map(column => column.name));
     for (const name of ['asset_ids', 'partial_results', 'review_state', 'chat_request_id', 'chat_reply_id']) if (!columns.has(name)) store.db.exec(`ALTER TABLE record_voice_jobs ADD COLUMN ${name} TEXT`);
     if (!columns.has('include_timestamps')) store.db.exec('ALTER TABLE record_voice_jobs ADD COLUMN include_timestamps INTEGER NOT NULL DEFAULT 0');
+    if (!columns.has('result_version')) store.db.exec('ALTER TABLE record_voice_jobs ADD COLUMN result_version INTEGER');
     if (!columns.has('detached')) store.transaction(() => {
       store.db.exec('ALTER TABLE record_voice_jobs ADD COLUMN detached INTEGER NOT NULL DEFAULT 0');
       // Older clients could move settled jobs through Trash. A later request
@@ -68,6 +69,7 @@ export class VoiceJobService {
     if (!row || row.status === 'cancelled' || row.detached) return null;
     return { id: row.id, record_id: row.record_id, asset_id: row.asset_id, asset_ids: sourceIDs(row),
       expected_version: row.expected_version, status: row.status, attempt: row.attempt,
+      ...(row.result_version ? { result_version: row.result_version } : {}),
       ...(row.review_state ? { review_only: true } : {}),
       ...(row.include_timestamps ? { include_timestamps: true } : {}),
       updated_at: row.updated_at, ...(row.error ? { error: JSON.parse(row.error) } : {}),
@@ -370,7 +372,8 @@ export class VoiceJobService {
       this.store.db.prepare('UPDATE records SET text=?,meta=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(text, JSON.stringify(meta), result.version, stamp, record.id, job.user_id);
       this.store.indexTags(result);
       this.store.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(record.id, job.user_id, result.version, JSON.stringify(result), sha(JSON.stringify(result)));
-      this.store.db.prepare("UPDATE record_voice_jobs SET status='complete',error=NULL,result_text=NULL,updated_at=? WHERE id=?").run(stamp, job.id);
+      this.store.db.prepare("UPDATE record_voice_jobs SET status='complete',error=NULL,result_text=NULL,result_version=?,updated_at=? WHERE id=?")
+        .run(result.version, stamp, job.id);
       this.store.recordRevised(job.user_id,result,{voiceCompletion:true});
       this.emitRecord(job.user_id, record.id);
     });
