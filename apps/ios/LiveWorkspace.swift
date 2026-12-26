@@ -1874,7 +1874,7 @@ struct LiveRecords: View {
       .onChange(of: store.reviewedRecordingID) { _, id in
         guard let id else { return }
         store.reviewedRecordingID = nil
-        guard isActive, owner == store.identity, rows.contains(where: { $0.id == id }) else { return }
+        guard isActive, let owner, owner == store.identity else { return }
         syncTarget = SyncNoteTarget(recordID: id, session: store.writingSessionID)
       }
       .onChange(of: scope.scopeKey) { _, next in
