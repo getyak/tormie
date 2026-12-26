@@ -5580,6 +5580,81 @@ import XCTest
     return try XCTUnwrap(result["record"] as? [String: Any])
   }
 
+  private func historyControl(_ id: String) -> XCUIElement {
+    let control = app.buttons[id].firstMatch
+    for _ in 0..<8 {
+      if control.exists, control.isHittable { return control }
+      let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.76, dy: 0.79))
+      let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.76, dy: 0.35))
+      start.press(forDuration: 0.05, thenDragTo: end)
+    }
+    XCTAssertTrue(control.isHittable, "Reach the selected historical version")
+    return control
+  }
+
+  private func compareWords(_ id: String, layer: String) {
+    tapAndWait(app.buttons["record-more-" + id], for: app.buttons["record-focus-original"])
+    tapAndWait(app.buttons["record-focus-original"], for: app.buttons["record-detail-share"])
+    let compare = app.buttons["record-history-compare-" + layer]
+    let version = historyControl("record-history-1")
+    snapshot("history-" + layer + "-versions")
+    tapAndWait(version, for: compare)
+    let confirm = app.buttons["word-restore-confirm"]
+    tapAndWait(historyControl("record-history-compare-" + layer), for: confirm)
+    let earlier = app.staticTexts["word-restore-earlier"]
+    let current = app.staticTexts["word-restore-current"]
+    XCTAssertTrue(earlier.waitForExistence(timeout: 6))
+    let prefix = layer == "text" ? "SYNTHETIC handwritten " : "SYNTHETIC voice "
+    XCTAssertEqual(earlier.label, prefix + "A")
+    XCTAssertEqual(current.label, prefix + "B")
+    XCTAssertGreaterThanOrEqual(confirm.frame.height, 44)
+    snapshot("history-" + layer + "-review")
+  }
+
+  func testRestoreSpeechAndWritingSeparatelyFromTheSameRecording() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("voice-edit-note", ["id":id, "history":true])
+    launch(requireFirstFixture: false)
+    let original = try await serviceRecord(id)
+    let audio = try XCTUnwrap((original["assets"] as? [[String:Any]])?.first?["id"] as? String)
+    XCTAssertEqual(original["version"] as? Int, 3)
+    for layer in ["transcript", "text"] {
+      compareWords(id, layer: layer)
+      let version = layer == "transcript" ? 4 : 5
+      let confirm = app.buttons["word-restore-confirm"]
+      confirm.tap()
+      XCTAssertTrue(confirm.waitForNonExistence(timeout: 15))
+      let done = app.buttons["Done"].firstMatch
+      XCTAssertTrue(done.waitForExistence(timeout: 6))
+      let current = try await serviceRecord(id)
+      let meta = try XCTUnwrap(current["meta"] as? [String:Any])
+      XCTAssertEqual(current["version"] as? Int, version)
+      XCTAssertEqual((current["assets"] as? [[String:Any]])?.first?["id"] as? String, audio)
+      XCTAssertEqual(current["text"] as? String, layer == "transcript" ? "SYNTHETIC handwritten B" : "SYNTHETIC handwritten A")
+      XCTAssertEqual((meta["transcript"] as? [String:Any])?["text"] as? String, "SYNTHETIC voice A")
+      let marker = try XCTUnwrap(meta[layer + "_restoration"] as? [String:Any])
+      XCTAssertEqual(marker["from_version"] as? Int, 1)
+      XCTAssertEqual(marker["to_version"] as? Int, version)
+      snapshot("history-" + layer + "-confirmed")
+      tapAndWait(done, for: app.buttons["record-more-" + id])
+    }
+    let retained = try await serviceRecord(id, version: 3)
+    XCTAssertEqual(retained["text"] as? String, "SYNTHETIC handwritten B")
+    let prior = (retained["meta"] as? [String:Any])?["transcript"] as? [String:Any]
+    XCTAssertEqual(prior?["text"] as? String, "SYNTHETIC voice B")
+  }
+
+  func testHistoryComparisonCanCloseWithoutChangingWordsAtAccessibilitySize() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("voice-edit-note", ["id":id, "history":true])
+    launch(reduced: true, dark: true, accessibility: true, requireFirstFixture: false)
+    compareWords(id, layer: "transcript")
+    snapshot("history-reduced-dark-large")
+    tapAndWait(app.buttons["Cancel"], for: app.buttons["word-restore-confirm"], toAppear: false)
+    let unchanged = try await serviceRecord(id)
+    XCTAssertEqual(unchanged["version"] as? Int, 3)
+  }
+
   func testOfflineCityWalkRestoresVoicePhotosAndEditsTogether() async throws {
     try await restoreOfflineWalk(clearingPreviews: false)
   }

@@ -341,13 +341,17 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === '/qa/voice-edit-note') {
       let body = ''; for await (const chunk of req) body += chunk;
-      const {id} = JSON.parse(body);
+      const {id, history} = JSON.parse(body);
       if (!/^[a-f0-9-]{36}$/.test(id)) { res.writeHead(400).end(); return; }
       store.insertRecord(user.id, {id, kind:'audio', text:'SYNTHETIC handwritten A',
         captured_at:new Date().toISOString(), assets:[voiceAssetID], meta:{
           source:'ios', text_layer:'original_text', audio_duration_seconds:12,
           transcript:{provider:'doubao', derived:true, original_asset_id:voiceAssetID, text:'SYNTHETIC voice A'},
         }});
+      if (history === true) {
+        store.updateRecord(user.id,id,{expected_version:1,text:'SYNTHETIC handwritten B'},randomUUID());
+        store.updateRecord(user.id,id,{expected_version:2,transcript_text:'SYNTHETIC voice B'},randomUUID());
+      }
       res.writeHead(200).end('{}'); return;
     }
     if (req.url === '/qa/edit-probe') {
