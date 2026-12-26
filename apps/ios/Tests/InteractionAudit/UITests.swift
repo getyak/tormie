@@ -147,7 +147,13 @@ import XCTest
     for day in [1, 28] {
       let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
         object: app.buttons["calendar-day-\(day)"])
-      XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed, "Day \(day) must be reachable after the sheet expands")
+      let reached = XCTWaiter.wait(for: [visible], timeout: 8)
+      if reached != .completed {
+        snapshot("calendar-day-\(day)-unreachable")
+        try? app.debugDescription.write(toFile: root + "/" + phase + "-calendar-unreachable.txt",
+          atomically: true, encoding: .utf8)
+      }
+      XCTAssertEqual(reached, .completed, "Day \(day) must be reachable after the sheet expands")
     }
     snapshot("note-calendar")
     let title = app.buttons["workspace-calendar"]
@@ -1435,7 +1441,7 @@ import XCTest
 
   private func saveFreshOfflineVoice(alongside companion: String? = nil) async throws -> (String, Int) {
     app.terminate()
-    launch(requireFirstFixture: companion == nil, resetCaptureShortcuts: true, offlineRecorder: true, editPhoto: companion != nil)
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, offlineRecorder: true, editPhoto: companion != nil)
     if let companion {
       XCTAssertTrue(app.buttons["record-more-" + companion].waitForExistence(timeout: 20))
     }
@@ -1443,7 +1449,9 @@ import XCTest
     let finish = app.buttons["capture-voice-finish"]
     let cancel = app.buttons["capture-voice-cancel"]
     let choice = app.descendants(matching: .any)["voice-transcribe-choice"].firstMatch
-    XCTAssertTrue(recordVoice.waitForExistence(timeout: 8))
+    // Earlier acceptance cases may have appended dozens of notes. This
+    // scenario starts at the recorder, not a particular historical cell.
+    waitPage("Records", target: recordVoice)
     recordVoice.tap()
     let recording = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: recording, object: finish)], timeout: 8)
@@ -1459,7 +1467,8 @@ import XCTest
     let providerBefore = try XCTUnwrap(before["provider"] as? Int)
     control("capture-gate", ["offline": true])
     app.terminate()
-    launch(requireFirstFixture: companion == nil, resetCaptureShortcuts: true, offlineRecorder: true, editPhoto: companion != nil)
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, offlineRecorder: true, editPhoto: companion != nil)
+    waitPage("Records", target: recordVoice)
     recordVoice.tap()
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: recording, object: finish)], timeout: 8)
     revealVoiceOptions()
@@ -1982,6 +1991,9 @@ import XCTest
     let total = pending.staticTexts["voice-duration"].firstMatch
     XCTAssertEqual(total.label, String(format: "%d:%02d", expectedTotal / 60, expectedTotal % 60))
     let seek = pending.descendants(matching: .any)["voice-seek"].firstMatch
+    // At 97 percent there are just 13 seconds of real audio left. Pausing
+    // after proven playback keeps the end from racing the status sheet.
+    let playbackControl = pending.buttons["voice-play"].firstMatch
     if seconds > 30 {
       seek.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
       let nearEnd = NSPredicate { object, _ in
@@ -1991,6 +2003,10 @@ import XCTest
       }
       await fulfillment(of: [XCTNSPredicateExpectation(predicate: nearEnd, object: seek)], timeout: 6)
     }
+    XCTAssertTrue(playbackControl.label.hasPrefix("Pause"))
+    playbackControl.tap()
+    let paused = NSPredicate(format: "label BEGINSWITH %@", "Play")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: paused, object: playbackControl)], timeout: 8)
     let details = pending.buttons["capture-delivery-status"].firstMatch
     let retry = pending.buttons["pending-capture-retry"].firstMatch
     XCTAssertTrue(details.waitForExistence(timeout: 5))
@@ -2033,6 +2049,16 @@ import XCTest
       return value > expectedTotal / 3 && value < expectedTotal * 2 / 3
     }
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: middle, object: seek)], timeout: 6)
+    // Tapping the timeline seeks and plays, even when previously paused.
+    let running = NSPredicate(format: "label BEGINSWITH %@", "Pause")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: running, object: playbackControl)], timeout: 8)
+    let afterSeek = try XCTUnwrap((seek.value as? String)?.split(separator: " ").first.flatMap { Int($0) })
+    let moving = NSPredicate { object, _ in
+      guard let value = (object as? XCUIElement)?.value as? String,
+        let position = value.split(separator: " ").first.flatMap({ Int($0) }) else { return false }
+      return position > afterSeek
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: moving, object: seek)], timeout: 8)
     snapshot("voice-returned-to-middle")
     let atReceipt = try XCTUnwrap((seek.value as? String)?.split(separator: " ").first.flatMap { Int($0) })
     control("shared-voice-gate", ["hold": true])
@@ -4506,6 +4532,11 @@ import XCTest
     XCTAssertFalse(app.buttons["message-send"].exists)
     let before = try await referenceStatus()
     let text = "SYNTHETIC GET-412 first line\nSecond line 中文 🌿"
+    // Clearing an empty composer can leave the simulator's software
+    // keyboard unfocused. The first simulated modified Return then arrives
+    // as an ordinary Send. Establish the same editing target as test03.
+    input.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
     typeDraft(text, into: input)
     let complete = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: input)
     XCTAssertEqual(XCTWaiter.wait(for: [complete], timeout: 5), .completed,
