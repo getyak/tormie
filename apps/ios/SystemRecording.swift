@@ -18,6 +18,7 @@ enum SystemRecordingError: LocalizedError {
 }
 
 struct SystemRecordingDelivery {
+  var writingTarget: WritingRecordingTarget? = nil
   let save: @MainActor (SystemRecordingDraft, URL, TimeInterval, ChatTranscript?, Bool) async -> Bool
 }
 
@@ -63,6 +64,11 @@ struct SystemRecordingResult: Identifiable {
     return error.localizedDescription
   }
   var isActive: Bool { state.phase != .idle }
+  var writingTarget: WritingRecordingTarget? {
+    if isActive { return delivery?.writingTarget }
+    if result?.isSaved == false { return reviewDelivery?.writingTarget }
+    return nil
+  }
   var isRecording: Bool { state.phase == .recording }
   private let devicePreview = DeviceCaptionPreview()
   private(set) var captionSource = RecordingCaptionSource.off

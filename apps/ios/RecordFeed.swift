@@ -72,7 +72,7 @@ extension QueuedCapture {
     if separateVoiceTranscript == true, let speech = localMedia?.transcript {
       metadata.textLayer = "original_text"
       metadata.transcript = TranscriptProvenance(provider: speech.provider, derived: true,
-        originalAssetID: asset?.id, text: speech.text, edited: false)
+        originalAssetID: asset?.id, text: speech.text, edited: speech.provider.hasSuffix("-edited"))
     } else if hasPendingVoicePlayer, let transcriptProvider {
       metadata.textLayer = "derived_transcript"
       metadata.transcript = TranscriptProvenance(provider: transcriptProvider, derived: true,

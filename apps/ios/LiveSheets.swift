@@ -239,6 +239,11 @@ struct LiveCaptureSheet: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.interfaceLanguage) private var language
   @State private var started = false
+  @State private var voicePresentation: SystemRecordingPresentation?
+  @State private var preparingVoice = false
+  @State private var returnToTyping = false
+  @State private var removingVoice: ChatMediaDraft?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var choosePhoto = false
   @State private var pickedPhotos: [PhotosPickerItem] = []
   @State private var pickerOwner: WorkspaceIdentity?
@@ -258,6 +263,14 @@ struct LiveCaptureSheet: View {
   @State private var choosingPlace = false
   @Environment(\.scenePhase) private var scenePhase
   private var stagedAttachment: QueuedCapture? { store.recordAttachment }
+  private var voicePending: Bool {
+    guard let target = store.writingRecordingTarget else { return false }
+    return SystemRecordingCoordinator.shared.writingTarget == target
+  }
+  private var canOpenVoice: Bool {
+    let recorder = SystemRecordingCoordinator.shared
+    return !recorder.savingDraft && (voicePending || (!recorder.isActive && recorder.result?.isSaved != false))
+  }
   private var originals: [ChatMediaDraft] { stagedAttachment?.recordOriginals ?? [] }
   private var remainingPhotos: Int { max(0, QueuedCapture.maximumRecordPhotos - originals.count) }
   private var canChoosePhotos: Bool { remainingPhotos > 0 && (stagedAttachment == nil || stagedAttachment?.kind == "image") }
@@ -281,7 +294,20 @@ struct LiveCaptureSheet: View {
               if saved { dismiss() } else { localError = store.error }
             }
           }.labelStyle(.iconOnly).frame(width: 44, height: 44).contentShape(Rectangle())
-            .disabled(saving || removingAttachment)
+            .disabled(saving || removingAttachment || preparingVoice)
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+          if stagedAttachment == nil {
+            Button(action: recordForWriting) {
+              Image(systemName: voicePending ? "waveform" : "mic")
+                .foregroundStyle(voicePending ? recordingRed : liveGreen)
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                .frame(width: 44, height: 44)
+            }.buttonStyle(TormiePressStyle())
+              .accessibilityLabel(language.text(voicePending ? .iosWritingReturnAudio : .iosWritingRecord))
+              .accessibilityIdentifier("record-attach-voice")
+              .disabled(!canOpenVoice || preparingVoice || importing || saving || removingAttachment || location.requesting)
+          }
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button {
@@ -303,7 +329,7 @@ struct LiveCaptureSheet: View {
           } label: {
             // The dark appearance lightens the accent, so its label inverts with the background.
             if saving { ProgressView().tint(Color(.systemBackground)) } else { Text(language.text(.iosSave)).inverseFilledLabel() }
-          }.disabled(saving || importing || removingAttachment || location.requesting || (stagedAttachment == nil && OriginalText.validate(store.recordDraft) == nil))
+          }.disabled(saving || preparingVoice || voicePending || importing || removingAttachment || location.requesting || (stagedAttachment == nil && OriginalText.validate(store.recordDraft) == nil))
             .buttonStyle(.borderedProminent).tint(liveGreen)
             .accessibilityIdentifier("record-save")
         }
@@ -365,7 +391,47 @@ struct LiveCaptureSheet: View {
           if let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: store.recordDraft, immediate: true, context: store.recordContext) }
         }
     }.presentationBackground(Color(.systemBackground))
+      .fullScreenCover(item: $voicePresentation, onDismiss: {
+        if writingIsCurrent && returnToTyping { focused = true }
+      }) { presentation in
+        SystemRecordingView(requestedID: presentation.requestedID, startImmediately: presentation.startsRecording,
+          destination: .writing, delivery: presentation.delivery, store: store)
+      }
+      .confirmationDialog(language.text(.iosRemoveWritingRecording), isPresented: Binding(
+        get: { removingVoice != nil }, set: { if !$0 { removingVoice = nil } }),
+        titleVisibility: .visible, presenting: removingVoice) { media in
+        Button(language.text(.iosRemoveAttachment), role: .destructive) { removeOriginal(media) }
+        Button(language.text(.iosKeepRecording), role: .cancel) {}
+      }
   }
+
+  private func recordForWriting() {
+    guard writingIsCurrent, let target = store.writingRecordingTarget, canOpenVoice, !preparingVoice else { return }
+    returnToTyping = focused
+    focused = false
+    localError = nil
+    preparingVoice = true
+    Task {
+      defer { preparingVoice = false }
+      guard await store.saveWritingDraft() else { if writingIsCurrent { localError = store.error }; return }
+      guard writingIsCurrent, store.writingRecordingTarget == target, canOpenVoice else { return }
+      if voicePending {
+        let recorder = SystemRecordingCoordinator.shared
+        voicePresentation = .init(requestedID: recorder.state.id ?? recorder.result?.id,
+          startsRecording: false, destination: .writing)
+        return
+      }
+      let delivery = SystemRecordingDelivery(writingTarget: target) { [weak store] draft, url, duration, speech, transcribe in
+        guard let store, target.owner.origin == draft.account.origin, target.owner.userID == draft.account.userID else { return false }
+        let recording = WritingRecording(target: target, id: draft.id,
+          createdAt: ISO8601DateFormatter().string(from: draft.createdAt), timezone: draft.timezone,
+          duration: duration, transcript: speech, transcribe: transcribe)
+        return await store.stageWritingRecording(url, recording: recording)
+      }
+      voicePresentation = .init(startsRecording: true, destination: .writing, delivery: delivery)
+    }
+  }
+
   @ViewBuilder private var placeRow: some View {
     if location.requesting || store.recordContext.savedLocationLabel != nil {
       HStack(spacing: 0) {
@@ -414,7 +480,24 @@ struct LiveCaptureSheet: View {
   }
 
   @ViewBuilder private var writingToolbar: some View {
-    if !originals.isEmpty {
+    if let audio = originals.first, audio.kind == "audio" {
+      HStack(spacing: 6) {
+        LocalVoicePlayer(store: store, media: audio).id(audio.id)
+          .accessibilityIdentifier("writing-voice-player")
+        RecordAttachmentRemove(label: language.text(.iosRemoveAttachment)) {
+          if stagedAttachment?.recordedWhileWriting == true { removingVoice = audio }
+          else { removeOriginal(audio) }
+        }.disabled(saving || importing || removingAttachment)
+          .accessibilityIdentifier("writing-voice-remove")
+      }.padding(.horizontal, 20).padding(.vertical, 8)
+        .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
+    } else if voicePending {
+      Button(action: recordForWriting) {
+        Label(language.text(.iosWritingAudioPending), systemImage: "waveform")
+          .font(.footnote).foregroundStyle(liveGreen).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      }.padding(.horizontal, 20).disabled(!canOpenVoice || preparingVoice)
+        .accessibilityIdentifier("writing-voice-review")
+    } else if !originals.isEmpty {
       RecordAttachmentRail(height: previewHeight) {
         ForEach(Array(originals.enumerated()), id: \.element.id) { index, media in
           attachmentPreview(media, index: index)
@@ -430,11 +513,11 @@ struct LiveCaptureSheet: View {
     RecordWritingToolbar(control: editorControl, tagCatalog: tagCatalog) {
       RecordAttachmentTool(symbol: "photo", label: language.text(.iosInsertImage), identifier: "record-insert-image") {
         focused = false; choosePhoto = true
-      }.disabled(!canChoosePhotos)
+      }.disabled(!canChoosePhotos || voicePending || preparingVoice)
         .accessibilityHint(language.text(remainingPhotos == 0 ? .iosPhotoLimitReached : .iosSelectPhotos))
       RecordAttachmentTool(symbol: "paperclip", label: language.text(.iosInsertFile), identifier: "record-attach") {
         focused = false; chooseFile = true
-      }.disabled(stagedAttachment != nil)
+      }.disabled(stagedAttachment != nil || voicePending || preparingVoice)
       Button {
         choosingPlace = true
       } label: {
@@ -465,15 +548,19 @@ struct LiveCaptureSheet: View {
       }
     }.overlay(alignment: .topTrailing) {
       RecordAttachmentRemove(label: media.kind == "image" ? language.text(.iosRemovePhotoNumber).replacingOccurrences(of: "{number}", with: String(index + 1)) : language.text(.iosRemoveAttachment)) {
-        guard let owner = pickerOwner, let session = writingSession, writingIsCurrent else { return }
-        removingAttachment = true; localError = nil
-        Task {
-          if !(await store.removeWritingAttachment(media.id, owner: owner, session: session)), writingIsCurrent {
-            localError = store.error ?? language.text(.iosAttachmentRemoveFailed)
-          }
-          removingAttachment = false
-        }
+        removeOriginal(media)
       }.disabled(saving || importing || removingAttachment)
+    }
+  }
+
+  private func removeOriginal(_ media: ChatMediaDraft) {
+    guard let owner = pickerOwner, let session = writingSession, writingIsCurrent else { return }
+    removingAttachment = true; localError = nil
+    Task {
+      if !(await store.removeWritingAttachment(media.id, owner: owner, session: session)), writingIsCurrent {
+        localError = store.error ?? language.text(.iosAttachmentRemoveFailed)
+      }
+      removingAttachment = false
     }
   }
 

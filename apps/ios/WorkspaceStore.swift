@@ -74,8 +74,27 @@ enum CaptureEditSelection: Identifiable {
   var text: String { switch self { case .record(let item): item.text; case .message(let item): item.displayText } }
 }
 
+struct WritingRecordingTarget: Equatable, Sendable {
+  let owner: WorkspaceIdentity
+  let session: UUID
+  let document: UUID
+}
+
+struct WritingRecording {
+  let target: WritingRecordingTarget
+  let id: UUID
+  let createdAt: String
+  let timezone: String
+  let duration: TimeInterval
+  let transcript: ChatTranscript?
+  let transcribe: Bool
+}
+
 extension QueuedCapture {
   var canResumeWriting: Bool {
+    if recordedWhileWriting == true {
+      return kind == "audio" && localMedia?.kind == "audio" && recordOriginals.count == 1
+    }
     if kind == "text" { return recordOriginals.isEmpty }
     guard transcriptProvider == nil, let media = localMedia else { return false }
     if ["audio", "video"].contains(kind ?? media.kind) {
@@ -871,6 +890,11 @@ private struct SavedVoiceTextKey: Hashable {
   var recordAttachment: QueuedCapture? { captureDrafts.first { $0.id == recordAttachmentID } }
   @ObservationIgnored private var recordAttachmentMutation: UUID?
   @ObservationIgnored private var writingRevision = UUID()
+  private var writingDocumentID = UUID()
+  var writingRecordingTarget: WritingRecordingTarget? {
+    guard let owner = identity, activation == nil, submittingRevision == nil, recordAttachmentID == nil else { return nil }
+    return WritingRecordingTarget(owner: owner, session: generation, document: writingDocumentID)
+  }
   @ObservationIgnored private var submittingRevision: UUID?
   @ObservationIgnored private var writingDraftTask: Task<Void, Never>?
   private struct EditorWrite {
@@ -2692,6 +2716,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
 
   private func applyWritingDraft(_ draft: RecordWritingDraft?) {
+    writingDocumentID = UUID()
     importedWritingText = draft?.importedText == true
     recordDraft = draft?.text ?? ""
     recordContext = draft?.context ?? RecordCaptureContext()
@@ -2737,6 +2762,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private func finishWritingCommit(saved: Bool, attachmentID: UUID? = nil) {
     defer { submittingRevision = nil }
+    if saved { writingDocumentID = UUID() }
     if submittingRevision == writingRevision {
       if saved { applyWritingDraft(nil) }
       else { state?.writingDraft = currentWritingDraft }
@@ -2745,7 +2771,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func saveRecord() async -> Bool {
-    guard submittingRevision == nil else { return false }
+    guard submittingRevision == nil, recordAttachmentMutation == nil else { return false }
     guard let text = OriginalText.validate(recordDraft), let owner = state?.identity else { return false }
     let stamp = generation
     let capture = QueuedCapture(text: text, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier,
@@ -2776,6 +2802,30 @@ private struct SavedVoiceTextKey: Hashable {
   /// Choosing a photo keeps an unsent, owner-bound original on disk first.
   func stageRecordAttachment(_ url: URL, mime: String, owner: WorkspaceIdentity, writingSession: UUID? = nil,
     input: AttachmentInput = .files) async -> QueuedCapture? {
+    await stageWritingOriginal(url, mime: mime, owner: owner, writingSession: writingSession, input: input, recording: nil)
+  }
+
+  // A recorder can be minimized. Never attach its result to a different
+  // writer, a later account session or a note that is already being saved.
+  func stageWritingRecording(_ url: URL, recording: WritingRecording) async -> Bool {
+    let target = recording.target
+    guard generation == target.session, identity == target.owner, writingDocumentID == target.document,
+      submittingRevision == nil, recordAttachmentMutation == nil, !Task.isCancelled else { return false }
+    if let attached = recordAttachment {
+      return attached.recordedWhileWriting == true && attached.id == recording.id &&
+        attached.localMedia?.owner == target.owner
+    }
+    guard recording.duration.isFinite, recording.duration > 0, writingRecordingTarget == target,
+      !isolatedCaptureIDs.contains(recording.id), !committingCaptures.contains(recording.id),
+      !captureDrafts.contains(where: { $0.id == recording.id }), !pending.contains(where: { $0.id == recording.id }),
+      !records.contains(where: { $0.id.lowercased() == recording.id.uuidString.lowercased() }) else { return false }
+    let staged = await stageWritingOriginal(url, mime: "audio/mp4", owner: target.owner, writingSession: target.session,
+      input: nil, recording: recording)
+    return staged?.id == recording.id
+  }
+
+  private func stageWritingOriginal(_ url: URL, mime: String, owner: WorkspaceIdentity, writingSession: UUID?,
+    input: AttachmentInput?, recording: WritingRecording?) async -> QueuedCapture? {
     let stamp = generation
     guard activation == nil, state?.identity == owner, !Task.isCancelled,
       writingSession == nil || writingSession == stamp, recordAttachmentMutation != stamp else { return nil }
@@ -2793,12 +2843,15 @@ private struct SavedVoiceTextKey: Hashable {
         return nil
       }
     }
-    let feedbackChoice = input == .photoPicker && requestCaptureFeedback
+    let feedbackChoice = (input == .photoPicker || recording != nil) && requestCaptureFeedback
     do {
-      var media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier)
+      var media = try await chatFiles.stage(url, owner: owner, mime: mime,
+        createdAt: recording?.createdAt ?? Self.timestamp(), timezone: recording?.timezone ?? TimeZone.current.identifier)
       media.attachmentInput = input
       guard generation == stamp, state?.identity == owner, !Task.isCancelled,
-        writingSession == nil || previousID == recordAttachmentID else {
+        writingSession == nil || previousID == recordAttachmentID,
+        recording == nil || (recording?.target == writingRecordingTarget && media.kind == "audio" &&
+          recordDraft.utf8.count <= 256_000) else {
         try? await chatFiles.remove(media, owner: owner); return nil
       }
       let previous = writingSession == nil ? nil : recordAttachment
@@ -2809,10 +2862,23 @@ private struct SavedVoiceTextKey: Hashable {
       }
       // Independent captures must never inherit another note's words or location.
       let writing = writingSession != nil
-      var draft = previous ?? QueuedCapture(text: writing ? recordDraft : "", createdAt: media.createdAt, kind: media.kind,
+      if let recording {
+        media.durationSeconds = recording.duration
+        media.transcript = recording.transcript
+        media.transcribeOnSend = recording.transcript == nil && recording.transcribe &&
+          shouldTranscribeNewVoice && !hasImportedWritingText
+      }
+      var draft = previous ?? QueuedCapture(id: recording?.id ?? UUID(), text: writing ? recordDraft : "",
+        createdAt: media.createdAt, kind: media.kind,
         timezone: media.timezone, localMedia: media, askFeedback: feedbackChoice,
         captureContext: writing ? recordContext : RecordCaptureContext())
-      if writing && hasImportedWritingText { draft.importedText = true }
+      if recording != nil {
+        draft.recordedWhileWriting = true
+        draft.separateVoiceTranscript = media.transcript != nil
+        draft.transcriptProvider = media.transcript?.provider
+        draft.reviewVoiceNote = !hasImportedWritingText && (media.transcribeOnSend == true || media.transcript != nil)
+      }
+      if writing && hasImportedWritingText { draft.importedText = true; draft.askFeedback = false }
       if let previous {
         // A Files import anywhere in the note makes delivery save-only.
         if !feedbackChoice { draft.askFeedback = false }
@@ -3065,7 +3131,8 @@ private struct SavedVoiceTextKey: Hashable {
     var capture = saved
     if let context { capture.captureContext = context }
     capture.text = text
-    if text != draft.text, let provider = capture.transcriptProvider, !provider.hasSuffix("-edited") { capture.transcriptProvider = provider + "-edited" }
+    if capture.separateVoiceTranscript != true, text != draft.text, let provider = capture.transcriptProvider,
+      !provider.hasSuffix("-edited") { capture.transcriptProvider = provider + "-edited" }
     capture.notBefore = nil
     committingCaptures.insert(draft.id)
     capture.frozenBody = nil

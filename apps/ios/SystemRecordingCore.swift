@@ -1,7 +1,7 @@
 import Foundation
 
 enum SystemRecordingDestination: String, Codable, Sendable {
-  case notes, chat
+  case notes, chat, writing
 }
 
 /// Consume explicit new-recording intent once; viewing a session never starts one.

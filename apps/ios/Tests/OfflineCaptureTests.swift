@@ -2256,6 +2256,72 @@ extension WorkspaceDisk {
       let value = try JSONSerialization.jsonObject(with: JSONEncoder().encode(capture)) as! [String: Any]
       return value["askFeedback"] as? Bool
     }
+    @MainActor func checkRecordingInWriter() async throws {
+      let cache = WorkspaceCache(root: root.appendingPathComponent("record-in-writer"))
+      let files = ChatMediaStore(root: root.appendingPathComponent("writer-originals"))
+      let phone = makeStore("writer-voice", disk: WorkspaceDisk(cache: cache), files: files)
+      phone.syncing = true
+      phone.transcribeNewVoice = true
+      phone.state?.lastVerifiedVoiceTranscriptionAvailability = true
+      let words = "Synthetic observations\n山谷里的雾。"
+      phone.recordDraft = words
+      guard let target = phone.writingRecordingTarget else { fatalError("K-10 start a writer-bound recording") }
+      let url = root.appendingPathComponent("synthetic-writer.m4a")
+      let bytes = Data(repeating: 67, count: 2048)
+      try bytes.write(to: url)
+      let speech = ChatTranscript(text: "Synthetic speech: 林晓。", provider: "user-edited")
+      let recording = WritingRecording(target: target, id: UUID(), createdAt: "2026-12-26T20:00:00Z",
+        timezone: "Asia/Shanghai", duration: 445, transcript: speech, transcribe: true)
+      let added = words + "\nAdded while recording"
+      phone.recordDraft = added
+      check(await phone.stageWritingRecording(url, recording: recording),
+        "K-10 attach audio to the same document, including later writing")
+      check(await phone.stageWritingRecording(url, recording: recording),
+        "K-10 a repeated completion returns the same local receipt")
+      let saved = try cache.load(identity: owner)!
+      guard let draft = saved.mediaDrafts?.first, let original = draft.localMedia else { fatalError("K-10 original missing") }
+      check(saved.mediaDrafts?.count == 1 && saved.writingDraft?.attachmentID == draft.id &&
+        saved.writingDraft?.text == added && draft.id == recording.id && draft.canResumeWriting &&
+        original.transcript == speech && original.transcribeOnSend == false && original.durationSeconds == 445 &&
+        saved.pending.items.isEmpty, "K-10 finishing a recording keeps a draft; reviewed words need no second transcription")
+      try FileManager.default.removeItem(at: url)
+      check(try await files.bytes(original, owner: owner) == bytes, "K-10 the draft owns the exact recording before release")
+      check(await phone.openWritingDraft(nil, session: target.session), "K-10 keep both parts together when starting another note")
+      phone.recordDraft = "A different synthetic entry"
+      check(!(await phone.stageWritingRecording(url, recording: recording)) && phone.recordAttachment == nil,
+        "K-10 a late recorder cannot attach to a different document")
+      phone.pause()
+      let next = makeStore("writer-voice", disk: WorkspaceDisk(cache: cache), files: files)
+      next.state = try cache.load(identity: owner)
+      next.syncing = true
+      check(await next.openWritingDraft(recording.id, session: next.writingSessionID),
+        "K-10 pick up both layers after an offline relaunch")
+      let corrected = added + "\nA second edit"
+      check(next.recordDraft == added && next.recordAttachment?.localMedia?.transcript == speech,
+        "K-10 relaunch never fills the writing field with recognized speech")
+      check(await next.resendCapture(next.recordAttachment!, text: corrected, clearsWritingDraft: true),
+        "K-10 save the combined note while disconnected")
+      var item = try cache.load(identity: owner)!.pending.items.first!
+      check(item.text == corrected && item.localRecord.meta?.transcript?.text == speech.text &&
+        item.localRecord.meta?.transcript?.edited == true && item.localRecord.meta?.textLayer == "original_text",
+        "A-05 a corrected name remains marked as reviewed alongside the author's separate text")
+      item.asset = ServiceAsset(id: UUID().uuidString.lowercased(), mimeType: "audio/mp4")
+      let body = try JSONSerialization.jsonObject(with: next.client!.captureBody(item)) as! [String: Any]
+      let metadata = body["meta"] as! [String: Any]
+      let transcript = metadata["transcript"] as! [String: Any]
+      check(body["text"] as? String == corrected && metadata["text_layer"] as? String == "original_text" &&
+        transcript["text"] as? String == speech.text && transcript["edited"] as? Bool == true &&
+        transcript["original_asset_id"] as? String == item.asset?.id, "K-10 the upload keeps all three layers linked")
+      var delayed = item
+      delayed.text = ""; delayed.transcriptProvider = nil; delayed.separateVoiceTranscript = nil
+      var recognized = original
+      recognized.transcript = ChatTranscript(text: "A late synthetic result", provider: "doubao")
+      delayed.acceptRecognition(recognized, writingCaption: false)
+      check(delayed.text.isEmpty && delayed.separateVoiceTranscript == true && delayed.localMedia?.transcript == recognized.transcript,
+        "K-10 clearing the caption does not transfer ownership of the field to a late recognizer")
+      next.pause()
+    }
+    try await checkRecordingInWriter()
     @MainActor func checkImportedRecordings() async throws {
       let cache = WorkspaceCache(root: root.appendingPathComponent("import-choice"))
       let files = ChatMediaStore(root: root.appendingPathComponent("import-files"))

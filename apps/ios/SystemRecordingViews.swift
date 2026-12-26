@@ -272,7 +272,9 @@ struct SystemRecordingView: View {
   }
 
   private var destinationLabel: some View {
-    Text(language.text(.iosRecReview) + " · " + language.text(recording.destination == .notes ? .navNotes : .navConversation))
+    let label = recording.destination == .writing ? language.text(.iosRecWriting)
+      : language.text(recording.destination == .notes ? .navNotes : .navConversation)
+    return Text(language.text(.iosRecReview) + " · " + label)
   }
 
   private func primaryButton(_ title: String, identifier: String, action: @escaping () -> Void) -> some View {
@@ -593,7 +595,7 @@ struct RecordingDraftReview: View {
       }
     }
     .background(notesCanvas).tint(liveGreen)
-    .navigationTitle(language.text(destination == .notes ? .iosRecNote : .iosRecChat))
+    .navigationTitle(language.text(destination == .writing ? .iosRecWriting : destination == .notes ? .iosRecNote : .iosRecChat))
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .topBarLeading) {
@@ -617,7 +619,7 @@ struct RecordingDraftReview: View {
           if busy { ProgressView() }
           else { Label(language.text(.iosDone), systemImage: "checkmark").labelStyle(.iconOnly) }
         }.buttonStyle(.borderedProminent).tint(liveGreen)
-          .accessibilityHint(language.text(destination == .notes ? .iosRecSave : .iosRecAdd))
+          .accessibilityHint(language.text(destination == .writing ? .iosAttachWritingAudio : destination == .notes ? .iosRecSave : .iosRecAdd))
           .accessibilityIdentifier(saveID)
       }
     }
@@ -692,7 +694,8 @@ private struct RecordingReview: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
-      Label(language.text(result.destination == .notes ? .iosSavedToNotes : .iosAttachedToChatDraft), systemImage: "checkmark")
+      Label(language.text(result.destination == .writing ? .iosWritingAudioAttached :
+        result.destination == .notes ? .iosSavedToNotes : .iosAttachedToChatDraft), systemImage: "checkmark")
         .font(.title2.weight(.semibold)).foregroundStyle(liveInk).accessibilityAddTraits(.isHeader)
       if let url = recording.originalURL(result.draft) {
         ChatAudioPlayer(localURL: url, title: "Original recording", durationHint: result.duration > 0 ? result.duration : nil,

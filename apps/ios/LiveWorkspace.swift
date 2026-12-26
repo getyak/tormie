@@ -702,7 +702,7 @@ private struct WorkspaceReadingHeader<Content: View>: View {
   }
 }
 
-private struct SystemRecordingPresentation: Identifiable {
+struct SystemRecordingPresentation: Identifiable {
   let id = UUID()
   var requestedID: UUID? = nil
   let startsRecording: Bool
@@ -1537,6 +1537,9 @@ struct AccountWorkspace: View {
       guard draft.account.origin == owner.origin, draft.account.userID == owner.userID, store.identity == owner else { return false }
       let capturedAt = ISO8601DateFormatter().string(from: draft.createdAt)
       switch destination {
+      case .writing:
+        // Only the writer can provide a document-bound recording delivery.
+        return false
       case .notes:
         return await store.queueMediaCapture(original, owner: owner, mime: "audio/mp4", id: draft.id,
           createdAt: capturedAt, timezone: draft.timezone, text: transcript?.text ?? "", transcriptProvider: transcript?.provider,

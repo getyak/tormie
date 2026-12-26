@@ -699,6 +699,13 @@ enum InterfaceMessage: CaseIterable {
   case iosRecEdit
   case iosRecNote
   case iosRecChat
+  case iosRecWriting
+  case iosAttachWritingAudio
+  case iosWritingAudioAttached
+  case iosWritingRecord
+  case iosRemoveWritingRecording
+  case iosWritingReturnAudio
+  case iosWritingAudioPending
   case iosRecShare
   case iosRecDraft
   case iosRecWrite
@@ -6501,6 +6508,13 @@ enum InterfaceMessage: CaseIterable {
     case .iosRecEdit: return ["Edit","编辑","編輯","編集"]
     case .iosRecNote: return ["Voice note","语音笔记","語音筆記","音声ノート"]
     case .iosRecChat: return ["Chat draft","对话草稿","對話草稿","チャットの下書き"]
+    case .iosRecWriting: return ["Note draft","笔记草稿","筆記草稿","ノートの下書き"]
+    case .iosAttachWritingAudio: return ["Add to this note","添加到这篇笔记","加入這篇筆記","このノートに追加"]
+    case .iosWritingAudioAttached: return ["Added to your note draft","已添加到笔记草稿","已加入筆記草稿","ノートの下書きに追加しました"]
+    case .iosWritingRecord: return ["Record for this note","给这篇笔记录音","為這篇筆記錄音","このノートに録音を追加"]
+    case .iosRemoveWritingRecording: return ["Remove this recording? The text will stay in your draft.","移除这段录音？草稿里的文字会保留。","移除這段錄音？草稿裡的文字會保留。","この録音を削除しますか？下書きの本文は残ります。"]
+    case .iosWritingReturnAudio: return ["Return to recording","回到录音","返回錄音","録音に戻る"]
+    case .iosWritingAudioPending: return ["Finish reviewing the recording before saving this note.","先确认录音，再保存这篇笔记。","請先確認錄音，再儲存這篇筆記。","録音を確認してからノートを保存してください。"]
     case .iosRecShare: return ["Share original","分享原录音","分享原錄音","元の録音を共有"]
     case .iosRecDraft: return ["Keep as draft","保留为草稿","保留為草稿","下書きに残す"]
     case .iosRecWrite: return ["Add text…","写点什么…","寫點什麼…","テキストを追加…"]

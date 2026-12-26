@@ -413,10 +413,13 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   // A legacy service returns words before creating the note. Keep them on
   // the audio when the body belongs to a writer, even across lost receipts.
   var separateVoiceTranscript: Bool? = nil
+  // An explicitly attached recording belongs to the writing draft even if
+  // its author later clears the caption. Speech never owns that text field.
+  var recordedWhileWriting: Bool? = nil
   mutating func acceptRecognition(_ media: ChatMediaDraft, writingCaption: Bool) {
     localMedia = media
     guard let transcript = media.transcript else { return }
-    if writingCaption || !text.isEmpty || textRevisions?.isEmpty == false {
+    if recordedWhileWriting == true || writingCaption || !text.isEmpty || textRevisions?.isEmpty == false {
       separateVoiceTranscript = true
     } else {
       text = transcript.text

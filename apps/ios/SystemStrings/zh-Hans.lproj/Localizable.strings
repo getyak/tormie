@@ -59,6 +59,8 @@
 "Paused" = "已暂停";
 "Finish & Save" = "结束并保存";
 "Finish & Attach" = "结束并添加";
+"Note draft" = "笔记草稿";
+"Adds to note draft" = "添加到笔记草稿";
 "Saves to Notes" = "保存到笔记";
 "Adds to Chat draft" = "添加到聊天草稿";
 "Saving" = "正在保存";
