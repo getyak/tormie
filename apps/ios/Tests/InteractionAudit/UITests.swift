@@ -4745,6 +4745,39 @@ import XCTest
     XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404)
   }
 
+  func testOfflineRecordingStorageFailureKeepsReviewAndOriginal() throws {
+    launch(reduced: true, requireFirstFixture: false, resetCaptureShortcuts: true,
+      systemJournal: true, recordingDraft: true)
+    let editor = app.textViews["recording-draft-text"]
+    tapAndWait(app.buttons["capture-direct-voice"], for: editor)
+    let words = try XCTUnwrap(editor.value as? String)
+    let event = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "recording-draft-fixture" })
+    let original = URL(fileURLWithPath: try XCTUnwrap(event["url"] as? String))
+    let before = try Data(contentsOf: original)
+    let manifest = original.deletingPathExtension().appendingPathExtension("json")
+    let block = original.deletingPathExtension().appendingPathExtension("qa-full")
+    try Data().write(to: block)
+    defer { try? FileManager.default.removeItem(at: block) }
+    let done = app.buttons["system-recording-save"]
+    let share = app.buttons["voice-review-share-original"]
+    tapAndWait(app.buttons["recording-draft-keep-preview"], for: share)
+    done.tap()
+    XCTAssertTrue(share.isHittable)
+    XCTAssertEqual(editor.value as? String, words)
+    XCTAssertEqual(try Data(contentsOf: original), before)
+    let held = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+    XCTAssertEqual(held["phase"] as? String, "ready")
+    XCTAssertNil(held["voice"])
+    snapshot("recording-review-no-space")
+    try FileManager.default.removeItem(at: block)
+    done.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+    let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+    XCTAssertEqual(saved["phase"] as? String, "staged")
+    XCTAssertEqual((saved["voice"] as? [String: Any])?["onDeviceText"] as? String, words)
+    XCTAssertEqual(try Data(contentsOf: original), before)
+  }
+
   func test56RecordingPreviewRequiresAnExplicitChoice() throws {
     for accept in [false, true] {
       launch(reduced: accept, requireFirstFixture: false, resetCaptureShortcuts: true,

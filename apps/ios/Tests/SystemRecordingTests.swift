@@ -113,10 +113,40 @@ import Foundation
     print("V-03 V-04 V-07 A-01 A-03 A-04 V-11 K-01 review transcript boundaries passed.")
     let retainedBytes = try Data(contentsOf: url)
     precondition(retainedBytes == Data([1,2,3,4]))
+    // Simulate a full volume only at the atomic metadata write. Never fill a
+    // simulator or the shared machine, and compare the entire original twice.
+    var full = store
+    full.writeManifest = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+    let checkpoint = try full.checkpointForReview(short)
+    precondition(checkpoint == .needsSpace)
+    let held = try full.recover(account: a)
+    precondition(held.count == 1 && held.first?.id == short.id && held.first?.voice != short.voice)
+    let duringFailure = try Data(contentsOf: url)
+    precondition(duringFailure == retainedBytes)
+    do { try full.ready(short); preconditionFailure("Never claim a successful save when the write fails") }
+    catch { precondition(SystemRecordingDraftStore.isOutOfSpace(error)) }
+    let nested = NSError(domain: NSCocoaErrorDomain, code: CocoaError.fileWriteUnknown.rawValue,
+      userInfo: [NSUnderlyingErrorKey: POSIXError(.ENOSPC)])
+    precondition(SystemRecordingDraftStore.isOutOfSpace(nested))
+    precondition(!SystemRecordingDraftStore.isOutOfSpace(CocoaError(.fileWriteNoPermission)))
+    let retried = try store.checkpointForReview(short)
+    let restored = try store.recover(account: a)
+    let afterRetry = try Data(contentsOf: url)
+    precondition(retried == .written && restored.count == 1 && restored.first?.voice == short.voice)
+    precondition(afterRetry == retainedBytes)
+    print("S-01 full storage keeps one readable original. Retry commits the pending review once.")
     try store.markStaged(draft)
     let staged = try store.recover(account: a)
     precondition(staged.isEmpty)
     precondition(FileManager.default.fileExists(atPath: url.path))
+    let handedOff = try store.begin(account: a)
+    try retainedBytes.write(to: store.audioURL(handedOff))
+    try store.ready(handedOff)
+    try full.markStaged(handedOff)
+    let afterHandoff = try SystemRecordingDraftStore(root: root).inspect(account: a)
+    let originalAfterHandoff = try Data(contentsOf: store.audioURL(handedOff))
+    precondition(afterHandoff.drafts.isEmpty && afterHandoff.unreadable == 0 && originalAfterHandoff == retainedBytes)
+    print("S-01 a full volume after durable handoff does not re-offer the recording as unsaved.")
     let empty = try store.begin(account: a)
     try Data([1, 2, 3, 4]).write(to: store.audioURL(empty))
     try store.ready(empty)
@@ -124,6 +154,35 @@ import Foundation
     precondition(!FileManager.default.fileExists(atPath: store.audioURL(empty).path))
     let afterDiscard = try store.recover(account: a)
     precondition(afterDiscard.isEmpty)
+    let intact = try store.begin(account: a)
+    let damaged = try store.begin(account: a)
+    let absent = try store.begin(account: a)
+    for item in [intact, damaged, absent] {
+      try Data([7, 2, 5]).write(to: store.audioURL(item))
+      try store.ready(item, voice: SystemVoiceCapture(duration: 7, onDeviceText: nil, transcribe: true))
+    }
+    func manifest(_ item: SystemRecordingDraft) -> URL {
+      store.audioURL(item).deletingPathExtension().appendingPathExtension("json")
+    }
+    try Data("partial".utf8).write(to: manifest(damaged))
+    try FileManager.default.removeItem(at: manifest(absent))
+    let scan = try store.inspect(account: a)
+    precondition(scan.unreadable == 2 && Set(scan.drafts.map(\.id)) == [intact.id, damaged.id, absent.id])
+    for item in scan.drafts where item.id != intact.id {
+      precondition(item.voice == nil && item.preview == nil && !item.shouldTranscribeOnSave(fresh: false, requested: true))
+      let data = try Data(contentsOf: store.audioURL(item))
+      precondition(data == Data([7, 2, 5]))
+    }
+    let wrong = try store.begin(account: b)
+    try FileManager.default.copyItem(at: manifest(wrong), to: manifest(absent))
+    let foreign = try store.inspect(account: a)
+    precondition(!foreign.drafts.contains { $0.id == absent.id })
+    try FileManager.default.removeItem(at: store.audioURL(intact))
+    let missing = try store.inspect(account: a)
+    precondition(missing.unreadable == 3 && missing.drafts.map(\.id) == [damaged.id])
+    let untouched = try Data(contentsOf: manifest(damaged))
+    precondition(untouched == Data("partial".utf8))
+    print("S-02 S-04 S-08 Q-02 interrupted manifests recover only owner-bound local audio. Missing audio stays unsent.")
     print("Recording session identity, single finish and account-bound original recovery passed.")
   }
 }

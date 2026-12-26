@@ -188,6 +188,17 @@ import Foundation
     let symlink = root.appendingPathComponent("alias.txt")
     try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: file)
     do { _ = try journal.stage(context: restored, text: "", files: [.init(url: symlink, filename: "x", mime: "text/plain")]); fatalError("Symlink accepted") } catch SystemCaptureError.unsupported {}
+    let broken = try journal.stage(context: restored, text: "Synthetic interrupted write")
+    let brokenURL = root.appendingPathComponent(a.key).appendingPathComponent(broken.id.uuidString.lowercased())
+      .appendingPathComponent("receipt.json")
+    try Data("incomplete".utf8).write(to: brokenURL)
+    let healthy = try journal.stage(context: restored, text: "Synthetic surviving receipt")
+    let scan = try journal.inspectPending(account: a)
+    check(scan.unreadable == 1 && scan.receipts.contains { $0.id == healthy.id })
+    check(!scan.receipts.contains { $0.id == broken.id })
+    check(try Data(contentsOf: brokenURL) == Data("incomplete".utf8))
+    check(try journal.inspectPending(account: b).unreadable == 0)
+    print("S-04 malformed receipts stay on disk while other captures remain readable.")
     precondition(SystemCaptureMode(url: URL(string: "tormie://capture?mode=write")!) == .write)
     for raw in ["tormie://auth-callback?mode=voice", "tormie://capture?mode=voice&text=private", "tormie://capture?mode=voice&mode=write", "https://capture?mode=write"] {
       precondition(SystemCaptureMode(url: URL(string: raw)!) == nil)

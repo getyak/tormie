@@ -137,6 +137,16 @@ import Foundation
     check(
       try reopened.recoverable(identity: owner).contains(where: { $0.id == interrupted.id }),
       "Confirming one recording cannot hide another pending original")
+    let corrupted = try drafts.begin(identity: owner)
+    let damagedAudio = try drafts.audioURL(identity: owner, draft: corrupted)
+    try bytes.write(to: damagedAudio)
+    let damagedManifest = damagedAudio.deletingPathExtension().appendingPathExtension("json")
+    try Data("synthetic broken index".utf8).write(to: damagedManifest)
+    let isolated = try reopened.inspect(identity: owner)
+    check(isolated.unreadable >= 1 && isolated.drafts.contains(where: { $0.id == interrupted.id }) &&
+      !isolated.drafts.contains(where: { $0.id == corrupted.id }),
+      "S-04 a damaged manifest does not hide healthy originals or recover unverified media")
+    check(try Data(contentsOf: damagedAudio) == bytes, "S-04 scanning a broken recording never deletes its original")
     print("\(checks) audio recovery checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

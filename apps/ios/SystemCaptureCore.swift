@@ -394,15 +394,30 @@ struct SystemCaptureJournal: Sendable {
     }
   }
   func pending(account: SystemCaptureAccount) throws -> [SystemCaptureReceipt] {
+    let scan = try inspectPending(account: account)
+    guard scan.unreadable == 0 else { throw SystemCaptureError.damaged }
+    return scan.receipts
+  }
+  // Display and delivery can use healthy receipts independently. The strict
+  // inventory above must still fail when a complete list cannot be proven.
+  func inspectPending(account: SystemCaptureAccount) throws -> (receipts: [SystemCaptureReceipt], unreadable: Int) {
     try locked {
       let parent = root.appendingPathComponent(account.key)
-      guard FileManager.default.fileExists(atPath: parent.path) else { return [] }
-      return try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil).compactMap { directory in
-        guard UUID(uuidString: directory.lastPathComponent) != nil else { return nil }
-        let value = try read(SystemCaptureReceipt.self, at: directory.appendingPathComponent("receipt.json"))
-        guard value.account == account, directory.lastPathComponent == value.id.uuidString.lowercased() else { throw SystemCaptureError.damaged }
-        return value
-      }.sorted { $0.createdAt < $1.createdAt }
+      guard FileManager.default.fileExists(atPath: parent.path) else { return ([], 0) }
+      guard try parent.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else { throw SystemCaptureError.damaged }
+      var unreadable = 0, healthy: [SystemCaptureReceipt] = []
+      for directory in try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil) {
+        guard UUID(uuidString: directory.lastPathComponent) != nil else { continue }
+        do {
+          let info = try directory.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+          guard info.isDirectory == true, info.isSymbolicLink != true else { throw SystemCaptureError.damaged }
+          let value = try read(SystemCaptureReceipt.self, at: directory.appendingPathComponent("receipt.json"))
+          guard value.account == account, directory.lastPathComponent == value.id.uuidString.lowercased()
+            else { throw SystemCaptureError.damaged }
+          healthy.append(value)
+        } catch { unreadable += 1 }
+      }
+      return (healthy.sorted { $0.createdAt < $1.createdAt }, unreadable)
     }
   }
   func checkpoint(_ receipt: SystemCaptureReceipt, context: SystemCaptureContext) throws {

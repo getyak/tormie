@@ -10,6 +10,8 @@ import Observation
   private(set) var pending: [SystemCaptureReceipt] = []
   private(set) var deliveringID: UUID?
   private(set) var failedID: UUID?
+  private(set) var unreadableCount = 0
+  private(set) var damagedOriginals: Set<UUID> = []
   var pendingCount: Int { pending.count }
   @ObservationIgnored private var pendingRevision = 0
   @ObservationIgnored private var nextRetry = Date.distantPast
@@ -64,6 +66,7 @@ import Observation
   }
   private func resetDelivery() {
     drainTask?.cancel(); drainTask = nil
+    unreadableCount = 0; damagedOriginals.removeAll()
     deliveringID = nil; failedID = nil; nextRetry = .distantPast
     replacePending([])
   }
@@ -82,10 +85,12 @@ import Observation
         let journal = try SystemCaptureJournal.live()
         // Publish the app-group journal before starting any network work.
         let revision = pendingRevision
-        let saved = try await Task.detached { try journal.pending(account: active.account) }.value
+        let saved = try await Task.detached { try journal.inspectPending(account: active.account) }.value
         guard accepts(active), !Task.isCancelled else { return }
         if revision != pendingRevision { continue }
-        replacePending(saved)
+        unreadableCount = saved.unreadable
+        damagedOriginals.formIntersection(saved.receipts.map(\.id))
+        replacePending(saved.receipts)
         retryPending()
         for next in try journal.takeRoutes(context: active) { try routeQueue.enqueue(next) }
         nextRoute()
@@ -117,8 +122,11 @@ import Observation
         let journal = try SystemCaptureJournal.live()
         repeat {
           try await drain(journal, context: expected)
-        } while accepts(expected) && !Task.isCancelled && !pending.isEmpty
-        if accepts(expected), !Task.isCancelled { failedID = nil; error = nil; nextRetry = .distantPast }
+        } while accepts(expected) && !Task.isCancelled && pending.contains(where: { !damagedOriginals.contains($0.id) })
+        if accepts(expected), !Task.isCancelled {
+          failedID = nil; error = nil
+          nextRetry = damagedOriginals.isEmpty ? .distantPast : Date().addingTimeInterval(30)
+        }
       } catch is CancellationError {
         return
       } catch {
@@ -175,10 +183,14 @@ import Observation
     // Reload the actual checkpoints so a retry cannot replace a frozen request
     // with the earlier presentation snapshot.
     let revision = pendingRevision
-    let saved = try await Task.detached { try journal.pending(account: expected.account) }.value
+    let saved = try await Task.detached { try journal.inspectPending(account: expected.account) }.value
     guard accepts(expected), !Task.isCancelled else { return }
-    if revision == pendingRevision { replacePending(saved) }
-    for var receipt in saved {
+    if revision == pendingRevision {
+      unreadableCount = saved.unreadable
+      damagedOriginals.formIntersection(saved.receipts.map(\.id))
+      replacePending(saved.receipts)
+    }
+    receipts: for var receipt in saved.receipts {
       guard accepts(expected), !Task.isCancelled else { return }
       deliveringID = receipt.id
       for file in receipt.files {
@@ -186,7 +198,16 @@ import Observation
         let photo = file.localAsset.mimeType?.hasPrefix("image/") == true
         if !needsUpload && !photo { continue }
         let original = receipt
-        let bytes = try await Task.detached { try journal.bytes(file, receipt: original) }.value
+        let bytes: Data
+        do {
+          bytes = try await Task.detached { try journal.bytes(file, receipt: original) }.value
+        } catch {
+          guard accepts(expected), !Task.isCancelled else { return }
+          // Only a local original is unavailable. Preserve the receipt and
+          // let unrelated notes continue. No partial capture is submitted.
+          damagedOriginals.insert(original.id)
+          continue receipts
+        }
         guard accepts(expected), !Task.isCancelled else { return }
         if photo { try await store.retainSystemPhoto(bytes, asset: file.localAsset, owner: owner) }
         guard accepts(expected), !Task.isCancelled else { return }
@@ -198,6 +219,7 @@ import Observation
         receipt.uploadedAssets[file.id] = try encoder.encode(asset)
         try journal.checkpoint(receipt, context: expected)
       }
+      damagedOriginals.remove(receipt.id)
       if receipt.frozenBody == nil {
         receipt.frozenBody = try receipt.recordBody()
         try journal.checkpoint(receipt, context: expected)
