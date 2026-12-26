@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Store } from '../../server/store.mjs';
 import { VoiceJobService } from '../../server/voice-jobs.mjs';
+import { createTranscriptReview } from '../../server/transcript-review.mjs';
 
 const transcript = text => ({ text, provider: 'doubao', derived: true });
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
@@ -428,6 +429,35 @@ test('T-10 upgrading prior trash history retires only jobs predating the restora
     if (state === 'fresh') { assert.equal(f.jobs.latest(user, note.id)?.id, job.id); send(); }
     else { assert.equal(f.jobs.latest(user, note.id), null); assert.throws(send, { code: 'voice_source_changed' }); }
   }
+});
+
+test('T-10 upgrading an unfinished pre-Undo chat freezes re-delivery but preserves the candidate transcript', async t => {
+  const f = fixture(t), { store, asset } = f, user = f.user.id, note = f.save('Synthetic human words.');
+  const { db } = store;
+  const input = { expected_version: 1, asset_id: asset.id };
+  const { job } = f.jobs.submit(user, note.id, input, 'old-chat', { reviewOnly: true, bindChat() {} });
+  db.prepare("UPDATE record_voice_jobs SET status='failed',review_state=NULL WHERE id=?").run(job.id);
+  const gone = store.deleteRecord(user, note.id, { expected_version: 1 }, 'old-deletion');
+  const { record } = store.restoreRecord(user, note.id, { expected_deleted_at: gone.deleted_at }, 'old-restore');
+  await f.jobs.close();
+  // Older services allowed a delete while a comparison was in progress.
+  const request = randomUUID();
+  db.exec('ALTER TABLE record_voice_jobs DROP COLUMN detached');
+  db.prepare(`UPDATE record_voice_jobs SET created_at=?,status='needs_review',review_state='{}',
+    result_text='Synthetic candidate.',chat_request_id=?,chat_reply_id=NULL WHERE id=?`)
+    .run(new Date(Date.parse(record.updated_at) - 50).toISOString(), request, job.id);
+  f.replace(new VoiceJobService({store, recognize: async () => assert.fail('No fresh recognition')}));
+  let modelCalls = 0;
+  const reviews = createTranscriptReview({store, voiceJobs:f.jobs, privacy:{require(){}},ai:{enabled:true},
+    fetchImpl:async()=>{modelCalls++;throw Error('Unexpected comparison');},shutdown:new AbortController().signal});
+  reviews.resume();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(modelCalls, 0);
+  assert.equal(db.prepare('SELECT chat_request_id FROM record_voice_jobs WHERE id=?').get(job.id).chat_request_id, null);
+  assert.equal(reviews.decorate(user,{id:request,role:'user'}).transcript_action, undefined);
+  assert.equal(f.jobs.get(user, note.id).job.result_text, 'Synthetic candidate.');
+  assert.equal(f.jobs.get(user, note.id).record.text, note.text);
+  assert.equal(store.deleteRecord(user,note.id,{ expected_version:1 },'safe-to-remove').deleted,true);
 });
 
 test('T-10 a delayed first DELETE cannot remove the recovered note using a failed pre-Undo job', t => {

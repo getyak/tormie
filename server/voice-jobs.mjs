@@ -56,7 +56,13 @@ export class VoiceJobService {
         JOIN record_trash t ON t.user_id=j.user_id AND t.record_id=j.record_id
         WHERE j.status IN ('complete','failed','needs_review')
           AND (t.restored_at IS NULL OR julianday(j.created_at)<=julianday(t.restored_at))`).all();
-      for (const job of history) this.detachJob(job);
+      for (const job of history) {
+        // Older services allowed Trash while a review was waiting for a
+        // model. Preserve the saved message and candidate, but never resume
+        // its pre-deletion request. Completed conversations keep their link.
+        store.db.prepare('UPDATE record_voice_jobs SET chat_request_id=NULL WHERE id=? AND chat_reply_id IS NULL').run(job.id);
+        this.detachJob(job);
+      }
     });
     store.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS voice_chat_request ON record_voice_jobs(chat_request_id) WHERE chat_request_id IS NOT NULL;
       CREATE UNIQUE INDEX IF NOT EXISTS voice_chat_reply ON record_voice_jobs(chat_reply_id) WHERE chat_reply_id IS NOT NULL;`);

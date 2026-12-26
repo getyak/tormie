@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { fail, validateID } from './store.mjs';
+import { expectedRecordUpdate, fail, validateID } from './store.mjs';
 import { recordTextLayer } from './record-text.mjs';
 import { encodeModelRequest, readJson, requestModel } from './model-transport.mjs';
 
@@ -98,10 +98,14 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
   }
   function decide(user,id,input,key) {
     const {job_id,proposal_id,action} = input;
-    const result = store.receipt(user,'records:transcript-review:'+id,key,{job_id,proposal_id,action},()=>{
+    const expected = expectedRecordUpdate(input);
+    const result = store.receipt(user,'records:transcript-review:'+id,key,{job_id,proposal_id,action,
+      ...(expected ? { expected_updated_at:expected } : {})},()=>{
       const {record,row,proposal} = read(user,id,job_id);
       if (row.chat_request_id&&action==='apply')store.requireAgentSource(user,id);
-      if (action === 'apply' && (proposal.id !== proposal_id || proposal.version !== record.version))
+      if (action === 'keep' && (!proposal_id || expected || proposal.version !== record.version))
+        store.requireObservedSource(user,id,expected,true,'version_conflict');
+      if (proposal.id !== proposal_id || (proposal.version !== record.version && (action === 'apply' || (proposal.id && !expected))))
         fail(409,'version_conflict','Review the updated transcript.');
       const apply = action === 'apply' && !proposal.unchanged;
       store.db.prepare("UPDATE record_voice_jobs SET status='complete',error=NULL,result_text=NULL,review_state=NULL,updated_at=? WHERE id=?")
@@ -132,8 +136,8 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
     recordTextLayer(record,'derived_transcript');
     store.requireAgentSource(user,id);
     privacy.require(user,'voice_transcription');
-    const result=voiceJobs.submit(user,id,{asset_id,expected_version:input.expected_version},key,{
-      reviewOnly:true,
+    const result=voiceJobs.submit(user,id,reviewInput(input,asset_id),key,{
+      reviewOnly:true, requireUnrestored:true,
       bindChat(jobID) {
         const source={record_id:id,version:record.version,coordinate:recordTextLayer(record).coordinate};
         const conversation=store.cardContexts.card(user,'tormie',{...source,reuse_across_agents:true,require_version_choice:true});
@@ -171,7 +175,10 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
       }
       try{
         if(voiceJobs.latest(user,id)?.id!==jobID)fail(409,'review_unavailable','A newer transcription has started.');
-        const {proposal}=await service.request(user,id,{action:'prepare',job_id:jobID});
+        // A pending bound request blocks deletion until its reply. The
+        // startup migration already retired any older interrupted bindings.
+        const {proposal}=await service.request(user,id,{action:'prepare',job_id:jobID,
+          expected_updated_at:store.getCurrentRecord(user,id).updated_at});
         if(shutdown.aborted||!pending(jobID))return;
         if(proposal.unchanged || !proposal.merged){
           decide(user,id,{job_id:jobID,proposal_id:proposal.id,action:'apply'},'auto:'+jobID+':'+proposal.id);
@@ -223,16 +230,20 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
         const record = store.getCurrentRecord(user,id);
         recordTextLayer(record,'derived_transcript');
         privacy.require(user,'voice_transcription');
-        return voiceJobs.submit(user,id,{asset_id,expected_version:input.expected_version},key,{reviewOnly:true});
+        return voiceJobs.submit(user,id,reviewInput(input,asset_id),key,{reviewOnly:true,requireUnrestored:true});
       }
       const jobID = validateID(input?.job_id);
       if(action==='inspect'){
         const {row,record,proposal}=read(user,id,jobID);
         store.requireAgentSource(user,id);
         if(!row.chat_reply_id)fail(409,'review_unavailable','The discussion has no review yet.');
-        return {proposal:proposal.version===record.version ? proposal : null,record};
+        return {proposal:proposal.version===record.version ? proposal : null,proposal_id:proposal.id,record};
       }
       if (action === 'prepare') {
+        const {proposal,record}=read(user,id,jobID);
+        if (proposal.version !== record.version) {
+          store.requireObservedSource(user,id,expectedRecordUpdate(input),true,'version_conflict');
+        }
         const identity = [user,id,jobID].join('/');
         if (!active.has(identity)) {
           const controller = new AbortController();
@@ -242,9 +253,14 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
         return active.get(identity).promise;
       }
       if (!['apply','keep'].includes(action)) fail(400,'invalid_review','Choose a transcript action.');
-      if (action === 'apply') validateID(input.proposal_id);
+      if (action === 'apply' || input.proposal_id !== undefined) validateID(input.proposal_id);
       return decide(user,id,input,key);
     }
   };
   return service;
+}
+
+function reviewInput(input, asset_id) {
+  const stamp = expectedRecordUpdate(input);
+  return { asset_id, expected_version:input.expected_version, ...(stamp ? { expected_updated_at:stamp } : {}) };
 }

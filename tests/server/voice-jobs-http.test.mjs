@@ -400,12 +400,31 @@ test('T-10 an in-flight transcript comparison blocks ordinary deletion only unti
   const job_id=admission.body.job.id;
   const stale=await f.request(path,{action:'apply',job_id,proposal_id:proposal.id},f.token,'obsolete');
   assert.equal(stale.status,409);
+  for(const [tag,proof] of [['stale',{proposal_id:proposal.id}],['missing',{}]]){
+    const oldKeep=await f.request(path,{action:'keep',job_id,...proof},f.token,'discard-'+tag);
+    assert.equal(oldKeep.status,409);
+    assert.equal((await poll()).body.job.status,'needs_review');
+  }
+  for(const action of ['chat','start']){
+    for(const [tag,proof] of [['old',{expected_updated_at:record.updated_at}],['legacy',{}]]){
+      const delayed=await f.request(path,{action,asset_id:f.asset.id,expected_version:3,...proof},f.token,action+'-'+tag);
+      assert.equal(delayed.status,409);
+      assert.equal(delayed.body.error.code,'voice_source_changed');
+    }
+  }
   assert.equal((await poll()).body.record.text,'Manual correction.');
   const current=await f.request(path,{action:'prepare',job_id},f.token,'reopened');
   assert.notEqual(current.body.proposal.id,proposal.id);
   assert.equal(current.body.proposal.text,proposal.text);
   assert.equal((await f.request(path,{action:'apply',job_id,proposal_id:current.body.proposal.id},f.token,'confirmed')).status,200);
-  assert.equal((await poll()).body.record.version,4);
+  const latest=(await poll()).body.record;
+  assert.equal(latest.version,4);
+  const fresh={action:'chat',asset_id:f.asset.id,expected_version:4,expected_updated_at:latest.updated_at};
+  const once=await f.request(path,fresh,f.token,'after-review');
+  assert.equal(once.status,200);assert.ok(once.body.request_id);
+  assert.equal((await f.request(path,fresh,f.token,'after-review')).body.request_id,once.body.request_id);
+  await settle(poll,'complete'); // the synthetic comparison matches the approved words
+  assert.equal(speech,3);
 });
 
 test('sidebar review respects AI consent, resumes an existing result and protects written captions',async t=>{

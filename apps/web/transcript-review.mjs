@@ -22,12 +22,18 @@ export function reviewTranscript({view,action,current,request,onRecord,refresh,r
     preview.textContent='';
     actions.replaceChildren();
   }
-  async function submit(command,proposalID,key=crypto.randomUUID()){
+  let observed, inspectedID;
+  async function submit(command,proposalID,key=crypto.randomUUID(),stamp=observed){
     const decision=command==='apply'||command==='keep';
     busy(decision?t('notes.saving'):command==='inspect'?t('transcript.loadingSuggestion'):t('transcript.checkingEdits'));
     try{
-      const result=await request(path,{method:'POST',idempotencyKey:key,body:{action:command,job_id,proposal_id:proposalID}});
+      const result=await request(path,{method:'POST',idempotencyKey:key,body:{action:command,job_id,proposal_id:proposalID,
+        ...(stamp && ['keep','prepare'].includes(command)?{expected_updated_at:stamp}:{})}});
       if(!current())return;
+      if(command==='inspect'){
+        observed=result.record?.updated_at;
+        inspectedID=result.proposal_id;
+      }
       if(result.record?.id===record_id)onRecord(result.record);
       if(decision){
         busy(result.applied?t('transcript.updated'):t('transcript.kept'));
@@ -35,6 +41,7 @@ export function reviewTranscript({view,action,current,request,onRecord,refresh,r
         return;
       }
       const proposal=result.proposal;
+      if(proposal?.id)inspectedID=proposal.id;
       if(!proposal){
         busy(t('transcript.changedOrCheckFailed'));
         button(t('transcript.checkLatestEdits'),()=>submit('prepare'));
@@ -46,11 +53,15 @@ export function reviewTranscript({view,action,current,request,onRecord,refresh,r
         preview.tabIndex=0;
         button(t('transcript.accept'),()=>submit('apply',proposal.id));
       }
-      button(proposal?.unchanged?t('ios.done'):t('transcript.keepCurrent'),()=>submit('keep'));
+      button(proposal?.unchanged?t('ios.done'):t('transcript.keepCurrent'),()=>submit('keep',inspectedID));
       reveal();
     }catch(error){
       if(!current())return;
-      if(error.code==='version_conflict')return submit('prepare');
+      if(error.code==='version_conflict'){
+        busy(t('transcript.changedOrCheckFailed'));
+        button(t('transcript.checkLatestEdits'),()=>submit('inspect'));
+        return;
+      }
       if(error.code==='review_unavailable'){
         busy(t('transcript.ended'));
         void refresh();
@@ -58,8 +69,8 @@ export function reviewTranscript({view,action,current,request,onRecord,refresh,r
       }
       busy(error.code==='ai_consent_required'?t('transcript.aiConsent'):
         t('transcript.unconfirmed'));
-      button(t('auth.retry'),()=>submit(command,proposalID,key));
-      if(!decision)button(t('transcript.keepCurrent'),()=>submit('keep'));
+      button(t('auth.retry'),()=>submit(command,proposalID,key,stamp));
+      if(!decision&&command!=='inspect')button(t('transcript.keepCurrent'),()=>submit('keep',inspectedID));
     }
   }
   void submit('inspect');

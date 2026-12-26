@@ -1534,20 +1534,17 @@ export function createConversationWorkspace(options) {
       // Only the explicit recording action sends. Keep the ordinary Chat draft intact.
       const path='/records/'+encodeURIComponent(card.record_id)+'/transcript-review';
       status.textContent=t('conv.sendingTranscription');
+      // An ambiguous timeout can recover this one receipt. A later
+      // version or a restored original requires another explicit action.
+      const body={action:'chat',asset_id:transcriptReview.assetID,expected_version:transcriptReview.version??card.version,
+        ...(transcriptReview.updatedAt?{expected_updated_at:transcriptReview.updatedAt}:{})};
+      const submit=()=>call(path,{method:'POST',idempotencyKey:transcriptReview.key,body},token);
       let receipt;
-      for(;;){
-        try{
-          receipt=await call(path,{method:'POST',idempotencyKey:transcriptReview.key,
-            body:{action:'chat',asset_id:transcriptReview.assetID,expected_version:card.version}},token);
-          break;
-        }catch(error){
-          assertLive(token);
-          if(error.code==='connection_timeout')continue;
-          if(error.code!=='version_conflict')throw error;
-          const {record}=await call('/records/'+encodeURIComponent(card.record_id),{},token);
-          if(record.id!==card.record_id||record.version===card.version)throw error;
-          card={...card,version:record.version};
-        }
+      try{receipt=await submit();}
+      catch(error){
+        assertLive(token);
+        if(error.code!=='connection_timeout')throw error;
+        receipt=await submit();
       }
       if(!receipt.conversation_id || receipt.record?.id!==card.record_id || receipt.job?.asset_id!==transcriptReview.assetID)
         throw Error(t('conv.recordingUnconfirmedChat'));

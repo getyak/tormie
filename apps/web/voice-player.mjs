@@ -282,7 +282,7 @@ export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),lo
    action.onclick=async()=>{
     if(sidebar&&current(bound)){
      options.open=false;
-     onTranscriptReview(record,{assetID:asset.id,key:crypto.randomUUID(),
+     onTranscriptReview(record,{assetID:asset.id,key:crypto.randomUUID(),version:record.version,updatedAt:record.updated_at,
       onRecord:saved=>{if(current(bound)&&saved.id===record.id)onRecord(saved);}});
      return;
     }
