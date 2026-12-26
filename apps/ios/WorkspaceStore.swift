@@ -834,7 +834,7 @@ private struct SavedVoiceTextKey: Hashable {
     try? await persist()
   }
   var searchPendingCaptures: [QueuedCapture] {
-    pending.filter { !committingCaptures.contains($0.id) }
+    pending.compactMap { committingCaptures.contains($0.id) ? previousLocalEdits[$0.id] : $0 }
   }
   var hasEarlierRecords: Bool {
     nextRecordCursor != nil && (loadingRecords || recordPageError != nil || totalRecords == 0 || recordFeed.count < totalRecords)
@@ -3415,7 +3415,7 @@ private struct SavedVoiceTextKey: Hashable {
         applied += 1
         continue
       }
-      try await applyRecords([latest])
+      try await applyRecords([latest], restoring: [latest.id])
       guard generation == stamp, !committingCaptures.contains(id),
         let current = pending.first(where: { $0.id == id }) else { return nil }
       if (current.textRevisions ?? []) == revisions { return (latest, revisions.last?.id) }
@@ -4505,7 +4505,8 @@ private struct SavedVoiceTextKey: Hashable {
       tags.append(value)
     }
     let local = localNoteCaptures.map(\.localRecord)
-    for record in local + records.prefix(300) {
+    let localIDs = Set(local.map(\.id))
+    for record in local + records.prefix(300).filter({ !localIDs.contains($0.id) }) {
       if tags.count >= 120 { break }
       let known = record.tags ?? []
       for tag in known { append(tag) }

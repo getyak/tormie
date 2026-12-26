@@ -72,8 +72,9 @@ extension QueuedCapture {
     if !body.utf8.elementsEqual(text.utf8) {
       metadata.originalHTML = nil; metadata.textSha256 = nil; metadata.noteEdit = nil
     }
+    let tags = RecordTags.edited(body, original: acknowledgedOriginal?.text ?? "", tags: acknowledgedOriginal?.tags ?? [])
     return ServiceRecord(id: id.uuidString.lowercased(), text: body, kind: kind ?? "text",
-      capturedAt: createdAt, version: 0, tags: acknowledgedOriginal?.tags, assets: visible, meta: metadata)
+      capturedAt: createdAt, version: 0, tags: tags.isEmpty ? nil : tags, assets: visible, meta: metadata)
   }
 }
 
@@ -125,18 +126,21 @@ struct RecordFeedSnapshot: Equatable, Sendable {
     self.identity = identity; self.rows = rows
     positions = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
   }
-  func rows(including local: [RecordCardItem], replacingWithLocal ids: Set<String> = []) -> [RecordCardItem] {
+  func rows(including local: [RecordCardItem], replacingWithLocal ids: Set<String> = [],
+    oldestFirst: Bool = false) -> [RecordCardItem] {
+    func earlier(_ left: RecordCardItem, _ right: RecordCardItem) -> Bool {
+      oldestFirst ? Self.newer(right, left) : Self.newer(left, right)
+    }
     var seen = Set<String>()
     let waiting = local.filter {
       (positions[$0.id] == nil || ids.contains($0.id)) && seen.insert($0.id).inserted
-    }.sorted(by: Self.newer)
-    guard !waiting.isEmpty else { return rows }
-    let replacements = Set(waiting.map(\.id)).intersection(ids)
+    }.sorted(by: earlier)
+    guard !waiting.isEmpty || !ids.isEmpty else { return rows }
     var merged: [RecordCardItem] = []
     merged.reserveCapacity(rows.count + waiting.count)
     var next = waiting.startIndex
-    for item in rows where !replacements.contains(item.id) {
-      while next < waiting.endIndex, Self.newer(waiting[next], item) {
+    for item in rows where !ids.contains(item.id) {
+      while next < waiting.endIndex, earlier(waiting[next], item) {
         merged.append(waiting[next]); next += 1
       }
       merged.append(item)
