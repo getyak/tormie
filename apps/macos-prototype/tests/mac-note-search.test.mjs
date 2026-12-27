@@ -362,8 +362,13 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  assert.equal(await focusOn(card),true);
  await card.press('Enter');
  const original=page.locator('dialog[data-workspace-kind="records"]');
- await original.getByText(source.text,{exact:true}).waitFor();
- assert.equal(await original.getByLabel('Saved version',{exact:true}).inputValue(),'2');
+ const checkOriginal=async()=>{
+  const body=original.locator('[data-record-text]');
+  await body.waitFor();
+  assert.equal(await body.innerText(),source.text);
+  assert.equal(await original.getByLabel('Saved version',{exact:true}).inputValue(),String(source.version));
+ };
+ await checkOriginal();
  await page.keyboard.press('Escape');
  await original.waitFor({state:'hidden'});
  assert.equal(await search.inputValue(),'sparrow');
@@ -424,7 +429,7 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===1);
  await search.press('ArrowDown');
  await page.keyboard.press('Enter');
- await original.getByText(source.text,{exact:true}).waitFor();
+ await checkOriginal();
  await page.keyboard.press('Escape');
  await original.waitFor({state:'hidden'});
  assert.equal(await focusOn(card),true);
