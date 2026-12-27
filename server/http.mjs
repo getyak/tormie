@@ -18,7 +18,7 @@ import { CliDeviceLogin } from './cli-device.mjs';
 import { FeedbackService } from './feedback/service.mjs';
 import { stamped, timelineDelta } from './chat-timeline.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
+import { mkdir, writeFile, unlink } from 'node:fs/promises';
 import {renameSync} from 'node:fs';
 import { join } from 'node:path';
 import { Store, Fault, fail, sha, validateID, expectedRecordUpdate } from './store.mjs';
@@ -32,7 +32,7 @@ import { terminalToolScopes } from './run-tools.mjs';
 import {configurationHash} from './agent-space.mjs';
 import { AgentModule } from './agents.mjs';
 import { personalityVersion } from './personality.mjs';
-import { supportsSentenceTiming, transcribeAudio } from './voice.mjs';
+import { supportsSentenceTiming, transcribeStoredAudio } from './voice.mjs';
 import { VoiceJobService } from './voice-jobs.mjs';
 import { AudioWaveformService } from './audio-waveform.mjs';
 import { sendAsset } from './asset-stream.mjs';
@@ -209,13 +209,12 @@ function assembleApplication({
     try {
       activeControllers.add(controller);voiceControllers.set(user,activeControllers);
       const original = store.asset(user, asset.id);
-      const bytes = await readFile(original.path);
       requireActive();
       const providerFetch = (url, options = {}) => {
         requireActive();
         return fetchImpl(url, { ...options, signal: AbortSignal.any([voiceShutdown.signal, controller.signal, signal, options.signal].filter(Boolean)) });
       };
-      const result = await transcribeAudio({ bytes, filename: asset.filename, mime: asset.mime_type, userId: user, includeTimestamps }, config.voice, providerFetch);
+      const result = await transcribeStoredAudio(original.path, { filename: asset.filename, mime: asset.mime_type, userId: user, includeTimestamps }, config.voice, providerFetch);
       requireActive();return result;
     } finally { activeControllers.delete(controller);if(!activeControllers.size)voiceControllers.delete(user);release(); }
   }

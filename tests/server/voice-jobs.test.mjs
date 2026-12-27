@@ -674,3 +674,14 @@ test('an unlabeled iOS caption survives direct and background transcription', as
   assert.equal(done.record.meta.text_layer, 'original_text');
   assert.equal(done.record.meta.transcript.text, 'Synthetic recognized words.');
 });
+
+test('failed voice jobs keep a safe decoder category without leaking diagnostics', async t => {
+  const f = fixture(t,async () => { throw Object.assign(new Error('PRIVATE_DECODER_TEXT'),{code:'voice_conversion_failed'}); });
+  const note = f.save();
+  f.jobs.submit(f.user.id,note.id,{expected_version:1},'failed-recording');
+  f.jobs.start();
+  const job = await eventually(() => f.jobs.latest(f.user.id,note.id), x => x?.status==='failed');
+  assert.equal(job.error.code,'voice_conversion_failed');
+  assert.doesNotMatch(JSON.stringify(job),/PRIVATE_DECODER_TEXT/);
+  assert.equal(f.store.getCurrentRecord(f.user.id,note.id).assets[0].id,f.asset.id);
+});

@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto';
+import { open } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { isAbsolute } from 'node:path';
 import { Fault, fail } from './store.mjs';
@@ -29,9 +30,23 @@ function formatOf(bytes) {
   return null;
 }
 
+// FFmpeg may return exit code zero with a 78-byte header and no samples.
+// Walk the actual chunks instead of treating the optional LIST tag as PCM.
+function hasSamples(bytes) {
+  if (formatOf(bytes) !== 'wav') return false;
+  for (let i = 12; i + 8 <= bytes.length;) {
+    const size = bytes.readUInt32LE(i + 4);
+    if (bytes.toString('ascii', i, i + 4) === 'data') {
+      return size >= 2 && bytes.length >= i + 10;
+    }
+    i += 8 + size + (size % 2);
+  }
+  return false;
+}
+
 // No shell, paths in media, network protocols, temporary files, duration
 // truncation or stderr content are used. The HTTP layer retains the original.
-export function convertToWav(bytes, ffmpegPath, { timeoutMs = 20000, maxBytes = MAX_CONVERTED, spawnImpl = spawn, keepTimeline = false } = {}) {
+export function convertToWav(bytes, ffmpegPath, { timeoutMs = 20000, maxBytes = MAX_CONVERTED, spawnImpl = spawn, keepTimeline = false, originalFile } = {}) {
   if (typeof ffmpegPath !== 'string' || !isAbsolute(ffmpegPath) || /[\r\n\0]/.test(ffmpegPath)) return Promise.reject(unsupported());
   timeoutMs = Math.min(20000, Math.max(1, Number(timeoutMs) || 20000));
   maxBytes = Math.min(MAX_CONVERTED, Math.max(44, Number(maxBytes) || MAX_CONVERTED));
@@ -51,11 +66,17 @@ export function convertToWav(bytes, ffmpegPath, { timeoutMs = 20000, maxBytes = 
       // WAV can represent one stream. Mapping all audio streams for timing
       // rejects files where playback could choose a different track.
       const audioMap = keepTimeline ? '0:a' : '0:a:0';
-      child = spawnImpl(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '1', '-filter_threads', '1', '-protocol_whitelist', 'pipe', ...timeline, '-i', 'pipe:0', '-map', audioMap, ...align, '-ac', '1', '-ar', '16000', '-threads', '1', '-c:a', 'pcm_s16le', '-f', 'wav', 'pipe:1'], { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      // A conventional iPhone M4A can put moov after mdat. Only the
+      // already-opened original is seekable. Never enable file: or network URLs.
+      const source = originalFile
+        ? ['-protocol_whitelist', 'fd,pipe', '-fd', '3', ...timeline, '-i', 'fd:']
+        : ['-protocol_whitelist', 'pipe', ...timeline, '-i', 'pipe:0'];
+      const stdio = originalFile ? ['ignore', 'pipe', 'pipe', originalFile.fd] : ['pipe', 'pipe', 'pipe'];
+      child = spawnImpl(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '1', '-filter_threads', '1', ...source, '-map', audioMap, ...align, '-ac', '1', '-ar', '16000', '-threads', '1', '-c:a', 'pcm_s16le', '-f', 'wav', 'pipe:1'], { shell: false, windowsHide: true, stdio });
       timer = setTimeout(() => settle(voiceFault(504, 'voice_conversion_timeout', 'Audio conversion timed out. The original is retained.', true)), timeoutMs);
       child.once('error', () => settle(voiceFault(503, 'voice_conversion_unavailable', 'Local audio conversion is unavailable. The original is retained.')));
       child.stderr.resume();
-      child.stdin.on('error', () => {}); // An early decoder exit must not expose an EPIPE or stderr.
+      child.stdin?.on('error', () => {}); // An early decoder exit must not expose an EPIPE or stderr.
       child.stdout.on('data', chunk => {
         if (finished) return;
         size += chunk.length;
@@ -67,10 +88,10 @@ export function convertToWav(bytes, ffmpegPath, { timeoutMs = 20000, maxBytes = 
         if (finished) return;
         if (code !== 0) return settle(voiceFault(422, 'voice_conversion_failed', 'This recording could not be converted. The original is retained.'));
         const output = Buffer.concat(chunks, size);
-        if (output.length <= 44 || formatOf(output) !== 'wav') return settle(voiceFault(422, 'voice_conversion_failed', 'This recording could not be converted. The original is retained.'));
+        if (!hasSamples(output)) return settle(voiceFault(422, 'voice_conversion_failed', 'This recording could not be converted. The original is retained.'));
         settle(null, output);
       });
-      child.stdin.end(bytes);
+      child.stdin?.end(bytes);
     } catch { settle(voiceFault(503, 'voice_conversion_unavailable', 'Local audio conversion is unavailable. The original is retained.')); }
   });
 }
@@ -183,15 +204,34 @@ function sentenceCues(text, utterances, duration) {
   return cues;
 }
 
-export async function transcribeAudio({ bytes, filename, mime, userId, includeTimestamps = false } = {}, config = {}, fetchImpl = fetch) {
+// Resolve the path from the owner's asset store, never a request parameter.
+// Use positional reads so the shared descriptor still starts at byte zero.
+export async function transcribeStoredAudio(path, input, config, fetchImpl) {
+  const file = await open(path, 'r');
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile()) throw unsupported();
+    if (stat.size > maxInputBytes(config.voice || config)) throw tooLarge();
+    const bytes = Buffer.alloc(stat.size);
+    for (let offset = 0; offset < bytes.length;) {
+      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+      if (!bytesRead) throw unsupported();
+      offset += bytesRead;
+    }
+    return await transcribeAudio({ ...input, bytes }, config, fetchImpl, file);
+  } finally { await file.close(); }
+}
+const maxInputBytes = voice => voice.provider === 'doubao' ? 100000000 : 25000000;
+const tooLarge = () => voiceFault(413, 'voice_too_large', 'This recording exceeds the selected transcription service limit. The original is retained.');
+
+export async function transcribeAudio({ bytes, filename, mime, userId, includeTimestamps = false } = {}, config = {}, fetchImpl = fetch, originalFile) {
   const voice = config.voice || config;
   if (!['doubao', 'whisper'].includes(voice.provider)) fail(503, 'voice_unconfigured', 'Choose and configure a transcription provider.');
   if (includeTimestamps && !supportsSentenceTiming(voice)) fail(503, 'voice_sentence_timing_unavailable', 'Sentence timing is unavailable for the configured transcription service.');
   if (!Buffer.isBuffer(bytes) && !(bytes instanceof Uint8Array)) fail(400, 'voice_invalid_audio', 'Provide the original audio bytes.');
   bytes = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
   if (!bytes.length) fail(422, 'voice_empty_audio', 'The recording is empty.');
-  const maxBytes = voice.provider === 'doubao' ? 100000000 : 25000000;
-  if (bytes.length > maxBytes) fail(413, 'voice_too_large', 'This recording exceeds the selected transcription service limit. The original is retained.');
+  if (bytes.length > maxInputBytes(voice)) throw tooLarge();
   const timeoutMs = voice.timeout_ms ?? 60000;
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000) fail(503, 'voice_configuration', 'The transcription timeout configuration is invalid.');
   let format = formatOf(bytes);
@@ -201,7 +241,7 @@ export async function transcribeAudio({ bytes, filename, mime, userId, includeTi
     const resource = credentials.resource_id || DOUBAO_RESOURCE;
     if (resource !== DOUBAO_RESOURCE) fail(503, 'voice_resource_unavailable', 'The selected resource is not supported by the configured Doubao flash endpoint.');
     if (['webm', 'mp4', 'flac', 'ogg'].includes(format) && voice.ffmpeg_path) {
-      bytes = await convertToWav(bytes, voice.ffmpeg_path, { keepTimeline: includeTimestamps });
+      bytes = await convertToWav(bytes, voice.ffmpeg_path, { keepTimeline: includeTimestamps, originalFile: format === 'mp4' ? originalFile : undefined });
       format = 'wav';
     }
     if (!['wav', 'mp3', 'ogg-opus'].includes(format)) throw unsupported();
