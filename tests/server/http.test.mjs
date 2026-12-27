@@ -53,7 +53,7 @@ test('PRODUCT-12 three deliveries of one note.created event admit one feedback r
   const note = create.data.record;
   const path = `/records/${note.id}/feedback`;
   const event = { trigger: 'note.created', expected_version: note.version };
-  const deliveries = await Promise.all([event, { ...event, agent_id: 'tormie' }, { trigger: 'note.created' }]
+  const deliveries = await Promise.all([{ ...event, expected_updated_at: note.updated_at }, { ...event, agent_id: 'tormie' }, { trigger: 'note.created' }]
     .map((body, index) => request(path, body, token, `event-delivery-${index}`)));
   assert.deepEqual(deliveries.map(result => result.response.status), [202, 202, 202]);
   const runID = deliveries[0].data.run.id;
@@ -147,6 +147,93 @@ test('PRODUCT-01 replaying a synced offline edit preserves both original revisio
       assert.equal((await request('/records', null, login.access_token)).data.records.length, 1);
     });
   }
+});
+
+test('E-09 E-11 ten interleaved note edits keep independent histories when one goes back to A', async t => {
+  const { origin, request, token, user } = await fixture(t);
+  const originals = [];
+  for (let index = 0; index < 10; index++) {
+    const path = index % 2 ? '/records' : '/library/captures';
+    const { response, data } = await request(path, { text: '  Synthetic A ' + index + '\n' }, token, 'batch-create-' + index);
+    assert.equal(response.status, 201);
+    originals.unshift(data.record);
+  }
+  const edit = async (base, text, operation) => {
+    const reply = await fetch(origin + '/api/v1/records/' + base.id, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'Idempotency-Key': operation },
+      body: JSON.stringify({ text, expected_version: base.version, expected_updated_at: base.updated_at }),
+    });
+    assert.equal(reply.status, 200);
+    return (await reply.json()).record;
+  };
+  const second = index => 'Synthetic B ' + index + ' · 修订';
+  const update = index => edit(originals[index], second(index), 'local-edit-' + index);
+  const b = await update(0);
+  for (let index = 1; index < originals.length; index++) {
+    assert.equal((await update(index)).id, originals[index].id);
+    if (index === 4) {
+      const back = await edit(b, originals[0].text, 'return-to-original');
+      assert.equal(back.version, 3);
+    }
+  }
+  const late = await update(0);
+  assert.equal(late.version, 2, 'A repeated key still returns its own historical receipt');
+  assert.equal(late.text, second(0));
+  const { data: login } = await request('/auth/email/login',
+    { email: user.email, password: 'synthetic-pass', client: 'native' });
+  for (const [index, original] of originals.entries()) {
+    const { data } = await request('/records/' + original.id, null, login.access_token);
+    const history = [original.text, second(index)];
+    if (index === 0) history.push(original.text);
+    assert.equal(data.record.id, original.id);
+    assert.equal(data.record.text, history.at(-1));
+    assert.equal(data.record.version, history.length);
+    assert.deepEqual(data.versions.map(item => item.text), history);
+  }
+});
+
+test('G-02 G-06 replay a question pinned to B after C, with one provider request and one message ID', async t => {
+  const prompts = [];
+  const { app, request, token, user } = await fixture(t, {
+    configValues: { TORMIE_AI_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'synthetic', DEEPSEEK_MODEL: 'synthetic' },
+    fetchImpl: async (_url, { body }) => {
+      prompts.push(JSON.parse(body));
+      return Response.json({ choices: [{ message: { content: 'Synthetic answer.' }, finish_reason: 'stop' }] });
+    },
+  });
+  grantSyntheticProcessing(app, user);
+  const { data: { record } } = await request('/records', { text: 'Synthetic A 19-amber' }, token, 'quote-a');
+  const b = app.store.updateRecord(user.id, record.id, { text: 'Synthetic B 47-lantern', expected_version: 1 }, 'quote-b');
+  app.store.updateRecord(user.id, record.id, { text: 'Synthetic C 82-forest', expected_version: 2 }, 'quote-c');
+  const question = { text: 'Read this exact revision.', request_ai: true,
+    sources: [{ record_id: record.id, version: b.version, quote: b.text }] };
+  const post = () => request('/messages', question, token, 'pinned-question');
+  const first = await post();
+  assert.ok(first.response.ok, first.data.error?.code);
+  const message = first.data.message;
+  assert.equal(message.sources[0].version, 2);
+  const runID = first.data.run.id;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const { data } = await request('/runs/' + runID, null, token);
+    if (data.run.status === 'complete') break;
+    assert.notEqual(data.run.status, 'failed');
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal((await request('/runs/' + runID, null, token)).data.run.status, 'complete');
+  const replay = await post();
+  assert.equal(replay.data.message.id, message.id);
+  assert.equal(replay.data.run.id, runID);
+  const { data: peer } = await request('/auth/email/login',
+    { email: user.email, password: 'synthetic-pass', client: 'native' });
+  const read = await request('/messages/' + message.id + '/inspection', null, peer.access_token);
+  assert.equal(read.data.message.sources[0].quote, b.text);
+  assert.equal(read.data.message.sources[0].version, 2);
+  const timeline = await request('/messages', null, peer.access_token);
+  assert.equal(timeline.data.messages.filter(item => item.text === question.text).length, 1);
+  assert.equal(prompts.length, 1);
+  assert.match(JSON.stringify(prompts[0].messages), /47-lantern/);
+  assert.doesNotMatch(JSON.stringify(prompts[0].messages), /19-amber|82-forest/);
 });
 
 test('interactive sign-in lasts 400 days and legacy browser sessions renew without rotating credentials', async t => {

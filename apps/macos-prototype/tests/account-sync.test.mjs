@@ -340,6 +340,25 @@ test('same-version voice progress updates without a stale page rolling it back',
  assert.equal(store.data.records[0].voice_processing.status,'processing');mergeRemoteRecord(store,base);assert.equal(store.data.records[0].voice_processing.status,'processing');assert.equal(store.data.records[0].version,2);assert.equal(store.data.records[0].versions.length,0);mergeRemoteRecord(store,{...base,voice_processing:{...base.voice_processing,status:'failed',updated_at:'2026-11-11T00:00:03Z'}},3);mergeRemoteRecord(store,{...base,voice_processing:{...base.voice_processing,status:'processing',updated_at:'2026-11-11T00:00:03Z'}});assert.equal(store.data.records[0].voice_processing.status,'failed');
 });
 
+test('T-11 a retry supersedes an older failure and undo clears both jobs',()=>{
+ const id=randomUUID(),user=randomUUID(),updated_at='2026-12-01T12:00:00Z';
+ const store={data:{owner:{id:user},records:[],outbox:[]}};
+ const original={id,user_id:user,text:'Synthetic',version:2,kind:'audio',updated_at};
+ const job={id:randomUUID(),record_id:id,expected_version:2,status:'failed',attempt:1,updated_at};
+ const retry={...job,id:randomUUID(),status:'processing',attempt:2};
+ mergeRemoteRecord(store,{...original,voice_processing:job},1);
+ mergeRemoteRecord(store,{...original,voice_processing:retry},2);
+ mergeRemoteRecord(store,{...original,voice_processing:job});
+ assert.deepEqual(store.data.records[0].voice_processing,retry);
+ store.data.records[0].pendingEdit={text:'Unpublished caption'};
+ mergeRemoteRecord(store,{...original,updated_at:'2026-12-01T12:01:00Z'},3);
+ mergeRemoteRecord(store,{...original,voice_processing:retry});
+ const [record]=store.data.records;
+ assert.equal(record.voice_processing,undefined);
+ assert.equal(record.pendingEdit.text,'Unpublished caption');
+ assert.equal(record.cloudSeq,3);
+});
+
 test('local Try provenance survives cloud replacements and is never inferred from another synced example',()=>{
  const local=randomUUID(),synced=randomUUID(),store={data:{records:[{id:local,text:'Local trial',version:1,localDemo:true,synthetic:true,cloud:true,syncState:'pending'}]}};
  const source={text:'Example',version:1,meta:{source:'macos-example'},captured_at:new Date().toISOString()};
@@ -365,9 +384,14 @@ test('an edited recording retries consent against its acknowledged note version 
   await account.flushEditTranscriptions(store,epoch);
   assert.ok(store.data.noteEditTranscriptions[receipt]);
   await account.flushEditTranscriptions(store,epoch);
-  const expected={path:'records/'+recordId+'/transcription',options:{method:'POST',body:{expected_version:2,asset_ids:[assetId]},receipt:'edit-transcription-'+receipt}};
+  const expected={path:'records/'+recordId+'/transcription',options:{method:'POST',body:{expected_version:2,asset_ids:[assetId]},requireUnrestored:true,receipt:'edit-transcription-'+receipt}};
   assert.deepEqual(attempts,[expected,expected]);
   assert.deepEqual(store.data.noteEditTranscriptions,{});
+  const expected_updated_at='2026-12-25T05:16:26.024Z', second=randomUUID();
+  store.data.noteEditTranscriptions={[second]:{recordId,version:2,expected_updated_at,assetIds:[assetId]}};
+  await account.flushEditTranscriptions(store,epoch);
+  assert.deepEqual(attempts[2].options,{method:'POST',body:{expected_version:2,asset_ids:[assetId],expected_updated_at},
+    receipt:'edit-transcription-'+second});
 });
 
 test('only a fresh reviewed capture carries the task intent through the durable Mac outbox',async t=>{

@@ -59,6 +59,8 @@
 "Paused" = "一時停止";
 "Finish & Save" = "終了して保存";
 "Finish & Attach" = "終了して添付";
+"Note draft" = "ノートの下書き";
+"Adds to note draft" = "ノートの下書きに追加";
 "Saves to Notes" = "ノートに保存";
 "Adds to Chat draft" = "チャットの下書きに追加";
 "Saving" = "保存中";

@@ -90,7 +90,7 @@ Use [user stories](docs/user-stories.md), [active API](docs/api-v1.md), [operati
 
 ## iPhone beta releases
 
-The internal TestFlight pipeline starts from an annotated semantic-version tag. See the [release guide](docs/testflight.md) for native build, signing, distribution and device verification.
+Run native checks locally. Internal TestFlight uploads require a separate release step. See the [release guide](docs/testflight.md) for native build, signing, distribution and device verification.
 
 ## License
 

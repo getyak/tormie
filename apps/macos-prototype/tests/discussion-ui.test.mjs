@@ -57,8 +57,7 @@ test('Mac Command-W closes a discussion opened from the Conversations directory'
   const {page,state}=await fixture(t,webkit,{native:true});
   state.threads[0].messages.unshift({role:'user',text:'Synthetic note discussion.',at:'2026-11-10T00:00:00Z'});
   await page.evaluate(value=>window.emitSyntheticState(value),state);
-  await page.getByRole('button',{name:'More',exact:true}).click();
-  await page.getByRole('menuitem',{name:'Conversations',exact:true}).click();
+  await page.locator('[data-sidebar-item="conversation"]').click();
   const row=page.locator('.directory-row[data-id="earlier"]');
   await row.click();
   await page.locator('#reply').focus();

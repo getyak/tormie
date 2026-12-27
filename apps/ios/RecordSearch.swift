@@ -74,6 +74,7 @@ struct RecordSearchHit: Identifiable, Sendable {
   let title: String
   let excerpt: String?
   let context: String?
+  let inBothLayers: Bool
   var id: String { record.id }
 
   init(_ record: ServiceRecord, query: String) {
@@ -86,10 +87,15 @@ struct RecordSearchHit: Identifiable, Sendable {
     title = firstLine.isEmpty ? fallback : String(firstLine.prefix(100))
     var snippet: String?
     var matchContext: String?
+    var both = false
     if !query.isEmpty {
       if let match = Self.match(query, in: record.text) {
         if Self.match(query, in: String(title.prefix(36))) == nil { snippet = Self.snippet(record.text, around: match) }
         if record.bodyIsDerivedTranscript { matchContext = "Transcript" }
+        if let transcript = record.attachedTranscriptText, let other = Self.match(query, in: transcript) {
+          both = true
+          if snippet == nil { snippet = Self.snippet(transcript, around: other) }
+        }
       } else if let transcript = record.attachedTranscriptText, let match = Self.match(query, in: transcript) {
         snippet = Self.snippet(transcript, around: match)
         matchContext = "Transcript"
@@ -98,6 +104,7 @@ struct RecordSearchHit: Identifiable, Sendable {
       }
     }
     excerpt = snippet
+    inBothLayers = both
     context = matchContext
   }
 
@@ -132,6 +139,46 @@ struct RecordSearchHit: Identifiable, Sendable {
         || record.attachedTranscriptText.map { match(query, in: $0) != nil } == true
         || record.tags?.contains(where: { match(query, in: $0) != nil }) == true
     }
+  }
+}
+
+/// Feed order and search order share the captured instant and the stable ID.
+/// Version zero represents a durable local edit, never an older server version.
+enum RecordSearchResults {
+  static func effective(cached: [ServiceRecord], pending: [ServiceRecord]) -> [ServiceRecord] {
+    guard !pending.isEmpty else { return cached }
+    let ids = Set(pending.map(\.id))
+    return pending + cached.filter { !ids.contains($0.id) }
+  }
+
+  static func resolve(matches: [ServiceRecord], cached: [ServiceRecord], pending: [ServiceRecord],
+    initialVersions: [String: Int], seenPending: Set<String>, query: String, filter: RecordSearchFilter,
+    cutoff: Date?, deleted: Set<String>, choosingSource: Bool) -> [ServiceRecord] {
+    // Shadow before matching. If yesterday's label was removed, even a local
+    // non-match must hide the result from yesterday's page.
+    var shadowed = Set(pending.map(\.id)).union(deleted)
+    let versions = Dictionary(matches.map { ($0.id, $0.version) }, uniquingKeysWith: max)
+    var changed = choosingSource ? [] : pending
+    for record in cached where !shadowed.contains(record.id) {
+      if let version = versions[record.id] {
+        guard record.version > version else { continue }
+      } else {
+        // A receipt or completed transcription can arrive while the search
+        // remains open. Do not turn the rest of the cache into a remote page.
+        guard seenPending.contains(record.id) || initialVersions[record.id] != record.version else { continue }
+      }
+      shadowed.insert(record.id)
+      changed.append(record)
+    }
+    let kept = matches.filter { !shadowed.contains($0.id) && (!choosingSource || $0.version > 0) }
+    let additions = RecordSearchHit.local(changed, query: query, filter: filter, cutoff: cutoff, excluding: deleted)
+    guard !additions.isEmpty else { return kept }
+    let dated = (kept + additions).map { (record: $0, date: RecordTimestamp.date($0.capturedAt) ?? .distantPast) }
+    return dated.sorted { a, b in
+      let first = filter.oldestFirst ? a : b
+      let second = filter.oldestFirst ? b : a
+      return first.date == second.date ? first.record.id < second.record.id : first.date < second.date
+    }.map(\.record)
   }
 }
 

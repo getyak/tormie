@@ -115,15 +115,16 @@ import WatchConnectivity
       try inbox.reconcile(context: expected)
       let entries = try inbox.originals(context: expected)
       pendingCount = entries.filter { $0.phase != .synced }.count
+      var needsRecovery = false, awaitingReceipt = false
       for item in entries {
         guard accepts(expected), !Task.isCancelled else { return }
         if item.phase == .receiving { continue }
         if item.phase == .received {
           let file = inbox.audioURL(item)
-          let audio = try AVAudioFile(forReading: file)
+          guard let audio = try? AVAudioFile(forReading: file) else { needsRecovery = true; continue }
           let measured = Double(audio.length) / audio.processingFormat.sampleRate
           guard measured.isFinite, measured > 0, measured <= 305,
-            abs(measured - item.capture.duration) < 2 || item.capture.wasRecovered else { throw WatchCaptureError.damaged }
+            abs(measured - item.capture.duration) < 2 || item.capture.wasRecovered else { needsRecovery = true; continue }
           let journal = try SystemCaptureJournal.live()
           var final: String?
           if let completedCaption, completedCaption.capture.id == item.id,
@@ -135,13 +136,12 @@ import WatchConnectivity
             final = completedCaption.text
           }
           let voice = final.map { SystemVoiceCapture(duration: measured, onDeviceText: $0, transcribe: false, streamFinal: true) }
-          _ = try await Task.detached(priority: .utility) {
-            try journal.stage(id: item.id, context: expected, text: voice?.onDeviceText ?? "", channel: "watch",
-              files: [.init(url: file, filename: item.id.uuidString.lowercased() + ".m4a", mime: "audio/mp4")],
-              capturedAt: item.capture.createdAt, timezone: item.capture.timezone, voice: voice)
+          let receiver = inbox
+          let staged = try await Task.detached(priority: .utility) {
+            try receiver.stageIfReadable(id: item.id, context: expected, journal: journal, voice: voice)
           }.value
           guard accepts(expected) else { return }
-          try inbox.markStaged(id: item.id, context: expected)
+          guard staged else { needsRecovery = true; continue }
           if completedCaption?.capture.id == item.id { completedCaption = nil }
           sendReceipt(item, context: expected)
         }
@@ -153,11 +153,18 @@ import WatchConnectivity
       for item in try inbox.originals(context: expected) where item.phase == .staged || item.phase == .synced {
         guard accepts(expected), !Task.isCancelled else { return }
         if item.phase == .synced && [.off, .ready, .failed].contains(item.textPhase) { sendReceipt(item, context: expected); continue }
-        let response = try await client.record(item.id.uuidString.lowercased())
+        let record: ServiceRecord
+        do { record = try await client.record(item.id.uuidString.lowercased()).record }
+        catch let failure as ServiceRequestError where failure.status == 404 || failure.recordReadUnavailable {
+          awaitingReceipt = true; continue
+        }
         guard accepts(expected) else { return }
-        let record = response.record
         guard record.id == item.id.uuidString.lowercased(), record.kind == "audio",
-          record.assets?.contains(where: { $0.sha256 == item.capture.sha256 && $0.sizeBytes == item.capture.bytes }) == true else { throw WatchCaptureError.conflict }
+          record.meta?.source == "watchos", record.meta?.systemCapture?.channel == "watch",
+          record.assets?.count == 1, let original = record.assets?.first,
+          original.sha256 == item.capture.sha256, original.sizeBytes == item.capture.bytes,
+          original.userID == nil || original.userID.flatMap(UUID.init(uuidString:)) == expected.account.userID
+        else { needsRecovery = true; continue }
         try inbox.markSynced(id: item.id, context: expected, version: record.version)
         sendReceipt(item, context: expected)
         guard item.capture.liveText, !item.capture.wasRecovered else { continue }
@@ -190,7 +197,8 @@ import WatchConnectivity
       }
       if accepts(expected) {
         pendingCount = try inbox.originals(context: expected).filter { $0.phase != .synced }.count
-        error = try inbox.recoveryIssueCount() > 0 ? "Some older Watch originals need recovery. Other recordings can still sync." : nil
+        if awaitingReceipt { throw WatchCaptureError.unavailable }
+        error = try inbox.recoveryIssueCount() > 0 || needsRecovery ? "Some older Watch originals need recovery. Other recordings can still sync." : nil
         retryCount = 0
       }
     } catch {

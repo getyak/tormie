@@ -20,11 +20,116 @@ class StopAtPreparation(Exception):
 
 
 class RunnerBoundaryTests(unittest.TestCase):
+    def test_recording_fixture_requires_exactly_one_reload(self):
+        source = audit.source_text('SystemRecordingViews.swift', None)
+        current = '        recording.reloadDrafts(store: store)\n'
+        prior = '        recording.reloadDrafts()\n'
+        self.assertEqual(source.count(current), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for phase, anchor in [('current', current), ('baseline', prior), ('missing', ''), ('two', prior + current)]:
+                with self.subTest(phase=phase), \
+                     mock.patch.object(audit, 'source_names', return_value=['SystemRecordingViews.swift']), \
+                     mock.patch.object(audit, 'source_text', return_value=source.replace(current, anchor)), \
+                     mock.patch.object(audit, 'command'):
+                    if phase in ('missing', 'two'):
+                        with self.assertRaisesRegex(RuntimeError, 'single recording reload'):
+                            audit.prepare(root, None, phase)
+                        continue
+                    audit.prepare(root, None, phase)
+                    generated = (root / f'qa-src-{phase}/SystemRecordingViews.swift').read_text()
+                    self.assertEqual(generated.count('QAMetrics.mark("recording-draft-fixture"'), 1)
+                    self.assertEqual(generated.count(anchor.strip() + '\n'), 2)
+                    self.assertEqual(generated.count('recording.qaBindWriter'), int(phase == 'current'))
+
+    def test_capture_fixtures_keep_photos_imports_and_the_empty_outbox_distinct(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.object(audit, 'source_names', return_value=['LiveSheets.swift', 'LiveCore.swift']), \
+             mock.patch.object(audit, 'command'):
+            root = pathlib.Path(directory)
+            audit.prepare(root, None, 'picker')
+            cache = (root / 'qa-src-picker/LiveCore.swift').read_text()
+            self.assertEqual(cache.count('TORMIE_QA_EMPTY_OUTBOX'), 1)
+            self.assertIn('? "Tormie-QA-Sync-Inbox" : "Tormie-Accounts"', cache)
+            source = (root / 'qa-src-picker/LiveSheets.swift').read_text()
+            block = source.split('if fixture == "capture-retry" {', 1)[1].split('} else if startWithPhotos', 1)[0]
+            picker, files = block.split('} else {')
+            self.assertIn('stageAttachment(url, input: .photoPicker)', picker)
+            self.assertIn('await attach(url)', files)
+            self.assertIn('stageAttachment(url, input: .files)', source)
+
+    def test_product04_marks_only_durable_outbox_writes(self):
+        workspace = audit.source_text('WorkspaceStore.swift', None)
+        current = 'try await cache.save(state, revision: diskRevision, decisions: diskDecisions, confirming: decision)'
+        previous = 'try await cache.save(state, revision: diskRevision)'
+        mark = 'QAMetrics.saveProduct04Outbox(state.pending.items)'
+        self.assertEqual(workspace.count(current), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for phase, statement, enabled in [('current', current, True), ('baseline', previous, True),
+                                              ('normal', current, False), ('missing', '', True),
+                                              ('ambiguous', previous + '\n      ' + current, True)]:
+                with self.subTest(phase=phase), \
+                     mock.patch.object(audit, 'source_names', return_value=['WorkspaceStore.swift']), \
+                     mock.patch.object(audit, 'source_text', return_value=workspace.replace(current, statement)), \
+                     mock.patch.object(audit, 'command'):
+                    if phase in ('missing', 'ambiguous'):
+                        with self.assertRaisesRegex(RuntimeError, 'single durable workspace checkpoint'):
+                            audit.prepare(root, None, phase, product04=enabled)
+                        continue
+                    audit.prepare(root, None, phase, product04=enabled)
+                    generated = (root / f'qa-src-{phase}/WorkspaceStore.swift').read_text()
+                    self.assertEqual(generated.count(mark), int(enabled))
+                    if enabled:
+                        self.assertIn(statement + '\n      ' + mark, generated)
+
+    def test_reusing_a_previous_runner_or_host_cannot_validate_the_new_phase(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            log = root / 'ui-second.log'
+            log.write_text('Audit harness phase: second\n')
+            with self.assertRaises(ValueError):
+                audit.validate_test_phase(root, 'second')
+            (root / 'second-host.txt').write_text('second')
+            audit.validate_test_phase(root, 'second')
+            for contents in ['', 'Audit harness phase: first\n',
+                             'Audit harness phase: first\nAudit harness phase: second\n']:
+                log.write_text(contents)
+                with self.assertRaises(ValueError):
+                    audit.validate_test_phase(root, 'second')
+
+    def test_chat_recorder_substitution_preserves_language_preparation(self):
+        source = '''case .voice: openRecorder()
+tap: { prepareVoiceLanguage(); focused = false; openRecorder() }, activation: .hold
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            with mock.patch.object(audit, 'source_names', return_value=['LiveChatComposer.swift']), \
+                 mock.patch.object(audit, 'source_text', return_value=source), \
+                 mock.patch.object(audit, 'command'):
+                audit.prepare(root, None, 'language')
+            generated = (root / 'qa-src-language/LiveChatComposer.swift').read_text()
+            self.assertIn('prepareVoiceLanguage(); focused = false; if QAMetrics.chatVoiceStandIn', generated)
+            self.assertEqual(generated.count('chatVoice.handsFree(store)'), 1)
+            self.assertEqual(generated.count('else { openRecorder() }'), 2)
+
     @unittest.skipUnless(shutil.which('swiftc'), 'Swift compiler is unavailable on this host')
     def test_reference_instrumentation_only_targets_record_selection(self):
-        source = '''struct ServiceRecord { let id: String; let version: Int }
+        source = '''import Foundation
+struct ServiceRecord { let id: String; let version: Int }
+struct LocalAudio {
+  func url(_ media: URL, owner: UUID) async throws -> URL { media }
+}
 enum QAMetrics { static func mark(_ event: String, _ fields: [String: Any]) {} }
 struct WorkspaceStore {
+  let chatFiles = LocalAudio()
+  let connectionOwnerEpoch = UUID()
+  func pendingAudioURL(_ id: UUID, media: URL, owner: UUID) async throws -> URL {
+    let epoch = connectionOwnerEpoch
+    let file = try await chatFiles.url(media, owner: owner)
+    guard !Task.isCancelled, epoch == connectionOwnerEpoch else { throw CancellationError() }
+    return file
+  }
   var referenceSelectionRevision = 0
   var replySelectionRevision = 0
   mutating func changeConversation() {
@@ -50,6 +155,7 @@ struct WorkspaceStore {
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(generated.read_text().count('QAMetrics.mark("reference-selected"'), 1)
+            self.assertEqual(generated.read_text().count('QAMetrics.mark("verified-local-recording"'), 1)
 
     @unittest.skipUnless(shutil.which('swiftc'), 'Swift parser is unavailable on this host')
     def test_instrumented_single_line_tap_closure_remains_valid_swift(self):
@@ -86,6 +192,27 @@ struct WorkspaceStore {
                     audit.run(args)
             settings = launch.call_args.kwargs.get('env', {})
             self.assertEqual(settings.get('TORMIE_FFMPEG_PATH'), str(ffmpeg))
+
+    def test_hosted_suites_partition_every_ui_case_once(self):
+        acceptance = set(audit.suite_methods('acceptance'))
+        workspace = set(audit.suite_methods('workspace'))
+        self.assertTrue(acceptance and workspace)
+        self.assertTrue(acceptance.isdisjoint(workspace))
+        self.assertEqual(acceptance | workspace, audit.test_methods() - {audit.PRODUCT04_TEST})
+        self.assertIn('test32ComposerPrimaryNewlinesAndVoiceFallback', acceptance)
+        self.assertIn('testSyncStatusFollowsAnOfflineRecordingToItsTranscript', workspace)
+        for suite, tests in [('acceptance', acceptance), ('workspace', workspace)]:
+            summary = {'result': 'Passed', 'totalTestCount': len(tests), 'passedTests': len(tests),
+                       'failedTests': 0, 'expectedFailures': 0, 'skippedTests': 0}
+            audit.validate_test_summary(summary, tests, suite)
+            with self.assertRaisesRegex(ValueError, 'Incomplete'):
+                audit.validate_test_summary(summary, sorted(tests)[1:], suite)
+            skipped = dict(summary, passedTests=len(tests) - 1, skippedTests=1)
+            if suite == 'acceptance':
+                audit.validate_test_summary(skipped, tests, suite)
+            else:
+                with self.assertRaisesRegex(ValueError, 'did not execute'):
+                    audit.validate_test_summary(skipped, tests, suite)
 
     def test_local_result_must_execute_every_selected_case_without_skips(self):
         selected = ['test01TapAndDoubleTap']

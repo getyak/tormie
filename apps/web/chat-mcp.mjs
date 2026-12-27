@@ -1,5 +1,16 @@
 import { activeTranslator } from './interface-language.mjs';
 const say = (key, args) => activeTranslator()(key, args);
+// Recognise the server's own review link so an in-app click can open the signed-in
+// review dialog instead of sending the person to the standalone browser page.
+const reviewPath=/^\/api\/v1\/connection-requests\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/review$/i;
+export function connectionReviewID(href,origin){
+  let url,base;
+  try{url=new URL(href);base=new URL(origin);}catch{return null;}
+  if(url.origin!==base.origin||url.username||url.password||url.search||url.hash)return null;
+  const match=url.pathname.match(reviewPath);
+  return match?match[1].toLowerCase():null;
+}
+
 // Only service receipts can open an existing review. Chat text never supplies a credential.
 export function openMcpReview({call,origin,id,openExternal,agent='tormie'}){
   const dialog=document.createElement('dialog');
@@ -90,7 +101,22 @@ export function openMcpReview({call,origin,id,openExternal,agent='tormie'}){
   }
   function render(request){
     if(!dialog.open)return;
-    if(request.kind!=='setup'||request.agent_id!==agent||request.id!==id)throw Error(say('mcp.reviewUnavailable'));
+    if(request.id!==id)throw Error(say('mcp.reviewUnavailable'));
+    if(request.kind!=='setup'||request.agent_id!==agent){
+      // A tool or another agent has its own review flow. Offer the verified
+      // service page without applying a decision or opening it automatically.
+      clearTimeout(timer);content.replaceChildren();
+      title.textContent=say('mcp.reviewUnavailable');
+      const target=new URL('/api/v1/connection-requests/'+encodeURIComponent(id)+'/review',origin);
+      if(connectionReviewID(target.href,origin)!==id)return;
+      const link=add('a',say('agent.openLink'));
+      link.href=target.href;link.target='_blank';link.rel='noopener noreferrer';
+      if(openExternal)link.onclick=event=>{
+        event.preventDefault();
+        void run(()=>openExternal(target.href));
+      };
+      return;
+    }
     clearTimeout(timer);content.replaceChildren();
     if(request.status==='complete'){oauthPopup?.close?.();oauthPopup=null;}
     title.textContent=request.service_name;

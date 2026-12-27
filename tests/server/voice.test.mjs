@@ -10,8 +10,8 @@ import { transcribeAudio, convertToWav } from '../../server/voice.mjs';
 // Synthetic audio + injected HTTP responses only. No environment files or real
 // provider credentials are read, and no actual recognition success is claimed.
 const doubao = { provider: 'doubao', timeout_ms: 500, doubao: { app_id: 'synthetic-app', access_token: 'synthetic-access-not-for-logs', secret_key: 'synthetic-unused-secret' } };
-function wave() {
-  const output = Buffer.alloc(44 + 3200);
+function wave(frames = 1600) {
+  const output = Buffer.alloc(44 + frames * 2);
   output.write('RIFF', 0); output.writeUInt32LE(output.length - 8, 4); output.write('WAVEfmt ', 8);
   output.writeUInt32LE(16, 16); output.writeUInt16LE(1, 20); output.writeUInt16LE(1, 22);
   output.writeUInt32LE(16000, 24); output.writeUInt32LE(32000, 28); output.writeUInt16LE(2, 32); output.writeUInt16LE(16, 34);
@@ -132,6 +132,25 @@ test('formats and limits are checked before dispatch and user file URLs are neve
   await assert.rejects(transcribeAudio({ ...input, bytes: Buffer.alloc(25000001) }, { provider: 'whisper', key: 'synthetic' }, fetchImpl), { code: 'voice_too_large' });
   await assert.rejects(transcribeAudio(input, { provider: 'whisper', key: 'synthetic', base_url: 'http://insecure.invalid/v1' }, fetchImpl), { code: 'voice_configuration' });
   assert.equal(calls, 0);
+});
+
+test('T-06 silence and synthetic wind with an empty completed response keep the original bytes', async () => {
+  const bytes = wave(30 * 16000);
+  // Synthetic low frequency noise, alternating with silent five-second spans.
+  let seed = 49, sample = 0;
+  for (let frame = 0; frame < 30 * 16000; frame++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    sample = sample * .97 + (seed / 4294967296 - .5) * 60;
+    if (Math.floor(frame / 80000) % 2) bytes.writeInt16LE(Math.round(sample), 44 + frame * 2);
+  }
+  const original = Buffer.from(bytes);
+  for (const text of ['', ' \n\t', '\u3000']) {
+    await assert.rejects(transcribeAudio({...input, bytes}, doubao, async () => response({result: {text}})),
+      error => error.code === 'voice_no_speech' && !error.retryable);
+  }
+  await assert.rejects(transcribeAudio({...input, bytes}, doubao, async () => response({result: {}})),
+    {code:'voice_provider_protocol'});
+  assert.deepEqual(bytes, original);
 });
 
 test('Doubao success requires a completed status header and verified JSON text', async () => {

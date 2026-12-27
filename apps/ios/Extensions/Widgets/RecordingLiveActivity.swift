@@ -62,14 +62,16 @@ private struct RecordingActivityDisplay {
 
   private var phase: String { context.isStale ? "stale" : context.state.phase }
   private var isChat: Bool { context.state.destination == .chat }
+  private var isWriting: Bool { context.state.destination == .writing }
+  private var attaching: Bool { isChat || isWriting }
   var url: URL { SystemRecordingLink.url(id: context.attributes.sessionID) }
   var canFinish: Bool { phase == "recording" || phase == "paused" }
   var title: String {
     switch phase {
     case "recording": "Recording"
     case "paused": "Paused"
-    case "saving": isChat ? "Attaching" : "Saving"
-    case "saved": isChat ? "Attached" : "Saved"
+    case "saving": attaching ? "Attaching" : "Saving"
+    case "saved": attaching ? "Attached" : "Saved"
     case "discarded": "Recording skipped"
     case "preparing": "Starting"
     default: "Recording ended"
@@ -77,10 +79,10 @@ private struct RecordingActivityDisplay {
   }
   var detail: String {
     switch phase {
-    case "saved": isChat ? "Chat draft" : "Notes · On this device"
+    case "saved": isWriting ? "Note draft" : isChat ? "Chat draft" : "Notes · On this device"
     case "discarded": "No speech captured"
     case "stale", "draft": "Open Tormie to check the original"
-    default: isChat ? "Adds to Chat draft" : "Saves to Notes"
+    default: isWriting ? "Adds to note draft" : isChat ? "Adds to Chat draft" : "Saves to Notes"
     }
   }
   private var symbol: String {
@@ -121,7 +123,7 @@ private struct RecordingActivityDisplay {
 
   var finishButton: some View {
     Button(intent: FinishSystemRecordingIntent(sessionID: context.attributes.sessionID)) {
-      Label(isChat ? LocalizedStringKey("Finish & Attach") : "Finish & Save", systemImage: "stop.fill")
+      Label(attaching ? LocalizedStringKey("Finish & Attach") : "Finish & Save", systemImage: "stop.fill")
         .font(.subheadline.weight(.semibold))
         .frame(maxWidth: .infinity, minHeight: 44)
         .foregroundStyle(.white)

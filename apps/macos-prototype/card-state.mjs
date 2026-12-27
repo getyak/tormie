@@ -1,4 +1,5 @@
 // Mac presentation preferences are separate from preserved originals and revisions.
+import { localDraftOwner } from './local-workspace.mjs';
 import { recordTags } from './path-guard.mjs';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -7,7 +8,7 @@ export function cardState(store) { return store.data.cardState ||= { pins: {}, d
 export function recordVisible(store, id) { return !store.data.cardState?.deleted?.[id]; }
 export function pendingDeletion(store,id) {
   const entry=Object.entries(store.data.cardState?.deleteIntents || {}).find(([,intent])=>intent.id===id);
-  return entry ? {receipt:entry[0],expectedVersion:entry[1].version} : null;
+  return entry ? {receipt:entry[0],expectedVersion:entry[1].version,...(entry[1].expectedUpdatedAt?{expectedUpdatedAt:entry[1].expectedUpdatedAt}:{})} : null;
 }
 export function orderedRecords(store) {
   const pins = store.data.cardState?.pins || {};
@@ -60,10 +61,12 @@ export function assertNotDeleting(store,id) {
 }
 export function validateDeleteInput(input) {
   savedVersion(input.expectedVersion);
+  if (input.expectedUpdatedAt !== undefined && (typeof input.expectedUpdatedAt !== 'string' ||
+      input.expectedUpdatedAt.length > 64 || !Number.isFinite(Date.parse(input.expectedUpdatedAt)))) throw fail('Choose a saved record timestamp.');
   if (typeof input.receipt !== 'string' || !/^[\x21-\x7e]{1,150}$/.test(input.receipt)) throw fail('Use a stable deletion identity.');
 }
 export function commonEditDraftRecordID(store,key,workspaceKey) {
-  const owner=store.data.owner;
+  const owner=store.data.owner ?? (workspaceKey==='demo' ? localDraftOwner : null);
   if (!owner?.origin || !owner?.id || !workspaceKey) return null;
   let parts;try { parts=JSON.parse(key); } catch { return null; }
   if (!Array.isArray(parts) || parts.length!==5 || parts[0]!=='tormie-workspace-draft-v1' || parts[1]!==owner.origin || parts[2]!==owner.id.toLowerCase() || parts[4]!==workspaceKey || typeof parts[3]!=='string') return null;
@@ -106,7 +109,7 @@ export function finishDeletion(store,id,input,receipt={}) {
   const now=receipt.now??Date.now(),deleted_at=receipt.deleted_at||new Date(Math.max(now,(state.lastDeletionAt||0)+1)).toISOString();
   const expires_at=receipt.expires_at||new Date(Date.parse(deleted_at)+7*86400000).toISOString();
   state.lastDeletionAt=Date.parse(deleted_at);state.deletionCycles ||= {};state.deletionCycles[id]=deleted_at;
-  const confirmed={id,version:input.expectedVersion,record_id:id,deleted:true,deleted_at,expires_at,...(Number.isSafeInteger(receipt.sync_seq)?{sync_seq:receipt.sync_seq}:{})};
+  const confirmed={id,version:input.expectedVersion,...(input.expectedUpdatedAt?{expectedUpdatedAt:input.expectedUpdatedAt}:{}),record_id:id,deleted:true,deleted_at,expires_at,...(Number.isSafeInteger(receipt.sync_seq)?{sync_seq:receipt.sync_seq}:{})};
   state.deleted[id]={version:input.expectedVersion,deleted_at,seq:Number.isSafeInteger(receipt.sync_seq)?receipt.sync_seq:state.deleted[id]?.seq??0};state.deleteReceipts[input.receipt]=confirmed;
   if(receipt.local&&original)state.trash[id]={record:structuredClone(original),deleted_at,expires_at};
   delete state.pins?.[id];

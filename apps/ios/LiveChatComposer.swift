@@ -27,10 +27,37 @@ private final class ChatTextView: UITextView {
     } else { super.insertText(text) }
   }
   override var keyCommands: [UIKeyCommand]? {
-    [.init(input: "\r", modifierFlags: .shift, action: #selector(newLine)),
-     .init(input: "\r", modifierFlags: .command, action: #selector(sendDraft))]
+    let line = UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(newLine))
+    let send = UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(sendDraft))
+    // Resolve modified Return before UITextView's default hardware shortcuts.
+    // An active input method keeps control of all composition keystrokes.
+    line.wantsPriorityOverSystemBehavior = markedTextRange == nil
+    send.wantsPriorityOverSystemBehavior = markedTextRange == nil
+    return [line, send]
   }
-  @objc func newLine() { if markedTextRange == nil { super.insertText("\n") } }
+  @objc func newLine() {
+    guard isEditable, markedTextRange == nil, selectedTextRange != nil else { return }
+    // Use the text view's regular edit transaction. A bare replace can
+    // leave SwiftUI holding the preceding value until the next keystroke.
+    // Calling super also avoids treating this explicit line break as Send.
+    super.insertText("\n")
+    scrollRangeToVisible(selectedRange)
+  }
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    // Some keyboard layouts deliver modified Return as a press instead of
+    // dispatching the menu command. Consume just that press, once.
+    guard markedTextRange == nil, let line = presses.first(where: { press in
+      guard let key = press.key else { return false }
+      let modifiers = key.modifierFlags.intersection([.shift, .control, .alternate, .command])
+      return modifiers == .shift && (key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter)
+    }) else {
+      super.pressesBegan(presses, with: event)
+      return
+    }
+    newLine()
+    let remaining = presses.subtracting([line])
+    if !remaining.isEmpty { super.pressesBegan(remaining, with: event) }
+  }
   @objc private func sendDraft() { if markedTextRange == nil { submit?() } }
 }
 
@@ -100,7 +127,9 @@ private struct ChatDraftField: UIViewRepresentable {
       let newline = UIAction(title: field.language.text(.iosNewLine), image: UIImage(systemName: "return")) { [weak view] _ in
         view?.newLine()
       }
-      return UIMenu(children: [newline] + suggestedActions)
+      // Keep Select and Select All in the system's first group even at the
+      // largest text sizes. A new line is an additional editing action.
+      return UIMenu(children: suggestedActions + [newline])
     }
     func textViewDidBeginEditing(_ textView: UITextView) {
       if !field.focused { field.focused = true }
@@ -229,7 +258,7 @@ struct LiveMessageComposer: View {
     composerContent
       .disabled(store.openingConversationDraft)
       .task(id: store.conversationPresentationKey) { await store.prepareChatDraft() }
-      .task(id: store.voiceCaptionContextKey) { chatVoice.bind(store) }
+      .task(id: store.voiceCaptionContextKey + store.conversationPresentationKey) { chatVoice.bind(store) }
       .onChange(of: Data(store.messageDraft.utf8)) { _, _ in
         store.scheduleChatDraftSave()
       }
@@ -245,7 +274,9 @@ struct LiveMessageComposer: View {
       }
       .onChange(of: resignToken) { _, _ in focused = false }
       .onChange(of: isActive) { _, active in
-        if !active {
+        if active {
+          chatVoice.bind(store)
+        } else {
           focused = false
           chatVoice.interrupt()
           invalidateEmoji()
@@ -312,9 +343,9 @@ struct LiveMessageComposer: View {
       text: { attachmentDestination = .text; attachments = false },
       selectRecent: stageRecentImage, onPreparing: { importing = $0 }, requestsPhotoAccessOnOpen: !canSendMessageOnly,
       voice: canAttach ? { attachmentDestination = .voice; attachments = false } : nil,
-      savedRecording: chatVoice.capture.savedURL == nil ? nil : {
+      savedRecording: hasSavedRecordings ? {
         attachmentDestination = .savedVoice; attachments = false
-      }, contextLabel: setupAssistant.active ? nil : store.conversationContextLabel,
+      } : nil, contextLabel: setupAssistant.active ? nil : store.conversationContextLabel,
       showsAttachments: canAttach, sendMessageOnly: canSendMessageOnly ? {
         attachmentDestination = .messageOnly(store.messageDraft)
         attachments = false
@@ -349,22 +380,30 @@ struct LiveMessageComposer: View {
     }
   }
   private func referenceCard(_ reference: SourceReference) -> some View {
-    let preview = reference.quote.isEmpty
-      ? (store.referenceAssets(for: reference).first?.filename ?? language.text(.chatOriginalAttachment))
+    let resolved = store.confirmedReference(reference) ?? reference
+    let action = resolved.localOperation == nil
+      ? language.text(store.noteEditTarget?.matches(reference) == true ? .iosReferenceEdit : .iosReferenceOpen)
+        .replacingOccurrences(of: "{version}", with: String(resolved.version))
+      : language.text(.iosReferenceLocalDraft)
+    let available = store.canQueueQuote(reference)
+    let assets = available ? store.referenceAssets(for: resolved) : []
+    let preview = !available ? language.text(.iosSearchNoteUnavailable)
+      : resolved.isRecordingWithoutWords(assets) ? language.text(.iosReferenceRecordingNeedsWords)
+      : reference.quote.isEmpty ? (assets.first?.filename ?? language.text(.chatOriginalAttachment))
       : String(reference.quote.prefix(100))
     return HStack(alignment: .center, spacing: 4) {
       Button {
         stopForPresentation()
-        source = SourcePresentation(reference: reference, originID: "draft:" + reference.citationKey,
+        source = SourcePresentation(reference: resolved, originID: "draft:" + reference.citationKey,
           noteEditEpoch: store.connectionOwnerEpoch)
       } label: {
-        ReferencePreviewContent(store: store, reference: reference, draft: true, compact: true,
+        ReferencePreviewContent(store: store, reference: resolved, draft: true, compact: true,
           noteUpdate: store.noteEditTarget?.matches(reference) == true)
       }
       .buttonStyle(.plain)
       .matchedTransitionSource(id: "draft:" + reference.citationKey, in: sourceZoom)
-      .accessibilityLabel(language.text(store.noteEditTarget?.matches(reference) == true ? .iosReferenceEdit : .iosReferenceOpen)
-        .replacingOccurrences(of: "{version}", with: String(reference.version)))
+      .disabled(!available)
+      .accessibilityLabel(available ? action : language.text(.iosSearchNoteUnavailable))
       .accessibilityValue(preview)
       Button { store.removeReference(reference) } label: { icon("xmark", size: 44) }
         .buttonStyle(.plain).accessibilityLabel(language.text(.iosReferenceRemove))
@@ -387,15 +426,18 @@ struct LiveMessageComposer: View {
       isActive: isActive, busy: busy, canRecord: store.canRecordChatVoice, allowsHold: store.messageDraft.isEmpty,
       canEmoji: store.canUseChatEmoji, canSend: store.canSendChat, keyboardEnabled: keyboardEnabled,
       saving: store.savingMessage, waiting: store.conversationWaitingForReply,
-      showsActions: canAttach || canSendMessageOnly || chatVoice.capture.savedURL != nil || store.conversationContextLabel != nil,
+      showsActions: canAttach || canSendMessageOnly || hasSavedRecordings || store.conversationContextLabel != nil,
       attachments: attachments, canAttach: canAttach, canSendMessageOnly: canSendMessageOnly,
       maximumVoiceHeight: maximumVoiceHeight, reviewingVoice: voice, openActions: {
-        if !attachments { stopForPresentation() }
+        if !attachments { stopForPresentation(); chatVoice.bind(store) }
         pickerOwner = store.identity
         pickerConversationKey = store.conversationPresentationKey
         attachments.toggle()
       }, openEmoji: openEmoji, openEditor: openEditor, openRecorder: openRecorder,
       voiceAction: { chatVoice.handle($0, store: store) }, send: send)
+  }
+  private var hasSavedRecordings: Bool {
+    !chatVoice.capture.drafts.isEmpty || chatVoice.capture.error != nil
   }
   private var keyboardEnabled: Bool {
     isActive && emoji == nil && !editor && !attachments && !photos && !files && !voice && source == nil
@@ -626,7 +668,9 @@ struct ChatInputBar: View {
     }
   }
   private var offersInputVoice: Bool {
-    draftBody.isEmpty && allowsHold && !focused && canRecord
+    // Once the user has picked a source or attachment, keep the native
+    // text field available for a question. The attachment menu still offers voice.
+    primary == .voice && draftBody.isEmpty && allowsHold && !focused && canRecord
       && (!chatVoice.active || inputVoiceHeld)
   }
   private var messageLabel: String {

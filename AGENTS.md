@@ -23,7 +23,7 @@ Use the shared `desktopCard` template in `apps/web/desktop-view.mjs` and its sty
 
 Use small, reviewable changes. Product-facing text and repository documents are English-first. Keep the project's [Apache 2.0 license](LICENSE) and any third-party notices with redistributed source.
 
-Read `docs/api-v1.md` for the shared service and `docs/delivery-2026-10-30.md` for dated verification. The native tag-driven TestFlight pipeline is documented in `docs/testflight.md`. Use `npm run check` and `npm test` for server, Web and tooling changes. Use native tests and a simulator build for native changes. Frozen proposal-contract changes need their optional validator. Report checks actually run and distinguish provider, service, simulator and physical-device evidence.
+Read `docs/api-v1.md` for the shared service and `docs/delivery-2026-10-30.md` for dated verification. The local native checks and manual TestFlight pipeline is documented in `docs/testflight.md`. Use `npm run check` and `npm test` for server, Web and tooling changes. Use native tests and a simulator build for native changes. Frozen proposal-contract changes need their optional validator. Report checks actually run and distinguish provider, service, simulator and physical-device evidence.
 
 Keep credentials, private records, account-specific administration links, local exports and temporary assets out of Git. Use synthetic content when a demonstration needs data, and label it as synthetic.
 

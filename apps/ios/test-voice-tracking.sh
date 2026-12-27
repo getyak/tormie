@@ -7,7 +7,7 @@ trap 'rm -rf "$TORMIE_VOICE_TRACKING_DIR"' EXIT INT TERM
 xcrun --sdk iphonesimulator swiftc -parse-as-library \
   -target "${TORMIE_SIMULATOR_ARCH:-$(uname -m)}-apple-ios26.0-simulator" \
   -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
-  NativeCaptureCore.swift VoiceTrackingButton.swift Tests/VoiceTrackingTests.swift \
+  InterfaceLanguage.swift InterfaceCatalog.swift NativeCaptureCore.swift VoiceTrackingButton.swift Tests/VoiceTrackingTests.swift \
   -o "$TORMIE_VOICE_TRACKING_DIR/voice-tracking-tests"
 codesign --force --sign - "$TORMIE_VOICE_TRACKING_DIR/voice-tracking-tests"
 xcrun simctl spawn "$1" "$TORMIE_VOICE_TRACKING_DIR/voice-tracking-tests"

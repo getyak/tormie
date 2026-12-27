@@ -158,7 +158,8 @@ print(server.server_port,flush=True);server.serve_forever()
     store.serverAddress = fixture.baseURL.absoluteString; store.session = session
     grantSyntheticProcessing(store)
     store.state = CachedWorkspace(identity: owner, primaryConversationID: primary)
-    store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]), capabilities: .init(ai: true, voice: false, sync: true, chatTools: true))
+    let fixtureConfig = ServiceConfig(auth: .init(mode: "server", providers: [:]), capabilities: .init(ai: true, voice: false, sync: true, chatTools: true))
+    store.config = fixtureConfig
     store.setChatVoiceActive(true)
     func control(_ route: String) async throws { _ = try await URLSession.shared.data(from: URL(string: route, relativeTo: fixture.baseURL)!) }
     struct Probe: Decodable { var betaStarted: Bool; var syncReads: Int; var selectionStarted: Bool; var sendStarted: Bool; var primaryStarted: Bool; var decisions: Int; var sent: [[String: WireValue]] }
@@ -191,6 +192,10 @@ print(server.server_port,flush=True);server.serve_forever()
     store.session = ServiceSession(user: ServiceUser(id: UUID(), email: "other@example.invalid"), accessToken: "synthetic-only")
     check(access.client == nil, "Another user cannot reuse sheet access")
     store.session = session
+    check(store.config == nil && !store.selectedConversationCanReply,
+      "Switching the service clears capabilities even after restoring the previous address")
+    // The next scenarios use the original synthetic service with AI and tools.
+    store.config = fixtureConfig
     let initialKey = store.conversationPresentationKey
     await store.refreshConversationAgents()
     let directoryProbe = try await probe()
@@ -238,6 +243,7 @@ print(server.server_port,flush=True);server.serve_forever()
     store.syncing = true; store.messageDraft = "Synthetic queued Beta"
     await store.sendMessage()
     check(store.pendingMessages.last?.agentID == beta && store.pendingMessages.last?.conversationID == betaChat, "Admission freezes both Agent and conversation before network delivery")
+    check(store.pendingMessages.last?.requestAI == true, "The queued Beta message requests an Agent reply")
     let queuedID = store.pendingMessages.last!.id
     check(await store.selectConversationAgent("tormie"), "Selection can change while a durable send waits")
     check(store.conversationPendingMessages.isEmpty && store.pendingMessages.contains { $0.id == queuedID }, "Inactive pending rows are hidden without losing the global outbox")

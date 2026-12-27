@@ -568,11 +568,12 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  const canExplore=note=>host.capabilities?.()?.card_reflection===true && host.capabilities()?.ai!==false &&
   !note.pendingSync && !note.pendingEdit && (!!note.text?.trim() || (host.capabilities()?.image_tools && note.assets?.some(a=>a.mime_type?.startsWith('image/'))));
  const source=note=>({record_id:note.id,version:note.version,quote:note.text,coordinate:derivedRecordBody(note)?'derived_transcript':'original_text'});
- const menu=createCardMenu({getIdentity:identity,icon,canFloat:!!host.platformActions?.openRecordWindow,unavailable:(action,note)=>!['send','later'].includes(action)&&note.pendingSync&&!['pin','share','copy-text','copy-link','export-markdown'].includes(action)?t('notes.finishSyncing'):null,onAction:async(action,note,context)=>{
+ const menu=createCardMenu({getIdentity:identity,icon,available:host.localArchive?.cardAction,canFloat:!!host.platformActions?.openRecordWindow,unavailable:(action,note)=>!['send','later'].includes(action)&&note.pendingSync&&!['pin','share','copy-text','copy-link','export-markdown'].includes(action)?t('notes.finishSyncing'):null,onAction:async(action,note,context)=>{
   if(!current()||!context.isCurrent())return;
   try{
    if(action==='edit')return editAtSelection(note);
    if(action==='reference')return onReference(source(note));
+   if(host.localArchive&&['discuss','original','related'].includes(action))return host.localArchive.openCard(action,note,context.opener);
    if(action==='discuss'||action==='ask')return onDiscuss(source(note));
    if(action==='share')return onShare(note);
    if(action==='library')return onLibrary(note);
@@ -707,7 +708,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const preview=replies.checked&&item.text?workPreview(item):'';
   const previewID='note-work-preview-'+esc(item.run_id);
   return `<div class="record-work note-work">
-   <button type="button" data-desktop-work="${esc(item.run_id)}" data-work-status="${esc(item.status)}"
+   <button type="button" id="record-work-${esc(item.run_id)}" data-desktop-work="${esc(item.run_id)}" data-work-status="${esc(item.status)}"
      aria-label="${esc(label)}" title="${esc(label)}" ${preview?`aria-describedby="${previewID}"`:''}>
     <span class="note-work-avatar" aria-hidden="true">${agentPortrait({id:item.agent_id,kind:item.agent_kind,name},28)}</span>
     <span class="note-work-content">

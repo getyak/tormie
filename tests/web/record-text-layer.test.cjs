@@ -3,6 +3,40 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { workspace } = require('./helpers/workspace.cjs');
 
+test('T-11 new attempts win tied callbacks and Undo clears the previous lifecycle', async () => {
+  const {mergeRecordProgress, visibleVoiceJob} = await import('../../apps/web/record-text-layer.mjs');
+  const t = '2026-12-25T06:10:00.000Z', later = '2026-12-25T06:11:00.000Z';
+  const first={id:'A',record_id:'note',expected_version:2,attempt:1,status:'failed',updated_at:later};
+  const second={...first,id:'B',attempt:2,status:'processing',updated_at:t};
+  const note={id:'note',version:2,text:'Synthetic',updated_at:t};
+  const a={...note,voice_processing:first}, b={...note,voice_processing:second};
+  assert.equal(mergeRecordProgress(b,a).voice_processing.id,'B');
+  assert.equal(mergeRecordProgress(a,b).voice_processing.id,'B');
+  const done={...note,voice_processing:{...second,status:'complete'}};
+  for(const stale of ['queued','processing','needs_review']){
+    const old={...note,voice_processing:{...second,status:stale,updated_at:later}};
+    assert.equal(mergeRecordProgress(done,old).voice_processing.status,'complete');
+  }
+  assert.equal(mergeRecordProgress(b,note).voice_processing.id,'B');
+  const restored={...note,updated_at:later};
+  assert.equal(mergeRecordProgress(b,restored).voice_processing,undefined);
+  assert.equal(mergeRecordProgress(restored,b).voice_processing,undefined);
+  assert.equal(mergeRecordProgress({...note,version:3,text:'Corrected'},done).text,'Corrected');
+  assert.equal(visibleVoiceJob({...a,version:3}),undefined);
+  assert.equal(visibleVoiceJob(a).id,'A');
+  const queued={...note,voice_processing:{...second,status:'queued',updated_at:later}};
+  assert.equal(mergeRecordProgress(b,queued).voice_processing.status,'queued','Provider busy can legitimately restart the queue');
+  assert.equal(mergeRecordProgress(queued,b).voice_processing.status,'queued');
+  assert.equal(mergeRecordProgress(done,queued).voice_processing.status,'complete');
+  const photo={...a,version:3,text:'',voice_processing:{...first,asset_id:'sound'},
+    assets:[{id:'sound',mime_type:'audio/wav'},{id:'image',mime_type:'image/jpeg'}]};
+  assert.equal(visibleVoiceJob(photo)?.id,'A','Adding a photo does not replace a missing caption');
+  assert.equal(visibleVoiceJob({...photo,assets:[{id:'another',mime_type:'audio/wav'}]}),undefined);
+  assert.equal(visibleVoiceJob({...photo,text:'Boarding the train'}),undefined);
+  assert.equal(mergeRecordProgress(b,{...note,id:'other'}).voice_processing,undefined);
+});
+
+
 const cases = [
   ['missing layer', { source: 'ios', transcript: { derived: true, text: 'Synthetic legacy words.' } }, true],
   ['null layer', { source: 'ios', text_layer: null, transcript: { derived: true, text: 'Synthetic legacy words.' } }, true],

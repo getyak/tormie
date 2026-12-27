@@ -34,7 +34,7 @@ import AVFoundation
   }
   static func writeOfflineVoiceFixture(to target: URL, chatID: UUID? = nil) throws {
     let original = chatID.map { chatVoiceFixture($0.uuidString) }
-      ?? URL(fileURLWithPath: root + "/SYNTHETIC-offline-original.m4a")
+      ?? URL(fileURLWithPath: root + "/SYNTHETIC-offline-original-445.m4a")
     let offset = chatID.map { Double($0.uuid.0) + Double($0.uuid.1) / 256 } ?? 0
     if !FileManager.default.fileExists(atPath: original.path) {
       guard let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
@@ -51,6 +51,12 @@ import AVFoundation
         let file = try AVAudioFile(forWriting: staging, settings: [
           AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: format.sampleRate, AVNumberOfChannelsKey: 1,
         ], commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+        if chatID == nil {
+          // Reproduce a 7:25 offline capture without waiting seven minutes
+          // or allocating a full-duration PCM buffer. Keep chat checks short.
+          for _ in 0..<74 { try file.write(from: buffer) }
+          buffer.frameLength = 16_000
+        }
         try file.write(from: buffer)
       }
       try FileManager.default.moveItem(at: staging, to: original)
@@ -200,6 +206,17 @@ extension UIApplication {
   @objc func qa_sendEvent(_ event: UIEvent) {
     if event.type == .touches {
       for touch in event.allTouches ?? [] {
+        if touch.phase == .began && QAMetrics.run.contains("testOfflineOutputLoss") {
+          let flag = QAMetrics.root + "/interrupt-" + QAMetrics.run
+          if (try? FileManager.default.removeItem(atPath: flag)) != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
+              QAMetrics.mark("synthetic-output-loss")
+              NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification,
+                object: AVAudioSession.sharedInstance(),
+                userInfo: [AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue])
+            }
+          }
+        }
         if touch.phase == .began || touch.phase == .ended || touch.phase == .cancelled {
           var ancestors: [String] = []
           var view = touch.view
@@ -213,8 +230,141 @@ extension UIApplication {
     self.qa_sendEvent(event)
   }
 }
+// Reuse the production scene delegate without starting the Watch bridge in
+// this disposable app. Capture only surface properties, never system images.
+@MainActor final class QASceneConfiguration: NSObject, UIApplicationDelegate {
+  func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+    options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+    let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
+    configuration.delegateClass = TormieSystemSceneDelegate.self
+    NotificationCenter.default.removeObserver(self)
+    NotificationCenter.default.addObserver(self, selector: #selector(didBackground(_:)),
+      name: UIScene.didEnterBackgroundNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(didActivate(_:)),
+      name: UIScene.didActivateNotification, object: nil)
+    return configuration
+  }
+  @objc private func didActivate(_ notification: Notification) {
+    guard let scene = notification.object as? UIWindowScene else { return }
+    Task { @MainActor [weak scene] in
+      guard let scene, scene.activationState == .foregroundActive, UIApplication.shared.isProtectedDataAvailable else { return }
+      let uncovered = !scene.windows.contains { $0.accessibilityIdentifier == "private-workspace-preview" && !$0.isHidden }
+      QAMetrics.mark("private-preview-return", ["uncovered": uncovered])
+    }
+  }
+  @objc private func didBackground(_ notification: Notification) {
+    guard let scene = notification.object as? UIWindowScene else { return }
+    let cover = scene.windows.first { $0.accessibilityIdentifier == "private-workspace-preview" && !$0.isHidden }
+    let opaque = cover?.isOpaque == true && cover?.alpha == 1 && cover?.backgroundColor?.cgColor.alpha == 1
+    let coversScene = cover?.frame.contains(scene.coordinateSpace.bounds) == true
+    let separate = cover?.isKeyWindow == false && (cover?.windowLevel.rawValue ?? 0) > UIWindow.Level.alert.rawValue
+    QAMetrics.mark("private-preview", ["opaque": opaque, "full": coversScene, "separate": separate])
+  }
+}
+#if TORMIE_QA_SHARE
+private final class QAShareAttempt: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+  func next() -> Int { lock.withLock { count += 1; return count } }
+}
+
+private struct QAOrderedShare: View {
+  @StateObject private var model = SharedCaptureModel()
+  @State private var result: String?
+  @State private var owner: SystemCaptureAccount?
+  private var urls: [URL] {
+    ["synthetic-image.png", "synthetic-portrait.png", "synthetic-system.HEIC"].map {
+      URL(fileURLWithPath: QAMetrics.root + "/" + $0)
+    }
+  }
+  var body: some View {
+    if let result { Text(result).accessibilityIdentifier("qa-share-result") }
+    else {
+      SharedCaptureView(model: model, cancel: { result = "Cancelled" }, complete: verify)
+        .task {
+          guard owner == nil else { return }
+          do {
+            let account = try SystemCaptureAccount(origin: "https://share.example.invalid", userID: UUID())
+            _ = try SystemCaptureJournal.live().activate(account)
+            owner = account
+            let generic = NSItemProvider()
+            generic.registerDataRepresentation(forTypeIdentifier: "public.text", visibility: .all) { complete in
+              complete(Data("Synthetic text".utf8), nil)
+              return nil
+            }
+            guard SharedCaptureModel.representation(generic) == .text("public.text") else {
+              result = "Text representation was narrowed"; return
+            }
+            for type in ["public.vcard", "public.comma-separated-values-text"] {
+              let mixed = NSItemProvider()
+              mixed.registerFileRepresentation(forTypeIdentifier: type, fileOptions: [], visibility: .all) { complete in
+                complete(nil, false, URLError(.notConnectedToInternet))
+                return nil
+              }
+              mixed.registerDataRepresentation(forTypeIdentifier: "public.plain-text", visibility: .all) { complete in
+                complete(Data("Synthetic fallback".utf8), nil)
+                return nil
+              }
+              guard SharedCaptureModel.representation(mixed) == .original(type) else {
+                result = "A typed original would be lost"; return
+              }
+            }
+            let input = NSExtensionItem()
+            input.attributedContentText = NSAttributedString(string: "Synthetic source description")
+            let second = QAShareAttempt()
+            input.attachments = urls.enumerated().map { index, file in
+              let provider = NSItemProvider()
+              let type = index == 2 ? "public.heic" : "public.png"
+              provider.registerFileRepresentation(forTypeIdentifier: type, fileOptions: [], visibility: .all) { complete in
+                if index == 1, second.next() == 1 {
+                  DispatchQueue.global().asyncAfter(deadline: .now() + 4) {
+                    complete(nil, false, URLError(.notConnectedToInternet))
+                  }
+                } else { complete(file, false, nil) }
+                return nil
+              }
+              if index == 1 {
+                provider.registerDataRepresentation(forTypeIdentifier: "public.plain-text", visibility: .all) { complete in
+                  complete(Data("Synthetic alternate description".utf8), nil)
+                  return nil
+                }
+              }
+              return provider
+            }
+            model.load([input])
+          } catch { result = "Cannot open synthetic journal" }
+        }
+    }
+  }
+  private func verify() {
+    do {
+      guard let owner else { throw SystemCaptureError.signIn }
+      let journal = try SystemCaptureJournal.live()
+      let entries = try journal.pending(account: owner)
+      guard entries.count == 1, let share = entries.first, share.channel == "share", share.voice == nil,
+        share.suppliedText == "Synthetic source description",
+        share.text == "Synthetic caption\n\nSynthetic source description" else { throw SystemCaptureError.damaged }
+      let expected = try urls.map { try Data(contentsOf: $0) }
+      let received = try share.files.map { try journal.bytes($0, receipt: share) }
+      guard expected == received else { throw SystemCaptureError.damaged }
+      result = "One share, three ordered originals, caption preserved"
+    } catch { result = "Incomplete synthetic receipt" }
+  }
+}
+#endif
+
 @main struct QAHost: App {
+  @ViewBuilder private var shareFixture: some View {
+    #if TORMIE_QA_SHARE
+    QAOrderedShare()
+    #else
+    Text("Share fixture unavailable for this revision")
+    #endif
+  }
+  @UIApplicationDelegateAdaptor(QASceneConfiguration.self) private var sceneSetup
   init() {
+    try? Data("__AUDIT_PHASE__".utf8).write(
+      to: URL(fileURLWithPath: QAMetrics.root + "/__AUDIT_PHASE__-host.txt"), options: .atomic)
     let env = ProcessInfo.processInfo.environment
     if env["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] == "1" {
       UserDefaults.standard.set(CaptureShortcuts.encode(CaptureShortcuts.defaults), forKey: CaptureShortcuts.key)
@@ -263,10 +413,12 @@ extension UIApplication {
   var body: some Scene {
     WindowGroup {
       Group {
-        if ProcessInfo.processInfo.environment["TORMIE_QA_SHARED_VOICE"] == "1" { QASharedVoiceScene() }
+        if ProcessInfo.processInfo.environment["TORMIE_QA_SHARE"] == "1" { shareFixture }
+        else if ProcessInfo.processInfo.environment["TORMIE_QA_SHARED_VOICE"] == "1" { QASharedVoiceScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_RECORD_TRANSCRIPTION"] == "1" { QARecordTranscriptionScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_VOICE_FOCUS"] == "1" { QAVoiceFocusScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureRecoveryScene() }
+        else if ProcessInfo.processInfo.environment["TORMIE_QA_UNREADABLE_CAPTURE"] == "1" { QAIsolatedCaptureScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_PREVIEW_LINES"] == "1" {
           ScrollView {
             ForEach(6...7, id: \.self) { count in
@@ -372,6 +524,49 @@ private struct QARecordTranscriptionScene: View {
     if attempts == 1 { textState = .failed; return false }
     record.text = "SYNTHETIC revised recognized words 中文"; record.version += 1
     textState = .idle; return true
+  }
+}
+
+// Only this synthetic container is damaged. Never write into the app's normal
+// account cache or start a network session for this view.
+private struct QAIsolatedCaptureScene: View {
+  @State private var display: WorkspaceStore?
+  @State private var failed = false
+  var body: some View {
+    Group {
+      if let display {
+        NavigationStack { DevicesSyncSettings(store: display, isRoot: true) { _ in } }.tint(liveGreen)
+      } else if failed { Text("Synthetic fixture unavailable") }
+      else { ProgressView() }
+    }.task {
+      guard display == nil else { return }
+      do {
+        let directory = URL(fileURLWithPath: QAMetrics.root).appendingPathComponent(UUID().uuidString)
+        let cache = WorkspaceCache(root: directory.appendingPathComponent("cache"))
+        let files = ChatMediaStore(root: directory.appendingPathComponent("files"))
+        let user = ServiceUser(id: UUID(), email: "synthetic-unreadable@example.invalid")
+        let owner = try WorkspaceIdentity(baseURL: URL(string: "http://127.0.0.1:1")!, userID: user.id)
+        let source = directory.appendingPathComponent("SYNTHETIC-walk.m4a")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try QAMetrics.writeOfflineVoiceFixture(to: source)
+        let audio = try await files.stage(source, owner: owner, mime: "audio/mp4")
+        let broken = QueuedCapture(text: "Synthetic note by the river", createdAt: audio.createdAt,
+          kind: "audio", localMedia: audio, textRevisions: [.init(id: UUID(), text: "Synthetic evening walk by the river")])
+        let waiting = QueuedCapture(text: "Synthetic note in the park", createdAt: audio.createdAt)
+        try cache.save(CachedWorkspace(identity: owner, pending: CaptureOutbox(items: [broken, waiting])))
+        let url = cache.root.appendingPathComponent(owner.storageKey + ".json")
+        var wire = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+        var rows = (wire["pending"] as! [String: Any])["items"] as! [[String: Any]]
+        rows[0]["syncBlocked"] = "invalid"
+        wire["pending"] = ["items": rows]
+        try JSONSerialization.data(withJSONObject: wire).write(to: url, options: .atomic)
+        let store = WorkspaceStore(cache: WorkspaceDisk(cache: cache), chatFiles: files)
+        store.serverAddress = owner.origin
+        store.session = ServiceSession(user: user, accessToken: "synthetic-only")
+        store.state = try cache.load(identity: owner)
+        display = store
+      } catch { failed = true }
+    }
   }
 }
 

@@ -26,6 +26,14 @@ export class Fault extends Error {
   constructor(status, code, message, retryable = false) { super(message); Object.assign(this, { status, code, retryable }); }
 }
 export const fail = (status, code, message, retryable = false) => { throw new Fault(status, code, message, retryable); };
+export function expectedRecordUpdate(input) {
+  if (!Object.hasOwn(input, 'expected_updated_at')) return undefined;
+  const stamp = input.expected_updated_at;
+  if (typeof stamp !== 'string' || stamp.length > 64 || !Number.isFinite(Date.parse(stamp))) {
+    fail(400, 'invalid_updated_at', 'Choose a saved record timestamp.');
+  }
+  return stamp;
+}
 const json = value => JSON.stringify(value);
 const orderedJSON = value => Array.isArray(value) ? value.map(orderedJSON)
   : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, orderedJSON(value[key])])) : value;
@@ -179,11 +187,21 @@ export class Store {
       return result;
     });
   }
+  requireObservedSource(user, id, stamp, requireUnrestored, errorCode) {
+    // Called only for a new delivery, inside its receipt transaction.
+    if (stamp ? this.db.prepare('SELECT updated_at FROM records WHERE user_id=? AND id=? AND deleted_at IS NULL').get(user, id)?.updated_at !== stamp
+      : requireUnrestored && this.db.prepare('SELECT 1 FROM record_trash WHERE user_id=? AND record_id=? AND restored_at IS NOT NULL').get(user, id)) {
+      fail(409, errorCode, 'This original changed. Review it before continuing.');
+    }
+  }
   captureFeedbackReceipt(user, recordID, agentID, version, key, payload, create) {
     const deliveryRoute = 'feedback:' + recordID;
     const eventRoute = 'feedback:note.created:' + recordID + ':' + agentID;
     const eventKey = 'note.created';
     const eventPayload = { ...payload, agent_id: agentID, expected_version: version };
+    // A device's freshness check belongs to its delivery, not to the
+    // account-wide note.created event shared with existing clients.
+    delete eventPayload.expected_updated_at;
     return this.transaction(() => {
       let delivered;
       try {
@@ -355,6 +373,7 @@ export class Store {
   prepareRecord(input) {
     const value = this.validateRecord(input);
     delete value.meta.text_restoration;
+    delete value.meta.transcript_restoration;
     delete value.meta.note_edit;
     if (Object.hasOwn(value.meta.transcript || {}, 'cues') || Object.hasOwn(value.meta.transcript || {}, 'review')) {
       const { cues, review, ...transcript } = value.meta.transcript;
@@ -377,12 +396,33 @@ export class Store {
     return assets.map(value => {
       const id = typeof value === 'string' ? value : value?.id;
       if (!uuid(id)) fail(400, 'invalid_assets', 'Each original asset needs its UUID.');
-      const { path, ...asset } = this.asset(user, id);
+      const asserted = typeof value === 'object' && (Object.hasOwn(value, 'sha256') || Object.hasOwn(value, 'size_bytes'));
+      let stored;
+      try { stored = this.asset(user, id); }
+      catch (error) {
+        if (asserted && error instanceof Fault && error.status === 404)
+          fail(404, 'asset_not_found', 'An original from this saved capture is unavailable.');
+        throw error;
+      }
+      const { path, ...asset } = stored;
+      // An upload receipt is an assertion about the original. Resolve the
+      // owned asset before comparing so foreign IDs reveal no file metadata.
+      if (asserted && ((Object.hasOwn(value, 'sha256') && value.sha256 !== asset.sha256) ||
+          (Object.hasOwn(value, 'size_bytes') && value.size_bytes !== asset.size_bytes)))
+        fail(409, 'asset_mismatch', 'The saved receipt does not match the original upload.');
       return asset;
     });
   }
-  insertRecord(user, input) {
+  insertRecord(user, input, { saveOnly = false } = {}) {
     const value = this.prepareRecord(input); const id = input.id ? validateID(input.id) : randomUUID();
+    // Set this on the validated copy. A previously frozen request must retain
+    // exactly the same input for its idempotency receipt after an upgrade.
+    // System extension journals (including older clients) freeze the
+    // importing channel in the body before the app receives the handoff.
+    const channel = value.meta.system_capture?.channel;
+    if (saveOnly || channel === 'share' || (channel === 'quick-editor' && value.assets.length > 0)) {
+      value.meta.capture_mode = 'save_only';
+    }
     if (this.db.prepare('SELECT id FROM records WHERE id=?').get(id)) fail(409, 'record_exists', 'This record ID already exists. Reuse the original idempotency key.');
     value.assets = this.resolveRecordAssets(user, value.assets);
     const date = now();
@@ -399,17 +439,21 @@ export class Store {
     if (version > 1) this.recordRevised(user, record);
     this.event(user, 'record', id, record); return record;
   }
-  createRecord(user, input, key, { organizePanel = false, interactive = false } = {}) {
-    return this.receipt(user, 'records:create', key, input, () => {
-      const record = this.insertRecord(user, input);
-      if(interactive && record.meta?.source==='macos')this.cardContexts?.bindWriting(user,record);
-      if(interactive && !this.proactive?.paused(user)){
-        this.taskInbox?.capture(user,record,input.task_capture);
-        this.proactive?.capture(user,record,input.task_capture);
-      }
-      if (organizePanel && !this.proactive?.paused(user)) this.panels?.enqueue(user, record);
-      return record;
-    });
+  insertCapture(user, input, { saveOnly = false, interactive = false, organizePanel = false, bindWriting = false } = {}) {
+    const record = this.insertRecord(user, input, { saveOnly });
+    if (record.meta.capture_mode === 'save_only') return { record, automatic:false };
+    if (bindWriting && interactive && record.meta.source === 'macos') this.cardContexts?.bindWriting(user, record);
+    if (this.proactive?.paused(user)) return { record, automatic:false };
+    if (interactive) {
+      this.taskInbox?.capture(user, record, input.task_capture);
+      this.proactive?.capture(user, record, input.task_capture);
+    }
+    if (organizePanel) this.panels?.enqueue(user, record);
+    return { record, automatic:true };
+  }
+  createRecord(user, input, key, options = {}) {
+    return this.receipt(user, 'records:create', key, input, () =>
+      this.insertCapture(user, input, { ...options, bindWriting:true }).record);
   }
   importRecords(user, records, batch) {
     if (!Array.isArray(records) || records.length > 100 || !records.length) fail(400, 'invalid_batch', 'Import 1 to 100 records per batch.');
@@ -673,24 +717,67 @@ export class Store {
     else this.proactive?.cancelVoice(user,record.id);
     this.proactive?.revised(user,record);
   }
-  updateRecord(user, id, input, key) {
-    return this.receipt(user, 'records:edit:' + id, key, input, () => this.updateRecordInTransaction(user,id,input));
+  updateRecord(user, id, input, key, { requireUnrestored = false } = {}) {
+    return this.receipt(user, 'records:edit:' + id, key, input, () =>
+      this.updateRecordInTransaction(user, id, input, null, requireUnrestored));
   }
-  updateRecordInTransaction(user, id, input, reviewedVoice = null) {
+  updateRecordInTransaction(user, id, input, reviewedVoice = null, requireUnrestored = false) {
     if (!this.db.isTransaction) throw new Error('Record updates require an active transaction.');
     const record = this.getCurrentRecord(user, id);
     if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
+    // Restore changes updated_at without incrementing the version. A previous
+    // receipt above still wins, including for an unstamped legacy request.
+    const addingCaption = Object.hasOwn(input, 'audio_caption');
+    const isRestoration = Object.hasOwn(input, 'restore_text_from_version');
+    this.requireObservedSource(user, id, expectedRecordUpdate(input), requireUnrestored || addingCaption || isRestoration, 'version_conflict');
     const replacesMetadataTags = Object.hasOwn(input, 'metadata_tags');
     if (replacesMetadataTags && (!Object.hasOwn(input, 'text') || Object.hasOwn(input, 'tags') || !Array.isArray(input.metadata_tags))) {
       fail(400, 'invalid_metadata_tags', 'Supply replacement metadata tags with edited text.');
     }
-    const isRestoration = Object.hasOwn(input, 'restore_text_from_version');
     const appliesNoteEdit = Object.hasOwn(input, 'apply_note_edit_message_id');
     const bodyDerived = !isRestoration && !appliesNoteEdit && hasDerivedBody(record);
-    let textRestoration, noteEdit;
-    if (isRestoration) {
+    if (addingCaption) {
+      const { asset_id: source, text } = input.audio_caption ?? {};
+      const allowed = ['audio_caption','expected_version','expected_updated_at','remove_image_asset_ids','append_asset_ids'];
+      if (!uuid(source) || typeof text !== 'string' || Object.keys(input).some(field => !allowed.includes(field))) {
+        fail(400, 'invalid_edit', 'Save a caption separately from a transcript correction.');
+      }
+      const speech = record.meta.transcript;
+      const recordings = record.assets.filter(asset => /^(audio|video)\//.test(asset.mime_type));
+      if (!bodyDerived || record.kind !== 'audio' || !speech?.derived || speech.original_asset_id !== source ||
+          speech.original_asset_ids != null || recordings.length !== 1 || recordings[0].id !== source ||
+          !recordings[0].mime_type.startsWith('audio/') || (speech.text != null && speech.text !== record.text)) {
+        fail(409, 'version_conflict', 'Check the current recording and transcript before adding a caption.');
+      }
+      input = { ...input, text };
+    }
+    let textRestoration, restoredSpeech, noteEdit;
+    if (Object.hasOwn(input, 'restore_transcript_from_version')) {
+      const version = input.restore_transcript_from_version;
+      const assetID = input.original_asset_id;
+      if (!Number.isSafeInteger(version) || version < 1 || version >= record.version || !uuid(assetID) ||
+          !expectedRecordUpdate(input) || Object.keys(input).length !== 4) {
+        fail(400, 'invalid_restoration', 'Choose an earlier transcript and confirm the current recording.');
+      }
+      const source = this.#savedRecordVersion(user, id, version);
+      for (const snapshot of [source,record]) {
+        const media = snapshot.assets.filter(asset => /^(audio|video)\//.test(asset.mime_type));
+        const speech = snapshot.meta?.transcript;
+        if (!speech?.derived || speech.original_asset_id !== assetID || speech.original_asset_ids != null ||
+            media.length !== 1 || media[0].id !== assetID || !media[0].mime_type.startsWith('audio/')) {
+          fail(409, 'voice_source_changed', 'Both versions must refer to the same single recording.');
+        }
+      }
+      const {text} = recordTextLayer(source, 'derived_transcript');
+      if (text === recordTextLayer(record, 'derived_transcript').text) {
+        fail(400, 'unchanged_restoration', 'The current transcript already has these words.');
+      }
+      restoredSpeech = {version, assetID, transcript:{...source.meta.transcript,text}};
+      input = {transcript_text:text};
+    } else if (isRestoration) {
       const version = input.restore_text_from_version;
-      if (!Number.isSafeInteger(version) || version < 1 || version >= record.version || Object.keys(input).length !== 2) {
+      if (!Number.isSafeInteger(version) || version < 1 || version >= record.version ||
+          Object.keys(input).length !== (expectedRecordUpdate(input) ? 3 : 2)) {
         fail(400, 'invalid_restoration', 'Choose one earlier version to restore its written text.');
       }
       const source = this.#savedRecordVersion(user, id, version);
@@ -778,7 +865,12 @@ export class Store {
       && !assets.some(asset => (typeof asset === 'string' ? asset : asset.id) === meta.viewing_copy.source_asset_id)) {
       delete meta.viewing_copy;
     }
-    if (Object.hasOwn(input, 'transcript_text')) {
+    if (addingCaption) {
+      // The old body was speech. Move those exact words into its existing
+      // provenance, including timing and any corrections, before replacing it.
+      meta.text_layer = 'original_text';
+      meta.transcript = { ...record.meta.transcript, text:record.text };
+    } else if (Object.hasOwn(input, 'transcript_text')) {
       if (Object.hasOwn(input, 'text')) fail(400, 'invalid_edit', 'Edit either the original words or the transcript at a time.');
       if (typeof input.transcript_text !== 'string' || Buffer.byteLength(input.transcript_text) > 1024 * 1024) fail(413, 'transcript_too_large', 'Transcript text must be at most 1 MiB.');
       if (!record.meta.transcript?.derived || (!bodyDerived && typeof record.meta.transcript.text !== 'string')) fail(409, 'transcript_missing', 'Create a transcript before correcting it.');
@@ -832,6 +924,13 @@ export class Store {
         meta.text_layer = 'original_text';
       }
     }
+    if (restoredSpeech) {
+      meta.transcript = restoredSpeech.transcript;
+      meta.transcript_restoration = {from_version:restoredSpeech.version, to_version:version, original_asset_id:restoredSpeech.assetID};
+    } else if (reviewedVoice || Object.hasOwn(input, 'transcript_text') || Object.hasOwn(input, 'append_transcripts') ||
+        (bodyDerived && value.text !== record.text && !addingCaption)) {
+      delete meta.transcript_restoration;
+    }
     if (reviewedVoice) {
       meta.transcript = reviewedVoice.transcript;
       if (reviewedVoice.transcripts) meta.transcripts = reviewedVoice.transcripts;
@@ -863,24 +962,44 @@ export class Store {
   }
   deleteRecord(user, id, input = {}, key) {
     const payload = Object.hasOwn(input, 'expected_version') ? { expected_version: input.expected_version } : {};
+    const expectedUpdate = expectedRecordUpdate(input);
+    if (expectedUpdate) payload.expected_updated_at = expectedUpdate;
+    if (Object.hasOwn(input, 'cancel_voice_job_id')) {
+      if (payload.expected_version == null || typeof input.cancel_voice_job_id !== 'string' ||
+          !/^[a-f0-9-]{36}$/i.test(input.cancel_voice_job_id)) {
+        fail(400, 'invalid_voice_job', 'Choose the exact transcription and note version.');
+      }
+      payload.cancel_voice_job_id = input.cancel_voice_job_id;
+    }
+    let retired = false;
     if (Object.hasOwn(payload, 'expected_version') && (!Number.isSafeInteger(payload.expected_version) || payload.expected_version < 1)) fail(400, 'invalid_version', 'Choose a saved record version.');
     const result=this.receipt(user, 'records:delete:' + id, key, payload, () => {
       const record = this.getCurrentRecord(user, id);
       if (Object.hasOwn(payload, 'expected_version') && payload.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before deleting.');
+      if (expectedUpdate && record.updated_at !== expectedUpdate) fail(409, 'stale_deletion', 'This original was restored. Review it before deleting.');
       if (this.activeRecordTranscriptions?.has(user + ':' + id)) fail(409, 'record_busy', 'Finish transcription of this original before deleting it.');
-      if(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='record_voice_jobs'").get()&&this.db.prepare("SELECT 1 FROM record_voice_jobs WHERE user_id=? AND record_id=? AND status IN ('queued','processing')").get(user,id))fail(409,'record_busy','Finish transcription of this original before deleting it.');
-      const pending = this.db.prepare("SELECT input FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval')").all(user);
+      if (this.voiceJobs?.retireForTrash) {
+        retired = this.voiceJobs.retireForTrash(user, id, payload.expected_version, payload.cancel_voice_job_id);
+      } else if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='record_voice_jobs'").get() &&
+          this.db.prepare("SELECT 1 FROM record_voice_jobs WHERE user_id=? AND record_id=? AND status IN ('queued','processing')").get(user,id)) {
+        fail(409, 'record_busy', 'Finish transcription of this original before deleting it.');
+      }
+      const pending = this.db.prepare("SELECT input FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent')").all(user);
       for (const row of pending) {
         const value = parsed(row.input);
-        const references = [...(value.sources || []), ...(value.context_sources || []), ...(value.memory_sources || []), ...(value.space_references || [])];
+        const references = [...(value.sources || []), ...(value.context_sources || []), ...(value.memory_sources || []),
+          ...(value.space_references || []), ...(value.conversation_record_sources || []), ...(value.card_record_sources || [])];
         if (value.record_id === id || references.some(source => source.record_id === id)) fail(409, 'record_busy', 'Finish active work on this original before deleting it.');
       }
       const deleted_at = this.recordTrash.deletionTime(id);
+      this.voiceJobs?.detachTerminalJobs?.(user, id);
       const retention=this.recordTrash.admit(user,id,deleted_at);
       this.db.prepare('UPDATE records SET deleted_at=? WHERE id=? AND user_id=? AND deleted_at IS NULL').run(deleted_at, id, user);
       const sync_seq=this.event(user, 'record', id, { id, deleted_at, version: record.version }, 'delete');
       return { deleted: true, record_id: id, version: record.version,...retention,sync_seq };
     });
+    // Do not interrupt recognition on a failed or rolled-back deletion.
+    if (retired) this.voiceJobs.abortRetired(payload.cancel_voice_job_id);
     const current=this.db.prepare('SELECT deleted_at FROM records WHERE id=? AND user_id=?').get(id,user);
     if(result.deleted_at&&current?.deleted_at!==result.deleted_at)fail(409,'stale_deletion','This deletion was already restored or replaced. Refresh your notes.');
     if(result.expires_at&&Date.parse(result.expires_at)<=this.recordTrash.clock().getTime())fail(410,'trash_expired','The seven-day recovery period has ended.');
@@ -906,15 +1025,17 @@ export class Store {
       fail(409, 'edited_transcript', 'Keep your correction. Request a separate transcription for review.');
     if (record.kind !== 'audio' || !record.assets?.length) fail(422, 'voice_required', 'Choose an original audio recording.');
     // The direct endpoint replaces the body. Legacy inference alone cannot authorize that write.
-    if (record.text && record.meta.text_layer !== 'derived_transcript') fail(409, 'original_caption', 'Keep the original written caption. Transcription cannot replace it.');
+    if (record.meta.transcript_placement === 'attachment' ||
+        (record.text && record.meta.text_layer !== 'derived_transcript')) fail(409, 'original_caption', 'Keep the original written caption. Transcription cannot replace it.');
     return record;
   }
-  saveRecordTranscript(user, id, expectedVersion, transcript, assetID, key) {
-    return this.receipt(user, 'records:transcript:' + id, key, { expected_version: expectedVersion }, () => {
+  saveRecordTranscript(user, id, expectedVersion, transcript, assetID, key, expectedUpdate) {
+    return this.receipt(user, 'records:transcript:' + id, key, { expected_version: expectedVersion, ...(expectedUpdate ? { expected_updated_at: expectedUpdate } : {}) }, () => {
       const record = this.voiceRecord(user, id, expectedVersion);
       if (!record.assets.some(asset => asset.id === assetID)) fail(422, 'invalid_asset', 'The transcript must belong to this recording.');
       if (transcript?.derived !== true || typeof transcript.text !== 'string' || !transcript.text.trim() || !['doubao', 'whisper'].includes(transcript.provider)) fail(422, 'voice_no_speech', 'No speech was found. The original recording is saved.');
       const meta = { ...record.meta, text_layer: 'derived_transcript', transcription_failed: false, transcript: { provider: transcript.provider, derived: true, original_asset_id: assetID }, text_sha256: sha(transcript.text), parent_version: record.version };
+      delete meta.transcript_restoration;
       const result = { ...record, text: transcript.text, meta, version: record.version + 1, updated_at: now() };
       this.db.prepare('UPDATE records SET text=?,meta=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(result.text, json(meta), result.version, result.updated_at, id, user);
       this.indexTags(result);
@@ -1090,10 +1211,20 @@ export class Store {
   sync(user, cursor = '0', limit = 100) {
     if (!/^\d+$/.test(String(cursor)) || !Number.isSafeInteger(Number(cursor))) fail(400, 'invalid_cursor', 'Invalid sync cursor.');
     limit = Math.min(100, Math.max(1, Number(limit) || 100));
-    const rows = this.db.prepare("SELECT c.*,r.deleted_at current_record_deleted_at FROM changes c LEFT JOIN records r ON c.entity='record' AND r.id=c.id AND r.user_id=c.user_id WHERE c.user_id=? AND c.seq>? ORDER BY c.seq LIMIT ?").all(user, Number(cursor), limit + 1); const page = rows.slice(0, limit);
+    const rows = this.db.prepare(`SELECT c.*, r.deleted_at current_record_deleted_at, t.restored_at current_restore
+      FROM changes c
+      LEFT JOIN records r ON c.entity='record' AND r.id=c.id AND r.user_id=c.user_id
+      LEFT JOIN record_trash t ON c.operation='delete' AND r.deleted_at IS NULL
+        AND t.record_id=r.id AND t.user_id=r.user_id AND t.purged_at IS NULL
+      WHERE c.user_id=? AND c.seq>? ORDER BY c.seq LIMIT ?`).all(user, Number(cursor), limit + 1);
+    const page = rows.slice(0, limit);
     return { changes: page.map(row => {
       const deleted=row.current_record_deleted_at;
-      return {seq:row.seq,entity:row.entity,id:row.id,operation:deleted?'delete':row.operation,data:deleted?{id:row.id,deleted_at:deleted}:parsed(row.data)};
+      const data=deleted?{id:row.id,deleted_at:deleted}:parsed(row.data);
+      // A separate records read can already have observed an Undo beyond
+      // this page. Keep the historical event and cursor, never its old body.
+      if (row.current_restore && !deleted) data.restored_at=row.current_restore;
+      return {seq:row.seq,entity:row.entity,id:row.id,operation:deleted?'delete':row.operation,data};
     }), cursor: String(page.at(-1)?.seq || cursor), has_more: rows.length > limit, server_time: now() };
   }
   run(row) { return row ? { ...row, input: undefined, metrics: parsed(row.metrics), error: row.error ? parsed(row.error) : null } : null; }

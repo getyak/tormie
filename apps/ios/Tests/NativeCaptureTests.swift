@@ -1,7 +1,7 @@
 import Foundation
 
 @main struct NativeCaptureTests {
-  static func main() {
+  @MainActor static func main() {
     var checks = 0
     func check(_ value: Bool, _ label: String) {
       checks += 1
@@ -15,6 +15,26 @@ import Foundation
     check(CaptureShortcuts.encode([.video, .voice, .add]) == "video,voice,add", "Custom shortcuts persist without account content")
     check(CaptureShortcuts.replacing(0, with: .voice, in: CaptureShortcuts.defaults) == [.voice, .write, .add], "Choosing an occupied action swaps shortcuts without duplicates")
     check(CaptureShortcuts.replacing(2, with: .video, in: CaptureShortcuts.defaults) == [.write, .voice, .video], "An unused action replaces one shortcut")
+    let focus = VoicePlaybackFocus()
+    let firstTrack = UUID(), secondTrack = UUID()
+    var stopped: [UUID] = []
+    func choose(_ id: UUID) {
+      focus.claim(id) { stopped.append(id); focus.release(id) }
+    }
+    for reverse in [false, true] {
+      stopped.removeAll()
+      choose(firstTrack)
+      choose(secondTrack)
+      let callbacks = reverse ? [secondTrack, firstTrack] : [firstTrack, secondTrack]
+      check(callbacks.filter { focus.owns($0) } == [secondTrack] && stopped == [firstTrack],
+        "P-03 only the last selected recording can start after either order of seek completions")
+      focus.release(secondTrack)
+    }
+    for _ in 0..<5 { choose(firstTrack); choose(secondTrack) }
+    focus.release(firstTrack)
+    check(focus.owns(secondTrack), "P-03 stale pause cannot release the latest recording")
+    focus.release(secondTrack)
+    check(!focus.owns(firstTrack) && !focus.owns(secondTrack), "P-03 explicit stop leaves neither recording audible")
     var importSession = CaptureImportSession()
     let first = importSession.begin()
     check(importSession.accepts(first), "The active media selection may finish")

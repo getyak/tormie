@@ -31,6 +31,69 @@ test('actual service deletes atomically with version/receipt ownership guards an
  assert.equal(app.store.db.prepare('SELECT sources FROM messages WHERE id=?').get(cited.id).sources,JSON.stringify(cited.sources));assert.equal(app.store.sync(user.id,'0').changes.at(-1).operation,'delete');
 });
 
+test('T-10 interactive deletion of the observed shared job reaches both clients and preserves the original', { timeout: 15000 }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-delete-job-'));
+  let enter, release;
+  const entered = new Promise(resolve => { enter = resolve; });
+  const late = new Promise(resolve => { release = resolve; });
+  const app = createApplication({
+    config: configuration({ TORMIE_DATA_DIR: directory, TORMIE_TRANSCRIPTION_PROVIDER: 'doubao',
+      DOUBAO_ASR_APP_ID: 'synthetic', DOUBAO_ASR_ACCESS_TOKEN: 'synthetic' }),
+    fetchImpl: async () => {
+      enter(); await late;
+      return Response.json({ result: { text: 'Synthetic provider reply after deletion.' } },
+        { headers: { 'X-Api-Status-Code': '20000000' } });
+    },
+  });
+  const server = createServer(app.handle);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    release(); server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve)); await app.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const user = app.store.createUser('synthetic-shared-delete@example.test', 'synthetic-pass');
+  const phone = app.store.issueSession(user.id), peer = app.store.issueSession(user.id);
+  const api = app.store.issueSession(user.id, { kind: 'api', scopes: ['records:read', 'records:write', 'agent:run'] });
+  grantSyntheticProcessing(app, user);
+  const root = 'http://127.0.0.1:' + server.address().port + '/api/v1';
+  const send = (actor, path, method = 'GET', body, key = 'read') => fetch(root + path, {
+    method, headers: { Authorization: 'Bearer ' + actor.token, 'X-Tormie-User-ID': user.id,
+      'Content-Type': Buffer.isBuffer(body) ? 'audio/wav' : 'application/json', 'Idempotency-Key': key },
+    body: Buffer.isBuffer(body) ? body : JSON.stringify(body),
+  });
+  const bytes = Buffer.alloc(64); bytes.write('RIFF'); bytes.write('WAVE', 8);
+  const asset = (await (await send(phone, '/assets', 'POST', bytes, 'audio')).json()).asset;
+  const record = app.store.createRecord(user.id, { kind: 'audio', text: 'Synthetic caption', assets: [asset] }, 'note');
+  const path = '/records/' + record.id;
+  const started = await send(peer, path + '/transcription', 'POST', { expected_version: 1, asset_id: asset.id }, 'asr');
+  assert.equal(started.status, 202);
+  const { job } = await started.json();
+  app.voiceJobs.start();
+  await entered;
+  const visible = await (await send(phone, path)).json();
+  assert.equal(visible.record.voice_processing.id, job.id);
+  const removal = { expected_version: 1, cancel_voice_job_id: job.id };
+  assert.equal((await send(api, path, 'DELETE', removal, 'api')).status, 403);
+  assert.equal((await send(phone, path, 'DELETE', { expected_version: 1 }, 'plain')).status, 409);
+  const deleted = await send(phone, path, 'DELETE', removal, 'exact');
+  assert.equal(deleted.status, 200);
+  const receipt = await deleted.json();
+  assert.equal((await send(peer, path)).status, 404);
+  assert.equal((await send(peer, path + '/transcription')).status, 404);
+  const restored = await send(peer, path + '/restore', 'POST', { expected_deleted_at: receipt.deleted_at }, 'undo');
+  assert.equal(restored.status, 200);
+  release();
+  for (let i = 0; i < 150 && app.voiceJobs.running; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(app.voiceJobs.running, false);
+  const readback = await (await send(phone, path)).json();
+  assert.equal(readback.record.version, 1);
+  assert.equal(readback.record.text, 'Synthetic caption');
+  assert.equal(readback.record.assets[0].sha256, asset.sha256);
+  assert.equal(readback.record.voice_processing, undefined);
+  assert.equal(readback.versions.length, 1);
+});
+
 test('deletion waits for record-scoped transcription and completed deletion blocks later provider dispatch',{timeout:15000},async t=>{
  const directory=mkdtempSync(join(tmpdir(),'tormie-delete-asr-'));
  let enter,finish,calls=0,failProvider=false;

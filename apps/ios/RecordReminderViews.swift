@@ -156,14 +156,28 @@ struct ReminderOriginalView<AssetContent: View>: View {
   @State private var text: String?
   @State private var assets: [ServiceAsset] = []
   @State private var visibleVersion: Int?
+  @State private var displayedEpoch: UUID?
+  @State private var requestID = UUID()
+  @State private var local = false
   @State private var loading = true
   @State private var error: String?
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
-          if loading { ProgressView(language.text(.iosReminderOpeningOriginal)) }
-          if let text, store.identity?.storageKey == reminder.account.key {
+          if loading && text == nil { ProgressView(language.text(.iosReminderOpeningOriginal)) }
+          if store.searchDeletedRecordIDs.contains(reminder.recordID) {
+            Label(language.text(.iosPlacesNoteGone), systemImage: "doc")
+              .font(.subheadline).foregroundStyle(.secondary)
+          } else if let text, let displayedEpoch, displayedEpoch == store.connectionOwnerEpoch,
+            store.identity?.storageKey == reminder.account.key, !store.recordTrashBusy.contains(reminder.recordID) {
+            if local {
+              HStack {
+                Label(language.text(.iosReminderLocalVersion), systemImage: "iphone")
+                  .font(.footnote).foregroundStyle(.secondary)
+                if !loading { Button(language.text(.authRetry)) { Task { await load(force: true) } }.frame(minHeight: 44) }
+              }
+            }
             Text(language.text(.iosReminderVersion).replacingOccurrences(of: "{version}", with: String(visibleVersion ?? reminder.version))).font(.caption).foregroundStyle(.secondary)
             Text(text).font(.body).lineSpacing(5).textSelection(.enabled)
             ForEach(assets) { assetContent($0) }
@@ -174,29 +188,60 @@ struct ReminderOriginalView<AssetContent: View>: View {
               do { try RecordReminders.shared.complete(reminder); dismiss() } catch { self.error = error.localizedDescription }
             }.frame(minHeight: 44)
           }
-          if let error { Text(language.reminderMessageText(error)).foregroundStyle(.secondary); Button(language.text(.authRetry)) { Task { await load() } } }
+          if let error, !store.searchDeletedRecordIDs.contains(reminder.recordID) {
+            Text(language.reminderMessageText(error)).foregroundStyle(.secondary)
+            Button(language.text(.authRetry)) { Task { await load(force: true) } }
+          }
         }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
       }.navigationTitle(language.text(.iosReminderTitleRecord)).navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button(language.text(.iosDone)) { dismiss() } } }
-        .task(id: store.identity?.storageKey) { await load() }
+        .task(id: store.connectionOwnerEpoch) { await load() }
+        .onChange(of: store.networkPathOffline) { wasOffline, offline in
+          if wasOffline && !offline && (local || error != nil) { Task { await load() } }
+        }
     }
   }
-  private func load() async {
+  private func load(force: Bool = false) async {
+    let request = UUID()
+    requestID = request
     text = nil; assets = []; original = nil; error = nil; loading = true
-    defer { loading = false }
-    guard let owner = store.identity, owner.storageKey == reminder.account.key, let client = store.client else {
+    visibleVersion = nil; displayedEpoch = nil; local = false
+    defer { if requestID == request { loading = false } }
+    let unavailable = "This original is unavailable right now. Check your connection or return to Records."
+    guard let owner = store.identity, owner.storageKey == reminder.account.key, let epoch = store.connectionOwnerEpoch,
+      RecordReminders.shared.canOpen(reminder) else {
       error = "This reminder belongs to another signed-in account."; return
     }
+    func cached() -> ServiceRecord? {
+      store.cachedReminderOriginal(reminder.recordID, version: reminder.version,
+        accountKey: reminder.account.key, epoch: epoch)
+    }
+    func display(_ record: ServiceRecord?) {
+      text = record?.text; assets = record?.assets ?? []; visibleVersion = record?.version
+      displayedEpoch = epoch; local = record != nil
+    }
+    display(cached())
+    if store.networkPathOffline && !force {
+      if !local { error = unavailable }
+      return
+    }
     do {
-      let response = try await client.record(reminder.recordID)
-      guard !Task.isCancelled, store.identity == owner, response.record.id == reminder.recordID else { return }
-      original = response.record
+      let response = try await store.readRecordForDisplay(reminder.recordID, epoch: epoch)
+      guard requestID == request, !Task.isCancelled, store.connectionOwnerEpoch == epoch else { return }
+      display(nil)
+      guard RecordReminders.shared.canOpen(reminder) else { error = unavailable; return }
       if response.record.version == reminder.version { text = response.record.text; assets = response.record.assets ?? [] }
       else if let exact = response.versions?.first(where: { $0.version == reminder.version }) { text = exact.text; assets = exact.assets ?? [] }
       else { error = "This saved version is unavailable. Your other originals remain in Records."; return }
+      original = response.record
       visibleVersion = reminder.version
     } catch {
-      if !Task.isCancelled, store.identity == owner { self.error = "This original is unavailable right now. Check your connection or return to Records." }
+      guard requestID == request, !Task.isCancelled, store.connectionOwnerEpoch == epoch else { return }
+      if let failure = error as? URLError, [.notConnectedToInternet, .networkConnectionLost, .timedOut,
+          .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .dataNotAllowed].contains(failure.code),
+        RecordReminders.shared.canOpen(reminder) { display(cached()) }
+      else { display(nil) }
+      if !local { self.error = unavailable }
     }
   }
 }

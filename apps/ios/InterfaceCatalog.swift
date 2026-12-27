@@ -366,6 +366,8 @@ enum InterfaceMessage: CaseIterable {
   case watchRetry
   case watchPhone
   case watchRecents
+  case watchAccountHint
+  case watchOriginalIssue
   case watchFinish
   case watchHint
   case watchAgain
@@ -648,6 +650,15 @@ enum InterfaceMessage: CaseIterable {
   case iosInsight
   case iosDiscussNote
   case iosReference
+  case iosReferenceLocalReview
+  case iosReferenceLocalReplace
+  case iosReferenceLocalUnavailable
+  case iosReferenceLocal
+  case iosReferenceLocalDraft
+  case iosReferenceLocalWaiting
+  case iosReferenceRecordingNeedsWords
+  case iosReferenceLocalChanged
+  case iosReferenceLocalMissing
   case iosReferenceDraft
   case iosReferenceSent
   case iosReferenceUpdate
@@ -691,15 +702,27 @@ enum InterfaceMessage: CaseIterable {
   case iosRecSave
   case iosRecAdd
   case iosRecPreview
+  case iosRecPartial
+  case iosRecKeepText
+  case iosRecKeepTextHint
+  case iosRecordingDraftSaved
   case iosRecText
   case iosRecEdit
   case iosRecNote
   case iosRecChat
+  case iosRecWriting
+  case iosAttachWritingAudio
+  case iosWritingAudioAttached
+  case iosWritingRecord
+  case iosRemoveWritingRecording
+  case iosWritingReturnAudio
+  case iosWritingAudioPending
   case iosRecShare
   case iosRecDraft
   case iosRecWrite
   case iosRecHide
   case iosRecFailed
+  case iosRecNoSpace
   case iosRecAfterSave
   case iosRecDeferred
   case iosRecPaused
@@ -722,6 +745,29 @@ enum InterfaceMessage: CaseIterable {
   case iosUnsent
   case iosAgent
   case iosSync
+  case iosRecoveryTitle
+  case iosRecoveryItem
+  case iosRecoveryGuide
+  case iosRecoveryHeld
+  case iosRecoveryLatest
+  case iosRecoveryCleared
+  case iosRecoveryUnreadable
+  case iosRecoveryEmpty
+  case iosRecoveryFileMissing
+  case iosSyncReview
+  case iosSyncSending
+  case iosSyncTranscripts
+  case iosSyncCompare
+  case iosSyncReadAudio
+  case iosSyncRecording
+  case iosAudioOnDevice
+  case iosAudioNeedsConnection
+  case iosAudioRecordingActive
+  case iosSyncFinished
+  case iosSyncShowNote
+  case iosSyncHeldRecordings
+  case iosSyncHeldGuide
+  case iosSyncTaskCount
   case iosLibraryAll
   case iosLibraryFilms
   case iosLibraryPeople
@@ -1258,6 +1304,7 @@ enum InterfaceMessage: CaseIterable {
   case iosCardRetrySpeech
   case iosCardCollapse
   case iosCardTimeUnavailable
+  case iosCardCaptureTime
   case iosAttachOriginalFile
   case iosAttachOriginalAudio
   case iosAttachOriginalPhoto
@@ -1296,6 +1343,9 @@ enum InterfaceMessage: CaseIterable {
   case iosAudioPause
   case iosAudioCancelLoading
   case iosAudioTimeRemaining
+  case iosVoiceFindSentence
+  case iosVoiceMoreSentences
+  case iosVoicePlaySentence
   case iosAudioTimePreview
   case iosAudioLoading
   case iosAudioWaveformUnavailable
@@ -1368,6 +1418,16 @@ enum InterfaceMessage: CaseIterable {
   case iosTrashDeletedAnnouncement
   case iosTrashDismissError
   case iosTrashUndo
+  case iosTrashPending
+  case iosTrashChecking
+  case iosTrashReview
+  case iosTrashKeep
+  case iosTrashNotYetDeleted
+  case iosTrashCheckOnline
+  case iosTrashSaveFailed
+  case iosTrashUndoPendingFailed
+  case iosTrashProtectDraft
+  case iosTrashOffline
   case iosTrashOriginalAudio
   case iosTrashOriginalAttachment
   case iosPlacesManage
@@ -1375,6 +1435,10 @@ enum InterfaceMessage: CaseIterable {
   case iosSearchClearHistory
   case iosSearchEmptyHint
   case iosSearchOnDevice
+  case iosSearchUnsynced
+  case iosSearchCachedEmpty
+  case iosSearchCachedOnly
+  case iosSearchBothLayers
   case iosSearchMatches
   case iosSearchSearchingMore
   case iosSearchRetry
@@ -2969,6 +3033,19 @@ enum InterfaceMessage: CaseIterable {
   case iosPhotoOpenFailed
   case iosCancel
   case iosSave
+  case iosShareToTormie
+  case iosShareNote
+  case iosShareOriginalText
+  case iosShareReceipt
+  case iosShareExplanation
+  case iosShareCloud
+  case iosShareReplace
+  case iosShareLimit
+  case iosShareSignIn
+  case iosShareSaveIssue
+  case iosShareSlow
+  case iosShareOriginals
+  case iosSharePreparingOriginals
   case iosDraftOpenFailed
   case iosUnfinishedNote
   case iosNoteWithAttachments
@@ -3000,6 +3077,12 @@ enum InterfaceMessage: CaseIterable {
   case iosVoiceRecordTitle
   case iosOriginalStaysHere
   case iosRecordingsOnDevice
+  case iosRecordingNotes
+  case iosRecordingHere
+  case iosRecordingChat
+  case iosRecordingOther
+  case iosRecordingDiscussion
+  case iosRecordingEarlier
   case iosInterruptedRecording
   case iosShareOriginalRecording
   case iosSaveWaiting
@@ -3007,6 +3090,7 @@ enum InterfaceMessage: CaseIterable {
   case iosTranscriptionUnavailable
   case iosRecordingStays
   case iosSavingRecording
+  case iosRecordingUnlock
   case iosRecordingAttention
   case iosRecordingReady
   case iosRetrySave
@@ -3033,6 +3117,19 @@ enum InterfaceMessage: CaseIterable {
   case iosVersionNumber
   case iosFeedbackRecordChanged
   case iosPreviousVersions
+  case iosReviewEarlierText
+  case iosReviewEarlierSpeech
+  case iosUseEarlierText
+  case iosUseEarlierSpeech
+  case iosRestoringTextHint
+  case iosRestoringSpeechHint
+  case iosReviewCurrentWords
+  case iosReviewEarlierWords
+  case iosHistoryOnlineNeeded
+  case iosHistoryResolveLocal
+  case iosHistoryCheckLatest
+  case iosHistoryCheckReceipt
+  case iosHistoryUnavailable
   case iosLoadingPreviousVersions
   case iosRetryVersionHistory
   case iosActionIncomplete
@@ -3061,6 +3158,14 @@ enum InterfaceMessage: CaseIterable {
   case iosRemoveNamed
   case iosEditOriginalRecord
   case iosAttachmentAddFailedOne
+  case iosEditNeedsContent
+  case iosEditNeedsWords
+  case iosEditRemovedPhoto
+  case iosEditRestorePhoto
+  case iosEditRestoreText
+  case iosEditPhotosFull
+  case iosEditOnePhotoLeft
+  case iosEditPhotoRetained
   case iosAttachmentAddFailedMany
   case iosLoadingLatestVersion
   case iosCompareLatestVersion
@@ -3068,15 +3173,35 @@ enum InterfaceMessage: CaseIterable {
   case iosMoreAttachmentsAfterSync
   case iosVersionSaveFailed
   case iosDiscardChangesTitle
+  case iosEditRecovered
+  case iosKeepLocalDraft
+  case iosTranscriptReviewChanges
+  case iosEditRecoveryFailed
+  case iosEditCheckpointFailed
   case iosDiscardChanges
   case iosKeepEditing
   case iosEditsNotSaved
   case iosLatestVersion
   case iosSyncEditsAfter
+  case iosComparedVersion
+  case iosNewComparisonAvailable
+  case iosReviewInEditor
   case iosChangesNotSaved
   case iosUseDraftNextVersion
   case iosReviewLatestBeforeSaving
   case iosCompareVersions
+  case iosReviewTwoVersions
+  case iosBeforeEdits
+  case iosCombinedDraft
+  case iosEditCombinedDraft
+  case iosKeepTextAsCopy
+  case iosRemoteOriginalMissing
+  case iosCheckForOriginal
+  case iosKeepLatestWords
+  case iosIncludePendingFiles
+  case iosOmitPendingFilesHint
+  case iosOriginalStillMissing
+  case iosReviewLocalDraft
   case iosNoteChangedElsewhere
   case iosRecentPlaces
   case iosOnlineSearchUnavailable
@@ -3129,6 +3254,8 @@ enum InterfaceMessage: CaseIterable {
   case iosSignOutNote
   case iosSignOutThisPhone
   case iosSignOutNeedSignIn
+  case iosSyncSignIn
+  case iosSyncSignInNote
   case iosSignOutPendingSync
   case iosPasswordChangeUnconfirmed
   case iosSignInLinked
@@ -3204,6 +3331,12 @@ enum InterfaceMessage: CaseIterable {
   case iosAccountSessionsAndRecent
   case iosSigningOutAnotherDevice
   case iosSyncThisIphone
+  case iosPreviewStorage
+  case iosClearPhotoPreviews
+  case iosPhotoPreviewsCleared
+  case iosClearPreviewsDetail
+  case iosPreviewsUnavailable
+  case iosPreviewsNotCleared
   case iosSyncNow
   case iosSyncing
   case iosLastChecked
@@ -3212,6 +3345,11 @@ enum InterfaceMessage: CaseIterable {
   case iosMessagesWaiting
   case iosSyncWillRetry
   case iosSyncDetails
+  case iosSyncReport
+  case iosSyncReportReview
+  case iosSyncReportExport
+  case iosSyncReportPrivacy
+  case iosSyncReportTime
   case iosWatchConnection
   case iosWatchLiveTextNote
   case iosWatchRetryConnection
@@ -3572,6 +3710,7 @@ enum InterfaceMessage: CaseIterable {
   case iosReminderCancel
   case iosReminderPageTitle
   case iosReminderOpeningOriginal
+  case iosReminderLocalVersion
   case iosReminderVersion
   case iosReminderViewCurrent
   case iosReminderMarkReviewed
@@ -4282,10 +4421,43 @@ enum InterfaceMessage: CaseIterable {
   case iosLiveRecordingFailed
   case iosLiveDismissMessage
   case iosLiveLoadEarlierRecords
+  case iosEarlierNotesOffline
   case iosLiveRetryEarlierRecords
   case iosLiveSavedNeedsAttention
   case iosLiveSavedWaitingSync
   case iosLiveSavedWaitingSend
+  case iosOutboxConnection
+  case iosOutboxVoiceConnection
+  case iosOutboxSpeechConnection
+  case iosOutboxRetryVoice
+  case iosOutboxService
+  case iosOutboxSecure
+  case iosOutboxSecureDetail
+  case iosOutboxSizeLimit
+  case iosOutboxSizeLimitDetail
+  case iosOutboxRateLimited
+  case iosOutboxRetryAt
+  case iosOutboxSpeechAt
+  case iosOutboxDataRestricted
+  case iosOutboxEarlier
+  case iosOutboxUnconfirmed
+  case iosOutboxResume
+  case iosOutboxKeepDraft
+  case iosOutboxHeld
+  case iosOutboxHeldDetail
+  case iosOutboxFileInFlight
+  case iosOutboxResumeDraft
+  case iosOutboxHoldFailed
+  case iosOutboxResumeFailed
+  case iosOutboxTranscribe
+  case iosOutboxOriginal
+  case iosOutboxLastAttempt
+  case iosOutboxWaitingForFile
+  case iosOutboxUnavailable
+  case iosOutboxOpenAudio
+  case iosOutboxAudioLocked
+  case iosOutboxAudioMissing
+  case iosOutboxAudioMismatch
   case iosLiveShareNote
   case iosLiveChooseNote
   case iosLiveDismissShareSuggestion
@@ -4308,6 +4480,11 @@ enum InterfaceMessage: CaseIterable {
   case iosLiveSelectedCount
   case iosLiveMessageNeedsAttention
   case iosLiveRetrySending
+  case iosVoiceMoveDraft
+  case iosVoiceMoveHint
+  case iosVoiceMovedDraft
+  case iosVoiceMoveLate
+  case iosVoiceMoveFailed
   case iosLiveMessageSavedHere
   case iosLiveOpenInComposer
   case iosLiveCheckReplyIssue
@@ -4380,12 +4557,15 @@ enum InterfaceMessage: CaseIterable {
   case iosToolStatusDeclined
   case iosToolStatusFailed
   case iosToolStatusUncertain
+  case iosRecordingRecoveryPartial
   case iosRecListFailed
   case iosRecSignInRequired
   case iosRecAlreadyActive
   case iosRecMicOff
   case iosRecStartFailed
   case iosRecInterrupted
+  case iosRecInputChanged
+  case iosRecInputStopped
   case iosRecStoppedStateFailed
   case iosRecCancelFailed
   case iosRecEmptyClearFailed
@@ -4432,6 +4612,26 @@ enum InterfaceMessage: CaseIterable {
   case iosVoiceOptDeferredHint
   case iosVoiceOptPreferenceHint
   case iosCardTurningText
+  case iosVoiceOriginalOnly
+  case iosVoiceNoSpeech
+  case iosVoiceOneUnclear
+  case iosVoiceAddCaption
+  case iosVoiceCaptionSeparate
+  case iosCaptionRecordingChanged
+  case iosVoiceReviewAccess
+  case iosVoicePermissionOff
+  case iosVoiceRequestWaiting
+  case iosVoiceSyncProcessing
+  case iosVoiceCheckStatus
+  case iosVoiceCheckingStatus
+  case iosVoiceLastProgress
+  case iosVoiceCheckedAt
+  case iosVoiceCheckFailed
+  case iosVoiceCheckAfter
+  case iosVoiceSyncFailed
+  case iosVoiceRetryText
+  case iosChooseRecording
+  case iosTranscribePart
   case iosCardReviewReady
   case iosCardTextUnavailable
   case iosCardTextUpdateFailed
@@ -4512,6 +4712,9 @@ enum InterfaceMessage: CaseIterable {
   case iosStoreReactionsUnavailable
   case iosStoreRecordSyncedNoFeedback
   case iosStoreRecordTooLong
+  case iosWritingOverLimit
+  case iosWritingRejected
+  case iosWritingCopyAll
   case iosStoreRecordingSyncedNoFeedback
   case iosStoreRefreshAgents
   case iosStoreRemoveAttachmentFirst
@@ -4616,6 +4819,7 @@ enum InterfaceMessage: CaseIterable {
   case iosTagRetryLoadHint
   case iosTagLoadingNotes
   case iosWaveformPosition
+  case iosWaveformSeconds
   case iosAuthOpenApp
   case iosAuthOpenFailed
   case iosNetRequestFailed
@@ -4708,6 +4912,7 @@ enum InterfaceMessage: CaseIterable {
   case transcriptUpdated
   case transcriptKept
   case transcriptChangedOrCheckFailed
+  case transcriptLatestSaved
   case transcriptCheckLatestEdits
   case transcriptAlreadyMatches
   case transcriptAccept
@@ -6023,6 +6228,8 @@ enum InterfaceMessage: CaseIterable {
     case .watchRetry: return ["Retry live text","重试实时转写","重試即時轉錄","文字起こしを再試行"]
     case .watchPhone: return ["Open Tormie on iPhone.","请在 iPhone 上打开 Tormie。","請在 iPhone 上開啟 Tormie。","iPhone で Tormie を開いてください。"]
     case .watchRecents: return ["Recents","最近录音","最近錄音","最近の録音"]
+    case .watchAccountHint: return ["Missing a recording? Open Tormie on iPhone with the account that made it.","找不到录音？请在 iPhone 上用录音时的账号打开 Tormie。","找不到錄音？請在 iPhone 上用錄音時的帳號打開 Tormie。","録音が見つかりませんか？録音時のアカウントで iPhone の Tormie を開いてください。"]
+    case .watchOriginalIssue: return ["One recording needs attention. Others can still sync.","有一条录音需要检查，其他录音仍可同步。","有一則錄音需要檢查，其他錄音仍可同步。","確認が必要な録音があります。他の録音は同期できます。"]
     case .watchFinish: return ["Finish","结束","結束","終了"]
     case .watchHint: return ["Saves the original audio on this Watch.","将原始录音保存在这块手表上。","將原始錄音儲存在這支手錶上。","元の音声をこの Watch に保存します。"]
     case .watchAgain: return ["Record again","再录一条","再錄一段","もう一度録音"]
@@ -6305,6 +6512,15 @@ enum InterfaceMessage: CaseIterable {
     case .iosInsight: return ["Insight","洞察","洞察","インサイト"]
     case .iosDiscussNote: return ["Discuss this note","讨论这条笔记","討論這則筆記","このノートについて話す"]
     case .iosReference: return ["Reference","引用","引用","引用"]
+    case .iosReferenceLocalReview: return ["Review this question in Unsent captures before sending.","这条提问已放回“未发送”，请确认后再发送。","這個問題已放回「未傳送」，請確認後再傳送。","この質問を「未送信」で確認してから送信してください。"]
+    case .iosReferenceLocalReplace: return ["Choose another note","重新选择笔记","重新選擇筆記","ノートを選び直す"]
+    case .iosReferenceLocalUnavailable: return ["This version couldn’t sync. Your question is still here.","这版笔记未能同步，提问还在这里。","這版筆記未能同步，問題還在這裡。","この版を同期できませんでした。質問はここに保存されています。"]
+    case .iosReferenceLocal: return ["Quote in Chat","引用到对话","引用到對話","チャットに引用"]
+    case .iosReferenceLocalDraft: return ["On this device · Not sent","仅在本机 · 未发送","僅在本機 · 未傳送","この端末のみ・未送信"]
+    case .iosReferenceLocalWaiting: return ["Waiting for this version to sync","等待这版笔记同步","等待這版筆記同步","この版の同期を待っています"]
+    case .iosReferenceRecordingNeedsWords: return ["Chat can’t hear this recording. Add details or quote a transcript.","聊天无法听取原音。请补充细节，或转写后再引用。","聊天無法聽取原音。請補充細節，或轉寫後再引用。","チャットでは録音を聞けません。内容を補足するか、文字起こしを引用してください。"]
+    case .iosReferenceLocalChanged: return ["This version changed. Open the note to quote it again.","这版笔记有变化。请重新打开笔记再引用。","這版筆記有變更。請重新開啟筆記再引用。","この版は変更されました。ノートを開き直して引用してください。"]
+    case .iosReferenceLocalMissing: return ["This local version can’t be confirmed. Remove the quote and choose the note again.","无法确认本机的这个版本。请移除引用后重新选择笔记。","無法確認本機的這個版本。請移除引用後重新選擇筆記。","この端末の版を確認できません。引用を削除し、ノートを選び直してください。"]
     case .iosReferenceDraft: return ["Reference · version {version} · not sent","引用笔记 · 第 {version} 版 · 未发送","引用筆記 · 第 {version} 版 · 未傳送","引用 · バージョン {version} · 未送信"]
     case .iosReferenceSent: return ["From your note · version {version}","来自笔记 · 第 {version} 版","來自筆記 · 第 {version} 版","ノートから · バージョン {version}"]
     case .iosReferenceUpdate: return ["Note update · version {version}","修改笔记 · 第 {version} 版","修改筆記 · 第 {version} 版","ノートの更新 · バージョン {version}"]
@@ -6348,15 +6564,27 @@ enum InterfaceMessage: CaseIterable {
     case .iosRecSave: return ["Save to Notes","保存到笔记","儲存到筆記","ノートに保存"]
     case .iosRecAdd: return ["Add to Chat draft","添加到对话草稿","加入對話草稿","チャットの下書きに追加"]
     case .iosRecPreview: return ["Preview","预览","預覽","プレビュー"]
+    case .iosRecPartial: return ["Partial preview","临时字幕","暫時字幕","字幕プレビュー"]
+    case .iosRecKeepText: return ["Keep text","保留文字","保留文字","このまま使う"]
+    case .iosRecKeepTextHint: return ["Uses these words as your transcript. The preview may have gaps.","把当前文字作为转写稿保存。临时字幕可能有遗漏。","將目前的文字存為逐字稿。暫時字幕可能有遺漏。","この字幕を文字起こしとして保存します。抜けている箇所があるかもしれません。"]
+    case .iosRecordingDraftSaved: return ["Draft saved here","草稿已存到本机","草稿已存到本機","下書きを端末に保存済み"]
     case .iosRecText: return ["Transcript","转写文本","轉錄文字","文字起こし"]
     case .iosRecEdit: return ["Edit","编辑","編輯","編集"]
     case .iosRecNote: return ["Voice note","语音笔记","語音筆記","音声ノート"]
     case .iosRecChat: return ["Chat draft","对话草稿","對話草稿","チャットの下書き"]
+    case .iosRecWriting: return ["Note draft","笔记草稿","筆記草稿","ノートの下書き"]
+    case .iosAttachWritingAudio: return ["Add to this note","添加到这篇笔记","加入這篇筆記","このノートに追加"]
+    case .iosWritingAudioAttached: return ["Added to your note draft","已添加到笔记草稿","已加入筆記草稿","ノートの下書きに追加しました"]
+    case .iosWritingRecord: return ["Record for this note","给这篇笔记录音","為這篇筆記錄音","このノートに録音を追加"]
+    case .iosRemoveWritingRecording: return ["Remove this recording? The text will stay in your draft.","移除这段录音？草稿里的文字会保留。","移除這段錄音？草稿裡的文字會保留。","この録音を削除しますか？下書きの本文は残ります。"]
+    case .iosWritingReturnAudio: return ["Return to recording","回到录音","返回錄音","録音に戻る"]
+    case .iosWritingAudioPending: return ["Finish reviewing the recording before saving this note.","先确认录音，再保存这篇笔记。","請先確認錄音，再儲存這篇筆記。","録音を確認してからノートを保存してください。"]
     case .iosRecShare: return ["Share original","分享原录音","分享原錄音","元の録音を共有"]
     case .iosRecDraft: return ["Keep as draft","保留为草稿","保留為草稿","下書きに残す"]
     case .iosRecWrite: return ["Add text…","写点什么…","寫點什麼…","テキストを追加…"]
     case .iosRecHide: return ["Hide keyboard","收起键盘","收起鍵盤","キーボードを閉じる"]
     case .iosRecFailed: return ["Couldn’t keep your changes. Try again.","未能保存修改，请重试。","未能儲存修改，請再試一次。","変更を保存できませんでした。もう一度お試しください。"]
+    case .iosRecNoSpace: return ["Not enough space to save changes. You can play or share the original. Free up space and try again.","空间不足，修改还没保存。原音可以回听或导出。腾出空间后请重试。","空間不足，修改尚未儲存。可以播放或匯出原始錄音。請騰出空間後再試。","空き容量が足りず変更を保存できません。元の録音は再生や共有ができます。空き容量を増やして、もう一度お試しください。"]
     case .iosRecAfterSave: return ["Transcribe with Doubao after saving","保存后用豆包转写完整录音","儲存後使用豆包轉錄完整錄音","保存後に Doubao で録音全体を文字起こし"]
     case .iosRecDeferred: return ["Transcribe when available","服务恢复后转写","服務恢復後轉錄","利用可能になったら文字起こし"]
     case .iosRecPaused: return ["Paused","已暂停","已暫停","一時停止中"]
@@ -6379,6 +6607,29 @@ enum InterfaceMessage: CaseIterable {
     case .iosUnsent: return ["Unsent captures","未发送的记录","尚未傳送的記錄","未送信の記録"]
     case .iosAgent: return ["Agent Space","Agent 空间","Agent 空間","エージェントスペース"]
     case .iosSync: return ["Sync status","同步状态","同步狀態","同期状況"]
+    case .iosRecoveryTitle: return ["Recover a note","找回笔记","找回筆記","メモを復元"]
+    case .iosRecoveryItem: return ["Saved item {number}","本机记录 {number}","本機記錄 {number}","保存済みの項目 {number}"]
+    case .iosRecoveryGuide: return ["Part of this note couldn’t be read. Sync is paused for this copy. Check Notes before copying any missing text or saving the original file.","这条笔记有部分内容无法读取，本机副本已暂停同步。请先核对笔记列表，再复制缺少的文字或另存原文件。","這則筆記有部分內容無法讀取，已暫停同步本機副本。請先核對筆記列表，再複製缺少的文字或另存原始檔。","メモの一部を読み取れないため、このコピーの同期を停止しました。メモ一覧を確認してから、不足しているテキストをコピーするか、元のファイルを保存してください。"]
+    case .iosRecoveryHeld: return ["Kept on this iPhone. Other notes can still sync.","副本保留在这台 iPhone 上，其他笔记仍可同步。","副本保留在這台 iPhone 上，其他筆記仍可同步。","この iPhone に保管しています。他のメモは引き続き同期できます。"]
+    case .iosRecoveryLatest: return ["Latest edit","最后一次修改","最後一次修改","最後の編集"]
+    case .iosRecoveryCleared: return ["The text was cleared in this edit.","这次修改清空了文字。","這次修改清空了文字。","この編集でテキストは削除されました。"]
+    case .iosRecoveryUnreadable: return ["This edit couldn’t be read.","无法读取这次修改。","無法讀取這次修改。","この編集を読み取れませんでした。"]
+    case .iosRecoveryEmpty: return ["No readable text or files in this copy. Keep the app installed and check the original device or another synced device.","这份副本没有可读的文字或文件。请保留应用，并在原设备或其他已同步的设备上查找。","這份副本沒有可讀的文字或檔案。請保留 App，並在原裝置或其他已同步的裝置上查找。","このコピーには読み取れるテキストやファイルがありません。アプリを削除せず、元の端末や他の同期済み端末を確認してください。"]
+    case .iosRecoveryFileMissing: return ["This file couldn’t be verified. Check the original device.","无法核实这份文件，请在原设备上查找。","無法確認這份檔案，請在原裝置上查找。","このファイルを確認できません。元の端末を確認してください。"]
+    case .iosSyncReview: return ["Needs attention","需要处理","需要處理","確認が必要"]
+    case .iosSyncSending: return ["Syncing notes","笔记同步","筆記同步","ノートの同期"]
+    case .iosSyncTranscripts: return ["Transcription","录音转写","錄音轉寫","文字起こし"]
+    case .iosSyncCompare: return ["Compare edits","对比两处修改","比較兩處修改","変更を比較"]
+    case .iosSyncReadAudio: return ["Waiting for the original recording","等待原录音可用","等待原錄音可用","元の録音を待っています"]
+    case .iosSyncRecording: return ["Recording","录音","錄音","録音"]
+    case .iosAudioOnDevice: return ["Available offline","可离线播放","可離線播放","オフラインで再生できます"]
+    case .iosAudioNeedsConnection: return ["Connect to play this recording","联网后可播放这段录音","連線後可播放這段錄音","この録音の再生には接続が必要です"]
+    case .iosAudioRecordingActive: return ["Finish recording before playing audio.","正在录音，结束后再播放。","正在錄音，結束後再播放。","録音を終了してから再生してください。"]
+    case .iosSyncFinished: return ["Notes are up to date","笔记已同步","筆記已同步","ノートは最新です"]
+    case .iosSyncShowNote: return ["Find this note in Notes","在笔记中定位这条内容","在筆記中找出這則內容","ノートでこの項目を表示"]
+    case .iosSyncHeldRecordings: return ["Only on this iPhone","仅此 iPhone","僅在此 iPhone","この iPhone のみ"]
+    case .iosSyncHeldGuide: return ["Paused recordings don’t appear on other devices. Before switching phones, open each one to share the original or resume sync.","暂停同步的录音不会出现在其他设备上。换机前，点开录音分享原文件，或恢复同步。","暫停同步的錄音不會出現在其他裝置上。換機前，點開錄音分享原始檔，或恢復同步。","同期を一時停止した録音はほかのデバイスに表示されません。機種変更の前に録音を開き、元のファイルを共有するか同期を再開してください。"]
+    case .iosSyncTaskCount: return ["Notes in progress · {count}","待处理笔记 · {count}","待處理筆記 · {count}","処理中のノート · {count}"]
     case .iosLibraryAll: return ["All","全部","全部","すべて"]
     case .iosLibraryFilms: return ["Films","电影","電影","映画"]
     case .iosLibraryPeople: return ["People","人物","人物","人物"]
@@ -6915,6 +7166,7 @@ enum InterfaceMessage: CaseIterable {
     case .iosCardRetrySpeech: return ["Retry speech to text with Doubao","用豆包重试语音转文字","用豆包重試語音轉文字","Doubao で音声文字起こしを再試行"]
     case .iosCardCollapse: return ["Collapse record","收起笔记","收合筆記","記録を折りたたむ"]
     case .iosCardTimeUnavailable: return ["Time unavailable","时间不可用","時間不可用","時刻を取得できません"]
+    case .iosCardCaptureTime: return ["Saved time zone · {time}","按笔记所存时区 · {time}","依筆記所存時區 · {time}","保存された時間帯 · {time}"]
     case .iosAttachOriginalFile: return ["Original attachment","原始附件","原始附件","元の添付ファイル"]
     case .iosAttachOriginalAudio: return ["Original audio","原始录音","原始錄音","元の音声"]
     case .iosAttachOriginalPhoto: return ["Original photo","原始照片","原始照片","元の写真"]
@@ -6953,6 +7205,9 @@ enum InterfaceMessage: CaseIterable {
     case .iosAudioPause: return ["Pause {title}","暂停{title}","暫停{title}","{title} を一時停止"]
     case .iosAudioCancelLoading: return ["Cancel loading recording","取消加载录音","取消載入錄音","録音の読み込みをキャンセル"]
     case .iosAudioTimeRemaining: return ["Time remaining","剩余时间","剩餘時間","残り時間"]
+    case .iosVoiceFindSentence: return ["Play by sentence","按句回听","按句回聽","文ごとに再生"]
+    case .iosVoiceMoreSentences: return ["More sentences","更多句子","更多句子","続きを表示"]
+    case .iosVoicePlaySentence: return ["Play from {time}","从 {time} 开始播放","從 {time} 開始播放","{time} から再生"]
     case .iosAudioTimePreview: return ["Preview time","预览时间","預覽時間","プレビュー位置"]
     case .iosAudioLoading: return ["Loading…","正在加载…","正在載入…","読み込み中…"]
     case .iosAudioWaveformUnavailable: return ["Waveform unavailable. You can still play and seek.","波形不可用，仍可播放并定位。","波形不可用，仍可播放並定位。","波形を表示できません。再生とシークは可能です。"]
@@ -7025,6 +7280,16 @@ enum InterfaceMessage: CaseIterable {
     case .iosTrashDeletedAnnouncement: return ["Deleted. Recover from Trash within 7 days. Undo available.","已删除，可在 7 天内从回收站恢复，也可以撤销。","已刪除，可在 7 天內從垃圾桶復原，也可以復原。","削除しました。7 日以内にゴミ箱から復元できます。取り消しも可能です。"]
     case .iosTrashDismissError: return ["Dismiss Trash error","关闭回收站错误提示","關閉垃圾桶錯誤提示","ゴミ箱のエラーを閉じる"]
     case .iosTrashUndo: return ["Undo","撤销","復原","取り消す"]
+    case .iosTrashPending: return ["Move to Trash when online","联网后移到回收站","連線後移到垃圾桶","接続後にゴミ箱へ移動"]
+    case .iosTrashChecking: return ["Checking deletion…","正在确认是否已删除…","正在確認是否已刪除…","削除の結果を確認中…"]
+    case .iosTrashReview: return ["Deletion paused. Review this note again.","已暂停删除，请重新查看这条笔记。","已暫停刪除，請重新檢視這則筆記。","削除を保留しました。もう一度ノートをご確認ください。"]
+    case .iosTrashKeep: return ["Keep note","保留笔记","保留筆記","ノートを残す"]
+    case .iosTrashNotYetDeleted: return ["Pending requests","待确认的删除请求","待確認的刪除要求","確認待ちの操作"]
+    case .iosTrashCheckOnline: return ["Check this note online before deleting it.","请联网核对这条笔记后再删除。","請連線確認這則筆記後再刪除。","接続して内容を確認してから削除してください。"]
+    case .iosTrashSaveFailed: return ["Couldn’t save the deletion request. The note is still here.","未能保存删除请求，笔记仍在这里。","無法儲存刪除要求，筆記仍在這裡。","削除のリクエストを保存できませんでした。ノートは残っています。"]
+    case .iosTrashUndoPendingFailed: return ["Couldn’t save Undo. The request is still pending.","撤销未能保存，删除请求仍在等待处理。","復原未能儲存，刪除要求仍在等待處理。","取り消しを保存できませんでした。リクエストは保留中です。"]
+    case .iosTrashProtectDraft: return ["Finish or keep your local edits before deleting this note.","这条笔记还有本机改动。请先确认并保存，再删除。","這則筆記還有本機修改。請先確認並儲存，再刪除。","端末上の変更を確認し、保存してからノートを削除してください。"]
+    case .iosTrashOffline: return ["Connect to view notes already in Trash.","联网后可查看已移到回收站的笔记。","連線後可查看已移到垃圾桶的筆記。","接続するとゴミ箱のノートを表示できます。"]
     case .iosTrashOriginalAudio: return ["Original audio","原始录音","原始錄音","元の音声"]
     case .iosTrashOriginalAttachment: return ["Original attachment","原始附件","原始附件","元の添付ファイル"]
     case .iosPlacesManage: return ["Manage Places","管理地点","管理地點","場所を管理"]
@@ -7032,6 +7297,10 @@ enum InterfaceMessage: CaseIterable {
     case .iosSearchClearHistory: return ["Clear search history","清除搜索历史","清除搜尋紀錄","検索履歴を消去"]
     case .iosSearchEmptyHint: return ["Search words, tags, or transcripts","搜索文字、标签或转写","搜尋文字、標籤或轉錄","文字・タグ・文字起こしを検索"]
     case .iosSearchOnDevice: return ["On this iPhone","仅此 iPhone","僅此 iPhone","この iPhone 内"]
+    case .iosSearchUnsynced: return ["Not synced yet","尚未同步","尚未同步","未同期"]
+    case .iosSearchCachedEmpty: return ["No matches on this iPhone","本机笔记里没有匹配项","本機筆記裡沒有符合項目","この iPhone に一致するノートはありません"]
+    case .iosSearchCachedOnly: return ["Only notes saved on this iPhone could be searched.","本次仅搜索了这台 iPhone 上的笔记。","這次只搜尋了儲存在這台 iPhone 上的筆記。","この iPhone に保存したノートのみ検索できました。"]
+    case .iosSearchBothLayers: return ["Note and transcript","正文和转写文本","內文和轉錄文字","本文と文字起こし"]
     case .iosSearchMatches: return ["Matches","匹配项","符合項目","一致"]
     case .iosSearchSearchingMore: return ["Searching more notes","正在搜索更多笔记","正在搜尋更多筆記","ノートをさらに検索中"]
     case .iosSearchRetry: return ["Retry search","重试搜索","重試搜尋","検索を再試行"]
@@ -8626,6 +8895,19 @@ enum InterfaceMessage: CaseIterable {
     case .iosPhotoOpenFailed: return ["This photo couldn’t be opened. Try Photos, or choose an original smaller than 30 MB.","无法打开这张照片。请试用“照片”选取，或选择小于 30 MB 的原图。","無法開啟這張照片。請改用「照片」選取，或選擇小於 30 MB 的原圖。","この写真を開けませんでした。写真アプリで選ぶか、30 MB 未満の元画像を選んでください。"]
     case .iosCancel: return ["Cancel","取消","取消","キャンセル"]
     case .iosSave: return ["Save","保存","儲存","保存"]
+    case .iosShareToTormie: return ["Save to Tormie","保存到 Tormie","儲存到 Tormie","Tormie に保存"]
+    case .iosShareNote: return ["Add a note","添加说明","加入說明","メモを追加"]
+    case .iosShareOriginalText: return ["Shared text","分享的文字","分享的文字","共有テキスト"]
+    case .iosShareReceipt: return ["Saved here. Open Tormie to sync.","已保存在本机，打开 Tormie 后同步。","已儲存在此裝置，打開 Tormie 後同步。","この端末に保存しました。Tormie を開くと同期します。"]
+    case .iosShareExplanation: return ["Open Tormie to sync. No AI processing.","打开 Tormie 后同步，不会自动使用 AI 处理。","打開 Tormie 後同步，不會自動使用 AI 處理。","Tormie を開くと同期します。AI 処理は行いません。"]
+    case .iosShareCloud: return ["Item {number} isn’t available. Check the connection, then try again. Your note is still here.","第 {number} 项暂时无法读取。请检查网络后重试，刚写的说明还在。","暫時無法讀取第 {number} 項。請檢查網路後重試，剛寫的說明還在。","{number} 件目を読み込めません。通信を確認して再試行してください。メモは残っています。"]
+    case .iosShareReplace: return ["Choose another file","改选其他文件","改選其他檔案","別のファイルを選ぶ"]
+    case .iosShareLimit: return ["Choose up to 20 items totaling 25 MB or less. Keep text under 256 KB.","最多选择 20 项，合计不超过 25 MB。文字请控制在 256 KB 以内。","最多選擇 20 項，合計不超過 25 MB。文字請控制在 256 KB 以內。","20 件、合計 25 MB までです。テキストは 256 KB 以内にしてください。"]
+    case .iosShareSignIn: return ["Open Tormie and check the account before sharing again.","请先打开 Tormie 确认账号，再重新分享。","請先打開 Tormie 確認帳號，再重新分享。","Tormie を開いてアカウントを確認し、もう一度共有してください。"]
+    case .iosShareSaveIssue: return ["Couldn’t save on this device. Your note is still here. Check storage and try again.","暂时无法保存到本机。说明还在，请检查存储空间后重试。","暫時無法儲存到此裝置。說明還在，請檢查儲存空間後重試。","端末に保存できませんでした。メモは残っています。空き容量を確認して再試行してください。"]
+    case .iosShareSlow: return ["Still waiting for item {number}. You can keep writing.","还在等待第 {number} 项。你可以继续写。","還在等待第 {number} 項。你可以繼續寫。","{number} 件目を待っています。メモの入力を続けられます。"]
+    case .iosShareOriginals: return ["Original files","原始文件","原始檔案","元のファイル"]
+    case .iosSharePreparingOriginals: return ["Preparing originals","正在准备原件","正在準備原件","原本を準備中"]
     case .iosDraftOpenFailed: return ["Couldn’t open this draft. Your saved drafts are still available.","无法打开这份草稿。已保存的草稿仍可使用。","無法開啟這份草稿。已儲存的草稿仍可使用。","この下書きを開けませんでした。保存した下書きは残っています。"]
     case .iosUnfinishedNote: return ["You have an unfinished note.","你有一条未写完的笔记。","你有一則未寫完的筆記。","書きかけのノートがあります。"]
     case .iosNoteWithAttachments: return ["Note with attachments","带附件的笔记","含附件的筆記","添付ファイル付きのノート"]
@@ -8657,6 +8939,12 @@ enum InterfaceMessage: CaseIterable {
     case .iosVoiceRecordTitle: return ["A voice record","一条语音记录","一則語音記錄","音声の記録"]
     case .iosOriginalStaysHere: return ["Your original stays on this device.","原始录音会保存在本机。","原始錄音會儲存在此裝置。","元の音声はこのデバイスに保存されます。"]
     case .iosRecordingsOnDevice: return ["Recordings on this device","本机上的录音","此裝置上的錄音","このデバイスの録音"]
+    case .iosRecordingNotes: return ["Notes recording","笔记录音","筆記錄音","ノートの録音"]
+    case .iosRecordingHere: return ["This chat","当前对话","目前對話","このチャット"]
+    case .iosRecordingChat: return ["Chat recording","对话录音","對話錄音","チャットの録音"]
+    case .iosRecordingOther: return ["Another chat","其他对话","其他對話","別のチャット"]
+    case .iosRecordingDiscussion: return ["Note discussion","笔记讨论","筆記討論","ノートのディスカッション"]
+    case .iosRecordingEarlier: return ["Earlier recording","早期录音","早期錄音","以前の録音"]
     case .iosInterruptedRecording: return ["Interrupted recording","中断的录音","中斷的錄音","中断した録音"]
     case .iosShareOriginalRecording: return ["Share original recording","分享原始录音","分享原始錄音","元の録音を共有"]
     case .iosSaveWaiting: return ["A save is waiting. Retry keeps the same recording and saved text.","有一项保存等待完成。重试会保留同一段录音和已保存的文字。","有一項儲存等待完成。重試會保留同一段錄音和已儲存的文字。","保存待ちです。再試行しても同じ録音と保存済みのテキストが使われます。"]
@@ -8664,6 +8952,7 @@ enum InterfaceMessage: CaseIterable {
     case .iosTranscriptionUnavailable: return ["Transcription is unavailable. You can still save or share the original audio.","转写不可用。你仍可保存或分享原始音频。","轉寫不可用。你仍可儲存或分享原始音訊。","文字起こしは利用できません。元の音声は保存・共有できます。"]
     case .iosRecordingStays: return ["Your recording stays here until it’s saved. If saving doesn’t finish, you can try again.","录音在保存前会一直保留在这里。如果保存未完成，可以重试。","錄音在儲存前會一直保留在這裡。如果儲存未完成，可以再試一次。","録音は保存されるまでここに残ります。保存が完了しない場合は再試行できます。"]
     case .iosSavingRecording: return ["Saving recording…","正在保存录音…","正在儲存錄音…","録音を保存中…"]
+    case .iosRecordingUnlock: return ["Recording stopped. Unlock to continue.","录音已停止，解锁后继续处理。","錄音已停止，解鎖後繼續處理。","録音は停止しました。ロックを解除すると処理を再開します。"]
     case .iosRecordingAttention: return ["Recording needs your attention","录音需要处理","錄音需要處理","録音の確認が必要です"]
     case .iosRecordingReady: return ["Recording ready","录音已完成","錄音已完成","録音の準備ができました"]
     case .iosRetrySave: return ["Retry save","重试保存","重試儲存","保存を再試行"]
@@ -8690,6 +8979,19 @@ enum InterfaceMessage: CaseIterable {
     case .iosVersionNumber: return ["Version {version}","版本 {version}","版本 {version}","バージョン {version}"]
     case .iosFeedbackRecordChanged: return ["The record changed before your requested AI feedback. Review it and ask again when ready.","你请求 AI 反馈后记录发生了变化。请先查看，准备好后再问一次。","你要求 AI 回饋後記錄發生了變更。請先檢視，準備好後再詢問一次。","AI のフィードバックを依頼した後に記録が変更されました。確認してからもう一度依頼してください。"]
     case .iosPreviousVersions: return ["Previous versions","历史版本","歷史版本","以前のバージョン"]
+    case .iosReviewEarlierText: return ["Compare written text","对比正文","比較正文","本文を比較"]
+    case .iosReviewEarlierSpeech: return ["Compare transcripts","对比转录稿","比較逐字稿","文字起こしを比較"]
+    case .iosUseEarlierText: return ["Restore written text","恢复这版正文","復原這版正文","この本文を復元"]
+    case .iosUseEarlierSpeech: return ["Restore transcript","恢复这版转录稿","復原這版逐字稿","この文字起こしを復元"]
+    case .iosRestoringTextHint: return ["Only the written text will change. Attachments, transcripts and earlier versions will stay.","只更新正文，附件、转录稿和历史版本都会保留。","只更新正文，附件、逐字稿和歷史版本都會保留。","本文だけを更新します。添付ファイル、文字起こし、以前のバージョンは残ります。"]
+    case .iosRestoringSpeechHint: return ["Only the transcript will change. Your recording, written notes and earlier versions will stay.","只更新转录稿，原录音、手写的说明和历史版本都会保留。","只更新逐字稿，原錄音、手寫的說明和歷史版本都會保留。","文字起こしだけを更新します。録音、書き添えたメモ、以前のバージョンは残ります。"]
+    case .iosReviewCurrentWords: return ["Current · Version {version}","当前 · 版本 {version}","目前 · 版本 {version}","現在 · バージョン {version}"]
+    case .iosReviewEarlierWords: return ["Earlier · Version {version}","选中 · 版本 {version}","選取 · 版本 {version}","選択中 · バージョン {version}"]
+    case .iosHistoryOnlineNeeded: return ["Reconnect to restore. Nothing will change automatically.","联网后再确认恢复。不会自动更改。","連線後再確認復原。不會自動變更。","再接続後に復元を確定してください。自動では変更されません。"]
+    case .iosHistoryResolveLocal: return ["Finish your local edits or wait for the recording to sync first.","请先完成本地编辑，或等录音同步完毕。","請先完成本機編輯，或等錄音同步完成。","端末での編集を終えるか、録音の同期が完了するまでお待ちください。"]
+    case .iosHistoryCheckLatest: return ["This note changed. Open the latest version and compare again.","笔记有更新，请打开最新版重新对比。","筆記有更新，請開啟最新版重新比較。","ノートが更新されました。最新版を開いてもう一度比較してください。"]
+    case .iosHistoryCheckReceipt: return ["Waiting for confirmation. Retry to check this same request.","还没收到确认。重试会核对同一次恢复请求。","還沒收到確認。重試會核對同一次復原請求。","まだ確認できていません。再試行すると同じ復元リクエストを確認します。"]
+    case .iosHistoryUnavailable: return ["Reopen this note to check which versions are available.","请重新打开笔记，查看可用的历史版本。","請重新開啟筆記，查看可用的歷史版本。","ノートを開き直し、利用できるバージョンを確認してください。"]
     case .iosLoadingPreviousVersions: return ["Loading previous versions","正在加载历史版本","正在載入歷史版本","以前のバージョンを読み込み中"]
     case .iosRetryVersionHistory: return ["Retry version history","重试加载历史版本","重試載入歷史版本","バージョン履歴を再読み込み"]
     case .iosActionIncomplete: return ["This action didn’t finish","操作未完成","操作未完成","操作が完了しませんでした"]
@@ -8718,6 +9020,14 @@ enum InterfaceMessage: CaseIterable {
     case .iosRemoveNamed: return ["Remove {name}","移除 {name}","移除 {name}","{name} を削除"]
     case .iosEditOriginalRecord: return ["Edit original record","编辑原始记录","編輯原始記錄","元の記録を編集"]
     case .iosAttachmentAddFailedOne: return ["An attachment couldn’t be added.","有 1 个附件无法添加。","有 1 個附件無法加入。","1 件の添付ファイルを追加できませんでした。"]
+    case .iosEditNeedsContent: return ["Add text or an attachment to save this note.","填写内容或添加附件后即可保存。","輸入內容或加入附件後即可儲存。","本文か添付ファイルを追加すると保存できます。"]
+    case .iosEditNeedsWords: return ["Add text to save this note.","填写内容后即可保存。","輸入內容後即可儲存。","本文を入力すると保存できます。"]
+    case .iosEditRemovedPhoto: return ["Photo removed from this edit.","已从本次编辑中移除照片。","已從這次編輯中移除照片。","編集中のノートから写真を外しました。"]
+    case .iosEditRestorePhoto: return ["Restore photo","放回照片","放回照片","写真を戻す"]
+    case .iosEditRestoreText: return ["Restore text","恢复原文","還原原文","本文を戻す"]
+    case .iosEditPhotosFull: return ["Remove a photo to add another.","照片已达上限，移除一张后可继续添加。","照片已達上限，移除一張後可繼續加入。","別の写真を追加するには、1 枚外してください。"]
+    case .iosEditOnePhotoLeft: return ["You can add one more photo.","还可以添加 1 张照片。","還可以加入 1 張照片。","写真をあと 1 枚追加できます。"]
+    case .iosEditPhotoRetained: return ["Preview unavailable. You can still edit the text and keep your photos.","暂时无法预览。可以继续改文字，照片会保留。","暫時無法預覽。可以繼續編輯文字，照片會保留。","プレビューできません。写真を残したまま本文を編集できます。"]
     case .iosAttachmentAddFailedMany: return ["{count} attachments couldn’t be added.","有 {count} 个附件无法添加。","有 {count} 個附件無法加入。","{count} 件の添付ファイルを追加できませんでした。"]
     case .iosLoadingLatestVersion: return ["Loading latest version…","正在加载最新版本…","正在載入最新版本…","最新バージョンを読み込み中…"]
     case .iosCompareLatestVersion: return ["Compare latest version","对比最新版本","比對最新版本","最新バージョンと比較"]
@@ -8725,15 +9035,35 @@ enum InterfaceMessage: CaseIterable {
     case .iosMoreAttachmentsAfterSync: return ["More attachments can be added after this record syncs.","这条记录同步后可继续添加附件。","這條記錄同步後可繼續加入附件。","この記録が同期されると、さらに添付ファイルを追加できます。"]
     case .iosVersionSaveFailed: return ["This version wasn’t saved. Your draft is still here.","此版本未保存。你的草稿仍在这里。","此版本未儲存。你的草稿仍在這裡。","このバージョンは保存されませんでした。下書きはここに残っています。"]
     case .iosDiscardChangesTitle: return ["Discard your changes?","放弃你的修改？","放棄你的修改？","変更を破棄しますか？"]
+    case .iosEditRecovered: return ["Your unsaved changes are back. Save when ready.","已恢复上次的修改，确认后再保存。","已復原上次的修改，確認後再儲存。","前回の変更を復元しました。確認してから保存してください。"]
+    case .iosKeepLocalDraft: return ["Keep draft","保留草稿","保留草稿","下書きを残す"]
+    case .iosTranscriptReviewChanges: return ["This note changed. Compare the latest transcript with your draft, or keep your draft on this device for later.","记录有更新。可对照最新转写，也可先把草稿保留在本机。","記錄有更新。可對照最新轉寫，也可先將草稿保留在本機。","記録が更新されました。最新の文字起こしと見比べるか、この端末に下書きを残せます。"]
+    case .iosEditRecoveryFailed: return ["Couldn’t open the draft on this device. Close and reopen this note to try again.","暂时打不开本机草稿。请关闭后重新打开这条笔记。","暫時無法開啟本機草稿。請關閉後重新開啟這則筆記。","この端末の下書きを開けませんでした。メモを閉じてもう一度開いてください。"]
+    case .iosEditCheckpointFailed: return ["The last changes aren’t saved on this device. Keep the editor open and try saving again.","最新修改还没存到本机。请保持编辑页打开，再试一次保存。","最新修改還沒儲存到本機。請保持編輯頁開啟，再試一次儲存。","最新の変更が端末に保存されていません。編集画面を閉じずにもう一度保存してください。"]
     case .iosDiscardChanges: return ["Discard changes","放弃修改","放棄修改","変更を破棄"]
     case .iosKeepEditing: return ["Keep editing","继续编辑","繼續編輯","編集を続ける"]
     case .iosEditsNotSaved: return ["Your edits to this record will not be saved.","你对这条记录的修改不会被保存。","你對這條記錄的修改不會被儲存。","この記録への変更は保存されません。"]
     case .iosLatestVersion: return ["Latest · version {version}","最新 · 版本 {version}","最新 · 版本 {version}","最新 · バージョン {version}"]
-    case .iosSyncEditsAfter: return ["Sync my edits after this version","在此版本后同步我的修改","在此版本後同步我的修改","このバージョンの後に変更を同期"]
+    case .iosSyncEditsAfter: return ["Save as next version","保存为下一版","儲存為下一版","次のバージョンとして保存"]
+    case .iosComparedVersion: return ["Version {version}","版本 {version}","版本 {version}","バージョン {version}"]
+    case .iosNewComparisonAvailable: return ["This note changed again. Your draft is still here.","笔记又有了更新，你的草稿仍保留在这里。","筆記又有了更新，你的草稿仍保留在這裡。","ノートが再び更新されました。下書きは残っています。"]
+    case .iosReviewInEditor: return ["You can still make changes before saving.","回到编辑页后，还可以修改再保存。","回到編輯頁後，還可以修改再儲存。","保存する前に、編集画面で変更できます。"]
     case .iosChangesNotSaved: return ["Your changes couldn’t be saved.","无法保存你的修改。","無法儲存你的修改。","変更を保存できませんでした。"]
-    case .iosUseDraftNextVersion: return ["Use my draft for the next version","用我的草稿作为下一版本","用我的草稿作為下一版本","下書きを次のバージョンに使用"]
-    case .iosReviewLatestBeforeSaving: return ["Review the latest version before saving. It will stay in your history.","保存前请先查看最新版本。它会保留在历史记录中。","儲存前請先檢視最新版本。它會保留在歷史記錄中。","保存する前に最新バージョンを確認してください。履歴に残ります。"]
+    case .iosUseDraftNextVersion: return ["Continue with my draft","继续编辑我的草稿","繼續編輯我的草稿","下書きの編集を続ける"]
+    case .iosReviewLatestBeforeSaving: return ["Earlier versions stay in this note’s history.","之前的版本会保留在笔记历史中。","先前的版本會保留在筆記歷史中。","以前のバージョンはノートの履歴に残ります。"]
     case .iosCompareVersions: return ["Compare versions","对比版本","比對版本","バージョンを比較"]
+    case .iosReviewTwoVersions: return ["Review both versions","对照两份修改","比對兩份修改","両方の変更を確認"]
+    case .iosBeforeEdits: return ["Before these edits","修改前的原文","修改前的原文","変更前の本文"]
+    case .iosCombinedDraft: return ["Suggested draft","合并稿预览","合併稿預覽","統合案のプレビュー"]
+    case .iosEditCombinedDraft: return ["Edit combined draft","编辑合并稿","編輯合併稿","統合案を編集"]
+    case .iosKeepTextAsCopy: return ["Save as a separate note","另存为新笔记","另存為新筆記","別のノートとして保存"]
+    case .iosRemoteOriginalMissing: return ["The original is unavailable. Your draft is still on this device.","原笔记已无法访问，草稿仍在本机。","原筆記已無法存取，草稿仍在本機。","元のノートにアクセスできません。下書きはこの端末に残っています。"]
+    case .iosCheckForOriginal: return ["Check for the original","重新查找原笔记","重新尋找原筆記","元のノートを再確認"]
+    case .iosKeepLatestWords: return ["Keep the latest text with my attachments","保留最新文字，应用我的附件修改","保留最新文字，套用我的附件變更","最新の本文を残して添付の変更を適用"]
+    case .iosIncludePendingFiles: return ["Attachments to add","本次要添加的附件","本次要加入的附件","今回追加する添付ファイル"]
+    case .iosOmitPendingFilesHint: return ["Uncheck a file to leave it out. Saved originals stay in the note.","取消勾选可放弃本机追加的附件，原笔记里的附件会保留。","取消勾選可捨棄本機追加的附件，原筆記中的附件會保留。","チェックを外すと今回の追加を取り消せます。保存済みの添付ファイルは残ります。"]
+    case .iosOriginalStillMissing: return ["Still unavailable. Your draft is safe on this device.","仍然无法访问，草稿已保存在本机。","仍無法存取，草稿已儲存在本機。","まだ利用できません。下書きはこの端末に保存されています。"]
+    case .iosReviewLocalDraft: return ["Review saved draft","查看本机稿","檢視本機草稿","保存した下書きを確認"]
     case .iosNoteChangedElsewhere: return ["This note changed on another device. Compare the latest version before syncing your edits.","这条笔记已在其他设备上更改。同步你的修改前请先对比最新版本。","這則筆記已在其他裝置上變更。同步你的修改前請先比對最新版本。","このノートは別のデバイスで変更されました。変更を同期する前に最新バージョンを比較してください。"]
     case .iosRecentPlaces: return ["Recent places","最近地点","最近地點","最近の場所"]
     case .iosOnlineSearchUnavailable: return ["Online search unavailable.","在线搜索不可用。","線上搜尋不可用。","オンライン検索は利用できません。"]
@@ -8786,7 +9116,9 @@ enum InterfaceMessage: CaseIterable {
     case .iosSignOutNote: return ["Signs out this iPhone. Other devices stay signed in. Use Privacy & data to permanently delete your account.","会退出这台 iPhone，其他设备仍保持登录。如需永久删除账号，请使用“隐私与数据”。","會登出這台 iPhone，其他裝置仍保持登入。如需永久刪除帳號，請使用「隱私與資料」。","この iPhone からサインアウトします。他のデバイスはサインインしたままです。アカウントを完全に削除するには「プライバシーとデータ」を使用してください。"]
     case .iosSignOutThisPhone: return ["Sign out this iPhone?","退出这台 iPhone？","登出這台 iPhone？","この iPhone からサインアウトしますか？"]
     case .iosSignOutNeedSignIn: return ["You’ll need to sign in again to open this workspace.","你需要重新登录才能打开此工作空间。","你需要重新登入才能開啟此工作空間。","このワークスペースを開くには再度サインインが必要です。"]
-    case .iosSignOutPendingSync: return ["This iPhone still has notes or messages waiting to sync. Sign in to the same account on this device to continue their delivery.","这台 iPhone 还有等待同步的笔记或消息。请在此设备上登录同一账号以继续发送。","這台 iPhone 還有等待同步的筆記或訊息。請在此裝置上登入同一帳號以繼續傳送。","この iPhone には同期を待っているノートまたはメッセージがあります。配信を続けるには同じアカウントでサインインしてください。"]
+    case .iosSyncSignIn: return ["Your session expired","登录已过期","登入已過期","セッションの有効期限が切れました"]
+    case .iosSyncSignInNote: return ["Work saved on this device stays here. Sign in to the same account on the same server to resume sync.","已存到本机的内容会保留。用原账号登录同一服务器后会继续同步。","已儲存到本機的內容會保留。以原帳號登入同一伺服器後會繼續同步。","この端末に保存済みの内容は残ります。同じサーバーの同じアカウントでサインインすると同期を再開します。"]
+    case .iosSignOutPendingSync: return ["Signing out keeps the notes, drafts and recordings already saved on this device. Sign in to the same account on the same server to open them and resume sync.","退出后，已存到本机的笔记、草稿和录音会保留。用原账号登录同一服务器后，可以重新打开并继续同步。","登出後，已儲存到本機的筆記、草稿和錄音會保留。以原帳號登入同一伺服器後，可以重新開啟並繼續同步。","サインアウトしてもこの端末に保存済みのメモ、下書き、録音は残ります。同じサーバーの同じアカウントでサインインすると、再び開いて同期を再開できます。"]
     case .iosPasswordChangeUnconfirmed: return ["The password change wasn’t confirmed. Try signing in with the new password before submitting another change.","无法确认密码已修改。请先用新密码登录，再提交其他修改。","無法確認密碼已變更。請先以新密碼登入，再提交其他變更。","パスワードの変更を確認できませんでした。新しいパスワードでサインインしてから再度変更してください。"]
     case .iosSignInLinked: return ["Sign-in method linked to this account.","已关联到此账号的登录方式。","已連結到此帳號的登入方式。","サインイン方法をこのアカウントに連携しました。"]
     case .iosLinkingFailed: return ["Linking did not finish. Your current account and drafts are kept.","关联未完成。当前账号和草稿都会保留。","連結未完成。目前帳號和草稿都會保留。","連携は完了しませんでした。現在のアカウントと下書きは保持されます。"]
@@ -8855,12 +9187,18 @@ enum InterfaceMessage: CaseIterable {
     case .iosReviewProviderDisclosure: return ["Review the provider and data disclosure before allowing processing.","允许处理前请先查看服务提供方和数据披露说明。","允許處理前請先檢視服務提供者與資料揭露說明。","処理を許可する前に、提供元とデータの開示内容を確認してください。"]
     case .iosDeleteAccountQuestion: return ["Permanently delete account?","永久删除账号？","永久刪除帳號？","アカウントを完全に削除しますか？"]
     case .iosTypeDelete: return ["Type DELETE","输入 DELETE","輸入 DELETE","DELETE と入力"]
-    case .iosDeleteConfirmNote: return ["This cannot be undone. Type DELETE to confirm. Your originals and conversations will be removed, and all devices will be signed out.","此操作无法撤销。输入 DELETE 确认。你的原文和对话将被移除，所有设备都会退出登录。","此操作無法復原。輸入 DELETE 確認。你的原文和對話將被移除，所有裝置都會登出。","この操作は取り消せません。DELETE と入力して確認してください。元データと会話が削除され、すべてのデバイスがサインアウトされます。"]
+    case .iosDeleteConfirmNote: return ["This permanently deletes your account, originals and conversations, including unsynced drafts and recordings on this iPhone. All devices will sign out. Type DELETE to confirm.","这会永久删除账号、原始记录和对话，包括这台 iPhone 上尚未同步的草稿和录音。所有设备都会退出登录。输入 DELETE 确认。","這會永久刪除帳號、原始記錄和對話，包括這台 iPhone 上尚未同步的草稿和錄音。所有裝置都會登出。輸入 DELETE 確認。","アカウント、元の記録、会話、この iPhone 上の未同期の下書きや録音も完全に削除され、すべての端末からサインアウトします。確認するには DELETE と入力してください。"]
     case .iosSignOutDeviceNamedQuestion: return ["Sign out {name}?","退出 {name}？","登出 {name}？","{name} をサインアウトしますか？"]
     case .iosSignedInDevices: return ["Signed-in devices","已登录的设备","已登入的裝置","サインイン中のデバイス"]
     case .iosAccountSessionsAndRecent: return ["Account sessions and recent sign-ins","账号会话与最近登录记录","帳號工作階段與最近登入記錄","アカウントのセッションと最近のサインイン"]
     case .iosSigningOutAnotherDevice: return ["Signing out another device affects that session. This iPhone stays signed in.","退出其他设备只会影响该设备的会话。这台 iPhone 保持登录。","登出其他裝置只會影響該裝置的工作階段。這台 iPhone 保持登入。","他のデバイスをサインアウトすると、そのセッションに影響します。この iPhone はサインインしたままです。"]
     case .iosSyncThisIphone: return ["Sync · This iPhone","同步 · 这台 iPhone","同步 · 這台 iPhone","同期 · この iPhone"]
+    case .iosPreviewStorage: return ["Photo previews","图片预览","圖片預覽","写真のプレビュー"]
+    case .iosClearPhotoPreviews: return ["Clear photo previews","清理图片预览","清除圖片預覽","写真のプレビューを消去"]
+    case .iosPhotoPreviewsCleared: return ["Previews cleared","预览已清理","預覽已清除","プレビューを消去しました"]
+    case .iosClearPreviewsDetail: return ["Originals, drafts and unsynced edits stay on this iPhone. Some previews need a connection to load again.","本机原件、草稿和未同步的修改都会保留。部分预览需要联网才能重新加载。","本機原檔、草稿和未同步的修改都會保留。部分預覽需要連線才能重新載入。","元のファイル、下書き、未同期の編集はこのiPhoneに残ります。一部のプレビューの再読み込みには接続が必要です。"]
+    case .iosPreviewsUnavailable: return ["Couldn’t check preview storage. Try again.","暂时无法检查预览占用的空间，请重试。","暫時無法檢查預覽占用的空間，請重試。","プレビューの容量を確認できませんでした。もう一度お試しください。"]
+    case .iosPreviewsNotCleared: return ["Some previews couldn’t be cleared. Try again.","部分预览未能清理，请重试。","部分預覽未能清除，請重試。","一部のプレビューを消去できませんでした。もう一度お試しください。"]
     case .iosSyncNow: return ["Sync now","立即同步","立即同步","今すぐ同期"]
     case .iosSyncing: return ["Syncing…","正在同步…","正在同步…","同期中…"]
     case .iosLastChecked: return ["Last checked","上次检查","上次檢查","最終確認"]
@@ -8869,6 +9207,11 @@ enum InterfaceMessage: CaseIterable {
     case .iosMessagesWaiting: return ["Messages waiting","等待同步的消息","等待同步的訊息","同期待ちのメッセージ"]
     case .iosSyncWillRetry: return ["Sync will retry","同步将自动重试","同步將自動重試","同期は自動的に再試行されます"]
     case .iosSyncDetails: return ["Sync details","同步详情","同步詳情","同期の詳細"]
+    case .iosSyncReport: return ["Sync report","同步报告","同步報告","同期レポート"]
+    case .iosSyncReportReview: return ["Preview sync report","预览同步报告","預覽同步報告","同期レポートを確認"]
+    case .iosSyncReportExport: return ["Share report","分享报告","分享報告","レポートを共有"]
+    case .iosSyncReportPrivacy: return ["Only the text below will be shared. It includes sync times, status counts and a new report number. Your notes, recordings and account details stay private.","只会分享下方文字，包括同步时间、各状态的数量和本次报告编号。不会包含笔记、录音或账号信息。","只會分享下方文字，包括同步時間、各狀態的數量和本次報告編號。不會包含筆記、錄音或帳號資訊。","共有されるのは下のテキストだけです。同期時刻、状態別の件数、新しいレポート番号を含みます。ノート、録音、アカウント情報は含みません。"]
+    case .iosSyncReportTime: return ["Times are in UTC. Open again for a fresh report.","时间采用 UTC。重新打开可生成最新报告。","時間採用 UTC。重新開啟可產生最新報告。","時刻は UTC です。開き直すと最新のレポートを作成します。"]
     case .iosWatchConnection: return ["Connection","连接状态","連線狀態","接続"]
     case .iosWatchLiveTextNote: return ["Live text is on automatically. New Watch recordings use Doubao through iPhone for live words and a final transcript. Original audio stays separate. Recovered recordings are not transcribed automatically.","实时转写会自动开启。新的 Watch 录音会通过 iPhone 使用豆包实时转写并生成最终文本。原始音频单独保留。恢复的录音不会自动转写。","即時轉寫會自動開啟。新的 Watch 錄音會透過 iPhone 使用豆包即時轉寫並產生最終文字。原始音訊單獨保留。還原的錄音不會自動轉寫。","ライブ文字起こしは自動的にオンになります。新しい Watch の録音は iPhone 経由で Doubao を使い、リアルタイム文字起こしと最終テキストを生成します。元の音声は別々に保存されます。復元された録音は自動的には文字起こしされません。"]
     case .iosWatchRetryConnection: return ["Retry connection and sync","重试连接和同步","重試連線和同步","接続と同期を再試行"]
@@ -9229,6 +9572,7 @@ enum InterfaceMessage: CaseIterable {
     case .iosReminderCancel: return ["Cancel reminder","取消提醒","取消提醒","リマインダーをキャンセル"]
     case .iosReminderPageTitle: return ["Record reminders","记录提醒","記錄提醒","記録のリマインダー"]
     case .iosReminderOpeningOriginal: return ["Opening original…","正在打开原文件…","正在開啟原檔…","元ファイルを開いています…"]
+    case .iosReminderLocalVersion: return ["Saved on this iPhone","已存于此 iPhone","已存於此 iPhone","このiPhoneに保存済み"]
     case .iosReminderVersion: return ["Version {version}","版本 {version}","版本 {version}","バージョン {version}"]
     case .iosReminderViewCurrent: return ["View current version ({version})","查看当前版本（{version}）","檢視目前版本（{version}）","現在のバージョンを表示（{version}）"]
     case .iosReminderMarkReviewed: return ["Mark reviewed","标记为已查看","標記為已檢視","確認済みにする"]
@@ -9939,10 +10283,43 @@ enum InterfaceMessage: CaseIterable {
     case .iosLiveRecordingFailed: return ["This recording couldn’t be prepared. Check saved recordings.","无法准备这段录音，请检查已保存的录音。","無法準備這段錄音，請檢查已儲存的錄音。","この録音を準備できませんでした。保存済みの録音を確認してください。"]
     case .iosLiveDismissMessage: return ["Dismiss message","关闭提示","關閉提示","メッセージを閉じる"]
     case .iosLiveLoadEarlierRecords: return ["Load earlier records","加载更早的记录","載入更早的紀錄","以前の記録を読み込む"]
+    case .iosEarlierNotesOffline: return ["Earlier notes aren’t on this iPhone yet. Reconnect to load them.","还有更早的笔记未下载，联网后可继续查看。","還有更早的筆記尚未下載，連線後可繼續查看。","以前の記録は未ダウンロードです。接続すると続きを読めます。"]
     case .iosLiveRetryEarlierRecords: return ["Retry earlier records","重试加载更早的记录","重試載入更早的紀錄","以前の記録を再読み込み"]
     case .iosLiveSavedNeedsAttention: return ["Saved here · needs attention","已保存在本机 · 需要处理","已儲存在本機 · 需要處理","ここに保存済み · 対応が必要"]
     case .iosLiveSavedWaitingSync: return ["Saved here · waiting to sync","已保存在本机 · 等待同步","已儲存在本機 · 等待同步","ここに保存済み · 同期待ち"]
     case .iosLiveSavedWaitingSend: return ["Saved here · waiting to send","已保存在本机 · 等待发送","已儲存在本機 · 等待傳送","ここに保存済み · 送信待ち"]
+    case .iosOutboxConnection: return ["Saved · Waiting for a connection","已保存 · 等待联网","已儲存 · 等待連線","保存済み · 接続待ち"]
+    case .iosOutboxVoiceConnection: return ["Saved here · Sync resumes when Tormie is open and online","已存本机 · 联网并打开 Tormie 后自动同步","已存本機 · 連線並開啟 Tormie 後自動同步","端末に保存済み・オンラインで Tormie を開くと同期を再開"]
+    case .iosOutboxSpeechConnection: return ["Saved here · Sync and transcription resume when Tormie is open and online","已存本机 · 联网并打开 Tormie 后自动同步和转写","已存本機 · 連線並開啟 Tormie 後自動同步與轉寫","端末に保存済み・オンラインで Tormie を開くと同期と文字起こしを再開"]
+    case .iosOutboxRetryVoice: return ["Retry syncing this recording","重新同步这条录音","重新同步這段錄音","この録音を再同期"]
+    case .iosOutboxService: return ["Saved · Service unavailable","已保存 · 服务暂不可用","已儲存 · 服務暫時無法使用","保存済み · サービス一時停止中"]
+    case .iosOutboxSecure: return ["Saved · Secure connection failed","已保存 · 安全连接失败","已儲存 · 安全連線失敗","保存済み · 安全な接続に失敗"]
+    case .iosOutboxSecureDetail: return ["Could not verify a secure connection to this service.","无法确认与当前服务的连接是否安全。","無法確認與目前服務的連線是否安全。","このサービスへの接続の安全性を確認できません。"]
+    case .iosOutboxSizeLimit: return ["Saved · Over the upload limit","已保存 · 超出上传大小限制","已儲存 · 超過上傳大小限制","保存済み · アップロード上限を超過"]
+    case .iosOutboxSizeLimitDetail: return ["The service rejected this upload because of its size. The original stays on this device. Other notes can still sync.","这次上传超过了服务的大小限制。原件保留在本机，其他笔记仍可同步。","這次上傳超過服務的大小限制。原件保留在本機，其他筆記仍可同步。","アップロードがサービスのサイズ制限を超えました。元のデータは端末に残り、ほかのノートは同期できます。"]
+    case .iosOutboxRateLimited: return ["Saved · Retrying later","已保存 · 稍后重试","已儲存 · 稍後重試","保存済み · 後で再試行"]
+    case .iosOutboxRetryAt: return ["Saved · Retrying at {time}","已保存 · {time} 重试","已儲存 · {time} 重試","保存済み · {time} に再試行"]
+    case .iosOutboxSpeechAt: return ["Audio saved · Retrying transcription at {time}","原音已保存 · {time} 重试转写","原始錄音已儲存 · {time} 重試轉錄","音声は保存済み · {time} に文字起こしを再試行"]
+    case .iosOutboxDataRestricted: return ["Saved · Waiting for an allowed network","已保存 · 等待可用的网络连接","已儲存 · 等待允許使用的網路","保存済み · 使用可能なネットワークを待っています"]
+    case .iosOutboxEarlier: return ["Saved · Waiting in line","已保存 · 前一条同步后继续","已儲存 · 上一筆同步後繼續","保存済み · 前の同期を待機中"]
+    case .iosOutboxUnconfirmed: return ["Saved · Sync unconfirmed","已保存 · 同步尚未确认","已儲存 · 同步尚未確認","保存済み · 同期未確認"]
+    case .iosOutboxResume: return ["This iPhone will retry automatically when Tormie is open and connected.","打开 Tormie 并联网后，这台 iPhone 会自动重试。","開啟 Tormie 並連線後，這部 iPhone 會自動重試。","接続中に Tormie を開くと、この iPhone が自動で再試行します。"]
+    case .iosOutboxKeepDraft: return ["Keep as draft","转为草稿","轉為草稿","下書きに戻す"]
+    case .iosOutboxHeld: return ["Draft · Sync paused","草稿 · 已暂停同步","草稿 · 已暫停同步","下書き・同期を一時停止中"]
+    case .iosOutboxHeldDetail: return ["You can play and edit this recording here. It won’t sync or start transcription until you resume.","可以在这里播放录音、修改说明。恢复同步前，不会创建云端笔记或开始转写。","可以在這裡播放錄音、修改說明。恢復同步前，不會建立雲端筆記或開始轉寫。","ここで録音を再生し、説明を編集できます。再開するまでは同期も文字起こしも始まりません。"]
+    case .iosOutboxFileInFlight: return ["A file transfer already started and may finish.","已经开始的文件上传可能会完成。","已經開始的檔案上傳可能會完成。","開始済みのファイル転送は完了することがあります。"]
+    case .iosOutboxResumeDraft: return ["Resume sync","恢复同步","恢復同步","同期を再開"]
+    case .iosOutboxHoldFailed: return ["Couldn’t pause sync. Check the recording’s latest status.","未能暂停同步，请查看录音的最新状态。","未能暫停同步，請查看錄音的最新狀態。","同期を停止できませんでした。録音の最新の状態をご確認ください。"]
+    case .iosOutboxResumeFailed: return ["Sync couldn’t resume. Your draft is still here.","未能恢复同步，草稿仍保留在本机。","未能恢復同步，草稿仍保留在本機。","同期を再開できませんでした。下書きは端末に残っています。"]
+    case .iosOutboxTranscribe: return ["Transcription requested for this recording.","已为这条录音选择转写。","已為這段錄音選擇轉寫。","この録音は文字起こしを希望しています。"]
+    case .iosOutboxOriginal: return ["No automatic transcription for this recording.","这条录音不会自动转写。","這段錄音不會自動轉寫。","この録音は自動で文字起こしされません。"]
+    case .iosOutboxLastAttempt: return ["Last attempt · {time}","上次尝试 · {time}","上次嘗試 · {time}","前回の試行 · {time}"]
+    case .iosOutboxWaitingForFile: return ["Sync paused until the recording is available","原录音恢复后继续同步","原錄音恢復後繼續同步","録音が利用可能になると同期を再開します"]
+    case .iosOutboxUnavailable: return ["The local audio can’t be opened right now.","暂时无法打开本机录音。","暫時無法開啟本機錄音。","今はこの端末の録音を開けません。"]
+    case .iosOutboxOpenAudio: return ["Try opening again","重新打开录音","重新打開錄音","もう一度開く"]
+    case .iosOutboxAudioLocked: return ["Unlock this iPhone to listen.","解锁 iPhone 后即可收听。","解鎖 iPhone 後即可收聽。","iPhone のロックを解除すると再生できます。"]
+    case .iosOutboxAudioMissing: return ["This recording can’t be found on this device.","在这台设备上找不到录音文件。","在這台裝置上找不到錄音檔。","この端末に録音ファイルが見つかりません。"]
+    case .iosOutboxAudioMismatch: return ["The local file doesn’t match the saved recording.","本机文件和保存时的录音不一致。","本機檔案和儲存時的錄音不一致。","この端末のファイルが保存時の録音と一致しません。"]
     case .iosLiveShareNote: return ["Share a note","分享一条笔记","分享一則筆記","メモを共有"]
     case .iosLiveChooseNote: return ["Choose a note","选择一条笔记","選擇一則筆記","メモを選択"]
     case .iosLiveDismissShareSuggestion: return ["Dismiss sharing suggestion","关闭分享建议","關閉分享建議","共有の提案を閉じる"]
@@ -9965,6 +10342,11 @@ enum InterfaceMessage: CaseIterable {
     case .iosLiveSelectedCount: return ["{count} selected","已选择 {count} 条","已選取 {count} 則","{count} 件選択中"]
     case .iosLiveMessageNeedsAttention: return ["Message needs attention","消息需要处理","訊息需要處理","メッセージの対応が必要"]
     case .iosLiveRetrySending: return ["Retry sending","重试发送","重試傳送","送信を再試行"]
+    case .iosVoiceMoveDraft: return ["Move to drafts","移到草稿","移至草稿","下書きに戻す"]
+    case .iosVoiceMoveHint: return ["Keep this message unsent. Transcription already in progress may finish.","保留消息，不再发送。已经开始的转录可能会完成。","保留訊息，不再傳送。已開始的轉錄可能會完成。","送信せずに残します。開始済みの文字起こしは完了する場合があります。"]
+    case .iosVoiceMovedDraft: return ["Saved in Unsent captures","已移到未发送的记录","已移至尚未傳送的記錄","未送信の記録に移動しました"]
+    case .iosVoiceMoveLate: return ["Already sending. Check the conversation for delivery.","已开始发送，请在对话里确认结果。","已開始傳送，請在對話中確認結果。","送信が始まりました。チャットで結果を確認してください。"]
+    case .iosVoiceMoveFailed: return ["The move to drafts couldn’t be saved. Sending is paused here. Try again before closing the app.","草稿未能保存，当前已暂停发送。请在关闭应用前重试。","草稿無法儲存，已暫停傳送。請在關閉 App 前重試。","下書きを保存できず、送信を一時停止しました。アプリを閉じる前にもう一度お試しください。"]
     case .iosLiveMessageSavedHere: return ["The message is still saved here.","这条消息仍保存在本机。","這則訊息仍儲存在本機。","メッセージはここに保存されています。"]
     case .iosLiveOpenInComposer: return ["Open in composer","在输入框中打开","在輸入框中開啟","入力欄で開く"]
     case .iosLiveCheckReplyIssue: return ["Check this reply in the conversation.","请在对话中检查这条回复。","請在對話中檢查這則回覆。","会話でこの返信を確認してください。"]
@@ -10037,12 +10419,15 @@ enum InterfaceMessage: CaseIterable {
     case .iosToolStatusDeclined: return ["Declined · no tool was run","已拒绝 · 未运行工具","已拒絕 · 未執行工具","拒否済み · ツールは実行されませんでした"]
     case .iosToolStatusFailed: return ["Tool failed","工具运行失败","工具執行失敗","ツールが失敗しました"]
     case .iosToolStatusUncertain: return ["Outcome unconfirmed · check the external service before trying again","结果未确认 · 重试前请检查外部服务","結果未確認 · 重試前請檢查外部服務","結果未確認 · 再試行する前に外部サービスを確認してください"]
+    case .iosRecordingRecoveryPartial: return ["Some recording details couldn’t be read. Check recovered audio before saving.","部分录音信息无法读取。请先回听找回的原音，再决定是否保存。","部分錄音資訊無法讀取。請先聆聽找回的原音，再決定是否儲存。","一部の録音情報を読み込めません。復元した音声を再生してから保存してください。"]
     case .iosRecListFailed: return ["Saved recordings could not be listed. Their files remain on this device.","无法列出已保存的录音，文件仍保留在本机。","無法列出已儲存的錄音，檔案仍保留在本機。","保存済みの録音を一覧できませんでした。ファイルはこの端末に残っています。"]
     case .iosRecSignInRequired: return ["Sign in before recording so the original stays with your account.","请先登录再录音，这样原录音会跟随你的账号保存。","請先登入再錄音，這樣原錄音會跟隨你的帳號儲存。","録音する前にサインインすると、元の録音がアカウントに保存されます。"]
     case .iosRecAlreadyActive: return ["A recording is already active. Finish it before starting another.","已有录音正在进行，请先结束再开始新的录音。","已有錄音正在進行，請先結束再開始新的錄音。","録音が進行中です。終了してから新しく開始してください。"]
     case .iosRecMicOff: return ["Microphone access is off. Enable it in Settings, or write a record.","麦克风权限已关闭。请在设置中开启，或改为写一条笔记。","麥克風權限已關閉。請在設定中開啟，或改為寫一則筆記。","マイクへのアクセスがオフです。設定で有効にするか、メモを書いてください。"]
     case .iosRecStartFailed: return ["Recording did not start. Existing originals remain available below.","录音未能开始，已有原录音仍可在下方查看。","錄音未能開始，已有原錄音仍可在下方檢視。","録音を開始できませんでした。既存の元データは下に残っています。"]
     case .iosRecInterrupted: return ["Recording was interrupted. The audio captured so far remains on this device.","录音被中断，已录到的音频仍保留在本机。","錄音被中斷，已錄到的音訊仍保留在本機。","録音が中断されました。ここまで録れた音声はこの端末に残っています。"]
+    case .iosRecInputChanged: return ["Audio source changed. Recording stopped. The part you recorded is on this device.","音频设备已切换，录音已停止。已录片段保留在本机。","音訊裝置已切換，錄音已停止。已錄片段保留在本機。","音声入力が切り替わったため録音を停止しました。録音済みの音声はこの端末に残っています。"]
+    case .iosRecInputStopped: return ["Audio input stopped. Check the recording on this device before you continue.","音频输入已中断。继续前，请先检查本机录音。","音訊輸入已中斷。繼續前，請先檢查本機錄音。","音声入力が中断されました。続ける前に、この端末の録音を確認してください。"]
     case .iosRecStoppedStateFailed: return ["Recording stopped, but its recovery state could not be updated. Existing audio has not been removed.","录音已停止，但恢复状态未能更新。已有音频未被移除。","錄音已停止，但復原狀態未能更新。已有音訊未被移除。","録音は停止しましたが、復旧状態を更新できませんでした。既存の音声は削除されていません。"]
     case .iosRecCancelFailed: return ["Cancel didn’t finish. Your original is still available in saved recordings.","取消未完成，你的原录音仍可在已保存的录音中找到。","取消未完成，你的原錄音仍可在已儲存的錄音中找到。","キャンセルが完了しませんでした。元の録音は保存済みの録音に残っています。"]
     case .iosRecEmptyClearFailed: return ["The empty recording couldn’t be cleared. It remains on this device.","空录音未能清除，仍保留在本机。","空錄音未能清除，仍保留在本機。","空の録音を消去できませんでした。この端末に残っています。"]
@@ -10089,6 +10474,26 @@ enum InterfaceMessage: CaseIterable {
     case .iosVoiceOptDeferredHint: return ["Keeps this new original’s transcription choice until the service is available.","在服务可用前，保留这条新原文件的转写选择。","在服務可用前，保留這條新原檔的轉寫選擇。","サービスが利用可能になるまで、この新しい元データの文字起こし設定を保持します。"]
     case .iosVoiceOptPreferenceHint: return ["Saves your transcription preference for when the service is available.","保存你的转写偏好，等服务可用时使用。","儲存你的轉寫偏好，等服務可用時使用。","サービスが利用可能になったときに使う文字起こし設定を保存します。"]
     case .iosCardTurningText: return ["Turning audio into text…","正在把音频转成文字…","正在把音訊轉成文字…","音声を文字に変換中…"]
+    case .iosVoiceOriginalOnly: return ["Recording synced · No transcript","录音已同步 · 未转写","錄音已同步 · 未轉寫","録音を同期済み · 文字起こしなし"]
+    case .iosVoiceNoSpeech: return ["No clear speech detected. Recording saved.","未听清人声，已保留原录音。","未聽清人聲，已保留原錄音。","音声を聞き取れませんでした。元の録音は保存済みです。"]
+    case .iosVoiceOneUnclear: return ["One recording had no clear speech. Originals saved.","有一段录音未听清人声，已保留全部原音。","有一段錄音未聽清人聲，已保留全部原音。","聞き取れない録音がありました。元の録音はすべて保存済みです。"]
+    case .iosVoiceAddCaption: return ["Add a caption","添加说明","加入說明","説明を追加"]
+    case .iosVoiceCaptionSeparate: return ["Your caption stays separate from any transcript.","说明会单独保存，转录不会覆盖它。","說明會分開儲存，轉錄不會覆蓋它。","説明は文字起こしとは別に保存されます。"]
+    case .iosCaptionRecordingChanged: return ["The recording changed. Your caption is still in this draft.","录音已更换，说明仍保留在草稿中。","錄音已更換，說明仍保留在草稿中。","録音が変更されました。説明は下書きに残っています。"]
+    case .iosVoiceReviewAccess: return ["Review transcription access","查看转写权限","查看轉寫權限","文字起こしの権限を確認"]
+    case .iosVoicePermissionOff: return ["Recording synced · Transcription is off","录音已同步 · 转写已关闭","錄音已同步 · 轉寫已關閉","録音を同期済み · 文字起こしはオフです"]
+    case .iosVoiceRequestWaiting: return ["Recording synced · Waiting to transcribe","录音已同步 · 等待转写","錄音已同步 · 等待轉寫","録音を同期済み · 文字起こし待ち"]
+    case .iosVoiceSyncProcessing: return ["Recording synced · Transcribing…","录音已同步 · 正在转写…","錄音已同步 · 正在轉寫…","録音を同期済み · 文字起こし中…"]
+    case .iosVoiceCheckStatus: return ["Check status","检查进度","檢查進度","進捗を確認"]
+    case .iosVoiceCheckingStatus: return ["Checking…","正在查询…","正在查詢…","確認中…"]
+    case .iosVoiceLastProgress: return ["Last update · {time}","上次有进展 · {time}","上次有進展 · {time}","前回の更新 · {time}"]
+    case .iosVoiceCheckedAt: return ["Checked at {time} · No change yet","{time} 已查询，进度暂无变化","{time} 已查詢，進度暫無變化","{time} に確認 · 変化はありません"]
+    case .iosVoiceCheckFailed: return ["Couldn’t check right now. Your recording is synced.","暂时查不到进度，录音已同步。","暫時查不到進度，錄音已同步。","進捗を確認できませんでした。録音は同期済みです。"]
+    case .iosVoiceCheckAfter: return ["Check again at {time}","{time} 后可再次查询","{time} 後可再次查詢","{time} 以降に再確認できます"]
+    case .iosVoiceSyncFailed: return ["Recording synced · Transcription failed","录音已同步 · 转写失败","錄音已同步 · 轉寫失敗","録音を同期済み · 文字起こしに失敗しました"]
+    case .iosVoiceRetryText: return ["Retry transcription","重试转写","重試轉寫","文字起こしを再試行"]
+    case .iosChooseRecording: return ["Choose recording","选择原音","選擇原音","録音を選択"]
+    case .iosTranscribePart: return ["Transcribe recording {number} with Doubao","用豆包转写第 {number} 段","用豆包轉寫第 {number} 段","Doubao で録音 {number} を文字起こし"]
     case .iosCardReviewReady: return ["Recognized text is ready to review.","识别文字已准备好，可以核对。","辨識文字已準備好，可以核對。","認識されたテキストを確認できます。"]
     case .iosCardTextUnavailable: return ["Audio saved. Text unavailable.","音频已保存，文字不可用。","音訊已儲存，文字不可用。","音声は保存されました。テキストは利用できません。"]
     case .iosCardTextUpdateFailed: return ["Couldn’t update the text.","未能更新文字。","未能更新文字。","テキストを更新できませんでした。"]
@@ -10169,6 +10574,9 @@ enum InterfaceMessage: CaseIterable {
     case .iosStoreReactionsUnavailable: return ["Reactions aren’t available right now.","暂时无法添加回应。","暫時無法加入回應。","現在リアクションは利用できません。"]
     case .iosStoreRecordSyncedNoFeedback: return ["Record synced. AI feedback did not start. You can request it later.","记录已同步，AI 反馈未开始，稍后可以再请求。","記錄已同步，AI 回饋未開始，稍後可以再要求。","記録を同期しました。AI フィードバックは開始されていません。後でリクエストできます。"]
     case .iosStoreRecordTooLong: return ["Record text must be at most 1 MiB.","笔记文字不能超过 1 MiB。","筆記文字不能超過 1 MiB。","記録のテキストは最大 1 MiB です。"]
+    case .iosWritingOverLimit: return ["Over 1 MiB. Shorten the text to sync.","正文超过 1 MiB，缩短后可同步。","正文超過 1 MiB，縮短後即可同步。","本文が 1 MiB を超えています。短くすると同期できます。"]
+    case .iosWritingRejected: return ["Edit exceeds 4 MiB. Nothing was inserted.","修改后会超过 4 MiB，本次未插入。","修改後會超過 4 MiB，這次未插入。","編集後に 4 MiB を超えるため、挿入しませんでした。"]
+    case .iosWritingCopyAll: return ["Copy all text","复制全文","複製全文","全文をコピー"]
     case .iosStoreRecordingSyncedNoFeedback: return ["Recording synced. AI feedback did not start; you can request it later.","录音已同步，AI 反馈未开始，稍后可以请求。","錄音已同步，AI 回饋未開始，稍後可以要求。","録音を同期しました。AI フィードバックは開始されていません。後でリクエストできます。"]
     case .iosStoreRefreshAgents: return ["Refresh Agents before sending to this conversation.","发送到此对话前，请先刷新 Agent。","傳送至此對話前，請先重新整理 Agent。","この会話に送信する前に Agent を更新してください。"]
     case .iosStoreRemoveAttachmentFirst: return ["Remove an attachment before adding more to this record.","请先移除一个附件，再向此记录添加更多附件。","請先移除一個附件，再向此記錄加入更多附件。","この記録に追加する前に、添付を 1 つ削除してください。"]
@@ -10273,6 +10681,7 @@ enum InterfaceMessage: CaseIterable {
     case .iosTagRetryLoadHint: return ["Retry loading matching notes","重试加载匹配的笔记","重試載入符合的筆記","一致するノートの読み込みを再試行"]
     case .iosTagLoadingNotes: return ["Loading notes","正在加载笔记","正在載入筆記","ノートを読み込み中"]
     case .iosWaveformPosition: return ["Playback position","播放位置","播放位置","再生位置"]
+    case .iosWaveformSeconds: return ["{current} of {total} seconds","已播放 {current} 秒，共 {total} 秒","已播放 {current} 秒，共 {total} 秒","{total} 秒中 {current} 秒を再生"]
     case .iosAuthOpenApp: return ["Open the app to continue signing in.","请打开应用以继续登录。","請開啟應用程式以繼續登入。","サインインを続けるにはアプリを開いてください。"]
     case .iosAuthOpenFailed: return ["Sign-in could not open. Please try again.","无法打开登录，请重试。","無法開啟登入，請重試。","サインインを開けませんでした。もう一度お試しください。"]
     case .iosNetRequestFailed: return ["The service could not complete this request. Try again.","服务未能完成此请求，请重试。","服務未能完成此要求，請再試一次。","サービスはこのリクエストを完了できませんでした。再試行してください。"]
@@ -10365,6 +10774,7 @@ enum InterfaceMessage: CaseIterable {
     case .transcriptUpdated: return ["Transcript updated.","转写已更新。","轉錄已更新。","文字起こしを更新しました。"]
     case .transcriptKept: return ["Saved transcript kept.","已保留原转写。","已保留原轉錄。","保存済みの文字起こしを維持しました。"]
     case .transcriptChangedOrCheckFailed: return ["The saved text changed or the check didn’t finish.","已保存的文字有变化，或检查未完成。","已儲存的文字有變更，或檢查未完成。","保存済みのテキストが変わったか、確認が終わりませんでした。"]
+    case .transcriptLatestSaved: return ["Latest saved transcript","最新保存的转录文字","最新儲存的轉錄文字","最後に保存した文字起こし"]
     case .transcriptCheckLatestEdits: return ["Check latest edits","检查最新修改","檢查最新修改","最新の編集を確認"]
     case .transcriptAlreadyMatches: return ["Your saved transcript already matches.","已保存的转写与当前内容一致。","已儲存的轉錄與目前內容一致。","保存済みの文字起こしと一致しています。"]
     case .transcriptAccept: return ["Accept","采纳","採用","採用"]

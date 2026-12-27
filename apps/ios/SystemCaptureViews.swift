@@ -115,6 +115,14 @@ struct SystemCaptureSettings: View {
         }.navigationTitle(language.text(.iosSystemShortcuts)).settingsDone().environment(\.locale, Locale(identifier: language.rawValue))
       } label: { Label(language.text(.iosSystemShortcuts), systemImage: "square.stack.3d.up") }
       if bridge.pendingCount > 0 { LabeledContent(language.text(.iosSystemWaitingToSync), value: String(bridge.pendingCount)) }
+      if bridge.unreadableCount > 0 || !bridge.damagedOriginals.isEmpty {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(language.text(.iosSystemErrorDamaged)).font(.footnote).foregroundStyle(.secondary)
+          Button(language.text(.authRetry)) {
+            Task { await bridge.resume(store); bridge.retryPending(immediately: true) }
+          }.buttonStyle(.borderless).frame(minHeight: 44)
+        }
+      }
       if let notice = bridge.notice { Text(language.captureMessageText(notice)).font(.footnote).foregroundStyle(.secondary) }
       if let error = bridge.error { Text(language.captureMessageText(error)).font(.footnote).foregroundStyle(.secondary) }
     }.fullScreenCover(isPresented: $showingRecorder) { SystemRecordingView(startImmediately: true, store: store) }

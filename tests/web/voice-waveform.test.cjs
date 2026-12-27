@@ -4,6 +4,15 @@ const assert=require('node:assert/strict');
 const {workspace}=require('./helpers/workspace.cjs');
 const {randomUUID}=require('node:crypto');
 
+test('T-06 no speech is distinct from connection failure and appears only for the failed job',async()=>{
+ const {voiceStateLabel}=await import('../../apps/web/voice-player.mjs');
+ const job={status:'failed',asset_ids:['a'],error:{code:'voice_no_speech',message:'Synthetic private provider output'}};
+ assert.equal(voiceStateLabel(job),'No clear speech detected. Recording saved.');
+ assert.equal(voiceStateLabel({...job,asset_ids:['a','b']}),'One recording had no clear speech. Originals saved.');
+ assert.equal(voiceStateLabel({...job,error:{code:'transcription_failed'}}),'Transcription did not finish.');
+ assert.equal(voiceStateLabel({...job,status:'complete'}),'');
+});
+
 async function player(t,duration=120){
  const {page}=await workspace(t,{count:0});
  await page.evaluate(async duration=>{

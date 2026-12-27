@@ -200,20 +200,16 @@ export class Library {
       && record.meta?.transcript?.derived !== true && !record.assets?.length && Boolean(record.text.trim());
   }
 
-  capture(user, input, key, { ownerView = true, canOrganize = ownerView } = {}) {
+  capture(user, input, key, { ownerView = true, canOrganize = ownerView, saveOnly = false } = {}) {
     if ((input.kind && input.kind !== 'text') || input.assets?.length || input.meta?.source === 'flomo'
       || input.meta?.text_layer === 'derived_transcript' || input.meta?.transcript?.derived === true) {
       fail(400, 'invalid_library_capture', 'Library capture supports original text.');
     }
     const receipt = this.store.receipt(user,'library:capture',key,input,() => {
-      const record = this.store.insertRecord(user,input);
-      if(this.store.proactive?.paused(user))return {id:record.id,version:record.version,organization:{status:'not_requested'}};
-      if(ownerView){
-        this.store.taskInbox?.capture(user,record,input.task_capture);
-        this.store.proactive?.capture(user,record,input.task_capture);
-      }
-      if (ownerView) this.store.panels?.enqueue(user, record);
-      const consent = canOrganize && this.isOriginalText(record) && this.organizationConsent(user);
+      const { record, automatic } = this.store.insertCapture(user, input, {
+        saveOnly, interactive:ownerView, organizePanel:ownerView
+      });
+      const consent = automatic && canOrganize && this.isOriginalText(record) && this.organizationConsent(user);
       const organization = { status:consent ? 'queued' : 'not_requested' };
       if (consent) this.queue(user,record,consent);
       return { id:record.id, version:record.version, organization };

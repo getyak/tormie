@@ -5,6 +5,7 @@ import {mountMacKeyboard} from './keyboard-shortcuts.mjs';
 import {imagePreviewURL,supportsImagePreview} from '/api.mjs';
 import {agentPortrait} from './agent-identity.mjs';
 import {createMacNoteSearch,macSearchButton} from './mac-note-search.mjs';
+import {createLocalDesktopHost} from './local-desktop-host.mjs';
 import {mountMacDesktop} from './mac-desktop-entry.mjs';
 import {createReinstallPanel} from './moving-day-settings.mjs';
 import {createMovingDay} from './moving-day.mjs';
@@ -156,9 +157,34 @@ const reinstallPanel=createReinstallPanel({request:api,nativeRequest,getState:()
 window.addEventListener('tormie-prepare-reinstall',()=>void reinstallPanel.open());
 
 let commonDesktop=null,commonDesktopOwner=null,accountQuickNote=false;
-let noteSearch,localPane;
+let noteSearch,localPane,localDesktopHost;
+function localWorkspace(){
+  return localDesktopHost??=createLocalDesktopHost({
+    getState:()=>app.state,api,nativeRequest:native?nativeRequest:undefined,onError:error=>toast(error.message),
+    footer:()=>accountRow(app.state.account,app.state.localLanguage),
+    route:()=>({conversations:'conversation',chat:'conversation',library:'plugins','account-library':'library',records:'notes'})[app.page]||'agent',
+    closeDiscussion:()=>{
+      if(document.querySelector('.workspace > .inspector')){
+        app.hideInspector=true;
+        renderLocalDiscussion();
+      }
+    },
+    openCard:async(action,item,opener)=>{
+      if(action==='work'){
+        app.page='records';app.selectedRecord=item.record_id;app.selectedThread=item.thread_id;
+        app.selectedItem=findRecord(item.record_id);app.hideInspector=false;
+        app.discussionOpener='record-work-'+item.run_id;
+        render();
+        return;
+      }
+      const owner=cardOwner();
+      return performCardAction(action==='discuss'?'ask':action,item,{opener,isCurrent:()=>owner===cardOwner()});
+    },
+  });
+}
+
 // The installed Mac app has the account desktop even before service discovery.
-const hasAccountDesktop=()=>app.state?.account?.status==='signed_in'&&(native||app.state.account.capabilities?.desktop_application===true);
+const hasAccountDesktop=()=>app.state?.account?.status==='signed_in'&&usesHeaderSearch();
 const hasSharedChat=()=>app.state?.account?.status==='signed_in'&&app.state.account.capabilities?.shared_agent_conversation===true;
 const usesHeaderSearch=()=>native || app.state?.account?.capabilities?.desktop_application===true;
 let sharedWorkspaceHost=null;
@@ -213,7 +239,7 @@ if(native){
  window.tormiePrepareForUpdate=async()=>{
   const owner=cardOwner(),status=app.state?.account?.status,root=$('#app');
   const busy=()=>composingInput||composing||auth.busy||app.busy||app.captureSaving||app.mediaSaving||app.replySending
-   ||document.querySelector('.share-studio[open], #mac-shortcut-capture[open], .inline-editor, [data-focus-key="finish-recording"]');
+   ||document.querySelector('.share-studio[open], #mac-shortcut-capture[open], .inline-editor, .capture-voice-slot[data-active], .capture-media-controls [data-focus-key="finish-recording"]');
   if(!root||heldDesk||busy()||!['signed_in','signed_out','local_archive'].includes(status)
     ||commonDesktop&&!commonDesktop.canRestart())return false;
   heldDesk={root,wasInert:root.inert};root.inert=true;
@@ -442,7 +468,7 @@ async function readInsightSource(source,{signal,offset=0,length=1600}={}) {
 const cardCitations=createCardCitations({root:document,getOwner:()=>!workspaceGate&&['local_archive','signed_in'].includes(app.state?.account?.status)?cardOwner():null,
   resolveSource:anchor=>resolveInsightCitation(anchor,citationSources(anchor)),loadSource:readInsightSource,onOpenSource:source=>openResearchSource(source)});
 const recordTrash=createRecordTrash({getOwner:cardOwner,request:(path,options={})=>{
-  if(options.method==='DELETE')return api(path.slice(1),{expectedVersion:options.body.expected_version,receipt:options.idempotencyKey},'DELETE');
+  if(options.method==='DELETE')return api(path.slice(1),{expectedVersion:options.body.expected_version,expectedUpdatedAt:options.body.expected_updated_at,receipt:options.idempotencyKey},'DELETE');
   if(path.endsWith('/restore'))return api(path.slice(1),{...options.body,receipt:options.idempotencyKey},'POST');
   return api(path.slice(1));
 },onDeleted:async(id,result)=>{
@@ -495,7 +521,7 @@ function closeDiscussionFromShortcut(pane){
   }else if(!draft?.pending&&!draft?.conflict)finish();
 }
 if(native){
-  const localDiscussion='.workspace > .inspector:not(.agent-chat)';
+  const localDiscussion='.workspace > .inspector:not(.agent-chat),.desktop-local-pane > .inspector:not(.agent-chat)';
   const accountDiscussion='dialog[open]:is(.card-discussion-pane,.mac-conversation-detail)';
   let activeDiscussion=null;
   const trackDiscussion=event=>{
@@ -805,10 +831,17 @@ async function selectDirectoryRow(location,id,remember=true){
  if(choice!==directoryChoice||owner!==cardOwner()||app.page!=='conversations')return;
  app.hideInspector=false;render();
 }
+function localAccountEntry(kind){
+ const {t,label}=localText();
+ const chat=kind==='chat';
+ return '<section class="local-chat-start"><h1>'+esc(t(chat?'nav.conversation':'nav.library'))+'</h1><p>'+esc(label(kind))+'</p><div>'+
+   button('show-sign-in',esc(t('auth.login')),'primary')+(chat?button('add-agent',esc(label('add')),'subtle'):'')+'</div></section>';
+}
 function conversationsPage(){
  const d=directory.owner===cardOwner()?directory:{rows:[],work:[],scope:'chat',filter:'All',query:''};
  const row=(location,id,title,caption)=>button('open-directory-row',esc(title)+'<small>'+esc(caption)+'</small>','directory-row','data-key="'+esc(rowKey(app.state,location,id))+'" aria-current="'+(d.selection?.location===location&&d.selection.id===id?'true':'false')+'" data-location="'+location+'" data-id="'+esc(id)+'"');
  const accountPage=app.state.account.status==='signed_in';
+ if(localDesktopHost&&!app.state.threads.length)return localAccountEntry('chat');
  const scoped=accountPage&&app.state.account.capabilities?.conversation_directory_scopes===true;
  const scope=scoped?d.scope:undefined;
  const notes=scope==='notes';
@@ -1243,6 +1276,7 @@ function runsTable(runs) {
 function disposeCommonDesktop() {
   if(!commonDesktop)return;
   commonDesktop.dispose();commonDesktop=null;localPane=null;
+  localDesktopHost?.dispose();localDesktopHost=null;
   delete document.documentElement.dataset.nativeToolbarPending;
   delete document.documentElement.dataset.nativeWorkspaceToolbar;
   delete document.documentElement.dataset.nativeNoteActions;
@@ -1266,7 +1300,7 @@ function enableNativeWorkspaceToolbar(desktop) {
 }
 const readingCaptureLinks=new WeakSet();
 async function deliverCaptureLink(desktop=commonDesktop) {
-  if(!native||!desktop||desktop!==commonDesktop||readingCaptureLinks.has(desktop))return;
+  if(!native||isLocal()||!desktop||desktop!==commonDesktop||readingCaptureLinks.has(desktop))return;
   readingCaptureLinks.add(desktop);
   try {
     await desktop.ready;
@@ -1317,6 +1351,37 @@ function localArchiveMarkup() {
     (app.hideInspector?'':inspector());
 }
 
+// A local reply belongs beside the shared feed. Do not mount a second
+// Notes page just to inspect a result or continue a conversation.
+function renderLocalDiscussion(){
+  const workspace=document.querySelector('#app.common-desktop-root .workspace');
+  if(!workspace)return;
+  const previous=workspace.querySelector(':scope > .inspector');
+  const divider=workspace.querySelector(':scope > [data-discussion-resize]');
+  if(app.hideInspector||app.page!=='records'||workspace.querySelector('[data-mac-notes]').hidden){
+    if(previous){
+      discussionLayout.reset();previous.remove();divider?.remove();
+      workspace.classList.remove('discussion-open');delete workspace.dataset.discussionMode;
+    }
+    return;
+  }
+  if(composing){deferredRender=true;return;}
+  const focused=previous?.contains(document.activeElement)?document.activeElement.id:null;
+  const threadChanged=restoreVisibleReply();
+  const view=previous?.querySelector('#conversation'),top=view?.scrollTop;
+  const following=!view||view.scrollHeight-view.clientHeight-top<60;
+  const template=document.createElement('template');
+  template.innerHTML=inspector();
+  if(!template.content.firstElementChild)return;
+  if(previous)previous.replaceWith(template.content);
+  else workspace.append(template.content);
+  if(!divider)workspace.insertAdjacentHTML('beforeend','<div class="discussion-resize" data-discussion-resize role="separator" aria-label="Resize notes and AI" aria-orientation="vertical" tabindex="0" hidden></div>');
+  workspace.classList.add('discussion-open');discussionLayout.attach(workspace);
+  const next=workspace.querySelector(':scope > .inspector #conversation');
+  if(next)next.scrollTop=threadChanged||following?next.scrollHeight:top;
+  refreshRouting();
+  if(focused)document.getElementById(focused)?.focus({preventScroll:true});
+}
 function renderLocalPane() {
   if(composing){deferredRender=true;return;}
   const focused=document.activeElement,focusId=localPane.contains(focused)?focused.id:null;
@@ -1329,6 +1394,10 @@ function renderLocalPane() {
   localPane.dataset.localView=app.page;
   const markup={
     agents:agentsPage,profile:profilePage,setup:setupPage,chat:directChatPage,records:localArchiveMarkup,
+    conversations:()=>conversationsPage()+(app.hideInspector?'':inspector()),
+    'account-library':()=>localAccountEntry('library'),
+    library:()=>libraryPage({...app.state,capabilityBusy:app.capabilityBusy},app.libraryView,capabilityArt),
+    activity:()=>'<section class="full-pane"><div class="pane-header"><h1>'+esc(localText().label('activity'))+'</h1></div>'+runsTable(app.state.runs)+'</section>',
   }[app.page]?.()||agentsPage();
   const openDetails=new Set([...localPane.querySelectorAll('details[data-keep][open]')].map(node=>node.dataset.keep));
   reconcileVoiceDOM(localPane,markup);
@@ -1343,10 +1412,10 @@ function render() {
   noteSearch?.reconcile();
   applyAccountStatus();
   if(native&&app.state) movingDay.present(app.state);
-  if(!workspaceGate&&hasAccountDesktop()){
+  if(!workspaceGate&&usesHeaderSearch()&&['local_archive','signed_in'].includes(app.state?.account?.status)){
     const owner=cardOwner();
     if(commonDesktopOwner!==owner){disposeCommonDesktop();commonDesktopOwner=owner;}
-    if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),
+    if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:isLocal()?localWorkspace():accountWorkspace(),
       agentBridge:native?{
         request:(operation,input={})=>api('acp/'+operation,input),
         authorize:(operation,adapter)=>nativeRequest('acpAdapter',{operation,adapter}),
@@ -1362,13 +1431,16 @@ function render() {
         const result=await nativeRequest('window',{action:'expand'});
         if(!result?.ok)throw Error('The workspace window did not expand.');
       }:undefined,
-      onLocalWorkspace:({agentID,threadId,conversation,archive,work,isCurrent,mount})=>{
+      onLocalWorkspace:({agentID,threadId,conversation,archive,work,isCurrent,mount,localRoute})=>{
         if(agentID&&!agent(agentID))throw new Error('This Agent is unavailable on this Mac.');
         if(conversation)return openAgentChat(agentID,threadId,{isCurrent,onOpen:()=>{localPane=mount();}});
         if(!isCurrent())return;
         localPane=mount();
         if(agentID){inspectLocalAgent(agentID);return;}
-        app.page=archive?'records':'agents';
+        app.page=archive?'records':({conversation:'conversations',plugins:'library',library:'account-library'})[localRoute]||'agents';
+        if(app.page==='conversations'&&directory.owner!==cardOwner()){
+          directory={owner:cardOwner(),serial:0,rows:[],work:[],scope:'chat',filter:'All',query:'',cursor:null,error:''};
+        }
         app.modal=null;
         app.hideInspector=!work;
         if(work){app.selectedRecord=work.record_id;app.selectedThread=work.thread_id;}
@@ -1396,8 +1468,10 @@ function render() {
       checkCaptureLinks(commonDesktop);
       void commonDesktop.ready.then(()=>{syncMacUpdateButton();return macKeyboard?.workspaceReady();}).catch(()=>{});
     }
+    localDesktopHost?.refreshLanguage();
     commonDesktop.hostChanged();
     if(localPane?.isConnected&&!localPane.hidden)renderLocalPane();
+    else if(localDesktopHost){renderLocalDiscussion();renderModal();}
     return;
   }
   if(commonDesktop){disposeCommonDesktop();commonDesktopOwner=null;}
@@ -1747,8 +1821,8 @@ function openSettings() {if(app.state?.account?.status==='signed_in'){void openA
 const nativeRequests = new Map();
 const macKeyboard=native&&window.webkit?.messageHandlers?.tormie?mountMacKeyboard({
  request:nativeRequest,getDesktop:()=>commonDesktop,
- getHost:()=>hasAccountDesktop()?accountWorkspace().desktopHost():null,
- flushCaptures:()=>accountWorkspace().flush(),
+ getHost:()=>localDesktopHost?.desktopHost()??(hasAccountDesktop()?accountWorkspace().desktopHost():null),
+ flushCaptures:()=>localDesktopHost?Promise.resolve():accountWorkspace().flush(),
  onError:toast
 }):null;
 function nativeRequest(kind, extra = {}) {
@@ -1948,6 +2022,11 @@ document.addEventListener('click', async event => {
     if(action==='save-only'){app.captureEnvelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.recipient='none';app.mentionQuery=null;refreshRouting();refreshMentionPicker();return;}
     if(action==='prepare-reinstall'){app.sidebarMoreOpen=false;render();void reinstallPanel.open();return;}
     if(action==='assistant-settings'){app.modal={type:'assistant-settings',returnFocus:control.id};renderModal();document.querySelector('#overlay [data-action=close-modal]')?.focus({preventScroll:true});return;}
+    if(action==='nav'&&localDesktopHost&&['records','tags','trash','conversations','library','agents'].includes(control.dataset.page)){
+      const page=control.dataset.page;
+      await commonDesktop.navigate(({records:'notes',conversations:'conversation',library:'plugins',agents:'agent'})[page]||page);
+      return;
+    }
     if(action==='nav'&&control.dataset.page==='conversations'){
       const owner=cardOwner(),choice=++directoryChoice;app.page='conversations';app.hideInspector=true;await loadDirectory();
       if(app.state.account.capabilities?.conversation_context_management&&owner===cardOwner()&&app.page==='conversations'){
@@ -1996,7 +2075,18 @@ document.addEventListener('click', async event => {
     if (action === 'account') {control.focus({preventScroll:true});if(app.state.account.status==='signed_in')await openAccountWorkspace('settings',{section:'account'});else openSettings();}
     if (action === 'review-sync') { const result = await api('records/review'); app.reviewMode = true; app.search = ''; app.searchResult = result.records; app.searchNext = null; app.modal = null; app.page = 'records'; render(); }
     if (action === 'sync-now') { const result = await api('account/sync', {}); updateState(result); }
-    if(action==='show-sign-in'&&isLocal()&&(attachments.length||app.captureSaving||(captureEditor.read()??app.capture).trim())){
+    if(action==='show-sign-in'&&localDesktopHost){
+      const owner=cardOwner();
+      await commonDesktop.prepareClose();
+      if(owner!==cardOwner())return;
+      auth.localLanguage=app.state.localLanguage;
+      await inlineEditor.prepareClose();
+      if(owner!==cardOwner())return;
+      authGeneration++;
+      const result=await api('account/sign-in',{});
+      app.modal=null;await adoptWorkspace(result.account);return;
+    }
+    if(action==='show-sign-in'&&isLocal()&&!localDesktopHost&&(attachments.length||app.captureSaving||(captureEditor.read()??app.capture).trim())){
       toast('Save or clear your draft before signing in.');return;
     }
     if (action === 'sign-out' || action === 'show-sign-in') { await sharedWorkspaceHost?.prepareBoundary();await inlineEditor.prepareClose();authGeneration++; const result = await api('account/logout', {}); app.modal = null; await adoptWorkspace(result.account); }

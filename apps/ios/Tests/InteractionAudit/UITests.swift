@@ -1,3 +1,4 @@
+import AVFoundation
 import ImageIO
 import UIKit
 import XCTest
@@ -43,7 +44,11 @@ import XCTest
     let back = bar.buttons["source-return-to-chat"]
     (back.exists ? back : bar.buttons["Done"]).tap()
   }
-  override func setUpWithError() throws { continueAfterFailure = false }
+  private var startWithEmptyOutbox = false
+  override func setUpWithError() throws {
+    continueAfterFailure = false
+    print("Audit harness phase: \(phase)")
+  }
   func openSettingsHome() {
     app.buttons["workspace-menu"].tap(); app.buttons["workspace-menu-settings"].tap()
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
@@ -56,8 +61,9 @@ import XCTest
       !frame.isEmpty && [frame.minX, frame.minY, frame.width, frame.height].allSatisfy { $0.isFinite }
     }
     func inVisibleScrollArea() -> Bool {
-      guard element.exists else { return false }
-      let frame = element.frame
+      // The proposed settings load asynchronously. The placeholder row
+      // can be replaced between two queries, even when both use the same id.
+      guard element.exists, let frame = try? element.snapshot().frame else { return false }
       guard finiteFrame(frame) else { return false }
       var viewport = app.frame
       let list = app.collectionViews.firstMatch
@@ -138,9 +144,34 @@ import XCTest
       } else { entry.tap() }
       XCTAssertTrue(app.staticTexts["calendar-summary"].waitForExistence(timeout: 8))
     }
+    let calendar = Calendar.current
+    let monthStart = calendar.dateInterval(of: .month, for: .now)!.start
     openCalendar(drag: true)
-    XCTAssertTrue(app.buttons["calendar-day-1"].isHittable)
-    XCTAssertTrue(app.buttons["calendar-day-28"].isHittable)
+    // Verify the actual touch and resulting date filter. A positioned
+    // SwiftUI week can report a stale AX hit point after the sheet expands.
+    let clear = app.buttons["record-day-clear"]
+    for day in [1, 28] {
+      let button = app.buttons["calendar-day-\(day)"]
+      XCTAssertTrue(button.waitForExistence(timeout: 8))
+      XCTAssertTrue(button.isEnabled)
+      let frame = button.frame
+      XCTAssertTrue(app.frame.contains(frame))
+      XCTAssertGreaterThanOrEqual(frame.height, 43)
+      let point = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+        dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY))
+      point.tap()
+      guard clear.waitForExistence(timeout: 8) else {
+        snapshot("calendar-day-\(day)-unreachable")
+        try? app.debugDescription.write(toFile: root + "/" + phase + "-calendar-unreachable.txt",
+          atomically: true, encoding: .utf8)
+        return XCTFail("Day \(day) must be reachable after the sheet expands")
+      }
+      let date = calendar.date(byAdding: .day, value: day - 1, to: monthStart)!
+      XCTAssertEqual(clear.label, date.formatted(.dateTime.month().day().locale(Locale(identifier: "en"))))
+      clear.tap()
+      XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+      openCalendar()
+    }
     snapshot("note-calendar")
     let title = app.buttons["workspace-calendar"]
     let handle = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -152,7 +183,6 @@ import XCTest
     app.buttons["calendar-previous"].tap()
     XCTAssertTrue(app.staticTexts["calendar-summary"].waitForExistence(timeout: 8))
     app.buttons["calendar-today"].tap()
-    let clear = app.buttons["record-day-clear"]
     XCTAssertTrue(clear.waitForExistence(timeout: 8))
     XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
     XCTAssertGreaterThanOrEqual(clear.frame.minY, app.buttons["workspace-menu"].frame.maxY - 1)
@@ -358,6 +388,11 @@ import XCTest
     XCTAssertEqual(proposed["runs"] as? Int, before["runs"] as? Int)
     XCTAssertEqual(proposed["setupProviderRequests"] as? Int, (before["setupProviderRequests"] as! Int) + 1)
     app.buttons["Review setup"].tap()
+    let button = app.buttons["capability-review"]
+    let prepared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"), object: button)
+    // A lazy form may not have materialized the row yet. In that case the
+    // same scroll helper will locate it, then wait for the actual proposal.
+    if button.exists { _ = XCTWaiter.wait(for: [prepared], timeout: 5) }
     let review = settingsControl("capability-review")
     let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: review)
     XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed, "The proposed access is ready to review")
@@ -424,10 +459,10 @@ import XCTest
     case captureRetry = "capture-retry"
   }
 
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, recordingDraft: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false, waitForInitialRecordsLayout: Bool = false, editPhoto: Bool = false) {
-    print("Audit harness phase: \(phase)")
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, recordingDraft: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false, pendingRecording: String? = nil, waitForInitialRecordsLayout: Bool = false, editPhoto: Bool = false) {
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
+    app.launchEnvironment["TORMIE_QA_EMPTY_OUTBOX"] = startWithEmptyOutbox ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_EDIT_PHOTO"] = editPhoto ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_IMPORT_PHOTO"] = importPhoto?.rawValue
     app.launchEnvironment["TORMIE_QA_SYSTEM_JOURNAL"] = systemJournal ? "1" : "0"
@@ -454,12 +489,18 @@ import XCTest
     else {
       XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 40))
       let fixture = requireFirstFixture ? firstCard : nil
-      if fixture?.exists != true {
+      if let pendingRecording {
+        // With the largest text the next synced note can be below the dock.
+        // Verify the controls of the actual pending take occupying the viewport.
+        let pending = app.descendants(matching: .any)["pending-record-" + pendingRecording].firstMatch
+        XCTAssertTrue(pending.waitForExistence(timeout: 40))
+        waitPage("Records", target: pending.buttons["voice-play"].firstMatch)
+      } else if fixture?.exists != true {
         let records = app.descendants(matching: .any)["workspace-records"].firstMatch
         let currentCard = records.descendants(matching: .any)
           .matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-card-")).firstMatch
         XCTAssertTrue(currentCard.waitForExistence(timeout: 40))
-        waitPage("Records", target: currentCard)
+        waitPage("Records", target: currentCard, controlTimeout: 25)
         if let fixture {
           // Earlier captures can push this exact note outside List's realized cells.
           scrollRecords(in: records) { fixture.exists }
@@ -492,10 +533,18 @@ import XCTest
     }
     XCTAssertEqual(result, .completed, "Expected accessibility label \(label)")
   }
-  func waitPage(_ page: String, target: XCUIElement) {
+  func waitPage(_ page: String, target: XCUIElement, controlTimeout: TimeInterval = 8) {
     XCTAssertEqual(XCTWaiter.wait(for: [pageExpectation(page)], timeout: 8), .completed, "Expected settled \(page) page")
     let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: target)
-    XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 8), .completed, "\(page) controls must be reachable")
+    XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: controlTimeout), .completed, "\(page) controls must be reachable")
+  }
+  private func assertChatKeyboardAction(file: StaticString = #filePath, line: UInt = #line) {
+    // The native composer now requests UIReturnKeyType.send. Inspect the
+    // software keyboard itself, never the separate in-app send button.
+    let action = app.keyboards.firstMatch.descendants(matching: .any)
+      .matching(NSPredicate(format: "label ==[c] %@ OR identifier ==[c] %@", "Send", "Send")).firstMatch
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: action)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 4), .completed, "Keyboard Send must be reachable", file: file, line: line)
   }
   func assertFirstDragTrackedBeforeRelease() {
     do {
@@ -839,7 +888,8 @@ import XCTest
     snapshot("baseline-keyboard")
     app.swipeDown(velocity: .slow)
     snapshot("baseline-history-with-draft")
-    app.buttons["Expand draft"].tap()
+    XCTAssertEqual(input.value as? String, "SYNTHETIC GET-366 draft\nSecond line\nThird line")
+    app.buttons["chat-expand-draft"].tap()
     XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 5))
     snapshot("baseline-full-draft")
     app.buttons["Done"].tap()
@@ -905,6 +955,77 @@ import XCTest
     XCTAssertTrue(current.contains { $0["event"] as? String == "press-state" && $0["pressed"] as? Bool == true }, "Explicit expansion must use its Button press feedback")
     XCTAssertFalse(current.contains { $0["event"] as? String == "single-tap" }, "Explicit button must not wait for the card double-tap recognizer")
   }
+  func testDelayedWithdrawalClosesSearchEditorWithoutSubmitting() async throws {
+    launch(reduced: true, dark: true, requireFirstFixture: false)
+    let rows = try XCTUnwrap(config["fixtures"] as? [[String: Any]])
+    let id = try XCTUnwrap(rows.first { $0["index"] as? Int == 2 }?["id"] as? String)
+    let initial = try await serviceRecord(id)
+    control("short-note-read", ["status": 403, "hold": true])
+    defer { control("short-note-read", ["status": 0]) }
+    let query = app.textFields["record-search-query"]
+    tapAndWait(app.buttons["workspace-search"], for: query)
+    query.tap()
+    query.typeText("SYNTHETIC GET-366 SHORT")
+    let edit = app.buttons["record-search-edit"]
+    tapAndWait(app.buttons["record-search-hit-" + id], for: edit)
+    let editor = app.textViews["record-edit-draft"]
+    tapAndWait(edit, for: editor)
+    editor.tap()
+    editor.typeText(" Private draft")
+    let text = try XCTUnwrap(editor.value as? String)
+    XCTAssertTrue(text.contains("Private draft"))
+    let persisted = NSPredicate { _, _ in
+      (try? self.currentRunEvents())?.contains {
+        $0["event"] as? String == "record-editor-checkpoint" && $0["id"] as? String == id &&
+          $0["bytes"] as? Int == text.utf8.count
+      } == true
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: persisted, object: nil)], timeout: 6)
+    let save = app.buttons["record-edit-save"]
+    XCTAssertTrue(save.isEnabled)
+    control("short-note-read", ["status": 403])
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["record-search-unavailable"].waitForExistence(timeout: 5))
+    XCTAssertFalse(save.exists || edit.exists || app.buttons["record-search-copy"].exists)
+    snapshot("search-revoked-while-editing")
+    control("short-note-read", ["status": 0])
+    let unchanged = try await serviceRecord(id)
+    XCTAssertEqual(try XCTUnwrap(unchanged["version"] as? Int), try XCTUnwrap(initial["version"] as? Int))
+    XCTAssertEqual(unchanged["text"] as? String, initial["text"] as? String)
+  }
+
+  func testSearchReaderRetainsOfflineTextUntilExplicitDenial() throws {
+    launch(reduced: true, large: true, dark: true, requireFirstFixture: false)
+    let rows = try XCTUnwrap(config["fixtures"] as? [[String: Any]])
+    let id = try XCTUnwrap(rows.first { $0["index"] as? Int == 2 }?["id"] as? String)
+    control("short-note-read", ["status": 503])
+    defer { control("short-note-read", ["status": 0]) }
+    let query = app.textFields["record-search-query"]
+    tapAndWait(app.buttons["workspace-search"], for: query)
+    query.tap()
+    query.typeText("SYNTHETIC GET-366 SHORT")
+    let hit = app.buttons["record-search-hit-" + id]
+    let reference = app.buttons["record-search-reference"]
+    tapAndWait(hit, for: reference)
+    let copy = app.buttons["record-search-copy"]
+    XCTAssertTrue(copy.waitForExistence(timeout: 5))
+    let words = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC GET-366 SHORT.")).firstMatch
+    XCTAssertTrue(words.waitForExistence(timeout: 5))
+    snapshot("search-reader-offline")
+    XCUIDevice.shared.press(.home)
+    control("short-note-read", ["status": 403])
+    app.activate()
+    let unavailable = app.staticTexts["record-search-unavailable"]
+    XCTAssertTrue(unavailable.waitForExistence(timeout: 10))
+    XCTAssertTrue(copy.waitForNonExistence(timeout: 4))
+    XCTAssertFalse(reference.exists)
+    XCTAssertFalse(words.exists)
+    snapshot("search-reader-revoked")
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(query.waitForExistence(timeout: 6))
+    XCTAssertFalse(hit.exists, "The old remote result cannot repopulate the inaccessible row")
+  }
+
   func testNotesSearchControlsReflowAtAccessibilitySize() {
     launch(reduced: true, dark: true, accessibility: true, requireFirstFixture: false)
     let query = app.textFields["record-search-query"]
@@ -1257,7 +1378,7 @@ import XCTest
     let input = app.textViews["message-draft"]
     input.typeText("x")
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
-    XCTAssertTrue(app.keyboards.buttons["Return"].isHittable)
+    assertChatKeyboardAction()
     input.typeText(XCUIKeyboardKey.delete.rawValue)
     browseChatHistory()
     snapshot("chat-return-arrow")
@@ -1317,23 +1438,37 @@ import XCTest
     XCTAssertTrue(card.waitForExistence(timeout: 20))
     XCTAssertTrue(card.buttons["voice-play"].firstMatch.exists)
     snapshot("voice-saved-card")
-    card.press(forDuration: 0.7)
+    // The center of a short audio card can be the seek control. Keep
+    // seeking and the caption's long-press menu independently testable.
+    let caption = card.staticTexts.matching(NSPredicate(format: "label == %@", "Synthetic caption retained after restart")).firstMatch
+    XCTAssertTrue(caption.waitForExistence(timeout: 5))
+    caption.press(forDuration: 0.7)
     XCTAssertTrue(app.buttons["record-focus-original"].waitForExistence(timeout: 5))
-    XCTAssertFalse(app.buttons["record-focus-transcribe"].exists, "An original written caption must not offer replacement by ASR")
+    let attach = app.buttons["record-focus-transcribe"]
+    snapshot("voice-caption-actions")
+    XCTAssertTrue(attach.waitForExistence(timeout: 5), "The original card and its actions agree about first transcription")
+    XCTAssertTrue(attach.isEnabled)
+    XCTAssertTrue(attach.label.contains("Transcribe") && !attach.label.contains("again"),
+      "A caption can receive a separate first transcript. Opening actions never requests it.")
     app.buttons["record-focus-close"].tap()
+    XCTAssertTrue(caption.waitForExistence(timeout: 5))
 
     try await assertSyncedVoiceBytes(recordID: "deead372-0000-4000-8000-000000000001", fixtureName: "SYNTHETIC-recovery.wav", expectTranscription: false)
-    try await verifyFreshOfflineVoiceCapture()
   }
 
-  private func verifyFreshOfflineVoiceCapture() async throws {
+  private func saveFreshOfflineVoice(alongside companion: String? = nil) async throws -> (String, Int) {
     app.terminate()
-    launch(resetCaptureShortcuts: true, offlineRecorder: true)
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, offlineRecorder: true, editPhoto: companion != nil)
+    if let companion {
+      XCTAssertTrue(app.buttons["record-more-" + companion].waitForExistence(timeout: 20))
+    }
     let recordVoice = app.buttons["capture-direct-voice"]
     let finish = app.buttons["capture-voice-finish"]
     let cancel = app.buttons["capture-voice-cancel"]
     let choice = app.descendants(matching: .any)["voice-transcribe-choice"].firstMatch
-    XCTAssertTrue(recordVoice.waitForExistence(timeout: 8))
+    // Earlier acceptance cases may have appended dozens of notes. This
+    // scenario starts at the recorder, not a particular historical cell.
+    waitPage("Records", target: recordVoice)
     recordVoice.tap()
     let recording = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: recording, object: finish)], timeout: 8)
@@ -1349,7 +1484,8 @@ import XCTest
     let providerBefore = try XCTUnwrap(before["provider"] as? Int)
     control("capture-gate", ["offline": true])
     app.terminate()
-    launch(resetCaptureShortcuts: true, offlineRecorder: true)
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, offlineRecorder: true, editPhoto: companion != nil)
+    waitPage("Records", target: recordVoice)
     recordVoice.tap()
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: recording, object: finish)], timeout: 8)
     revealVoiceOptions()
@@ -1366,23 +1502,689 @@ import XCTest
     saveDraft.tap()
     let pending = app.descendants(matching: .any)["pending-record-" + recordID].firstMatch
     XCTAssertTrue(pending.waitForExistence(timeout: 8))
+    let viewport = app.frame
+    let foreground = NSPredicate { _, _ in
+      guard pending.exists else { return false }
+      let frame = pending.frame
+      return !frame.isEmpty && frame.midY > viewport.minY && frame.midY < viewport.maxY
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: foreground, object: pending)], timeout: 12)
+    return (recordID, providerBefore)
+  }
+
+  private func openSyncNote(_ id: String) -> XCUIElement {
+    let action = app.buttons["workspace-menu-sync"]
+    tapAndWait(app.buttons["workspace-menu"], for: action)
+    let row = app.buttons["sync-note-" + id].firstMatch
+    tapAndWait(action, for: row)
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+    return row
+  }
+
+  func testRecoveryKeepsHealthyNotesAndOffersVerifiedFiles() {
+    for accessible in [false, true] {
+      app.terminate()
+      app.launchEnvironment = ["TORMIE_QA_RUN": runName, "TORMIE_QA_UNREADABLE_CAPTURE": "1",
+        "TORMIE_QA_ACCESSIBILITY_TEXT": accessible ? "1" : "0", "TORMIE_QA_DARK": accessible ? "1" : "0",
+        "TORMIE_QA_REDUCE_MOTION": accessible ? "1" : "0"]
+      app.launch()
+      let issue = app.buttons["sync-recover-note"].firstMatch
+      XCTAssertTrue(issue.waitForExistence(timeout: 20))
+      XCTAssertGreaterThanOrEqual(issue.frame.height, 44)
+      let healthy = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sync-note-'")).firstMatch
+      XCTAssertTrue(healthy.waitForExistence(timeout: 6))
+      snapshot(accessible ? "recovery-queue-accessible" : "recovery-queue")
+      let copy = app.buttons["recovery-copy"].firstMatch
+      tapAndWait(issue, for: copy)
+      XCTAssertTrue(app.staticTexts["Synthetic evening walk by the river"].waitForExistence(timeout: 8))
+      snapshot(accessible ? "recovery-detail-accessible" : "recovery-detail")
+      let export = app.buttons["recovery-export"].firstMatch
+      for _ in 0..<4 where !export.isHittable { app.swipeUp() }
+      XCTAssertTrue(export.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      XCTAssertGreaterThanOrEqual(export.frame.height, 44)
+      XCTAssertTrue(app.staticTexts["Synthetic note by the river"].exists)
+    }
+  }
+
+  func testSyncStatusFollowsAnOfflineRecordingToItsTranscript() async throws {
+    // Unresolved edits from a previous scenario must keep their own inbox
+    // open. This scenario asserts the last pending recording has finished.
+    startWithEmptyOutbox = true
+    let (id, baseline) = try await saveFreshOfflineVoice()
+    defer {
+      control("shared-voice-gate", ["hold": false])
+      control("capture-gate", ["offline": false])
+    }
+    let pending = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let filter = app.buttons["notes-type-text"]
+    tapAndWait(pageButton("Records"), for: filter)
+    tapAndWait(filter, for: app.buttons["record-type-clear"])
+    XCTAssertTrue(pending.waitForNonExistence(timeout: 6))
+    conversation()
+    let waiting = openSyncNote(id)
+    XCTAssertTrue(waiting.label.contains("Recording"))
+    XCTAssertTrue(waiting.label.contains("7:25"), "The sync row must use the playable file duration. Found " + waiting.label)
+    XCTAssertFalse(waiting.label.contains("SYNTHETIC-offline-original"))
+    snapshot("sync-inbox-offline")
+    waiting.tap()
+    XCTAssertTrue(pending.waitForExistence(timeout: 8))
+    XCTAssertTrue(pending.buttons["voice-play"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertFalse(app.buttons["record-type-clear"].exists)
+    snapshot("sync-inbox-return")
+    let row = openSyncNote(id)
+    control("shared-voice-gate", ["hold": true])
+    control("capture-gate", ["offline": false])
+    let processing = NSPredicate(format: "label CONTAINS %@", "Transcribing")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: processing, object: row)], timeout: 35)
+    XCTAssertEqual(app.buttons.matching(identifier: "sync-note-" + id).count, 1)
+    snapshot("sync-inbox-processing")
+    control("shared-voice-gate", ["hold": false])
+    XCTAssertTrue(row.waitForNonExistence(timeout: 35))
+    let done = app.descendants(matching: .any)["sync-notes-finished"].firstMatch
+    XCTAssertTrue(done.waitForExistence(timeout: 8))
+    snapshot("sync-inbox-finished")
+    app.buttons["settings-done"].tap()
+    let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(card.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 8))
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["provider"] as? Int, baseline + 1)
+  }
+
+  func testOfflinePlaybackRecoversWhenTheSameFileReturns() async throws {
+    let (id, providerBefore) = try await saveFreshOfflineVoice()
+    defer { control("capture-gate", ["offline": false]) }
+    let card = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let local = NSPredicate { _, _ in
+      (try? self.sharedVoiceEvents())?.contains {
+        $0["event"] as? String == "verified-local-recording" && $0["id"] as? String == id
+      } == true
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: local, object: nil)], timeout: 8)
+    let event = try XCTUnwrap(sharedVoiceEvents().last {
+      $0["event"] as? String == "verified-local-recording" && $0["id"] as? String == id
+    })
+    let file = URL(fileURLWithPath: try XCTUnwrap(event["file"] as? String))
+    let original = try Data(contentsOf: URL(fileURLWithPath: root + "/SYNTHETIC-offline-original-445.m4a"))
+    let held = file.appendingPathExtension("qa-held")
+    let files = FileManager.default
+    guard !original.isEmpty, try Data(contentsOf: file) == original,
+      !files.fileExists(atPath: held.path) else { XCTFail("Expected the isolated 445-second fixture"); return }
+    let reopen = card.buttons["pending-audio-open"].firstMatch
+    let share = card.descendants(matching: .any)["pending-share-original"].firstMatch
+    for automatic in [false, true] {
+      app.terminate()
+      try files.moveItem(at: file, to: held)
+      defer { if files.fileExists(atPath: held.path) { try? files.moveItem(at: held, to: file) } }
+      launch(requireFirstFixture: false, offlineRecorder: true)
+      XCTAssertTrue(reopen.waitForExistence(timeout: 8))
+      XCTAssertFalse(card.buttons["voice-play"].exists)
+      let details = card.buttons["capture-delivery-status"].firstMatch
+      details.tap()
+      XCTAssertTrue(card.staticTexts["pending-transcription-intent"].firstMatch.waitForExistence(timeout: 4))
+      XCTAssertFalse(share.exists, "Missing files cannot be shared")
+      let paused = NSPredicate(format: "label CONTAINS %@", "Sync paused until the recording is available")
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: paused, object: details)], timeout: 8), .completed)
+      XCTAssertFalse(card.buttons["pending-capture-retry"].exists)
+      XCTAssertFalse(card.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", file.lastPathComponent)).firstMatch.exists)
+      XCTAssertFalse(card.staticTexts["The local audio can’t be opened right now."].exists)
+      if !automatic { snapshot("pending-recording-file-unavailable") }
+      if automatic { XCUIDevice.shared.press(.home) }
+      try files.moveItem(at: held, to: file)
+      if automatic { app.activate() } else { reopen.tap() }
+      XCTAssertTrue(reopen.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(share.waitForExistence(timeout: 6))
+      XCTAssertFalse(details.label.contains("needs attention") || details.label.contains("Sync paused"))
+      assertOfflineVoicePlayback(in: card)
+      XCTAssertTrue(try Data(contentsOf: file) == original)
+      let after = try await sharedVoiceStatus()
+      XCTAssertEqual(after["provider"] as? Int, providerBefore)
+      // The normal polling timer may resume the existing upload. The isolated
+      // store test separately asserts that the local read starts no request.
+      if automatic { snapshot("pending-recording-recovered-on-return") }
+    }
+    control("shared-voice-gate", ["hold": false])
+    control("capture-gate", ["offline": false])
+    let synced = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(synced.waitForExistence(timeout: 25))
+    XCTAssertTrue(synced.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 30))
+    let counts = try await sharedVoiceStatus()
+    XCTAssertEqual(counts["provider"] as? Int, providerBefore + 1)
+    try await assertSyncedVoiceBytes(recordID: id, fixtureName: "SYNTHETIC-offline-original-445.m4a", expectTranscription: true)
+    snapshot("pending-recording-restored-and-synced")
+  }
+
+  func testRecordingDraftSurvivesSpeechArrivingWhileWriting() async throws {
+    let (id, baseline) = try await saveFreshOfflineVoice()
+    defer {
+      control("shared-voice-gate", ["hold": false])
+      control("capture-gate", ["offline": false])
+    }
+    let menu = app.buttons["record-more-" + id].firstMatch
+    XCTAssertTrue(menu.waitForExistence(timeout: 8))
+    menu.tap()
+    let add = app.buttons["Add a caption"].firstMatch
+    XCTAssertTrue(add.waitForExistence(timeout: 4))
+    add.tap()
+    let editor = app.textViews["record-edit-draft"].firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    let caption = "Synthetic mist above the harbor"
+    editor.tap(); editor.typeText(caption)
+    control("shared-voice-gate", ["hold": false])
+    control("capture-gate", ["offline": false])
+    let authBytes = try Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))
+    let auth = try XCTUnwrap(JSONSerialization.jsonObject(with: authBytes) as? [String: Any])
+    let token = try XCTUnwrap(auth["access_token"] as? String)
+    let origin = try XCTUnwrap(config["origin"] as? String)
+    var request = URLRequest(url: try XCTUnwrap(URL(string: origin + "/api/v1/records/" + id)))
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    var arrived = false
+    for _ in 0..<100 {
+      let (bytes, response) = try await URLSession.shared.data(for: request)
+      if (response as? HTTPURLResponse)?.statusCode == 200,
+        let value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+        let note = value["record"] as? [String: Any], note["version"] as? Int == 2,
+        note["text"] as? String == "SYNTHETIC shared recognized words." { arrived = true; break }
+      try await Task.sleep(for: .milliseconds(300))
+    }
+    XCTAssertTrue(arrived, "The shared transcript must be committed before the writer saves")
+    XCTAssertEqual(editor.value as? String, caption)
+    XCUIDevice.shared.press(.home)
+    app.terminate()
+    launch(requireFirstFixture: false, offlineRecorder: true)
+    let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    let speech = saved.staticTexts["SYNTHETIC shared recognized words."].firstMatch
+    XCTAssertTrue(speech.waitForExistence(timeout: 25))
+    menu.tap()
+    let edit = app.buttons["record-focus-edit"]
+    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    edit.tap()
+    let retain = app.buttons["record-review-use-draft"]
+    XCTAssertTrue(retain.waitForExistence(timeout: 8))
+    snapshot("caption-after-recognition-compare")
+    retain.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 6))
+    XCTAssertEqual(editor.value as? String, caption)
+    app.buttons["record-edit-save"].tap()
+    XCTAssertTrue(saved.staticTexts[caption].waitForExistence(timeout: 15))
+    XCTAssertTrue(speech.waitForExistence(timeout: 8))
+    try await assertSyncedVoiceBytes(recordID: id, fixtureName: "SYNTHETIC-offline-original-445.m4a",
+      expectTranscription: true, authoredCaption: caption)
+    let status = try await sharedVoiceStatus()
+    XCTAssertEqual(status["provider"] as? Int, baseline + 1)
+    snapshot("caption-after-recognition-saved")
+  }
+
+  func testVoiceDraftWaitsForExplicitResumeAcrossRelaunch() async throws {
+    let (id, baseline) = try await saveFreshOfflineVoice()
+    defer {
+      control("shared-voice-gate", ["hold": false])
+      control("capture-gate", ["offline": false])
+    }
+    let local = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let disclosure = local.buttons["capture-delivery-status"].firstMatch
+    let keep = local.buttons["pending-keep-draft"].firstMatch
+    let resume = local.buttons["pending-resume-sync"].firstMatch
+    tapAndWait(disclosure, for: keep)
+    XCTAssertTrue(keep.isEnabled)
+    snapshot("voice-return-to-draft")
+    keep.tap()
+    XCTAssertTrue(resume.waitForExistence(timeout: 6))
+    XCTAssertTrue(disclosure.label.contains("Draft"))
+    XCTAssertFalse(local.buttons["pending-capture-retry"].exists)
+    snapshot("voice-held-here")
+    app.terminate()
+    control("shared-voice-gate", ["hold": false])
+    control("capture-gate", ["offline": false])
+    launch(requireFirstFixture: false, offlineRecorder: true)
+    XCTAssertTrue(resume.waitForExistence(timeout: 12))
+    XCTAssertTrue(resume.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+    assertOfflineVoicePlayback(in: local)
+    let still = try await sharedVoiceStatus()
+    XCTAssertEqual(still["provider"] as? Int, baseline)
+    XCTAssertTrue(local.exists)
+    snapshot("voice-draft-online")
+    let row = openSyncNote(id)
+    XCTAssertTrue(row.label.contains("Sync paused"))
+    XCTAssertFalse(app.descendants(matching: .any)["sync-notes-finished"].exists)
+    XCTAssertTrue(app.staticTexts["sync-held-guide"].waitForExistence(timeout: 5))
+    snapshot("paused-before-phone-switch")
+    row.tap()
+    XCTAssertTrue(resume.waitForExistence(timeout: 8))
+    XCTAssertTrue(resume.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    let reviewed = try await sharedVoiceStatus()
+    XCTAssertEqual(reviewed["provider"] as? Int, baseline, "Reviewing local originals is not delivery consent")
+    resume.tap()
+    let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(saved.staticTexts["SYNTHETIC shared recognized words."].firstMatch.waitForExistence(timeout: 35))
+    XCTAssertFalse(local.exists)
+    let final = try await sharedVoiceStatus()
+    XCTAssertEqual(final["provider"] as? Int, baseline + 1)
+    try await assertSyncedVoiceBytes(recordID: id, fixtureName: "SYNTHETIC-offline-original-445.m4a", expectTranscription: true)
+  }
+
+  func testPendingRecordingKeepsTwoOfflineCaptionsThroughTranscription() async throws {
+    let (id, baseline) = try await saveFreshOfflineVoice()
+    defer {
+      control("shared-voice-gate", ["hold": false])
+      control("capture-gate", ["offline": false])
+    }
+    let local = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let menu = app.buttons["record-more-" + id].firstMatch
+    let editor = app.textViews["record-edit-draft"].firstMatch
+    let first = "Synthetic north pier"
+    let caption = "Synthetic north pier at dusk"
+    XCTAssertTrue(menu.waitForExistence(timeout: 8))
+    menu.tap()
+    let add = app.buttons["Add a caption"].firstMatch
+    XCTAssertTrue(add.waitForExistence(timeout: 4))
+    add.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["record-caption-explanation"].waitForExistence(timeout: 5))
+    editor.tap(); editor.typeText(first)
+    snapshot("pending-caption-editor")
+    app.buttons["record-edit-save"].firstMatch.tap()
+    XCTAssertTrue(local.staticTexts[first].waitForExistence(timeout: 8))
+    app.terminate()
+    launch(requireFirstFixture: false, offlineRecorder: true)
+    XCTAssertTrue(local.staticTexts[first].waitForExistence(timeout: 10))
+    menu.tap()
+    let edit = app.buttons["Edit record"].firstMatch
+    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    edit.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, first)
+    editor.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.15)).tap()
+    editor.typeText(" at dusk")
+    app.buttons["record-edit-save"].firstMatch.tap()
+    XCTAssertTrue(local.staticTexts[caption].waitForExistence(timeout: 8))
+    assertOfflineVoicePlayback(in: local)
+    snapshot("pending-caption-edited")
+    let offline = try await sharedVoiceStatus()
+    XCTAssertEqual(offline["provider"] as? Int, baseline)
+    control("shared-voice-gate", ["hold": false])
+    control("capture-gate", ["offline": false])
+    let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(saved.staticTexts[caption].waitForExistence(timeout: 25))
+    XCTAssertTrue(saved.staticTexts["SYNTHETIC shared recognized words."].firstMatch.waitForExistence(timeout: 30))
+    XCTAssertTrue(saved.staticTexts[caption].exists)
+    XCTAssertFalse(local.exists)
+    let online = try await sharedVoiceStatus()
+    XCTAssertEqual(online["provider"] as? Int, baseline + 1)
+    try await assertSyncedVoiceBytes(recordID: id, fixtureName: "SYNTHETIC-offline-original-445.m4a",
+      expectTranscription: true, authoredCaption: caption)
+    snapshot("pending-caption-and-speech")
+  }
+
+  func testSilentRecordingCaptionSurvivesReopenWithoutRetry() async throws {
+    let (id, baseline) = try await saveFreshOfflineVoice()
+    defer {
+      control("shared-voice-gate", ["hold": false])
+      control("capture-gate", ["offline": false])
+    }
+    control("shared-voice-gate", ["no_speech": true])
+    control("capture-gate", ["offline": false])
+    let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    let action = card.buttons["record-add-caption"].firstMatch
+    XCTAssertTrue(action.waitForExistence(timeout: 25))
+    action.tap()
+    let editor = app.textViews["record-edit-draft"].firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    let caption = "Synthetic rain from a train window"
+    editor.tap()
+    editor.typeText(caption)
+    app.buttons["record-edit-save"].firstMatch.tap()
+    XCTAssertTrue(card.staticTexts[caption].waitForExistence(timeout: 15))
+    XCTAssertFalse(card.buttons["record-retry-transcription"].exists)
+    snapshot("silent-recording-caption-saved")
+    try await assertSyncedVoiceBytes(recordID: id, fixtureName: "SYNTHETIC-offline-original-445.m4a",
+      expectTranscription: false, authoredCaption: caption)
+    app.terminate()
+    launch(requireFirstFixture: false, offlineRecorder: true)
+    XCTAssertTrue(card.staticTexts[caption].waitForExistence(timeout: 15))
+    XCTAssertFalse(action.exists || card.buttons["record-retry-transcription"].exists)
+    XCTAssertFalse(card.staticTexts["record-transcription-status"].exists)
+    assertOfflineVoicePlayback(in: card)
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["provider"] as? Int, baseline + 1)
+    snapshot("silent-recording-caption-reopened")
+  }
+
+  func testNoClearSpeechPreservesAudioAndOffersCaptionOrExplicitRetry() async throws {
+    let (id, baseline) = try await saveFreshOfflineVoice()
+    defer {
+      control("shared-voice-gate", ["hold": false])
+      control("capture-gate", ["offline": false])
+    }
+    control("shared-voice-gate", ["no_speech": true])
+    control("capture-gate", ["offline": false])
+    let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 25))
+    let caption = card.buttons["record-add-caption"].firstMatch
+    let retry = card.buttons["record-retry-transcription"].firstMatch
+    XCTAssertTrue(caption.waitForExistence(timeout: 25))
+    XCTAssertTrue(retry.exists && retry.isEnabled)
+    let message = card.staticTexts["record-transcription-status"].firstMatch
+    XCTAssertEqual(message.label, "No clear speech detected. Recording saved.")
+    XCTAssertFalse(card.buttons["record-check-transcription"].exists)
+    snapshot("silent-recording-ready")
+    assertOfflineVoicePlayback(in: card)
+    caption.tap()
+    let editor = app.textViews["record-edit-draft"].firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["record-edit-save"].isEnabled)
+    app.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(retry.waitForExistence(timeout: 5))
+    let waiting = try await sharedVoiceStatus()
+    XCTAssertEqual(waiting["provider"] as? Int, baseline + 1, "Listening and starting a caption must not retry transcription")
+    control("shared-voice-gate", ["hold": false])
+    retry.tap()
+    XCTAssertTrue(card.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 30))
+    XCTAssertFalse(caption.exists || retry.exists)
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["provider"] as? Int, baseline + 2)
+    try await assertSyncedVoiceBytes(recordID: id, fixtureName: "SYNTHETIC-offline-original-445.m4a", expectTranscription: true)
+    snapshot("silent-recording-explicit-retry")
+  }
+
+  func testOfflineOutputLossInvalidatesHeldControls() async throws {
+    let (id, _) = try await saveFreshOfflineVoice()
+    let card = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let play = card.buttons["voice-play"].firstMatch
+    let seek = card.descendants(matching: .any)["voice-seek"].firstMatch
+    let flag = URL(fileURLWithPath: root + "/interrupt-" + runName)
+    defer { try? FileManager.default.removeItem(at: flag) }
+    func count(_ name: String) throws -> Int {
+      try currentRunEvents().filter { $0["event"] as? String == name }.count
+    }
+    assertOfflineVoicePlayback(in: card)
+    XCTAssertTrue(play.label.hasPrefix("Pause"))
+    for (index, control) in [play, seek].enumerated() {
+      XCTAssertTrue(control.isHittable)
+      try Data().write(to: flag, options: .atomic)
+      control.press(forDuration: 0.8)
+      try await Task.sleep(for: .milliseconds(700))
+      XCTAssertEqual(try count("synthetic-output-loss"), index + 1)
+      XCTAssertEqual(try count("voice-play-called"), 1, "Touch-up must not start playback on the new output")
+      XCTAssertTrue(play.waitForExistence(timeout: 5))
+      XCTAssertFalse(play.label.hasPrefix("Pause"))
+    }
+    play.tap()
+    let playing = NSPredicate(format: "label BEGINSWITH 'Pause'")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: playing, object: play)], timeout: 6)
+    play.tap()
+  }
+
+  func testOfflineSpeedKeepsOriginalClockAndPausesOnBackground() async throws {
+    let (id, _) = try await saveFreshOfflineVoice()
+    let card = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let speed = card.buttons["voice-speed"].firstMatch
+    let play = card.buttons["voice-play"].firstMatch
+    let seek = card.descendants(matching: .any)["voice-seek"].firstMatch
+    XCTAssertTrue(speed.waitForExistence(timeout: 8))
+    XCTAssertGreaterThanOrEqual(speed.frame.height, 43)
+    XCTAssertGreaterThanOrEqual(speed.frame.width, 43)
+    let width = seek.frame.width
+    func selectSpeed(_ rate: String) {
+      let option = app.buttons.matching(NSPredicate(format: "label == %@", rate)).firstMatch
+      tapAndWait(speed, for: option)
+      option.tap()
+      XCTAssertTrue(option.waitForNonExistence(timeout: 5))
+    }
+    selectSpeed("1.5×")
+    XCTAssertFalse(play.label.hasPrefix("Pause"), "Changing speed alone cannot start playback")
+    XCTAssertEqual(width, seek.frame.width, accuracy: 1)
+    XCTAssertEqual(card.staticTexts["voice-duration"].firstMatch.label, "7:25")
+    snapshot("offline-speed-paused")
+    seek.coordinate(withNormalizedOffset: CGVector(dx: 120.0 / 445.0, dy: 0.5)).tap()
+    func observed(_ rate: Double) -> NSPredicate {
+      NSPredicate { _, _ in
+        (try? self.currentRunEvents())?.contains {
+          $0["event"] as? String == "voice-speed-observed" && $0["rate"] as? Double == rate &&
+            (110...135).contains($0["seconds"] as? Double ?? -1)
+        } == true
+      }
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: observed(1.5), object: nil)], timeout: 8)
+    XCTAssertTrue(play.label.hasPrefix("Pause"))
+    snapshot("offline-speed-playing")
+    play.tap()
+    XCTAssertFalse(play.label.hasPrefix("Pause"))
+    selectSpeed("0.75×")
+    XCTAssertFalse(play.label.hasPrefix("Pause"), "Selecting another speed cannot resume a paused player")
+    play.tap()
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: observed(0.75), object: nil)], timeout: 8)
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    XCTAssertTrue(play.waitForExistence(timeout: 8))
+    XCTAssertFalse(play.label.hasPrefix("Pause"), "Returning to Notes must not make private audio audible")
+    let stamp = try XCTUnwrap((seek.value as? String)?.split(separator: " ").first.flatMap { Int($0) })
+    XCTAssertTrue((110...145).contains(stamp), "An interruption must retain the media position")
+    snapshot("offline-speed-interrupted")
+  }
+
+  func testPendingVoiceAtMaximumTextKeepsPlaybackAndRetrySeparate() async throws {
+    let (id, before) = try await saveFreshOfflineVoice()
+    app.terminate()
+    launch(reduced: true, dark: true, requireFirstFixture: false, offlineRecorder: true,
+      maximumText: true, reduceTransparency: true, pendingRecording: id)
+    let card = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 12))
+    let status = card.buttons["capture-delivery-status"].firstMatch
+    let retry = card.buttons["pending-capture-retry"].firstMatch
+    let duration = card.staticTexts["voice-duration"].firstMatch
+    let ready = NSPredicate(format: "exists == true AND value CONTAINS '7 minutes' AND value CONTAINS '25 seconds'")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: ready, object: status)], timeout: 12)
+    XCTAssertTrue(retry.waitForExistence(timeout: 10))
+    XCTAssertTrue(retry.label.contains("recording"))
+    XCTAssertTrue((retry.value as? String)?.contains("7 minutes") == true)
+    XCTAssertTrue(status.label.contains("Sync details"))
+    XCTAssertTrue(status.label.contains("Saved here") && status.label.contains("transcription") && status.label.contains("online"), status.label)
+    XCTAssertEqual(duration.label, "7:25")
+    // Read all five targets from one layout. An automatic transfer can
+    // temporarily replace Retry while XCTest asks for each frame separately.
+    let viewport = app.frame
+    let identifiers = ["voice-play", "voice-speed", "voice-seek", "capture-delivery-status", "pending-capture-retry"]
+    var frames: [String: CGRect] = [:]
+    func collect(_ element: XCUIElementSnapshot) {
+      if identifiers.contains(element.identifier) { frames[element.identifier] = element.frame }
+      for child in element.children { collect(child) }
+    }
+    let layoutDeadline = ProcessInfo.processInfo.systemUptime + 15
+    repeat {
+      frames = [:]
+      if let layout = try? card.snapshot() { collect(layout) }
+      if identifiers.allSatisfy({ frames[$0]?.isEmpty == false }) { break }
+      try await Task.sleep(for: .milliseconds(150))
+    } while ProcessInfo.processInfo.systemUptime < layoutDeadline
+    for (index, id) in identifiers.enumerated() {
+      let rect = try XCTUnwrap(frames[id])
+      XCTAssertGreaterThanOrEqual(rect.height, 43.5, id)
+      XCTAssertGreaterThanOrEqual(rect.width, 43.5, id)
+      XCTAssertGreaterThanOrEqual(rect.minX, viewport.minX)
+      XCTAssertLessThanOrEqual(rect.maxX, viewport.maxX)
+      for next in identifiers.dropFirst(index + 1) {
+        let neighbor = try XCTUnwrap(frames[next])
+        XCTAssertFalse(rect.insetBy(dx: 0.5, dy: 0.5).intersects(neighbor), id + " / " + next)
+      }
+    }
+    let scrub = try XCTUnwrap(frames["voice-seek"])
+    XCTAssertGreaterThan(scrub.width, viewport.width * 0.6)
+    XCTAssertLessThanOrEqual(scrub.height, 60)
+    XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: 8), "Retry stays reachable without scrolling away from playback")
+    snapshot("voice-accessible-offline")
+    XCTAssertTrue(status.isHittable)
+    status.tap()
+    let intent = card.staticTexts["pending-transcription-intent"].firstMatch
+    XCTAssertTrue(intent.waitForExistence(timeout: 6))
+    if !retry.isHittable { app.swipeUp(velocity: .slow) }
+    XCTAssertTrue(retry.isHittable)
+    snapshot("voice-accessible-disclosed")
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["provider"] as? Int, before, "Reading a status cannot request recognition")
+  }
+
+  func testFreshOfflineVoiceAndProgressWithoutLeavingNotes() async throws {
+    let (recordID, providerBefore) = try await saveFreshOfflineVoice()
+    let pending = app.descendants(matching: .any)["pending-record-" + recordID].firstMatch
     app.terminate()
     launch(requireFirstFixture: false, offlineRecorder: true)
     XCTAssertTrue(pending.waitForExistence(timeout: 8), "The same audio record must reopen without the network")
     assertOfflineVoicePlayback(in: pending)
+    let fixture = URL(fileURLWithPath: root + "/SYNTHETIC-offline-original-445.m4a")
+    let seconds = try await AVURLAsset(url: fixture).load(.duration).seconds
+    let expectedTotal = Int(seconds.rounded())
+    XCTAssertEqual(expectedTotal, 445)
+    let total = pending.staticTexts["voice-duration"].firstMatch
+    XCTAssertEqual(total.label, String(format: "%d:%02d", expectedTotal / 60, expectedTotal % 60))
+    let seek = pending.descendants(matching: .any)["voice-seek"].firstMatch
+    // At 97 percent there are just 13 seconds of real audio left. Pausing
+    // after proven playback keeps the end from racing the status sheet.
+    let playbackControl = pending.buttons["voice-play"].firstMatch
+    if seconds > 30 {
+      seek.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+      let nearEnd = NSPredicate { object, _ in
+        guard let value = (object as? XCUIElement)?.value as? String,
+          let head = value.split(separator: " ").first, let position = Int(head) else { return false }
+        return position > expectedTotal * 9 / 10 && value.hasSuffix("of \(expectedTotal) seconds")
+      }
+      await fulfillment(of: [XCTNSPredicateExpectation(predicate: nearEnd, object: seek)], timeout: 6)
+    }
+    XCTAssertTrue(playbackControl.label.hasPrefix("Pause"))
+    playbackControl.tap()
+    let paused = NSPredicate(format: "label BEGINSWITH %@", "Play")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: paused, object: playbackControl)], timeout: 8)
+    let details = pending.buttons["capture-delivery-status"].firstMatch
+    let retry = pending.buttons["pending-capture-retry"].firstMatch
+    XCTAssertTrue(details.waitForExistence(timeout: 5))
+    XCTAssertTrue(retry.waitForExistence(timeout: 8), "A transient failure leaves an actionable local card")
+    XCTAssertTrue(pending.staticTexts["record-timestamp-" + recordID].firstMatch.exists)
+    let seekCenter = seek.frame.midY
+    snapshot("voice-offline-waiting")
+    details.tap()
+    let intent = pending.staticTexts["pending-transcription-intent"].firstMatch
+    XCTAssertTrue(intent.waitForExistence(timeout: 5))
+    XCTAssertTrue(intent.label.contains("Transcription requested"))
+    let original = pending.descendants(matching: .any)["pending-share-original"].firstMatch
+    XCTAssertTrue(original.waitForExistence(timeout: 5), "An offline, verified original is available to share")
+    snapshot("voice-offline-details")
+    let beforeRetry = try await sharedVoiceStatus()
+    let previousAttempts = try XCTUnwrap(beforeRetry["offline_uploads"] as? Int)
+    retry.tap()
+    var attempted = try await sharedVoiceStatus()
+    for _ in 0..<20 where (attempted["offline_uploads"] as? Int ?? 0) <= previousAttempts {
+      try await Task.sleep(for: .milliseconds(100))
+      attempted = try await sharedVoiceStatus()
+    }
+    XCTAssertGreaterThan(attempted["offline_uploads"] as? Int ?? 0, previousAttempts)
+    XCTAssertEqual(attempted["offline_upload_keys"] as? Int, 1, "Retries reuse the original upload identity")
+    XCTAssertTrue(retry.waitForExistence(timeout: 8))
+    XCTAssertTrue(original.exists, "A failed retry must preserve the expanded card and original")
+    XCTAssertEqual(seek.frame.midY, seekCenter, accuracy: 2, "Details must not move the playback target")
+    details.tap()
+    XCTAssertTrue(intent.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(seek.frame.midY, seekCenter, accuracy: 2, "Collapsing status keeps the same seek target")
     let disconnected = try await sharedVoiceStatus()
     XCTAssertEqual(disconnected["provider"] as? Int, providerBefore)
 
-    control("shared-voice-gate", ["hold": false])
+    // Keep the real player running across both receipts. Moving to the
+    // middle leaves headroom for slow devices after the near-end check.
+    seek.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5)).tap()
+    let middle = NSPredicate { element, _ in
+      guard let raw = (element as? XCUIElement)?.value as? String, let word = raw.split(separator: " ").first,
+        let value = Int(word) else { return false }
+      return value > expectedTotal / 3 && value < expectedTotal * 2 / 3
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: middle, object: seek)], timeout: 6)
+    // Tapping the timeline seeks and plays, even when previously paused.
+    let running = NSPredicate(format: "label BEGINSWITH %@", "Pause")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: running, object: playbackControl)], timeout: 8)
+    let afterSeek = try XCTUnwrap((seek.value as? String)?.split(separator: " ").first.flatMap { Int($0) })
+    let moving = NSPredicate { object, _ in
+      guard let value = (object as? XCUIElement)?.value as? String,
+        let position = value.split(separator: " ").first.flatMap({ Int($0) }) else { return false }
+      return position > afterSeek
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: moving, object: seek)], timeout: 8)
+    snapshot("voice-returned-to-middle")
+    let atReceipt = try XCTUnwrap((seek.value as? String)?.split(separator: " ").first.flatMap { Int($0) })
+    control("shared-voice-gate", ["hold": true])
     control("capture-gate", ["offline": false])
     let synced = app.descendants(matching: .any)["record-card-" + recordID].firstMatch
     XCTAssertTrue(synced.waitForExistence(timeout: 25), "The note must sync without a manual retry")
+    let progress = synced.staticTexts["record-transcription-status"].firstMatch
+    let active = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Recording synced · Transcribing…"), object: progress)
+    let result = XCTWaiter.wait(for: [active], timeout: 20)
+    XCTAssertEqual(result, .completed, "The synced card reports actual processing while text is held")
+    XCTAssertFalse(pending.exists, "The pending version must leave after acknowledgement")
+    let resumed = synced.descendants(matching: .any)["voice-seek"].firstMatch
+    let playing = synced.buttons["voice-play"].firstMatch
+    XCTAssertTrue(playing.label.hasPrefix("Pause"), "Upload acknowledgement must not pause local playback")
+    let afterUpload = try XCTUnwrap((resumed.value as? String)?.split(separator: " ").first.flatMap { Int($0) })
+    XCTAssertGreaterThanOrEqual(afterUpload, atReceipt, "Upload acknowledgement must not reset the playhead")
+    let check = synced.buttons["record-check-transcription"].firstMatch
+    XCTAssertTrue(check.waitForExistence(timeout: 4))
+    XCTAssertTrue(synced.staticTexts["record-last-voice-progress"].firstMatch.waitForExistence(timeout: 6))
+    let beforeCheck = try await sharedVoiceStatus()
+    check.tap()
+    XCTAssertTrue(synced.staticTexts["record-voice-checked"].firstMatch.waitForExistence(timeout: 6))
+    let afterCheck = try await sharedVoiceStatus()
+    XCTAssertGreaterThan(try XCTUnwrap(afterCheck["job_reads"] as? Int), try XCTUnwrap(beforeCheck["job_reads"] as? Int))
+    XCTAssertEqual(afterCheck["job_submissions"] as? Int, beforeCheck["job_submissions"] as? Int)
+    XCTAssertEqual(afterCheck["provider"] as? Int, providerBefore + 1)
+    XCTAssertTrue(playing.label.hasPrefix("Pause"), "Checking status cannot replace the active player")
+    snapshot("voice-offline-synced-processing")
+    control("shared-voice-gate", ["hold": false])
     XCTAssertTrue(synced.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 30),
       "The transcription must appear on the same note without a second action")
+    XCTAssertTrue(playing.label.hasPrefix("Pause"), "Recognition must leave the same player running")
+    XCTAssertTrue(check.waitForNonExistence(timeout: 3))
+    let advancing = NSPredicate { element, _ in
+      guard let raw = (element as? XCUIElement)?.value as? String, let word = raw.split(separator: " ").first,
+        let value = Int(word) else { return false }
+      return value > afterUpload
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: advancing, object: resumed)], timeout: 5)
     let reconnected = try await sharedVoiceStatus()
     XCTAssertEqual(reconnected["provider"] as? Int, providerBefore + 1)
-    try await assertSyncedVoiceBytes(recordID: recordID, fixtureName: "SYNTHETIC-offline-original.m4a", expectTranscription: true)
+    try await assertSyncedVoiceBytes(recordID: recordID, fixtureName: "SYNTHETIC-offline-original-445.m4a", expectTranscription: true)
     snapshot("voice-offline-capture-transcribed")
+  }
+
+  func testAcknowledgedRecordingPlaysAfterAnOfflineRelaunch() async throws {
+    let (id, before) = try await saveFreshOfflineVoice()
+    defer {
+      control("capture-gate", ["offline": false])
+      control("shared-voice-gate", ["hold": false])
+    }
+    control("shared-voice-gate", ["hold": false])
+    control("capture-gate", ["offline": false])
+    let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(card.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 35))
+    try await assertSyncedVoiceBytes(recordID: id, fixtureName: "SYNTHETIC-offline-original-445.m4a", expectTranscription: true)
+    app.terminate()
+    control("capture-gate", ["offline": true, "watchRecording": id])
+    launch(requireFirstFixture: false, offlineRecorder: true)
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    let play = card.buttons["voice-play"].firstMatch
+    let local = NSPredicate(format: "value == %@", "Available offline")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: local, object: play)], timeout: 8)
+    assertOfflineVoicePlayback(in: card)
+    snapshot("synced-recording-playing-offline")
+    play.tap()
+    tapAndWait(app.buttons["record-more-" + id], for: app.buttons["record-focus-original"])
+    let focus = app.descendants(matching: .any)["record-focus-content"].firstMatch
+    let focusPlay = focus.buttons["voice-play"].firstMatch
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: local, object: focusPlay)], timeout: 8)
+    tapAndWait(app.buttons["record-focus-original"], for: app.buttons["record-detail-share"])
+    let original = app.buttons["voice-play"].firstMatch
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: local, object: original)], timeout: 8)
+    XCTAssertTrue(original.isEnabled, "The inspector acquires its account after it first appears")
+    snapshot("synced-recording-original-offline")
+    let status = try await sharedVoiceStatus()
+    XCTAssertEqual(status["observed_recording"] as? Bool, true)
+    XCTAssertEqual(status["offline_recording_reads"] as? Int, 0)
+    XCTAssertEqual(status["provider"] as? Int, before + 1)
   }
 
   private func assertOfflineVoicePlayback(in card: XCUIElement) {
@@ -1394,18 +2196,28 @@ import XCTest
     // its timeline after AVPlayer reads the local file during playback.
     let position = card.descendants(matching: .any)["voice-seek"].firstMatch
     let advanced = NSPredicate(format: "exists == true AND value MATCHES %@", "[1-9][0-9]* of [0-9]+ seconds")
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: advanced, object: position)], timeout: 8), .completed,
+    // On hosted devices one accessibility snapshot of this full feed can
+    // take several seconds. Wait for a positive media time, never just Pause.
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: advanced, object: position)], timeout: 20), .completed,
       "The actual media position must advance while the transport is disconnected")
   }
 
-  private func assertSyncedVoiceBytes(recordID: String, fixtureName: String, expectTranscription: Bool) async throws {
+  private func assertSyncedVoiceBytes(recordID: String, fixtureName: String, expectTranscription: Bool, authoredCaption: String? = nil) async throws {
     let authBytes = try Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))
     let auth = try XCTUnwrap(JSONSerialization.jsonObject(with: authBytes) as? [String: Any])
     let token = try XCTUnwrap(auth["access_token"] as? String)
     let origin = try XCTUnwrap(config["origin"] as? String)
     var request = URLRequest(url: try XCTUnwrap(URL(string: origin + "/api/v1/records/" + recordID)))
     request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-    let (recordBytes, recordResponse) = try await URLSession.shared.data(for: request)
+    var (recordBytes, recordResponse) = try await URLSession.shared.data(for: request)
+    if let authoredCaption {
+      for _ in 0..<60 {
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: recordBytes) as? [String: Any])
+        if (body["record"] as? [String: Any])?["text"] as? String == authoredCaption { break }
+        try await Task.sleep(for: .milliseconds(200))
+        (recordBytes, recordResponse) = try await URLSession.shared.data(for: request)
+      }
+    }
     XCTAssertEqual((recordResponse as? HTTPURLResponse)?.statusCode, 200)
     let detail = try XCTUnwrap(JSONSerialization.jsonObject(with: recordBytes) as? [String: Any])
     let record = try XCTUnwrap(detail["record"] as? [String: Any])
@@ -1424,7 +2236,21 @@ import XCTest
     let (jobBytes, jobResponse) = try await URLSession.shared.data(for: request)
     XCTAssertEqual((jobResponse as? HTTPURLResponse)?.statusCode, 200)
     let jobReceipt = try XCTUnwrap(JSONSerialization.jsonObject(with: jobBytes) as? [String: Any])
-    if expectTranscription {
+    if let authoredCaption { XCTAssertEqual(record["text"] as? String, authoredCaption) }
+    if authoredCaption != nil && !expectTranscription {
+      XCTAssertNil((record["meta"] as? [String: Any])?["transcript"] as? [String: Any])
+      let job = try XCTUnwrap(jobReceipt["job"] as? [String: Any])
+      XCTAssertEqual(job["status"] as? String, "failed")
+      XCTAssertEqual(job["asset_id"] as? String, assetID)
+    } else if expectTranscription {
+      if authoredCaption != nil {
+        let meta = try XCTUnwrap(record["meta"] as? [String: Any])
+        let transcript = try XCTUnwrap(meta["transcript"] as? [String: Any])
+        XCTAssertEqual(meta["text_layer"] as? String, "original_text")
+        XCTAssertEqual(transcript["text"] as? String, "SYNTHETIC shared recognized words.")
+        XCTAssertEqual(transcript["original_asset_id"] as? String, assetID)
+        XCTAssertNotEqual(transcript["edited"] as? Bool, true)
+      }
       let job = try XCTUnwrap(jobReceipt["job"] as? [String: Any])
       XCTAssertEqual(job["status"] as? String, "complete")
       XCTAssertEqual(job["asset_id"] as? String, assetID)
@@ -1532,7 +2358,7 @@ import XCTest
     XCTAssertEqual(input.value as? String, typed, "Removing a quote must preserve the typed reply")
     showReplyActions(actions)
     actions.press(forDuration: 0.65); app.buttons["Reply"].tap()
-    app.buttons["Expand draft"].tap()
+    app.buttons["chat-expand-draft"].tap()
     let editor = app.textViews["Complete message draft"]
     XCTAssertTrue(editor.waitForExistence(timeout: 5))
     XCTAssertFalse((editor.value as? String ?? "").contains("tormie://"))
@@ -1563,7 +2389,7 @@ import XCTest
       let keyboard = app.keyboards.firstMatch
       XCTAssertGreaterThan(keyboard.frame.intersection(app.frame).height, 160)
       XCTAssertLessThanOrEqual(keyboard.frame.maxY, app.frame.maxY + 2)
-      XCTAssertTrue(app.keyboards.buttons["Return"].firstMatch.isHittable)
+      assertChatKeyboardAction()
       XCTAssertTrue(app.buttons["message-send"].exists)
       snapshot("keyboard-focus-\(index)")
       input.typeText(XCUIKeyboardKey.delete.rawValue)
@@ -1708,6 +2534,10 @@ import XCTest
   }
   func testSharedVoiceWaveformAndJobSync() async throws {
     control("shared-voice-gate", ["hold": true])
+    // The fixture service also counted earlier scenarios on this same asset.
+    let baseline = try await sharedVoiceStatus()
+    let priorRanges = try XCTUnwrap(baseline["ranges"] as? Int)
+    let priorWaveforms = try XCTUnwrap(baseline["waveforms"] as? Int)
     launchSharedVoice()
     let waveform = app.descendants(matching: .any)["voice-seek"].firstMatch
     var status = try await sharedVoiceStatus()
@@ -1716,7 +2546,6 @@ import XCTest
       try await Task.sleep(for: .milliseconds(100)); status = try await sharedVoiceStatus()
     }
     XCTAssertEqual(status["waveform_status"] as? String, "complete", "The actual service must complete its deterministic waveform worker")
-    XCTAssertGreaterThan(status["waveforms"] as? Int ?? 0, 0)
     var receivedEnvelope = false
     for _ in 0..<100 {
       receivedEnvelope = try sharedVoiceEvents().contains {
@@ -1732,7 +2561,9 @@ import XCTest
     let playbackButton = app.buttons["voice-play"].firstMatch
     XCTAssertGreaterThanOrEqual(playbackButton.frame.width, minimumTarget)
     XCTAssertGreaterThanOrEqual(playbackButton.frame.height, minimumTarget)
-    XCTAssertEqual(status["ranges"] as? Int, 0, "Visible waveform reads must not load original media")
+    status = try await sharedVoiceStatus()
+    XCTAssertGreaterThan(status["waveforms"] as? Int ?? 0, priorWaveforms)
+    XCTAssertEqual(status["ranges"] as? Int, priorRanges, "Visible waveform reads must not load original media")
     let before = waveform.value as? String
     let rowBefore = app.staticTexts["SYNTHETIC scroll row 0"].frame.minY
     let point = waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -1755,10 +2586,10 @@ import XCTest
     XCTAssertEqual((commits.first?["seconds"] as? NSNumber)?.doubleValue ?? -1, 7.8, accuracy: 1.0)
     status = try await sharedVoiceStatus()
     for _ in 0..<100 {
-      if (status["ranges"] as? Int ?? 0) > 0 { break }
+      if (status["ranges"] as? Int ?? 0) > priorRanges { break }
       try await Task.sleep(for: .milliseconds(100)); status = try await sharedVoiceStatus()
     }
-    XCTAssertGreaterThan(status["ranges"] as? Int ?? 0, 0, "Playback must use actual authenticated HTTP byte ranges")
+    XCTAssertGreaterThan(status["ranges"] as? Int ?? 0, priorRanges, "Playback must use actual authenticated HTTP byte ranges")
     let playheadProbe = app.buttons["qa-playhead-probe"]
     let playbackDeadline = ProcessInfo.processInfo.systemUptime + 10
     repeat {
@@ -1786,7 +2617,11 @@ import XCTest
     let pausedProbe = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }!
     XCTAssertEqual(pausedProbe["ticks"] as? Int, activeProbe["ticks"] as? Int, "Paused playback must leave no display-link loop")
     let prepareCount = try sharedVoiceEvents().filter { $0["event"] as? String == "voice-player-prepare" }.count
-    app.buttons["qa-shared-transcribe"].tap()
+    let start = app.buttons["record-start-transcription"].firstMatch
+    XCTAssertTrue(start.waitForExistence(timeout: 5))
+    XCTAssertEqual(app.staticTexts["record-transcription-status"].firstMatch.label, "Recording synced · No transcript")
+    snapshot("voice-original-without-transcript")
+    start.tap()
     for _ in 0..<100 {
       status = try await sharedVoiceStatus()
       if (status["job"] as? [String: Any])?["status"] as? String == "processing" { break }
@@ -1795,7 +2630,10 @@ import XCTest
     XCTAssertEqual((status["job"] as? [String: Any])?["status"] as? String, "processing")
     XCTAssertEqual(status["version"] as? Int, 1)
     XCTAssertEqual(app.staticTexts["qa-shared-version"].label, "Version 1")
-    XCTAssertTrue(app.staticTexts["Turning audio into text…"].waitForExistence(timeout: 8), "Same-version job updates must reach the production card")
+    let progress = app.staticTexts["record-transcription-status"].firstMatch
+    let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Recording synced · Transcribing…"), object: progress)
+    XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 8), .completed, "Same-version job updates must reach the production card")
+    XCTAssertFalse(start.exists, "The same recording cannot open another admission during processing")
     control("shared-voice-gate", ["hold": false])
     XCTAssertTrue(app.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 20))
     XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC typed voice caption.")).firstMatch.exists)
@@ -1950,7 +2788,7 @@ import XCTest
       input.typeText("x")
       XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
       XCTAssertGreaterThan(app.keyboards.firstMatch.frame.intersection(app.frame).height, 160)
-      XCTAssertTrue(app.keyboards.buttons["Return"].isHittable)
+      assertChatKeyboardAction()
       snapshot("repeated-keyboard-focus-\(round)")
       input.typeText(XCUIKeyboardKey.delete.rawValue)
       browseChatHistory()
@@ -2184,7 +3022,7 @@ import XCTest
     try await assertNoReferenceDispatch(since: before)
   }
 
-  func test27LocalCaptureWhileAcknowledgementIsHeld() {
+  func test27LocalCaptureWhileAcknowledgementIsHeld() async throws {
     launch(resetCaptureShortcuts: true)
     let token = UUID().uuidString
     let first = "SYNTHETIC GET-334 first retained original " + token
@@ -2194,7 +3032,9 @@ import XCTest
     let editor = app.textViews["record-draft"]
     for text in [first, second] {
       write.tap(); XCTAssertTrue(editor.waitForExistence(timeout: 5))
-      editor.tap(); editor.typeText(text); app.buttons["record-save"].tap()
+      editor.tap(); editor.typeText(text)
+      XCTAssertEqual(editor.value as? String, text)
+      app.buttons["record-save"].tap()
       let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: editor)
       XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, "Local commit must dismiss its editor without HTTP")
       let available = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: write)
@@ -2223,25 +3063,31 @@ import XCTest
       XCTAssertEqual((result?["records"] as? [[String: String]] ?? []).count, 0)
       held.fulfill()
     }.resume()
-    wait(for: [held], timeout: 10)
+    await fulfillment(of: [held], timeout: 10)
     snapshot("local-captures-held-network")
     app.terminate(); launch(requireFirstFixture: false)
     XCTAssertEqual(Set(pending.allElementsBoundByIndex.map(\.identifier)), capturedIDs, "Relaunch must restore the same two local obligations")
     snapshot("local-captures-reopened")
     control("capture-gate", ["hold": false])
     let synced = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in pending.count == 0 }, object: nil)
-    XCTAssertEqual(XCTWaiter.wait(for: [synced], timeout: 15), .completed)
-    let checked = expectation(description: "Read actual synthetic originals after recovery")
-    URLSession.shared.dataTask(with: URL(string: (config["origin"] as! String) + "/qa/capture-status")!) { data, _, error in
-      XCTAssertNil(error)
-      let result = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-      let records = result?["records"] as? [[String: String]] ?? []
-      XCTAssertEqual(records.count, 2, "Recovered retries must not duplicate either original")
-      XCTAssertEqual(Set(records.compactMap { $0["text"] }), Set([first, second]))
-      XCTAssertEqual(Set(records.compactMap { $0["id"] }).count, 2)
-      checked.fulfill()
-    }.resume()
-    wait(for: [checked], timeout: 10)
+    await fulfillment(of: [synced], timeout: 15)
+    // A lazy list can briefly remove both wrappers while replacing just one
+    // card. Verify the same two IDs against the actual service journal too.
+    let statusURL = URL(string: (config["origin"] as! String) + "/qa/capture-status")!
+    let deadline = ContinuousClock.now + .seconds(12)
+    var records = [[String: String]]()
+    repeat {
+      let (data, response) = try await URLSession.shared.data(from: statusURL)
+      XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+      let result = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+      records = try XCTUnwrap(result["records"] as? [[String: String]])
+      if records.count >= 2 { break }
+      try await Task.sleep(for: .milliseconds(150))
+    } while ContinuousClock.now < deadline
+    XCTAssertEqual(records.count, 2, "Recovered retries must not duplicate either original")
+    XCTAssertEqual(Set(records.compactMap { $0["text"] }), Set([first, second]))
+    XCTAssertEqual(Set(records.compactMap { $0["id"] }.map { "pending-record-" + $0 }), capturedIDs)
+    XCTAssertEqual(pending.count, 0)
     snapshot("local-captures-synced")
   }
 
@@ -2323,6 +3169,460 @@ import XCTest
     wait(for: [readback], timeout: 5)
   }
 
+  func testSentenceSelectionSeeksTheAttachedOriginal() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("voice-edit-note", ["id": id, "timing": true])
+    launch(requireFirstFixture: false)
+    let menu = app.buttons["record-more-" + id].firstMatch
+    XCTAssertTrue(menu.waitForExistence(timeout: 12))
+    let open = app.buttons["record-focus-original"]
+    tapAndWait(menu, for: open)
+    open.tap()
+    let picker = app.buttons["recording-passages"].firstMatch
+    XCTAssertTrue(picker.waitForExistence(timeout: 10))
+    let baseline = try await sharedVoiceStatus()
+    picker.tap()
+    let middle = app.buttons["recording-passage-13"].firstMatch
+    XCTAssertTrue(middle.waitForExistence(timeout: 5))
+    XCTAssertTrue(middle.label.contains("中间一句。"))
+    if !middle.isHittable { app.swipeUp(velocity: .slow) }
+    middle.tap()
+    let seek = app.descendants(matching: .any)["voice-seek"].firstMatch
+    let play = app.buttons["voice-play"].firstMatch
+    let reached = NSPredicate { element, _ in
+      guard let value = (element as? XCUIElement)?.value as? String,
+        let first = value.split(separator: " ").first, let time = Int(first) else { return false }
+      return time >= 5 && time < 12
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: reached, object: seek)], timeout: 12)
+    XCTAssertTrue(play.label.hasPrefix("Pause"))
+    play.tap()
+    let selected = try sharedVoiceEvents().last { $0["event"] as? String == "waveform-commit" }
+    XCTAssertEqual((selected?["seconds"] as? NSNumber)?.doubleValue ?? -1, 4.25, accuracy: 0.001)
+    snapshot("timed-recording-sentence")
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["provider"] as? Int, baseline["provider"] as? Int)
+    XCTAssertEqual(after["job_submissions"] as? Int, baseline["job_submissions"] as? Int)
+  }
+
+  func testOfflineCorrectAttachedVoiceWithoutChangingCaption() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("voice-edit-note", ["id": id])
+    launch(requireFirstFixture: false)
+    let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    let pending = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    XCTAssertTrue(saved.waitForExistence(timeout: 10))
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["hold": false]) }
+    let editor = app.textViews["record-edit-transcript"]
+    func openCorrection(local: Bool) {
+      let more = app.buttons["record-more-" + id].firstMatch
+      XCTAssertTrue(more.waitForExistence(timeout: 6))
+      more.tap()
+      let original = app.buttons[local ? "View original and versions" : "record-focus-original"].firstMatch
+      XCTAssertTrue(original.waitForExistence(timeout: 5))
+      original.tap()
+      let correct = app.buttons["record-correct-transcript"]
+      XCTAssertTrue(correct.waitForExistence(timeout: 6))
+      correct.tap()
+      XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    }
+    for (from, to) in [("SYNTHETIC voice A","SYNTHETIC voice B"), ("SYNTHETIC voice B","SYNTHETIC voice C")] {
+      let local = pending.exists
+      openCorrection(local: local)
+      XCTAssertEqual(editor.value as? String, from)
+      editor.tap()
+      editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: from.count) + to)
+      XCTAssertEqual(editor.value as? String, to)
+      if !local {
+        let durable = NSPredicate { _, _ in
+          (try? self.currentRunEvents())?.contains {
+            $0["event"] as? String == "transcript-checkpoint" &&
+              $0["id"] as? String == id && $0["bytes"] as? Int == to.utf8.count
+          } == true
+        }
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: durable, object: nil)], timeout: 8)
+        app.terminate()
+        launch(requireFirstFixture: false)
+        XCTAssertTrue(saved.waitForExistence(timeout: 10))
+        XCTAssertFalse(pending.exists, "An unsaved correction cannot enter the delivery queue")
+        openCorrection(local: false)
+        XCTAssertTrue(app.descendants(matching: .any)["transcript-edit-recovered"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertEqual(editor.value as? String, to)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC handwritten A")).firstMatch.exists)
+        snapshot("offline-transcript-draft-restored")
+      }
+      app.navigationBars["Original record"].buttons["Done"].tap()
+      XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(pending.waitForExistence(timeout: 6))
+      XCTAssertTrue(pending.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC handwritten A")).firstMatch.waitForExistence(timeout: 5))
+      XCTAssertTrue(pending.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", to)).firstMatch.waitForExistence(timeout: 5))
+      if !local {
+        app.terminate()
+        launch(requireFirstFixture: false)
+        XCTAssertTrue(pending.waitForExistence(timeout: 6))
+      }
+    }
+    snapshot("offline-corrected-voice")
+    control("capture-gate", ["hold": false])
+    XCTAssertTrue(saved.waitForExistence(timeout: 25))
+    let auth = try XCTUnwrap(JSONSerialization.jsonObject(with:
+      Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))) as? [String: Any])
+    var request = URLRequest(url: URL(string: (config["origin"] as! String) + "/api/v1/records/" + id)!)
+    request.setValue("Bearer " + (auth["access_token"] as! String), forHTTPHeaderField: "Authorization")
+    request.setValue((auth["user"] as! [String: Any])["id"] as? String, forHTTPHeaderField: "X-Tormie-User-ID")
+    let (data, response) = try await URLSession.shared.data(for: request)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let versions = try XCTUnwrap(body["versions"] as? [[String: Any]])
+    XCTAssertEqual(versions.compactMap { $0["text"] as? String }, Array(repeating:"SYNTHETIC handwritten A",count:3))
+    let transcripts = versions.compactMap { ($0["meta"] as? [String: Any])?["transcript"] as? [String: Any] }
+    XCTAssertEqual(transcripts.compactMap { $0["text"] as? String }, ["SYNTHETIC voice A", "SYNTHETIC voice B", "SYNTHETIC voice C"])
+    let ids = versions.compactMap { ($0["assets"] as? [[String: Any]])?.first?["id"] as? String }
+    XCTAssertEqual(ids.count, 3)
+    XCTAssertEqual(Set(ids).count, 1)
+    XCTAssertEqual(transcripts.compactMap { $0["original_asset_id"] as? String }, ids)
+  }
+
+  func testOfflineConflictShowsBaseAndBothEdits() async throws {
+    try await reviewOfflineEdits(viaSync: false)
+  }
+
+  func testSyncStatusOpensTheRightVersionComparison() async throws {
+    try await reviewOfflineEdits(viaSync: true)
+  }
+
+  func testAnotherEditDuringComparisonRequiresReviewingTheNewVersion() async throws {
+    try await reviewOfflineEdits(viaSync: false, anotherEdit: true)
+  }
+
+  private func reviewOfflineEdits(viaSync: Bool, anotherEdit: Bool = false) async throws {
+    let id = UUID().uuidString.lowercased()
+    control("edit-probe", ["id": id, "action": "compare"])
+    launch(reduced: !anotherEdit, large: anotherEdit, dark: anotherEdit, requireFirstFixture: false)
+    let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    let pending = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    app.buttons["record-more-" + id].tap()
+    let action = app.buttons["record-focus-edit"].firstMatch
+    XCTAssertTrue(action.waitForExistence(timeout: 5))
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "hittable == true"), object: action)], timeout: 5), .completed)
+    action.tap()
+    let editor = app.textViews["record-edit-draft"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, "SYNTHETIC A")
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["hold": false]) }
+    editor.press(forDuration: 0.05)
+    editor.typeText(XCUIKeyboardKey.delete.rawValue + "B")
+    XCTAssertEqual(editor.value as? String, "SYNTHETIC B")
+    app.buttons["record-edit-save"].tap()
+    XCTAssertTrue(pending.waitForExistence(timeout: 5))
+    control("edit-probe", ["id": id, "action": "peer"])
+    control("capture-gate", ["hold": false])
+    let compare = pending.buttons["record-review-edits"].firstMatch
+    XCTAssertTrue(compare.waitForExistence(timeout: 30))
+    snapshot("conflict-one-card")
+    if viaSync {
+      let row = openSyncNote(id)
+      XCTAssertTrue(row.label.contains("Compare edits"))
+      XCTAssertTrue(row.label.contains("SYNTHETIC B"))
+      snapshot("sync-inbox-conflict")
+      row.tap()
+    } else { compare.tap() }
+    let remote = app.staticTexts["record-review-latest"].firstMatch
+    XCTAssertTrue(remote.waitForExistence(timeout: 8))
+    XCTAssertEqual(remote.label, "SYNTHETIC C")
+    XCTAssertEqual(app.staticTexts["record-review-local"].firstMatch.label, "SYNTHETIC B")
+    XCTAssertFalse(app.buttons["record-review-merge"].exists)
+    XCTAssertTrue(app.buttons["record-review-copy"].exists)
+    let saveVersion = app.buttons["record-review-confirm"]
+    let saveCopy = app.buttons["record-review-copy"]
+    XCTAssertGreaterThanOrEqual(saveVersion.frame.height, 44)
+    XCTAssertGreaterThanOrEqual(saveCopy.frame.height, 44)
+    XCTAssertFalse(saveVersion.frame.intersects(saveCopy.frame))
+    XCTAssertEqual(saveVersion.label, "Save as next version")
+    XCTAssertEqual(saveCopy.label, "Save as a separate note")
+    let disclosure = app.buttons["record-review-show-base"].firstMatch
+    XCTAssertGreaterThanOrEqual(disclosure.frame.height, 44)
+    disclosure.tap()
+    let baseline = app.staticTexts["record-review-base"].firstMatch
+    XCTAssertTrue(baseline.waitForExistence(timeout: 3))
+    XCTAssertEqual(baseline.label, "SYNTHETIC A")
+    XCTAssertEqual(disclosure.value as? String, "Expanded")
+    snapshot("conflict-three-versions")
+    disclosure.tap()
+    XCTAssertTrue(baseline.waitForNonExistence(timeout: 3))
+    XCTAssertEqual(disclosure.value as? String, "Collapsed")
+    if anotherEdit {
+      control("edit-probe", ["id": id, "action": "later-peer"])
+      let update = app.buttons["record-review-newer"]
+      XCTAssertTrue(update.waitForExistence(timeout: 30))
+      XCTAssertFalse(saveVersion.exists)
+      XCTAssertEqual(remote.label, "SYNTHETIC C")
+      XCTAssertEqual(app.staticTexts["record-review-local"].firstMatch.label, "SYNTHETIC B")
+      snapshot("conflict-arrived")
+      update.tap()
+      waitLabel(remote, "SYNTHETIC D")
+      XCTAssertTrue(saveVersion.waitForExistence(timeout: 5))
+      XCTAssertFalse(update.exists)
+      XCTAssertEqual(app.staticTexts["record-review-local"].firstMatch.label, "SYNTHETIC B")
+      snapshot("conflict-renewed")
+    }
+    saveVersion.tap()
+    XCTAssertTrue(card.waitForExistence(timeout: 15))
+    XCTAssertFalse(pending.exists)
+    let probe = URL(string: (config["origin"] as! String) + "/qa/edit-probe")!
+    let (data, _) = try await URLSession.shared.data(from: probe)
+    let after = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let expected = anotherEdit ? ["SYNTHETIC A", "SYNTHETIC C", "SYNTHETIC D", "SYNTHETIC B"]
+      : ["SYNTHETIC A", "SYNTHETIC C", "SYNTHETIC B"]
+    XCTAssertEqual(after["versions"] as? [String], expected)
+  }
+
+  func testOfflineInterruptedComparisonRecoversUnsavedWordsAndPhoto() async throws {
+    let id = UUID().uuidString.lowercased()
+    let other = UUID().uuidString.lowercased()
+    control("edit-probe", ["id": id, "action": "compare", "other": other])
+    launch(reduced: true, requireFirstFixture: false, editPhoto: true)
+    let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 12))
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["offline": false]) }
+    editWhileDisconnected(id, from: "SYNTHETIC A", to: "SYNTHETIC B")
+    editWhileDisconnected(other, from: "SYNTHETIC A", to: "SYNTHETIC D")
+    control("edit-probe", ["id": id, "action": "peer"])
+    control("capture-gate", ["offline": false])
+    let first = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let second = app.descendants(matching: .any)["pending-record-" + other].firstMatch
+    let compare = first.buttons["record-review-edits"].firstMatch
+    XCTAssertTrue(compare.waitForExistence(timeout: 30))
+    XCTAssertTrue(second.buttons["record-review-edits"].firstMatch.waitForExistence(timeout: 15))
+    snapshot("conflict-two-local-notes")
+    let back = app.buttons["record-review-back"]
+    let editor = app.textViews["record-edit-draft"]
+    tapAndWait(compare, for: back)
+    XCTAssertEqual(app.staticTexts["record-review-local"].firstMatch.label, "SYNTHETIC B")
+    tapAndWait(back, for: editor)
+    tapAndWait(app.buttons["record-insert-image"], for: app.buttons["Remove synthetic-portrait.png"])
+    editor.press(forDuration: 0.05)
+    let final = "SYNTHETIC bridge"
+    editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "SYNTHETIC B".count) + final)
+    XCTAssertEqual(editor.value as? String, final)
+    let saved = NSPredicate { _, _ in
+      (try? self.currentRunEvents())?.contains {
+        $0["event"] as? String == "record-editor-checkpoint" && $0["id"] as? String == id &&
+          $0["bytes"] as? Int == final.utf8.count && $0["additions"] as? Int == 1
+      } == true
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: saved, object: nil)], timeout: 8)
+    app.terminate()
+    launch(reduced: true, requireFirstFixture: false)
+    XCTAssertTrue(compare.waitForExistence(timeout: 10))
+    tapAndWait(compare, for: back)
+    XCTAssertEqual(app.staticTexts["record-review-local"].firstMatch.label, final)
+    XCTAssertEqual(app.staticTexts["record-review-latest"].firstMatch.label, "SYNTHETIC C")
+    snapshot("reopened-conflict-checkpoint")
+    tapAndWait(back, for: editor)
+    XCTAssertEqual(editor.value as? String, final)
+    XCTAssertTrue(app.buttons["Remove synthetic-portrait.png"].exists)
+    XCTAssertTrue(app.descendants(matching: .any)["record-edit-recovered"].firstMatch.exists)
+    snapshot("reopened-editor-checkpoint")
+    let untouched = try await serviceRecord(id)
+    XCTAssertEqual(untouched["text"] as? String, "SYNTHETIC C")
+    XCTAssertEqual(untouched["version"] as? Int, 2)
+    XCTAssertTrue((untouched["assets"] as? [[String: Any]] ?? []).isEmpty)
+    let neighbor = try await serviceRecord(other)
+    XCTAssertEqual(neighbor["text"] as? String, "SYNTHETIC E")
+    XCTAssertTrue((neighbor["assets"] as? [[String: Any]] ?? []).isEmpty)
+  }
+
+  private func editWhileDisconnected(_ id: String, from: String, to: String, addPhoto: Bool = false) {
+    let editor = app.textViews["record-edit-draft"]
+    let local = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let more = app.buttons["record-more-" + id].firstMatch
+    XCTAssertTrue(more.waitForExistence(timeout: 6))
+    let pending = local.exists
+    more.tap()
+    let action = app.buttons[pending ? "Edit record" : "record-focus-edit"].firstMatch
+    XCTAssertTrue(action.waitForExistence(timeout: 5))
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "hittable == true"), object: action)], timeout: 5), .completed)
+    action.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, from)
+    if addPhoto {
+      tapAndWait(app.buttons["record-insert-image"], for: app.buttons["Remove synthetic-portrait.png"])
+    }
+    editor.press(forDuration: 0.05)
+    editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: from.count) + to)
+    XCTAssertEqual(editor.value as? String, to)
+    app.buttons["record-edit-save"].tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 3), "Done closes after local storage before a PATCH reply is available")
+    XCTAssertTrue(local.waitForExistence(timeout: 5))
+  }
+
+  func testLocalQuoteResolvesAfterSyncWithoutSending() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("edit-probe", ["id": id, "action": "compare"])
+    launch(reduced: true, dark: true, requireFirstFixture: false)
+    let card = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["hold": false]) }
+    let words = "SYNTHETIC private revision"
+    editWhileDisconnected(id, from: "SYNTHETIC A", to: words)
+    let before = try await referenceStatus()
+    let menu = app.buttons["record-more-" + id].firstMatch
+    let action = app.buttons["record-quote-local"]
+    tapAndWait(menu, for: action)
+    let quote = app.buttons["On this device · Not sent"]
+    tapAndWait(action, for: quote)
+    XCTAssertEqual(quote.value as? String, words)
+    snapshot("chat-quote-local")
+    tapAndWait(quote, for: app.buttons["source-return-to-chat"])
+    XCTAssertTrue(app.staticTexts[words].waitForExistence(timeout: 5))
+    app.buttons["source-return-to-chat"].tap()
+    try await assertNoReferenceDispatch(since: before)
+    control("capture-gate", ["hold": false])
+    let confirmed = app.buttons["Open unsent reference, version 2"]
+    XCTAssertTrue(confirmed.waitForExistence(timeout: 35))
+    XCTAssertEqual(confirmed.value as? String, words)
+    XCTAssertFalse(quote.exists)
+    snapshot("chat-quote-confirmed")
+    try await assertNoReferenceDispatch(since: before)
+    app.buttons["Remove unsent reference"].tap()
+    XCTAssertTrue(confirmed.waitForNonExistence(timeout: 5))
+  }
+
+  func testEditLatestOfflineVersionFromSearch() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("edit-probe", ["id": id, "action": "compare"])
+    launch(reduced: true, dark: true, requireFirstFixture: false)
+    let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    XCTAssertTrue(saved.waitForExistence(timeout: 10))
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["hold": false]) }
+    let b = "SYNTHETIC Lantern", c = "SYNTHETIC Forest"
+    editWhileDisconnected(id, from: "SYNTHETIC A", to: b)
+    let query = app.textFields["record-search-query"]
+    tapAndWait(app.buttons["workspace-search"], for: query)
+    query.tap()
+    query.typeText("Lantern")
+    let hit = app.buttons["record-search-hit-" + id]
+    let edit = app.buttons["record-search-edit"]
+    XCTAssertTrue(hit.waitForExistence(timeout: 8))
+    tapAndWait(hit, for: edit)
+    snapshot("search-pending-reader")
+    let editor = app.textViews["record-edit-draft"]
+    tapAndWait(edit, for: editor)
+    XCTAssertEqual(editor.value as? String, b)
+    editor.press(forDuration: 0.05)
+    editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: b.count) + c)
+    XCTAssertEqual(editor.value as? String, c)
+    snapshot("search-second-edit")
+    app.buttons["record-edit-save"].tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    let visible = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", c)).firstMatch
+    XCTAssertTrue(visible.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["record-search-reference"].exists)
+    snapshot("search-updated-reader")
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(query.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["record-search-retry"].waitForExistence(timeout: 12))
+    XCTAssertFalse(hit.exists, "A removed word cannot resurrect the previous local match")
+    app.buttons["record-search-clear"].tap()
+    query.tap()
+    query.typeText("Forest")
+    XCTAssertTrue(hit.waitForExistence(timeout: 8))
+    XCTAssertEqual(app.buttons.matching(identifier: "record-search-hit-" + id).count, 1)
+    app.terminate()
+    launch(requireFirstFixture: false)
+    XCTAssertTrue(visible.waitForExistence(timeout: 10))
+    XCTAssertFalse(saved.exists)
+    control("capture-gate", ["hold": false])
+    XCTAssertTrue(saved.waitForExistence(timeout: 25))
+    let result = try await serviceRecord(id)
+    XCTAssertEqual(result["text"] as? String, c)
+    let probe = URL(string: (config["origin"] as! String) + "/qa/edit-probe")!
+    let (data, _) = try await URLSession.shared.data(from: probe)
+    let versions = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["versions"] as? [String])
+    XCTAssertEqual(versions, ["SYNTHETIC A", b, c])
+    snapshot("search-edit-synced")
+  }
+
+  func testOfflineEditWhileCommittedReplyIsMissing() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("edit-probe", ["id": id])
+    launch(requireFirstFixture: false)
+    let saved = app.descendants(matching: .any)["record-card-" + id].firstMatch
+    let local = app.descendants(matching: .any)["pending-record-" + id].firstMatch
+    let probe = URL(string: (config["origin"] as! String) + "/qa/edit-probe")!
+    func status() async throws -> [String: Any] {
+      let (data, _) = try await URLSession.shared.data(from: probe)
+      return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+    XCTAssertTrue(saved.waitForExistence(timeout: 10))
+    editWhileDisconnected(id, from: "SYNTHETIC A", to: "SYNTHETIC B")
+    var snapshotB = try await status()
+    for _ in 0..<30 where snapshotB["held"] as? Int != 1 {
+      try await Task.sleep(for: .milliseconds(100))
+      snapshotB = try await status()
+    }
+    XCTAssertEqual(snapshotB["held"] as? Int, 1)
+    XCTAssertEqual(snapshotB["versions"] as? [String], ["SYNTHETIC A","SYNTHETIC B"])
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["hold": false]) }
+    editWhileDisconnected(id, from: "SYNTHETIC B", to: "SYNTHETIC C")
+    let showingC = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC C")).firstMatch
+    XCTAssertTrue(showingC.waitForExistence(timeout: 5))
+    snapshot("offline-edit-held-reply")
+    app.terminate()
+    launch(requireFirstFixture: false)
+    XCTAssertTrue(local.waitForExistence(timeout: 5))
+    XCTAssertTrue(showingC.waitForExistence(timeout: 5))
+    XCTAssertFalse(saved.exists)
+    snapshot("offline-edit-restored")
+    let query = app.textFields["record-search-query"]
+    let result = app.buttons["record-search-hit-" + id]
+    let retry = app.buttons["record-search-retry"]
+    tapAndWait(app.buttons["workspace-search"], for: query)
+    query.tap()
+    query.typeText("SYNTHETIC A")
+    XCTAssertTrue(retry.waitForExistence(timeout: 12))
+    XCTAssertFalse(result.exists, "The cached version must not match a removed phrase")
+    app.buttons["record-search-clear"].tap()
+    query.tap()
+    query.typeText("SYNTHETIC C")
+    XCTAssertTrue(result.waitForExistence(timeout: 5))
+    XCTAssertTrue(retry.waitForExistence(timeout: 12))
+    XCTAssertEqual(app.buttons.matching(identifier: "record-search-hit-" + id).count, 1)
+    XCTAssertTrue(result.label.contains("Not synced yet"))
+    snapshot("offline-search-local")
+    tapAndWait(result, for: app.buttons["record-search-copy"])
+    XCTAssertTrue(showingC.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["record-search-reference"].exists)
+    snapshot("offline-search-reader")
+    // Stay in the reader while the receipt arrives. The same note becomes
+    // selectable as a source only after the acknowledged version is visible.
+    control("capture-gate", ["hold": false])
+    XCTAssertTrue(app.buttons["record-search-reference"].waitForExistence(timeout: 25))
+    XCTAssertTrue(showingC.exists)
+    snapshot("offline-search-acknowledged")
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(result.waitForExistence(timeout: 5))
+    XCTAssertFalse(result.label.contains("Not synced yet"))
+    XCTAssertEqual(app.buttons.matching(identifier: "record-search-hit-" + id).count, 1)
+    app.buttons["record-search-done"].tap()
+    XCTAssertTrue(saved.waitForExistence(timeout: 25))
+    XCTAssertFalse(local.exists)
+    let after = try await status()
+    XCTAssertEqual(after["committed"] as? Int, 1)
+    XCTAssertEqual(after["versions"] as? [String], ["SYNTHETIC A","SYNTHETIC B","SYNTHETIC C"])
+    XCTAssertTrue(showingC.exists)
+  }
+
   func test28PartialInsightAndOpeningChatStayUnsent() async throws {
     launch(requireFirstFixture: false)
     try revealExactReferenceCard("partial-reference")
@@ -2354,7 +3654,9 @@ import XCTest
 
   func revealExactReferenceCard(_ prefix: String) throws {
     let recordList = app.descendants(matching: .any)["workspace-records"].firstMatch
-    waitPage("Records", target: recordList)
+    // A single AX traversal of the 5,000-note fixture can take most of
+    // eight seconds on a hosted Simulator. Allow the second hit test to run.
+    waitPage("Records", target: recordList, controlTimeout: 20)
     func safeReferenceViewport() -> CGRect? {
       guard recordList.exists else { return nil }
       let viewport = recordList.frame.intersection(app.frame)
@@ -3022,7 +4324,15 @@ import XCTest
 
   private func typeDraft(_ text: String, into input: XCUIElement) {
     for (index, line) in text.components(separatedBy: "\n").enumerated() {
-      if index > 0 { input.typeKey(.return, modifierFlags: .shift) }
+      // iOS Simulator dispatches Shift + LF as the hardware Return press.
+      // XCUIKeyboardKey.return and CR can silently drop it between typeText calls.
+      if index > 0 {
+        // The Simulator can drop Shift on its first hardware event after
+        // software typing. At the end of this draft Shift-Right is inert.
+        // Establish the hardware path before testing the actual Return.
+        if index == 1 { input.typeKey(.rightArrow, modifierFlags: .shift) }
+        input.typeKey(XCUIKeyboardKey(rawValue: "\n"), modifierFlags: .shift)
+      }
       if !line.isEmpty { input.typeText(line) }
     }
   }
@@ -3284,7 +4594,15 @@ import XCTest
     XCTAssertFalse(app.buttons["message-send"].exists)
     let before = try await referenceStatus()
     let text = "SYNTHETIC GET-412 first line\nSecond line 中文 🌿"
+    // Clearing an empty composer can leave the simulator's software
+    // keyboard unfocused. The first simulated modified Return then arrives
+    // as an ordinary Send. Establish the same editing target as test03.
+    input.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
     typeDraft(text, into: input)
+    let complete = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: input)
+    XCTAssertEqual(XCTWaiter.wait(for: [complete], timeout: 5), .completed,
+      "Both lines and the composed characters must reach the text view")
     XCTAssertEqual(input.value as? String, text, "Shift-Return inserts a native newline without sending")
     XCTAssertTrue(app.buttons["message-send"].isEnabled)
     XCTAssertFalse(app.buttons["chat-voice"].exists)
@@ -3293,9 +4611,8 @@ import XCTest
     let fallback = app.buttons["chat-voice-fallback"]
     XCTAssertTrue(fallback.isHittable)
     fallback.tap()
-    if app.buttons["Attach original recording"].waitForExistence(timeout: 1) {
-      app.buttons["Start recording"].tap()
-    }
+    XCTAssertTrue(app.buttons["Start recording"].waitForExistence(timeout: 5))
+    app.buttons["Start recording"].tap()
     XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
     app.buttons["capture-voice-cancel"].tap()
@@ -3316,9 +4633,29 @@ import XCTest
     try await assertNoReferenceDispatch(since: before)
     clearComposer(input)
     let prompt = "SYNTHETIC Return " + UUID().uuidString
+    let existing = Set(try await syntheticSavedMessages().compactMap { $0["id"] as? String })
     input.typeText(prompt + "\n")
-    XCTAssertTrue(app.staticTexts[prompt].waitForExistence(timeout: 8))
+    // ChatSentText includes the speaker in the accessible label. A long
+    // streaming reply can move that row above the visible transcript.
+    let row = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: " + prompt)).firstMatch
+    if !row.waitForExistence(timeout: 5) {
+      for _ in 0..<8 where !row.exists {
+        drag(from: CGVector(dx: 0.5, dy: 0.30), to: CGVector(dx: 0.5, dy: 0.72), duration: 0.1)
+      }
+    }
+    XCTAssertTrue(row.exists, "The complete sent message must be readable in Chat")
     XCTAssertEqual(composerDraftValue(input), "")
+    // Settle the explicit turn before another test measures no dispatch.
+    var delivered = [[String: Any]]()
+    for _ in 0..<100 {
+      delivered = try await syntheticSavedMessages().filter { !existing.contains($0["id"] as? String ?? "") }
+      if delivered.contains(where: { $0["role"] as? String == "assistant" }) { break }
+      try await Task.sleep(for: .milliseconds(200))
+    }
+    let sent = delivered.filter { $0["role"] as? String == "user" }
+    XCTAssertEqual(sent.count, 1, "One Return must produce one original message")
+    XCTAssertEqual(sent.first?["text"] as? String, prompt)
+    XCTAssertEqual(delivered.filter { $0["role"] as? String == "assistant" }.count, 1)
   }
 
   func assertComposerPlaceholderHoldAndTapToType() async throws {
@@ -3514,7 +4851,93 @@ import XCTest
     XCTAssertEqual(state["phase"] as? String, "ready", "System presentation preserves recoverable original phase")
     XCTAssertEqual(state["bytesRetained"] as? Bool, true, "Original bytes remain after presentation stops the microphone")
   }
+  func testChatVoiceRecoveryManualChoiceWhenOnlyNotesHasAudio() async throws {
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, offlineRecorder: true)
+    let record = app.buttons["capture-direct-voice"]
+    XCTAssertTrue(record.waitForExistence(timeout: 8))
+    record.tap()
+    let finish = app.buttons["capture-voice-finish"]
+    let ready = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: ready, object: finish)], timeout: 8)
+    let event = try XCTUnwrap(sharedVoiceEvents().last { $0["event"] as? String == "offline-voice-started" })
+    let noteID = try XCTUnwrap(event["id"] as? String)
+    finish.tap()
+    XCTAssertTrue(app.buttons["voice-review-save"].waitForExistence(timeout: 8))
+    app.terminate()
+    launch(composerVoice: true, requireFirstFixture: false)
+    conversation()
+    let before = try await referenceStatus()
+    openChatAttachments()
+    let saved = app.buttons["chat-saved-recording"]
+    XCTAssertTrue(saved.waitForExistence(timeout: 6))
+    saved.tap()
+    let note = app.buttons["recording-choice-" + noteID.uppercased()]
+    if !note.waitForExistence(timeout: 3) {
+      // A shared simulator run may already contain a recording for this conversation.
+      app.buttons["Recordings on this device"].firstMatch.tap()
+    }
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    let entry = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "chat-voice-review-entry" })
+    XCTAssertNotEqual((entry["id"] as? String)?.lowercased(), noteID.lowercased())
+    if entry["hasOriginal"] as? Bool == false { XCTAssertFalse(app.buttons["Attach original recording"].exists) }
+    XCTAssertTrue(note.label.contains("Notes recording"))
+    note.tap()
+    XCTAssertTrue(app.buttons["Attach original recording"].waitForExistence(timeout: 5))
+    XCTAssertFalse(try currentRunEvents().contains { $0["event"] as? String == "chat-voice-permission" })
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("voice-explicit-source-choice")
+  }
+
+  func testChatVoiceRecoverySkipsNewerNotesRecording() async throws {
+    launch(composerVoice: true, requireFirstFixture: false)
+    conversation()
+    let before = try await referenceStatus()
+    app.buttons["chat-voice"].tap()
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 5))
+    let chatID = try latestSyntheticVoiceID()
+    records(requireFirstFixture: false)
+    try assertSyntheticVoicePreserved(chatID)
+    app.terminate()
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, offlineRecorder: true)
+    let record = app.buttons["capture-direct-voice"]
+    XCTAssertTrue(record.waitForExistence(timeout: 8))
+    record.tap()
+    let finish = app.buttons["capture-voice-finish"]
+    let ready = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: ready, object: finish)], timeout: 8)
+    let event = try XCTUnwrap(sharedVoiceEvents().last { $0["event"] as? String == "offline-voice-started" })
+    let noteID = try XCTUnwrap(event["id"] as? String)
+    XCTAssertNotEqual(chatID.lowercased(), noteID.lowercased())
+    finish.tap()
+    XCTAssertTrue(app.buttons["voice-review-save"].waitForExistence(timeout: 8))
+    app.terminate()
+    launch(composerVoice: true, requireFirstFixture: false)
+    conversation()
+    openChatAttachments()
+    app.buttons["chat-saved-recording"].tap()
+    XCTAssertTrue(app.buttons["Attach original recording"].waitForExistence(timeout: 8))
+    let entry = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "chat-voice-review-entry" })
+    XCTAssertEqual(entry["id"] as? String, chatID)
+    XCTAssertEqual(entry["bytesRetained"] as? Bool, true)
+    XCTAssertFalse(try currentRunEvents().contains { $0["event"] as? String == "chat-voice-permission" })
+    let list = app.buttons["Recordings on this device"].firstMatch
+    XCTAssertTrue(list.waitForExistence(timeout: 6))
+    list.tap()
+    let note = app.buttons["recording-choice-" + noteID.uppercased()]
+    let chat = app.buttons["recording-choice-" + chatID.uppercased()]
+    XCTAssertTrue(note.waitForExistence(timeout: 6))
+    XCTAssertTrue(note.label.contains("Notes recording"))
+    XCTAssertTrue(chat.label.contains("This chat"))
+    snapshot("separate-recording-sources")
+    try await assertNoReferenceDispatch(since: before)
+  }
+
   func test36ComposerPresentationPreservesVoiceAndVisiblePrimaryFinishes() async throws {
+    // A long reply may have its midpoint completely outside the visible list.
+    let sentinel = "SYNTHETIC clipped reply " + UUID().uuidString
+    control("message", ["text": sentinel + String(repeating: " A long reply for the visible menu anchor.", count: 74)])
+    let saved = try await syntheticSavedMessages()
+    let targetID = try XCTUnwrap(saved.first { ($0["text"] as? String)?.contains(sentinel) == true }?["id"] as? String)
     launch(composerVoice: true, requireFirstFixture: false); conversation()
     let input = app.textViews["message-draft"]
     clearComposer(input)
@@ -3523,7 +4946,10 @@ import XCTest
     XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
     let editorVoiceID = try latestSyntheticVoiceID()
     let draft = "SYNTHETIC GET-412 retained editor text\nSecond native line"
-    input.tap(); typeDraft(draft, into: input)
+    input.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
+    typeDraft(draft, into: input)
+    XCTAssertEqual(input.value as? String, draft, "Shift-Return must also insert a newline while recording")
     app.buttons["chat-expand-draft"].tap()
     XCTAssertTrue(app.navigationBars["Message draft"].waitForExistence(timeout: 5))
     try assertSyntheticVoicePreserved(editorVoiceID)
@@ -3536,7 +4962,7 @@ import XCTest
     let startsBeforeReview = try currentRunEvents().filter { $0["event"] as? String == "chat-voice-started" }.count
     let permissionsBeforeReview = try currentRunEvents().filter { $0["event"] as? String == "chat-voice-permission" }.count
     openChatAttachments()
-    app.buttons["chat-voice-fallback"].tap()
+    app.buttons["chat-saved-recording"].tap()
     XCTAssertTrue(app.buttons["Attach original recording"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["voice-play"].exists, "Recovered original is visible for review without starting another recording")
     XCTAssertTrue(app.buttons["Start recording"].isHittable, "Starting a replacement original requires an explicit action")
@@ -3618,14 +5044,19 @@ import XCTest
     let module = app.otherElements["capture-voice-module"]
     XCTAssertTrue(module.waitForExistence(timeout: 4))
     let actionVoiceID = try latestSyntheticVoiceID()
-    let messages = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat-message-")).allElementsBoundByIndex
-    let target = try XCTUnwrap(messages.first { element in
-      let top = max(110, element.frame.minY), bottom = min(module.frame.minY - 8, element.frame.maxY)
-      return element.isHittable && bottom - top > 30
-    }, "A message above the recording module must remain inspectable")
-    let y = (max(110, target.frame.minY) + min(module.frame.minY - 8, target.frame.maxY)) / 2
+    let target = app.descendants(matching: .any)["chat-message-" + targetID].firstMatch
+    XCTAssertTrue(target.waitForExistence(timeout: 5))
+    let frame = target.frame
+    let top = max(110, frame.minY), bottom = min(module.frame.minY - 8, frame.maxY)
+    XCTAssertGreaterThan(bottom - top, 30, "The long reply must remain inspectable above the recording module")
+    XCTAssertFalse((top...max(top, bottom)).contains(frame.midY), "Exercise a reply whose midpoint is outside the readable area")
+    let y = (top + bottom) / 2
     app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.frame.midX, dy: y)).press(forDuration: 0.65)
-    if app.buttons["More actions"].exists { app.buttons["More actions"].tap() }
+    let more = app.buttons["More actions"]
+    XCTAssertTrue(more.waitForExistence(timeout: 4))
+    snapshot("clipped-reply-actions")
+    let visibleMore = try XCTUnwrap(visibleMenuAction("More actions"), "The menu must stay on screen even for a clipped reply")
+    visibleMore.tap()
     let timeActionReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       self.visibleMenuAction("Show time") != nil
     }, object: nil)
@@ -3661,7 +5092,8 @@ import XCTest
     let soul = app.buttons["agent-soul"]
     XCTAssertTrue(soul.waitForExistence(timeout: 10))
     XCTAssertTrue(soul.isHittable, "Space content is reachable on entry")
-    let tasks = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Scheduled tasks")).firstMatch
+    let tasks = app.buttons["agent-automations"]
+    XCTAssertTrue(tasks.waitForExistence(timeout: 5))
     XCTAssertTrue(tasks.isHittable)
     XCTAssertLessThan(tasks.frame.minY, app.frame.height * 0.52, "The overview starts in the upper half without a duplicate roster or blank inset")
     XCTAssertTrue(app.buttons["agent-space-continue"].isEnabled, "Loaded Space must leave the opening state")
@@ -3992,7 +5424,7 @@ import XCTest
     XCTAssertFalse(app.buttons["writing-source-mode"].exists, "One row keeps only writing controls, not a source toggle")
     XCTAssertTrue(app.buttons["writing-tag"].isHittable)
     app.buttons["writing-tag"].tap()
-    XCTAssertEqual(editor.value as? String, draft + "#", "Tag button inserts a boundary-anchored tag at the caret")
+    XCTAssertEqual(editor.value as? String, draft + " #", "A tag after a word starts at a whitespace boundary")
     app.buttons["writing-undo"].tap()
     XCTAssertEqual(editor.value as? String, draft)
     snapshot("capture-text-editor")
@@ -4637,6 +6069,386 @@ import XCTest
     app.buttons["Any App"].tap()
   }
 
+  private func serviceRecord(_ id: String, version: Int? = nil) async throws -> [String: Any] {
+    let auth = try XCTUnwrap(JSONSerialization.jsonObject(with:
+      Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))) as? [String: Any])
+    let token = try XCTUnwrap(auth["access_token"] as? String)
+    let origin = try XCTUnwrap(config["origin"] as? String)
+    let suffix = version.map { "/versions/" + String($0) } ?? ""
+    var request = URLRequest(url: try XCTUnwrap(URL(string: origin + "/api/v1/records/" + id + suffix)))
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    let (bytes, response) = try await URLSession.shared.data(for: request)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    let result = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    return try XCTUnwrap(result["record"] as? [String: Any])
+  }
+
+  private func historyControl(_ id: String) -> XCUIElement {
+    let control = app.buttons[id].firstMatch
+    for _ in 0..<8 {
+      if control.exists, control.isHittable { return control }
+      let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.76, dy: 0.79))
+      let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.76, dy: 0.35))
+      start.press(forDuration: 0.05, thenDragTo: end)
+    }
+    XCTAssertTrue(control.isHittable, "Reach the selected historical version")
+    return control
+  }
+
+  private func compareWords(_ id: String, layer: String) {
+    tapAndWait(app.buttons["record-more-" + id], for: app.buttons["record-focus-original"])
+    tapAndWait(app.buttons["record-focus-original"], for: app.buttons["record-detail-share"])
+    let compare = app.buttons["record-history-compare-" + layer]
+    let version = historyControl("record-history-1")
+    snapshot("history-" + layer + "-versions")
+    tapAndWait(version, for: compare)
+    let confirm = app.buttons["word-restore-confirm"]
+    tapAndWait(historyControl("record-history-compare-" + layer), for: confirm)
+    let earlier = app.staticTexts["word-restore-earlier"]
+    let current = app.staticTexts["word-restore-current"]
+    XCTAssertTrue(earlier.waitForExistence(timeout: 6))
+    let prefix = layer == "text" ? "SYNTHETIC handwritten " : "SYNTHETIC voice "
+    XCTAssertEqual(earlier.label, prefix + "A")
+    XCTAssertEqual(current.label, prefix + "B")
+    XCTAssertGreaterThanOrEqual(confirm.frame.height, 44)
+    snapshot("history-" + layer + "-review")
+  }
+
+  func testRestoreSpeechAndWritingSeparatelyFromTheSameRecording() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("voice-edit-note", ["id":id, "history":true])
+    launch(requireFirstFixture: false)
+    let original = try await serviceRecord(id)
+    let audio = try XCTUnwrap((original["assets"] as? [[String:Any]])?.first?["id"] as? String)
+    XCTAssertEqual(original["version"] as? Int, 3)
+    for layer in ["transcript", "text"] {
+      compareWords(id, layer: layer)
+      let version = layer == "transcript" ? 4 : 5
+      let confirm = app.buttons["word-restore-confirm"]
+      confirm.tap()
+      XCTAssertTrue(confirm.waitForNonExistence(timeout: 15))
+      let done = app.buttons["Done"].firstMatch
+      XCTAssertTrue(done.waitForExistence(timeout: 6))
+      let current = try await serviceRecord(id)
+      let meta = try XCTUnwrap(current["meta"] as? [String:Any])
+      XCTAssertEqual(current["version"] as? Int, version)
+      XCTAssertEqual((current["assets"] as? [[String:Any]])?.first?["id"] as? String, audio)
+      XCTAssertEqual(current["text"] as? String, layer == "transcript" ? "SYNTHETIC handwritten B" : "SYNTHETIC handwritten A")
+      XCTAssertEqual((meta["transcript"] as? [String:Any])?["text"] as? String, "SYNTHETIC voice A")
+      let marker = try XCTUnwrap(meta[layer + "_restoration"] as? [String:Any])
+      XCTAssertEqual(marker["from_version"] as? Int, 1)
+      XCTAssertEqual(marker["to_version"] as? Int, version)
+      snapshot("history-" + layer + "-confirmed")
+      tapAndWait(done, for: app.buttons["record-more-" + id])
+    }
+    let retained = try await serviceRecord(id, version: 3)
+    XCTAssertEqual(retained["text"] as? String, "SYNTHETIC handwritten B")
+    let prior = (retained["meta"] as? [String:Any])?["transcript"] as? [String:Any]
+    XCTAssertEqual(prior?["text"] as? String, "SYNTHETIC voice B")
+  }
+
+  func testHistoryComparisonCanCloseWithoutChangingWordsAtAccessibilitySize() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("voice-edit-note", ["id":id, "history":true])
+    launch(reduced: true, dark: true, accessibility: true, requireFirstFixture: false)
+    compareWords(id, layer: "transcript")
+    snapshot("history-reduced-dark-large")
+    tapAndWait(app.buttons["Cancel"], for: app.buttons["word-restore-confirm"], toAppear: false)
+    let unchanged = try await serviceRecord(id)
+    XCTAssertEqual(unchanged["version"] as? Int, 3)
+  }
+
+  func testOfflineCityWalkRestoresVoicePhotosAndEditsTogether() async throws {
+    try await restoreOfflineWalk(clearingPreviews: false)
+  }
+
+  func testClearingPreviewsKeepsAnOfflineRecordingPhotosAndEdits() async throws {
+    try await restoreOfflineWalk(clearingPreviews: true)
+  }
+
+  private func restoreOfflineWalk(clearingPreviews: Bool) async throws {
+    let photoID = UUID().uuidString.lowercased()
+    let first = "SYNTHETIC walk", middle = "SYNTHETIC cafe", latest = "SYNTHETIC courtyard"
+    control("share-photo", ["id": photoID, "caption": first])
+    control("share-photo", [:])
+    defer {
+      control("shared-voice-gate", ["hold": false])
+      control("capture-gate", ["offline": false])
+    }
+    let (audioID, providerBefore) = try await saveFreshOfflineVoice(alongside: photoID)
+    editWhileDisconnected(photoID, from: first, to: middle, addPhoto: true)
+    editWhileDisconnected(photoID, from: middle, to: latest)
+    if clearingPreviews {
+      openSettingsHome()
+      settingsControl("settings-devices").tap()
+      let clear = settingsControl("settings-clear-previews")
+      XCTAssertTrue(clear.waitForExistence(timeout: 6))
+      snapshot("preview-storage-offline")
+      clear.tap()
+      let confirm = app.buttons["settings-confirm-clear-previews"].firstMatch
+      if confirm.waitForExistence(timeout: 3) { confirm.tap() }
+      else { app.sheets.buttons["Clear photo previews"].firstMatch.tap() }
+      let done = app.descendants(matching: .any)["settings-previews-cleared"].firstMatch
+      XCTAssertTrue(done.waitForExistence(timeout: 6))
+      snapshot("preview-storage-cleared")
+      app.buttons["settings-done"].tap()
+    }
+    app.terminate()
+    launch(requireFirstFixture: false, offlineRecorder: true)
+    let voice = app.descendants(matching: .any)["pending-record-" + audioID].firstMatch
+    let photos = app.descendants(matching: .any)["pending-record-" + photoID].firstMatch
+    XCTAssertTrue(voice.waitForExistence(timeout: 10))
+    XCTAssertTrue(photos.waitForExistence(timeout: 10))
+    XCTAssertTrue(photos.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", latest)).firstMatch.exists)
+    XCTAssertTrue(voice.staticTexts["record-timestamp-" + audioID].exists)
+    XCTAssertTrue(photos.staticTexts["record-timestamp-" + photoID].exists)
+    snapshot("walk-reopened-offline")
+    if clearingPreviews {
+      assertOfflineVoicePlayback(in: voice)
+      voice.buttons["voice-play"].firstMatch.tap()
+    }
+    let search = app.textFields["record-search-query"]
+    tapAndWait(app.buttons["workspace-search"], for: search)
+    search.tap()
+    search.typeText("courtyard")
+    let hits = app.buttons.matching(identifier: "record-search-hit-" + photoID)
+    XCTAssertTrue(hits.firstMatch.waitForExistence(timeout: 6))
+    XCTAssertEqual(hits.count, 1)
+    XCTAssertTrue(hits.firstMatch.label.contains("Not synced yet"))
+    snapshot("walk-local-search")
+    app.buttons["record-search-done"].tap()
+    XCTAssertTrue(voice.waitForExistence(timeout: 6))
+    let before = try await sharedVoiceStatus()
+    XCTAssertEqual(before["provider"] as? Int, providerBefore)
+
+    // Lift the network failure without foregrounding, refreshing or tapping Retry.
+    control("shared-voice-gate", ["hold": false])
+    control("capture-gate", ["offline": false])
+    let syncedVoice = app.descendants(matching: .any)["record-card-" + audioID].firstMatch
+    let syncedPhotos = app.descendants(matching: .any)["record-card-" + photoID].firstMatch
+    XCTAssertTrue(syncedVoice.waitForExistence(timeout: 30))
+    XCTAssertTrue(syncedPhotos.waitForExistence(timeout: 30))
+    XCTAssertTrue(syncedVoice.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 30))
+    XCTAssertTrue(syncedPhotos.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", latest)).firstMatch.waitForExistence(timeout: 8))
+    XCTAssertFalse(voice.exists || photos.exists)
+    snapshot("walk-both-synced")
+
+    // Read the actual shared service independently of the app's local store.
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["provider"] as? Int, providerBefore + 1)
+    try await assertSyncedVoiceBytes(recordID: audioID, fixtureName: "SYNTHETIC-offline-original-445.m4a", expectTranscription: true)
+    let original = try await serviceRecord(photoID, version: 1)
+    let current = try await serviceRecord(photoID)
+    XCTAssertEqual(original["text"] as? String, first)
+    XCTAssertEqual(current["text"] as? String, latest)
+    XCTAssertEqual(current["captured_at"] as? String, try XCTUnwrap(original["captured_at"] as? String))
+    let oldAssets = try XCTUnwrap(original["assets"] as? [[String: Any]])
+    let newAssets = try XCTUnwrap(current["assets"] as? [[String: Any]])
+    XCTAssertEqual(oldAssets.count, 1)
+    XCTAssertEqual(newAssets.count, 2)
+    XCTAssertEqual(newAssets.first?["id"] as? String, try XCTUnwrap(oldAssets.first?["id"] as? String))
+    XCTAssertEqual(newAssets.last?["filename"] as? String, "synthetic-portrait.png")
+  }
+
+  private func beginEdgeEdit(photos: Int, unavailable: Bool = false) -> String {
+    let id = UUID().uuidString.lowercased()
+    control("share-photo", ["id": id, "caption": "S", "count": photos, "unavailable": unavailable])
+    if !unavailable { control("share-photo", [:]) }
+    launch(requireFirstFixture: false, editPhoto: true)
+    let menu = app.buttons["record-more-" + id]
+    XCTAssertTrue(menu.waitForExistence(timeout: 12))
+    menu.tap()
+    let edit = app.buttons["record-focus-edit"]
+    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    edit.tap()
+    XCTAssertTrue(app.textViews["record-edit-draft"].waitForExistence(timeout: 6))
+    return id
+  }
+
+  private func waitForEdgeEdit(_ id: String) async throws -> [String: Any] {
+    let deadline = Date().addingTimeInterval(30)
+    var current = try await serviceRecord(id)
+    while current["version"] as? Int == 1, Date() < deadline {
+      try await Task.sleep(for: .milliseconds(250))
+      current = try await serviceRecord(id)
+    }
+    XCTAssertEqual(current["version"] as? Int, 2)
+    return current
+  }
+
+  func testBackgroundPreviewCoversPresentedEditorAndKeepsTheDraft() throws {
+    _ = beginEdgeEdit(photos: 1)
+    let editor = app.textViews["record-edit-draft"]
+    editor.tap()
+    editor.typeText("ynthetic local words")
+    let original = try XCTUnwrap(editor.value as? String)
+    let count = try currentRunEvents().filter { $0["event"] as? String == "private-preview" }.count
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 6) || app.state == .runningBackgroundSuspended)
+    app.activate()
+    XCTAssertTrue(editor.waitForExistence(timeout: 6))
+    let events = try currentRunEvents().filter { $0["event"] as? String == "private-preview" }
+    XCTAssertGreaterThan(events.count, count)
+    let evidence = try XCTUnwrap(events.last)
+    for field in ["opaque", "full", "separate"] { XCTAssertEqual(evidence[field] as? Bool, true, field) }
+    let all = try currentRunEvents()
+    let background = try XCTUnwrap(all.lastIndex { $0["event"] as? String == "private-preview" })
+    let active = all.dropFirst(background + 1).first { $0["event"] as? String == "private-preview-return" }
+    XCTAssertEqual(active?["uncovered"] as? Bool, true, "The privacy layer was removed on activation")
+    XCTAssertEqual(editor.value as? String, original)
+    XCTAssertTrue(editor.isHittable)
+    editor.tap()
+    editor.typeText(" after return")
+    XCTAssertTrue((editor.value as? String)?.contains("after return") == true)
+    snapshot("background-private-editor-return")
+  }
+
+  func testSyncReportContainsNoOriginalOrDeviceIdentity() async throws {
+    let (id, _) = try await saveFreshOfflineVoice()
+    defer { control("capture-gate", ["offline": false]) }
+    let waiting = openSyncNote(id)
+    XCTAssertTrue(waiting.label.contains("7:25"))
+    let contents = app.staticTexts["sync-report-contents"]
+    func read() -> String {
+      let entry = settingsControl("sync-report-preview")
+      tapAndWait(entry, for: contents)
+      XCTAssertTrue(app.buttons["sync-report-share"].exists)
+      let text = contents.label
+      XCTAssertTrue(text.hasPrefix("Tormie Sync 1"))
+      XCTAssertTrue(text.contains("delivery."))
+      XCTAssertFalse(text.localizedCaseInsensitiveContains(id))
+      XCTAssertFalse(text.localizedCaseInsensitiveContains("SYNTHETIC"))
+      for row in text.components(separatedBy: "\n") {
+        if row.hasPrefix("generated ") || row.hasPrefix("last_sync ") {
+          let value = String(row.drop(while: { $0 != " " }).dropFirst())
+          XCTAssertNotNil(ISO8601DateFormatter().date(from: value))
+          XCTAssertNotNil(value.range(of: #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"#, options: .regularExpression))
+        } else { XCTAssertFalse(row.contains("7:25")) }
+      }
+      XCTAssertFalse(text.contains("http"))
+      XCTAssertFalse(text.contains("@"))
+      return text
+    }
+    let initial = read()
+    snapshot("private-report-preview")
+    tapAndWait(app.buttons["sync-report-close"], for: contents, toAppear: false)
+    let next = read()
+    XCTAssertNotEqual(initial.split(separator: "\n").dropFirst().first, next.split(separator: "\n").dropFirst().first)
+    tapAndWait(app.buttons["sync-report-close"], for: contents, toAppear: false)
+    XCTAssertTrue(waiting.exists)
+  }
+
+  func testPhotoViewerDoesNotEndTheEditorCheckpoint() async throws {
+    let id = beginEdgeEdit(photos: 1)
+    let photo = app.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "record-edit-photo-", "Image preview")).firstMatch
+    XCTAssertTrue(photo.waitForExistence(timeout: 8))
+    photo.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.68)).tap()
+    XCTAssertTrue(app.navigationBars["Photo"].waitForExistence(timeout: 6))
+    app.buttons["Done"].tap()
+    XCTAssertTrue(app.navigationBars["Photo"].waitForNonExistence(timeout: 6))
+    let editor = app.textViews["record-edit-draft"]
+    editor.tap()
+    editor.typeText("ynthetic words after preview")
+    let caption = try XCTUnwrap(editor.value as? String)
+    XCTAssertTrue(caption.contains("after preview"))
+    XCUIDevice.shared.press(.home)
+    app.terminate()
+    launch(requireFirstFixture: false, editPhoto: true)
+    let menu = app.buttons["record-more-" + id]
+    XCTAssertTrue(menu.waitForExistence(timeout: 12))
+    menu.tap()
+    tapAndWait(app.buttons["record-focus-edit"], for: editor)
+    XCTAssertTrue(app.descendants(matching: .any)["record-edit-recovered"].firstMatch.waitForExistence(timeout: 6))
+    XCTAssertEqual(editor.value as? String, caption)
+    XCTAssertTrue(photo.waitForExistence(timeout: 8))
+    snapshot("edit-draft-after-photo")
+    let original = try await serviceRecord(id)
+    XCTAssertEqual(original["version"] as? Int, 1)
+    XCTAssertEqual(original["text"] as? String, "S")
+  }
+
+  func testEmptyNoteRestoresOriginalTextWithoutDiscarding() async throws {
+    let id = beginEdgeEdit(photos: 0)
+    let editor = app.textViews["record-edit-draft"]
+    editor.tap()
+    editor.typeText(XCUIKeyboardKey.delete.rawValue)
+    let restore = app.buttons["record-edit-restore-text"]
+    XCTAssertTrue(restore.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["record-edit-save"].isEnabled)
+    XCTAssertTrue(app.staticTexts["record-edit-guidance"].exists)
+    snapshot("edit-empty-text")
+    restore.tap()
+    XCTAssertEqual(editor.value as? String, "S")
+    XCTAssertFalse(restore.exists)
+    XCTAssertFalse(app.buttons["record-edit-save"].isEnabled)
+    let original = try await serviceRecord(id)
+    XCTAssertEqual(original["version"] as? Int, 1)
+  }
+
+  func testMissingPhotoCanStayWhileClearingCaptionOffline() async throws {
+    defer {
+      control("share-photo", [:])
+      control("capture-gate", ["offline": false])
+    }
+    let id = beginEdgeEdit(photos: 1, unavailable: true)
+    let hint = app.staticTexts["record-edit-guidance"]
+    XCTAssertTrue(hint.waitForExistence(timeout: 10))
+    XCTAssertTrue(hint.label.contains("Preview unavailable"))
+    snapshot("edit-photo-unavailable")
+    control("capture-gate", ["offline": true, "iosOnly": true])
+    let editor = app.textViews["record-edit-draft"]
+    editor.tap()
+    editor.typeText(XCUIKeyboardKey.delete.rawValue)
+    let save = app.buttons["record-edit-save"]
+    XCTAssertTrue(save.isEnabled)
+    app.buttons["Remove photo 1"].tap()
+    let undo = app.buttons["record-edit-restore-photo"]
+    XCTAssertTrue(undo.waitForExistence(timeout: 5))
+    XCTAssertFalse(save.isEnabled)
+    snapshot("edit-photo-restore")
+    undo.tap()
+    XCTAssertTrue(save.isEnabled)
+    save.tap()
+    XCTAssertTrue(app.navigationBars["Edit record"].waitForNonExistence(timeout: 10))
+    let before = try await serviceRecord(id)
+    XCTAssertEqual(before["version"] as? Int, 1)
+    let original = try XCTUnwrap((before["assets"] as? [[String: Any]])?.first?["id"] as? String)
+    control("share-photo", [:])
+    control("capture-gate", ["offline": false])
+    let after = try await waitForEdgeEdit(id)
+    XCTAssertEqual(after["text"] as? String, "")
+    XCTAssertEqual((after["assets"] as? [[String: Any]])?.compactMap { $0["id"] as? String }, [original])
+  }
+
+  func testFullPhotoRailKeepsWritingDuringReplacement() async throws {
+    let id = beginEdgeEdit(photos: 9)
+    let picker = app.buttons["record-insert-image"]
+    let editor = app.textViews["record-edit-draft"]
+    editor.tap()
+    editor.typeText("ynthetic revised text")
+    XCTAssertFalse(picker.isEnabled)
+    XCTAssertTrue(app.buttons["record-attach"].isEnabled)
+    XCTAssertEqual(app.staticTexts["record-edit-guidance"].label, "Remove a photo to add another.")
+    snapshot("edit-nine-photos")
+    app.buttons["Remove photo 1"].tap()
+    XCTAssertTrue(picker.isEnabled)
+    picker.tap()
+    XCTAssertTrue(app.buttons["Remove synthetic-portrait.png"].waitForExistence(timeout: 8))
+    XCTAssertEqual(editor.value as? String, "Synthetic revised text")
+    XCTAssertFalse(picker.isEnabled)
+    app.buttons["record-edit-save"].tap()
+    XCTAssertTrue(app.navigationBars["Edit record"].waitForNonExistence(timeout: 10))
+    let after = try await waitForEdgeEdit(id)
+    let before = try await serviceRecord(id, version: 1)
+    let initial = try XCTUnwrap(before["assets"] as? [[String: Any]])
+    let final = try XCTUnwrap(after["assets"] as? [[String: Any]])
+    XCTAssertEqual(after["text"] as? String, "Synthetic revised text")
+    XCTAssertEqual(final.count, 9)
+    XCTAssertEqual(final.dropLast().compactMap { $0["id"] as? String }, initial.dropFirst().compactMap { $0["id"] as? String })
+    XCTAssertEqual(final.last?["filename"] as? String, "synthetic-portrait.png")
+  }
+
   func test53RecordEditorCanAddPhotosToTheSameVersionedNote() async throws {
     let id = UUID().uuidString.lowercased()
     control("share-photo", ["id": id, "caption": "SYNTHETIC photo edit original."])
@@ -4662,20 +6474,8 @@ import XCTest
     save.tap()
     XCTAssertTrue(app.navigationBars["Edit record"].waitForNonExistence(timeout: 12))
 
-    let auth = try XCTUnwrap(JSONSerialization.jsonObject(with:
-      Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))) as? [String: Any])
-    let token = try XCTUnwrap(auth["access_token"] as? String)
-    let origin = try XCTUnwrap(config["origin"] as? String)
-    func read(_ suffix: String) async throws -> [String: Any] {
-      var request = URLRequest(url: try XCTUnwrap(URL(string: origin + "/api/v1/records/" + id + suffix)))
-      request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-      let (bytes, response) = try await URLSession.shared.data(for: request)
-      XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-      let result = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
-      return try XCTUnwrap(result["record"] as? [String: Any])
-    }
-    let latest = try await read("")
-    let original = try await read("/versions/1")
+    let latest = try await serviceRecord(id)
+    let original = try await serviceRecord(id, version: 1)
     let latestAssets = try XCTUnwrap(latest["assets"] as? [[String: Any]])
     let originalAssets = try XCTUnwrap(original["assets"] as? [[String: Any]])
     XCTAssertEqual(latest["version"] as? Int, 2)
@@ -4741,6 +6541,249 @@ import XCTest
     request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
     let (_, response) = try await URLSession.shared.data(for: request)
     XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404)
+  }
+
+  func testShareRecoversTheSecondOriginalWithoutReplacingWriting() throws {
+    app.launchEnvironment = ["TORMIE_QA_RUN": runName, "TORMIE_QA_SYSTEM_JOURNAL": "1", "TORMIE_QA_SHARE": "1"]
+    app.launch()
+    let note = app.textViews["share-annotation"]
+    let save = app.buttons["share-save"]
+    XCTAssertTrue(note.waitForExistence(timeout: 12))
+    note.tap()
+    note.typeText("Synthetic caption")
+    let retry = app.buttons["share-provider-retry"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 12))
+    XCTAssertFalse(save.isEnabled)
+    XCTAssertEqual(note.value as? String, "Synthetic caption")
+    XCTAssertTrue(app.buttons["share-provider-replace"].exists)
+    snapshot("share-cloud-retry")
+    if !retry.isHittable { app.swipeUp() }
+    retry.tap()
+    let source = app.textViews["share-source"]
+    XCTAssertTrue(source.waitForExistence(timeout: 12))
+    XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+    XCTAssertEqual(source.value as? String, "Synthetic source description")
+    XCTAssertEqual(note.value as? String, "Synthetic caption")
+    snapshot("share-originals-ready")
+    save.tap()
+    let result = app.staticTexts["qa-share-result"]
+    XCTAssertTrue(result.waitForExistence(timeout: 10))
+    XCTAssertEqual(result.label, "One share, three ordered originals, caption preserved")
+  }
+
+  func testWriterKeepsOneRecordingAndTheLatestWordsWhileOffline() async throws {
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, systemJournal: true, recordingDraft: true)
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["offline": false]) }
+    let editor = app.textViews["record-draft"]
+    tapAndWait(app.buttons["capture-shortcut-write"], for: editor)
+    let words = "SYNTHETIC morning walk"
+    let addition = " by the canal"
+    editor.tap()
+    editor.typeText(words)
+    let attach = app.buttons["record-attach-voice"]
+    let review = app.textViews["recording-draft-text"]
+    tapAndWait(attach, for: review)
+    let event = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "recording-draft-fixture" })
+    let url = URL(fileURLWithPath: try XCTUnwrap(event["url"] as? String))
+    let manifest = url.deletingPathExtension().appendingPathExtension("json")
+    let bytes = try Data(contentsOf: url)
+    snapshot("writing-voice-review")
+    app.buttons["recording-draft-options"].tap()
+    app.buttons["Keep as draft"].tap()
+    let resume = app.buttons["writing-voice-review"]
+    XCTAssertTrue(resume.waitForExistence(timeout: 6))
+    XCTAssertFalse(app.buttons["record-save"].isEnabled)
+    XCTAssertEqual(editor.value as? String, words)
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    editor.typeText(addition)
+    snapshot("writing-voice-minimized")
+    tapAndWait(resume, for: review)
+    XCTAssertEqual(try currentRunEvents().filter { $0["event"] as? String == "recording-draft-fixture" }.count, 1)
+    let remove = app.buttons["writing-voice-remove"]
+    tapAndWait(app.buttons["system-recording-save"], for: remove)
+    XCTAssertEqual(editor.value as? String, words + addition)
+    XCTAssertTrue(remove.isHittable)
+    XCTAssertTrue(app.buttons["record-save"].isEnabled)
+    XCTAssertFalse(attach.exists)
+    let staged = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+    XCTAssertEqual(staged["phase"] as? String, "staged")
+    XCTAssertEqual(try Data(contentsOf: url), bytes)
+    snapshot("writing-voice-attached")
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    XCTAssertTrue(remove.waitForExistence(timeout: 8))
+    XCTAssertEqual(editor.value as? String, words + addition)
+    XCTAssertFalse(review.exists)
+  }
+
+  func testRecordingDraftSurvivesImmediateBackgroundAndOfflineReopen() async throws {
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, systemJournal: true, recordingDraft: true)
+    let editor = app.textViews["recording-draft-text"]
+    tapAndWait(app.buttons["capture-direct-voice"], for: editor)
+    let saved = app.descendants(matching: .any)["recording-draft-checkpoint"].firstMatch
+    XCTAssertFalse(saved.exists, "A provisional preview is not a saved edit")
+    let event = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "recording-draft-fixture" })
+    let id = try XCTUnwrap(event["id"] as? String)
+    let audio = URL(fileURLWithPath: try XCTUnwrap(event["url"] as? String))
+    let manifest = audio.deletingPathExtension().appendingPathExtension("json")
+    let original = try Data(contentsOf: audio)
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["offline": false]) }
+    let baseline = try await sharedVoiceStatus()
+    tapAndWait(app.buttons["recording-draft-edit-transcript"], for: app.buttons["writing-format"])
+    editor.typeText("\nSynthetic Friday edit")
+    XCTAssertTrue(saved.waitForExistence(timeout: 6))
+    snapshot("recording-draft-local")
+    editor.typeText(" 5917")
+    XCUIDevice.shared.press(.home)
+    let onDisk = NSPredicate { _, _ in
+      guard let bytes = try? Data(contentsOf: manifest),
+        let row = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+        let voice = row["voice"] as? [String: Any], let words = voice["onDeviceText"] as? String
+      else { return false }
+      return words.contains("5917") && voice["reviewed"] as? Bool == true && row["phase"] as? String == "ready"
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: onDisk, object: nil)], timeout: 6)
+    app.terminate()
+    launch(reduced: true, large: true, dark: true, requireFirstFixture: false, systemJournal: true)
+    let recordings = app.buttons["workspace-menu-recordings"]
+    tapAndWait(app.buttons["workspace-menu"], for: recordings, atCenter: true)
+    let review = app.buttons["review-recording-" + id]
+    tapAndWait(recordings, for: review)
+    tapAndWait(review, for: editor)
+    XCTAssertTrue(saved.waitForExistence(timeout: 6))
+    XCTAssertTrue((editor.value as? String)?.contains("Friday edit") == true)
+    XCTAssertTrue((editor.value as? String)?.contains("5917") == true)
+    XCTAssertFalse(app.buttons["recording-draft-keep-preview"].exists)
+    XCTAssertEqual(try Data(contentsOf: audio), original)
+    snapshot("recording-draft-restored")
+    control("capture-gate", ["offline": false])
+    app.terminate()
+    launch(requireFirstFixture: false, systemJournal: true)
+    tapAndWait(app.buttons["workspace-menu"], for: recordings, atCenter: true)
+    tapAndWait(recordings, for: review)
+    tapAndWait(review, for: editor)
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["provider"] as? Int, baseline["provider"] as? Int)
+    XCTAssertEqual(after["offline_uploads"] as? Int, baseline["offline_uploads"] as? Int)
+    XCTAssertEqual(try Data(contentsOf: audio), original)
+    let row = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+    XCTAssertEqual(row["phase"] as? String, "ready")
+    app.buttons["recording-draft-options"].tap()
+    app.buttons["system-recording-discard"].tap()
+    app.alerts.buttons["Discard recording"].tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 6))
+  }
+
+  func testInterruptedOriginalIsOfferedAfterColdLaunch() async throws {
+    try Data().write(to: URL(fileURLWithPath: root + "/seed-interrupted-voice"))
+    launch(requireFirstFixture: false, systemJournal: true)
+    let written = NSPredicate { _, _ in
+      (try? self.currentRunEvents())?.contains { $0["event"] as? String == "interrupted-original" } == true
+    }
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: written, object: nil)], timeout: 10)
+    let event = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "interrupted-original" })
+    let id = try XCTUnwrap(event["id"] as? String)
+    let audio = URL(fileURLWithPath: try XCTUnwrap(event["url"] as? String))
+    let manifest = audio.deletingPathExtension().appendingPathExtension("json")
+    let before = try Data(contentsOf: audio)
+    let original = try Data(contentsOf: manifest)
+    XCTAssertFalse(before.isEmpty)
+    app.terminate()
+    let status = try await sharedVoiceStatus()
+    control("capture-gate", ["offline": true])
+    defer { control("capture-gate", ["offline": false]) }
+    launch(requireFirstFixture: false, systemJournal: true)
+    let recordings = app.buttons["workspace-menu-recordings"]
+    tapAndWait(app.buttons["workspace-menu"], for: recordings, atCenter: true)
+    let review = app.buttons["review-recording-" + id]
+    tapAndWait(recordings, for: review)
+    XCTAssertEqual(try Data(contentsOf: manifest), original)
+    snapshot("interrupted-recording-found")
+    let save = app.buttons["system-recording-save"]
+    tapAndWait(review, for: save)
+    assertOfflineVoicePlayback(in: app)
+    XCTAssertEqual(try Data(contentsOf: audio), before)
+    snapshot("interrupted-recording-recovered")
+    let held = try await sharedVoiceStatus()
+    XCTAssertEqual(held["offline_uploads"] as? Int, 0)
+    XCTAssertEqual(held["provider"] as? Int, status["provider"] as? Int)
+    save.tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    let receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+    XCTAssertEqual(receipt["phase"] as? String, "staged")
+    XCTAssertEqual(try Data(contentsOf: audio), before)
+  }
+
+  func testOfflineRecordingStorageFailureKeepsReviewAndOriginal() throws {
+    launch(reduced: true, requireFirstFixture: false, resetCaptureShortcuts: true,
+      systemJournal: true, recordingDraft: true)
+    let editor = app.textViews["recording-draft-text"]
+    tapAndWait(app.buttons["capture-direct-voice"], for: editor)
+    let words = try XCTUnwrap(editor.value as? String)
+    let event = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "recording-draft-fixture" })
+    let original = URL(fileURLWithPath: try XCTUnwrap(event["url"] as? String))
+    let before = try Data(contentsOf: original)
+    let manifest = original.deletingPathExtension().appendingPathExtension("json")
+    let block = original.deletingPathExtension().appendingPathExtension("qa-full")
+    try Data().write(to: block)
+    defer { try? FileManager.default.removeItem(at: block) }
+    let done = app.buttons["system-recording-save"]
+    let share = app.buttons["voice-review-share-original"]
+    tapAndWait(app.buttons["recording-draft-keep-preview"], for: share)
+    done.tap()
+    XCTAssertTrue(share.isHittable)
+    XCTAssertEqual(editor.value as? String, words)
+    XCTAssertEqual(try Data(contentsOf: original), before)
+    let held = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+    XCTAssertEqual(held["phase"] as? String, "ready")
+    XCTAssertNil(held["voice"])
+    snapshot("recording-review-no-space")
+    try FileManager.default.removeItem(at: block)
+    done.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+    let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+    XCTAssertEqual(saved["phase"] as? String, "staged")
+    XCTAssertEqual((saved["voice"] as? [String: Any])?["onDeviceText"] as? String, words)
+    XCTAssertEqual(try Data(contentsOf: original), before)
+  }
+
+  func test56RecordingPreviewRequiresAnExplicitChoice() throws {
+    for accept in [false, true] {
+      launch(reduced: accept, requireFirstFixture: false, resetCaptureShortcuts: true,
+        systemJournal: true, recordingDraft: true)
+      let voice = app.buttons["capture-direct-voice"]
+      XCTAssertTrue(voice.waitForExistence(timeout: 8))
+      voice.tap()
+      let editor = app.textViews["recording-draft-text"]
+      XCTAssertTrue(editor.waitForExistence(timeout: 8))
+      let keep = app.buttons["recording-draft-keep-preview"]
+      XCTAssertTrue(keep.waitForExistence(timeout: 5))
+      let text = try XCTUnwrap(editor.value as? String)
+      XCTAssertTrue(text.contains("明天上午去看展"))
+      let event = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "recording-draft-fixture" })
+      let original = URL(fileURLWithPath: try XCTUnwrap(event["url"] as? String))
+      let bytes = try Data(contentsOf: original)
+      let manifest = original.deletingPathExtension().appendingPathExtension("json")
+      if accept {
+        keep.tap()
+        XCTAssertTrue(keep.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, text)
+        XCTAssertEqual(app.keyboards.count, 0)
+        snapshot("recording-review-accepted")
+      }
+      app.buttons["system-recording-save"].tap()
+      XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+      let draft = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+      XCTAssertEqual(draft["phase"] as? String, "staged")
+      let voiceData = draft["voice"] as? [String: Any]
+      XCTAssertEqual(voiceData?["onDeviceText"] as? String, accept ? text : nil)
+      XCTAssertEqual(voiceData?["reviewed"] as? Bool == true, accept)
+      XCTAssertNotEqual(voiceData?["transcribe"] as? Bool, true)
+      XCTAssertEqual(try Data(contentsOf: original), bytes)
+      app.terminate()
+    }
   }
 
   func test55RecordingReviewFinishesWhileEditing() throws {

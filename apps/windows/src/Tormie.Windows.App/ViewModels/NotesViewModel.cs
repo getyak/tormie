@@ -859,9 +859,20 @@ public sealed class NotesViewModel : ObservableObject
         }
 
         var version = result.Operation?.ExpectedVersion ?? _baseVersion ?? note.Version;
+        NoteRecord? confirmed = null;
         if (result.Stage == SaveStage.Acknowledged)
         {
-            version++;
+            var generation = _editorGeneration;
+            var savedText = EditorText;
+            var latest = await _controller.OpenNoteAsync(note.Id, preferLocal: true);
+            if (generation != _editorGeneration || _selectedRecordId != note.Id || EditorText != savedText) return;
+            if (latest.Note.Version != version + 1 || latest.Note.Text != savedText || latest.Note.IsDeleted ||
+                latest.Stage != SaveStage.Acknowledged || latest.Note.UserId != note.UserId)
+            {
+                await SaveDraftAsync();
+                return;
+            }
+            confirmed = latest.Note;
         }
 
         _hasDraft = false;
@@ -871,7 +882,7 @@ public sealed class NotesViewModel : ObservableObject
             _stagedAssets.Clear();
         }
 
-        SetSelectedNote(note with { Text = EditorText, Version = version });
+        SetSelectedNote(confirmed ?? (note with { Text = EditorText, Version = version }));
         await _controller.SaveDraftAsync(new Draft(DraftContext(note.Id), DraftKind.Note, string.Empty,
             Array.Empty<StagedAsset>(), null, null, DateTimeOffset.UtcNow, Array.Empty<MessageSource>()));
     }
@@ -1158,30 +1169,61 @@ public sealed class NotesViewModel : ObservableObject
         }
 
         var review = RestoreReviewRequested;
-        if (review is not null)
+        var from = SelectedVersion.Value;
+        var generation = _editorGeneration;
+        if (review is null || from >= note.Version || note.Id != _selectedRecordId) return;
+        bool SameEditor() => _editorGeneration == generation && SelectedNote == note &&
+            !_hasDraft && !_deliveryPending && !ConflictVisible && EditorText == note.Text;
+        if (!SameEditor())
         {
-            var approved = await review(SelectedVersion.Value, SnapshotText ?? string.Empty);
+            StatusText = "Save or resolve your local edits before restoring earlier text.";
+            return;
+        }
+
+        try
+        {
+            var snapshot = await _controller.OpenVersionAsync(note.Id, from);
+            if (!SameEditor() || SelectedVersion != from || snapshot.Record.Id != note.Id || snapshot.Version != from ||
+                snapshot.Record.Version != from || snapshot.Record.UserId != note.UserId) return;
+            if (snapshot.Record.Text == note.Text)
+            {
+                StatusText = "The note already has these words.";
+                return;
+            }
+            var approved = await review(from, snapshot.Record.Text);
+            if (!SameEditor() || SelectedVersion != from) return;
             if (!approved)
             {
                 StatusText = "Restore was not applied.";
                 return;
             }
-        }
-
-        try
-        {
-            var updated = await _controller.RestoreVersionTextAsync(_selectedRecordId, SelectedVersion.Value, note.Version);
+            var updated = await _controller.RestoreVersionTextAsync(note.Id, from, note.Version, note.UpdatedAt);
+            if (generation != _editorGeneration || _selectedRecordId != note.Id) return;
+            if (updated is null)
+            {
+                _deliveryPending = true;
+                SetSaveStage(SaveStage.PendingSync);
+                StatusText = "Restoration is waiting for confirmation. Your draft stays on this device.";
+                await SaveDraftAsync();
+                return;
+            }
+            if (!SameEditor()) return;
+            if (updated.Text != snapshot.Record.Text || updated.UserId != note.UserId)
+            {
+                StatusText = "The note changed again. Reopen it to review the current version.";
+                return;
+            }
             EditorText = updated.Text;
             SetSelectedNote(updated);
             SnapshotText = null;
             SetSaveStage(SaveStage.Acknowledged);
-            StatusText = "Version " + SelectedVersion.Value + " was restored as version " + updated.Version + ".";
+            StatusText = "Version " + from + " was restored as version " + updated.Version + ".";
             await ReloadAsync();
-            await LoadVersionsAsync();
+            if (_editorGeneration == generation) await LoadVersionsAsync();
         }
         catch (Exception ex)
         {
-            StatusText = ex.Message;
+            if (_editorGeneration == generation) StatusText = ex.Message;
         }
     }
 

@@ -67,11 +67,15 @@ function compileWithinBudget({ chatBubbles = false, steeredFrom = [], messages =
   const projectSource = (source, count, full = false) => {
     const paths = turnImages.filter(image => sameAnchorVersion(source,image.source) && source.coordinate===image.source.coordinate).map(image=>image.path);
     const quote = full ? source.quote : bounded(source.quote, quoteShare(budget, count));
+    const needsSpeech = source.kind === 'audio' && !quote?.trim() && !sources.some(other =>
+      sameAnchorVersion(other, source) && other.coordinate === 'derived_transcript' && other.quote?.trim());
     return { record_id: source.record_id, version: source.version,
     coordinate: source.coordinate === 'derived_transcript' ? 'derived_transcript' : 'original_text',
     ...(source.coordinate === 'derived_transcript' ? { note: 'Speech recognition may have misheard some words.' } : {}),
     ...(paths.length ? {kind:source.kind, image_paths:paths, media_content:'Call tormie_read_images once if the question needs pixels. Paths apply to this turn only.'} :
-      source.kind && source.kind !== 'text' ? { kind: source.kind, media_content: imageReferences.some(reference=>sameAnchorVersion(source, reference)) ? 'This current photo is provided as actual user image content. Other media are unavailable unless explicitly supplied.' : 'Original media bytes/pixels are not available. Only the supplied text or derived transcript may be read.' } : {}),
+      source.kind && source.kind !== 'text' ? { kind: source.kind, media_content: imageReferences.some(reference=>sameAnchorVersion(source, reference)) ? 'This current photo is provided as actual user image content. Other media are unavailable unless explicitly supplied.' :
+        needsSpeech ? 'No speech is available for this version. Never guess. Ask for a transcript or details.' :
+        'Original media bytes/pixels are not available. Only the supplied text or derived transcript may be read.' } : {}),
     ...(quote !== source.quote && sameAnchorVersion(source, anchor) ? { quote_truncated: true } : {}),
     quote };
   };

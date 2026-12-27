@@ -4,7 +4,7 @@ import {ruleParts,scheduleDate} from './task-schedule.mjs';
 import {presentation,translator,activeTranslator} from './interface-language.mjs';
 const tx=(key,args)=>activeTranslator()(key,args);
 const findRetryConnectionMessage=()=>tx('chat.retryConnectFailed');
-import {openMcpReview} from './chat-mcp.mjs';
+import {openMcpReview,connectionReviewID} from './chat-mcp.mjs';
 import {agentSwitcher} from './agent-switcher.mjs';
 import {validatePrivacy} from './account-privacy.mjs';
 import {agentPortrait} from './agent-identity.mjs';
@@ -641,7 +641,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     tools?.dispose();tools=null;ui.tools?.replaceChildren();
     for (const controller of requests) controller.abort(); requests.clear();
     for(const id of runStreams.keys())stopStream(id);
-    for (const timer of runTimers.values()) clearTimeout(timer); runTimers.clear(); runs.clear();supersededRuns.clear();announcedRunStatuses.clear();ui.partials?.replaceChildren();
+    for (const timer of runTimers.values()) clearTimeout(timer); runTimers.clear(); runs.clear();supersededRuns.clear();stoppedRuns.clear();announcedRunStatuses.clear();ui.partials?.replaceChildren();
     ui.runAnnouncement?.replaceChildren();
     for (const url of urls) URL.revokeObjectURL(url); urls.clear();for(const url of deliveryURLs)URL.revokeObjectURL(url);deliveryURLs.clear();
   }
@@ -1082,6 +1082,16 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     ui.retryPage = button(translateUI('chat.tryMessagesAgain'), runAction(() => failedPage && loadMessages(failedPage.cursor)));
     ui.paging.append(ui.earlier, ui.latest, ui.pageError, ui.retryPage);
     ui.list = node('div',undefined,'conversation-messages'); ui.list.dataset.accountMessages = '';
+    // A review link the companion mentions keeps the person inside the signed-in
+    // app; the standalone page stays a fallback for external Agent callers.
+    ui.list.addEventListener('click',event=>{
+      if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||!current()||agentID!=='tormie')return;
+      const anchor=event.target?.closest?.('a[href]');
+      if(!anchor||!anchor.closest('.message-body'))return;
+      const id=connectionReviewID(anchor.href,bound?.origin||getIdentity()?.origin);
+      if(!id)return;
+      event.preventDefault();event.stopPropagation();reviewMcp(id);
+    },{capture:true,signal:messageMenuEvents.signal});
     ui.pending = node('div',undefined,'conversation-messages conversation-pending-messages');
     ui.replyActivity=node('div',undefined,'conversation-reply-activity');
     ui.replyActivity.hidden=true;
@@ -1123,7 +1133,9 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     const label = ui.messageLabel = node('label',translateUI('chat.input'),'conversation-input-label'); const inputID = 'conversation-'+crypto.randomUUID(); label.htmlFor = inputID;
     ui.input = node('textarea'); ui.input.id = inputID; ui.input.rows = 1; ui.input.name = 'message';
     if(macChat||deepSearch||!contextBar)ui.input.placeholder=translateUI(deepSearch?'notes.followUp':'chat.placeholder');
-    ui.input.enterKeyHint='send';
+    // Keep the DOM hint available even in a WebKit host that does not
+    // reflect the enterKeyHint property on text areas.
+    ui.input.setAttribute('enterkeyhint','send');
     ui.input.setAttribute('aria-keyshortcuts','Enter Meta+Enter Control+Enter');
     ui.input.addEventListener('input',()=>{
       if(!current()){resetForIdentity();return;}
@@ -2292,6 +2304,9 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       const advertised=new Map(priorRuns.map(run=>[run.id,run]));
       const received=(result.runs||[]).filter(run=>!run.conversation_id||run.conversation_id===conversationID)
         .map(run=>{
+          // A list replica can lag behind an acknowledged stop even on a
+          // fresh read. Retry gets a distinct run ID, so it remains visible.
+          if(stoppedRuns.has(run.id)&&!terminalReply(run))return stoppedRuns.get(run.id);
           const live=citationRuns.get(run.id);
           return live && runTimers.has(run.id) && live!==advertised.get(run.id) && !terminalReply(run) ? live : run;
         });
@@ -2604,7 +2619,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     visible.find(run=>run.status==='waiting_for_agent') ||
     visible.find(run=>!terminalReply(run)&&run.status!=='not_requested');
   const retryConnectionMessage=findRetryConnectionMessage();
-  const activeRunActions=new Set(),supersededRuns=new Set();
+  const activeRunActions=new Set(),supersededRuns=new Set(),stoppedRuns=new Map();
   function retireRun(id){
     if(!id)return;
     supersededRuns.add(id);stopStream(id);clearTimeout(runTimers.get(id));runTimers.delete(id);runs.delete(id);
@@ -2626,6 +2641,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       }
       else {stopStream(run.id);clearTimeout(runTimers.get(run.id));runTimers.delete(run.id);runs.delete(run.id);}
       composer.pendingRuns=composer.pendingRuns.filter(item=>item.id!==run.id);
+      if(action==='cancel'&&next.status==='cancelled')stoppedRuns.set(next.id,next);
       if(terminalReply(next))rememberRunUpdate(next);
       if(next.status==='complete')await loadMessages(cursor,{quiet:true});
       else if(terminalReply(next))runs.set(next.id,next);
@@ -2841,6 +2857,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     nextFocus?.focus({preventScroll:true});citations.reconcile();
   }
   function rememberRunUpdate(run){
+    if(stoppedRuns.has(run.id)&&!terminalReply(run))return false;
     const previous=citationRuns.get(run.id);
     if(previous?.status==='complete'&&run.status!=='complete')return false;
     // A send receipt and an older event for the same run can cross in flight.

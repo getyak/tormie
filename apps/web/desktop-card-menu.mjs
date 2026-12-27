@@ -47,7 +47,7 @@ const groups=(record,canFloat)=>[
 const more=[['original','card.originalVersions','records'],['agenda','card.schedule','calendar'],['reminder','card.remindMe','bell'],['copy-text','card.copyText','copy'],['export-markdown','card.exportMarkdown','file']];
 
 /** A transient source-bound menu, separate from the page's mounted editors. */
-export function createCardMenu({getIdentity,onAction,icon=()=>'',canFloat=true,unavailable=()=>null}){
+export function createCardMenu({getIdentity,onAction,icon=()=>'',canFloat=true,available=()=>true,unavailable=()=>null}){
  let scrollAnchors=new Map();
  let hover,main=null,sub=null,anchor=null,owner=null,record=null,timer=null,moreButton=null,resolveAnchor=null,wordCountFrame=0;
  let t=translator('en'),lang='en';
@@ -139,7 +139,7 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',canFloat=true,u
   const branch=branches[button.dataset.cardAction];
   sub=document.createElement('div');sub.className='card-menu card-menu-sub';sub.role='menu';
   sub.setAttribute('aria-label',branch?button.getAttribute('aria-label'):t('card.moreActions'));
-  sub.onpointerenter=()=>clearTimeout(hover);sub.addEventListener('keydown',keydown);sub.append(...(branch||more).map(item));
+  sub.onpointerenter=()=>clearTimeout(hover);sub.addEventListener('keydown',keydown);sub.append(...(branch||more).filter(([id])=>available(id)).map(item));
   if(!branch&&record.canEditPlaces)sub.append(item(['place','card.editPlaces','place']));
   if(!branch&&record.canOpenLibrary)sub.append(item(['library','card.viewLibrary','library']));
   if(branch)sub.dataset.macSheet='';
@@ -169,7 +169,7 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',canFloat=true,u
   ({t,lang}=menuLanguage());
   anchor=entrance;resolveAnchor=resolve;owner=stamp(getIdentity());record=structuredClone(value);main=document.createElement('div');main.className='card-menu';main.dataset.recordId=record.id;main.dataset.version=record.version;main.role='menu';main.hidden=true;main.setAttribute('aria-label',t('card.actions'));main.addEventListener('keydown',keydown);
   if(record.macSheet)main.dataset.macSheet="";
-  for(const [index,group]of (record.macSheet?macGroups(record):groups(record,canFloat)).entries()){if(index){const divider=document.createElement('div');divider.role='separator';main.append(divider);}main.append(...group.map(item));}
+  for(const [index,group]of (record.macSheet?macGroups(record):groups(record,canFloat)).map(group=>group.filter(([id])=>available(id))).filter(group=>group.length).entries()){if(index){const divider=document.createElement('div');divider.role='separator';main.append(divider);}main.append(...group.map(item));}
   const meta=document.createElement('footer'),count=document.createElement('span');
   meta.className='card-menu-meta';
   const text = String(record.text || ''), version = t('card.version',{n:record.version});

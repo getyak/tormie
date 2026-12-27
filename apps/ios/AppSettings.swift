@@ -41,10 +41,11 @@ struct SettingsChoice<Options: View>: View {
 /// Retiring the whole navigation stack also retires secure fields and open reviews.
 struct LiveSettings: View {
   @Bindable var store: WorkspaceStore
+  var revealNote: ((String) -> Void)? = nil
   @Environment(\.dismiss) private var dismiss
   var body: some View {
     NavigationStack {
-      SettingsHome(store: store, close: { dismiss() })
+      SettingsHome(store: store, close: { dismiss() }, revealNote: revealNote)
     }.id(store.connectionOwnerEpoch)
       .environment(\.closeSettings, { dismiss() })
       .tint(settingsTint)
@@ -56,6 +57,7 @@ private struct SettingsHome: View {
   @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var close: () -> Void
+  let revealNote: ((String) -> Void)?
   var body: some View {
     List {
       Section {
@@ -110,7 +112,7 @@ private struct SettingsHome: View {
         }.accessibilityIdentifier("settings-capture")
       }
       Section(language.text(.iosApp)) {
-        NavigationLink { DevicesSyncSettings(store: store) } label: {
+        NavigationLink { DevicesSyncSettings(store: store, revealNote: revealNote) } label: {
           SettingsRow(language.text(.iosDevices), symbol: "iphone.and.arrow.forward")
             .accessibilityHint(language.text(.iosDeviceDetail))
         }.accessibilityIdentifier("settings-devices")
@@ -244,20 +246,375 @@ struct CaptureSettings: View {
   }
 }
 
+private struct SyncNoteRow: View {
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.timeZone) private var timeZone
+  @Environment(\.dynamicTypeSize) private var typeSize
+  let item: SyncNoteItem
+  private var symbol: String {
+    if item.record.hasOriginalAudio || item.record.kind == "audio" { return "waveform" }
+    switch item.record.kind {
+    case "photo", "image": return "photo"
+    case "video": return "video"
+    case "file": return "doc"
+    default: return "text.alignleft"
+    }
+  }
+  private var title: String {
+    let preview = String(item.record.text.prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines)
+    if item.group != .held, !preview.isEmpty { return preview }
+    if item.record.hasOriginalAudio || item.record.kind == "audio" {
+      let label = language.text(.iosSyncRecording)
+      guard let seconds = item.record.meta?.audioDurationSeconds, seconds.isFinite, seconds > 0,
+        seconds < 86400 else { return label }
+      return label + " · " + Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))
+    }
+    switch item.record.kind {
+    case "photo", "image": return language.text(.capturePhoto)
+    case "video": return language.text(.iosLiveSavedVideo)
+    default: return language.text(.calendarAttachment)
+    }
+  }
+  private var detail: String {
+    switch item.status {
+    case .held(let unavailable): language.text(unavailable ? .iosOutboxWaitingForFile : .iosOutboxHeld)
+    case .compare: language.text(.iosSyncCompare)
+    case .unavailable: language.text(.iosSyncReadAudio)
+    case .blocked: language.text(.iosLiveSavedNeedsAttention)
+    case .sending(let raw): localizedDeliveryStatus(raw, language)
+    case .requested: language.text(.iosVoiceRequestWaiting)
+    case .processing: language.text(.iosVoiceSyncProcessing)
+    case .failed: language.text(.iosVoiceSyncFailed)
+    case .noSpeech: language.text(.iosVoiceNoSpeech)
+    case .review: language.text(.iosCardReviewReady)
+    }
+  }
+  var body: some View {
+    HStack(spacing: 12) {
+      if !typeSize.isAccessibilitySize {
+        Image(systemName: symbol).font(.body).foregroundStyle(liveGreen)
+          .frame(width: 24).accessibilityHidden(true)
+      }
+      VStack(alignment: .leading, spacing: 4) {
+        if let date = RecordTimestamp.date(item.record.capturedAt) {
+          Text(RecordTimestamp.noteLabel(date, timeZone: timeZone))
+            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        }
+        Text(title).font(.body).lineLimit(typeSize.isAccessibilitySize ? 3 : 2).foregroundStyle(liveInk)
+        Text(detail).font(.footnote).foregroundStyle(liveReadingAnnotation).fixedSize(horizontal: false, vertical: true)
+      }.frame(maxWidth: .infinity, alignment: .leading)
+      Image(systemName: "chevron.forward").font(.footnote.weight(.medium)).foregroundStyle(.tertiary)
+        .accessibilityHidden(true)
+    }.padding(.vertical, 5).frame(minHeight: 44)
+      .contentShape(Rectangle()).accessibilityElement(children: .combine)
+  }
+}
+
+private struct SyncNoteSections: View {
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  let items: [SyncNoteItem]
+  let reveal: (String) -> Void
+  private func title(_ group: SyncNoteItem.Group) -> String {
+    switch group {
+    case .attention: language.text(.iosSyncReview)
+    case .delivery: language.text(.iosSyncSending)
+    case .transcription: language.text(.iosSyncTranscripts)
+    case .held: language.text(.iosSyncHeldRecordings)
+    }
+  }
+  var body: some View {
+    ForEach(SyncNoteItem.Group.allCases, id: \.rawValue) { group in
+      let rows = items.filter { $0.group == group }
+      if !rows.isEmpty {
+        Section {
+          ForEach(rows) { item in
+            Button { reveal(item.id) } label: { SyncNoteRow(item: item) }
+              .buttonStyle(.plain).accessibilityHint(language.text(.iosSyncShowNote))
+              .accessibilityIdentifier("sync-note-" + item.id)
+          }
+        } header: {
+          HStack(spacing: 6) {
+            if group == .attention {
+              Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
+            }
+            Text(title(group))
+            Spacer()
+            Text(rows.count.formatted()).monospacedDigit()
+              .contentTransition(reduceMotion ? .opacity : .numericText())
+          }.textCase(nil).accessibilityElement(children: .combine)
+        } footer: {
+          if group == .held {
+            Text(language.text(.iosSyncHeldGuide)).accessibilityIdentifier("sync-held-guide")
+          }
+        }
+      }
+    }
+  }
+}
+
+private struct PhotoPreviewSettings: View {
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  let access: WorkspaceSessionAccess
+  let owner: WorkspaceIdentity
+  @State private var bytes: Int64?
+  @State private var confirming = false
+  @State private var busy = false
+  @State private var cleared = false
+  @State private var issue: InterfaceMessage?
+  private func refresh(removing: Bool = false) async {
+    guard !busy, access.isCurrent, access.store.identity == owner else { return }
+    busy = true
+    defer { busy = false }
+    do {
+      if removing { try await MediaPreviewCache.shared.erase(ownerKey: owner.storageKey) }
+      let size = try await MediaPreviewCache.shared.diskBytes(ownerKey: owner.storageKey)
+      guard !Task.isCancelled, access.isCurrent, access.store.identity == owner else { return }
+      bytes = size; cleared = removing && size == 0; issue = nil
+    } catch is CancellationError { return }
+    catch {
+      guard access.isCurrent, access.store.identity == owner else { return }
+      issue = removing ? .iosPreviewsNotCleared : .iosPreviewsUnavailable
+      bytes = nil; cleared = false
+    }
+  }
+  var body: some View {
+    Section {
+      LabeledContent(language.text(.iosPreviewStorage)) {
+        if busy { ProgressView().controlSize(.small) }
+        else if let bytes {
+          Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)).monospacedDigit()
+            .accessibilityIdentifier("settings-preview-bytes")
+        }
+      }
+      if let issue {
+        Button { Task { await refresh() } } label: {
+          Label(language.text(issue), systemImage: "arrow.clockwise")
+            .fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
+        }.disabled(busy)
+      } else if cleared {
+        Label(language.text(.iosPhotoPreviewsCleared), systemImage: "checkmark.circle")
+          .foregroundStyle(liveGreen).frame(minHeight: 44).accessibilityIdentifier("settings-previews-cleared")
+      } else if let bytes, bytes > 0 {
+        Button(language.text(.iosClearPhotoPreviews)) { confirming = true }
+          .disabled(busy).frame(minHeight: 44).accessibilityIdentifier("settings-clear-previews")
+          .confirmationDialog(language.text(.iosClearPhotoPreviews), isPresented: $confirming, titleVisibility: .visible) {
+            Button(language.text(.iosClearPhotoPreviews), role: .destructive) {
+              Task { await refresh(removing: true) }
+            }.accessibilityIdentifier("settings-confirm-clear-previews")
+            Button(language.text(.iosCancel), role: .cancel) {}
+          } message: { Text(language.text(.iosClearPreviewsDetail)) }
+      }
+    } footer: {
+      if (bytes ?? 0) > 0 { Text(language.text(.iosClearPreviewsDetail)) }
+    }
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: cleared)
+    .task { await refresh() }
+  }
+}
+
+private struct ReadableCaptureText: View {
+  let value: String
+  let access: WorkspaceSessionAccess
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var copied = false
+  @State private var expanded = false
+  var body: some View {
+    let long = value.utf8.count > 480 || value.prefix(481).filter { $0 == "\n" }.count > 6
+    VStack(alignment: .leading, spacing: 4) {
+      Text(verbatim: value).lineLimit(long && !expanded ? 8 : nil)
+        .fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 16) {
+        Button {
+          guard access.isCurrent else { return }
+          UIPasteboard.general.setItems([["public.utf8-plain-text": value]], options: [.localOnly: true])
+          copied = true
+        } label: {
+          Label(language.text(copied ? .iosCardCopied : .iosCardCopy),
+            systemImage: copied ? "checkmark" : "doc.on.doc").frame(minHeight: 44)
+        }.accessibilityIdentifier("recovery-copy")
+        if long {
+          Button(language.text(expanded ? .iosNotesLess : .iosNotesMore)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { expanded.toggle() }
+          }.frame(minHeight: 44)
+        }
+      }.buttonStyle(.borderless).font(.subheadline)
+    }
+  }
+}
+
+private struct ReadableCaptureFile: View {
+  let access: WorkspaceSessionAccess
+  let id: UUID
+  let media: ChatMediaDraft
+  @Environment(\.interfaceLanguage) private var language
+  @State private var verified: URL?
+  @State private var checked = false
+  var body: some View {
+    Group {
+      if let verified, access.isCurrent {
+        ShareLink(item: verified) {
+          Label {
+            VStack(alignment: .leading, spacing: 3) {
+              Text(verbatim: media.filename).lineLimit(2).foregroundStyle(liveInk)
+              Text(language.text(.iosOpenExportOriginal)).font(.footnote)
+            }
+          } icon: { Image(systemName: "square.and.arrow.up") }.frame(minHeight: 44)
+        }.accessibilityIdentifier("recovery-export")
+      } else if checked {
+        Text(language.text(.iosRecoveryFileMissing)).foregroundStyle(.secondary)
+      } else { ProgressView() }
+    }.task(id: media.id) {
+      let url = await access.store.recoveryFile(media, in: id, epoch: access.epoch)
+      guard !Task.isCancelled, access.isCurrent else { return }
+      verified = url; checked = true
+    }
+  }
+}
+
+private struct CaptureRecoveryDetail: View {
+  let access: WorkspaceSessionAccess
+  let id: UUID
+  @Environment(\.interfaceLanguage) private var language
+
+  @ViewBuilder private func revision(_ edit: IsolatedCapture.Edit) -> some View {
+    switch edit {
+    case .words(let value): ReadableCaptureText(value: value, access: access)
+    case .cleared: Text(language.text(.iosRecoveryCleared)).foregroundStyle(.secondary)
+    case .unreadable: Text(language.text(.iosRecoveryUnreadable)).foregroundStyle(.secondary)
+    }
+  }
+  var body: some View {
+    Form {
+      if access.isCurrent {
+        Section {
+          Text(language.text(.iosRecoveryGuide)).font(.subheadline).foregroundStyle(.secondary)
+        }
+        let item = access.store.recoveryContents(id, epoch: access.epoch)
+        if let edit = item?.edit {
+          Section(language.text(.iosRecoveryLatest)) { revision(edit) }
+        }
+        if let original = item?.original {
+          Section(language.text(.chatOriginalText)) { ReadableCaptureText(value: original, access: access) }
+        }
+        if let transcript = item?.transcriptEdit {
+          Section(language.text(.iosRecText)) { revision(transcript) }
+        }
+        if let files = item?.media, !files.isEmpty {
+          Section {
+            ForEach(files) { file in ReadableCaptureFile(access: access, id: id, media: file) }
+          }
+        } else if item?.original == nil && item?.edit == nil && item?.transcriptEdit == nil {
+          Text(language.text(.iosRecoveryEmpty)).foregroundStyle(.secondary)
+        }
+      }
+    }.navigationTitle(language.text(.iosRecoveryTitle)).navigationBarTitleDisplayMode(.inline)
+      .accessibilityIdentifier("sync-recovery-detail")
+  }
+}
+
+private struct SyncReportPreview: View {
+  let report: PrivateSyncReport
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          Label(language.text(.iosSyncReportPrivacy), systemImage: "lock")
+            .font(.subheadline).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+          Text(verbatim: report.text)
+            .font(.footnote.monospaced()).textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+            .accessibilityIdentifier("sync-report-contents")
+          Text(language.text(.iosSyncReportTime)).font(.footnote).foregroundStyle(.secondary)
+        }.padding(20)
+      }
+      .background(Color(.systemGroupedBackground))
+      .navigationTitle(language.text(.iosSyncReport)).navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(language.text(.iosDone)) { dismiss() }.accessibilityIdentifier("sync-report-close")
+        }
+      }
+      .safeAreaInset(edge: .bottom) {
+        ShareLink(item: report.text) {
+          Label(language.text(.iosSyncReportExport), systemImage: "square.and.arrow.up")
+            .font(.body.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
+        }.buttonStyle(.borderedProminent).tint(liveGreen)
+          .accessibilityIdentifier("sync-report-share")
+          .padding(.horizontal, 20).padding(.vertical, 10).background(.regularMaterial)
+      }
+    }
+    .presentationDragIndicator(.visible)
+  }
+}
+
+private struct SyncReportAction: View {
+  let store: WorkspaceStore
+  let epoch: UUID
+  @Environment(\.interfaceLanguage) private var language
+  @State private var report: PrivateSyncReport?
+
+  var body: some View {
+    Button { report = store.privateSyncReport(epoch: epoch) } label: {
+      Label(language.text(.iosSyncReportReview), systemImage: "doc.text.magnifyingglass")
+        .frame(minHeight: 44)
+    }.accessibilityIdentifier("sync-report-preview")
+      .sheet(item: $report) { value in
+        if epoch == store.connectionOwnerEpoch { SyncReportPreview(report: value) }
+      }
+      .onChange(of: store.connectionOwnerEpoch) { report = nil }
+  }
+}
+
 struct DevicesSyncSettings: View {
   @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var isRoot = false
+  var revealNote: ((String) -> Void)? = nil
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var hadNotes = false
   var body: some View {
+    let items = revealNote == nil ? [] : store.syncNoteItems + store.heldRecordingItems
     Form {
+      if !store.isolatedCaptures.isEmpty, let epoch = store.connectionOwnerEpoch {
+        Section {
+          ForEach(Array(store.isolatedCaptures.enumerated()), id: \.element.id) { index, item in
+            NavigationLink {
+              CaptureRecoveryDetail(access: WorkspaceSessionAccess(store: store, epoch: epoch), id: item.id)
+                .id(epoch)
+            } label: {
+              Label(language.text(.iosRecoveryItem).replacingOccurrences(of: "{number}", with: (index + 1).formatted()),
+                systemImage: "doc.badge.clock").frame(minHeight: 44)
+            }.accessibilityIdentifier("sync-recover-note")
+          }
+        } header: { Text(language.text(.iosRecoveryTitle)) }
+        footer: { Text(language.text(.iosRecoveryHeld)) }
+      }
+      if let revealNote {
+        if !items.isEmpty {
+          SyncNoteSections(items: items, reveal: revealNote)
+        } else if hadNotes, store.syncIssue == nil, store.syncingNoteCount == 0, !store.hasSyncNoteActivity {
+          Section {
+            Label(language.text(.iosSyncFinished), systemImage: "checkmark.circle")
+              .foregroundStyle(liveGreen).accessibilityIdentifier("sync-notes-finished")
+          }
+        }
+      }
       Section {
         NavigationLink { DeviceSettings(store: store) } label: {
           SettingsRow(language.text(.iosSignedInDevices), detail: language.text(.iosAccountSessionsAndRecent), symbol: "laptopcomputer.and.iphone")
         }.accessibilityIdentifier("settings-device-sessions")
       } footer: { Text(language.text(.iosSigningOutAnotherDevice)) }
       Section {
-        if !store.pending.isEmpty {
-          LabeledContent(language.text(.iosNotesWaiting), value: store.pending.count.formatted())
+        if revealNote == nil && store.syncingNoteCount > 0 {
+          LabeledContent(language.text(.iosNotesWaiting), value: store.syncingNoteCount.formatted())
         }
         if !store.pendingMessages.isEmpty {
           LabeledContent(language.text(.iosMessagesWaiting), value: store.pendingMessages.count.formatted())
@@ -283,10 +640,22 @@ struct DevicesSyncSettings: View {
             }
           }
         }
+        if let epoch = store.connectionOwnerEpoch {
+          SyncReportAction(store: store, epoch: epoch).id(epoch)
+        }
       } header: { Text(language.text(.iosSyncThisIphone)) }
 
       WatchSettings(store: store)
-    }.navigationTitle(language.text(.iosDevices)).navigationBarTitleDisplayMode(.inline).settingsDone(isRoot: isRoot)
+      if !isRoot, let owner = store.identity, let session = store.connectionOwnerEpoch {
+        PhotoPreviewSettings(access: WorkspaceSessionAccess(store: store, epoch: session), owner: owner)
+          .id(session)
+      }
+    }.onChange(of: items.isEmpty, initial: true) { _, empty in
+      if !empty { hadNotes = true }
+    }
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: items.map(\.group))
+    .navigationTitle(language.text(revealNote == nil ? .iosDevices : .iosSync))
+    .navigationBarTitleDisplayMode(.inline).settingsDone(isRoot: isRoot)
       .accessibilityIdentifier("devices-sync-settings")
   }
 }
@@ -342,11 +711,6 @@ struct HelpSettings: View {
     guard let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return version }
     return version + " (" + build + ")"
   }
-}
-
-extension EnvironmentValues {
-  @Entry var interfaceLanguage = InterfaceLanguage.resolve("system")
-  @Entry var interfacePreference: Binding<String> = .constant("system")
 }
 
 struct WorkspaceLanguage: ViewModifier {
@@ -507,6 +871,7 @@ struct AutomationSettings: View {
     }
     .navigationTitle(language.text(.settingsCapture)).navigationBarTitleDisplayMode(.inline)
     .accessibilityIdentifier("automation-settings")
+    .settingsDone()
     .onChange(of: store.connectionOwnerEpoch) { _, _ in agents = []; rows = []; filter = "" }
     .task(id: store.connectionOwnerEpoch) { await refresh() }
     .refreshable { await refresh() }

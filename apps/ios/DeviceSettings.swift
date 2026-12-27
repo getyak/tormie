@@ -168,13 +168,14 @@ struct PrivacyAccountSettings: View {
   private struct PermissionRequest {
     let kind: String
     let epoch: UUID
+    let disclosure: String
   }
 
   @Bindable var store: WorkspaceStore
   var processingOnly = false
   var showsDone = true
   @Environment(\.dismiss) private var dismiss
-  @State private var value: ProcessingPrivacy?
+  private var value: ProcessingPrivacy? { isBound ? store.processingPrivacy : nil }
   @State private var boundSession: UUID?
   @State private var busy = false
   @State private var error: String?
@@ -219,6 +220,9 @@ struct PrivacyAccountSettings: View {
         }
         Section { Text(value.disclosure.terms).font(.footnote).foregroundStyle(.secondary) }
       } else if busy { Section { HStack { ProgressView(); Text(language.text(.iosLoadingPrivacy)) } } }
+      else if processingOnly && isBound && error == nil {
+        Section { Button(language.text(.prefsTryAgain)) { Task { await load() } } }
+      }
       if let error, isBound { Section { Text(language.workspaceMessageText(error)).font(.subheadline).foregroundStyle(.secondary); Button(language.text(.prefsTryAgain)) { Task { await load() } }.disabled(busy) } }
       if !processingOnly {
       Section {
@@ -237,13 +241,16 @@ struct PrivacyAccountSettings: View {
     .navigationTitle(processingOnly ? language.text(.iosProvidersProcessing) : language.text(.iosPrivacy)).navigationBarTitleDisplayMode(.inline)
     .accessibilityIdentifier("privacy-settings").settingsDone()
     .toolbar { if showsDone { ToolbarItem(placement:.topBarTrailing) { Button(language.text(.iosDone)) { dismiss() } } } }
-    .task(id:sessionEpoch) { boundSession=sessionEpoch;value=nil;error=nil;pendingPermission=nil;deleteEpoch=nil;busy=false;await load() }
+    .task(id:sessionEpoch) { boundSession=sessionEpoch;error=nil;pendingPermission=nil;deleteEpoch=nil;busy=false;await load() }
     .alert(language.text(.iosAllowProcessingQuestion),isPresented:Binding(
       get: { isBound && pendingPermission?.epoch == sessionEpoch },
       set: { if !$0 { pendingPermission = nil } }),presenting:pendingPermission) { request in
       Button(language.text(.iosAllow)) {
         pendingPermission = nil
-        Task { await update(request.kind, enabled: true, epoch: request.epoch) }
+        Task {
+          guard request.disclosure == value?.disclosure.version else { return }
+          await update(request.kind, enabled: true, epoch: request.epoch)
+        }
       }
       Button(language.text(.iosCancel),role:.cancel) { pendingPermission=nil }
     } message: { request in Text((request.kind == "voice" ? value?.disclosure.voice.description : value?.disclosure.ai.description) ?? language.text(.iosReviewProviderDisclosure)) }
@@ -260,7 +267,8 @@ struct PrivacyAccountSettings: View {
   }
   private func permission(_ kind: String,enabled: Bool) {
     guard let epoch = boundSession, epoch == sessionEpoch else { return }
-    if enabled { pendingPermission = PermissionRequest(kind: kind, epoch: epoch) }
+    if enabled, let value { pendingPermission = PermissionRequest(kind: kind, epoch: epoch, disclosure: value.disclosure.version) }
+    else if enabled { return }
     else { Task { await update(kind, enabled: false, epoch: epoch) } }
   }
   private func load() async {
@@ -268,22 +276,27 @@ struct PrivacyAccountSettings: View {
     busy = true
     defer { if epoch == sessionEpoch { busy = false } }
     do {
-      let next = try await client.processingPrivacy()
+      try await store.readProcessingPermission(client)
       guard epoch == sessionEpoch, !Task.isCancelled else { return }
-      value = next; store.processingPrivacy = next; error = nil
+      error = nil
     } catch {
       guard epoch == sessionEpoch, !Task.isCancelled else { return }
       self.error = error.localizedDescription
     }
   }
   private func update(_ kind: String,enabled: Bool, epoch: UUID, model: String? = nil) async {
-    guard !busy, !Task.isCancelled, isBound, epoch == sessionEpoch, let value, let client = store.client else { return }
+    guard !busy, !Task.isCancelled, isBound, epoch == sessionEpoch, let value else { return }
     busy = true
     defer { if epoch == sessionEpoch { busy = false } }
     do {
-      let next=try await client.updateProcessingPrivacy(ai:kind == "ai" ? enabled:value.aiProcessing,voice:kind == "voice" ? enabled:value.voiceTranscription,disclosureVersion:value.disclosure.version, model:model, previous:value.chatModel)
-      guard epoch == sessionEpoch, !Task.isCancelled else { return };self.value=next;store.processingPrivacy=next;error=nil
-      if !next.aiProcessing { store.aiAfterCapture=false;UserDefaults.standard.set(false,forKey:"tormie.live.capture-ai") }
+      try await store.updateProcessingPermission(ai: kind == "ai" ? enabled : value.aiProcessing,
+        voice: kind == "voice" ? enabled : value.voiceTranscription, model: model)
+      guard epoch == sessionEpoch, !Task.isCancelled else { return }
+      error = nil
+      if store.processingPrivacy?.aiProcessing == false {
+        store.aiAfterCapture = false
+        UserDefaults.standard.set(false, forKey: "tormie.live.capture-ai")
+      }
     } catch { guard epoch == sessionEpoch, !Task.isCancelled else { return };self.error=error.localizedDescription }
   }
   private func delete(epoch: UUID, confirmation: String) async {

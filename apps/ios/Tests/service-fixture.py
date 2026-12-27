@@ -4,6 +4,7 @@ import hashlib
 import json
 import sys
 import time
+from threading import Event
 import uuid
 from http.server import BaseHTTPRequestHandler
 from fixture_server import LoopbackHTTPServer
@@ -33,6 +34,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         path = parsed.path
+        if self.headers.get("Authorization") == "Bearer synthetic-cold-disconnect":
+            self.close_connection = True
+            return
+        if self.headers.get("Authorization") == "Bearer synthetic-cold-busy":
+            return self.reply(503, {"error": "temporarily_unavailable"})
         if self.headers.get("Authorization") in ["Bearer synthetic-agent-sync", "Bearer synthetic-agent-sync-legacy"]:
             legacy = self.headers.get("Authorization").endswith("legacy")
             primary = dict(MESSAGE, id="primary-chat", conversation_id="primary-conversation", text="Synthetic primary reply.")
@@ -240,19 +246,26 @@ class Handler(BaseHTTPRequestHandler):
                 id="22222222-2222-4222-8222-222222222222", text="Synthetic latest original"), "versions": []})
         if path.startswith("/api/v1/records/"):
             return self.reply(200, {"record": RECORD, "versions": [{"version": 1, "text": "Earlier synthetic original."}]})
+        if path == "/api/v1/prefetch-release":
+            self.server.page_release.set()
+            return self.reply(200, {"released": 1})
         if path == "/api/v1/prefetch-stats":
             return self.reply(200, getattr(self.server, "prefetch_counts", {}))
         if path == "/api/v1/records":
             query = parse_qs(parsed.query)
             cursor = query.get("cursor", [""])[0]
-            if cursor in ["prefetch-success", "prefetch-failure", "prefetch-slow"]:
+            if cursor in ["prefetch-success", "prefetch-failure", "prefetch-slow", "prefetch-return", "prefetch-late"]:
                 if not hasattr(self.server, "prefetch_counts"):
                     self.server.prefetch_counts = {}
                 counts = self.server.prefetch_counts
                 counts[cursor] = counts.get(cursor, 0) + 1
+                if cursor == "prefetch-late" and counts[cursor] == 1:
+                    if not self.server.page_release.wait(timeout=10):
+                        return self.reply(500, {"error": {"code": "timeout", "message": "Fixture was not released."}})
+                    return self.reply(503, {"error": {"code": "offline", "message": "Synthetic late page failure."}})
                 if cursor == "prefetch-slow":
                     time.sleep(0.2)
-                if cursor == "prefetch-failure" and counts[cursor] == 1:
+                if cursor in ["prefetch-failure", "prefetch-return"] and counts[cursor] == 1:
                     return self.reply(503, {"error": {"code": "unavailable", "message": "Synthetic page unavailable."}})
                 if query.get("limit") != ["30"]:
                     return self.reply(422, {"error": {"code": "invalid", "message": "Expected thirty records."}})
@@ -306,6 +319,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         path = urlsplit(self.path).path
+        if self.headers.get("Authorization") == "Bearer synthetic-cold-disconnect":
+            self.close_connection = True
+            return
+        if self.headers.get("Authorization") == "Bearer synthetic-cold-busy":
+            return self.reply(503, {"error": "temporarily_unavailable"})
         if self.headers.get("Authorization") == "Bearer synthetic-photo-staging":
             return self.photo_note(path, body)
         if path == "/api/v1/assets" and self.headers.get("X-Filename") == "synthetic-edit-attachment.png":
@@ -370,6 +388,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(404, {"error": {"message": "Synthetic photo route unavailable."}})
 print("Native HTTP fixture: imports ready; binding loopback.", file=sys.stderr, flush=True)
 server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
+server.page_release = Event()
 with open(sys.argv[1], "w") as handle:
     handle.write(str(server.server_port))
 print("Native HTTP fixture: ready.", file=sys.stderr, flush=True)

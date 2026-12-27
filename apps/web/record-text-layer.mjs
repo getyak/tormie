@@ -1,3 +1,66 @@
+// An undo can restore the same version. Pin the time on the first receipt,
+// never on a retry. Older saved requests must retain their exact JSON.
+export function observedSource(record) {
+  const stamp = record?.updated_at ?? record?.updatedAt;
+  return typeof stamp === 'string' && stamp ? { expected_updated_at: stamp } : {};
+}
+export function guardUnstampedSource(body) {
+  return body?.expected_updated_at ? {} : { headers: { 'X-Tormie-Require-Unrestored': '1' } };
+}
+
+function progressVersion(record) { return record.version || record.currentVersion || 1; }
+function matchingJob(record) {
+  const job = record?.voice_processing;
+  if (job?.record_id && job.record_id !== (record.id || record.uuid)) return;
+  return job;
+}
+export function visibleVoiceJob(record) {
+  const job = matchingJob(record);
+  // A saved caption supersedes a prior failure. A late successful result may
+  // still need review against the edited note, so keep that action available.
+  if (job?.status === 'failed' && job.expected_version < progressVersion(record)) {
+    if (!(job.expected_version > 0) || String(record.text || '').trim() || record.meta?.transcript) return;
+    const ids = job.asset_ids ?? [job.asset_id];
+    const originals = new Set((record.assets || []).filter(asset => /^(audio|video)\//i.test(asset?.mime_type || asset?.mimeType)).map(asset => asset.id));
+    if (!Array.isArray(ids) || !ids.length || !ids.every(id => id && originals.has(id))) return;
+  }
+  return job;
+}
+
+const jobStages = new Map([['queued', 0], ['processing', 1], ['needs_review', 2], ['complete', 3], ['failed', 3], ['cancelled', 3]]);
+function keepPreviousJob(previous, next) {
+  if (!next) return true;
+  const before = Date.parse(previous.updated_at), after = Date.parse(next.updated_at);
+  if (previous.id === next.id) {
+    const a = jobStages.get(previous.status), b = jobStages.get(next.status);
+    // A busy provider can move an active job back to queued.
+    if (a < 2 && b < 2 && Number.isFinite(before) && Number.isFinite(after) && before !== after) return before > after;
+    if (a !== undefined && b !== undefined && a !== b) return a > b;
+  } else {
+    // The service restarts attempt numbering for each saved version.
+    for (const field of ['expected_version', 'attempt']) {
+      if (!Number.isSafeInteger(previous[field]) || !Number.isSafeInteger(next[field])) break;
+      if (previous[field] !== next[field]) return previous[field] > next[field];
+    }
+  }
+  return Number.isFinite(before) && (!Number.isFinite(after) || before > after);
+}
+
+export function mergeRecordProgress(current, incoming) {
+  if (!current || !(current.id || current.uuid) || (current.id || current.uuid) !== (incoming.id || incoming.uuid)) return incoming;
+  if (progressVersion(current) !== progressVersion(incoming)) {
+    return progressVersion(current) > progressVersion(incoming) ? current : incoming;
+  }
+  // Undo restores the same content version with a new stamp and no old job.
+  const before = Date.parse(current.updated_at ?? current.updatedAt);
+  const after = Date.parse(incoming.updated_at ?? incoming.updatedAt);
+  if (Number.isFinite(before) && Number.isFinite(after) && before !== after) return before > after ? current : incoming;
+  const previous = matchingJob(current);
+  return previous && keepPreviousJob(previous, matchingJob(incoming))
+    ? { ...incoming, voice_processing: previous }
+    : incoming;
+}
+
 // One provenance rule for stored notes, shared by the service and every client
 // view. Keep DOM and presentation code out of this module. Accepted explicit meta.text_layer values are original_text and
 // derived_transcript. Missing, null or empty values are legacy unlabeled

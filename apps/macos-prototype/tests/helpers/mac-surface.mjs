@@ -6,10 +6,10 @@ export async function fixture(t, engine = chromium, options = {}) {
   const browser=await engine.launch({headless:true});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1200,height:820}}),errors=[],mutations=[];
   const advertisedDesktop=options.desktop||options.localNotes;
-  const accountDesktop=advertisedDesktop||options.signedIn&&options.native;
+  const accountDesktop=advertisedDesktop||options.native;
   page.setDefaultNavigationTimeout(30000);
   page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(options.timeout||6000);
-  const account=options.signedIn?{status:'signed_in',workspaceKey:'synthetic:work',generation:1,userId:'11111111-1111-4111-8111-111111111111',origin:'https://synthetic.example.invalid',email:'qa@example.invalid',syncStatus:'synced'}:{status:'local_archive',workspaceKey:'synthetic:work',generation:1};
+  const account=options.signedIn?{status:'signed_in',workspaceKey:'synthetic:work',generation:1,userId:'11111111-1111-4111-8111-111111111111',origin:'https://synthetic.example.invalid',email:'qa@example.invalid',syncStatus:'synced'}:{status:'local_archive',workspaceKey:options.native?'demo':'synthetic:work',generation:1};
   if(advertisedDesktop||options.capabilities)account.capabilities={...(advertisedDesktop?{desktop_application:true}:{}),...options.capabilities};
   Object.assign(account,options.account);
   const drafts=new Map(),writes=[];
@@ -37,6 +37,10 @@ export async function fixture(t, engine = chromium, options = {}) {
       const draft=req.postDataJSON();
       if(options.saveReply)return options.saveReply(route,draft);
       return route.fulfill({json:{revision:draft.expectedRevision+1}});
+    }
+    if(path==='/api/local-calendar'){
+      const days=new URL(req.url()).searchParams.get('days');
+      return route.fulfill({json:{counts:Array(days.split(',').length-1).fill(0),partial:false}});
     }
     if(path==='/api/state')return route.fulfill({json:state});
     if(path==='/api/records/note/card'){const selectedVersion=Number(new URL(req.url()).searchParams.get('version')),current=state.records.find(record=>record.id==='note'),snapshot=current.versions.find(record=>record.version===selectedVersion);return snapshot?route.fulfill({json:{record:{...current,...snapshot},latestVersion:current.version}}):route.fulfill({status:404,json:{error:'Synthetic version unavailable'}});}
@@ -83,8 +87,15 @@ export async function fixture(t, engine = chromium, options = {}) {
     try{const bytes=await readFile(file),extension=extname(file.pathname);return route.fulfill({body:bytes,contentType:['.js','.mjs'].includes(extension)?'text/javascript':extension==='.css'?'text/css':extension==='.webp'?'image/webp':extension==='.png'?'image/png':'text/html'});}catch{return route.fulfill({status:404});}
   });
   await page.goto('http://localhost:57963/'+(options.native?'?native=1':''));
-  if(accountDesktop){
+  if(accountDesktop&&account.status!=='signed_out'){
     await page.locator('.common-desktop-root .feed-heading').waitFor();
+    if(account.status==='local_archive'){
+      await page.locator('[data-record="note"]').first().waitFor();
+      await page.locator('[data-note-replies]').evaluate(input=>{
+        input.checked=true;
+        input.dispatchEvent(new Event('change',{bubbles:true}));
+      });
+    }
     if(options.localNotes){
       await page.locator('#sidebar-more-toggle').click();
       await page.getByRole('menuitem',{name:'Local notes',exact:true}).click();

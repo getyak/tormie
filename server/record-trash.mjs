@@ -77,7 +77,9 @@ export class RecordTrash {
       if(ledger.purged_at||Date.parse(ledger.expires_at)<=this.clock().getTime())fault(410,'trash_expired','The seven-day recovery period has ended.');
       if(!row.deleted_at||ledger.restored_at)fault(409,'already_restored','This note was already restored. Refresh your notes.');
       if(row.deleted_at!==expected)fault(409,'stale_deletion','This note has a different deletion. Refresh Trash before restoring.');
-      const stamp=this.now();
+      // Undo keeps the content version. Its timestamp must still invalidate
+      // any offline intent captured before this deletion, even on a tied clock.
+      const stamp=new Date(Math.max(this.clock().getTime(),(Date.parse(row.updated_at)||0)+1)).toISOString();
       this.store.db.prepare('UPDATE records SET deleted_at=NULL,updated_at=? WHERE id=? AND user_id=?').run(stamp,id,user);
       this.store.db.prepare('UPDATE record_trash SET restored_at=? WHERE record_id=? AND user_id=?').run(stamp,id,user);
       const record=this.store.record({...row,deleted_at:null,updated_at:stamp});this.store.indexTags(record);

@@ -43,6 +43,23 @@ import Foundation
     await success.prefetchRecords(near: "prefetch-59", isActive: true)
     check(try await stats()["prefetch-success"] == nil, "A complete sync-filled cache avoids redundant network pages")
     success.totalRecords = 120
+    success.networkPathChanged(available: false, epoch: success.writingSessionID)
+    let readingEpoch = success.connectionOwnerEpoch
+    func reminder(_ version: Int, key: String? = nil, epoch: UUID? = nil) -> ServiceRecord? {
+      success.cachedReminderOriginal("prefetch-0", version: version,
+        accountKey: key ?? identity.storageKey, epoch: epoch ?? readingEpoch)
+    }
+    check(reminder(1)?.text == "Synthetic cached 0", "Read the version named by a reminder while offline")
+    check(reminder(2) == nil && reminder(0) == nil, "Do not present another version or a pending draft")
+    check(reminder(1, key: "different") == nil && reminder(1, epoch: UUID()) == nil,
+      "Do not reuse a reminder across accounts or sign-ins")
+    for _ in 0..<3 { await success.prefetchRecords(near: "prefetch-59", isActive: true) }
+    check(try await stats()["prefetch-success"] == nil && success.networkPathOffline && success.hasEarlierRecords
+      && success.nextRecordCursor == "prefetch-success" && success.records.count == 60 && success.recordPageError == nil,
+      "The end of an offline cache leaves the next page untouched without repeated network requests")
+    success.networkPathChanged(available: true, epoch: UUID())
+    check(success.networkPathOffline, "An earlier session cannot resume the current reader")
+    success.networkPathChanged(available: true, epoch: success.writingSessionID)
     async let first: Void = success.prefetchRecords(near: "prefetch-59", isActive: true)
     async let second: Void = success.prefetchRecords(near: "prefetch-58", isActive: true)
     _ = await (first, second)
@@ -51,6 +68,32 @@ import Foundation
     check(success.nextRecordCursor == "prefetch-done" && success.error == nil,
       "Successful prefetch advances its cursor without a full-page status")
 
+    let returning = try await workspace("return")
+    let epoch = returning.writingSessionID
+    returning.networkPathChanged(available: false, epoch: epoch)
+    await returning.loadMoreRecords()
+    check(returning.recordPageError != nil && returning.nextRecordCursor == "prefetch-return",
+      "A manual attempt during an outage keeps the current cursor")
+    returning.networkPathChanged(available: true, epoch: epoch)
+    check(returning.recordPageError == nil, "A new path can automatically resume an interrupted page")
+    await returning.loadMoreRecords(automatically: true)
+    check(try await stats()["prefetch-return"] == 2 && returning.records.count == 90,
+      "The visible footer can fetch the same page after a transient manual failure")
+    let delayed = try await workspace("late")
+    delayed.networkPathChanged(available: false, epoch: delayed.writingSessionID)
+    let oldRequest = Task { await delayed.loadMoreRecords() }
+    try await waitFor("prefetch-late", greaterThan: 0)
+    delayed.networkPathChanged(available: true, epoch: delayed.writingSessionID)
+    let originalWake = delayed.recordPageRecovery
+    await delayed.loadMoreRecords(automatically: true)
+    check(delayed.loadingRecords, "Only one request holds a cursor even if the path returns first")
+    let _: [String: Int] = try await probe.request("prefetch-release")
+    await oldRequest.value
+    check(delayed.recordPageRecovery != originalWake && !delayed.loadingRecords && delayed.recordPageError == nil,
+      "A late transient miss wakes the visible footer after releasing the original request")
+    await delayed.loadMoreRecords(automatically: true)
+    check(try await stats()["prefetch-late"] == 2 && delayed.records.count == 90,
+      "Reconnection before the failure can resume the exact page once")
     let failure = try await workspace("failure")
     await failure.prefetchRecords(near: "prefetch-59", isActive: true)
     check(failure.records.count == 60 && failure.error == nil && failure.recordPageError != nil,

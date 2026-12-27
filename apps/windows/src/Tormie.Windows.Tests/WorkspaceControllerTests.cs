@@ -19,6 +19,55 @@ public sealed class WorkspaceControllerTests
     }
 
     [Fact]
+    public async Task Delayed_restoration_does_not_detach_a_new_local_edit_from_its_conflict()
+    {
+        var (controller, api, _, directory) = ControllerFactory.Create();
+        await using (controller)
+        using (directory)
+        {
+            await controller.SignInAsync("http://127.0.0.1:4173", "a@example.test", "correct-password");
+            var now = DateTimeOffset.UtcNow;
+            var note = new NoteRecord("record-1", "user-a", "second", "text", now, now, now, 2, Array.Empty<string>(), Array.Empty<RecordAsset>(), new RecordMeta(1, "web", null, null, null, null, null), null, 2);
+            api.Server[note.Id] = note;
+            await controller.LoadNotesAsync(new NoteListQuery(60, null, null));
+            api.Reachable = false;
+            Assert.Null(await controller.RestoreVersionTextAsync(note.Id, 1, 2, note.UpdatedAt));
+            var pending = await controller.OpenNoteAsync(note.Id, preferLocal: true);
+            Assert.Equal(SaveStage.PendingSync, pending.Stage);
+            var local = await controller.UpdateNoteAsync(note.Id, "written after review", 2, null, null);
+            Assert.Equal(SaveStage.PendingSync, local.Stage);
+            api.Reachable = true;
+            await controller.SyncNowAsync();
+            var result = await controller.OpenNoteAsync(note.Id, preferLocal: true);
+            Assert.Equal(3, api.Server[note.Id].Version);
+            Assert.Equal("written after review", result.Note.Text);
+            Assert.True(result.HasVersionConflict);
+            Assert.Equal(SaveStage.Failed, result.Stage);
+        }
+    }
+
+    [Fact]
+    public async Task Text_restoration_does_not_acknowledge_a_stale_Trash_cycle_as_success()
+    {
+        var (controller, api, _, directory) = ControllerFactory.Create();
+        await using (controller)
+        using (directory)
+        {
+            await controller.SignInAsync("http://127.0.0.1:4173", "a@example.test", "correct-password");
+            var now = DateTimeOffset.UtcNow;
+            var note = new NoteRecord("record-1", "user-a", "second", "text", now, now, now, 2, Array.Empty<string>(), Array.Empty<RecordAsset>(), new RecordMeta(1, "web", null, null, null, null, null), null, 2);
+            api.Server[note.Id] = note;
+            await controller.LoadNotesAsync(new NoteListQuery(60, null, null));
+            api.Server[note.Id] = note with { UpdatedAt = now.AddSeconds(2) };
+            await Assert.ThrowsAsync<InvalidOperationException>(() => controller.RestoreVersionTextAsync(note.Id, 1, 2, now));
+            Assert.Equal(2, api.Server[note.Id].Version);
+            var confirmed = await controller.RestoreVersionTextAsync(note.Id, 1, 2, api.Server[note.Id].UpdatedAt);
+            Assert.NotNull(confirmed);
+            Assert.Equal(3, confirmed.Version);
+        }
+    }
+
+    [Fact]
     public async Task Offline_save_is_durable_and_delivers_exactly_once_after_reconnect()
     {
         var (controller, api, _, directory) = ControllerFactory.Create();

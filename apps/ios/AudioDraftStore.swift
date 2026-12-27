@@ -1,5 +1,17 @@
 import Foundation
 
+// Recording provenance is local. Recovery can always offer an explicit
+// picker, but may only preselect a take from this exact destination.
+enum AudioDraftSource: Codable, Equatable, Sendable {
+  case notes
+  case chat(String)
+  case discussion(String)
+
+  func preferred(in drafts: [AudioDraft]) -> UUID? {
+    drafts.first { $0.source == self }?.id
+  }
+}
+
 struct AudioDraft: Codable, Identifiable, Sendable {
   var id: UUID
   var identity: WorkspaceIdentity
@@ -12,9 +24,25 @@ struct AudioDraft: Codable, Identifiable, Sendable {
   var reviewedTranscript: String? = nil
   var streamFinal: Bool? = nil
   var manuallyEdited: Bool? = nil
+  var interrupted: Bool? = nil
+  // Only a completed writer can attest to the size. A shorter surviving file
+  // remains available for review but cannot trigger automatic recognition.
+  var finishedBytes: Int? = nil
+  var source: AudioDraftSource? = nil
+
+  var finishedCleanly: Bool { phase == "ready" && interrupted != true }
+  // Already interrupted originals remain available for deliberate salvage.
+  // A take presented as complete must still match the writer's byte count.
+  var handoffBytes: Int? { finishedCleanly ? finishedBytes : nil }
+
+  var canSkipEmptyRecording: Bool {
+    finishedCleanly && pendingCapture == nil && linkedRecordID == nil && manuallyEdited != true &&
+      streamFinal != true && reviewedTranscript == nil &&
+      transcript?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+  }
 
   func allowsAutomaticTranscription(freshRecordingID: UUID?) -> Bool {
-    id == freshRecordingID && phase == "ready" && pendingCapture == nil && reviewedTranscript == nil && manuallyEdited != true
+    id == freshRecordingID && finishedCleanly && pendingCapture == nil && reviewedTranscript == nil && manuallyEdited != true
   }
 }
 enum AudioDraftError: LocalizedError {
@@ -42,15 +70,30 @@ struct AudioDraftStore: Sendable {
   func erase(identity: WorkspaceIdentity) throws {
     let directory=folder(identity);if FileManager.default.fileExists(atPath:directory.path) { try FileManager.default.removeItem(at:directory) }
   }
-  func begin(identity: WorkspaceIdentity) throws -> AudioDraft {
+  func begin(identity: WorkspaceIdentity, source: AudioDraftSource = .notes) throws -> AudioDraft {
     let draft = AudioDraft(
       id: UUID(), identity: identity, createdAt: ISO8601DateFormatter().string(from: Date()),
-      timezone: TimeZone.current.identifier, phase: "recording")
+      timezone: TimeZone.current.identifier, phase: "recording", source: source)
     try FileManager.default.createDirectory(at: folder(identity), withIntermediateDirectories: true)
     try write(draft)
     return draft
   }
   func load(identity: WorkspaceIdentity, id: UUID) throws -> AudioDraft {
+    var draft = try readManifest(identity: identity, id: id)
+    if draft.phase == "ready", let expected = draft.finishedBytes {
+      let current = try? originalSize(identity: identity, draft: draft)
+      if current != expected { draft.interrupted = true }
+    }
+    return draft
+  }
+  private func originalSize(identity: WorkspaceIdentity, draft: AudioDraft) throws -> Int {
+    let url = try audioURL(identity: identity, draft: draft)
+    let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+    guard info.isRegularFile == true, info.isSymbolicLink != true,
+      let bytes = info.fileSize, bytes > 0 else { throw AudioDraftError.missingAudio }
+    return bytes
+  }
+  private func readManifest(identity: WorkspaceIdentity, id: UUID) throws -> AudioDraft {
     let draft = try JSONDecoder().decode(
       AudioDraft.self, from: Data(contentsOf: manifestURL(identity: identity, id: id)))
     guard draft.identity == identity else { throw AudioDraftError.wrongOwner }
@@ -65,24 +108,36 @@ struct AudioDraftStore: Sendable {
     return folder(identity).appendingPathComponent(draft.id.uuidString.lowercased() + ".m4a")
   }
   func recoverable(identity: WorkspaceIdentity) throws -> [AudioDraft] {
+    try inspect(identity: identity).drafts
+  }
+  func inspect(identity: WorkspaceIdentity) throws -> (drafts: [AudioDraft], unreadable: Int) {
     let directory = folder(identity)
-    guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+    guard FileManager.default.fileExists(atPath: directory.path) else { return ([], 0) }
+    guard try directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+      throw AudioDraftError.invalidManifest
+    }
     var drafts: [AudioDraft] = []
+    var unreadable = 0
     for file in try FileManager.default.contentsOfDirectory(
       at: directory, includingPropertiesForKeys: nil) where file.pathExtension == "json"
     {
-      guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else {
-        throw AudioDraftError.invalidManifest
-      }
-      let draft = try load(identity: identity, id: id)
-      let audio = try audioURL(identity: identity, draft: draft)
-      let size = (try? audio.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-      if draft.linkedRecordID == nil, draft.phase != "canceled", size > 0 { drafts.append(draft) }
+      do {
+        let info = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true,
+          let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else {
+          throw AudioDraftError.invalidManifest
+        }
+        var draft = try readManifest(identity: identity, id: id)
+        guard draft.linkedRecordID == nil, draft.phase != "canceled", draft.phase != "linked" else { continue }
+        let bytes = try originalSize(identity: identity, draft: draft)
+        if let expected = draft.finishedBytes, expected != bytes { draft.interrupted = true }
+        drafts.append(draft)
+      } catch { unreadable += 1 }
     }
-    return drafts.sorted {
+    return (drafts.sorted {
       $0.createdAt > $1.createdAt
         || ($0.createdAt == $1.createdAt && $0.id.uuidString > $1.id.uuidString)
-    }
+    }, unreadable)
   }
   // Explicit cancellation hides only an uncommitted draft. Retain its original
   // bytes, just as we retain originals after a successful service save.
@@ -104,8 +159,8 @@ struct AudioDraftStore: Sendable {
     var draft = try load(identity: identity, id: id)
     guard ["ready", "recording"].contains(draft.phase), draft.pendingCapture == nil, draft.linkedRecordID == nil,
       text.utf8.count <= 256_000 else { throw AudioDraftError.pendingMismatch }
-    let url = try audioURL(identity: identity, draft: draft)
-    guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0 else { throw AudioDraftError.missingAudio }
+    _ = try originalSize(identity: identity, draft: draft)
+    if draft.phase == "recording" { draft.interrupted = true }
     draft.phase = "ready"
     draft.transcript = nil
     draft.manuallyEdited = true
@@ -113,18 +168,21 @@ struct AudioDraftStore: Sendable {
     try write(draft)
     return draft
   }
-  func finish(identity: WorkspaceIdentity, id: UUID) throws {
+  func finish(identity: WorkspaceIdentity, id: UUID, interrupted: Bool = false) throws {
     var draft = try load(identity: identity, id: id)
-    let audio = try audioURL(identity: identity, draft: draft)
-    guard (try audio.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 > 0 else {
-      throw AudioDraftError.missingAudio
-    }
+    guard draft.phase == "recording" || draft.phase == "ready",
+      draft.pendingCapture == nil, draft.linkedRecordID == nil else { throw AudioDraftError.pendingMismatch }
+    let bytes = try originalSize(identity: identity, draft: draft)
+    // A second stop can never certify changed bytes or reopen a retired take.
+    if let expected = draft.finishedBytes, expected != bytes { draft.interrupted = true }
+    if draft.finishedBytes == nil { draft.finishedBytes = bytes }
     draft.phase = "ready"
+    if interrupted { draft.interrupted = true }
     try write(draft)
   }
   func keepStreamFinal(identity: WorkspaceIdentity, id: UUID, text: String) throws {
     var draft = try load(identity: identity, id: id)
-    guard draft.phase == "ready", draft.pendingCapture == nil, draft.linkedRecordID == nil,
+    guard draft.finishedCleanly, draft.pendingCapture == nil, draft.linkedRecordID == nil,
       draft.manuallyEdited != true, draft.reviewedTranscript == nil,
       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 256_000 else { return }
     draft.transcript = nil
@@ -134,12 +192,15 @@ struct AudioDraftStore: Sendable {
   }
   func keepTranscript(identity: WorkspaceIdentity, id: UUID, text: String) throws {
     var draft = try load(identity: identity, id: id)
+    guard draft.phase == "ready", draft.pendingCapture == nil, draft.linkedRecordID == nil,
+      draft.manuallyEdited != true, draft.reviewedTranscript == nil, draft.streamFinal != true,
+      text.utf8.count <= 256_000 else { return }
     draft.transcript = text
     try write(draft)
   }
   func keepPending(identity: WorkspaceIdentity, id: UUID, capture: QueuedCapture) throws {
     var draft = try load(identity: identity, id: id)
-    guard capture.id == id, draft.linkedRecordID == nil else {
+    guard capture.id == id, draft.phase != "canceled", draft.linkedRecordID == nil else {
       throw AudioDraftError.pendingMismatch
     }
     let encoder = JSONEncoder()

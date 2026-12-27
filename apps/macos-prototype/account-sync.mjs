@@ -8,7 +8,7 @@ import { ClientDraftStore } from './client-drafts.mjs';
 import { clearLibraryBrowseCache, hasLibraryBrowseCache } from './library-browse-cache.mjs';
 // Packaged builds put the shared desktop assets inside prototype/web.
 const desktopRoot = existsSync(new URL('./web/desktop-assets.json', import.meta.url)) ? './web/' : '../web/';
-const { derivedRecordBody } = await import(new URL(desktopRoot + 'record-text-layer.mjs', import.meta.url));
+const { derivedRecordBody, observedSource, mergeRecordProgress } = await import(new URL(desktopRoot + 'record-text-layer.mjs', import.meta.url));
 
 const normalizedEmail = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const equalIdentity = (a, b) => a?.id === b?.id && normalizedEmail(a?.email) && normalizedEmail(a?.email) === normalizedEmail(b?.email);
@@ -63,7 +63,7 @@ function observeRecordSeq(store,id,seq){
 export function mergeRemoteRecord(store, remote, seq = null, {authoritative=false}={}) {
   if (!remote || !validUUID(remote.id)) return;
   if (store.data.owner?.id && remote.user_id !== store.data.owner.id) throw failure('A record could not be verified for this workspace.', 502);
-  const incoming = normalizeRecord(remote);
+  let incoming = normalizeRecord(remote);
   const barrier=store.data.cardState?.mutationSeq?.[remote.id];
   if(!authoritative&&seq!==null&&Number.isSafeInteger(barrier)&&seq<=barrier)return;
   const marker=store.data.cardState?.deleted?.[remote.id];
@@ -74,7 +74,11 @@ export function mergeRemoteRecord(store, remote, seq = null, {authoritative=fals
   const current = store.data.records[index];
   if (current?.cloudSeq && seq !== null && current.cloudSeq >= seq) return;
   if (current && current.version > incoming.version) { if (seq !== null) current.cloudSeq = seq; return; }
-  if(current?.version===incoming.version&&current.voice_processing&&(!incoming.voice_processing||String(incoming.voice_processing.updated_at)<String(current.voice_processing.updated_at)||incoming.voice_processing.id===current.voice_processing.id&&['failed','complete','needs_review'].includes(current.voice_processing.status)&&['queued','processing'].includes(incoming.voice_processing.status)))incoming.voice_processing=structuredClone(current.voice_processing);
+  incoming = mergeRecordProgress(current, incoming);
+  if (incoming === current) {
+    if (seq !== null) current.cloudSeq = seq;
+    return;
+  }
   if(current?.localDemo===true)incoming.localDemo=true;else delete incoming.localDemo;
   if (current?.pendingEdit) incoming.pendingEdit = current.pendingEdit;
   const rejected = store.data.outbox?.find(item => item.recordId === remote.id && item.kind === 'create' && item.status === 'conflict');
@@ -103,7 +107,7 @@ export class AccountSync {
     const capabilities = this.configuration ? this.configuration.capabilities || {}
       : { ...(hasLibraryBrowseCache(this.store) ? { desktop_application: true, shared_library: true } : {}),
         ...this.store?.data.offlineCapabilities };
-    return { hasLocalNotes:this.status==='signed_in'&&this.hasLocalArchive, hasLocalArchive: this.status === 'signed_out' && this.hasLocalArchive, origin: this.origin, user: this.session?.user || null, userId: this.session?.user.id || null, id: this.session?.user.id || null, configuration: this.configuration || null, capabilities, status: this.status, workspaceKey: this.workspaceKey, generation: this.epoch, email: this.session?.user.email || null, lastEmail: this.settings.lastEmail || '', providers: this.providers, restoreBlocked:this.restoreBlocked===true, configurationLoading: this.configurationLoading,
+    return { hasLocalNotes:this.status==='signed_in'&&this.hasLocalArchive, hasLocalArchive: this.status === 'signed_out' && this.hasLocalArchive, origin: this.origin, user: this.session?.user || null, userId: this.session?.user.id || null, id: this.session?.user.id || null, configuration: this.configuration || null, capabilities: this.status==='local_archive'?{desktop_application:true}:capabilities, status: this.status, workspaceKey: this.workspaceKey, generation: this.epoch, email: this.session?.user.email || null, lastEmail: this.settings.lastEmail || '', providers: this.providers, restoreBlocked:this.restoreBlocked===true, configurationLoading: this.configurationLoading,
     syncStatus: this.syncStatus, error: this.error, total: this.store?.data.cloudSync?.total || 0, loaded: this.store?.data.records.length || 0,
     pendingUploads: this.store?.data.outbox?.filter(item => item.status !== 'conflict').length || 0, needsReview: this.store?.data.outbox?.filter(item => item.status === 'conflict').length || 0, lastSyncedAt: this.store?.data.cloudSync?.lastSyncedAt || null };
   }
@@ -557,7 +561,7 @@ export class AccountSync {
           if(result.record.version!==item.payload.expected_version+1
             ||transcriptionAssets.some(id=>!result.record.assets?.some(asset=>asset.id===id)))throw failure('The saved recording could not be verified.',502);
           store.data.noteEditTranscriptions ||= {};
-          store.data.noteEditTranscriptions[item.receipt]={recordId:item.recordId,version:result.record.version,assetIds:transcriptionAssets};
+          store.data.noteEditTranscriptions[item.receipt]={recordId:item.recordId,version:result.record.version,...observedSource(result.record),assetIds:transcriptionAssets};
         }
         mergeRemoteRecord(store, result.organization ? { ...result.record, library_organization:result.organization } : result.record);
         const record = store.data.records.find(record => record.id === item.recordId); if (record) { delete record.pendingEdit; record.syncState = 'synced'; }
@@ -582,7 +586,8 @@ export class AccountSync {
       if(job.needsReview)continue;
       try{
         await this.signedInRequest('records/'+job.recordId+'/transcription',{
-          method:'POST',body:{expected_version:job.version,asset_ids:job.assetIds},receipt:'edit-transcription-'+receipt,
+          method:'POST',body:{expected_version:job.version,...observedSource({updated_at:job.expected_updated_at}),asset_ids:job.assetIds},
+          ...(!job.expected_updated_at?{requireUnrestored:true}:{}),receipt:'edit-transcription-'+receipt,
         },epoch);
         if(!this.current(epoch,store))return;
         delete requests[receipt];

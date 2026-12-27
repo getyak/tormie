@@ -12,7 +12,8 @@ import Foundation
     let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
     var original: AVAudioFile? = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC,
       AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1], commonFormat: .pcmFormatFloat32, interleaved: false)
-    let writer = VoiceAudioSink(file: original!); original = nil
+    let writer = VoiceAudioSink(file: original!)
+    if #unavailable(iOS 18, macOS 15) { original = nil }
     let queue = LivePCMQueue()
     check(writer.setCaptions(queue, format: format), "One resampler accepts the original microphone format")
     let device = LivePCMQueue(capacitySeconds: 12)
@@ -35,11 +36,62 @@ import Foundation
     check(queue.overflowed, "A stalled network reaches the preview's explicit memory bound")
     check(!device.overflowed && device.take() != nil, "A slow cloud stream cannot starve device recognition")
     check(!writer.failed, "Preview overflow does not report an original-file failure")
-    writer.endCaptions(); writer.close()
+    writer.endCaptions()
+    check(writer.close(), "A clean original remains eligible for the requested handoff")
     check(device.isClosed && device.take() == nil, "Sealing the original clears unsent device preview buffers")
     check(!writer.setCaptions(LivePCMQueue(), format: format), "A closed original writer cannot restart cloud preview")
     let duration = try await AVURLAsset(url: url).load(.duration).seconds
     check(duration > 5 && duration < 5.6, "The complete original survives after caption overflow")
+    if #available(iOS 18, macOS 15, *) {
+      check(original != nil && !writer.close(),
+        "The recording is readable before the last writer reference leaves scope, and a second close is inert")
+    }
+    original = nil
+    var startup = VoiceInputProgress(at: 10)
+    check(startup.receiving(0, at: 13.99), "Allow the first hardware buffer to arrive")
+    check(!startup.receiving(0, at: 14), "An engine without buffers does not record forever")
+    let partial = root.appendingPathComponent("SYNTHETIC-before-route-change.m4a")
+    let beforeChange = VoiceAudioSink(file: try AVAudioFile(forWriting: partial, settings: [
+      AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1
+    ], commonFormat: .pcmFormatFloat32, interleaved: false))
+    let live = LivePCMQueue(), preview = LivePCMQueue()
+    check(beforeChange.setDevicePreview(preview, format: format) && beforeChange.setCaptions(live, format: format),
+      "Both previews accept the same original format")
+    let quiet = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
+    quiet.frameLength = 1024
+    quiet.floatChannelData![0].update(repeating: 0, count: 1024)
+    var progress = VoiceInputProgress(at: 1)
+    for batch in 1...8 {
+      for _ in 0..<6 { beforeChange.append(quiet) }
+      check(progress.receiving(beforeChange.writtenFrames, at: Double(batch + 1)), "Silence still writes frames")
+    }
+    let count = beforeChange.writtenFrames
+    check(count == 49152 && beforeChange.level == 0, "The quiet original was written in full")
+    check(!progress.receiving(count, at: 13), "A stationary writer stops a running timer")
+    progress = VoiceInputProgress(at: 120, frames: count)
+    check(progress.receiving(count, at: 123) && !progress.receiving(count, at: 124),
+      "An intentional pause does not consume the next input deadline")
+    let otherRate = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+    let changed = AVAudioPCMBuffer(pcmFormat: otherRate, frameCapacity: 1024)!
+    changed.frameLength = 1024
+    beforeChange.append(changed)
+    check(beforeChange.failed && preview.isClosed && live.isClosed, "A new sample rate stops both preview paths")
+    beforeChange.append(input)
+    check(beforeChange.writtenFrames == count, "Late buffers cannot splice a second take into the original")
+    check(!beforeChange.close(), "Finish before the next timer tick cannot admit a truncated recording")
+    let partialDuration = try await AVURLAsset(url: partial).load(.duration).seconds
+    check(partialDuration > 0.95 && partialDuration < 1.2, "The earlier frames still decode at their original speed")
+    for name in ["empty", "interrupted"] {
+      let local = root.appendingPathComponent("SYNTHETIC-" + name + ".m4a")
+      let take = VoiceAudioSink(file: try AVAudioFile(forWriting: local, settings: [
+        AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1
+      ], commonFormat: .pcmFormatFloat32, interleaved: false))
+      if name == "interrupted" {
+        for _ in 0..<256 { take.append(input) }
+        take.interrupt()
+      }
+      check(!take.close(), "An empty or interrupted take stays local even if Finish arrives before the monitor")
+    }
     if #available(iOS 26.0, macOS 26.0, *) {
       check(FinishedVoiceRecording.dictationHint(keyboard: "en-US", interface: "zh-Hans") == "zh-Hans",
         "An English keyboard on a Chinese interface cannot force English dictation")
@@ -70,6 +122,25 @@ import Foundation
       let shortSilence = try recording(frames: 47999, signal: 0, name: "short-silence")
       let boundary = try recording(frames: 240000, signal: 0, name: "five-seconds")
       let shortSound = try recording(frames: 96000, signal: 0.05, name: "short-signal")
+      let quiet = try recording(frames: 192000, signal: 0.00006, name: "quiet-unavailable")
+      let under = try recording(frames: 239520, signal: 0.01, name: "under-five")
+      let over = try recording(frames: 240480, signal: 0.01, name: "over-five")
+      let keptBytes = try Data(contentsOf: quiet)
+      check(await FinishedVoiceRecording.inspect(quiet) { _ in nil } == .needsReview,
+        "K-02 a low-gain four-second recording survives unavailable speech detection")
+      let afterCheck = try Data(contentsOf: quiet)
+      check(afterCheck == keptBytes, "K-02 local inspection keeps the original bytes")
+      check(await FinishedVoiceRecording.inspect(under) { _ in nil } == .needsReview,
+        "K-04 4.99 seconds of audio remains available when the model is unavailable")
+      check(await FinishedVoiceRecording.inspect(over) { _ in fatalError("Long recordings bypass short checks") }
+        == .ready(duration: 5.01, text: nil), "K-04 5.01 seconds qualifies without on-device text")
+      let cancelled = await Task {
+        await FinishedVoiceRecording.inspect(shortSound) { _ in
+          withUnsafeCurrentTask { $0?.cancel() }
+          return ""
+        }
+      }.value
+      check(cancelled == .needsReview, "K-02 cancellation racing an empty callback cannot discard speech")
       check(await FinishedVoiceRecording.inspect(shortSilence) { _ in fatalError("Silence needs no recognition") } == .noWords,
         "A short empty recording is rejected before upload")
       check(await FinishedVoiceRecording.inspect(boundary) { _ in fatalError("Five seconds qualifies for the ordinary outbox") }
@@ -78,6 +149,15 @@ import Foundation
         == .ready(duration: 2, text: "静静的一句话"), "On-device words can admit short audio without live text")
       check(await FinishedVoiceRecording.inspect(shortSound) { _ in " \n… " } == .noWords,
         "A successful recognition with no words does not admit a short recording")
+      let disagreement = await FinishedVoiceRecording.inspect(shortSound) { _ in "…" }
+      check(disagreement.preservingCaptions(final: "明早买票", preview: "") == .needsReview,
+        "K-01 a final from the live stream protects a short take from another recognizer's empty result")
+      check(disagreement.preservingCaptions(final: nil, preview: "Buy tickets") == .needsReview,
+        "K-01 a partial chat caption protects the original without admitting it for upload")
+      check(disagreement.preservingCaptions(final: nil, preview: " \n ") == .noWords,
+        "K-03 a blank preview alone does not keep a confirmed empty recording")
+      check(FinishedVoiceRecording.ready(duration: 5, text: nil).preservingCaptions(final: "Words", preview: nil)
+        == .ready(duration: 5, text: nil), "K-04 a protected recording keeps its ordinary admission")
       var phrase = LiveCaptionWindow.Dictation()
       _ = phrase.update("明天上午", final: false)
       _ = phrase.update("明天上午去公园散步", final: false)

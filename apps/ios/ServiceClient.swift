@@ -75,7 +75,13 @@ struct ServiceConfig: Decodable, Sendable {
     var recordTags: Bool? = nil
     var notePlaces: Bool? = nil
     var noteAttachmentEdits: Bool? = nil
+    var voiceCaptionEdits: Bool? = nil
+    var recordLayerRestoration: Bool? = nil
     var voiceJobs: Bool? = nil
+    var voiceAttachmentTranscripts: Bool? = nil
+    func supportsVoiceJob(forAttachment: Bool) -> Bool {
+      voiceJobs == true && (!forAttachment || voiceAttachmentTranscripts == true)
+    }
     var voiceWaveforms: Bool? = nil
     var sharedLibrary: Bool? = nil
     var recordActivity: Bool? = nil
@@ -132,11 +138,16 @@ struct RecordMetadata: Codable, Equatable, Sendable {
   var schemaVersion: Int?
   var textSha256: String?
   var transcript: TranscriptProvenance?
+  var transcripts: [String: TranscriptProvenance]? = nil
   var textLayer: String?
+  var transcriptPlacement: String? = nil
   var transcriptionFailed: Bool? = nil
   var audioDurationSeconds: Double? = nil
   var noteEdit: NoteEditProvenance? = nil
+  var textRestoration: RestoredWords? = nil
+  var transcriptRestoration: RestoredWords? = nil
   enum CodingKeys: String, CodingKey {
+    case textRestoration, transcriptRestoration, transcriptPlacement, transcripts
     case source, sourceHash, schemaVersion, textSha256, transcript, textLayer, systemCapture, transcriptionFailed, audioDurationSeconds, captureContext, noteEdit
     case sourceID = "sourceId"
     case timezone
@@ -171,11 +182,20 @@ extension RecordMetadata {
       schemaVersion: try values.decodeIfPresent(Int.self, forKey: .schemaVersion),
       textSha256: try values.decodeIfPresent(String.self, forKey: .textSha256),
       transcript: try values.decodeIfPresent(TranscriptProvenance.self, forKey: .transcript),
+      transcripts: try? values.decodeIfPresent([String: TranscriptProvenance].self, forKey: .transcripts),
       textLayer: try values.decodeIfPresent(String.self, forKey: .textLayer),
+      transcriptPlacement: try? values.decodeIfPresent(String.self, forKey: .transcriptPlacement),
       transcriptionFailed: try values.decodeIfPresent(Bool.self, forKey: .transcriptionFailed),
       audioDurationSeconds: try values.decodeIfPresent(Double.self, forKey: .audioDurationSeconds),
-      noteEdit: try? values.decodeIfPresent(NoteEditProvenance.self, forKey: .noteEdit))
+      noteEdit: try? values.decodeIfPresent(NoteEditProvenance.self, forKey: .noteEdit),
+      textRestoration: try? values.decodeIfPresent(RestoredWords.self, forKey: .textRestoration),
+      transcriptRestoration: try? values.decodeIfPresent(RestoredWords.self, forKey: .transcriptRestoration))
   }
+}
+struct RestoredWords: Codable, Equatable, Sendable {
+  let fromVersion: Int
+  let toVersion: Int
+  var originalAssetId: String? = nil
 }
 struct NoteEditProvenance: Codable, Equatable, Sendable {
   let messageId: String
@@ -190,15 +210,105 @@ struct SystemCaptureProvenance: Codable, Equatable, Sendable {
   var suppliedText: String?
   enum CodingKeys: String, CodingKey { case channel, suppliedText; case sourceURLs = "sourceUrls" }
 }
+/// Optional timing is not part of the original text. Bad provider data must
+/// not prevent decoding a note or make a future sentence look trustworthy.
+struct TranscriptTiming: Codable, Equatable, Sendable {
+  private(set) var rows: [[Int]] = []
+  init(from decoder: Decoder) throws {
+    guard var values = try? decoder.unkeyedContainer() else { return }
+    var accepted: [[Int]] = []
+    while !values.isAtEnd {
+      guard accepted.count < 2_000, var row = try? values.nestedUnkeyedContainer(), row.count == 4,
+        let start = try? row.decode(Int.self), let end = try? row.decode(Int.self),
+        let from = try? row.decode(Int.self), let to = try? row.decode(Int.self),
+        start >= (accepted.last?[1] ?? 0), end > start,
+        from >= (accepted.last?[3] ?? 0), to > from, to <= 86_400_000 else { return }
+      accepted.append([start, end, from, to])
+    }
+    rows = accepted
+  }
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rows)
+  }
+}
+
+struct RecordingPassage: Equatable, Identifiable, Sendable {
+  let id: Int
+  let text: String
+  let start: Double
+  let end: Double
+}
+
+extension ServiceRecord {
+  func recordingPassages(for asset: ServiceAsset, owner: WorkspaceIdentity?) -> [RecordingPassage] {
+    guard let owner, version > 0, let meta, meta.transcriptRestoration == nil,
+      let aggregate = meta.transcript, aggregate.derived, aggregate.edited != true,
+      let words = aggregate.text, !words.isEmpty,
+      !bodyIsDerivedTranscript || words.utf8.elementsEqual(text.utf8),
+      asset.mimeType?.lowercased().hasPrefix("audio/") == true,
+      asset.userID.map({ UUID(uuidString: $0) == owner.userID }) ?? true,
+      assets?.filter({ $0.id == asset.id }) == [asset] else { return [] }
+    let ids = aggregate.sourceAssetIDs
+    guard ids.contains(asset.id), Set(recordingIDs).count == recordingIDs.count,
+      recordingIDs.filter({ ids.contains($0) }) == ids else { return [] }
+
+    let track: TranscriptProvenance
+    if recordingIDs.count == 1 {
+      guard aggregate.originalAssetID == asset.id, aggregate.originalAssetIDs == nil else { return [] }
+      track = aggregate
+    } else {
+      // The combined paragraph offsets are not offsets within an individual
+      // recording. Require matching sources, ordering and exact wording.
+      guard let parts = meta.transcripts, let selected = parts[asset.id], parts.count == ids.count,
+        ids.allSatisfy({ id in
+          guard let part = parts[id] else { return false }
+          return part.originalAssetID == id && part.originalAssetIDs == nil &&
+            part.edited != true && part.derived && part.text != nil
+        }),
+        ids.compactMap({ parts[$0]?.text }).joined(separator: "\n\n").utf8.elementsEqual(words.utf8)
+      else { return [] }
+      track = selected
+    }
+    guard let source = track.text, let rows = track.cues?.rows, !rows.isEmpty else { return [] }
+    // Service offsets are UTF-16, but a playable sentence must start and end
+    // on whole characters. Walk forward once, including gaps between cues.
+    guard let last = rows.last, last[1] <= source.utf16.count else { return [] }
+    var cursor = source.startIndex
+    var offset = 0
+    func advance(to requested: Int) -> String.Index? {
+      while offset < requested, cursor < source.endIndex {
+        let next = source.index(after: cursor)
+        offset += source[cursor..<next].utf16.count
+        cursor = next
+      }
+      return offset == requested ? cursor : nil
+    }
+    var passages: [RecordingPassage] = []
+    for row in rows {
+      guard let start = advance(to: row[0]), let end = advance(to: row[1]) else { return [] }
+      let sentence = String(source[start..<end])
+      guard !sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+      passages.append(RecordingPassage(id: row[0], text: sentence,
+        start: Double(row[2]) / 1_000, end: Double(row[3]) / 1_000))
+    }
+    return passages
+  }
+}
+
 struct TranscriptProvenance: Codable, Equatable, Sendable {
   var provider: String
   var derived: Bool
   var originalAssetID: String?
+  var originalAssetIDs: [String]? = nil
+  var sourceAssetIDs: [String] { originalAssetIDs ?? originalAssetID.map { [$0] } ?? [] }
   var text: String? = nil
   var edited: Bool? = nil
+  var cues: TranscriptTiming? = nil
   enum CodingKeys: String, CodingKey {
-    case provider, derived, text, edited
+    case provider, derived, text, edited, cues
     case originalAssetID = "originalAssetId"
+    case originalAssetIDs = "originalAssetIds"
   }
 }
 struct ServiceAsset: Codable, Equatable, Identifiable, Sendable {
@@ -246,8 +356,74 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
     guard !bodyIsDerivedTranscript, let text = meta?.transcript?.text, !text.isEmpty else { return nil }
     return text
   }
+  var editableTranscript: String? {
+    guard !bodyIsDerivedTranscript, let transcript = meta?.transcript, transcript.derived else { return nil }
+    return transcript.text
+  }
+  var transcriptSourceIDs: [String] { meta?.transcript?.sourceAssetIDs ?? [] }
+  var unresolvedVoiceFailure: VoiceProcessing? {
+    guard let job = voiceProcessing, job.status == "failed", job.recordID == id else { return nil }
+    if job.expectedVersion == version { return job }
+    // Adding a photo alone leaves the very same recording without words.
+    guard job.expectedVersion > 0, job.expectedVersion < version, meta?.transcript == nil,
+      text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !job.sourceAssetIDs.isEmpty,
+      Set(job.sourceAssetIDs).isSubset(of: Set(recordingIDs)) else { return nil }
+    return job
+  }
+  var voiceJobToRetire: String? {
+    guard let job = voiceProcessing, job.isActive, job.recordID == id, job.expectedVersion == version,
+      job.reviewOnly != true, UUID(uuidString: job.id) != nil else { return nil }
+    return job.id
+  }
+  var recordingIDs: [String] {
+    (assets ?? []).filter {
+      let mime = $0.mimeType?.lowercased() ?? ""
+      return mime.hasPrefix("audio/") || mime.hasPrefix("video/")
+    }.map(\.id)
+  }
+  func verifiedTranscriptSources(in detail: RecordResponse) -> [String]? {
+    guard detail.record.id == id, let words = editableTranscript else { return nil }
+    var exact = detail.record
+    if exact.version != version {
+      guard let snapshot = detail.versions?.first(where: { $0.version == version }) else { return nil }
+      exact.version = snapshot.version
+      exact.meta = snapshot.meta; exact.assets = snapshot.assets; exact.text = snapshot.text
+      exact.kind = snapshot.kind ?? kind
+    }
+    let confirmed = Set(exact.transcriptSourceIDs)
+    guard exact.editableTranscript?.utf8.elementsEqual(words.utf8) == true, !confirmed.isEmpty,
+      exact.recordingIDs == recordingIDs, exact.transcriptSourceIDs == recordingIDs.filter({ confirmed.contains($0) }),
+      transcriptSourceIDs.isEmpty || transcriptSourceIDs == exact.transcriptSourceIDs,
+      !recordingIDs.isEmpty, Set(recordingIDs).count == recordingIDs.count else { return nil }
+    return exact.transcriptSourceIDs
+  }
+  func canRebaseCorrection(from previous: ServiceRecord) -> Bool {
+    let ids = previous.transcriptSourceIDs
+    guard id == previous.id, editableTranscript != nil, previous.editableTranscript != nil,
+      !ids.isEmpty, ids == transcriptSourceIDs, Set(ids).count == ids.count else { return false }
+    let available = Set((assets ?? []).map(\.id))
+    return ids.allSatisfy { !$0.isEmpty && available.contains($0) }
+  }
   var bodyIsDerivedTranscript: Bool {
     meta?.bodyIsDerived(kind: kind, text: text) == true
+  }
+  var derivedCaptionSource: String? {
+    guard kind == "audio", bodyIsDerivedTranscript, recordingIDs.count == 1,
+      let asset = recordingIDs.first, transcriptSourceIDs == [asset],
+      assets?.contains(where: { $0.id == asset && $0.mimeType?.hasPrefix("audio/") == true }) == true else { return nil }
+    return asset
+  }
+  func captionSource(from earlier: ServiceRecord, existing: String? = nil) -> String? {
+    guard earlier.id == id, earlier.kind == "audio", earlier.recordingIDs.count == 1,
+      let source = derivedCaptionSource, let audio = assets?.first(where: { $0.id == source }),
+      let original = earlier.assets?.first(where: { $0.id == earlier.recordingIDs.first }),
+      !earlier.bodyIsDerivedTranscript || existing == original.id else { return nil }
+    if original.id == source { return source }
+    // Only the local preview changes identity when the server acknowledges
+    // it. Never substitute a second uploaded recording with equal bytes.
+    guard earlier.version == 0, original.sizeBytes != nil, original.sizeBytes == audio.sizeBytes,
+      original.representsSameUpload(as: audio) else { return nil }
+    return source
   }
   var reference: SourceReference { SourceReference(recordID: id, version: version, quote: text) }
   var noteEditSource: SourceReference? {
@@ -257,7 +433,8 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
   }
   var attachmentReference: SourceReference {
     SourceReference(recordID: id, version: version, quote: text, purpose: "attachment", kind: kind,
-      assets: assets, coordinate: bodyIsDerivedTranscript ? "derived_transcript" : "original_text")
+      assets: assets, coordinate: bodyIsDerivedTranscript ? "derived_transcript" : "original_text",
+      attachmentUpdatedAt: updatedAt)
   }
 }
 struct VoiceProcessing: Codable, Equatable, Identifiable, Sendable {
@@ -271,10 +448,11 @@ struct VoiceProcessing: Codable, Equatable, Identifiable, Sendable {
   var error: VoiceServiceError? = nil
   var resultText: String? = nil
   var assetIDs: [String]? = nil
+  var reviewOnly: Bool? = nil
   var sourceAssetIDs: [String] { assetIDs ?? [assetID] }
   var isActive: Bool { status == "queued" || status == "processing" }
   enum CodingKeys: String, CodingKey {
-    case id, expectedVersion, status, attempt, updatedAt, error, resultText
+    case id, expectedVersion, status, attempt, updatedAt, error, resultText, reviewOnly
     case recordID = "recordId", assetID = "assetId", assetIDs = "assetIds"
   }
 }
@@ -453,9 +631,15 @@ struct RecordVersion: Decodable, Identifiable, Sendable {
   var version: Int
   var text: String
   var createdAt: String?
+  var updatedAt: String? = nil
   var assets: [ServiceAsset]? = nil
   var meta: RecordMetadata? = nil
   var kind: String? = nil
+  var recordID: String? = nil
+  enum CodingKeys: String, CodingKey {
+    case version, text, createdAt, updatedAt, assets, meta, kind
+    case recordID = "id"
+  }
   var id: Int { version }
   func text(for source: SourceReference) -> String {
     guard version == source.version else { return source.quote }
@@ -464,6 +648,81 @@ struct RecordVersion: Decodable, Identifiable, Sendable {
     case "derived_transcript": return bodyIsTranscript ? text : (meta?.transcript?.text ?? source.quote)
     case "original_text": return bodyIsTranscript ? source.quote : text
     default: return text
+    }
+  }
+}
+
+/// Freezes the exact pair of revisions on display. Only revision identifiers
+/// cross the wire. The service supplies the words from its immutable snapshot.
+struct WordRestoration: Identifiable, Sendable {
+  enum Layer: String, Sendable { case text, transcript }
+  let id = UUID()
+  let basis: ServiceRecord
+  let updatedAt: String
+  let fromVersion: Int
+  let layer: Layer
+  let current: String
+  let previous: String
+  let audioID: String?
+
+  init?(_ layer: Layer, current note: ServiceRecord, source: RecordVersion) {
+    guard source.recordID == note.id, source.version > 0, source.version < note.version,
+      note.version < Int.max, let stamp = note.updatedAt, RecordTimestamp.date(stamp) != nil,
+      note.voiceProcessing?.isActive != true else { return nil }
+    let derived = source.meta?.bodyIsDerived(kind: source.kind ?? note.kind, text: source.text) == true
+    switch layer {
+    case .text:
+      guard !derived, !note.bodyIsDerivedTranscript,
+        !source.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || note.assets?.isEmpty == false else { return nil }
+      current = note.text
+      previous = source.text
+      audioID = nil
+    case .transcript:
+      guard let earlier = source.meta?.transcript, earlier.derived, earlier.originalAssetIDs == nil,
+        let latest = note.meta?.transcript, latest.derived, latest.originalAssetIDs == nil,
+        let asset = earlier.originalAssetID, UUID(uuidString: asset) != nil, latest.originalAssetID == asset,
+        Self.singleAudio(source.assets) == asset, Self.singleAudio(note.assets) == asset,
+        let before = derived ? source.text : earlier.text,
+        let now = note.bodyIsDerivedTranscript ? note.text : latest.text else { return nil }
+      current = now
+      previous = before
+      audioID = asset
+    }
+    guard !current.utf8.elementsEqual(previous.utf8) else { return nil }
+    basis = note
+    updatedAt = stamp
+    fromVersion = source.version
+    self.layer = layer
+  }
+
+  private static func singleAudio(_ assets: [ServiceAsset]?) -> String? {
+    let media = (assets ?? []).filter { asset in
+      let mime = asset.mimeType ?? ""
+      return mime.hasPrefix("audio/") || mime.hasPrefix("video/")
+    }
+    guard media.count == 1, media[0].mimeType?.hasPrefix("audio/") == true else { return nil }
+    return media[0].id
+  }
+
+  func matches(_ record: ServiceRecord) -> Bool {
+    record.id == basis.id && record.version == basis.version && record.updatedAt == updatedAt
+      && record.capturedAt == basis.capturedAt && record.voiceProcessing?.isActive != true
+  }
+
+  func confirms(_ record: ServiceRecord) -> Bool {
+    guard record.id == basis.id, record.version == basis.version + 1, record.capturedAt == basis.capturedAt,
+      record.kind == basis.kind, (record.assets ?? []).map(\.id) == (basis.assets ?? []).map(\.id),
+      record.bodyIsDerivedTranscript == basis.bodyIsDerivedTranscript else { return false }
+    let marker = RestoredWords(fromVersion: fromVersion, toVersion: record.version, originalAssetId: audioID)
+    switch layer {
+    case .text:
+      return record.meta?.textRestoration == marker && record.text.utf8.elementsEqual(previous.utf8)
+        && record.meta?.transcript == basis.meta?.transcript
+    case .transcript:
+      guard record.meta?.transcriptRestoration == marker, let audioID,
+        record.transcriptSourceIDs == [audioID], record.meta?.transcript?.derived == true,
+        record.meta?.transcript?.text?.utf8.elementsEqual(previous.utf8) == true else { return false }
+      return record.text.utf8.elementsEqual(basis.bodyIsDerivedTranscript ? previous.utf8 : basis.text.utf8)
     }
   }
 }
@@ -838,6 +1097,10 @@ struct SyncChange: Decodable, Sendable {
   var entity: String
   var id: String
   var operation: String
+  // A historical delete can be followed by a restore outside this page.
+  // This marker alone cannot restore a note or grant access to a record.
+  var restoredAt: String?
+  private struct Deletion: Decodable { let id: String?; let restoredAt: String? }
   var record: ServiceRecord?
   var message: ServiceMessage?
   var run: ServiceRun?
@@ -848,6 +1111,10 @@ struct SyncChange: Decodable, Sendable {
     entity = try values.decode(String.self, forKey: .entity)
     id = try values.decode(String.self, forKey: .id)
     operation = try values.decode(String.self, forKey: .operation)
+    if entity == "record", operation == "delete",
+      let deletion = try? values.decode(Deletion.self, forKey: .data), deletion.id == id {
+      restoredAt = deletion.restoredAt
+    }
     if entity == "record", operation != "delete" {
       record = try values.decode(ServiceRecord.self, forKey: .data)
     }
@@ -870,11 +1137,60 @@ private struct FailureResponse: Decodable {
 // Preserve status for delivery decisions; product copy remains the service's
 // bounded message. Authentication is handled before this error is constructed.
 struct ServiceRequestError: LocalizedError {
+  // Definitive rejections of a selected source on POST /messages. A generic
+  // route failure and an interrupted response are not source decisions.
+  var rejectedQuote: Bool {
+    switch (status, code) {
+    case (400, "invalid_source_quote"), (404, "source_unavailable"), (404, "source_version_missing"),
+      (409, "source_version_missing"), (409, "source_version_conflict"), (409, "source_excluded"): return true
+    case (404, "not_found"): return message == "Record not found."
+    default: return false
+    }
+  }
+  // Applies only to a direct GET of an individual, unversioned record.
+  // A proxy error page, a missing historical version and a rejected write
+  // are not evidence that access to the original has been withdrawn.
+  var recordReadUnavailable: Bool {
+    guard let code, !code.isEmpty else { return false }
+    switch status {
+    case 403: return !voiceDenied
+    case 404: return ["not_found", "record_not_found"].contains(code)
+    case 410: return ["gone", "not_found", "record_gone", "record_not_found"].contains(code)
+    default: return false
+    }
+  }
+  var voiceDenied: Bool { status == 403 && code == "voice_consent_required" }
+  var rejectedOriginal: Bool {
+    (status == 409 && code == "asset_mismatch") ||
+      (status == 404 && (code == "asset_not_found" || (code == "not_found" && message == "Asset not found.")))
+  }
   let status: Int
   let message: String
   let code: String?
-  init(status: Int, message: String, code: String? = nil) {
+  let retryAfter: Date?
+  init(status: Int, message: String, code: String? = nil, retryAfter: Date? = nil) {
     self.status = status; self.message = message; self.code = code
+    self.retryAfter = retryAfter
+  }
+  /// Retry-After can be a delay or an HTTP date. Prefer the server's clock
+  /// for the latter, especially after a device has been offline for days.
+  static func retryDate(_ header: String?, serverDate: String? = nil, now: Date = .now) -> Date? {
+    guard let raw = header?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !raw.isEmpty, raw.utf8.count <= 64 else { return nil }
+    let delay: TimeInterval
+    if raw.utf8.allSatisfy({ (48...57).contains($0) }), let seconds = UInt(raw) {
+      delay = TimeInterval(seconds)
+    } else {
+      let format = DateFormatter()
+      format.locale = Locale(identifier: "en_US_POSIX")
+      format.timeZone = TimeZone(secondsFromGMT: 0)
+      format.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss 'GMT'"
+      guard let deadline = format.date(from: raw) else { return nil }
+      delay = deadline.timeIntervalSince(serverDate.flatMap { format.date(from: $0) } ?? now)
+    }
+    // Do not let an overflowing or corrupt response strand local originals.
+    guard delay > 0, delay <= 7 * 24 * 3600 else { return nil }
+    return now.addingTimeInterval(delay)
   }
   var errorDescription: String? { message }
 }
@@ -929,7 +1245,8 @@ struct ServiceClient: Sendable {
   func request<T: Decodable & Sendable>(
     _ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil,
     contentType: String = "application/json", idempotency: String? = nil, filename: String? = nil,
-    sha256: String? = nil, timeout: TimeInterval = 60, chatTools: Bool = true
+    sha256: String? = nil, timeout: TimeInterval = 60, chatTools: Bool = true,
+    requireUnrestored: Bool = false, voiceJobIDs: [String] = [], saveOnly: Bool = false
   ) async throws -> T {
     let url = baseURL.appendingPathComponent("api/v1").appendingPathComponent(path)
     guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
@@ -951,6 +1268,14 @@ struct ServiceClient: Sendable {
     req.setValue(deviceClient, forHTTPHeaderField: "X-Tormie-Client")
     #endif
     if chatTools { req.setValue("1", forHTTPHeaderField: "X-Tormie-Chat-Tools") }
+    if requireUnrestored { req.setValue("1", forHTTPHeaderField: "X-Tormie-Require-Unrestored") }
+    if saveOnly { req.setValue("1", forHTTPHeaderField: "X-Tormie-Save-Only") }
+    if !voiceJobIDs.isEmpty {
+      guard voiceJobIDs.allSatisfy({ id in !id.isEmpty && id.utf8.count <= 128 &&
+        id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+      }) else { throw WorkspaceError.invalidResponse }
+      req.setValue(voiceJobIDs.joined(separator: ","), forHTTPHeaderField: "X-Tormie-Voice-Jobs")
+    }
     if chatTools && path == "messages" && method == "POST" {
       req.setValue("1", forHTTPHeaderField: "X-Tormie-Answer-View")
       req.setValue("1", forHTTPHeaderField: "X-Tormie-Schedule-Cards")
@@ -968,11 +1293,19 @@ struct ServiceClient: Sendable {
     let (data, response) = try await transport.data(for: req)
     guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
     try await checkAuthentication(status: http.statusCode, data: data)
+    // A hotel sign-in page can be a successful HTTP response. It is never
+    // an API receipt. Keep the session and never follow the portal redirect.
+    if (200..<300).contains(http.statusCode) && ["text/html", "application/xhtml+xml"].contains(http.mimeType ?? "") ||
+      (300..<400).contains(http.statusCode) || [407, 511].contains(http.statusCode) {
+      throw URLError(.cannotConnectToHost)
+    }
     guard (200...299).contains(http.statusCode) else {
       let failure = try? decoder.decode(FailureResponse.self, from: data)
       let message = failure?.error.message ?? "The service could not complete this request. Try again."
+      let retry = [429, 503].contains(http.statusCode) ? ServiceRequestError.retryDate(
+        http.value(forHTTPHeaderField: "Retry-After"), serverDate: http.value(forHTTPHeaderField: "Date")) : nil
       throw ServiceRequestError(status: http.statusCode, message: String(message.prefix(400)),
-        code: failure?.error.code)
+        code: failure?.error.code, retryAfter: retry ?? (http.statusCode == 429 ? Date().addingTimeInterval(30) : nil))
     }
     do { return try decoder.decode(T.self, from: data) } catch {
       throw WorkspaceError.invalidResponse
@@ -1059,12 +1392,25 @@ struct ServiceClient: Sendable {
     return try await request("records/trash", query: query)
   }
   func deleteRecord(_ record: ServiceRecord, requestID: UUID) async throws -> RecordDeletionReceipt {
-    try await request("records/" + record.id, method: "DELETE",
-      body: json(["expected_version": record.version]), idempotency: requestID.uuidString.lowercased())
+    var input: [String: Any] = ["expected_version": record.version]
+    if let updatedAt = record.updatedAt { input["expected_updated_at"] = updatedAt }
+    if let job = record.voiceJobToRetire { input["cancel_voice_job_id"] = job }
+    return try await request("records/" + record.id, method: "DELETE",
+      body: json(input), idempotency: requestID.uuidString.lowercased())
   }
   func restoreRecord(_ receipt: RecordDeletionReceipt, requestID: UUID) async throws -> RecordRestoreResponse {
     try await request("records/" + receipt.recordID + "/restore", method: "POST",
       body: json(["expected_deleted_at": receipt.deletedAt]), idempotency: requestID.uuidString.lowercased())
+  }
+  func restoreWords(_ plan: WordRestoration) async throws -> RecordResponse {
+    let name = plan.layer.rawValue
+    var fields: [String: Any] = [
+      "restore_" + name + "_from_version": plan.fromVersion,
+      "expected_version": plan.basis.version, "expected_updated_at": plan.updatedAt
+    ]
+    if let asset = plan.audioID { fields["original_asset_id"] = asset }
+    return try await request("records/" + plan.basis.id + "/" + name + "-restoration", method: "POST",
+      body: json(fields), idempotency: plan.id.uuidString.lowercased())
   }
   func record(_ id: String, version: Int? = nil) async throws -> RecordResponse {
     try await request("records/" + id + (version.map { "/versions/\($0)" } ?? ""))
@@ -1153,20 +1499,31 @@ struct ServiceClient: Sendable {
     let page: RecordReplySummaryPage = try await request("record-replies", query: [URLQueryItem(name: "record_ids", value: ids.joined(separator: ","))])
     return page.replySummaries
   }
-  func captureBody(_ capture: QueuedCapture) throws -> Data {
+  func captureBody(_ capture: QueuedCapture) throws -> Data { try Self.encodedCapture(capture) }
+  static func encodedCapture(_ capture: QueuedCapture) throws -> Data {
     var metadata: [String: Any] = [
       "source": "ios", "timezone": capture.timezone ?? TimeZone.current.identifier,
-      "text_layer": capture.transcriptProvider == nil ? "original_text" : "derived_transcript",
+      "text_layer": capture.transcriptProvider == nil || capture.separateVoiceTranscript == true
+        ? "original_text" : "derived_transcript",
     ]
+    if capture.savesWithoutProcessing { metadata["capture_mode"] = "save_only" }
+    if capture.recordedWhileWriting == true { metadata["transcript_placement"] = "attachment" }
     if let context = capture.captureContext {
       let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
       metadata["capture_context"] = try JSONSerialization.jsonObject(with: encoder.encode(context))
     }
     if let provider = capture.transcriptProvider {
-      metadata["transcript"] = [
+      var provenance: [String: Any] = [
         "provider": provider, "derived": true, "original_asset_id": capture.asset?.id ?? "",
         "edited": provider.hasSuffix("-edited"),
       ]
+      if capture.separateVoiceTranscript == true {
+        guard let speech = capture.localMedia?.transcript, speech.provider == provider else {
+          throw WorkspaceError.invalidResponse
+        }
+        provenance["text"] = speech.text
+      }
+      metadata["transcript"] = provenance
     }
     if capture.localMedia?.transcriptionFailed == true { metadata["transcription_failed"] = true }
     if let duration = capture.localMedia?.durationSeconds, duration.isFinite, duration > 0 {
@@ -1185,8 +1542,9 @@ struct ServiceClient: Sendable {
     let voiceNote = capture.kind == "audio" && capture.askFeedback != nil &&
       capture.reviewVoiceNote == true &&
       (capture.transcriptProvider != nil || capture.localMedia?.transcribeOnSend == true)
-    if capture.kind == "text" || capture.kind == nil || voiceNote {
-      value["task_capture"] = capture.askFeedback == true ? "digest" : "new"
+    if !capture.savesWithoutProcessing, capture.revisionMedia.isEmpty,
+      capture.kind == "text" || capture.kind == nil || voiceNote {
+      value["task_capture"] = capture.requestsCaptureFeedback ? "digest" : "new"
     }
     let extraOriginals = capture.additionalMedia ?? []
     let extraAssets = extraOriginals.compactMap(\.asset)
@@ -1198,13 +1556,16 @@ struct ServiceClient: Sendable {
       encoder.keyEncodingStrategy = .convertToSnakeCase
       value["assets"] = try JSONSerialization.jsonObject(with: encoder.encode([asset] + extraAssets))
     }
-    return try json(value)
+    return try JSONSerialization.data(withJSONObject: value)
   }
   func create(_ capture: QueuedCapture, frozenBody: Data? = nil) async throws -> RecordResponse {
     let body = try frozenBody ?? captureBody(capture)
     guard capture.route != .resolve else { throw WorkspaceError.invalidResponse }
     let path = capture.route == .library ? "library/captures" : "records"
-    return try await request(path, method: "POST", body: body, idempotency: capture.id.uuidString)
+    // Older pending requests are byte-for-byte replays. Carry any known
+    // restriction separately so a lost acknowledgement never forks the note.
+    return try await request(path, method: "POST", body: body, idempotency: capture.id.uuidString,
+      saveOnly: capture.savesWithoutProcessing)
   }
 
   func librarySearch(query: String = "", entityType: String? = nil, cursor: String? = nil) async throws -> LibrarySearchPage {
@@ -1296,18 +1657,44 @@ struct ServiceClient: Sendable {
   }
   func replayCaptureRevision(_ revision: QueuedCaptureRevision, of record: ServiceRecord,
     removingImages: Set<String>) async throws -> RecordResponse {
-    var input: [String: Any] = [
-      "text": revision.text, "expected_version": revision.comparedVersion ?? record.version,
-    ]
-    let images = revision.comparedRemovedImageIDs
-      ?? (record.assets ?? []).filter { $0.isImage && removingImages.contains($0.id) }.map(\.id)
+    let source = revision.comparisonSource ?? record
+    guard source.id == record.id, revision.comparisonSource == nil || source.version == revision.comparedVersion else {
+      throw WorkspaceError.invalidResponse
+    }
+    let stamp = revision.observesSourceUpdate == true && source.version == (revision.comparedVersion ?? record.version)
+      ? source.updatedAt : nil
+    if let words = revision.transcriptText {
+      guard record.editableTranscript != nil, record.transcriptSourceIDs == revision.transcriptSourceIDs,
+        removingImages.isEmpty, revision.comparedRemovedImageIDs == nil,
+        revision.appendedMedia == nil else { throw WorkspaceError.invalidResponse }
+      var basis = record
+      basis.version = revision.comparedVersion ?? record.version
+      return try await editTranscript(basis, text: words, idempotency: revision.id, observedUpdate: stamp)
+    }
+    var input: [String: Any] = ["expected_version": revision.comparedVersion ?? record.version]
+    if let asset = revision.captionAssetID {
+      guard source.derivedCaptionSource == asset else { throw WorkspaceError.invalidResponse }
+      input["audio_caption"] = ["text":revision.text, "asset_id":asset]
+    } else { input["text"] = revision.text }
+    if let stamp { input["expected_updated_at"] = stamp }
+    let images = revision.removedImages(from: record, uploadedIDs: removingImages)
     if !images.isEmpty { input["remove_image_asset_ids"] = images }
+    if let media = revision.appendedMedia, !media.isEmpty {
+      let receipts = media.compactMap { $0.asset?.id }
+      guard receipts.count == media.count, Set(receipts).count == receipts.count else { throw WorkspaceError.invalidResponse }
+      input["append_asset_ids"] = receipts
+    }
     let body = try JSONSerialization.data(withJSONObject: input, options: .sortedKeys)
-    return try await request("records/" + record.id, method: "PATCH", body: body, idempotency: revision.id.uuidString)
+    return try await request("records/" + record.id, method: "PATCH", body: body, idempotency: revision.id.uuidString,
+      requireUnrestored: stamp == nil)
   }
-  func editTranscript(_ record: ServiceRecord, text: String) async throws -> RecordResponse {
-    try await request("records/" + record.id, method: "PATCH",
-      body: json(["transcript_text": text, "expected_version": record.version]), idempotency: UUID().uuidString)
+  func editTranscript(_ record: ServiceRecord, text: String, idempotency: UUID = UUID(),
+    observedUpdate: String? = nil) async throws -> RecordResponse {
+    var input: [String: Any] = ["transcript_text": text, "expected_version": record.version]
+    if let observedUpdate { input["expected_updated_at"] = observedUpdate }
+    let body = try JSONSerialization.data(withJSONObject: input, options: .sortedKeys)
+    return try await request("records/" + record.id, method: "PATCH", body: body, idempotency: idempotency.uuidString,
+      requireUnrestored: observedUpdate == nil)
   }
   func agentsForConversation() async throws -> [AgentIdentity] {
     do {
@@ -1426,9 +1813,13 @@ struct ServiceClient: Sendable {
     return result.message
   }
   func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false, referenceDay: ChatReferenceDay? = nil, noteCreateReview: Bool = false, noteEditTarget: NoteEditTarget? = nil, contextRevision: Int? = nil) throws -> Data {
+    guard sources.allSatisfy({ $0.version > 0 && $0.localOperation == nil }) else {
+      throw WorkspaceError.invalidResponse
+    }
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
+      if $0.purpose == "attachment", let stamp = $0.attachmentUpdatedAt { value["expected_updated_at"] = stamp }
       if let coordinate = $0.coordinate { value["coordinate"] = coordinate }
       if let hash = $0.sourceHash { value["source_hash"] = hash }
       return value
@@ -1457,10 +1848,10 @@ struct ServiceClient: Sendable {
     }
     return try json(value)
   }
-  func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, frozenBody: Data? = nil, agentID: String? = nil, conversationID: String? = nil) async throws -> SendResponse {
+  func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, frozenBody: Data? = nil, agentID: String? = nil, conversationID: String? = nil, voiceJobIDs: [String] = []) async throws -> SendResponse {
     // A retry never derives a request from the current selection or draft.
     let body = try frozenBody ?? messageBody(text: text, sources: sources, requestAI: requestAI, id: id, agentID: agentID, conversationID: conversationID)
-    return try await request("messages", method: "POST", body: body, idempotency: id.uuidString)
+    return try await request("messages", method: "POST", body: body, idempotency: id.uuidString, voiceJobIDs: voiceJobIDs)
   }
   func sendMessageOnly(text: String, id: UUID, conversationID: String, acceptWhileReplying: Bool) async throws -> SendResponse {
     var payload: [String: Any] = ["id": id.uuidString.lowercased(), "text": text,
@@ -1480,10 +1871,13 @@ struct ServiceClient: Sendable {
     return response.run
   }
   func feedback(_ record: ServiceRecord, idempotency: UUID? = nil, includeTranscript: Bool = false, captureEvent: Bool = false) async throws -> ServiceRun {
-    try await feedback(recordID: record.id, version: record.version, idempotency: idempotency ?? UUID(), includeTranscript: includeTranscript, captureEvent: captureEvent)
+    try await feedback(recordID: record.id, version: record.version, idempotency: idempotency ?? UUID(),
+      includeTranscript: includeTranscript, captureEvent: captureEvent, expectedUpdatedAt: record.updatedAt)
   }
-  func feedback(recordID: String, version: Int, idempotency: UUID, includeTranscript: Bool = false, captureEvent: Bool = false, retryRunID: String? = nil) async throws -> ServiceRun {
+  func feedback(recordID: String, version: Int, idempotency: UUID, includeTranscript: Bool = false, captureEvent: Bool = false,
+    retryRunID: String? = nil, expectedUpdatedAt: String? = nil) async throws -> ServiceRun {
     var payload: [String: Any] = ["expected_version": version]
+    if let expectedUpdatedAt { payload["expected_updated_at"] = expectedUpdatedAt }
     if let retryRunID { payload["retry_run_id"] = retryRunID }
     else {
       if includeTranscript { payload["include_transcript"] = true }
@@ -1491,7 +1885,7 @@ struct ServiceClient: Sendable {
     }
     let response: RunResponse = try await request(
       "records/" + recordID + "/feedback", method: "POST", body: json(payload),
-      idempotency: idempotency.uuidString)
+      idempotency: idempotency.uuidString, requireUnrestored: expectedUpdatedAt == nil)
     return response.run
   }
   func transcribe(data: Data, filename: String) async throws -> VoiceResponse {
@@ -1528,13 +1922,16 @@ struct ServiceClient: Sendable {
     try await request("records/" + record.id + "/transcript", method: "POST",
       body: json(["expected_version": record.version]), idempotency: id.uuidString)
   }
-  func requestTranscription(recordID: String, expectedVersion: Int, assetID: String?, id: UUID) async throws -> VoiceJobResponse {
+  func requestTranscription(recordID: String, expectedVersion: Int, assetID: String?, id: UUID,
+    expectedUpdatedAt: String? = nil, attachmentOnly: Bool = false) async throws -> VoiceJobResponse {
     guard UUID(uuidString: recordID) != nil, expectedVersion > 0,
       assetID == nil || UUID(uuidString: assetID!) != nil else { throw WorkspaceError.invalidResponse }
     var payload: [String: Any] = ["expected_version": expectedVersion]
     if let assetID { payload["asset_id"] = assetID }
-    return try await request("records/" + recordID + "/transcription", method: "POST",
-      body: json(payload), idempotency: id.uuidString)
+    if let expectedUpdatedAt { payload["expected_updated_at"] = expectedUpdatedAt }
+    let operation = attachmentOnly ? "/attachment-transcription" : "/transcription"
+    return try await request("records/" + recordID + operation, method: "POST",
+      body: json(payload), idempotency: id.uuidString, requireUnrestored: expectedUpdatedAt == nil)
   }
   func transcription(_ recordID: String) async throws -> VoiceJobResponse {
     guard UUID(uuidString: recordID) != nil else { throw WorkspaceError.invalidResponse }
@@ -2079,8 +2476,21 @@ extension ServiceClient {
     let response: ProcessingPrivacy = try await request("privacy", timeout:15)
     guard let expectedUserID else { throw WorkspaceError.invalidResponse }; try response.validate(owner:expectedUserID); return response
   }
-  func updateProcessingPrivacy(ai: Bool, voice: Bool, disclosureVersion: String, model: String? = nil, previous: String? = nil) async throws -> ProcessingPrivacy {
+  func updateProcessingPrivacy(ai: Bool, voice: Bool, disclosureVersion: String, model: String? = nil,
+    previous: String? = nil, observed: ProcessingPrivacy? = nil) async throws -> ProcessingPrivacy {
     var body: [String: Any] = ["ai_processing":ai,"voice_transcription":voice,"disclosure_version":disclosureVersion]
+    if let observed {
+      guard observed.userId == expectedUserID, observed.disclosure.version == disclosureVersion else {
+        throw WorkspaceError.invalidResponse
+      }
+      let changes = [observed.aiProcessing != ai, observed.voiceTranscription != voice, model != nil]
+      guard changes.filter({ $0 }).count == 1, model == nil || previous == observed.chatModel && previous != nil else {
+        throw WorkspaceError.invalidResponse
+      }
+      body["previous_ai_processing"] = observed.aiProcessing
+      body["previous_voice_transcription"] = observed.voiceTranscription
+      body[changes[0] ? "ai_only" : changes[1] ? "voice_only" : "model_only"] = true
+    }
     if let model, let previous { body["chat_model"] = model; body["previous_chat_model"] = previous }
     let response: ProcessingPrivacy = try await request("privacy", method:"PUT", body:json(body), timeout:15)
     guard let expectedUserID else { throw WorkspaceError.invalidResponse }; try response.validate(owner:expectedUserID); return response

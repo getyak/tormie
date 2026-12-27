@@ -9,15 +9,45 @@ import Observation
   var starting = false
   private(set) var requestingMicrophonePermission = false
   var drafts: [AudioDraft] = []
-  var selectedID: UUID?
+  var selectedID: UUID? {
+    didSet {
+      if selectedID != oldValue {
+        duration = 0
+        measuredID = nil
+      }
+    }
+  }
   var error: String?
   var startedAt: Date?
   var liveTranscript = ""
+  private var lastCaptionedID: UUID?
   let devicePreview = DeviceCaptionPreview()
   var dictationLanguage: String?
   private(set) var devicePreviewEnabled = DeviceCaptionPreview.enabled
   var visiblePreview: String { LiveCaptionWindow.continued(prefix: liveTranscript, stream: devicePreview.text) }
   var duration = 0.0
+  @ObservationIgnored private var measuredID: UUID?
+  // Elapsed wall time is only an estimate. Startup, an interruption and
+  // reopening a saved draft can all put it out of step with the player.
+  @discardableResult func readDuration(of draft: AudioDraft) async -> Bool {
+    guard !recording, identity == draft.identity, selectedID == draft.id, let url = savedURL else { return false }
+    if let expected = draft.handoffBytes {
+      guard let fresh = try? storage.load(identity: draft.identity, id: draft.id), fresh.handoffBytes == expected else {
+        reload()
+        error = language.text(.iosRecInterrupted)
+        return false
+      }
+    }
+    if measuredID == draft.id { return true }
+    let seconds = await Task.detached(priority: .userInitiated) { () -> Double? in
+      guard let file = try? AVAudioFile(forReading: url), file.processingFormat.sampleRate > 0 else { return nil }
+      let length = Double(file.length) / file.processingFormat.sampleRate
+      return length.isFinite && length > 0 ? length : nil
+    }.value
+    guard !recording, identity == draft.identity, selectedID == draft.id, savedURL == url else { return false }
+    if let seconds { duration = seconds; measuredID = draft.id }
+    return true
+  }
   var speechNotice: String?
   var language: InterfaceLanguage = .english
   var liveCaptions = UserDefaults.standard.object(forKey: "tormie.voice.live-captions.doubao") as? Bool ?? true
@@ -26,32 +56,31 @@ import Observation
   @ObservationIgnored private let captionClientID = UUID()
   @ObservationIgnored private var captionSequence = 0
   @ObservationIgnored private var identity: WorkspaceIdentity?
+  private(set) var source: AudioDraftSource = .notes
   @ObservationIgnored private let storage = AudioDraftStore()
   @ObservationIgnored private var engine: AVAudioEngine?
   @ObservationIgnored private var sink: VoiceAudioSink?
   @ObservationIgnored private var captionTask: Task<Void, Never>?
   @ObservationIgnored private var captionSession: LiveCaptionSession?
   @ObservationIgnored private var captionAttempt: UUID?
-  @ObservationIgnored private var interruption: NSObjectProtocol?
+  @ObservationIgnored private var inputEvents: VoiceInputEvents?
+  @ObservationIgnored private var inputProgress = VoiceInputProgress(at: 0)
+  @ObservationIgnored private var recordingMonitor: Task<Void, Never>?
   @ObservationIgnored private var startAttempt = VoiceStartAttempt()
   @ObservationIgnored private var microphoneLease: UUID?
-  init() {
-    interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-      guard (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
-      Task { @MainActor in self?.stop() }
-    }
-  }
-  deinit { if let interruption { NotificationCenter.default.removeObserver(interruption) } }
+  deinit { recordingMonitor?.cancel() }
   var selected: AudioDraft? { drafts.first { $0.id == selectedID } }
   var savedURL: URL? {
     guard let identity, let selected else { return nil }
     return try? storage.audioURL(identity: identity, draft: selected)
   }
-  func bind(identity next: WorkspaceIdentity?, client: ServiceClient? = nil, liveCaptionsAvailable available: Bool = false) {
+  func bind(identity next: WorkspaceIdentity?, client: ServiceClient? = nil, liveCaptionsAvailable available: Bool = false,
+    source nextSource: AudioDraftSource = .notes) {
     let wasAvailable = liveCaptionsAvailable
-    if identity != next {
+    if identity != next || source != nextSource {
       stop()
       identity = next
+      source = nextSource
       selectedID = nil
       drafts = []
       error = nil
@@ -72,17 +101,27 @@ import Observation
       return
     }
     do {
-      drafts = try storage.recoverable(identity: identity)
-      if !drafts.contains(where: { $0.id == selectedID }) { selectedID = drafts.first?.id }
+      let scan = try storage.inspect(identity: identity)
+      drafts = scan.drafts
+      if scan.unreadable > 0 {
+        error = language.text(.iosRecordingRecoveryPartial)
+      } else if error == language.text(.iosRecordingRecoveryPartial) || error == language.text(.iosRecListFailed) {
+        error = nil
+      }
+      if !drafts.contains(where: { $0.id == selectedID }) { restoreSelection() }
     } catch {
       self.error = language.text(.iosRecListFailed)
     }
+  }
+  func restoreSelection() {
+    guard !recording, !starting else { return }
+    selectedID = source.preferred(in: drafts)
+    liveTranscript = selected?.transcript ?? ""
   }
   func select(_ id: UUID) {
     guard !recording, drafts.contains(where: { $0.id == id }) else { return }
     selectedID = id
     liveTranscript = selected?.transcript ?? ""
-    duration = 0
     error = nil
   }
   func start(authorized: () -> Bool = { true }) async {
@@ -90,6 +129,7 @@ import Observation
     error = nil
     liveTranscript = ""; speechNotice = nil
     duration = 0
+    measuredID = nil
     guard let owner = identity else {
       error = language.text(.iosRecSignInRequired)
       return
@@ -116,7 +156,7 @@ import Observation
       return
     }
     do {
-      let draft = try storage.begin(identity: owner)
+      let draft = try storage.begin(identity: owner, source: source)
       let url = try storage.audioURL(identity: owner, draft: draft)
       NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil)
       try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)
@@ -127,6 +167,7 @@ import Observation
       startedAt = Date()
       recording = true
       drafts.insert(draft, at: 0)
+      observeAudio(lease: attempt)
       FinishedVoiceRecording.prepareOnDeviceModel(language: dictationLanguage)
       liveCaptions = UserDefaults.standard.object(forKey: "tormie.voice.live-captions.doubao") as? Bool ?? true
       // The compact Notes and Chat recorders should not guess the opening
@@ -142,7 +183,32 @@ import Observation
       reload()
     }
   }
-  func stop() {
+  private func observeAudio(lease: UUID) {
+    guard let sink else { return }
+    inputProgress = VoiceInputProgress(at: ProcessInfo.processInfo.systemUptime)
+    inputEvents = VoiceInputEvents(writer: sink) { [weak self] reason in
+      self?.interrupt(lease: lease, reason: reason)
+    }
+    recordingMonitor = Task { [weak self] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        guard let self, microphoneLease == lease, recording else { return }
+        guard !sink.failed, engine?.isRunning == true,
+          inputProgress.receiving(sink.writtenFrames, at: ProcessInfo.processInfo.systemUptime) else {
+          interrupt(lease: lease, reason: .iosRecInputStopped)
+          return
+        }
+      }
+    }
+  }
+  private func interrupt(lease: UUID, reason: InterfaceMessage) {
+    guard microphoneLease == lease, recording else { return }
+    let captured = (sink?.writtenFrames ?? 0) > 0
+    stop(interruption: captured ? reason : .iosRecStartFailed)
+  }
+  func stop(interruption: InterfaceMessage? = nil) {
+    recordingMonitor?.cancel(); recordingMonitor = nil
+    inputEvents = nil
     requestingMicrophonePermission = false
     if let lease = microphoneLease { CaptureMicrophoneGate.release(lease); microphoneLease = nil }
     startAttempt.invalidate()
@@ -151,19 +217,23 @@ import Observation
     devicePreview.stop()
     stopLiveCaptions()
     guard let engine else { return }
+    let running = engine.isRunning
     engine.stop(); engine.inputNode.removeTap(onBus: 0)
     self.engine = nil
-    let writeFailed = sink?.failed == true
-    sink?.close(); sink = nil
+    let closed = sink?.close() == true
+    let frames = sink?.writtenFrames ?? 0
+    sink = nil
+    let interrupted = interruption != nil || !closed || !running ||
+      !inputProgress.receiving(frames, at: ProcessInfo.processInfo.systemUptime)
     duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0
     recording = false
     startedAt = nil
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     guard let owner = identity, let id = selectedID else { return }
     do {
-      try storage.finish(identity: owner, id: id)
+      try storage.finish(identity: owner, id: id, interrupted: interrupted)
       if !liveTranscript.isEmpty { try storage.keepTranscript(identity: owner, id: id, text: liveTranscript) }
-      if writeFailed { error = language.text(.iosRecInterrupted) }
+      if interrupted { error = language.text(interruption ?? (frames == 0 ? .iosRecStartFailed : .iosRecInterrupted)) }
       reload()
     } catch {
       self.error = language.text(.iosRecStoppedStateFailed)
@@ -179,8 +249,11 @@ import Observation
       captionAttempt = nil; captionSession = nil; captionTask = nil
     }
     stop()
-    guard let words = await session?.finishTranscript(), liveCaptionsAvailable,
+    guard selectedID == id, selected?.finishedCleanly == true else { session?.cancel(); return nil }
+    guard let words = await session?.finishTranscript(),
       !Task.isCancelled, identity == owner, selectedID == id, !recording else { return nil }
+    if !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lastCaptionedID = id }
+    guard liveCaptionsAvailable else { return nil }
     do {
       try storage.keepStreamFinal(identity: owner, id: id, text: words)
       reload()
@@ -212,13 +285,17 @@ import Observation
     guard let index = drafts.firstIndex(where: { $0.id == draft.id }) else { throw AudioDraftError.missingAudio }
     drafts[index] = try storage.keepReviewedTranscript(identity: draft.identity, id: draft.id, text: text)
   }
-  func skipEmptyRecording(_ draft: AudioDraft) {
-    guard identity == draft.identity else { return }
+  func skipEmptyRecording(_ draft: AudioDraft) -> Bool {
+    guard identity == draft.identity, !recording, selectedID == draft.id, lastCaptionedID != draft.id else { return false }
     do {
+      let current = try storage.load(identity: draft.identity, id: draft.id)
+      guard current.canSkipEmptyRecording else { return false }
       try storage.cancel(identity: draft.identity, id: draft.id)
       reload()
+      return true
     } catch {
       self.error = language.text(.iosRecEmptyClearFailed)
+      return false
     }
   }
   func setDevicePreview(_ enabled: Bool) {

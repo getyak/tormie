@@ -1,4 +1,5 @@
 """Loopback-only synthetic Trash contract and lost-ack fixture; no credentials/providers."""
+import hashlib
 import json
 import pathlib
 import subprocess
@@ -20,6 +21,18 @@ for value in records.values(): value['tags'] = ['synthetic/trash']
 deleted = {'synthetic-expired': '2026-11-01T00:00:00.000Z'}
 receipts, restored, delete_keys, restore_keys, stale_delete_keys = {}, {}, [], [], []
 sync_requests = {}
+histories = {}
+word_receipts = {}
+voice_id = '6acb2936-01af-4d7c-af99-a38c724cf9fe'
+
+def word_history(record_id):
+    def snapshot(version, caption, speech):
+        transcript = dict(derived=True, original_asset_id=voice_id, provider='whisper', text=speech)
+        return dict(id=record_id, kind='audio', version=version, text=caption, captured_at='2026-11-10T15:00:00.000Z',
+                    updated_at='2026-11-10T15:0%d:00.000Z' % version,
+                    assets=[dict(id=voice_id, mime_type='audio/mp4'),dict(id='synthetic-photo', mime_type='image/jpeg')],
+                    meta=dict(text_layer='original_text', transcript=transcript))
+    return [snapshot(1,'Earlier words\n港口 ','Gate 12'),snapshot(2,'Current words','Gate 10')]
 audit = dict(delete_retry_stable='false', restore_retry_stable='false', delete_cycle_new='false', expected_cycle_exact='false')
 
 class Handler(BaseHTTPRequestHandler):
@@ -36,7 +49,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path.endswith('/config'):
-            self.answer(200, {'auth': {'mode': 'email', 'providers': {}}, 'capabilities': {'ai': False, 'voice': False, 'sync': True, 'record_trash': True}})
+            self.answer(200, {'auth': {'mode': 'email', 'providers': {}}, 'capabilities': {'ai': False, 'voice': False, 'sync': True, 'record_trash': True, 'record_layer_restoration': True}})
         elif path.endswith('/records'):
             if parse_qs(urlparse(self.path).query).get('cursor') == ['stale']:
                 return self.answer(200, {'records': [records['synthetic-a']], 'next_cursor': None, 'total': 3})
@@ -54,6 +67,33 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(200, {'records': page, 'next_cursor': None if cursor or len(values) <= 2 else 'synthetic-next', 'total': len(values), 'retention_days': 7})
         elif path.endswith('/sync'):
             token = self.headers.get('Authorization', '').removeprefix('Bearer ')
+            if token in ('synthetic-hold-voice-undo', 'synthetic-hold-voice-fresh', 'synthetic-hold-voice-split',
+                         'synthetic-hold-voice-older', 'synthetic-hold-voice-live', 'synthetic-hold-voice-flight'):
+                item = dict(id='synthetic-voice', text='Synthetic caption', kind='audio', version=1,
+                    captured_at='2026-11-11T00:00:00Z', updated_at='2026-11-11T00:02:00.001Z',
+                    assets=[{'id': 'test-wav', 'mime_type': 'audio/wav'}])
+                changes = [
+                    dict(seq=14, entity='record', id=item['id'], operation='delete'),
+                    dict(seq=15, entity='record', id=item['id'], operation='upsert', data=item)]
+                if token.endswith('-flight') and not (root / 'flight-held').exists():
+                    (root / 'flight-held').touch()
+                    deadline = time.monotonic() + 8
+                    while not (root / 'flight-release').exists() and time.monotonic() < deadline: time.sleep(.01)
+                    return self.answer(200, {'changes': changes[:1], 'cursor': '14', 'has_more': True})
+                if token.endswith(('-split', '-older', '-live', '-flight')):
+                    changes[0]['data'] = dict(id=item['id'], deleted_at='2026-11-11T00:02:00.000Z', restored_at=item['updated_at'])
+                    cursor = parse_qs(urlparse(self.path).query).get('cursor', ['0'])[0]
+                    if cursor == '0':
+                        if token.endswith('-flight'): (root / 'flight-refetched').touch()
+                        return self.answer(200, {'changes': changes[:1], 'cursor': '14', 'has_more': True})
+                    if cursor != '14':
+                        return self.answer(200, {'changes': [], 'cursor': cursor, 'has_more': False})
+                    if token.endswith('-live'):
+                        item['voice_processing'] = dict(id='def00000-0000-4000-8000-000000000222', record_id=item['id'],
+                            asset_id='test-wav', expected_version=1, status='processing', attempt=1,
+                            updated_at='2026-11-11T00:02:01.000Z')
+                    return self.answer(200, {'changes': changes[1:], 'cursor': '15', 'has_more': False})
+                return self.answer(200, {'changes': changes, 'cursor': '15', 'has_more': False})
             if token in ('synthetic-readback-active', 'synthetic-readback-missing'):
                 action = token.removeprefix('synthetic-readback-')
                 record_id = 'synthetic-readback-' + action
@@ -121,6 +161,43 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(200, {'ok': True})
         elif '/records/' in path:
             record_id = path.rsplit('/', 1)[-1]
+            if record_id.startswith('synthetic-history-'):
+                history = histories.setdefault(record_id,word_history(record_id))
+                return self.answer(200,dict(record=history[-1],versions=history))
+            if record_id == 'synthetic-deferred-proxy': return self.answer(404, {})
+            if record_id.startswith('synthetic-deferred-') and record_id not in records:
+                item = dict(id=record_id, text='Synthetic original', kind='text', captured_at='2026-11-11T00:00:00Z',
+                            version=1, updated_at='2026-11-11T00:01:00Z')
+                if record_id == 'synthetic-deferred-changed':
+                    item.update(text='Synthetic newer words', version=2, updated_at='2026-11-11T00:03:00Z')
+                if record_id == 'synthetic-deferred-restored':
+                    item.update(updated_at='2026-11-11T00:02:00Z')
+                if record_id == 'synthetic-deferred-slow':
+                    (root / 'preflight-started').write_text('ready')
+                    deadline = time.monotonic() + 12
+                    while not (root / 'preflight-release').exists() and time.monotonic() < deadline: time.sleep(.01)
+                records[record_id] = item
+            if record_id == 'synthetic-access-denied': return self.failure(403, 'forbidden')
+            if record_id == 'synthetic-access-gone': return self.failure(410, 'gone')
+            if record_id == 'synthetic-access-outage': return self.failure(503, 'unavailable')
+            if record_id == 'synthetic-access-proxy': return self.answer(404, {})
+            if record_id == 'synthetic-access-mismatch': return self.answer(200, {'record': records['synthetic-a']})
+            if record_id.startswith('synthetic-access-ordered-'):
+                started = root / (record_id + '-started')
+                if not started.exists():
+                    started.write_text('ready')
+                    deadline = time.monotonic() + 15
+                    while not (root / (record_id + '-release')).exists() and time.monotonic() < deadline: time.sleep(.01)
+                    if record_id.endswith('-old'):
+                        return self.answer(200, {'record': dict(records['synthetic-a'], id=record_id, version=1)})
+                    return self.failure(403, 'forbidden')
+                if record_id.endswith('-deny'): return self.failure(503, 'unavailable')
+                return self.answer(200, {'record': dict(records['synthetic-a'], id=record_id, version=2)})
+            if record_id == 'synthetic-access-delayed':
+                (root / 'access-started').write_text('ready')
+                deadline = time.monotonic() + 15
+                while not (root / 'access-release').exists() and time.monotonic() < deadline: time.sleep(.01)
+                return self.failure(403, 'forbidden')
             status = 404 if record_id not in records or record_id in deleted else 200
             response = {'error': {'code': 'not_found', 'message': 'Synthetic not_found'}} if status == 404 else {'record': dict(records[record_id])}
             if record_id.startswith('synthetic-readback-'):
@@ -134,6 +211,31 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         record_id = urlparse(self.path).path.rsplit('/', 1)[-1]
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))) or '{}')
+        if record_id.startswith('synthetic-deferred-'):
+            previous = root / (record_id + '-request')
+            key = self.headers.get('Idempotency-Key', '')
+            if previous.exists() and previous.read_text() != key:
+                return self.failure(409, 'wrong_deletion_cycle')
+            first = not previous.exists()
+            previous.write_text(key)
+            if body.get('expected_updated_at') != '2026-11-11T00:01:00Z':
+                return self.failure(409, 'stale_deletion')
+            if record_id == 'synthetic-deferred-lost' and first:
+                return self.failure(503, 'lost_ack')
+            if record_id == 'synthetic-deferred-committed' and not first:
+                (root / 'receipt-retry').write_text('ready')
+                deadline = time.monotonic() + 12
+                while not (root / 'receipt-release').exists() and time.monotonic() < deadline: time.sleep(.01)
+            if record_id == 'synthetic-deferred-late':
+                records[record_id].update(text='Synthetic peer during submit', version=2, updated_at='2026-11-11T00:04:00Z')
+        if record_id == 'synthetic-voice':
+            if body != {'expected_version': 1, 'expected_updated_at': '2026-11-11T00:01:59.999Z',
+                        'cancel_voice_job_id': 'def00000-0000-4000-8000-000000000111'}:
+                return self.failure(409, 'record_busy')
+            original = b'Synthetic imported recording'
+            records[record_id] = dict(id=record_id, text='Synthetic caption', kind='audio', version=1,
+                                      captured_at='2026-11-11T00:00:00Z', assets=[{'id': 'test-wav', 'mime_type': 'audio/wav',
+                                      'sha256': hashlib.sha256(original).hexdigest(), 'size_bytes': len(original)}])
         key = self.headers.get('Idempotency-Key', '')
         if not key or not self.headers.get('X-Tormie-User-ID'): return self.failure(409, 'missing_owner')
         if record_id == 'synthetic-readback-missing': return self.failure(409, 'stale_deletion')
@@ -157,6 +259,8 @@ class Handler(BaseHTTPRequestHandler):
             deleted[record_id] = cycle
             receipts[key] = {'deleted': True, 'record_id': record_id, 'version': records[record_id]['version'], 'deleted_at': cycle, 'expires_at': '2099-11-18T00:00:00.123Z'}
         if record_id.startswith('synthetic-seq-') or record_id.startswith('synthetic-ack-'): receipts[key]['sync_seq'] = 10
+        if record_id == 'synthetic-deferred-committed' and first:
+            return self.failure(503, 'lost_committed_ack')
         if record_id == 'synthetic-ack-delete':
             del deleted[record_id]
             (root / 'ack-delete-started').write_text('ready')
@@ -175,6 +279,37 @@ class Handler(BaseHTTPRequestHandler):
         key = self.headers.get('Idempotency-Key', '')
         cycle = body.get('expected_deleted_at')
         if not key or not self.headers.get('X-Tormie-User-ID'): return self.failure(409, 'missing_owner')
+        if record_id.startswith('synthetic-history-'):
+            layer = urlparse(self.path).path.split('/')[-1].split('-')[0]
+            history = histories[record_id]
+            if key in word_receipts:
+                previous, response = word_receipts[key]
+                if previous != body: return self.failure(409,'retry_changed')
+                return self.answer(200, response)
+            source, current = history[0],history[-1]
+            expected = {'expected_version':current['version'],'expected_updated_at':current['updated_at'],
+                        'restore_'+layer+'_from_version':1}
+            if layer == 'transcript': expected['original_asset_id'] = voice_id
+            if expected != body: return self.failure(409,'version_conflict')
+            if record_id == 'synthetic-history-changed':
+                history.append(dict(current,version=3,text='Other device',updated_at='2026-11-10T15:03:20.000Z'))
+                return self.failure(409,'version_conflict')
+            version = current['version'] + 1
+            restored_snapshot = dict(current,version=version,updated_at='2026-11-10T15:0%d:00.000Z' % version,meta=dict(current['meta']))
+            marker = dict(from_version=1,to_version=version)
+            if layer == 'transcript':
+                marker['original_asset_id'] = voice_id
+                restored_snapshot['meta']['transcript'] = source['meta']['transcript']
+            else: restored_snapshot['text'] = source['text']
+            restored_snapshot['meta'][layer+'_restoration'] = marker
+            if record_id == 'synthetic-history-forged':
+                marker['from_version'] = 0
+                return self.answer(200,dict(record=restored_snapshot))
+            history.append(restored_snapshot)
+            response = dict(record=restored_snapshot)
+            word_receipts[key] = body,response
+            if record_id == 'synthetic-history-lost' and version == 3: return self.failure(503,'lost_receipt')
+            return self.answer(200,response)
         if record_id == 'synthetic-b':
             (root / 'restore-started').write_text('ready')
             deadline = time.monotonic() + 15

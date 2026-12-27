@@ -110,7 +110,9 @@ export async function libraryRoute(library, request, response, context) {
     requireLive();
     if ((input.kind && input.kind !== 'text') || input.assets?.length) fail(400, 'invalid_library_capture', 'Library capture supports original text. Save media through Notes.');
     const canOrganize = ownerView || libraryReadScopes.every(value => session.scopes.includes(value));
-    const result = library.capture(user, input, requireKey(key(request)), { ownerView, canOrganize });
+    const result = library.capture(user, input, requireKey(key(request)), {
+      ownerView, canOrganize, saveOnly: request.headers['x-tormie-save-only'] === '1'
+    });
     return send(201, result);
   }
   if (path === '/library/search' && method === 'POST') {

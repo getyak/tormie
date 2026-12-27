@@ -457,11 +457,23 @@ public sealed partial class NotesPage : Page, IWorkspacePage
 
     private async Task<bool> ReviewRestoreAsync(int version, string text)
     {
+        var content = new StackPanel { Spacing = 10 };
+        void Add(string value, bool heading = false)
+        {
+            var block = new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = !heading };
+            if (heading) block.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            content.Children.Add(block);
+        }
+        Add("Only the written text will change. Attachments, recordings and earlier versions stay available.");
+        Add("Current text", true);
+        Add(_viewModel.EditorText.Length > 0 ? _viewModel.EditorText : "No written text");
+        Add("Text from version " + version, true);
+        Add(text.Length > 0 ? text : "No written text");
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
-            Title = "Restore version " + version + " as a new version?",
-            Content = "The exact text of version " + version + " is saved as a new version of this note. Earlier versions stay unchanged.",
+            Title = "Restore earlier text?",
+            Content = new ScrollViewer { Content = content, MaxHeight = 360, HorizontalScrollMode = ScrollMode.Disabled },
             PrimaryButtonText = "Restore as new version",
             CloseButtonText = "Keep the current text",
             DefaultButton = ContentDialogButton.Close,

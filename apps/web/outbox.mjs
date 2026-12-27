@@ -1,3 +1,4 @@
+import { observedSource } from './record-text-layer.mjs';
 import { transcriptionFollowup, transcriptionFeedbackCheckpoint } from './workspace-delivery.mjs';
 import { activeTranslator } from './interface-language.mjs';
 const say = (key, args) => activeTranslator()(key, args);
@@ -133,9 +134,9 @@ export class Outbox {
       if(item.kind==='record'&&item.transcriptionRequested){
         const ids=[...new Set([...(item.transcriptionAssetIDs||[]),...(item.media||[]).filter(media=>media.transcriptionRequested).map(media=>media.uploaded?.id)])];
         if(!ids.length||ids.some(id=>!UUID.test(id)))throw new OutboxError('outbox_selection',say('outbox.reviewRecordings'));
-        return {...item,stage:'transcription',transcriptionVersion:record.version,transcriptionBody:{expected_version:record.version,asset_ids:ids},media:[],size:new TextEncoder().encode(JSON.stringify(item.body)).byteLength,status:'pending',error:null};
+        return {...item,stage:'transcription',transcriptionVersion:record.version,transcriptionBody:{expected_version:record.version,...observedSource(record),asset_ids:ids},media:[],size:new TextEncoder().encode(JSON.stringify(item.body)).byteLength,status:'pending',error:null};
       }
-      return item.kind==='record'&&item.askFeedback?{...item,media:[],size:new TextEncoder().encode(JSON.stringify(item.body)).byteLength,stage:'feedback',feedbackVersion:record.version,status:'pending',error:null}:null;
+      return item.kind==='record'&&item.askFeedback?{...item,media:[],size:new TextEncoder().encode(JSON.stringify(item.body)).byteLength,stage:'feedback',feedbackVersion:record.version,feedbackBody:observedSource(record),status:'pending',error:null}:null;
     });
   }
   transcriptionAdmitted(userId,id,receipt){return this.update(userId,id,item=>{

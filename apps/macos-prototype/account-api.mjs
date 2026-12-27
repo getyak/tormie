@@ -234,6 +234,17 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   const safeHeaders = Object.fromEntries(Object.entries(headers).map(([key,value])=>[key.toLowerCase(),value]));
   for (const name of ['authorization','x-tormie-user-id']) if (safeHeaders[name] !== undefined) throw fail('Account authority cannot be supplied by this request.');
   const options = { method, body, receipt: safeHeaders['idempotency-key'], chatTools: policy.chatTools !== false && safeHeaders['x-tormie-chat-tools'] === '1' };
+  const unrestored = safeHeaders['x-tormie-require-unrestored'], jobs = safeHeaders['x-tormie-voice-jobs'];
+  if (unrestored !== undefined) {
+    if (unrestored !== '1' || method !== 'POST' || !/^records\/[a-f0-9-]{36}\/(?:transcription|timed-transcription|transcript|feedback)$/i.test(pathname))
+      throw fail('Choose one original for this request.');
+    options.requireUnrestored = true;
+  }
+  if (jobs !== undefined) {
+    if (method !== 'POST' || pathname !== 'messages' || typeof jobs !== 'string' ||
+        !/^[a-f0-9-]{36}(?:,[a-f0-9-]{36}){0,63}$/i.test(jobs)) throw fail('Choose the recordings for this message.');
+    options.voiceJobs = jobs;
+  }
   if (options.receipt !== undefined && (typeof options.receipt !== 'string' || !/^[\x21-\x7e]{1,200}$/.test(options.receipt))) throw fail('Use a valid stable request identity.');
   if (method === 'POST' && (pathname === 'assets' || (pathname === 'voice/transcribe' && (Buffer.isBuffer(body) || body instanceof Uint8Array)))) {
     if (!(Buffer.isBuffer(body) || body instanceof Uint8Array) || !body.length || body.length > MAX_ACCOUNT_ASSET_BYTES) throw fail('Choose an original file up to 32 MB.', 413);

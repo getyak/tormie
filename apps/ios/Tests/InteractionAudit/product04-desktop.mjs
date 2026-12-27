@@ -153,7 +153,21 @@ async function identity(reader) {
 
 async function verifyReader(reader, expected) {
   const ids = expected.map(item => item.id);
-  await reader.page.waitForFunction(ids => ids.every(id => document.querySelector(`[data-record="${id}"]`)), ids, { timeout: 48_000 });
+  const started = Date.now();
+  try {
+    await reader.page.waitForFunction(ids => ids.every(id => document.querySelector(`[data-record="${id}"]`)), ids, { timeout: 48_000 });
+  } catch (error) {
+    if (error.name !== 'TimeoutError') throw error;
+    const missing = await reader.page.evaluate(ids => ids.filter(id => !document.querySelector(`[data-record="${id}"]`)), ids);
+    const headers = await identity(reader);
+    const prefix = reader.kind === 'mac' ? '/api/shared/' : '/api/v1/';
+    const statuses = await Promise.all(expected.filter(item => missing.includes(item.id)).map(async item => {
+      const response = await reader.page.request.get(reader.origin + prefix + 'records/' + item.id, { headers, timeout: 5000 });
+      return `${item.kind}=${response.status()}`;
+    }));
+    assert.fail(`${reader.kind} timed out, missing ${missing.length}/${ids.length}, record API results: ${statuses.join(', ')}`);
+  }
+  console.log(`${reader.kind} rendered ${ids.length} cards after ${Date.now() - started}ms`);
   assert.equal(reader.navigationCount(), 0, `${reader.kind} received cards without navigating or reloading`);
   const headers = await identity(reader);
   const prefix = reader.kind === 'mac' ? '/api/shared/' : '/api/v1/';

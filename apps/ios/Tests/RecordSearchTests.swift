@@ -13,9 +13,60 @@ import Foundation
         from: Data(#"{"transcript":{"provider":"synthetic","text":"Synthetic meeting transcript","derived":true}}"#.utf8)))
 
     let hit = RecordSearchHit(note, query: "设计检查")
+    // The server and the on-device cache can both return the pre-edit note.
+    // Its match must not leak through a newer local non-match.
+    let uuid = UUID()
+    let base = ServiceRecord(id: uuid.uuidString.lowercased(), text: "城市甲 #north", kind: "text",
+      capturedAt: date, version: 7, tags: ["#north", "#private"])
+    var edit = QueuedCapture(id: uuid, text: base.text, createdAt: date)
+    edit.acknowledgedOriginal = base
+    edit.textRevisions = [.init(id: UUID(), text: "城市乙 #south")]
+    let revision = edit.localRecord
+    precondition(revision.tags == ["#private", "#south"])
+    func results(_ query: String, _ page: [ServiceRecord], _ cached: [ServiceRecord],
+      _ waiting: [ServiceRecord], _ filter: RecordSearchFilter = .init(),
+      deleted: Set<String> = [], source: Bool = false) -> [ServiceRecord] {
+      RecordSearchResults.resolve(matches: page, cached: cached, pending: waiting,
+        initialVersions: [base.id: 7, old.id: 1, voice.id: 1], seenPending: [base.id],
+        query: query, filter: filter, cutoff: nil, deleted: deleted, choosingSource: source)
+    }
+    precondition(results("城市甲", [base], [base], [revision]).isEmpty)
+    precondition(results("城市乙", [], [base], [revision]) == [revision])
+    precondition(results("城市", [base], [base], [revision]) == [revision])
+    precondition(results("城市", [base], [base], [revision], source: true).isEmpty)
+    precondition(results("", [base], [base], [revision], .init(tag: "#north")).isEmpty)
+    precondition(results("", [], [base], [revision], .init(tag: "#south")) == [revision])
+    precondition(results("城市", [base], [base], [revision], deleted: [base.id]).isEmpty)
+    precondition(results("设计检查", [], [], [pending]) == [pending])
+    var received = revision
+    received.version = 8
+    precondition(results("城市甲", [base], [received], []).isEmpty)
+    precondition(results("城市乙", [], [received], []) == [received])
+    precondition(results("城市乙", [received], [base], []) == [received])
+    precondition(results("城市乙", [received], [received], []) == [received])
+    precondition(results("", [old, base], [base], [revision], .init(oldestFirst: true)) == [old, revision])
+    var transcribed = voice
+    transcribed.version = 2
+    precondition(results("meeting", [], [transcribed], []) == [transcribed])
+    precondition(results("meeting", [], [voice], []).isEmpty, "Respect a completed remote search for unchanged notes")
+    precondition(RecordSearchResults.effective(cached: [base, old], pending: [revision]) == [revision, old])
+    edit.textRevisions?.append(.init(id: UUID(), text: "城市丙 #east"))
+    let editedFromSearch = edit.localRecord
+    precondition(results("城市乙", [revision], [base], [editedFromSearch]).isEmpty)
+    precondition(results("城市甲", [base], [base], [editedFromSearch]).isEmpty)
+    precondition(results("城市丙", [base], [base], [editedFromSearch]) == [editedFromSearch])
+    precondition(results("城市", [base], [base], [editedFromSearch], source: true).isEmpty)
+    var latest = editedFromSearch
+    latest.version = 9
+    precondition(results("城市丙", [received], [latest], []) == [latest])
     precondition(hit.excerpt?.contains("设计检查 before release") == true && hit.excerpt?.hasPrefix("…") == true)
     let transcript = RecordSearchHit(voice, query: "MEETING")
     precondition(transcript.context == "Transcript" && transcript.excerpt?.contains("meeting") == true)
+    var twoLayers = voice
+    twoLayers.text = "Synthetic meeting title"
+    let sharedHit = RecordSearchHit(twoLayers, query: "meeting")
+    precondition(sharedHit.inBothLayers && sharedHit.excerpt?.contains("meeting transcript") == true)
+    precondition(RecordSearchHit.local([twoLayers], query: "meeting", filter: .init(), cutoff: nil, excluding: []).count == 1)
     precondition(RecordSearchHit(note, query: "design").excerpt == "#work/design")
     precondition(RecordSearchHit.query("  two words  \n") == "two words")
     precondition(RecordSearchHit.query(String(repeating: "💬", count: 400)).utf16.count == 500)

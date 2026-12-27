@@ -666,7 +666,9 @@ test('Web inline transcription waits for the saved edit and only requests the se
  const [{body,record}]=admissions;
  assert.equal(record.version,2);
  assert.equal(record.assets.length,2);
- assert.deepEqual(body,{expected_version:2,asset_ids:[record.assets.find(asset=>asset.filename==='selected.wav').id]});
+ assert.ok(record.updated_at, 'the selected audio belongs to a timestamped saved edition');
+ assert.deepEqual(body,{expected_version:2,expected_updated_at:record.updated_at,
+  asset_ids:[record.assets.find(asset=>asset.filename==='selected.wav').id]});
 });
 
 test('Desktop re-transcription sends a card Chat turn and auto-publishes unedited words',async t=>{
@@ -746,8 +748,21 @@ test('WebKit resumes a pending transcript and refreshes a long merge if the note
  assert.ok(await confirm.evaluate(button=>button.getBoundingClientRect().bottom<=innerHeight));
  edit('Synthetic latest correction.',2);
  await confirm.click();
+ // A stale decision may read the latest transcript, but may not charge for
+ // another comparison or apply anything to words the reader has not seen.
+ await panel.getByText('Latest saved transcript', {exact:true}).waitFor();
  await panel.getByText(/Synthetic latest correction/).waitFor();
  assert.equal(app.store.getCurrentRecord(user.id,note.id).version,3);
+ assert.equal(await confirm.count(),0);
+ assert.equal(merges,2);
+ assert.equal(recognitions,1);
+ await panel.getByRole('button',{name:'Check latest edits',exact:true}).click();
+ await confirm.waitFor();
+ assert.match(await panel.locator('.transcript-preview').textContent(),/Synthetic latest correction/);
+ assert.match(await panel.locator('.transcript-preview').textContent(),/Synthetic recording/);
+ assert.equal(merges,4);
+ assert.equal(app.store.getCurrentRecord(user.id,note.id).version,3);
+ assert.ok(await confirm.evaluate(button=>button.getBoundingClientRect().bottom<=innerHeight));
  await confirm.click();
  await panel.waitFor({state:'hidden'});
  const saved=app.store.getCurrentRecord(user.id,note.id);

@@ -76,6 +76,27 @@ test('expiry is exact, successful Restore remains retryable, and old historical 
   assert.equal(store.db.prepare('SELECT text FROM records WHERE id=?').get(old.id).text,'Synthetic pre-feature tombstone');
 });
 
+test('T-10 a delayed deletion page identifies a newer restore without disclosing note content',t=>{
+  const {store,user,other}=fixture(t);
+  const item=store.createRecord(user.id,{text:'Synthetic recovered recording caption'},'create-split');
+  const first=store.deleteRecord(user.id,item.id,{},'delete-split');
+  const page=()=>store.sync(user.id,String(first.sync_seq-1),1);
+  assert.equal(page().changes[0].data.restored_at,undefined);
+  const recovered=store.restoreRecord(user.id,item.id,{expected_deleted_at:first.deleted_at},'restore-split');
+  const split=page();
+  assert.equal(split.has_more,true);
+  assert.equal(split.changes[0].operation,'delete');
+  assert.equal(split.changes[0].data.restored_at,recovered.record.updated_at);
+  assert.equal(split.changes[0].data.text,undefined);
+  assert.equal(store.sync(other.id,'0').changes.some(change=>change.id===item.id),false);
+  assert.equal(store.sync(user.id,split.cursor,1).changes[0].seq,recovered.sync_seq);
+  const second=store.deleteRecord(user.id,item.id,{},'delete-again');
+  assert.deepEqual(page().changes[0].data,{id:item.id,deleted_at:second.deleted_at});
+  const next=store.restoreRecord(user.id,item.id,{expected_deleted_at:second.deleted_at},'restore-again');
+  assert.notEqual(next.record.updated_at,recovered.record.updated_at);
+  assert.equal(page().changes[0].data.restored_at,next.record.updated_at);
+});
+
 test('Trash pages and exact-cycle restores are owner-scoped and version guarded',t=>{
   const {store,user,other}=fixture(t),all=[];
   for(let index=0;index<4;index++){const note=store.createRecord(user.id,{text:'Synthetic page '+index},'create-'+index);all.push(note);store.deleteRecord(user.id,note.id,{expected_version:1},'delete-'+index);}

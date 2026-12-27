@@ -1,6 +1,24 @@
 import SwiftUI
 import UIKit
 
+// Let the list and workspace pager take drags. Only a recognized hold
+// needs a local anchor, especially when a long reply extends offscreen.
+private struct MessageActionHold: UIGestureRecognizerRepresentable {
+  let present: (CGPoint) -> Void
+
+  func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+    let hold = UILongPressGestureRecognizer()
+    hold.minimumPressDuration = 0.4
+    hold.allowableMovement = 12
+    return hold
+  }
+
+  func handleUIGestureRecognizerAction(_ hold: UILongPressGestureRecognizer, context: Context) {
+    guard hold.state == .began else { return }
+    present(context.converter.location(in: .local))
+  }
+}
+
 struct ChatMessageActions: ViewModifier {
   let message: ServiceMessage?
   var reactionsAvailable: Bool
@@ -20,6 +38,7 @@ struct ChatMessageActions: ViewModifier {
   @State private var sharing: ShareCardDocument?
   @State private var showTime = false
   @State private var showingQuickActions = false
+  @State private var quickActionsAnchor: PopoverAttachmentAnchor = .point(.center)
   @State private var showingMoreActions = false
   @State private var pendingAction: (() -> Void)?
   @State private var showingSources = false
@@ -75,14 +94,15 @@ struct ChatMessageActions: ViewModifier {
   @ViewBuilder private func actionSurface(_ content: Content) -> some View {
     if let message {
       content
-        .simultaneousGesture(LongPressGesture(minimumDuration: 0.4, maximumDistance: 12).onEnded { _ in
+        .gesture(MessageActionHold { point in
           guard !showingQuickActions else { return }
+          quickActionsAnchor = .rect(.rect(CGRect(origin: point, size: CGSize(width: 1, height: 1))))
           beforeOriginalPresentation()
           UIImpactFeedbackGenerator(style: .light).impactOccurred()
           showingMoreActions = false
           showingQuickActions = true
         })
-        .popover(isPresented: $showingQuickActions, attachmentAnchor: .point(UnitPoint(x: message.role == "user" ? 0.82 : 0.18, y: 0.5))) {
+        .popover(isPresented: $showingQuickActions, attachmentAnchor: quickActionsAnchor) {
           VStack(spacing: 0) {
             if reactionsAvailable, let quickReaction, let onReact {
               HStack(spacing: 0) {

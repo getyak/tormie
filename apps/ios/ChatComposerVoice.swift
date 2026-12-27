@@ -18,9 +18,10 @@ import Observation
   @ObservationIgnored private var startTask: Task<Void, Never>?
   @ObservationIgnored private var finishTask: Task<Void, Never>?
 
-  func bind(_ store: WorkspaceStore) {
+  func bind(_ store: WorkspaceStore, discussion: CardDiscussion? = nil) {
     capture.bind(identity: store.identity, client: store.client,
-      liveCaptionsAvailable: store.canUseLiveCaptions)
+      liveCaptionsAvailable: store.canUseLiveCaptions,
+      source: discussion.map { .discussion($0.key) } ?? store.chatRecordingSource)
   }
   func handle(_ action: VoicePressIntent.Action, store: WorkspaceStore) {
     switch action {
@@ -65,23 +66,25 @@ import Observation
     finishing = true
     startTask?.cancel(); resetGesture()
     let transcribe = store.shouldTranscribeNewVoice
+    let preview = capture.visiblePreview
     finishTask = Task {
       let final = await capture.finish()
       guard handoff === token, !Task.isCancelled else { return }
-      guard capture.selectedID == draft.id, let original = capture.savedURL else {
+      guard let finished = capture.selected, finished.id == draft.id, finished.finishedCleanly, let original = capture.savedURL else {
         interrupt(); notice = retainedNotice; return
       }
       let admission = await FinishedVoiceRecording.inspect(original, language: capture.dictationLanguage)
       guard handoff === token, !Task.isCancelled, store.identity == draft.identity else { return }
       let result: ChatVoiceFinishResult
-      switch admission {
+      let evidence = final ?? capture.selected?.reviewedTranscript
+      let retainedPreview = capture.selected?.transcript ?? preview
+      switch admission.preservingCaptions(final: evidence, preview: retainedPreview) {
       case let .ready(duration, text):
         let transcript = ChatTranscript.heldVoice(final: final, local: text, transcribe: transcribe)
-        result = await store.finishChatVoice(token, original: original, draft: draft,
+        result = await store.finishChatVoice(token, original: original, draft: finished,
           duration: duration, transcribe: transcribe && transcript == nil, transcript: transcript)
       case .noWords:
-        capture.skipEmptyRecording(draft)
-        notice = language.text(.iosRecSkipped)
+        notice = capture.skipEmptyRecording(draft) ? language.text(.iosRecSkipped) : retainedNotice
         handoff = nil; active = false; finishing = false
         return
       case .needsReview:
@@ -101,7 +104,7 @@ import Observation
     switch action {
     case .start:
       guard !active, !finishing, card.visible, store.currentDiscussion(card), store.canTranscribeVoice else { return }
-      bind(store)
+      bind(store, discussion: card)
       active = true; notice = nil
       startTask = Task {
         await capture.start { !Task.isCancelled && self.active && card.visible && store.currentDiscussion(card) && store.canTranscribeVoice }
@@ -120,11 +123,18 @@ import Observation
         defer { if !Task.isCancelled { active = false; finishing = false } }
         var words = await capture.finish()
         guard !Task.isCancelled, card.visible, store.currentDiscussion(card), store.canTranscribeVoice,
-          capture.selectedID == id, let url = capture.savedURL else { return }
+          capture.selectedID == id, let stopped = capture.selected, stopped.source == .discussion(card.key),
+          stopped.finishedCleanly, let url = capture.savedURL else { return }
         if words == nil, explicit || store.shouldTranscribeNewVoice {
           do {
             let data = try await Task.detached { try Data(contentsOf: url) }.value
-            guard !Task.isCancelled, card.visible, store.currentDiscussion(card), store.canTranscribeVoice else { return }
+            guard !Task.isCancelled, card.visible, store.currentDiscussion(card), store.canTranscribeVoice,
+              capture.selectedID == id, capture.savedURL == url else { return }
+            guard stopped.handoffBytes == data.count, !data.isEmpty else {
+              capture.reload()
+              notice = language.text(.iosRecInterrupted)
+              return
+            }
             let response = try await client.transcribe(data: data, filename: url.lastPathComponent)
             if response.transcript.derived, response.transcript.provider == "doubao" { words = response.transcript.text }
           } catch { words = nil }

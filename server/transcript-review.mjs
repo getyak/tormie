@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { fail, validateID } from './store.mjs';
+import { expectedRecordUpdate, fail, validateID } from './store.mjs';
 import { recordTextLayer } from './record-text.mjs';
 import { encodeModelRequest, readJson, requestModel } from './model-transport.mjs';
 
@@ -98,10 +98,21 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
   }
   function decide(user,id,input,key) {
     const {job_id,proposal_id,action} = input;
-    const result = store.receipt(user,'records:transcript-review:'+id,key,{job_id,proposal_id,action},()=>{
+    const expected = expectedRecordUpdate(input);
+    const result = store.receipt(user,'records:transcript-review:'+id,key,{job_id,proposal_id,action,
+      ...(expected ? { expected_updated_at:expected } : {})},()=>{
       const {record,row,proposal} = read(user,id,job_id);
       if (row.chat_request_id&&action==='apply')store.requireAgentSource(user,id);
-      if (action === 'apply' && (proposal.id !== proposal_id || proposal.version !== record.version))
+      // Old clients omit both proofs on Keep. Honor that choice for the
+      // original lifecycle only. They automatically retry version_conflict,
+      // so a stale lifecycle must return a different, terminal response.
+      const legacyKeep = action === 'keep' && !proposal_id && !expected;
+      if (action === 'apply' && row.chat_request_id && proposal.version !== record.version)
+        fail(409,'voice_source_changed','Check the latest edits before comparing this transcript.');
+      if (action === 'keep' && (!proposal_id || expected || proposal.version !== record.version))
+        store.requireObservedSource(user,id,expected,true,'voice_source_changed');
+      if ((!legacyKeep && proposal.id !== proposal_id) ||
+          (proposal.version !== record.version && (action === 'apply' || (proposal.id && !expected))))
         fail(409,'version_conflict','Review the updated transcript.');
       const apply = action === 'apply' && !proposal.unchanged;
       store.db.prepare("UPDATE record_voice_jobs SET status='complete',error=NULL,result_text=NULL,review_state=NULL,updated_at=? WHERE id=?")
@@ -132,8 +143,8 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
     recordTextLayer(record,'derived_transcript');
     store.requireAgentSource(user,id);
     privacy.require(user,'voice_transcription');
-    const result=voiceJobs.submit(user,id,{asset_id,expected_version:input.expected_version},key,{
-      reviewOnly:true,
+    const result=voiceJobs.submit(user,id,reviewInput(input,asset_id),key,{
+      reviewOnly:true, requireUnrestored:true,
       bindChat(jobID) {
         const source={record_id:id,version:record.version,coordinate:recordTextLayer(record).coordinate};
         const conversation=store.cardContexts.card(user,'tormie',{...source,reuse_across_agents:true,require_version_choice:true});
@@ -160,34 +171,44 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
   const pending = jobID=>store.db.prepare(`SELECT * FROM record_voice_jobs
     WHERE id=? AND chat_request_id IS NOT NULL AND chat_reply_id IS NULL AND status IN ('needs_review','failed')`).get(jobID);
   const running=new Set();
+  function requestedVersion(row) {
+    const message=store.db.prepare("SELECT sources FROM messages WHERE user_id=? AND id=? AND role='user'")
+      .get(row.user_id,row.chat_request_id);
+    const [source]=JSON.parse(message?.sources || '[]');
+    return source?.record_id===row.record_id ? source.version : null;
+  }
   async function finish(jobID) {
-    while(!shutdown.aborted){
-      const row=pending(jobID);
-      if(!row)return;
-      const {user_id:user,record_id:id}=row;
-      if(row.status==='failed'){
-        store.transaction(()=>reply(row,'I couldn’t transcribe this recording. Your saved words are unchanged.'));
-        return;
+    if(shutdown.aborted)return;
+    const row=pending(jobID);
+    if(!row)return;
+    const {user_id:user,record_id:id}=row;
+    if(row.status==='failed'){
+      store.transaction(()=>reply(row,'I couldn’t transcribe this recording. Your saved words are unchanged.'));
+      return;
+    }
+    try{
+      if(voiceJobs.latest(user,id)?.id!==jobID)fail(409,'review_unavailable','A newer transcription has started.');
+      // A Chat action can reuse an older pending recognition. Its message
+      // pins the exact revision the reader selected, including after restart.
+      const record=store.getCurrentRecord(user,id);
+      if(requestedVersion(row)!==record.version)
+        fail(409,'version_conflict','The note changed before comparison.');
+      const {proposal}=await service.request(user,id,{action:'prepare',job_id:jobID,expected_updated_at:record.updated_at});
+      if(shutdown.aborted||!pending(jobID))return;
+      if(proposal.unchanged || !proposal.merged){
+        decide(user,id,{job_id:jobID,proposal_id:proposal.id,action:'apply'},'auto:'+jobID+':'+proposal.id);
+      }else{
+        store.transaction(()=>{
+          if(read(user,id,jobID).record.version!==proposal.version)fail(409,'version_conflict','The note changed.');
+          reply(row,'I checked the new transcript against your edits.');
+        });
       }
-      try{
-        if(voiceJobs.latest(user,id)?.id!==jobID)fail(409,'review_unavailable','A newer transcription has started.');
-        const {proposal}=await service.request(user,id,{action:'prepare',job_id:jobID});
-        if(shutdown.aborted||!pending(jobID))return;
-        if(proposal.unchanged || !proposal.merged){
-          decide(user,id,{job_id:jobID,proposal_id:proposal.id,action:'apply'},'auto:'+jobID+':'+proposal.id);
-        }else{
-          store.transaction(()=>{
-            if(read(user,id,jobID).record.version!==proposal.version)fail(409,'version_conflict','The note changed.');
-            reply(row,'I checked the new transcript against your edits.');
-          });
-        }
-        return;
-      }catch(error){
-        if(shutdown.aborted)return;
-        if(error.code==='version_conflict')continue;
-        if(pending(jobID))store.transaction(()=>reply(row,'I couldn’t finish checking the transcript. Your saved words are unchanged.'));
-        return;
-      }
+    }catch(error){
+      if(shutdown.aborted||!pending(jobID))return;
+      const changed=error.code==='version_conflict'||error.code==='voice_source_changed';
+      store.transaction(()=>reply(row,changed
+        ? 'The saved text changed. Check the latest edits to compare them with the recording.'
+        : 'I couldn’t finish checking the transcript. Your saved words are unchanged.'));
     }
   }
   function schedule(jobID) {
@@ -197,6 +218,7 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
       .finally(()=>running.delete(jobID));
   }
   voiceJobs.onSettled=schedule;
+  voiceJobs.isComparing=(user,id)=>Array.from(active.values()).some(item=>item.user===user && item.id===id);
   const service = {
     resume(){
       for(const {id} of store.db.prepare(`SELECT id FROM record_voice_jobs WHERE chat_request_id IS NOT NULL
@@ -222,28 +244,42 @@ export function createTranscriptReview({ store, voiceJobs, privacy, ai, fetchImp
         const record = store.getCurrentRecord(user,id);
         recordTextLayer(record,'derived_transcript');
         privacy.require(user,'voice_transcription');
-        return voiceJobs.submit(user,id,{asset_id,expected_version:input.expected_version},key,{reviewOnly:true});
+        return voiceJobs.submit(user,id,reviewInput(input,asset_id),key,{reviewOnly:true,requireUnrestored:true});
       }
       const jobID = validateID(input?.job_id);
       if(action==='inspect'){
         const {row,record,proposal}=read(user,id,jobID);
         store.requireAgentSource(user,id);
         if(!row.chat_reply_id)fail(409,'review_unavailable','The discussion has no review yet.');
-        return {proposal:proposal.version===record.version ? proposal : null,record};
+        return {proposal:proposal.version===record.version ? proposal : null,proposal_id:proposal.id,record};
       }
       if (action === 'prepare') {
+        const {proposal,record,row}=read(user,id,jobID);
+        if (proposal.version !== record.version) {
+          const observed=expectedRecordUpdate(input);
+          // Shipped clients retry a stale decision with an unstamped prepare.
+          // Never let that retry authorize another version for the model.
+          if (row.chat_request_id && !observed && requestedVersion(row)!==record.version)
+            fail(409,'voice_source_changed','Check the latest edits before comparing this transcript.');
+          store.requireObservedSource(user,id,observed,true,'voice_source_changed');
+        }
         const identity = [user,id,jobID].join('/');
         if (!active.has(identity)) {
           const controller = new AbortController();
           const promise = prepare(user,id,jobID,controller).finally(()=>active.delete(identity));
-          active.set(identity,{user,controller,promise});
+          active.set(identity,{user,id,controller,promise});
         }
         return active.get(identity).promise;
       }
       if (!['apply','keep'].includes(action)) fail(400,'invalid_review','Choose a transcript action.');
-      if (action === 'apply') validateID(input.proposal_id);
+      if (action === 'apply' || input.proposal_id !== undefined) validateID(input.proposal_id);
       return decide(user,id,input,key);
     }
   };
   return service;
+}
+
+function reviewInput(input, asset_id) {
+  const stamp = expectedRecordUpdate(input);
+  return { asset_id, expected_version:input.expected_version, ...(stamp ? { expected_updated_at:stamp } : {}) };
 }

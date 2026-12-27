@@ -55,26 +55,40 @@ const voicePath = join(voiceFolder, voiceSHA); writeFileSync(voicePath, voiceByt
 store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(voiceAssetID, user.id, voiceSHA, 'SYNTHETIC-waveform.wav', 'audio/wav', voiceBytes.length, voicePath, new Date().toISOString());
 const voiceRecord = store.insertRecord(user.id, { id: '51100000-0000-4000-8000-000000000001', kind: 'audio', text: 'SYNTHETIC typed voice caption.', captured_at: '2026-01-01T00:00:00Z', assets: [voiceAssetID], meta: { source: 'synthetic-audit', text_layer: 'original_text', audio_duration_seconds: 12 } });
 let voiceGate = true, heldVoice = [], voiceProviderRequests = 0, voiceRangeRequests = 0, voiceWaveformRequests = 0;
+let voiceStatusReads = 0, voiceSubmissions = 0, noSpeech = false;
 const releaseVoice = () => { for (const release of heldVoice.splice(0)) release(); };
 const app = createApplication({ config, store, fetchImpl: async (url, options) => {
   if (String(url).startsWith('https://openspeech.bytedance.com/')) {
     voiceProviderRequests++;
     if (voiceGate) await new Promise(resolve => heldVoice.push(resolve));
+    if (noSpeech) return Response.json({}, {headers: {'X-Api-Status-Code': '20000003'}});
     return new Response(JSON.stringify({ result: { text: 'SYNTHETIC shared recognized words.' } }), { status: 200, headers: { 'Content-Type': 'application/json', 'X-Api-Status-Code': '20000000' } });
   }
   return fetch(url, options);
 } });
 let delay = 0;
 let heldPhotoAsset;
+let photoUnavailable = false;
 const photoResponses = new Set();
 function releasePhotos() {
   heldPhotoAsset = undefined;
+  photoUnavailable = false;
   for (const release of photoResponses) release();
 }
 let spaceQAAgent;
 let setupBaseline;
 let captureGate = false;
 let captureOffline = false;
+let rejectShortNoteRead = 0;
+let holdShortNoteRead = false;
+const shortReadResponses = new Set();
+function releaseShortReads() {
+  holdShortNoteRead = false;
+  for (const release of shortReadResponses) release();
+}
+const offlineAudioUploads = new Map();
+let watchedOfflineAsset;
+let watchedOfflineReads = 0;
 let captureOfflineIOSOnly = false;
 let captureTexts = [];
 let heldCaptures = [];
@@ -107,6 +121,12 @@ function mobileReferenceReply(input) {
     exact.map((ref,index)=>`[Source ${index+1}](#tormie-source/${ref.record_id}/${ref.version}/${ref.coordinate||'original_text'})`).join(' · ')};
 }
 let providerRequests = 0, setupProviderRequests = 0;
+let editProbe;
+function releaseEditProbe() {
+  const previous = editProbe;
+  editProbe = undefined;
+  for (const socket of previous?.held || []) socket.destroy();
+}
 function releaseCaptures() { for (const release of heldCaptures.splice(0)) release(); }
 function product05Status() {
   const rows = store.db.prepare('SELECT id FROM records WHERE user_id=? AND text=?').all(user.id, product05.text);
@@ -157,6 +177,10 @@ function restoreSetupBaseline() {
   setupBaseline = undefined;
 }
 const server = createServer(async (req, res) => {
+  if (/^\/api\/v1\/records\/[0-9a-f-]+\/transcription$/.test(req.url)) {
+    if (req.method === 'GET') voiceStatusReads++;
+    if (req.method === 'POST') voiceSubmissions++;
+  }
   if (req.url === '/synthetic-provider/v1/chat/completions') {
     let body = '';
     for await (const chunk of req) { body += chunk; if (body.length > 2_000_000) { res.writeHead(413).end(); return; } }
@@ -228,12 +252,16 @@ const server = createServer(async (req, res) => {
   if (req.url.startsWith('/qa/')) {
     if (req.method === 'POST' && req.url === '/qa/reset-controls') {
       req.resume();
+      releaseEditProbe();
       delay = 0;
       captureGate = false;
       captureOffline = false;
+      rejectShortNoteRead = 0;
+      releaseShortReads();
       captureOfflineIOSOnly = false;
       captureTexts = [];
       voiceGate = false;
+      noSpeech = false;
       releaseCaptures();
       releaseVoice();
       releasePhotos();
@@ -243,11 +271,20 @@ const server = createServer(async (req, res) => {
     if (req.url === '/qa/shared-voice-status') {
       const record = store.getRecord(user.id, voiceRecord.id).record;
       const waveformStatus = store.db.prepare('SELECT status FROM audio_waveforms WHERE user_id=? AND asset_sha256=?').get(user.id, voiceSHA)?.status || null;
-      res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({ ranges: voiceRangeRequests, waveforms: voiceWaveformRequests, waveform_status: waveformStatus, provider: voiceProviderRequests, job: record.voice_processing || null, version: record.version })); return;
+      res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+        ranges: voiceRangeRequests, waveforms: voiceWaveformRequests, waveform_status: waveformStatus,
+        provider: voiceProviderRequests, job: record.voice_processing || null, version: record.version,
+        job_reads: voiceStatusReads, job_submissions: voiceSubmissions,
+        offline_uploads: [...offlineAudioUploads.values()].reduce((total, n) => total + n, 0),
+        offline_upload_keys: offlineAudioUploads.size,
+        observed_recording: Boolean(watchedOfflineAsset), offline_recording_reads: watchedOfflineReads,
+      })); return;
     }
     if (req.url === '/qa/shared-voice-gate') {
       let body = ''; for await (const chunk of req) body += chunk;
-      voiceGate = JSON.parse(body).hold === true; if (!voiceGate) releaseVoice();
+      const mode = JSON.parse(body);
+      noSpeech = mode.no_speech === true;
+      voiceGate = mode.hold === true; if (!voiceGate) releaseVoice();
     }
     if (req.url === '/qa/setup-status') {
       const count = table => store.db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE user_id=?`).get(user.id).count;
@@ -309,11 +346,82 @@ const server = createServer(async (req, res) => {
         anchor:{id:anchor.id,version:anchor.version},spaceVersion,run:ready?{id:run.id,spaceVersion:run.space_version,status:run.status,grounding:run.grounding}:run?.status||null}));
       return;
     }
+    if (req.url === '/qa/voice-edit-note') {
+      let body = ''; for await (const chunk of req) body += chunk;
+      const {id, history, timing} = JSON.parse(body);
+      if (!/^[a-f0-9-]{36}$/.test(id)) { res.writeHead(400).end(); return; }
+      store.insertRecord(user.id, {id, kind:'audio', text:'SYNTHETIC handwritten A',
+        captured_at:new Date().toISOString(), assets:[voiceAssetID], meta:{
+          source:'ios', text_layer:'original_text', audio_duration_seconds:12,
+          transcript:{provider:'doubao', derived:true, original_asset_id:voiceAssetID, text:'SYNTHETIC voice A'},
+        }});
+      if (timing === true) {
+        // The public write route strips user-supplied cue arrays. Model a
+        // completed provider revision on the synthetic 12-second tone fixture.
+        const text = 'SYNTHETIC 🌱\n中间一句。\n最后一句。';
+        const second = text.indexOf('中'), last = text.indexOf('最');
+        const transcript = {provider:'synthetic', derived:true, original_asset_id:voiceAssetID, text,
+          cues:[[0,second-1,0,3200],[second,last-1,4250,7200],[last,text.length,8400,11700]]};
+        store.db.prepare("UPDATE records SET version=2,meta=json_set(meta,'$.transcript',json(?)) WHERE id=? AND user_id=?")
+          .run(JSON.stringify(transcript),id,user.id);
+        store.saveRecordRevision(user.id,id,2);
+      }
+      if (history === true) {
+        store.updateRecord(user.id,id,{expected_version:1,text:'SYNTHETIC handwritten B'},randomUUID());
+        store.updateRecord(user.id,id,{expected_version:2,transcript_text:'SYNTHETIC voice B'},randomUUID());
+      }
+      res.writeHead(200).end('{}'); return;
+    }
+    if (req.url === '/qa/edit-probe') {
+      if (req.method === 'GET') {
+        const {id, held, committed} = editProbe ?? {};
+        const current = id && store.getRecord(user.id, id);
+        res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({
+          held: held?.size ?? 0, committed, versions: current?.versions.map(version => version.text),
+        }));
+        return;
+      }
+      let body = ''; for await (const chunk of req) body += chunk;
+      const {id, action, other} = JSON.parse(body);
+      if (!/^[a-f0-9-]{36}$/.test(id)) { res.writeHead(400).end(); return; }
+      if (action === 'later-peer') {
+        if (editProbe?.id !== id || !editProbe.compare) { res.writeHead(409).end(); return; }
+        store.updateRecord(user.id, id, {expected_version:2, text:'SYNTHETIC D'}, randomUUID());
+        res.writeHead(200).end('{}'); return;
+      }
+      if (action === 'peer') {
+        if (editProbe?.id !== id || !editProbe.compare) { res.writeHead(409).end(); return; }
+        store.updateRecord(user.id, id, {expected_version:1, text:'SYNTHETIC C'}, randomUUID());
+        if (editProbe.other) store.updateRecord(user.id, editProbe.other, {expected_version:1, text:'SYNTHETIC E'}, randomUUID());
+        res.writeHead(200).end('{}'); return;
+      }
+      releaseEditProbe();
+      store.insertRecord(user.id, {id, kind:'text', text:'SYNTHETIC A', captured_at:new Date().toISOString()});
+      editProbe = {id, committed:0, held:new Set(), compare:action === 'compare'};
+      if (editProbe.compare && /^[a-f0-9-]{36}$/.test(other) && other !== id) {
+        store.insertRecord(user.id, {id:other, kind:'text', text:'SYNTHETIC A', captured_at:new Date(Date.now()+1000).toISOString()});
+        editProbe.other = other;
+      }
+      res.writeHead(200).end('{}'); return;
+    }
+    if (req.url === '/qa/short-note-read') {
+      let body = ''; for await (const chunk of req) body += chunk;
+      const { status, hold } = JSON.parse(body);
+      rejectShortNoteRead = [403, 503].includes(status) ? status : 0;
+      holdShortNoteRead = !!rejectShortNoteRead && hold === true;
+      if (!holdShortNoteRead) releaseShortReads();
+    }
     if (req.url === '/qa/capture-gate') {
       let body = ''; for await (const chunk of req) body += chunk;
       const value = JSON.parse(body);
       captureGate = value.hold === true;
+      watchedOfflineReads = 0;
+      watchedOfflineAsset = value.offline && typeof value.watchRecording === 'string'
+        ? store.getRecord(user.id, value.watchRecording).record.assets.find(asset => asset.mime_type?.startsWith('audio/'))?.id
+        : undefined;
+      if (value.offline === true && !captureOffline) offlineAudioUploads.clear();
       captureOffline = value.offline === true;
+      if (product04) console.log(Date.now(), 'iOS offline', captureOffline);
       captureOfflineIOSOnly = value.iosOnly === true;
       if (Array.isArray(value.texts)) captureTexts = value.texts.filter(text => typeof text === 'string' && text.startsWith('SYNTHETIC ')).slice(0, 2);
       if (!captureGate) releaseCaptures();
@@ -344,7 +452,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === '/qa/share-photo') {
       let body = ''; for await (const chunk of req) body += chunk;
-      const { id, reopen, deviceCapture, caption, withPlace } = JSON.parse(body);
+      const { id, reopen, deviceCapture, caption, withPlace, count = 1, unavailable } = JSON.parse(body);
       if (deviceCapture) {
         const image = store.db.prepare("SELECT id FROM assets WHERE user_id=? AND filename='synthetic-image.png'").get(user.id);
         if (!image) { res.writeHead(404).end('Synthetic capture has not uploaded yet'); return; }
@@ -355,12 +463,17 @@ const server = createServer(async (req, res) => {
       } else if (!id) releasePhotos();
       else {
         const image = store.db.prepare("SELECT * FROM assets WHERE user_id=? AND filename='synthetic-get366.png'").get(user.id);
-        heldPhotoAsset = randomUUID();
-        store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(heldPhotoAsset, user.id, image.sha256,
-          heldPhotoAsset + '.png', image.mime_type, image.size_bytes, image.path, new Date().toISOString());
-        store.insertRecord(user.id, { id, kind: 'image',
-          text: typeof caption === 'string' && caption.startsWith('SYNTHETIC ') ? caption : 'SYNTHETIC share while the photo loads.',
-          assets: [heldPhotoAsset],
+        const assets = Array.from({ length: [0, 1, 9].includes(count) ? count : 1 }, () => {
+          const asset = randomUUID();
+          store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(asset, user.id, image.sha256,
+            asset + '.png', image.mime_type, image.size_bytes, image.path, new Date().toISOString());
+          return asset;
+        });
+        heldPhotoAsset = assets[0];
+        photoUnavailable = unavailable === true;
+        store.insertRecord(user.id, { id, kind: assets.length ? 'image' : 'text',
+          text: caption === 'S' || (typeof caption === 'string' && caption.startsWith('SYNTHETIC ')) ? caption : 'SYNTHETIC share while the photo loads.',
+          assets,
           ...(withPlace === true ? {meta:{capture_context:{format:'markdown',writing_started_at:new Date().toISOString(),timezone:'UTC',locale:'en',place:{city:'Synthetic City',district:'North District'}}}} : {}) });
       }
     }
@@ -454,7 +567,22 @@ const server = createServer(async (req, res) => {
     }
     res.writeHead(200, {'Content-Type': 'application/json'}).end('{"ok":true}'); return;
   }
+  if (rejectShortNoteRead && req.method === 'GET'
+      && req.url === '/api/v1/records/' + fixtures.find(item => item.index === 2)?.id) {
+    const status = rejectShortNoteRead;
+    if (holdShortNoteRead) await new Promise(resolve => {
+      const release = () => { shortReadResponses.delete(release); resolve(); };
+      shortReadResponses.add(release);
+      res.once('close', release);
+    });
+    if (res.destroyed) return;
+    const code = status === 403 ? 'forbidden' : 'unavailable';
+    res.writeHead(status, {'Content-Type': 'application/json'});
+    res.end(JSON.stringify({ error: { code, message: 'Synthetic read failure.' } }));
+    return;
+  }
   if (heldPhotoAsset && req.url.startsWith('/api/v1/assets/' + heldPhotoAsset)) {
+    if (photoUnavailable) { res.writeHead(503); res.end(); return; }
     await new Promise(resolve => {
       const release = () => { photoResponses.delete(release); resolve(); };
       photoResponses.add(release); res.once('close', release);
@@ -465,10 +593,34 @@ const server = createServer(async (req, res) => {
   if (req.url === '/api/v1/assets/' + voiceAssetID && req.headers.range) voiceRangeRequests++;
   const isTextCapture = req.method === 'POST' && ['/api/v1/records', '/api/v1/library/captures'].includes(req.url);
   const client = req.headers['x-tormie-client'];
+  if (product04 && (client === 'ios' || client === 'ipados') && (isTextCapture || req.url === '/api/v1/assets' || req.url.startsWith('/api/v1/sync'))) {
+    const operation = req.url.split('?')[0];
+    if (captureOffline) console.log(Date.now(), operation, 'disconnected');
+    else res.once('finish', () => console.log(Date.now(), operation, res.statusCode));
+  }
   if (captureOffline && req.url.startsWith('/api/v1/') && (!captureOfflineIOSOnly || client === 'ios' || client === 'ipados')) {
+    if (watchedOfflineAsset && req.url.startsWith('/api/v1/assets/' + watchedOfflineAsset)) watchedOfflineReads++;
+    const key = req.headers['idempotency-key'];
+    if (req.method === 'POST' && req.url === '/api/v1/assets' && key && req.headers['content-type']?.startsWith('audio/')) {
+      offlineAudioUploads.set(key, (offlineAudioUploads.get(key) ?? 0) + 1);
+    }
     req.socket.destroy(); return;
   }
   if (captureGate && isTextCapture) await new Promise(resolve => heldCaptures.push(resolve));
+  if (editProbe && !editProbe.compare && req.method === 'PATCH' && req.url === '/api/v1/records/' + editProbe.id) {
+    // Withhold only the successful acknowledgement. The normal HTTP handler
+    // must have committed B before the user edits C and kills the client.
+    const probe = editProbe, end = res.end;
+    res.end = function (...args) {
+      if (probe === editProbe && !probe.committed && res.statusCode >= 200 && res.statusCode < 300) {
+        probe.committed++;
+        probe.held.add(req.socket);
+        res.once('close', () => probe.held.delete(req.socket));
+        return res;
+      }
+      return end.apply(this, args);
+    };
+  }
   if (delay && req.url.includes('/sync')) await new Promise(resolve => setTimeout(resolve, delay));
   dropProduct05Acknowledgment(req, res);
   if (webPreview && !req.url.startsWith('/api/v1/')) { webPreview.emit('request', req, res); return; }

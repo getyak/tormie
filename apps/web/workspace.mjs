@@ -3,7 +3,7 @@ import {presentation, activeTranslator} from './interface-language.mjs';
 import {createRecordTrash} from './record-trash.mjs';
 import {openingScreen} from './opening-screen.mjs';
 import {workTarget} from './work-target.mjs';
-import {derivedRecordBody} from './record-text-layer.mjs';
+import {derivedRecordBody,guardUnstampedSource,mergeRecordProgress} from './record-text-layer.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import { createCaptureMedia, createLiveCaptionBridge } from './capture-media.mjs';
 import { createCaptionTransport } from './live-caption-host.mjs';
@@ -136,7 +136,7 @@ let shareStudio;
 const inlineEditReceipts=new Map();
 const retainedCardDrafts=new Map();
 let webInlineEditor;
-const voiceRecords=createVoiceRecords({request,getIdentity:()=>state.user?{origin:location.origin,userId:state.user.id,generation:state.epoch}:null,capabilities:()=>state.config?.capabilities||{},loadAudio:async asset=>safeMediaURL('/api/v1/assets/'+encodeURIComponent(asset.id),state.user?.id),onRecord:record=>{const index=state.records.findIndex(item=>recordID(item)===record.id);if(index>=0&&version(state.records[index])<=record.version){state.records[index]=record;renderRecords();}},drafts:{forIdentity:bound=>commonWorkspace().voiceDrafts.forIdentity(bound),read:async key=>(await commonWorkspace()).voiceDrafts.read(key),save:async(key,value)=>(await commonWorkspace()).voiceDrafts.save(key,value),remove:async key=>(await commonWorkspace()).voiceDrafts.remove(key)}});
+const voiceRecords=createVoiceRecords({request,getIdentity:()=>state.user?{origin:location.origin,userId:state.user.id,generation:state.epoch}:null,capabilities:()=>state.config?.capabilities||{},loadAudio:async asset=>safeMediaURL('/api/v1/assets/'+encodeURIComponent(asset.id),state.user?.id),onRecord:record=>{const index=state.records.findIndex(item=>recordID(item)===record.id);if(index>=0&&version(state.records[index])<=record.version){state.records[index]=mergeRecordProgress(state.records[index],record);renderRecords();}},drafts:{forIdentity:bound=>commonWorkspace().voiceDrafts.forIdentity(bound),read:async key=>(await commonWorkspace()).voiceDrafts.read(key),save:async(key,value)=>(await commonWorkspace()).voiceDrafts.save(key,value),remove:async key=>(await commonWorkspace()).voiceDrafts.remove(key)}});
 let composingRecord=null,pendingRecordRender=false,fullCaptureLease=null;
 let onboardingGuide, connections, chatTools, assistantChat, chatAttachments, capabilitySession;
 let accountDeletionEpoch, signOutConfirmation;
@@ -1053,6 +1053,53 @@ function mountLegacyGuide(session) {
     onConnections: connections ? () => connections.open() : null
   });
   if (session.acknowledgedRecordID) void onboardingGuide.recordSaved(session.acknowledgedRecordID);
+  mountAccountGuideButton(session);
+}
+// Account settings may already be visible when the optional guide arrives.
+// Only enhance the current account dialog. Keep typed settings and focus.
+function mountAccountGuideButton(session) {
+  const guide = onboardingGuide;
+  const dialog = $('#accountDialog');
+  const outbox = dialog?.querySelector('#accountOutbox');
+  if (!session || !currentCapabilities(session) || !guide || !dialog?.open ||
+      !dialog.querySelector('#accountDetails') || !outbox || dialog.querySelector('#restartGuide')) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'quiet-button';
+  button.id = 'restartGuide';
+  button.textContent = 'Open getting started guide';
+  outbox.before(button);
+  button.onclick = async () => {
+    if (button.disabled || !currentCapabilities(session) || guide !== onboardingGuide) return;
+    button.disabled = true;
+    try {
+      const opened = await guide.restart();
+      if (!button.isConnected || !dialog.open || !currentCapabilities(session) || guide !== onboardingGuide) return;
+      if (opened) dialog.close();
+      else if ($('#accountError')) {
+        $('#accountError').hidden = false;
+        $('#accountError').textContent = wtext('The guide did not reopen. Try again to use the latest account progress.');
+      }
+    } finally { button.disabled = false; }
+  };
+}
+// Discovery can finish after account settings opened. Add the entrance to
+// that dialog in place, without replacing typed settings or stealing focus.
+function mountAccountConnections(session) {
+  const panel = $('#accountDialog');
+  const outbox = panel?.querySelector('#accountOutbox');
+  const manager = connections;
+  if (!session || !currentCapabilities(session) || !manager || !panel?.open ||
+      !panel.querySelector('#accountDetails') || !outbox || panel.querySelector('#accountConnections')) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.id = 'accountConnections';
+  button.className = 'quiet-button';
+  button.textContent = 'Tormie’s connections';
+  button.onclick = () => {
+    if (currentCapabilities(session) && manager === connections && panel.open && panel.contains(button)) manager.open();
+  };
+  outbox.before(button);
 }
 async function attachWorkspaceCapabilities(epoch) {
   const session = capabilitySession;
@@ -1067,6 +1114,7 @@ async function attachWorkspaceCapabilities(epoch) {
     if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || state.onboarding?.status === 'active' || !!$('#chatToolEvents').children.length;
   }
   if (state.config.capabilities?.mcp_connections && !connections) connections = state.config.capabilities?.unified_capabilities?createCapabilitySettings({request,getIdentity:()=>isCurrent()?{userId:state.user?.id,epoch:state.epoch}:null}):createConnections({ request, dialog, sharedAdvertised: () => state.config.capabilities?.shared_connections === true, getDialogRevision: () => dialogRevision, isCurrent });
+  mountAccountConnections(session);
   if (!state.config.capabilities?.onboarding) return;
   if (session.pending) return session.pending;
   session.pending = (async () => {
@@ -1330,7 +1378,7 @@ async function loadRecords(cursor = null, { silent = false, append = false, relo
     const total = result.total ?? result.totalCount ?? incoming.length;
     if (append && nextCursor && (nextCursor === cursor || state.recordCursors?.has(nextCursor) || !incoming.length)) throw new APIError('The next page did not advance. Try loading more notes again.');
     const currentByID = new Map(state.records.map(record => [recordID(record), record]));
-    const fresh = incoming.map(record=>{const current=currentByID.get(recordID(record));if(current&&version(current)>version(record))return current;if(current&&version(current)===version(record)&&current.voice_processing&&(!record.voice_processing||String(record.voice_processing.updated_at)<String(current.voice_processing.updated_at)||record.voice_processing.id===current.voice_processing.id&&['failed','complete','needs_review'].includes(current.voice_processing.status)&&['queued','processing'].includes(record.voice_processing.status)))return {...record,voice_processing:current.voice_processing};return record;});
+    const fresh = incoming.map(record => mergeRecordProgress(currentByID.get(recordID(record)), record));
     // Poll the head without discarding pages already reached by the reader.
     // The fresh boundary removes disappeared head rows; only the older suffix
     // survives. If the head no longer overlaps, refill from its fresh cursor.
@@ -1942,7 +1990,7 @@ async function flushOutbox() {
         }
         if(waiting?.stage==='transcription'){
           if(!waiting.transcriptionBody?.asset_ids?.length)throw new APIError('Original saved. Review the selected recordings before transcription.',409,'sync_transcription_selection');
-          const admitted=await request('/records/'+encodeURIComponent(waiting.id)+'/transcription',{method:'POST',body:waiting.transcriptionBody,idempotencyKey:waiting.transcriptionKey,signal:flight.controller.signal,expectedUserID:owner});
+          const admitted=await request('/records/'+encodeURIComponent(waiting.id)+'/transcription',{method:'POST',...guardUnstampedSource(waiting.transcriptionBody),body:waiting.transcriptionBody,idempotencyKey:waiting.transcriptionKey,signal:flight.controller.signal,expectedUserID:owner});
           if(admitted.record?.id!==waiting.id||!admitted.job?.id)throw new APIError('Original saved. Transcription request was not confirmed.',502,'sync_transcription_ack_invalid');
           waiting=await outbox.transcriptionAdmitted(owner,waiting.id,admitted);recordsChanged=true;
           continue;
@@ -1955,7 +2003,7 @@ async function flushOutbox() {
         if (waiting?.stage === 'feedback') {
           if (!state.user || state.epoch !== epoch) break;
           const eventVersion = waiting.feedbackBody?.expected_version ?? waiting.feedbackVersion ?? 1;
-          const feedback = await request('/records/' + encodeURIComponent(waiting.id) + '/feedback', { method: 'POST', body: { ...(waiting.feedbackBody || {}), expected_version: eventVersion, trigger: 'note.created' }, idempotencyKey: waiting.key + ':feedback', signal: flight.controller.signal, expectedUserID: owner });
+          const feedback = await request('/records/' + encodeURIComponent(waiting.id) + '/feedback', { method: 'POST', ...guardUnstampedSource(waiting.feedbackBody), body: { ...(waiting.feedbackBody || {}), expected_version: eventVersion, trigger: 'note.created' }, idempotencyKey: waiting.key + ':feedback', signal: flight.controller.signal, expectedUserID: owner });
           if (!feedback.run?.id) throw new APIError('The original is saved. The brief response request was not confirmed.', 502, 'sync_feedback_ack_invalid');
           await outbox.remove(owner, waiting.id);
           if (!state.user || state.epoch !== epoch) break;
@@ -2046,14 +2094,8 @@ function account(options={}) {
       void openCommonWorkspace('settings', {section: 'developer'});
     };
   }
-  if (onboardingGuide) {
-    $('#accountOutbox').insertAdjacentHTML('beforebegin', '<button type="button" id="restartGuide" class="quiet-button">Open getting started guide</button>');
-    $('#restartGuide').onclick = async () => { const opened = await onboardingGuide.restart(); if (opened && state.user && $('#accountDialog').open) $('#accountDialog').close(); else if ($('#accountError')) { $('#accountError').hidden = false; $('#accountError').textContent = wtext('The guide did not reopen. Try again to use the latest account progress.'); } };
-  }
-  if (connections) {
-    $('#accountOutbox').insertAdjacentHTML('beforebegin', '<button type="button" id="accountConnections" class="quiet-button">Tormie’s connections</button>');
-    $('#accountConnections').onclick = () => connections.open();
-  }
+  mountAccountGuideButton(capabilitySession);
+  mountAccountConnections(capabilitySession);
   $('#accountOutbox').onclick = showOutbox;
   $('#recoverUploads').onclick = () => recoverUploads();
   $('#recoverUploads').insertAdjacentHTML('afterend', '<button type="button" id="importInstructions" class="quiet-button">Import instructions</button><button type="button" id="accountDiagnostics" class="quiet-button">Connection details</button>');

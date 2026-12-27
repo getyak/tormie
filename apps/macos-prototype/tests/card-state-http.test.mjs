@@ -60,7 +60,23 @@ test('real helper card endpoints preserve exact sources, pin all paging, safe sh
  assert.equal((await request('/api/records/'+last.id+'/card?version=2')).status,404);
  const related=await request('/api/records/'+last.id+'/related?version=1');assert.equal(related.value.cached,true);assert.equal(related.value.method,'tags-and-words');assert.equal(related.value.records.length,12);
  assert.equal((await request('/api/records/'+first.id,'DELETE',{expectedVersion:2,receipt:'wrong-version'})).status,409);assert.equal((await request('/api/records/'+first.id,'DELETE',{expectedVersion:1})).status,400);
+ // A reopened local editor has no signed-in account owner. Its persisted
+ // text and media still belong to the original until explicitly discarded.
+ assert.equal(account.workspaceKey,'demo');
+ const localDraftKey=suffix=>JSON.stringify(['tormie-workspace-draft-v1','tormie-local://mac','local','account-record-edit:'+first.id+suffix,'demo']);
+ const draftEndpoint=suffix=>'/api/client-drafts?key='+encodeURIComponent(localDraftKey(suffix));
+ for(const [suffix,value] of [['',{text:'Synthetic unsent local correction',expectedVersion:1}],[':media',{attachments:[{id:randomUUID()}]}]]){
+  assert.equal((await request(draftEndpoint(suffix),'PUT',{value})).status,200);
+  const conflict=await request('/api/records/'+first.id,'DELETE',{expectedVersion:1,receipt:'occupied-local'+suffix});
+  assert.equal(conflict.status,409,'A local edit blocks deletion of its original');
+  assert.deepEqual((await request(draftEndpoint(suffix))).value.value,value);
+  assert.equal((await request(draftEndpoint(suffix),'DELETE')).status,200);
+ }
+ const localLease=(await request(draftEndpoint(''))).value.retention;
  const deleted=await request('/api/records/'+first.id,'DELETE',{expectedVersion:1,receipt:'demo-delete'});assert.equal(deleted.status,200);assert.equal(deleted.value.deleted,true);assert.equal((await request('/api/records/'+first.id,'DELETE',{expectedVersion:1,receipt:'demo-delete'})).status,200);assert.equal((await request('/api/records/'+first.id+'/card?version=1')).status,404);
+ const lateLocal={text:'Late local edit',expectedVersion:1};
+ assert.equal((await request(draftEndpoint(''),'PUT',{value:lateLocal})).status,409);
+ assert.equal((await request('/api/client-drafts/retained','PUT',{key:localDraftKey(''),value:lateLocal},account,{'X-Tormie-Draft-Retention':localLease})).status,409);
  const demoTrash=await request('/api/records/trash?limit=60');assert.equal(demoTrash.value.records[0].id,first.id);assert.equal(Date.parse(deleted.value.expires_at)-Date.parse(deleted.value.deleted_at),7*86400000);
  const demoRestore=await request('/api/records/'+first.id+'/restore','POST',{expected_deleted_at:deleted.value.deleted_at,receipt:'demo-restore'});assert.equal(demoRestore.status,200);assert.equal(demoRestore.value.record.text,first.text);assert.equal((await request('/api/records/'+first.id,'DELETE',{expectedVersion:1,receipt:'demo-delete'})).status,409);
  const captureInput={text:'Synthetic durable capture',receipt:'durable-capture-replay',reception:'none'},captured=await request('/api/records','POST',captureInput);assert.equal(captured.status,200);const captureID=captured.value.recordId;

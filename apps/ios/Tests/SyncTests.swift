@@ -21,6 +21,98 @@ private final class FeedInvalidation: @unchecked Sendable {
         print("FAIL \(name)")
       }
     }
+    do {
+      let date = "2026-12-26T19:00:00Z"
+      let history = (0..<100).map { QueuedCapture(text: "Synthetic history " + String($0), createdAt: date) }
+      let today = QueuedCapture(text: "Synthetic first note today", createdAt: date)
+      let second = QueuedCapture(text: "Synthetic second note today", createdAt: date)
+      func replay(_ arrivals: [QueuedCapture], committing: Set<UUID> = []) -> (DeliveryPass, [QueuedCapture]) {
+        let pass = DeliveryPass(captures: history)
+        var queue = history + arrivals
+        for _ in 0..<4 {
+          let first = queue.removeFirst()
+          pass.savedCapture(first.id, lane: .text, in: queue, committing: committing)
+        }
+        return (pass, queue)
+      }
+      let interruptedPass = DeliveryPass(captures: [today])
+      interruptedPass.activeCaptures[today.id] = .reconnect
+      check(interruptedPass.retryingDisconnectedCapture && interruptedPass.captureHead(.text, in: [today], foreground: true) == nil,
+        "L-10 a lost receipt stays visible to polling but cannot start another upload")
+      interruptedPass.activeCaptures[second.id] = .ordinary
+      interruptedPass.activeCaptures[today.id] = nil
+      check(!interruptedPass.retryingDisconnectedCapture && interruptedPass.captureHead(.text, in: [today], foreground: true)?.id == today.id,
+        "L-10 normal work does not retain an earlier transfer's reconnect cadence")
+      let handoff = DeliveryPass(captures: [today])
+      handoff.activeCaptures[today.id] = .reconnect
+      handoff.handingOffFeedback(for: today.id)
+      let work = handoff.start([.feedback], drain: { _, _ in }, onIdle: {})
+      handoff.activeCaptures[today.id] = nil
+      check(handoff.retryingDisconnectedCapture && !handoff.canRetry(.feedback),
+        "L-10 the feedback handoff keeps recovery visible without duplicating the request")
+      await DeliveryPass.wait(for: work)
+      check(!handoff.retryingDisconnectedCapture && handoff.isIdle,
+        "L-10 feedback completion releases the retry cadence")
+      let (recovery, pending) = replay([today, second])
+      check(recovery.captureHead(.text, in: pending, foreground: true)?.id == today.id,
+        "L-07 a fresh original gets a turn during a hundred-note replay")
+      check(recovery.captureHead(.text, in: pending, foreground: false)?.id == history[4].id,
+        "L-07 a foreground reservation cannot broaden a background window")
+      var order = pending.filter { $0.id != today.id }
+      recovery.savedCapture(today.id, lane: .text, in: order, committing: [])
+      for i in 4..<8 {
+        check(recovery.captureHead(.text, in: order, foreground: true)?.id == history[i].id,
+          "L-07 earlier originals still make progress in their original order")
+        let saved = order.removeFirst()
+        recovery.savedCapture(saved.id, lane: .text, in: order, committing: [])
+      }
+      check(recovery.captureHead(.text, in: order, foreground: true)?.id == second.id,
+        "L-07 subsequent fresh arrivals share the same bounded turn")
+      var waiting = today
+      waiting.notBefore = Date().addingTimeInterval(120)
+      var held = today
+      held.syncBlocked = true
+      var retry = today
+      retry.frozenBody = Data([1])
+      for row in [waiting, held, retry, today] {
+        let (pass, items) = replay([row], committing: row == today ? [row.id] : [])
+        check(pass.captureHead(.text, in: items, foreground: true)?.id == history[4].id,
+          "L-07 new arrivals cannot skip Undo, blocked status, replay or a local write")
+      }
+      var limited = today
+      limited.retryAfter = Date().addingTimeInterval(60)
+      let delayed = history + [limited]
+      let cooling = CaptureCooldowns(delayed)
+      check(cooling.active(.text)?.id == limited.id && cooling.active(.media) == nil &&
+        cooling.active(.text, at: Date().addingTimeInterval(90)) == nil,
+        "L-07 a fresh note's service cooldown survives a new pass without reordering the journal")
+    }
+    do {
+      var cadence = ForegroundSyncCadence()
+      func delay(busy: Bool = false, failed: Bool = false) -> Int {
+        cadence.delay(offline: false, failed: failed, busy: busy)
+      }
+      check(delay() == 2, "L-06 the first foreground pull stays responsive")
+      for _ in 0..<6 { cadence.observe(progressed: false, failed: false) }
+      check(delay() == 4, "L-06 six empty cycles reduce idle polling")
+      for _ in 0..<90 { cadence.observe(progressed: false, failed: false) }
+      check(delay() == 6 && delay(busy: true) == 2,
+        "L-06 quiet reads remain bounded and active work retains the fast interval")
+      cadence.observe(progressed: true, failed: false)
+      check(delay() == 2, "L-06 a new cursor resets the idle interval")
+      for expected in [8, 16, 32, 60, 60] {
+        cadence.observe(progressed: false, failed: true)
+        check(delay(busy: true, failed: true) == expected, "L-10 repeated failures back off at a bounded rate")
+        check(cadence.delay(offline: false, failed: true, busy: true, disconnectedOutbox: true) == min(expected, 16),
+          "L-10 waiting originals probe an interrupted connection without a path change")
+      }
+      check(cadence.delay(offline: true, failed: true, busy: true, disconnectedOutbox: true) == 60 &&
+        cadence.delay(offline: false, failed: true, busy: false, disconnectedOutbox: true) == 60,
+        "L-10 a disconnected outbox never speeds up the offline watchdog or an idle workspace")
+      check(cadence.delay(offline: true, failed: false, busy: true) == 60, "L-05 the offline watchdog stays quiet")
+      cadence.observe(progressed: true, failed: false)
+      check(delay() == 2 && delay(failed: true) == 8, "L-10 a successful pull clears accumulated failures")
+    }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(
       "tormie-sync-tests-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -265,6 +357,21 @@ private final class FeedInvalidation: @unchecked Sendable {
       failed.state?.syncCursor == "0" && !failed.records.isEmpty
         && failed.syncFeedIssue != nil && failed.error == nil && failed.lastSuccessfulSync == nil,
       "A failed disk commit cannot advance the retry cursor or claim caught-up status")
+    for (scenario, expected) in [("disconnect", 16), ("busy", 60)] {
+      let phone = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cold-" + scenario))))
+      phone.serverAddress = origin.absoluteString
+      phone.session = ServiceSession(user: user, accessToken: "synthetic-cold-" + scenario, expiresAt: nil)
+      phone.state = CachedWorkspace(identity: identity)
+      let item = QueuedCapture(text: "Synthetic original after restart", createdAt: "2026-10-30T01:02:03Z")
+      phone.state?.pending.enqueue(item)
+      var cadence = ForegroundSyncCadence()
+      for _ in 0..<5 { cadence.observe(progressed: false, failed: true) }
+      await phone.refresh()
+      check(phone.workspaceRefreshIssue != nil && phone.syncFeedIssue != nil &&
+        phone.pending.map(\.id) == [item.id] && phone.nextSyncDelay(cadence) == expected,
+        "L-10 offline restart distinguishes a dropped connection from service overload (\(scenario))")
+      phone.pause()
+    }
     let ordering = WorkspaceStore(
       cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("ordering"))))
     ordering.serverAddress = origin.absoluteString
@@ -757,7 +864,23 @@ private final class FeedInvalidation: @unchecked Sendable {
     check(!incompatible && entry.recordAttachment?.id == file.id && entry.captureDrafts.contains(separate),
       "An incompatible photo cannot replace a file or be silently dropped")
     check(await entry.openWritingDraft(nil, session: entrySession), "A fresh picker parks the file draft")
-    check(!entry.hasWritingDraft && entry.captureDrafts.contains(file), "An empty editor leaves a parked file recoverable")
+    // Opening a text file promotes its inferred import origin to a durable
+    // flag. Parking it must preserve both that privacy boundary and the file.
+    var parkedFile = file
+    parkedFile.importedText = true
+    let parkedState = try await entryDisk.load(identity: identity)
+    check(!entry.hasWritingDraft && entry.captureDrafts.contains(parkedFile) &&
+      parkedState?.writingDraft == nil && parkedState?.mediaDrafts?.contains(parkedFile) == true,
+      "An empty editor leaves the exact parked file and its import origin recoverable on disk")
+    check(await entry.openWritingDraft(file.id, session: entrySession),
+      "Reopen the parked file by its original identity")
+    guard let reopened = entry.recordAttachment, let media = reopened.localMedia else { throw WorkspaceError.storage }
+    let restoredFile = try await entry.chatMediaURL(media)
+    let restoredBytes = try Data(contentsOf: restoredFile)
+    check(reopened == parkedFile && reopened.savesWithoutProcessing &&
+      restoredBytes == Data("Synthetic local original".utf8) && entry.recordDraft.isEmpty &&
+      entry.recordContext.savedLocationLabel == nil && entry.pending.isEmpty,
+      "Reopening keeps the original bytes private and separate from other words and places")
     entry.pause()
     let caption = "  Synthetic photo note\n"
     writing.recordDraft = caption
@@ -821,6 +944,48 @@ private final class FeedInvalidation: @unchecked Sendable {
     ordering.pause()
     store.pause()
     failed.pause()
+    do {
+      let phone = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("heartbeat"))))
+      phone.serverAddress = origin.absoluteString
+      phone.session = ServiceSession(user: user, accessToken: "synthetic-session")
+      phone.state = CachedWorkspace(identity: identity, syncCursor: "4516")
+      let epoch = phone.writingSessionID
+      var cycles = 0
+      phone.onSyncCycle = { [weak phone] in
+        cycles += 1
+        if cycles == 2 {
+          // No sleep exists while performSync owns its request. Several
+          // path transitions should leave just one follow-up read.
+          for _ in 0..<2 {
+            phone?.networkPathChanged(available: false, epoch: epoch)
+            phone?.networkPathChanged(available: true, epoch: epoch)
+          }
+        }
+      }
+      phone.networkPathChanged(available: false, epoch: epoch)
+      phone.startSync()
+      phone.startSync()
+      try await Task.sleep(for: .milliseconds(80))
+      phone.networkPathChanged(available: true, epoch: UUID())
+      check(cycles == 0 && phone.networkPathOffline, "L-05 stale path changes do not wake offline polling")
+      phone.networkPathChanged(available: true, epoch: epoch)
+      phone.networkPathChanged(available: true, epoch: epoch)
+      let until = ContinuousClock.now.advanced(by: .seconds(1))
+      while cycles == 0 && ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(20)) }
+      check(cycles == 1, "L-05 one restored path wakes the current account before the normal polling interval")
+      phone.networkPathChanged(available: false, epoch: epoch)
+      phone.networkPathChanged(available: true, epoch: epoch)
+      let followUp = ContinuousClock.now.advanced(by: .milliseconds(1_800))
+      while cycles < 3 && ContinuousClock.now < followUp { try await Task.sleep(for: .milliseconds(20)) }
+      try await Task.sleep(for: .milliseconds(80))
+      check(cycles == 3, "L-05 recovery during an in-flight read coalesces into one immediate follow-up")
+      phone.pause()
+      phone.networkPathChanged(available: false, epoch: epoch)
+      phone.networkPathChanged(available: true, epoch: epoch)
+      try await Task.sleep(for: .milliseconds(80))
+      check(cycles == 3, "L-05 an inactive workspace never restarts the foreground loop")
+      phone.onSyncCycle = nil
+    }
     print("\(checks) sync drain checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

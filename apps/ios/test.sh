@@ -9,14 +9,16 @@ fi
 mkdir -p build
 
 compile_workspace_store_test() {
-  xcrun swiftc InterfaceLanguage.swift InterfaceCatalog.swift InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift \
+  # Parse the shared workspace sources once per executable. This keeps the
+  # same unoptimized host tests as the storage and capture suites.
+  xcrun swiftc -whole-module-optimization InterfaceLanguage.swift InterfaceCatalog.swift InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift \
     MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift \
     RecordTagScope.swift WorkspaceStore.swift WorkspaceCleanup.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift "$@"
 }
 
 test_account_deletion() (
   deletion_test="${DEV_ARTIFACT_DIR:-build}/account-deletion-store-tests"
-  compile_workspace_store_test -whole-module-optimization DeviceAccountStores.swift \
+  compile_workspace_store_test DeviceAccountStores.swift \
     SystemCaptureCore.swift SystemRecordingCore.swift RecordReminderCore.swift AgentSpaceCore.swift \
     WatchPhoneStore.swift ../watch/WatchProtocol.swift ../watch/WatchMessages.swift ../watch/WatchCaptureJournal.swift \
     Tests/AccountDeletionStoreTests.swift -o "$deletion_test"
@@ -43,7 +45,7 @@ fi
 
 test_storage() (
   binary="${DEV_ARTIFACT_DIR:-build}/storage-reliability"
-  compile_workspace_store_test -whole-module-optimization Tests/StorageReliabilityTests.swift -o "$binary"
+  compile_workspace_store_test Tests/StorageReliabilityTests.swift -o "$binary"
   "$binary"
 )
 if [ "${1:-}" = "--storage" ]; then
@@ -58,7 +60,7 @@ case "${1:-}" in
       --eval-chat) suite=ChatSendTests ;;
       --eval-capture) suite=CaptureDeliveryTests ;;
     esac
-    compile_workspace_store_test -whole-module-optimization "Tests/$suite.swift" -o "${DEV_ARTIFACT_DIR:?}/$suite"
+    compile_workspace_store_test "Tests/$suite.swift" -o "${DEV_ARTIFACT_DIR:?}/$suite"
     "$DEV_ARTIFACT_DIR/$suite" "http://127.0.0.1:${2:?}"
     exit ;;
   --eval-preview)
@@ -152,7 +154,7 @@ build/audio-draft-tests
 xcrun swiftc InterfaceLanguage.swift InterfaceCatalog.swift LiveCore.swift ChatMedia.swift ServiceClient.swift MediaPreviewCore.swift Tests/MediaPreviewTests.swift -o build/media-preview-tests
 build/media-preview-tests
 
-xcrun swiftc InterfaceLanguage.swift InterfaceCatalog.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift Tests/RecordFeedTests.swift -o build/record-feed-tests
+xcrun swiftc InterfaceLanguage.swift InterfaceCatalog.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordTags.swift RecordFeed.swift Tests/RecordFeedTests.swift -o build/record-feed-tests
 
 xcrun swiftc InterfaceLanguage.swift InterfaceCatalog.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift RecordTags.swift RecordSearch.swift Tests/RecordSearchTests.swift -o build/record-search-tests
 build/record-search-tests

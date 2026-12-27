@@ -20,6 +20,7 @@ struct LiveImagePreview: View {
   var alignment: Alignment = .center
   var reloadToken = 0
   var onFailure: (() -> Void)? = nil
+  var onLoaded: (() -> Void)? = nil
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -120,6 +121,7 @@ struct LiveImagePreview: View {
         localPhoto: recordPhotoLoader)
       guard activeRequest == requested else { return }
       withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { image = decoded }
+      onLoaded?()
     } catch {
       guard !Task.isCancelled, activeRequest == requested else { return }
       if image == nil {

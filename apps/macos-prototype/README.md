@@ -2,6 +2,8 @@
 
 AppKit hosts the [shared desktop](../../docs/structure.md) in WebKit. A loopback helper owns account isolation, the local archive, drafts and local Agent sessions. The directory name and installed identity remain stable for upgrades.
 
+Both **On this Mac** and signed-in workspaces mount the same desktop. Local mode reads originals from this Mac and saves captures, attachments and drafts in the local archive. Account-only actions offer sign-in. Switching workspaces does not upload local originals. The local host has no shared-service transport. Keep this boundary covered in `tests/local-workspace.test.mjs`, including offline startup, relaunch and sign-in.
+
 ## Run
 
 Use macOS 14+, Xcode command-line tools, Node 22+ and the Rust CLI toolchain. The app packages its Node runtime. Install and authenticate a local client only when using that client. Pi uses RPC. A local build does not publish or notarize a release.

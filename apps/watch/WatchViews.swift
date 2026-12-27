@@ -88,6 +88,12 @@ struct WatchRecentsView: View {
             .accessibilityElement(children: .combine)
         }
       }
+      // Generic guidance only. Never expose another account's existence,
+      // recording count, times, titles, speech or transfer state.
+      Text(watchLabel(.watchAccountHint))
+        .font(.footnote).foregroundStyle(WatchPalette.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .listRowBackground(Color.clear)
     }.navigationTitle(watchLabel(.watchRecents)).privacySensitive()
   }
 }

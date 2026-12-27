@@ -176,8 +176,12 @@ import UserNotifications
     try await install(next, expected: expected)
     center.removeDeliveredNotifications(withIdentifiers: [reminder.notificationID])
   }
+  func canOpen(_ reminder: RecordReminder) -> Bool {
+    guard let expected = try? current() else { return false }
+    return reminder.canAct(in: expected)
+  }
   func open(_ reminder: RecordReminder) {
-    guard let expected = try? current(), reminder.canAct(in: expected) else { error = RecordReminderError.stale.localizedDescription; return }
+    guard canOpen(reminder) else { error = RecordReminderError.stale.localizedDescription; return }
     if pendingOpen?.id == reminder.id || openQueue.contains(where: { $0.id == reminder.id }) { return }
     if pendingOpen == nil { pendingOpen = reminder } else if openQueue.count < 8 { openQueue.append(reminder) }
     foregroundReminder = nil

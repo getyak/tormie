@@ -277,7 +277,7 @@ public interface ITormieApiClient
     Task<NoteRecord> UpdateNoteAsync(string id, NoteUpdateInput input, string idempotencyKey, CancellationToken ct = default);
     Task<DeleteReceipt> DeleteNoteAsync(string id, int expectedVersion, string idempotencyKey, CancellationToken ct = default);
     Task<RestoreReceipt> RestoreNoteAsync(string id, DateTimeOffset expectedDeletedAt, string idempotencyKey, CancellationToken ct = default);
-    Task<NoteRecord> RestoreTextAsync(string id, int fromVersion, int expectedVersion, string idempotencyKey, CancellationToken ct = default);
+    Task<NoteRecord> RestoreTextAsync(string id, int fromVersion, int expectedVersion, string idempotencyKey, DateTimeOffset? expectedUpdatedAt = null, CancellationToken ct = default);
     Task<NoteFeedbackResult> RequestFeedbackAsync(string id, int? expectedVersion, string idempotencyKey, CancellationToken ct = default);
 
     Task<PlacesSnapshot> GetPlacesAsync(string? recordId = null, CancellationToken ct = default);

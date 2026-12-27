@@ -11,6 +11,25 @@ import Foundation
   let original=Data("Synthetic original bytes, unchanged. 中文 🌿".utf8)
   let file=root.appendingPathComponent("original.txt");try original.write(to:file)
   let storage=ChatMediaStore(root:root.appendingPathComponent("drafts"))
+  let voiceFile = root.appendingPathComponent("synthetic.m4a")
+  try original.write(to: voiceFile)
+  let voice = try await storage.stage(voiceFile, owner: owner, mime: "audio/mp4")
+  try Data("Synthetic later replacement".utf8).write(to: voiceFile)
+  let reopened = ChatMediaStore(root: root.appendingPathComponent("drafts"))
+  check(try await reopened.bytes(voice, owner: owner) == original,
+    "After reopening, the saved audio copy has its original bytes even if the source is replaced")
+  _ = try voiceFile.resourceValues(forKeys: [.fileSizeKey])
+  let fragment = Data(original.prefix(8))
+  try fragment.write(to: voiceFile)
+  do {
+    _ = try await reopened.stage(voiceFile, owner: owner, mime: "audio/mp4", recordingBytes: original.count)
+    check(false, "A stale open review cannot authorize a truncated copy")
+  } catch ChatMediaError.missing {
+    check(try Data(contentsOf: voiceFile) == fragment, "Rejecting a changed take leaves the original available")
+  }
+  let accepted = try await reopened.stage(voiceFile, owner: owner, mime: "audio/mp4", recordingBytes: fragment.count)
+  check(try await reopened.bytes(accepted, owner: owner) == fragment,
+    "A fresh explicit review at the new length can stage the same URL without using stale metadata")
   let media=try await storage.stage(file,owner:owner,mime:"text/plain")
   check(try await storage.bytes(media,owner:owner)==original,"Staged originals retain exact bytes")
   do{_=try await storage.bytes(media,owner:other);check(false,"Owner boundary")}catch{check(true,"Owner boundary")}

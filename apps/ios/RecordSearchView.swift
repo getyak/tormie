@@ -60,6 +60,7 @@ struct LiveSearch: View {
   @State private var selected: NoteSearchSelection?
   @State private var recentRemote: [String: ServiceRecord] = [:]
   @State private var queuedDuringSearch: Set<String> = []
+  @State private var initialVersions: [String: Int] = [:]
   @State private var local: [ServiceRecord] = []
   @State private var pages = RecordSearchPages()
   @State private var activeRequest: NoteSearchRequest?
@@ -112,7 +113,7 @@ struct LiveSearch: View {
         .navigationDestination(item: $selected) { selection in
           if case .browse(let onReference) = destination {
             RecordSearchReader(store: store, epoch: epoch, snapshot: selection.record, onReference: onReference,
-              onTag: { tag in filter.tag = tag; selected = nil })
+              onTag: { tag in filter.tag = tag; selected = nil }, searchTerm: request.query)
           }
         }
       }
@@ -127,7 +128,7 @@ struct LiveSearch: View {
         }
         initializedScope = true
       }
-      queuedDuringSearch = Set(queuedRecords.map(\.id))
+      queuedDuringSearch.formUnion(queuedRecords.map(\.id))
       searchFocused = true
     }
     .onChange(of: queuedRecords.map(\.id)) { previous, next in
@@ -276,7 +277,7 @@ struct LiveSearch: View {
   private var recentTags: [String] {
     var seen: Set<Data> = []
     var values: [String] = []
-    let records = (store.records + queuedRecords).filter(showsRecord).map {
+    let records = RecordSearchResults.effective(cached: store.records, pending: queuedRecords).filter(showsRecord).map {
       (record: $0, date: RecordTimestamp.date($0.capturedAt) ?? .distantPast)
     }.sorted { $0.date > $1.date }
     for entry in records.prefix(100) {
@@ -349,7 +350,7 @@ struct LiveSearch: View {
   private var recentlyOpened: [ServiceRecord] {
     let ids = store.searchHistory.openedIDs
     guard !ids.isEmpty else { return [] }
-    let owned = (store.records + queuedRecords)
+    let owned = RecordSearchResults.effective(cached: store.records, pending: queuedRecords)
       .filter { ids.contains($0.id) }
     let recent = ids.compactMap { id in owned.first { $0.id == id } ?? recentRemote[id] }
     return recent.filter(showsRecord)
@@ -371,6 +372,16 @@ struct LiveSearch: View {
       ForEach(matches) { record in hitRow(record, query: request.query) }
     }
     if remoteIssue {
+      if pages.records.isEmpty {
+        if matches.isEmpty {
+          searchState(language.text(.iosSearchCachedEmpty), symbol: "magnifyingglass",
+            detail: language.text(.iosSearchCachedOnly))
+            .accessibilityIdentifier("record-search-cached-empty")
+        } else {
+          Text(language.text(.iosSearchCachedOnly)).font(.footnote).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
+        }
+      }
       WorkspaceRetryControl(title: language.text(matches.isEmpty || !pages.records.isEmpty ? .iosSearchRetry : .iosSearchAll), symbol: "icloud.slash") {
         if pages.cursor != nil { requestMore() } else { reloadRevision += 1 }
       }.accessibilityIdentifier("record-search-retry").padding(.vertical, 5)
@@ -395,22 +406,13 @@ struct LiveSearch: View {
   }
 
   private var currentMatches: [ServiceRecord] {
-    let deleted = store.searchDeletedRecordIDs
     // Cached results are provisional until the first complete remote pass.
     let remote = pages.records
     let fallback = remote.isEmpty && (waitingForRemote || remoteIssue)
-    let synced = fallback ? local : remote
-    let syncedIDs = Set(synced.map(\.id))
-    // A page fetched before an outbox acknowledgement may not contain that
-    // newly synced note. Resolve IDs seen in the outbox against their latest versions.
-    let acknowledged = queuedDuringSearch.isEmpty ? [] : store.records.filter { queuedDuringSearch.contains($0.id) }
-    let queued = RecordSearchHit.local(RecordMerge.apply(existing: queuedRecords, incoming: acknowledged),
-      query: request.query, filter: filter, cutoff: filter.cutoff(in: searchCalendar), excluding: deleted)
-    let pending = queued.filter { !syncedIDs.contains($0.id) }
-    if filter.oldestFirst {
-      return ((fallback ? Array(synced.reversed()) : synced) + pending.reversed()).filter(showsRecord)
-    }
-    return (pending + synced).filter(showsRecord)
+    let synced = fallback ? (filter.oldestFirst ? Array(local.reversed()) : local) : remote
+    return RecordSearchResults.resolve(matches: synced, cached: store.records, pending: queuedRecords,
+      initialVersions: initialVersions, seenPending: queuedDuringSearch, query: request.query, filter: filter,
+      cutoff: filter.cutoff(in: searchCalendar), deleted: store.searchDeletedRecordIDs, choosingSource: choosingSource)
   }
 
   private func hitRow(_ record: ServiceRecord, query: String) -> some View {
@@ -425,6 +427,7 @@ struct LiveSearch: View {
           selected = NoteSearchSelection(record: record)
           Task { await store.rememberSearch(query: query, openedID: record.id, epoch: epoch) }
         case .choose(let onSelect):
+          guard !queuedRecords.contains(where: { $0.id == record.id }) else { return }
           Task { await store.rememberSearch(query: query, epoch: epoch) }
           onSelect(record)
         }
@@ -456,11 +459,11 @@ struct LiveSearch: View {
   }
 
   private func loadRecentlyOpened() async {
-    guard ownsSearch, let client = store.client else { return }
+    guard ownsSearch, !store.networkPathOffline else { return }
     let alreadyCached = Set(store.records.map(\.id) + queuedRecords.map(\.id))
     for id in store.searchHistory.openedIDs where !alreadyCached.contains(id) && !store.searchDeletedRecordIDs.contains(id) {
       guard !Task.isCancelled, ownsSearch, store.searchHistory.openedIDs.contains(id) else { return }
-      guard let detail = try? await client.record(id), detail.record.id == id else { continue }
+      guard let detail = try? await store.readRecordForDisplay(id, epoch: epoch), detail.record.id == id else { continue }
       guard !Task.isCancelled, ownsSearch, store.searchHistory.openedIDs.contains(id) else { return }
       recentRemote[id] = detail.record
     }
@@ -477,6 +480,7 @@ struct LiveSearch: View {
     remoteIssue = false
     guard !next.isIdle else { return }
     let cached = store.records
+    initialVersions = Dictionary(cached.map { ($0.id, $0.version) }, uniquingKeysWith: max)
     let deleted = store.searchDeletedRecordIDs
     let cutoff = next.filter.cutoff(in: searchCalendar)
     let matches = await Self.matchCache(cached, next, cutoff, deleted)
@@ -800,6 +804,7 @@ private struct NoteSearchQuestion: View {
 private struct RecordSearchRow: View {
   let hit: RecordSearchHit
   let query: String
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.timeZone) private var timeZone
@@ -822,6 +827,8 @@ private struct RecordSearchRow: View {
         }
         Text(metadata).font(.caption).foregroundStyle(.secondary)
           .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+          .contentTransition(reduceMotion ? .identity : .opacity)
+          .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hit.record.version == 0)
       }.frame(maxWidth: .infinity, alignment: .leading)
       Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
         .foregroundStyle(.tertiary).padding(.top, 7).accessibilityHidden(true)
@@ -847,23 +854,14 @@ private struct RecordSearchRow: View {
   private var metadata: String {
     let date = RecordTimestamp.date(hit.record.capturedAt)?.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted,
       locale: Locale(identifier: language.rawValue), calendar: calendar, timeZone: timeZone))
-    let status = hit.record.version == 0 ? language.text(.iosSearchOnDevice)
+    let status = hit.record.version == 0 ? language.text(.iosSearchUnsynced) : nil
+    let source = hit.inBothLayers ? language.text(.iosSearchBothLayers)
       : (hit.context == "Transcript" ? language.text(.iosRecText) : hit.context ?? hit.record.tags?.first)
-    return [status, date].compactMap { $0 }.joined(separator: " · ")
+    return [status, source, date].compactMap { $0 }.joined(separator: " · ")
   }
 
   private func highlight(_ text: String) -> AttributedString {
-    var attributed = AttributedString(text)
-    var start = text.startIndex
-    while !query.isEmpty, start < text.endIndex,
-      let match = text.range(of: query, options: .caseInsensitive, range: start..<text.endIndex) {
-      guard let range = Range(match, in: attributed) else { break }
-      attributed[range].backgroundColor = liveGreen.opacity(0.16)
-      // Inherit the title or excerpt font so a match cannot reflow the line.
-      attributed[range].foregroundColor = liveInk
-      start = match.upperBound
-    }
-    return attributed
+    AttributedString(text).markingSearch(query)
   }
 }
 
@@ -1020,18 +1018,36 @@ struct RecordSearchReader: View {
   let onReference: (ServiceRecord) -> Void
   var onManagePlaces: (() -> Void)? = nil
   var onTag: ((String) -> Void)? = nil
+  var searchTerm = ""
+  @State private var refreshed: ServiceRecord?
+  @State private var opened = false
+  @State private var editing: ServiceRecord?
+  @State private var registration = RecordEditorRegistration()
+  @Environment(\.scenePhase) private var scene
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.timeZone) private var timeZone
   @Environment(\.calendar) private var calendar
 
   private var pending: QueuedCapture? {
-    store.searchPendingCaptures.first { $0.id.uuidString.lowercased() == snapshot.id }
+    store.searchPendingCaptures.first { $0.recordID == snapshot.id }
+  }
+  private var editable: ServiceRecord? {
+    // The Places reader manages associations. Only browse results open
+    // the Notes editor. A shared-extension receipt is not an editor slot.
+    guard onManagePlaces == nil, let record = current else { return nil }
+    if let pending {
+      return store.canEditPendingRecord(pending) ? pending.localRecord : nil
+    }
+    guard record.version > 0, !store.pending.contains(where: { $0.recordID == record.id }) else { return nil }
+    return record
   }
   private var current: ServiceRecord? {
     guard let epoch, epoch == store.connectionOwnerEpoch, !store.searchDeletedRecordIDs.contains(snapshot.id) else { return nil }
-    return store.records.first { $0.id == snapshot.id && $0.version >= snapshot.version }
-      ?? pending?.localRecord ?? searchSystemNotes(in: store).first { $0.id == snapshot.id }
-      ?? (snapshot.version > 0 ? snapshot : nil)
+    if let local = pending?.localRecord ?? searchSystemNotes(in: store).first(where: { $0.id == snapshot.id }) { return local }
+    let cached = store.records.first { $0.id == snapshot.id && $0.version >= snapshot.version }
+    let basis = cached ?? (snapshot.version > 0 ? snapshot : nil)
+    guard let refreshed, refreshed.id == snapshot.id else { return basis }
+    return RecordMerge.apply(existing: [basis].compactMap { $0 }, incoming: [refreshed]).first
   }
 
   var body: some View {
@@ -1048,12 +1064,12 @@ struct RecordSearchReader: View {
           if !record.text.isEmpty {
             // Selecting text here would swallow tag taps, so tags stay tappable
             // and the toolbar carries Copy instead.
-            RecordTaggedText(text: record.text, catalog: record.tags ?? [], onTag: onTag)
+            RecordTaggedText(text: record.text, catalog: record.tags ?? [], onTag: onTag, searchTerm: searchTerm)
           }
           if let words = record.attachedTranscriptText {
             VStack(alignment: .leading, spacing: 6) {
               Label(language.text(.iosRecText), systemImage: "waveform").font(.caption).foregroundStyle(.secondary)
-              Text(words).textSelection(.enabled)
+              Text(AttributedString(words).markingSearch(searchTerm)).textSelection(.enabled)
             }
           }
           if record.version == 0, let media = pending?.localMedia, media.kind == "audio" {
@@ -1068,12 +1084,27 @@ struct RecordSearchReader: View {
         }.padding(22).frame(maxWidth: 680, alignment: .leading)
           .frame(maxWidth: .infinity, alignment: .center)
       } else {
-        Label(language.text(.iosSearchNoteUnavailable), systemImage: "doc")
-          .font(.subheadline).foregroundStyle(.secondary).padding(32)
+        VStack(spacing: 12) {
+          Image(systemName: "doc").font(.title2).foregroundStyle(.secondary).accessibilityHidden(true)
+          Text(language.text(.iosPlacesNoteGone)).font(.body)
+            .multilineTextAlignment(.center).accessibilityIdentifier("record-search-unavailable")
+        }.padding(32).frame(maxWidth: .infinity)
       }
     }.navigationTitle(language.text(.iosPlacesNoteTitle)).navigationBarTitleDisplayMode(.inline)
       .toolbar(.visible, for: .navigationBar)
       .toolbar {
+        if editable != nil {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button {
+              // Sync may have acknowledged the edit while the button was
+              // visible. Resolve the current basis again at the actual tap.
+              guard editing == nil, let latest = editable else { return }
+              editing = latest
+            } label: { Label(language.text(.iosCardEditRecord), systemImage: "pencil") }
+              .labelStyle(.iconOnly)
+              .accessibilityIdentifier("record-search-edit")
+          }
+        }
         if let onManagePlaces, (current?.version ?? 0) > 0 {
           ToolbarItem(placement: .topBarTrailing) {
             Button(language.text(.iosPlacesManage), systemImage: "mappin.and.ellipse", action: onManagePlaces)
@@ -1089,11 +1120,33 @@ struct RecordSearchReader: View {
         }
         if let record = current, record.version > 0 {
           ToolbarItem(placement: .topBarTrailing) {
-            Button { onReference(record) } label: { Label(language.text(.iosSearchReferenceNote), systemImage: "quote.bubble") }
+            Button {
+              guard let latest = current, latest.version == record.version else { return }
+              onReference(latest)
+            } label: { Label(language.text(.iosSearchReferenceNote), systemImage: "quote.bubble") }
               .labelStyle(.iconOnly)
               .accessibilityIdentifier("record-search-reference")
           }
         }
       }.accessibilityIdentifier("record-search-reader")
+      .sheet(item: $editing, onDismiss: { registration.close() }) { record in
+        LiveRecordEditor(store: store, record: record, registration: registration)
+          .presentationDragIndicator(.visible)
+      }
+      .onChange(of: store.connectionOwnerEpoch) {
+        registration.close()
+        editing = nil
+      }
+      .task(id: scene == .active && !store.networkPathOffline) {
+        guard scene == .active, !store.networkPathOffline, let epoch, epoch == store.connectionOwnerEpoch,
+          snapshot.version > 0, pending == nil else { return }
+        // Places has just read this record. Recheck it only on subsequent
+        // foreground or network transitions, as for a search result.
+        let justLoaded = !opened && onManagePlaces != nil
+        opened = true
+        guard !justLoaded, let result = try? await store.readRecordForDisplay(snapshot.id, epoch: epoch),
+          !Task.isCancelled, epoch == store.connectionOwnerEpoch else { return }
+        refreshed = result.record
+      }
   }
 }

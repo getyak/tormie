@@ -1,6 +1,7 @@
 import AuthenticationServices
 import AVKit
 import CryptoKit
+import Network
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -158,7 +159,7 @@ extension View {
 }
 
 struct WorkspaceStateView: View {
-  enum Kind { case empty, loading, error, notice }
+  enum Kind { case empty, loading, error, notice, paused }
   let kind: Kind
   let title: String
   var message: String? = nil
@@ -171,6 +172,7 @@ struct WorkspaceStateView: View {
     case .loading: "clock"
     case .error: "exclamationmark.circle"
     case .notice: "checkmark.circle"
+    case .paused: "pause.circle"
     }
   }
   @ViewBuilder private var indicator: some View {
@@ -216,7 +218,34 @@ struct WorkspaceStateView: View {
   }
 }
 
+// UIKit may refuse the extension or expire it at any point. The recording
+// was saved before this request. Foreground recovery does not need a grant.
+@MainActor private final class RecordingBackgroundTime {
+  private var task = UIBackgroundTaskIdentifier.invalid
+
+  static func request(for store: WorkspaceStore) {
+    guard UIApplication.shared.isProtectedDataAvailable else { return }
+    let time = RecordingBackgroundTime()
+    guard let id = store.beginRecordingWindow(release: { time.finish() }) else { return }
+    time.task = UIApplication.shared.beginBackgroundTask(withName: "Finish saved recording") { [weak store] in
+      Task { @MainActor in
+        store?.endRecordingWindow(id)
+        time.finish()
+      }
+    }
+    if time.task == .invalid { store.endRecordingWindow(id) }
+  }
+
+  private func finish() {
+    guard task != .invalid else { return }
+    let current = task
+    task = .invalid
+    UIApplication.shared.endBackgroundTask(current)
+  }
+}
+
 struct LiveWorkspace: View {
+  @State private var resumeID: UUID?
   @State private var store = WorkspaceStore(additionalStores: { owner in
     try await DeviceAccountStores().erase(owner)
   })
@@ -234,8 +263,6 @@ struct LiveWorkspace: View {
     ZStack {
       if store.session != nil {
         AccountWorkspace(store: store).modifier(WorkspaceLanguage(owner: store.identity?.storageKey ?? "pending")).id(store.connectionOwnerEpoch).transition(handoff)
-          .environment(\.voiceWaveformsEnabled, store.config?.capabilities.voiceWaveforms == true)
-          .environment(\.sharedVoiceJobsEnabled, store.config?.capabilities.voiceJobs == true)
       } else if store.restoringSession {
         WorkspaceStateView(kind: .loading, title: language.text(.iosLiveOpening))
       } else if store.storageRecoveryRequired {
@@ -256,6 +283,14 @@ struct LiveWorkspace: View {
     .tint(liveGreen)
     .menuOrder(.fixed)
     .task {
+      // Background launch may precede the first unlock. Do not interpret an
+      // inaccessible Keychain or cache as a signed-out or damaged workspace.
+      if !UIApplication.shared.isProtectedDataAvailable {
+        for await _ in NotificationCenter.default.notifications(named: UIApplication.protectedDataDidBecomeAvailableNotification) {
+          if UIApplication.shared.isProtectedDataAvailable { break }
+        }
+        guard !Task.isCancelled, UIApplication.shared.isProtectedDataAvailable else { return }
+      }
       RecordReminders.shared.register()
       store.onIdentityChange = { [weak store] expected in
         let current = try? SystemCaptureJournal.live().currentContext().account.key
@@ -272,6 +307,15 @@ struct LiveWorkspace: View {
     .task(id: store.identity?.storageKey) {
       if store.identity != nil { await SystemCaptureBridge.shared.resume(store) }
     }
+    .task(id: store.connectionOwnerEpoch) {
+      guard let epoch = store.connectionOwnerEpoch else { return }
+      let monitor = NWPathMonitor()
+      defer { monitor.cancel() }
+      for await path in monitor {
+        guard !Task.isCancelled, store.connectionOwnerEpoch == epoch else { return }
+        store.networkPathChanged(available: path.status != .unsatisfied, epoch: epoch)
+      }
+    }
     .onOpenURL { url in
       if url.absoluteString == "tormie://plans" || AgentDestination(url: url) != nil { AgentUpdates.shared.open(url) }
       else if let mode = SystemCaptureMode(url: url) { SystemCaptureBridge.shared.open(mode) }
@@ -283,20 +327,39 @@ struct LiveWorkspace: View {
     .onReceive(NotificationCenter.default.publisher(for: .tormieSystemCapture)) { _ in
       Task { await SystemCaptureBridge.shared.resume(store) }
     }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+      if phase == .active { resumeIfReady() }
+      else if store.session != nil { Task { await SystemCaptureBridge.shared.resume(store) } }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+      store.endRecordingWindow()
+    }
     .onChange(of: phase) { _, next in
-      if next == .active {
-        Task {
-          if store.session != nil {
-            await SystemCaptureBridge.shared.resume(store)
-            await store.resume()
-          } else if store.config == nil { await store.configure() }
-          await RecordReminders.shared.bind(SystemCaptureBridge.shared.context?.account)
-          await WatchPhoneBridge.shared.resume()
-        }
-      } else if next == .background {
+      if next == .active { store.endRecordingWindow(); resumeIfReady(); return }
+      resumeID = nil
+      if next == .inactive { RecordingBackgroundTime.request(for: store) }
+      if next == .background {
         AgentUpdates.shared.background()
         store.pause()
       }
+    }
+  }
+  // Scene activation and protected-data availability can arrive in either
+  // order. Run one foreground pass, and retire it before a later background.
+  private func resumeIfReady() {
+    guard phase == .active, UIApplication.shared.isProtectedDataAvailable, resumeID == nil else { return }
+    let id = UUID(), account = store.connectionOwnerEpoch
+    resumeID = id
+    Task {
+      if store.session != nil {
+        await SystemCaptureBridge.shared.resume(store)
+        guard resumeID == id, phase == .active, UIApplication.shared.isProtectedDataAvailable,
+          store.connectionOwnerEpoch == account else { return }
+        await store.resume()
+      } else if store.config == nil { await store.configure() }
+      guard resumeID == id, phase == .active else { return }
+      await RecordReminders.shared.bind(SystemCaptureBridge.shared.context?.account)
+      await WatchPhoneBridge.shared.resume()
     }
   }
 }
@@ -329,6 +392,11 @@ struct AccountSignIn: View {
             WelcomeMoment()
             Spacer(minLength: 32)
             VStack(spacing: 13) {
+              if store.needsSessionRenewal {
+                WorkspaceStateView(kind: .paused, title: language.text(.iosSyncSignIn),
+                  message: language.text(.iosSyncSignInNote), compact: true)
+                  .accessibilityIdentifier("auth-resume-sync")
+              }
               if store.showsProductionWorkspaceNotice {
                 WorkspaceStateView(kind: .notice, title: language.text(.iosLiveFreshWorkspace),
                   message: language.text(.iosLiveFreshWorkspaceBody),
@@ -536,6 +604,9 @@ private struct WorkspaceMenuSheet<Content: View>: View {
               .padding(.top, epoch == nil ? 28 : 0)
           }
         }
+        // The grid expands above the menu rows. Keep the first week at
+        // the top as the sheet resizes, then allow ordinary scrolling.
+        .defaultScrollAnchor(.top, for: .sizeChanges)
         .scrollBounceBehavior(.basedOnSize)
       }
       .navigationTitle(language.text(.iosMenu))
@@ -664,7 +735,7 @@ private struct WorkspaceReadingHeader<Content: View>: View {
   }
 }
 
-private struct SystemRecordingPresentation: Identifiable {
+struct SystemRecordingPresentation: Identifiable {
   let id = UUID()
   var requestedID: UUID? = nil
   let startsRecording: Bool
@@ -696,8 +767,12 @@ struct AccountWorkspace: View {
   @State private var remindedRecord: RecordReminder?
   private var tab: Int { store.onboarding.page ?? 0 }
   @State private var sheet: WorkspaceSheet?
+  @State private var revealAfterDismiss: SyncNoteTarget?
+  @State private var revealInFeed: SyncNoteTarget?
   @State private var chatLatestRequest = 0
   @State private var discussion: CardDiscussion?
+  @State private var editorRegistration = RecordEditorRegistration()
+  @State private var detailRegistration = RecordEditorRegistration()
   @State private var editingRecord: ServiceRecord?
   @State private var focusedRecord: RecordCardItem?
   @State private var focusedIdentity: WorkspaceIdentity?
@@ -744,11 +819,11 @@ struct AccountWorkspace: View {
   }
   private var recordsPage: some View {
     let owner = store.identity, session = store.writingSessionID
-    return LiveRecords(store: store, isActive: tab == 0,
+    return LiveRecords(store: store, isActive: tab == 0, syncTarget: $revealInFeed,
         headerClearance: voiceOver ? 0 : workspaceHeaderHeight, readingChrome: readingChrome,
         captureDockClearance: captureDockClearance,
         screenshotSharingEnabled: canSuggestScreenshotShare && focusedRecord == nil,
-        onReference: reference,
+        onReference: discussRecord,
         onDiscuss: { context in
           guard let session = store.cardSession(context) else { return }
           discussion = session
@@ -916,10 +991,15 @@ struct AccountWorkspace: View {
         sheet = .personalReplies
       }
     }
-    .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { workspaceSheet($0) }
+    .sheet(item: $sheet, onDismiss: {
+      if let destination = revealAfterDismiss {
+        revealAfterDismiss = nil
+        revealSyncNote(destination)
+      } else { consumePendingEntry() }
+    }) { workspaceSheet($0) }
     .sheet(isPresented: $showingMenu, onDismiss: finishMenuDismissal) { workspaceMenuSheet }
-    .sheet(item: $editingRecord, onDismiss: { consumePendingEntry() }) { record in
-      LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
+    .sheet(item: $editingRecord, onDismiss: { editorRegistration.close(); consumePendingEntry() }) { record in
+      LiveRecordEditor(store: store, record: record, registration: editorRegistration).presentationDragIndicator(.visible)
     }
     .sheet(item: $systemCaptureSheet, onDismiss: { systemCapture.finishRoute(); consumePendingEntry() }) { request in SystemCaptureEditor(request: request) }
     .sheet(item: $remindedRecord, onDismiss: { reminders.finishOpen(); consumePendingEntry() }) { reminder in
@@ -929,7 +1009,9 @@ struct AccountWorkspace: View {
       SystemRecordingView(requestedID: presentation.requestedID, startImmediately: presentation.startsRecording,
         destination: presentation.destination, delivery: presentation.delivery, store: store)
     }
-    .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
+    .sheet(item: $store.selectedRecord, onDismiss: { detailRegistration.close(); consumePendingEntry() }) { record in
+      LiveRecordDetail(registration: detailRegistration, store: store, record: record)
+    }
     .sheet(item: $recordShare) { request in
       if request.isCurrent(in: store) {
         ShareCardStudio(document: request.document, client: store.client, owner: request.owner,
@@ -950,7 +1032,7 @@ struct AccountWorkspace: View {
         text: { captureAttachmentDestination = .capture; showCaptureAttachments = false },
         selectRecent: { url, mime in
           guard let owner = capturePickerOwner, owner == store.identity else { return }
-          if let draft = await store.stageRecordAttachment(url, mime: mime, owner: owner), store.identity == owner {
+          if let draft = await store.stageRecordAttachment(url, mime: mime, owner: owner, input: .photoPicker), store.identity == owner {
             recentCaptureDraft = draft; showCaptureAttachments = false
           }
         }, onPreparing: { preparingCapturePhoto = $0 }, isNote: true, canvas: notesCanvas)
@@ -982,7 +1064,12 @@ struct AccountWorkspace: View {
     }
   }
   var body: some View {
-    workspaceCaptureLifecycle.onChange(of: scenePhase) { _, next in
+    // The recovery scene also mounts AccountWorkspace directly. Supply the
+    // same verified capabilities to its overlay, sheets and hosted pages.
+    workspaceCaptureLifecycle
+    .environment(\.voiceWaveformsEnabled, store.config?.capabilities.voiceWaveforms == true)
+    .environment(\.sharedVoiceJobsEnabled, store.config?.capabilities.voiceJobs == true)
+    .onChange(of: scenePhase) { _, next in
       let waitingForPermission = next == .inactive &&
         (voiceCapture.requestingMicrophonePermission || chatVoice.capture.requestingMicrophonePermission)
       store.setChatVoiceActive((next == .active || waitingForPermission) && tab == 1 && discussion == nil)
@@ -996,7 +1083,7 @@ struct AccountWorkspace: View {
       guard let context = store.requestedNoteChat else { return }
       store.requestedNoteChat = nil
       guard store.isCurrentRecordReplyContext(context) else { return }
-      reference(context.record)
+      discussRecord(context.record)
     }
     .onChange(of: store.referenceSelectionRevision) { _, _ in discussion = nil; changePage(1) }
     .onChange(of: store.conversationEntryRevision) { _, _ in discussion = nil }
@@ -1014,7 +1101,11 @@ struct AccountWorkspace: View {
       if old != new { focusedRecord = nil }
       if new == 0 { discussion = nil }
     }
+    .onChange(of: store.searchDeletedRecordIDs) { _, deleted in
+      if let focusedRecord, deleted.contains(focusedRecord.id) { closeFocusedRecord() }
+    }
     .onChange(of: store.writingSessionID) { _, _ in
+      revealAfterDismiss = nil; revealInFeed = nil
       discussion = nil
       editingRecord = nil; recordShare = nil; focusedRecord = nil; focusedIdentity = nil
     }
@@ -1032,9 +1123,22 @@ struct AccountWorkspace: View {
       NoteWritingEntry(store: store, entry: .recent(id)).presentationDetents([.medium, .large])
     case .video: VideoDiarySheet(store: store)
     case .voice: LiveVoiceSheet(store: store)
-    case .settings: LiveSettings(store: store).environment(\.dynamicTypeSize, typeSize)
+    case .settings:
+      let session = store.writingSessionID
+      LiveSettings(store: store) { id in
+        guard session == store.writingSessionID, store.identity != nil else { return }
+        revealAfterDismiss = SyncNoteTarget(recordID: id, session: session)
+        sheet = nil
+      }.environment(\.dynamicTypeSize, typeSize)
     case .syncSettings:
-      NavigationStack { DevicesSyncSettings(store: store, isRoot: true) }.tint(liveGreen)
+      let session = store.writingSessionID
+      NavigationStack {
+        DevicesSyncSettings(store: store, isRoot: true) { id in
+          guard session == store.writingSessionID, store.identity != nil else { return }
+          revealAfterDismiss = SyncNoteTarget(recordID: id, session: session)
+          sheet = nil
+        }
+      }.tint(liveGreen)
         .environment(\.closeSettings, { sheet = nil })
     case .privacy: NavigationStack { PrivacyAccountSettings(store: store, processingOnly: true) }
     case .personalReplies:
@@ -1051,7 +1155,7 @@ struct AccountWorkspace: View {
       NavigationStack {
         if let target {
           AutomationTasks(store: store, agentID: target.agentID, taskID: target.taskID).settingsDone()
-        } else { AutomationSettings(store: store).settingsDone() }
+        } else { AutomationSettings(store: store) }
       }
       .environment(\.closeSettings, { sheet = nil })
     case .agentSpace(let agentID): TormieAgentSpace(store: store, agentID: agentID).environment(\.dynamicTypeSize, typeSize)
@@ -1064,7 +1168,9 @@ struct AccountWorkspace: View {
     case .search:
       LiveSearch(store: store, epoch: store.connectionOwnerEpoch, destination: .browse { record in
         sheet = nil
-        reference(record)
+        // Search explicitly quotes into the current draft. Its selection
+        // revision opens Chat without starting a separate card discussion.
+        store.referenceRecord(record)
       }, onSearchQuestionSent: {
         sheet = nil
         chatLatestRequest &+= 1
@@ -1073,30 +1179,34 @@ struct AccountWorkspace: View {
     }
   }
   @ViewBuilder private var recordFocusOverlay: some View {
-      if let item = focusedRecord, let owner = focusedIdentity, owner == store.identity {
+      if let focused = focusedRecord, let owner = focusedIdentity, owner == store.identity,
+        !store.searchDeletedRecordIDs.contains(focused.id) {
+        let item = store.records.first { $0.id == focused.id && $0.version == focused.record.version }
+          .map(RecordCardItem.init) ?? focused
         let session = store.writingSessionID
         FocusedRecordView(item: item, client: store.client, identity: owner,
           onClose: closeFocusedRecord,
-          onReference: { closeFocusedRecord(); reference(item.record) },
+          onReference: { closeFocusedRecord(); discussRecord(item.record) },
           onOpen: { closeFocusedRecord(); Task { await store.open(item.record) } },
           onEdit: { closeFocusedRecord(); editingRecord = item.record },
           onRetryTranscription: { request in
-            guard store.identity == owner else { return false }
+            guard store.identity == owner, session == store.writingSessionID else { return false }
             return await store.transcribeSavedVoice(item.record, requestID: request)
           }, transcriptionState: store.voiceTextState(for: item.record),
+          voiceAccess: store.voiceCardAccess(for: item.record), audioStore: store,
           onShare: { presentShare($0, owner: owner, session: session) },
           onManagePlaces: item.record.version > 0 && store.config?.capabilities.notePlaces == true ? {
             guard let epoch = store.connectionOwnerEpoch, epoch == session else { return }
             closeFocusedRecord()
             sheet = .placeEditor(recordID: item.id, epoch: epoch)
           } : nil,
-          onDelete: store.supportsRecordTrash ? {
+          onDelete: store.canRequestRecordTrash && !store.deferredDeletions.contains(where: { $0.recordID == item.id }) ? {
             closeFocusedRecord()
             Task { await store.deleteRecord(item.record, owner: owner) }
           } : nil, deletionBusy: store.recordTrashBusy.contains(item.id),
           screenshotSession: canSuggestScreenshotShare ? session : nil)
           .onChange(of: store.voiceTextState(for: item.record)) { old, next in
-            if old == .inProgress, next == .idle, focusedRecord?.id == item.id,
+            if old.isPending, next == .idle, focusedRecord?.id == item.id,
               let updated = store.records.first(where: { $0.id == item.id }), updated.version > item.record.version {
               focusedRecord = RecordCardItem(updated)
             }
@@ -1112,7 +1222,22 @@ struct AccountWorkspace: View {
     let request = RecordShareRequest(document: document, owner: owner, session: session)
     if request.isCurrent(in: store) { recordShare = request }
   }
-  private var hasSyncNotice: Bool { store.syncIssue != nil || store.savedPendingCount > 0 }
+  private func revealSyncNote(_ target: SyncNoteTarget) {
+    guard store.identity != nil, store.writingSessionID == target.session else { return }
+    changePage(0)
+    readingChrome.restoreHeader()
+    if let current = store.localNoteCaptures.first(where: { $0.recordID == target.recordID }),
+       current.conflictedTextRevision != nil, store.canEditPendingRecord(current) {
+      editingRecord = current.localRecord
+    } else { revealInFeed = target }
+  }
+  private var hasSyncNotice: Bool { store.syncIssue != nil || store.savedPendingCount > 0 || store.hasSyncNoteActivity }
+  private var syncNoticeValue: String {
+    if store.hasSyncNoteIssue { return language.text(.iosSyncReview) }
+    if store.syncIssue != nil { return language.text(.iosSyncWillRetry) }
+    if store.savedPendingCount > 0 { return language.text(.iosLiveWaitingSync) }
+    return store.hasSyncNoteActivity ? language.text(.iosSyncTranscripts) : ""
+  }
   private var workspaceHeader: some View {
     HStack(spacing: 8) {
       Button {
@@ -1122,16 +1247,19 @@ struct AccountWorkspace: View {
       } label: {
         headerSymbol("line.3.horizontal").overlay(alignment: .topTrailing) {
           if hasSyncNotice {
-            Image(systemName: store.syncIssue == nil ? "clock.fill" : "arrow.triangle.2.circlepath")
-              .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+            Image(systemName: store.hasSyncNoteIssue ? "exclamationmark.circle.fill" :
+              (store.syncIssue == nil ? "clock.fill" : "arrow.triangle.2.circlepath"))
+              .font(.system(size: 11, weight: .medium)).foregroundStyle(store.hasSyncNoteIssue ? liveGreen : Color.secondary)
+              .contentTransition(.opacity)
               .padding(3).background(.regularMaterial, in: .circle)
               .accessibilityHidden(true).allowsHitTesting(false)
+              .transition(.opacity)
           }
-        }
+        }.animation(.easeOut(duration: 0.16), value: hasSyncNotice)
       }
         .buttonStyle(.plain).frame(width: 44, height: 44)
         .accessibilityLabel(language.text(.iosMenu))
-        .accessibilityValue(store.syncIssue != nil ? language.text(.iosSyncWillRetry) : store.savedPendingCount > 0 ? language.text(.iosLiveWaitingSync) : "")
+        .accessibilityValue(syncNoticeValue)
         .accessibilityIdentifier("workspace-menu")
       WorkspacePageSwitch(scope: store.recordTagScope, hasUpdate: store.onboarding.hasProactiveUpdate, selection: tab, select: changePage)
         .frame(maxWidth: .infinity)
@@ -1163,13 +1291,13 @@ struct AccountWorkspace: View {
     let stack = typeSize.isAccessibilitySize || epoch == nil || !(canOpenLibrary || canOpenPlaces)
     let destinationRows = 1 + (epoch != nil && canOpenLibrary ? 1 : 0) + (epoch != nil && canOpenPlaces ? 1 : 0)
     var noteRows = 1 + (tab == 1 ? 1 : 0)
-    if !SystemRecordingCoordinator.shared.drafts.isEmpty { noteRows += 1 }
+    if SystemRecordingCoordinator.shared.hasDraftsToReview { noteRows += 1 }
     if !store.recoverableCaptures.isEmpty { noteRows += 1 }
-    if store.supportsRecordTrash { noteRows += 1 }
+    if store.showsRecordTrash { noteRows += 1 }
     var preferenceRows = 1
     if tab == 0 { preferenceRows += 1 }
     else if store.config?.capabilities.setupSuggestions == true, store.setupAssistantContext != nil { preferenceRows += 1 }
-    if hasSyncNotice { preferenceRows += 1 }
+    if hasSyncNotice || store.hasHeldRecordings { preferenceRows += 1 }
     let dividerHeight: CGFloat = 17
     let bottomPadding: CGFloat = 12
     if stack {
@@ -1242,15 +1370,15 @@ struct AccountWorkspace: View {
           .foregroundStyle(.tertiary).accessibilityHidden(true)
       }.contentShape(Rectangle())
     }.accessibilityIdentifier("workspace-menu-new-note")
-    if !SystemRecordingCoordinator.shared.drafts.isEmpty {
+    if SystemRecordingCoordinator.shared.hasDraftsToReview {
       Button(language.text(.iosRecordings), systemImage: "waveform") {
         closeMenu { systemRecording = .init(startsRecording: false) }
-      }
+      }.accessibilityIdentifier("workspace-menu-recordings")
     }
     if !store.recoverableCaptures.isEmpty {
       Button(language.text(.iosUnsent), systemImage: "tray") { closeMenu { sheet = .captureDrafts } }
     }
-    if store.supportsRecordTrash {
+    if store.showsRecordTrash {
       Button(language.text(.navTrash), systemImage: "trash") { closeMenu { sheet = .trash } }
         .accessibilityIdentifier("workspace-trash")
     }
@@ -1268,10 +1396,24 @@ struct AccountWorkspace: View {
       }.disabled(store.savingMessage || store.preparingChatMedia || chatVoice.active || chatVoice.finishing)
         .accessibilityIdentifier("conversation-setup")
     }
-    if hasSyncNotice {
-      Button(language.text(.iosSync), systemImage: "arrow.triangle.2.circlepath") {
+    if hasSyncNotice || store.hasHeldRecordings {
+      let heldOnly = !hasSyncNotice
+      let count = store.syncNoteItems.count + store.isolatedCaptures.count
+      Button {
         closeMenu { sheet = .syncSettings }
-      }.accessibilityIdentifier("workspace-menu-sync")
+      } label: {
+        Label {
+          HStack {
+            Text(language.text(heldOnly ? .iosSyncHeldRecordings : .iosSync))
+            if count > 0 {
+              Spacer()
+              Text(count.formatted()).monospacedDigit().foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+          }
+        } icon: { Image(systemName: heldOnly ? "pause.circle" : (store.hasSyncNoteIssue ? "exclamationmark.circle" : "arrow.triangle.2.circlepath")) }
+      }.accessibilityValue(heldOnly ? language.text(.iosOutboxHeld) : count == 0 ? syncNoticeValue :
+        language.text(.iosSyncTaskCount).replacingOccurrences(of: "{count}", with: count.formatted()))
+        .accessibilityIdentifier("workspace-menu-sync")
     }
     Button(language.text(.navSettings), systemImage: "gearshape") { closeMenu { sheet = .settings } }
       .accessibilityIdentifier("workspace-menu-settings")
@@ -1321,7 +1463,7 @@ struct AccountWorkspace: View {
     if destination.kind == .plan { sheet = .plans(route) }
     else if let record = store.records.first(where: {
       AgentDestination(.reply, generation: context.generation, id: $0.id) == destination
-    }) { reference(record) }
+    }) { discussRecord(record) }
     else { changePage(0) }
   }
   private func consumeReminder() {
@@ -1435,14 +1577,17 @@ struct AccountWorkspace: View {
       guard draft.account.origin == owner.origin, draft.account.userID == owner.userID, store.identity == owner else { return false }
       let capturedAt = ISO8601DateFormatter().string(from: draft.createdAt)
       switch destination {
+      case .writing:
+        // Only the writer can provide a document-bound recording delivery.
+        return false
       case .notes:
         return await store.queueMediaCapture(original, owner: owner, mime: "audio/mp4", id: draft.id,
           createdAt: capturedAt, timezone: draft.timezone, text: transcript?.text ?? "", transcriptProvider: transcript?.provider,
-          transcribe: transcribe && transcript == nil && store.shouldTranscribeNewVoice, duration: duration)
+          recordingBytes: draft.finishedBytes, transcribe: transcribe && transcript == nil && store.shouldTranscribeNewVoice, duration: duration)
       case .chat:
         guard store.conversationPresentationKey == conversation else { return false }
         return await store.stageChatMedia(original, mime: "audio/mp4", createdAt: capturedAt,
-          timezone: draft.timezone, recordingID: draft.id, transcript: transcript,
+          timezone: draft.timezone, recordingID: draft.id, recordingBytes: draft.finishedBytes, transcript: transcript,
           transcribe: transcribe && transcript == nil && store.shouldTranscribeNewVoice, duration: duration, keepDraft: true)
       }
     }
@@ -1488,7 +1633,7 @@ struct AccountWorkspace: View {
     store.setChatVoiceActive(next == 1 && discussion == nil && scenePhase == .active)
     store.onboarding.choosePage(next)
   }
-  private func reference(_ record: ServiceRecord) {
+  private func discussRecord(_ record: ServiceRecord) {
     guard let owner = store.identity,
       let session = store.cardSession(RecordReplyContext(record: record, owner: owner, sessionID: store.writingSessionID))
     else { return }
@@ -1560,10 +1705,37 @@ private struct NoteRowInput: Equatable {
   let pending: Bool
 }
 
+struct SyncNoteTarget: Equatable {
+  let recordID: String
+  let session: UUID
+  let request = UUID()
+}
+
+private struct SyncNoteLocator: Equatable {
+  let target: SyncNoteTarget
+  let scopeKey: String
+  let visible: Bool
+}
+
+private struct SyncNoteHighlight: View {
+  let active: Bool
+  var body: some View {
+    if active {
+      RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .strokeBorder(liveGreen.opacity(0.54), lineWidth: 1.5)
+        .allowsHitTesting(false).accessibilityHidden(true)
+        .transition(.opacity)
+    }
+  }
+}
+
 struct LiveRecords: View {
   @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var isActive = true
+  @Binding var syncTarget: SyncNoteTarget?
+  @State private var highlightID: String?
+  @AccessibilityFocusState private var focusedSyncID: String?
   let headerClearance: CGFloat
   let readingChrome: ReadingChromeState
   let captureDockClearance: CGFloat
@@ -1579,6 +1751,7 @@ struct LiveRecords: View {
   @State private var latest = LatestScrollState()
   @State private var systemCapture = SystemCaptureBridge.shared
   @State private var paging = RecordPagingTracker()
+  @State private var earlierPageVisible = false
   @State private var returnRecordID: String?
   @State private var replyContext: RecordReplyContext?
   @State private var screenshotRows = NSMapTable<NSString, SwipePriorityView>.strongToWeakObjects()
@@ -1589,13 +1762,18 @@ struct LiveRecords: View {
   var body: some View {
     let replyIndex = store.recordReplyIndex
     let owner = feed.identity ?? store.identity
-    let localNotes = !scope.isActive ? store.localNoteCaptures : []
-    let systemNotes = !scope.isActive && owner != nil &&
+    // Apply the same day, kind and tag tests to unsent recordings as to
+    // their receipts. The stable ID replaces a stale server row in either list.
+    let localNotes = owner == store.identity ? store.localFeedCaptures : []
+    let systemNotes = owner != nil &&
       systemCapture.context?.account.key == owner?.storageKey ? systemCapture.pending : []
     let localRecords = localNotes.map(\.localRecord) + systemNotes.compactMap(\.localRecord)
     let localIDs = Set(localRecords.map(\.id))
-    let editableLocalIDs = Set(localNotes.filter { store.canEditPendingRecord($0) }.map { $0.id.uuidString.lowercased() })
-    let rows = feed.rows(including: localRecords.map(RecordCardItem.init), replacingWithLocal: editableLocalIDs)
+    let replacements = Set(localNotes.filter { $0.acknowledgedOriginal != nil || $0.hasPendingVoicePlayer || store.canEditPendingRecord($0) }
+      .map(\.recordID))
+    let rows = scope.isActive
+      ? scope.rows(including: localRecords, replacing: replacements)
+      : feed.rows(including: localRecords.map(RecordCardItem.init), replacingWithLocal: replacements)
     ScrollViewReader { proxy in
     List {
         Color.clear.frame(height: scope.isActive ? headerClearance + 1 : 1).id("records-start").accessibilityHidden(true)
@@ -1606,15 +1784,17 @@ struct LiveRecords: View {
           RecordTagScopeHeader(scope: scope)
             .noteCardListRow()
         }
-        if !scope.isActive { PendingRecordSection(store: store, onEdit: onEdit) }
+        if !scope.isActive { PendingRecordSection(store: store, highlightID: highlightID) }
         ForEach(rows) { item in
-          let pending = localIDs.contains(item.id)
-          let local = pending ? localNotes.first { $0.id.uuidString.lowercased() == item.id } : nil
+          let pending = item.record.version == 0 && localIDs.contains(item.id)
+          let local = pending ? localNotes.first { $0.recordID == item.id } : nil
           WorkspaceRow(value: NoteRowInput(item: item, owner: owner, scopeKey: scope.scopeKey,
             active: isActive, reply: replyIndex[item.id], local: local, pending: pending),
             session: store.writingSessionID) {
             recordRow(item, owner: owner, isLocal: pending, localNotes: localNotes, replySummary: replyIndex[item.id])
           }.equatable()
+          .overlay { SyncNoteHighlight(active: highlightID == item.id) }
+          .accessibilityFocused($focusedSyncID, equals: item.id)
           .noteCardListRow()
           .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if !pending {
@@ -1629,7 +1809,7 @@ struct LiveRecords: View {
             }
           }
         }
-        if scope.isActive, scope.snapshot.isEmpty, !scope.loading, scope.nextCursor == nil {
+        if scope.isActive, rows.isEmpty, !scope.loading, scope.nextCursor == nil {
           Text(language.text(scope.cachedOnly ? .calendarCachedEmpty : .notesEmpty))
             .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 20)
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
@@ -1640,13 +1820,18 @@ struct LiveRecords: View {
             HStack {
               if scope.loading { ProgressView().controlSize(.small) }
               else if scope.error != nil { Image(systemName: "arrow.clockwise") }
-              Text(language.text(scope.snapshot.isEmpty ? .notesKeepSearching : .notesLoadNext))
+              Text(language.text(rows.isEmpty ? .notesKeepSearching : .notesLoadNext))
             }.frame(maxWidth: .infinity, minHeight: 48)
           }.disabled(scope.loading).foregroundStyle(liveGreen)
             .accessibilityIdentifier("record-scope-more")
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
         } else if !scope.isActive, store.hasEarlierRecords {
           VStack(spacing: 8) {
+            if store.networkPathOffline && !store.loadingRecords {
+              Label(language.text(.iosEarlierNotesOffline), systemImage: "wifi.slash")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("earlier-notes-offline")
+            }
             Button { Task { await store.loadMoreRecords() } } label: {
               HStack {
                 Spacer()
@@ -1656,6 +1841,14 @@ struct LiveRecords: View {
                 Spacer()
               }.frame(minHeight: 48)
             }.disabled(store.loadingRecords)
+          }.onScrollVisibilityChange(threshold: 0.1) { earlierPageVisible = $0 }
+          .onChange(of: store.recordPageRecovery) { _, _ in
+            guard !store.networkPathOffline, earlierPageVisible, isActive, !scope.isActive, store.recordPageError == nil,
+              let cursor = store.nextRecordCursor, let owner = store.connectionOwnerEpoch else { return }
+            Task {
+              guard earlierPageVisible, isActive, owner == store.connectionOwnerEpoch, cursor == store.nextRecordCursor else { return }
+              await store.loadMoreRecords(automatically: true)
+            }
           }.listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
     }.listStyle(.plain).environment(\.defaultMinListRowHeight, 0)
@@ -1679,7 +1872,7 @@ struct LiveRecords: View {
       latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)
       let scoped = scope.isActive
       let cursor = scoped ? scope.nextCursor : (store.hasEarlierRecords ? store.nextRecordCursor : nil)
-      if isActive, (!scoped || (!scope.cachedOnly && scope.error == nil)),
+      if isActive, (scoped ? (!scope.cachedOnly && scope.error == nil) : !store.networkPathOffline),
         paging.policy.request(cursor: cursor, loading: scoped ? scope.loading : store.loadingRecords,
           offset: new.offset, previousOffset: old.offset, viewport: new.viewportHeight,
           content: new.contentHeight, bottomInset: new.bottomInset) {
@@ -1704,9 +1897,51 @@ struct LiveRecords: View {
         if scope.isActive { await scope.reload(pulling: true) }
         else { await store.refreshNotes() }
       }.scrollDismissesKeyboard(.interactively)
+      .task(id: locator(in: rows)) {
+        guard let destination = locator(in: rows) else { return }
+        let target = destination.target
+        guard target.session == store.writingSessionID, store.identity != nil else { syncTarget = nil; return }
+        if !destination.visible, scope.isActive {
+          returnRecordID = nil
+          scope.clear()
+          return
+        }
+        // The receipt can replace the local original while the sheet
+        // dismisses. Wait for the feed snapshot rather than scrolling past it.
+        guard destination.visible else {
+          try? await Task.sleep(for: .seconds(2))
+          if !Task.isCancelled, syncTarget == target { syncTarget = nil }
+          return
+        }
+        await Task.yield()
+        guard !Task.isCancelled, syncTarget == target, target.session == store.writingSessionID else { return }
+        readingChrome.restoreHeader()
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+          proxy.scrollTo(target.recordID, anchor: .center)
+        }
+        withAnimation(.easeOut(duration: 0.16)) { highlightID = target.recordID }
+        try? await Task.sleep(for: .milliseconds(reduceMotion ? 80 : 320))
+        guard !Task.isCancelled, syncTarget == target else { return }
+        focusedSyncID = target.recordID
+        try? await Task.sleep(for: .milliseconds(1200))
+        guard !Task.isCancelled, syncTarget == target else { return }
+        withAnimation(.easeOut(duration: 0.26)) { highlightID = nil }
+        syncTarget = nil
+      }
+      .onChange(of: isActive) { _, active in
+        if !active { highlightID = nil; syncTarget = nil }
+      }
+      .onChange(of: syncTarget) { _, target in if target == nil { highlightID = nil } }
+      .onChange(of: store.reviewedRecordingID) { _, id in
+        guard let id else { return }
+        store.reviewedRecordingID = nil
+        guard isActive, let owner, owner == store.identity else { return }
+        syncTarget = SyncNoteTarget(recordID: id, session: store.writingSessionID)
+      }
       .onChange(of: scope.scopeKey) { _, next in
         readingChrome.restoreHeader()
         paging.policy = RecordPagingPolicy()
+        if syncTarget != nil { return }
         if next.isEmpty, let id = returnRecordID { proxy.scrollTo(id, anchor: .top); returnRecordID = nil }
         else { proxy.scrollTo("records-start", anchor: .top) }
       }
@@ -1729,10 +1964,21 @@ struct LiveRecords: View {
       },
       share: onShareLocal))
   }
+  private func locator(in rows: [RecordCardItem]) -> SyncNoteLocator? {
+    guard isActive, let target = syncTarget else { return nil }
+    let present = rows.contains { $0.id == target.recordID } || (!scope.isActive && store.pending.contains {
+      $0.recordID == target.recordID && !$0.presentsInRecordFeed && !$0.hasPendingVoicePlayer
+    })
+    return SyncNoteLocator(target: target, scopeKey: scope.scopeKey, visible: present)
+  }
   private func recordRow(_ item: RecordCardItem, owner: WorkspaceIdentity?, isLocal: Bool,
     localNotes: [QueuedCapture], replySummary: RecordReplySummary?) -> some View {
+    let recording = isLocal ? localNotes.first { $0.recordID == item.id && $0.hasPendingVoicePlayer } : nil
+    let hasSyncedOriginal = isLocal && localNotes.contains {
+      $0.acknowledgedOriginal?.id == item.id && $0.recordOriginals.isEmpty
+    }
     let row = LiveRecordRow(
-      item: item, client: isLocal ? nil : store.client, identity: owner, isActive: isActive,
+      item: item, client: !isLocal || hasSyncedOriginal ? store.client : nil, identity: owner, isActive: isActive,
       onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
       onEdit: { onEdit(item.record) }, onFocus: { onFocus(item) },
       replyState: store.recordFeedbackIndicator(item.id, local: isLocal ? localNotes.first { $0.localRecord.id == item.id } : nil),
@@ -1744,11 +1990,17 @@ struct LiveRecords: View {
         if let onDiscuss { onDiscuss(context) }
         else { replyContext = context }
       },
-      onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
+      onRetryTranscription: { [session = store.writingSessionID] request in
+        guard session == store.writingSessionID, store.identity == owner else { return false }
+        return await store.transcribeSavedVoice(item.record, requestID: request)
+      },
       // Only the audio control renders recovery state. Other cells should
       // not observe the entire record collection for transcription changes.
       transcriptionState: item.record.hasOriginalAudio ? store.voiceTextState(for: item.record) : .idle,
+      voiceAccess: item.record.hasOriginalAudio ? store.voiceCardAccess(for: item.record) : .unavailable,
       localActions: isLocal ? localActions(for: item, native: localNotes) : nil,
+      audioStore: item.record.hasOriginalAudio ? store : nil, pendingRecording: recording,
+      deletionStore: isLocal ? nil : store,
       onRecordAnchor: { screenshotRows.setObject($0, forKey: item.id as NSString) })
     return row
       .onDisappear { screenshotRows.removeObject(forKey: item.id as NSString) }
@@ -1766,20 +2018,56 @@ struct LiveRecords: View {
     guard let id = UUID(uuidString: item.id) else { return nil }
     let document = ShareCardDocument.record(item.record)
     let share: (() -> Void)? = document.hasContent ? { onShareLocal(document) } : nil
-    if let capture = native.first(where: { $0.id == id }) {
-      let retry: (() -> Void)? = capture.syncBlocked == true && capture.conflictedTextRevision == nil && !store.syncing
+    if let capture = native.first(where: { $0.recordID == item.id }) {
+      let id = capture.id
+      if capture.conflictedTextRevision != nil, store.canEditPendingRecord(capture) {
+        let edit = { onEdit(item.record) }
+        return LocalRecordActions(status: language.text(capture.originalUnavailable == true ? .iosReviewLocalDraft : .iosReviewTwoVersions),
+          share: share, edit: edit, review: edit)
+      }
+      let retry: (() -> Void)? = store.canRetryCapture(capture)
         ? { Task { await store.retryCapture(id) } } : nil
-      return LocalRecordActions(status: localizedDeliveryStatus(store.deliveryStatus(id), language), share: share, retry: retry,
-        edit: store.canEditPendingRecord(capture) ? { onEdit(item.record) } : nil)
+      let epoch = store.connectionOwnerEpoch
+      let quote: (() -> Void)? = store.localQuote(for: capture).map { source in
+        { store.selectLocalQuote(source, epoch: epoch) }
+      }
+      return LocalRecordActions(status: store.pendingStatus(capture, language), share: share, retry: retry,
+        edit: store.canEditPendingRecord(capture) ? { onEdit(item.record) } : nil,
+        original: capture.acknowledgedOriginal.map { original in { onOpen(original) } }, quote: quote)
     }
+    let failed = systemCapture.failedID == id || systemCapture.damagedOriginals.contains(id)
     let status = systemCapture.deliveringID == id ? language.text(.iosSyncing) :
-      systemCapture.failedID == id ? language.text(.iosLiveSavedNeedsAttention) : language.text(.iosLiveSavedWaitingSync)
+      failed ? language.text(.iosLiveSavedNeedsAttention) : language.text(.iosLiveSavedWaitingSync)
     return LocalRecordActions(status: status, share: share,
-      retry: systemCapture.failedID == id ? { systemCapture.retryPending(immediately: true) } : nil)
+      retry: failed ? { systemCapture.retryPending(immediately: true) } : nil)
   }
 }
 
-private func localizedDeliveryStatus(_ raw: String, _ language: InterfaceLanguage) -> String {
+private extension WorkspaceStore {
+  func pendingStatus(_ capture: QueuedCapture, _ language: InterfaceLanguage) -> String {
+    if capture.isHeldVoiceDraft { return language.text(.iosOutboxHeld) }
+    if capture.blockedBySize { return language.text(.iosOutboxSizeLimit) }
+    if capture.waitingForLocalRecording { return language.text(.iosOutboxWaitingForFile) }
+    return switch captureWaitReason(capture) {
+    case .connection:
+      if capture.syncBlocked != true, let media = capture.localMedia, media.kind == "audio", media.owner == identity {
+        language.text(media.transcribeOnSend == true && media.transcript == nil && canQueueVoiceTranscription
+          ? .iosOutboxSpeechConnection : .iosOutboxVoiceConnection)
+      } else {
+        language.text(.iosOutboxConnection)
+      }
+    case .dataRestricted: language.text(.iosOutboxDataRestricted)
+    case .unverifiedConnection: language.text(.iosOutboxSecure)
+    case .service: language.text(.iosOutboxService)
+    case .rateLimited: capture.retryDeadline.map { language.retryMessage(at: $0) } ?? language.text(.iosOutboxRateLimited)
+    case .earlierCapture: language.text(.iosOutboxEarlier)
+    case .unconfirmed: language.text(.iosOutboxUnconfirmed)
+    case nil: localizedDeliveryStatus(deliveryStatus(capture.id), language)
+    }
+  }
+}
+
+func localizedDeliveryStatus(_ raw: String, _ language: InterfaceLanguage) -> String {
   switch raw {
   case "Saving on this device…": return language.text(.captureSaving)
   case "Uploading…": return language.text(.iosLiveUploading)
@@ -1908,49 +2196,223 @@ struct ScreenshotShareSuggestion: ViewModifier {
 
 private struct PendingRecordSection: View {
   @Bindable var store: WorkspaceStore
-  let onEdit: (ServiceRecord) -> Void
+  let highlightID: String?
   @Environment(\.interfaceLanguage) private var language
+  @Environment(\.timeZone) private var timeZone
   var body: some View {
-    let recordings = store.pending.filter { !$0.presentsInRecordFeed }
+    let recordings = store.pending.filter { !$0.presentsInRecordFeed && !$0.hasPendingVoicePlayer }
     if !recordings.isEmpty {
       Section {
         ForEach(recordings) { capture in
           VStack(alignment: .leading, spacing: 8) {
+            if let date = RecordTimestamp.date(capture.createdAt) {
+              Text(RecordTimestamp.noteLabel(date, timeZone: timeZone))
+                .monospacedDigit().font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("record-timestamp-" + capture.id.uuidString.lowercased())
+            }
             if !capture.localRecord.text.isEmpty {
               Text(capture.localRecord.text).font(.body).foregroundStyle(liveInk).textSelection(.enabled)
             }
-            if capture.kind == "audio", let media = capture.localMedia {
-              LocalVoicePlayer(store: store, media: media)
-              if store.canEditPendingRecord(capture) {
-                Button(language.text(.iosCardEditRecord)) { onEdit(capture.localRecord) }.buttonStyle(.borderless)
-              }
-            } else if capture.kind == "video", let media = capture.localMedia {
+            if capture.kind == "video", let media = capture.localMedia {
               PendingVideoPlayer(store: store, media: media)
             } else if capture.text.isEmpty {
               Label(capture.localMedia?.filename ?? "Attachment", systemImage: "doc")
                 .font(.body).foregroundStyle(liveInk)
             }
             if let label = capture.captureContext?.savedLocationLabel { RecordPlaceLabel(label: label) }
-            Label(localizedDeliveryStatus(store.deliveryStatus(capture.id), language), systemImage: "clock")
-              .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("capture-delivery-status")
-            if capture.syncBlocked == true {
-              if let failure = store.deliveryFailures[capture.id] {
-                Text(language.workspaceMessageText(failure)).font(.caption).foregroundStyle(.secondary)
-              }
-              Button(language.text(.iosCardRetrySync)) { Task { await store.retryCapture(capture.id) } }
-                .font(.footnote).frame(minHeight: 44).disabled(store.syncing)
-                .accessibilityIdentifier("pending-capture-retry")
-            }
-          }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            PendingMediaStatus(store: store, capture: capture)
+          }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pending-record-" + capture.id.uuidString.lowercased())
             .noteCardSurface()
+            .overlay { SyncNoteHighlight(active: highlightID == capture.recordID) }
+            .id(capture.recordID)
             .noteCardListRow()
         }
       } header: { Text(language.text(.notesOnThisDevice)).font(.caption).textCase(nil) }
     }
   }
 }
+struct VoiceDraftAction: View {
+  let store: WorkspaceStore
+  let capture: QueuedCapture
+  @Environment(\.interfaceLanguage) private var language
+  var body: some View {
+    let epoch = store.writingSessionID
+    let hold = !capture.isHeldVoiceDraft
+    Button {
+      Task { @MainActor in
+        let saved = await store.setVoiceHold(hold, capture: capture, sessionID: epoch)
+        if !saved, store.writingSessionID == epoch {
+          store.error = hold ? "Couldn’t pause sync. Check the recording’s latest status." :
+            "Sync couldn’t resume. Your draft is still here."
+        }
+      }
+    } label: {
+      Label(language.text(hold ? .iosOutboxKeepDraft : .iosOutboxResumeDraft),
+        systemImage: hold ? "pause.circle" : "arrow.up.circle")
+    }
+    .accessibilityIdentifier(hold ? "pending-keep-draft" : "pending-resume-sync")
+    .disabled(!store.canChangeVoiceHold(capture))
+  }
+}
+
+struct PendingMediaStatus: View {
+  let store: WorkspaceStore
+  let capture: QueuedCapture
+  var audioReadAttempt: UInt = 0
+  var measuredDuration: Double? = nil
+  var addCaption: (() -> Void)? = nil
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @State private var expanded = false
+  @State private var original: URL?
+  @State private var unavailable = false
+  @Environment(\.timeZone) private var timeZone
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  // Rotor users can reach Retry directly. Give it the same recording context
+  // as the disclosure without speaking the private caption or a file name.
+  private var recordingContext: String {
+    guard let media = capture.localMedia, media.kind == "audio", media.owner == store.identity else { return "" }
+    let locale = Locale(identifier: language.rawValue)
+    var parts: [String] = []
+    if let date = RecordTimestamp.date(capture.createdAt) {
+      let format = Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, timeZone: timeZone)
+      parts.append(date.formatted(format))
+    }
+    if let duration = measuredDuration ?? media.durationSeconds, duration.isFinite, duration > 0, duration <= 86_400 {
+      parts.append(Duration.seconds(max(1, duration.rounded())).formatted(
+        .units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(locale)))
+    }
+    return parts.joined(separator: ", ")
+  }
+
+  private var symbol: String {
+    if capture.isHeldVoiceDraft { return "pause.circle" }
+    if capture.syncBlocked == true { return "exclamationmark.circle" }
+    switch store.captureWaitReason(capture) {
+    case .connection: return "wifi.slash"
+    case .dataRestricted: return "antenna.radiowaves.left.and.right.slash"
+    case .unverifiedConnection: return "lock.trianglebadge.exclamationmark"
+    case .service, .unconfirmed: return "icloud.slash"
+    case .rateLimited, .earlierCapture: return "clock"
+    case nil: return store.lastCaptureAttempt[capture.id] == nil ? "clock" : "arrow.up.circle"
+    }
+  }
+
+  var body: some View {
+    let status = store.pendingStatus(capture, language)
+    let context = recordingContext
+    let ink = contrast == .increased ? liveInk : liveReadingAnnotation
+    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+      : AnyLayout(HStackLayout(spacing: 8))
+    VStack(alignment: .leading, spacing: 2) {
+      layout {
+        Button {
+          // List centers the entire audio row during an animated height
+          // change. Keep playback anchored and animate the disclosure only.
+          expanded.toggle()
+        } label: {
+          HStack(spacing: 7) {
+            Image(systemName: symbol).frame(minWidth: 16)
+              .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+              .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: symbol)
+            Text(status).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+              .rotationEffect(.degrees(expanded ? 90 : 0))
+              .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: expanded)
+          }.font(.caption).foregroundStyle(ink)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(status + ", " + language.text(.iosSyncDetails))
+        .accessibilityValue([language.text(expanded ? .iosExpanded : .iosCollapsed), context]
+          .filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityIdentifier("capture-delivery-status")
+        if capture.isHeldVoiceDraft {
+          VoiceDraftAction(store: store, capture: capture)
+            .labelStyle(.titleOnly).buttonStyle(.plain).font(.footnote.weight(.medium))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minWidth: 44, minHeight: 44).foregroundStyle(liveGreen)
+        } else if store.canRetryCapture(capture) {
+          Button { Task { await store.retryCapture(capture.id) } } label: {
+            Text(language.text(.iosCardRetry)).font(.footnote.weight(.medium))
+              .fixedSize().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).foregroundStyle(liveGreen)
+            .accessibilityLabel(language.text(capture.kind == "audio" ? .iosOutboxRetryVoice : .iosCardRetrySync))
+            .accessibilityValue(context)
+            .accessibilityIdentifier("pending-capture-retry")
+        } else if let addCaption {
+          Button(action: addCaption) {
+            Text(language.text(.iosVoiceAddCaption)).font(.footnote.weight(.medium))
+              .fixedSize(horizontal: false, vertical: true)
+              .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).foregroundStyle(liveGreen)
+            .accessibilityIdentifier("pending-add-caption")
+        }
+      }
+      if capture.syncBlocked == true, !capture.isHeldVoiceDraft, !capture.blockedBySize, !capture.waitingForLocalRecording,
+        let failure = store.deliveryFailures[capture.id] {
+        Text(language.workspaceMessageText(failure)).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
+      }
+      if expanded {
+        details.transition(reduceMotion ? .identity :
+          .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.14)), removal: .identity))
+      }
+    }
+  }
+
+  private var details: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if capture.isHeldVoiceDraft {
+        Text(language.text(.iosOutboxHeldDetail))
+      } else if capture.blockedBySize {
+        Text(language.text(.iosOutboxSizeLimitDetail))
+      } else if store.captureWaitReason(capture) == .unverifiedConnection {
+        Text(language.text(.iosOutboxSecureDetail))
+      } else if capture.syncBlocked != true { Text(language.text(.iosOutboxResume)) }
+      if let attempt = store.lastCaptureAttempt[capture.id] {
+        Text(language.text(.iosOutboxLastAttempt).replacingOccurrences(of: "{time}",
+          with: attempt.formatted(date: .omitted, time: .standard))).monospacedDigit()
+      }
+      if let media = capture.localMedia, media.kind == "audio", media.owner == store.identity {
+        if media.transcript == nil, !capture.isHeldVoiceDraft {
+          Text(language.text(media.transcribeOnSend == true ? .iosOutboxTranscribe : .iosOutboxOriginal))
+            .accessibilityIdentifier("pending-transcription-intent")
+        }
+        if store.canChangeVoiceHold(capture) || capture.isHeldVoiceDraft {
+          if store.lastCaptureAttempt[capture.id] != nil {
+            Text(language.text(.iosOutboxFileInFlight))
+          }
+          if !capture.isHeldVoiceDraft {
+            VoiceDraftAction(store: store, capture: capture)
+              .buttonStyle(.borderless).foregroundStyle(liveGreen).frame(minHeight: 44)
+          }
+        }
+        if let original {
+          ShareLink(item: original) {
+            Label(language.text(.iosRecShare), systemImage: "square.and.arrow.up")
+              .font(.footnote).foregroundStyle(liveGreen).frame(minHeight: 44)
+          }.buttonStyle(.borderless).accessibilityIdentifier("pending-share-original")
+        } else if unavailable && !capture.hasPendingVoicePlayer {
+          Text(language.text(.iosOutboxUnavailable))
+        }
+      }
+    }.font(.footnote).foregroundStyle(contrast == .increased ? liveInk : liveReadingAnnotation)
+      .fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
+      .task(id: PendingAudioReadKey(session: store.connectionOwnerEpoch, media: capture.localMedia?.id, attempt: audioReadAttempt)) {
+        original = nil; unavailable = false
+        guard capture.kind == "audio", capture.localMedia != nil else { return }
+        do { original = try await store.pendingAudioURL(capture.id) }
+        catch is CancellationError { return }
+        catch { if !Task.isCancelled { unavailable = true } }
+      }
+  }
+}
+
 struct PendingVideoPlayer: View {
   let store: WorkspaceStore
   let media: ChatMediaDraft
@@ -2053,6 +2515,8 @@ struct LiveConversation: View {
   @State private var latest = LatestScrollState()
   @State private var quotedExcerpt: ChatReplyText?
   @State private var reacting: ServiceMessage?
+  @State private var voiceMove: WorkspaceStore.VoiceDraftMove?
+  @State private var reviewingVoiceDrafts = false
   private var selecting: Bool { store.selectingMessages }
   @State private var selectedMessages: Set<String> = []
   @State private var sharingMessages: ShareCardDocument?
@@ -2177,21 +2641,54 @@ struct LiveConversation: View {
       ForEach(message.sources) { ref in
         pendingSourceButton(ref, message: message)
       }
-      PendingChatStatus(store: store, message: message)
+      PendingChatStatus(store: store, message: message) { result in
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { voiceMove = result }
+      }
+    }
+  }
+  @ViewBuilder private var voiceMoveReceipt: some View {
+    if let voiceMove {
+      HStack(spacing: 8) {
+        switch voiceMove {
+        case let .saved(id):
+          if store.conversationUnsentMessageDrafts.contains(where: { $0.id == id }) {
+            Button {
+              self.voiceMove = nil
+              reviewingVoiceDrafts = true
+            } label: {
+              Label(language.text(.iosVoiceMovedDraft), systemImage: "tray")
+                .frame(minHeight: 44)
+            }.buttonStyle(TormiePressStyle()).foregroundStyle(liveGreen)
+              .accessibilityIdentifier("open-unsent-voice")
+          }
+        case .failed: Text(language.text(.iosVoiceMoveFailed))
+        case .tooLate: Text(language.text(.iosVoiceMoveLate))
+        }
+        Button { self.voiceMove = nil } label: {
+          Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(language.text(.settingsClose))
+      }.font(.footnote.weight(.medium)).multilineTextAlignment(.leading)
+        .padding(.leading, 14).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .padding(.horizontal, 12).transition(.opacity)
     }
   }
   private func pendingSourceButton(_ ref: SourceReference, message: QueuedMessage) -> some View {
     let originID = "pending:" + message.id.uuidString + ":" + ref.contextKey
-    let label = language.text(.iosLiveOpenPendingSource).replacingOccurrences(of: "{version}", with: String(ref.version)) + " " + ref.quote
+    let resolved = store.confirmedReference(ref) ?? ref
+    let title = resolved.localOperation == nil ? language.text(.iosLiveOpenPendingSource)
+      .replacingOccurrences(of: "{version}", with: String(resolved.version)) : language.text(.iosReferenceLocalWaiting)
+    let available = store.canQueueQuote(ref)
+    let label = available ? title + " " + ref.quote : language.text(.iosSearchNoteUnavailable)
     return Button {
       beforeOriginalPresentation()
-      source = SourcePresentation(reference: ref, originID: originID)
+      source = SourcePresentation(reference: resolved, originID: originID)
     } label: {
-      ReferencePreviewContent(store: store, reference: ref)
+      ReferencePreviewContent(store: store, reference: resolved)
         .padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 13))
     }
     .buttonStyle(TormiePressStyle())
     .matchedTransitionSource(id: originID, in: sourceZoom)
+    .disabled(!available)
     .accessibilityLabel(label)
   }
   private func conversationList(_ proxy: ScrollViewProxy, displayRows: [ChatTimelineRow], replyOwner: WorkspaceIdentity?, timeGroups: [String: Date]) -> some View {
@@ -2398,7 +2895,10 @@ struct LiveConversation: View {
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if selecting { selectionShelf }
+      else { voiceMoveReceipt }
     }
+    .onChange(of: store.conversationPresentationKey) { _, _ in voiceMove = nil; reviewingVoiceDrafts = false }
+    .sheet(isPresented: $reviewingVoiceDrafts) { CaptureDraftLibrary(store: store) }
     .sheet(item: $reacting) { message in ChatReactionSheet(store: store, message: message) }
     .sheet(item: $sharingMessages) { document in
       let owner = store.identity, epoch = store.connectionOwnerEpoch
@@ -2531,7 +3031,10 @@ struct ReferencePreviewContent: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       let label: InterfaceMessage = noteUpdate ? .iosReferenceUpdate : draft ? .iosReferenceDraft : .iosReferenceSent
-      Text(language.text(label).replacingOccurrences(of: "{version}", with: String(reference.version)))
+      let title = reference.localOperation == nil
+        ? language.text(label).replacingOccurrences(of: "{version}", with: String(reference.version))
+        : language.text(draft ? .iosReferenceLocalDraft : .iosReferenceLocalWaiting)
+      Text(title)
         .font(.caption.weight(.medium)).foregroundStyle(.secondary)
       if compact {
         HStack(alignment: .center, spacing: 12) {
@@ -2556,8 +3059,12 @@ struct ReferencePreviewContent: View {
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
   private var referenceWords: some View {
-    Text(reference.quote.isEmpty ? (assets.first?.filename ?? language.text(.chatOriginalAttachment)) : reference.quote)
-      .font(.footnote).lineSpacing(3).lineLimit(compact ? 2 : 3)
+    let needsWords = draft && store.canQueueQuote(reference) && reference.isRecordingWithoutWords(assets)
+    let words = !store.canQueueQuote(reference) ? language.text(.iosSearchNoteUnavailable)
+      : needsWords ? language.text(.iosReferenceRecordingNeedsWords)
+      : reference.quote.isEmpty ? (assets.first?.filename ?? language.text(.chatOriginalAttachment)) : reference.quote
+    return Text(words)
+      .font(.footnote).lineSpacing(3).lineLimit(needsWords ? nil : (compact ? 2 : 3))
       .foregroundStyle(liveInk).frame(maxWidth: .infinity, alignment: .leading)
   }
 }
@@ -2617,11 +3124,26 @@ struct ChatSentText: View {
 private struct PendingChatStatus: View {
   @Bindable var store: WorkspaceStore
   let message: QueuedMessage
+  let moved: (WorkspaceStore.VoiceDraftMove) -> Void
   @Environment(\.interfaceLanguage) private var language
   @State private var showingIssue = false
   var body: some View {
     HStack {
       Spacer(minLength: 0)
+      if store.canKeepVoiceMessage(message) {
+        Button {
+          let key = store.conversationPresentationKey, owner = store.identity
+          Task {
+            let result = await store.keepVoiceMessage(message.id)
+            if key == store.conversationPresentationKey, owner == store.identity { moved(result) }
+          }
+        } label: {
+          Label(language.text(.iosVoiceMoveDraft), systemImage: "tray.and.arrow.down")
+            .font(.footnote.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(TormiePressStyle()).foregroundStyle(liveGreen)
+          .accessibilityHint(language.text(.iosVoiceMoveHint))
+          .accessibilityIdentifier("voice-to-drafts-" + message.id.uuidString.lowercased())
+      }
       if store.deliveryFailures[message.id] != nil {
         Button { showingIssue = true } label: {
           ReplyStateGlyph(state: .attention).frame(width: 44, height: 44)
@@ -2634,7 +3156,7 @@ private struct PendingChatStatus: View {
       .alert(language.text(.iosSendMessage), isPresented: $showingIssue) {
         Button(language.text(.iosLiveRetrySending)) { Task { await store.retryMessage(message.id) } }
         Button(language.text(.iosDone), role: .cancel) {}
-      } message: { Text(store.deliveryFailures[message.id] ?? language.text(.iosLiveMessageSavedHere)) }
+      } message: { Text(store.deliveryFailures[message.id].map(language.workspaceMessageText) ?? language.text(.iosLiveMessageSavedHere)) }
   }
 }
 
@@ -2957,6 +3479,10 @@ extension InterfaceLanguage {
  func workspaceMessageText(_ message:String)->String {
   switch message {
   case "Saved and synced.": return text(.iosSystemNoticeSynced)
+  case "This note is no longer available.": return text(.iosPlacesNoteGone)
+  case "This version changed. Open the note to quote it again.": return text(.iosReferenceLocalChanged)
+  case "Review this question in Unsent captures before sending.": return text(.iosReferenceLocalReview)
+  case "This local version can’t be confirmed. Remove the quote and choose the note again.": return text(.iosReferenceLocalMissing)
   case "Saved on this device. Waiting to sync.": return text(.iosSystemNoticeWaiting)
   case "This device could not save the record. Keep your draft and try again.": return text(.iosErrStorage)
   case "The service returned an unreadable response. Try again.": return text(.iosErrResponse)
@@ -2984,7 +3510,11 @@ extension InterfaceLanguage {
   case "Audio saved. Review transcription permission before trying again.": return text(.iosStoreAudioCheckPermission)
   case "Audio saved. Your requested AI feedback is still waiting to sync.": return text(.iosStoreAudioFeedbackWaiting)
   case "Cannot reach the service. Saved items remain on this device. Try again when connected.": return text(.iosStoreOffline)
+  case "Could not verify a secure connection to this service.": return text(.iosOutboxSecureDetail)
   case "Changes saved on this device. Waiting to sync.": return text(.iosStoreSavedWaiting)
+  case "Draft saved here": return text(.iosRecordingDraftSaved)
+  case "Couldn’t pause sync. Check the recording’s latest status.": return text(.iosOutboxHoldFailed)
+  case "Sync couldn’t resume. Your draft is still here.": return text(.iosOutboxResumeFailed)
   case "Check your email to confirm your account, then sign in.": return text(.iosStoreConfirmEmail)
   case "Choose Tormie in Main to send this note update.": return text(.iosStoreChooseTormieMain)
   case "Connect to a service that supports this shared conversation. Your draft stays here.": return text(.iosStoreSharedNeedsService)
@@ -3060,6 +3590,10 @@ extension InterfaceLanguage {
   case "This note changed on another device. Compare the latest version before syncing your edits.": return text(.iosStoreNoteChangedCompare)
   case "This note changed on another device. Open Trash to review its current state.": return text(.iosStoreNoteChangedTrash)
   case "This note changed on another device. Reopen it before deleting.": return text(.iosStoreNoteChangedReopen)
+  case "Check this note online before deleting it.": return text(.iosTrashCheckOnline)
+  case "Couldn’t save the deletion request. The note is still here.": return text(.iosTrashSaveFailed)
+  case "Couldn’t save Undo. The request is still pending.": return text(.iosTrashUndoPendingFailed)
+  case "Finish or keep your local edits before deleting this note.": return text(.iosTrashProtectDraft)
   case "This note changed while you were editing. Compare the latest version before saving.": return text(.iosStoreNoteChangedEditing)
   case "This note exceeds the sync request size limit.": return text(.iosStoreNoteTooLarge)
   case "This note is no longer waiting to sync. Reopen it before editing.": return text(.iosStoreNoteNotPending)
@@ -3076,6 +3610,7 @@ extension InterfaceLanguage {
   case "Tormie couldn’t finish this reply.": return text(.iosStoreTormieReplyFailed)
   case "Undo couldn’t be saved. The original is still waiting to send.": return text(.iosStoreUndoFailedOriginal)
   case "Undo couldn’t be saved. Your message is still waiting to send.": return text(.iosStoreUndoFailedMessage)
+  case "The move to drafts couldn’t be saved. Sending is paused here. Try again before closing the app.": return text(.iosVoiceMoveFailed)
   case "Use at most twenty note references and attachments.": return text(.iosStoreMaxReferences)
   case "Video saved and synced.": return text(.iosStoreVideoSynced)
   case "Wait for the conversation to sync, then try again.": return text(.iosStoreWaitConversationSync)

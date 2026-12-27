@@ -32,21 +32,101 @@ extension ServiceRecord {
     assets?.contains(where: { $0.mimeType?.lowercased().hasPrefix("audio/") == true }) == true
   }
   var canTranscribeOriginalAudio: Bool {
-    kind == "audio" && (text.isEmpty || bodyIsDerivedTranscript)
+    kind == "audio" && meta?.transcriptPlacement != "attachment" && (text.isEmpty || bodyIsDerivedTranscript)
       && assets?.contains(where: { $0.mimeType?.lowercased().hasPrefix("audio/") == true }) == true
   }
 }
 
 extension QueuedCapture {
-  var presentsInRecordFeed: Bool { kind != "audio" && kind != "video" }
+  var presentsInRecordFeed: Bool { acknowledgedOriginal != nil || (kind != "audio" && kind != "video") }
+  // The same stable record ID moves from local original to receipt, then
+  // to recognized text. This does not make a local file a server source.
+  var hasPendingVoicePlayer: Bool {
+    acknowledgedOriginal == nil && kind == "audio" && localMedia?.kind == "audio"
+  }
+  var canWriteAudioCaption: Bool {
+    hasPendingVoicePlayer && (transcriptProvider == nil || separateVoiceTranscript == true)
+  }
   var localRecord: ServiceRecord {
-    let originals = recordOriginals.isEmpty ? acknowledgedOriginal?.assets ?? asset.map { [$0] } : recordOriginals.map(\.previewAsset)
-    let reviewed = textRevisions?.last(where: { $0.comparedRemainingAssets != nil })?.comparedRemainingAssets
-    let removed = Set((textRevisions ?? []).flatMap { $0.removedImageIDs ?? [] })
-    let visible = (reviewed ?? originals)?.filter { !$0.isImage || !removed.contains($0.id) }
-    return ServiceRecord(id: id.uuidString.lowercased(), text: textRevisions?.last?.text ?? text, kind: kind ?? "text",
-      capturedAt: createdAt, version: 0, assets: visible,
-      meta: RecordMetadata(captureContext: captureContext, timezone: timezone))
+    let revisions = textRevisions ?? []
+    let start = revisions.lastIndex { $0.comparisonSource != nil } ?? revisions.startIndex
+    let active = revisions[start...]
+    let basis = active.first?.comparisonSource ?? acknowledgedOriginal
+    let originals = recordOriginals.isEmpty ? basis?.assets ?? asset.map { [$0] } : recordOriginals.map(\.previewAsset)
+    var visible = originals
+    for revision in active {
+      if let compared = revision.comparedRemainingAssets {
+        visible = compared
+        continue
+      }
+      if let removed = revision.removedImageIDs {
+        visible?.removeAll { $0.isImage && removed.contains($0.id) }
+      }
+      if let additions = revision.appendedMedia {
+        visible = (visible ?? []) + additions.map(\.previewAsset)
+      }
+    }
+    let body = active.last?.text ?? text
+    var metadata = basis?.meta ?? RecordMetadata(captureContext: captureContext, timezone: timezone)
+    if hasPendingVoicePlayer { metadata.audioDurationSeconds = localMedia?.durationSeconds }
+    if recordedWhileWriting == true { metadata.transcriptPlacement = "attachment" }
+    if separateVoiceTranscript == true, let speech = localMedia?.transcript {
+      metadata.textLayer = "original_text"
+      metadata.transcript = TranscriptProvenance(provider: speech.provider, derived: true,
+        originalAssetID: asset?.id, text: speech.text, edited: speech.provider.hasSuffix("-edited"))
+    } else if hasPendingVoicePlayer, let transcriptProvider {
+      metadata.textLayer = "derived_transcript"
+      metadata.transcript = TranscriptProvenance(provider: transcriptProvider, derived: true,
+        originalAssetID: asset?.id, text: body, edited: transcriptProvider.hasSuffix("-edited"))
+    }
+    if let original = basis, original.meta?.transcript?.derived == true {
+      // Decide which layer was spoken before applying edits. A handwritten
+      // caption can be identical to the transcript and still be independent.
+      let addingCaption = active.contains { $0.captionAssetID != nil }
+      let derived = original.bodyIsDerivedTranscript && !addingCaption
+      if addingCaption { metadata.transcript?.text = original.text }
+      metadata.textLayer = derived ? "derived_transcript" : "original_text"
+      if let correction = active.last(where: { $0.transcriptText != nil })?.transcriptText {
+        metadata.transcript?.text = correction
+        metadata.transcript?.edited = true
+      } else if derived, !original.text.utf8.elementsEqual(body.utf8) {
+        metadata.transcript?.text = body
+        metadata.transcript?.edited = true
+      }
+    }
+    if !body.utf8.elementsEqual((basis?.text ?? text).utf8) {
+      metadata.originalHTML = nil; metadata.textSha256 = nil; metadata.noteEdit = nil
+    }
+    let tags = RecordTags.edited(body, original: basis?.text ?? "", tags: basis?.tags ?? [])
+    return ServiceRecord(id: recordID, text: body, kind: basis?.kind ?? kind ?? "text",
+      capturedAt: createdAt, version: 0, tags: tags.isEmpty ? nil : tags, assets: visible, meta: metadata)
+  }
+}
+
+// Scoped to a single mounted row. A verified local original may outlive
+// the outbox receipt, but never a session change or a different recording.
+struct NoteAudioPreview: Sendable {
+  let session: UUID
+  let recordID: String
+  private let owner: WorkspaceIdentity
+  private let expected: ServiceAsset
+  private let linked: Bool
+  let file: URL
+  init(session: UUID, recordID: String, media: ChatMediaDraft, file: URL) {
+    self.session = session; self.recordID = recordID; self.file = file
+    owner = media.owner; expected = media.previewAsset; linked = false
+  }
+  init(session: UUID, recordID: String, owner: WorkspaceIdentity, verified: ServiceAsset, file: URL) {
+    self.session = session; self.recordID = recordID; self.file = file
+    self.owner = owner; expected = verified; linked = true
+  }
+  func matches(session: UUID?, owner: WorkspaceIdentity?, recordID: String, asset: ServiceAsset) -> Bool {
+    guard session == self.session, owner == self.owner, recordID.utf8.elementsEqual(self.recordID.utf8),
+      !linked || expected.id == asset.id, let size = expected.sizeBytes, size > 0, size == asset.sizeBytes,
+      let checksum = expected.sha256, !checksum.isEmpty, checksum == asset.sha256,
+      expected.mimeType?.lowercased().hasPrefix("audio/") == true,
+      asset.mimeType?.lowercased().hasPrefix("audio/") == true else { return false }
+    return asset.userID.map { UUID(uuidString: $0) == self.owner.userID } ?? true
   }
 }
 
@@ -98,18 +178,21 @@ struct RecordFeedSnapshot: Equatable, Sendable {
     self.identity = identity; self.rows = rows
     positions = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
   }
-  func rows(including local: [RecordCardItem], replacingWithLocal ids: Set<String> = []) -> [RecordCardItem] {
+  func rows(including local: [RecordCardItem], replacingWithLocal ids: Set<String> = [],
+    oldestFirst: Bool = false) -> [RecordCardItem] {
+    func earlier(_ left: RecordCardItem, _ right: RecordCardItem) -> Bool {
+      oldestFirst ? Self.newer(right, left) : Self.newer(left, right)
+    }
     var seen = Set<String>()
     let waiting = local.filter {
       (positions[$0.id] == nil || ids.contains($0.id)) && seen.insert($0.id).inserted
-    }.sorted(by: Self.newer)
-    guard !waiting.isEmpty else { return rows }
-    let replacements = Set(waiting.map(\.id)).intersection(ids)
+    }.sorted(by: earlier)
+    guard !waiting.isEmpty || !ids.isEmpty else { return rows }
     var merged: [RecordCardItem] = []
     merged.reserveCapacity(rows.count + waiting.count)
     var next = waiting.startIndex
-    for item in rows where !replacements.contains(item.id) {
-      while next < waiting.endIndex, Self.newer(waiting[next], item) {
+    for item in rows where !ids.contains(item.id) {
+      while next < waiting.endIndex, earlier(waiting[next], item) {
         merged.append(waiting[next]); next += 1
       }
       merged.append(item)
@@ -153,7 +236,14 @@ actor RecordFeedBuilder {
     if let prepared, deleting.isEmpty, prepared.records == existing,
       incoming.allSatisfy({ items[$0.id]?.record == $0 }) { return prepared }
     let retained = deleting.isEmpty ? existing : existing.filter { !deleting.contains($0.id) }
-    let records = RecordMerge.apply(existing: retained, incoming: incoming)
+    // Reuse the parsed instant for unchanged source timestamps on warm
+    // refresh. The cache belongs to this account and is cleared on switch.
+    let records = RecordMerge.apply(existing: retained, incoming: incoming) { record in
+      if let item = self.items[record.id], item.record.capturedAt == record.capturedAt {
+        return item.capturedDate
+      }
+      return RecordTimestamp.date(record.capturedAt)
+    }
     if let prepared, prepared.records == records { return prepared }
     var current: [String: RecordCardItem] = [:]
     current.reserveCapacity(records.count)

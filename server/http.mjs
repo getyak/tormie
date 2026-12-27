@@ -21,7 +21,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
 import {renameSync} from 'node:fs';
 import { join } from 'node:path';
-import { Store, Fault, fail, sha, validateID } from './store.mjs';
+import { Store, Fault, fail, sha, validateID, expectedRecordUpdate } from './store.mjs';
 import { configuration } from './config.mjs';
 import { RecordPlaces } from './record-places.mjs';
 import { OAuthBroker } from './oauth.mjs';
@@ -419,6 +419,7 @@ function assembleApplication({
         answer_view_v1:true, chat_timeline:true, chat_run_events:true, card_reflection:true, proactive_mode:true, agenda:true, agent_task_triggers:true, note_words:true,
         note_voice_edits: true, transcript_review: true, transcript_chat: true, writing_companion:true, writing_sessions:true, note_import:true,
         connector_credentials_v1:true,
+        voice_caption_edits: true, record_layer_restoration: true, voice_attachment_transcripts: true,
       },
     };
   }
@@ -992,7 +993,10 @@ function assembleApplication({
     }
     if (path === '/records' && method === 'POST') {
       scope(session, 'records:write'); const input = await data(request); checkAssetReferences([input]);
-      const record = store.createRecord(user, input, key(request), { organizePanel: session.kind === 'session', interactive: session.kind === 'session' }); agentSource(record.id);
+      const record = store.createRecord(user, input, key(request), {
+        organizePanel: session.kind === 'session', interactive: session.kind === 'session',
+        saveOnly: request.headers['x-tormie-save-only'] === '1'
+      }); agentSource(record.id);
       return json(response, 201, { record, feedback: { status: 'not_requested', text: null } });
     }
     if (path === '/records/import' && method === 'POST') {
@@ -1013,9 +1017,10 @@ function assembleApplication({
       const input = await data(request);
       return json(response, 200, await reviews.request(user, validateID(reviewPath[1]), input, key(request)));
     }
-    const transcriptionPath = path.match(/^\/records\/([0-9a-f-]+)\/(transcription|timed-transcription)$/i);
+    const transcriptionPath = path.match(/^\/records\/([0-9a-f-]+)\/(transcription|timed-transcription|attachment-transcription)$/i);
     const includeTimestamps = transcriptionPath?.[2].toLowerCase() === 'timed-transcription';
-    if (transcriptionPath && (method === 'POST' || method === 'GET' && !includeTimestamps)) {
+    const attachmentOnly = transcriptionPath?.[2].toLowerCase() === 'attachment-transcription';
+    if (transcriptionPath && (method === 'POST' || method === 'GET' && !includeTimestamps && !attachmentOnly)) {
       scope(session, 'records:read');
       const id = validateID(transcriptionPath[1]);
       agentSource(id);
@@ -1024,27 +1029,45 @@ function assembleApplication({
       const input = await data(request);
       agentSource(id);
       if (!includeTimestamps) privacy.require(user, 'voice_transcription');
+      // A client can retain yesterday's capabilities while offline. This
+      // endpoint must never be interpreted as a body-writing job by an older
+      // service. The stable job key, permission checks and poll URL are shared.
+      if (attachmentOnly) {
+        let original;
+        try { original = store.getRecord(user, id).record; }
+        catch (error) {
+          if (error.status === 404) fail(404, 'attachment_original_missing', 'Recording unavailable.');
+          throw error;
+        }
+        if (original.meta?.transcript_placement !== 'attachment') {
+          fail(409, 'voice_source_changed', 'Review this recording before transcribing.');
+        }
+      }
       const authorizeTimedAdmission = () => {
         if (!supportsSentenceTiming(config.voice)) fail(503, 'voice_sentence_timing_unavailable', 'Sentence timing is unavailable for the configured transcription service.');
         privacy.require(user, 'voice_transcription');
       };
-      return json(response, 202, voiceJobs.submit(user, id, input, key(request), { includeTimestamps, authorizeTimedAdmission }));
+      return json(response, 202, voiceJobs.submit(user, id, input, key(request), {
+        includeTimestamps, authorizeTimedAdmission, requireUnrestored: request.headers['x-tormie-require-unrestored'] === '1'
+      }));
     }
     const transcriptPath = path.match(/^\/records\/([0-9a-f-]+)\/transcript$/i);
     if (transcriptPath && method === 'POST') {
       scope(session, 'records:read'); scope(session, 'records:write'); scope(session, 'agent:run');
       const id = validateID(transcriptPath[1]), input = await data(request);
       agentSource(id);
-      const payload = { expected_version: input.expected_version };
+      const expectedUpdate = expectedRecordUpdate(input);
+      const payload = { expected_version: input.expected_version, ...(expectedUpdate ? { expected_updated_at: expectedUpdate } : {}) };
       const prior = store.lookupReceipt(user, 'records:transcript:' + id, key(request), payload);
       if (prior) return json(response, 200, { record: prior });
+      store.requireObservedSource(user,id,expectedUpdate,request.headers['x-tormie-require-unrestored']==='1','voice_source_changed');
       const {record, release} = store.beginRecordTranscription(user, id, input.expected_version);
       try {
         const asset = record.assets.find(item => item.mime_type?.startsWith('audio/'));
         if (!asset) fail(422, 'voice_required', 'Choose an original audio recording.');
         const transcript = await recognize(user, asset);
         agentSource(id);
-        return json(response, 200, { record: store.saveRecordTranscript(user, id, input.expected_version, transcript, asset.id, key(request)) });
+        return json(response, 200, { record: store.saveRecordTranscript(user, id, input.expected_version, transcript, asset.id, key(request), expectedUpdate) });
       } finally { release(); }
     }
     const recordReplyPath=path.match(/^\/records\/([0-9a-f-]+)\/replies$/i);
@@ -1109,12 +1132,15 @@ function assembleApplication({
       if (page.record && session.kind === 'session') page.record = library.decorate(user, page.record);
       return json(response, 200, page);
     }
-    const recordTextRestorationPath = path.match(/^\/records\/([0-9a-f-]+)\/text-restoration$/i);
+    const recordTextRestorationPath = path.match(/^\/records\/([0-9a-f-]+)\/(text|transcript)-restoration$/i);
     if (recordTextRestorationPath && method === 'POST') {
       scope(session, 'records:read'); scope(session, 'records:write');
       const id = validateID(recordTextRestorationPath[1]);
       const input = await data(request);
-      if (!Object.hasOwn(input, 'restore_text_from_version')) fail(400, 'invalid_restoration', 'Choose one earlier version to restore its written text.');
+      const speech = recordTextRestorationPath[2].toLowerCase() === 'transcript';
+      if (!Object.hasOwn(input, speech ? 'restore_transcript_from_version' : 'restore_text_from_version')) {
+        fail(400, 'invalid_restoration', 'Choose one earlier version and one layer to restore.');
+      }
       agentSource(id);
       return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
     }
@@ -1159,12 +1185,16 @@ function assembleApplication({
         if(Object.hasOwn(input,'trigger')&&(!captureEvent||retryID))
           fail(400,'invalid_feedback_trigger','Choose a note creation event or a separate retry.');
         const selectedVersion=captureEvent?(input.expected_version??1):input.expected_version;
+        const expectedUpdate=expectedRecordUpdate(input);
+        if(expectedUpdate&&!expected)fail(400,'source_version_required','Choose the saved version before requesting feedback.');
         if(retryID&&(!expected||Object.hasOwn(input,'include_transcript')))fail(400,'invalid_feedback_retry','Retry the selected attempt and saved version.');
         if(retryID&&Object.hasOwn(input,'agent_id'))fail(400,'invalid_feedback_retry','Retry retains its original Agent.');
         const payload = { record_id: id,...(Object.hasOwn(input,'agent_id')?{agent_id:input.agent_id}:{}),...(retryID?{retry_run_id:retryID}:{}), ...(expected ? { expected_version: input.expected_version } : {}), ...(input.include_transcript === true ? { include_transcript: true } : {}) };
         const receiptKey=key(request);
+        if(expectedUpdate && !retryID)payload.expected_updated_at=expectedUpdate;
         if(retryID&&(!receiptKey||receiptKey.length>200))fail(400,'idempotency_required','A bounded Idempotency-Key is required.');
         const create = () => {
+          store.requireObservedSource(user,id,expectedUpdate,request.headers['x-tormie-require-unrestored']==='1','feedback_source_changed');
           if (selectedVersion!==undefined && store.getCurrentRecord(user, id).version !== selectedVersion) fail(409, 'version_conflict', 'This record changed. Review it before requesting feedback.');
           if(captureEvent && selectedVersion!==1){
             // A recording's first provider transcript can complete the original capture.
@@ -1191,13 +1221,15 @@ function assembleApplication({
       if (method === 'PATCH') {
         scope(session, 'records:write'); const input = await data(request);
         agentSource(id);
-        if (['restore_text_from_version', 'apply_note_edit_message_id'].some(field => Object.hasOwn(input, field))) fail(400, 'invalid_edit', 'Use the dedicated version update endpoint.');
-        if (['transcript_text', 'voice_correction_asset_id', 'append_transcripts', 'append_asset_ids', 'remove_image_asset_ids', 'metadata_tags', 'capture_place'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
+        if (['restore_text_from_version', 'restore_transcript_from_version', 'apply_note_edit_message_id'].some(field => Object.hasOwn(input, field))) fail(400, 'invalid_edit', 'Use the dedicated version update endpoint.');
+        if (['audio_caption', 'transcript_text', 'voice_correction_asset_id', 'append_transcripts', 'append_asset_ids', 'remove_image_asset_ids', 'metadata_tags', 'capture_place'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
         if (Object.hasOwn(input, 'append_asset_ids')) checkAssetReferences([{ assets: input.append_asset_ids }]);
-        return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
+        const requireUnrestored = request.headers['x-tormie-require-unrestored'] === '1';
+        return json(response, 200, { record: store.updateRecord(user, id, input, key(request), { requireUnrestored }) });
       }
       if (method === 'DELETE' && !recordPath[2]) {
         scope(session, 'records:write'); const input = await data(request); agentSource(id);
+        if (Object.hasOwn(input, 'cancel_voice_job_id')) sessionOnly(session);
         return json(response, 200, store.deleteRecord(user, id, input, key(request)));
       }
     }
@@ -1577,6 +1609,7 @@ function assembleApplication({
       if(remoteChat.binding(user,input.agent_id)){
         sessionOnly(session);if(!useAI)fail(400,'remote_reply_required','Send this message when the Mac Agent is online.');
         remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>{
+          voiceJobs.requireMessageJobs(user,request.headers['x-tormie-voice-jobs'],input.sources);
           ensureResearchMode();
           return remoteChat.send(user,session.hash,input,origin,{defaultToPrimary:true,acceptWhileReplying,noteResearchScope});
         });
@@ -1584,6 +1617,7 @@ function assembleApplication({
       }
       const receiptInput=messageOnly?{input,context_mode:'message_only'}:terminalReadTools?{input,terminal_read_tools:true}:input;
       const result = store.receipt(user, 'messages:withrun', key(request), receiptInput, () => {
+        voiceJobs.requireMessageJobs(user,request.headers['x-tormie-voice-jobs'],input.sources);
         if(opening){
           if(store.db.prepare('SELECT 1 FROM conversations WHERE id=?').get(requested.id))
             fail(409,'research_topic_exists','Reopen this Notes search to continue.');

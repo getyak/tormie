@@ -352,6 +352,28 @@ actor MediaPreviewCache {
       if (try? FileManager.default.removeItem(at: file.0)) != nil { total -= file.1 }
     }
   }
+  // Count only this owner's disk entries, including pre-migration thumbnails.
+  // Originals and outbox files live outside both of these directories.
+  func diskBytes(ownerKey: String) throws -> Int64 {
+    var total: Int64 = 0
+    let keys: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]
+    for root in Set([diskDirectory, legacyDirectory].compactMap({ $0 })) {
+      let folder = root.appendingPathComponent(digest(ownerKey), isDirectory: true)
+      do {
+        guard try folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true
+        else { throw WorkspaceError.storage }
+        let files = try FileManager.default.contentsOfDirectory(at: folder,
+          includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
+        for file in files {
+          try Task.checkCancellation()
+          let values = try file.resourceValues(forKeys: keys)
+          guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
+          total += Int64(values.fileSize ?? 0)
+        }
+      } catch let error as CocoaError where [.fileReadNoSuchFile, .fileNoSuchFile].contains(error.code) { continue }
+    }
+    return total
+  }
   func clear(ownerKey: String) { try? erase(ownerKey: ownerKey) }
   func erase(ownerKey: String) throws {
     ownerGenerations[ownerKey, default: 0] &+= 1

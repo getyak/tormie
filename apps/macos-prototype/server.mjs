@@ -1,4 +1,4 @@
-import {attachLocal,exportNotes,importNotes,localFiles,localTransfer,original} from './local-workspace.mjs';
+import {localDraftOwner,attachLocal,exportNotes,importNotes,localFiles,localTransfer,original} from './local-workspace.mjs';
 import {fitHistory} from '../../packages/capabilities/context-history.mjs';
 import {once} from 'node:events';
 import {AgentSession} from './acp-session.mjs';
@@ -783,7 +783,12 @@ async function route(method, path, input, query, context) {
   if (method === 'POST' && path === '/api/account/login') { await account.login(input); return { account: account.public() }; }
   if (method === 'POST' && path === '/api/account/logout') { await account.signOut(); return { account: account.public() }; }
   if (method === 'POST' && path === '/api/account/local-archive') { await account.openLocalArchive({create:input.create===true}); return { account: account.public() }; }
-  if (method === 'POST' && path === '/api/account/sign-in') { await account.signOut(); return { account: account.public() }; }
+  if (method === 'POST' && path === '/api/account/sign-in') {
+    // Opening the login form from the archive must not delete a saved session.
+    if(account.status==='local_archive')await account.begin('signed_out');
+    else await account.signOut();
+    return {account:account.public()};
+  }
   if (method === 'POST' && path === '/api/account/oauth/start') return account.oauthStart(input.provider);
   if (method === 'POST' && path === '/api/account/oauth/exchange') { await account.oauthExchange(input); return { account: account.public() }; }
   if (method === 'POST' && path === '/api/account/oauth/cancel') { await account.oauthCancel(input.attempt); return { account: account.public() }; }
@@ -937,9 +942,11 @@ async function route(method, path, input, query, context) {
     const matches = searchRecords(visible,{query:q,tag,kind,cutoff,...range}).sort((a,b)=>compareRecordOrder(a,b,sort));
     return {sort_scope:sort,records:matches.slice(offset,offset+60).map(project),next_offset:offset+60<matches.length?offset+60:null,revision:store.recordsRevision,...(range.from||range.before?{capture_scope:range}:{})};
   }
+  const localArchive = account.status === 'local_archive' && !account.session &&
+    store !== signedOut && !store.data.owner && context.store === store && context.epoch === account.epoch;
   const localOriginal=path.match(/^\/api\/records\/local-original\/([a-f\d-]{36})$/i);
   if(method==='GET'&&localOriginal){
-    if(account.store!==store||!(Date.parse(account.session?.expiresAt)>Date.now()))throw error('Sign in to open your original.',401);
+    if(!localArchive && (account.store!==store||!(Date.parse(account.session?.expiresAt)>Date.now())))throw error('Sign in to open your original.',401);
     const id=localOriginal[1],candidate=store.data.records.find(item=>item.id===id);
     if(!candidate||candidate.remoteDeleted||candidate.deleted_at||!recordVisible(store,id))return {data:null};
     const known=[candidate.version,...(candidate.versions||[]).map(item=>item.version)];
@@ -949,9 +956,9 @@ async function route(method, path, input, query, context) {
     return {data:{record,versions,cached:true}};
   }
   if (method === 'GET' && path === '/api/local-calendar') {
-    if (account.status !== 'signed_in' || account.store !== store || !account.session ||
+    if (!localArchive && (account.status !== 'signed_in' || account.store !== store || !account.session ||
         store.data.owner?.id !== account.session.user.id || store.data.owner.origin !== account.origin ||
-        !(Date.parse(account.session.expiresAt) > Date.now())) throw error('Sign in to open your saved notes.',401);
+        !(Date.parse(account.session.expiresAt) > Date.now()))) throw error('Sign in to open your saved notes.',401);
     return localCalendar(store,query,recordCaptureRange(query),recordSort(query));
   }
   if (method === 'GET' && path === '/api/records/page') {
@@ -1051,7 +1058,7 @@ async function route(method, path, input, query, context) {
       throw error('Choose a valid writing draft.',400);
     const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(writingID?{writingID}:{}),...(files.length?{files:files.map(({id,base64,...info})=>info)}:{}),...(tags.length?{tags}:{}),...(captureLocation?{captureLocation}:{}),...(capturePlace?{capturePlace}:{}),...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),...(taskCapture?{taskCapture}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
     const confirmed = record => compact
-      ? { recordId:record.id, record:{id:record.id,text:input.text,version:1,createdAt:record.createdAt,...(record.meta ? {meta:record.meta} : {}),...(record.syncState ? {syncState:record.syncState} : {})} }
+      ? { recordId:record.id, record:{id:record.id,text:input.text,version:1,createdAt:record.createdAt,...(record.meta ? {meta:record.meta} : {}),...(files.length?{assets:record.assets}:{}),...(record.syncState ? {syncState:record.syncState} : {})} }
       : { recordId:record.id, state:snapshot() };
     const prior=Object.hasOwn(store.data.captureReceipts||{},receipt)?store.data.captureReceipts[receipt]:null;
     if(prior){
@@ -1164,11 +1171,13 @@ async function route(method, path, input, query, context) {
   if (method==='DELETE' && recordMatch) {
     const id=recordMatch[1];
     const replay=deletionReceipt(store,id,input);
+    const deletionBody = intent => ({expected_version:input.expectedVersion,
+      ...(intent.expectedUpdatedAt?{expected_updated_at:intent.expectedUpdatedAt}:{})});
     if(replay){
       if(account.status==='local_archive')return {...replay,state:snapshot(),deleted:true,record_id:id};
       // A remote restore can precede local sync. Revalidate replayed service
       // acknowledgements instead of claiming a stale cached deletion succeeded.
-      const result=await account.signedInRequest('records/'+id,{method:'DELETE',body:{expected_version:input.expectedVersion},receipt:input.receipt},context.epoch);
+      const result=await account.signedInRequest('records/'+id,{method:'DELETE',body:deletionBody(replay),receipt:input.receipt},context.epoch);
       if(!account.current(context.epoch,store))throw error('The workspace changed before deletion was confirmed.',409);
       if(result.deleted!==true||result.record_id!==id||result.deleted_at!==replay.deleted_at||result.version!==input.expectedVersion)throw error('Deletion is not confirmed. Retry the same deletion request.',502);
       await verifyMissingMutationSeq(store,id,result,context.epoch,'delete');
@@ -1188,8 +1197,9 @@ async function route(method, path, input, query, context) {
     let confirmed;
     try {
       if (account.status==='signed_in') {
-        state.deleteIntents[input.receipt]={id,version:input.expectedVersion};store.save();
-        const result=await account.signedInRequest('records/'+id,{method:'DELETE',body:{expected_version:input.expectedVersion},receipt:input.receipt},context.epoch);
+        if(previous)input={...input,expectedUpdatedAt:previous.expectedUpdatedAt};
+        state.deleteIntents[input.receipt]={id,version:input.expectedVersion,...(input.expectedUpdatedAt?{expectedUpdatedAt:input.expectedUpdatedAt}:{})};store.save();
+        const result=await account.signedInRequest('records/'+id,{method:'DELETE',body:deletionBody(input),receipt:input.receipt},context.epoch);
         if (!current()) throw error('The workspace changed before deletion was confirmed.',409);
         if (result.deleted!==true || result.record_id!==id || result.version!==input.expectedVersion) throw error('The service did not confirm this deletion. Retry with the same deletion identity.',502);
         if(!Number.isFinite(Date.parse(result.deleted_at))||!Number.isFinite(Date.parse(result.expires_at)))throw error('The service did not confirm a recovery deadline. Retry the same deletion request.',502);
@@ -1387,7 +1397,10 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));return;
     }
     if (path === '/api/client-drafts' || path.startsWith('/api/client-drafts/assets/')) {
-      const validateKey=key=>{let parts;try{parts=JSON.parse(key);}catch{throw error('The draft identity is invalid.');}const owner=requestStore.data.owner;if(!Array.isArray(parts)||parts.length!==5||parts[0]!=='tormie-workspace-draft-v1'||typeof parts[3]!=='string'||!parts[3]||parts[3].length>200||parts[4]!==expected||!owner||parts[1]!==owner.origin||parts[2]!==owner.id.toLowerCase())throw error('This draft belongs to another workspace.',403);};
+      const validateKey=key=>{let parts;try{parts=JSON.parse(key);}catch{throw error('The draft identity is invalid.');}const owner=requestStore.data.owner ?? (
+        account.status==='local_archive' && !account.session && expected==='demo' && requestStore!==signedOut
+          ? localDraftOwner : null);
+        if(!Array.isArray(parts)||parts.length!==5||parts[0]!=='tormie-workspace-draft-v1'||typeof parts[3]!=='string'||!parts[3]||parts[3].length>200||parts[4]!==expected||!owner||parts[1]!==owner.origin||parts[2]!==owner.id.toLowerCase())throw error('This draft belongs to another workspace.',403);};
       const local = new ClientDraftStore(requestStore, {validateKey, isCurrent: () => expected === account.workspaceKey && requestEpoch === account.epoch && requestStore === store });
       const asset = path.match(/^\/api\/client-drafts\/assets\/([a-f\d-]{36})$/i);
       let result;
@@ -1436,12 +1449,12 @@ const server = http.createServer(async (req, res) => {
       const maximum=binary?32*1024*1024:path.startsWith('/api/shared/library/pages/')?12_001_024:2*1024*1024;
       for await(const chunk of req){size+=chunk.length;if(size>maximum)throw error('This account request is too large.',413);chunks.push(chunk);}
       let input;if(size){if(binary)input=Buffer.concat(chunks);else{try{input=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This account request could not be read.');}}}
-      const headers=Object.fromEntries(['content-type','x-filename','x-content-sha256','idempotency-key','x-tormie-chat-tools'].filter(name=>req.headers[name]!==undefined).map(name=>[name,req.headers[name]]));
+      const headers=Object.fromEntries(['content-type','x-filename','x-content-sha256','idempotency-key','x-tormie-chat-tools','x-tormie-require-unrestored','x-tormie-voice-jobs'].filter(name=>req.headers[name]!==undefined).map(name=>[name,req.headers[name]]));
       const sharedRecord=path.match(/^\/api\/shared\/records\/([a-f\d-]{36})(?:\/(feedback|transcript|transcription|timed-transcription|text-restoration|note-edit|transcript-review))?$/i);
       // The shared inspector uses the same local pending-original boundary as
       // card menus; direct proxy writes cannot bypass an in-flight deletion.
       if (sharedRecord && req.method==='DELETE' && !sharedRecord[2]) {
-        const result=await route('DELETE','/api/records/'+sharedRecord[1],{expectedVersion:input?.expected_version,receipt:headers['idempotency-key']},requestURL.searchParams,{store:requestStore,epoch:requestEpoch});
+        const result=await route('DELETE','/api/records/'+sharedRecord[1],{expectedVersion:input?.expected_version,expectedUpdatedAt:input?.expected_updated_at,receipt:headers['idempotency-key']},requestURL.searchParams,{store:requestStore,epoch:requestEpoch});
         if(expected!==account.workspaceKey||requestEpoch!==account.epoch||requestStore!==store)throw error('The workspace changed before this request finished.',409);
         res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));return;
       }
@@ -1546,7 +1559,7 @@ const server = http.createServer(async (req, res) => {
         const bytes = readFileSync(join(editorAssetRoot(here), name));
         res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
       }
-      const files = { '/note-volumes.mjs':'note-volumes.mjs', '/local-ui.mjs':'local-ui.mjs', '/keyboard-shortcuts.mjs':'keyboard-shortcuts.mjs', '/keyboard-shortcuts.css':'keyboard-shortcuts.css', '/mac-note-search.mjs':'mac-note-search.mjs', '/mac-note-search.css':'mac-note-search.css', '/mac-desktop-entry.mjs':'mac-desktop-entry.mjs', '/moving-day-settings.mjs':'moving-day-settings.mjs','/moving-day.mjs':'moving-day.mjs','/moving-day.css':'moving-day.css','/moving-day-policy.mjs':'moving-day-policy.mjs','/paper-theatre.mjs':'paper-theatre.mjs', '/': 'index.html', '/device-capabilities.mjs':'device-capabilities.mjs', '/app.mjs': 'app.mjs', '/card-insight.mjs':'card-insight.mjs','/conversation-directory.mjs':'conversation-directory.mjs', '/tag-navigation.mjs':'tag-navigation.mjs', '/tag-navigation.css':'tag-navigation.css', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-card.mjs':'work-card.mjs', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/device-settings.mjs':'device-settings.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs', '/record-window.html':'record-window.html', '/record-window.mjs':'record-window.mjs', '/record-window.css':'record-window.css', '/card-menu.mjs':'card-menu.mjs', '/card-menu.css':'card-menu.css', '/inline-card-editor.mjs':'inline-card-editor.mjs', '/inline-card.css':'inline-card.css', '/discussion-layout.mjs':'discussion-layout.mjs', '/discussion-layout.css':'discussion-layout.css', '/discussion-ui.css':'discussion-ui.css', '/capture-layout.mjs':'capture-layout.mjs', '/sidebar-layout.mjs':'sidebar-layout.mjs', '/sidebar-layout.css':'sidebar-layout.css', '/fluid-writing.css':'fluid-writing.css', '/interaction-ui.css':'interaction-ui.css' };
+      const files = { '/note-volumes.mjs':'note-volumes.mjs', '/local-ui.mjs':'local-ui.mjs', '/local-desktop-host.mjs':'local-desktop-host.mjs', '/keyboard-shortcuts.mjs':'keyboard-shortcuts.mjs', '/keyboard-shortcuts.css':'keyboard-shortcuts.css', '/mac-note-search.mjs':'mac-note-search.mjs', '/mac-note-search.css':'mac-note-search.css', '/mac-desktop-entry.mjs':'mac-desktop-entry.mjs', '/moving-day-settings.mjs':'moving-day-settings.mjs','/moving-day.mjs':'moving-day.mjs','/moving-day.css':'moving-day.css','/moving-day-policy.mjs':'moving-day-policy.mjs','/paper-theatre.mjs':'paper-theatre.mjs', '/': 'index.html', '/device-capabilities.mjs':'device-capabilities.mjs', '/app.mjs': 'app.mjs', '/card-insight.mjs':'card-insight.mjs','/conversation-directory.mjs':'conversation-directory.mjs', '/tag-navigation.mjs':'tag-navigation.mjs', '/tag-navigation.css':'tag-navigation.css', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-card.mjs':'work-card.mjs', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/device-settings.mjs':'device-settings.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs', '/record-window.html':'record-window.html', '/record-window.mjs':'record-window.mjs', '/record-window.css':'record-window.css', '/card-menu.mjs':'card-menu.mjs', '/card-menu.css':'card-menu.css', '/inline-card-editor.mjs':'inline-card-editor.mjs', '/inline-card.css':'inline-card.css', '/discussion-layout.mjs':'discussion-layout.mjs', '/discussion-layout.css':'discussion-layout.css', '/discussion-ui.css':'discussion-ui.css', '/capture-layout.mjs':'capture-layout.mjs', '/sidebar-layout.mjs':'sidebar-layout.mjs', '/sidebar-layout.css':'sidebar-layout.css', '/fluid-writing.css':'fluid-writing.css', '/interaction-ui.css':'interaction-ui.css' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);

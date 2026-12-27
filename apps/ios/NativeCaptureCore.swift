@@ -4,6 +4,26 @@ extension Notification.Name {
   static let tormiePauseChatAudio = Notification.Name("tormie.pause-chat-audio")
 }
 
+/// Ownership changes with a tap, before asynchronous loading or seeking.
+/// A late callback from a previous source cannot acquire the output.
+@MainActor final class VoicePlaybackFocus {
+  private var owner: UUID?
+  private var stopOwner: (() -> Void)?
+  func claim(_ id: UUID, stop: @escaping () -> Void) {
+    guard owner != id else { return }
+    let previous = stopOwner
+    owner = id
+    stopOwner = stop
+    previous?()
+  }
+  func owns(_ id: UUID) -> Bool { owner == id }
+  func release(_ id: UUID) {
+    guard owner == id else { return }
+    owner = nil
+    stopOwner = nil
+  }
+}
+
 struct VoiceGestureProgress: Equatable {
   var cancel = 0.0
   var lock = 0.0

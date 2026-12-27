@@ -8,6 +8,29 @@ import UIKit
     func check(_ value: Bool, _ label: String) {
       checks += 1; if !value { failures += 1; print("FAIL \(label)") }
     }
+    do {
+      let document = Draft(), writer = WritingEditorControl(draftByteLimit: 4_194_304)
+      let surface = MarkdownEditor(text: Binding(get: { document.text }, set: { document.text = $0 }),
+        focused: Binding(get: { document.focused }, set: { document.focused = $0 }), control: writer)
+      let delegate = MarkdownEditor.Coordinator(surface)
+      let field = UITextView()
+      writer.view = field
+      let dense = String(repeating: "`x` **y** ", count: 100_000)
+      field.text = ""
+      check(delegate.textView(field, shouldChangeTextIn: NSRange(location: 0, length: 0), replacementText: dense),
+        "I-09 a long mixed-Markdown paste below one MiB is admitted by the actual editor")
+      field.text = dense
+      field.selectedRange = NSRange(location: dense.utf16.count / 2, length: 0)
+      delegate.textViewDidChange(field)
+      delegate.textViewDidChangeSelection(field)
+      writer.toggle(.bold)
+      check(!writer.supportsFormatting && writer.formats.isEmpty && document.text == dense &&
+        field.selectedRange.location == dense.utf16.count / 2,
+        "I-06 long source keeps its middle selection without full-document formatting work")
+      check(!writer.acceptsEdit(from: dense.utf8.count, to: 4_194_305) && writer.rejectedGrowth,
+        "I-09 exceeding the draft limit raises an explicit notice instead of silent truncation")
+      check(writer.acceptsEdit(from: 4_194_305, to: 4_194_304), "I-09 older oversized drafts can always be shortened")
+    }
     let draft = Draft(), control = WritingEditorControl()
     var editor = MarkdownEditor(text: Binding(get: { draft.text }, set: { draft.text = $0 }),
       focused: Binding(get: { draft.focused }, set: { draft.focused = $0 }), control: control)
@@ -32,8 +55,16 @@ import UIKit
     let composed = view.text!
     coordinator.textViewDidChange(view); coordinator.decorate(view)
     check(view.text == composed && view.markedTextRange != nil, "Live rendering leaves ongoing Chinese composition untouched")
-    view.unmarkText(); coordinator.textViewDidChange(view)
+    let saved = control.finishInput(fallback: "stale")
+    check(view.markedTextRange == nil && saved == composed, "I-01 Done commits a marked candidate before reading the note")
+    coordinator.textViewDidChange(view)
     check(draft.text == composed && view.text == composed, "Committing composed Chinese preserves the model and original")
+    check(WritingEditorControl().finishInput(fallback: composed) == composed, "A detached editor keeps its draft")
+    let final = composed + " 👨‍👩‍👧‍👦 cafe\u{301}　最後の一語"
+    view.text = final
+    let savedCorrection = control.finishInput(fallback: draft.text)
+    check(savedCorrection.map { Data($0.utf8) } == Data(final.utf8), "I-02 I-05 a late UIKit change keeps its exact final bytes")
+    view.text = composed; coordinator.textViewDidChange(view)
     view.selectedRange = NSRange(location: (view.text as NSString).length, length: 0)
     control.wrap("**", "**")
     let end = (view.text as NSString).length

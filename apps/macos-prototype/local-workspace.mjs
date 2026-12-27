@@ -17,8 +17,28 @@ function legacyLocalID(directory){
   const hex=digest(directory);
   return [hex.slice(0,8),hex.slice(8,12),'4'+hex.slice(13,16),'8'+hex.slice(17,20),hex.slice(20,32)].join('-');
 }
+export const localDraftOwner=Object.freeze({origin:'tormie-local://mac',id:'local'});
+
+// LocalStore saves the entire workspace atomically after preparing the archive.
+// Never join an older draft to another editor's media, or send it on reopen.
+function restoreUpdateDraft(data){
+  const previous=data.reinstallDraft;
+  if(typeof previous?.text!=='string'||!previous.text)return;
+  const drafts=data.clientDrafts ||= {};
+  const key=name=>JSON.stringify(['tormie-workspace-draft-v1',localDraftOwner.origin,localDraftOwner.id,name,'demo']);
+  let name='desktop-capture-v1:main';
+  if([name,name+':media','mac-inline-record'].some(k=>Object.hasOwn(drafts,key(k)))){
+    name='desktop-capture-v1:recovered-'+randomUUID();
+  }
+  const updatedAt=previous.at||new Date().toISOString();
+  drafts[key(name)]={updatedAt,value:{text:previous.text,envelope:previous.envelope,
+    revision:0,routingOverride:true,updatedAt}};
+  delete data.reinstallDraft;
+}
+
 export function prepareLocal(data,directory){
   if(data.owner)throw Error('Open the saved account to use these notes.');
+  restoreUpdateDraft(data);
   data.localID ||= data.records.length?legacyLocalID(directory):randomUUID();
   const linked=JSON.stringify([data.threads,data.runs,data.cardState,data.clientDrafts]);
   data.records=data.records.filter(row=>{
@@ -98,6 +118,7 @@ export async function localTransfer(account,input,epoch){
   if(data.owner)return {count:0};
   // Old archives may never have opened in this version. Derive the same
   // source on every attempt without writing to an inactive workspace.
+  restoreUpdateDraft(data);
   data.localID ||= legacyLocalID(account.directory);
   const notes=visible(data).filter(row=>!untouched(row));
   const revision=digest(JSON.stringify([account.workspaceKey,data.localID,notes.map(r=>[r.id,r.version])]));

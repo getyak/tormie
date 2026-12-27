@@ -1,7 +1,7 @@
 import {voiceStateLabel} from './voice-player.mjs';
 import { escapeHTML as esc, supportsImagePreview } from './api.mjs';
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
-import { derivedRecordBody } from './record-text-layer.mjs';
+import { derivedRecordBody, observedSource, guardUnstampedSource, mergeRecordProgress, visibleVoiceJob } from './record-text-layer.mjs';
 import {activeTranslator} from './interface-language.mjs';
 const say=(key,args)=>activeTranslator()(key,args);
 
@@ -68,7 +68,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
   let versionRevision = 0, mediaRevision = 0, readingVersion = false;
   const versionPages = capabilities.record_version_pages === true && capabilities.exact_record_versions === true;
   const transcribable=record=>canTranscribe(record)||(capabilities.voice_jobs===true&&record?.assets?.some(asset=>/^(audio|video)\//.test(asset.mime_type||'')));
-  let voiceTimer;
+  let voiceTimer, missingOriginal = null;
   const urls = new Set(), viewers = new Map(), native = new Map();
   const ownerOptions = () => ({ identity: clone(identity), expectedUserID: identity?.userId, expectedOrigin: identity?.origin, expectedGeneration: identity?.generation });
   function releaseMedia() { mediaRevision++; for (const close of viewers.values()) close(); for (const url of urls) URL.revokeObjectURL(url); urls.clear(); }
@@ -87,6 +87,9 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
   const monitor = setInterval(() => { if (identity && !disposed) valid(); }, 500);
   const onLanguageChange = () => { if (!disposed && identity && (result || mode)) renderHistoryUpdate(); };
   window.addEventListener('tormie-interface-change', onLanguageChange);
+  window.addEventListener('focus', recheckOriginal);
+  window.addEventListener('online', recheckOriginal);
+  document.addEventListener('visibilitychange', recheckOriginal);
   function status(text) { message = text; const node = root.querySelector('[data-status]'); if (node) node.textContent = text; }
   function persist(key, value) {
     const retained = clone(value), ownerStorage = storage, token = revision;
@@ -106,7 +109,9 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
   }
   function resumeEdit(draft) {
     edit = draft;
-    latest = edit && edit.expectedVersion !== result.record.version && !(edit.restoreFromVersion && edit.attempted) ? result.record : null;
+    const changed = edit && (edit.expectedVersion !== result.record.version ||
+      (edit.restoreFromVersion && edit.expectedUpdatedAt && edit.expectedUpdatedAt !== result.record.updated_at));
+    latest = changed && !(edit.restoreFromVersion && edit.attempted) ? result.record : null;
   }
   async function beginEdit(token = revision) {
     if (!selected || selected.version !== result.record.version) { status(say('record.reopenLatestToEdit')); return; }
@@ -128,7 +133,9 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
   }
   async function reviewRestoration(token) {
     if (!canRestoreText()) return;
-    edit = { text: selected.text, restoreFromVersion: selected.version, expectedVersion: result.record.version, draftID: crypto.randomUUID(), key: crypto.randomUUID() };
+    edit = { text: selected.text, restoreFromVersion: selected.version, expectedVersion: result.record.version,
+      expectedUpdatedAt: capabilities.record_layer_restoration === true ? result.record.updated_at : undefined,
+      draftID: crypto.randomUUID(), key: crypto.randomUUID() };
     await persist(activeEditKey(), edit);
     if (valid(token)) { render(); root.querySelector('[data-restore-title]')?.focus(); }
   }
@@ -184,7 +191,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
   }
   function applySavedVersion(record) {
     const versions = [...snapshots(result), record];
-    result = { ...result, record: record.version >= result.record.version ? record : result.record, versions };
+    result = { ...result, record: mergeRecordProgress(result.record, record), versions };
   }
   function renderHistoryUpdate() {
     const active = document.activeElement;
@@ -204,6 +211,10 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     try { fresh = await readRecordState(id, token); }
     catch (error) {
       if (result?.cached && valid(token) && [401,403,404].includes(error.status)) {
+        if (error.status === 404 && error.code === 'not_found' && result.record?.id === id) {
+          showMissingOriginal(result.record);
+          return;
+        }
         result = selected = null;
         message = say('record.originalGone');
         render();
@@ -214,14 +225,15 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     const previous = result;
     const known = new Set(previous.history?.versions || []);
     const newer = fresh.record.version > previous.record.version;
-    if (!previous.cached && !newer && fresh.history?.versions.every(version => known.has(version))) return;
-    const record = newer || previous.cached ? fresh.record : previous.record;
+    const record = mergeRecordProgress(previous.record, fresh.record);
+    const progressChanged = voiceProgressChanged(previous.record, record);
+    if (!previous.cached && !newer && !progressChanged && fresh.history?.versions.every(version => known.has(version))) return;
     result = fresh.history ? mergeVersionHistory({ ...fresh, record }, previous)
       : { ...fresh, record, versions: [...snapshots(previous), ...snapshots(fresh)] };
     if (selectedVersion === record.version) selected = record;
     if (newer && edit) resumeEdit(edit);
     renderHistoryUpdate();
-    if (newer) onChanged(record);
+    if (newer || progressChanged) { onChanged(record); watchVoice(token); }
   }
   async function changeVersion(version, token) {
     const ticket = ++versionRevision;
@@ -362,8 +374,8 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     return normalButtons + timedButtons + discard;
   }
   function transcriptionStatus() {
-    const job = result.record.voice_processing;
-    if (job?.status === 'complete' && job.include_timestamps && selected.version === job.expected_version + 1
+    const job = visibleVoiceJob(result.record);
+    if (job?.status === 'complete' && job.include_timestamps && selected.version === (job.result_version ?? job.expected_version + 1)
       && !timedSources(selected).some(source => source.asset.id === job.asset_id)) return say('record.timingUnavailable');
     return voiceStateLabel(job);
   }
@@ -511,6 +523,14 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     root.classList.add('account-records'); root.hidden = false;
     root.innerHTML = `<header class="ar-header"><span>${say('record.savedOriginals')}</span><button type="button" data-close>${say('notes.close')}</button></header>${mode === 'tags' ? tagUI() : result ? (args.quickReminder?reminderUI():inspectorUI()) : message ? `<p>${say('agent.originalOpenFailed')}</p>` : `<p>${say('record.loadingOriginal')}</p>`}<p data-status role="status">${esc(message)}</p>`;
     decorateNote();
+    if (missingOriginal && missingOriginal.token === revision) {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = say('library.refresh');
+      retry.disabled = missingOriginal.checking;
+      retry.addEventListener('click', recheckOriginal);
+      root.append(retry);
+    }
     root.setAttribute('aria-busy', String(busy));
     root.querySelectorAll('button,input,textarea,select').forEach(control => { if (busy && !control.hasAttribute('data-close')) control.disabled = true; });
     if (selected&&!args.quickReminder) bindSentenceTimings();
@@ -548,6 +568,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     bind('[data-keep-draft]', 'click', () => act(async () => {
       const { attempted, ...draft } = edit;
       edit = { ...draft, expectedVersion: latest.version, key: crypto.randomUUID() };
+      if (edit.restoreFromVersion) edit.expectedUpdatedAt = capabilities.record_layer_restoration === true ? latest.updated_at : undefined;
       latest = null; await persist(activeEditKey(), edit);
     }));
     bind('[data-inspect-asset]', 'click', (_, node) => inspectAsset(selected.assets[Number(node.dataset.inspectAsset)]));
@@ -617,7 +638,8 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     const draftKey = activeEditKey();
     await persist(draftKey, edit); if (!valid(token)) return;
     const id = result.record.id, body = restoreFromVersion
-      ? { restore_text_from_version: restoreFromVersion, expected_version: edit.expectedVersion }
+      ? { restore_text_from_version: restoreFromVersion, expected_version: edit.expectedVersion,
+        ...(edit.expectedUpdatedAt ? { expected_updated_at: edit.expectedUpdatedAt } : {}) }
       : { text: edit.text, expected_version: edit.expectedVersion };
     try {
       const path = recordPath(id) + (restoreFromVersion ? '/text-restoration' : '');
@@ -655,7 +677,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     const shared = capabilities.voice_jobs === true;
     if (!transcription) {
       if (includeTimestamps && capabilities.voice_sentence_timing !== true) throw new Error(say('record.timedTranscriptionUnavailable'));
-      transcription = { expected_version: result.record.version, key: crypto.randomUUID(), ...(shared ? { asset_id: assetID } : {}), ...(includeTimestamps ? { include_timestamps: true } : {}) };
+      transcription = { expected_version: result.record.version, ...observedSource(result.record), key: crypto.randomUUID(), ...(shared ? { asset_id: assetID } : {}), ...(includeTimestamps ? { include_timestamps: true } : {}) };
     }
     if (shared && !transcription.asset_id) throw new Error(say('record.chooseExactRecording'));
     const intent = transcription;
@@ -665,7 +687,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     let saved;
     try {
       const route = intent.include_timestamps ? '/timed-transcription' : shared ? '/transcription' : '/transcript';
-      saved = await call('/records/' + encodeURIComponent(id) + route, { method: 'POST', body: { expected_version: intent.expected_version, ...(shared ? { asset_id: intent.asset_id } : {}) }, idempotencyKey: intent.key }, token);
+      saved = await call('/records/' + encodeURIComponent(id) + route, { method: 'POST', ...guardUnstampedSource(intent), body: { expected_version: intent.expected_version, ...observedSource({ updated_at: intent.expected_updated_at }), ...(shared ? { asset_id: intent.asset_id } : {}) }, idempotencyKey: intent.key }, token);
     } catch (error) {
       if (error.status !== 409 || !valid(token)) throw error;
       // A definitive rejection differs from a lost acknowledgement. Persist it
@@ -684,8 +706,9 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
       }
       await storage.remove(transcriptKey(), { expectedKey: intent.key });
       if (!valid(token)) return;
-      transcription = null; result = { ...result, record: saved.record }; selectSaved(saved.record.version);
-      status(voiceStateLabel(saved.record.voice_processing)); onChanged(saved.record); watchVoice(token); return;
+      const record = mergeRecordProgress(result.record, saved.record);
+      transcription = null; result = { ...result, record }; selectSaved(record.version);
+      status(voiceStateLabel(visibleVoiceJob(record))); onChanged(record); watchVoice(token); return;
     }
     if (saved.record?.id !== id || saved.record.version !== intent.expected_version + 1) throw new Error(say('record.transcriptionUnconfirmed'));
     if (versionPages) applySavedVersion(saved.record);
@@ -694,18 +717,65 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     transcription = null; reviewedTranscriptVersion = null; selectSaved(saved.record.version); status(say('record.transcriptSavedNewVersion')); onChanged(saved.record);
     if (versionPages) void reconcileVersionPages(token);
   }
-  function watchVoice(token = revision) {
+  function voiceProgressChanged(previous, record) {
+    const before = visibleVoiceJob(previous), after = visibleVoiceJob(record);
+    return record.updated_at !== previous.updated_at || after?.id !== before?.id
+      || after?.status !== before?.status || after?.updated_at !== before?.updated_at;
+  }
+  function showMissingOriginal(record) {
+    // An explicit deletion retires the old viewer and any in-flight reads.
+    // Keep unsent editor text but never replay a write or reopen stale media.
+    missingOriginal = { id: record.id, version: record.version, token: ++revision, checking: false };
+    busy = false; // The retiring operation can no longer clear its own controls.
+    clearTimeout(voiceTimer);
+    releaseMedia();
+    result = selected = latest = null;
+    message = say('record.originalGone');
+    render();
+  }
+  async function recheckOriginal() {
+    const missing = missingOriginal;
+    if (!missing || missing.checking || document.hidden || root.hidden || !valid(missing.token)) return;
+    const { id, version, token } = missing;
+    missing.checking = true;
+    try {
+      const fresh = await readRecordState(id, token);
+      if (!valid(token) || fresh.record?.id !== id || !validVersion(fresh.record.version) || fresh.record.version < version) return;
+      const target = selectedVersion === version ? fresh.record.version : selectedVersion;
+      const snapshot = await readVersion(fresh, target, token);
+      if (!valid(token) || !snapshot) return;
+      retainVersion(fresh, snapshot);
+      result = fresh;
+      missingOriginal = null;
+      message = '';
+      selectSaved(target);
+      resumeEdit(edit);
+      render();
+      onChanged(fresh.record);
+      watchVoice(token);
+    } catch {
+      // Stay closed when the record still cannot be verified for this account.
+    } finally {
+      missing.checking = false;
+      if (missingOriginal === missing && valid(token)) render();
+    }
+  }
+  function watchVoice(token = revision, delay = 2000) {
     if (!valid(token)) return;
     clearTimeout(voiceTimer);
     if (capabilities.voice_jobs !== true || !['queued', 'processing'].includes(result?.record?.voice_processing?.status)) return;
     voiceTimer = setTimeout(async () => {
+      if (!valid(token) || !result?.record) return;
+      const monitored = result.record;
       try {
-        const { record } = await call(recordPath(result.record.id) + '/transcription', {}, token);
-        if (!valid(token)) return;
-        const previous = result.record, before = previous.voice_processing, after = record?.voice_processing;
-        const advanced = record?.version > previous.version;
-        const jobChanged = after?.id !== before?.id || after?.status !== before?.status || after?.updated_at !== before?.updated_at;
-        if (record?.id === previous.id && record.version >= previous.version && (advanced || jobChanged)) {
+        const { record: incoming } = await call(recordPath(monitored.id) + '/transcription', {}, token);
+        if (!valid(token) || !result?.record) return;
+        const previous = result.record;
+        if (incoming?.id !== previous.id || !validVersion(incoming.version)) throw new Error(say('record.transcriptionUnconfirmed'));
+        const record = mergeRecordProgress(previous, incoming);
+        const advanced = record.version > previous.version;
+        if (advanced || voiceProgressChanged(previous, record)) {
+          if (message === voiceStateLabel(visibleVoiceJob(previous)) || message === say('record.savedWordsRetained')) status('');
           result = { ...result, record };
           if (selectedVersion === previous.version) selectSaved(record.version);
           onChanged(record);
@@ -713,8 +783,17 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
           if (versionPages && advanced) void reconcileVersionPages(token);
         }
         watchVoice(token);
-      } catch { if (valid(token)) status(say('record.savedWordsRetained')); }
-    }, 2000);
+      } catch (error) {
+        if (!valid(token)) return;
+        if (error.status === 404 && error.code === 'not_found') {
+          if (result?.record === monitored && !busy) showMissingOriginal(monitored);
+          else watchVoice(token);
+          return;
+        }
+        if (!message || message === voiceStateLabel(visibleVoiceJob(result?.record))) status(say('record.savedWordsRetained'));
+        if (!error.status || [408, 429].includes(error.status) || error.status >= 500) watchVoice(token, Math.min(delay * 2, 30000));
+      }
+    }, delay);
   }
   async function inspectAsset(asset, download = false, fromMs = null) {
     const token = revision, ticket = download ? mediaRevision : ++mediaRevision;
@@ -827,6 +906,8 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     const nextIdentity = workspaceIdentity(getIdentity());
     if (!nextIdentity) { releaseMedia(); root.textContent = say('record.signInToInspect'); return; }
     await writeQueue; if(disposed)return;
+    missingOriginal = null;
+    clearTimeout(voiceTimer);
     releaseMedia();
     if (identityKey(identity) !== identityKey(nextIdentity)) revokeReminders();
     identity = nextIdentity; storage = drafts.forIdentity?.(identity) || drafts; revision++; const token = revision; loadRevision++;
@@ -865,5 +946,10 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     } catch (error) { if (valid(token)) { message = error.message || say('record.originalOpenFailedLower'); render(); } }
   }
   const unsubscribeReminders=reminderManager?.subscribe(value=>{reminders=value;if(!disposed&&identity&&valid())render();});
-  return { open, refresh: () => open(args), dispose() { if (disposed) return; disposed = true;window.removeEventListener('tormie-interface-change', onLanguageChange);clearTimeout(voiceTimer); revision++; clearInterval(monitor); unsubscribeReminders?.(); revokeReminders(); releaseMedia(); root.replaceChildren(); } };
+  return { open, refresh: () => open(args), dispose() { if (disposed) return; disposed = true;
+    window.removeEventListener('tormie-interface-change', onLanguageChange);
+    window.removeEventListener('focus', recheckOriginal);
+    window.removeEventListener('online', recheckOriginal);
+    document.removeEventListener('visibilitychange', recheckOriginal);
+    clearTimeout(voiceTimer); revision++; clearInterval(monitor); unsubscribeReminders?.(); revokeReminders(); releaseMedia(); root.replaceChildren(); } };
 }

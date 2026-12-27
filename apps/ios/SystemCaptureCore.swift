@@ -18,7 +18,7 @@ enum SystemCaptureError: LocalizedError {
   }
 }
 
-struct SystemShareTextItem {
+struct SystemShareTextItem: Sendable {
   let attributedText: String?
   var providerTexts: [String] = []
 }
@@ -124,8 +124,91 @@ struct SystemCaptureFileInput: Sendable {
   let url: URL
   let filename: String
   let mime: String
+  var recordingBytes: Int? = nil
 }
-enum SystemSharedContent {
+// Only the transition that wins may notify NSExtensionContext. Disabling a
+// button is insufficient when a second action is already on the main queue.
+enum SystemShareCompletion {
+  case editing, saving, saved, cancelled
+
+  mutating func begin() -> Bool {
+    guard self == .editing else { return false }
+    self = .saving; return true
+  }
+  mutating func finish() -> Bool {
+    guard self == .saving else { return false }
+    self = .saved; return true
+  }
+  mutating func failed() {
+    if self == .saving { self = .editing }
+  }
+  mutating func cancel() -> Bool {
+    guard self == .editing else { return false }
+    self = .cancelled; return true
+  }
+}
+
+// A share is one ordered selection. A provider can be slow, disappear or
+// supply a cloud placeholder. Advance only after a verified private copy.
+struct SystemShareSelection: Sendable {
+  let context: SystemCaptureContext
+  private var items: [SystemShareTextItem]
+  private let order: [Int]
+  private var totalBytes = 0
+  private(set) var completed = 0
+  private(set) var files: [SystemCaptureFileInput] = []
+  private(set) var urls: [String] = []
+  private(set) var supplied = ""
+  var count: Int { order.count }
+  var ready: Bool { completed == count }
+
+  init(context: SystemCaptureContext, descriptions: [String?], providerCounts: [Int]) throws {
+    guard descriptions.count == providerCounts.count, descriptions.count <= 20,
+      providerCounts.allSatisfy({ (0...20).contains($0) }), providerCounts.reduce(0, +) <= 20
+      else { throw SystemCaptureError.tooLarge }
+    self.context = context
+    items = descriptions.map { SystemShareTextItem(attributedText: $0) }
+    order = providerCounts.indices.flatMap { Array(repeating: $0, count: providerCounts[$0]) }
+    supplied = try SystemShareText.assemble(items)
+    guard !order.isEmpty || !supplied.isEmpty else { throw SystemCaptureError.empty }
+  }
+
+  mutating func accept(_ content: SystemSharedContent, slot: Int, link: Bool,
+    current: SystemCaptureContext) throws {
+    guard current == context else { throw SystemCaptureError.signIn }
+    guard !ready, completed == slot else { throw SystemCaptureError.conflict }
+    switch content {
+    case .text(let value):
+      var next = items, sources = urls
+      if link {
+        guard value.utf8.count <= 8192, let url = URLComponents(string: value),
+          ["http", "https"].contains(url.scheme ?? ""), url.host != nil,
+          url.user == nil, url.password == nil else { throw SystemCaptureError.unsupported }
+        sources.append(value)
+      } else { next[order[slot]].providerTexts.append(value) }
+      supplied = try SystemShareText.assemble(next, sourceURLs: sources)
+      items = next; urls = sources
+    case .file(let original):
+      let info = try original.url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+      guard info.isRegularFile == true, info.isSymbolicLink != true, let bytes = info.fileSize, bytes > 0
+        else { throw SystemCaptureError.unsupported }
+      guard bytes <= SystemCaptureJournal.maximumBytes - totalBytes else { throw SystemCaptureError.tooLarge }
+      files.append(original); totalBytes += bytes
+    }
+    completed += 1
+  }
+
+  // The editable annotation is never assigned from a provider callback.
+  // Keep the untouched source in provenance even if its visible copy changes.
+  func stage(in journal: SystemCaptureJournal, id: UUID, annotation: String, visibleSource: String) throws -> SystemCaptureReceipt {
+    guard ready else { throw SystemCaptureError.unavailable }
+    let body = [annotation, visibleSource].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    return try journal.stage(id: id, context: context, text: body, suppliedText: supplied, sourceURLs: urls,
+      channel: "share", files: files)
+  }
+}
+
+enum SystemSharedContent: Sendable {
   case text(String), file(SystemCaptureFileInput)
   /// Item-provider file URLs can expire as soon as their callback returns.
   static func decode(_ value: Any?, mime: String, into folder: URL) throws -> Self {
@@ -188,13 +271,66 @@ struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
     if mime.hasPrefix("video/") { return "video" }
     return "file"
   }
-  func recordBody() throws -> Data {
-    let assets: [Any] = try files.map { file in
-      guard let data = uploadedAssets[file.id], let asset = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-        let assetID = asset["id"] as? String, UUID(uuidString: assetID) != nil,
-        asset["sha256"] as? String == file.sha256, asset["size_bytes"] as? Int == file.size else { throw SystemCaptureError.damaged }
-      return asset
+  private func verifiedAsset(_ file: SystemCaptureFile) throws -> [String: Any] {
+    // Check the encoded asset *inside* the Codable journal too. A valid
+    // outer manifest need not contain a valid upload acknowledgment.
+    struct Upload: Decodable {
+      let id: UUID
+      let sha256: String
+      let sizeBytes: Int
+      let filename, mimeType, url: String?
+      let userId: UUID?
     }
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    guard let data = uploadedAssets[file.id], let upload = try? decoder.decode(Upload.self, from: data),
+      upload.sha256 == file.sha256, upload.sizeBytes == file.size,
+      upload.userId == nil || upload.userId == account.userID,
+      let asset = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+      throw SystemCaptureError.damaged
+    }
+    return asset
+  }
+  func matchesDelivery(id: String, text: String,
+    assets: [(id: String, sha256: String?, size: Int?, owner: String?)]) -> Bool {
+    guard id.lowercased() == self.id.uuidString.lowercased(), text.utf8.elementsEqual(self.text.utf8),
+      assets.count == files.count else { return false }
+    for (file, delivered) in zip(files, assets) {
+      guard let original = try? verifiedAsset(file),
+        original["id"] as? String == delivered.id, delivered.sha256 == file.sha256, delivered.size == file.size,
+        delivered.owner == nil || delivered.owner.flatMap(UUID.init(uuidString:)) == account.userID else { return false }
+    }
+    return true
+  }
+  // A pre-checkpoint Watch uploader could consume a captioned request before
+  // recording .staged. A replay with no caption can recognize the existing
+  // record by the Watch capture and the complete original, never by ID alone.
+  func matchesEarlierWatchDelivery(id: String, kind: String, source: String?, channel: String?,
+    assets: [(sha256: String?, size: Int?, owner: String?)]) -> Bool {
+    guard self.channel == "watch", text.isEmpty, voice == nil, UUID(uuidString: id) == self.id,
+      kind == "audio", source == "watchos", channel == "watch",
+      files.count == 1, let file = files.first, file.mime == "audio/mp4",
+      assets.count == 1, let asset = assets.first, asset.sha256 == file.sha256,
+      asset.size == file.size else { return false }
+    return asset.owner == nil || asset.owner.flatMap(UUID.init(uuidString:)) == account.userID
+  }
+  func validateCheckpoint() throws {
+    let ids = Set(files.map(\.id))
+    guard ids.count == files.count, Set(uploadedAssets.keys).isSubset(of: ids) else { throw SystemCaptureError.damaged }
+    guard let frozenBody else {
+      for file in files where uploadedAssets[file.id] != nil { _ = try verifiedAsset(file) }
+      return
+    }
+    // Never reconstruct a different request under the original idempotency
+    // key. Normalize key order but keep the original replay bytes untouched.
+    let expected = try recordBody()
+    if frozenBody == expected { return }
+    guard let object = (try? JSONSerialization.jsonObject(with: frozenBody)) as? [String: Any],
+      try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) == expected
+      else { throw SystemCaptureError.damaged }
+  }
+  func recordBody() throws -> Data {
+    let assets: [Any] = try files.map { try verifiedAsset($0) }
     var metadata = Self.metadata(channel: channel, suppliedText: suppliedText, sourceURLs: sourceURLs, timezone: timezone)
     if let voice, let asset = assets.first as? [String: Any], let assetID = asset["id"] as? String {
       metadata["audio_duration_seconds"] = voice.duration
@@ -327,7 +463,8 @@ struct SystemCaptureJournal: Sendable {
   func stage(id: UUID = UUID(), context: SystemCaptureContext, text: String,
     suppliedText: String? = nil, sourceURLs: [String] = [], channel: String = "shortcut",
     files: [SystemCaptureFileInput] = [], capturedAt: Date = Date(), timezone: String = TimeZone.current.identifier,
-    voice: SystemVoiceCapture? = nil, recoveringVoice: Bool = false) throws -> SystemCaptureReceipt {
+    voice: SystemVoiceCapture? = nil, recoveringVoice: Bool = false,
+    expectedWatchAudio: (bytes: Int, sha256: String)? = nil) throws -> SystemCaptureReceipt {
     guard text.utf8.count <= 256_000, (suppliedText?.utf8.count ?? 0) <= 256_000,
       files.count <= 20, sourceURLs.count <= 20 else { throw SystemCaptureError.tooLarge }
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty else { throw SystemCaptureError.empty }
@@ -373,10 +510,21 @@ struct SystemCaptureJournal: Sendable {
         total += size; guard total <= Self.maximumBytes else { throw SystemCaptureError.tooLarge }
         let fingerprint = try hash(input.url)
         guard fingerprint.size == size else { throw SystemCaptureError.damaged }
+        if let expectedWatchAudio {
+          guard channel == "watch", files.count == 1, fingerprint.size == expectedWatchAudio.bytes,
+            fingerprint.sha == expectedWatchAudio.sha256 else { throw SystemCaptureError.damaged }
+        }
         let file = SystemCaptureFile(filename: String(input.filename.prefix(200)), mime: input.mime, size: size, sha256: fingerprint.sha)
         let copy = temporary.appendingPathComponent(file.id.uuidString.lowercased())
         try Self.copyOriginal(input.url, to: copy, maximumBytes: Self.maximumBytes)
-        guard try hash(copy).sha == file.sha256 else { throw SystemCaptureError.damaged }
+        let result = try hash(copy)
+        guard result.sha == file.sha256, result.size == size else { throw SystemCaptureError.damaged }
+        if let expected = input.recordingBytes {
+          guard expected == result.size else { throw SystemCaptureError.damaged }
+          let output = try FileHandle(forWritingTo: copy)
+          defer { try? output.close() }
+          try output.synchronize()
+        }
         #if os(iOS)
         try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: copy.path)
         #endif
@@ -385,24 +533,60 @@ struct SystemCaptureJournal: Sendable {
       try validate(context)
       let receipt = SystemCaptureReceipt(id: id, account: context.account, text: text, suppliedText: suppliedText,
         sourceURLs: sourceURLs, channel: channel, createdAt: capturedAt, timezone: timezone, files: originals, voice: voice)
-      try write(receipt, to: temporary.appendingPathComponent("receipt.json"))
+      let stagedManifest = temporary.appendingPathComponent("receipt.json")
+      try write(receipt, to: stagedManifest)
+      // Validate the protected manifest before the atomic publication. A lock
+      // immediately after the move must not turn a durable save into an error.
+      let confirmed = try read(SystemCaptureReceipt.self, at: stagedManifest)
+      guard confirmed.id == id, confirmed.account == context.account, confirmed.files == originals
+        else { throw SystemCaptureError.damaged }
       try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try validate(context)
       try FileManager.default.moveItem(at: temporary, to: destination)
-      let confirmed = try read(SystemCaptureReceipt.self, at: finalManifest)
-      guard confirmed.id == id, confirmed.account == context.account else { throw SystemCaptureError.damaged }
       return confirmed
     }
   }
+  func watchReceipt(id: UUID, context: SystemCaptureContext) throws -> SystemCaptureReceipt? {
+    try locked {
+      try validate(context)
+      let directory = folder(context.account, id: id)
+      guard FileManager.default.fileExists(atPath: directory.path) else { return nil }
+      let info = try directory.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+      guard info.isDirectory == true, info.isSymbolicLink != true else { throw SystemCaptureError.damaged }
+      let receipt = try read(SystemCaptureReceipt.self, at: directory.appendingPathComponent("receipt.json"))
+      guard receipt.channel == "watch", receipt.account == context.account, receipt.id == id else {
+        throw SystemCaptureError.conflict
+      }
+      try receipt.validateCheckpoint()
+      return receipt
+    }
+  }
   func pending(account: SystemCaptureAccount) throws -> [SystemCaptureReceipt] {
+    let scan = try inspectPending(account: account)
+    guard scan.unreadable == 0 else { throw SystemCaptureError.damaged }
+    return scan.receipts
+  }
+  // Display and delivery can use healthy receipts independently. The strict
+  // inventory above must still fail when a complete list cannot be proven.
+  func inspectPending(account: SystemCaptureAccount) throws -> (receipts: [SystemCaptureReceipt], unreadable: Int) {
     try locked {
       let parent = root.appendingPathComponent(account.key)
-      guard FileManager.default.fileExists(atPath: parent.path) else { return [] }
-      return try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil).compactMap { directory in
-        guard UUID(uuidString: directory.lastPathComponent) != nil else { return nil }
-        let value = try read(SystemCaptureReceipt.self, at: directory.appendingPathComponent("receipt.json"))
-        guard value.account == account, directory.lastPathComponent == value.id.uuidString.lowercased() else { throw SystemCaptureError.damaged }
-        return value
-      }.sorted { $0.createdAt < $1.createdAt }
+      guard FileManager.default.fileExists(atPath: parent.path) else { return ([], 0) }
+      guard try parent.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else { throw SystemCaptureError.damaged }
+      var unreadable = 0, healthy: [SystemCaptureReceipt] = []
+      for directory in try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil) {
+        guard UUID(uuidString: directory.lastPathComponent) != nil else { continue }
+        do {
+          let info = try directory.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+          guard info.isDirectory == true, info.isSymbolicLink != true else { throw SystemCaptureError.damaged }
+          let value = try read(SystemCaptureReceipt.self, at: directory.appendingPathComponent("receipt.json"))
+          guard value.account == account, directory.lastPathComponent == value.id.uuidString.lowercased()
+            else { throw SystemCaptureError.damaged }
+          try value.validateCheckpoint()
+          healthy.append(value)
+        } catch { unreadable += 1 }
+      }
+      return (healthy.sorted { $0.createdAt < $1.createdAt }, unreadable)
     }
   }
   func checkpoint(_ receipt: SystemCaptureReceipt, context: SystemCaptureContext) throws {

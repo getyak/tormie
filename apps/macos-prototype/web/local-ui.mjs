@@ -1,5 +1,7 @@
 import {languages,resolveLanguage,translator} from './interface-language.mjs';
 const labels={
+  library:['Sign in to open your library. Notes saved on this Mac stay separate.','登录后打开资料库。本机笔记会单独保留。','登入後開啟資料庫。本機筆記會分開保留。','ログインしてライブラリを開きます。この Mac のノートは別に保存されます。'],
+  chat:['Sign in to chat with Tormie, or add an Agent on this Mac.','登录后与 Tormie 聊天，或在这台 Mac 上添加智能体。','登入後與 Tormie 聊天，或在這台 Mac 上新增代理程式。','ログインして Tormie と話すか、この Mac にエージェントを追加します。'],
   activity:['Activity','活动','活動','アクティビティ'],
   add:['Add an Agent','添加智能体','新增代理程式','エージェントを追加'],
   first:['Your notes stay on this Mac.','笔记保存在这台 Mac 上。','筆記儲存在這台 Mac 上。','ノートはこの Mac に保存されます。'],

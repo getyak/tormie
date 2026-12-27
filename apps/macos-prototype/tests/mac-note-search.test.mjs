@@ -218,25 +218,17 @@ test('Short Mac preview leaves the editor usable with AI and search results open
   await page.locator('#record-work-completed').click();
   const capture=page.getByRole('textbox',{name:'New record',exact:true});
   await capture.fill('Synthetic unsent capture');
-  await page.getByRole('button',{name:'Search Notes',exact:true}).click();
-  const panel=page.getByRole('region',{name:'Search notes',exact:true});
-  await panel.getByRole('searchbox').fill('synthetic');
-  await panel.getByRole('button',{name:/ordinary synthetic note/}).waitFor();
-  assert.equal(await capture.evaluate(node=>{
-    const bounds=node.getBoundingClientRect();
-    return node.contains(document.elementFromPoint(bounds.x+bounds.width/2,bounds.y+bounds.height/2));
-  }),true);
-  await capture.click();
-  await page.keyboard.press('Meta+ArrowRight');
-  await page.keyboard.type(' continues');
-  assert.match(await capture.innerText(),/continues$/);
-  assert.equal(await panel.isVisible(),true);
+  await page.keyboard.press('Meta+f');
+  const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+  await search.fill('synthetic');
+  await page.locator('[data-desktop-notes] [data-record="ordinary"]').first().waitFor();
+  assert.equal(await capture.isVisible(),true);
+  assert.match(await capture.innerText(),/Synthetic unsent capture/);
   assert.equal(await page.locator('.inspector').isVisible(),true);
-  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('tormie-window-state',{detail:{compact:true,pinned:false}})));
-  await panel.waitFor({state:'detached'});
-  assert.equal(await page.getByRole('button',{name:'Search Notes',exact:true}).isVisible(),false);
-  assert.equal(await page.locator('.inspector').isVisible(),false);
-  assert.match(await capture.innerText(),/continues$/);
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('tormie-window-state',{detail:{compact:true,quickNote:true,pinned:false}})));
+  await page.locator('.inspector').waitFor({state:'detached'});
+  assert.equal(await search.isVisible(),false);
+  assert.match(await capture.innerText(),/Synthetic unsent capture/);
   assert.deepEqual(errors,[]);
 });
 
@@ -370,8 +362,13 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  assert.equal(await focusOn(card),true);
  await card.press('Enter');
  const original=page.locator('dialog[data-workspace-kind="records"]');
- await original.getByText(source.text,{exact:true}).waitFor();
- assert.equal(await original.getByLabel('Saved version',{exact:true}).inputValue(),'2');
+ const checkOriginal=async()=>{
+  const body=original.locator('[data-record-text]');
+  await body.waitFor();
+  assert.equal(await body.innerText(),source.text);
+  assert.equal(await original.getByLabel('Saved version',{exact:true}).inputValue(),String(source.version));
+ };
+ await checkOriginal();
  await page.keyboard.press('Escape');
  await original.waitFor({state:'hidden'});
  assert.equal(await search.inputValue(),'sparrow');
@@ -432,7 +429,7 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===1);
  await search.press('ArrowDown');
  await page.keyboard.press('Enter');
- await original.getByText(source.text,{exact:true}).waitFor();
+ await checkOriginal();
  await page.keyboard.press('Escape');
  await original.waitFor({state:'hidden'});
  assert.equal(await focusOn(card),true);

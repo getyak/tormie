@@ -44,7 +44,7 @@ public sealed partial class WorkspaceController
 
     private sealed record NoteRestorePayload(string RecordId, DateTimeOffset ExpectedDeletedAt);
 
-    private sealed record TextRestorationPayload(string RecordId, int FromVersion, int ExpectedVersion);
+    private sealed record TextRestorationPayload(string RecordId, int FromVersion, int ExpectedVersion, DateTimeOffset? ExpectedUpdatedAt = null);
 
     private sealed record ConversationCreatePayload(string LocalId, string? Title);
 
@@ -362,11 +362,14 @@ public sealed partial class WorkspaceController
         return new RestoreReceipt(record, record.SyncSeq);
     }
 
-    public async Task<NoteRecord> RestoreVersionTextAsync(string recordId, int fromVersion, int expectedVersion, CancellationToken ct = default)
+    public async Task<NoteRecord?> RestoreVersionTextAsync(string recordId, int fromVersion, int expectedVersion, DateTimeOffset expectedUpdatedAt, CancellationToken ct = default)
     {
         var store = RequireStore();
         var now = _clock.UtcNow;
-        var payload = SerializePayload(new TextRestorationPayload(recordId, fromVersion, expectedVersion));
+        // Freeze the displayed revision. Neither a retry nor a later service
+        // capability change may change a previously enqueued receipt body.
+        DateTimeOffset? stamp = _config?.Capabilities.Has("record_layer_restoration") == true ? expectedUpdatedAt : null;
+        var payload = SerializePayload(new TextRestorationPayload(recordId, fromVersion, expectedVersion, stamp));
         var restorationId = Guid.NewGuid().ToString();
         var operation = new OutboxOperation(
             restorationId,
@@ -386,7 +389,14 @@ public sealed partial class WorkspaceController
         _pendingCount = await store.PendingCountAsync(ct).ConfigureAwait(false);
         Publish();
         await DrainAsync(ct).ConfigureAwait(false);
-        return await store.GetNoteAsync(recordId, ct).ConfigureAwait(false) ?? EmptyRecord(recordId);
+        var stored = await store.GetOperationAsync(restorationId, ct).ConfigureAwait(false);
+        if (stored?.State == OutboxState.FailedTerminal)
+            throw new InvalidOperationException("The note could not be restored. Review the current version.");
+        if (stored?.State != OutboxState.Completed) return null;
+        var confirmed = await store.GetNoteAsync(recordId, ct).ConfigureAwait(false);
+        if (confirmed is null || confirmed.IsDeleted || confirmed.Version != expectedVersion + 1)
+            throw new InvalidOperationException("The note changed again. Reopen it to review the current version.");
+        return confirmed;
     }
 
     // ------------------------------------------------------------------- chat
@@ -765,8 +775,19 @@ public sealed partial class WorkspaceController
             case OutboxKind.NoteTextRestoration:
             {
                 var payload = DeserializePayload<TextRestorationPayload>(operation.PayloadJson);
-                var record = await api.RestoreTextAsync(payload.RecordId, payload.FromVersion, payload.ExpectedVersion, operation.StableKey, ct).ConfigureAwait(false);
-                await store.ForceUpsertNotesAsync(new[] { record }, ct).ConfigureAwait(false);
+                var record = await api.RestoreTextAsync(payload.RecordId, payload.FromVersion, payload.ExpectedVersion,
+                    operation.StableKey, payload.ExpectedUpdatedAt, ct).ConfigureAwait(false);
+                if (record.Id != payload.RecordId || record.Version != payload.ExpectedVersion + 1 || record.IsDeleted)
+                    throw new ApiException(409, "version_conflict", "The restored revision could not be confirmed.", false, null);
+                // Another save may already own this row. Keep its draft and
+                // pending operation linked even if the restoration won remotely.
+                await store.ExecuteInTransactionAsync(async token =>
+                {
+                    var current = await store.GetNoteAsync(payload.RecordId, token).ConfigureAwait(false);
+                    if (current is null || (!current.IsDeleted && current.Version < record.Version))
+                        await store.UpsertNotesAsync(new[] { record }, token).ConfigureAwait(false);
+                    return 0;
+                }, ct).ConfigureAwait(false);
                 return "{\"record\":{\"id\":\"" + record.Id + "\",\"version\":" + record.Version + "}}";
             }
 

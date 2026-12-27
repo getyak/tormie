@@ -1,6 +1,37 @@
 import SwiftUI
 import UIKit
 
+// Keep toolbar edits and keyboard typing on the same document-local stack.
+// A replacement from another saved version cannot undo into the old body.
+private final class WritingTextView: UITextView {
+  private let history = UndoManager()
+  override var undoManager: UndoManager? { history }
+  private var viewport: CGSize = .zero
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let size = bounds.size
+    guard size != viewport, size.width > 0, size.height > 0 else { return }
+    let previous = viewport
+    viewport = size
+    guard previous != .zero, isFirstResponder, !isTracking, !isDecelerating,
+      markedTextRange == nil, selectedRange.length == 0 else { return }
+    // Wait for the new line breaks after rotation, split view or keyboard
+    // changes. Do not pull a reader back to the caret on ordinary scrolling.
+    Task { @MainActor [weak self] in
+      guard let self, self.window != nil, self.bounds.size == size, self.isFirstResponder,
+        !self.isTracking, !self.isDecelerating, self.markedTextRange == nil,
+        let cursor = self.selectedTextRange, cursor.isEmpty else { return }
+      let line = self.caretRect(for: cursor.end)
+      guard !line.isNull, !line.isInfinite, line.height > 0 else { return }
+      let visible = self.bounds.inset(by: self.adjustedContentInset)
+      if line.minY < visible.minY || line.maxY > visible.maxY {
+        self.scrollRectToVisible(line.insetBy(dx: -2, dy: -8), animated: false)
+      }
+    }
+  }
+}
+
 /// Typora-style single surface: inactive paragraphs are rendered; the caret's
 /// paragraph reveals its punctuation. The text itself is always exact Markdown.
 struct MarkdownEditor: UIViewRepresentable {
@@ -15,7 +46,7 @@ struct MarkdownEditor: UIViewRepresentable {
   var accessibilityID = "record-draft"
   func makeCoordinator() -> Coordinator { Coordinator(self) }
   func makeUIView(context: Context) -> UITextView {
-    let view = UITextView()
+    let view = WritingTextView()
     view.backgroundColor = .clear
     view.adjustsFontForContentSizeCategory = true
     view.keyboardDismissMode = .interactive
@@ -41,17 +72,25 @@ struct MarkdownEditor: UIViewRepresentable {
     context.coordinator.parent = self
     control?.view = view
     view.accessibilityLabel = accessibilityName; view.accessibilityIdentifier = accessibilityID
-    if view.text != text, view.markedTextRange == nil {
+    if view.markedTextRange == nil, !view.text.utf8.elementsEqual(text.utf8) {
       let selection = view.selectedRange
+      context.coordinator.pendingDecoration?.cancel()
       view.text = text
-      view.selectedRange = NSRange(location: min(selection.location, (text as NSString).length), length: 0)
+      view.undoManager?.removeAllActions()
+      view.selectedRange = MarkdownWriting.safeSelection(NSRange(location: selection.location, length: 0), in: text as NSString)
       context.coordinator.decorate(view)
+      Task { @MainActor [weak view, weak control] in
+        guard let view, control?.view === view else { return }
+        control?.refresh()
+      }
     } else if oldMode != sourceMode || sizeChanged || oldCatalog != tagCatalog { context.coordinator.decorate(view) }
     if focused, !view.isFirstResponder, view.window != nil { view.becomeFirstResponder() }
     else if !focused, view.isFirstResponder { view.resignFirstResponder() }
   }
   static func dismantleUIView(_ view: UITextView, coordinator: Coordinator) {
     coordinator.pendingDecoration?.cancel()
+    view.undoManager?.removeAllActions()
+    if coordinator.parent.control?.view === view { coordinator.parent.control?.view = nil }
     view.delegate = nil
   }
   final class Coordinator: NSObject, UITextViewDelegate {
@@ -66,12 +105,16 @@ struct MarkdownEditor: UIViewRepresentable {
     init(_ parent: MarkdownEditor) { self.parent = parent }
     func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
       guard let range = Range(range, in: view.text) else { return false }
-      return view.text.utf8.count - view.text[range].utf8.count + text.utf8.count <= max(256_000, view.text.utf8.count)
+      let original = view.text.utf8.count
+      let next = original - view.text[range].utf8.count + text.utf8.count
+      if let control = parent.control { return control.acceptsEdit(from: original, to: next) }
+      return next <= max(256_000, original)
     }
     func textViewDidBeginEditing(_ view: UITextView) { parent.focused = true; decorate(view); parent.control?.refresh() }
     func textViewDidEndEditing(_ view: UITextView) { parent.focused = false; decorate(view) }
     func textViewDidChange(_ view: UITextView) {
       guard !styling else { return }
+      parent.control?.rejectedGrowth = false
       parent.text = view.text
       pendingDecoration?.cancel()
       guard view.markedTextRange == nil else { return }
@@ -81,7 +124,7 @@ struct MarkdownEditor: UIViewRepresentable {
         do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
         let parse = Task.detached(priority: .userInitiated) { Self.styleRanges(source, sourceMode: sourceMode, catalog: catalog) }
         let (spans, tags) = await withTaskCancellationHandler { await parse.value } onCancel: { parse.cancel() }
-        guard let self, let view, !Task.isCancelled, view.text == source,
+        guard let self, let view, !Task.isCancelled, view.text.utf8.elementsEqual(source.utf8),
           view.markedTextRange == nil, self.parent.sourceMode == sourceMode,
           self.parent.tagCatalog == catalog else { return }
         let needsStyle = !self.styledSpans.isEmpty || !spans.isEmpty || !self.styledTags.isEmpty || !tags.isEmpty
@@ -94,7 +137,7 @@ struct MarkdownEditor: UIViewRepresentable {
     func textViewDidChangeSelection(_ view: UITextView) {
       guard !styling, view.markedTextRange == nil else { return }
       parent.control?.refresh()
-      guard styledSource == view.text, !styledSpans.isEmpty else { return }
+      guard !styledSpans.isEmpty, styledSource?.utf8.elementsEqual(view.text.utf8) == true else { return }
       let next = MarkdownWriting.activeParagraph(in: view.text, selection: view.selectedRange)
       if lastActive != next { apply(to: view) }
     }
@@ -106,7 +149,9 @@ struct MarkdownEditor: UIViewRepresentable {
       apply(to: view)
     }
     private nonisolated static func styleRanges(_ text: String, sourceMode: Bool, catalog: [String]) -> ([WritingSpan], [RecordTagSpan]) {
-      guard !sourceMode else { return ([], []) }
+      // Never run whole-document Markdown decoration for a large paste.
+      // TextKit continues to edit the exact plain source and selection.
+      guard !sourceMode, text.utf8.count <= 256_000 else { return ([], []) }
       let spans = MarkdownWriting.spans(text)
       let code = spans.filter { $0.kind == .code }
       var index = code.startIndex
@@ -171,7 +216,26 @@ struct MarkdownEditor: UIViewRepresentable {
 
 @MainActor @Observable final class WritingEditorControl {
   enum Format: Hashable { case bold, italic, code, heading, list, quote }
+  private let draftByteLimit: Int
+  var rejectedGrowth = false
+  init(draftByteLimit: Int = 256_000) { self.draftByteLimit = draftByteLimit }
+  func acceptsEdit(from original: Int, to next: Int) -> Bool {
+    guard next > max(draftByteLimit, original) else { return true }
+    rejectedGrowth = true
+    return false
+  }
   weak var view: UITextView?
+  /// UIKit may apply the last candidate or autocorrection while resigning.
+  /// Read the view after that step rather than a previous SwiftUI snapshot.
+  func finishInput(fallback: String) -> String? {
+    guard let view else { return fallback }
+    if view.markedTextRange != nil { view.unmarkText() }
+    guard view.markedTextRange == nil else { return nil }
+    if view.isFirstResponder && !view.resignFirstResponder() { return nil }
+    guard view.markedTextRange == nil else { return nil }
+    return view.text ?? fallback
+  }
+  private(set) var supportsFormatting = true
   private(set) var canUndo = false
   private(set) var canRedo = false
   /// Markup already wrapping the caret or selection, so a control can show it and tap again to undo it.
@@ -189,7 +253,10 @@ struct MarkdownEditor: UIViewRepresentable {
   func refresh() {
     canUndo = view?.undoManager?.canUndo ?? false
     canRedo = view?.undoManager?.canRedo ?? false
-    formats = view.map { WritingEditorControl.active(in: $0) } ?? []
+    // Paste, refocus and selection changes all run on the main actor.
+    // Keep plain-source editing, undo and tag completion for long notes.
+    supportsFormatting = (view?.text.utf8.count ?? 0) <= 256_000
+    formats = supportsFormatting ? (view.map { WritingEditorControl.active(in: $0) } ?? []) : []
     guard let view, view.isFirstResponder else { tagCompletion = nil; return }
     let text = view.text ?? ""
     let selection = view.selectedRange
@@ -232,8 +299,14 @@ struct MarkdownEditor: UIViewRepresentable {
     mutedCompletion = (view.text ?? "", target.location)
     refresh()
   }
-  func undo() { view?.undoManager?.undo(); refresh() }
-  func redo() { view?.undoManager?.redo(); refresh() }
+  func undo() {
+    guard let view, view.markedTextRange == nil else { return }
+    view.undoManager?.undo(); refresh()
+  }
+  func redo() {
+    guard let view, view.markedTextRange == nil else { return }
+    view.undoManager?.redo(); refresh()
+  }
   func wrap(_ prefix: String, _ suffix: String = "") {
     guard let view, view.markedTextRange == nil,
       let range = Range(view.selectedRange, in: view.text) else { return }
@@ -244,7 +317,7 @@ struct MarkdownEditor: UIViewRepresentable {
   }
   /// Applies the format, or removes it when the selection already sits inside that markup.
   func toggle(_ format: Format) {
-    guard let view, view.markedTextRange == nil else { return }
+    guard let view, view.markedTextRange == nil, view.text.utf8.count <= 256_000 else { return }
     let ns = (view.text ?? "") as NSString
     let selection = WritingEditorControl.clamped(view.selectedRange, in: ns)
     view.becomeFirstResponder()
@@ -256,8 +329,7 @@ struct MarkdownEditor: UIViewRepresentable {
     refresh()
   }
   private static func clamped(_ selection: NSRange, in ns: NSString) -> NSRange {
-    let location = min(max(0, selection.location), ns.length)
-    return NSRange(location: location, length: min(max(0, selection.length), ns.length - location))
+    MarkdownWriting.safeSelection(selection, in: ns)
   }
   private static func lines(of ns: NSString, in block: NSRange) -> [(text: String, range: NSRange)] {
     var result: [(String, NSRange)] = []
@@ -295,6 +367,7 @@ struct MarkdownEditor: UIViewRepresentable {
     guard ns.length > 0 else { return [] }
     let selection = clamped(view.selectedRange, in: ns)
     let block = ns.paragraphRange(for: selection)
+    guard block.length <= 16_384 else { return [] }
     let lines = WritingEditorControl.lines(of: ns, in: block)
     var result: Set<Format> = []
     for format in [Format.heading, .list, .quote] {
@@ -390,7 +463,7 @@ struct MarkdownEditor: UIViewRepresentable {
     let originalBytes = view.text.utf8.count
     let resultingBytes = originalBytes - previous.utf8.count + value.utf8.count
     let undo = view.undoManager
-    guard undo?.isUndoing == true || undo?.isRedoing == true || resultingBytes <= max(256_000, originalBytes) else { return }
+    guard undo?.isUndoing == true || undo?.isRedoing == true || acceptsEdit(from: originalBytes, to: resultingBytes) else { return }
     let inverse = NSRange(location: range.location, length: value.utf16.count)
     // Register a toolbar edit separately from UIKit's coalesced keyboard typing.
     undo?.registerUndo(withTarget: self) { $0.replace(inverse, with: previous, selecting: previousSelection) }
@@ -420,7 +493,7 @@ struct WritingTools: View {
         Toggle(language.text(.captureQuote), systemImage: "text.quote", isOn: binding(.quote))
         Toggle(language.text(.captureCode), systemImage: "chevron.left.forwardslash.chevron.right", isOn: binding(.code))
       } label: { WritingToolGlyph(symbol: "textformat", on: !control.formats.isDisjoint(with: formatting), tint: tint) }
-        .menuOrder(.fixed)
+        .menuOrder(.fixed).disabled(!control.supportsFormatting)
         .accessibilityLabel(language.text(.iosFormattingLabel)).accessibilityIdentifier("writing-format")
       Button { control.insertTag() } label: {
         WritingToolGlyph(symbol: "number", on: control.tagCompletion != nil, tint: tint)

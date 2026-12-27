@@ -46,6 +46,23 @@ function fixture(t, { clock, organize = libraryAgentResult, enroll = true } = {}
   return { library,user,peer,open };
 }
 
+test('A-07 imported words skip all automatic capture hooks while handwritten text keeps its settings', async t => {
+  const { library, user } = fixture(t);
+  const calls = [];
+  library.store.taskInbox = { capture() { calls.push('task'); } };
+  library.store.proactive = { paused: () => false, capture() { calls.push('reply'); } };
+  library.store.panels = { enqueue() { calls.push('panel'); } };
+  const input = { text:viewing, meta:{ source:'ios', text_layer:'original_text', capture_mode:'save_only' }, task_capture:'digest' };
+  const saved = library.capture(user, input, 'detached-import');
+  assert.equal(saved.record.text, viewing);
+  assert.equal(saved.organization.status, 'not_requested');
+  assert.equal(await library.processNext(), false);
+  assert.deepEqual(calls, []);
+  const ordinary = library.capture(user, { text:viewing }, 'handwritten');
+  assert.equal(ordinary.organization.status, 'queued');
+  assert.deepEqual(calls, ['task','reply','panel']);
+});
+
 async function organize(library, user, text, key = text) {
   const { record } = library.capture(user,{ text },key);
   assert.equal(await library.processNext(),true);

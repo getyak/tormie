@@ -14,6 +14,36 @@ function fixture(t) {
   return { store, user, directory };
 }
 
+test('I-04 I-09 I-10 preserve pasted bytes and enforce inclusive text and distinct label bounds', t => {
+  const { store, user } = fixture(t);
+  const intro = '  1. 城市日记  \r\n\r\n2. https://example.invalid/a#b \n👨‍👩‍👧‍👦 e\u0301　繁體字\n';
+  for (const fill of ['x', '文']) {
+    const rest = 1024 * 1024 - Buffer.byteLength(intro);
+    const legal = intro + fill.repeat(Math.floor(rest / Buffer.byteLength(fill))) + ' '.repeat(rest % Buffer.byteLength(fill));
+    const id = store.createRecord(user.id, { text: legal }, 'new-' + fill).id;
+    assert.ok(store.getRecord(user.id, id).record.text === legal);
+    assert.throws(() => store.createRecord(user.id, { text: legal + '文' }, 'large-' + fill), { code: 'record_too_large' });
+    assert.throws(() => store.updateRecord(user.id, id, { expected_version: 1, text: legal + 'x' }, 'edit-' + fill),
+      { code: 'record_too_large' });
+    assert.ok(store.getRecord(user.id, id).record.text === legal);
+  }
+  const tags = Array.from({ length: 201 }, (_, i) => '#topic' + i);
+  const first = store.createRecord(user.id, { text: tags.slice(0, 199).join(' ') }, 'first');
+  const second = store.updateRecord(user.id, first.id, { expected_version: 1, text: [...tags.slice(0, 200), tags[0]].join(' ') }, 'second');
+  assert.equal(second.tags.length, 200);
+  // Older clients can send more inline labels than are indexed. Original
+  // text stays intact. The phone checks the distinct count before queuing.
+  const legacy = store.createRecord(user.id, { text: tags.join(' ') }, 'legacy');
+  assert.equal(legacy.text, tags.join(' '));
+  assert.equal(legacy.tags.length, 200);
+  const atLimit = tags.slice(0, 200).join(' ');
+  assert.throws(() => store.createRecord(user.id, { text: atLimit, tags: ['extra'] }, 'overflow'), { code: 'invalid_tags' });
+  const separate = store.createRecord(user.id, { text: 'Independent', tags: ['extra'] }, 'separate');
+  assert.throws(() => store.updateRecord(user.id, separate.id, { expected_version: 1, text: atLimit }, 'overflow-edit'),
+    { code: 'invalid_tags' });
+  assert.equal(store.getRecord(user.id, separate.id).record.version, 1);
+});
+
 test('six-character passwords work for registration, sign-in and updates without changing identity', t => {
   const { store } = fixture(t);
   assert.throws(() => store.createUser('six-character-synthetic@example.invalid', 'abc12'), /between 6/);

@@ -294,6 +294,107 @@ test('use latest after a restore conflict keeps the newest source when an older 
  assert.equal(await page.evaluate(() => references.at(-1).version), 4);
 });
 
+test('T-11 the open inspector survives a network gap and a delayed failure without resubmitting audio', async t => {
+ const { page } = await fixture(t);
+ await page.clock.install();
+ await page.evaluate(async () => {
+  window.recordCapabilities = { voice_jobs: true };
+  const stamp = '2026-12-25T06:12:00Z';
+  const active = { id: 'job-b', record_id: id, expected_version: 3, status: 'processing', attempt: 2, updated_at: stamp };
+  const current = versions.at(-1);
+  current.voice_processing = active;
+  window.checks = [];
+  const base = request;
+  request = async (path, options = {}) => {
+   if (!path.endsWith('/transcription')) return base(path, options);
+   checks.push(options.method || 'GET');
+   if (checks.length === 1) throw new TypeError('Synthetic offline');
+   if (checks.length === 2) return { record: { ...current, voice_processing: { ...active, id: 'job-a', attempt: 1, status: 'failed' } } };
+   return { record: { ...current, version: 4, text: 'Synthetic clean words', voice_processing: { ...active, status: 'complete' } } };
+  };
+  records.dispose(); makeRecords(); await records.open({ record: { id } });
+ });
+ for (const [index, delay] of [2100, 4100, 2100].entries()) {
+  await page.clock.fastForward(delay);
+  assert.deepEqual(await page.evaluate(() => checks), Array(index + 1).fill('GET'));
+  assert.equal(await page.evaluate(() => changed), index < 2 ? 0 : 1);
+ }
+ assert.equal(await page.locator('[data-record-text]').textContent(), 'Synthetic clean words');
+ assert.equal(await page.locator('[data-status]').first().textContent(), '');
+ await page.clock.fastForward(60000);
+ assert.equal(await page.evaluate(() => checks.length), 3);
+});
+
+for(const action of ['focus','close','switch']) test('T-11 a deleted original stops voice progress and rechecks only the same open account on '+action, async t => {
+ const { page } = await fixture(t);
+ await page.clock.install();
+ await page.evaluate(async () => {
+  window.recordCapabilities = { voice_jobs: true };
+  const original = versions.at(-1);
+  original.updated_at = '2026-12-25T06:00:00Z';
+  original.voice_processing = {id:'old',status:'processing',expected_version:original.version};
+  window.reads = 0;
+  window.polls = 0;
+  const base = request;
+  request = async (path, options = {}) => {
+   if (path.endsWith('/transcription')) {
+    polls++;
+    throw Object.assign(new Error('Synthetic delete'), { status:404, code:'not_found' });
+   }
+   if (path === '/records/'+id) {
+    reads++;
+    if (reads > 1) {
+     const restored = {...original,updated_at:'2026-12-25T06:01:00Z'};
+     delete restored.voice_processing;
+     return {record:restored,versions:[]};
+    }
+   }
+   return base(path,options);
+  };
+  records.dispose(); makeRecords(); await records.open({ record:{id} });
+ });
+ await page.clock.fastForward(2100);
+ assert.equal(await page.locator('[data-record-text]').count(),0);
+ assert.match(await page.locator('[data-status]').textContent(),/no longer available/);
+ assert.equal(await page.locator('[data-transcribe]').count(),0);
+ if (action === 'close') await page.locator('[data-close]').click();
+ await page.evaluate(mode => {
+  if (mode === 'switch') identity={...identity,generation:identity.generation+1};
+  window.dispatchEvent(new Event('focus'));
+  window.dispatchEvent(new Event('online'));
+ },action);
+ if (action === 'focus') {
+  await page.locator('[data-record-text]').waitFor();
+  assert.ok(await page.locator('[data-transcribe]').first().isEnabled());
+ }
+ await page.clock.fastForward(15000);
+ assert.deepEqual(await page.evaluate(()=>[reads,polls,changed]),action==='focus'?[2,1,1]:[1,1,0]);
+});
+
+for (const status of [404,403]) test('T-11 the cached inspector recovers a deletion but never reopens a permission denial '+status, async t => {
+ const { page } = await fixture(t);
+ await page.evaluate(async code => {
+  const original = {...versions.at(-1),voice_processing:{id:'frozen',status:'processing'}};
+  window.refetches = 0;
+  const read = async () => {
+   if (++refetches === 1) throw Object.assign(new Error('Synthetic unavailable'),{status:code,code:code === 404?'not_found':'forbidden'});
+   return {record:versions.at(-1),versions};
+  };
+  records.dispose();
+  records=(await import('/account-records.mjs')).createAccountRecords({
+   root:document.querySelector('#records'),request:read,getIdentity:()=>identity,drafts,capabilities:{voice_jobs:true},
+   readLocalOriginal:async()=>({cached:true,record:original,versions:[]}),
+  });
+  await records.open({record:{id}});
+ },status);
+ await page.getByText('This original is no longer available in your account.').waitFor();
+ assert.equal(await page.locator('[data-transcribe]').count(),0);
+ assert.equal(await page.getByRole('button',{name:'Refresh'}).count(),status===404?1:0);
+ await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+ if (status===404) await page.locator('[data-record-text]').waitFor();
+ assert.equal(await page.evaluate(()=>refetches),status===404?2:1);
+});
+
 test('an audio polling jump by more than a page leaves intervening versions reachable', async t => {
  const { page } = await fixture(t);
  await page.clock.install();
@@ -440,7 +541,7 @@ test('historical restoration retries a lost acknowledgement and leaves a separat
  const { page, app, user, context, origin } = await fixture(t, { real: true });
  const capabilities = (await (await context.request.get(origin + '/api/v1/config')).json()).capabilities;
  const original = app.store.createRecord(user.id, { text: 'Synthetic first wording.' }, 'first');
- app.store.updateRecord(user.id, original.id, { expected_version: 1, text: 'Synthetic second wording.' }, 'second');
+ const reviewed = app.store.updateRecord(user.id, original.id, { expected_version: 1, text: 'Synthetic second wording.' }, 'second');
  await page.evaluate(async ({ id, capabilities }) => {
   window.recordCapabilities = capabilities;
   records.dispose(); makeRecords();
@@ -475,6 +576,8 @@ test('historical restoration retries a lost acknowledgement and leaves a separat
  const writes = await page.evaluate(() => calls.filter(call => call.path.endsWith('/text-restoration')));
  assert.equal(writes.length, 2);
  assert.equal(writes[0].options.idempotencyKey, writes[1].options.idempotencyKey);
+ assert.equal(writes[0].options.body.expected_updated_at, reviewed.updated_at);
+ assert.deepEqual(writes[0].options.body, writes[1].options.body);
  assert.equal(app.store.getRecord(user.id, original.id).versions.length, 3);
  assert.equal((await page.evaluate(key => drafts.read(key), manualKey)).text, 'Synthetic separate manual draft.');
 });

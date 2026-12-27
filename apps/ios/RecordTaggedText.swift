@@ -50,6 +50,25 @@ struct RecordPreviewLines: ViewModifier {
 }
 
 /// Restrained Markdown reading projection with interactive original hashtags.
+extension AttributedString {
+  /// Keep Markdown, tappable tag links and existing typography intact. Bound
+  /// the marking work for large transcripts or a single repeated character.
+  func markingSearch(_ term: String) -> AttributedString {
+    guard !term.isEmpty else { return self }
+    var result = self
+    let plain = String(characters)
+    var start = plain.startIndex
+    for _ in 0..<128 {
+      guard start < plain.endIndex,
+        let match = plain.range(of: term, options: .caseInsensitive, range: start..<plain.endIndex),
+        match.upperBound > start, let range = Range(match, in: result) else { break }
+      result[range].backgroundColor = liveGreen.opacity(0.19)
+      start = match.upperBound
+    }
+    return result
+  }
+}
+
 struct RecordTaggedText: View {
   enum Layout {
     case reader
@@ -65,6 +84,7 @@ struct RecordTaggedText: View {
   var sourceText: String? = nil
   var catalog: [String] = []
   var onTag: ((String) -> Void)? = nil
+  var searchTerm: String = ""
   var layout: Layout = .reader
   var omitted = false
   var overflows: Binding<Bool> = .constant(false)
@@ -102,7 +122,7 @@ struct RecordTaggedText: View {
     }
     let gaps = value.runs.filter { $0[RecordMarkdown.ParagraphGap.self] == true }.map(\.range)
     for range in gaps { value[range].lineHeight = .exact(points: paragraphGap) }
-    return (value, tags)
+    return (value.markingSearch(searchTerm), tags)
   }
   var body: some View {
     let reading = presentation

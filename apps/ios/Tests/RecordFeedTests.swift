@@ -19,6 +19,12 @@ import Foundation
     check(RecordCardItem(mixed).previewLines == 4, "A photo leaves four lines for a caption")
     mixed.assets = [ServiceAsset(id: "asset", mimeType: "audio/mp4")]
     check(RecordCardItem(mixed).previewLines == 4, "A voice card leaves room for playback")
+    var silentReference = mixed.reference
+    silentReference.quote = "　\n"
+    check(silentReference.isRecordingWithoutWords(mixed.assets ?? [])
+      && !silentReference.isRecordingWithoutWords([ServiceAsset(id: "photo", mimeType: "image/jpeg")])
+      && !mixed.reference.isRecordingWithoutWords(mixed.assets ?? []),
+      "G-03 explain a recording without words while retaining captions and photo references")
     mixed.meta = RecordMetadata(transcript: TranscriptProvenance(provider: "fixture", derived: true, text: "Voice"))
     check(RecordCardItem(mixed).previewLines == 2, "An original and separate transcript split the preview")
     mixed.text = ""
@@ -60,6 +66,41 @@ import Foundation
     check(!readAhead.shouldPrefetch(near: "reading-59", total: 60)
       && !readAhead.shouldPrefetch(near: "missing", total: 90),
       "A complete sync-filled cache or a recycled unknown row cannot start redundant paging")
+    // Keep the waiting card separate from service versions, even while two
+    // overlapping pages are replacing a portion of a long, warm cache.
+    let library = (0..<5_000).map { i in
+      ServiceRecord(id: "library-\(i)", text: "Synthetic note \(i)", kind: "text",
+        capturedAt: Date(timeIntervalSince1970: 1_800_000_000 - Double(i) * 60).formatted(.iso8601), version: 1)
+    }
+    let large = RecordFeedBuilder()
+    let clock = ContinuousClock()
+    let start = clock.now
+    let cached = await large.merge(existing: library, incoming: [], deleting: [], identity: owner)
+    let warmed = clock.now
+    let updates = library.prefix(100).map { item in
+      var copy = item; copy.version = 2; copy.text += " revised"; return copy
+    }
+    let pageOne = await large.merge(existing: cached.records, incoming: Array(updates.prefix(60)), deleting: [], identity: owner)
+    let pageTwo = await large.merge(existing: pageOne.records,
+      incoming: Array(updates.suffix(60)) + Array(library.prefix(20)), deleting: [], identity: owner)
+    let merged = clock.now
+    let replayed = await large.merge(existing: pageTwo.records, incoming: Array(updates.suffix(60)), deleting: [], identity: owner)
+    check(cached.snapshot.count == 5_000 && replayed.snapshot.count == cached.snapshot.count
+      && replayed.records == pageTwo.records && replayed.records.prefix(100).allSatisfy { $0.version == 2 },
+      "Two overlapping pages, stale first versions and a repeated page leave exactly 100 updates")
+    let newRows = (0..<20).map { i in
+      RecordCardItem(QueuedCapture(text: "Synthetic thought \(i)",
+        createdAt: Date(timeIntervalSince1970: 1_800_000_001 + Double(i)).formatted(.iso8601)).localRecord)
+    }
+    let visible = replayed.snapshot.rows(including: newRows + newRows)
+    check(visible.count == 5_020 && Array(visible.prefix(20).map(\.id)) == newRows.reversed().map(\.id)
+      && visible[20].id == library[0].id, "Twenty new notes remain immediately readable ahead of 5,000 originals")
+    var moved = library.last!
+    moved.capturedAt = "2035-01-01T00:00:00Z"; moved.version += 1
+    let corrected = await large.merge(existing: replayed.records, incoming: [moved], deleting: [], identity: owner)
+    check(corrected.records.first?.id == moved.id && corrected.snapshot.rows.first?.id == moved.id,
+      "A correction to an instant invalidates the old cached date and updates canonical order")
+    print("Synthetic 5000 notes: prepare \(start.duration(to: warmed)), two overlapping pages \(warmed.duration(to: merged))")
     let preview = first.snapshot.rows.first { $0.record.id == long.id }!
     check(preview.preview.hasOmittedText && preview.preview.text.count <= 400,
       "Long originals receive a 400-grapheme-safe presentation preview")
@@ -110,6 +151,42 @@ import Foundation
     check(RecordTimestamp.cardLabel(RecordCardItem(short).capturedDate!, timeZone: shanghai) == "2026-10-30 08:30"
       && short.capturedAt == "2026-10-30T00:30:00.123Z",
       "Minute-only presentation leaves the original fractional timestamp untouched")
+    let firstHour = RecordTimestamp.date("2026-11-01T08:30:00Z")!
+    let secondHour = RecordTimestamp.date("2026-11-01T09:30:00Z")!
+    check(RecordTimestamp.cardLabel(firstHour, timeZone: losAngeles) == "2026-11-01 01:30"
+      && RecordTimestamp.cardLabel(secondHour, timeZone: losAngeles) == "2026-11-01 01:30"
+      && RecordTimestamp.noteLabel(firstHour, timeZone: losAngeles) == "2026-11-01 01:30 UTC−07:00"
+      && RecordTimestamp.repeatedOffset(secondHour, timeZone: losAngeles) == "UTC−08:00",
+      "Both occurrences of a repeated hour carry the correct offset")
+    check(RecordTimestamp.repeatedOffset(firstHour.addingTimeInterval(-3600), timeZone: losAngeles) == nil
+      && RecordTimestamp.repeatedOffset(secondHour.addingTimeInterval(3600), timeZone: losAngeles) == nil
+      && RecordTimestamp.repeatedOffset(afterDST, timeZone: losAngeles) == nil,
+      "Ordinary hours and a forward transition do not get extra labels")
+    let lordHowe = TimeZone(identifier: "Australia/Lord_Howe")!
+    check(RecordTimestamp.repeatedOffset(RecordTimestamp.date("2026-04-04T14:45:00Z")!, timeZone: lordHowe) == "UTC+11:00"
+      && RecordTimestamp.repeatedOffset(RecordTimestamp.date("2026-04-04T15:15:00Z")!, timeZone: lordHowe) == "UTC+10:30",
+      "A thirty-minute repeated interval is disambiguated without assuming whole hours")
+    var earlier = short, later = short
+    earlier.id = "z-early"; earlier.capturedAt = "2026-11-01T01:30:00-07:00"
+    later.id = "a-late"; later.capturedAt = "2026-11-01T01:30:00-08:00"
+    let repeated = await RecordFeedBuilder().merge(existing: [], incoming: [earlier, later, earlier],
+      deleting: [], identity: owner).snapshot
+    check(repeated.rows.map(\.id) == [later.id, earlier.id],
+      "The two notes retain their identities in instant order after repeated delivery")
+    let flight = QueuedCapture(text: "Synthetic flight", createdAt: "2026-10-30T00:30:00.123Z",
+      kind: "audio", timezone: shanghai.identifier)
+    let arrival = TimeZone(secondsFromGMT: -5 * 3600)!
+    let landed = try JSONDecoder().decode(QueuedCapture.self, from: JSONEncoder().encode(flight)).localRecord
+    let saved = RecordTimestamp.date(landed.capturedAt)!
+    check(RecordTimestamp.cardLabel(saved, timeZone: arrival) == "2026-10-29 19:30"
+      && RecordTimestamp.captureLabel(saved, original: landed.meta?.timezone, viewing: arrival) == "2026-10-30 08:30 UTC+08:00"
+      && landed.capturedAt == flight.createdAt, "An offline note keeps its capture day and shows the viewer's local day")
+    check(RecordTimestamp.captureLabel(saved, original: shanghai.identifier, viewing: shanghai) == nil
+      && RecordTimestamp.captureLabel(saved, original: "not-a-real-zone", viewing: arrival) == nil
+      && RecordTimestamp.captureLabel(saved, original: nil, viewing: arrival) == nil,
+      "Do not infer unknown capture zones or repeat identical local times")
+    check(RecordTimestamp.captureLabel(saved, original: "UTC", viewing: arrival) == "2026-10-30 00:30 UTC+00:00",
+      "A legacy default is a saved time zone, not evidence of the device location")
     var whitespace = short
     whitespace.text = "  Leading words\nSecond line\n\n"
     let reading = RecordCardItem(whitespace)
