@@ -23,3 +23,11 @@ The final successful PR gate records the actual parent commit and Git tree in it
 - Run `npm run check` and `npm test` for a complete local run. Use the shared Mac for the full suite.
 - A failed shard can be rerun using GitHub's failed-job retry. Each shard reports its test files and elapsed time. The final gate rejects unexpected skipped, failed or cancelled jobs.
 - Follow [local native checks](testflight.md#local-native-checks) for native changes. This workflow does not sign, publish or authorize any release. The independent Windows, website and CLI release gates retain their triggers.
+
+## Working through an update
+
+1. Check the PR head and the plan summary. A focused pass covers only the listed files. For example, a change to `apps/macos-prototype/tests/transcript-review.test.mjs` runs its WebKit fixture. A change to `apps/web/transcript-review.mjs` runs all groups.
+2. Check the final `check` job. For a failure, open the named group first. An interrupted or failed group needs its own successful result. Avoid launching a second full run while the first one is active.
+3. After a squash, compare the tested tree to the new main tree and check the main plan summary. It links the passing PR run when reused. If evidence is missing, let the main checks finish. Use **Run workflow** for an independent full run.
+
+The shared Mac mini serializes heavy jobs across projects. Check `dev-heavy-run status` before requesting another simulator session. For a retry, inspect the original exit status, checkout and artifacts first. Keep successful native suites for that same reviewed source, preserve failed evidence, and run the failed suite in a fresh artifact directory. Record queue wait separately from execution. A Linux check cannot certify a Mac-only or simulator test.

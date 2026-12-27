@@ -25,6 +25,8 @@ Use small, reviewable changes. Product-facing text and repository documents are 
 
 Read `docs/api-v1.md` for the shared service and `docs/delivery-2026-10-30.md` for dated verification. The local native checks and manual TestFlight pipeline is documented in `docs/testflight.md`. Use `npm run check` and `npm test` for server, Web and tooling changes. Use native tests and a simulator build for native changes. Frozen proposal-contract changes need their optional validator. Report checks actually run and distinguish provider, service, simulator and physical-device evidence.
 
+Use the [CI verification guide](docs/ci-checks.md) for updates. Check the plan and final `check` status for the exact PR revision. After a squash, verify the resulting tree and the main workflow's reuse decision before scheduling duplicate checks. Run relevant tests outside the shared inventory on their own platforms. Keep native verification and publication separate.
+
 Keep credentials, private records, account-specific administration links, local exports and temporary assets out of Git. Use synthetic content when a demonstration needs data, and label it as synthetic.
 
 Keep imported originals private. Imports must not trigger model or speech processing. New capture feedback and explicit transcription remain separate visible actions. API tokens require source and history read scopes before they can include data in a write or model request.
