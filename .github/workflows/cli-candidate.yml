@@ -69,6 +69,19 @@ jobs:
           "$native" help --json > /dev/null
           mkdir -p "$BINARIES_DIRECTORY/$PLATFORM"
           cp "$native" "$BINARIES_DIRECTORY/$PLATFORM/tormie$suffix"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: github.event_name == 'pull_request' && matrix.platform == 'linux-x64'
+        with:
+          node-version: 22
+      - name: Exercise a clean Linux install without creating a release candidate
+        if: github.event_name == 'pull_request' && matrix.platform == 'linux-x64'
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: 1.98.1-${{ matrix.target }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/cli-build
+        run: |
+          npm ci
+          bash scripts/verify-public-cli-candidate.sh "$RUNNER_TEMP/cli-smoke"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: matrix.platform != 'win32-x64'
         with:
@@ -82,7 +95,7 @@ jobs:
     if: >-
       github.repository == 'getyak/tormie' && github.event_name != 'pull_request' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/cli-v'))
-    name: Build and test ${{ matrix.platform }} locally
+    name: Local Darwin release builds
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:

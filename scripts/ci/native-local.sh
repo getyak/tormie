@@ -16,7 +16,18 @@ device=${IOS_SIMULATOR_ID:?Run inside dev-ios-session}
 dev-ios-session is-owner --profile "$profile" --udid "$device" --reason "Tormie $suite"
 head=$(git rev-parse HEAD)
 echo "Native suite=$suite head=$head device=$device"
-git diff --quiet HEAD -- || { echo 'Use a clean checkout.' >&2; exit 2; }
+check_checkout() {
+  local changes
+  changes=$(git status --porcelain --untracked-files=all)
+  [[ -z "$changes" && "$(git rev-parse HEAD)" == "$head" ]] ||
+    { echo 'Use the same clean checkout throughout verification.' >&2; exit 2; }
+}
+check_checkout
+if [[ ! -e "$root/native-head" ]]; then
+  (set -C; printf '%s\n' "$head" > "$root/native-head")
+fi
+[[ "$(<"$root/native-head")" == "$head" ]] ||
+  { echo 'Use a fresh artifact for a different commit.' >&2; exit 2; }
 xcrun simctl bootstatus "$device" -b
 case "$suite" in
   contracts)
@@ -45,8 +56,8 @@ case "$suite" in
       tests=(--only testPRODUCT04CrossClientSync)
     fi
     python3 apps/ios/Tests/InteractionAudit/run.py --inside-session --artifact "$root/ui" \
-      --phase "local-$suite" --device "$device" --fresh-app "${tests[@]}"
+      --source-ref "$head" --phase "local-$suite" --device "$device" --fresh-app "${tests[@]}"
     ;;
 esac
-[[ "$(git rev-parse HEAD)" == "$head" ]] && git diff --quiet HEAD -- || exit 1
+check_checkout
 echo "Passed $suite at $head"

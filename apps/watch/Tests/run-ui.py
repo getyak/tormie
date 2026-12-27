@@ -116,10 +116,11 @@ def run(args):
     summary = json.loads(subprocess.check_output(['xcrun', 'xcresulttool', 'get', 'test-results', 'summary',
                                                   '--path', str(root / 'tests.xcresult'), '--format', 'json']))
     (root / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-    if (summary.get('result') != 'Passed' or summary.get('totalTestCount') != 4
-            or summary.get('passedTests') != 4 or summary.get('failedTests') != 0
+    expected = len(set(args.only)) if args.only else 4
+    if (summary.get('result') != 'Passed' or summary.get('totalTestCount') != expected
+            or summary.get('passedTests') != expected or summary.get('failedTests') != 0
             or summary.get('skippedTests') != 0 or summary.get('expectedFailures', 0) != 0):
-        raise SystemExit('All four Watch interaction tests must run and pass.')
+        raise SystemExit(f'All {expected} selected Watch interaction tests must run and pass.')
     print(json.dumps({'watchUI': 'passed', 'device': args.device, 'artifact': str(root)}))
 
 
