@@ -296,6 +296,45 @@ private struct RecordingPassagePicker: View {
   @State private var expanded = false
   @State private var visible = 12
 
+  private var passageLayout: AnyLayout {
+    if typeSize.isAccessibilitySize {
+      return AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+    }
+    return AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+  }
+
+  private func passageLabel(_ passage: RecordingPassage, stamp: String, active: Bool) -> some View {
+    passageLayout {
+      Text(stamp).font(.footnote.weight(.medium).monospacedDigit())
+        .foregroundStyle(liveVoiceTint).fixedSize()
+      Text(verbatim: passage.text).font(.body).multilineTextAlignment(.leading)
+        .foregroundStyle(liveInk).fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(.horizontal, 10).padding(.vertical, 8)
+    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+    .background(liveVoiceTint.opacity(active ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 12))
+    .overlay(alignment: .leading) {
+      if active { Capsule().fill(liveVoiceTint).frame(width: 2).padding(.vertical, 10) }
+    }
+    .contentShape(Rectangle())
+  }
+
+  private func passageButton(_ passage: RecordingPassage) -> some View {
+    let active = position >= passage.start && position < passage.end
+    let stamp = clock(passage.start)
+    let action = language.text(.iosVoicePlaySentence).replacingOccurrences(of: "{time}", with: stamp)
+    return Button { choose(passage.start) } label: {
+      passageLabel(passage, stamp: stamp, active: active)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(action + ", " + passage.text)
+    .accessibilityAddTraits(active ? .isSelected : [])
+    .accessibilityIdentifier("recording-passage-" + String(passage.id))
+    // Expire an in-flight press, retaining expansion and paging.
+    .id(String(passage.id) + "-" + String(interactionGeneration))
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       Button {
@@ -315,31 +354,7 @@ private struct RecordingPassagePicker: View {
         .accessibilityIdentifier("recording-passages")
       if expanded {
         ForEach(passages.prefix(visible)) { passage in
-          let active = position >= passage.start && position < passage.end
-          let stamp = clock(passage.start)
-          let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-          Button { choose(passage.start) } label: {
-            layout {
-              Text(stamp).font(.footnote.weight(.medium).monospacedDigit())
-                .foregroundStyle(liveVoiceTint).fixedSize()
-              Text(verbatim: passage.text).font(.body).multilineTextAlignment(.leading)
-                .foregroundStyle(liveInk).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 10).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .background(liveVoiceTint.opacity(active ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(alignment: .leading) {
-              if active { Capsule().fill(liveVoiceTint).frame(width: 2).padding(.vertical, 10) }
-            }
-            .contentShape(Rectangle())
-          }.buttonStyle(.plain)
-            .accessibilityLabel(language.text(.iosVoicePlaySentence).replacingOccurrences(of: "{time}", with: stamp)
-              + ", " + passage.text)
-            .accessibilityAddTraits(active ? .isSelected : [])
-            .accessibilityIdentifier("recording-passage-" + String(passage.id))
-            // Expire an in-flight press, retaining expansion and paging.
-            .id(String(passage.id) + "-" + String(interactionGeneration))
+          passageButton(passage)
         }
         if visible < passages.count {
           Button { visible += 12 } label: {

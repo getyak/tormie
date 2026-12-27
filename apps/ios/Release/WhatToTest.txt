@@ -1,7 +1,7 @@
-Tormie 1.0.38 — Voice messages, live progress and smoother navigation
+Offline recordings and repeat edits
 
-• Send and receive voice messages in Chat: pending voice notes show the shared bubble while transcribing, and finished voice notes and replies use one player with transcript text and 1×/1.5×/2× playback speed. Drag the waveform to seek.
-• Watch live progress updates arrive as normal assistant bubbles while a task runs, then fold into Activity beside the saved answer.
-• Open Developer access and check the redesigned permission screens, and try connecting Fish Audio for voice replies.
-• Try the smoother workspace menu and calendar sheets, and check that dismissing a menu keeps your previous choice.
-• Edit tags and repeat captures offline in Notes, then check Agent plans, replies and Live Activities.
+• Record a voice note offline. Play it, reopen Tormie, then reconnect. Check delivery and transcription on the same note when you have enabled transcription.
+• Pause a recording in local drafts, reconnect and confirm it stays there until you resume.
+• Edit a note twice without a connection, including from search. Reopen the note and check that your latest changes survive sync.
+• Add a written caption to a recording. Check that the caption and transcript remain separate and try jumping to a timed sentence.
+• Try the calendar, larger text and reduced motion. Please report any duplicate notes or unexpected jumps in playback.
