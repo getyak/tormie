@@ -7,25 +7,76 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: check-${{ github.ref }}
+  group: check-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
+
 jobs:
-  check:
+  plan:
     runs-on: ubuntu-24.04
-    # The serial Chromium/WebKit suite alone can exceed 40 minutes on
-    # hosted runners. Keep the terminal smoke test and all release gates.
-    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+      base: ${{ steps.select.outputs.base }}
+      tree: ${{ steps.select.outputs.tree }}
+      matrix: ${{ steps.select.outputs.matrix }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Select tests for this checkout
+        id: select
+        env:
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: node scripts/ci/plan.mjs
+
+  static:
+    needs: plan
+    if: needs.plan.outputs.mode != 'reuse'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: Verify CI tooling and release contracts
+        run: |
+          python3 scripts/ci/test_runner_guard.py
+          python3 scripts/github-actions/test_temporary_check.py
+          python3 scripts/github-actions/linux-pool/test_pool.py
+          python3 scripts/ci/test_native_summary.py
+          python3 scripts/release/test_ios_signing.py
+
+  suite:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'focused'
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
       - name: Install the pinned CLI toolchain
+        if: matrix.terminal || matrix.name == 'Integration and tools'
         uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           toolchain: 1.98.1
@@ -41,19 +92,36 @@ jobs:
           fi
           ffmpeg -version
       - name: Prepare Chromium and WebKit
+        if: matrix.browsers
         run: npx playwright install --with-deps chromium webkit
-      - run: npm run check
-      - name: Run the canonical test suite
-        run: npm test -- --test-concurrency=1
+      - run: npm run build:chat
+      - name: Run selected test files
+        env:
+          TEST_FILES: ${{ matrix.files }}
+        run: node scripts/ci/run-tests.mjs
       - name: Verify terminal chat in a pseudo-terminal
+        if: matrix.terminal
         run: |
           cargo build --locked --manifest-path packages/cli-rs/Cargo.toml
           TORMIE_CHAT_SMOKE_BIN="$CARGO_TARGET_DIR/debug/tormie-native" \
             node --test tests/server/terminal-chat.test.mjs
-      - name: Verify CI tooling and release contracts
+
+  # Stable required check. An unexpected skip, cancellation or empty plan fails.
+  check:
+    needs: [plan, static, suite]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verified ${{ needs.plan.outputs.base }} / ${{ needs.plan.outputs.tree }}
+        env:
+          PLAN: ${{ needs.plan.result }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          STATIC: ${{ needs.static.result }}
+          SUITE: ${{ needs.suite.result }}
         run: |
-          python3 scripts/ci/test_runner_guard.py
-          python3 scripts/github-actions/test_temporary_check.py
-          python3 scripts/github-actions/linux-pool/test_pool.py
-          python3 scripts/ci/test_native_summary.py
-          python3 scripts/release/test_ios_signing.py
+          echo "plan=$PLAN mode=$MODE static=$STATIC suite=$SUITE"
+          test "$PLAN" = success
+          case "$MODE:$STATIC:$SUITE" in
+            full:success:success|focused:success:success|docs:success:skipped|reuse:skipped:skipped) ;;
+            *) exit 1 ;;
+          esac
