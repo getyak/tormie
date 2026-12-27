@@ -42,6 +42,22 @@ class RunnerBoundaryTests(unittest.TestCase):
                     self.assertEqual(generated.count(anchor.strip() + '\n'), 2)
                     self.assertEqual(generated.count('recording.qaBindWriter'), int(phase == 'current'))
 
+    def test_capture_fixtures_keep_photos_imports_and_the_empty_outbox_distinct(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.object(audit, 'source_names', return_value=['LiveSheets.swift', 'LiveCore.swift']), \
+             mock.patch.object(audit, 'command'):
+            root = pathlib.Path(directory)
+            audit.prepare(root, None, 'picker')
+            cache = (root / 'qa-src-picker/LiveCore.swift').read_text()
+            self.assertEqual(cache.count('TORMIE_QA_EMPTY_OUTBOX'), 1)
+            self.assertIn('? "Tormie-QA-Sync-Inbox" : "Tormie-Accounts"', cache)
+            source = (root / 'qa-src-picker/LiveSheets.swift').read_text()
+            block = source.split('if fixture == "capture-retry" {', 1)[1].split('} else if startWithPhotos', 1)[0]
+            picker, files = block.split('} else {')
+            self.assertIn('stageAttachment(url, input: .photoPicker)', picker)
+            self.assertIn('await attach(url)', files)
+            self.assertIn('stageAttachment(url, input: .files)', source)
+
     def test_product04_marks_only_durable_outbox_writes(self):
         workspace = audit.source_text('WorkspaceStore.swift', None)
         current = 'try await cache.save(state, revision: diskRevision, decisions: diskDecisions, confirming: decision)'

@@ -44,6 +44,7 @@ import XCTest
     let back = bar.buttons["source-return-to-chat"]
     (back.exists ? back : bar.buttons["Done"]).tap()
   }
+  private var startWithEmptyOutbox = false
   override func setUpWithError() throws {
     continueAfterFailure = false
     print("Audit harness phase: \(phase)")
@@ -461,6 +462,7 @@ import XCTest
   func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, recordingDraft: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false, pendingRecording: String? = nil, waitForInitialRecordsLayout: Bool = false, editPhoto: Bool = false) {
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
+    app.launchEnvironment["TORMIE_QA_EMPTY_OUTBOX"] = startWithEmptyOutbox ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_EDIT_PHOTO"] = editPhoto ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_IMPORT_PHOTO"] = importPhoto?.rawValue
     app.launchEnvironment["TORMIE_QA_SYSTEM_JOURNAL"] = systemJournal ? "1" : "0"
@@ -1546,6 +1548,9 @@ import XCTest
   }
 
   func testSyncStatusFollowsAnOfflineRecordingToItsTranscript() async throws {
+    // Unresolved edits from a previous scenario must keep their own inbox
+    // open. This scenario asserts the last pending recording has finished.
+    startWithEmptyOutbox = true
     let (id, baseline) = try await saveFreshOfflineVoice()
     defer {
       control("shared-voice-gate", ["hold": false])

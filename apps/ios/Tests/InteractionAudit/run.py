@@ -200,6 +200,13 @@ def prepare(root, revision, phase, *, product04=False):
         text = source_text(name, revision)
         text = text.replace('@Environment(\\.accessibilityReduceMotion) private var reduceMotion', 'private var reduceMotion: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_REDUCE_MOTION"] == "1" || UIAccessibility.isReduceMotionEnabled }')
         text = text.replace('@Environment(\\.accessibilityReduceTransparency) private var reduceTransparency', 'private var reduceTransparency: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_REDUCE_TRANSPARENCY"] == "1" || UIAccessibility.isReduceTransparencyEnabled }')
+        if name == 'LiveCore.swift':
+            # The empty-inbox scenario needs a clean local outbox, including
+            # on its second launch. Never delete conflicts from other tests.
+            root_component = '.first!.appendingPathComponent("Tormie-Accounts")'
+            text = text.replace(root_component, """.first!.appendingPathComponent(
+        ProcessInfo.processInfo.environment["TORMIE_QA_EMPTY_OUTBOX"] == "1"
+          ? "Tormie-QA-Sync-Inbox" : "Tormie-Accounts")""", 1)
         if name == 'SystemCaptureCore.swift':
             if 'struct SystemShareSelection:' in text:
                 share = True
@@ -235,14 +242,25 @@ def prepare(root, revision, phase, *, product04=False):
             "additions": value.additions.count])
         }
       }''', 1)
-            # Feed the generated photo to the same staging path as Files/Photos.
+            # Older baseline writers had one staging method for both pickers.
+            selected_photo = ('_ = await stageAttachment(url, input: .photoPicker)'
+                              if 'func stageAttachment(_ url: URL, input: AttachmentInput)' in text
+                              else 'await attach(url)')
             text = text.replace('if startWithPhotos {\n', """let fixture = ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"]
           ?? (QAMetrics.product04PhotoImport ? "synthetic" : nil)
         if let fixture, ["synthetic", "capture-retry"].contains(fixture), stagedAttachment == nil {
-          await attach(URL(fileURLWithPath: QAMetrics.root + "/" + fixture + "-image.png"))
-          await attach(URL(fileURLWithPath: QAMetrics.root + "/" + fixture + "-portrait.png"))
+          for suffix in ["-image.png", "-portrait.png"] {
+            let url = URL(fileURLWithPath: QAMetrics.root + "/" + fixture + suffix)
+            if fixture == "capture-retry" {
+              // PRODUCT05 enables capture feedback for two selected photos.
+              // Files imports must never inherit that preference.
+              __SELECTED_PHOTO__
+            } else {
+              await attach(url)
+            }
+          }
         } else if startWithPhotos {
-""", 1)
+""".replace("__SELECTED_PHOTO__", selected_photo), 1)
             # The Photos provider is substituted inside the button action only.
             # The editor, file staging, revision and asset upload remain real.
             text = text.replace('focused = false; choosePhoto = true\n          }.disabled(!canAppend', """if ProcessInfo.processInfo.environment["TORMIE_QA_EDIT_PHOTO"] == "1" {
