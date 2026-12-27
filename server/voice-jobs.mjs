@@ -7,6 +7,13 @@ const now = previous => {
   return new Date(Math.max(Date.now(), Number.isFinite(last) ? last + 1 : 0)).toISOString();
 };
 const active = new Set(['queued', 'processing']);
+// Persist categories, never provider messages, payloads, or file paths.
+const safeFailureCodes = new Set([
+  'voice_conversion_failed', 'voice_conversion_timeout', 'voice_conversion_unavailable',
+  'voice_conversion_too_large', 'voice_unsupported_format', 'voice_too_large',
+  'voice_empty_audio', 'voice_timeout', 'voice_provider_busy', 'voice_provider_protocol',
+  'voice_provider_unavailable', 'voice_provider_rejected', 'voice_provider_credentials',
+]);
 const publicFailure = (code = 'transcription_failed', retryable = true) => ({
   code, message: code === 'transcription_interrupted'
     ? 'Audio is saved. Transcription was interrupted. Retry when ready.'
@@ -321,6 +328,7 @@ export class VoiceJobService {
           const partial = assets.map(asset => results[asset.id]?.text).filter(Boolean).join('\n\n');
           if (error?.code === 'version_conflict' && partial) this.change(job, 'needs_review', publicFailure('version_conflict', false), partial);
           else if (error?.code === 'voice_no_speech') this.change(job, 'failed', publicFailure('voice_no_speech', false));
+          else if (safeFailureCodes.has(error?.code)) this.change(job, 'failed', publicFailure(error.code, error.retryable === true));
           else this.change(job, 'failed', publicFailure());
         } finally {
           this.inflight = null;

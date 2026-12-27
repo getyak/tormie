@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { createHash } from 'node:crypto';
-import { transcribeAudio, convertToWav } from '../../server/voice.mjs';
+import { transcribeAudio, convertToWav, transcribeStoredAudio } from '../../server/voice.mjs';
 
 // Synthetic audio + injected HTTP responses only. No environment files or real
 // provider credentials are read, and no actual recognition success is claimed.
@@ -274,4 +276,38 @@ test('actual local FFmpeg converts synthetic WebM and M4A to mono 16kHz PCM WAV 
     assert.equal(sent.readUInt32LE(fmt + 12), 16000);
     assert.equal(createHash('sha256').update(encoded.stdout).digest('hex'), before, 'the original bytes stay unchanged');
   }
+});
+
+test('a successful decoder exit with an empty data chunk must not dispatch a header-only WAV', async () => {
+  const header = Buffer.concat([wave(0).subarray(0,36), Buffer.from('LIST'), Buffer.alloc(4), wave(0).subarray(36)]);
+  header.writeUInt32LE(0xffffffff, header.length - 4);
+  const fake = fakeConverter(header);
+  await assert.rejects(convertToWav(input.bytes, '/synthetic/ffmpeg', { spawnImpl:fake.spawnImpl }), {code:'voice_conversion_failed'});
+});
+
+test('a saved 7:25 nonfragmented M4A decodes both ends even with moov at EOF', {skip:!ffmpegPath}, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tormie-tail-index-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const path = join(dir,'synthetic.m4a');
+  const encoded = spawnSync(ffmpegPath, ['-hide_banner','-loglevel','error','-nostdin',
+    '-f','lavfi','-i','sine=frequency=330:sample_rate=24000:duration=445',
+    '-c:a','aac','-b:a','50k','-threads','1',path], {timeout:30000});
+  assert.equal(encoded.status,0);
+  const original = readFileSync(path);
+  assert.ok(original.indexOf('moov') > original.indexOf('mdat') && original.indexOf('moov') > 1000000);
+  let count = 0;
+  const result = await transcribeStoredAudio(path, {userId:input.userId,mime:'audio/mp4'},
+    {...doubao,ffmpeg_path:ffmpegPath,timeout_ms:10000}, async (_, options) => {
+      count++;
+      const pcm = Buffer.from(JSON.parse(options.body).audio.data, 'base64');
+      const start = pcm.indexOf('data') + 8;
+      assert.ok(start > 8);
+      assert.ok(Math.abs((pcm.length - start)/32000 - 445) < 0.2);
+      assert.ok(pcm.subarray(start,start+32000).some(b=>b!==0));
+      assert.ok(pcm.subarray(-32000).some(b=>b!==0));
+      return response();
+    });
+  assert.equal(count,1);
+  assert.equal(result.provider,'doubao');
+  assert.deepEqual(readFileSync(path),original);
 });
