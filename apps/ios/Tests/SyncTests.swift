@@ -826,7 +826,23 @@ private final class FeedInvalidation: @unchecked Sendable {
     check(!incompatible && entry.recordAttachment?.id == file.id && entry.captureDrafts.contains(separate),
       "An incompatible photo cannot replace a file or be silently dropped")
     check(await entry.openWritingDraft(nil, session: entrySession), "A fresh picker parks the file draft")
-    check(!entry.hasWritingDraft && entry.captureDrafts.contains(file), "An empty editor leaves a parked file recoverable")
+    // Opening a text file promotes its inferred import origin to a durable
+    // flag. Parking it must preserve both that privacy boundary and the file.
+    var parkedFile = file
+    parkedFile.importedText = true
+    let parkedState = try await entryDisk.load(identity: identity)
+    check(!entry.hasWritingDraft && entry.captureDrafts.contains(parkedFile) &&
+      parkedState?.writingDraft == nil && parkedState?.mediaDrafts?.contains(parkedFile) == true,
+      "An empty editor leaves the exact parked file and its import origin recoverable on disk")
+    check(await entry.openWritingDraft(file.id, session: entrySession),
+      "Reopen the parked file by its original identity")
+    guard let reopened = entry.recordAttachment, let media = reopened.localMedia else { throw WorkspaceError.storage }
+    let restoredFile = try await entry.chatMediaURL(media)
+    let restoredBytes = try Data(contentsOf: restoredFile)
+    check(reopened == parkedFile && reopened.savesWithoutProcessing &&
+      restoredBytes == Data("Synthetic local original".utf8) && entry.recordDraft.isEmpty &&
+      entry.recordContext.savedLocationLabel == nil && entry.pending.isEmpty,
+      "Reopening keeps the original bytes private and separate from other words and places")
     entry.pause()
     let caption = "  Synthetic photo note\n"
     writing.recordDraft = caption
