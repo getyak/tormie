@@ -20,6 +20,9 @@ async function until(read, predicate) {
   }
   throw new Error('The workspace did not reach the expected state.');
 }
+import { LocalStore } from '../local-store.mjs';
+import { MacLifecycleAPI } from '../mac-lifecycle-api.mjs';
+import { ClientDraftStore } from '../client-drafts.mjs';
 async function localFixture(t){
   const root=mkdtempSync(join(tmpdir(),'tormie-on-mac-'));
   const data=join(root,'mac'),vault=join(root,'vault');
@@ -66,7 +69,7 @@ async function localFixture(t){
     };
     return {url,status,request};
   }
-  return {startHost,stopHost,user};
+  return {startHost,stopHost,user,data};
 }
 test('Mac opens locally, preserves attachments across restart and merges only on explicit consent', {timeout:30000}, async t=>{
   const {startHost,stopHost,user}=await localFixture(t);
@@ -204,4 +207,61 @@ for(const engine of [chromium,webkit])test(engine.name()+' uses one Mac desktop 
   assert.equal(await edited.count(),0);
   assert.equal(await shell.getByText('Synthetic unfinished draft').count(),0);
   assert.deepEqual(errors,[]);
+});
+
+
+const savedKey=name=>JSON.stringify(['tormie-workspace-draft-v1','tormie-local://mac','local','desktop-capture-v1:'+name,'demo']);
+async function prepareLegacyCapture(data,existing){
+  const store=new LocalStore(data);
+  if(existing) store.data.clientDrafts={[savedKey('main')]:{value:existing}};
+  const account={status:'local_archive',workspaceKey:'demo',epoch:1,syncStatus:'local'};
+  const api=new MacLifecycleAPI({root:data,account,getStore:()=>store});
+  const draft={text:'Synthetic before upgrade  文字\nSecond line',envelope:{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'}};
+  await api.handle('POST','/api/lifecycle/prepare',{draft},{store,epoch:1,native:true});
+  return draft;
+}
+test('a previous Mac update draft remains recoverable alongside newer writing',async t=>{
+  const {data}=await localFixture(t);
+  const current={text:'Newer synthetic words'};
+  const previous=await prepareLegacyCapture(data,current);
+  const reopened=new LocalStore(data,{archive:true});
+  const drafts=new ClientDraftStore(reopened,{isCurrent:()=>true});
+  assert.deepEqual(drafts.read(savedKey('main')),current);
+  const others=drafts.keys().filter(key=>key!==savedKey('main'));
+  assert.equal(others.length,1);
+  assert.ok(JSON.parse(others[0])[3].startsWith('desktop-capture-v1:'));
+  assert.equal(drafts.read(others[0]).text,previous.text);
+  assert.deepEqual(drafts.read(others[0]).envelope,previous.envelope);
+  assert.equal(drafts.read(others[0]).routingOverride,true);
+  assert.equal(reopened.data.reinstallDraft,undefined);
+  assert.equal(Object.keys(new LocalStore(data,{archive:true}).data.clientDrafts).length,2);
+});
+test('a local draft kept across an update opens in the shared editor once',async t=>{
+  const {data,startHost,stopHost}=await localFixture(t);
+  const draft=await prepareLegacyCapture(data);
+  const browser=await chromium.launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1120,height:820}});
+  page.setDefaultTimeout(12000);
+  const open=async()=>{
+    const mac=await startHost();
+    await page.goto(mac.url+'?native=1');
+    const shell=page.locator('#app.common-desktop-root');
+    await shell.locator('[data-desktop-capture][data-capture-ready]').waitFor({state:'attached'});
+    const editor=shell.getByRole('textbox',{name:'New record',exact:true});
+    if(!await editor.isVisible())await shell.locator('[data-capture-rest]').click();
+    return editor;
+  };
+  const editor=await open();
+  assert.equal(await editor.innerText(),draft.text);
+  assert.equal(await page.locator('.note-card').count(),0);
+  await editor.press('Meta+Enter');
+  const saved=page.locator('.note-card').filter({hasText:'Synthetic before upgrade'});
+  await saved.waitFor();
+  await page.goto('about:blank');
+  await stopHost();
+  const reopened=await open();
+  await saved.waitFor();
+  assert.equal(await saved.count(),1);
+  assert.equal((await reopened.innerText()).trim(),'');
 });

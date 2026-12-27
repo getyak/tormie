@@ -101,7 +101,22 @@ export function openMcpReview({call,origin,id,openExternal,agent='tormie'}){
   }
   function render(request){
     if(!dialog.open)return;
-    if(request.kind!=='setup'||request.agent_id!==agent||request.id!==id)throw Error(say('mcp.reviewUnavailable'));
+    if(request.id!==id)throw Error(say('mcp.reviewUnavailable'));
+    if(request.kind!=='setup'||request.agent_id!==agent){
+      // A tool or another agent has its own review flow. Offer the verified
+      // service page without applying a decision or opening it automatically.
+      clearTimeout(timer);content.replaceChildren();
+      title.textContent=say('mcp.reviewUnavailable');
+      const target=new URL('/api/v1/connection-requests/'+encodeURIComponent(id)+'/review',origin);
+      if(connectionReviewID(target.href,origin)!==id)return;
+      const link=add('a',say('agent.openLink'));
+      link.href=target.href;link.target='_blank';link.rel='noopener noreferrer';
+      if(openExternal)link.onclick=event=>{
+        event.preventDefault();
+        void run(()=>openExternal(target.href));
+      };
+      return;
+    }
     clearTimeout(timer);content.replaceChildren();
     if(request.status==='complete'){oauthPopup?.close?.();oauthPopup=null;}
     title.textContent=request.service_name;

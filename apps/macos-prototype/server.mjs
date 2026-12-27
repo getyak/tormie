@@ -1,4 +1,4 @@
-import {attachLocal,exportNotes,importNotes,localFiles,localTransfer,original} from './local-workspace.mjs';
+import {localDraftOwner,attachLocal,exportNotes,importNotes,localFiles,localTransfer,original} from './local-workspace.mjs';
 import {fitHistory} from '../../packages/capabilities/context-history.mjs';
 import {once} from 'node:events';
 import {AgentSession} from './acp-session.mjs';
@@ -1399,7 +1399,7 @@ const server = http.createServer(async (req, res) => {
     if (path === '/api/client-drafts' || path.startsWith('/api/client-drafts/assets/')) {
       const validateKey=key=>{let parts;try{parts=JSON.parse(key);}catch{throw error('The draft identity is invalid.');}const owner=requestStore.data.owner ?? (
         account.status==='local_archive' && !account.session && expected==='demo' && requestStore!==signedOut
-          ? {origin:'tormie-local://mac',id:'local'} : null);
+          ? localDraftOwner : null);
         if(!Array.isArray(parts)||parts.length!==5||parts[0]!=='tormie-workspace-draft-v1'||typeof parts[3]!=='string'||!parts[3]||parts[3].length>200||parts[4]!==expected||!owner||parts[1]!==owner.origin||parts[2]!==owner.id.toLowerCase())throw error('This draft belongs to another workspace.',403);};
       const local = new ClientDraftStore(requestStore, {validateKey, isCurrent: () => expected === account.workspaceKey && requestEpoch === account.epoch && requestStore === store });
       const asset = path.match(/^\/api\/client-drafts\/assets\/([a-f\d-]{36})$/i);

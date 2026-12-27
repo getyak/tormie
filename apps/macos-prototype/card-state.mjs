@@ -1,4 +1,5 @@
 // Mac presentation preferences are separate from preserved originals and revisions.
+import { localDraftOwner } from './local-workspace.mjs';
 import { recordTags } from './path-guard.mjs';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -65,7 +66,7 @@ export function validateDeleteInput(input) {
   if (typeof input.receipt !== 'string' || !/^[\x21-\x7e]{1,150}$/.test(input.receipt)) throw fail('Use a stable deletion identity.');
 }
 export function commonEditDraftRecordID(store,key,workspaceKey) {
-  const owner=store.data.owner;
+  const owner=store.data.owner ?? (workspaceKey==='demo' ? localDraftOwner : null);
   if (!owner?.origin || !owner?.id || !workspaceKey) return null;
   let parts;try { parts=JSON.parse(key); } catch { return null; }
   if (!Array.isArray(parts) || parts.length!==5 || parts[0]!=='tormie-workspace-draft-v1' || parts[1]!==owner.origin || parts[2]!==owner.id.toLowerCase() || parts[4]!==workspaceKey || typeof parts[3]!=='string') return null;

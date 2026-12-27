@@ -49,7 +49,7 @@ test('a connection review link in chat opens the signed-in review dialog instead
     window.request = async (path, options = {}) => {
       calls.push({ path, body: options.body ? structuredClone(options.body) : null });
       if (path === '/config') return { capabilities: { typed_replies: true } };
-      if (path === '/connection-requests/' + ids.review) return { request: { id: ids.review, kind: 'setup', agent_id: 'tormie', agent_name: 'Tormie', proposal: { preset_id: 'fish-audio' }, service_name: 'Fish Audio', revision: 0, status: 'awaiting_review', requires_credential: false } };
+      if (path === '/connection-requests/' + ids.review) return { request: { id: ids.review, kind: window.reviewKind || 'setup', agent_id: window.reviewAgent || 'tormie', agent_name: 'Tormie', proposal: { preset_id: 'fish-audio' }, service_name: 'Fish Audio', revision: 0, status: 'awaiting_review', requires_credential: false } };
       if (path.includes('/conversation')) return { conversation: { id: ids.conversation } };
       if (path.startsWith('/messages?')) return { conversation_id: ids.conversation, messages: window.syntheticMessages, runs: [], next_cursor: null };
       if (path.startsWith('/runs/')) return { run: { id: ids.run, status: 'complete', partial_text: '', message_id: ids.message } };
@@ -68,4 +68,17 @@ test('a connection review link in chat opens the signed-in review dialog instead
   assert.equal(page.url(), entry + '/');
   assert.equal(await dialog.getByRole('button', { name: 'Connect', exact: true }).isVisible(), true);
   assert.equal(await page.evaluate(() => calls.some(call => call.path === '/connection-requests/40000000-0000-4000-8000-000000000001')), true);
+  for (const [kind, agent] of [['tool', 'tormie'], ['setup', 'other-agent']]) {
+    await page.evaluate(([kind, agent]) => {
+      document.querySelector('.chat-mcp-review').close();
+      window.reviewKind = kind;
+      window.reviewAgent = agent;
+    }, [kind, agent]);
+    await link.click();
+    const fallback = dialog.getByRole('link');
+    await fallback.waitFor({ timeout: 4000 });
+    assert.equal(await fallback.getAttribute('href'), await link.getAttribute('href'));
+    assert.equal(await dialog.getByRole('button', { name: 'Connect', exact: true }).count(), 0);
+    assert.equal(page.url(), entry + '/');
+  }
 });
