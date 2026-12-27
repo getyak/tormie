@@ -1,3 +1,4 @@
+import {historyInputs} from './history-reads.mjs';
 import {digest,unique,validExcerpt} from '../packages/conversation-tools/contract.mjs';
 import {fail} from './store.mjs';
 import {connectionManagementNames} from '../packages/capabilities/connection-management.mjs';
@@ -213,7 +214,7 @@ export class ConversationEvidence {
   finally{proof.visiting.delete(message.id);}
  }
  // Read the current row on every check. Reuse only JSON decoding of
- // byte-identical ancestors during an active execution. Never retain an
+ // byte-identical ancestors within a page or active execution. Never retain an
  // eligibility decision, live permission or revision proof.
  historyInput(user,message,parsed){
   const row=this.store.db.prepare(`SELECT m.sources,r.input,reply.evidence
@@ -222,7 +223,8 @@ export class ConversationEvidence {
       AND r.user_id=m.user_id AND r.conversation_id=m.conversation_id
     WHERE m.user_id=? AND m.id=? ORDER BY r.rowid DESC LIMIT 1`).get(user,message.id);
   if(!row)fail(404,'not_found','Message not found.');
-  const prior=parsed?.get(message.id);
+  const page=parsed?undefined:historyInputs(this.store,user);
+  const prior=(parsed??page?.inputs)?.get(message.id);
   if(prior && prior.user===user && prior.row.input===row.input && prior.row.sources===row.sources &&
     prior.row.evidence===row.evidence)return prior.decoded;
   const run=row.input?JSON.parse(row.input):{};
@@ -232,7 +234,14 @@ export class ConversationEvidence {
     run.space_references].filter(Boolean).flat());
   const decoded={sources,run,basis:message.role==='user'?reply:null,
     hasSpaceSources:!!(run.memory_sources?.length||run.space_references?.length)};
-  parsed?.set(message.id,{user,row,decoded});
+  if(parsed)parsed.set(message.id,{user,row,decoded});
+  else if(page && page.inputs.size<128){
+   const bytes=Buffer.byteLength(row.input||'')+Buffer.byteLength(row.sources||'')+Buffer.byteLength(row.evidence||'');
+   if(bytes<=page.remaining){
+    page.remaining-=bytes;
+    page.inputs.set(message.id,{user,row,decoded});
+   }
+  }
   return decoded;
  }
  inspectOwned(user,message,scopes=historyScopes,context,proof){
