@@ -9,9 +9,10 @@ test('Mac Notes hands a pending single recording to Tormie in the existing Chat 
  const asset='20000000-0000-4000-8000-000000000001';
  const note=state.records[0];
  const job={id:'synthetic-job',status:'needs_review',asset_id:asset,asset_ids:[asset],result_text:'Synthetic raw words.'};
- Object.assign(note,{kind:'audio',text:'Synthetic edited transcript.',meta:{text_layer:'derived_transcript',
+ Object.assign(note,{kind:'audio',updated_at:'2026-11-10T01:30:00Z',text:'Synthetic edited transcript.',meta:{text_layer:'derived_transcript',
   transcript:{derived:true,edited:true,original_asset_id:asset,text:'Synthetic edited transcript.'}},
   assets:[{id:asset,filename:'Synthetic.wav',mime_type:'audio/wav'}],voice_processing:job});
+ const proposal={id:'30000000-0000-4000-8000-000000000003',merged:true,version:note.version,text:'Synthetic merged transcript.'};
  const calls=[];
  const id='40000000-0000-4000-8000-000000000004';
  const anchor={record_id:note.id,version:2,coordinate:'derived_transcript'};
@@ -31,12 +32,12 @@ test('Mac Notes hands a pending single recording to Tormie in the existing Chat 
  });
  await page.route('**/api/shared/records/note/transcript-review',route=>{
   const body=route.request().postDataJSON();
-  calls.push(body.action);
+  calls.push(body);
   if(body.action==='chat'){
    assert.equal(body.asset_id,asset);
    return route.fulfill({json:{conversation_id:id,request_id:'request',job,record:note}});
   }
-  if(body.action==='inspect')return route.fulfill({json:{proposal:{id:'review',merged:true,version:2,text:'Synthetic merged transcript.'}}});
+  if(body.action==='inspect')return route.fulfill({json:{record:note,proposal,proposal_id:proposal.id}});
   kept=body.action==='keep';
   return route.fulfill({json:{record:{...note,voice_processing:{...job,status:'complete'}},applied:false,version:2}});
  });
@@ -49,7 +50,9 @@ test('Mac Notes hands a pending single recording to Tormie in the existing Chat 
  await review.getByText('Synthetic merged transcript.',{exact:true}).waitFor();
  await review.getByRole('button',{name:'Keep current'}).click();
  await review.waitFor({state:'hidden'});
- assert.deepEqual(calls,['chat','inspect','keep']);
+ assert.deepEqual(calls.map(call=>call.action),['chat','inspect','keep']);
+ assert.equal(calls[1].job_id,job.id);
+ assert.deepEqual(calls[2],{action:'keep',job_id:job.id,proposal_id:proposal.id,expected_updated_at:note.updated_at});
  await page.locator('.card-discussion-pane').getByText('Prior question.').waitFor();
  await page.locator('.card-discussion-pane textarea[name=message]').waitFor();
  assert.equal(mutations.some(path=>path.endsWith('/messages')),false);
