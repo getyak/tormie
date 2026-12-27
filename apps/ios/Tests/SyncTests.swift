@@ -85,7 +85,12 @@ private final class FeedInvalidation: @unchecked Sendable {
       for expected in [8, 16, 32, 60, 60] {
         cadence.observe(progressed: false, failed: true)
         check(delay(busy: true, failed: true) == expected, "L-10 repeated failures back off at a bounded rate")
+        check(cadence.delay(offline: false, failed: true, busy: true, disconnectedOutbox: true) == min(expected, 16),
+          "L-10 waiting originals probe an interrupted connection without a path change")
       }
+      check(cadence.delay(offline: true, failed: true, busy: true, disconnectedOutbox: true) == 60 &&
+        cadence.delay(offline: false, failed: true, busy: false, disconnectedOutbox: true) == 60,
+        "L-10 a disconnected outbox never speeds up the offline watchdog or an idle workspace")
       check(cadence.delay(offline: true, failed: false, busy: true) == 60, "L-05 the offline watchdog stays quiet")
       cadence.observe(progressed: true, failed: false)
       check(delay() == 2 && delay(failed: true) == 8, "L-10 a successful pull clears accumulated failures")

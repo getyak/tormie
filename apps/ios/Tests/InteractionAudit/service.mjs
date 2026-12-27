@@ -421,6 +421,7 @@ const server = createServer(async (req, res) => {
         : undefined;
       if (value.offline === true && !captureOffline) offlineAudioUploads.clear();
       captureOffline = value.offline === true;
+      if (product04) console.log(Date.now(), 'iOS offline', captureOffline);
       captureOfflineIOSOnly = value.iosOnly === true;
       if (Array.isArray(value.texts)) captureTexts = value.texts.filter(text => typeof text === 'string' && text.startsWith('SYNTHETIC ')).slice(0, 2);
       if (!captureGate) releaseCaptures();
@@ -592,6 +593,11 @@ const server = createServer(async (req, res) => {
   if (req.url === '/api/v1/assets/' + voiceAssetID && req.headers.range) voiceRangeRequests++;
   const isTextCapture = req.method === 'POST' && ['/api/v1/records', '/api/v1/library/captures'].includes(req.url);
   const client = req.headers['x-tormie-client'];
+  if (product04 && (client === 'ios' || client === 'ipados') && (isTextCapture || req.url === '/api/v1/assets' || req.url.startsWith('/api/v1/sync'))) {
+    const operation = req.url.split('?')[0];
+    if (captureOffline) console.log(Date.now(), operation, 'disconnected');
+    else res.once('finish', () => console.log(Date.now(), operation, res.statusCode));
+  }
   if (captureOffline && req.url.startsWith('/api/v1/') && (!captureOfflineIOSOnly || client === 'ios' || client === 'ipados')) {
     if (watchedOfflineAsset && req.url.startsWith('/api/v1/assets/' + watchedOfflineAsset)) watchedOfflineReads++;
     const key = req.headers['idempotency-key'];

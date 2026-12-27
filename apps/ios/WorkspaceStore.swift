@@ -481,6 +481,7 @@ private struct SavedVoiceTextKey: Hashable {
   private var workspaceNotice: String?
   private(set) var workspaceRefreshIssue: String?
   private(set) var syncFeedIssue: String?
+  private var feedConnectionLost = false
   private(set) var syncDeliveryIssue: String?
   private(set) var lastSuccessfulSync: Date?
   private var scheduledRunSequences: [String: Int] = [:]
@@ -491,6 +492,7 @@ private struct SavedVoiceTextKey: Hashable {
   private func resetSyncIssues() {
     workspaceRefreshIssue = nil
     syncFeedIssue = nil
+    feedConnectionLost = false
     syncDeliveryIssue = nil
     lastSuccessfulSync = nil
     scheduledRunSequences = [:]
@@ -7212,7 +7214,20 @@ private struct SavedVoiceTextKey: Hashable {
       !pendingMessages.isEmpty || !pendingVoiceFeedback.isEmpty ||
       pendingVoiceTranscriptions.contains { $0.blocked != true } ||
       pending.contains { !$0.isHeldVoiceDraft && $0.syncBlocked != true }
-    return cadence.delay(offline: networkPathOffline, failed: syncIssue != nil, busy: busy)
+    let disconnected = busy && !networkPathOffline && workspaceRefreshIssue == nil &&
+      (feedConnectionLost || syncFeedIssue == nil) && hasDisconnectedOutbox
+    return cadence.delay(offline: networkPathOffline, failed: syncIssue != nil, busy: busy,
+      disconnectedOutbox: disconnected)
+  }
+  private var hasDisconnectedOutbox: Bool {
+    let now = Date()
+    for lane in [DeliveryLane.text, .media] {
+      guard let head = nextCapture(lane), captureCooldowns.active(lane) == nil,
+        head.retryDeadline.map({ $0 <= now }) ?? true else { continue }
+      if feedConnectionLost || lastCaptureFailure[head.id] == .connection { return true }
+    }
+    guard feedConnectionLost, let request = nextVoiceAdmission else { return false }
+    return request.retryDeadline.map({ $0 <= now }) ?? true
   }
   // Reserve a short opportunity while the scene is still leaving the
   // foreground. Never skip a queued photo, a held draft or service backoff.
@@ -7539,6 +7554,7 @@ private struct SavedVoiceTextKey: Hashable {
           await refreshRecordReplySummaries()
           guard generation == stamp, !syncPaused, !Task.isCancelled else { return }
           syncFeedIssue = nil
+          feedConnectionLost = false
           lastSuccessfulSync = Date()
           if config?.capabilities.chatTools == true {
             // Tool receipts are supplementary to the already applied change feed.
@@ -7553,7 +7569,10 @@ private struct SavedVoiceTextKey: Hashable {
         await Task.yield()
       }
     } catch is CancellationError {} catch {
-      if !Task.isCancelled, generation == stamp { syncFeedIssue = friendly(error) }
+      if !Task.isCancelled, generation == stamp {
+        syncFeedIssue = friendly(error)
+        feedConnectionLost = CaptureWaitReason(error) == .connection
+      }
     }
   }
   private func applySyncPage(_ page: SyncPage, client: ServiceClient, generation stamp: UUID,

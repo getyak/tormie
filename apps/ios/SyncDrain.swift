@@ -16,9 +16,14 @@ struct ForegroundSyncCadence {
     }
   }
 
-  func delay(offline: Bool, failed: Bool, busy: Bool) -> Int {
+  func delay(offline: Bool, failed: Bool, busy: Bool, disconnectedOutbox: Bool = false) -> Int {
     if offline { return 60 }
-    if failed { return [8, 8, 16, 32, 60][consecutiveFailures] }
+    if failed {
+      let delay = [8, 8, 16, 32, 60][consecutiveFailures]
+      // An interrupted connection can recover without an NWPath transition.
+      // Keep probing while originals are waiting, without accelerating server errors.
+      return disconnectedOutbox && busy ? min(delay, 16) : delay
+    }
     if busy || quietCycles < 6 { return 2 }
     return quietCycles < 12 ? 4 : 6
   }
