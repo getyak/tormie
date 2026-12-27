@@ -43,6 +43,16 @@ private final class FeedInvalidation: @unchecked Sendable {
       interruptedPass.activeCaptures[today.id] = nil
       check(!interruptedPass.retryingDisconnectedCapture && interruptedPass.captureHead(.text, in: [today], foreground: true)?.id == today.id,
         "L-10 normal work does not retain an earlier transfer's reconnect cadence")
+      let handoff = DeliveryPass(captures: [today])
+      handoff.activeCaptures[today.id] = .reconnect
+      handoff.handingOffFeedback(for: today.id)
+      let work = handoff.start([.feedback], drain: { _, _ in }, onIdle: {})
+      handoff.activeCaptures[today.id] = nil
+      check(handoff.retryingDisconnectedCapture && !handoff.canRetry(.feedback),
+        "L-10 the feedback handoff keeps recovery visible without duplicating the request")
+      await DeliveryPass.wait(for: work)
+      check(!handoff.retryingDisconnectedCapture && handoff.isIdle,
+        "L-10 feedback completion releases the retry cadence")
       let (recovery, pending) = replay([today, second])
       check(recovery.captureHead(.text, in: pending, foreground: true)?.id == today.id,
         "L-07 a fresh original gets a turn during a hundred-note replay")

@@ -196,7 +196,14 @@ struct CaptureCooldowns {
   // cannot submit it. Polling still needs to know why it was retried.
   enum CaptureAttempt { case ordinary, reconnect }
   var activeCaptures: [UUID: CaptureAttempt] = [:]
-  var retryingDisconnectedCapture: Bool { activeCaptures.values.contains(.reconnect) }
+  private var reconnectFeedback = false
+  func handingOffFeedback(for capture: UUID) {
+    if activeCaptures[capture] == .reconnect { reconnectFeedback = true }
+  }
+  var retryingDisconnectedCapture: Bool {
+    activeCaptures.values.contains(.reconnect) ||
+      (reconnectFeedback && tasks[.feedback] != nil && !hadIssue && !stopped)
+  }
   var isIdle: Bool { tasks.isEmpty }
   var voiceWork: Work? { tasks[.voice] }
   func canRetry(_ lane: DeliveryLane) -> Bool {

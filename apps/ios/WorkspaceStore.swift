@@ -4347,7 +4347,12 @@ private struct SavedVoiceTextKey: Hashable {
         } else {
           var ready = readyChatRoutes()
           if sharedVoiceAdmission { ready.append(.voice) }
-          if tracksReply { ready.append(.feedback) }
+          if tracksReply {
+            // The feedback lane can outlive this original's acknowledgement.
+            // Keep its recovery window until the handed-off request settles.
+            deliveryPass?.handingOffFeedback(for: id)
+            ready.append(.feedback)
+          }
           released += startLanes(ready, client: client, owner: owner, generation: stamp)
         }
         deliveryFailures[capture.id] = nil
