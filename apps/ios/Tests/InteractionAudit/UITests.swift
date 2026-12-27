@@ -143,6 +143,8 @@ import XCTest
       } else { entry.tap() }
       XCTAssertTrue(app.staticTexts["calendar-summary"].waitForExistence(timeout: 8))
     }
+    let calendar = Calendar.current
+    let monthStart = calendar.dateInterval(of: .month, for: .now)!.start
     openCalendar(drag: true)
     // Verify the actual touch and resulting date filter. A positioned
     // SwiftUI week can report a stale AX hit point after the sheet expands.
@@ -163,7 +165,7 @@ import XCTest
           atomically: true, encoding: .utf8)
         return XCTFail("Day \(day) must be reachable after the sheet expands")
       }
-      let date = Calendar.current.date(bySetting: .day, value: day, of: .now)!
+      let date = calendar.date(byAdding: .day, value: day - 1, to: monthStart)!
       XCTAssertEqual(clear.label, date.formatted(.dateTime.month().day().locale(Locale(identifier: "en"))))
       clear.tap()
       XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
