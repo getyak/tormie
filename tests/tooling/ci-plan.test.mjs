@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { inventory, plan, readDiff, resolvePlan } from '../../scripts/ci/plan.mjs';
 import { proof, verifiedRun } from '../../scripts/ci/reuse.mjs';
 
@@ -115,4 +118,43 @@ test('the shard runner rejects empty, duplicated and non-canonical input', () =>
       env: { ...process.env, TEST_FILES: JSON.stringify(bad) }, stdio: 'pipe',
     }), /Invalid test selection/);
   }
+});
+
+test('a real two-parent merge emits an executable focused matrix for a Mac test and documentation', t => {
+  const root = mkdtempSync(join(tmpdir(), 'tormie-ci-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key];
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=CI Fixture', '-c', 'user.email=ci@example.invalid',
+    '-c', 'commit.gpgsign=false', ...args], { cwd: root, env, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  git('commit', '--allow-empty', '-qm', 'Synthetic base');
+  const base = git('rev-parse', 'HEAD');
+  git('switch', '-qc', 'topic');
+  for (const file of [mac, 'docs/test guide.md']) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), 'Synthetic diff\n');
+  }
+  git('add', '.');
+  git('commit', '-qm', 'Edit test and docs');
+  const topic = git('rev-parse', 'HEAD');
+  git('switch', '-q', 'main');
+  git('merge', '-q', '--no-ff', '-m', 'Synthetic PR merge', 'topic');
+  const event = join(root, 'event.json');
+  writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: topic } } }));
+  const output = join(root, 'output');
+  execFileSync(process.execPath, ['scripts/ci/plan.mjs'], { env: {
+    ...env, GIT_DIR: join(root, '.git'), GIT_WORK_TREE: root, GITHUB_SHA: git('rev-parse', 'HEAD'),
+    GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: event, GITHUB_OUTPUT: output,
+    GITHUB_STEP_SUMMARY: join(root, 'summary'),
+  } });
+  const fields = Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('=')));
+  assert.equal(fields.base, base);
+  assert.equal(fields.tree, git('rev-parse', 'HEAD^{tree}'));
+  assert.equal(fields.mode, 'focused');
+  const { include } = JSON.parse(fields.matrix);
+  assert.equal(include.length, 1);
+  assert.deepEqual(JSON.parse(include[0].files), [mac]);
+  assert.equal(include[0].browsers, true);
+  assert.equal(include[0].terminal, false);
 });
