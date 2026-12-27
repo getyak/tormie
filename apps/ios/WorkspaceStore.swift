@@ -4138,10 +4138,10 @@ private struct SavedVoiceTextKey: Hashable {
       if let deadline = capture.retryDeadline, Date() < deadline { break }
       let id = capture.id
       attempt = DeliveryAttempt(id: id, path: pathRecovery)
-      deliveryPass?.activeCaptures.insert(id)
+      deliveryPass?.activeCaptures[id] = lastCaptureFailure[id] == .connection ? .reconnect : .ordinary
       defer {
         if stamp == generation {
-          deliveryPass?.activeCaptures.remove(id)
+          deliveryPass?.activeCaptures[id] = nil
           captureDeliveryStages[id] = nil
           deliveryPass?.awaitingReceipt.remove(id)
         }
@@ -7222,6 +7222,9 @@ private struct SavedVoiceTextKey: Hashable {
     // A cold launch can lose both the session refresh and the change feed
     // without ever losing the network path. Keep other read failures backed off.
     guard refreshFailure?.connectionLost != false, feedFailure?.connectionLost != false else { return false }
+    // A feed read may finish before the restarted upload. Do not put the
+    // heartbeat to sleep for a minute while waiting for its acknowledgement.
+    if deliveryPass?.retryingDisconnectedCapture == true { return true }
     let interruptedRead = refreshFailure != nil || feedFailure != nil
     let now = Date()
     for lane in [DeliveryLane.text, .media] {

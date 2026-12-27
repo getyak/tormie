@@ -35,6 +35,14 @@ private final class FeedInvalidation: @unchecked Sendable {
         }
         return (pass, queue)
       }
+      let interruptedPass = DeliveryPass(captures: [today])
+      interruptedPass.activeCaptures[today.id] = .reconnect
+      check(interruptedPass.retryingDisconnectedCapture && interruptedPass.captureHead(.text, in: [today], foreground: true) == nil,
+        "L-10 a lost receipt stays visible to polling but cannot start another upload")
+      interruptedPass.activeCaptures[second.id] = .ordinary
+      interruptedPass.activeCaptures[today.id] = nil
+      check(!interruptedPass.retryingDisconnectedCapture && interruptedPass.captureHead(.text, in: [today], foreground: true)?.id == today.id,
+        "L-10 normal work does not retain an earlier transfer's reconnect cadence")
       let (recovery, pending) = replay([today, second])
       check(recovery.captureHead(.text, in: pending, foreground: true)?.id == today.id,
         "L-07 a fresh original gets a turn during a hundred-note replay")

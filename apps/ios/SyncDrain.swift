@@ -149,7 +149,7 @@ struct CaptureCooldowns {
   func captureHead(_ lane: DeliveryLane, in queue: [QueuedCapture], foreground: Bool) -> QueuedCapture? {
     func eligible(_ row: QueuedCapture) -> Bool {
       !row.isHeldVoiceDraft && row.syncBlocked != true && row.id != deferredUpload
-        && !activeCaptures.contains(row.id) && DeliveryLane.capture(row) == lane
+        && activeCaptures[row.id] == nil && DeliveryLane.capture(row) == lane
     }
     guard let first = queue.first(where: eligible) else { return nil }
     guard foreground, let id = reserved[lane], id != first.id,
@@ -168,7 +168,7 @@ struct CaptureCooldowns {
     // must not force another scan through all remaining historical rows.
     let start = queue.lastIndex(where: { initial.contains($0.id) }).map { $0 + 1 } ?? 0
     guard let fresh = queue[start...].first(where: { row in
-      row.id != deferredUpload && !activeCaptures.contains(row.id)
+      row.id != deferredUpload && activeCaptures[row.id] == nil
         && !row.isHeldVoiceDraft && row.syncBlocked != true && DeliveryLane.capture(row) == lane
         && row.acknowledgedOriginal == nil && row.frozenBody == nil && row.retryAfter == nil
         && row.importedText != true && row.recoveryCopy != true
@@ -192,7 +192,11 @@ struct CaptureCooldowns {
   }
   var awaitingReceipt: Set<UUID> = []
   // Adding a photo while a create is in flight can move a note between lanes.
-  var activeCaptures: Set<UUID> = []
+  // An active original is excluded from captureHead so a second lane
+  // cannot submit it. Polling still needs to know why it was retried.
+  enum CaptureAttempt { case ordinary, reconnect }
+  var activeCaptures: [UUID: CaptureAttempt] = [:]
+  var retryingDisconnectedCapture: Bool { activeCaptures.values.contains(.reconnect) }
   var isIdle: Bool { tasks.isEmpty }
   var voiceWork: Work? { tasks[.voice] }
   func canRetry(_ lane: DeliveryLane) -> Bool {
