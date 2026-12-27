@@ -4298,11 +4298,11 @@ import XCTest
       // iOS Simulator dispatches Shift + LF as the hardware Return press.
       // XCUIKeyboardKey.return and CR can silently drop it between typeText calls.
       if index > 0 {
-        // Hold Shift across the press as well as flagging the key. Otherwise
-        // the first event after typeText can arrive as an unmodified Return.
-        XCUIElement.perform(withKeyModifiers: .shift) {
-          input.typeKey(XCUIKeyboardKey(rawValue: "\n"), modifierFlags: .shift)
-        }
+        // The Simulator can drop Shift on its first hardware event after
+        // software typing. At the end of this draft Shift-Right is inert.
+        // Establish the hardware path before testing the actual Return.
+        if index == 1 { input.typeKey(.rightArrow, modifierFlags: .shift) }
+        input.typeKey(XCUIKeyboardKey(rawValue: "\n"), modifierFlags: .shift)
       }
       if !line.isEmpty { input.typeText(line) }
     }
