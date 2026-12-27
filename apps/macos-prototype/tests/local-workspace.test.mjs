@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { chromium, webkit } from 'playwright';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { chmodSync, copyFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -19,7 +20,7 @@ async function until(read, predicate) {
   }
   throw new Error('The workspace did not reach the expected state.');
 }
-test('Mac opens locally, preserves attachments across restart and merges only on explicit consent', {timeout:30000}, async t=>{
+async function localFixture(t){
   const root=mkdtempSync(join(tmpdir(),'tormie-on-mac-'));
   const data=join(root,'mac'),vault=join(root,'vault');
   copyFileSync(new URL('./fixture-vault.mjs',import.meta.url),vault);chmodSync(vault,0o700);
@@ -65,6 +66,10 @@ test('Mac opens locally, preserves attachments across restart and merges only on
     };
     return {url,status,request};
   }
+  return {startHost,stopHost,user};
+}
+test('Mac opens locally, preserves attachments across restart and merges only on explicit consent', {timeout:30000}, async t=>{
+  const {startHost,stopHost,user}=await localFixture(t);
   let mac=await startHost();
   const call=async(path,body)=>{
     const response=await mac.request(path,{method:body?'POST':'GET',body});
@@ -127,4 +132,76 @@ test('split exports restore every original while a running Agent keeps its objec
   assert.equal(store.data.runs[0].status,'completed');
   assert.equal(store.data.threads[0].reply,thread.reply);
   assert.deepEqual(exportNotes(store.data).notes.map(n=>n.files[0].base64),input.notes.map(n=>n.files[0].base64));
+});
+
+for(const engine of [chromium,webkit])test(engine.name()+' uses one Mac desktop across local capture, restart and account sign-in',async t=>{
+  const {startHost,stopHost,user}=await localFixture(t);
+  const browser=await engine.launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1120,height:820}});
+  page.setDefaultTimeout(10000);
+  const errors=[],shared=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('request',req=>{if(new URL(req.url()).pathname.startsWith('/api/shared/'))shared.push(new URL(req.url()).pathname);});
+  const shell=page.locator('#app.common-desktop-root');
+  const editor=shell.getByRole('textbox',{name:'New record',exact:true});
+  let mac=await startHost();
+  const launch=async()=>{
+    await page.goto(mac.url+'?native=1');
+    await shell.locator('[data-desktop-capture][data-capture-ready]').waitFor({state:'attached'});
+    assert.equal(await page.locator('#capture-slot,.mac-notes-heading,.local-agents').count(),0);
+    assert.equal(await shell.locator('[data-note-cache]:visible').count(),0);
+  };
+  await launch();
+  for(const route of ['conversation','library']){
+    await shell.locator('[data-sidebar-item="'+route+'"]').click();
+    await shell.locator('.local-chat-start [data-action="show-sign-in"]').waitFor();
+    assert.equal(await shell.locator('[data-sidebar-item="'+route+'"][aria-current="page"]').count(),1);
+  }
+  await shell.locator('[data-sidebar-item="notes"]').click();
+  await shell.locator('[data-capture-rest]').click();
+  await editor.fill('Synthetic local only #device');
+  await shell.locator('[data-desktop-capture] input[type=file]').first().setInputFiles({
+    name:'synthetic.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic attachment')
+  });
+  await shell.locator('[data-desktop-capture]').getByText('synthetic.txt',{exact:false}).first().waitFor();
+  await editor.press('Meta+Enter');
+  const saved=shell.locator('.note-card').filter({hasText:'Synthetic local only'});
+  await saved.waitFor();
+  const archive=await (await mac.request('local-notes/export')).json();
+  assert.equal(archive.notes[0].files[0].sha256,digest(Buffer.from('synthetic attachment')));
+  await saved.locator('[data-card-menu]').click();
+  await page.locator('[data-card-action="edit"]').click();
+  const edit=saved.locator('[data-inline-writing] [contenteditable=true]:visible').first();
+  await edit.fill('Synthetic local edit #device');
+  await shell.locator('[data-inline-save]').click();
+  const edited=shell.locator('.note-card').filter({hasText:'Synthetic local edit'});
+  await edited.waitFor();
+  await shell.locator('[data-sidebar-item="calendar-page"]').click();
+  await shell.locator('[data-desktop-calendar]').getByText(/Synthetic local edit/).first().waitFor();
+  await shell.locator('[data-sidebar-item="notes"]').click();
+  await shell.locator('[data-capture-rest]').click();
+  await editor.fill('Synthetic unfinished draft');
+  await shell.locator('.local-account [data-action="show-sign-in"]').click();
+  await page.locator('.journal-login').waitFor();
+  await page.locator('[data-action="open-local-archive"]').click();
+  await edited.waitFor();
+  assert.deepEqual(shared,[]);
+  await page.goto('about:blank');
+  await stopHost();mac=await startHost();
+  await launch();
+  await edited.waitFor();
+  if(!await editor.isVisible())await shell.locator('[data-capture-rest]').click();
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll('[data-capture-editor] [contenteditable=true]')).some(el=>el.innerText.includes('Synthetic unfinished draft')));
+  assert.deepEqual(shared,[]);
+  await shell.locator('.local-account [data-action="show-sign-in"]').click();
+  await page.locator('#auth-email').fill(user.email);
+  await page.locator('#auth-password').fill('synthetic-content-password');
+  await page.locator('#auth-password').press('Enter');
+  await page.locator('dialog.local-transfer').getByRole('button',{name:'Keep separate'}).click();
+  await shell.locator('#accountButton').waitFor();
+  assert.equal((await mac.status()).userId,user.id);
+  assert.equal(await edited.count(),0);
+  assert.equal(await shell.getByText('Synthetic unfinished draft').count(),0);
+  assert.deepEqual(errors,[]);
 });

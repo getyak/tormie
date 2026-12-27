@@ -7,10 +7,13 @@ test('Local Notes shares card width, shows Tags and offers a direct sign-in',asy
   const {page,errors,state}=await fixture(t,webkit,{native:true});
   await page.setViewportSize({width:1450,height:920});
   await page.locator('#sidebar-nav-tags').waitFor();
+  assert.equal(await page.locator('#app.common-desktop-root [data-mac-notes]').count(),1);
+  assert.equal(await page.locator('#capture-slot,.mac-notes-heading,[data-note-cache]:visible').count(),0);
+  assert.equal(await page.locator('[data-sidebar-item="calendar-page"]:visible').count(),1);
   const footer=page.locator('.local-account');
   assert.match(await footer.textContent(),/On this Mac/);
   assert.equal(await footer.getByRole('button',{name:'Sign in'}).count(),1);
-  const bounds=await page.evaluate(()=>['.capture','.note-card'].map(selector=>{
+  const bounds=await page.evaluate(()=>['[data-desktop-capture] .capture','.note-card'].map(selector=>{
     const node=document.querySelector(selector).getBoundingClientRect();
     return [node.left,node.right];
   }));

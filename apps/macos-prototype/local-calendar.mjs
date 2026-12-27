@@ -10,7 +10,7 @@ function calendarIndex(store) {
   const rows = [];
   for (const note of store.data.records) {
     if (note.remoteDeleted || note.deleted_at || !recordVisible(store, note.id) ||
-        (note.user_id && note.user_id !== store.data.owner.id)) continue;
+        (note.user_id && note.user_id !== store.data.owner?.id)) continue;
     const stamp = Date.parse(note.captured_at || note.capturedAt || note.createdAt || note.created_at);
     if (Number.isFinite(stamp)) rows.push({ stamp, note });
   }
@@ -39,7 +39,7 @@ function project({ stamp, note }, preview = false) {
 const invalid = () => Object.assign(new Error('Choose a valid calendar range.'), { status: 400 });
 export function localCalendar(store, query, { from, before }, sort) {
   const { rows, lowerBound, revision } = calendarIndex(store);
-  const partial = !store.data.cloudSync?.ready;
+  const partial = !!store.data.owner && !store.data.cloudSync?.ready;
   if (query.has('days')) {
     const raw = query.get('days');
     if (!/^-?\d{1,13}(,-?\d{1,13}){28,31}$/.test(raw)) throw invalid();

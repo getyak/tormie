@@ -519,7 +519,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
    latestSubmission=frozen.body.id;
    announceReply('',{id:latestSubmission});
    await persist();await media.settle();if(!current())return;
-   if(host.captureSubmit&&!frozen.media.length){localReceipt=await host.captureSubmit(frozen);if(!current())return;if(!localReceipt?.record?.id||localReceipt.record.text!==frozen.body.text)throw Error(t('capture.originalSaveUnconfirmed'));}
+   if(host.captureSubmit&&(!frozen.media.length||host.localArchive)){localReceipt=await host.captureSubmit(frozen);if(!current())return;if(!localReceipt?.record?.id||localReceipt.record.text!==frozen.body.text)throw Error(t('capture.originalSaveUnconfirmed'));}
    else {await delivery.enqueueRecord(frozen);queued=true;}
    if(!current())return;
    // Media has its own checkpoint, so its newer intent may survive a stale text revision.

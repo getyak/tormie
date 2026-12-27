@@ -8,6 +8,11 @@ export class DraftError extends Error {
   constructor(code, message) { super(message); this.name = 'DraftError'; this.code = code; }
 }
 export function workspaceIdentity(value) {
+  // The Mac archive owns drafts across changes of the loopback port. It has
+  // no account UUID, service origin or authority to call account endpoints.
+  if (value?.workspaceKey === 'demo' && value.origin === 'tormie-local://mac' && value.userId === 'local') {
+    return {origin:value.origin,userId:value.userId,generation:value.generation,workspaceKey:value.workspaceKey};
+  }
   const userId = value?.userId || value?.accountId || value?.user?.id || value?.id;
   let origin;
   try { const url = new URL(value?.origin); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error(); origin = url.origin; } catch { return null; }

@@ -32,7 +32,7 @@ test('a deletion conflict retains only the readable discussion and original reco
  assert.ok(await page.locator('.inspector .conversation').innerText().then(t=>t.includes('A useful result')));assert.deepEqual(mutations,[]);
 });
 test('native reply conflict keeps words and recipients through review, explicit transfer and relaunch',async t=>{
- const {page,state}=await fixture(t,chromium);
+ const {page,state}=await fixture(t,chromium,{native:true});
  const thread=state.threads.find(t=>t.id==='earlier');
  const envelope={recipient_agent_ids:['one'],mentions:[],dispatch_mode:'single'};
  thread.replyDraft={revision:1,text:'Initial draft',envelope};
@@ -45,7 +45,8 @@ test('native reply conflict keeps words and recipients through review, explicit 
   thread.replyDraft={revision:value.expectedRevision+1,text:value.text,envelope:value.envelope};
   return route.fulfill({json:{revision:thread.replyDraft.revision}});
  });
- await page.goto('http://localhost:57963/?native=1');await page.locator('#record-work-completed').click();
+ await page.evaluate(value=>window.emitSyntheticState(value),state);
+ await page.locator('#record-work-completed').click();
  assert.equal(await page.locator('#reply').inputValue(),'Initial draft');
  await page.locator('#reply').fill('First window unsaved');await page.getByRole('button',{name:'Review draft conflict'}).waitFor();
  await page.locator('#discussion-close').click();await page.locator('#record-work-completed').click();
