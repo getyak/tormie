@@ -4904,6 +4904,11 @@ import XCTest
   }
 
   func test36ComposerPresentationPreservesVoiceAndVisiblePrimaryFinishes() async throws {
+    // A long reply may have its midpoint completely outside the visible list.
+    let sentinel = "SYNTHETIC clipped reply " + UUID().uuidString
+    control("message", ["text": sentinel + String(repeating: " A long reply for the visible menu anchor.", count: 74)])
+    let saved = try await syntheticSavedMessages()
+    let targetID = try XCTUnwrap(saved.first { ($0["text"] as? String)?.contains(sentinel) == true }?["id"] as? String)
     launch(composerVoice: true, requireFirstFixture: false); conversation()
     let input = app.textViews["message-draft"]
     clearComposer(input)
@@ -5010,14 +5015,19 @@ import XCTest
     let module = app.otherElements["capture-voice-module"]
     XCTAssertTrue(module.waitForExistence(timeout: 4))
     let actionVoiceID = try latestSyntheticVoiceID()
-    let messages = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat-message-")).allElementsBoundByIndex
-    let target = try XCTUnwrap(messages.first { element in
-      let top = max(110, element.frame.minY), bottom = min(module.frame.minY - 8, element.frame.maxY)
-      return element.isHittable && bottom - top > 30
-    }, "A message above the recording module must remain inspectable")
-    let y = (max(110, target.frame.minY) + min(module.frame.minY - 8, target.frame.maxY)) / 2
+    let target = app.descendants(matching: .any)["chat-message-" + targetID].firstMatch
+    XCTAssertTrue(target.waitForExistence(timeout: 5))
+    let frame = target.frame
+    let top = max(110, frame.minY), bottom = min(module.frame.minY - 8, frame.maxY)
+    XCTAssertGreaterThan(bottom - top, 30, "The long reply must remain inspectable above the recording module")
+    XCTAssertFalse((top...max(top, bottom)).contains(frame.midY), "Exercise a reply whose midpoint is outside the readable area")
+    let y = (top + bottom) / 2
     app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.frame.midX, dy: y)).press(forDuration: 0.65)
-    if app.buttons["More actions"].exists { app.buttons["More actions"].tap() }
+    let more = app.buttons["More actions"]
+    XCTAssertTrue(more.waitForExistence(timeout: 4))
+    snapshot("clipped-reply-actions")
+    let visibleMore = try XCTUnwrap(visibleMenuAction("More actions"), "The menu must stay on screen even for a clipped reply")
+    visibleMore.tap()
     let timeActionReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       self.visibleMenuAction("Show time") != nil
     }, object: nil)

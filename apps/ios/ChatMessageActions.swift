@@ -20,6 +20,9 @@ struct ChatMessageActions: ViewModifier {
   @State private var sharing: ShareCardDocument?
   @State private var showTime = false
   @State private var showingQuickActions = false
+  private final class PressLocation { var point: CGPoint? }
+  @State private var press = PressLocation()
+  @State private var quickActionsAnchor: PopoverAttachmentAnchor = .point(.center)
   @State private var showingMoreActions = false
   @State private var pendingAction: (() -> Void)?
   @State private var showingSources = false
@@ -75,14 +78,21 @@ struct ChatMessageActions: ViewModifier {
   @ViewBuilder private func actionSurface(_ content: Content) -> some View {
     if let message {
       content
+        // A long reply's midpoint can be several screens above the finger.
+        // Track the local contact without publishing state on every scroll.
+        .simultaneousGesture(SpatialEventGesture().onChanged { events in
+          if let contact = events.first(where: { $0.phase == .active }) { press.point = contact.location }
+        })
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.4, maximumDistance: 12).onEnded { _ in
           guard !showingQuickActions else { return }
+          quickActionsAnchor = press.point.map { .rect(.rect(CGRect(origin: $0, size: CGSize(width: 1, height: 1)))) } ?? .point(.center)
+          press.point = nil
           beforeOriginalPresentation()
           UIImpactFeedbackGenerator(style: .light).impactOccurred()
           showingMoreActions = false
           showingQuickActions = true
         })
-        .popover(isPresented: $showingQuickActions, attachmentAnchor: .point(UnitPoint(x: message.role == "user" ? 0.82 : 0.18, y: 0.5))) {
+        .popover(isPresented: $showingQuickActions, attachmentAnchor: quickActionsAnchor) {
           VStack(spacing: 0) {
             if reactionsAvailable, let quickReaction, let onReact {
               HStack(spacing: 0) {
