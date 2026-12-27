@@ -1407,21 +1407,33 @@ function assembleApplication({
       if(historySession.kind==='session' || url.searchParams.get('include_runs')==='true' && historySession.scopes.includes('agent:run')) {
         const conversation=result.conversation;
         const allKinds=historySession.kind==='session'?1:0;
-        const recent=store.db.prepare(`SELECT id,kind,input,status FROM runs
-          WHERE user_id=? AND conversation_id=? AND (kind='conversation' OR ?)
-          AND (status IN ('pending','running','awaiting_approval','waiting_for_agent') OR id IN (
-            SELECT id FROM runs WHERE user_id=? AND conversation_id=? AND (kind='conversation' OR ?)
-            AND status NOT IN ('pending','running','awaiting_approval','waiting_for_agent') ORDER BY created_at DESC,rowid DESC LIMIT 20
-          )) ORDER BY created_at DESC,rowid DESC`).all(user,conversation.id,allKinds,user,conversation.id,allKinds);
+        // Select narrow row IDs first. A completed run can carry megabytes
+        // of evidence, which must not enter the sort or be decoded repeatedly.
+        const recent=store.db.prepare(`WITH selected AS (
+          SELECT rowid AS rid,created_at FROM runs WHERE user_id=? AND conversation_id=?
+            AND (kind='conversation' OR ?) AND status IN ('pending','running','awaiting_approval','waiting_for_agent')
+          UNION ALL
+          SELECT * FROM (
+            SELECT rowid AS rid,created_at FROM runs WHERE user_id=? AND conversation_id=?
+              AND (kind='conversation' OR ?) AND status NOT IN ('pending','running','awaiting_approval','waiting_for_agent')
+            ORDER BY created_at DESC,rowid DESC LIMIT 20
+          )
+        ) SELECT r.* FROM selected CROSS JOIN runs r ON r.rowid=selected.rid
+          ORDER BY selected.created_at DESC,selected.rid DESC`).all(user,conversation.id,allKinds,user,conversation.id,allKinds);
+        const decoded=new Map();
+        const inputFor=row=>{
+          if(!decoded.has(row.id))decoded.set(row.id,JSON.parse(row.input));
+          return decoded.get(row.id);
+        };
         // A page can contain older unanswered prompts than the recent activity
         // window. Recover their latest interruption only. A retry or a saved
         // answer supersedes it, even if that answer is on a different page.
         if(allKinds && recent.length>=20){
           const pending=new Set(result.messages.filter(message=>message.role==='user').map(message=>message.id));
           for(const message of result.messages)pending.delete(message.trigger_message_id);
-          for(const row of recent)pending.delete(JSON.parse(row.input).message_id);
+          for(const row of recent)pending.delete(inputFor(row).message_id);
           if(pending.size){
-            const missed=store.db.prepare(`SELECT id,kind,input,status FROM runs
+            const missed=store.db.prepare(`SELECT * FROM runs
               WHERE rowid IN (SELECT MAX(rowid) FROM runs WHERE user_id=? AND conversation_id=? AND kind='conversation'
                 AND created_at>=? AND json_extract(input,'$.message_id') IN (SELECT value FROM json_each(?))
                 GROUP BY json_extract(input,'$.message_id'))
@@ -1431,9 +1443,9 @@ function assembleApplication({
           }
         }
         result.runs=recent.flatMap(row=>{
-          try{requireRunRead(historySession,row,JSON.parse(row.input));}
+          try{requireRunRead(historySession,row,inputFor(row));}
           catch(error){if(error instanceof Fault&&error.status===403)return [];throw error;}
-          return [provenanceView(historySession,runs.get(user,row.id))];
+          return [provenanceView(historySession,runs.historyRun(user,row,inputFor(row)))];
         });
       }
       if(historySession.kind==='session')result.server_time=date();

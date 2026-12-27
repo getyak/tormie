@@ -41,6 +41,10 @@ export class ConversationContexts {
    this.db.exec('ALTER TABLE conversation_contexts ADD COLUMN workspace_instruction_revision INTEGER');
   this.installCardIdentity();
   this.db.exec(`CREATE INDEX IF NOT EXISTS context_runs_by_owner ON runs(user_id,conversation_id,status);
+   CREATE INDEX IF NOT EXISTS context_research ON runs(user_id,conversation_id)
+     WHERE kind='conversation' AND json_extract(input,'$.note_research_session')=1;
+   CREATE INDEX IF NOT EXISTS recent_settled_runs ON runs(user_id,conversation_id,created_at)
+     WHERE status NOT IN ${active};
    CREATE INDEX IF NOT EXISTS feedback_by_record ON runs(user_id,json_extract(input,'$.record_id')) WHERE kind='feedback';
    CREATE INDEX IF NOT EXISTS completed_run_message ON runs(user_id,message_id) WHERE status='complete';
    CREATE VIEW IF NOT EXISTS attributed_feedback AS
@@ -452,7 +456,19 @@ export class ConversationContexts {
   if(recordIDs) {
    if(!Array.isArray(recordIDs)||!recordIDs.length||recordIDs.length>50) fail(400,'invalid_record_ids','Choose one to fifty record IDs.');
    recordIDs.forEach(id=>validateID(id));
-   where.push('rec.id IN ('+recordIDs.map(()=>'?').join(',')+')');args.push(...recordIDs);
+   // Only these two relationships can supply a work item's record. Narrow
+   // by rowid before reading large JSON bodies. Keep the exact attribution,
+   // owner, visibility and archive checks below for every candidate.
+   const ids=recordIDs.map(()=>'?').join(',');
+   where.push(`r.rowid IN (
+     SELECT cr.rowid FROM conversation_contexts cx JOIN runs cr
+       ON cr.user_id=cx.user_id AND cr.conversation_id=cx.conversation_id
+       WHERE cx.user_id=? AND cx.kind='card' AND cx.record_id IN (${ids})
+     UNION ALL
+     SELECT fr.rowid FROM runs fr WHERE fr.user_id=? AND fr.kind='feedback'
+       AND json_extract(fr.input,'$.record_id') IN (${ids})
+   ) AND rec.id IN (${ids})`);
+   args.push(user,...recordIDs,user,...recordIDs,...recordIDs);
   }
   if(conversationID){
    const conversation=this.get(user,conversationID);
@@ -481,9 +497,9 @@ export class ConversationContexts {
       length(COALESCE(m.text,NULLIF(r.partial_text,''),json_extract(r.error,'$.message'),''))>240 truncated,
       ROW_NUMBER() OVER(PARTITION BY rec.id,COALESCE(f.version,x.version),COALESCE(json_extract(r.input,'$.agent_id'),'tormie'),COALESCE(x.conversation_id,json_extract(r.input,'$.sources[0].coordinate')),(r.status IN ${active}) ORDER BY r.created_at DESC,r.rowid DESC) ranking
     FROM runs r LEFT JOIN attributed_feedback f ON f.id=r.id
-    LEFT JOIN agent_module_spaces agent_space ON agent_space.user_id=r.user_id AND agent_space.agent_id=COALESCE(json_extract(r.input,'$.agent_id'),'tormie')
     LEFT JOIN conversation_contexts x ON x.user_id=r.user_id AND x.conversation_id=r.conversation_id AND x.kind='card'
     JOIN records rec ON rec.user_id=r.user_id AND rec.id=COALESCE(f.record_id,x.record_id) AND rec.deleted_at IS NULL
+    LEFT JOIN agent_module_spaces agent_space ON agent_space.user_id=r.user_id AND agent_space.agent_id=COALESCE(json_extract(r.input,'$.agent_id'),'tormie')
     LEFT JOIN messages m ON m.id=r.message_id AND m.user_id=r.user_id AND m.conversation_id=r.conversation_id
     WHERE ${where.join(' AND ')} AND (f.id IS NOT NULL OR (x.record_id IS NOT NULL AND (r.kind='conversation' OR (r.kind='scheduled' AND json_extract(r.input,'$.proactive') IS NOT NULL AND json_extract(r.input,'$.delivery')='sent'))))
    ) SELECT * FROM projected WHERE (ranking=1 OR status IN ${active})
