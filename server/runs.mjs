@@ -69,8 +69,7 @@ const canRetryConversation = (row,input) => row.kind==='conversation' && (input.
   !(input.tool_state?.requests||[]).some(request=>request.delegation_id || request.confirmed_result || request.evidence_withheld ||
     (['complete','dispatching','uncertain','failed','waiting_for_agent'].includes(request.status) &&
       !(row.status==='failed' && request.status==='complete' && recoverableNoteRead(request))));
-function publicRun(row) {
-  const input=JSON.parse(row.input);
+function publicRun(row,input=JSON.parse(row.input)) {
   const workspace = input.workspace_manifest;
   const workspace_manifest = workspace && { agent_id: workspace.agent_id, revision: workspace.revision,
     instruction_revision: workspace.instruction_revision, purpose: workspace.purpose, files: workspace.files };
@@ -121,10 +120,13 @@ export class RunService {
     return row;
   }
   get(user,id){
-    const row=this.owned(user,id);
-    const run=publicRun(row);
+    return this.historyRun(user,this.owned(user,id));
+  }
+  historyRun(user,row,input=JSON.parse(row.input)){
+    if(row.user_id!==user)fail(404,'not_found','Run not found.');
+    const id=row.id;
+    const run=publicRun(row,input);
     if(run.commentary || (row.status!=='complete' && row.partial_text)){
-      const input=JSON.parse(row.input);
       try{
         this.store.privacy?.requireRun(user,input);
         const timing=this.timings.get(id);

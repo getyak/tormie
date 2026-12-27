@@ -1407,34 +1407,40 @@ function assembleApplication({
       if(historySession.kind==='session' || url.searchParams.get('include_runs')==='true' && historySession.scopes.includes('agent:run')) {
         const conversation=result.conversation;
         const allKinds=historySession.kind==='session'?1:0;
-        const recent=store.db.prepare(`SELECT id,kind,input,status FROM runs
-          WHERE user_id=? AND conversation_id=? AND (kind='conversation' OR ?)
-          AND (status IN ('pending','running','awaiting_approval','waiting_for_agent') OR id IN (
-            SELECT id FROM runs WHERE user_id=? AND conversation_id=? AND (kind='conversation' OR ?)
-            AND status NOT IN ('pending','running','awaiting_approval','waiting_for_agent') ORDER BY created_at DESC,rowid DESC LIMIT 20
-          )) ORDER BY created_at DESC,rowid DESC`).all(user,conversation.id,allKinds,user,conversation.id,allKinds);
+        // Select narrow row IDs first. A completed run can carry megabytes
+        // of evidence, which must not enter the sort or be decoded repeatedly.
+        const recent=store.db.prepare(`WITH selected AS (
+          SELECT id,rowid AS rid,created_at FROM runs WHERE user_id=? AND conversation_id=?
+            AND (kind='conversation' OR ?) AND status IN ('pending','running','awaiting_approval','waiting_for_agent')
+          UNION ALL
+          SELECT * FROM (
+            SELECT id,rowid AS rid,created_at FROM runs WHERE user_id=? AND conversation_id=?
+              AND (kind='conversation' OR ?) AND status NOT IN ('pending','running','awaiting_approval','waiting_for_agent')
+            ORDER BY created_at DESC,rowid DESC LIMIT 20
+          )
+        ) SELECT id FROM selected ORDER BY created_at DESC,rid DESC`).all(user,conversation.id,allKinds,user,conversation.id,allKinds);
+        const pending=new Set(result.messages.filter(message=>message.role==='user').map(message=>message.id));
+        for(const message of result.messages)pending.delete(message.trigger_message_id);
+        const project=({id})=>{
+          const row=runs.owned(user,id),input=JSON.parse(row.input);
+          pending.delete(input.message_id);
+          try{requireRunRead(historySession,row,input);}
+          catch(error){if(error instanceof Fault&&error.status===403)return [];throw error;}
+          return [provenanceView(historySession,runs.historyRun(user,row,input))];
+        };
+        result.runs=recent.flatMap(project);
         // A page can contain older unanswered prompts than the recent activity
         // window. Recover their latest interruption only. A retry or a saved
         // answer supersedes it, even if that answer is on a different page.
-        if(allKinds && recent.length>=20){
-          const pending=new Set(result.messages.filter(message=>message.role==='user').map(message=>message.id));
-          for(const message of result.messages)pending.delete(message.trigger_message_id);
-          for(const row of recent)pending.delete(JSON.parse(row.input).message_id);
-          if(pending.size){
-            const missed=store.db.prepare(`SELECT id,kind,input,status FROM runs
-              WHERE rowid IN (SELECT MAX(rowid) FROM runs WHERE user_id=? AND conversation_id=? AND kind='conversation'
-                AND created_at>=? AND json_extract(input,'$.message_id') IN (SELECT value FROM json_each(?))
-                GROUP BY json_extract(input,'$.message_id'))
-              AND status IN ('failed','cancelled') ORDER BY rowid DESC`)
-              .all(user,conversation.id,result.messages[0].created_at,JSON.stringify([...pending]));
-            recent.push(...missed);
-          }
+        if(allKinds && recent.length>=20 && pending.size){
+          const missed=store.db.prepare(`SELECT id FROM runs
+            WHERE rowid IN (SELECT MAX(rowid) FROM runs WHERE user_id=? AND conversation_id=? AND kind='conversation'
+              AND created_at>=? AND json_extract(input,'$.message_id') IN (SELECT value FROM json_each(?))
+              GROUP BY json_extract(input,'$.message_id'))
+            AND status IN ('failed','cancelled') ORDER BY rowid DESC`)
+            .all(user,conversation.id,result.messages[0].created_at,JSON.stringify([...pending]));
+          result.runs.push(...missed.flatMap(project));
         }
-        result.runs=recent.flatMap(row=>{
-          try{requireRunRead(historySession,row,JSON.parse(row.input));}
-          catch(error){if(error instanceof Fault&&error.status===403)return [];throw error;}
-          return [provenanceView(historySession,runs.get(user,row.id))];
-        });
       }
       if(historySession.kind==='session')result.server_time=date();
       if(inventory!==null)return json(response,200,timelineDelta(result,inventory));

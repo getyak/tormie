@@ -936,3 +936,25 @@ test('chat steering joins queued words only within one signed-in composer and ne
  assert.notEqual(separate.id,later.id);
  assert.notEqual((await send('Quoted',{reply_to_message_id:first.trigger_message_id})).id,separate.id);
 });
+
+test('message activity interleaves active and newest settled runs on tied clocks without rereading inputs',async t=>{
+ const {app,owner,peer,request}=await fixture(t);
+ const conversation=app.agents.sharedConversation(owner).id;
+ const insert=app.store.db.prepare("INSERT INTO runs (id,user_id,conversation_id,kind,input,status,created_at,updated_at) VALUES(?,?,?,'conversation',?,?,?,?)");
+ const at=new Date().toISOString(),ids=[];
+ for(let i=0;i<26;i++){
+  const id=randomUUID();
+  insert.run(id,owner,conversation,JSON.stringify({sources:[],large:'x'.repeat(4096)}),
+    [0,12].includes(i)?'awaiting_approval':'complete',at,at);
+  ids.push(id);
+ }
+ insert.run(randomUUID(),peer,app.agents.sharedConversation(peer).id,'{}','complete',at,at);
+ const read=t.mock.method(app.runs,'owned');
+ const page=await request('/messages?conversation_id='+conversation+'&timeline=0');
+ assert.equal(page.status,200);
+ assert.deepEqual(page.runs.map(r=>r.id),ids.filter((_,i)=>i===0||i>=5).reverse());
+ assert.equal(read.mock.callCount(),22);
+ assert.ok(page.runs.every(row=>!('input' in row)));
+ const row=app.runs.owned(owner,ids[0]);
+ assert.throws(()=>app.runs.historyRun(peer,row),{code:'not_found'});
+});
