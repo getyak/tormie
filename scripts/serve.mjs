@@ -101,6 +101,12 @@ export function createPreviewServer({ application = null, serverFactory = create
       }
     }
   });
+  // The public tunnel can reuse an idle connection for 90s. If another
+  // request stalls the event loop, a shorter origin timer can fire before
+  // Node reads the proxy's already-queued next request, resetting the socket.
+  if (application?.config?.public_url && !application.config.personal_server) {
+    server.keepAliveTimeout = 120_000;
+  }
   if (application?.upgrade) server.on('upgrade', application.upgrade);
   return server;
 }
