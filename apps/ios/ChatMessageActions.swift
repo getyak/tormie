@@ -1,6 +1,24 @@
 import SwiftUI
 import UIKit
 
+// Let the list and workspace pager take drags. Only a recognized hold
+// needs a local anchor, especially when a long reply extends offscreen.
+private struct MessageActionHold: UIGestureRecognizerRepresentable {
+  let present: (CGPoint) -> Void
+
+  func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+    let hold = UILongPressGestureRecognizer()
+    hold.minimumPressDuration = 0.4
+    hold.allowableMovement = 12
+    return hold
+  }
+
+  func handleUIGestureRecognizerAction(_ hold: UILongPressGestureRecognizer, context: Context) {
+    guard hold.state == .began else { return }
+    present(context.converter.location(in: .local))
+  }
+}
+
 struct ChatMessageActions: ViewModifier {
   let message: ServiceMessage?
   var reactionsAvailable: Bool
@@ -20,8 +38,6 @@ struct ChatMessageActions: ViewModifier {
   @State private var sharing: ShareCardDocument?
   @State private var showTime = false
   @State private var showingQuickActions = false
-  private final class PressLocation { var point: CGPoint? }
-  @State private var press = PressLocation()
   @State private var quickActionsAnchor: PopoverAttachmentAnchor = .point(.center)
   @State private var showingMoreActions = false
   @State private var pendingAction: (() -> Void)?
@@ -78,15 +94,9 @@ struct ChatMessageActions: ViewModifier {
   @ViewBuilder private func actionSurface(_ content: Content) -> some View {
     if let message {
       content
-        // A long reply's midpoint can be several screens above the finger.
-        // Track the local contact without publishing state on every scroll.
-        .simultaneousGesture(SpatialEventGesture().onChanged { events in
-          if let contact = events.first(where: { $0.phase == .active }) { press.point = contact.location }
-        })
-        .simultaneousGesture(LongPressGesture(minimumDuration: 0.4, maximumDistance: 12).onEnded { _ in
+        .gesture(MessageActionHold { point in
           guard !showingQuickActions else { return }
-          quickActionsAnchor = press.point.map { .rect(.rect(CGRect(origin: $0, size: CGSize(width: 1, height: 1)))) } ?? .point(.center)
-          press.point = nil
+          quickActionsAnchor = .rect(.rect(CGRect(origin: point, size: CGSize(width: 1, height: 1))))
           beforeOriginalPresentation()
           UIImpactFeedbackGenerator(style: .light).impactOccurred()
           showingMoreActions = false
