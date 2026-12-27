@@ -177,6 +177,27 @@ struct WorkspaceStore {
             settings = launch.call_args.kwargs.get('env', {})
             self.assertEqual(settings.get('TORMIE_FFMPEG_PATH'), str(ffmpeg))
 
+    def test_hosted_suites_partition_every_ui_case_once(self):
+        acceptance = set(audit.suite_methods('acceptance'))
+        workspace = set(audit.suite_methods('workspace'))
+        self.assertTrue(acceptance and workspace)
+        self.assertTrue(acceptance.isdisjoint(workspace))
+        self.assertEqual(acceptance | workspace, audit.test_methods() - {audit.PRODUCT04_TEST})
+        self.assertIn('test32ComposerPrimaryNewlinesAndVoiceFallback', acceptance)
+        self.assertIn('testSyncStatusFollowsAnOfflineRecordingToItsTranscript', workspace)
+        for suite, tests in [('acceptance', acceptance), ('workspace', workspace)]:
+            summary = {'result': 'Passed', 'totalTestCount': len(tests), 'passedTests': len(tests),
+                       'failedTests': 0, 'expectedFailures': 0, 'skippedTests': 0}
+            audit.validate_test_summary(summary, tests, suite)
+            with self.assertRaisesRegex(ValueError, 'Incomplete'):
+                audit.validate_test_summary(summary, sorted(tests)[1:], suite)
+            skipped = dict(summary, passedTests=len(tests) - 1, skippedTests=1)
+            if suite == 'acceptance':
+                audit.validate_test_summary(skipped, tests, suite)
+            else:
+                with self.assertRaisesRegex(ValueError, 'did not execute'):
+                    audit.validate_test_summary(skipped, tests, suite)
+
     def test_local_result_must_execute_every_selected_case_without_skips(self):
         selected = ['test01TapAndDoubleTap']
         passed = {'result': 'Passed', 'totalTestCount': 1, 'passedTests': 1,

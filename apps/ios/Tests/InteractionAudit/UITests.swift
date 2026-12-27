@@ -144,16 +144,30 @@ import XCTest
       XCTAssertTrue(app.staticTexts["calendar-summary"].waitForExistence(timeout: 8))
     }
     openCalendar(drag: true)
+    // Verify the actual touch and resulting date filter. A positioned
+    // SwiftUI week can report a stale AX hit point after the sheet expands.
+    let clear = app.buttons["record-day-clear"]
     for day in [1, 28] {
-      let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
-        object: app.buttons["calendar-day-\(day)"])
-      let reached = XCTWaiter.wait(for: [visible], timeout: 8)
-      if reached != .completed {
+      let button = app.buttons["calendar-day-\(day)"]
+      XCTAssertTrue(button.waitForExistence(timeout: 8))
+      XCTAssertTrue(button.isEnabled)
+      let frame = button.frame
+      XCTAssertTrue(app.frame.contains(frame))
+      XCTAssertGreaterThanOrEqual(frame.height, 43)
+      let point = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+        dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY))
+      point.tap()
+      guard clear.waitForExistence(timeout: 8) else {
         snapshot("calendar-day-\(day)-unreachable")
         try? app.debugDescription.write(toFile: root + "/" + phase + "-calendar-unreachable.txt",
           atomically: true, encoding: .utf8)
+        return XCTFail("Day \(day) must be reachable after the sheet expands")
       }
-      XCTAssertEqual(reached, .completed, "Day \(day) must be reachable after the sheet expands")
+      let date = Calendar.current.date(bySetting: .day, value: day, of: .now)!
+      XCTAssertEqual(clear.label, date.formatted(.dateTime.month().day().locale(Locale(identifier: "en"))))
+      clear.tap()
+      XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+      openCalendar()
     }
     snapshot("note-calendar")
     let title = app.buttons["workspace-calendar"]
@@ -166,7 +180,6 @@ import XCTest
     app.buttons["calendar-previous"].tap()
     XCTAssertTrue(app.staticTexts["calendar-summary"].waitForExistence(timeout: 8))
     app.buttons["calendar-today"].tap()
-    let clear = app.buttons["record-day-clear"]
     XCTAssertTrue(clear.waitForExistence(timeout: 8))
     XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
     XCTAssertGreaterThanOrEqual(clear.frame.minY, app.buttons["workspace-menu"].frame.maxY - 1)
@@ -516,10 +529,10 @@ import XCTest
     }
     XCTAssertEqual(result, .completed, "Expected accessibility label \(label)")
   }
-  func waitPage(_ page: String, target: XCUIElement) {
+  func waitPage(_ page: String, target: XCUIElement, controlTimeout: TimeInterval = 8) {
     XCTAssertEqual(XCTWaiter.wait(for: [pageExpectation(page)], timeout: 8), .completed, "Expected settled \(page) page")
     let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: target)
-    XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 8), .completed, "\(page) controls must be reachable")
+    XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: controlTimeout), .completed, "\(page) controls must be reachable")
   }
   private func assertChatKeyboardAction(file: StaticString = #filePath, line: UInt = #line) {
     // The native composer now requests UIReturnKeyType.send. Inspect the
@@ -3610,7 +3623,9 @@ import XCTest
 
   func revealExactReferenceCard(_ prefix: String) throws {
     let recordList = app.descendants(matching: .any)["workspace-records"].firstMatch
-    waitPage("Records", target: recordList)
+    // A single AX traversal of the 5,000-note fixture can take most of
+    // eight seconds on a hosted Simulator. Allow the second hit test to run.
+    waitPage("Records", target: recordList, controlTimeout: 20)
     func safeReferenceViewport() -> CGRect? {
       guard recordList.exists else { return nil }
       let viewport = recordList.frame.intersection(app.frame)
@@ -4280,7 +4295,13 @@ import XCTest
     for (index, line) in text.components(separatedBy: "\n").enumerated() {
       // iOS Simulator dispatches Shift + LF as the hardware Return press.
       // XCUIKeyboardKey.return and CR can silently drop it between typeText calls.
-      if index > 0 { input.typeKey(XCUIKeyboardKey(rawValue: "\n"), modifierFlags: .shift) }
+      if index > 0 {
+        // Hold Shift across the press as well as flagging the key. Otherwise
+        // the first event after typeText can arrive as an unmodified Return.
+        XCUIElement.perform(withKeyModifiers: .shift) {
+          input.typeKey(XCUIKeyboardKey(rawValue: "\n"), modifierFlags: .shift)
+        }
+      }
       if !line.isEmpty { input.typeText(line) }
     }
   }
@@ -4581,9 +4602,29 @@ import XCTest
     try await assertNoReferenceDispatch(since: before)
     clearComposer(input)
     let prompt = "SYNTHETIC Return " + UUID().uuidString
+    let existing = Set(try await syntheticSavedMessages().compactMap { $0["id"] as? String })
     input.typeText(prompt + "\n")
-    XCTAssertTrue(app.staticTexts[prompt].waitForExistence(timeout: 8))
+    // ChatSentText includes the speaker in the accessible label. A long
+    // streaming reply can move that row above the visible transcript.
+    let row = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: " + prompt)).firstMatch
+    if !row.waitForExistence(timeout: 5) {
+      for _ in 0..<8 where !row.exists {
+        drag(from: CGVector(dx: 0.5, dy: 0.30), to: CGVector(dx: 0.5, dy: 0.72), duration: 0.1)
+      }
+    }
+    XCTAssertTrue(row.exists, "The complete sent message must be readable in Chat")
     XCTAssertEqual(composerDraftValue(input), "")
+    // Settle the explicit turn before another test measures no dispatch.
+    var delivered = [[String: Any]]()
+    for _ in 0..<100 {
+      delivered = try await syntheticSavedMessages().filter { !existing.contains($0["id"] as? String ?? "") }
+      if delivered.contains(where: { $0["role"] as? String == "assistant" }) { break }
+      try await Task.sleep(for: .milliseconds(200))
+    }
+    let sent = delivered.filter { $0["role"] as? String == "user" }
+    XCTAssertEqual(sent.count, 1, "One Return must produce one original message")
+    XCTAssertEqual(sent.first?["text"] as? String, prompt)
+    XCTAssertEqual(delivered.filter { $0["role"] as? String == "assistant" }.count, 1)
   }
 
   func assertComposerPlaceholderHoldAndTapToType() async throws {
@@ -4869,7 +4910,10 @@ import XCTest
     XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
     let editorVoiceID = try latestSyntheticVoiceID()
     let draft = "SYNTHETIC GET-412 retained editor text\nSecond native line"
-    input.tap(); typeDraft(draft, into: input)
+    input.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
+    typeDraft(draft, into: input)
+    XCTAssertEqual(input.value as? String, draft, "Shift-Return must also insert a newline while recording")
     app.buttons["chat-expand-draft"].tap()
     XCTAssertTrue(app.navigationBars["Message draft"].waitForExistence(timeout: 5))
     try assertSyntheticVoicePreserved(editorVoiceID)

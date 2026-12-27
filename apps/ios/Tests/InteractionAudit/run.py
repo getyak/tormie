@@ -36,19 +36,34 @@ def build_jobs(environment):
     return int(value)
 
 
+def test_methods():
+    return set(re.findall(r'^\s*func\s+(test\w+)\s*\(', (HERE / 'UITests.swift').read_text(), re.MULTILINE))
+
+
+def suite_methods(suite):
+    # Keep the numbered interaction scenarios together. Every other UI case,
+    # including newly added cases, runs in the independent workspace job.
+    methods = test_methods() - {PRODUCT04_TEST}
+    numbered = {name for name in methods if re.match(r'^test[0-9]', name)}
+    return sorted({'acceptance': numbered, 'workspace': methods - numbered}[suite])
+
+
 def validate_selected_tests(selected):
     if not selected:
         return
-    methods = set(re.findall(r'^\s*func\s+(test\w+)\s*\(', (HERE / 'UITests.swift').read_text(), re.MULTILINE))
+    methods = test_methods()
     for name in selected:
         if name not in methods:
             raise SystemExit(f'Use --only with an existing plain test method name, without a class prefix or parentheses: {name!r}')
 
 
-def validate_test_summary(data, selected):
-    methods = set(re.findall(r'^\s*func\s+(test\w+)\s*\(', (HERE / 'UITests.swift').read_text(), re.MULTILINE))
+def validate_test_summary(data, selected, suite=None):
+    methods = test_methods()
     expected = len(set(selected)) if selected else len(methods - {PRODUCT04_TEST})
-    allowed_skips = 0 if selected else 4  # Existing optional real-provider checks only.
+    if suite and sorted(selected) != suite_methods(suite):
+        raise ValueError('Incomplete native UI suite selection.')
+    # Only the numbered suite contains the four optional real-provider cases.
+    allowed_skips = 4 if not selected or suite == 'acceptance' else 0
     passed = data.get('passedTests', 0)
     skipped = data.get('skippedTests', 0)
     if (expected <= 0 or data.get('result') != 'Passed' or data.get('totalTestCount') != expected
@@ -744,7 +759,7 @@ exec "$@"
         summary = json.loads(subprocess.check_output(['xcrun', 'xcresulttool', 'get', 'test-results', 'summary',
             '--path', str(root / f'{args.phase}.xcresult'), '--format', 'json']))
         (root / f'{args.phase}-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-        validate_test_summary(summary, args.only)
+        validate_test_summary(summary, args.only, getattr(args, 'suite', None))
         validate_test_phase(root, args.phase)
         print(json.dumps({'phase': args.phase, 'ui_tests': 'passed', 'executed': summary['totalTestCount'],
                          'passed': summary['passedTests'], 'skipped': summary['skippedTests'], 'artifact': str(root)}))
@@ -756,7 +771,9 @@ if __name__ == '__main__':
     parser.add_argument('--device')
     parser.add_argument('--phase', default='final')
     parser.add_argument('--source-ref')
-    parser.add_argument('--only', action='append', default=[])
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--only', action='append', default=[])
+    selection.add_argument('--suite', choices=['acceptance', 'workspace'])
     parser.add_argument('--trace', action='store_true')
     parser.add_argument('--trace-template', default='SwiftUI', choices=['SwiftUI', 'Time Profiler'])
     parser.add_argument('--record-video', action='store_true', help='Record this isolated QA session; stop only its owned recorder at closeout.')
@@ -765,6 +782,9 @@ if __name__ == '__main__':
     parser.add_argument('--inside-session', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--pause-exception-reason', help='Only after explicit owner approval: record the one-run exception without changing the global pause marker.')
     options = parser.parse_args()
+    if options.suite:
+        options.only = suite_methods(options.suite)
+        if not options.only: parser.error('Empty native UI suite')
     validate_selected_tests(options.only)
     if not options.phase.replace('-', '').isalnum(): parser.error('phase must contain only letters, numbers and hyphens')
     if not options.device: options.device = subprocess.check_output([str(GUARD), 'select', '--profile', 'primary']).decode().strip()
