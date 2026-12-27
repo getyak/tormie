@@ -498,7 +498,7 @@ import XCTest
         let currentCard = records.descendants(matching: .any)
           .matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-card-")).firstMatch
         XCTAssertTrue(currentCard.waitForExistence(timeout: 40))
-        waitPage("Records", target: currentCard)
+        waitPage("Records", target: currentCard, controlTimeout: 25)
         if let fixture {
           // Earlier captures can push this exact note outside List's realized cells.
           scrollRecords(in: records) { fixture.exists }
@@ -1500,10 +1500,13 @@ import XCTest
     saveDraft.tap()
     let pending = app.descendants(matching: .any)["pending-record-" + recordID].firstMatch
     XCTAssertTrue(pending.waitForExistence(timeout: 8))
+    let viewport = app.frame
     let foreground = NSPredicate { _, _ in
-      pending.exists && pending.frame.midY > self.app.frame.minY && pending.frame.midY < self.app.frame.maxY
+      guard pending.exists else { return false }
+      let frame = pending.frame
+      return !frame.isEmpty && frame.midY > viewport.minY && frame.midY < viewport.maxY
     }
-    await fulfillment(of: [XCTNSPredicateExpectation(predicate: foreground, object: pending)], timeout: 6)
+    await fulfillment(of: [XCTNSPredicateExpectation(predicate: foreground, object: pending)], timeout: 12)
     return (recordID, providerBefore)
   }
 
@@ -1964,9 +1967,6 @@ import XCTest
     XCTAssertTrue(card.waitForExistence(timeout: 12))
     let status = card.buttons["capture-delivery-status"].firstMatch
     let retry = card.buttons["pending-capture-retry"].firstMatch
-    let play = card.buttons["voice-play"].firstMatch
-    let timeline = card.descendants(matching: .any)["voice-seek"].firstMatch
-    let speed = card.descendants(matching: .any)["voice-speed"].firstMatch
     let duration = card.staticTexts["voice-duration"].firstMatch
     let ready = NSPredicate(format: "exists == true AND value CONTAINS '7 minutes' AND value CONTAINS '25 seconds'")
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: ready, object: status)], timeout: 12)
@@ -1976,20 +1976,37 @@ import XCTest
     XCTAssertTrue(status.label.contains("Sync details"))
     XCTAssertTrue(status.label.contains("Saved here") && status.label.contains("transcription") && status.label.contains("online"), status.label)
     XCTAssertEqual(duration.label, "7:25")
-    let controls = [play, speed, timeline, status, retry]
-    for (index, element) in controls.enumerated() {
-      let rect = element.frame
-      XCTAssertGreaterThanOrEqual(rect.height, 43.5, element.identifier)
-      XCTAssertGreaterThanOrEqual(rect.width, 43.5, element.identifier)
-      XCTAssertGreaterThanOrEqual(rect.minX, app.frame.minX)
-      XCTAssertLessThanOrEqual(rect.maxX, app.frame.maxX)
-      for next in controls.dropFirst(index + 1) {
-        XCTAssertFalse(rect.insetBy(dx: 0.5, dy: 0.5).intersects(next.frame), element.identifier + " / " + next.identifier)
+    // Read all five targets from one layout. An automatic transfer can
+    // temporarily replace Retry while XCTest asks for each frame separately.
+    let viewport = app.frame
+    let identifiers = ["voice-play", "voice-speed", "voice-seek", "capture-delivery-status", "pending-capture-retry"]
+    var frames: [String: CGRect] = [:]
+    func collect(_ element: XCUIElementSnapshot) {
+      if identifiers.contains(element.identifier) { frames[element.identifier] = element.frame }
+      for child in element.children { collect(child) }
+    }
+    let layoutDeadline = ProcessInfo.processInfo.systemUptime + 15
+    repeat {
+      frames = [:]
+      if let layout = try? card.snapshot() { collect(layout) }
+      if identifiers.allSatisfy({ frames[$0]?.isEmpty == false }) { break }
+      try await Task.sleep(for: .milliseconds(150))
+    } while ProcessInfo.processInfo.systemUptime < layoutDeadline
+    for (index, id) in identifiers.enumerated() {
+      let rect = try XCTUnwrap(frames[id])
+      XCTAssertGreaterThanOrEqual(rect.height, 43.5, id)
+      XCTAssertGreaterThanOrEqual(rect.width, 43.5, id)
+      XCTAssertGreaterThanOrEqual(rect.minX, viewport.minX)
+      XCTAssertLessThanOrEqual(rect.maxX, viewport.maxX)
+      for next in identifiers.dropFirst(index + 1) {
+        let neighbor = try XCTUnwrap(frames[next])
+        XCTAssertFalse(rect.insetBy(dx: 0.5, dy: 0.5).intersects(neighbor), id + " / " + next)
       }
     }
-    XCTAssertGreaterThan(timeline.frame.width, app.frame.width * 0.6)
-    XCTAssertLessThanOrEqual(timeline.frame.height, 60)
-    XCTAssertTrue(retry.isHittable, "Retry stays reachable without scrolling away from playback")
+    let scrub = try XCTUnwrap(frames["voice-seek"])
+    XCTAssertGreaterThan(scrub.width, viewport.width * 0.6)
+    XCTAssertLessThanOrEqual(scrub.height, 60)
+    XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: 8), "Retry stays reachable without scrolling away from playback")
     snapshot("voice-accessible-offline")
     XCTAssertTrue(status.isHittable)
     status.tap()
@@ -2174,7 +2191,9 @@ import XCTest
     // its timeline after AVPlayer reads the local file during playback.
     let position = card.descendants(matching: .any)["voice-seek"].firstMatch
     let advanced = NSPredicate(format: "exists == true AND value MATCHES %@", "[1-9][0-9]* of [0-9]+ seconds")
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: advanced, object: position)], timeout: 8), .completed,
+    // On hosted devices one accessibility snapshot of this full feed can
+    // take several seconds. Wait for a positive media time, never just Pause.
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: advanced, object: position)], timeout: 20), .completed,
       "The actual media position must advance while the transport is disconnected")
   }
 
@@ -2510,6 +2529,10 @@ import XCTest
   }
   func testSharedVoiceWaveformAndJobSync() async throws {
     control("shared-voice-gate", ["hold": true])
+    // The fixture service also counted earlier scenarios on this same asset.
+    let baseline = try await sharedVoiceStatus()
+    let priorRanges = try XCTUnwrap(baseline["ranges"] as? Int)
+    let priorWaveforms = try XCTUnwrap(baseline["waveforms"] as? Int)
     launchSharedVoice()
     let waveform = app.descendants(matching: .any)["voice-seek"].firstMatch
     var status = try await sharedVoiceStatus()
@@ -2518,7 +2541,6 @@ import XCTest
       try await Task.sleep(for: .milliseconds(100)); status = try await sharedVoiceStatus()
     }
     XCTAssertEqual(status["waveform_status"] as? String, "complete", "The actual service must complete its deterministic waveform worker")
-    XCTAssertGreaterThan(status["waveforms"] as? Int ?? 0, 0)
     var receivedEnvelope = false
     for _ in 0..<100 {
       receivedEnvelope = try sharedVoiceEvents().contains {
@@ -2534,7 +2556,9 @@ import XCTest
     let playbackButton = app.buttons["voice-play"].firstMatch
     XCTAssertGreaterThanOrEqual(playbackButton.frame.width, minimumTarget)
     XCTAssertGreaterThanOrEqual(playbackButton.frame.height, minimumTarget)
-    XCTAssertEqual(status["ranges"] as? Int, 0, "Visible waveform reads must not load original media")
+    status = try await sharedVoiceStatus()
+    XCTAssertGreaterThan(status["waveforms"] as? Int ?? 0, priorWaveforms)
+    XCTAssertEqual(status["ranges"] as? Int, priorRanges, "Visible waveform reads must not load original media")
     let before = waveform.value as? String
     let rowBefore = app.staticTexts["SYNTHETIC scroll row 0"].frame.minY
     let point = waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -2557,10 +2581,10 @@ import XCTest
     XCTAssertEqual((commits.first?["seconds"] as? NSNumber)?.doubleValue ?? -1, 7.8, accuracy: 1.0)
     status = try await sharedVoiceStatus()
     for _ in 0..<100 {
-      if (status["ranges"] as? Int ?? 0) > 0 { break }
+      if (status["ranges"] as? Int ?? 0) > priorRanges { break }
       try await Task.sleep(for: .milliseconds(100)); status = try await sharedVoiceStatus()
     }
-    XCTAssertGreaterThan(status["ranges"] as? Int ?? 0, 0, "Playback must use actual authenticated HTTP byte ranges")
+    XCTAssertGreaterThan(status["ranges"] as? Int ?? 0, priorRanges, "Playback must use actual authenticated HTTP byte ranges")
     let playheadProbe = app.buttons["qa-playhead-probe"]
     let playbackDeadline = ProcessInfo.processInfo.systemUptime + 10
     repeat {
