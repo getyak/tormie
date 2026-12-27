@@ -1,3 +1,5 @@
+import {withHistoryReads} from '../../server/history-reads.mjs';
+import {DatabaseSync} from 'node:sqlite';
 import {cardToolDefinitions} from '../../server/card-tools.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -61,3 +63,30 @@ test('migration rejects stale reviewed instructions and missing referenced files
 });
 
 test('legacy import inventories sensitive instruction packages without copying their body or credentials',t=>{const {user,agents,library}=fixture(t),id='00000000-0000-4000-8000-000000000080';agents.writeSpace(user,{expected_version:0,profile:{name:'Tormie'},skills:[{id,name:'Synthetic local instruction',instructions:'Read /Users/synthetic/private-file and use Bearer synthetic-secret-for-test-only.',enabled:true}],memory:[],links:[]},'sensitive-legacy');const entry=library.library(user).migration.skills[0];assert.equal(entry.eligible,false);assert.equal(entry.unavailableReason,'local_path_or_credential');assert.equal(JSON.stringify(entry).includes('synthetic-secret'),false);assert.throws(()=>library.migrations.importSkill(user,{agentId:'tormie',spaceVersion:1,skillId:id,hash:entry.hash},'blocked-import'),{code:'migration_requires_edit'});assert.equal(library.skills.list(user).length,0);assert.equal(agents.readSpace(user).skills[0].enabled,true);});
+
+test('one synchronous history page shares account schemas but observes connection writes, host state and owner changes',t=>{
+ const {store,user,other,library}=fixture(t);
+ const id='00000000-0000-4000-8000-000000000001';
+ store.db.prepare("INSERT INTO agent_connections(id,user_id,agent_id,name,url,auth_type,status,tools,updated_at,account_library) VALUES(?,?,'tormie','Synthetic','https://synthetic.invalid','none','connected','[]',?,1)").run(id,user,new Date().toISOString());
+ const peer=new DatabaseSync(store.db.prepare('PRAGMA database_list').get().file);
+ t.after(()=>peer.close());
+ const build=t.mock.method(library,'accountConnections');
+ let host='online';
+ library.hostCatalogs=()=>[{id:'local',hostStatus:host}];
+ const item=()=>library.catalog(user).find(c=>c.id===id);
+ withHistoryReads(store,user,()=>{
+  assert.equal(item().status,'connected');
+  host='offline';
+  assert.equal(library.catalog(user).at(-1).hostStatus,'offline');
+  assert.equal(build.mock.callCount(),1);
+  assert.ok(!library.catalog(other).some(c=>c.id===id));
+  store.db.prepare("UPDATE agent_connections SET status='failed' WHERE id=?").run(id);
+  assert.equal(item().status,'failed');
+  peer.prepare("DELETE FROM agent_connections WHERE id=?").run(id);
+  assert.equal(item(),undefined);
+ });
+ assert.throws(()=>withHistoryReads(store,user,()=>{item();throw Error('stop');}),/stop/);
+ const count=build.mock.callCount();
+ item();item();
+ assert.equal(build.mock.callCount(),count+2);
+});

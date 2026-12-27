@@ -1,3 +1,4 @@
+import {withHistoryReads} from './history-reads.mjs';
 import {visibleAnswerView} from './answer-view.mjs';
 import { createTranscriptReview } from './transcript-review.mjs';
 import {seedReflectionGuide} from './proactive-guide.mjs';
@@ -1428,7 +1429,7 @@ function assembleApplication({
           catch(error){if(error instanceof Fault&&error.status===403)return [];throw error;}
           return [provenanceView(historySession,runs.historyRun(user,row,input))];
         };
-        result.runs=recent.flatMap(project);
+        result.runs=withHistoryReads(store,user,()=>recent.flatMap(project));
         // A page can contain older unanswered prompts than the recent activity
         // window. Recover their latest interruption only. A retry or a saved
         // answer supersedes it, even if that answer is on a different page.

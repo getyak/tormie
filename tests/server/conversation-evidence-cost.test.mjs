@@ -1,3 +1,4 @@
+import {withHistoryReads} from '../../server/history-reads.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -45,6 +46,19 @@ test('a dense history is checked once per message and original per validation, n
   assert.equal(validate.mock.callCount(),2);
   assert.throws(()=>check([...refs,{...refs[0],message_hash:'changed'}]),{code:'conversation_evidence_changed'});
   assert.throws(()=>check(refs,{excluded_sources:[source]}),{code:'conversation_evidence_changed'});
+  const first={id:refs[0].message_id,role:'assistant'};
+  const read=()=>evidence.historyInput(user,first);
+  const firstPage=withHistoryReads(store,user,()=>{
+    const original=read();
+    assert.equal(read(),original);
+    assert.throws(()=>evidence.historyInput(randomUUID(),first),{code:'not_found'});
+    store.db.prepare("UPDATE runs SET input=json_set(input,'$.synthetic',1) WHERE user_id=? AND message_id=?").run(user,first.id);
+    const changed=read();
+    assert.notEqual(changed,original);
+    assert.equal(changed.run.synthetic,1);
+    return changed;
+  });
+  assert.notEqual(withHistoryReads(store,user,read),firstPage);
   const active=randomUUID();
   store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,partial_text,created_at,updated_at) VALUES(?,?,?,'conversation',?,'running','draft',?,?)")
     .run(active,user,conversation_id,JSON.stringify({sources:[],capability_evidence:{sources:refs}}),now,now);

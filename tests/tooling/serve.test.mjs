@@ -69,3 +69,19 @@ test('shutdown closes an active upgraded caption connection before waiting for H
   await disconnected;
   assert.equal(listening.listening, false);
 });
+
+test('the public origin outlives tunnel reuse without relaxing request or header limits', async t => {
+  const public_url = 'https://synthetic.invalid';
+  const hosted = createPreviewServer({application:{config:{public_url}}});
+  const personal = createPreviewServer({application:{config:{public_url,personal_server:true}}});
+  assert.equal(personal.keepAliveTimeout, server.keepAliveTimeout);
+  assert.equal(hosted.requestTimeout, server.requestTimeout);
+  assert.equal(hosted.headersTimeout, server.headersTimeout);
+  assert.equal(hosted.keepAliveTimeout, 120_000);
+  await new Promise(resolve => hosted.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => hosted.close(resolve)));
+  const response = await fetch(`http://127.0.0.1:${hosted.address().port}/boot.js`);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('keep-alive'), /timeout=120(?:,|$)/);
+  await response.arrayBuffer();
+});
