@@ -339,6 +339,21 @@ private final class FeedInvalidation: @unchecked Sendable {
       failed.state?.syncCursor == "0" && !failed.records.isEmpty
         && failed.syncFeedIssue != nil && failed.error == nil && failed.lastSuccessfulSync == nil,
       "A failed disk commit cannot advance the retry cursor or claim caught-up status")
+    for (scenario, expected) in [("disconnect", 16), ("busy", 60)] {
+      let phone = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cold-" + scenario))))
+      phone.serverAddress = origin.absoluteString
+      phone.session = ServiceSession(user: user, accessToken: "synthetic-cold-" + scenario, expiresAt: nil)
+      phone.state = CachedWorkspace(identity: identity)
+      let item = QueuedCapture(text: "Synthetic original after restart", createdAt: "2026-10-30T01:02:03Z")
+      phone.state?.pending.enqueue(item)
+      var cadence = ForegroundSyncCadence()
+      for _ in 0..<5 { cadence.observe(progressed: false, failed: true) }
+      await phone.refresh()
+      check(phone.workspaceRefreshIssue != nil && phone.syncFeedIssue != nil &&
+        phone.pending.map(\.id) == [item.id] && phone.nextSyncDelay(cadence) == expected,
+        "L-10 offline restart distinguishes a dropped connection from service overload (\(scenario))")
+      phone.pause()
+    }
     let ordering = WorkspaceStore(
       cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("ordering"))))
     ordering.serverAddress = origin.absoluteString

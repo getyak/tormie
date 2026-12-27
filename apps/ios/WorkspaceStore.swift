@@ -479,9 +479,10 @@ private struct SavedVoiceTextKey: Hashable {
   private var conversationHistoryErrors: [String: String] = [:]
   private var workspaceError: String?
   private var workspaceNotice: String?
-  private(set) var workspaceRefreshIssue: String?
-  private(set) var syncFeedIssue: String?
-  private var feedConnectionLost = false
+  private var refreshFailure: (message: String, connectionLost: Bool)?
+  private var feedFailure: (message: String, connectionLost: Bool)?
+  var workspaceRefreshIssue: String? { refreshFailure?.message }
+  var syncFeedIssue: String? { feedFailure?.message }
   private(set) var syncDeliveryIssue: String?
   private(set) var lastSuccessfulSync: Date?
   private var scheduledRunSequences: [String: Int] = [:]
@@ -490,9 +491,8 @@ private struct SavedVoiceTextKey: Hashable {
   var workspaceActionError: String? { workspaceError }
   var conversationHistoryIssue: String? { conversationHistoryErrors[selectedConversationAgentID] }
   private func resetSyncIssues() {
-    workspaceRefreshIssue = nil
-    syncFeedIssue = nil
-    feedConnectionLost = false
+    refreshFailure = nil
+    feedFailure = nil
     syncDeliveryIssue = nil
     lastSuccessfulSync = nil
     scheduledRunSequences = [:]
@@ -2532,7 +2532,7 @@ private struct SavedVoiceTextKey: Hashable {
       scheduleRecordFeedbackRead(ids)
     } catch {
       guard isCurrent(), !Task.isCancelled, !(error is CancellationError) else { return }
-      workspaceRefreshIssue = friendly(error)
+      refreshFailure = (friendly(error), CaptureWaitReason(error) == .connection)
     }
   }
   func refresh() async { await refreshWorkspace(deliver: true) }
@@ -2637,7 +2637,7 @@ private struct SavedVoiceTextKey: Hashable {
       hasLoadedConversationPage = true
       if let noteReadError { throw noteReadError }
       hasLoadedWorkspace = true
-      workspaceRefreshIssue = nil
+      refreshFailure = nil
       if let entry = pendingConversationEntry {
         pendingConversationEntry = nil
         await openConversationEntry(entry)
@@ -2648,7 +2648,7 @@ private struct SavedVoiceTextKey: Hashable {
       guard stamp == generation, !Task.isCancelled else { return }
     } catch {
       guard stamp == generation, !Task.isCancelled, !(error is CancellationError) else { return }
-      workspaceRefreshIssue = friendly(error)
+      refreshFailure = (friendly(error), CaptureWaitReason(error) == .connection)
       onboarding.allowOfflineEntry()
     }
     // Both outcomes still pull the feed. A recovery during the proof may
@@ -7209,24 +7209,29 @@ private struct SavedVoiceTextKey: Hashable {
       }
     }
   }
-  private func nextSyncDelay(_ cadence: ForegroundSyncCadence) -> Int {
+  func nextSyncDelay(_ cadence: ForegroundSyncCadence) -> Int {
     let busy = syncing || !activeRuns.isEmpty || !activeVoiceJobs.isEmpty ||
       !pendingMessages.isEmpty || !pendingVoiceFeedback.isEmpty ||
       pendingVoiceTranscriptions.contains { $0.blocked != true } ||
       pending.contains { !$0.isHeldVoiceDraft && $0.syncBlocked != true }
-    let disconnected = busy && !networkPathOffline && workspaceRefreshIssue == nil &&
-      (feedConnectionLost || syncFeedIssue == nil) && hasDisconnectedOutbox
+    let disconnected = busy && !networkPathOffline && syncIssue != nil && hasDisconnectedOutbox
     return cadence.delay(offline: networkPathOffline, failed: syncIssue != nil, busy: busy,
       disconnectedOutbox: disconnected)
   }
   private var hasDisconnectedOutbox: Bool {
+    // A cold launch can lose both the session refresh and the change feed
+    // without ever losing the network path. Keep other read failures backed off.
+    guard refreshFailure?.connectionLost != false, feedFailure?.connectionLost != false else { return false }
+    let interruptedRead = refreshFailure != nil || feedFailure != nil
     let now = Date()
     for lane in [DeliveryLane.text, .media] {
       guard let head = nextCapture(lane), captureCooldowns.active(lane) == nil,
         head.retryDeadline.map({ $0 <= now }) ?? true else { continue }
-      if feedConnectionLost || lastCaptureFailure[head.id] == .connection { return true }
+      if let failure = lastCaptureFailure[head.id] {
+        if failure == .connection { return true }
+      } else if interruptedRead { return true }
     }
-    guard feedConnectionLost, let request = nextVoiceAdmission else { return false }
+    guard interruptedRead, let request = nextVoiceAdmission else { return false }
     return request.retryDeadline.map({ $0 <= now }) ?? true
   }
   // Reserve a short opportunity while the scene is still leaving the
@@ -7553,8 +7558,7 @@ private struct SavedVoiceTextKey: Hashable {
         if progress.caughtUp {
           await refreshRecordReplySummaries()
           guard generation == stamp, !syncPaused, !Task.isCancelled else { return }
-          syncFeedIssue = nil
-          feedConnectionLost = false
+          feedFailure = nil
           lastSuccessfulSync = Date()
           if config?.capabilities.chatTools == true {
             // Tool receipts are supplementary to the already applied change feed.
@@ -7570,8 +7574,7 @@ private struct SavedVoiceTextKey: Hashable {
       }
     } catch is CancellationError {} catch {
       if !Task.isCancelled, generation == stamp {
-        syncFeedIssue = friendly(error)
-        feedConnectionLost = CaptureWaitReason(error) == .connection
+        feedFailure = (friendly(error), CaptureWaitReason(error) == .connection)
       }
     }
   }

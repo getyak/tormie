@@ -34,6 +34,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         path = parsed.path
+        if self.headers.get("Authorization") == "Bearer synthetic-cold-disconnect":
+            self.close_connection = True
+            return
+        if self.headers.get("Authorization") == "Bearer synthetic-cold-busy":
+            return self.reply(503, {"error": "temporarily_unavailable"})
         if self.headers.get("Authorization") in ["Bearer synthetic-agent-sync", "Bearer synthetic-agent-sync-legacy"]:
             legacy = self.headers.get("Authorization").endswith("legacy")
             primary = dict(MESSAGE, id="primary-chat", conversation_id="primary-conversation", text="Synthetic primary reply.")
@@ -314,6 +319,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         path = urlsplit(self.path).path
+        if self.headers.get("Authorization") == "Bearer synthetic-cold-disconnect":
+            self.close_connection = True
+            return
+        if self.headers.get("Authorization") == "Bearer synthetic-cold-busy":
+            return self.reply(503, {"error": "temporarily_unavailable"})
         if self.headers.get("Authorization") == "Bearer synthetic-photo-staging":
             return self.photo_note(path, body)
         if path == "/api/v1/assets" and self.headers.get("X-Filename") == "synthetic-edit-attachment.png":
