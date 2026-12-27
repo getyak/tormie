@@ -26,26 +26,42 @@ The new production release uses the hosted service at `https://api.tormie.com`. 
 
 Version **1.0.0 (1030)** was delivered locally, processed `VALID` with audience `APP_STORE_ELIGIBLE`, and reached `IN_BETA_TESTING` in the unchanged Private Preview group. The same binary was formally submitted on November 13 at 23:17 Singapore time; official readback is `WAITING_FOR_REVIEW` with automatic release after approval. It is free for 174 countries/regions outside mainland China. No release tag or hosted Actions run was used for this delivery. Local candidates consumed build numbers 1029 and 1030; subsequent release operators must choose a new increasing build number above 1030 rather than reusing them. Public approval and physical-device acceptance remain separate.
 
-Push an annotated semantic-version tag, such as `v0.1.0`, to publish an internal iPhone preview. The `Publish TestFlight` workflow validates native behavior, prepares the brand assets, signs an archive, uploads it, waits for Apple processing, updates the testing notes and verifies that the build is installable in **Private Preview**.
+## Local native checks
 
-```sh
-git tag -a v0.1.4 -m "Tormie 0.1.4"
-git push origin v0.1.4
+GitHub-hosted macOS builds are paused. Record the exact reviewed commit and run the following checks in a clean, isolated worktree on the shared Mac before merge. Use the registered external artifact directory for both the worktree and test output. Install the locked dependencies, XcodeGen and the Playwright Chromium and WebKit browsers first. Verify the simulator inventory and session profiles before starting.
+
+```bash
+set -e
+: "${DEV_ARTIFACT_DIR:?Set the managed artifact root}"
+export TORMIE_QA_BUNDLE="com.tormie.qa.local$(date +%s)"
+phone=$(dev-ios-session select)
+reason="Tormie Watch interaction verification"
+watch=$(dev-ios-session select --profile watch --reason "$reason")
+for suite in contracts cross-client acceptance workspace; do
+  dev-ios-session run --udid "$phone" --timeout 7200 -- bash scripts/ci/native-local.sh "$suite"
+done
+dev-ios-session run --profile watch --reason "$reason" --udid "$watch" --timeout 3600 -- bash scripts/ci/native-local.sh watch
 ```
 
-The tag supplies the displayed version. The build number is the workflow run number plus the `TORMIE_TESTFLIGHT_BUILD_OFFSET` variable, which defaults to 2000 for the restored hosted pipeline. Configure it above build numbers already used by local releases before the first hosted upload. Use a new tag for a new version; do not move released tags. Re-running a failed job keeps its build number and resumes an already uploaded build rather than uploading it twice. Invalid or incomplete Apple processing fails the job with its status.
+Save the exit status, commit and test summaries for every suite. A fresh UI run resets only the designated synthetic QA app. Preserve failed artifacts and use a new output directory for a retry. The CLI candidate workflow retains Linux and Windows PR builds. Full CLI packaging also requires dedicated temporary local runners labelled `tormie-cli-release` for both Mac architectures on a trusted main or CLI release run. Missing Darwin builds block packaging.
 
-## One-time configuration
+## Manual Apple distribution
+
+Pushing a tag no longer starts an upload. Use the signed local release path on the designated release Mac with the reviewed main commit, verified Apple credentials and matching provisioning profiles. Set `RELEASE_VERSION` and `RELEASE_BUILD` from the App Store Connect readback above. Run `python3 scripts/release/ios.py` to archive and export. Validate the IPA before upload and reconcile any interrupted upload with Apple before retrying.
+
+The optional **Publish TestFlight** workflow requires an explicitly provisioned, isolated macOS 26 ARM64 runner labelled `tormie-apple-release`. Keep **publish** off for preflight. To upload an internal build, select an annotated version tag pointing into main history and turn **publish** on. Confirm the workflow run number plus `TORMIE_TESTFLIGHT_BUILD_OFFSET` (default 2000) is above every previous build. Never move released tags or register a signing Mac for pull requests.
+
+## Optional workflow configuration
 
 Create the `testflight-internal` Actions environment and allow only version tags. Restrict creation and updates of release tags to release maintainers. Store `TORMIE_DIST_CERT_BASE64`, `TORMIE_CERT_PASSWORD`, `TORMIE_PROFILE_BASE64`, `TORMIE_WIDGET_PROFILE_BASE64`, `TORMIE_SHARE_PROFILE_BASE64`, `TORMIE_WATCH_PROFILE_BASE64`, `ASC_KEY_BASE64`, `ASC_KEY_ID` and `ASC_ISSUER_ID` as environment secrets, then remove the repository-level copies. The tagging workflow verifies that the annotated tag points into canonical main history before the signing step. No signing material belongs in Git. Only the selected distribution identity is exported; unrelated identities are excluded. Jobs import it into a temporary keychain and remove the keychain, profile and API key on exit. The profile must be an App Store profile for `com.tormie.app` with Sign in with Apple enabled. Renew its certificate/profile before expiry and replace the corresponding secrets.
 
-The runner uses macOS 26 and its supported Xcode, checks for iOS SDK 26 or newer, and generates the project from `apps/ios/project.yml`. See [GitHub's runner software inventory](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md). XcodeGen is installed from Homebrew when absent. Run **Publish TestFlight → Run workflow** with **publish** off for an unsigned preflight. To retry an existing release, rerun its original tag job to keep the same build number.
+The runner uses macOS 26 and its supported Xcode, checks for iOS SDK 26 or newer, and generates the project from `apps/ios/project.yml`. XcodeGen is installed from Homebrew when absent. Run **Publish TestFlight → Run workflow** with **publish** off for an unsigned preflight. To retry an existing release, rerun its original tag job to keep the same build number.
 
 ## Release content and audience
 
 `TormieReleaseApp.swift` opens the live workspace directly. The historical `Tormie.swift` demo entry point and its bundled photo/video/text fixtures are excluded from the release target. `prepare-release.py` packages the allowlisted brand artwork and native app icon. The archive is checked for its identity, version, signature and excluded prototype fixtures before export.
 
-The export is internal-TestFlight-only. The workflow requires the existing internal **Private Preview** group, checks that it has no public link and does not add testers. It does not submit an App Store release or request external beta review. Existing internal testers receive subsequent builds through their group. The app currently uses the approved private service; a connected private network is required. Uploading the app does not make that service public.
+The manual Actions export is internal-TestFlight-only. The workflow requires the existing internal **Private Preview** group, checks that it has no public link and does not add testers. It does not submit an App Store release or request external beta review. Existing internal testers receive subsequent builds through their group. The app currently uses the approved private service; a connected private network is required. Uploading the app does not make that service public.
 
 Edit `apps/ios/Release/WhatToTest.txt` before tagging to update the version's testing notes. The English beta introduction and feedback contact are configured in App Store Connect. Do not put account credentials or private records in review notes or screenshots. The privacy manifest describes the current implementation; it is separate from public App Store privacy disclosures.
 

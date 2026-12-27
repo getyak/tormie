@@ -34,7 +34,7 @@ def validate(policy, env, event):
     run = policy.get('runs', {}).get(env.get('GITHUB_RUN_ID'))
     require(isinstance(run, dict) and run.get('attempt') == env.get('GITHUB_RUN_ATTEMPT'))
     workflow = run.get('workflow')
-    require(workflow in ['.github/workflows/check.yml', '.github/workflows/native-interaction.yml'])
+    require(workflow == '.github/workflows/check.yml')
     require(env.get('GITHUB_WORKFLOW_REF') == repo + '/' + workflow + '@' + ref)
     require(env.get('GITHUB_WORKFLOW_SHA') in policy.get('workflowShas', []))
     return {'repository': repo, 'head': policy['head'], 'base': policy['base'],

@@ -113,14 +113,13 @@ def run(args):
                         '-jobs', '1', '-parallel-testing-enabled', 'NO', 'CODE_SIGNING_ALLOWED=NO', 'test']
         command += ['-only-testing:WatchQAFlowTests/WatchFlowTests/' + name for name in args.only]
         run_ui_tests(command, args.device, bundle, output)
-    if args.hosted:
-        summary = json.loads(subprocess.check_output(['xcrun', 'xcresulttool', 'get', 'test-results', 'summary',
-                                                      '--path', str(root / 'tests.xcresult'), '--format', 'json']))
-        (root / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-        if (summary.get('result') != 'Passed' or summary.get('totalTestCount') != 4
-                or summary.get('passedTests') != 4 or summary.get('failedTests') != 0
-                or summary.get('skippedTests') != 0 or summary.get('expectedFailures', 0) != 0):
-            raise SystemExit('All four Watch interaction tests must run and pass.')
+    summary = json.loads(subprocess.check_output(['xcrun', 'xcresulttool', 'get', 'test-results', 'summary',
+                                                  '--path', str(root / 'tests.xcresult'), '--format', 'json']))
+    (root / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+    if (summary.get('result') != 'Passed' or summary.get('totalTestCount') != 4
+            or summary.get('passedTests') != 4 or summary.get('failedTests') != 0
+            or summary.get('skippedTests') != 0 or summary.get('expectedFailures', 0) != 0):
+        raise SystemExit('All four Watch interaction tests must run and pass.')
     print(json.dumps({'watchUI': 'passed', 'device': args.device, 'artifact': str(root)}))
 
 

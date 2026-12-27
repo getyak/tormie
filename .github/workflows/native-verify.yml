@@ -1,17 +1,5 @@
 name: Verify native release
 on:
-  push:
-    branches: ['codex/release-*']
-    paths:
-      - 'apps/ios/**'
-      - 'apps/watch/**'
-      - 'apps/website/public/assets/agents/**'
-      - 'design/assets/tormie/**'
-      - 'design/fonts/**'
-      - 'scripts/release/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/native-verify.yml'
   workflow_dispatch:
   workflow_call:
 permissions:
@@ -21,8 +9,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   native:
-    runs-on: macos-26
-    # A cold runner builds the simulator and device targets in sequence.
+    runs-on: [self-hosted, macOS, ARM64, tormie-apple-release]
+    if: github.repository == 'getyak/tormie' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
