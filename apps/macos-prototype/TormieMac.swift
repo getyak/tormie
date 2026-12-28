@@ -141,6 +141,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     let recordWindows = RecordWindows()
     var pendingRecordLinks = PendingRecordLinks()
     private var pendingCaptureLinks: [MacCaptureLink] = []
+    private var pendingTerminalPanel = false
+    var showingTerminalPanel = false
     var recordWindowOwner: RecordWindowOwner { RecordWindowOwner(key: workspaceKey, generation: workspaceGeneration) }
     var activeShareSave: NSSavePanel?
     var activeShare: ShareCardActivity?
@@ -238,6 +240,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         NSApp.activate(ignoringOtherApps: true)
         configureShortcuts()
         startHelper()
+        // Launch Services may deliver the URL before the app has a window.
+        if pendingTerminalPanel {
+            pendingTerminalPanel = false
+            DispatchQueue.main.async { [weak self] in self?.installTerminalCommand() }
+        }
     }
 
     private func setWorkspaceToolbar(enabled: Bool) {
@@ -422,7 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         keyboard.target = self
         help.addItem(withTitle:"Getting Started with Notes",action:#selector(openNotesGuide),keyEquivalent:"").target = self
         help.addItem(withTitle:"Welcome to Tormie",action:#selector(replayWelcome),keyEquivalent:"")
-        help.addItem(withTitle:"Install Command Line Tool…",action:#selector(installTerminalCommand),keyEquivalent:"")
+        help.addItem(withTitle:"Install Command Line Tool…",action:#selector(installTerminalCommand),keyEquivalent:"").target = self
         help.addItem(withTitle:"Prepare for Reinstall…",action:#selector(prepareReinstall),keyEquivalent:"")
         helpRoot.submenu=help;main.addItem(helpRoot)
         NSApp.mainMenu = main; NSApp.windowsMenu = windowMenu
@@ -1038,6 +1045,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        if TerminalIntegration.requestsPanel(urls) {
+            if window == nil { pendingTerminalPanel = true }
+            else { installTerminalCommand() }
+            return
+        }
         // ASWebAuthenticationSession continues to own auth-callback URLs.
         var receivedCapture = false
         for url in urls {

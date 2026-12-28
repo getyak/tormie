@@ -7,6 +7,7 @@ OpenClaw and Pi expose session and run controls next to the conversation compose
 | Pattern | Tormie command or shortcut | Behavior |
 | --- | --- | --- |
 | Pi command discovery | `/`, Up/Down, Tab, `/help` | Filter the command menu with text. Tab fills the highlighted command without running it. Enter runs a complete command. |
+| Local command guide | F1, `/library [filter]`, `/cli [filter]` | Find shell examples for Notes, Search, Memory, Spaces, Agent workspaces and MCP. F1 preserves the current draft. |
 | Pi shortcuts | `/hotkeys` | Open the shortcuts panel. |
 | Pi and OpenClaw terminal exit | `/exit`, `/quit` | Exit the TUI and restore the terminal. |
 | Pi and OpenClaw new session | `/new [title]` | Begin a fresh draft. The conversation is created on the first send. |
@@ -20,6 +21,12 @@ OpenClaw and Pi expose session and run controls next to the conversation compose
 | Pi reply copy | `/copy` | Send the newest saved Agent reply to the terminal's OSC 52 clipboard handler. The terminal controls clipboard support. |
 
 Commands are single-line inputs. Unknown command names stay in the composer. Type `//exit` to send the literal text `/exit`. Multiline input beginning with a slash is sent as conversation text. Opening a saved conversation reads it before changing the current view. An active run or an unconfirmed send stays attached to the current conversation until resolved. Text typed while leaving a conversation without a saved ID is held in one unpublished draft slot. The next `/new` restores it for editing.
+
+## Find a terminal command without leaving a draft
+
+Press F1 to open the local guide, or enter `/library memory` to filter the examples. Type to narrow the list, use Up or Down to browse, and press Ctrl+U to clear the filter. Enter or Esc closes the guide. Opening, filtering and closing it never send a message, run a shell command or change permissions.
+
+Run a chosen example in a separate shell after checking the intended account and grant. A chat grant alone does not grant access to private Spaces or another Agent’s workspace. Use `tormie agent guide --compact` to list required scopes, then `tormie schema space read` to inspect a particular command.
 
 ## Tool-enabled conversations and long runs
 

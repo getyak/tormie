@@ -14,7 +14,11 @@ use super::{WriteKey, message_body, nonempty, with_workspace};
 #[derive(Subcommand)]
 pub(crate) enum AgentCommand {
     /// Return the machine-readable CLI guide without contacting the service.
-    Guide,
+    Guide {
+        /// List command effects and scopes. Use schema COMMAND for full arguments.
+        #[arg(long)]
+        compact: bool,
+    },
     /// Verify the workspace and report the current grant and service capabilities.
     Status,
     /// Read Agent Markdown context or submit an exact file proposal.
@@ -170,7 +174,7 @@ pub(crate) enum TokensCommand {
 impl AgentCommand {
     pub(super) fn execute(self, connection: Connection) -> Result<Value, Failure> {
         match self {
-            Self::Guide => Ok(crate::cli::discovery()),
+            Self::Guide { compact } => Ok(crate::cli::discovery(compact)),
             Self::Status => with_workspace(connection, status),
             Self::Workspace { agent, command } => {
                 with_workspace(connection, |api| command.execute(api, &agent))
@@ -285,7 +289,9 @@ pub(super) fn config(connection: Connection) -> Result<Value, Failure> {
 
 fn status(api: &Api) -> Result<Value, Failure> {
     let config = api.get("/config", &[])?;
-    Ok(workspace_status(api.session(), &config))
+    let mut status = workspace_status(api.session(), &config);
+    status["origin"] = json!(api.origin());
+    Ok(status)
 }
 
 fn workspace_status(session: &Value, config: &Value) -> Value {

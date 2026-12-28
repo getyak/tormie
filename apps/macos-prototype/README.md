@@ -130,15 +130,18 @@ See [interaction and visual contract](DESIGN.md) and the official [Pi RPC refere
 
 ## Note questions and the bundled CLI
 
-The Mac installer puts Tormie in `/Applications` and registers `/usr/local/bin/tormie`. The command runs with the app’s Node runtime and Keychain helper, including before the first launch or sign-in. Sparkle updates the app and CLI together.
+The signed Mac installer puts Tormie in `/Applications` and registers `/usr/local/bin/tormie`. The app includes a native Rust command and the [Tormie Agent Skill](../../skills/tormie-cli/SKILL.md). The CLI runs before sign-in. In-place updates keep the app, CLI and linked Skill together.
 
 Opening the signed app from a download reuses the existing `Tormie.app` in Applications. The install window shows where the app will go and stays open while the verified bundle is copied and the workspace launches. The installer keeps the previous bundle until the new workspace reports that it opened, and restores it if a failed launch can be rolled back safely.
 
-If an earlier preview is installed in `~/Applications`, quit that copy and open `/Applications/Tormie.app`. Use **Help → Install Command Line Tool…** to switch a user link pointing to the earlier signed app. The same menu installs the command in `~/.local/bin` for Finder and disk image installs. Add that directory to your shell’s PATH if needed. Run `/usr/local/bin/tormie doctor --json` to inspect a system install when another command takes precedence.
+1. Open the installed copy and choose **Help → Install Command Line Tool…**. The panel shows the bundled version and the current links. The CLI’s `tormie doctor --fix` can open the same panel. Opening it changes nothing until you choose an action.
+2. For Finder or disk image installs, choose **Install CLI** to link `~/.local/bin/tormie`. Add that directory to your shell’s PATH if needed. If an earlier signed Tormie app or a managed standalone CLI owns this link, choose **Switch CLI**. Keep the standalone binary in place to use **Restore Standalone CLI** later. The panel leaves custom commands and `tormie-mcp` alone.
+3. Include the Agent Skill with the command, or choose **Install Skill** if the command is already linked. Reload compatible Agents to discover `~/.agents/skills/tormie-cli`. The Skill provides instructions. Each host still needs its own authorized access.
+4. Check `type -a tormie` and `tormie doctor --json` in a new terminal. If a custom command or Skill occupies a destination, inspect it first and decide which copy to keep.
 
 If the package detects custom runtime settings in an older system app, quit Tormie and open the signed ZIP from the same release first. This transfers the old settings before replacement. If both Applications folders have a copy, move the user copy out of `~/Applications` so the ZIP handoff can update the system copy. Check that it opens the intended desk before retrying the package.
 
-Use **Help → Prepare for Reinstall…** to remove the app and its managed command while keeping the local desk. macOS asks for an administrator when removing a system installation. The CLI account link has its own lifetime. Run `tormie auth disconnect` before removal if you want to revoke it immediately.
+Use **Help → Prepare for Reinstall…** to remove the app and its managed CLI and Skill links while keeping the local desk. This restores a previously switched standalone command if the saved link and executable still match the managed layout. macOS asks for an administrator when removing a system installation. The CLI account link has its own lifetime. Run `tormie auth disconnect` before removal if you want to revoke it immediately.
 
 ### Build a distribution release
 

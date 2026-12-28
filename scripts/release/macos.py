@@ -55,6 +55,38 @@ def configure_updater(app, feed, public_key):
     info.update(update_info(feed, public_key))
     plist.write_bytes(plistlib.dumps(info))
 
+def validate_terminal_tools(app, *, local_candidate):
+    """Inspect an archive statically. Only local builds may run a version probe."""
+    contents = app.resolve() / 'Contents'
+    resources = contents / 'Resources/cli'
+    version_file = resources / 'version'
+    if not local_candidate and not version_file.exists() and not version_file.is_symlink():
+        # Older signed archives predate the install panel and version resource.
+        return
+    launcher = contents / 'MacOS/tormie'
+    skill = resources / 'skills/tormie-cli/SKILL.md'
+    mcp = contents / 'Resources/prototype/cli/mcp.mjs'
+    for file in (version_file, launcher, skill, mcp):
+        if not file.is_file() or file.resolve() != file:
+            raise ValueError(f'Missing or linked Terminal component: {file.name}.')
+    if not os.access(launcher, os.X_OK):
+        raise ValueError('The bundled Tormie command is not executable.')
+    if version_file.stat().st_size > 64:
+        raise ValueError('Invalid bundled CLI version.')
+    version = version_file.read_text(encoding='utf-8').strip()
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+        raise ValueError('Invalid bundled CLI version.')
+    header = skill.read_text(encoding='utf-8').split('---\n', 2)
+    if (len(header) != 3 or header[0] or not header[2].strip()
+            or 'name: tormie-cli' not in header[1].splitlines()
+            or not re.search(r'^description: .+', header[1], re.MULTILINE)):
+        raise ValueError('The bundled Agent Skill is incomplete.')
+    if local_candidate:
+        probe = run([launcher, '--version'], env={}, stdin=subprocess.DEVNULL,
+                    capture_output=True, text=True, timeout=5)
+        if probe.stdout.strip() != 'tormie ' + version:
+            raise ValueError('The CLI version resource differs from the bundled command.')
+
 def validate_bundle(app):
     if app.name!='Tormie.app':raise ValueError('The release app must be named Tormie.app.')
     info=plistlib.loads((app/'Contents/Info.plist').read_bytes())
@@ -79,9 +111,7 @@ def validate_bundle(app):
     if any(not line.strip().startswith(('/usr/lib/','/System/Library/')) for line in libraries):raise ValueError('Node has external dynamic-library dependencies.')
     for name in ('TormieSessionVault','TormieUninstall'):
         if not (app/'Contents/Resources'/name).is_file():raise ValueError('A lifecycle helper is missing.')
-    launcher=app/'Contents/MacOS/tormie'
-    if not launcher.is_file() or not os.access(launcher,os.X_OK):
-        raise ValueError('The bundled Tormie command is missing.')
+    validate_terminal_tools(app, local_candidate=True)
     return info
 def signing_identity():
     text=output(['security','find-identity','-v','-p','codesigning'])
@@ -260,6 +290,7 @@ def verify_archive_app(archive, temporary):
     app=expanded/'Tormie.app'
     verify_release_signature(app)
     run(['xcrun','stapler','validate',app],stdout=subprocess.DEVNULL)
+    validate_terminal_tools(app, local_candidate=False)
     return app
 
 def main():

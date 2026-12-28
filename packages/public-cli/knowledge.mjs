@@ -47,6 +47,13 @@ const guidance = {
   user_context_mismatch: 'Check the approved workspace UUID in your secret configuration.',
   user_context_required: 'Set TORMIE_EXPECTED_USER_ID to the approved workspace UUID.',
   scope_denied: 'Check the client grant in Tormie Web Settings → Developer access.',
+  memory_revision_changed: 'List or search Memory again and inspect its new revision.',
+  memory_unavailable: 'Discover eligible Memory for this Agent again before reading it.',
+  cursor_stale: 'Repeat the same discovery without a cursor.',
+  version_conflict: 'Read the current version and review the intended change before writing.',
+  stale_page: 'Read the current page before reviewing another change.',
+  stale_state: 'Read the current page state before reviewing another change.',
+  workspace_conflict: 'Reopen the authorized workspace file and check the new revision.',
   invalid_card_arguments: 'Check the syntax with tormie schema search or tormie schema read.',
 };
 
@@ -61,7 +68,7 @@ export function errorOutput(error) {
   return {code: 'request_failed', next_action: 'Run tormie doctor or check whether Tormie is available.'};
 }
 
-export function createKnowledgeClient(env = process.env, fetchImpl = fetch) {
+export function pinnedClient(env, fetchImpl) {
   if (env.TORMIE_API_URL !== undefined && env.TORMIE_API_URL !== origin) {
     throw new PreviewError('unsupported_origin', 'Remove TORMIE_API_URL or set it to https://api.tormie.com.');
   }
@@ -72,12 +79,21 @@ export function createKnowledgeClient(env = process.env, fetchImpl = fetch) {
     throw new PreviewError('workspace_required', 'Set TORMIE_EXPECTED_USER_ID to the approved workspace UUID from Developer access.');
   }
   const expectedUserId = env.TORMIE_EXPECTED_USER_ID.toLowerCase();
-  const client = new TormieClient({baseUrl: origin, token: env.TORMIE_TOKEN, expectedUserId, fetchImpl});
+  return new TormieClient({baseUrl: origin, token: env.TORMIE_TOKEN, expectedUserId, fetchImpl});
+}
+
+export async function verifiedSession(client) {
+  const session = await client.session();
+  if (!session?.user) throw new PreviewError('grant_unavailable', 'Check the token expiry or revocation in Developer access.');
+  if (session.user.id !== client.expectedUserId) throw new PreviewError('workspace_mismatch', 'Check the approved workspace UUID in your secret configuration.');
+  return session;
+}
+
+export function createKnowledgeClient(env = process.env, fetchImpl = fetch) {
+  const client = pinnedClient(env, fetchImpl);
 
   async function status() {
-    const session = await client.session();
-    if (!session?.user) throw new PreviewError('grant_unavailable', 'Check the token expiry or revocation in Developer access.');
-    if (session.user.id !== expectedUserId) throw new PreviewError('workspace_mismatch', 'Check the approved workspace UUID in your secret configuration.');
+    const session = await verifiedSession(client);
     const grant = session.token;
     if (grant?.kind !== 'api' || grant.scopes?.length !== 1 || grant.scopes[0] !== scope) {
       throw new PreviewError('knowledge_grant_required', 'Create a dedicated knowledge-read token in Developer access.');

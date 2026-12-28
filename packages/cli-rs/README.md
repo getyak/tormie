@@ -79,3 +79,12 @@ Run the crate checks with `cargo test --locked --manifest-path packages/cli-rs/C
 ### Library Pages
 
 Run `tormie library pages --help` to manage private HTML and block pages. See [Library Pages](../../docs/library-pages.md) for scopes, stable write keys, file imports and optimistic edits. The default read-only Notes session cannot read or write Pages.
+
+## Fast paths
+
+- Inspect the running executable and install channel with `tormie version`. Use `tormie update --check` to compare a packaged npm install to its beta channel or get native update instructions. On macOS, `tormie doctor --fix` opens the verified app's installation dialog. Review any proposed changes there.
+- Start with `tormie agent guide --compact`, then request a single command with `tormie schema space update`. Use `flags_schema` for argv and the individual payload schema for supported stdin commands.
+- `tormie add --file field.txt --tag Trials --dry-run` validates one original. Omit the preview flag to save it. Use `--key` to make a retry repeatable.
+- `tormie context "trial" --project Trials --since 7d --format markdown` matches the Trials tag path during a rolling seven-day window. For continuation use the absolute start in the recovery input. Keep the rendered data private and preserve references when quoting it.
+- `tormie ask "Which trials did we discuss?" --wait 0` saves a turn and returns its run receipt. The default wait is 60 seconds. Use `--tools` to opt into scoped read tools. Poll with `tormie runs read --id UUID`. A pending receipt is not a final answer.
+- Press **F1** inside chat for local examples. See [MCP access](../../docs/cli-mcp-access.md) and [evaluation](../../docs/cli-evaluation.md).

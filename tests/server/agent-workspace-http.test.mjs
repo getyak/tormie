@@ -285,3 +285,42 @@ test('the built Rust CLI reads only approved workspace paths and creates a pendi
     assert.equal((await cli('proposals')).proposals[0].id, proposed.proposal.id);
     assert.equal((await request(prefix)).workspace.files.some(file => file.path === 'blogs/cli.md'), false);
   });
+
+test('workspace MCP pages source quotes authorized through legacy Memory and excludes them for other grants', async t => {
+  const { app, request, owner, baseUrl } = await fixture(t);
+  const sources = Array.from({length: 4}, (_, index) => {
+    const note = app.store.createRecord(owner, {text: '合'.repeat(1320) + index}, randomUUID());
+    return { record_id: note.id, version: note.version, quote: note.text };
+  });
+  const {space} = await request('/agent-space');
+  const entry = { id: randomUUID(), title: 'Synthetic', text: 'Short synthetic memory', enabled: true, sources };
+  const saved = await request('/agent-space', { method: 'PUT', body: {
+    ...space, expected_version: space.version, memory: [entry]
+  } });
+  assert.equal(saved.status, 200);
+  for (const allow_sources of [true, false]) {
+    const {token} = await request(prefix + '/grants', { method: 'POST', body: {
+      name: 'Synthetic recipient', read_paths: ['MEMORY.md'], propose_paths: [], allow_sources
+    } });
+    const api = new TormieClient({baseUrl, token, expectedUserId: owner});
+    const context = await api.agentWorkspaceContext('tormie');
+    const server = await createTormieMcp({client: api, requestedScopes: ['agent-workspace:read']});
+    const consumer = new Client({name: 'synthetic-source-reader', version: '1'});
+    const [left, right] = InMemoryTransport.createLinkedPair();
+    t.after(async () => { await consumer.close(); await server.close(); });
+    await Promise.all([server.connect(left), consumer.connect(right)]);
+    const read = args => consumer.callTool({name: 'tormie_agent_workspace_context', arguments: args});
+    const first = (await read({})).structuredContent.data;
+    if (!allow_sources) {
+      assert.deepEqual(first, context);
+      assert.deepEqual(first.manifest.source_refs, []);
+      assert.equal(first.data, '');
+      continue;
+    }
+    assert.deepEqual(context.manifest.source_refs.map(ref => ref.quote), sources.map(ref => ref.quote));
+    assert.ok(first.next_cursor);
+    const second = (await read({cursor: first.next_cursor})).structuredContent.data;
+    assert.equal(second.next_cursor, null);
+    assert.deepEqual([...first.manifest.source_refs, ...second.manifest.source_refs], context.manifest.source_refs);
+  }
+});

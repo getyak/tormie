@@ -1,9 +1,9 @@
 import {execFile} from 'node:child_process';
 import {chmod, copyFile, mkdir, mkdtemp, readFile, rm} from 'node:fs/promises';
-import {resolve, join} from 'node:path';
+import {dirname, resolve, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {build} from 'esbuild';
+import {buildPublicMcp} from './build-public-cli-mcp.mjs';
 import {buildRustCli} from './build-rust-cli.mjs';
 import {verifyPublicCliArchiveLicense} from './verify-public-cli-archive.mjs';
 
@@ -11,14 +11,6 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const source = 'packages/public-cli';
 const bins = ['run.mjs', 'mcp.mjs'];
 const metadata = ['package.json', 'README.md'];
-const allowedInputs = new Set([
-  `${source}/mcp.mjs`,
-  `${source}/package.json`,
-  `${source}/knowledge.mjs`,
-  'packages/cli/client.mjs',
-  'packages/knowledge/card-schema.mjs',
-]);
-
 const [output, nativeDirectory, ...extra] = process.argv.slice(2);
 if (!output || extra.length) {
   process.stderr.write('Usage: node scripts/pack-public-cli.mjs OUTPUT_DIRECTORY [NATIVE_BINARIES_DIRECTORY]\n');
@@ -35,23 +27,7 @@ if (!Array.isArray(releaseTargets) || releaseTargets.length === 0
 const targets = nativeDirectory ? releaseTargets : [`${process.platform}-${process.arch}`];
 const stage = await mkdtemp(join(destination, '.cli-stage-'));
 try {
-  const {metafile} = await build({
-    absWorkingDir: root,
-    entryPoints: {mcp: `${source}/mcp.mjs`},
-    outdir: stage,
-    outExtension: {'.js': '.mjs'},
-    bundle: true,
-    packages: 'external',
-    platform: 'node',
-    format: 'esm',
-    target: 'node22',
-    metafile: true,
-    legalComments: 'eof',
-    sourcemap: false,
-  });
-  for (const path of Object.keys(metafile.inputs)) {
-    if (!allowedInputs.has(path)) throw new Error(`Unexpected public CLI input: ${path}`);
-  }
+  await buildPublicMcp(stage);
   for (const file of metadata) await copyFile(join(root, source, file), join(stage, file));
   await copyFile(join(root, 'LICENSE'), join(stage, 'LICENSE'));
   await copyFile(join(root, source, 'run.mjs'), join(stage, 'run.mjs'));
@@ -67,7 +43,10 @@ try {
     nativeFiles.push(`bin/${target}/${filename}`);
   }
 
-  const {stdout} = await promisify(execFile)('npm', ['pack', stage, '--json', '--ignore-scripts', '--pack-destination', stage], {cwd: stage});
+  const npm = process.platform === 'win32'
+    ? [process.execPath, join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js')]
+    : ['npm'];
+  const {stdout} = await promisify(execFile)(npm[0], [...npm.slice(1), 'pack', stage, '--json', '--ignore-scripts', '--pack-destination', stage], {cwd: stage});
   const [artifact] = Object.values(JSON.parse(stdout));
   const allowedFiles = new Set([...bins, ...metadata, 'LICENSE', ...nativeFiles]);
   if (artifact?.files?.length !== allowedFiles.size || artifact.files.some(file => !allowedFiles.delete(file.path))) {

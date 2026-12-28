@@ -22,7 +22,7 @@
         <a class="cli-back" href="/download/">← Download</a>
         <h1>Tormie CLI</h1>
         <p>Search and cite your notes from a terminal, automate approved workspace tasks, and connect a local MCP client.</p>
-        <p class="cli-availability">Rust CLI 0.3.2-beta.2 · Public beta</p>
+        <p class="cli-availability">Rust CLI 0.4.0-beta.1 · Public beta</p>
       </div>
       <div class="cli-layout">
         <nav aria-label="On this page">
@@ -36,18 +36,20 @@
         <div class="cli-content">
           <section id="install" aria-labelledby="install-title">
             <h2 id="install-title">Install the CLI</h2>
-            <p>The npm package includes the Rust executable and a local <code>tormie-mcp</code> server. The launcher and MCP server require Node.js 22 or later. The beta supports x64 and ARM64 on macOS and Linux.</p>
+            <p>On Mac, choose <strong>Help → Install Command Line Tool…</strong> in a compatible Tormie app. You can also install its Agent Skill. The links follow app updates.</p>
+            <p>The npm package includes the Rust executable and a local <code>tormie-mcp</code> server. The launcher and MCP server require Node.js 22 or later. The beta supports macOS and Linux on x64 and ARM64, and Windows on x64.</p>
             <pre><code>npm install --global @getyak/tormie@beta
 tormie --version
 tormie doctor --json</code></pre>
             <p>Use an exact version to pin the CLI, or run it once without a global install.</p>
-            <pre><code>npm exec --package=@getyak/tormie@0.3.2-beta.2 -- tormie --help</code></pre>
+            <pre><code>npm exec --package=@getyak/tormie@0.4.0-beta.1 -- tormie --help</code></pre>
             <p>If you also have the Mac app, use <code>type -a tormie</code> and <code>tormie doctor --json</code> to check which command your shell launches.</p>
           </section>
           <section id="authorize" aria-labelledby="authorization-title">
             <h2 id="authorization-title">Authorize a terminal</h2>
+            <p>On macOS, run <code>tormie auth login</code> to approve note access in the browser. Use <code>tormie auth connect --access chat</code> for a separate chat grant from your signed-in Mac app.</p>
             <p>Run <code>tormie setup --open</code> or open <a href="https://app.tormie.com/?settings=developer">Developer access</a> in Tormie Web. Check the account and create a read-only knowledge credential for search and exact reads.</p>
-            <p>Put the one-time token in your host’s secret store. Supply it as <code>TORMIE_TOKEN</code> and supply the approved account ID as <code>TORMIE_EXPECTED_USER_ID</code> when launching Tormie. Keep the token out of command arguments, shell history and config files.</p>
+            <p>For the cloud service, set <code>TORMIE_API_URL=https://api.tormie.com</code>. For a private service, pass its address with <code>--base-url</code>. Put the one-time token in your host’s secret store. Supply it as <code>TORMIE_TOKEN</code> and supply the approved account ID as <code>TORMIE_EXPECTED_USER_ID</code> when launching Tormie. Keep the token out of command arguments, shell history and config files.</p>
             <pre><code>tormie auth status</code></pre>
             <p>Confirm the workspace and expiry in the result. Access covers original text and available transcripts of all eligible notes in the account, subject to your Library exclusions. Credentials expire after 30 days.</p>
           </section>
@@ -62,7 +64,15 @@ tormie doctor --json</code></pre>
             <p>Cite the record ID and version. Open that version in Tormie Web using <code>?record=RECORD_ID&amp;version=VERSION</code> while signed in to the same workspace. Follow the returned cursor or read continuation for more results.</p>
           </section>
           <section id="automate" aria-labelledby="automate-title">
-            <h2 id="automate-title">Count notes and analyze conversations</h2>
+            <h2 id="automate-title">Work with notes, Spaces and Agent chat</h2>
+            <p>Inspect commands and validate a synthetic note offline. The preview does not save it.</p>
+            <pre><code>tormie agent guide --compact
+tormie schema space update
+tormie add "Synthetic field note" --tag Trials --dry-run</code></pre>
+            <p>With the appropriate read grants, gather evidence by tag or open your private Spaces.</p>
+            <pre><code>tormie context "prototype" --project Trials --since 7d
+tormie space list</code></pre>
+            <p>Run <code>tormie chat</code> to open a conversation. Press F1 for the command guide. <code>tormie ask</code> saves a question and requests an AI response.</p>
             <p>Use a separately authorized workspace credential for these commands. Inspect its scopes with <code>tormie agent status</code>.</p>
             <pre><code>tormie stats | jq -r '.count'
 tormie stats --tag 'Research'

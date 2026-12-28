@@ -153,6 +153,44 @@ globalThis.fetch = (url, options) => {
     const denied = await client.callTool({name: 'tormie_notes_read', arguments: {record_id: foreign.id, version: foreign.version}});
     assert.equal(denied.isError, true);
 
+    // Exercise the actual published entrypoint as well as the source tree.
+    const scopes = ['records:read', 'records:write', 'library:read', 'pages:read', 'pages:write', 'space:read'];
+    const scopedToken = app.store.issueSession(user.id, {kind: 'api', scopes});
+    const scoped = new Client({name: 'synthetic-scoped-client', version: '1.0.0'});
+    const call = (name, args = {}) => scoped.callTool({name, arguments: args});
+    try {
+      await scoped.connect(new StdioClientTransport({command: process.execPath, args: ['--import', loader, join(entryDir, 'mcp.mjs')],
+        env: {...env, TORMIE_TOKEN: scopedToken.token, TORMIE_MCP_SCOPES: scopes.join(',')}, stderr: 'pipe'}));
+      const advertised = (await scoped.listTools()).tools.map(tool => tool.name);
+      assert.ok(advertised.includes('tormie_library_recall') && advertised.includes('tormie_page_update'));
+      assert.ok(!advertised.includes('tormie_library_capture') && !advertised.includes('tormie_notes_propose_create'));
+      const recalled = await call('tormie_library_recall', {question: 'What did I save?', terms: ['smaller experiment']});
+      assert.ok(Array.isArray(recalled.structuredContent.evidence));
+      const created = {text: 'Synthetic public MCP original', approved: true, idempotency_key: 'synthetic-note-1'};
+      const saved = (await call('tormie_notes_create', created)).structuredContent;
+      assert.equal(saved.saved, true);
+      assert.deepEqual((await call('tormie_notes_create', created)).structuredContent, saved);
+      const ref = {record_id: saved.record.id, version: saved.record.version};
+      assert.equal((await call('tormie_notes_read', ref)).structuredContent.text, created.text);
+      assert.deepEqual((await call('tormie_attachments_list', ref)).structuredContent.attachments, []);
+      assert.equal((await call('tormie_attachments_list', {record_id: foreign.id, version: 1})).isError, true);
+      const page = {title: 'Synthetic page', format: 'html', content: '<p>Synthetic</p>', idempotency_key: 'synthetic-page-1'};
+      assert.equal((await call('tormie_page_create', page)).isError, true);
+      const first = (await call('tormie_page_create', {...page, approved: true})).structuredContent;
+      assert.equal(first.revision, 1);
+      assert.equal((await call('tormie_page_create', {...page, approved: true})).structuredContent.id, first.id);
+      const change = {id: first.id, expected_revision: 1, title: 'Synthetic revision', approved: true, idempotency_key: 'synthetic-page-2'};
+      assert.equal((await call('tormie_page_update', change)).structuredContent.revision, 2);
+      const stale = await call('tormie_page_update', {...change, idempotency_key: 'synthetic-page-3'});
+      assert.equal(stale.structuredContent.code, 'stale_page');
+      assert.equal((await call('tormie_page_read', {id: first.id})).structuredContent.title, change.title);
+      const scopedRevoke = await fetch(base + '/tokens/' + scopedToken.id, {method: 'DELETE', headers});
+      assert.equal(scopedRevoke.status, 200);
+      assert.equal((await call('tormie_page_read', {id: first.id})).structuredContent.code, 'grant_unavailable');
+    } finally {
+      await scoped.close();
+    }
+
     const revoked = await fetch(base + '/tokens/' + grant.id, {method: 'DELETE', headers});
     assert.equal(revoked.status, 200);
     const unavailable = await client.callTool({name: 'tormie_notes_read', arguments: item.read_args});

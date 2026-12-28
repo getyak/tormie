@@ -1,46 +1,317 @@
 use super::*;
 use std::path::PathBuf;
 
+// Keep the executable offline. The parity test checks this snapshot against
+// the same Zod objects that the API and agent tools use.
+static ACTIONS: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("pages.json")).expect("embedded Space actions")
+});
+
+pub(crate) fn input_schema(action: &str) -> Value {
+    ACTIONS[action]["input_schema"].clone()
+}
+
+pub(crate) fn catalog() -> Vec<Value> {
+    ACTIONS
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(action, value)| {
+            let mut row = value.clone();
+            row.as_object_mut().unwrap().remove("input_schema");
+            let write = row["effect"] == "write";
+            row["command"] = json!(format!("library pages {action}"));
+            row["aliases"] = json!([format!("space {action}")]);
+            row["capability"] = json!("library_pages");
+            row["stdin"] = json!("json");
+            row["example"] = json!(format!(
+                "tormie space {action} --input-stdin{}",
+                if write { " --key KEY" } else { "" }
+            ));
+            if write {
+                row["required_flags"] = json!(["--key"]);
+                row["idempotency"] =
+                    json!("Keep the same key only for retries of identical input.");
+            }
+            row
+        })
+        .collect()
+}
+
 #[derive(Args)]
+#[command(
+    after_help = "Examples\n  tormie space list --limit 5\n  tormie space read --id UUID --length 0\n  tormie space create --title Walks --file walks.html --key KEY\n  tormie space update --id UUID --expected-revision 1 --pinned true --key KEY\n\nUse tormie schema space ACTION for the exact input and required access."
+)]
 pub(crate) struct PageArgs {
-    #[arg(value_parser=["list","read","history","create","update","state","delete","restore","rollback"])]
-    action: String,
-    /// JSON object containing action fields, e.g. id and expected_revision.
+    #[command(subcommand)]
+    action: Action,
+    // Older versions accepted these options before the action. Keep the
+    // two locations distinct so clap cannot silently replace a write key.
+    #[command(flatten)]
+    before: Upload,
+}
+
+#[derive(Args, Default)]
+struct Source {
+    /// JSON object of action fields. Each field can be supplied only once.
     #[arg(long, conflicts_with = "input_stdin")]
     input: Option<String>,
-    /// Read one JSON object from standard input.
-    #[arg(long)]
+    /// Read one JSON object from stdin. Prefer this for private content.
+    #[arg(long, conflicts_with = "token_stdin")]
     input_stdin: bool,
-    /// Read an HTML file, JSON block array or static Space folder.
-    #[arg(long)]
-    file: Option<PathBuf>,
-    #[arg(long)]
-    title: Option<String>,
-    /// Stable key for a write. Reuse only to retry identical input.
-    #[arg(long)]
+}
+
+#[derive(Args, Default)]
+struct Write {
+    #[command(flatten)]
+    source: Source,
+    /// Required for writes. Reuse only to retry identical input.
+    #[arg(long, visible_alias = "idempotency-key")]
     key: Option<String>,
 }
 
-impl PageArgs {
-    pub(super) fn execute(self, connection: Connection) -> Result<Value, Failure> {
-        let mut body: Value = match (self.input, self.input_stdin) {
-            (Some(raw), false) => serde_json::from_str(&raw).map_err(|_| invalid())?,
-            (None, true) => serde_json::from_reader(io::stdin().lock().take(12_001_025))
-                .map_err(|_| invalid())?,
-            (None, false) => json!({}),
-            _ => return Err(invalid()),
+#[derive(Args, Default)]
+struct Upload {
+    #[command(flatten)]
+    write: Write,
+    /// Create or update from an HTML file, JSON block array or static Space folder.
+    #[arg(long)]
+    file: Option<PathBuf>,
+    /// Name a new Space or rename an existing one.
+    #[arg(long)]
+    title: Option<String>,
+}
+
+fn once<T>(before: Option<T>, after: Option<T>) -> Result<Option<T>, Failure> {
+    match (before, after) {
+        (Some(_), Some(_)) => Err(invalid_page()),
+        (a, b) => Ok(a.or(b)),
+    }
+}
+
+#[derive(Args, Serialize)]
+struct Target {
+    /// Space UUID from list.
+    #[arg(long)]
+    id: Option<String>,
+    /// Current revision from read. Required when changing an existing Space.
+    #[arg(long)]
+    expected_revision: Option<u64>,
+}
+
+#[derive(Args, Serialize)]
+struct Window {
+    /// Start at the next_offset returned by the previous request.
+    #[arg(long)]
+    offset: Option<u64>,
+    /// Return between 1 and 10 entries.
+    #[arg(long)]
+    limit: Option<u64>,
+}
+
+#[derive(Subcommand, Serialize)]
+#[serde(tag = "action", rename_all = "lowercase")]
+enum Action {
+    /// List private Spaces, optionally searching by title.
+    List {
+        #[command(flatten)]
+        #[serde(skip)]
+        source: Source,
+        /// Match a title.
+        #[arg(long)]
+        query: Option<String>,
+        /// List Spaces in Trash.
+        #[arg(long)]
+        #[serde(skip_serializing_if = "is_false")]
+        trash: bool,
+        #[command(flatten)]
+        #[serde(flatten)]
+        window: Window,
+    },
+    /// Read a revision. Use --length 0 to get the current metadata and state.
+    Read {
+        #[command(flatten)]
+        #[serde(skip)]
+        source: Source,
+        /// Space UUID from list.
+        #[arg(long)]
+        id: Option<String>,
+        /// Omit to read the latest revision.
+        #[arg(long)]
+        revision: Option<u64>,
+        /// Continue a previous read from next_offset.
+        #[arg(long)]
+        offset: Option<u64>,
+        /// Number of Unicode characters, up to 2,000.
+        #[arg(long)]
+        length: Option<u64>,
+    },
+    /// List saved revisions of a Space, newest first.
+    History {
+        #[command(flatten)]
+        #[serde(skip)]
+        source: Source,
+        /// Space UUID from list.
+        #[arg(long)]
+        id: Option<String>,
+        #[command(flatten)]
+        #[serde(flatten)]
+        window: Window,
+    },
+    /// Save a private Space with --title and --file, or pass JSON on stdin.
+    Create {
+        #[command(flatten)]
+        #[serde(skip)]
+        upload: Upload,
+    },
+    /// Rename, pin or change a Space. A find and replacement pair must match exactly once.
+    Update {
+        #[command(flatten)]
+        #[serde(skip)]
+        upload: Upload,
+        #[command(flatten)]
+        #[serde(flatten)]
+        target: Target,
+        /// Set true to pin or false to unpin.
+        #[arg(long, action = clap::ArgAction::Set)]
+        pinned: Option<bool>,
+        #[arg(long)]
+        find: Option<String>,
+        #[arg(long)]
+        replacement: Option<String>,
+    },
+    /// Save JSON data without changing the layout. Supply both current revisions.
+    State {
+        #[command(flatten)]
+        #[serde(skip)]
+        write: Write,
+        #[command(flatten)]
+        #[serde(flatten)]
+        target: Target,
+        #[arg(long)]
+        expected_state_revision: Option<u64>,
+        /// A JSON object of up to 2 KiB.
+        #[arg(long)]
+        state_json: Option<String>,
+    },
+    /// Move the selected Space to Trash.
+    Delete {
+        #[command(flatten)]
+        #[serde(skip)]
+        write: Write,
+        #[command(flatten)]
+        #[serde(flatten)]
+        target: Target,
+    },
+    /// Restore a Space from Trash.
+    Restore {
+        #[command(flatten)]
+        #[serde(skip)]
+        write: Write,
+        #[command(flatten)]
+        #[serde(flatten)]
+        target: Target,
+    },
+    /// Copy a historical layout and title into a new revision.
+    Rollback {
+        #[command(flatten)]
+        #[serde(skip)]
+        write: Write,
+        #[command(flatten)]
+        #[serde(flatten)]
+        target: Target,
+        /// Historical revision to copy.
+        #[arg(long)]
+        revision: Option<u64>,
+    },
+}
+
+impl Action {
+    fn options(self) -> Upload {
+        let write = match self {
+            Self::Create { upload } | Self::Update { upload, .. } => return upload,
+            Self::List { source, .. }
+            | Self::Read { source, .. }
+            | Self::History { source, .. } => Write { source, key: None },
+            Self::State { write, .. }
+            | Self::Delete { write, .. }
+            | Self::Restore { write, .. }
+            | Self::Rollback { write, .. } => write,
         };
-        let fields = body.as_object_mut().ok_or_else(invalid)?;
-        if let Some(file) = self.file {
-            if !matches!(self.action.as_str(), "create" | "update") {
-                return Err(invalid());
+        Upload {
+            write,
+            ..Upload::default()
+        }
+    }
+}
+
+fn invalid_page() -> Failure {
+    Failure::input(
+        "Check the action fields in `tormie schema space ACTION`. Supply each field only once.",
+    )
+}
+
+impl PageArgs {
+    pub(crate) fn execute(self, connection: Connection) -> Result<Value, Failure> {
+        let mut args = serde_json::to_value(&self.action).map_err(|_| invalid_page())?;
+        let flags = args.as_object_mut().ok_or_else(invalid_page)?;
+        let name = flags.remove("action").ok_or_else(invalid_page)?;
+        let action = name.as_str().ok_or_else(invalid_page)?;
+        let contract = ACTIONS.get(action).ok_or_else(invalid_page)?;
+        let write = contract["effect"] == "write";
+        let after = self.action.options();
+        let key = once(self.before.write.key, after.write.key)?;
+        let title = once(self.before.title, after.title)?;
+        let file = once(self.before.file, after.file)?;
+        let before = self.before.write.source;
+        let after = after.write.source;
+        if before.input_stdin && after.input_stdin {
+            return Err(invalid_page());
+        }
+        if write != key.is_some() {
+            return Err(Failure::input(
+                "Use --key for Space writes only. Reuse it when retrying.",
+            ));
+        }
+        if let Some(key) = &key {
+            crate::batch::key(key)?;
+        }
+        let mut body: Value = match (
+            once(before.input, after.input)?,
+            before.input_stdin || after.input_stdin,
+        ) {
+            (Some(raw), false) => serde_json::from_str(&raw).map_err(|_| invalid_page())?,
+            (None, true) => {
+                let mut bytes = Vec::new();
+                io::stdin()
+                    .lock()
+                    .take(12_001_025)
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| invalid_page())?;
+                if bytes.len() > 12_001_024 {
+                    return Err(invalid_page());
+                }
+                serde_json::from_slice(&bytes).map_err(|_| invalid_page())?
+            }
+            (None, false) => json!({}),
+            _ => return Err(invalid_page()),
+        };
+        let fields = body.as_object_mut().ok_or_else(invalid_page)?;
+        for (key, value) in flags {
+            if !value.is_null() && fields.insert(key.clone(), value.take()).is_some() {
+                return Err(invalid_page());
+            }
+        }
+        if let Some(file) = file {
+            if !matches!(action, "create" | "update") {
+                return Err(invalid_page());
             }
             let folder = file.is_dir();
             let data = if folder {
-                let (title, html) = static_space(&file)?;
-                if self.action == "create"
-                    && self.title.is_none()
-                    && let Some(title) = title
+                let (suggestion, html) = static_space(&file)?;
+                if action == "create"
+                    && title.is_none()
+                    && let Some(title) = suggestion
                 {
                     fields.entry("title").or_insert(json!(title));
                 }
@@ -55,41 +326,64 @@ impl PageArgs {
                 "html"
             };
             if fields.insert("content".into(), json!(data)).is_some() {
-                return Err(invalid());
+                return Err(invalid_page());
             }
             fields.entry("format").or_insert(json!(format));
         }
-        if let Some(title) = self.title
+        if let Some(title) = title
             && fields.insert("title".into(), json!(title)).is_some()
         {
-            return Err(invalid());
+            return Err(invalid_page());
         }
-        let write = !matches!(self.action.as_str(), "list" | "read" | "history");
-        if write != self.key.is_some() {
-            return Err(Failure::input(
-                "Use --key for page writes only. Reuse it when retrying.",
-            ));
-        }
+        validate_page(action, fields)?;
+        validate(&contract["input_schema"], &mut body).map_err(|_| invalid_page())?;
         let api = connection.connect(false)?;
-        api.check_scope("records:read")?;
-        api.check_scope("library:read")?;
-        api.check_scope("pages:read")?;
-        if write {
-            api.check_scope("pages:write")?;
+        for scope in contract["required_scopes"].as_array().unwrap() {
+            api.check_scope(scope.as_str().unwrap())?;
         }
         require_capability(
             &api.get("/config", &[])?["capabilities"],
             "library_pages",
             "Use a service with Library Pages.",
         )?;
-        let result = api.post(
-            &format!("/library/pages/{}", self.action),
-            &body,
-            self.key.as_deref(),
-        )?;
+        let result = api.post(&format!("/library/pages/{action}"), &body, key.as_deref())?;
         api.emit_notice();
         Ok(result)
     }
+}
+
+// The service applies these cross-field constraints in addition to the
+// individual Zod types. Catch malformed mutations before any network access.
+fn validate_page(action: &str, fields: &mut Map<String, Value>) -> Result<(), Failure> {
+    for key in ["title", "query"] {
+        if let Some(value) = fields.get_mut(key) {
+            trim(value);
+        }
+    }
+    let has = |key: &str| fields.contains_key(key);
+    if action == "update"
+        && (fields.len() < 3
+            || (has("format") && !has("content"))
+            || (has("content") && has("find"))
+            || has("find") != has("replacement"))
+    {
+        return Err(Failure::input(
+            "Specify a change. Replace content or supply both --find and --replacement.",
+        ));
+    }
+    if action == "state" {
+        let data = fields
+            .get("state_json")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid_page)?;
+        if data.len() > 2048 || !matches!(serde_json::from_str::<Value>(data), Ok(Value::Object(_)))
+        {
+            return Err(Failure::input(
+                "Use a JSON object up to 2 KiB for state_json.",
+            ));
+        }
+    }
+    Ok(())
 }
 
 // Compile a static Space to one portable HTML document. Only include directly

@@ -8,6 +8,49 @@ release=importlib.util.module_from_spec(spec);spec.loader.exec_module(release)
 stage_spec=importlib.util.spec_from_file_location('stage_preview',Path(__file__).with_name('prepare_appcast.py'))
 stage=importlib.util.module_from_spec(stage_spec);stage_spec.loader.exec_module(stage)
 class ReleaseTests(unittest.TestCase):
+ def test_terminal_components_match_the_candidate_and_are_static_in_archives(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   app=Path(tmp)/'Tormie.app'
+   launcher=app/'Contents/MacOS/tormie'
+   resources=app/'Contents/Resources/cli'
+   version=resources/'version'
+   skill=resources/'skills/tormie-cli/SKILL.md'
+   mcp=app/'Contents/Resources/prototype/cli/mcp.mjs'
+   mcp.parent.mkdir(parents=True)
+   mcp.write_text('// Synthetic module')
+   skill.parent.mkdir(parents=True)
+   launcher.parent.mkdir(parents=True)
+   launcher.write_text('synthetic binary')
+   launcher.chmod(0o755)
+   skill.write_text('---\nname: tormie-cli\ndescription: Synthetic Skill\n---\n\nInstructions')
+   with patch.object(release,'run',return_value=SimpleNamespace(stdout='tormie 0.4.0\n')) as probe:
+    release.validate_terminal_tools(app,local_candidate=False) # historical signed archive
+    with self.assertRaisesRegex(ValueError,'version'):
+     release.validate_terminal_tools(app,local_candidate=True)
+    version.write_text('0.4.0\n')
+    release.validate_terminal_tools(app,local_candidate=False)
+    probe.assert_not_called()
+    release.validate_terminal_tools(app,local_candidate=True)
+    probe.assert_called_once_with([launcher.resolve(),'--version'],env={},stdin=subprocess.DEVNULL,
+                                  capture_output=True,text=True,timeout=5)
+    version.write_text('0.3.0')
+    with self.assertRaisesRegex(ValueError,'differs'):
+     release.validate_terminal_tools(app,local_candidate=True)
+    version.write_text('0.4')
+    with self.assertRaisesRegex(ValueError,'version'):
+     release.validate_terminal_tools(app,local_candidate=False)
+    version.write_text('0.4.0')
+    skill.write_text('---\nname: another-skill\n---')
+    with self.assertRaisesRegex(ValueError,'Skill'):
+     release.validate_terminal_tools(app,local_candidate=True)
+    skill.unlink()
+    with self.assertRaisesRegex(ValueError,'SKILL.md'):
+     release.validate_terminal_tools(app,local_candidate=True)
+    skill.symlink_to(launcher)
+    with self.assertRaisesRegex(ValueError,'linked'):
+     release.validate_terminal_tools(app,local_candidate=False)
+    self.assertEqual(probe.call_count,2)
+
  def test_download_defaults_to_pkg_while_appcast_uses_zip(self):
   with tempfile.TemporaryDirectory() as tmp:
    root=Path(tmp);output=root/'publish'

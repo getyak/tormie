@@ -28,6 +28,7 @@ pub(super) struct Controls {
 
 pub(super) enum Panel {
     Help(usize),
+    Guide(super::guide::Guide),
     Hotkeys,
     Status,
     Sessions(Picker),
@@ -52,7 +53,7 @@ impl Picker {
     }
 }
 
-fn search_key(text: &str) -> String {
+pub(super) fn search_key(text: &str) -> String {
     text.nfkc().flat_map(char::to_lowercase).collect()
 }
 
@@ -109,6 +110,9 @@ impl App {
         }
         match spec.command {
             Command::Help => self.controls.panel = Some(Panel::Help(0)),
+            Command::Guide => {
+                self.controls.panel = Some(Panel::Guide(super::guide::Guide::open(argument)))
+            }
             Command::Hotkeys => self.controls.panel = Some(Panel::Hotkeys),
             Command::Status => self.controls.panel = Some(Panel::Status),
             Command::Exit => return Ok(true),
@@ -341,6 +345,7 @@ impl App {
                     _ => {}
                 }
             }
+            Some(Panel::Guide(guide)) => guide.edit(key),
             Some(Panel::Help(offset)) => match key.code {
                 KeyCode::Up | KeyCode::PageUp => *offset = offset.saturating_sub(1),
                 KeyCode::Down | KeyCode::PageDown => {

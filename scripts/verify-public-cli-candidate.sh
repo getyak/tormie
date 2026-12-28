@@ -37,6 +37,7 @@ test "$(node -p 'require(process.argv[1]).version' "$installed_package/package.j
 tormie mcp config | node -e 'const fs = require("node:fs"); const config = JSON.parse(fs.readFileSync(0, "utf8")); fs.accessSync(config.args[0]);'
 platform="$(node -p '`${process.platform}-${process.arch}`')"
 native="$installed_package/bin/$platform/tormie"
+node scripts/eval-cli.mjs "$native"
 node packages/cli-rs/tests/service-smoke.mjs "$native"
 node packages/cli-rs/tests/knowledge-smoke.mjs "$native"
 node packages/cli-rs/tests/data-tools-smoke.mjs "$native"

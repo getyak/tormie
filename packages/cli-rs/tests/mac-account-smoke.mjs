@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { packageMacCli } from '../../../apps/macos-prototype/package-cli.mjs';
 import { SessionVault } from '../../../apps/macos-prototype/session-vault.mjs';
+import {grantSyntheticProcessing} from '../../../tests/helpers/privacy.mjs';
 import { configuration } from '../../../server/config.mjs';
 import { createApplication } from '../../../server/http.mjs';
 
@@ -85,6 +86,17 @@ try {
   assert.equal((await run('auth', 'connect', '--app', bundle)).reused, true);
   assert.equal((await run('auth', 'status')).connected, true);
   assert.equal((await run('notes', 'list')).total, 0);
+  // A read-only Mac profile must not shadow the separate chat grant during recovery.
+  grantSyntheticProcessing(app, owner);
+  const chat = await run('auth', 'connect', '--app', bundle, '--access', 'chat', '--expected-email', owner.email);
+  assert.equal(chat.account.id, owner.id);
+  const submitted = await run('ask', 'Synthetic test only', '--wait', '0', '--key', 'synthetic:ask');
+  assert.ok(submitted.run.id);
+  assert.equal((await run('runs', 'read', '--id', submitted.run.id)).run.id, submitted.run.id);
+  assert.equal((await run('auth', 'status', '--access', 'chat')).connected, true);
+  assert.equal((await run('auth', 'disconnect', '--access', 'chat')).revoked, true);
+  await assert.rejects(run('runs', 'read', '--id', submitted.run.id),
+    error => JSON.parse(error.stderr).error.code === 'scope_denied');
   await assert.rejects(run('notes', 'create', '--text', 'Synthetic denied write'),
     error => JSON.parse(error.stderr).error.code === 'scope_denied');
   await assert.rejects(run('auth', 'disconnect', '--expected-email', 'other@example.invalid'),
@@ -106,6 +118,7 @@ try {
   assert.equal((await session.json()).user.id, owner.id);
   console.log('Rust Mac account bridge verified signature, separate Keychain grant, repeat connection, expiry metadata and scoped revocation.');
 } finally {
+  if (run) await run('auth', 'disconnect', '--access', 'chat').catch(() => {});
   if (run) await run('auth', 'disconnect').catch(() => {});
   if (vault) await vault.clear();
   server.closeAllConnections();

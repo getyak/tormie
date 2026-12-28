@@ -20,7 +20,9 @@ every API request carries the verified account UUID in `X-Tormie-User-ID`;
 accidentally replacing the client token cannot redirect an operation to another
 workspace. These optional expectations are configuration, not new grants.
 
-Call `tormie_workspace_status` first. It rechecks current authentication and
+Call `tormie_workspace_status` first. For long action lists pass the returned `next_offset` as `offset` until it is null. Memory discovery and reads require both `records:read` and `space:read`. Attachment inventory requires `records:read`. The [Mac and npm MCP distributions](../../docs/cli-mcp-access.md) use a smaller default set of tools.
+
+The workspace status tool rechecks current authentication and
 returns account identity, expiry, effective scopes and bounded boolean service
 capabilities. Its compact action manifest separates discovery (`observe`), data
 reads (`extract`) and intentional writes (`act`), with required scopes,
@@ -34,7 +36,7 @@ a cached authenticated state. Choose API/MCP/CLI first, accessible DOM/native
 controls second, and vision only when a structured route is unavailable.
 
 `TORMIE_MCP_SCOPES` is a comma-separated local allowlist. Its default is
-`records:read,messages:read,feedback:read`. Adding a scope here cannot grant a scope that
+`records:read,messages:read,feedback:read,agent-workspace:read`. Adding a scope here cannot grant a scope that
 the token does not have. Scope checks, expiry, account isolation and token
 revocation are enforced by the backend on every request.
 

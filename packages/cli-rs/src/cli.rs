@@ -17,6 +17,9 @@ use crate::note_read::{ListArgs, ReadArgs, SearchArgs};
 use crate::operations::OperationsCommand;
 use crate::{auth, batch, mac_account};
 
+mod discovery;
+mod installation;
+mod shortcuts;
 mod usage;
 
 #[derive(Parser)]
@@ -71,10 +74,33 @@ enum RootCommand {
         #[command(subcommand)]
         command: NoteCommand,
     },
+    /// Manage private, versioned Library Spaces.
+    Space(Box<knowledge::PageArgs>),
     /// Report the local installation without network access.
-    Doctor,
+    Doctor {
+        /// Open the verified Mac application's installation dialog for review.
+        #[arg(long)]
+        fix: bool,
+    },
+    /// Identify the running CLI and its installation channel offline.
+    Version,
+    /// Check the npm beta or report how to update the native installation.
+    Update {
+        /// Check availability only. Never install or change PATH.
+        #[arg(long)]
+        check: bool,
+    },
+    /// Save one original from text, a file or a pipe without requesting AI.
+    Add(shortcuts::Add),
+    /// Send a saved question to Tormie Agent. This requests AI processing.
+    Ask(shortcuts::Ask),
     /// Show available command families.
-    Help { command: Vec<String> },
+    Help {
+        command: Vec<String>,
+        /// Print a small JSON index. Use schema COMMAND for full arguments.
+        #[arg(long, conflicts_with = "command")]
+        compact: bool,
+    },
     /// Print a machine-readable input schema.
     Schema { command: Vec<String> },
     /// Open Tormie Web to set up a scoped terminal grant.
@@ -97,6 +123,7 @@ enum RootCommand {
 
 #[derive(Subcommand)]
 enum McpCommand {
+    /// Print the local MCP launcher and required environment variable names.
     Config,
 }
 
@@ -187,11 +214,28 @@ impl NativeAuthCommand {
             }
             Self::Status {
                 access: mac_account::Access::Chat,
-            } => output(mac_account::status(connection, mac_account::Access::Chat)?),
+            } if !connection.token_stdin && env::var_os("TORMIE_TOKEN").is_none() => {
+                output(mac_account::status(connection, mac_account::Access::Chat)?)
+            }
             Self::Status { .. } | Self::Logout
                 if connection.token_stdin || env::var_os("TORMIE_TOKEN").is_some() =>
             {
-                let api = connection.connect(false)?;
+                let chat = matches!(
+                    self,
+                    Self::Status {
+                        access: mac_account::Access::Chat
+                    }
+                );
+                let api = if chat {
+                    connection.connect_for_chat()?
+                } else {
+                    connection.connect(false)?
+                };
+                if chat {
+                    for scope in mac_account::CHAT_SCOPES {
+                        api.check_scope(scope)?;
+                    }
+                }
                 if matches!(self, Self::Logout) {
                     output(api.post("/auth/logout", &json!({}), None)?)
                 } else {
@@ -214,7 +258,7 @@ impl NativeAuthCommand {
                             "state": "verified",
                             "account": api.session()["user"],
                             "origin": api.origin(),
-                            "expires_at": api.session()["session"]["expires_at"],
+                            "expires_at": api.session()["token"].get("expires_at").filter(|v| !v.is_null()).unwrap_or(&api.session()["session"]["expires_at"]),
                             "scopes": api.session()["token"]["scopes"],
                         })),
                     )
@@ -319,33 +363,53 @@ fn password_login(
     }
 }
 
-fn setup(open: bool) -> Result<(), Failure> {
+fn setup(open: bool, as_json: bool) -> Result<(), Failure> {
     let url = "https://app.tormie.com/?settings=developer";
     if open {
         auth::open_browser(url)?;
     }
+    if as_json {
+        return output(
+            json!({"schema_version":1, "developer_url":url,"opened":open,
+            "browser_login":cfg!(target_os="macos").then_some("tormie auth login"),
+            "required_environment":["TORMIE_API_URL","TORMIE_TOKEN","TORMIE_EXPECTED_USER_ID"],"cloud_origin":"https://api.tormie.com",
+            "verify":"tormie auth status", "chat_verification":"tormie auth status --access chat",
+            "next_action": if cfg!(target_os="macos") {"Run tormie auth login to approve note access."} else {"Set the intended service URL, a scoped token and the expected workspace UUID."}}),
+        );
+    }
     writeln!(io::stdout().lock(),
-        "Open Tormie Web Developer access and create a scoped grant.\n{url}\n\nFor browser device approval use tormie auth login. For an explicit token, set TORMIE_TOKEN in your host secret store and pin TORMIE_EXPECTED_USER_ID. Verify with tormie auth status."
+        "Open Tormie Web Developer access and create a scoped grant.\n{url}\n\nOn macOS use tormie auth login for browser approval. For an explicit token, pin TORMIE_API_URL to https://api.tormie.com or your intended service, set TORMIE_TOKEN in your host secret store and pin TORMIE_EXPECTED_USER_ID. Verify with tormie auth status."
     ).map_err(|_| output_failure())
 }
 
 fn mcp_config() -> Result<(), Failure> {
-    let (command, args) = match env::var("TORMIE_PACKAGED_MCP") {
+    let bundle = installation::bundled_mcp();
+    let (command, args, channel) = match env::var("TORMIE_PACKAGED_MCP") {
         Ok(path) if std::path::Path::new(&path).is_absolute() => (
-            env::var("TORMIE_PACKAGED_NODE").unwrap_or_else(|_| "node".into()),
-            vec![path],
+            PathBuf::from(env::var_os("TORMIE_PACKAGED_NODE").unwrap_or_else(|| "node".into())),
+            vec![PathBuf::from(path)],
+            "npm",
         ),
-        _ => ("tormie-mcp".into(), Vec::new()),
+        _ => match bundle {
+            Some((node, script)) => (node, vec![script], "mac_app"),
+            None => (PathBuf::from("tormie-mcp"), Vec::new(), "standalone"),
+        },
     };
+    let mut required = vec!["TORMIE_TOKEN", "TORMIE_EXPECTED_USER_ID"];
+    if channel == "standalone" {
+        required.push("TORMIE_API_URL");
+    }
     output(json!({
-        "command": command,
-        "args": args,
-        "required_environment": ["TORMIE_TOKEN", "TORMIE_EXPECTED_USER_ID"]
+        "command": command, "args": args, "channel": channel,
+        "required_environment": required,
+        "optional_environment": ["TORMIE_MCP_SCOPES"],
+        "access": if channel == "standalone" {"Use a separately installed tormie-mcp with the intended origin and matching scoped token."} else {"The bundled server uses https://api.tormie.com and defaults to knowledge:read. Additional tools require explicit host scopes and corresponding account grants."}
     }))
 }
 
-pub(crate) fn discovery() -> Value {
+pub(crate) fn discovery(compact: bool) -> Value {
     let mut commands = knowledge::catalog();
+    commands.extend(knowledge::page_catalog());
     for (command, effect, scopes) in [
         (
             "chat",
@@ -365,10 +429,26 @@ pub(crate) fn discovery() -> Value {
         ("auth disconnect", "credential_revocation", &[][..]),
         ("agent guide", "observe", &[][..]),
         ("agent status", "observe", &[][..]),
-        ("agent workspace context", "read", &["agent-workspace:read"][..]),
-        ("agent workspace files", "read", &["agent-workspace:read"][..]),
-        ("agent workspace propose", "proposal", &["agent-workspace:propose"][..]),
-        ("agent workspace proposals", "read", &["agent-workspace:propose"][..]),
+        (
+            "agent workspace context",
+            "read",
+            &["agent-workspace:read"][..],
+        ),
+        (
+            "agent workspace files",
+            "read",
+            &["agent-workspace:read"][..],
+        ),
+        (
+            "agent workspace propose",
+            "proposal",
+            &["agent-workspace:propose"][..],
+        ),
+        (
+            "agent workspace proposals",
+            "read",
+            &["agent-workspace:propose"][..],
+        ),
         (
             "agent run",
             "provider_run",
@@ -399,18 +479,59 @@ pub(crate) fn discovery() -> Value {
         ("tokens revoke", "credential_administration", &[][..]),
         ("config", "observe", &[][..]),
         ("sync", "read", &["records:read", "messages:read"][..]),
+        (
+            "import",
+            "preview_or_write",
+            &["records:read", "records:write"][..],
+        ),
         ("import flomo", "preview_or_write", &["records:write"][..]),
         (
             "export",
             "local_export",
             &["records:read", "messages:read"][..],
         ),
-        ("harness", "observe_or_explicit_write", &[][..]),
-        ("doctor", "observe", &[][..]),
+        (
+            "harness",
+            "observe_or_explicit_write",
+            &["records:read", "messages:read"][..],
+        ),
+        ("doctor", "observe_or_open_installer", &[][..]),
+        ("version", "observe", &[][..]),
+        ("update", "observe", &[][..]),
+        ("add", "preview_or_write", &["records:write"][..]),
+        (
+            "ask",
+            "provider_run",
+            &["messages:read", "messages:write", "agent:run"][..],
+        ),
         ("setup", "credential_setup", &[][..]),
+        ("help", "observe", &[][..]),
+        ("schema", "observe", &[][..]),
         ("mcp config", "observe", &[][..]),
     ] {
-        commands.push(json!({"command":command,"effect":effect,"required_scopes":scopes}));
+        commands.push(discovery::entry(command, effect, scopes));
+    }
+    if compact {
+        for entry in &mut commands {
+            entry.as_object_mut().unwrap().retain(|name, _| {
+                matches!(
+                    name.as_str(),
+                    "command"
+                        | "effect"
+                        | "required_scopes"
+                        | "conditional_scopes"
+                        | "alternative_scopes"
+                        | "default"
+                        | "aliases"
+                        | "required_flags"
+                        | "when_request_ai"
+                        | "sensitive_output"
+                        | "sensitive_output_flag"
+                        | "dry_run_scopes"
+                        | "notes_only_scopes"
+                )
+            });
+        }
     }
     json!({
         "schema_version": 1,
@@ -418,7 +539,8 @@ pub(crate) fn discovery() -> Value {
         "engine": "rust",
         "commands": commands,
         "workflow": ["agent status", "search", "read", "context get"],
-        "output": "One JSON data value on stdout. Diagnostics on stderr. Exit 2 for invalid input and 1 for operational failure."
+        "discovery": "Run tormie schema COMMAND for the payload, CLI arguments and required access. A flags_only command takes arguments directly. Its schema does not enable JSON stdin.",
+        "output": "Data commands emit JSON on stdout by default. Chat is interactive. Diagnostics go to stderr. Exit 2 for invalid input and 1 for operational failure."
     })
 }
 
@@ -530,45 +652,34 @@ impl Cli {
                 }
                 NoteCommand::Browse(args) => output(args.execute(connection)?),
             },
+            Some(RootCommand::Space(args)) => output(args.execute(connection)?),
+            Some(RootCommand::Knowledge(command)) if command.markdown() => {
+                if self.json {
+                    return Err(Failure::input("Choose either --json or --format markdown."));
+                }
+                shortcuts::markdown(&command.execute(connection)?)
+            }
             Some(RootCommand::Knowledge(command)) => output(command.execute(connection)?),
             Some(RootCommand::Operations(command)) => output(command.execute(connection)?),
             Some(RootCommand::Data(command)) => output(command.execute(connection)?),
-            Some(RootCommand::Doctor) => output(doctor()),
-            Some(RootCommand::Setup { open }) => setup(open),
+            Some(RootCommand::Doctor { fix }) => installation::diagnose(fix),
+            Some(RootCommand::Version) => output(installation::version()),
+            Some(RootCommand::Update { check }) => installation::update(check),
+            Some(RootCommand::Add(args)) => args.execute(connection),
+            Some(RootCommand::Ask(args)) => args.execute(connection),
+            Some(RootCommand::Setup { open }) => setup(open, self.json),
             Some(RootCommand::Mcp {
                 command: McpCommand::Config,
             }) => mcp_config(),
-            Some(RootCommand::Schema { command }) => output(command_schema(&command)?),
-            Some(RootCommand::Help { command }) if self.json && !command.is_empty() => {
-                let prefix = command.join(" ");
-                let catalog = discovery();
-                let matches: Vec<_> = catalog["commands"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|item| {
-                        item["command"].as_str().is_some_and(|name| {
-                            name.strip_prefix(&prefix)
-                                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-                        })
-                    })
-                    .cloned()
-                    .collect();
-                if matches.is_empty() {
-                    return Err(Failure::input("Unknown command."));
-                }
-                if let Ok(schema) = command_schema(&command) {
-                    output(schema)
-                } else {
-                    let mut catalog = catalog;
-                    catalog["commands"] = json!(matches);
-                    output(catalog)
-                }
+            Some(RootCommand::Schema { command }) => output(discovery::schema(&command)?),
+            Some(RootCommand::Help { compact: true, .. }) => output(discovery(true)),
+            Some(RootCommand::Help { command, .. }) if self.json && !command.is_empty() => {
+                output(discovery::schema(&command)?)
             }
-            Some(RootCommand::Help { command }) if command == ["legacy"] => {
+            Some(RootCommand::Help { command, .. }) if command == ["legacy"] => {
                 print_help(&mut Cli::command())
             }
-            Some(RootCommand::Help { command }) if !command.is_empty() => {
+            Some(RootCommand::Help { command, .. }) if !command.is_empty() => {
                 let mut root = Cli::command();
                 root.build();
                 let mut current = &mut root;
@@ -579,39 +690,10 @@ impl Cli {
                 }
                 print_help(current)
             }
-            Some(RootCommand::Help { .. }) | None if self.json => output(discovery()),
+            Some(RootCommand::Help { .. }) | None if self.json => output(discovery(false)),
             Some(RootCommand::Help { .. }) | None => print_help(&mut Cli::command()),
         }
     }
-}
-
-fn command_schema(words: &[String]) -> Result<Value, Failure> {
-    if let Some(schema) = knowledge::schema(words) {
-        return Ok(schema);
-    }
-    if let [group, command] = words
-        && group == "auth"
-    {
-        let (effect, properties, example) = match command.as_str() {
-            "connect" => (
-                "credential_setup",
-                json!({
-                    "app":{"type":"string"},"base_url":{"type":"string"},
-                    "expected_email":{"type":"string"},"expected_user_id":{"type":"string"}
-                }),
-                "tormie auth connect --expected-email ADDRESS",
-            ),
-            "status" => ("observe", json!({}), "tormie auth status"),
-            "disconnect" => ("credential_revocation", json!({}), "tormie auth disconnect"),
-            _ => return Err(Failure::input("Use help auth to discover sign-in options.")),
-        };
-        return Ok(json!({
-            "schema_version":1,"product":"Tormie","command":format!("auth {command}"),
-            "input_schema":{"type":"object","properties":properties,"required":[],"additionalProperties":false},
-            "required_scopes":[],"effect":effect,"flags_only":true,"example":example
-        }));
-    }
-    note_schema(words)
 }
 
 fn doctor() -> Value {

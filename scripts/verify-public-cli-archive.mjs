@@ -6,6 +6,14 @@ import {readFile, stat} from 'node:fs/promises';
 
 function hasExecutableHeader(bytes, platform) {
   if (bytes.length < 24) return false;
+  if (platform === 'win32-x64') {
+    // The DOS stub points to a PE signature followed by a COFF header and PE32+ optional header.
+    if (bytes.length < 64 || bytes.readUInt16LE(0) !== 0x5a4d) return false;
+    const offset = bytes.readUInt32LE(0x3c);
+    return offset >= 64 && offset + 26 <= bytes.length && bytes.readUInt32LE(offset) === 0x4550 &&
+      bytes.readUInt16LE(offset + 4) === 0x8664 && (bytes.readUInt16LE(offset + 22) & 0x2002) === 2 &&
+      bytes.readUInt16LE(offset + 24) === 0x20b;
+  }
   if (platform === 'darwin-arm64' || platform === 'darwin-x64') {
     const cpu = platform === 'darwin-arm64' ? 0x0100000c : 0x01000007;
     return bytes.readUInt32LE(0) === 0xfeedfacf && bytes.readUInt32LE(4) === cpu && bytes.readUInt32LE(12) === 2;
@@ -42,7 +50,7 @@ export async function verifyPublicCliArchive(tarball, manifest, expectedSha256) 
 
   const archive = (...args) => execFileSync('tar', args, {encoding: 'utf8', maxBuffer: 64 * 1024, timeout: 30000});
   const paths = archive('-tzf', tarball).replace(/\n$/, '').split('\n');
-  const binaryPaths = manifest.tormiePlatforms.map(platform => `package/bin/${platform}/tormie`);
+  const binaryPaths = manifest.tormiePlatforms.map(platform => `package/bin/${platform}/${platform === 'win32-x64' ? 'tormie.exe' : 'tormie'}`);
   const expectedPaths = ['package/package.json', 'package/README.md', 'package/LICENSE', 'package/run.mjs', 'package/mcp.mjs', ...binaryPaths];
   assert.deepEqual([...paths].sort(), expectedPaths.sort(), 'Candidate tarball does not match the public file list');
   const modes = archive('-tvzf', tarball).replace(/\n$/, '').split('\n').map(line => line.split(/\s/, 1)[0]);

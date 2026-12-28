@@ -56,12 +56,31 @@ Changing access invalidates the previous turn's grant even if the owner switches
 
 This setting is separate from external token grants. It requires a tool-enabled, signed-in conversation and a permitted AI provider. Access is captured on run creation and checked again on each call. Filtered Notes research, message-only and terminal read sessions do not grant these tools. Page content is untrusted data.
 
+### Terminal and Agent workflows
+
+Use `tormie space` or `tormie library pages` for the same private actions. The short form works with all nine actions. Run `tormie agent guide --compact` to find available command names, effects and required scopes offline. Check `tormie schema space update` for the input object, accepted flags and required key before a write. The command list describes this CLI. Check the actual workspace, grants and service capabilities separately with `tormie agent status`.
+
 ### Synthetic example
 
 ```sh
-tormie library pages create --title 'Walks' --key walks-1 --file ./walks.html
-tormie library pages list
-tormie library pages update --key walks-2 --input '{"id":"<id>","expected_revision":1,"find":"Monday","replacement":"Tuesday"}'
+tormie space create --title 'Walks' --key walks-1 --file ./walks.html
+tormie space list --query 'Walks' --limit 5
+tormie space read --id "$id" --length 0
+tormie space update --id "$id" --expected-revision "$revision" --key walks-2 \
+  --find 'Monday' --replacement 'Tuesday'
+tormie space history --id "$id"
+```
+
+Use the exact `id` returned by create or list and the latest `revision` from read. A read with `--length 0` returns metadata and current state. To retry an unchanged write after an interrupted connection, reuse its original key. If the service reports a stale revision, read the new head, compare changes and choose a new key for the revised request. Do not silently retry against a later revision.
+
+The same update accepts JSON. Supply each field once, either in the object or as a flag. Use just one of these equivalent commands per request.
+
+```sh
+tormie library pages update --key walks-2 --input-stdin < update.json
+```
+
+```json
+{"id":"3386f95c-1935-44a8-9681-e4448c49622d","expected_revision":1,"find":"Monday","replacement":"Tuesday"}
 ```
 
 The CLI also accepts a static Space folder with a space.json manifest, index.html and assets/. Set runtime to static or space-static and provide title, name or slug, or pass --title. The importer packs directly referenced stylesheet links and PNG, JPEG, GIF or WebP image sources under assets/ into the HTML snapshot. It reads only those references, rejects file paths that leave the folder and never executes a build. Inline styles are the most portable option. Nested CSS resources, application servers and package installation are unsupported.

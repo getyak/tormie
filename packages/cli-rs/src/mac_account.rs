@@ -25,6 +25,8 @@ pub(crate) fn status(connection: Connection, access: Access) -> Result<Value, Fa
     platform::status(connection, access)
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) use platform::open_installer;
 pub(crate) use platform::{connect, disconnect};
 
 #[cfg(not(target_os = "macos"))]
@@ -716,6 +718,38 @@ mod platform {
             return Err(not_available());
         }
         Ok(result["value"].clone())
+    }
+
+    pub(crate) fn open_installer() -> Result<(), Failure> {
+        let home = env::home_dir().ok_or_else(not_available)?;
+        // Only the CLI already inside that bundle may explicitly select a local build.
+        let exe = env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+        let bundled = exe
+            .as_deref()
+            .filter(|p| p.ends_with("Contents/MacOS/tormie"))
+            .and_then(|p| p.ancestors().nth(3))
+            .filter(|app| {
+                *app == home.join("Applications/Tormie.app")
+                    || *app == Path::new("/Applications/Tormie.app")
+            });
+        let app = select_app(bundled, &home)?;
+        if !app.join("Contents/Resources/cli/version").is_file() {
+            return Err(Failure::operational(
+                "installer_unavailable",
+                409,
+                "Update the Mac application first, then use Help > Install Command Line Tool.",
+            ));
+        }
+        let ok = Command::new("/usr/bin/open")
+            .arg("-a")
+            .arg(app)
+            .arg("tormie://install-cli")
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            return Err(not_available());
+        }
+        Ok(())
     }
 
     fn select_app(explicit: Option<&Path>, home: &Path) -> Result<PathBuf, Failure> {

@@ -15,8 +15,6 @@ import Darwin
    let appAlive=kill(parent,0)==0,runtimeAlive=runtime>1 && kill(runtime,0)==0
    if !appAlive && !runtimeAlive {
     let fm = FileManager.default
-    let userCommand = fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/tormie")
-    let launcher = app.appendingPathComponent("Contents/MacOS/tormie").path
     do {
      if app.path == systemApp && hasPackageReceipt() {
       guard removeSystemPackage() else { showFailure(systemPackage: true); exit(1) }
@@ -24,8 +22,14 @@ import Darwin
       var trashed:NSURL?
       try fm.trashItem(at:app,resultingItemURL:&trashed)
      }
-     if (try? fm.destinationOfSymbolicLink(atPath:userCommand.path)) == launcher {
-      try fm.removeItem(at:userCommand)
+     do { try TerminalIntegration(app: app).removeAppLinks() }
+     catch {
+      NSApplication.shared.setActivationPolicy(.accessory)
+      let alert = NSAlert()
+      alert.messageText = "Tormie was removed"
+      alert.informativeText = "Check ~/.local/bin/tormie and ~/.agents/skills/tormie-cli for links to the removed app."
+      alert.runModal()
+      exit(1)
      }
      exit(0)
     }

@@ -4,13 +4,17 @@ import {pathToFileURL} from 'node:url';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import manifest from './package.json' with {type: 'json'};
-import {createKnowledgeClient, describe, errorOutput, inputSchema, invalid} from './knowledge.mjs';
+import {createKnowledgeClient, describe, errorOutput, inputSchema, invalid, scope} from './knowledge.mjs';
+import {createScopedMcp} from './scoped-mcp.mjs';
 
 function response(data, isError = false) {
   return {content: [{type: 'text', text: JSON.stringify(data)}], structuredContent: data, ...(isError ? {isError} : {})};
 }
 
 export async function createPublicMcp({env = process.env, fetchImpl = fetch} = {}) {
+  if (env.TORMIE_MCP_SCOPES !== undefined && env.TORMIE_MCP_SCOPES.trim() !== scope) {
+    return createScopedMcp(env, fetchImpl, manifest.version);
+  }
   const client = createKnowledgeClient(env, fetchImpl);
   await client.status();
   const server = new McpServer({name: 'tormie', version: manifest.version}, {
