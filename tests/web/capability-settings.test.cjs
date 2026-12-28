@@ -342,6 +342,9 @@ test('a returning browser authorization reviews the exact connection for the sel
 
 for(const engine of [chromium,webkit])test(engine.name()+': project Skills install directly or from the review and require separate workspace selection',async t=>{
  const {page,app,user,skill}=await serviceFixture(t,engine);
+ // On a cold WebKit worker the first layout after resizing or opening a modal
+ // can exceed the fixture's 3 s action budget. Keep normal click actionability.
+ if(engine===webkit)page.setDefaultTimeout(12_000);
  const {skillProjects}=await import('../../apps/web/skill-projects.mjs');
  await page.addStyleTag({url:'/capability-settings.css'});
  assert.equal(await page.locator('[data-skill-template]').count(),6);
@@ -354,7 +357,9 @@ for(const engine of [chromium,webkit])test(engine.name()+': project Skills insta
   if(item.name==='Enrich Note'){
    await page.locator('.skill-summary .method-description').filter({hasText:item.description}).click();
    const review=page.getByRole('dialog',{name:item.name,exact:true});
+   await review.waitFor({state:'visible'});
    await review.getByText('Full instructions',{exact:true}).click();
+   await review.locator('details[open] p').waitFor({state:'visible'});
    assert.equal(await review.locator('details p').textContent(),item.instructions);
    assert.equal(await review.locator('a').getAttribute('href'),item.source);
    await review.getByRole('button',{name:'Download'}).click();
