@@ -110,6 +110,8 @@ test('exact saved transcript timestamps seek a real original without dispatch on
   await overlay.getByText('Original at 0:01.', { exact: true }).waitFor();
   await page.waitForFunction(() => Math.abs(document.querySelector('.ar-media-viewer audio')?.currentTime - 1.4) < 0.01);
   assert.equal(await overlay.locator('audio').evaluate(audio => audio.paused), true);
+  assert.equal(await overlay.locator('audio[controls],audio:visible').count(), 0);
+  assert.equal(await overlay.locator('.voice-play:visible').count(), 1);
   assert.ok(assetRequests.length >= 1);
   await overlay.getByRole('button', { name: 'Close original' }).click();
   assert.equal(await page.locator('.ar-media-viewer audio').count(), 0);

@@ -1,3 +1,4 @@
+import {createVoicePlayer,voiceDuration} from './voice-player.mjs';
 import {desktopCard,desktopMarkdown} from './desktop-view.mjs';
 import {createInlineCardEditor} from './desktop-inline-editor.mjs';
 import {icon} from './desktop-icons.mjs';
@@ -7,7 +8,7 @@ import { derivedRecordBody, readableNoteText } from './record-text-layer.mjs';
 import { createMacWorkspaceHost } from './shared-workspace-host.mjs';
 const $=id=>document.getElementById(id),params=new URLSearchParams(location.search);
 const recordID=params.get('record'),version=Number(params.get('version')),workspaceKey=params.get('workspace'),generation=Number(params.get('epoch')),native=params.get('native')==='1';
-const requests=new Map();let account=null,record=null,retired=false,floating=false,monitor=null;
+const players=[],requests=new Map();let account=null,record=null,retired=false,floating=false,monitor=null;
 const owner=()=>JSON.stringify([account?.workspaceKey,account?.generation]);
 const current=()=>!retired&&account?.workspaceKey===workspaceKey&&account?.generation===generation;
 function nativeRequest(kind,payload={}){
@@ -103,7 +104,7 @@ $('card').addEventListener('dblclick',event=>{
  event.preventDefault();
  void run(()=>edit(event));
 });
-async function retire(){if(retired)return;retired=true;clearInterval(monitor);inline.reset();$('card').replaceChildren();$('original-files').replaceChildren();$('provenance').textContent='';$('source-kind').textContent='';$('notice').textContent='The workspace changed. Reopen this note in your current workspace.';document.querySelectorAll('header button:not(#close)').forEach(button=>button.disabled=true);for(const pending of requests.values())pending.resolve({cancelled:true});requests.clear();await host.dispose();}
+async function retire(){if(retired)return;retired=true;for(const player of players)player.dispose();clearInterval(monitor);inline.reset();$('card').replaceChildren();$('original-files').replaceChildren();$('provenance').textContent='';$('source-kind').textContent='';$('notice').textContent='The workspace changed. Reopen this note in your current workspace.';document.querySelectorAll('header button:not(#close)').forEach(button=>button.disabled=true);for(const pending of requests.values())pending.resolve({cancelled:true});requests.clear();await host.dispose();}
 async function api(path){const response=await fetch('/api/'+path,{credentials:'same-origin',headers:{'X-Tormie-Prototype':'1','X-Tormie-Workspace':workspaceKey,'X-Tormie-Epoch':String(generation)}});const body=await response.json();if(!response.ok)throw new Error(body.error||'This saved version is unavailable.');if(!current())throw new Error('The workspace changed.');return body;}
 async function run(work){try{if(current())await work();}catch(error){if(current())$('notice').textContent=error.message;}}
 $('share').onclick=()=>run(()=>{
@@ -140,7 +141,12 @@ try{
     else image.src=url;
     container.append(image);
    }
-   else if(/^(?:audio|video)\//.test(type)){const media=document.createElement(type.startsWith('audio/')?'audio':'video');media.controls=true;media.preload='none';media.setAttribute('aria-label',asset.filename||'Original recording');media.src=url;container.append(media);}
+   else if(type.startsWith('audio/')){
+    const player=createVoicePlayer({asset,durationHint:voiceDuration(record,asset),waveformEnabled:false,
+     isCurrent:current,loadAudio:()=>url});
+    players.push(player);container.append(player.element);
+   }
+   else if(type.startsWith('video/')){const media=document.createElement('video');media.controls=true;media.preload='none';media.setAttribute('aria-label',asset.filename||'Original recording');media.src=url;container.append(media);}
    const download=document.createElement('button');download.type='button';download.textContent='Download original';download.onclick=()=>run(async()=>{const response=await fetch(url,{credentials:'same-origin'});if(!response.ok)throw new Error('This original file is unavailable.');const blob=await response.blob();if(current())await host.exportFile({blob,filename:asset.filename||'original',isCurrent:current});});container.append(download);$('original-files').append(container);
   }
   // Module dependencies can finish after WebKit's didFinish notification.

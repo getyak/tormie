@@ -1,4 +1,4 @@
-import {voiceStateLabel} from './voice-player.mjs';
+import {createVoicePlayer,voiceDuration,voiceStateLabel} from './voice-player.mjs';
 import { escapeHTML as esc, supportsImagePreview } from './api.mjs';
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 import { derivedRecordBody, observedSource, guardUnstampedSource, mergeRecordProgress, visibleVoiceJob } from './record-text-layer.mjs';
@@ -813,15 +813,18 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
       return;
     }
     const viewer = document.createElement('dialog'); viewer.className = 'ar-media-viewer'; viewer.setAttribute('aria-label', preview ? say('record.imagePreviewViewer') : say('record.originalFileViewer'));
-    const mime = asset.mime_type || blob?.type || '', raster = /^image\/(png|jpeg|gif|webp|avif|bmp)$/i.test(mime), playable = /^(audio|video)\//.test(mime);
-    viewer.innerHTML = `<header><h2>${esc(asset.filename || say('ios.attachOriginalOther'))}</h2><button type="button" data-viewer-close>${say('record.closeOriginal')}</button></header>${raster ? `<label>${say('record.imageZoom')}<input type="range" aria-label="${say('record.imageZoom')}" min="100" max="300" step="25" value="100"></label><div class="ar-image-stage"><img alt="${say('record.savedImagePreview')}"></div>` : playable ? `<${mime.startsWith('audio/') ? 'audio' : 'video'} controls preload="metadata"></${mime.startsWith('audio/') ? 'audio' : 'video'}>` : `<p>${say('record.noInlinePreview')}</p>`}`;
+    const mime = asset.mime_type || blob?.type || '', raster = /^image\/(png|jpeg|gif|webp|avif|bmp)$/i.test(mime), video = mime.startsWith('video/');
+    viewer.innerHTML = `<header><h2>${esc(asset.filename || say('ios.attachOriginalOther'))}</h2><button type="button" data-viewer-close>${say('record.closeOriginal')}</button></header>${raster ? `<label>${say('record.imageZoom')}<input type="range" aria-label="${say('record.imageZoom')}" min="100" max="300" step="25" value="100"></label><div class="ar-image-stage"><img alt="${say('record.savedImagePreview')}"></div>` : video ? '<video controls preload="metadata"></video>' : mime.startsWith('audio/') ? ''  : `<p>${say('record.noInlinePreview')}</p>`}`;
     if (preview) { const downloadButton = document.createElement('button'); downloadButton.type = 'button'; downloadButton.textContent = say('notes.downloadOriginal'); downloadButton.onclick = () => { void inspectAsset(asset, true).catch(error => { if(valid(token))status(error.message); }); }; viewer.querySelector('header').append(downloadButton); }
     root.after(viewer);
-    const media = viewer.querySelector('audio,video');
+    const player = mime.startsWith('audio/') ? createVoicePlayer({
+      asset,localURL:url,compact:false,waveformEnabled:false,durationHint:voiceDuration(record,asset),isCurrent,
+    }) : null;
+    if (player) viewer.append(player.element);
+    const media = player?.audio || viewer.querySelector('video');
     const close = () => {
-      media?.pause();
-      media?.removeAttribute('src');
-      media?.load();
+      if (player) player.dispose();
+      else if (media) { media.pause(); media.removeAttribute('src'); media.load(); }
       viewer.close(); viewer.remove(); viewers.delete(viewer);
       if (!stream) { URL.revokeObjectURL(url); urls.delete(url); }
     };
@@ -831,7 +834,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
       const info = document.createElement('p');
       info.setAttribute('role', 'status');
       info.textContent = say('record.locatingTime',{time:timestampLabel(fromMs)});
-      media.before(info);
+      (player?.element || media).before(info);
       media.addEventListener('loadedmetadata', () => {
         if (!isCurrent() || !viewer.isConnected) return;
         if (!Number.isFinite(media.duration) || fromMs / 1000 >= media.duration) {
@@ -843,7 +846,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
       }, { once: true });
       media.addEventListener('error', () => { if (isCurrent() && viewer.isConnected) info.textContent = say('record.savedAudioOpenFailed'); });
     }
-    if (raster || playable) viewer.querySelector('img,audio,video').src = url;
+    if (raster || video) viewer.querySelector('img,video').src = url;
     viewer.querySelector('input')?.addEventListener('input', event => { viewer.querySelector('img').style.width = event.target.value + '%'; });
     viewer.showModal();
   }

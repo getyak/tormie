@@ -134,7 +134,8 @@ test('synthetic recording and explicit transcription keep Save disabled until th
   assert.equal(await page.locator('#saveCapture').isDisabled(), true, 'typing must not make an active recording saveable');
   await page.waitForTimeout(150); // Let the synthetic microphone produce original bytes.
   await page.getByRole('button', { name: 'Stop recording', exact: true }).click();
-  await page.locator('#voicePreview audio').waitFor();
+  await page.locator('#voicePreview .voice-play').waitFor();
+  assert.equal(await page.locator('#voicePreview audio[controls]').count(),0);
   assert.equal(await page.locator('#saveCapture').isEnabled(), true);
   assert.equal(calls.filter(call => call.method === 'POST').length, 0, 'capturing audio does not upload it');
   let releaseTranscription;

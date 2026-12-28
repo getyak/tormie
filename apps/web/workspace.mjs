@@ -4,7 +4,7 @@ import {createRecordTrash} from './record-trash.mjs';
 import {openingScreen} from './opening-screen.mjs';
 import {workTarget} from './work-target.mjs';
 import {derivedRecordBody,guardUnstampedSource,mergeRecordProgress} from './record-text-layer.mjs';
-import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
+import {createVoicePlayer,voiceDuration,createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import { createCaptureMedia, createLiveCaptionBridge } from './capture-media.mjs';
 import { createCaptionTransport } from './live-caption-host.mjs';
 import { loadWorkspaceStyles } from './desktop-workspace.mjs';
@@ -142,7 +142,8 @@ let onboardingGuide, connections, chatTools, assistantChat, chatAttachments, cap
 let accountDeletionEpoch, signOutConfirmation;
 const $ = selector => document.querySelector(selector);
 const state = { conversationID: null, primaryConversationID: null, conversationAgentID: 'tormie', conversationName: 'Tormie', messageAnchor: null, user: null, epoch: 0, config: {}, records: [], messages: [], contexts: [], cursor: null, nextCursor: null, previous: [], total: 0, query: '', tag: '', tagReturn: null, messageCursor: null, messageNextCursor: null, messageRequest: 0, request: 0, busy: false, saving: false, sending: false, status: '', captureMutation: null, messageMutation: null, importResult: null, runTimers: new Set() };
-let searchTimer, refreshTimer, legacyVoice, voiceBlob, voiceURL, voiceDerived, dialogRevision = 0, selectedMedia = [], dialogURLs = [];
+const dialogPlayers=[];
+let searchTimer, refreshTimer, previewPlayer, legacyVoice, voiceBlob, voiceURL, voiceDerived, dialogRevision = 0, selectedMedia = [], dialogURLs = [];
 const recordTrash=createRecordTrash({request,getOwner:()=>JSON.stringify([location.origin,state.user?.id,state.epoch]),onDeleted:async id=>{
   // Retire list responses captured before the acknowledged deletion, including
   // ordinary, searched and tagged pages. A later restore starts a fresh read.
@@ -277,7 +278,7 @@ document.body.className = 'connected-app';
 // Keep the HTML first paint, session check and recovery visually continuous.
 document.body.innerHTML = `<div id="application" class="app-loading">${openingScreen('Opening Tormie…')}</div><div id="liveNotice" class="toast" role="status" hidden></div><dialog id="accountDialog" aria-labelledby="dialogTitle"><div class="dialog-heading"><h2 id="dialogTitle"></h2><button type="button" id="closeDialog" class="quiet-button" aria-label="Close dialog">Close</button></div><div id="dialogBody"></div></dialog>`;
 $('#closeDialog').onclick = () => { dialogRevision++; motion.closeDialog($('#accountDialog')); };
-$('#accountDialog').addEventListener('close', () => { if ($('#accountDialog').open) return; dialogRevision++; dialogURLs.forEach(URL.revokeObjectURL); dialogURLs = []; });
+$('#accountDialog').addEventListener('close', () => { if ($('#accountDialog').open) return; dialogRevision++; disposeDialogMedia(); });
 
 function notice(message) {
   $('#liveNotice').textContent = wtext(message);
@@ -285,8 +286,13 @@ function notice(message) {
   clearTimeout(notice.timer);
   notice.timer = setTimeout(() => { $('#liveNotice').hidden = true; }, 6500);
 }
+function disposeDialogMedia() {
+  for (const player of dialogPlayers.splice(0)) player.dispose();
+  dialogURLs.forEach(URL.revokeObjectURL);
+  dialogURLs = [];
+}
 function dialog(title, html) {
-  dialogURLs.forEach(URL.revokeObjectURL); dialogURLs = [];
+  disposeDialogMedia();
   dialogRevision++;
   $('#dialogTitle').textContent = title;
   clearIssue($('#dialogBody'));
@@ -1545,12 +1551,13 @@ async function openOriginal(id, citedVersion, source) {
     const current = result.record || result;
     const record = citedVersion && Number(citedVersion) !== Number(version(current)) ? (result.versions || []).find(item => Number(item.version) === Number(citedVersion)) : current;
     if (!record) throw new APIError(citedVersion ? 'The referenced version is unavailable. The current version was not substituted.' : 'The original is unavailable. Try again.');
-    const media = recordAssets(record).map(asset => {
+    const assets = recordAssets(record);
+    const media = assets.map((asset,index) => {
       const name = recordAssetName(asset, record);
       const url = safeMediaURL(asset.url || (asset.id ? '/api/v1/assets/' + asset.id : ''), state.user?.id);
       const identity = `<p class="original-asset-name">${esc(name)}<span class="muted">${esc(recordAssetType(asset, record))}</span></p>`;
       if (!url) return `<section class="original-asset">${identity}<p class="dialog-note">Original file unavailable · external files are not loaded automatically.</p></section>`;
-      if ((asset.mime_type || '').startsWith('audio/') || record.kind === 'audio') return `<section class="original-asset">${identity}<audio aria-label="Original audio" controls preload="none" src="${esc(url)}"></audio><a href="${esc(url)}" download="${esc(name)}">Download original audio</a></section>`;
+      if ((asset.mime_type || '').startsWith('audio/') || (!asset.mime_type && record.kind === 'audio')) return `<section class="original-asset">${identity}<div data-original-audio="${index}"></div><a href="${esc(url)}" download="${esc(name)}">Download original audio</a></section>`;
       if (/^image\/(png|jpeg|webp|gif)$/.test(asset.mime_type || '')) return `<section class="original-asset">${identity}<img src="${esc(state.config?.capabilities?.image_previews ? imagePreviewURL(url,1600) : url)}" alt="Image preview" loading="lazy" decoding="async"><a href="${esc(url)}" download="${esc(name)}">Download original image</a></section>`;
       if (/^video\/(mp4|webm)$/.test(asset.mime_type || '')) return `<section class="original-asset">${identity}<video controls preload="metadata" src="${esc(url)}"></video><a href="${esc(url)}" download="${esc(name)}">Download original video</a></section>`;
       return `<section class="original-asset">${identity}<a href="${esc(url)}" download="${esc(name)}">Download ${esc(name)}</a></section>`;
@@ -1559,6 +1566,12 @@ async function openOriginal(id, citedVersion, source) {
     const derived = bodyIsDerivedTranscript(record), attachedTranscript = record.meta?.transcript?.text || (typeof record.meta?.transcript === 'string' ? record.meta.transcript : '');
     const content = text(record);
     dialog((derived ? 'Derived transcript' : 'Original') + ' · version ' + version(record), `<p class="muted">${esc(date(timestamp(record)))} · ${esc(time(timestamp(record)))}${record.meta?.source === 'flomo' ? ' · imported from flomo' : ''}</p>${content ? `<h3>${derived ? 'Derived transcript' : 'Original words'}</h3><pre class="original-content">${taggedOriginal(content, record)}</pre>` : ''}${media}${!derived && attachedTranscript ? `<h3>Derived transcript</h3><pre class="original-content">${esc(attachedTranscript)}</pre>` : ''}<div class="dialog-actions">${version(record) === version(current) ? '<button id="editOriginal" class="quiet-button">Edit as new version</button>' : ''}<button id="referenceOriginal" class="solid-button">Reference this version</button></div>${html ? `<details><summary>Original HTML source</summary><pre class="original-content">${esc(html)}</pre></details>` : ''}${(result.versions || []).length ? `<details><summary>Previous versions</summary>${result.versions.map(item => `<button class="quiet-button" data-open-version="${token(item.version)}">Version ${token(item.version)}</button>`).join('')}</details>` : ''}`);
+    for (const slot of $('#dialogBody').querySelectorAll('[data-original-audio]')) {
+      const asset = assets[slot.dataset.originalAudio], url = slot.nextElementSibling.href;
+      const player = createVoicePlayer({asset,durationHint:voiceDuration(record,asset),waveformEnabled:false,loadAudio:()=>url});
+      dialogPlayers.push(player);
+      slot.append(player.element);
+    }
     $('#dialogBody').querySelectorAll('[data-record-tag]').forEach(link => { link.onclick = selectTag; link.ondblclick = selectTag; });
     $('#referenceOriginal').onclick = async () => { if (await motion.closeDialog($('#accountDialog'))) referenceRecord(record); };
     if ($('#editOriginal')) $('#editOriginal').onclick = () => editOriginal(current);
@@ -2280,8 +2293,10 @@ function recordVoice() {
 function reviewVoice(blob) {
   voiceBlob = blob;
   voiceURL = URL.createObjectURL(voiceBlob);
-  $('#voicePreview').innerHTML = '<div id="voiceWords" aria-label="Live transcript preview" dir="auto" hidden></div><audio controls aria-label="Recorded original audio"></audio><a id="downloadVoice" download="voice-note.webm">Download original audio</a><button type="button" id="discardVoice" class="quiet-button">Discard recording</button><button type="button" id="transcribeVoice" class="quiet-button" aria-describedby="transcriptionScope">Create transcript</button><p id="transcriptionScope" class="muted">Create transcript uploads this audio for transcription. The original is retained.</p><p id="transcriptStatus" class="muted" role="status"></p>';
-  $('#voicePreview audio').src = voiceURL;
+  $('#voicePreview').innerHTML = '<div id="voiceWords" aria-label="Live transcript preview" dir="auto" hidden></div><div data-recording-preview></div><a id="downloadVoice" download="voice-note.webm">Download original audio</a><button type="button" id="discardVoice" class="quiet-button">Discard recording</button><button type="button" id="transcribeVoice" class="quiet-button" aria-describedby="transcriptionScope">Create transcript</button><p id="transcriptionScope" class="muted">Create transcript uploads this audio for transcription. The original is retained.</p><p id="transcriptStatus" class="muted" role="status"></p>';
+  previewPlayer?.dispose();
+  previewPlayer = createVoicePlayer({localURL:voiceURL,compact:false,waveformEnabled:false});
+  $('#voicePreview [data-recording-preview]').append(previewPlayer.element);
   $('#discardVoice').onclick = discardVoice;
   $('#downloadVoice').href = voiceURL;
   $('#downloadVoice').download = 'voice-note.' + (voiceBlob.type.includes('mp4') ? 'm4a' : 'webm');
@@ -2299,6 +2314,7 @@ function discardVoice() {
     if ($('#captureStatus') && !state.saving) $('#captureStatus').textContent = '';
     if ($('#voiceButton')) $('#voiceButton').innerHTML = desktopIcon('mic',18);
   }
+  previewPlayer?.dispose();previewPlayer=null;
   if (voiceURL) URL.revokeObjectURL(voiceURL);
   voiceBlob = null; voiceURL = null; voiceDerived = null;
   if ($('#voicePreview')) { $('#voicePreview').replaceChildren(); $('#voicePreview').hidden = true; }

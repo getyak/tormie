@@ -1,3 +1,4 @@
+import {createVoicePlayer,voiceDuration,reconcileVoiceDOM} from './voice-player.mjs';
 import {icon} from './desktop-icons.mjs';
 import {translator} from './interface-language.mjs';
 import {imagePreviewURL,supportsImagePreview} from './api.mjs';
@@ -20,7 +21,24 @@ const dayRange=date=>({from:midnight(date).toISOString(),before:start(date,0,dat
 export function createDesktopCalendar({root,host,data,current,signal,sidebar,onOriginal,onAsk,dismiss}){
  let t,locale,view='month',date=midnight(new Date()),sideDate=start(date),returnTo='month';
  let active=false,controller,counts,records=[],cursor,busy=false,position=0,restoreCount=0;
- const drafts=new Map();
+ const drafts=new Map(),players=new Map();
+ function disposePlayers(){
+  for(const player of players.values())player.dispose();
+  players.clear();
+ }
+ function syncPlayers(content){
+  const keep=new Set();
+  for(const slot of content.querySelectorAll('[data-cal-audio]')){
+   const key=slot.dataset.voiceSlot,note=records[slot.dataset.calAudio],asset=note.assets[slot.dataset.index];
+   keep.add(key);
+   if(players.has(key))continue;
+   const player=createVoicePlayer({asset,durationHint:voiceDuration(note,asset),
+    waveformEnabled:host.capabilities?.()?.voice_waveforms===true,request:host.request,
+    isCurrent:()=>active&&current()&&!signal.aborted,loadAudio:()=>host.assetURL(asset,note)});
+   players.set(key,player);slot.append(player.element);
+  }
+  for(const [key,player] of players)if(!keep.has(key)){player.dispose();players.delete(key);}
+ }
  let monthPreviews=new Map(),yearCounts=[],monthConfirmed=false;
  const language=()=>{locale=root.closest('[lang]')?.lang||'en';t=translator(locale);root.ariaLabel=t('nav.calendar');};
  const format=(value,options)=>value.toLocaleDateString(locale,options);
@@ -89,6 +107,7 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
   dismiss();
  }
  function frame(){
+  disposePlayers();
   const day=view==='day';
   const back=day?'<div class="cal-crumb">'+(returnTo==='year'?button('back',icon('left',15)+yearLabel(date)):'')+
    button('month',icon('left',15)+monthLabel(date))+(canAsk()?button('ask',icon('conversation',16)+t('notes.ask'),'','hidden'):'')+'</div>':'';
@@ -197,9 +216,9 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
  }
  function entry(note,index){
   const time=captured(note).toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-  const media=(note.assets||[]).map(asset=>{
+  const media=(note.assets||[]).map((asset,i)=>{
    if(asset.mime_type?.startsWith('image/'))return picture(note,asset,960);
-   if(asset.mime_type?.startsWith('audio/'))return voice(note,asset)+'<audio controls preload="none" src="'+html(host.assetURL(asset,note))+'"></audio>';
+   if(asset.mime_type?.startsWith('audio/'))return '<div data-cal-audio="'+index+'" data-index="'+i+'" data-voice-slot="'+html([note.id,note.version,asset.id].join('/'))+'"></div>';
    return button('original-'+index,icon('paperclip',15)+html(asset.filename||t('calendar.attachment')));
   }).join('');
   const text=note.text?'<div class="cal-text">'+(derivedRecordBody(note)?'<small>'+t('view.transcript')+'</small>':'')+html(note.text)+'</div>':'';
@@ -230,7 +249,6 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
   }
   const top=root.scrollTop;
   records=[];
-  content.replaceChildren();
   append(content,{...first,records:next,next_cursor:after},local);
   root.scrollTop=top;
  }
@@ -240,7 +258,10 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
   records.push(...page.records);
   cursor=page.next_cursor;
   caption(page.partial&&!records.length?t('calendar.local'):localLabel(amount(page.total??records.length),local||page.partial));
-  content.insertAdjacentHTML('beforeend',page.records.map((r,i)=>entry(r,offset+i)).join(''));
+  const markup=page.records.map((r,i)=>entry(r,offset+i)).join('');
+  if(offset)content.insertAdjacentHTML('beforeend',markup);
+  else reconcileVoiceDOM(content,markup);
+  syncPlayers(content);
   if(!records.length)content.textContent=page.partial?t('calendar.unavailable'):t('calendar.empty');
   if(cursor)content.insertAdjacentHTML('beforeend',button('more',t('notes.loadNext')));
   if(selector('ask'))selector('ask').hidden=!records.length;
@@ -343,7 +364,7 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
   }else if(action==='retry')refresh();
  };
  root.onkeydown=event=>{
-  if(event.altKey||event.ctrlKey||event.metaKey||event.target.closest('input,audio'))return;
+  if(event.altKey||event.ctrlKey||event.metaKey||event.target.closest('input,.voice-player'))return;
   const key=event.key;
   if(key==='Escape'&&view!=='month')show(view==='day'?returnTo:'month',date);
   else if(key==='ArrowLeft'||key==='ArrowRight')shift(key==='ArrowLeft'?-1:1);
@@ -358,11 +379,11 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
   active=value;
   if(active){root.hidden=false;language();void load(position);}
   else{
-   position=root.scrollTop;restoreCount=records.length;controller?.abort();root.hidden=true;
+   disposePlayers();position=root.scrollTop;restoreCount=records.length;controller?.abort();root.hidden=true;
    root.replaceChildren();records=[];monthPreviews.clear();sidebar.setBrowser(null);
   }
  }
- signal.addEventListener('abort',()=>{controller?.abort();drafts.clear();root.replaceChildren();},{once:true});
+ signal.addEventListener('abort',()=>{controller?.abort();disposePlayers();drafts.clear();root.replaceChildren();},{once:true});
  return {visible,focus,refresh,reconnect(){if(!data.device)refresh();},selectMonth:value=>show('month',value),setLanguage(){
   if(active&&locale!==root.closest('[lang]')?.lang){language();void load(root.scrollTop);}
  }};

@@ -54,11 +54,17 @@ for(const engine of [chromium,webkit]){
   assert.equal(await page.getByRole('button',{name:'Original and versions',exact:true}).isEnabled(),true);
   await page.getByRole('button',{name:'Keep on top',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#float').getAttribute('aria-pressed')==='true');
   const media=page.locator('#original-files '+(scenario.kind==='image'?'img':'audio'));
+  if(scenario.kind==='audio'){
+   assert.equal(await media.getAttribute('controls'),null);
+   assert.equal(await media.isVisible(),false);
+   assert.equal(await media.getAttribute('src'),null);
+   await page.locator('#original-files .voice-play').click();
+   await page.waitForFunction(()=>document.querySelector('#original-files audio').hasAttribute('src'));
+  }
   const url=new URL(await media.getAttribute('src'),'http://localhost:57963');assert.equal(url.pathname,`/api/account/assets/${assetID}`);assert.equal(url.searchParams.get('workspace'),'synthetic-reader');assert.equal(url.searchParams.get('epoch'),'4');
   // Media in this window belongs to the exact saved version it keeps open.
   assert.equal(url.searchParams.get('record'),recordID);assert.equal(url.searchParams.get('version'),'2');
   if(scenario.kind==='image')await page.waitForFunction(()=>document.querySelector('#original-files img').naturalWidth===1);
-  else{assert.equal(await media.getAttribute('controls'),'');await media.evaluate(node=>{node.preload='auto';node.load();});}
   await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('Viewing an earlier version'));
   // Explicit original recovery traverses the actual sharing/native export adapter.
   await page.getByRole('button',{name:'Download original',exact:true}).click();await page.waitForFunction(()=>nativeCalls.some(call=>call.kind==='saveOriginal'));

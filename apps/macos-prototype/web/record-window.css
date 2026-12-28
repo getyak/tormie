@@ -20,7 +20,7 @@
 body { margin: 0; overflow: auto; background: var(--paper) }
 [data-note-titlebar="native"] .record-window-tools { display: none }
 .record-window-tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 12px }
-.record-window-tools button, #original-files button {
+.record-window-tools button, #original-files > div > button {
   color: inherit;
   font: inherit;
   font-size: 12px;
@@ -75,4 +75,4 @@ body { margin: 0; overflow: auto; background: var(--paper) }
 #original :is(th,td) { border: 1px solid var(--line); padding: 6px }
 #original img { max-width: 100% }
 #original-files > div { margin-top: 20px }
-#original-files :is(img,audio,video) { display: block; max-width: 100%; margin: 12px 0; border-radius: 10px }
+#original-files :is(img,video) { display: block; max-width: 100%; margin: 12px 0; border-radius: 10px }

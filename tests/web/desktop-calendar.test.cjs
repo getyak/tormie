@@ -320,3 +320,18 @@ test('Browser calendar pages are scoped to the current owner, expire on a Notes 
  },user.id);
  assert.deepEqual(result,[{text:'Synthetic saved note'},null,null,null]);
 });
+
+test('calendar day uses one lazy custom player and retires it when leaving the day',async t=>{
+ const {page,root,cell}=await fixture(t);
+ await page.locator('#sidebar-nav-calendar-page').click();
+ await cell('2026-12-06').locator('.cal-voice').waitFor();
+ await cell('2026-12-06').click();
+ await root.locator('.voice-play').waitFor();
+ assert.equal(await root.locator('audio[controls],audio[src],.cal-voice').count(),0);
+ assert.equal(await root.locator('.voice-time').textContent(),'0:00 / 0:18');
+ await root.locator('.voice-speed').click();
+ assert.equal(await root.locator('audio').evaluate(n=>n.playbackRate),1.25);
+ await root.locator('.cal-crumb [data-cal=month]').click();
+ await cell('2026-12-06').waitFor();
+ assert.equal(await root.locator('.voice-player').count(),0);
+});
