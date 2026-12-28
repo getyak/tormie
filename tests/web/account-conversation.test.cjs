@@ -2665,9 +2665,12 @@ test('a committed timeline receipt keeps progress visible and replaces only the 
 for(const entry of ['chat','directory'])test('Mac chat history shows separate updates and copies only the answer via '+entry, async t=>{
   const {page}=await fixture(t);
   await page.setViewportSize({width:960,height:720});
-  await page.addStyleTag({content:'body{margin:0;font:15px system-ui}*{box-sizing:border-box}#chat{height:100vh}'});
+  await page.addStyleTag({url:'/capture-media.css'});
+  await page.addStyleTag({content:'html,body{height:100%;margin:0;font:15px system-ui}*{box-sizing:border-box}#chat{width:100%}'});
   await page.evaluate(async entry=>{
     const chatPage=entry==='chat';
+    document.body.className='discussion-workspace';
+    document.querySelector('#chat').className='discussion-detail';
     if(chatPage)document.body.dataset.chatPage='';
     Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.copied=value;}}});
     const question={id:crypto.randomUUID(),role:'user',text:'最近都去了哪些公园？'};
@@ -2703,8 +2706,8 @@ for(const entry of ['chat','directory'])test('Mac chat history shows separate up
   const remove=quote.getByRole('button',{name:'Remove reply'});
   const title=await quote.locator('strong').boundingBox(),action=await remove.boundingBox();
   assert.ok(action.y<title.y+title.height && action.x>=title.x+title.width);
-  await remove.click();
-  assert.equal(await quote.count(),0);
+  await remove.click({timeout:5000});
+  await quote.waitFor({state:'detached',timeout:3000});
   assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);
 });
 
