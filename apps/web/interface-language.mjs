@@ -102,19 +102,15 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
    const label=route==='calendar-page'?'nav.calendar':route==='recovery'?'prefs.dataOnThisDevice':'nav.'+route;
    control('[data-sidebar-item="'+route+'"]',label,':scope > span');
    control('[data-more-route="'+route+'"]',label,':scope > span');
-   control('[data-pin="'+route+'"]',label);
+   control('[data-pin="'+route+'"]',label,':scope > span');
   }
   for(const node of root.querySelectorAll('[data-sidebar-item="recovery"],[data-more-route="recovery"]')){
    const count=node.dataset.recoveryCount;
    if(count&&count!=='0')node.querySelector(':scope > span').textContent=t('nav.localWaiting',{count});
   }
-  control('[data-pin="calendar"]','calendar.title','span');
-  for(const [selector,id] of [['[data-sidebar-heading]','nav.visibility'],['[data-reset-sidebar]','nav.reset']]){
-   const node=root.querySelector(selector);
-   if(node)node.textContent=t(id);
-  }
+  control('[data-pin="calendar"]','nav.datePicker','span');
   control('#sidebar-more-toggle','nav.more','span');
-  control('#desktop-more-menu','nav.more');
+  control('#desktop-more-menu',root.querySelector('[data-more-settings]:not([hidden])')?'nav.customize':'nav.more');
   control('[data-web-support]','nav.support','span');
   const account=root.querySelector('#accountButton');
   if(account?.hasAttribute('aria-label'))account.setAttribute('aria-label',t('nav.open'));

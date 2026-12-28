@@ -43,14 +43,21 @@ export function desktopAccountContents({email, name=email || activeTranslator()(
 }
 
 export function desktopMoreMenu(items){
- const pin=(id,label,content='')=>`<button type="button" role="menuitemcheckbox" tabindex="-1" data-pin="${esc(id)}" aria-label="${esc(label)}" aria-checked="false">${content}<i aria-hidden="true">${icon('check',14)}</i></button>`;
+ const pin=(id,label,symbol)=>`<button type="button" role="menuitemcheckbox" tabindex="-1" data-pin="${esc(id)}" aria-checked="false">${icon(symbol,17)}<span>${esc(label)}</span>${id==='calendar'?'<small data-interface="nav.datePickerScope">Notes and day view</small>':''}<i aria-hidden="true">${icon('check',14)}</i></button>`;
  return `<details class="desktop-more sidebar-more"><summary id="sidebar-more-toggle" aria-label="More" aria-expanded="false" aria-haspopup="menu" aria-controls="desktop-more-menu">${icon('more',18)}<span>More</span></summary>
  <div id="desktop-more-menu" role="menu" aria-label="More">
-  <div class="sidebar-menu-heading"><span data-sidebar-heading>Show in sidebar</span><button type="button" role="menuitem" tabindex="-1" data-reset-sidebar>Reset</button></div>
-  ${items.map(([route,label,symbol])=>`<div role="none" data-choice="${esc(route)}">
-   <button type="button" role="menuitem" tabindex="-1" data-more-route="${esc(route)}">${icon(symbol,17)}<span>${esc(label)}</span></button>
-   ${pin(route,label)}</div>`).join('')}
-  <div role="none" class="sidebar-calendar">${pin('calendar','Note calendar',icon('calendar',17)+'<span>Note calendar</span>')}</div>
+  <div role="none" data-more-links>
+   ${items.map(([route,label,symbol])=>`<button type="button" role="menuitem" tabindex="-1" data-more-route="${esc(route)}">${icon(symbol,17)}<span>${esc(label)}</span></button>`).join('')}
+   <button type="button" role="menuitem" tabindex="-1" data-customize-sidebar>${icon('sliders',17)}<span data-interface="nav.customize">Customize sidebar</span>${icon('right',14)}</button>
+  </div>
+  <div role="none" data-more-settings hidden>
+   <div class="sidebar-menu-heading" role="none">
+    <button type="button" role="menuitem" tabindex="-1" data-sidebar-back aria-label="Back" data-interface-label="library.back">${icon('left',15)}<span data-interface="nav.visibility">Show in sidebar</span></button>
+    <button type="button" role="menuitem" tabindex="-1" data-reset-sidebar data-interface="nav.reset">Reset</button>
+   </div>
+   ${items.map(([route,label,symbol])=>pin(route,label,symbol)).join('')}
+   ${pin('calendar','Date picker','sidebar')}
+  </div>
  </div></details>`;
 }
 

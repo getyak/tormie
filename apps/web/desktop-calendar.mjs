@@ -12,6 +12,8 @@ const midnight=date=>start(date,0,date.getDate());
 const length=date=>start(date,1,0).getDate();
 const leading=date=>(start(date).getDay()+6)%7;
 const level=n=>n>=6?4:n>=3?3:n>=2?2:n?1:0;
+// Fixed bands keep the same shade comparable between years, even while counts stream in.
+const heatLevel=n=>n>=24?5:n>=12?4:n>=6?3:n>=3?2:n?1:0;
 const parse=key=>new Date(key+'T12:00:00');
 const dayRange=date=>({from:midnight(date).toISOString(),before:start(date,0,date.getDate()+1).toISOString()});
 
@@ -54,24 +56,18 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
    const label=fmt.format(local)+(n==null?'':' · '+amount(n));
    const attr=kind==='side'?'data-action-key="'+key+'" aria-pressed="'+(key===calendarKey(date))+'"':'data-day="'+key+'"';
    const mark=kind==='month'&&n?'<span class="cal-count">'+n+'<i></i></span>':'';
-   return '<button type="button" '+attr+' data-level="'+level(n)+'" aria-label="'+html(label)+'" title="'+html(label)+'" '+
-    (key===today?'aria-current="date"':'')+(n===0||key>today&&!n?' disabled':'')+'><span>'+(i+1)+'</span>'+mark+'</button>';
+   return '<button type="button" '+attr+' data-level="'+(kind==='heat'?heatLevel(n):level(n))+'" aria-label="'+html(label)+'" title="'+html(label)+'" '+
+    (key===today?'aria-current="date"':'')+(n===0||key>today&&!n?' disabled':'')+(kind==='heat'&&values&&n==null?' data-unknown':'')+'><span>'+(i+1)+'</span>'+mark+'</button>';
   }).join('');
   return '<div class="'+(kind==='side'?'month-grid':'cal-grid cal-'+kind)+'" style="--weeks:'+Math.ceil((offset+days)/7)+'">'+weekdays(kind!=='month')+'<i></i>'.repeat(offset)+cells+
    (kind==='month'?'<i></i>'.repeat((7-(days+offset)%7)%7):'')+'</div>';
  }
 
- // In the page, the sidebar navigates dates independently of the Notes filter.
+ // Only the day reader needs a separate date navigator. Month and Year own their grids.
  function sideMarkup(fold){
-  const daily=view==='day',title=daily?monthLabel(sideDate):yearLabel(sideDate);
   const step=forward=>'<button type="button" data-action-key="'+(forward?'next':'previous')+'" aria-label="'+
-   t('calendar.'+(daily?(forward?'next':'previous'):(forward?'nextYear':'prevYear')))+'">'+icon(forward?'right':'left',14)+'</button>';
-  const top='<div class="month-title">'+fold+'<button type="button" data-action-key="browse"><strong>'+title+'</strong></button>'+step(false)+step(true)+'</div>';
-  if(daily)return top+grid(sideDate,counts,'side');
-  return top+'<div class="cal-picker">'+range(12).map(i=>{
-   const value=new Date(sideDate.getFullYear(),i,1);
-   return '<button type="button" data-action-key="m'+i+'" aria-pressed="'+(view==='month'&&+start(date)===+value)+'">'+format(value,{month:'short'})+'</button>';
-  }).join('')+'</div>';
+   t(forward?'calendar.next':'calendar.previous')+'">'+icon(forward?'right':'left',14)+'</button>';
+  return '<div class="month-title">'+fold+'<button type="button" data-action-key="browse"><strong>'+monthLabel(sideDate)+'</strong></button>'+step(false)+step(true)+'</div>'+grid(sideDate,counts,'side');
  }
  async function loadSideCounts(token){
   const target=sideDate;
@@ -84,12 +80,11 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
  }
  function sideSelect(action){
   if(action==='previous'||action==='next'){
-   sideDate=start(sideDate,(action==='next'?1:-1)*(view==='day'?1:12));
-   if(view==='day')void loadSideCounts(controller.signal);
+   sideDate=start(sideDate,action==='next'?1:-1);
+   void loadSideCounts(controller.signal);
    sidebar.paint();return;
   }
-  if(action==='browse')show(view==='day'?'month':'year',sideDate);
-  else if(action.startsWith('m'))show('month',new Date(sideDate.getFullYear(),Number(action.slice(1)),1));
+  if(action==='browse')show('month',sideDate);
   else show('day',parse(action));
   dismiss();
  }
@@ -103,7 +98,7 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
     '<div class="cal-tools">'+button('prev',icon('left',16),stepLabel(false),day?'disabled':'')+
     (day?'':button('today',t('calendar.today')))+button('next',icon('right',16),stepLabel(true),day?'disabled':'')+tabs+
     '</div></header><div class="cal-question"></div><div class="cal-content"></div><div class="cal-status" role="status"></div></div>';
-  sidebar.setBrowser({sidebar:sideMarkup,select:sideSelect});
+  sidebar.setBrowser({sidebar:day?sideMarkup:null,select:sideSelect});
  }
  const status=message=>{root.querySelector('.cal-status').innerHTML=message?html(message)+' '+button('retry',t('windows.retry')):'';};
  const caption=value=>{root.querySelector('.cal-summary').textContent=value;};

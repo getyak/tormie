@@ -174,6 +174,9 @@ enum InterfaceMessage: CaseIterable {
   case navLibrary
   case navTags
   case navPlugins
+  case navCustomize
+  case navDatePickerScope
+  case navDatePicker
   case navVisibility
   case navReset
   case navCalendar
@@ -6036,6 +6039,9 @@ enum InterfaceMessage: CaseIterable {
     case .navLibrary: return ["Library","资料库","資料庫","ライブラリ"]
     case .navTags: return ["Tags","标签","標籤","タグ"]
     case .navPlugins: return ["Plugins","插件","外掛程式","プラグイン"]
+    case .navCustomize: return ["Customize sidebar","自定义侧边栏","自訂側邊欄","サイドバーをカスタマイズ"]
+    case .navDatePickerScope: return ["Notes and day view","笔记和单日视图","筆記和單日檢視","ノートと日表示"]
+    case .navDatePicker: return ["Date picker","日期选择器","日期選擇器","日付ピッカー"]
     case .navVisibility: return ["Show in sidebar","在侧边栏显示","在側邊欄顯示","サイドバーに表示"]
     case .navReset: return ["Reset","恢复默认","恢復預設","初期設定に戻す"]
     case .navCalendar: return ["Calendar","日历","日曆","カレンダー"]

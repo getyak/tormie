@@ -77,6 +77,7 @@ test('Calendar is a full desktop page with month previews, scoped reading and a 
  assert.equal(await cell('2026-12-01').isDisabled(),true);
  assert.equal(await cell('2026-12-08').locator('.cal-count').textContent(),'56');
  assert.equal(reads.some(r=>r.captured_from==='2026-12-09T08:00:00.000Z'&&!r.cursor),true);
+ assert.equal(await page.locator('.note-month').isVisible(),false);
  await shot('month');
  await cell('2026-12-09').click();
  await root.locator('.cal-entry').nth(3).waitFor();
@@ -105,6 +106,23 @@ test('Calendar is a full desktop page with month previews, scoped reading and a 
  await root.locator('[data-cal=year]').click();
  await root.locator('.cal-heat').nth(11).waitFor();
  assert.equal(await root.locator('.cal-heat button').count(),365);
+ assert.equal(await page.locator('.note-month').isVisible(),false);
+ await root.locator('.cal-summary').filter({hasText:/^\d+ notes/}).waitFor();
+ assert.equal(await cell('2026-12-08').getAttribute('data-level'),'5');
+ await page.locator('#sidebar-more-toggle').click();
+ assert.equal(await page.getByRole('menuitem',{name:/Calendar/}).count(),0);
+ await page.locator('[data-customize-sidebar]').click();
+ const calendarPin=page.locator('[data-pin="calendar-page"]');
+ await calendarPin.click();
+ assert.equal(await nav.isVisible(),false);
+ await page.locator('[data-sidebar-back]').click();
+ await page.getByRole('menuitem',{name:'Calendar',exact:true}).click();
+ await root.locator('.cal-year').waitFor();
+ await page.locator('#sidebar-more-toggle').click();
+ await page.locator('[data-customize-sidebar]').click();
+ await calendarPin.click();
+ await page.keyboard.press('Escape');
+ assert.equal(await nav.isVisible(),true);
  await shot('year');
  await cell('2026-03-08').click();
  await root.locator('.cal-entry').waitFor();
@@ -125,6 +143,25 @@ test('Calendar is a full desktop page with month previews, scoped reading and a 
  await root.locator('.cal-entry').nth(3).waitFor();
 });
 
+test('Year fits a standard desktop window and distinguishes busy days without duplicating the picker',async t=>{
+ const {page,context,root,cell}=await fixture(t);
+ await page.setViewportSize({width:1112,height:1016});
+ await context.route('**/api/v1/records/month-counts?*',route=>{
+  const days=new URL(route.request().url()).searchParams.get('days').split(',');
+  return route.fulfill({json:{counts:days.slice(1).map((_,i)=>[0,1,3,6,12,24][i]||0)}});
+ });
+ await page.locator('#sidebar-nav-calendar-page').click();
+ await root.locator('[data-cal=year]').click();
+ await root.locator('.cal-summary').filter({hasText:/^552 notes/}).waitFor();
+ assert.deepEqual(await root.locator('.cal-heat').first().locator('button').evaluateAll(buttons=>buttons.slice(0,6).map(b=>b.dataset.level)),['0','1','2','3','4','5']);
+ assert.match(await cell('2026-01-04').getAttribute('aria-label'),/6 notes/);
+ assert.equal(await root.locator('.cal-year').evaluate(grid=>new Set([...grid.children].map(section=>section.offsetTop)).size),3);
+ assert.equal(await root.evaluate(el=>el.scrollWidth<=el.clientWidth&&el.scrollHeight<=el.clientHeight),true);
+ assert.equal(await page.locator('.note-month').isVisible(),false);
+ await root.locator('[data-cal=month-8]').click();
+ assert.equal(await root.locator('h1').innerText(),'September 2026');
+});
+
 test('Calendar rejects unconfirmed date scopes and allows retry without losing the month',async t=>{
  const {page,context,root,cell}=await fixture(t);
  await context.route('**/api/v1/records?*',route=>new URL(route.request().url()).searchParams.has('captured_from')?route.fulfill({json:{records:[{text:'Out of scope',id:'bad'}]}}):route.fallback(),{times:1});
@@ -138,7 +175,8 @@ test('Calendar rejects unconfirmed date scopes and allows retry without losing t
  await root.locator('[data-cal=retry]').waitFor();
  assert.match(await root.locator('.cal-summary').textContent(),/On this device/);
  assert.equal(await root.locator('.cal-heat').count(),12);
- assert.equal(await cell('2026-12-08').getAttribute('data-level'),'4');
+ assert.equal(await cell('2026-12-08').getAttribute('data-level'),'5');
+ assert.match(await cell('2026-12-08').getAttribute('aria-label'),/56 notes/);
  assert.doesNotMatch(await cell('2026-01-01').getAttribute('aria-label'),/0 notes/);
 });
 

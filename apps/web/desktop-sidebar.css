@@ -79,7 +79,7 @@
 .note-month .month-title,.note-month .month-meta { display:flex; align-items:center; padding-inline:3px }
 .note-month .month-title strong { margin-right:auto; font-size:13px; font-weight:550 }
 .note-month[data-folded] > :not(.month-title),
-.shell .sidebar .nav .note-month[data-folded] .month-title button:not([data-action-key="fold"]) { display:none }
+.shell .sidebar .nav .note-month[data-folded] .month-title button:not([data-action-key="fold"],[data-action-key="browse"]) { display:none }
 .shell .sidebar .nav .note-month .month-title button[data-action-key="fold"] { width:20px; margin-left:-4px; margin-right:1px }
 .shell .sidebar .nav .note-month button {
  display:grid; place-items:center; width:100%; min-width:0; min-height:0; height:25px;
@@ -148,6 +148,3 @@
  display:flex; width:auto; flex:1; justify-content:flex-start; padding-inline:4px; color:inherit; overflow:hidden;
 }
 .note-month .month-title strong { overflow:hidden; text-overflow:ellipsis }
-.note-month .cal-picker {display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:8px}
-.shell .sidebar .nav .cal-picker button[data-action-key] {height:34px}
-.shell .sidebar .nav .cal-picker button[aria-pressed=true] {background:#375a4b;color:white;font-weight:600}

@@ -132,7 +132,7 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
   border-color: var(--mac-line);
 }
 
-:root #app.common-desktop-root :is(.desktop-app-titlebar, .sidebar, .records-pane, .desktop-library, .card-discussion-pane),
+:root #app.common-desktop-root :is(.desktop-app-titlebar, .sidebar, .records-pane, .desktop-library, .desktop-calendar, .card-discussion-pane),
 :root [data-workspace-navigation="host"] [data-chat-page] {
   color-scheme: var(--mac-scheme);
   --paper: var(--mac-paper);
@@ -213,7 +213,7 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
 :root #app.common-desktop-root .sidebar [data-desktop-navigation] > button.selected > svg {
   color: var(--mac-symbol, var(--mac-accent));
 }
-:root #app.common-desktop-root .shell[data-sidebar-state="rail"] .sidebar :is(button, .desktop-more > summary) {
+:root #app.common-desktop-root .shell[data-sidebar-state="rail"] .sidebar :is(button:not(.desktop-more button), .desktop-more > summary) {
   gap: 0;
   padding-inline: 0;
 }

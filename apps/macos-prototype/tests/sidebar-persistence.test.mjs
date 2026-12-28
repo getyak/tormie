@@ -42,6 +42,7 @@ test('Mac restores sidebar changes without the previous web origin or login gene
  assert.equal(await fold.getAttribute('aria-expanded'),'false');
  await page.locator('#sidebar-nav-conversation').press('Alt+ArrowUp');
  await page.locator('#sidebar-more-toggle').click();
+ await page.locator('[data-customize-sidebar]').click();
  await page.locator('[data-pin="calendar"]').click();
  await page.locator('[data-pin="trash"]').click();
  await page.keyboard.press('Escape');
@@ -77,6 +78,7 @@ test('Mac restores sidebar changes without the previous web origin or login gene
  assert.deepEqual(await order(),['trash','notes','calendar-page']);
  assert.equal(await divider.getAttribute('aria-valuenow'),'275');
  await page.locator('#sidebar-more-toggle').click();
+ await page.locator('[data-customize-sidebar]').click();
  await page.locator('[data-reset-sidebar]').click();
  await reload();
  assert.deepEqual(await order(),before);

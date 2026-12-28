@@ -26,6 +26,9 @@ public sealed class InterfaceCopy
     public string NavLibrary => new string[] { "Library","资料库","資料庫","ライブラリ" }[column];
     public string NavTags => new string[] { "Tags","标签","標籤","タグ" }[column];
     public string NavPlugins => new string[] { "Plugins","插件","外掛程式","プラグイン" }[column];
+    public string NavCustomize => new string[] { "Customize sidebar","自定义侧边栏","自訂側邊欄","サイドバーをカスタマイズ" }[column];
+    public string NavDatePickerScope => new string[] { "Notes and day view","笔记和单日视图","筆記和單日檢視","ノートと日表示" }[column];
+    public string NavDatePicker => new string[] { "Date picker","日期选择器","日期選擇器","日付ピッカー" }[column];
     public string NavVisibility => new string[] { "Show in sidebar","在侧边栏显示","在側邊欄顯示","サイドバーに表示" }[column];
     public string NavReset => new string[] { "Reset","恢复默认","恢復預設","初期設定に戻す" }[column];
     public string NavCalendar => new string[] { "Calendar","日历","日曆","カレンダー" }[column];

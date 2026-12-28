@@ -9,7 +9,7 @@ export function createNoteMonth({root,data,current,choose,jump,signal,schedule,b
  const element=document.createElement('section');
  element.className='note-month';
  let month=first(new Date()),today=key(new Date()),selected='',counts=null,serial=0,revision,failed=false,local=false;
- let collapsed=false,browser;
+ let enabled=true,collapsed=false,browser;
  let caption='',timer,entries=[];
  const dayAt=index=>new Date(month.getFullYear(),month.getMonth(),index+1);
  const length=()=>new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
@@ -17,7 +17,7 @@ export function createNoteMonth({root,data,current,choose,jump,signal,schedule,b
  async function load(){
   clearTimeout(timer);
   const id=++serial;
-  if(collapsed||browser)return;
+  if(!enabled||collapsed||browser)return;
   const target=month;
   const apply=(page,cached)=>{
    if(!page||!current()||id!==serial)return;
@@ -37,6 +37,8 @@ export function createNoteMonth({root,data,current,choose,jump,signal,schedule,b
   }
  }
  function paint(){
+  element.hidden=!enabled||!!browser&&!browser.sidebar;
+  if(element.hidden)return;
   const lang=root.lang||'en',zh=lang.startsWith('zh')||lang==='ja',t=translator(lang);
   const title=month.toLocaleDateString(lang,{month:'short',year:'numeric'});
   const week=new Intl.DateTimeFormat(lang,{weekday:'narrow'});
@@ -47,9 +49,8 @@ export function createNoteMonth({root,data,current,choose,jump,signal,schedule,b
    failed?t('calendar.unavailable'):'…';
   const focus=element.contains(document.activeElement)?document.activeElement.dataset.actionKey:null;
   const control=(action,name,content)=>`<button type="button" data-action-key="${action}" aria-label="${name}" title="${name}">${content}</button>`;
-  element.setAttribute('aria-label',t('calendar.title'));
-  element.toggleAttribute('data-folded',collapsed);
-  const fold='<button type="button" data-action-key="fold" aria-label="'+t('calendar.title')+'" aria-expanded="'+!collapsed+'">'+icon(collapsed?'right':'down',13)+'</button>';
+  element.setAttribute('aria-label',t('nav.datePicker'));
+  const fold='<button type="button" data-action-key="fold" aria-label="'+t('nav.datePicker')+'" aria-expanded="'+!collapsed+'">'+icon(collapsed?'right':'down',13)+'</button>';
   if(browser){
    element.innerHTML=browser.sidebar(fold);
    if(focus)element.querySelector('[data-action-key="'+focus+'"]')?.focus({preventScroll:true});
@@ -122,12 +123,12 @@ export function createNoteMonth({root,data,current,choose,jump,signal,schedule,b
   choose(action===selected?'':action);
  };
  const preview=event=>{
-  if(browser)return;
+  if(browser||element.hidden)return;
   const day=event.target.closest('[data-level][aria-label]');
   element.querySelector('.month-meta span').textContent=day?.ariaLabel||caption;
  };
  element.onmouseover=element.onfocusin=preview;
- element.onmouseleave=element.onfocusout=()=>{if(!browser)element.querySelector('.month-meta span').textContent=caption;};
+ element.onmouseleave=element.onfocusout=()=>{if(!browser&&!element.hidden)element.querySelector('.month-meta span').textContent=caption;};
  function update(state,dates){
   data.update(state);
   const day=dates.start===dates.end?dates.start:'';
@@ -165,6 +166,7 @@ export function createNoteMonth({root,data,current,choose,jump,signal,schedule,b
  function setFolded(value){
   if(collapsed===value)return;
   collapsed=value;
+  element.toggleAttribute('data-folded',collapsed);
   counts=null;failed=false;
   paint();void load();
  }
@@ -175,5 +177,10 @@ export function createNoteMonth({root,data,current,choose,jump,signal,schedule,b
   paint();
   if(!browser)void load();
  }
- return {element,update,paint,setFolded,setBrowser,refresh:load};
+ function setEnabled(value){
+  if(enabled===value)return;
+  enabled=value;
+  paint();void load();
+ }
+ return {element,update,paint,setFolded,setBrowser,setEnabled,refresh:load};
 }
