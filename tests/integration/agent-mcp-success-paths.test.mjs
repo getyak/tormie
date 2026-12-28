@@ -148,6 +148,25 @@ test('scoped MCP tools reach their success paths with a stubbed provider, destin
   assert.match(advertised.inputSchema.properties.target_id.description, /entry id/i);
   assert.match(advertised.inputSchema.properties.target_id.description, /entity id is rejected/i);
 
+  const abilities = await callTool('tormie_workspace_status', {});
+  const actions = [...abilities.actions];
+  let next = abilities.next_offset;
+  while (next !== null) {
+    assert.equal(next, actions.length);
+    const page = await callTool('tormie_workspace_status', {offset: next});
+    assert.ok(page.actions.length > 0);
+    actions.push(...page.actions);
+    next = page.next_offset;
+  }
+  assert.equal(actions.length, abilities.total_actions);
+  const names = new Set(actions.map(action => action.tool));
+  assert.deepEqual(names, new Set((await client.listTools()).tools.map(tool => tool.name)));
+  assert.ok(names.has('tormie_attachments_list'));
+  const inventory = await callTool('tormie_attachments_list', { record_id: record.id, version: record.version });
+  assert.deepEqual(inventory.attachments, []);
+  const memory = await callTool('tormie_memory_list', {});
+  assert.equal(memory.layer, 'curated_memory');
+
   // An intentional AI request creates a real run this credential can read.
   const accepted = await callTool('tormie_agent_run', { conversation_id: conversation.id, text: 'Synthetic success AI request.', idempotency_key: key('run') });
   assert.equal(accepted.accepted, true);

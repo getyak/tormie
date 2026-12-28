@@ -13,7 +13,7 @@ on:
         default: ""
         type: string
       candidate_sha256:
-        description: SHA-256 of an already verified four-platform candidate
+        description: SHA-256 of an already verified multi-platform candidate
         required: false
         default: ""
         type: string
@@ -131,7 +131,7 @@ jobs:
   verify-registry:
     needs: publish
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:

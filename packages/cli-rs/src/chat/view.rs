@@ -17,6 +17,10 @@ impl App {
             );
             return;
         }
+        if let Some(Panel::Guide(guide)) = &self.controls.panel {
+            render_guide(frame, area, guide);
+            return;
+        }
         let [header, history, composer, footer] = Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(1),
@@ -97,9 +101,9 @@ impl App {
                 Line::raw(clean_inline(&status)),
                 Line::styled(
                     if self.message_only {
-                        "/ commands  ·  Enter send  ·  Ctrl+J newline"
+                        "/ commands  ·  F1 guide  ·  Enter send  ·  Ctrl+J newline"
                     } else {
-                        "/ commands  ·  Ctrl+P conversations  ·  Enter send  ·  Ctrl+J newline"
+                        "/ commands  ·  F1 guide  ·  Ctrl+P conversations  ·  Enter send  ·  Ctrl+J newline"
                     },
                     muted(),
                 ),
@@ -136,6 +140,7 @@ impl App {
         };
 
         let (title, rows) = match panel {
+            Panel::Guide(_) => return,
             Panel::Help(offset) => (
                 " Commands · ↑↓ scroll · Esc close ",
                 commands::COMMANDS
@@ -149,6 +154,7 @@ impl App {
                 [
                     "Enter sends. Ctrl+J or Shift+Enter inserts a line break.",
                     "/ shows commands. ↑↓ selects. Tab completes.",
+                    "F1 or /library opens local CLI examples. Type to filter.",
                     "Ctrl+P opens conversations. Esc closes a panel.",
                     "PgUp/PgDn scroll history. Ctrl+End jumps to the latest.",
                     "Esc with an empty draft stops the active run.",
@@ -245,6 +251,41 @@ impl App {
             None => "Ready".into(),
         }
     }
+}
+
+fn render_guide(frame: &mut Frame<'_>, area: Rect, guide: &super::guide::Guide) {
+    let matches: Vec<_> = guide.matches().collect();
+    let mut rows = vec![
+        Line::styled(
+            format!("Filter  {}", clean_inline(&guide.query)),
+            title_style(),
+        ),
+        Line::styled("Type to filter · ↑↓ browse", muted()),
+    ];
+    if let Some(entry) = matches.get(guide.selected) {
+        let details = wrap(
+            vec![
+                Line::raw(entry.purpose),
+                Line::styled(entry.shell, title_style()),
+            ],
+            area.width.saturating_sub(2),
+        );
+        let slots = usize::from(area.height)
+            .saturating_sub(5 + details.len())
+            .max(1);
+        let start = guide.selected.saturating_sub(slots - 1);
+        for (i, item) in matches.iter().enumerate().skip(start).take(slots) {
+            rows.push(Line::styled(
+                format!("{}/{}  {}", i + 1, matches.len(), item.topic),
+                selection_style(i == guide.selected),
+            ));
+        }
+        rows.extend(details);
+    } else {
+        rows.push(Line::raw("No match. Ctrl+U clears."));
+    }
+    rows.push(Line::styled("Example only · use a shell", muted()));
+    render_panel(frame, area, " CLI guide · Esc close ", rows);
 }
 
 fn render_panel(frame: &mut Frame<'_>, area: Rect, title: &'static str, rows: Vec<Line<'_>>) {
@@ -554,6 +595,37 @@ mod tests {
     use super::*;
     use serde_json::json;
     use uuid::Uuid;
+
+    #[test]
+    fn narrow_guide_keeps_the_command_and_local_only_hint_visible() {
+        use crate::chat::guide::Guide;
+        use ratatui::{Terminal, backend::TestBackend};
+        for (width, height) in [(30, 11), (80, 24)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            for filter in [
+                "spaces",
+                "agent workspace",
+                "capture preview",
+                "search",
+                "memory",
+                "library recall",
+            ] {
+                let guide = Guide::open(filter);
+                let screen = terminal
+                    .draw(|frame| render_guide(frame, frame.area(), &guide))
+                    .unwrap();
+                let text = screen
+                    .buffer
+                    .content()
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>();
+                assert!(text.contains("CLI guide"), "{filter}");
+                assert!(text.contains("tormie"), "{filter}");
+                assert!(text.contains("Example only"), "{filter} {text}");
+            }
+        }
+    }
 
     #[test]
     fn completed_run_text_is_visible_before_history_and_replaced_by_the_saved_message() {

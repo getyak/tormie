@@ -1,16 +1,32 @@
-import {copyFile,mkdir,lstat,readlink,rename,rm,chmod,realpath} from 'node:fs/promises';
+import {copyFile,readFile,writeFile,mkdir,lstat,readlink,rename,rm,chmod,realpath} from 'node:fs/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {join,resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {buildRustCli,verifyRustCli} from '../../scripts/build-rust-cli.mjs';
+
+import {buildPublicMcp} from '../../scripts/build-public-cli-mcp.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 
 export async function packageMacCli(bundle,{binary}={}){
  const contents=join(resolve(bundle),'Contents'),destination=join(contents,'Resources/cli');
  const source=await (binary ? verifyRustCli(binary) : buildRustCli());
+ // verifyRustCli checked this manifest against the executable. Doctor and
+ // the installation panel read the signed resource without launching the CLI.
+ const manifest=await readFile(join(root,'packages/cli-rs/Cargo.toml'),'utf8');
+ const version=manifest.match(/^version = "([^"]+)"\r?$/m)?.[1];
+ if(!version)throw Error('The bundled CLI version is missing.');
  const skill=join(destination,'skills/tormie-cli');
  await mkdir(skill,{recursive:true});
+ // The existing bundled Node runtime and SDK serve both the app and this stdio entry.
+ await buildPublicMcp(join(contents,'Resources/prototype/cli'));
+ const stagedVersion=join(destination,'.version-'+randomUUID());
+ try{
+  await writeFile(stagedVersion,version+'\n',{flag:'wx'});
+  await rename(stagedVersion,join(destination,'version'));
+ }finally{
+  await rm(stagedVersion,{force:true});
+ }
  await copyFile(join(root,'skills/tormie-cli/SKILL.md'),join(skill,'SKILL.md'));
  await mkdir(join(contents,'packages/knowledge'),{recursive:true});
  for(const file of ['retrieval-guidance.mjs','library-stats.mjs']){

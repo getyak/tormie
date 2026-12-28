@@ -1,5 +1,6 @@
 mod commands;
 mod control;
+mod guide;
 mod service;
 mod view;
 
@@ -32,6 +33,9 @@ const MESSAGE_ONLY_MAIN: &str =
     "Message-only chat stays in Main. Reopen chat to switch conversations.";
 
 #[derive(Args)]
+#[command(
+    after_help = "Inside chat, /help lists commands and /hotkeys lists shortcuts. Use F1 or /library to browse shell examples locally. The guide never runs a command or sends your draft."
+)]
 pub(crate) struct ChatArgs {
     /// Resume an existing conversation by its ID.
     #[arg(long, conflicts_with = "new")]
@@ -387,6 +391,10 @@ impl App {
         }
         if self.controls.panel.is_some() {
             self.panel_key(key, requests)?;
+            return Ok(false);
+        }
+        if key.code == KeyCode::F(1) && key.kind == KeyEventKind::Press {
+            self.controls.panel = Some(control::Panel::Guide(guide::Guide::default()));
             return Ok(false);
         }
         if control && key.code == KeyCode::Char('p') && key.kind == KeyEventKind::Press {
@@ -772,13 +780,51 @@ mod tests {
     }
 
     #[test]
+    fn guide_filtering_preserves_the_draft_and_issues_no_requests() {
+        let (requests, received) = mpsc::channel();
+        let mut app = App {
+            snapshot: Some(Snapshot::default()),
+            message_only: true,
+            ..App::default()
+        };
+        app.insert("Synthetic draft");
+        let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        app.key(press(KeyCode::F(1)), &requests).unwrap();
+        for ch in "ＭＥＭＯＲＹ".chars() {
+            app.key(press(KeyCode::Char(ch)), &requests).unwrap();
+        }
+        let Some(control::Panel::Guide(guide)) = &app.controls.panel else {
+            panic!("expected local guide");
+        };
+        assert_eq!(guide.matches().next().unwrap().topic, "Memory");
+        app.key(
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+            &requests,
+        )
+        .unwrap();
+        app.key(press(KeyCode::Down), &requests).unwrap();
+        app.key(press(KeyCode::Enter), &requests).unwrap();
+        assert!(app.controls.panel.is_none());
+        assert_eq!(app.draft.0.lines(), ["Synthetic draft"]);
+        assert!(received.try_recv().is_err());
+    }
+
+    #[test]
     fn local_commands_never_submit_as_agent_messages() {
         let (requests, received) = mpsc::channel();
         let mut app = App {
             snapshot: Some(Snapshot::default()),
             ..App::default()
         };
-        for command in ["/help", "/status", "/hotkeys", "/typo", "/exit"] {
+        for command in [
+            "/help",
+            "/status",
+            "/hotkeys",
+            "/library",
+            "/cli memory",
+            "/typo",
+            "/exit",
+        ] {
             app.draft = Draft::default();
             app.insert(command);
             assert_eq!(app.submit(&requests).unwrap(), command == "/exit");

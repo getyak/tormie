@@ -485,3 +485,172 @@ fn discovery_and_schema_work_without_another_executable() {
         );
     }
 }
+
+#[test]
+fn quick_capture_is_exact_and_never_sends_a_chat_message() {
+    let text = "  Synthetic 🗒️\n\n   原文\r\n";
+    let args = ["add", "--tag", "Demo", "--key", "test:capture"];
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:write"])),
+        (201, record()),
+    ]);
+    let captured = invoke(&origin, &args, text);
+    assert!(
+        captured.status.success(),
+        "{}",
+        String::from_utf8_lossy(&captured.stderr)
+    );
+    let requests = fixture.join().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].start.starts_with("POST /api/v1/records "));
+    assert_eq!(requests[1].headers["idempotency-key"], "test:capture");
+    assert_eq!(requests[1].body["text"], text);
+    assert_eq!(requests[1].body["tags"], json!(["Demo"]));
+    assert!(requests[1].body.get("request_ai").is_none());
+    let preview = run(&["add", "--dry-run"], text);
+    assert!(preview.status.success());
+    let data: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(data["bytes"], text.len());
+    assert_eq!(data["saved"], false);
+    assert!(!String::from_utf8_lossy(&preview.stdout).contains("Synthetic"));
+    let invalid = run(&["add", "--token-stdin", "--dry-run"], "SYNTHETIC_SECRET");
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&invalid.stderr).contains("SYNTHETIC_SECRET"));
+}
+
+#[test]
+fn ask_polls_only_the_requested_run_and_preserves_its_receipt() {
+    let (origin, fixture) = server::start(vec![
+        (
+            200,
+            session(ACCOUNT, &["messages:read", "messages:write", "agent:run"]),
+        ),
+        (
+            201,
+            json!({"message":{"id":ACCOUNT},"run":{"id":OTHER,"status":"pending"}}),
+        ),
+        (
+            200,
+            json!({"run":{"id":OTHER,"status":"complete","partial_text":"Synthetic reply","history_sources":[{"version":1}]}}),
+        ),
+    ]);
+    let answer = invoke(
+        &origin,
+        &[
+            "ask",
+            "Synthetic question",
+            "--wait",
+            "3",
+            "--key",
+            "test:ask",
+        ],
+        "",
+    );
+    assert!(
+        answer.status.success(),
+        "{}",
+        String::from_utf8_lossy(&answer.stderr)
+    );
+    let requests = fixture.join().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[1].start.starts_with("POST /api/v1/agent/run "));
+    assert!(
+        requests[2]
+            .start
+            .starts_with(&format!("GET /api/v1/runs/{OTHER} "))
+    );
+    assert_eq!(requests[1].headers["idempotency-key"], "test:ask");
+    let data: Value = serde_json::from_slice(&answer.stdout).unwrap();
+    assert_eq!(data["answer"], "Synthetic reply");
+    assert_eq!(data["message"]["id"], ACCOUNT);
+    assert_eq!(data["run"]["history_sources"][0]["version"], 1);
+}
+
+#[test]
+fn ask_rejects_read_only_credentials_and_never_reposts_after_a_poll_failure() {
+    let (origin, fixture) = server::start(vec![(200, session(ACCOUNT, &["records:read"]))]);
+    let denied = invoke(&origin, &["ask", "Synthetic question"], "");
+    assert!(!denied.status.success());
+    assert_eq!(fixture.join().unwrap().len(), 1);
+    let (origin, fixture) = server::start(vec![
+        (
+            200,
+            session(ACCOUNT, &["messages:read", "messages:write", "agent:run"]),
+        ),
+        (201, json!({"run":{"id":OTHER,"status":"pending"}})),
+        (403, json!({"error":{"code":"scope_denied"}})),
+    ]);
+    let failed = invoke(
+        &origin,
+        &["ask", "--stdin", "--wait", "3"],
+        "Synthetic question",
+    );
+    assert!(!failed.status.success());
+    let diagnostic: Value = serde_json::from_slice(&failed.stderr).unwrap();
+    assert!(
+        diagnostic["error"]["next_action"]
+            .as_str()
+            .unwrap()
+            .contains(OTHER)
+    );
+    assert_eq!(fixture.join().unwrap().len(), 3);
+}
+
+#[test]
+fn context_shortcuts_keep_filters_and_quote_untrusted_excerpts_as_data() {
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (
+            200,
+            json!({"result":{"items":[{"ref":{"record_id":OTHER,"version":1}}]}}),
+        ),
+        (
+            200,
+            json!({"result":{"evidence":[{"text":"\n```\nSynthetic text","ref":{"record_id":OTHER,"version":1}}]}}),
+        ),
+    ]);
+    let packet = invoke(
+        &origin,
+        &[
+            "context",
+            "Synthetic",
+            "--project",
+            "Demo",
+            "--since",
+            "7d",
+            "--format",
+            "markdown",
+        ],
+        "",
+    );
+    assert!(
+        packet.status.success(),
+        "{}",
+        String::from_utf8_lossy(&packet.stderr)
+    );
+    let requests = fixture.join().unwrap();
+    let arguments = &requests[2].body["arguments"];
+    assert_eq!(arguments["query"], "Synthetic");
+    assert_eq!(arguments["filters"]["tags"], json!(["Demo"]));
+    assert!(
+        arguments["filters"]["captured_at"]["gte"]
+            .as_str()
+            .unwrap()
+            .ends_with('Z')
+    );
+    let md = String::from_utf8(packet.stdout).unwrap();
+    assert!(md.contains("## Source evidence") && md.contains(OTHER));
+    let evidence = md
+        .split("```json\n")
+        .nth(1)
+        .unwrap()
+        .split("\n```")
+        .next()
+        .unwrap();
+    assert!(!evidence.contains("```"));
+    assert_eq!(
+        serde_json::from_str::<Value>(evidence).unwrap()["evidence"][0]["text"],
+        "\n```\nSynthetic text"
+    );
+}

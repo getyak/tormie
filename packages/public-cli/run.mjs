@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import manifest from './package.json' with {type: 'json'};
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -14,7 +15,7 @@ const deliberateOrigin = args.some((arg, index) =>
   arg === '--base-url' && Boolean(args[index + 1]) || arg.startsWith('--base-url='));
 const command = args[0] === '--json' ? args[1] : args[0];
 const offline = command === undefined
-  || ['help', 'schema', 'doctor', 'mcp', 'setup', '--version', '-V', '--help', '-h'].includes(command);
+  || ['help', 'schema', 'version', 'update', 'doctor', 'mcp', 'setup', '--version', '-V', '--help', '-h'].includes(command);
 const passwordLogin = args.includes('auth') && args.includes('login')
   && args.some(arg => arg === '--email' || arg.startsWith('--email='));
 if (passwordLogin && !deliberateOrigin && !offline) {
@@ -34,7 +35,7 @@ if (!offline && token && inherited !== undefined && inherited !== 'https://api.t
 const official = inherited === undefined && token && !deliberateOrigin;
 const child = spawn(binary, args, {
   env: { ...process.env, ...(official ? { TORMIE_API_URL: 'https://api.tormie.com' } : {}),
-    TORMIE_PACKAGED_MCP: mcp, TORMIE_PACKAGED_NODE: process.execPath, TORMIE_PACKAGED_ENTRY: entry },
+    TORMIE_PACKAGED_VERSION: manifest.version, TORMIE_PACKAGED_MCP: mcp, TORMIE_PACKAGED_NODE: process.execPath, TORMIE_PACKAGED_ENTRY: entry },
   stdio: 'inherit',
 });
 child.once('error', () => {

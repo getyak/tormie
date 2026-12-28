@@ -1,0 +1,73 @@
+// These registrations are shared by both MCP distributions. Keep this module
+// independent of the service, desktop, filesystem and model runtimes.
+import { z } from 'zod';
+import { collectionTools } from '../knowledge/collection-tools.mjs';
+import { pageTools } from '../knowledge/page-tools.mjs';
+import { libraryToolDefinitions, callLibraryClient } from '../knowledge/library-tools.mjs';
+
+export const id = z.string().uuid().describe('The exact account-scoped record, conversation or run UUID.');
+export const coordinate = z.enum(['original_text', 'derived_transcript']).optional();
+export const key = z.string().min(1).max(200).regex(/^[\x21-\x7e]+$/).describe('Required stable identifier: 1–200 visible ASCII characters, no whitespace. Reuse the exact same input and key after a lost response; a new intentional write needs a new key.');
+
+export function registerWorkspaceTools({tool, client, capabilities}) {
+  if (capabilities.agent_markdown_workspace === true) {
+    const workspaceAgent = z.union([z.literal('tormie'), z.string().uuid()]).default('tormie');
+    const workspaceRevision = z.number().int().nonnegative();
+    const fileHash = z.string().regex(/^[0-9a-f]{64}$/);
+    const workspacePath = z.string().min(1).max(240);
+    tool('tormie_agent_workspace_context', 'agent-workspace:read', 'Read the authorized Agent workspace context at the start of each turn. Use the instruction and quoted-data sections separately.', { agent_id: workspaceAgent },
+      ({ agent_id }) => client.agentWorkspaceContext(agent_id), true, 'agent_markdown_workspace');
+    tool('tormie_agent_workspace_files', 'agent-workspace:read', 'List approved paths or read one authorized file chunk. For later pages reuse the returned revision and file hash.',
+      { agent_id: workspaceAgent, path: workspacePath.optional(), query: z.string().min(1).max(240).optional(), revision: workspaceRevision.optional(), hash: fileHash.optional(), offset: workspaceRevision.optional() },
+      ({ agent_id, ...input }) => client.agentWorkspaceFiles(agent_id, input), true, 'agent_markdown_workspace');
+    tool('tormie_agent_workspace_propose', 'agent-workspace:propose', 'Request owner review of exact file changes. This operation cannot commit, grant access, enable a task or publish content.', {
+      agent_id: workspaceAgent, idempotency_key: key, base_revision: workspaceRevision, rationale: z.string().min(1).max(2000),
+      changes: z.array(z.object({ op: z.enum(['create', 'replace', 'delete']), path: workspacePath, content: z.string().max(65536).optional(), base_hash: fileHash.optional() })).min(1).max(32),
+      sources: z.array(z.object({ record_id: id, version: z.number().int().positive(), coordinate, source_hash: fileHash.optional() })).max(4).optional()
+    }, ({ agent_id, idempotency_key, ...input }) => client.proposeWorkspaceChange(agent_id, input, idempotency_key), false, 'agent_markdown_workspace');
+    tool('tormie_agent_workspace_proposals', 'agent-workspace:propose', 'Read the review status of proposals submitted by this recipient.',
+      { agent_id: workspaceAgent }, ({ agent_id }) => client.agentWorkspaceProposals(agent_id), true, 'agent_markdown_workspace');
+  }
+}
+
+export function registerLibraryTools({tool, client, capabilities}) {
+  if(capabilities.library_collections===true)for(const item of collectionTools){
+    tool(item.name,item.scopes,item.description,item.external,
+      ({idempotency_key,...body})=>client.request('/library/collections/'+item.action,{method:'POST',body,key:idempotency_key}),
+      item.readOnly,'library_collections');
+  }
+  if (capabilities.library_pages === true) {
+    for (const item of pageTools) {
+      tool(item.name,item.scopes,item.description,item.external,
+        ({idempotency_key,...body})=>client.request('/library/pages/'+item.action,{method:'POST',body,key:idempotency_key}),
+        item.readOnly,'library_pages');
+    }
+  }
+  if (capabilities.shared_library === true) {
+    for (const definition of libraryToolDefinitions) {
+      tool(definition.name, definition.scopes, definition.description, definition.input,
+        async args => {
+          const result = await callLibraryClient(client, definition.name, args);
+          // Keep the durable receipt reachable even for very large originals.
+          return definition.name === 'tormie_library_capture' ? {
+            record: { id:result.record.id, version:result.record.version }, organization:result.organization
+          } : result;
+        }, definition.readOnly === true, 'shared_library', definition.output);
+    }
+  }
+}
+
+export function registerNoteProposals({tool, client, capabilities}) {
+  if (capabilities.external_note_actions === true) {
+    const draft = { text: z.string().min(1).max(16384), idempotency_key: key };
+    tool('tormie_notes_propose_create', 'notes:propose',
+      'Send exact draft text for the Tormie owner to review. The returned review URL opens their Tormie account. No note exists until the receipt says saved.',
+      draft, ({ text, idempotency_key }) => client.proposeNote({ action: 'create', text }, idempotency_key), false, 'external_note_actions');
+    tool('tormie_notes_propose_update', ['notes:propose', 'records:read'],
+      'Send a complete replacement for one exact saved note version. The owner reviews it in Tormie. The original stays unchanged until the receipt says saved.',
+      { ...draft, record_id: id, expected_version: z.number().int().positive() },
+      ({ idempotency_key, ...input }) => client.proposeNote({ action: 'update', ...input }, idempotency_key), false, 'external_note_actions');
+    tool('tormie_note_request_status', 'notes:propose', 'Read the review or saved receipt for a note request created by this credential.',
+      { id }, ({ id }) => client.noteRequest(id), true, 'external_note_actions');
+  }
+}

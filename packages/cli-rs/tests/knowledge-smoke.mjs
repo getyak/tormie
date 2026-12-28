@@ -21,6 +21,7 @@ const ref = { record_id: record, version: 1, source_hash: 'd'.repeat(64), coordi
 const memory = { id: 'synthetic', title: 'ＡＢＣ', text: '😀合成记忆', sources: [{ ...ref, quote: 'Synthetic' }], enabled: true, source_available: true };
 const calls = [];
 const problems = [];
+let pageScopes = ['pages:read', 'pages:write'];
 let hasStats = true;
 let content = original;
 const server = createServer(async (req, res) => {
@@ -32,8 +33,8 @@ const server = createServer(async (req, res) => {
     assert.ok([token, publicToken].map(value => 'Bearer ' + value).includes(req.headers.authorization));
     const beta = req.headers.authorization === 'Bearer ' + publicToken;
     const path = req.url.replace(/^\/api\/v1/, '');
-    if (path === '/auth/session') return reply({ user: { id: account, email: 'synthetic@example.invalid' }, token: { kind: 'api', scopes: beta ? ['knowledge:read'] : ['records:read', 'space:read', 'library:read'] } });
-    if (path === '/config') return reply({ capabilities: { card_tools: true, cli_knowledge_read: true, agent_space: true, shared_library: true } });
+    if (path === '/auth/session') return reply({ user: { id: account, email: 'synthetic@example.invalid' }, token: { kind: 'api', scopes: beta ? ['knowledge:read'] : ['records:read', 'space:read', 'library:read', ...pageScopes] } });
+    if (path === '/config') return reply({ capabilities: { card_tools: true, cli_knowledge_read: true, agent_space: true, shared_library: true, library_pages: true } });
     if (path === '/card-tools/call' || path === '/agents/tormie/card-tools/call') {
       if (beta) assert.deepEqual(Object.keys(body).sort(), ['arguments', 'name']);
       if (body.name === 'tormie_notes_stats' && !hasStats) return reply({ error: { code: 'invalid_card_tool' } }, 400);
@@ -47,6 +48,10 @@ const server = createServer(async (req, res) => {
     if (path === `/assets/${asset}`) return res.writeHead(200, { ETag: `"${sha}"`, 'Content-Length': content.length, 'Content-Type': 'application/octet-stream', 'Content-Disposition': "attachment; filename*=UTF-8''%E5%90%88%E6%88%90.bin" }).end(req.method === 'HEAD' ? undefined : content);
     if (path === '/agents/tormie/space') return reply({ space: { version: 3, memory: [memory, { ...memory, id: 'other' }, { ...memory, enabled: false }] } });
     if (path.startsWith('/library/entities/')) return reply({ entity: { id: record }, entries: [], next_cursor: null });
+    if (path.startsWith('/library/pages/')) {
+      assert.equal(req.method, 'POST');
+      return reply({ path, body, key: req.headers['idempotency-key'] });
+    }
     if (path === '/library/recall') return reply({ evidence: [], coverage: {}, known_gaps: [] });
     throw new Error(`Unexpected synthetic route ${path}`);
   } catch (error) {
@@ -105,6 +110,39 @@ try {
   assert.deepEqual(calls.at(-1).body, { question: 'Synthetic question', occurred_from: since });
   await run(['library', 'recall', '--question', 'Synthetic viewing', '--entry-types', '["film.watch"]', '--terms', '[" The Quiet Harbour "]']);
   assert.deepEqual(calls.at(-1).body, { question: 'Synthetic viewing', entry_types: ['film.watch'], terms: ['The Quiet Harbour'] });
+  // Both entry points must send the same request. Supplying a Space action
+  // never infers a revision, generates a write key, or widens a read grant.
+  const target = ['--id', record, '--expected-revision', '2'];
+  const edit = ['space', 'update', ...target, '--pinned', 'false', '--key', 'synthetic-2'];
+  const body = { id: record, expected_revision: 2, pinned: false };
+  const flags = await run(edit);
+  assert.deepEqual(flags, { path: '/library/pages/update', body, key: 'synthetic-2' });
+  assert.deepEqual(await run(['library', 'pages', '--input-stdin', 'update', '--key', 'synthetic-2'], token, JSON.stringify(body)), flags);
+  assert.deepEqual((await run(['space', 'read', '--id', record, '--length', '0'])).body, { id: record, length: 0 });
+  assert.deepEqual((await run(['space', 'list', '--query', ' Synthetic ', '--trash', '--limit', '3'])).body,
+    { query: 'Synthetic', trash: true, limit: 3 });
+  assert.deepEqual((await run(['space', 'history', '--id', record, '--offset', '1'])).body, { id: record, offset: 1 });
+  assert.deepEqual((await run(['space', 'state', ...target, '--expected-state-revision', '0', '--state-json', '{}', '--key', 'synthetic-state'])).body,
+    { id: record, expected_revision: 2, expected_state_revision: 0, state_json: '{}' });
+  for (const action of ['delete', 'restore', 'rollback']) {
+    const extra = action === 'rollback' ? ['--revision','1'] : [];
+    assert.deepEqual((await run(['space', action, ...target, ...extra, '--key', 'synthetic-' + action])).body,
+      { id: record, expected_revision: 2, ...(extra.length ? { revision: 1 } : {}) });
+  }
+  const input = { format: 'html', content: '<p>Synthetic</p>' };
+  assert.deepEqual((await run(['space', 'create', '--title', 'Synthetic', '--key', 'synthetic-1', '--input-stdin'], token, JSON.stringify(input))).body,
+    { ...input, title: 'Synthetic' });
+  const beforeSpaceErrors = calls.length;
+  await rejects([...edit, '--input', JSON.stringify({ pinned: true })], 'invalid_arguments');
+  await rejects(['space', 'delete', '--id', record, '--key', 'synthetic-delete'], 'invalid_arguments');
+  await rejects(['space', '--key', 'synthetic-second', ...edit.slice(1)], 'invalid_arguments');
+  await rejects(['space', '--input', '{"limit":1}', 'list', '--input', '{"limit":2}'], 'invalid_arguments');
+  await rejects(['space', '--input-stdin', 'list', '--input', '{}'], 'invalid_arguments');
+  assert.equal(calls.length, beforeSpaceErrors);
+  pageScopes = ['pages:read'];
+  await rejects(edit, 'scope_denied');
+  await rejects(['space', 'list'], 'scope_denied', publicToken);
+  assert.ok(!calls.slice(beforeSpaceErrors).some(({ method }) => method === 'POST'));
   const exact = ['--id', record, '--version', '1'];
   assert.equal((await run(['attachments', 'list', ...exact])).attachments[0].filename, '合成.bin');
   const output = join(directory, 'original.bin');

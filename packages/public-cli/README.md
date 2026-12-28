@@ -2,6 +2,21 @@
 
 Tormie CLI reads and cites exact notes from your workspace. The package runs the platform-specific Rust `tormie` executable and includes a separate local `tormie-mcp` server. The npm launcher and MCP server require Node.js 22 or newer.
 
+The beta includes macOS and Linux on ARM64 and x64, and Windows on x64. Install with `npm install --global @getyak/tormie@beta`. Use `tormie version` to distinguish the npm version from the native version, and `tormie update --check` to check the public beta channel. On Mac you can also choose **Help → Install Command Line Tool…** in a compatible Tormie app and install its Agent Skill. Check `tormie doctor --json` for the selected executable and conflicting installations.
+
+## Discover a workflow
+
+```sh
+tormie agent guide --compact
+tormie schema space update
+tormie add "Synthetic field note" --tag Trials --dry-run
+tormie context "prototype" --project Trials --since 7d --format markdown
+tormie library recall --question "What changed?" --terms '["prototype","trial"]'
+tormie space list
+```
+
+The first three commands work offline. The rest require matching read permissions. A project filter matches the given tag path. Remove `--dry-run` only to save an original. Pass `--file PATH` or pipe text to `tormie add --stdin` to keep the text out of command history. Use the same idempotency key for retries.
+
 ## Connect a terminal
 
 Run `tormie setup` for the authorization steps or `tormie setup --open` to open Developer access in the browser. Create a knowledge-read token for this client in [Tormie Web](https://app.tormie.com/?settings=developer). The approval page shows the account, access and expiry. A token covers eligible notes across the account. Search filters narrow a query.
@@ -30,6 +45,8 @@ tormie chat --conversation-id "$id"      # Resume that conversation
 tormie chat --new                        # Create a conversation on the first send
 ```
 
+Use `tormie ask "What did we decide?"` to submit one saved Agent turn. It waits for up to 60 seconds by default. Use `--wait 0` to get the receipt immediately. Check `tormie runs read --id UUID` before retrying. Add `--tools` only to allow scoped read tools. **F1** opens the offline command guide in chat. Type `/library spaces` to filter its examples.
+
 Type **/** to open command suggestions. Use **Up/Down** to select, **Tab** to complete and **Enter** to execute. Run `/help` or `/hotkeys` for the full list.
 
 Use `/new [title]` to start a fresh conversation, `/resume [UUID]` or **Ctrl+P** to open a saved conversation, `/main` to return to the primary conversation, and `/rename <title>` to edit the title. Use `/status` to inspect the run, `/stop` to cancel it, `/refresh` to reload history, `/copy` to request copying the latest reply, and `/exit` to leave. `/retry` retries an unconfirmed send with the same message and key.
@@ -39,5 +56,7 @@ Press **Enter** to send and **Ctrl+J** to add a line break. Type `//exit` to sen
 ## Connect a local MCP host
 
 Run `tormie mcp config` for the local executable and arguments. Configure the host to launch that process and inject its own token and expected UUID through the host's secret mechanism. Call `tormie_workspace_status`, then use the advertised search and exact read tools. The host may retain or send retrieved content according to its own settings.
+
+For a more capable host, configure a separate scoped API token and a matching `TORMIE_MCP_SCOPES` allowlist. Read the [MCP access guide](https://github.com/getyak/tormie/blob/main/docs/cli-mcp-access.md) before enabling writes. Every public MCP write requires explicit confirmation and an idempotency key.
 
 Run `tormie doctor --json` to inspect version, executable and PATH offline. Revoke a grant in Developer access, then remove its local secret. Remove an npm global install with `npm uninstall --global @getyak/tormie`. See the [CLI guide](https://tormie.com/cli/) for release availability and setup.

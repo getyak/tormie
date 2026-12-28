@@ -17,6 +17,7 @@
     "check": "node scripts/check.mjs",
     "test": "node scripts/test.mjs",
     "eval:reliability": "node scripts/eval-reliability.mjs",
+    "eval:cli": "node scripts/eval-cli.mjs",
     "eval:desktop": "node scripts/eval-desktop-reliability.mjs",
     "eval:ios": "python3 apps/ios/Tests/reliability_eval.py",
     "eval:harness": "node scripts/eval-harness.mjs",

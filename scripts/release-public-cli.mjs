@@ -29,9 +29,9 @@ if (!process.env.ACTIONS_ID_TOKEN_REQUEST_URL || !process.env.ACTIONS_ID_TOKEN_R
 }
 const releaseVersion = betaVersion(version);
 const tarball = join(candidate, `getyak-tormie-${version}.tgz`);
-if (process.env.VERIFIED_CANDIDATE_SHA256) {
-  await verifyPublicCliArchive(tarball, packageManifest, process.env.VERIFIED_CANDIDATE_SHA256);
-}
+const sha256 = process.env.VERIFIED_CANDIDATE_SHA256 ||
+  (await readFile(join(candidate, 'SHA256SUMS'), 'utf8')).split(/\s+/)[0];
+await verifyPublicCliArchive(tarball, packageManifest, sha256);
 const {integrity, platforms} = JSON.parse(await readFile(join(candidate, 'pack.json'), 'utf8'));
 for (const target of tormiePlatforms) {
   if (!platforms?.includes(target)) throw new Error(`The public candidate lacks the Rust executable for ${target}`);

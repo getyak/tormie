@@ -4,6 +4,7 @@ use std::borrow::Cow;
 pub(super) enum Command {
     Help,
     Hotkeys,
+    Guide,
     Exit,
     Status,
     New,
@@ -35,6 +36,13 @@ pub(super) const COMMANDS: &[Spec] = &[
         aliases: &["commands"],
         arguments: "",
         description: "Show all chat commands",
+    },
+    Spec {
+        command: Guide,
+        name: "library",
+        aliases: &["cli"],
+        arguments: "[filter]",
+        description: "F1 · Find CLI examples for Notes, Memory, Spaces and Agents",
     },
     Spec {
         command: Hotkeys,

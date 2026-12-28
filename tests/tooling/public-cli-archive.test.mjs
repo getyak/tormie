@@ -10,9 +10,19 @@ import {verifyPublicCliArchive, verifyPublicCliCandidateRun} from '../../scripts
 const manifest = JSON.parse(readFileSync(new URL('../../packages/public-cli/package.json', import.meta.url)));
 const rootLicense = readFileSync(new URL('../../LICENSE', import.meta.url));
 const files = ['package/package.json', 'package/README.md', 'package/LICENSE', 'package/mcp.mjs', 'package/run.mjs',
-  ...manifest.tormiePlatforms.map(platform => `package/bin/${platform}/tormie`)];
+  ...manifest.tormiePlatforms.map(platform => `package/bin/${platform}/${platform === 'win32-x64' ? 'tormie.exe' : 'tormie'}`)];
 
 function header(platform) {
+  if (platform === 'win32-x64') {
+    const bytes = Buffer.alloc(96);
+    bytes.writeUInt16LE(0x5a4d, 0);
+    bytes.writeUInt32LE(64, 0x3c);
+    bytes.writeUInt32LE(0x4550, 64);
+    bytes.writeUInt16LE(0x8664, 68);
+    bytes.writeUInt16LE(2, 86);
+    bytes.writeUInt16LE(0x20b, 88);
+    return bytes;
+  }
   const bytes = Buffer.alloc(32);
   if (platform.startsWith('darwin')) {
     bytes.writeUInt32LE(0xfeedfacf);
@@ -37,7 +47,7 @@ function archive(t, entries = files, pkg = manifest, binaryOverride = {}, licens
     const platform = entry.split('/')[2];
     const option = binaryOverride[platform] ?? {};
     if (option.link) symlinkSync(option.link, join(work, entry));
-    else if (entry.endsWith('/tormie')) writeFileSync(join(work, entry), header(option.platform ?? platform), {mode: option.mode ?? 0o755});
+    else if (entry.endsWith('/tormie') || entry.endsWith('/tormie.exe')) writeFileSync(join(work, entry), header(option.platform ?? platform), {mode: option.mode ?? 0o755});
     else if (entry === 'package/LICENSE') writeFileSync(join(work, entry), license);
     else writeFileSync(join(work, entry), entry.endsWith('/package.json') ? JSON.stringify(pkg) : 'Synthetic');
   }
@@ -98,4 +108,10 @@ test('a prepared release trusts only a successful CLI candidate run from the exa
   ]) {
     assert.throws(() => verifyPublicCliCandidateRun({...run, ...changes}, expected), /CLI candidate run/);
   }
+});
+
+test('the public release contains a Windows x64 PE executable, not a renamed Linux build', async t => {
+  assert.ok(files.includes('package/bin/win32-x64/tormie.exe'));
+  const wrong = archive(t, files, manifest, {'win32-x64': {platform: 'linux-x64'}});
+  await assert.rejects(verifyPublicCliArchive(wrong.tarball, manifest, wrong.sha256), /win32-x64.*invalid executable header/);
 });

@@ -32,6 +32,8 @@ fn chat_help_describes_both_conversation_entry_points() {
     assert!(help.contains("--new"));
     assert!(help.contains("--tools"));
     assert!(help.contains("--message-only"));
+    assert!(help.contains("F1"));
+    assert!(help.contains("/library"));
 }
 
 #[test]

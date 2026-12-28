@@ -17,6 +17,7 @@ use crate::{
 mod attachments;
 mod memory;
 mod pages;
+pub(crate) use pages::{PageArgs, catalog as page_catalog, input_schema as page_schema};
 
 const RECORDS_READ: &str = "records:read";
 const SPACE_READ: &str = "space:read";
@@ -80,8 +81,8 @@ struct Filters {
     /// Filter by a JSON object of date, tag and original-kind constraints.
     #[arg(long, conflicts_with_all = ["tag", "since", "until"], value_parser = json_flag)]
     filters: Option<Value>,
-    /// Match this tag path and its descendants.
-    #[arg(long)]
+    /// Match this tag path and its descendants. --project uses the same tag path.
+    #[arg(long, visible_alias = "project")]
     tag: Option<String>,
     /// Include notes captured at or after this absolute timestamp.
     #[arg(long)]
@@ -238,6 +239,14 @@ enum ContextCommand {
 
 #[derive(Args, Serialize)]
 struct ContextGetArgs {
+    /// Search terms. Quote multiple words, or supply --query explicitly.
+    #[arg(conflicts_with = "query")]
+    #[serde(skip)]
+    topic: Option<String>,
+    /// Emit a quoted Markdown context packet instead of the JSON envelope.
+    #[arg(long, value_parser=["json","markdown"], default_value="json")]
+    #[serde(skip)]
+    format: String,
     #[command(flatten)]
     #[serde(skip)]
     input: AgentInput,
@@ -320,7 +329,7 @@ pub(crate) struct MemoryReadArgs {
 #[derive(Subcommand)]
 pub(crate) enum LibraryCommand {
     /// Manage private, versioned Library Pages.
-    Pages(pages::PageArgs),
+    Pages(Box<pages::PageArgs>),
     /// Find entities and typed entries.
     Search(LibrarySearchArgs),
     /// Read an entity timeline, organization status, or correction proposal.
@@ -425,7 +434,43 @@ pub(crate) struct AttachmentDownloadArgs {
     output: Option<String>,
 }
 
+impl ContextGetArgs {
+    fn prepare(mut self) -> Result<Request, Failure> {
+        if let Some(topic) = self.topic.take() {
+            self.fields.query = Some(topic);
+        }
+        if let Some(since) = self.fields.filters.since.as_deref()
+            && let Some(days) = since.strip_suffix('d')
+        {
+            let days = days
+                .parse::<i64>()
+                .ok()
+                .filter(|n| (1..=36500).contains(n))
+                .ok_or_else(|| Failure::input("Use a timestamp or a duration such as 7d."))?;
+            if self.fields.page.cursor.is_some() {
+                return Err(Failure::input(
+                    "Use the absolute start time from the first result's search.recovery.input when continuing.",
+                ));
+            }
+            let start = DateTime::<Utc>::from(SystemTime::now()) - chrono::Duration::days(days);
+            self.fields.filters.since = Some(start.to_rfc3339_opts(SecondsFormat::Millis, true));
+        }
+        self.input.prepare("context get", &self)
+    }
+}
+
 impl KnowledgeCommand {
+    pub(crate) fn markdown(&self) -> bool {
+        if let Self::Context(args) = self {
+            return match &args.command {
+                Some(ContextCommand::Get(get)) => get.format == "markdown",
+                None => args.get.format == "markdown",
+                _ => false,
+            };
+        }
+        false
+    }
+
     pub fn execute(self, connection: Connection) -> Result<Value, Failure> {
         let prepared = match self {
             Self::Search(args) => args.input.prepare("search", &args),
@@ -436,8 +481,8 @@ impl KnowledgeCommand {
             Self::Stats(args) => args.input.prepare("stats", &args),
             Self::Context(args) => match args.command {
                 Some(ContextCommand::Build(args)) => args.input.prepare("context build", &args),
-                Some(ContextCommand::Get(args)) => args.input.prepare("context get", &args),
-                None => args.get.input.prepare("context get", &args.get),
+                Some(ContextCommand::Get(args)) => args.prepare(),
+                None => args.get.prepare(),
             },
             Self::Memory { command } => match command {
                 MemoryCommand::List(args) => args.input.prepare("memory list", &args),
@@ -775,38 +820,6 @@ fn definition(command: &str) -> &'static Value {
 
 pub(crate) fn catalog() -> Vec<Value> {
     CATALOG.clone()
-}
-
-pub(crate) fn schema(words: &[String]) -> Option<Value> {
-    let name = words.join(" ");
-    let found = CATALOG.iter().find(|entry| entry["command"] == name);
-    if let Some(command) = found {
-        let mut result = command.clone();
-        result["schema_version"] = json!(1);
-        result["product"] = json!("Tormie");
-        return Some(result);
-    }
-    let prefix = format!("{name} ");
-    let commands = CATALOG
-        .iter()
-        .filter(|entry| {
-            entry["command"]
-                .as_str()
-                .is_some_and(|command| command.starts_with(&prefix))
-        })
-        .map(|entry| {
-            let mut summary = json!({
-                "command": entry["command"], "description": entry["description"],
-                "required_scopes": entry["required_scopes"], "effect": entry["effect"]
-            });
-            if let Some(output) = entry.get("local_output") {
-                summary["local_output"] = output.clone();
-            }
-            summary
-        })
-        .collect::<Vec<_>>();
-    (!commands.is_empty())
-        .then(|| json!({"schema_version":1, "product":"Tormie", "commands":commands}))
 }
 
 impl Request {
