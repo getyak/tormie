@@ -27,10 +27,11 @@
 }
 .account-conversation .message{width:100%;max-width:100%;padding:0;margin:0;border:0;background:transparent;border-radius:0;position:relative}
 .account-conversation .message.user{justify-self:end;width:fit-content;max-width:88%;padding:10px 16px;margin:0;border:0;border-radius:14px;background:#f2f4ef}
-.account-conversation .message.assistant{width:100%;max-width:100%;padding:0;margin:0;background:transparent}
+.account-conversation .message.assistant{--reply-gap:5px;width:100%;max-width:100%;padding:0;margin:0;background:transparent}
 .account-conversation .message .author{font-size:12px;font-weight:500;color:#66736b;display:inline;margin:0}
 .conversation-byline{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:24px;font-size:12px;color:#66736b}
-.account-conversation .message-body{font-size:var(--writing-size,15px);line-height:var(--writing-leading,1.65);overflow-wrap:anywhere;white-space:normal}
+.account-conversation .message-body,
+.account-conversation .chat-commentary{font-size:var(--writing-size,15px);line-height:var(--writing-leading,1.65);overflow-wrap:anywhere;white-space:normal}
 .account-conversation .message-body>:first-child{margin-top:8px}.account-conversation .message-body>:last-child{margin-bottom:8px}
 .account-conversation .chat-voice-replies{display:flex;flex-direction:column;gap:8px;align-items:flex-start;margin-top:8px}
 /* A message-like audio capsule: round play control, static waveform, duration, options. */
@@ -310,22 +311,11 @@
 .conversation-attachment-panel{padding:10px;border-radius:10px;background:#f5f7f5;max-height:220px;overflow:auto}
 .conversation-analysis-coverage{display:block;margin-top:6px;color:var(--im-muted,#66736b);font-size:12px}
 .message .chat-commentary {
-  box-sizing:border-box;
-  max-width:100%;
-  margin-block:4px 8px;
-  color:var(--turn-muted,var(--im-muted,#58665e));
-  font-size:14px;
-  line-height:1.6;
-  overflow-wrap:anywhere;
+  display: grid;
+  gap: var(--reply-gap);
+  margin-block-end: var(--reply-gap);
 }
-.message .chat-commentary summary {cursor:pointer;font-size:13px;width:fit-content}
-.message .chat-commentary p {
-  margin:0;
-  border-inline-start:2px solid var(--conversation-line,#d7dfda);
-  padding:3px 0 3px 11px;
-  white-space:pre-wrap;
-}
-.message .chat-commentary p+p,.message .chat-commentary summary+p {margin-top:6px}
+.message .chat-commentary > p { margin: 0; white-space: pre-wrap; }
 .conversation-vision-option{display:flex;align-items:center;gap:6px;font-size:12px;color:#66736b;padding-top:8px}
 .account-conversation .conversation-reactions:empty{display:none}
 @media(max-width:600px){.account-conversation .message-scroller{padding:16px 16px 20px}.conversation-composer{padding:10px 16px 12px}.account-conversation .message.user{max-width:92%}.conversation-composer-actions{gap:4px}.conversation-send-options{font-size:11px}.conversation-composer-actions>.conversation-send-options{margin-left:0}.conversation-composer-actions>.conversation-send-options+.solid-button{margin-left:auto}}
@@ -2302,11 +2292,12 @@ dialog.chat-source-reader {
     max-width: min(calc(100% - 30px), 650px);
     & > .message-body:has(> .reply-piece) {
       display: grid;
-      gap: 5px;
+      gap: var(--reply-gap);
       min-width: 0;
       & > .reply-piece > :first-child { margin-block-start: 0; }
       & > .reply-piece > :last-child { margin-block-end: 0; }
     }
+    & > .chat-commentary > p,
     & > .message-body:not(:empty,.chat-interruption):not(:has(> .agent-note-surface, > .reply-piece)),
     & > .message-body > .reply-piece {
       min-width: 0;
@@ -2331,39 +2322,6 @@ dialog.chat-source-reader {
     }
   }
   & .message.assistant.partial-reply { margin: 0; }
-  /* While a run is working, what the companion says is still its own voice.
-     Live progress updates use the same reply bubble; the folded Activity row
-     keeps receipts and the saved answer separate once the turn settles. */
-  & .message div.chat-commentary {
-    display: grid;
-    gap: 5px;
-    justify-items: start;
-    max-width: 100%;
-    margin: 0 0 5px;
-    color: var(--conversation-ink);
-    font-size: var(--writing-size, 15px);
-    line-height: 1.65;
-  }
-  & .message details.chat-commentary[open] {
-    display: grid;
-    gap: 5px;
-    justify-items: start;
-  }
-  & .message details.chat-commentary summary { margin-block-end: 2px; }
-  & .message .chat-commentary p {
-    box-sizing: border-box;
-    width: fit-content;
-    max-width: 100%;
-    margin: 0;
-    padding: 7px 13px;
-    border: 0;
-    border-radius: 17px 17px 17px 6px;
-    background: var(--bubble-incoming);
-    box-shadow: var(--reply-edge);
-    color: var(--conversation-ink);
-    line-height: 1.65;
-    white-space: pre-wrap;
-  }
   /* A saved card can follow a short acknowledgement in a tool receipt. */
   & .message.assistant:is([data-message-id],.partial-reply):has(.agent-note-surface) {
     width: 100%;

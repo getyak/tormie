@@ -1677,9 +1677,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     if(['running','pending'].includes(run.status) && Number.isSafeInteger(coverage?.missing_text) && coverage.matched_records>0)
       updates.push(translateUI('chat.scanScope',{matched:coverage.matched_records}));
     if(!updates.length)return;
-    const complete=run.status==='complete';
-    const group=node(complete?'details':'div',undefined,'chat-commentary');
-    if(complete)group.append(node('summary',translateUI('chat.activity')+' · '+updates.length));
+    const group=node('div',undefined,'chat-commentary');
     // A progress update is never a second answer, an actionable proposal
     // or a Markdown source. Keep it outside the copy/quote target.
     for(const text of updates)group.append(node('p',text));

@@ -397,4 +397,4 @@ Automations in Settings groups work by when it happens. Show the account-wide Pr
 
 ## Progress updates in Chat
 
-While a run is working, text the companion says before or between its tools is the companion speaking. Show it as an ordinary assistant reply bubble in order, not as a side-ruled excerpt; keep side rules for quoting someone else's words. The moving portrait, plan and Activity rows already say the run is working, so the bubble needs no provisional styling. Once the turn settles, the same updates fold into the Activity row beside the saved answer. See [progress decisions](docs/decisions.md).
+On Web and Mac, show each update from the companion in its own reply bubble. Keep the same order, alignment and spacing while the answer arrives and when someone returns to the chat. The answer follows the updates directly, without an Activity heading, count or disclosure. Copy and Reply act on the saved answer. Sources, approvals and tool details keep their own controls. See [progress decisions](docs/decisions.md).
