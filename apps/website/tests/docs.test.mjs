@@ -41,5 +41,5 @@ test('links outside the download page also point to current public channels',()=
   assert.match(read('public/voice-notes/index.html'),/apps.apple.com\/app\/id6828768708/);
   assert.match(read('index.html'),/href="\/download\/#mac"/);
   assert.match(read('public/chat-with-your-notes/index.html'),/platforms\/agent.webp/);
-  assert.ok(read('cli/index.html').includes('@getyak/tormie@0.3.2-beta.1'));
+  assert.ok(read('cli/index.html').includes('@getyak/tormie@0.3.2-beta.2'));
 });
