@@ -2246,6 +2246,9 @@ dialog.chat-source-reader {
   & .chat-timeout[open] > summary svg:last-child { transform: rotate(90deg); }
   & .chat-timeout-detail { padding: 4px 0; color: var(--turn-muted); }
   & .chat-turn-status:not(:empty) + .conversation-turn-tools { margin-block-start: -8px; }
+}
+.account-conversation.desktop-chat[data-chat-turns],
+.account-conversation.desktop-chat .message.assistant:has(> .chat-commentary) {
   /* One warm surface for the words. Keep receipts, sources and controls
      outside. Size the text once, so a poem keeps its authored line breaks. */
   --bubble-incoming: #f6f4ee;
@@ -2262,6 +2265,8 @@ dialog.chat-source-reader {
     --reply-edge: inset 0 0 0 1px color-mix(in srgb, var(--conversation-ink) 7%, transparent);
     --outgoing-edge: var(--reply-edge);
   }
+}
+.account-conversation.desktop-chat[data-chat-turns] {
   & .message.user:is([data-message-id],.conversation-pending):not(.chat-send-failed) {
     background: var(--bubble-outgoing);
     box-shadow: var(--outgoing-edge);
@@ -2283,7 +2288,11 @@ dialog.chat-source-reader {
     box-shadow: var(--outgoing-edge);
     color: var(--conversation-ink);
   }
-  & .message.assistant:is([data-message-id],.partial-reply) {
+}
+.account-conversation.desktop-chat {
+  /* Conversations opened from the directory can have updates without inline tools. */
+  &[data-chat-turns] .message.assistant:is([data-message-id],.partial-reply),
+  & .message.assistant:has(> .chat-commentary) {
     padding: 0;
     background: transparent;
     border: 0;
@@ -2321,9 +2330,9 @@ dialog.chat-source-reader {
       & blockquote { background: none; border-color: var(--turn-muted); }
     }
   }
-  & .message.assistant.partial-reply { margin: 0; }
+  &[data-chat-turns] .message.assistant.partial-reply { margin: 0; }
   /* A saved card can follow a short acknowledgement in a tool receipt. */
-  & .message.assistant:is([data-message-id],.partial-reply):has(.agent-note-surface) {
+  &[data-chat-turns] .message.assistant:is([data-message-id],.partial-reply):has(.agent-note-surface) {
     width: 100%;
     max-width: min(calc(100% - 30px), var(--note-card-column-width, 650px));
   }

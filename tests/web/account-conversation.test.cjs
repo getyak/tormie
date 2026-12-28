@@ -2662,20 +2662,21 @@ test('a committed timeline receipt keeps progress visible and replaces only the 
   assert.equal(await page.getByText('Synthetic question',{exact:true}).count(),1);
 });
 
-test('Mac chat history shows each update as a reply bubble and copies only the answer', async t=>{
+for(const entry of ['chat','directory'])test('Mac chat history shows separate updates and copies only the answer via '+entry, async t=>{
   const {page}=await fixture(t);
   await page.setViewportSize({width:960,height:720});
   await page.addStyleTag({content:'body{margin:0;font:15px system-ui}*{box-sizing:border-box}#chat{height:100vh}'});
-  await page.evaluate(async()=>{
-    document.body.dataset.chatPage='';
+  await page.evaluate(async entry=>{
+    const chatPage=entry==='chat';
+    if(chatPage)document.body.dataset.chatPage='';
     Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.copied=value;}}});
     const question={id:crypto.randomUUID(),role:'user',text:'最近都去了哪些公园？'};
     const answer={id:ids.message,role:'assistant',text:'去了两处，西山公园和湖滨公园。'};
     window.syntheticMessages=[question,answer];
     window.syntheticRuns=[{id:ids.run,kind:'conversation',status:'complete',trigger_message_id:question.id,
       message_id:answer.id,commentary:['我先看看这个月的散步记录。','找到了三次散步，其中两次去了同一个公园。']}];
-    await makeChat({source:'macos',chatPage:true}).open();
-  });
+    await makeChat({source:'macos',chatPage,target:{kind:'topic',conversationID:ids.conversation}}).open();
+  },entry);
   const row=page.locator('.message.assistant[data-message-id]');
   const bubbles=row.locator('.chat-commentary > p, .message-body');
   assert.deepEqual(await bubbles.allInnerTexts(),['我先看看这个月的散步记录。','找到了三次散步，其中两次去了同一个公园。','去了两处，西山公园和湖滨公园。']);
@@ -2686,9 +2687,11 @@ test('Mac chat history shows each update as a reply bubble and copies only the a
   }));
   assert.deepEqual(first.style,answer.style);
   assert.deepEqual(second.style,answer.style);
+  assert.notEqual(first.style.backgroundColor,'rgba(0, 0, 0, 0)');
+  assert.equal(await row.evaluate(node=>getComputedStyle(node).backgroundColor),'rgba(0, 0, 0, 0)');
   assert.ok(second.y>first.bottom && answer.y>second.bottom);
   assert.equal(second.y-first.bottom,answer.y-second.bottom);
-  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'progress-history.png')});
+  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'progress-history-'+entry+'.png')});
   await row.locator('.conversation-message-menu summary').click();
   await row.getByRole('button',{name:'Copy',exact:true}).click();
   assert.equal(await page.evaluate(()=>copied),'Tormie:\n去了两处，西山公园和湖滨公园。');
