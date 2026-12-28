@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Offer longer and acknowledged permanent read-only knowledge credentials, renewal reminders, and refreshed CLI device grants with a private Linux vault.
+
 - Offer bounded Replies in interactive answers: two to four reader-voice options send one tapped reply as a normal message, keep drafts and references untouched, and stay quiet once answered.
 - Preserve accepted metadata labels during tag navigation and immediately index explicit voice transcripts inside their existing transaction.
 - Pin patched collection validation so oversized bounded MCP arguments are rejected before element parsing.

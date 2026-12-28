@@ -16,7 +16,7 @@ async function setup(t, {lost = false, signedIn = true, legacy = false, device, 
     const expires = new Date(now + 30 * 86400_000).toISOString();
     tokens[0].name = 'Tormie CLI';
     tokens[0].created_at = new Date(now - 3600_000).toISOString();
-    tokens[0].expires_at = expires;
+    tokens[0].expires_at = new Date(now + 5 * 86400_000).toISOString();
     tokens.push({id, name: 'Tormie CLI Chat 12345678-1234-4321-8765-123456789abc',
       scopes: ['records:read', 'space:read', 'messages:read', 'messages:write', 'agent:run'],
       created_at: new Date(now - 240_000).toISOString(), last_used_at: new Date(now).toISOString(), expires_at: expires});
@@ -39,12 +39,18 @@ async function setup(t, {lost = false, signedIn = true, legacy = false, device, 
       revoked.push({...removed, revoked_at: new Date().toISOString()});
       return lost ? route.abort('failed') : route.fulfill({json: {ok: true}});
     }
+    if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/renew')) {
+      const renewed = {...tokens[0], id: '5'.repeat(24), expires_at: expiry};
+      tokens.push(renewed);
+      return lost ? route.fulfill({status: 500, json: {error: {message: 'Synthetic failure'}}}) : route.fulfill({status: 201, json: {...renewed, token: secret}});
+    }
     if (request.method() === 'POST') {
       const body = request.postDataJSON();
       issued.push(body);
       const issuedScopes = body.purpose === 'connector' || body.purpose === 'agentroom' ? ['agentroom:connector'] : body.scopes;
-      tokens.push({id, name: body.name, scopes: issuedScopes, expires_at: expiry});
-      return lost ? route.abort('failed') : route.fulfill({json: {token: secret, id, scopes: issuedScopes, expires_at: expiry}, status: 201});
+      const expires_at = body.never_expires ? null : expiry;
+      tokens.push({id, name: body.name, scopes: issuedScopes, expires_at, created_at: new Date(Date.now()-91*86400_000).toISOString()});
+      return lost ? route.abort('failed') : route.fulfill({json: {token: secret, id, scopes: issuedScopes, expires_at}, status: 201});
     }
     assert.equal(new URL(request.url()).searchParams.get('history'), '1');
     return route.fulfill({json: history ? {tokens, revoked} : {tokens}});
@@ -120,7 +126,7 @@ test('Developer access separates chat, read-only and historical grants on wide a
   await chat.getByText('agent:run', {exact: true}).waitFor();
   assert.equal(await chat.locator('dl time').count(), 2);
   await page.getByRole('button', {name: 'Refresh', exact: true}).click();
-  await chat.getByText('Last used').waitFor();
+  await chat.getByText('Last used',{exact:true}).waitFor();
   for (const width of [1200, 390]) {
     await page.setViewportSize({width, height: 844});
     assert.equal(await page.locator('.as-panel').evaluate(el => el.scrollWidth <= el.clientWidth), true);
@@ -346,7 +352,46 @@ test('Mac settings panel mounts Developer access with the same credential dialog
   assert.equal(result.issued.length, 1);
   assert.match(result.issued[0].name, /^Mac terminal · [a-f0-9-]{36}$/);
   assert.deepEqual(result.issued[0].scopes, ['knowledge:read']);
-  assert.equal(result.issued[0].expires_in_days, 30);
+  assert.equal(result.issued[0].expires_in_days, 90);
   assert.equal(result.bodyText.includes('Save this token now'), true);
   assert.equal(result.bodyText.includes('Create AgentRoom credential'), false);
+});
+
+
+test('permanent knowledge credentials require acknowledgment and show unused state', async t => {
+  const {page,issued}=await setup(t);
+  await page.getByRole('button',{name:'New credential',exact:true}).click();
+  const form=page.getByRole('dialog',{name:'New credential',exact:true});
+  await form.getByLabel('Credential name',{exact:true}).fill('Synthetic permanent');
+  await form.getByLabel('Expires after',{exact:true}).selectOption('never');
+  assert.equal(await form.getByRole('button',{name:'Create credential',exact:true}).isDisabled(),true);
+  await form.getByLabel('I understand the risk').check();
+  await form.getByRole('button',{name:'Create credential',exact:true}).click();
+  assert.equal(issued[0].never_expires,true);
+  assert.equal(issued[0].acknowledge_never_expires,true);
+  await page.getByRole('button',{name:'Done',exact:true}).click();
+  await page.getByRole('button',{name:'Refresh',exact:true}).click();
+  await page.locator('.as-grants').getByText('Never expires',{exact:true}).waitFor();
+  await page.getByText('Unused for a long time — consider revoking',{exact:true}).waitFor();
+});
+
+
+test('renewing a credential shows its replacement secret once', async t => {
+  const {page,secret}=await setup(t,{history:true});
+  await page.locator('[data-grant-row="'+'2'.repeat(24)+'"] details').click();
+  await page.locator('[data-developer-renew="'+'2'.repeat(24)+'"]').click();
+  const field=page.locator('[data-developer-token]');
+  await field.waitFor();
+  assert.equal(await field.inputValue(),secret);
+  assert.equal(await field.count(),1);
+  await page.getByRole('button',{name:'Done',exact:true}).click();
+  assert.equal(await field.count(),0);
+});
+
+test('failed renewal reports an error without showing a secret', async t => {
+  const {page}=await setup(t,{history:true,lost:true});
+  await page.locator('[data-grant-row="'+'2'.repeat(24)+'"] details').click();
+  await page.locator('[data-developer-renew="'+'2'.repeat(24)+'"]').click();
+  await page.getByText('Could not renew the credential. Check the credential list before trying again.').waitFor();
+  assert.equal(await page.locator('[data-developer-token]').count(),0);
 });

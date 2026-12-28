@@ -59,7 +59,7 @@ test('knowledge tokens have their own grant, are account bound and only the owne
   const { id, token, expires_at } = issued.body;
   assert.match(id, /^[0-9a-f]{24}$/);
   assert.deepEqual(issued.body.scopes, scopes);
-  assert.ok(Math.abs(Date.parse(expires_at) - Date.now() - 30 * 86400_000) < 60_000);
+  assert.ok(Math.abs(Date.parse(expires_at) - Date.now() - 90 * 86400_000) < 60_000);
   const session = await f.request('/auth/session', { token });
   assert.equal(session.body.user.id, f.owner.id);
   assert.deepEqual(session.body.token.scopes, scopes);
@@ -179,4 +179,35 @@ test('knowledge access reads exact owned text without attachment metadata or bro
   const legacy = app.store.issueSession(owner.id, { kind: 'api', scopes: ['records:read'] });
   assert.equal((await f.request('/records', { token: legacy.token })).status, 200);
   assert.equal((await f.call(read(owned), legacy.token)).body.result.metadata.attachments[0].id, assetId);
+});
+
+
+test('credential expiry options and renewal preserve access', async t => {
+  const f = await fixture(t);
+  const issue = body => f.issue({body:{name:'Synthetic',scopes,...body}});
+  assert.equal((await issue({never_expires:true})).status,400);
+  assert.equal((await issue({acknowledge_never_expires:true})).status,400);
+  assert.equal((await issue({scopes:['records:read'],never_expires:true,acknowledge_never_expires:true})).status,400);
+  assert.equal((await issue({expires_in_days:366})).status,400);
+  const yearly = await issue({expires_in_days:365});
+  assert.equal(yearly.status,201);
+  const connector = f.app.store.issueSession(f.owner.id,{kind:'api',scopes:['agentroom:connector'],days:30,name:'Synthetic connector'});
+  for (const [original, days] of [[yearly.body,365],[connector,30]]) {
+    const renewed = await f.request(`/tokens/${original.id}/renew`,{method:'POST',body:{}});
+    assert.equal(renewed.status,201);
+    assert.ok(Math.abs(Date.parse(renewed.body.expires_at)-Date.parse(renewed.body.created_at)-days*86400_000)<1000);
+    assert.deepEqual(renewed.body.scopes,original.scopes);
+  }
+  const permanent = (await issue({never_expires:true,acknowledge_never_expires:true})).body;
+  assert.equal(permanent.expires_at,null);
+  assert.equal(permanent.never_expires,true);
+  assert.equal((await f.request('/auth/session',{token:permanent.token})).status,200);
+  assert.equal((await f.request(`/tokens/${permanent.id}/renew`,{method:'POST',body:{}})).status,400);
+  const replacement = await f.request(`/tokens/${permanent.id}/renew`,{method:'POST',body:{acknowledge_never_expires:true}});
+  assert.equal(replacement.status,201);
+  assert.deepEqual(replacement.body.scopes,scopes);
+  assert.equal(replacement.body.expires_at,null);
+  assert.equal((await f.request('/auth/session',{token:permanent.token})).status,200);
+  assert.equal((await f.request('/auth/session',{token:replacement.body.token})).status,200);
+  assert.equal((await f.request(`/tokens/${permanent.id}/renew`,{method:'POST',body:{},token:f.otherSession.token,userId:f.other.id})).status,404);
 });

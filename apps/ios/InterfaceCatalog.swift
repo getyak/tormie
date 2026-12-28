@@ -5862,6 +5862,15 @@ enum InterfaceMessage: CaseIterable {
   case prefsCreateCredential
   case prefsCreating
   case prefsNameRequired
+  case prefsGrantNeverExpires
+  case prefsGrantLastUsedValue
+  case prefsGrantUnusedWarning
+  case prefsGrantExpiryWarning
+  case prefsRenewCredential
+  case prefsPermanentCredentialWarning
+  case prefsUnderstandCredentialRisk
+  case prefsReplacementCredentialCreated
+  case prefsRenewCredentialFailed
 
   var values: [String] {
     switch self {
@@ -11727,6 +11736,15 @@ enum InterfaceMessage: CaseIterable {
     case .prefsCreateCredential: return ["Create credential","创建凭据","建立憑證","認証情報を作成"]
     case .prefsCreating: return ["Creating…","正在创建…","正在建立…","作成中…"]
     case .prefsNameRequired: return ["Enter a name for this terminal, MCP host or assistant.","请填写终端、MCP 主机或助手的名称。","請填寫終端機、MCP 主機或助手的名稱。","端末、MCP ホスト、アシスタントの名前を入力してください。"]
+    case .prefsGrantNeverExpires: return ["Never expires","永不过期","永不過期","無期限"]
+    case .prefsGrantLastUsedValue: return ["Last used: {value}","最近使用：{value}","上次使用：{value}","最終使用：{value}"]
+    case .prefsGrantUnusedWarning: return ["Unused for a long time — consider revoking","长时间未使用，建议撤销","長時間未使用，建議撤銷","長期間使用されていません。取り消しを検討してください"]
+    case .prefsGrantExpiryWarning: return ["Expires in {count} days — renew to get a replacement token; the current one keeps working until it expires.","将在 {count} 天后过期。续期可获取替代令牌；当前令牌在过期前仍可使用。","將在 {count} 天後過期。續期可取得替代權杖；目前權杖在過期前仍可使用。","あと {count} 日で期限切れになります。更新すると新しいトークンを取得できます。現在のトークンは期限まで使用できます。"]
+    case .prefsRenewCredential: return ["Renew","续期","續期","更新"]
+    case .prefsPermanentCredentialWarning: return ["This token will never expire. It stays valid until you revoke it. If it leaks, anyone holding it can read your notes. Only use it on a device or agent you trust.","此令牌永不过期，在撤销前始终有效。如果泄露，持有者可以读取你的笔记。请仅在信任的设备或智能体上使用。","此權杖永不過期，在撤銷前始終有效。如果洩漏，持有者可以讀取你的筆記。請僅在信任的裝置或代理程式上使用。","このトークンに有効期限はなく、取り消すまで有効です。漏えいすると、所持者は誰でもノートを読めます。信頼できるデバイスやエージェントでのみ使用してください。"]
+    case .prefsUnderstandCredentialRisk: return ["I understand the risk","我了解风险","我了解風險","リスクを理解しました"]
+    case .prefsReplacementCredentialCreated: return ["Replacement credential created.","替代凭证已创建。","替代憑證已建立。","代替の認証情報を作成しました。"]
+    case .prefsRenewCredentialFailed: return ["Could not renew the credential. Check the credential list before trying again.","无法续期凭证。请先检查凭证列表，再重试。","無法續期憑證。請先檢查憑證清單，再重試。","認証情報を更新できませんでした。再試行する前に認証情報の一覧を確認してください。"]
     }
   }
 }

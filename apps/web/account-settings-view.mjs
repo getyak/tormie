@@ -141,10 +141,10 @@ function grantScope(t,scopes){
  return scopes.join(', ')||t('prefs.scopesUnavailable');
 }
 
-function grantList(t,lang,{tokens,loading}){
+function grantList(t,lang,{tokens,loading,busy}){
  const time = value => new Date(value).getTime();
  const now=Date.now(),active=[],history=[];
- for(const token of tokens||[])(token.revokedAt||time(token.expiresAt)<=now?history:active).push(token);
+ for(const token of tokens||[])(token.revokedAt||(token.expiresAt!==null&&time(token.expiresAt)<=now)?history:active).push(token);
  active.sort((a,b)=>time(b.createdAt||0)-time(a.createdAt||0));
  history.sort((a,b)=>time(b.revokedAt||b.expiresAt)-time(a.revokedAt||a.expiresAt));
  const format=new Intl.DateTimeFormat(lang,{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
@@ -153,15 +153,18 @@ function grantList(t,lang,{tokens,loading}){
    const name=esc(grantName(token)),id=token.id;
    const state=token.revokedAt?t('prefs.grantRevoked'):ended?t('prefs.expired'):t('prefs.expires');
    const endedAt=token.revokedAt||token.expiresAt;
-   const soon=!ended&&time(token.expiresAt)>now&&time(token.expiresAt)-now<=3*86400000;
+   const soon=!ended&&token.expiresAt!==null&&time(token.expiresAt)>now&&time(token.expiresAt)-now<=7*86400000;
+   const unused=!ended&&token.createdAt&&now-time(token.lastUsedAt||token.createdAt)>=90*86400000;
    const line=(label,content)=>`<div><dt>${label}</dt><dd>${content}</dd></div>`;
    return `<div class="as-grant-row" data-grant-row="${id}">
     <details data-settings-disclosure="grant-${id}-${ended?'past':'current'}">
      <summary>
       <span class="as-grant-mark">${icon(ended?'history':token.scopes.includes('agent:run')?'laptop':'code',17)}</span>
       <span class="as-grant-copy"><span><strong>${name}</strong> <code class="as-grant-short">…${id.slice(-6)}</code></span>
-       <span class="as-grant-scope">${esc(grantScope(t,token.scopes))}</span>
-       <span class="as-grant-date${soon?' as-grant-soon':''}">${state} ${date(endedAt)}</span>
+       <span class="as-grant-scope">${esc(grantScope(t,token.scopes))}</span><span>${t('prefs.grantLastUsedValue',{value:token.lastUsedAt?date(token.lastUsedAt):t('prefs.grantNoActivity')})}</span>
+       ${unused?`<span>${t('prefs.grantUnusedWarning')}</span>`:''}
+       ${soon?`<span>${t('prefs.grantExpiryWarning',{count:Math.ceil((time(token.expiresAt)-now)/86400000)})}</span>`:''}
+       <span class="as-grant-date${soon?' as-grant-soon':''}">${endedAt?`${state} ${date(endedAt)}`:t('prefs.grantNeverExpires')}</span>
       </span>
      </summary>
      <dl>
@@ -171,6 +174,7 @@ function grantList(t,lang,{tokens,loading}){
       ${line(t('prefs.grantIdentifier'),`<code>${id}</code>`)}
      </dl>
     </details>
+    ${soon?button(t('prefs.renewCredential'),`data-developer-renew="${id}" ${loading||busy?'disabled':''}`):''}
     ${ended?'':button(t('prefs.revoke'),`id="as-developer-revoke-${id}" data-developer-revoke="${id}" aria-label="${t('prefs.revokeLabel')}${name} · ${id.slice(-6)}" ${loading?'disabled':''}`,'as-text-danger')}
    </div>`;
  };
@@ -188,10 +192,10 @@ function credentialDialog(t,state){
  const defaultCapability=knowledgeAvailable?'knowledge':'connector';
  const capability=['knowledge','connector'].includes(draft?.capability)?draft.capability:defaultCapability;
  const requested=Number(draft?.days);
- const days=[7,30,90].includes(requested)?requested:30;
- const validDays=capability==='connector'?Math.min(days,30):days;
+ const days=draft?.days==='never'?'never':([7,30,90,365].includes(requested)?requested:90);
+ const validDays=capability==='connector'?(days==='never'?30:Math.min(days,30)):days;
  const locked=loading||tokens===null||pending||issued||busy;
- const expiry=[7,30,90].map(value=>`<option value="${value}" ${value===validDays?'selected':''} ${capability==='connector'&&value>30?'disabled':''}>${esc(t('prefs.days',{count:value}))}</option>`).join('');
+ const expiry=[7,30,90,365].map(value=>`<option value="${value}" ${value===validDays?'selected':''} ${capability==='connector'&&value>30?'disabled':''}>${esc(t('prefs.days',{count:value}))}</option>`).join('')+`<option value="never" ${validDays==='never'?'selected':''} ${capability==='connector'?'disabled':''}>${t('prefs.grantNeverExpires')}</option>`;
  return `<dialog class="as-credential-dialog" data-developer-create-dialog aria-labelledby="as-developer-create-title">
   <form data-developer-form class="as-credential-form">
    <div class="as-credential-head">
@@ -213,9 +217,10 @@ function credentialDialog(t,state){
    </fieldset>
    <label class="as-field">${t('prefs.expiresAfter')}<select id="as-developer-days" name="days" aria-label="${esc(t('prefs.expiresAfter'))}">${expiry}</select></label>
    <p class="as-note" data-developer-expiry-hint ${capability==='connector'?'':'hidden'}>${t('prefs.connectorExpiryHint')}</p>
+   ${validDays==='never'?`<p class="as-note">${t('prefs.permanentCredentialWarning')}</p><label><input type="checkbox" name="acknowledged" ${draft?.acknowledged?'checked':''}> ${t('prefs.understandCredentialRisk')}</label>`:''}
    ${error?`<p class="as-note as-error" role="alert" data-developer-error>${esc(settingText(t,error))}</p>`:''}
    <p class="as-note as-credential-hint">${t('prefs.itIsShownOnceStoreItIn')}</p>
-   <div class="as-form-actions">${button(t('prefs.cancel'),'data-developer-create-close')}<button id="as-developer-create" class="as-primary" type="submit" ${locked?'disabled':''}>${busy?t('prefs.creating'):t('prefs.createCredential')}</button></div>
+   <div class="as-form-actions">${button(t('prefs.cancel'),'data-developer-create-close')}<button id="as-developer-create" class="as-primary" type="submit" ${locked||(validDays==='never'&&!draft?.acknowledged)?'disabled':''}>${busy?t('prefs.creating'):t('prefs.createCredential')}</button></div>
   </form>
  </dialog>`;
 }

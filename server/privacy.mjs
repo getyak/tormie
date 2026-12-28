@@ -9,6 +9,7 @@ const quoteIdentifier = name => '"' + name.replaceAll('"', '""') + '"';
 // Rows in these tables borrow authority from an owned parent. Erase them
 // before deleting that parent, even on databases predating foreign keys here.
 const relatedTables = new Map([
+  ['cli_device_grants', 'DELETE FROM main.cli_device_grants WHERE hash IN (SELECT hash FROM main.sessions WHERE user_id=:owner)'],
   ['proactive_schedule','DELETE FROM main.proactive_schedule WHERE record_id IN (SELECT record_id FROM main.proactive_notes WHERE user_id=:owner)'],
   ['connection_call_decisions',
     'DELETE FROM main.connection_call_decisions WHERE call_id IN (SELECT id FROM main.connection_calls WHERE user_id=:owner)'],
