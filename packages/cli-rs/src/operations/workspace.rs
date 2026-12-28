@@ -289,7 +289,9 @@ pub(super) fn config(connection: Connection) -> Result<Value, Failure> {
 
 fn status(api: &Api) -> Result<Value, Failure> {
     let config = api.get("/config", &[])?;
-    Ok(workspace_status(api.session(), &config))
+    let mut status = workspace_status(api.session(), &config);
+    status["origin"] = json!(api.origin());
+    Ok(status)
 }
 
 fn workspace_status(session: &Value, config: &Value) -> Value {

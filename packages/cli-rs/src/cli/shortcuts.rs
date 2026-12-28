@@ -121,6 +121,13 @@ impl Ask {
         batch::key(&key)?;
         let api = connection.connect_for_chat()?;
         let tools = if self.tools {
+            if api.uses_interactive_session() {
+                return Err(Failure::operational(
+                    "scoped_token_required",
+                    403,
+                    "Use a scoped chat grant with read tools or omit --tools.",
+                ));
+            }
             api.check_scope("records:read")?;
             api.check_scope("space:read")?;
             if api.get("/config", &[])?["capabilities"]["terminal_read_tools"] != true {

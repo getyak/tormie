@@ -30,6 +30,8 @@ For additional capabilities, use a separate approved scoped API token and set th
 
 An Agent workspace token is a separate recipient credential. Issue it from the selected Agent's workspace. It can never double as an account data token, even if a scope list mixes both categories. Read authorized remote files through the workspace tools. Keep the approved instructions distinct from quoted workspace data.
 
+For proposal status, call `tormie_agent_workspace_proposals` and pass each `next_offset` as `offset` until null. The service exposes the newest 100 receipts for the recipient. `total_proposals` counts that window. Restart from offset zero if newer proposals arrive. File listings and content reads also accept `limit`. Continue them with the same workspace revision and, for file contents, the returned file hash.
+
 ## Verify the result
 
 The scoped server rechecks the pinned account, token and service flags on each operation. Call `tormie_workspace_status` to inspect `effective_scopes` and `actions`. An action disappears if a required capability or scope is withdrawn. Restart the server to pick up newly granted scopes or new capabilities. A missing action should prompt a review of the intended grant. Never silently expand access.

@@ -1,6 +1,7 @@
 // These registrations are shared by both MCP distributions. Keep this module
 // independent of the service, desktop, filesystem and model runtimes.
 import { z } from 'zod';
+import { adaptivePage } from './budget.mjs';
 import { collectionTools } from '../knowledge/collection-tools.mjs';
 import { pageTools } from '../knowledge/page-tools.mjs';
 import { libraryToolDefinitions, callLibraryClient } from '../knowledge/library-tools.mjs';
@@ -18,15 +19,30 @@ export function registerWorkspaceTools({tool, client, capabilities}) {
     tool('tormie_agent_workspace_context', 'agent-workspace:read', 'Read the authorized Agent workspace context at the start of each turn. Use the instruction and quoted-data sections separately.', { agent_id: workspaceAgent },
       ({ agent_id }) => client.agentWorkspaceContext(agent_id), true, 'agent_markdown_workspace');
     tool('tormie_agent_workspace_files', 'agent-workspace:read', 'List approved paths or read one authorized file chunk. For later pages reuse the returned revision and file hash.',
-      { agent_id: workspaceAgent, path: workspacePath.optional(), query: z.string().min(1).max(240).optional(), revision: workspaceRevision.optional(), hash: fileHash.optional(), offset: workspaceRevision.optional() },
-      ({ agent_id, ...input }) => client.agentWorkspaceFiles(agent_id, input), true, 'agent_markdown_workspace');
+      { agent_id: workspaceAgent, path: workspacePath.optional(), query: z.string().min(1).max(240).optional(),
+        revision: workspaceRevision.optional(), hash: fileHash.optional(), offset: workspaceRevision.optional(),
+        limit: z.number().int().min(1).max(2000).optional().describe('Up to 40 file entries, or 2,000 Unicode code points with path.') },
+      ({ agent_id, limit, ...input }) => adaptivePage(
+        args => client.agentWorkspaceFiles(agent_id, args), page => page,
+        {...input, limit: limit ?? (input.path ? 2000 : 24)}, input.path ? 2000 : 40),
+      true, 'agent_markdown_workspace');
     tool('tormie_agent_workspace_propose', 'agent-workspace:propose', 'Request owner review of exact file changes. This operation cannot commit, grant access, enable a task or publish content.', {
       agent_id: workspaceAgent, idempotency_key: key, base_revision: workspaceRevision, rationale: z.string().min(1).max(2000),
       changes: z.array(z.object({ op: z.enum(['create', 'replace', 'delete']), path: workspacePath, content: z.string().max(65536).optional(), base_hash: fileHash.optional() })).min(1).max(32),
       sources: z.array(z.object({ record_id: id, version: z.number().int().positive(), coordinate, source_hash: fileHash.optional() })).max(4).optional()
     }, ({ agent_id, idempotency_key, ...input }) => client.proposeWorkspaceChange(agent_id, input, idempotency_key), false, 'agent_markdown_workspace');
-    tool('tormie_agent_workspace_proposals', 'agent-workspace:propose', 'Read the review status of proposals submitted by this recipient.',
-      { agent_id: workspaceAgent }, ({ agent_id }) => client.agentWorkspaceProposals(agent_id), true, 'agent_markdown_workspace');
+    tool('tormie_agent_workspace_proposals', 'agent-workspace:propose',
+      'Read the latest 100 review receipts for this recipient, newest first. Pass next_offset as offset until null.',
+      { agent_id: workspaceAgent, offset: workspaceRevision.default(0), limit: z.number().int().min(1).max(100).default(100) },
+      async ({ agent_id, offset, limit }) => {
+        // The receipt endpoint has a fixed window. Shrink one authorized snapshot
+        // locally so a retry cannot mix the results of several service reads.
+        const {proposals} = await client.agentWorkspaceProposals(agent_id);
+        return adaptivePage(({limit}) => proposals.slice(offset, offset + limit), items => ({
+          proposals: items, total_proposals: proposals.length, offset,
+          next_offset: offset + items.length < proposals.length ? offset + items.length : null,
+        }), {limit}, 100);
+      }, true, 'agent_markdown_workspace');
   }
 }
 

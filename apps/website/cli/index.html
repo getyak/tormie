@@ -49,7 +49,7 @@ tormie doctor --json</code></pre>
             <h2 id="authorization-title">Authorize a terminal</h2>
             <p>On macOS, run <code>tormie auth login</code> to approve note access in the browser. Use <code>tormie auth connect --access chat</code> for a separate chat grant from your signed-in Mac app.</p>
             <p>Run <code>tormie setup --open</code> or open <a href="https://app.tormie.com/?settings=developer">Developer access</a> in Tormie Web. Check the account and create a read-only knowledge credential for search and exact reads.</p>
-            <p>Put the one-time token in your host’s secret store. Supply it as <code>TORMIE_TOKEN</code> and supply the approved account ID as <code>TORMIE_EXPECTED_USER_ID</code> when launching Tormie. Keep the token out of command arguments, shell history and config files.</p>
+            <p>For the cloud service, set <code>TORMIE_API_URL=https://api.tormie.com</code>. For a private service, pass its address with <code>--base-url</code>. Put the one-time token in your host’s secret store. Supply it as <code>TORMIE_TOKEN</code> and supply the approved account ID as <code>TORMIE_EXPECTED_USER_ID</code> when launching Tormie. Keep the token out of command arguments, shell history and config files.</p>
             <pre><code>tormie auth status</code></pre>
             <p>Confirm the workspace and expiry in the result. Access covers original text and available transcripts of all eligible notes in the account, subject to your Library exclusions. Credentials expire after 30 days.</p>
           </section>

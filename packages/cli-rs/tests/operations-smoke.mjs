@@ -32,6 +32,9 @@ const app = createApplication({
 const requests = [];
 let legacyHistory = false;
 const service = createServer((request, response) => {
+  if (request.method === 'POST' && request.url === '/api/v1/records') {
+    assert.equal(request.headers['x-tormie-save-only'], '1');
+  }
   requests.push({ method: request.method, url: request.url, owner: request.headers['x-tormie-user-id'], authenticated: Boolean(request.headers.authorization) });
   if (legacyHistory && request.url === '/api/v1/conversation-tools/call') {
     response.writeHead(404, { 'Content-Type': 'application/json' });
@@ -104,11 +107,21 @@ try {
   assert.equal(status.capabilities.ai, false);
   assert.equal(status.capabilities.note_edit_proposals, true);
   assert.equal(status.capabilities_truncated, false);
+  assert.equal(new URL(status.origin).origin, origin);
+  const explicitChat = await run(['auth', 'status', '--access', 'chat']);
+  assert.equal(explicitChat.connected, true);
+  assert.equal(explicitChat.account.id, owner.id);
+  await rejects(['auth', 'status', '--access', 'chat'], 'scope_denied', reader);
   assert.equal(status.authentication.kind, 'api');
   assert.ok(status.authentication.expires_at);
   assert.equal((await run(['agent', 'status'], session)).effective_scopes, null);
   await rejects(['agent', 'status', '--expected-email', peer.email], 'workspace_mismatch');
   assert.equal(requests.some(request => /records|messages/.test(request.url)), false);
+
+  await rejects(['ask', 'Synthetic read only', '--tools'], 'scoped_token_required', session);
+  assert.equal(requests.some(request => request.method === 'POST'), false);
+  await run(['add', 'Synthetic save only', '--key', 'test:save:only'], session);
+  assert.ok(requests.some(request => request.method === 'POST' && request.url === '/api/v1/records'));
 
   const create = ['conversations', 'create', '--title', 'Synthetic Operations', '--idempotency-key', 'test:conversation'];
   await rejects(create, 'scope_denied', reader);

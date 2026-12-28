@@ -85,7 +85,14 @@ impl OperationsCommand {
                 with_workspace(connection, |api| command.execute(api))
             }
             Self::Messages { command } => with_workspace(connection, |api| command.execute(api)),
-            Self::Runs { command } => with_workspace(connection, |api| command.execute(api)),
+            Self::Runs { command } => {
+                // Resume a one-shot question with the same pinned chat grant.
+                // Explicit credentials still take precedence over a saved grant.
+                let api = connection.connect_for_chat()?;
+                let run = command.execute(&api)?;
+                api.emit_notice();
+                Ok(run)
+            }
             Self::Connections { command } => with_workspace(connection, |api| command.execute(api)),
             Self::Tools { command } => with_workspace(connection, |api| command.execute(api)),
             Self::Tokens { command } => with_workspace(connection, |api| command.execute(api)),

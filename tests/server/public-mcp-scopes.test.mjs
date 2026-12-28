@@ -26,7 +26,7 @@ async function connect(t, requested, scopes = grant) {
       if (target.pathname.endsWith('/config')) return Response.json({capabilities: state.flags});
       calls.push({path: target.pathname, body: request.body && JSON.parse(request.body), key: request.headers['Idempotency-Key']});
       if (state.fail) throw new Error('synthetic private error');
-      return Response.json(state.result);
+      return Response.json(typeof state.result === 'function' ? state.result(target) : state.result);
     },
   });
   const client = new Client({name: 'synthetic-grants', version: '1'});
@@ -187,4 +187,86 @@ test('long multilingual Memory pages and chunks preserve exact continuation unde
     offset = chunk.next_offset;
   } while (offset !== null);
   assert.equal(combined, text);
+});
+
+test('100 workspace proposal receipts remain reachable as bounded pages in both MCP distributions', async t => {
+  const {createTormieMcp} = await import('../../packages/mcp/index.mjs');
+  const scopes = ['agent-workspace:propose'];
+  const receipts = Array.from({length: 100}, (_, index) => ({
+    id: '367b8328-bbe2-492a-b718-' + String(index).padStart(12, '0'), status: 'approved', version: 2, revision: 100 - index,
+    created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:10:00.000Z',
+  }));
+  const host = await connect(t, scopes, scopes);
+  host.state.result = {proposals: receipts};
+  let reads = 0;
+  const server = await createTormieMcp({requestedScopes: scopes, client: {
+    token: env.TORMIE_TOKEN, session: async () => ({user: {id}, token: {kind: 'api', scopes}}),
+    config: async () => ({capabilities: caps}),
+    agentWorkspaceProposals: async agent => { assert.equal(agent, 'tormie'); reads++; return {proposals: receipts}; },
+  }});
+  const client = new Client({name: 'synthetic-proposals', version: '1'});
+  const [left, right] = InMemoryTransport.createLinkedPair();
+  t.after(async () => { await client.close(); await server.close(); });
+  await Promise.all([server.connect(left), client.connect(right)]);
+  const name = 'tormie_agent_workspace_proposals';
+  for (const api of [host, {tools: async () => (await client.listTools()).tools,
+    call: (name, args) => client.callTool({name, arguments: args})}]) {
+    const tools = await api.tools();
+    const seen = [];
+    let offset = 0, pages = 0;
+    do {
+      const response = await api.call(name, offset ? {offset} : {});
+      assert.ok(!response.isError);
+      assert.ok(Buffer.byteLength(JSON.stringify(response)) <= 32768);
+      const page = response.structuredContent.data ?? response.structuredContent;
+      assert.equal(page.total_proposals, receipts.length);
+      assert.equal(page.offset, seen.length);
+      assert.ok(page.proposals.length > 0 && page.proposals.length < 100);
+      seen.push(...page.proposals);
+      offset = page.next_offset;
+      if (offset !== null) assert.equal(offset, seen.length);
+      assert.ok(++pages <= 100);
+    } while (offset !== null);
+    assert.deepEqual(seen, receipts);
+    assert.equal(api === host ? host.calls.length : reads, pages);
+    const {properties} = tools.find(tool => tool.name === name).inputSchema;
+    assert.equal(properties.offset.minimum, 0);
+    assert.equal(properties.limit.maximum, 100);
+    const result = await api.call(name, {offset: 3, limit: 2});
+    const small = result.structuredContent.data ?? result.structuredContent;
+    assert.deepEqual(small.proposals, receipts.slice(3, 5));
+    assert.equal(small.next_offset, 5);
+  }
+});
+
+test('workspace file listings shrink actual service pages and preserve revision-bound continuations', async t => {
+  const scopes = ['agent-workspace:read'];
+  const {state, tools, call} = await connect(t, scopes, scopes);
+  const name = 'tormie_agent_workspace_files';
+  assert.ok((await tools()).find(tool => tool.name === name).inputSchema.properties.limit);
+  const files = Array.from({length: 35}, (_, index) => ({
+    path: 'memory/' + '合成'.repeat(110) + index + '.md', revision: 3, bytes: 2, hash: 'f'.repeat(64),
+  }));
+  const limits = [];
+  state.result = target => {
+    const offset = Number(target.searchParams.get('offset'));
+    const limit = Number(target.searchParams.get('limit'));
+    if (offset) assert.equal(target.searchParams.get('revision'), '3');
+    limits.push(limit);
+    return {revision: 3, files: files.slice(offset, offset + limit), next_offset: offset + limit < files.length ? offset + limit : null};
+  };
+  const seen = [];
+  let args = {};
+  do {
+    const response = await call(name, args);
+    assert.equal(response.isError, undefined);
+    assert.ok(Buffer.byteLength(JSON.stringify(response)) <= 32768);
+    const page = response.structuredContent;
+    assert.ok(page.files.length);
+    seen.push(...page.files);
+    args = {offset: page.next_offset, revision: page.revision};
+    if (args.offset !== null) assert.equal(args.offset, seen.length);
+  } while (args.offset !== null);
+  assert.deepEqual(limits.slice(0, 2), [24, 12]);
+  assert.deepEqual(seen, files);
 });

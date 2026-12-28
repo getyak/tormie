@@ -214,11 +214,28 @@ impl NativeAuthCommand {
             }
             Self::Status {
                 access: mac_account::Access::Chat,
-            } => output(mac_account::status(connection, mac_account::Access::Chat)?),
+            } if !connection.token_stdin && env::var_os("TORMIE_TOKEN").is_none() => {
+                output(mac_account::status(connection, mac_account::Access::Chat)?)
+            }
             Self::Status { .. } | Self::Logout
                 if connection.token_stdin || env::var_os("TORMIE_TOKEN").is_some() =>
             {
-                let api = connection.connect(false)?;
+                let chat = matches!(
+                    self,
+                    Self::Status {
+                        access: mac_account::Access::Chat
+                    }
+                );
+                let api = if chat {
+                    connection.connect_for_chat()?
+                } else {
+                    connection.connect(false)?
+                };
+                if chat {
+                    for scope in mac_account::CHAT_SCOPES {
+                        api.check_scope(scope)?;
+                    }
+                }
                 if matches!(self, Self::Logout) {
                     output(api.post("/auth/logout", &json!({}), None)?)
                 } else {
@@ -241,7 +258,7 @@ impl NativeAuthCommand {
                             "state": "verified",
                             "account": api.session()["user"],
                             "origin": api.origin(),
-                            "expires_at": api.session()["session"]["expires_at"],
+                            "expires_at": api.session()["token"].get("expires_at").filter(|v| !v.is_null()).unwrap_or(&api.session()["session"]["expires_at"]),
                             "scopes": api.session()["token"]["scopes"],
                         })),
                     )
@@ -355,13 +372,13 @@ fn setup(open: bool, as_json: bool) -> Result<(), Failure> {
         return output(
             json!({"schema_version":1, "developer_url":url,"opened":open,
             "browser_login":cfg!(target_os="macos").then_some("tormie auth login"),
-            "required_environment":["TORMIE_TOKEN","TORMIE_EXPECTED_USER_ID"],
+            "required_environment":["TORMIE_API_URL","TORMIE_TOKEN","TORMIE_EXPECTED_USER_ID"],"cloud_origin":"https://api.tormie.com",
             "verify":"tormie auth status", "chat_verification":"tormie auth status --access chat",
-            "next_action": if cfg!(target_os="macos") {"Run tormie auth login to approve note access."} else {"Provide a scoped token and expected workspace UUID through the host's secret store."}}),
+            "next_action": if cfg!(target_os="macos") {"Run tormie auth login to approve note access."} else {"Set the intended service URL, a scoped token and the expected workspace UUID."}}),
         );
     }
     writeln!(io::stdout().lock(),
-        "Open Tormie Web Developer access and create a scoped grant.\n{url}\n\nFor browser device approval use tormie auth login. For an explicit token, set TORMIE_TOKEN in your host secret store and pin TORMIE_EXPECTED_USER_ID. Verify with tormie auth status."
+        "Open Tormie Web Developer access and create a scoped grant.\n{url}\n\nOn macOS use tormie auth login for browser approval. For an explicit token, pin TORMIE_API_URL to https://api.tormie.com or your intended service, set TORMIE_TOKEN in your host secret store and pin TORMIE_EXPECTED_USER_ID. Verify with tormie auth status."
     ).map_err(|_| output_failure())
 }
 
@@ -503,6 +520,8 @@ pub(crate) fn discovery(compact: bool) -> Value {
                         | "effect"
                         | "required_scopes"
                         | "conditional_scopes"
+                        | "alternative_scopes"
+                        | "default"
                         | "aliases"
                         | "required_flags"
                         | "when_request_ai"

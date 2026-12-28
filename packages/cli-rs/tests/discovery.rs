@@ -244,6 +244,9 @@ fn compact_index_keeps_permissions_and_omits_large_schemas() {
             "effect",
             "required_scopes",
             "conditional_scopes",
+            "alternative_scopes",
+            "default",
+            "dry_run_scopes",
             "required_flags",
             "sensitive_output",
             "sensitive_output_flag",
@@ -265,4 +268,60 @@ fn compact_index_keeps_permissions_and_omits_large_schemas() {
             .len(),
         2
     );
+}
+
+#[test]
+fn agent_guide_distinguishes_grant_alternatives_from_extra_access() {
+    let catalog = data(&["agent", "guide", "--compact"]);
+    let entries = catalog["commands"].as_array().unwrap();
+    for entry in entries {
+        let name = entry["command"].as_str().unwrap();
+        if !matches!(name, "search" | "read" | "context get" | "add") {
+            assert!(entry.get("alternative_scopes").is_none(), "{name}");
+            continue;
+        }
+        let mut args = vec!["schema"];
+        args.extend(name.split_whitespace());
+        let schema = data(&args);
+        for key in [
+            "required_scopes",
+            "conditional_scopes",
+            "alternative_scopes",
+            "default",
+        ] {
+            assert_eq!(schema[key], entry[key], "{name} {key}");
+        }
+        match name {
+            "search" | "read" => {
+                assert_eq!(entry["required_scopes"], json!(["records:read"]));
+                let grant = &entry["alternative_scopes"][0];
+                assert_eq!(grant["scope"], "knowledge:read");
+                assert_eq!(grant["exclusive"], true);
+                assert_eq!(grant["capability"], "cli_knowledge_read");
+                assert!(
+                    grant["when"]
+                        .as_str()
+                        .unwrap()
+                        .contains("without an Agent selector")
+                );
+            }
+            "context get" => {
+                assert_eq!(entry["required_scopes"], json!(["records:read"]));
+                let condition = &entry["conditional_scopes"][0];
+                assert_eq!(condition["scope"], "space:read");
+                assert!(
+                    condition["when"]
+                        .as_str()
+                        .unwrap()
+                        .contains("--include-memory")
+                );
+            }
+            "add" => {
+                assert_eq!(entry["default"], "write");
+                assert_eq!(entry["required_scopes"], json!(["records:write"]));
+                assert_eq!(entry["dry_run_scopes"], json!([]));
+            }
+            _ => unreachable!(),
+        }
+    }
 }

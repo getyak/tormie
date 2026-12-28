@@ -654,3 +654,21 @@ fn context_shortcuts_keep_filters_and_quote_untrusted_excerpts_as_data() {
         "\n```\nSynthetic text"
     );
 }
+
+#[test]
+fn explicit_token_requires_its_intended_service() {
+    let output = run(
+        &[
+            "agent",
+            "status",
+            "--token-stdin",
+            "--expected-user-id",
+            ACCOUNT,
+        ],
+        TOKEN,
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert!(message.contains("TORMIE_API_URL"), "{message}");
+    assert!(!message.contains(TOKEN));
+}

@@ -33,14 +33,28 @@ try {
   const list = full.commands.map(item => item.command);
   assert.equal(list.length, new Set(list).size);
   assert.deepEqual(brief.commands.map(item => item.command), list);
+  const entries = new Map(brief.commands.map(item => [item.command, item]));
+  for (const name of ['search', 'read']) {
+    const row = entries.get(name);
+    assert.deepEqual(row.required_scopes, ['records:read']);
+    assert.ok(row.alternative_scopes.some(grant => grant.scope === 'knowledge:read'
+      && grant.exclusive && grant.capability === 'cli_knowledge_read'));
+  }
+  assert.ok(entries.get('context get').conditional_scopes.some(grant =>
+    grant.scope === 'space:read' && grant.when.includes('--include-memory')));
+  assert.equal(entries.get('add').default, 'write');
   let complete = 0;
-  for (const {command, effect, required_scopes: scopes} of brief.commands) {
+  for (const item of brief.commands) {
+    const {command, effect, required_scopes: scopes} = item;
     const words = command.split(' ');
     const schema = invoke(['schema', ...words]);
     assert.equal(schema.command, command);
     assert.ok(schema.input_schema && schema.flags_schema, command);
     assert.equal(schema.effect, effect);
     assert.deepEqual(schema.required_scopes, scopes);
+    for (const key of ['alternative_scopes', 'conditional_scopes', 'default']) {
+      assert.deepEqual(schema[key], item[key], command + ' ' + key);
+    }
     assert.deepEqual(schema, invoke(['help', ...words, '--json']));
     complete++;
   }

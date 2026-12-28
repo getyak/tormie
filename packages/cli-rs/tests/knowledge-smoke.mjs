@@ -22,6 +22,7 @@ const memory = { id: 'synthetic', title: 'ＡＢＣ', text: '😀合成记忆', 
 const calls = [];
 const problems = [];
 let pageScopes = ['pages:read', 'pages:write'];
+let memoryScopes = ['space:read'];
 let hasStats = true;
 let content = original;
 const server = createServer(async (req, res) => {
@@ -33,7 +34,7 @@ const server = createServer(async (req, res) => {
     assert.ok([token, publicToken].map(value => 'Bearer ' + value).includes(req.headers.authorization));
     const beta = req.headers.authorization === 'Bearer ' + publicToken;
     const path = req.url.replace(/^\/api\/v1/, '');
-    if (path === '/auth/session') return reply({ user: { id: account, email: 'synthetic@example.invalid' }, token: { kind: 'api', scopes: beta ? ['knowledge:read'] : ['records:read', 'space:read', 'library:read', ...pageScopes] } });
+    if (path === '/auth/session') return reply({ user: { id: account, email: 'synthetic@example.invalid' }, token: { kind: 'api', scopes: beta ? ['knowledge:read'] : ['records:read', ...memoryScopes, 'library:read', ...pageScopes] } });
     if (path === '/config') return reply({ capabilities: { card_tools: true, cli_knowledge_read: true, agent_space: true, shared_library: true, library_pages: true } });
     if (path === '/card-tools/call' || path === '/agents/tormie/card-tools/call') {
       if (beta) assert.deepEqual(Object.keys(body).sort(), ['arguments', 'name']);
@@ -77,6 +78,14 @@ try {
   assert.deepEqual((await run(['read', '--input', JSON.stringify({ requests: [{ ...ref, length: 5, metadata_only: true }] })])).arguments.requests[0], { ...ref, length: 5, metadata_only: true });
   assert.deepEqual((await run(['read', '--input-stdin'], token, JSON.stringify(ref))).arguments, ref);
   assert.equal((await run(['search', '--limit', '1'], publicToken)).items.length, 1);
+  assert.deepEqual((await run(['read', '--input-stdin'], publicToken, JSON.stringify(ref))).arguments, ref);
+  const beforeScopeDenial = calls.length;
+  await rejects(['search', '--query', 'Synthetic', '--agent', 'tormie'], 'scope_denied', publicToken);
+  memoryScopes = [];
+  await rejects(['context', 'get', '--query', 'Synthetic', '--include-memory'], 'scope_denied');
+  assert.ok(!calls.slice(beforeScopeDenial).some(({ method }) => method === 'POST'));
+  await run(['context', 'get', '--query', 'Synthetic']);
+  memoryScopes = ['space:read'];
   const beforeInvalid = calls.length;
   await rejects(['notes', 'browse', '--input', '{"filters":{"oops":true}}'], 'invalid_arguments');
   await rejects(['search', '--query', 'left', '--input', '{}'], 'invalid_arguments');

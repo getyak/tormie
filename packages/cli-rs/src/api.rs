@@ -150,7 +150,9 @@ impl Connection {
             .ok_or_else(|| Failure::operational("login_required", 401, login_hint))?;
         let origin = explicit_setting(self.origin, "TORMIE_API_URL")?
             .or_else(|| saved.as_ref().map(|profile| profile.origin.clone()))
-            .unwrap_or_else(|| DEFAULT_LOCAL_ORIGIN.into());
+            .ok_or_else(|| Failure::input(
+                "Set TORMIE_API_URL or --base-url to the intended service before supplying an explicit token.",
+            ))?;
         let origin = api_origin(&origin)?;
         let account = explicit_setting(self.expected_user, "TORMIE_EXPECTED_USER_ID")?
             .or_else(|| saved.as_ref().map(|profile| profile.user_id.to_string()))
@@ -521,7 +523,11 @@ impl Api {
             .map(str::to_owned)
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         crate::batch::key(&key)?;
+        let save_only = method == Method::POST && path == "/records";
         let mut request = self.request(method, path)?.header("Idempotency-Key", key);
+        if save_only {
+            request = request.header("X-Tormie-Save-Only", "1");
+        }
         if let Some(mode) = chat_tools {
             request = request.header("X-Tormie-Chat-Tools", mode);
         }
