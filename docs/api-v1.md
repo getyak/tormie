@@ -779,7 +779,7 @@ An owner session can use `GET /library/pages/access` to read the built-in Agent'
 
 A signed-in owner's assistant messages can contain `spaces` with id, delivered revision, title, format, deleted and monthly flags. No HTML or block body is embedded in message history. A tool-enabled chat may send `reply_space_id` alongside `reply_to_message_id`. The selected Space must be active and attached to the quoted message. The reply receipt includes `reply_to.space_id`. A missing or invalid reference never silently selects a different page.
 
-Use `POST /library/pages/read?full=1&view=1` for an intentional open of the current Space. Omit `view` for thumbnails and polling. Only owner sessions record views. The owner list is ordered by last view with creation as the fallback. `?pins=1` retains pin-first pagination for the sidebar. See [private Spaces](library-pages.md) for rendering and monthly updates.
+Use `POST /library/pages/read?full=1&view=1` for an intentional open of the current Space. Omit `view` for thumbnails and polling. Only owner sessions record views. The owner list puts pinned Spaces first before pagination. Each group follows last view with creation as the fallback. `?pins=1` retains pin-first pagination for the sidebar. See [private Spaces](library-pages.md) for rendering and monthly updates.
 
 ### Mac Writing Companion
 

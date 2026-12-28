@@ -1,4 +1,5 @@
 import { libraryHeader, toggleLibrarySearch } from './desktop-library-header.mjs';
+import { pageButton as button, spaceCard, spaceMenu as menu, spaceActions, refreshSpacePin } from './desktop-space-view.mjs';
 import { wordCover } from './desktop-words.mjs';
 import { icon } from './desktop-icons.mjs';
 import { stamp, spaceCover, glyph } from './desktop-spaces.mjs';
@@ -6,7 +7,12 @@ import { escapeHTML as esc } from './api.mjs';
 import { activeTranslator, documentLanguage } from './interface-language.mjs';
 
 const date = value => new Date(value).toLocaleString(documentLanguage(),{dateStyle:'medium',timeStyle:'short'});
-const button = (action,label,extra='') => `<button type="button" data-page="${action}" ${extra}>${label}</button>`;
+const pageCommands = [
+  {action:'edit',symbol:'edit',label:'library.edit'},
+  {action:'history',symbol:'history',label:'library.versionHistory'},
+  {action:'delete',symbol:'trash',label:'library.moveToTrash'}
+];
+const historyOnly = pageCommands.filter(command=>command.action==='history');
 const allowed = new Set('style main header footer section article aside nav div span p h1 h2 h3 h4 h5 h6 a em strong b i u small time mark br hr code pre blockquote q cite details summary figure figcaption ul ol li dl dt dd table thead tbody tr th td img sup sub'.split(' '));
 
 // Parse in inert template content. Never insert imported nodes into the workspace.
@@ -62,7 +68,7 @@ export function chatSpacePreview(page){
   return preview({content,reviewed:false})+'<style>html,body{overflow:hidden!important}*{animation:none!important;transition:none!important}</style>';
 }
 
-export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sections='',newSpace=false,onView=()=>{},onChange=()=>{}}) {
+export function mountPages({root,call,cache=new Map(),current,pageID,onWords,wordPin,sections='',newSpace=false,onView=()=>{},onChange=()=>{}}) {
   const t=(key,args)=>activeTranslator()(key,args);
   const container=document.createElement('div');
   container.className='library-content pg';
@@ -70,7 +76,7 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
   const controller=new AbortController(), {signal}=controller;
   const valid=()=>!signal.aborted && current();
   const get=selector=>container.querySelector(selector);
-  let originalDraft;
+  let originalDraft,returnCard;
   let page, mode, trash=false, offset=0, query='', historyOffset=0, busy=false, draftKey, snapshot, checking=false;
   const request=async(action,body,key)=>{
     const result=await call('/library/pages/'+action,{method:'POST',body,idempotencyKey:key,signal});
@@ -94,7 +100,7 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
         if(row)void renderThumbnail(art,row,work.signal);
       }
     },{root});
-    for(const art of container.querySelectorAll('.space-art'))observer.observe(art);
+    for(const art of container.querySelectorAll('[data-page=open] .space-art'))observer.observe(art);
     previews=()=>{work.abort();observer.disconnect();};
   }
   async function renderThumbnail(art,row,stop){
@@ -103,12 +109,16 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
       const doc=old?.revision===row.revision&&old.state_revision===row.state_revision?old:await call('/library/pages/read?full=1',{method:'POST',body:{id:row.id},signal:stop});
       if(!valid()||stop.aborted||!art.isConnected||doc.revision!==row.revision)return;
       if(!doc.reviewed&&doc.content.length<128000&&cache.size<64)cache.set('preview:'+row.id,doc);
-      const content=doc.format==='blocks'?`<style>body{padding:40px 56px;font:25px/1.55 system-ui;color:#25342d}label,meter{display:block}p{white-space:pre-wrap}</style>${blockHTML(doc.content,true)}`:doc.content;
+      const content=doc.format==='blocks'?`<style>body{margin:0;padding:5% 6%;font:39px/1.45 system-ui;color:#25342d;overflow-wrap:anywhere}h2,p{margin:0 0 .4em}h2{font-size:1.18em}label,meter{display:block}p{white-space:pre-wrap}</style>${blockHTML(doc.content,true)}`:doc.content;
       const reviewed=doc.format==='html'&&doc.reviewed===true;
-      const html=preview({content,reviewed});
+      let html=preview({content,reviewed});
       if(!reviewed){
         const template=document.createElement('template');
         template.innerHTML=html;
+        // Give unstyled text an actual reading size inside the scaled, isolated preview.
+        if(doc.format==='html'&&!template.content.querySelector('style,[style],img,table,pre,details')){
+          html+='<style>body{margin:0;padding:6%;font:44px/1.45 system-ui;color:#34483e;background:#f4f6f2;overflow-wrap:anywhere}h1,h2,h3,p{margin:0 0 .5em}h1,h2,h3{font-size:1.15em}</style>';
+        }
         for(const node of template.content.querySelectorAll('style'))node.remove();
         if(!template.content.textContent.trim()&&!template.content.querySelector('img[src]'))return;
       }
@@ -144,19 +154,11 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
     finally{busy=false;container.removeAttribute('aria-busy');}
   }
   const pager=(start,next)=>`<div class="pg-actions">${start?button('prev',esc(t('library.previous'))):''}${next!=null?button('next',esc(t('library.next'))):''}</div>`;
-  const menu=body=>`<details class="space-menu"><summary aria-label="${esc(t('library.moreOptions'))}" title="${esc(t('library.moreOptions'))}">${icon('more',19)}</summary><div>${body}</div></details>`;
-  const pin=row=>{const label=esc(row.pinned?t('library.unpinSidebar'):t('library.pinSidebar'));return button('pin',icon('pin',18),`class="space-icon" aria-pressed="${row.pinned}" title="${label}" aria-label="${label}"`);};
   const version=row=>`v${row.revision} · ${esc(date(row.updated_at))} · ${esc(row.format==='blocks'?t('library.formatBlocks'):row.reviewed?t('library.formatReviewed'):t('library.formatStatic'))}`;
-  document.addEventListener('click',e=>{
-    const actions=get('.space-menu[open]');
-    if(actions&&!actions.contains(e.target))actions.open=false;
-  },{signal});
   const toggleSearch=()=>toggleLibrarySearch(container,query,()=>{query='';offset=0;return list();});
   container.addEventListener('keydown',e=>{
-    if(e.key!=='Escape')return;
-    const actions=get('.space-menu[open]');
-    if(actions){actions.open=false;actions.querySelector('summary').focus();e.stopPropagation();}
-    else if(!e.isComposing&&get('form[data-search]:not([hidden])')){e.preventDefault();e.stopPropagation();void run(toggleSearch);}
+    if(e.key!=='Escape'||e.defaultPrevented||get('.space-delete[open]'))return;
+    if(!e.isComposing&&get('form[data-search]:not([hidden])')){e.preventDefault();e.stopPropagation();void run(toggleSearch);}
   },{signal});
   let agentGrants=[];
   const accessRows=(current,agents)=>[{id:'tormie',name:t('library.tormieAgent'),mode:current},...agents].map(agent=>{
@@ -188,13 +190,18 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
     mode=accessMode;
     if(!result.items.length && offset){offset=0;return list();}
     onView('',!trash&&!query&&!offset&&result.next_offset==null?result.items:undefined);
-    const builtIn=onWords && !trash && !offset && 'words'.includes(query.toLowerCase()) ? wordCover() : '';
-    const cards=builtIn+result.items.map(row=>{
-      const pinLabel=t(row.pinned?'library.unpinSidebar':'library.pinSidebar');
-      const displayDate=date(row.viewed_at||row.created_at||row.updated_at);
-      return `<div class="space-card">${button('open',`<span class="space-art">${spaceCover(row)}</span>
-        <span class="space-caption">${stamp(row)}<span><strong>${esc(row.title)}</strong><small>${esc(t(row.viewed_at?'library.viewed':row.created_at?'library.created':'library.space'))} · ${esc(displayDate)}</small></span></span>`,`data-id="${esc(row.id)}" title="${esc(row.title)}"`)}
-        ${trash?'':button('shortcut',icon('pin',16),`data-id="${esc(row.id)}" data-revision="${row.revision}" aria-pressed="${row.pinned}" aria-label="${pinLabel} · ${esc(row.title)}" title="${pinLabel}"`)}</div>`;
+    const includeWords=onWords&&!trash&&!offset&&['Words',t('library.words')].some(name=>name.toLowerCase().includes(query.toLowerCase()));
+    const rows=[...result.items];
+    // Older services and cached first screens may still be in recent-only order.
+    if(!trash)rows.sort((a,b)=>Number(b.pinned)-Number(a.pinned));
+    if(includeWords)rows.splice(wordPin?.pinned?0:rows.filter(row=>row.pinned).length,0,{id:'words'});
+    const cards=rows.map(row=>{
+      if(row.id==='words')return wordCover(wordPin?.pinned);
+      const when=row.viewed_at||row.created_at||row.updated_at;
+      const status=t(row.viewed_at?'library.viewed':row.created_at?'library.created':'library.space');
+      return spaceCard(row,{
+        open:'open',art:spaceCover(row),detail:status+' · '+date(when),commands:pageCommands
+      });
     }).join('');
     const options=menu(button('access',icon('settings',16)+esc(t('library.agentAccess')))+(!trash?button('trash',icon('trash',16)+esc(t('nav.trash'))):''));
     paint(`${libraryHeader({section:'spaces',sections,query,options,trash})}
@@ -206,6 +213,12 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
         ${!trash&&!query?'<p>'+esc(t('library.spacesEmptyHint'))+'</p>'+button('new',esc(t('library.createSpace'))):''}</div>`}</div>
       ${pager(offset,result.next_offset)}`);
     if(!trash)showPreviews(result.items);
+    if(returnCard){
+      const {id,scroll}=returnCard;
+      returnCard=undefined;
+      root.scrollTop=scroll;
+      get('[data-page=open][data-id="'+CSS.escape(id)+'"]')?.closest('.space-card').querySelector('summary')?.focus({preventScroll:true});
+    }
   }
   const back=()=>button('list',icon('left',17)+esc(trash?t('nav.trash'):t('nav.library')),'class="library-back"');
   async function open(id,track=true){
@@ -228,15 +241,14 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
     drawPage(result);
   }
   function drawPage(result){
+    returnCard=undefined;
     const id=result.id;
     page=result;
     trash=page.deleted;
     onView(id);
     snapshot=null;
     paint(`<div class="library-title space-toolbar">${back()}<h1 tabindex="-1">${stamp(page)}<span>${esc(page.title)}</span></h1>
-      <div class="pg-actions">${onWords&&!page.deleted?button('words',esc(t('library.words')),`class="space-words" title="${esc(t('library.wordsFromNotes'))}"`):''}${page.deleted?button('restore',esc(t('library.restore'))):pin(page)}
-      ${menu((page.deleted?'':button('edit',icon('edit',16)+esc(t('library.edit'))))+button('history',icon('history',16)+esc(t('library.versionHistory')))+
-        (page.deleted?'':button('delete',icon('trash',16)+esc(t('library.moveToTrash'))))+'<small class="space-version">'+version(page)+'</small>')}</div></div>
+      <div class="pg-actions">${onWords&&!page.deleted?button('words',esc(t('library.words')),`class="space-words" title="${esc(t('library.wordsFromNotes'))}"`):''}${spaceActions(page,page.deleted?historyOnly:pageCommands,'<small class="space-version">'+version(page)+'</small>')}</div></div>
       ${page.format==='html'?'<iframe referrerpolicy="no-referrer"></iframe>':`<article>${blockHTML(page.content)}</article>`}`,page.format==='html');
     const frame=get(':scope > iframe');
     if(frame){
@@ -315,9 +327,12 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
     });
     return {title,format:'blocks',content:JSON.stringify(blocks)};
   }
-  async function history(){
-    const data=await request('history',{id:page.id,offset:historyOffset});
-    paint(`${button('cancel',esc(t('library.backToPage')),'class="library-back"')}<h1 tabindex="-1">${esc(t('library.versionHistory'))}</h1>
+  async function history(row=page){
+    const data=await request('history',{id:row.id,offset:historyOffset});
+    if(!valid())return;
+    if(!page)returnCard={id:row.id,scroll:root.scrollTop};
+    page=row;
+    paint(`${button('cancel',esc(t(returnCard?'library.backToLibrary':'library.backToPage')),'class="library-back"')}<h1 tabindex="-1">${esc(t('library.versionHistory'))}</h1>
       <div class="pg-rows">${data.items.map(item=>`<button data-page="version" data-version="${item.revision}"><span>v${item.revision} · ${esc(item.title)}</span><small>${item.actor} · ${date(item.updated_at)}</small></button>`).join('')}</div>${pager(historyOffset,data.next_offset)}`);
   }
   const target=()=>({id:page.id,expected_revision:page.revision});
@@ -365,8 +380,9 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
   container.addEventListener('click',e=>{
     if(busy && !e.target.closest('[data-library-action]')){e.preventDefault();return;}
     const control=e.target.closest('[data-page]');
-    if(!control)return;
+    if(!control||control.dataset.id==='words')return;
     const {page:action,id,version}=control.dataset;
+    const card=control.closest('.space-card');
     const actions=control.closest('.space-menu');
     if(actions)actions.open=false;
     void run(async()=>{
@@ -374,25 +390,61 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
         case 'words':return onWords?.(page?.id);
         case 'access':get('.space-permissions').hidden=!get('.space-permissions').hidden;if(!get('.space-permissions').hidden)get('.pg-access select').focus();return;
         case 'find':return toggleSearch();
-        case 'new':case 'edit':return edit();
+        case 'new':return edit();
         case 'trash':trash=!trash;offset=0;query='';return list();
         case 'list':return list();
         case 'open':return open(id);
         case 'reload':return open(page.id);
-        case 'cancel':if(!canLeave())return;return page?open(page.id):list();
-        case 'shortcut':{
+        case 'cancel':if(!canLeave())return;return page&&!returnCard?open(page.id):list();
+        case 'edit':{
+          if(!card)return edit();
+          const doc=await request('read?full=1',{id});
+          if(!valid())return;
+          if(doc.deleted)return list();
+          returnCard={id,scroll:root.scrollTop};
+          page=doc;
+          return edit();
+        }
+        case 'history':
+          historyOffset=0;
+          return history(card?{id,revision:Number(control.dataset.revision)}:page);
+        case 'delete':{
+          const title=card?card.querySelector('strong').textContent:page.title;
+          const dialog=document.createElement('dialog');
+          dialog.className='space-delete';
+          dialog.setAttribute('aria-label',t('library.moveToTrash'));
+          dialog.innerHTML=`<strong>${esc(title)}</strong><div class="pg-actions">
+            <button type="button" autofocus>${esc(t('library.cancel'))}</button>
+            <button type="button" value="delete">${esc(t('library.moveToTrash'))}</button></div>`;
+          container.append(dialog);
+          dialog.addEventListener('click',event=>{
+            const choice=event.target.closest('button');
+            if(choice)dialog.close(choice.value);
+          });
+          actions.querySelector('summary').focus();
+          dialog.showModal();
+          await new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
+          dialog.remove();
+          if(!valid()||dialog.returnValue!=='delete')return;
+          await request('delete',card?{id,expected_revision:Number(control.dataset.revision)}:target(),crypto.randomUUID());
+          if(valid())return list();
+          return;
+        }
+        case 'pin':{
+          if(!card)return moved(await mutate('update',{pinned:!page.pinned}));
           const pinned=control.getAttribute('aria-pressed')!=='true';
           await request('update',{id,pinned,expected_revision:Number(control.dataset.revision)},crypto.randomUUID());
           if(!valid())return;
           const scroll=root.scrollTop;
+          if(pinned)offset=0;
           await list();
           if(!valid())return;
-          root.scrollTop=scroll;
-          get('[data-page=shortcut][data-id="'+CSS.escape(id)+'"]')?.focus({preventScroll:true});
+          root.scrollTop=pinned?0:scroll;
+          const next=get('[data-page=pin][data-id="'+CSS.escape(id)+'"]');
+          next?.focus({preventScroll:true});
+          next?.closest('.space-card').scrollIntoView({block:'nearest'});
           return;
         }
-        case 'pin':return moved(await mutate('update',{pinned:!page.pinned}));
-        case 'delete':await mutate('delete');return list();
         case 'restore':await mutate('restore');trash=false;offset=0;query='';return open(page.id);
         case 'save':{
           const data=editedContent();
@@ -403,7 +455,6 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
           const result=await request(page?'update':'create',page?{...target(),...data}:data,draftKey);
           query='';offset=0;return open(result.id);
         }
-        case 'history':historyOffset=0;return history();
         case 'version':{
           const old=await request('read?full=1',{id:page.id,revision:Number(version)});
           if(!valid())return;
@@ -494,7 +545,8 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
     if(page.id!==row.id||row.revision!==page.revision+1)return;
     Object.assign(page,{revision:row.revision,pinned:row.pinned,updated_at:row.updated_at});
     if(get('.space-version'))get('.space-version').textContent=version(page);
-    if(get('[data-page=pin]'))get('[data-page=pin]').outerHTML=pin(page);
+    const pin=get('[data-page=pin]');
+    if(pin)refreshSpacePin(pin,page);
   }
   return {moved,canLeave,dispose(){previews?.();clearInterval(poll);controller.abort();container.remove();}};
 }

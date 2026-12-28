@@ -1,6 +1,7 @@
 import { escapeHTML as esc } from './api.mjs';
 import { mountCollections } from './desktop-collections.mjs';
-import { mountWords, wordCover } from './desktop-words.mjs';
+import { bindSpaceMenus, refreshSpacePin } from './desktop-space-view.mjs';
+import { mountWords, wordCover, wordsSpace } from './desktop-words.mjs';
 import { mountPages } from './desktop-pages.mjs';
 import { icon } from './desktop-icons.mjs';
 import { organizationLabel } from './library-status.mjs';
@@ -48,12 +49,13 @@ function appendPage(previous, response) {
   return { ...response, entities: unique(previous.entities, response.entities), entries: unique(previous.entries, response.entries) };
 }
 
-export function createDesktopLibrary({ root, customCollections=()=>false, assetURL, wordsAvailable = () => false, pagesAvailable = () => false, onSpace=()=>{}, onSpaceChange=()=>{}, collectionsAvailable = () => true, getIdentity, request, readLocal, share, onOriginal, onSettings, onNotes, onChanged }) {
+export function createDesktopLibrary({ root, customCollections=()=>false, assetURL, wordsAvailable = () => false, wordPin, pagesAvailable = () => false, onSpace=()=>{}, onSpaceChange=()=>{}, collectionsAvailable = () => true, getIdentity, request, readLocal, share, onOriginal, onSettings, onNotes, onChanged }) {
   const t=(key,args)=>activeTranslator()(key,args);
   const identity = workspaceIdentity(getIdentity()), owner = identityKey(identity);
   const current = () => !disposed && owner === identityKey(workspaceIdentity(getIdentity()));
   const spacesAvailable = () => wordsAvailable() || pagesAvailable();
   const events = new AbortController();
+  bindSpaceMenus(root,events.signal);
   // The cache belongs to this workspace instance, never to a process-wide module.
   const cache=new Map();
   if(readLocal)void readLocal({home:true,identity,signal:events.signal}).then(data=>{
@@ -99,7 +101,7 @@ export function createDesktopLibrary({ root, customCollections=()=>false, assetU
       if(view.id==='words'){
         if(onWords){
           const id=view.returnID;
-          pages=mountWords({root,call,cache,current,onOriginal,backLabel:id?t('library.backToSpace'):t('nav.library'),
+          pages=mountWords({root,call,cache,current,wordPin,initialSort:view.sort,onOriginal,backLabel:id?t('library.backToSpace'):t('nav.library'),
             onBack:()=>show({kind:'pages',id},{remember:false})});
           return;
         }
@@ -107,11 +109,10 @@ export function createDesktopLibrary({ root, customCollections=()=>false, assetU
       }
       if(!pagesAvailable() && onWords){
         root.innerHTML=`<div class="library-content pg"><header class="library-title library-heading"><h1>${esc(t('nav.library'))}</h1></header>
-          ${sections('pages')}<div class="pg-rows space-grid">${wordCover()}</div></div>`;
-        root.querySelector('[data-page=words]').addEventListener('click',()=>onWords(),{once:true});
+          ${sections('pages')}<div class="pg-rows space-grid">${wordCover(wordPin?.pinned)}</div></div>`;
         return;
       }
-      pages=mountPages({root,call,cache,current,onWords,sections:sections("pages"),pageID:view.id,newSpace:view.newSpace,onView:(id,items)=>onSpace(true,id,items),onChange:onSpaceChange});
+      pages=mountPages({root,call,cache,current,wordPin,onWords,sections:sections("pages"),pageID:view.id,newSpace:view.newSpace,onView:(id,items)=>onSpace(true,id,items),onChange:onSpaceChange});
       return;
     }
     root.setAttribute('aria-label',t('nav.library'));
@@ -501,9 +502,27 @@ export function createDesktopLibrary({ root, customCollections=()=>false, assetU
     }
   }, { signal: events.signal });
 
+  function syncWordPin(){
+    const control=root.querySelector('[data-page=pin][data-id=words]');
+    if(!control||!current())return;
+    const focused=control===document.activeElement;
+    const card=control.closest('.space-card');
+    if(card){
+      const grid=card.parentElement;
+      const next=wordPin.pinned?grid.firstElementChild:grid.querySelector('.space-card:has([data-page=pin]:not([data-id=words])[aria-pressed=false])');
+      if(next!==card)grid.insertBefore(card,next);
+    }
+    refreshSpacePin(control,wordsSpace(wordPin.pinned),focused);
+  }
   root.addEventListener('click', event => {
+    if (event.defaultPrevented || !current() || !active || busy) return;
+    const words=event.target.closest('button[data-id=words]');
+    if(words && wordsAvailable()){
+      if(words.dataset.page==='pin')return wordPin.set(!wordPin.pinned);
+      return show({kind:'pages',id:'words',sort:words.dataset.sort},{remember:false});
+    }
     const control = event.target.closest('[data-library-action]');
-    if (!control || !current() || !active || busy) return;
+    if (!control) return;
     const id = control.dataset.id;
     switch (control.dataset.libraryAction) {
       case 'pages':
@@ -618,5 +637,5 @@ export function createDesktopLibrary({ root, customCollections=()=>false, assetU
   }
   const relabel=()=>{if(!current()||!active||!view)return;if(view.kind==='pages'||view.kind==='collections'){if(pages?.canLeave?.()===false)return;show(view,{remember:false});}else render();};
   window.addEventListener('tormie-interface-change',relabel,{signal:events.signal});
-  return { open, close, refresh, syncSections, canLeave:()=>pages?.canLeave()??true, moved:row=>pages?.moved(row), dispose() { close(); disposed = true; events.abort(); root.replaceChildren(); } };
+  return { open, close, refresh, syncSections, syncWordPin, canLeave:()=>pages?.canLeave()??true, moved:row=>pages?.moved(row), dispose() { close(); disposed = true; events.abort(); root.replaceChildren(); } };
 }

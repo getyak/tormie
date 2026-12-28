@@ -463,7 +463,16 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  const pagesAvailable=()=>host.capabilities?.()?.library_pages===true;
  const wordsAvailable=()=>host.capabilities?.()?.note_words===true;
  const libraryAvailable=()=>collectionsAvailable()||pagesAvailable()||wordsAvailable();
- let directory;
+ let directory,navigation;
+ const wordPin={
+  get pinned(){return wordsAvailable()&&!!navigation?.wordsPinned;},
+  set(value){
+   if(!current()||!wordsAvailable()||!navigation)return;
+   navigation.setWordsPinned(value);
+   renderNavigation();
+   library.syncWordPin();
+  }
+ };
  const spaceStatus={active:false,id:''};
  function updateSpaceStatus(active,id,items){
   spaceStatus.active=active;
@@ -482,7 +491,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   onSaved:showStatus,
   onNotes:()=>void navigate('notes').catch(report),
  });
- const library=createDesktopLibrary({root:libraryRoot,assetURL:host.assetURL,customCollections:()=>host.capabilities?.()?.library_collections===true,collectionsAvailable,pagesAvailable,wordsAvailable,onSpace:updateSpaceStatus,onSpaceChange:()=>directory?.refresh(true),request:host.request,readLocal:host.readLocalLibrary,getIdentity:host.getIdentity,share:host.shareNote,onOriginal:source=>void open('records',{source,highlightQuote:true}),onSettings:()=>void open('settings',{section:'library'}),onNotes:()=>void navigate('notes').catch(report),onChanged:()=>void notes.refresh()});
+ const library=createDesktopLibrary({root:libraryRoot,assetURL:host.assetURL,customCollections:()=>host.capabilities?.()?.library_collections===true,collectionsAvailable,pagesAvailable,wordsAvailable,wordPin,onSpace:updateSpaceStatus,onSpaceChange:()=>directory?.refresh(true),request:host.request,readLocal:host.readLocalLibrary,getIdentity:host.getIdentity,share:host.shareNote,onOriginal:source=>void open('records',{source,highlightQuote:true}),onSettings:()=>void open('settings',{section:'library'}),onNotes:()=>void navigate('notes').catch(report),onChanged:()=>void notes.refresh()});
  nav.addEventListener('space-moved',e=>library.moved(e.detail),{signal:events.signal});
  nav.addEventListener('space-error',e=>report(e.detail),{signal:events.signal});
  let restoreNotesPosition;
@@ -508,14 +517,14 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    if(!quickNote){refreshVisibleNotes();void notes.refreshWork({force:true});}
   }
  }
- let navigation,proactiveNotice,seenNotice;
+ let proactiveNotice,seenNotice;
  const noticeKey='tormie.proactive.seen.'+owner;
  try{seenNotice=localStorage.getItem(noticeKey);}catch{}
 
  function renderNavigation(){
   if(!current())return;
   navigation??=createNavigation({nav,host,mac,tags,identity:workspaceIdentity(host.getIdentity()),calendar:month,signal:events.signal,current,sidebarPreferences});
-  directory??=spaceDirectory({nav,call:(path,options)=>host.request(path,{...options,identity:workspaceIdentity(host.getIdentity())}),current,available:pagesAvailable,onSelection:renderNavigation,signal:events.signal,visit:detail=>void navigate('library',detail).catch(report)});
+  directory??=spaceDirectory({nav,call:(path,options)=>host.request(path,{...options,identity:workspaceIdentity(host.getIdentity())}),current,available:pagesAvailable,wordPin,onSelection:renderNavigation,signal:events.signal,visit:detail=>void navigate('library',detail).catch(report)});
   const unifiedChat=unifiedMacChat();
   navigation.sync({plugins:!!host.localArchive||mac&&pluginsAvailable(),library:!!host.localArchive||libraryAvailable(),places:placesAvailable(),
    'local-notes':!host.localArchive,

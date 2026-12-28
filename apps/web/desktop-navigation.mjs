@@ -21,12 +21,14 @@ export function createNavigation({nav,host,mac,tags,identity,calendar,signal,cur
  const routes=items.map(([id])=>id);
  const ids=[...routes,'calendar'];
  const storageKey=identity&&'tormie.sidebar.v1:'+JSON.stringify([identity.origin,identity.userId,identity.workspaceKey,host.source]);
- let order=ids,pinned=new Set(defaults);
+ // Words is a built-in shortcut below More, outside the reorderable routes.
+ let order=ids,pinned=new Set(defaults),wordsPinned=false;
  try{
   const saved=sidebarPreferences?.navigation??(storageKey&&JSON.parse(localStorage.getItem(storageKey)));
   if(Array.isArray(saved?.order)&&Array.isArray(saved.pinned)){
    calendar.setFolded(saved.calendarFolded===true);
    order=[...new Set([...saved.order.filter(id=>ids.includes(id)),...ids])];
+   wordsPinned=saved.pinned.includes('words');
    pinned=new Set(saved.pinned.filter(id=>ids.includes(id)));
    // The 'calendar' pin belongs to the existing sidebar widget.
    if(!saved.order.includes('calendar-page')){
@@ -89,7 +91,7 @@ export function createNavigation({nav,host,mac,tags,identity,calendar,signal,cur
  function save(){
   try{
    if(!storageKey||!current())return;
-   const navigation={order,pinned:[...pinned],calendarFolded:month.hasAttribute('data-folded')};
+   const navigation={order,pinned:wordsPinned?[...pinned,'words']:[...pinned],calendarFolded:month.hasAttribute('data-folded')};
    if(sidebarPreferences)sidebarPreferences.save({navigation});
    else localStorage.setItem(storageKey,JSON.stringify(navigation));
   }catch{ /* Session-only preferences when storage is unavailable. */ }
@@ -203,5 +205,7 @@ export function createNavigation({nav,host,mac,tags,identity,calendar,signal,cur
   cancel();
   drag={source,id,cancelled:true};
  },{signal,capture:true});
- return {sync,buttons};
+ return {sync,buttons,get wordsPinned(){return wordsPinned;},
+  setWordsPinned(value){wordsPinned=value;save();}
+ };
 }

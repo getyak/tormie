@@ -1,12 +1,24 @@
 import { escapeHTML as esc } from './api.mjs';
 import { icon } from './desktop-icons.mjs';
 import { activeTranslator, documentLanguage } from './interface-language.mjs';
+import { spacePin, spaceCard } from './desktop-space-view.mjs';
 
-// The gallery does not fetch private vocabulary for a thumbnail.
-export function wordCover(t = activeTranslator()) {
-  return `<button type="button" data-page="words" class="words-cover">
-  <span class="space-art" aria-hidden="true"><span>Aa</span><span>言</span><span>Ω</span></span>
-  <span class="space-caption">${icon('library',24)}<span><strong>${esc(t('library.words'))}</strong><small>${esc(t('library.wordsFromNotes'))}</small></span></span></button>`;
+const wordOrders = [
+  {action:'word-sort',sort:'recurring',symbol:'history',label:'library.wordsRecurring'},
+  {action:'word-sort',sort:'frequent',symbol:'numberedList',label:'library.wordsFrequent'},
+  {action:'word-sort',sort:'rising',symbol:'upArrow',label:'library.wordsRising'},
+];
+
+export const wordsSpace = pinned => ({id:'words',title:activeTranslator()('library.words'),pinned});
+
+// Never fetch or expose private terms in the gallery.
+export function wordCover(pinned) {
+  return spaceCard(wordsSpace(pinned), {
+    open:'words',
+    art:'<span class="words-cover"><span>Aa</span><span>言</span><span>Ω</span></span>',
+    detail:activeTranslator()('library.wordsFromNotes'),
+    commands:wordOrders
+  });
 }
 
 const calendar = (months,end) => {
@@ -35,7 +47,7 @@ function plot(t,months){
     return `<i title="${esc(label(m))} · ${esc(count(n,'wordsNote'))}" class="height-${Math.ceil(5*n/peak)}"></i>`;
   }).join('')}</span>`;
 }
-export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,backLabel}) {
+export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,backLabel,wordPin,initialSort}) {
   const tr=(key,args)=>activeTranslator()(key,args);
   const ctrl=new AbortController(), {signal}=ctrl;
   const valid=()=>!signal.aborted && current();
@@ -44,9 +56,9 @@ export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,
   container.className='library-content pg word-space';
   root.replaceChildren(container);
   const get=s=>container.querySelector(s);
-  let sort='recurring', term='', order='newest', page, entries=[], serial=0, token;
+  let sort=initialSort||'recurring', term='', order='newest', page, entries=[], serial=0, token;
   const heading=()=>`<button type="button" class="library-back" data-back>${icon('left',16)}${term?esc(tr('library.words')):esc(backLabel||tr('nav.library'))}</button>
-    <div class="library-title"><h1 tabindex="-1">${esc(term||tr('library.words'))}</h1><button class="word-refresh" type="button" data-refresh>${esc(tr('library.refresh'))}</button></div>`;
+    <div class="library-title"><h1 tabindex="-1">${esc(term||tr('library.words'))}</h1><div class="pg-actions"><button class="word-refresh" type="button" data-refresh>${esc(tr('library.refresh'))}</button>${term?'':spacePin(wordsSpace(wordPin.pinned))}</div></div>`;
   function paint(){
     const {coverage,stats}=page;
     const days=page.as_of && new Intl.DateTimeFormat('sv-SE',{timeZone:zone,dateStyle:'short'}).format(new Date(page.as_of));
@@ -62,7 +74,7 @@ export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,
       const hints={recurring:tr('library.wordsHintRecurring'),frequent:tr('library.wordsHintFrequent'),rising:tr('library.wordsHintRising')};
       html+=`<p>${esc(tr('library.wordsCoverage',{notes:count(coverage.analyzed,'wordsNote'),transcripts:count(coverage.transcripts,'wordsTranscript')}))}</p>
         <form class="library-search">${icon('search',17)}<input type="search" required maxlength="100" aria-label="${esc(tr('library.wordsLookup'))}" placeholder="${esc(tr('library.wordsPlaceholder'))}"><button type="submit">${esc(tr('library.wordsLookupButton'))}</button></form>
-        <div class="word-controls">${['recurring','frequent','rising'].map(key=>`<button type="button" data-sort="${key}" aria-pressed="${sort===key}">${esc(tr('library.words'+key[0].toUpperCase()+key.slice(1)))}</button>`).join('')}</div>
+        <div class="word-controls">${wordOrders.map(({sort:key,label})=>`<button type="button" data-sort="${key}" aria-pressed="${sort===key}">${esc(tr(label))}</button>`).join('')}</div>
         <small>${esc(hints[sort])} ${esc(tr('library.wordsBars'))}</small>
         ${entries.length?`<div class="word-row word-key"><span>${esc(tr('library.wordsWord'))}</span><span><span>${esc(label(months[0]))}</span><span>${esc(label(months.at(-1)))}</span></span><span>${esc(tr('library.wordsMonths'))}</span><span>${esc(tr('library.notes'))}</span><span>${esc(sort==='rising'?tr('library.wordsChange'):tr('library.wordsHits'))}</span></div>
         ${entries.map((t,i)=>`<button type="button" class="word-row" data-term="${i}"><strong>${esc(t.term)}</strong>${plot(t,months)}<span>${t.active_months}</span><span>${t.notes}</span><span>${sort==='rising'?'+'+(100*t.change).toFixed(1)+' pp':t.hits}</span></button>`).join('')}`:
@@ -133,8 +145,9 @@ export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,
   },{signal});
   container.addEventListener('click',event=>{
     const button=event.target.closest('button');
-    if(!button || button.type==='submit')return;
+    if(!button || button.dataset.libraryAction || button.type==='submit')return;
     const data=button.dataset;
+    if(data.page==='pin')return;
     if('back' in data){if(!term)return onBack();term='';}
     else if('source' in data){
       const {ref,preview}=entries[data.source];

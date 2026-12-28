@@ -214,7 +214,7 @@ test('Signed-in chat with a synthetic provider can create and revise a page in o
   }}),{code:'space_unavailable'});
 });
 
-test('Only owner opens affect recent Spaces, independently of edits, pinning and API reads',async t=>{
+test('Pins precede recent Spaces across pages without changing the owner view history',async t=>{
   const {connect,owner,peer}=await fixture(t);
   const user=connect(owner),api=connect(owner,scopes);
   const a=await post(user,'create',example);
@@ -226,16 +226,22 @@ test('Only owner opens affect recent Spaces, independently of edits, pinning and
   await assert.rejects(post(connect(peer),open,{id:a.id}),{status:404});
   await post(user,'update',{id:b.id,expected_revision:1,pinned:true});
   const {items}=await post(user,'list',{});
-  assert.equal(items[0].id,a.id);
-  assert.equal(items[0].revision,1);
-  assert.ok(items[0].viewed_at);
-  assert.equal(items[1].viewed_at,null);
+  assert.equal(items[0].id,b.id);
+  assert.equal(items[0].viewed_at,null);
+  assert.equal(items[1].id,a.id);
+  assert.equal(items[1].revision,1);
+  assert.ok(items[1].viewed_at);
+  const first=await post(user,'list',{limit:1});
+  assert.equal(first.items[0].id,b.id);
+  assert.equal((await post(user,'list',{limit:1,offset:first.next_offset})).items[0].id,a.id);
   assert.equal((await post(user,'list?pins=1',{})).items[0].id,b.id);
+  await post(user,'update',{id:b.id,expected_revision:2,pinned:false});
+  assert.equal((await post(user,'list',{})).items[0].id,a.id);
   await post(user,open,{id:b.id});
   await post(user,'update',{id:a.id,expected_revision:1,title:'New name'});
   const rows=(await post(user,'list',{})).items;
   assert.equal(rows[0].id,b.id);
-  assert.equal(rows[1].viewed_at,items[0].viewed_at);
+  assert.equal(rows[1].viewed_at,items[1].viewed_at);
 });
 
 test('Agent proposes a paused monthly Space refresh and the approved digest revises only that Space',async t=>{
