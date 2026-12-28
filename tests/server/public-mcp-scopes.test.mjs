@@ -270,3 +270,61 @@ test('workspace file listings shrink actual service pages and preserve revision-
   assert.deepEqual(limits.slice(0, 2), [24, 12]);
   assert.deepEqual(seen, files);
 });
+
+test('oversized workspace context pages authorized evidence without changing instructions or data', async t => {
+  const scopes = ['agent-workspace:read'];
+  const {state, tools, call, calls} = await connect(t, scopes, scopes);
+  const name = 'tormie_agent_workspace_context';
+  assert.equal((await tools()).find(tool => tool.name === name).inputSchema.properties.cursor.type, 'string');
+  const ref = {record_id: id, version: 1, coordinate: 'original_text', source_hash: 'f'.repeat(64), kind: 'text'};
+  const refs = Array.from({length: 100}, (_, index) => ({
+    ...ref, version: index + 1, quote: index < 4 ? '合'.repeat(1320) + index : '',
+  }));
+  state.result = {revision: 7, instructions: 'Approved guidance', data: 'Synthetic quoted memory',
+    manifest: {grant: other, source_refs: refs}};
+  const seen = [];
+  let cursor, first, pages = 0;
+  do {
+    const response = await call(name, cursor ? {cursor} : {});
+    assert.equal(response.isError, undefined);
+    assert.ok(Buffer.byteLength(JSON.stringify(response)) <= 32768);
+    const page = response.structuredContent;
+    assert.equal(page.instructions, state.result.instructions);
+    assert.equal(page.data, state.result.data);
+    assert.equal(page.source_offset, seen.length);
+    assert.equal(page.total_source_refs, refs.length);
+    assert.ok(page.manifest.source_refs.length > 0);
+    seen.push(...page.manifest.source_refs);
+    cursor = page.next_cursor;
+    if (!pages) first = cursor;
+    assert.ok(++pages <= refs.length);
+  } while (cursor !== null);
+  assert.ok(pages > 1);
+  assert.equal(calls.length, pages);
+  assert.deepEqual(seen, refs);
+  // A source may become unavailable without a change to the workspace revision.
+  state.result.manifest.source_refs = [ref];
+  assert.equal((await call(name, {cursor: first})).structuredContent.code, 'cursor_stale');
+  assert.deepEqual((await call(name)).structuredContent, state.result);
+});
+
+test('a single oversized escaped quote retains its exact coordinates and reports the omission', async t => {
+  const scopes = ['agent-workspace:read'];
+  const {state, call} = await connect(t, scopes, scopes);
+  const ref = {record_id: id, version: 3, coordinate: 'derived_transcript', source_hash: 'f'.repeat(64)};
+  const quote = ('"'.repeat(95) + '😀').repeat(40);
+  state.result = {revision: 7, instructions: 'A'.repeat(2400), data: 'B'.repeat(3000),
+    manifest: {source_refs: [{...ref, quote}, {...ref, version: 4, quote: 'short'}]}};
+  const name = 'tormie_agent_workspace_context';
+  const response = await call(name);
+  assert.equal(response.isError, undefined);
+  assert.ok(Buffer.byteLength(JSON.stringify(response)) <= 32768);
+  const page = response.structuredContent;
+  assert.equal(page.instructions, state.result.instructions);
+  assert.equal(page.data, state.result.data);
+  assert.deepEqual(page.manifest.source_refs, [{...ref, quote_omitted: true}]);
+  assert.match(page.next_action, /owner/i);
+  const last = (await call(name, {cursor: page.next_cursor})).structuredContent;
+  assert.deepEqual(last.manifest.source_refs, state.result.manifest.source_refs.slice(1));
+  assert.equal(last.next_cursor, null);
+});

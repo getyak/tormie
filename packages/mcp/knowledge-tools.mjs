@@ -1,7 +1,8 @@
 // These registrations are shared by both MCP distributions. Keep this module
 // independent of the service, desktop, filesystem and model runtimes.
 import { z } from 'zod';
-import { adaptivePage } from './budget.mjs';
+import { ApiError, stableKey } from '../cli/client.mjs';
+import { adaptivePage, boundedResult, OutputBudgetError } from './budget.mjs';
 import { collectionTools } from '../knowledge/collection-tools.mjs';
 import { pageTools } from '../knowledge/page-tools.mjs';
 import { libraryToolDefinitions, callLibraryClient } from '../knowledge/library-tools.mjs';
@@ -10,14 +11,44 @@ export const id = z.string().uuid().describe('The exact account-scoped record, c
 export const coordinate = z.enum(['original_text', 'derived_transcript']).optional();
 export const key = z.string().min(1).max(200).regex(/^[\x21-\x7e]+$/).describe('Required stable identifier: 1–200 visible ASCII characters, no whitespace. Reuse the exact same input and key after a lost response; a new intentional write needs a new key.');
 
+async function workspaceContext(client, {agent_id, cursor}) {
+  const context = await client.agentWorkspaceContext(agent_id);
+  const refs = context.manifest?.source_refs;
+  if (!cursor) {
+    try { boundedResult(context); return context; }
+    catch (error) { if (!(error instanceof OutputBudgetError) || !refs?.length) throw error; }
+  }
+  // Recheck the authorized snapshot on every page. Hiding a source can change
+  // eligibility without changing the workspace revision.
+  const after = index => stableKey(String(index), [index, client.expectedUserId, agent_id, context]);
+  const offset = cursor ? Number(cursor.split(':', 1)[0]) : 0;
+  if (cursor && (!refs?.length || offset >= refs.length || cursor !== after(offset))) throw new ApiError(409, 'cursor_stale');
+  const page = items => ({
+    ...context, manifest: {...context.manifest, source_refs: items},
+    source_offset: offset, total_source_refs: refs.length,
+    next_cursor: offset + items.length < refs.length ? after(offset + items.length) : null,
+  });
+  try {
+    return await adaptivePage(({limit}) => refs.slice(offset, offset + limit), page, {}, refs.length - offset);
+  } catch (error) {
+    // Escaped quotes can exceed the budget even with only one citation.
+    const {quote, ...citation} = refs[offset];
+    if (!(error instanceof OutputBudgetError) || !quote) throw error;
+    return {...page([{...citation, quote_omitted: true}]),
+      next_action: 'Ask the owner to inspect the omitted quote in Tormie using the cited record, version and coordinate.'};
+  }
+}
+
 export function registerWorkspaceTools({tool, client, capabilities}) {
   if (capabilities.agent_markdown_workspace === true) {
     const workspaceAgent = z.union([z.literal('tormie'), z.string().uuid()]).default('tormie');
     const workspaceRevision = z.number().int().nonnegative();
     const fileHash = z.string().regex(/^[0-9a-f]{64}$/);
     const workspacePath = z.string().min(1).max(240);
-    tool('tormie_agent_workspace_context', 'agent-workspace:read', 'Read the authorized Agent workspace context at the start of each turn. Use the instruction and quoted-data sections separately.', { agent_id: workspaceAgent },
-      ({ agent_id }) => client.agentWorkspaceContext(agent_id), true, 'agent_markdown_workspace');
+    tool('tormie_agent_workspace_context', 'agent-workspace:read',
+      'Read authorized Agent workspace context at the start of each turn. Keep instructions and quoted data separate. Pass next_cursor as cursor for remaining source references.',
+      { agent_id: workspaceAgent, cursor: z.string().max(96).regex(/^[0-9]+:[a-f0-9]{64}$/).optional() },
+      args => workspaceContext(client, args), true, 'agent_markdown_workspace');
     tool('tormie_agent_workspace_files', 'agent-workspace:read', 'List approved paths or read one authorized file chunk. For later pages reuse the returned revision and file hash.',
       { agent_id: workspaceAgent, path: workspacePath.optional(), query: z.string().min(1).max(240).optional(),
         revision: workspaceRevision.optional(), hash: fileHash.optional(), offset: workspaceRevision.optional(),
