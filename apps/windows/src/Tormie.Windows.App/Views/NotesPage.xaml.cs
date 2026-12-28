@@ -379,8 +379,14 @@ public sealed partial class NotesPage : Page, IWorkspacePage
                 return;
             }
 
-            using var player = new MediaPlayer();
             using var media = MediaSource.CreateFromStream(stream, attachment.MimeType);
+            if (attachment.MimeType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
+            {
+                if (IsLoaded && generation == _viewModel.EditorGeneration) await VoicePreview.ShowAsync(dialog, media);
+                return;
+            }
+
+            using var player = new MediaPlayer();
             var element = new MediaPlayerElement { AreTransportControlsEnabled = true, Height = 280 };
             player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
