@@ -132,7 +132,7 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
   border-color: var(--mac-line);
 }
 
-:root #app.common-desktop-root :is(.desktop-app-titlebar, .sidebar, .records-pane, .desktop-library, .card-discussion-pane),
+:root #app.common-desktop-root :is(.desktop-app-titlebar, .sidebar, .records-pane, .desktop-library, .desktop-calendar, .card-discussion-pane),
 :root [data-workspace-navigation="host"] [data-chat-page] {
   color-scheme: var(--mac-scheme);
   --paper: var(--mac-paper);
@@ -213,7 +213,7 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
 :root #app.common-desktop-root .sidebar [data-desktop-navigation] > button.selected > svg {
   color: var(--mac-symbol, var(--mac-accent));
 }
-:root #app.common-desktop-root .shell[data-sidebar-state="rail"] .sidebar :is(button, .desktop-more > summary) {
+:root #app.common-desktop-root .shell[data-sidebar-state="rail"] .sidebar :is(button:not(.desktop-more button), .desktop-more > summary) {
   gap: 0;
   padding-inline: 0;
 }
@@ -584,12 +584,11 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
 :root #app.common-desktop-root .desktop-library .library-sections { gap:22px; margin-bottom:22px; }
 :root #app.common-desktop-root .desktop-library .library-sections button { font-size:14px; }
 :root #app.common-desktop-root .desktop-library .space-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,234px),1fr)); gap:19px; }
-:root #app.common-desktop-root .space-card { border-color:var(--mac-line); background:var(--mac-paper); box-shadow:var(--mac-lift); }
+:root #app.common-desktop-root .space-card { border-color:var(--mac-line); background:var(--mac-paper); }
 :root #app.common-desktop-root .space-card:hover { border-color:color-mix(in srgb,var(--mac-secondary) 40%,var(--mac-line)); }
 :root #app.common-desktop-root .space-art { border-color:var(--mac-line); color-scheme:light; }
-:root #app.common-desktop-root .space-caption small { color:var(--mac-secondary); }
-:root #app.common-desktop-root .space-card [data-page=shortcut] { background:var(--mac-paper); color:var(--mac-accent-ink); }
-:root #app.common-desktop-root .space-card [data-page=shortcut]:hover { background:var(--mac-accent-wash); }
+:root #app.common-desktop-root .space-actions .space-icon[aria-pressed=true] { color:var(--mac-accent-ink); }
+:root #app.common-desktop-root .space-actions .space-icon:hover { background:var(--mac-accent-wash); }
 :root #app.common-desktop-root .space-menu > div { box-shadow:var(--mac-float); }
 :root #app.common-desktop-root .space-menu [data-page=delete] { color:var(--mac-failed-send-action); }
 :root #app.common-desktop-root :is(.pg .pg-primary,.library-tools .library-create) { background:var(--mac-accent); color:var(--mac-paper); }

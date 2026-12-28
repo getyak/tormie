@@ -21,12 +21,14 @@ export function createNavigation({nav,host,mac,tags,identity,calendar,signal,cur
  const routes=items.map(([id])=>id);
  const ids=[...routes,'calendar'];
  const storageKey=identity&&'tormie.sidebar.v1:'+JSON.stringify([identity.origin,identity.userId,identity.workspaceKey,host.source]);
- let order=ids,pinned=new Set(defaults);
+ // Words is a built-in shortcut below More, outside the reorderable routes.
+ let order=ids,pinned=new Set(defaults),wordsPinned=false;
  try{
   const saved=sidebarPreferences?.navigation??(storageKey&&JSON.parse(localStorage.getItem(storageKey)));
   if(Array.isArray(saved?.order)&&Array.isArray(saved.pinned)){
    calendar.setFolded(saved.calendarFolded===true);
    order=[...new Set([...saved.order.filter(id=>ids.includes(id)),...ids])];
+   wordsPinned=saved.pinned.includes('words');
    pinned=new Set(saved.pinned.filter(id=>ids.includes(id)));
    // The 'calendar' pin belongs to the existing sidebar widget.
    if(!saved.order.includes('calendar-page')){
@@ -54,42 +56,47 @@ export function createNavigation({nav,host,mac,tags,identity,calendar,signal,cur
  const buttons=new Map(routes.map(id=>[id,nav.querySelector('[data-sidebar-item="'+id+'"]')]));
  directory.id='sidebar-tag-directory';
  buttons.get('tags').setAttribute('aria-controls',directory.id);
- const rows=new Map(routes.map(id=>[id,nav.querySelector('[data-choice="'+id+'"]')]));
+ const actions=new Map(routes.map(id=>[id,more.querySelector('[data-more-route="'+id+'"]')]));
+ const pins=new Map(ids.map(id=>[id,more.querySelector('[data-pin="'+id+'"]')]));
  const blocks=new Map([...buttons,['calendar',month]]);
  let available={};
  function sync(next=available){
   available=next;
   for(const id of routes){
-   const button=buttons.get(id),row=rows.get(id);
-   row.hidden=available[id]===false;
-   button.hidden=row.hidden||!pinned.has(id);
+   const button=buttons.get(id),action=actions.get(id),pin=pins.get(id);
+   const inList=pinned.has(id);
+   pin.hidden=available[id]===false;
+   button.hidden=pin.hidden||!inList;
+   action.hidden=pin.hidden||inList;
    // Keep a unique route target for host shortcuts even when a link moves into More.
-   const action=row.querySelector('[role=menuitem]');
-   const inList=defaults.includes(id)||pinned.has(id);
    for(const node of [button,action]){
     if((node===button)===inList)node.dataset.desktopRoute=id;
     else delete node.dataset.desktopRoute;
    }
-   row.querySelector('[data-pin]').setAttribute('aria-checked',String(pinned.has(id)));
+   pin.setAttribute('aria-checked',String(inList));
   }
-  month.hidden=!pinned.has('calendar');
-  more.querySelector('[data-pin="calendar"]').setAttribute('aria-checked',String(!month.hidden));
+  const enabled=pinned.has('calendar');
+  calendar.setEnabled(enabled&&available.dates);
+  pins.get('calendar').setAttribute('aria-checked',String(enabled));
  }
  function arrange(){
-  const footer=more.querySelector('.sidebar-calendar');
+  const customize=more.querySelector('[data-customize-sidebar]');
   for(const id of order){
    const block=blocks.get(id);
    if(block===month&&order.at(-1)===id)(nav.querySelector('.space-directory')||more).after(block);
    else more.before(block);
    if(id==='tags')block.after(directory);
-   if(rows.has(id))footer.before(rows.get(id));
+   if(actions.has(id)){
+    customize.before(actions.get(id));
+    pins.get('calendar').before(pins.get(id));
+   }
   }
  }
  arrange();
  function save(){
   try{
    if(!storageKey||!current())return;
-   const navigation={order,pinned:[...pinned],calendarFolded:month.hasAttribute('data-folded')};
+   const navigation={order,pinned:wordsPinned?[...pinned,'words']:[...pinned],calendarFolded:month.hasAttribute('data-folded')};
    if(sidebarPreferences)sidebarPreferences.save({navigation});
    else localStorage.setItem(storageKey,JSON.stringify(navigation));
   }catch{ /* Session-only preferences when storage is unavailable. */ }
@@ -203,5 +210,7 @@ export function createNavigation({nav,host,mac,tags,identity,calendar,signal,cur
   cancel();
   drag={source,id,cancelled:true};
  },{signal,capture:true});
- return {sync,buttons};
+ return {sync,buttons,get wordsPinned(){return wordsPinned;},
+  setWordsPinned(value){wordsPinned=value;save();}
+ };
 }

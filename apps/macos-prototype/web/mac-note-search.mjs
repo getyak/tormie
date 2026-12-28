@@ -1,3 +1,4 @@
+import {createVoicePlayer,voiceDuration} from './voice-player.mjs';
 import {compareRecordOrder,hasSortScope} from './record-order.mjs';
 import {desktopTimestamp} from './desktop-view.mjs';
 import {noteMarkdown} from './markdown.mjs';
@@ -332,7 +333,13 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
       render();
     }
 
+    const players = [];
+    function disposePlayers() {
+      for (const player of players.splice(0)) player.dispose();
+    }
+    lifetime.signal.addEventListener('abort',disposePlayers,{once:true});
     function showResults() {
+      disposePlayers();
       reading = false;
       readerRequest?.abort();
       reader.hidden = true;
@@ -360,7 +367,12 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
           image.alt = asset.filename || 'Original image';
           image.src = url;
           reader.append(image);
-        } else if (type.startsWith('audio/') || type.startsWith('video/')) {
+        } else if (type.startsWith('audio/')) {
+          const player = createVoicePlayer({asset,durationHint:voiceDuration(note,asset),waveformEnabled:false,
+            isCurrent:live,loadAudio:()=>url});
+          players.push(player);
+          reader.append(player.element);
+        } else if (type.startsWith('video/')) {
           const media = element(type.split('/')[0]);
           media.src = url;
           media.controls = true;
@@ -403,6 +415,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
       const back = button('Back to results',showResults);
       const loading = element('p','Opening note…');
       loading.setAttribute('role','status');
+      disposePlayers();
       reader.replaceChildren(back,loading);
       back.focus();
       readerRequest = new AbortController();

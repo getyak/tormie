@@ -44,17 +44,77 @@ test('Mac Library keeps spaces in the gallery and only pinned shortcuts below Mo
     await route.fulfill({json});
   });
   await page.locator('#sidebar-nav-library').click();
-  const gallery=page.locator('.space-card'),links=page.locator('.desktop-more + .space-directory [data-space-id]');
+  const gallery=page.locator('.space-card:has([data-page=open])'),links=page.locator('.desktop-more + .space-directory [data-space-id]');
   await gallery.nth(1).waitFor();
+  const expectActions=async(index=-1)=>{
+    await page.waitForFunction(active=>[...document.querySelectorAll('.space-actions')].every((actions,i)=>{
+      const style=getComputedStyle(actions);
+      return style.opacity===(i===active?'1':'0') && style.pointerEvents===(i===active?'auto':'none');
+    }),index);
+  };
+  const checkCards=async()=>{
+    await page.mouse.move(1,1);
+    await expectActions();
+    const metrics=await page.locator('.space-card').evaluateAll(cards=>cards.map(card=>{
+      const bounds=card.getBoundingClientRect();
+      return ['.space-open','.space-art','.space-caption','.space-actions [data-page=pin]','.space-actions summary'].map(selector=>{
+        const node=card.querySelector(selector);
+        const rect=node.getBoundingClientRect();
+        return [Math.round(bounds.right-rect.right),Math.round(bounds.bottom-rect.bottom),
+          Math.round(rect.height),Math.round(rect.width)];
+      });
+    }));
+    assert.equal(metrics.length,3);
+    for(const item of metrics){
+      assert.deepEqual(item,metrics[0]);
+      assert.ok(item[3][0]>=item[4][0]+item[4][3]);
+      assert.ok(item[2][3]>=item[0][3]-1);
+    }
+  };
+  await checkCards();
   assert.equal(await page.locator('[data-library-action=projects],.desktop-panels').count(),0);
   assert.equal(await page.locator('#workspace-sidebar .agent-group:visible').count(),0);
   assert.ok(await page.locator('#sidebar-nav-conversation').isVisible());
   assert.equal(await links.count(),0);
-  await gallery.filter({hasText:'Synthetic walks'}).locator('[data-page=shortcut]').click();
+  const walks=gallery.filter({hasText:'Synthetic walks'});
+  const wordsCard=page.locator('.space-card:has(.words-cover)');
+  const before=await wordsCard.boundingBox();
+  await wordsCard.hover();
+  await expectActions(0);
+  assert.deepEqual(await wordsCard.boundingBox(),before);
+  await walks.hover();
+  await expectActions(await walks.evaluate(card=>Array.from(card.parentNode.children).indexOf(card)));
+  await walks.locator('[data-page=pin]').click();
   await links.waitFor();
   assert.equal(await gallery.count(),2);
   assert.match(await links.innerText(),/Synthetic walks/);
+  const firstCard=page.locator('.space-card').first();
+  await firstCard.locator('[data-page=pin]:not([data-id=words])[aria-pressed=true]').waitFor();
+  assert.match(await firstCard.innerText(),/Synthetic walks/);
+  const wordPin=page.locator('[data-page=pin][data-id=words]');
+  const wordLink=page.locator('[data-space-id=words]');
+  await page.mouse.move(1,1);
+  await expectActions();
+  await wordsCard.locator('.space-open').focus();
+  await page.keyboard.press('Tab');
+  await expectActions(1);
+  await wordPin.press('Enter');
+  await wordLink.waitFor();
+  assert.equal(await firstCard.locator('.words-cover').count(),1);
+  assert.equal(await page.locator('.words-cover').count(),1);
+  await wordLink.click();
+  await page.locator('.word-space [data-page=pin][data-id=words][aria-pressed=true]').waitFor();
+  assert.equal(await wordLink.getAttribute('aria-current'),'page');
+  await wordPin.click();
+  await wordLink.waitFor({state:'detached'});
+  await page.locator('[data-back]').click();
+  await firstCard.locator('[data-page=pin]:not([data-id=words])[aria-pressed=true]').waitFor();
+  assert.equal(await wordPin.getAttribute('aria-pressed'),'false');
   await page.emulateMedia({colorScheme:'dark'});
+  await page.setViewportSize({width:890,height:690});
+  await checkCards();
+  await page.setViewportSize({width:390,height:690});
+  await checkCards();
   await page.setViewportSize({width:890,height:690});
   assert.equal(await page.locator('#workspace-sidebar [aria-label="Create a space"]').count(),0);
   assert.ok(await page.locator('.spaces-heading [data-page=new]').isVisible());
@@ -69,7 +129,10 @@ test('Mac Library keeps spaces in the gallery and only pinned shortcuts below Mo
   assert.equal(await links.count(),0);
   application.store.createRecord(user.id,{text:'Synthetic garden garden.'},'words-a');
   application.store.createRecord(user.id,{text:'Synthetic garden.'},'words-b');
-  await page.locator('[data-page=words]').click();
+  const wordMenu=page.locator('.space-card:has(.words-cover) summary');
+  await wordMenu.press('Enter');
+  await page.locator('[data-page=word-sort][data-sort=frequent]').click();
+  await page.locator('.word-controls [data-sort=frequent][aria-pressed=true]').waitFor();
   await page.locator('[data-term]').filter({hasText:'garden'}).click();
   await page.getByText(/3 mentions in 2 notes/).waitFor();
   assert.equal(await page.locator('.word-note').count(),2);

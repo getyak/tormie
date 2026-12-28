@@ -1343,7 +1343,19 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       }
       const row = element('li'), name = element('span', item.filename, { className: 'capture-media-filename' }); row.append(name);
       if (type === 'image') row.append(element('img', '', { src: url, alt: item.filename }));
-      if (type === 'audio' || type === 'video') { const preview = element(type, '', { src: url, controls: true, preload: 'metadata' }); preview.setAttribute('aria-label', t(type === 'audio' ? 'capture.originalAudio' : 'capture.originalVideo', { name: item.filename })); row.append(preview); }
+      if (type === 'audio') {
+        if (!audioRows.has(item.id)) {
+          const player = createVoicePlayer({ localURL: url, compact: false, localPeaks: item.peaks,
+            durationHint: item.duration, waveformEnabled: false });
+          player.audio.setAttribute('aria-label', t('capture.originalAudio', { name: item.filename }));
+          audioRows.set(item.id, { player });
+        }
+        row.append(audioRows.get(item.id).player.element);
+      } else if (type === 'video') {
+        const preview = element(type, '', { src: url, controls: true, preload: 'metadata' });
+        preview.setAttribute('aria-label', t('capture.originalVideo', { name: item.filename }));
+        row.append(preview);
+      }
       row.append(downloadOriginal(item, url));
       if (!compact && (type === 'audio' || type === 'video')) {
         const transcribe = button(item.transcriptionRequested ? t('capture.transcribeAfterSaving') : item.transcript ? t('capture.transcribeAgain') : t('capture.createTranscript'), () => processOriginal(item.id, 'transcribe', { again: !!item.transcript }), jobs.has(item.id));

@@ -126,7 +126,7 @@ export class LibraryPages {
           JOIN library_page_versions first ON first.user_id=p.user_id AND first.id=p.id AND first.revision=1
           LEFT JOIN library_page_views seen ON seen.user_id=p.user_id AND seen.id=p.id
           WHERE p.user_id=? AND h.deleted=0 AND instr(lower(h.title),lower(?))>0
-          ORDER BY coalesce(seen.viewed_at,first.updated_at) DESC, seen.rowid DESC, first.rowid DESC
+          ORDER BY h.pinned DESC, coalesce(seen.viewed_at,first.updated_at) DESC, seen.rowid DESC, first.rowid DESC
           LIMIT ? OFFSET ?`).all(user,input.query??'',limit+1,offset);
         return paginate(rows,offset,limit);
       }

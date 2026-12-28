@@ -4,7 +4,7 @@ import {webkit} from 'playwright';
 import {fixture} from './helpers/mac-surface.mjs';
 
 test('Mac restores sidebar changes without the previous web origin or login generation',async t=>{
- const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,openCapture:false,initScript:()=>{
+ const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,openCapture:false,capabilities:{note_words:true},initScript:()=>{
   window.tormieSidebarPreferences=true;
   // Stand in for Mac preferences, independent of the helper's localStorage.
   const postMessage=({id,kind,workspaceKey,geometry,navigation})=>{
@@ -29,12 +29,20 @@ test('Mac restores sidebar changes without the previous web origin or login gene
  };
  const order=()=>page.locator('[data-sidebar-item]:not([hidden])').evaluateAll(nodes=>nodes.map(node=>node.dataset.sidebarItem));
  const before=await order();
+ await page.locator('#sidebar-nav-library').click();
+ await page.locator('.words-cover').hover();
+ await page.locator('[data-page=pin][data-id=words]').click();
+ const words=page.locator('[data-space-id=words]');
+ await words.waitFor();
+ await reload();
+ await words.waitFor();
  const fold=page.locator('.month-title [data-action-key="fold"]');
  await fold.click();
  await reload();
  assert.equal(await fold.getAttribute('aria-expanded'),'false');
  await page.locator('#sidebar-nav-conversation').press('Alt+ArrowUp');
  await page.locator('#sidebar-more-toggle').click();
+ await page.locator('[data-customize-sidebar]').click();
  await page.locator('[data-pin="calendar"]').click();
  await page.locator('[data-pin="trash"]').click();
  await page.keyboard.press('Escape');
@@ -54,6 +62,7 @@ test('Mac restores sidebar changes without the previous web origin or login gene
  state.account.userId='22222222-2222-4222-8222-222222222222';
  await reload();
  assert.deepEqual(await order(),before);
+ assert.equal(await words.count(),0);
  assert.equal(await fold.getAttribute('aria-expanded'),'true');
  assert.equal(await divider.getAttribute('aria-valuenow'),'360');
  // If the old origin is still readable, preserve its settings on first native load.
@@ -65,9 +74,11 @@ test('Mac restores sidebar changes without the previous web origin or login gene
  },state.account);
  await reload(true);
  await reload();
- assert.deepEqual(await order(),['trash','notes']);
+ // Legacy orders predate the separate Calendar route restored in #381.
+ assert.deepEqual(await order(),['trash','notes','calendar-page']);
  assert.equal(await divider.getAttribute('aria-valuenow'),'275');
  await page.locator('#sidebar-more-toggle').click();
+ await page.locator('[data-customize-sidebar]').click();
  await page.locator('[data-reset-sidebar]').click();
  await reload();
  assert.deepEqual(await order(),before);

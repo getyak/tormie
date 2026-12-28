@@ -16,7 +16,9 @@ A standalone document, checklist, chart or HTML page created in Chat is already 
 
 A completed assistant message can carry several cards. The server attaches the last saved revision of each Space written during the turn. Chat previews that revision with scripts disabled. Opening the card goes to the latest version. **Reply** selects one Space even if the message contains two pages with similar titles. The next turn can read the latest version before editing it. Pinning is independent of saving and scheduling.
 
-The desktop gallery sorts saved Spaces by the last owner open, falling back to creation for an unopened Space. Words keeps its built-in position. Preview loads, Agent reads, background refresh, edits and pin changes never move an existing Space up the list. The sidebar still lists all pinned Spaces.
+The desktop gallery shows each Space once. Pinned Spaces come first, before pagination. Within each group, sort by the last owner open, falling back to creation for an unopened Space. Preview loads, Agent reads, background refresh, edits and pin changes leave the view timestamp alone. Unpinning returns the Space to its place in the recent list. The sidebar still lists all pinned Spaces.
+
+Words leads the first screen unless saved Spaces are pinned ahead of it. Pin Words from the card or Words toolbar to keep it first and add a sidebar shortcut. The shortcut uses the current account’s navigation preferences on this device. It never writes a page or stores vocabulary. Every active Space uses the same [card, pin and menu](../apps/web/desktop-space-view.mjs). At rest, only the preview and title appear, even on pinned cards. Hover the title for details. Hover the card or tab into it to reveal the pin and menu. An open menu stays visible until dismissed. Touch users can open the Space to reach the same actions. Words opens directly in Recurring, Frequent or Rising order. Saved Spaces offer editing, version history and moving to Trash from the card and the reader. Both entry points ask for confirmation before moving a Space to Trash. Escape closes the menu and returns focus to its trigger.
 
 For monthly updates, the Agent can propose a paused task using the Chat-only tool `tormie_page_monthly`. **Review monthly updates** opens Tasks. Check the target, prompt, local clock and time zone before enabling. The task shares the current Space and eligible new Web and Mac text notes with the AI provider. Imports, attachments and historical backfills are excluded. No eligible captures means no model call. A quiet result leaves the Space unchanged. A sourced update and its Chat receipt commit together. A changed revision blocks replacement. Moving the Space to Trash or revoking edit access pauses its tasks. The existing Proactive Mode and missed schedule policies apply.
 
@@ -30,7 +32,7 @@ Check the service origin and authenticated user, then check the `library_pages` 
 
 | Action | JSON fields | Result |
 | --- | --- | --- |
-| list | Optional query, trash, offset, limit | Owner gallery by recent view, with created_at and viewed_at. Sidebar with ?pins=1 and external tools keep pin-first order. Follow next_offset |
+| list | Optional query, trash, offset, limit | Owner gallery by pin then recent view, with created_at and viewed_at. Sidebar with ?pins=1 and external tools keep pin-first order. Follow next_offset |
 | read | id, optional revision, offset, length | Unicode content chunk and next_offset. Current reads include state_json and state_revision |
 | history | id, optional offset and limit | Newest revisions first, with actor metadata |
 | create | title, format, content | New private page at revision 1 |

@@ -85,6 +85,7 @@
   "desktop-sidebar.css",
   "desktop-sidebar.mjs",
   "desktop-surface.css",
+  "desktop-space-view.mjs",
   "desktop-spaces.mjs",
   "desktop-tags.css",
   "desktop-tags.mjs",

@@ -72,7 +72,7 @@ test('Library ignores legacy boards and opens the gallery for old spaces links',
   await spaces.press('Escape');
   await page.locator('.words-cover').waitFor();
   assert.equal(await spaces.isVisible(), false);
-  await page.locator('.space-menu summary').click();
+  await page.locator('.library-tools .space-menu summary').click();
   await page.locator('[data-page=access]').waitFor();
   assert.ok(await page.locator('[data-page=trash]').isVisible());
   assert.equal(await page.locator('[data-library-action=projects], .desktop-panels').count(), 0);

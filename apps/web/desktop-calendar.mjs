@@ -1,3 +1,4 @@
+import {createVoicePlayer,voiceDuration,reconcileVoiceDOM} from './voice-player.mjs';
 import {icon} from './desktop-icons.mjs';
 import {translator} from './interface-language.mjs';
 import {imagePreviewURL,supportsImagePreview} from './api.mjs';
@@ -12,13 +13,32 @@ const midnight=date=>start(date,0,date.getDate());
 const length=date=>start(date,1,0).getDate();
 const leading=date=>(start(date).getDay()+6)%7;
 const level=n=>n>=6?4:n>=3?3:n>=2?2:n?1:0;
+// Fixed bands keep the same shade comparable between years, even while counts stream in.
+const heatLevel=n=>n>=24?5:n>=12?4:n>=6?3:n>=3?2:n?1:0;
 const parse=key=>new Date(key+'T12:00:00');
 const dayRange=date=>({from:midnight(date).toISOString(),before:start(date,0,date.getDate()+1).toISOString()});
 
 export function createDesktopCalendar({root,host,data,current,signal,sidebar,onOriginal,onAsk,dismiss}){
  let t,locale,view='month',date=midnight(new Date()),sideDate=start(date),returnTo='month';
  let active=false,controller,counts,records=[],cursor,busy=false,position=0,restoreCount=0;
- const drafts=new Map();
+ const drafts=new Map(),players=new Map();
+ function disposePlayers(){
+  for(const player of players.values())player.dispose();
+  players.clear();
+ }
+ function syncPlayers(content){
+  const keep=new Set();
+  for(const slot of content.querySelectorAll('[data-cal-audio]')){
+   const key=slot.dataset.voiceSlot,note=records[slot.dataset.calAudio],asset=note.assets[slot.dataset.index];
+   keep.add(key);
+   if(players.has(key))continue;
+   const player=createVoicePlayer({asset,durationHint:voiceDuration(note,asset),
+    waveformEnabled:host.capabilities?.()?.voice_waveforms===true,request:host.request,
+    isCurrent:()=>active&&current()&&!signal.aborted,loadAudio:()=>host.assetURL(asset,note)});
+   players.set(key,player);slot.append(player.element);
+  }
+  for(const [key,player] of players)if(!keep.has(key)){player.dispose();players.delete(key);}
+ }
  let monthPreviews=new Map(),yearCounts=[],monthConfirmed=false;
  const language=()=>{locale=root.closest('[lang]')?.lang||'en';t=translator(locale);root.ariaLabel=t('nav.calendar');};
  const format=(value,options)=>value.toLocaleDateString(locale,options);
@@ -54,24 +74,18 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
    const label=fmt.format(local)+(n==null?'':' · '+amount(n));
    const attr=kind==='side'?'data-action-key="'+key+'" aria-pressed="'+(key===calendarKey(date))+'"':'data-day="'+key+'"';
    const mark=kind==='month'&&n?'<span class="cal-count">'+n+'<i></i></span>':'';
-   return '<button type="button" '+attr+' data-level="'+level(n)+'" aria-label="'+html(label)+'" title="'+html(label)+'" '+
-    (key===today?'aria-current="date"':'')+(n===0||key>today&&!n?' disabled':'')+'><span>'+(i+1)+'</span>'+mark+'</button>';
+   return '<button type="button" '+attr+' data-level="'+(kind==='heat'?heatLevel(n):level(n))+'" aria-label="'+html(label)+'" title="'+html(label)+'" '+
+    (key===today?'aria-current="date"':'')+(n===0||key>today&&!n?' disabled':'')+(kind==='heat'&&values&&n==null?' data-unknown':'')+'><span>'+(i+1)+'</span>'+mark+'</button>';
   }).join('');
   return '<div class="'+(kind==='side'?'month-grid':'cal-grid cal-'+kind)+'" style="--weeks:'+Math.ceil((offset+days)/7)+'">'+weekdays(kind!=='month')+'<i></i>'.repeat(offset)+cells+
    (kind==='month'?'<i></i>'.repeat((7-(days+offset)%7)%7):'')+'</div>';
  }
 
- // In the page, the sidebar navigates dates independently of the Notes filter.
+ // Only the day reader needs a separate date navigator. Month and Year own their grids.
  function sideMarkup(fold){
-  const daily=view==='day',title=daily?monthLabel(sideDate):yearLabel(sideDate);
   const step=forward=>'<button type="button" data-action-key="'+(forward?'next':'previous')+'" aria-label="'+
-   t('calendar.'+(daily?(forward?'next':'previous'):(forward?'nextYear':'prevYear')))+'">'+icon(forward?'right':'left',14)+'</button>';
-  const top='<div class="month-title">'+fold+'<button type="button" data-action-key="browse"><strong>'+title+'</strong></button>'+step(false)+step(true)+'</div>';
-  if(daily)return top+grid(sideDate,counts,'side');
-  return top+'<div class="cal-picker">'+range(12).map(i=>{
-   const value=new Date(sideDate.getFullYear(),i,1);
-   return '<button type="button" data-action-key="m'+i+'" aria-pressed="'+(view==='month'&&+start(date)===+value)+'">'+format(value,{month:'short'})+'</button>';
-  }).join('')+'</div>';
+   t(forward?'calendar.next':'calendar.previous')+'">'+icon(forward?'right':'left',14)+'</button>';
+  return '<div class="month-title">'+fold+'<button type="button" data-action-key="browse"><strong>'+monthLabel(sideDate)+'</strong></button>'+step(false)+step(true)+'</div>'+grid(sideDate,counts,'side');
  }
  async function loadSideCounts(token){
   const target=sideDate;
@@ -84,16 +98,16 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
  }
  function sideSelect(action){
   if(action==='previous'||action==='next'){
-   sideDate=start(sideDate,(action==='next'?1:-1)*(view==='day'?1:12));
-   if(view==='day')void loadSideCounts(controller.signal);
+   sideDate=start(sideDate,action==='next'?1:-1);
+   void loadSideCounts(controller.signal);
    sidebar.paint();return;
   }
-  if(action==='browse')show(view==='day'?'month':'year',sideDate);
-  else if(action.startsWith('m'))show('month',new Date(sideDate.getFullYear(),Number(action.slice(1)),1));
+  if(action==='browse')show('month',sideDate);
   else show('day',parse(action));
   dismiss();
  }
  function frame(){
+  disposePlayers();
   const day=view==='day';
   const back=day?'<div class="cal-crumb">'+(returnTo==='year'?button('back',icon('left',15)+yearLabel(date)):'')+
    button('month',icon('left',15)+monthLabel(date))+(canAsk()?button('ask',icon('conversation',16)+t('notes.ask'),'','hidden'):'')+'</div>':'';
@@ -103,7 +117,7 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
     '<div class="cal-tools">'+button('prev',icon('left',16),stepLabel(false),day?'disabled':'')+
     (day?'':button('today',t('calendar.today')))+button('next',icon('right',16),stepLabel(true),day?'disabled':'')+tabs+
     '</div></header><div class="cal-question"></div><div class="cal-content"></div><div class="cal-status" role="status"></div></div>';
-  sidebar.setBrowser({sidebar:sideMarkup,select:sideSelect});
+  sidebar.setBrowser({sidebar:day?sideMarkup:null,select:sideSelect});
  }
  const status=message=>{root.querySelector('.cal-status').innerHTML=message?html(message)+' '+button('retry',t('windows.retry')):'';};
  const caption=value=>{root.querySelector('.cal-summary').textContent=value;};
@@ -202,9 +216,9 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
  }
  function entry(note,index){
   const time=captured(note).toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-  const media=(note.assets||[]).map(asset=>{
+  const media=(note.assets||[]).map((asset,i)=>{
    if(asset.mime_type?.startsWith('image/'))return picture(note,asset,960);
-   if(asset.mime_type?.startsWith('audio/'))return voice(note,asset)+'<audio controls preload="none" src="'+html(host.assetURL(asset,note))+'"></audio>';
+   if(asset.mime_type?.startsWith('audio/'))return '<div data-cal-audio="'+index+'" data-index="'+i+'" data-voice-slot="'+html([note.id,note.version,asset.id].join('/'))+'"></div>';
    return button('original-'+index,icon('paperclip',15)+html(asset.filename||t('calendar.attachment')));
   }).join('');
   const text=note.text?'<div class="cal-text">'+(derivedRecordBody(note)?'<small>'+t('view.transcript')+'</small>':'')+html(note.text)+'</div>':'';
@@ -235,7 +249,6 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
   }
   const top=root.scrollTop;
   records=[];
-  content.replaceChildren();
   append(content,{...first,records:next,next_cursor:after},local);
   root.scrollTop=top;
  }
@@ -245,7 +258,10 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
   records.push(...page.records);
   cursor=page.next_cursor;
   caption(page.partial&&!records.length?t('calendar.local'):localLabel(amount(page.total??records.length),local||page.partial));
-  content.insertAdjacentHTML('beforeend',page.records.map((r,i)=>entry(r,offset+i)).join(''));
+  const markup=page.records.map((r,i)=>entry(r,offset+i)).join('');
+  if(offset)content.insertAdjacentHTML('beforeend',markup);
+  else reconcileVoiceDOM(content,markup);
+  syncPlayers(content);
   if(!records.length)content.textContent=page.partial?t('calendar.unavailable'):t('calendar.empty');
   if(cursor)content.insertAdjacentHTML('beforeend',button('more',t('notes.loadNext')));
   if(selector('ask'))selector('ask').hidden=!records.length;
@@ -348,7 +364,7 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
   }else if(action==='retry')refresh();
  };
  root.onkeydown=event=>{
-  if(event.altKey||event.ctrlKey||event.metaKey||event.target.closest('input,audio'))return;
+  if(event.altKey||event.ctrlKey||event.metaKey||event.target.closest('input,.voice-player'))return;
   const key=event.key;
   if(key==='Escape'&&view!=='month')show(view==='day'?returnTo:'month',date);
   else if(key==='ArrowLeft'||key==='ArrowRight')shift(key==='ArrowLeft'?-1:1);
@@ -363,11 +379,11 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
   active=value;
   if(active){root.hidden=false;language();void load(position);}
   else{
-   position=root.scrollTop;restoreCount=records.length;controller?.abort();root.hidden=true;
+   disposePlayers();position=root.scrollTop;restoreCount=records.length;controller?.abort();root.hidden=true;
    root.replaceChildren();records=[];monthPreviews.clear();sidebar.setBrowser(null);
   }
  }
- signal.addEventListener('abort',()=>{controller?.abort();drafts.clear();root.replaceChildren();},{once:true});
+ signal.addEventListener('abort',()=>{controller?.abort();disposePlayers();drafts.clear();root.replaceChildren();},{once:true});
  return {visible,focus,refresh,reconnect(){if(!data.device)refresh();},selectMonth:value=>show('month',value),setLanguage(){
   if(active&&locale!==root.closest('[lang]')?.lang){language();void load(root.scrollTop);}
  }};

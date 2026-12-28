@@ -11,14 +11,14 @@ export const motif=({title,format})=>/散步|步行|徒步|walking|walks?\b|hike
 export const stamp=row=>`<i class="space-stamp" aria-hidden="true">${({cafe:'☕️',trail:'🥾',lists:'📋',journal:'📓'})[motif(row)]}</i>`;
 
 // A shortcut is a reference to a Library item. Only pins belong below the divider.
-export function spaceDirectory({nav,call,signal,current,visit,available,onSelection}){
+export function spaceDirectory({nav,call,signal,current,visit,available,wordPin,onSelection}){
   const t=(key,args)=>activeTranslator()(key,args);
   const group=document.createElement('section');
   group.className='space-directory';
   group.setAttribute('aria-label',t('library.pinnedSpaces'));
   group.hidden=true;
-  let active=false,selected='',serial=0,loading=false,rows=[],last='',moving=false;
-  const isSelected=()=>active&&rows.some(row=>row.id===selected);
+  let active=false,selected='',serial=0,loading=false,rows=[],last='',moving=false,wordsPinned=false;
+  const isSelected=()=>active&&(selected==='words'?wordsPinned:rows.some(row=>row.id===selected));
   function highlight(){
     for(const b of group.querySelectorAll('[data-space-id]')){
       b.setAttribute('aria-current',active&&b.dataset.spaceId===selected?'page':'false');
@@ -44,12 +44,13 @@ export function spaceDirectory({nav,call,signal,current,visit,available,onSelect
   }
   function renderRows(){
     const unpinLabel=t('library.unpinSidebar');
-    group.innerHTML=rows.map(row=>`<div class="space-link">
-      <button type="button" data-space-id="${esc(row.id)}" title="${esc(row.title)}" aria-label="${esc(row.title)}">${stamp(row)}<span>${esc(row.title)}</span></button>
+    const shortcuts=wordsPinned?[{id:'words',title:t('library.words')},...rows]:rows;
+    group.innerHTML=shortcuts.map(row=>`<div class="space-link">
+      <button type="button" data-space-id="${esc(row.id)}" title="${esc(row.title)}" aria-label="${esc(row.title)}">${row.id==='words'?'<i class="space-stamp" aria-hidden="true">Aa</i>':stamp(row)}<span>${esc(row.title)}</span></button>
       <button type="button" data-space-pin="${esc(row.id)}" aria-label="${esc(t('library.unpinSpaceAria',{title:row.title}))}" title="${esc(unpinLabel)}">${icon('pin',15)}</button>
     </div>`).join('');
   }
-  window.addEventListener('tormie-interface-change',()=>{group.setAttribute('aria-label',t('library.pinnedSpaces'));if(rows.length)renderRows();},{signal});
+  window.addEventListener('tormie-interface-change',()=>{group.setAttribute('aria-label',t('library.pinnedSpaces'));renderRows();highlight();},{signal});
   async function refresh(force=false){
     if(!current()||!available()||signal.aborted||(!force&&(loading||document.hidden)))return;
     const token=++serial;
@@ -81,11 +82,17 @@ export function spaceDirectory({nav,call,signal,current,visit,available,onSelect
   function sync(isActive,id){
     active=isActive;
     selected=id||'';
-    if(!available()&&!group.isConnected)return false;
+    const next=!!wordPin?.pinned;
+    if(next!==wordsPinned){
+      wordsPinned=next;
+      renderRows();
+    }
+    if(!available()&&!wordsPinned&&!group.isConnected)return false;
     const more=nav.querySelector('.desktop-more');
     if(group.previousElementSibling!==more)more.after(group);
     const wasHidden=group.hidden;
-    group.hidden=!available();
+    group.hidden=!available()&&!wordsPinned;
+    if(!available()&&rows.length)show([]);
     if(group.hidden){
       if(!wasHidden){++serial;loading=false;show([]);}
       return false;
@@ -96,8 +103,13 @@ export function spaceDirectory({nav,call,signal,current,visit,available,onSelect
   }
   group.addEventListener('click',e=>{
     const b=e.target.closest('button');
-    if(!b||!current()||!available())return;
+    if(!b||!current()||group.hidden)return;
     e.stopPropagation();
+    if(b.dataset.spacePin==='words'){
+      wordPin.set(false);
+      (group.querySelector('[data-space-id]')||nav.querySelector('#sidebar-nav-library:not([hidden])')||nav.querySelector('.desktop-more summary'))?.focus({preventScroll:true});
+      return;
+    }
     if(b.dataset.spacePin)return void unpin(b.dataset.spacePin);
     if(b.dataset.spaceId)visit({showPages:true,pageID:b.dataset.spaceId});
   },{signal});

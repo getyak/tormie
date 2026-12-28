@@ -174,6 +174,9 @@ enum InterfaceMessage: CaseIterable {
   case navLibrary
   case navTags
   case navPlugins
+  case navCustomize
+  case navDatePickerScope
+  case navDatePicker
   case navVisibility
   case navReset
   case navCalendar
@@ -6036,6 +6039,9 @@ enum InterfaceMessage: CaseIterable {
     case .navLibrary: return ["Library","资料库","資料庫","ライブラリ"]
     case .navTags: return ["Tags","标签","標籤","タグ"]
     case .navPlugins: return ["Plugins","插件","外掛程式","プラグイン"]
+    case .navCustomize: return ["Customize sidebar","自定义侧边栏","自訂側邊欄","サイドバーをカスタマイズ"]
+    case .navDatePickerScope: return ["Notes and day view","笔记和单日视图","筆記和單日檢視","ノートと日表示"]
+    case .navDatePicker: return ["Date picker","日期选择器","日期選擇器","日付ピッカー"]
     case .navVisibility: return ["Show in sidebar","在侧边栏显示","在側邊欄顯示","サイドバーに表示"]
     case .navReset: return ["Reset","恢复默认","恢復預設","初期設定に戻す"]
     case .navCalendar: return ["Calendar","日历","日曆","カレンダー"]
@@ -7390,9 +7396,9 @@ enum InterfaceMessage: CaseIterable {
     case .libraryPrevious: return ["Previous","上一页","上一頁","前へ"]
     case .libraryNext: return ["Next","下一页","下一頁","次へ"]
     case .libraryMoreOptions: return ["More options","更多选项","更多選項","その他のオプション"]
-    case .libraryPinSidebar: return ["Pin to sidebar","固定到侧栏","固定到側欄","サイドバーに固定"]
-    case .libraryUnpinSidebar: return ["Unpin from sidebar","从侧栏取消固定","從側欄取消固定","サイドバーから固定解除"]
-    case .libraryUnpinSpaceAria: return ["Unpin {title} from sidebar","将 {title} 从侧栏取消固定","將 {title} 從側欄取消固定","{title} をサイドバーから固定解除"]
+    case .libraryPinSidebar: return ["Pin to top and sidebar","置顶并固定到侧栏","置頂並固定到側欄","先頭とサイドバーに固定"]
+    case .libraryUnpinSidebar: return ["Unpin","取消固定","取消固定","固定を解除"]
+    case .libraryUnpinSpaceAria: return ["Unpin {title}","取消固定「{title}」","取消固定「{title}」","{title} の固定を解除"]
     case .libraryPinnedSpaces: return ["Pinned spaces","已固定的空间","已固定的空間","固定済みのスペース"]
     case .libraryFormatBlocks: return ["Blocks","块","區塊","ブロック"]
     case .libraryFormatReviewed: return ["Reviewed interactive HTML","已审核的交互式 HTML","已審核的互動式 HTML","確認済みのインタラクティブ HTML"]
@@ -7409,7 +7415,7 @@ enum InterfaceMessage: CaseIterable {
     case .libraryViewed: return ["Viewed","最近查看","最近檢視","閲覧日時"]
     case .libraryCreated: return ["Created","创建于","建立於","作成日時"]
     case .librarySpace: return ["Space","空间","空間","スペース"]
-    case .librarySpacesByRecent: return ["Spaces by recent views","按最近查看排序的空间","依最近檢視排序的空間","最近閲覧した順のスペース"]
+    case .librarySpacesByRecent: return ["Spaces, pinned first","空间，已固定的排在前面","空間，已固定的排在前面","固定したスペースを先頭に表示"]
     case .libraryNoMatchingSpaces: return ["No matching spaces","没有匹配的空间","沒有符合的空間","一致するスペースはありません"]
     case .libraryTrashEmpty: return ["Trash is empty","回收站是空的","垃圾桶是空的","ゴミ箱は空です"]
     case .libraryCreateFirstSpace: return ["Create your first space","创建你的第一个空间","建立你的第一個空間","最初のスペースを作成"]

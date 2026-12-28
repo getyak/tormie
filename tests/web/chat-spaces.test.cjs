@@ -108,11 +108,12 @@ test('Chat delivers two Spaces, replies to one, and opens its latest revision in
     await page.locator('.pg article').getByText('Bring two questions').waitFor();
     await page.locator('[data-page=list]').click();
     await rows.nth(1).waitFor();
-    assert.match(await rows.first().innerText(),/Book club plan/);
-    await rows.first().frameLocator('iframe').getByText('Choose a passage').waitFor();
-    await rows.nth(1).frameLocator('iframe').getByText('Mar · 6').waitFor();
+    // Opening an unpinned book club cannot displace the pinned chart.
+    assert.match(await rows.first().innerText(),/Reading by month/);
+    await rows.nth(1).frameLocator('iframe').getByText('Choose a passage').waitFor();
+    await rows.first().frameLocator('iframe').getByText('Mar · 6').waitFor();
     await shot('gallery');
-    await page.locator('.space-menu summary').click();
+    await page.locator('.library-tools .space-menu summary').click();
     await page.locator('[data-page=access]').click();
     const access=page.getByLabel('Synthetic writer access',{exact:true});
     assert.equal(await access.inputValue(),'off');

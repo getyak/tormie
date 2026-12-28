@@ -92,7 +92,9 @@ test('one waveform maps clicks and drags to the full duration at the same width'
    const box=await slider.boundingBox();
    timelineWidth??=box.width;
    assert.equal(box.width,timelineWidth);
-   const x=fraction=>box.x+box.width*fraction;
+   // WebKit emits integer pointer coordinates. At ten minutes one pixel can span two seconds.
+   const x=fraction=>Math.round(box.x+box.width*fraction);
+   const expected=fraction=>(x(fraction)-box.x)/box.width*duration;
    const y=box.y+box.height/2;
 
    await page.mouse.move(x(.1),y);
@@ -101,7 +103,7 @@ test('one waveform maps clicks and drags to the full duration at the same width'
    assert.equal(await page.evaluate(()=>mediaLoads),0);
    await page.mouse.click(x(.1),y);
    await page.waitForFunction(()=>mediaPlays===1);
-   assert.ok(Math.abs(await page.evaluate(()=>voiceAudio.currentTime)-duration*.1)<.5);
+   assert.ok(Math.abs(await page.evaluate(()=>voiceAudio.currentTime)-expected(.1))<.05);
    assert.equal((await slider.boundingBox()).width,timelineWidth);
 
    await page.mouse.move(x(.2),y);
@@ -111,7 +113,7 @@ test('one waveform maps clicks and drags to the full duration at the same width'
    assert.equal(await slider.locator('output').isVisible(),true);
    await page.mouse.up();
    await page.waitForFunction(()=>mediaPlays===2);
-   assert.ok(Math.abs(await page.evaluate(()=>voiceAudio.currentTime)-duration*.5)<.5);
+   assert.ok(Math.abs(await page.evaluate(()=>voiceAudio.currentTime)-expected(.5))<.05);
    assert.equal((await slider.boundingBox()).width,timelineWidth);
   });
  }
@@ -160,4 +162,40 @@ test('an existing record duration hint enables position without original loading
  const {page}=await workspace(t,{count:0});const result=await page.evaluate(async()=>{
   const {createVoiceRecords,voiceRecordMarkup}=await import('/voice-player.mjs');const record={id:crypto.randomUUID(),version:1,text:'Synthetic recording',meta:{audio_duration_seconds:91},assets:[{id:crypto.randomUUID(),mime_type:'audio/wav'}]},host=document.createElement('section');host.style='position:fixed;bottom:20px;left:260px;width:480px';document.body.append(host);host.innerHTML=voiceRecordMarkup(record);let loads=0;const view=createVoiceRecords({getIdentity:()=>({id:'synthetic'}),capabilities:{voice_waveforms:true},request:async()=>({waveform:{status:'processing'}}),loadAudio:async()=>{loads++;},});view.sync(host,[record]);const result={time:host.querySelector('.voice-time').textContent,max:host.querySelector('[role=slider]').getAttribute('aria-valuemax'),loads};view.dispose();return result;
  });assert.deepEqual(result,{time:'0:00 / 1:31',max:'91',loads:0});
+});
+
+test('a saved note keeps one custom transport through missing, failed and recovered waveforms',async t=>{
+ const {page}=await workspace(t,{count:0});
+ await page.evaluate(async()=>{
+  const {createVoiceRecords,voiceRecordMarkup}=await import('/voice-player.mjs');
+  const note={id:'note',version:1,meta:{audio_duration_seconds:43,text_layer:'derived_transcript'},text:'Synthetic words.',
+   assets:[{id:'clip',mime_type:'audio/wav'}]};
+  const root=document.createElement('div');
+  root.id='voice-check';root.style='position:fixed;inset:10px auto auto 10px;width:330px;z-index:10000;background:white';
+  document.body.append(root);root.innerHTML=voiceRecordMarkup(note);
+  const capabilities={};
+  window.attempts=window.loads=window.plays=0;
+  const voices=createVoiceRecords({getIdentity:()=>1,capabilities:()=>capabilities,
+   request:async()=>{if(++attempts===1)throw new Error('Unavailable');return {waveform:{status:'complete',duration_seconds:43,peaks:[0,.25,.5,1]}};},
+   loadAudio:async()=>{loads++;return null;}});
+  voices.sync(root,[note]);
+  window.original=root.querySelector('audio');original.load=()=>{};original.play=async()=>{plays++;};
+  window.enable=()=>{capabilities.voice_waveforms=true;voices.sync(root,[note]);};
+ });
+ const card=page.locator('#voice-check'),slider=card.getByRole('slider');
+ const check=async()=>{
+  assert.equal(await card.locator('audio[controls],audio:visible,.voice-options:visible').count(),0);
+  assert.equal(await card.locator('.voice-play:visible').count(),1);
+  assert.equal(await slider.isVisible(),true);
+  assert.equal(await card.evaluate(node=>node.scrollWidth<=node.clientWidth&&node.querySelector('audio')===original),true);
+ };
+ await check();
+ await slider.hover();await card.locator('.voice-speed').click();
+ assert.deepEqual(await page.evaluate(()=>[original.playbackRate,original.defaultPlaybackRate,loads,attempts]),[1.25,1.25,0,0]);
+ await page.evaluate(()=>enable());await card.locator('.voice-wave-retry').waitFor();await check();
+ await slider.press('ArrowRight');
+ assert.deepEqual(await page.evaluate(()=>[original.currentTime,loads,plays]),[5,1,1]);
+ await card.locator('.voice-wave-retry').click();
+ await card.locator('[data-waveform=complete]').waitFor();await check();
+ assert.deepEqual(await page.evaluate(()=>[original.currentTime,original.playbackRate,loads,plays,attempts]),[5,1.25,1,1,2]);
 });

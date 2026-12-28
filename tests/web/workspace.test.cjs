@@ -212,7 +212,8 @@ test('synthetic microphone retains original audio and a distinct derived transcr
   await page.getByRole('button', { name: 'Stop recording', exact: true }).waitFor();
   await page.waitForTimeout(150); // Allow the synthetic microphone to produce one media packet.
   await page.getByRole('button', { name: 'Stop recording', exact: true }).click();
-  await page.locator('#voicePreview audio').waitFor();
+  await page.locator('#voicePreview .voice-play').waitFor();
+  assert.equal(await page.locator('#voicePreview audio[controls]').count(),0);
   await page.getByRole('button', { name: 'Create transcript', exact: true }).click();
   await page.getByText(/Derived transcript · original audio retained/).waitFor();
   assert.ok(calls.find(call => call.endpoint === '/voice/transcribe'));

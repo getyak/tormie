@@ -426,7 +426,11 @@ test('offline voice edits survive reload and synchronize once without duplicate 
   await page.reload();
   await pending.filter({hasText:first}).waitFor();
   await pending.locator('[data-edit-pending-voice]').click();
-  const editor=pending.locator('[data-inline-writing] [contenteditable=true]:visible,[data-inline-writing] textarea:not([readonly]):visible').first();
+  // The temporary Markdown textarea can disappear between reading and filling.
+  const editor=pending.getByRole('textbox',{name:'Edit note',exact:true});
+  await editor.waitFor();
+  assert.equal(await pending.locator('.voice-play:visible').count(),1);
+  assert.equal(await pending.locator('audio[controls],audio:visible').count(),0);
   assert.equal(await editor.evaluate(el=>el.value??el.innerText),first);
   const second='Another offline correction.';
   await editor.fill(second);

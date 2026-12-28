@@ -463,7 +463,16 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  const pagesAvailable=()=>host.capabilities?.()?.library_pages===true;
  const wordsAvailable=()=>host.capabilities?.()?.note_words===true;
  const libraryAvailable=()=>collectionsAvailable()||pagesAvailable()||wordsAvailable();
- let directory;
+ let directory,navigation;
+ const wordPin={
+  get pinned(){return wordsAvailable()&&!!navigation?.wordsPinned;},
+  set(value){
+   if(!current()||!wordsAvailable()||!navigation)return;
+   navigation.setWordsPinned(value);
+   renderNavigation();
+   library.syncWordPin();
+  }
+ };
  const spaceStatus={active:false,id:''};
  function updateSpaceStatus(active,id,items){
   spaceStatus.active=active;
@@ -482,7 +491,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   onSaved:showStatus,
   onNotes:()=>void navigate('notes').catch(report),
  });
- const library=createDesktopLibrary({root:libraryRoot,assetURL:host.assetURL,customCollections:()=>host.capabilities?.()?.library_collections===true,collectionsAvailable,pagesAvailable,wordsAvailable,onSpace:updateSpaceStatus,onSpaceChange:()=>directory?.refresh(true),request:host.request,readLocal:host.readLocalLibrary,getIdentity:host.getIdentity,share:host.shareNote,onOriginal:source=>void open('records',{source,highlightQuote:true}),onSettings:()=>void open('settings',{section:'library'}),onNotes:()=>void navigate('notes').catch(report),onChanged:()=>void notes.refresh()});
+ const library=createDesktopLibrary({root:libraryRoot,assetURL:host.assetURL,customCollections:()=>host.capabilities?.()?.library_collections===true,collectionsAvailable,pagesAvailable,wordsAvailable,wordPin,onSpace:updateSpaceStatus,onSpaceChange:()=>directory?.refresh(true),request:host.request,readLocal:host.readLocalLibrary,getIdentity:host.getIdentity,share:host.shareNote,onOriginal:source=>void open('records',{source,highlightQuote:true}),onSettings:()=>void open('settings',{section:'library'}),onNotes:()=>void navigate('notes').catch(report),onChanged:()=>void notes.refresh()});
  nav.addEventListener('space-moved',e=>library.moved(e.detail),{signal:events.signal});
  nav.addEventListener('space-error',e=>report(e.detail),{signal:events.signal});
  let restoreNotesPosition;
@@ -508,16 +517,17 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    if(!quickNote){refreshVisibleNotes();void notes.refreshWork({force:true});}
   }
  }
- let navigation,proactiveNotice,seenNotice;
+ let proactiveNotice,seenNotice;
  const noticeKey='tormie.proactive.seen.'+owner;
  try{seenNotice=localStorage.getItem(noticeKey);}catch{}
 
  function renderNavigation(){
   if(!current())return;
   navigation??=createNavigation({nav,host,mac,tags,identity:workspaceIdentity(host.getIdentity()),calendar:month,signal:events.signal,current,sidebarPreferences});
-  directory??=spaceDirectory({nav,call:(path,options)=>host.request(path,{...options,identity:workspaceIdentity(host.getIdentity())}),current,available:pagesAvailable,onSelection:renderNavigation,signal:events.signal,visit:detail=>void navigate('library',detail).catch(report)});
+  directory??=spaceDirectory({nav,call:(path,options)=>host.request(path,{...options,identity:workspaceIdentity(host.getIdentity())}),current,available:pagesAvailable,wordPin,onSelection:renderNavigation,signal:events.signal,visit:detail=>void navigate('library',detail).catch(report)});
   const unifiedChat=unifiedMacChat();
-  navigation.sync({plugins:!!host.localArchive||mac&&pluginsAvailable(),library:!!host.localArchive||libraryAvailable(),places:placesAvailable(),
+  navigation.sync({dates:!workspacePage&&(page==='notes'||page==='calendar-page'),
+   plugins:!!host.localArchive||mac&&pluginsAvailable(),library:!!host.localArchive||libraryAvailable(),places:placesAvailable(),
    'local-notes':!host.localArchive,
    references:!quickNote&&host.capabilities?.()?.writing_references===true,local:!unifiedChat&&!host.localArchive});
   const spacesActive=!workspacePage&&page==='library'&&spaceStatus.active;
@@ -643,11 +653,27 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   panel.style.top=top+'px';
   panel.style.transformOrigin=`left ${Math.max(0,Math.min(panel.offsetHeight,bounds.top+bounds.height/2-top))}px`;
  }
+ function menuItems(menu){
+  return [...menu.querySelectorAll('[role=menu] button')].filter(button=>!button.closest('[hidden]'));
+ }
+ function setMorePage(menu,editing){
+  menu.querySelector('[data-more-links]').hidden=editing;
+  menu.querySelector('[data-more-settings]').hidden=!editing;
+  const panel=menu.querySelector('[role=menu]');
+  panel.setAttribute('aria-label',say(editing?'nav.customize':'nav.more'));
+  panel.scrollTop=0;
+  positionMore(menu);
+ }
  function showMore(menu){
   if(shell.dataset.sidebarMode==='desktop')layout.dismiss();
   menu.open=true;
   menu.querySelector('summary').setAttribute('aria-expanded','true');
-  positionMore(menu);
+  setMorePage(menu,false);
+ }
+ function focusMorePage(menu,editing){
+  setMorePage(menu,editing);
+  const target=editing?menu.querySelector('[data-pin]:not([hidden])'):menu.querySelector('[data-customize-sidebar]');
+  target.focus();
  }
  window.addEventListener('resize',()=>closeMore(true),eventOptions);
  window.addEventListener('blur',()=>closeMore(),eventOptions);
@@ -663,28 +689,32 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    return;
   }
   if(key==='Tab'&&menu.open){closeMore(true);return;}
-  if(menu.open&&['ArrowLeft','ArrowRight'].includes(key)){
-   const row=event.target.closest('[data-choice]');
-   if(row){event.preventDefault();event.stopPropagation();row.querySelector(key==='ArrowRight'?'[data-pin]':'[data-more-route]').focus();}
-   return;
+  if(menu.open&&((key==='ArrowRight'&&event.target.matches('[data-customize-sidebar]'))||
+   (key==='ArrowLeft'&&event.target.closest('[data-more-settings]')))){
+   event.preventDefault();event.stopPropagation();
+   focusMorePage(menu,key==='ArrowRight');return;
   }
   if(!['ArrowDown','ArrowUp','Home','End'].includes(key))return;
   event.preventDefault();event.stopPropagation();
   if(!menu.open)showMore(menu);
-  const column=event.target.matches('[data-choice] [data-pin]')?'[data-pin]':'[data-more-route]';
-  const items=[...menu.querySelectorAll('[data-choice]:not([hidden]) '+column+', [data-pin="calendar"]'),menu.querySelector('[data-reset-sidebar]')];
+  const items=menuItems(menu);
   const index=items.indexOf(document.activeElement);
   const next=key==='Home'?0:key==='End'||(key==='ArrowUp'&&index<=0)?items.length-1:(index+(key==='ArrowUp'?-1:1))%items.length;
   items[next]?.focus();
  },eventOptions);
  const click=event=>{
+  const settings=event.target.closest('[data-customize-sidebar],[data-sidebar-back]');
+  if(settings){
+   event.preventDefault();event.stopPropagation();
+   focusMorePage(more(),settings.hasAttribute('data-customize-sidebar'));return;
+  }
   if(event.target.closest('#sidebar-more-toggle')){
    event.preventDefault();event.stopPropagation();
    const menu=more();
    if(menu.open)closeMore(true);
    else{
     showMore(menu);
-    const target=event.detail===0?menu.querySelector('[data-choice]:not([hidden]) [data-more-route]'):menu.querySelector('summary');
+    const target=event.detail===0?menuItems(menu)[0]:menu.querySelector('summary');
     target.focus({preventScroll:true});
    }
    return;
