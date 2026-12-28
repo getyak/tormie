@@ -2695,6 +2695,17 @@ for(const entry of ['chat','directory'])test('Mac chat history shows separate up
   await row.locator('.conversation-message-menu summary').click();
   await row.getByRole('button',{name:'Copy',exact:true}).click();
   assert.equal(await page.evaluate(()=>copied),'Tormie:\n去了两处，西山公园和湖滨公园。');
+  await page.setViewportSize({width:375,height:740});
+  await row.locator('.conversation-message-menu summary').click();
+  await row.getByRole('button',{name:'Reply',exact:true}).click();
+  const quote=page.locator('.conversation-reply-context');
+  assert.equal(await quote.locator('blockquote').innerText(),'去了两处，西山公园和湖滨公园。');
+  const remove=quote.getByRole('button',{name:'Remove reply'});
+  const title=await quote.locator('strong').boundingBox(),action=await remove.boundingBox();
+  assert.ok(action.y<title.y+title.height && action.x>=title.x+title.width);
+  await remove.click();
+  assert.equal(await quote.count(),0);
+  assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);
 });
 
 test('chat file preview stays local, falls back for undecodable photos and closes with its account',async t=>{
