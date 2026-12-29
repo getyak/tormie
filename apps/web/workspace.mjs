@@ -180,7 +180,7 @@ function inlineEditor(){
 }
 function shareSavedNote(id,snapshot){
   const record=snapshot||state.records.find(item=>recordID(item)===id);
-  if(record)shareDocument(noteDocument(text(record),{captureContext:record.meta?.capture_context,assets:record.assets,tags:record.tags,derived:bodyIsDerivedTranscript(record),date:record.captured_at||record.capturedAt||record.created_at||record.createdAt}));
+  if(record)shareDocument(noteDocument(text(record),{record,nearby:()=>state.records,captureContext:record.meta?.capture_context,assets:record.assets,tags:record.tags,derived:bodyIsDerivedTranscript(record),date:record.captured_at||record.capturedAt||record.created_at||record.createdAt}));
 }
 function editCard(id,snapshot){const record=snapshot||state.records.find(value=>recordID(value)===id);if(record)return inlineEditor().start({...record,id:recordID(record),text:text(record),version:version(record)},document.querySelector('[data-record="'+CSS.escape(id)+'"] .record-body')?.getBoundingClientRect().height||0);}
 async function openCommonWorkspace(kind,detail={}) {try{const host=commonWorkspace();if(kind==='capture')fullCaptureLease=host.writingDraftLease($('#captureInput')?.value||'');return await host.open(kind,detail);}catch(error){notice(error.message);}}
@@ -1741,7 +1741,7 @@ function shareDocument(document) {
   shareStudio?.dispose();
   const owner = state.user?.id, epoch = state.epoch;
   if (!owner) return;
-  shareStudio = openShareStudio({ document, ownerID: owner, isCurrent: () => state.user?.id === owner && state.epoch === epoch });
+  shareStudio = openShareStudio({ document, linkRequest:state.config?.capabilities?.reading_links?(path,args)=>request(path,{...args,expectedUserID:owner}):null,ownerID: owner, isCurrent: () => state.user?.id === owner && state.epoch === epoch });
 }
 function selectSharingMessages(firstID) {
   const owner = state.user?.id, epoch = state.epoch;

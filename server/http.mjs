@@ -1,3 +1,4 @@
+import {readingLinks} from './reading-links.mjs';
 import {withHistoryReads} from './history-reads.mjs';
 import {visibleAnswerView} from './answer-view.mjs';
 import { createTranscriptReview } from './transcript-review.mjs';
@@ -129,6 +130,7 @@ function assembleApplication({
   const originalVerifier = createOriginalVerifier();
   const recordPlaces = new RecordPlaces(store, config.photon_url, fetchImpl);
   const privacy = new AccountPrivacy({store,config}); store.privacy=privacy;
+  const snapshots = readingLinks(store);
   const library = new Library(store, { privacy, organize: libraryOrganizer(config.ai, fetchImpl) });
   library.pages.scriptHashes = new Set(config.page_script_hashes || []);
   store.library = library;
@@ -419,7 +421,7 @@ function assembleApplication({
         answer_view_v1:true, chat_timeline:true, chat_run_events:true, card_reflection:true, proactive_mode:true, agenda:true, agent_task_triggers:true, note_words:true,
         note_voice_edits: true, transcript_review: true, transcript_chat: true, writing_companion:true, writing_sessions:true, note_import:true,
         connector_credentials_v1:true,
-        voice_caption_edits: true, record_layer_restoration: true, voice_attachment_transcripts: true,
+        voice_caption_edits: true, record_layer_restoration: true, voice_attachment_transcripts: true, reading_links:true,
       },
     };
   }
@@ -505,6 +507,8 @@ function assembleApplication({
       !(knowledgeCall || method === 'GET' && ['/auth/session', '/config'].includes(path)))) {
       fail(403, 'scope_denied', 'This token allows only note search and exact text reads.');
     }
+    const reading = /^\/reading\/([a-f0-9-]{36})$/.exec(path);
+    if (method==='GET' && reading) return snapshots.read(response,reading[1]);
     const noteActionPath = /^\/note-action-requests\/([0-9a-f-]{36})(?:\/(review|decision))?$/u.exec(path);
     if (method === 'GET' && noteActionPath?.[2] === 'review') return noteReviewPage(response);
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
@@ -972,6 +976,18 @@ function assembleApplication({
       const bounds = days.map(day => new Date(day*1000).toISOString());
       const count = store.db.prepare('SELECT count(*) AS n FROM records WHERE user_id=? AND deleted_at IS NULL AND captured_at>=? AND captured_at<?');
       return json(response, 200, {counts:bounds.slice(1).map((end,i)=>count.get(user,bounds[i],end).n)});
+    }
+    if (path==='/reading-links' || path==='/reading-links/revoke') {
+      sessionOnly(session);
+      if (method==='GET' && path==='/reading-links') return json(response,200,snapshots.list(user));
+      if (method!=='POST') fail(405,'method_not_allowed','Use POST.');
+      if (!request.headers.authorization?.startsWith('Bearer ') && request.headers.origin!==origin)
+        fail(403,'origin_denied','Manage links from your signed-in workspace.');
+      limitRate(request,'reading-links',60,user);
+      const input=await data(request,90000);
+      request.assertActive();
+      if (path.endsWith('/revoke')) return json(response,200,snapshots.remove(user,input.id));
+      return json(response,201,snapshots.create(user,input));
     }
     if (path === '/records/share-stats' && method === 'GET') {
       sessionOnly(session);

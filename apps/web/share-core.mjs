@@ -1,5 +1,6 @@
 import {translator} from './interface-language.mjs';
-import {noteCopyLength} from './record-text-layer.mjs';
+import {shareCandidates} from './share-editions.mjs';
+import {derivedRecordBody, noteCopyLength} from './record-text-layer.mjs';
 import {noteLocation} from './note-location.mjs';
 import { normalizeTag } from './record-tags.mjs';
 import { shareProjection, wrapShareRows } from './share-markdown.mjs';
@@ -33,12 +34,16 @@ export function shareImages(assets = []) {
 export function conversationDocument(messages, selected) {
   const chosen = messages.filter(message => selected.has(message.id) && ['user', 'assistant'].includes(message.role));
   return { kind: 'conversation', title: 'Conversation', date: chosen[0]?.created_at || chosen[0]?.createdAt,
-    blocks: chosen.map(message => ({ author: message.role === 'assistant' ? message.agent_name || (message.agent_id && message.agent_id !== 'tormie' ? 'Agent' : 'Tormie') : 'You', text: String(message.text ?? message.content ?? '') })) };
+    blocks: chosen.map(message => ({ ...(message.derived ? {derived:true} : {}), author: message.role === 'assistant' ? message.agent_name || (message.agent_id && message.agent_id !== 'tormie' ? 'Agent' : 'Tormie') : 'You', text: String(message.text ?? message.content ?? '') })) };
 }
-export function noteDocument(body, { derived = false, date, assets = [], tags = [], captureContext } = {}) {
+export function noteDocument(body, { derived = false, date, assets = [], tags = [], captureContext, record, nearby } = {}) {
   const noteTags = Array.isArray(tags) ? [...new Set(tags.map(normalizeTag).filter(Boolean))] : [];
   const location = noteLocation(captureContext)?.label;
-  return { kind: 'note', title: derived ? 'Derived transcript' : 'Note', derived, date, tags: noteTags, ...(location ? { location } : {}), blocks: [{ text: body, images: shareImages(assets) }] };
+  const audio = assets.filter(asset => /^[\w-]+$/.test(asset?.id || '') && /^audio\//i.test(asset.mime_type || asset.mimeType || ''))
+    .map(({id})=>({id}));
+  const transcript = !derived && record?.meta?.transcript?.text;
+  const candidates = record && typeof nearby === 'function' ? () => shareCandidates(nearby(), record).map(({text,date,record})=>({text,date,derived:derivedRecordBody(record)})) : null;
+  return { kind: 'note', ...(transcript ? {transcript} : {}), ...(audio.length ? {audio} : {}), ...(candidates ? {candidates} : {}), title: derived ? 'Derived transcript' : 'Note', derived, date, tags: noteTags, ...(location ? { location } : {}), blocks: [{ text: body, images: shareImages(assets) }] };
 }
 export function defaultShareStyle(document) {
   if (document.blocks.some(block => block.images?.length)) {
@@ -66,7 +71,7 @@ export function shareMetadata(document, options = {}) {
   }
   if (options.showsLocation && document.location) parts.push(document.location);
   if (options.showsCount) {
-    const count = document.kind === 'conversation' ? document.blocks.length : 1;
+    const count = document.kind === 'conversation' ? document.blocks.length : document.count || 1;
     const noun = document.kind === 'conversation' ? 'message' : 'record';
     parts.push(shareCount(noun,count,options.language));
   }
@@ -249,15 +254,36 @@ function sharePhotoRows(block, options, geometry) {
 }
 
 export function layoutCards(document, options = {}, measure, measureTag) {
+  const grouped = ['carousel','book','poster'].includes(options.edition);
+  if ((grouped || options.wave) && (!options.format || options.format === 'auto')) options = {...options,format:'portrait'};
   const geometry = cardSettings(options, document);
+  if (options.wave) geometry.top += 216;
+  if (document.span != null) geometry.top += 162;
+  const columns = document.arrangement === 'columns' && document.blocks.length === 2;
+  const columnWidth = Math.floor((geometry.contentWidth - 60)/2);
+  if (columns) geometry.contentWidth = columnWidth;
+  if (columns || grouped) geometry.fontSize = Math.min(geometry.fontSize,columns ? 44 : 56);
+  geometry.font = geometry.font.replace(/^\d+px/,geometry.fontSize+'px');
+  geometry.lineHeight = Math.ceil(geometry.fontSize * geometry.style.leading);
   const plainMeasure = value => measure(value, geometry.font);
   const measuredBlocks = document.blocks.map(block => {
     const isNote = document.kind === 'note';
+    if (block.emphasis) {
+      const size = block.emphasis === 'large' ? Math.min(86,geometry.fontSize*1.28) : geometry.fontSize;
+      const font = (block.emphasis === 'bold' ? 'bold ' : '') + geometry.font.replace(/^\d+px/, size+'px');
+      return wrapText(shareProjection(block,isNote).text,geometry.contentWidth,value=>measure(value,font),true)
+        .map(line=>({...line, emphasis:block.emphasis, font, height:Math.ceil(size*1.58)}));
+    }
     const { rows } = shareProjection(block, isNote);
     if (rows) return wrapShareRows(rows, geometry, measure, wrapText);
     const lines = isNote ? wrapCardText(block.text, geometry, plainMeasure) : wrapText(block.text, geometry.contentWidth, plainMeasure);
     return lines.map(line => ({ ...line, height: line.text ? geometry.lineHeight : Math.round(geometry.fontSize * .56) }));
   });
+  // A long comparison falls back to stacked reading instead of clipping either column.
+  if (columns && (document.blocks.some(b=>b.images?.length) || measuredBlocks.some(lines=>
+      lines.reduce((n,l)=>n+l.height+(l.gap||0),60) > geometry.bottom-geometry.top))) {
+    return layoutCards({...document,arrangement:'stacked'},options,measure,measureTag);
+  }
   const pages = [];
   let current, y;
   const fresh = () => { current = { lines: [], labels: [], images: [], tags: [], geometry }; y = geometry.top; };
@@ -265,7 +291,12 @@ export function layoutCards(document, options = {}, measure, measureTag) {
   const nextPage = () => { if (occupied()) pages.push(current); fresh(); };
   fresh();
   document.blocks.forEach((block, blockIndex) => {
+    if (columns) y = geometry.top;
+    else if (block.startPage) nextPage();
+    if(grouped && document.count>1 && block.author && !columns)nextPage();
+    const dx = columns ? blockIndex * (columnWidth+60) : 0;
     const rows = sharePhotoRows(block, options, geometry);
+    const figurePages = grouped && options.photoLayout==='auto' && rows.length>1 && block.text.length>200;
     const hasCaption = rows.length && document.kind === 'note' ? block.text.trim() : block.text;
     const lines = hasCaption || block.author ? measuredBlocks[blockIndex] : [];
     // Empty lines should never become a separate caption sheet. Attach the
@@ -305,17 +336,20 @@ export function layoutCards(document, options = {}, measure, measureTag) {
       return line.height + (line.heading && next ? (next.gap || 0) + next.height : 0);
     };
     if (lines.length && y + labelHeight + required(0) > geometry.bottom) nextPage();
-    if (labelHeight) { current.labels.push({ text: label, y }); y += labelHeight; }
+    if (labelHeight) { current.labels.push({ text: label, y, dx }); y += labelHeight; }
     for (const [i, line] of lines.entries()) {
-      if (y + (line.gap || 0) + required(i) > geometry.bottom) {
+      const newSection = grouped && line.heading && y > geometry.top + (geometry.bottom-geometry.top)*.56;
+      const avoidOrphan = grouped && lines.length > 2 && i === lines.length-2 &&
+        y+line.height+lines[i+1].height+(lines[i+1].gap||0)>geometry.bottom;
+      if (newSection || avoidOrphan || y + (line.gap || 0) + required(i) > geometry.bottom) {
         nextPage();
         if (block.author) { current.labels.push({ text: block.author + ', continued', y }); y += 52; }
       } else y += line.gap || 0;
-      current.lines.push({ ...line, block: blockIndex, y }); y += line.height;
+      current.lines.push({ ...line, block: blockIndex, y, dx }); y += line.height;
     }
     if (rows.length && lines.length) y += photoGap;
     for (const row of rows) {
-      if (options.photoLayout === 'pages') nextPage();
+      if (options.photoLayout === 'pages'||figurePages) nextPage();
       placeRow(row);
     }
     if (lines.length) y += geometry.lineHeight * 0.55;
@@ -354,10 +388,10 @@ export function layoutCards(document, options = {}, measure, measureTag) {
     const bottom = Math.max(geometry.top, ...page.lines.map(l => l.y + l.height), ...page.images.map(i => i.y + i.height), ...page.tags.map(tag => tag.y + tag.height));
     const fittedHeight = Math.ceil((bottom + geometry.footerHeight) / 2) * 2;
     const height = geometry.format.id === 'auto'
-      ? Math.min(geometry.height, Math.max(page.images.length ? 0 : geometry.style.minimumHeight ?? 1080, fittedHeight))
+      ? Math.min(geometry.height, Math.max(page.images.length ? 720 : geometry.style.minimumHeight ?? 1080, fittedHeight))
       : geometry.height;
     page.geometry = { ...geometry, height, bottom: height - geometry.footerHeight };
-    if (page.images.length && !page.lines.length && !page.tags.length && geometry.format.id !== 'auto') {
+    if (page.images.length && !page.lines.length && !page.tags.length) {
       const offset = Math.max(0, (page.geometry.bottom - bottom) / 2);
       for (const image of page.images) image.y += offset;
     }
@@ -366,6 +400,29 @@ export function layoutCards(document, options = {}, measure, measureTag) {
       for (const line of page.lines) line.y += offset;
       for (const tag of page.tags) tag.y += offset;
     }
+  }
+  if (columns) for (const page of pages) {
+    page.columnWidth = columnWidth;
+    page.geometry.contentWidth = columnWidth*2+60;
+  }
+  if (options.wave && !pages.length) pages.push(current);
+  if (['book','poster'].includes(options.edition) && pages.length) {
+    const visible = document.blocks.flatMap(block=>shareProjection(block,document.kind==='note').text.split(/\r?\n/))
+      .map(s=>s.trim()).filter(Boolean);
+    function divider(title,kicker,cover) {
+      const size = cover && options.edition==='poster' ? 66 : 78, font = geometry.font.replace(/^\d+px/,size+'px');
+      const maxLines = Math.min(options.edition==='poster'?2:5,Math.floor((geometry.bottom-geometry.top-112)/110));
+      const wrapped = wrapText(title,geometry.contentWidth,v=>measure(v,font),true);
+      const lines = wrapped.slice(0,maxLines).map((line,i)=>({...line, font, height:110, y:geometry.top + 100+i*110}));
+      if (lines.length && lines.length < wrapped.length) {
+        const last=lines.at(-1);
+        last.text=Array.from(last.text).slice(0,-2).join('')+'…';
+      }
+      const figures = cover ? visible.filter(v=>/^[-•*· ]*\d/.test(v) && v.length<36 && v!==title).slice(0,3) : [];
+      return {geometry,lines,images:[],tags:[],labels:[],divider:{cover,kicker,figures}};
+    }
+    pages.unshift(divider(options.cover || visible[0] || document.title, options.bookTitle, true));
+    if (options.edition === 'book') pages.push(divider(visible.at(-1) || document.title, options.bookEnd, false));
   }
   return pages;
 }

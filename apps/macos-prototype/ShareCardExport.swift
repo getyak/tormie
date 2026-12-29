@@ -1,3 +1,4 @@
+import Vision
 import Cocoa
 import ImageIO
 
@@ -13,6 +14,23 @@ struct OriginalFilePayload {
               base64.utf8.count <= 44 * 1024 * 1024,
               let bytes=Data(base64Encoded:base64), !bytes.isEmpty, bytes.count <= 32 * 1024 * 1024 else { return nil }
         data=bytes;self.filename=filename
+    }
+}
+
+/// Local OCR of a bounded preview supplied by this workspace. No filenames or URLs.
+enum SharePhotoReview {
+    static func words(_ encoded: String) -> String? {
+        guard encoded.utf8.count <= 8 * 1024 * 1024,
+              let bytes = Data(base64Encoded: encoded), bytes.starts(with: [255, 216, 255]),
+              let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int,
+              (1...1800).contains(w), (1...1800).contains(h) else { return nil }
+        let request = VNRecognizeTextRequest()
+        request.automaticallyDetectsLanguage = true
+        do { try VNImageRequestHandler(data: bytes).perform([request]) } catch { return nil }
+        let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        return text.isEmpty ? nil : String(text.prefix(32000))
     }
 }
 

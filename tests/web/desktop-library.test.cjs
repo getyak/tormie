@@ -202,8 +202,11 @@ test('narrow Library browses collections, opens the cited revision and shares on
   await studio.waitFor();
   assert.equal(await studio.locator('.share-readable pre').textContent(), summary);
   assert.equal(await studio.locator('[data-images-label]').isVisible(), false);
-  assert.equal(await studio.getByRole('img', { name: 'Selected words as a share card' }).count(), 1);
-  await page.waitForFunction(() => document.querySelector('.share-studio button[data-share]:enabled'));
+  // The canvas is hidden until the current font and proof are ready.
+  await studio.locator('button[data-share]:enabled').waitFor();
+  const proof = studio.getByRole('img', { name: 'Selected words as a share card' });
+  assert.equal(await proof.count(), 1);
+  assert.ok(await proof.evaluate(canvas => canvas.width === 1080 && canvas.height > 1));
   await screenshot(page, 'library-share-narrow');
   await studio.getByRole('button', { name: 'Close sharing' }).click();
   await page.getByRole('button', { name: 'Back', exact: true }).click();

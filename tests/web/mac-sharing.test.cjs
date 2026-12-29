@@ -17,6 +17,30 @@ async function macSharing(t) {
   return fixture;
 }
 
+test('Mac checks the current account capability before offering reading links', async t => {
+  const { page } = await macSharing(t);
+  await page.evaluate(async () => {
+    const { createMacSharing } = await import('/sharing.mjs');
+    let available = false;
+    const sharing = createMacSharing({
+      getIdentity: () => ({ origin: 'https://synthetic.test', userId: 'synthetic-owner' }),
+      linksAvailable: () => available,
+      linkRequest: async () => ({ links: [] }),
+    });
+    window.showWithLinks = value => {
+      available = value;
+      sharing.shareNote({ text: 'Synthetic reading link capability.' });
+    };
+  });
+  for (const enabled of [false, true, false]) {
+    await page.evaluate(value => window.showWithLinks(value), enabled);
+    const menu = page.locator('.share-studio .share-export-options');
+    await menu.locator('summary').click();
+    await menu.getByText(enabled ? 'Reading links' : 'Public links unavailable', { exact: true }).waitFor();
+    assert.equal(await menu.getByRole('button', { name: 'Reading links' }).count(), Number(enabled));
+  }
+});
+
 test('Mac cursive image sharing retains the preview after cancellation and failed export', async t => {
   const { page } = await macSharing(t);
   await page.evaluate(async () => {
@@ -425,4 +449,42 @@ test('Mac Markdown sharing keeps the same pixels when fitting a long card and co
   await studio.locator('[data-edit-text]').click();
   assert.equal(await studio.locator('#shareCardText').inputValue(), source);
   assert.deepEqual(external, []);
+});
+
+test('Mac editions review only a local photo preview and export the visible booklet through Save',async t=>{
+  const {page}=await macSharing(t);
+  await page.evaluate(async()=>{
+    const {createMacSharing}=await import('/sharing.mjs');
+    const photo=document.createElement('canvas');
+    photo.width=1200;photo.height=160;photo.getContext('2d').fillRect(0,0,1200,160);
+    const image=await new Promise(resolve=>photo.toBlob(resolve));
+    const fetch=window.fetch;
+    window.fetch=(url,options)=>String(url).includes('/api/account/assets/synthetic-photo?')
+      ? Promise.resolve(new Response(image)) : fetch(url,options);
+    window.macProof=[];
+    window.macSharing=createMacSharing({
+      getIdentity:()=>({origin:'https://synthetic.test',userId:'synthetic',workspaceKey:'qa',generation:4}),
+      nativeRequest:async(kind,payload)=>{
+        window.macProof.push([kind,Object.keys(payload).sort(),payload.filename,
+          atob(payload.jpeg||payload.base64||payload.pngBase64).slice(0,5)]);
+        return {ok:true,text:'synthetic@example.test'};
+      },
+    });
+    window.macSharing.shareNote({text:'',assets:[{id:'synthetic-photo',mime_type:'image/png'}]});
+  });
+  const studio=page.locator('.share-studio');
+  await studio.locator('[data-share]:enabled').waitFor();
+  assert.equal(await studio.locator('.share-proof canvas').evaluate(c=>c.height),720);
+  await studio.locator('.edition-privacy summary').click();
+  await studio.locator('[data-do=scan]').click();
+  await studio.locator('[data-scan] button').waitFor({timeout:4500});
+  await studio.locator('[data-edition]').selectOption('book');
+  await studio.locator('[data-share]:enabled').waitFor();
+  await studio.locator('.share-export-options summary').click();
+  await studio.locator('[data-do=pdf]').click();
+  await page.waitForFunction(()=>window.macProof.length===2);
+  const [ocr,pdf]=await page.evaluate(()=>window.macProof);
+  assert.deepEqual(ocr.slice(0,2),['checkSharePhoto',['jpeg']]);
+  assert.equal(ocr[3].slice(0,2),'\xff\xd8');
+  assert.deepEqual(pdf,['saveOriginal',['base64','filename'],'Tormie.pdf','%PDF-']);
 });

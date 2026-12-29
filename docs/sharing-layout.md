@@ -1,6 +1,6 @@
 # Sharing a note, selection or excerpt
 
-Web and the Mac workspace use the same local share dialog. The decision starts with what the recipient will read. The default is one legible image, ready to send or download. A text review is one action away. Nothing is sent by opening the dialog or switching modes.
+Web and Mac share a dialog. iOS uses its native sheet and renderer. The decision starts with what the recipient will read. The default is one legible image, ready to send or download. A text review is one action away. Nothing is sent by opening the dialog or switching modes.
 
 ## From the entry point to the recipient
 
@@ -11,9 +11,10 @@ Web and the Mac workspace use the same local share dialog. The decision starts w
 | Single message or selected conversation | Selected speakers and bodies in order, with continuation labels. | Selected speaker names and bodies. No quoted source snapshots, Memory or tool output. |
 | Library | The chosen excerpt. No note totals or unrelated fields. | The same selected excerpt. |
 | Photo without a caption | Image controls, with an optional draft caption. | Available once the draft has words. |
-| Media with neither words nor photos | An explanation points to the existing original-file route. | Unavailable. |
+| Recording | Load a clip explicitly. A still includes the waveform. Video adds the selected original audio. | Only included words, including any explicitly chosen existing transcript. |
+| Other media with neither words nor photos | An explanation points to the existing original-file route. | Unavailable. |
 
-The card reads Markdown without fetching any destinations. The text review shows literal syntax, including link destinations, so the user can review what leaves the app. Text remains available during photo, font or PNG errors. Browsers with the required capabilities can share text with Web Share and copy the current PNG directly to the clipboard. A clipboard failure leaves Save image available. Mac uses text copy and the existing native PNG bridge. No public link is created.
+The card reads Markdown without fetching any destinations. The text review shows literal syntax, including link destinations, so the user can review what leaves the app. Text remains available during photo, font or PNG errors. Browsers with the required capabilities can share text with Web Share and copy the current PNG directly to the clipboard. A clipboard failure leaves Save image available. Mac uses text copy and the existing native PNG bridge. A reading link requires a separate text review and explicit creation.
 
 ## Reading the image
 
@@ -28,4 +29,24 @@ A short quotation can use Book and open space. A caption with photos can use Fie
 
 Format, photo arrangement and included photos are visible together. Typography and Information are sibling disclosures with current values. Reset typography leaves the theme, draft, photos and metadata alone. A user can omit and restore a loaded photo without another download. Missing photos still require retry or explicit removal. Text, tags, location, attachments and account totals stay within the existing sharing and persistence boundaries.
 
-The primary image action identifies system sharing or download. The current page and Save all are distinct. A late encode cannot replace a newer selection. Cancellation keeps the preview open. Closing, switching accounts or retiring the workspace ends that session. No changes to the backend, native iPhone composer or installed applications are implied by this design.
+The primary image action identifies system sharing or download. The current page and Save all are distinct. A late encode cannot replace a newer selection. Cancellation keeps the preview open. Closing, switching accounts or retiring the workspace ends that session.
+
+## Choosing the reading experience
+
+| Intent | First choice | Details available on demand |
+| --- | --- | --- |
+| Send a short entry | Continuous card | Edit the draft, select a theme or switch to exact text. |
+| Share a long report | Smart pages | Start in portrait, keep a lead with its first line, review a grid and give dense figures a page each. A number-led list can supply a poster cover. |
+| Tell a story | Booklet | Pick a line for the cover. Reorder or title chapters. Review the ending. Save a PDF of the proof pages. |
+| Revisit an earlier moment | Then & now | Choose a second dated entry. Order by local calendar date. Stack, compare in columns when space permits or give each entry a page. Hiding dates also hides the interval. |
+| Collect several moments | Collection | Add words from loaded notes, omit, reorder or sort them, then choose the output format. Additional entries contribute text and dates only. |
+| Send a sound | Voice postcard | Choose a recording, load it, set up to 30 seconds and audition the clip. A voice-only entry can take a temporary photo. Save a still or encode the current proof page with the chosen audio if supported. |
+
+Use Compose to select words, keep multiple excerpts, split a paragraph, move the break, change emphasis or nominate a cover line. The original stays intact. Inspect recipient size and crop before exporting. A saved appearance belongs to the current account and content type. Its fields are presentation choices only. The clip, words, photo choices and privacy decisions stay in the open session.
+
+## What can leave the device
+
+- A still and the PDF include rendered text and visible pictures. A waveform on paper is silent. A video contains original sound and may include private speech outside the displayed transcript.
+- Text and Markdown retain literal destinations. Review the actual text first. Local privacy suggestions can miss names, addresses, or secrets. Anonymous mode suppresses identity and date fields. Manually inspect the remaining text, pictures and audio. Apple devices use Vision for an optional photo check. Web offers manual omission when local text detection is unavailable.
+- Reading links require a signed-in session and an explicit review of the final text. Check the lifetime before creating. Anyone with the complete URL can read that snapshot. Changing or deleting a note leaves the snapshot unchanged. Revoke it separately. A previously copied text, file, or downloaded page cannot be recalled.
+- An omission or replacement drops associated media and stale cover copies. Check undo, redo, masking, failed fonts, slow attachment loading and changing recorded clips with synthetic inputs. Never exercise the reader by publishing a private note.

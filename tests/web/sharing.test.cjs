@@ -852,3 +852,304 @@ test('Web copies the encoded current PNG, reports denial and keeps download avai
   assert.equal(await page.evaluate(() => window.clipboardImage), await studio.locator('canvas').evaluate(c => c.toDataURL()));
   assert.ok(await studio.evaluate(e => e.clientWidth >= e.scrollWidth));
 });
+
+async function editionEvidence(page, name) {
+  const folder = process.env.TORMIE_SHARE_EVIDENCE;
+  if (!folder) return;
+  await mkdir(folder,{recursive:true});
+  await page.screenshot({path:join(folder,name+'.png')});
+  const png=await page.locator('.share-proof canvas').evaluate(c=>c.toDataURL().split(',')[1]);
+  await writeFile(join(folder,name+'-card.png'),Buffer.from(png,'base64'));
+}
+
+test('editions compose selected dated notes, redact all outputs and export the entire booklet PDF',async t=>{
+  const {page,records}=await commonNotes(t,3);
+  records[0].text='Synthetic · 第一次独自出海\n\n到了灯塔，才想起口袋里还有昨天的车票。';
+  records[0].captured_at='2026-04-12T06:15:00Z';
+  records[1].text='Synthetic · 海边的第一个清晨\n\n今天学会了打水手结。\nmail@example.test';
+  records[1].captured_at='2025-04-12T06:15:00Z';
+  records[2].text='PRIVATE UNSELECTED';
+  await page.reload();
+  await page.locator('[data-capture-ready]').waitFor({state:'attached'});
+  await page.locator('[data-record]').filter({hasText:'第一次独自出海'}).first().locator('[data-card-menu]').click();
+  await page.getByRole('menuitem',{name:'Share',exact:true}).click();
+  const s=page.locator('.share-studio');
+  const ready=()=>s.locator('[data-share]:enabled').waitFor({timeout:12000});
+  await ready();
+  await s.locator('[data-edition]').selectOption('compare');
+  assert.equal(await s.locator('[data-share]').isDisabled(),true);
+  const first=await s.locator('[data-nearby] option').filter({hasText:'第一个清晨'}).getAttribute('value',{timeout:5000});
+  await s.locator('[data-nearby]').selectOption(first);
+  await ready();
+  await editionEvidence(page,'comparison');
+  await s.locator('[data-arrangement]').selectOption('columns');
+  await ready();
+  await editionEvidence(page,'columns');
+  await s.locator('.edition-privacy summary').click();
+  await s.locator('[data-risks] select').selectOption('mask');
+  await s.locator('[data-anonymous]').check();
+  await s.locator('[data-text-mode]').click();
+  const words=await s.locator('.share-text-proof textarea').inputValue();
+  assert.match(words,/第一个清晨[\s\S]+•••[\s\S]+第一次独自出海/);
+  assert.doesNotMatch(words,/2025|2026|example|PRIVATE/);
+  await s.locator('[data-card-mode]').click();
+  await s.locator('[data-anonymous]').uncheck();
+  await s.locator('[data-edition]').selectOption('book');
+  await ready();
+  assert.equal(await s.locator('.share-pages output').innerText(),'1 / 4');
+  await editionEvidence(page,'book');
+  await s.locator('[data-do=reader]').click();
+  await s.locator('.edition-reader select').selectOption('nine');
+  assert.equal(await s.locator('.edition-reader img').count(),4);
+  await editionEvidence(page,'grid');
+  await s.locator('.edition-reader img').last().click();
+  await ready();
+  assert.equal(await s.locator('.share-pages output').innerText(),'4 / 4');
+  await s.locator('.share-export-options summary').click();
+  const [file]=await Promise.all([page.waitForEvent('download'),s.locator('[data-do=pdf]').click()]);
+  assert.equal(file.suggestedFilename(),'Tormie.pdf');
+  const data=await (await import('node:fs/promises')).readFile(await file.path());
+  assert.match(data.toString('latin1'),/^%PDF-1\.4[\s\S]*\/Count 4 /);
+  if(process.env.TORMIE_SHARE_EVIDENCE) await file.saveAs(join(process.env.TORMIE_SHARE_EVIDENCE,'proof.pdf'));
+  assert.equal(records[1].text.includes('mail@example.test'),true);
+  await page.setViewportSize({width:390,height:844});
+  await s.locator('[data-edition]').selectOption('carousel');
+  await ready();
+  await editionEvidence(page,'mobile');
+  assert.equal(await s.evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+});
+
+test('editions voice postcard only reads the selected recording on request and exports a trimmed video',async t=>{
+  const {page}=await workspace(t,{count:1});
+  let reads=0;
+  const samples=24000;
+  const wav=Buffer.alloc(44+samples*2);
+  wav.write('RIFF');wav.writeUInt32LE(36+samples*2,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);
+  wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);wav.writeUInt32LE(16000,28);
+  wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(samples*2,40);
+  // Synthetic pulse train with changing amplitude. No microphone, speech or music.
+  for(let i=0;i<samples;i+=10)wav.writeInt16LE(i%5000,44+i*2);
+  await page.route('**/api/v1/assets/synthetic-audio',route=>{reads++;return route.fulfill({body:wav,contentType:'audio/wav'});});
+  await page.evaluate(async()=>{
+    const {openShareStudio}=await import('/share-studio.mjs');
+    const {noteDocument}=await import('/share-core.mjs');
+    openShareStudio({document:noteDocument('Synthetic · 雨停之前\n\n最后一班渡船靠岸了。',{date:'2026-06-23T17:30:00Z',assets:[{id:'synthetic-audio',mime_type:'audio/wav'}]})});
+  });
+  const s=page.locator('.share-studio');
+  await s.locator('[data-edition]').selectOption('voice');
+  assert.equal(reads,0);
+  await s.locator('[data-do=loadVoice]').click();
+  await s.locator('[data-start]').fill('1');
+  await s.locator('[data-start]').press('Tab');
+  await s.locator('[data-share]:enabled').waitFor();
+  assert.equal(reads,1);
+  assert.equal(await s.locator('[data-share]').textContent(),'Static image');
+  await editionEvidence(page,'voice');
+  if(await s.locator('[data-do=movie]').isVisible()){
+    const [file]=await Promise.all([page.waitForEvent('download',{timeout:15000}),s.locator('[data-do=movie]').click()]);
+    assert.match(file.suggestedFilename(),/^Tormie\.(webm|mp4)$/);
+    if(process.env.TORMIE_SHARE_EVIDENCE)await file.saveAs(join(process.env.TORMIE_SHARE_EVIDENCE,file.suggestedFilename()));
+  } else assert.equal(await s.locator('[data-trim] p').isVisible(),true);
+});
+
+test('editions never disclose redacted slices during font failure or after a split',async t=>{
+  const {page}=await workspace(t,{count:1});
+  await page.route('**/TormieLetter-Regular.woff2',route=>route.abort());
+  await page.evaluate(async()=>{
+    const {openShareStudio}=await import('/share-studio.mjs');
+    const {noteDocument}=await import('/share-core.mjs');
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async words=>{window.editionCopy=words;}}});
+    openShareStudio({document:noteDocument('Synthetic mail@example.test · '+ 'Keep this paragraph. '.repeat(15))});
+  });
+  const s=page.locator('.share-studio');
+  await s.locator('[data-share]:enabled').waitFor();
+  await s.locator('[data-style=terracotta]').click();
+  await s.locator('[data-retry-preview]').waitFor();
+  await s.locator('.edition-privacy summary').click();
+  await s.locator('[data-risks] select').selectOption('mask');
+  await s.locator('[data-text-mode]').click();
+  const text=s.locator('.share-text-proof textarea');
+  assert.doesNotMatch(await text.inputValue(),/mail|example/);
+  await s.locator('[data-copy-text]').click();
+  assert.doesNotMatch(await page.evaluate(()=>window.editionCopy),/mail|example/);
+  await s.locator('[data-card-mode]').click();
+  await s.locator('[data-style=paper]').click();
+  await s.locator('.edition-compose summary').click();
+  const area=s.locator('.edition-part textarea').first();
+  await area.evaluate(node=>node.setSelectionRange(10,11));
+  await s.locator('.edition-part [data-do=split]').click();
+  await s.locator('[data-share]:enabled').waitFor();
+  assert.equal(await s.locator('.edition-part').count(),2);
+  await s.locator('[data-text-mode]').click();
+  assert.doesNotMatch(await text.inputValue(),/mail|example/);
+  assert.match(await text.inputValue(),/Keep this paragraph/);
+});
+
+test('editions drop a removed source, its cover, images, location and attached audio',async t=>{
+  const {page}=await workspace(t,{count:1});
+  await page.evaluate(async()=>{
+    const {openShareStudio}=await import('/share-studio.mjs');
+    const {noteDocument}=await import('/share-core.mjs');
+    const doc=noteDocument('PRIVATE INTRO',{date:'2022-01-01',record:{id:'first'},
+      assets:[{id:'audio',mime_type:'audio/mp4'},{id:'photo',mime_type:'image/png'}],
+      nearby:()=>[{id:'second',text:'Synthetic next year',created_at:'2023-01-01'}]});
+    doc.location='PRIVATE PLACE';
+    window.drawn=[];
+    const paint=CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText=function(text,...args){window.drawn.push(text);return paint.call(this,text,...args);};
+    openShareStudio({document:doc,loadImage:async()=>{const bitmap=await createImageBitmap(new ImageData(20,20));return {width:20,height:20,bitmap};}});
+  });
+  const s=page.locator('.share-studio');
+  await s.locator('[data-share]:enabled').waitFor();
+  await s.locator('.share-details summary').click();
+  await s.locator('[data-location]').check();
+  await s.locator('[data-edition]').selectOption('collection');
+  await s.locator('[data-nearby]').selectOption('0');
+  await s.locator('.edition-compose summary').click();
+  await s.locator('.edition-part [data-do=cover]').first().click();
+  await page.evaluate(()=>window.drawn=[]);
+  await s.locator('.edition-part [aria-label=Remove]').first().click();
+  await s.locator('[data-share]:enabled').waitFor();
+  assert.equal(await s.locator('option[value=voice]').isDisabled(),true);
+  assert.equal(await s.locator('[data-images-label]').isVisible(),false);
+  assert.doesNotMatch((await page.evaluate(()=>window.drawn)).join(' '),/PRIVATE/);
+  await s.locator('[data-text-mode]').click();
+  assert.equal(await s.locator('.share-text-proof textarea').inputValue(),'Synthetic next year');
+});
+
+test('editions selection shares only highlighted words and produces a data poster without editing the source',async t=>{
+  const {page,records}=await commonNotes(t,1);
+  records[0].text='Synthetic field notes\n\nA small discovery by the river.\n\n• 48 次散步\n• 236 张速写\n• 14 次渡船\n\n一直在等一场雨。';
+  await page.reload();
+  await page.locator('[data-capture-ready]').waitFor({state:'attached'});
+  const card=page.locator('[data-record]').first();
+  await card.locator('.record-body').evaluate(body=>{
+    const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
+    let node;while((node=walker.nextNode())) {
+      const start=node.nodeValue.indexOf('small discovery');
+      if(start<0)continue;
+      const range=document.createRange();range.setStart(node,start);range.setEnd(node,start+15);
+      window.getSelection().removeAllRanges();window.getSelection().addRange(range);break;
+    }
+  });
+  const bar=page.locator('.share-excerpt-bar');
+  await bar.getByRole('button',{name:'Share',exact:true}).click({timeout:5000});
+  const s=page.locator('.share-studio');
+  await s.locator('[data-text-mode]').click();
+  assert.equal(await s.locator('.share-text-proof textarea').inputValue(),'small discovery');
+  await s.locator('[data-close]').click();
+  await card.locator('[data-card-menu]').click();
+  await page.getByRole('menuitem',{name:'Share',exact:true}).click();
+  await s.locator('[data-edition]').selectOption('poster');
+  await s.locator('[data-share]:enabled').waitFor();
+  assert.equal(await s.locator('.share-proof canvas').evaluate(node=>node.height),1350);
+  await editionEvidence(page,'poster');
+  await s.locator('[data-text-mode]').click();
+  assert.equal(await s.locator('.share-text-proof textarea').inputValue(),records[0].text);
+});
+
+test('editions reading links require explicit creation and reveal only the current redacted snapshot',async t=>{
+  const {page,context}=await workspace(t,{count:1});
+  const {createServer}=require('node:http');
+  const {mkdtemp,rm}=require('node:fs/promises');
+  const {tmpdir}=require('node:os');
+  const {createApplication}=await import('../../server/http.mjs');
+  const {configuration}=await import('../../server/config.mjs');
+  const root=await mkdtemp(join(tmpdir(),'tormie-link-'));
+  const app=createApplication({config:configuration({TORMIE_DATA_DIR:root}),startBackgroundWork:false});
+  const server=createServer(app.handle);
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(async()=>{await new Promise(resolve=>server.close(resolve));await app.close();await rm(root,{recursive:true,force:true});});
+  const origin='http://127.0.0.1:'+server.address().port;
+  const owner=app.store.createUser('synthetic-link@example.invalid','test-passphrase');
+  const session=app.store.issueSession(owner.id,{kind:'session'});
+  await page.exposeFunction('syntheticRequest',async(path,options={})=>{
+    assert.ok(['/reading-links','/reading-links/revoke'].includes(path));
+    const response=await fetch(origin+'/api/v1'+path,{method:options.method,body:JSON.stringify(options.body),
+      headers:{Authorization:'Bearer '+session.token,'content-type':'application/json','X-Tormie-User-ID':owner.id}});
+    if(!response.ok)throw Error(String(response.status));
+    return response.json();
+  });
+  await page.evaluate(async origin=>{
+    const {openShareStudio}=await import('/share-studio.mjs');
+    const {noteDocument}=await import('/share-core.mjs');
+    openShareStudio({document:noteDocument('Synthetic mail@example.test · <script>alert(1)</script>'),
+      linkRequest:window.syntheticRequest,preferenceScope:origin});
+  },origin);
+  const studio=page.locator('.share-studio');
+  await studio.locator('.edition-privacy summary').click();
+  await studio.locator('[data-risks] select').selectOption('mask');
+  await studio.locator('.share-export-options summary').click();
+  await context.setOffline(true);
+  const offline=studio.getByRole('button',{name:'Public links unavailable'});
+  await offline.waitFor();
+  assert.ok(await offline.isDisabled());
+  await studio.locator('.share-export-options summary').click();
+  await studio.locator('[data-style=midnight]').click();
+  await studio.locator('[data-share]:enabled').waitFor();
+  await studio.locator('.share-export-options summary').click();
+  assert.ok(await offline.isDisabled(), 'A preview refresh must not re-enable links while offline');
+  await context.setOffline(false);
+  await studio.getByRole('button',{name:'Reading links'}).click();
+  const sheet=studio.locator('.edition-links');
+  assert.doesNotMatch(await sheet.locator('pre').innerText(),/example/);
+  assert.equal(app.store.db.prepare('SELECT count(*) as n FROM reading_links').get().n,0);
+  await sheet.locator('[data-create]').click();
+  await sheet.locator('[data-created] input').waitFor();
+  const link=await sheet.locator('[data-created] input').inputValue();
+  await sheet.locator('[data-active] button:enabled').waitFor();
+  await context.setOffline(true);
+  await sheet.locator('[data-active] button:disabled').waitFor();
+  assert.equal(await sheet.locator('[data-created] input').inputValue(),link);
+  assert.ok(await sheet.locator('[data-link]').isEnabled());
+  await context.setOffline(false);
+  await sheet.locator('[data-active] button:enabled').waitFor();
+  const reader=await context.newPage();
+  await reader.route(origin+'/**',route=>route.continue());
+  await reader.goto(link.split('#')[0]);
+  assert.doesNotMatch(await reader.locator('main').textContent(),/Synthetic/);
+  await reader.goto('about:blank');await reader.goto(link);
+  await reader.locator('main').filter({hasText:'Synthetic'}).waitFor({timeout:6000});
+  assert.equal(await reader.locator('main').textContent(),'Synthetic ••• · <script>alert(1)</script>');
+  await sheet.locator('[data-active] button').click();
+  await sheet.locator('[data-created] input').waitFor({state:'hidden'});
+  assert.equal((await reader.reload()).status(),404);
+});
+
+test('editions open an audio-only note directly, keep an optional photo local and discard it on mode change', async t=>{
+  const {page}=await workspace(t,{count:1});
+  const photo=await page.evaluate(async()=>{
+    const {openShareStudio}=await import('/share-studio.mjs');
+    const {noteDocument}=await import('/share-core.mjs');
+    openShareStudio({document:noteDocument('',{assets:['first','second'].map(id=>({id,mime_type:'audio/wav'}))})});
+    // Hold decode, including after fetch has finished, while reset selects A.
+    const fetch=window.fetch;
+    window.fetch=(url,options)=>String(url).endsWith('/second') ? Promise.resolve(new Response(new Uint8Array(12))) : fetch(url,options);
+    window.OfflineAudioContext=class {
+      decodeAudioData(){return new Promise(resolve=>{window.completeSecond=()=>resolve({
+        duration:2,length:2,sampleRate:1,numberOfChannels:1,getChannelData:()=>[0,1]
+      });});}
+    };
+    const canvas=document.createElement('canvas');canvas.getContext('2d').fillRect(0,0,300,150);
+    return canvas.toDataURL().split(',')[1];
+  });
+  const studio=page.locator('.share-studio');
+  assert.equal(await studio.locator('[data-edition]').inputValue(),'voice');
+  await studio.locator('[data-do=loadVoice]').waitFor();
+  await studio.locator('[data-recording]').selectOption('second');
+  await studio.locator('[data-do=loadVoice]').click();
+  await page.waitForFunction(()=>!!window.completeSecond);
+  await studio.locator('.edition-compose summary').click();
+  await studio.locator('[data-do=startOver]').click();
+  await page.evaluate(()=>window.completeSecond());
+  assert.equal(await studio.locator('[data-recording]').inputValue(),'first');
+  assert.equal(await studio.locator('[data-trim]').isVisible(),false);
+  assert.equal(await studio.locator('[data-do=loadVoice]').isEnabled(),true);
+  await studio.locator('[data-postcard]').setInputFiles({name:'synthetic.png',mimeType:'image/png',buffer:Buffer.from(photo,'base64')});
+  await studio.getByRole('button',{name:'Remove photo'}).waitFor();
+  assert.equal(await studio.locator('[data-share]').isDisabled(),true);
+  await studio.locator('[data-edition]').selectOption('continuous');
+  await studio.locator('[data-edition]').selectOption('voice');
+  await studio.getByRole('button',{name:'Add a photo'}).waitFor();
+  assert.equal(await studio.locator('[data-share]').isDisabled(),true);
+});

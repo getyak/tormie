@@ -2050,6 +2050,90 @@ enum InterfaceMessage: CaseIterable {
   case sharePhotoDeviceDecodeFailed
   case shareImageSaveFailed
   case sharePhotoPlaceholder
+  case shareEdition
+  case shareContinuous
+  case shareCarousel
+  case shareBook
+  case shareBookTitle
+  case shareBookEnd
+  case shareCompare
+  case shareCollection
+  case shareVoice
+  case shareAddRecord
+  case sharePickRecord
+  case shareChronological
+  case shareStacked
+  case shareColumns
+  case shareLetters
+  case shareApart
+  case shareTranscriptSource
+  case shareArrange
+  case shareSection
+  case shareNewPage
+  case shareMoveUp
+  case shareMoveDown
+  case shareOmit
+  case shareExcerpt
+  case shareClip
+  case shareUseClips
+  case shareEmphasis
+  case sharePlain
+  case shareBold
+  case shareLarge
+  case shareMarker
+  case shareUnderline
+  case shareCover
+  case shareSplit
+  case shareQuote
+  case shareUndo
+  case shareRedo
+  case shareStartOver
+  case sharePrivacy
+  case shareAnonymous
+  case shareMask
+  case shareHide
+  case shareKeep
+  case shareScan
+  case shareInspect
+  case sharePrivacyHint
+  case sharePreset
+  case shareRestoreStyle
+  case shareReader
+  case sharePhone
+  case shareThumbnail
+  case shareCrop
+  case shareNine
+  case shareSmallPhoto
+  case shareOwnPages
+  case shareStill
+  case shareLoadVoice
+  case shareListen
+  case shareStopAudio
+  case shareClipStart
+  case shareClipEnd
+  case shareMovie
+  case shareClipHint
+  case shareNoMovie
+  case shareFailed
+  case sharePdf
+  case shareMarkdown
+  case shareShortCopy
+  case shareLinks
+  case shareLinkConsent
+  case shareHour
+  case shareDay
+  case shareWeek
+  case shareCreateLink
+  case shareCopyLink
+  case shareRevoke
+  case shareExpires
+  case sharePhotoAlert
+  case shareDataPoster
+  case shareParagraphs
+  case shareDraftInfo
+  case shareVoicePhoto
+  case shareRemoveVoicePhoto
+  case shareVoicePending
   case shareCardMode
   case shareTextMode
   case shareTextOnlyHint
@@ -7932,6 +8016,90 @@ enum InterfaceMessage: CaseIterable {
     case .sharePhotoDeviceDecodeFailed: return ["This device couldn’t decode the photo.","此设备无法解码这张照片。","此裝置無法解碼這張照片。","このデバイスでは写真をデコードできませんでした。"]
     case .shareImageSaveFailed: return ["The image could not be saved. Try again.","图片未能保存，请重试。","圖片未能儲存，請重試。","画像を保存できませんでした。再試行してください。"]
     case .sharePhotoPlaceholder: return ["Photo {number}","照片 {number}","照片 {number}","写真 {number}"]
+    case .shareEdition: return ["Layout","版式","版式","レイアウト"]
+    case .shareContinuous: return ["Single sheet","长图","長圖","縦長"]
+    case .shareCarousel: return ["Smart series","智能组图","智慧組圖","自動分割"]
+    case .shareBook: return ["Booklet","小册子","小冊子","小冊子"]
+    case .shareBookTitle: return ["FIELD NOTES","手记","手記","手記"]
+    case .shareBookEnd: return ["CODA","尾声","尾聲","結び"]
+    case .shareCompare: return ["Then & now","时间对照","時間對照","あの日と今"]
+    case .shareCollection: return ["Collection","合集","合輯","まとめ"]
+    case .shareVoice: return ["Voice postcard","声音明信片","聲音明信片","声のポストカード"]
+    case .shareAddRecord: return ["Add a note","添加笔记","加入筆記","ノートを追加"]
+    case .sharePickRecord: return ["Choose another dated note","选择另一篇有日期的笔记","選擇另一篇有日期的筆記","日付のあるノートを選択"]
+    case .shareChronological: return ["Oldest first","按时间排序","按時間排序","古い順"]
+    case .shareStacked: return ["Top & bottom","上下对照","上下對照","上下"]
+    case .shareColumns: return ["Side by side","左右对照","左右對照","左右"]
+    case .shareLetters: return ["Two letters","两封信","兩封信","二通の手紙"]
+    case .shareApart: return ["{count} days apart","相隔 {count} 天","相隔 {count} 天","{count} 日の間隔"]
+    case .shareTranscriptSource: return ["Transcript","转写","轉寫","文字起こし"]
+    case .shareArrange: return ["Compose","编排","編排","編集"]
+    case .shareSection: return ["Chapter title","章节标题","章節標題","章タイトル"]
+    case .shareNewPage: return ["New page","另起一页","另起一頁","改ページ"]
+    case .shareMoveUp: return ["Move up","上移","上移","上へ"]
+    case .shareMoveDown: return ["Move down","下移","下移","下へ"]
+    case .shareOmit: return ["Remove","移除","移除","削除"]
+    case .shareExcerpt: return ["Keep selection","仅留选段","只留選段","選択部分のみ"]
+    case .shareClip: return ["Collect excerpt","摘录选段","摘錄選段","抜粋を追加"]
+    case .shareUseClips: return ["Use excerpts","使用摘录","使用摘錄","抜粋を使う"]
+    case .shareEmphasis: return ["Emphasis","突出显示","突出顯示","強調"]
+    case .sharePlain: return ["Regular","常规","一般","標準"]
+    case .shareBold: return ["Bold","加粗","粗體","太字"]
+    case .shareLarge: return ["Large","大字","大字","大きく"]
+    case .shareMarker: return ["Highlight","标记","標記","マーカー"]
+    case .shareUnderline: return ["Underline","下划线","底線","下線"]
+    case .shareCover: return ["Use as cover","用作封面","用作封面","表紙にする"]
+    case .shareSplit: return ["Break here","在此分页","在此分頁","ここで改ページ"]
+    case .shareQuote: return ["Copy quote","复制引文","複製引文","引用をコピー"]
+    case .shareUndo: return ["Undo","撤销","復原","取り消す"]
+    case .shareRedo: return ["Redo","重做","重做","やり直す"]
+    case .shareStartOver: return ["Reset draft","恢复原稿","還原草稿","下書きをリセット"]
+    case .sharePrivacy: return ["Privacy","隐私检查","隱私檢查","プライバシー"]
+    case .shareAnonymous: return ["Hide identifying details","隐藏身份信息","隱藏身分資訊","個人情報を隠す"]
+    case .shareMask: return ["Mask","遮盖","遮蓋","伏せ字"]
+    case .shareHide: return ["Hide","隐藏","隱藏","隠す"]
+    case .shareKeep: return ["Keep","保留","保留","残す"]
+    case .shareScan: return ["Check photo text","检查图片文字","檢查圖片文字","画像内の文字を確認"]
+    case .shareInspect: return ["Check photos for private details","请检查图片中的隐私信息","請檢查圖片中的隱私資訊","画像の個人情報を確認"]
+    case .sharePrivacyHint: return ["Local suggestions can miss details. Check text, photos and audio.","本机检测可能遗漏，请核对文字、图片与原声。","本機檢測可能遺漏，請核對文字、圖片與原聲。","端末の検出には漏れがあります。文章、写真、音声をご確認ください。"]
+    case .sharePreset: return ["Save this style","保存这套样式","儲存這套樣式","スタイルを保存"]
+    case .shareRestoreStyle: return ["Apply saved style","应用已存样式","套用已存樣式","保存したスタイルを適用"]
+    case .shareReader: return ["Recipient view","接收预览","接收預覽","受信プレビュー"]
+    case .sharePhone: return ["Phone","手机","手機","スマホ"]
+    case .shareThumbnail: return ["Chat","聊天缩略图","聊天縮圖","チャット"]
+    case .shareCrop: return ["Square","方形裁切","方形裁切","正方形"]
+    case .shareNine: return ["Grid","九宫格","九宮格","グリッド"]
+    case .shareSmallPhoto: return ["Fine detail may be hard to read","图中文字可能过小","圖中文字可能過小","細部が小さすぎる可能性があります"]
+    case .shareOwnPages: return ["Give each photo a page","每张图片独立成页","每張圖片獨立成頁","写真ごとに改ページ"]
+    case .shareStill: return ["Static image","静图","靜圖","静止画"]
+    case .shareLoadVoice: return ["Load recording","载入原声","載入原聲","録音を読み込む"]
+    case .shareListen: return ["Play selection","试听选段","試聽選段","選択範囲を再生"]
+    case .shareStopAudio: return ["Stop","停止","停止","停止"]
+    case .shareClipStart: return ["Start (s)","起点（秒）","起點（秒）","開始（秒）"]
+    case .shareClipEnd: return ["End (s)","终点（秒）","終點（秒）","終了（秒）"]
+    case .shareMovie: return ["Video with original audio","导出含原声视频","匯出含原聲影片","原音付き動画"]
+    case .shareClipHint: return ["Current page and selected audio only, up to 30 seconds.","仅含当前页和所选原声，最长 30 秒。","僅含目前頁及所選原聲，最長 30 秒。","現在のページと選択した原音のみ、最長30秒。"]
+    case .shareNoMovie: return ["Video unavailable here. You can save a still.","当前环境无法生成视频，可保存静图。","目前環境無法產生影片，可儲存靜圖。","ここでは静止画のみ保存できます。"]
+    case .shareFailed: return ["Could not prepare this file. Try again.","文件生成失败，请重试。","檔案產生失敗，請重試。","作成できませんでした。もう一度お試しください。"]
+    case .sharePdf: return ["Save PDF","保存 PDF","儲存 PDF","PDF を保存"]
+    case .shareMarkdown: return ["Save Markdown","保存 Markdown","儲存 Markdown","Markdown を保存"]
+    case .shareShortCopy: return ["Short caption","短文案","短文案","短い説明文"]
+    case .shareLinks: return ["Reading links","限时阅读链接","限時閱讀連結","期限付きリンク"]
+    case .shareLinkConsent: return ["Anyone with the link can read and copy the text below until it expires or you revoke it. Photos and audio stay private.","持有链接的人在到期或撤销前可以阅读和复制下方文字。图片和原声不包含在内。","持有連結的人在到期或撤銷前可以閱讀和複製下方文字。不含圖片與原聲。","期限切れや取り消しまで、リンクを知る人は以下の文章を閲覧、コピーできます。写真と音声は含まれません。"]
+    case .shareHour: return ["1 hour","1 小时","1 小時","1時間"]
+    case .shareDay: return ["1 day","1 天","1 天","1日"]
+    case .shareWeek: return ["7 days","7 天","7 天","7日間"]
+    case .shareCreateLink: return ["Create text link","创建文字链接","建立文字連結","テキストリンクを作成"]
+    case .shareCopyLink: return ["Copy link","复制链接","複製連結","リンクをコピー"]
+    case .shareRevoke: return ["Revoke","撤销链接","撤銷連結","取り消す"]
+    case .shareExpires: return ["Expires","到期时间","到期時間","有効期限"]
+    case .sharePhotoAlert: return ["Check this photo","检查此图","檢查此圖","写真を確認"]
+    case .shareDataPoster: return ["Data poster","数据海报","數據海報","データポスター"]
+    case .shareParagraphs: return ["Split by paragraph","按段落拆分","依段落拆分","段落で分ける"]
+    case .shareDraftInfo: return ["Only the selected words and included photos will be shared.","只分享选中的文字和勾选的图片。","只分享選取的文字和勾選的圖片。","選択した文章と写真のみを共有します。"]
+    case .shareVoicePhoto: return ["Add a photo","配一张照片","配一張照片","写真を添える"]
+    case .shareRemoveVoicePhoto: return ["Remove photo","移除配图","移除配圖","写真を外す"]
+    case .shareVoicePending: return ["Load the recording to choose a clip. Nothing plays automatically.","载入原声后可选片段，不会自动播放。","載入原聲後可選片段，不會自動播放。","録音を読み込んで範囲を選びます。自動再生はしません。"]
     case .shareCardMode: return ["Card","卡片","卡片","カード"]
     case .shareTextMode: return ["Text","文字","文字","テキスト"]
     case .shareTextOnlyHint: return ["Text only, including any Markdown.","仅含文字，保留 Markdown 标记。","僅含文字，保留 Markdown 標記。","Markdown 記法を含むテキストのみです。"]

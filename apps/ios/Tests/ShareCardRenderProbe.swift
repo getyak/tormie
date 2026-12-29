@@ -1,5 +1,6 @@
 // Synthetic UIKit renderer proof. Compile for Simulator with the real share sources.
 import UIKit
+import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -92,7 +93,7 @@ import UniformTypeIdentifiers
       let image = try layout.image(page: 0)
       precondition(layout.pages[0].photos[0].rect.width / layout.pages[0].photos[0].rect.height == 2)
       precondition(layout.pages[0].photos[0].rect.minX == ShareCardStyle.paper.typography.left)
-      if !text.isEmpty { precondition(layout.pages[0].photos[0].rect.minY > layout.pages[0].content.minY) }
+      if !text.isEmpty { precondition(layout.pages[0].photos[0].rect.maxY < layout.pages[0].content.minY) }
       if text.isEmpty { precondition(image.size.height < 1080) }
       try save(image, at: directory.appendingPathComponent("native-\(name)-0.png"))
       evidence.append(["case": name, "pages": layout.ranges.count, "aspectPreserved": true])
@@ -168,7 +169,49 @@ import UniformTypeIdentifiers
     evidence.append(["case": "social-image-handoff", "orderedPNGPages": providers.count, "exactRangeCoverage": true])
     evidence.append(["case": "mixed-proportions", "shortCaptionSharesPhotoPage": true, "orderedPhotos": true, "aspectPreserved": true])
     evidence.append(["case": "photo-pagination", "pages": split.pages.count, "exactRangeCoverage": true, "fullExport": true])
+    let first = ShareCardBlock(text:"Synthetic · 海边的清晨",date:"2025-04-12T06:00:00Z",origin:"a")
+    let later = ShareCardBlock(text:"Synthetic · 第一次独自出海",date:"2026-04-12T06:00:00Z",origin:"b")
+    var edition = ShareDraft(blocks:[first,later],edition:.compare,arrangement:.columns)
+    for mode in [ShareEdition.compare,.carousel,.book,.poster] {
+      edition.edition = mode
+      if mode == .poster { edition.blocks = [ShareCardBlock(text:"Synthetic field notes\n• 48 walks\n• 236 sketches\n• 14 ferry rides")] }
+      let copy = edition.project(sample,language:.english,dates:true)
+      let layout = try ShareCardLayout(document:copy,options:edition.settings(ShareCardOptions()))
+      if mode == .compare { precondition(copy.span == 365 && layout.pages[0].secondColumn != nil) }
+      if mode == .book { precondition(layout.pages.count == 4) }
+      if mode == .carousel { precondition(layout.pages.count == 2) }
+      try save(layout.image(page:0),at:directory.appendingPathComponent("native-\(mode.rawValue).png"))
+      evidence.append(["case":mode.rawValue,"pages":layout.pages.count])
+    }
+    // A synthetic, nonmusical pulse fixture exercises the actual on-device decoder and exporter.
+    let input = directory.appendingPathComponent("synthetic.wav")
+    do {
+      let format = AVAudioFormat(standardFormatWithSampleRate:16000,channels:1)!
+      let samples = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:48000)!
+      samples.frameLength = 48000
+      for i in 0..<48000 { samples.floatChannelData![0][i] = i % 25 == 0 ? Float(i%5000)/25000 : 0 }
+      let file = try AVAudioFile(forWriting: input,settings:format.settings)
+      try file.write(from:samples)
+    }
+    let clip = try ShareRecording(url:input)
+    var spoken = sample
+    spoken.bins = try clip.waveform(from:1,to:3);spoken.duration = 2
+    precondition(spoken.bins.count == 84 && Set(spoken.bins).count > 10)
+    let still = try ShareCardLayout(document:spoken,options:ShareCardOptions()).image(page:0)
+    try save(still,at:directory.appendingPathComponent("native-voice.png"))
+    let target = directory.appendingPathComponent("native-voice.mp4")
+    try? FileManager.default.removeItem(at:target)
+    try await clip.movie(image:still,from:1,to:3,output:target)
+    let movie = AVURLAsset(url:target)
+    let audioCount = try await movie.loadTracks(withMediaType:.audio).count
+    let videoCount = try await movie.loadTracks(withMediaType:.video).count
+    let duration = try await movie.load(.duration).seconds
+    precondition(audioCount == 1 && videoCount == 1 && abs(duration-2)<0.1)
+    evidence.append(["case":"voice","duration":duration])
     try JSONSerialization.data(withJSONObject: evidence, options: .prettyPrinted).write(to: directory.appendingPathComponent("native-proof.json"))
   }
 }
 let liveGreen = Color(red: 0.216, green: 0.353, blue: 0.294)
+extension View {
+  func inverseFilledLabel() -> some View { self.foregroundStyle(.white) }
+}

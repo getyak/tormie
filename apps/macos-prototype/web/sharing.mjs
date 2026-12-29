@@ -9,7 +9,7 @@ const identityKey = identity => identity == null ? null : typeof identity === 's
   identity.generation ?? identity.epoch ?? 0,
 ]);
 
-export function createMacSharing({ getIdentity, nativeRequest, loadStats }) {
+export function createMacSharing({ getIdentity, nativeRequest, loadStats, linkRequest, linksAvailable }) {
   let studio = null, monitor = null, generation = 0;
   function dispose() {
     generation++;
@@ -22,7 +22,20 @@ export function createMacSharing({ getIdentity, nativeRequest, loadStats }) {
     const isCurrent = () => generation === expected && owner !== null && identityKey(getIdentity()) === owner;
     const retire = () => { if (generation === expected) dispose(); };
     if (!isCurrent()) return;
-    studio = openShareStudio({ document, isCurrent, ownerID: getIdentity()?.userId, preferenceScope: getIdentity()?.origin, workspaceKey:getIdentity()?.workspaceKey, loadStats: loadStats || (async () => { throw new Error("Statistics unavailable"); }), loadImage: (asset, { signal }) => { const identity = getIdentity(); const url = '/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + encodeURIComponent(identity.workspaceKey || identity.accountId || '') + '&epoch=' + encodeURIComponent(identity.generation || 0); return readShareImage(asset, { signal, url }); }, onClose: () => {
+    const photoOCR=nativeRequest && (async asset=>{
+      if(!isCurrent())return;
+      const preview=window.document.createElement('canvas');
+      preview.width=asset.width;preview.height=asset.height;
+      try {
+        preview.getContext('2d').drawImage(asset.bitmap,0,0,asset.width,asset.height);
+        const jpeg=preview.toDataURL('image/jpeg',.88).split(',')[1];
+        if(!isCurrent())return;
+        const result=await nativeRequest('checkSharePhoto',{jpeg});
+        return isCurrent()?result?.text:undefined;
+      } finally {preview.width=preview.height=1;}
+    });
+    studio = openShareStudio({ document, photoOCR, linkRequest:getIdentity()?.userId && linksAvailable?.() ? linkRequest : null, saveFile:args=>actions.exportFile(args),
+      audioURL:id=>{const identity=getIdentity();return '/api/account/assets/'+encodeURIComponent(id)+'?workspace='+encodeURIComponent(identity.workspaceKey||identity.accountId||'')+'&epoch='+encodeURIComponent(identity.generation||0);}, isCurrent, ownerID: getIdentity()?.userId, preferenceScope: getIdentity()?.origin, workspaceKey:getIdentity()?.workspaceKey, loadStats: loadStats || (async () => { throw new Error("Statistics unavailable"); }), loadImage: (asset, { signal }) => { const identity = getIdentity(); const url = '/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + encodeURIComponent(identity.workspaceKey || identity.accountId || '') + '&epoch=' + encodeURIComponent(identity.generation || 0); return readShareImage(asset, { signal, url }); }, onClose: () => {
       if (generation !== expected) return;
       clearInterval(monitor); monitor = null; studio = null;
     }, ...(nativeRequest ? { canCopyImage: true, exportFile: async ({ blob, filename, share, copy, isCurrent: currentExport }) => {
@@ -42,7 +55,7 @@ export function createMacSharing({ getIdentity, nativeRequest, loadStats }) {
     monitor = setInterval(() => { if (!isCurrent()) retire(); }, 100);
     return studio;
   }
-  return {
+  const actions = {
     async exportFile({blob,filename,isCurrent=()=>true}) {
       const owner=identityKey(getIdentity()),valid=()=>owner!==null&&identityKey(getIdentity())===owner&&isCurrent();
       if(!valid())return {cancelled:true};
@@ -56,14 +69,15 @@ export function createMacSharing({ getIdentity, nativeRequest, loadStats }) {
       if(result?.error||(!result?.ok&&!result?.cancelled))throw new Error(result?.error||'Original file export failed.');
       return result;
     },
-    shareNote(record) {
+    shareNote(record,nearby) {
       const meta = record.meta || {};
       const derived = derivedRecordBody(record);
       return open(noteDocument(String(record.text ?? record.body ?? ''), {
-        captureContext: meta.capture_context, assets: record.assets, tags: record.tags, derived, date: record.captured_at ?? record.capturedAt ?? record.created_at ?? record.createdAt,
+        record, nearby, captureContext: meta.capture_context, assets: record.assets, tags: record.tags, derived, date: record.captured_at ?? record.capturedAt ?? record.created_at ?? record.createdAt,
       }));
     },
     shareMessages(messages, selected) { return open(conversationDocument(messages, selected)); },
     dispose,
   };
+  return actions;
 }

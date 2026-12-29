@@ -1,9 +1,12 @@
 import SwiftUI
 import UIKit
 import Photos
+import PhotosUI
+import AVFoundation
 import UniformTypeIdentifiers
 
 private struct ShareCardPreviewKey: Equatable {
+  let draft: ShareDraft
   let options: ShareCardOptions
   let page: Int
   let photoIDs: [String]
@@ -15,10 +18,51 @@ private enum SharePhotoResult: Sendable {
 }
 
 struct ShareCardStudio: View {
-  let document: ShareCardDocument
+  let source: ShareCardDocument
+  let nearby: (@MainActor () -> [ServiceRecord])?
+  @State private var draft: ShareDraft
+  @State private var panel: SharePanel?
+  @State private var past: [ShareDraft] = []
+  @State private var future: [ShareDraft] = []
+  @State private var recording: ShareRecording?
+  @State private var player: ShareAudition?
+  @State private var loadedAudioID: String?
+  @State private var audioTask: Task<Void, Never>?
+  @State private var audioBusy = false
+  @State private var audioError = false
+  @State private var postcardPick: PhotosPickerItem?
+  @State private var postcardID: String?
+  @State private var pickingPhoto = false
+  private var visibleSource: ShareCardDocument {
+    var value = source
+    if draft.edition == .voice, let id = postcardID, photos[id] != nil {
+      value.images = [ServiceAsset(id:id,mimeType:"image/jpeg")]
+    }
+    return value
+  }
+  private var document: ShareCardDocument { draft.project(visibleSource, language: language, dates: options.showsDate) }
+  private var editDraft: Binding<ShareDraft> {
+    Binding(get: { draft }, set: { next in
+      if next == draft { return }
+      past = Array((past + [draft]).suffix(32)); future = []
+      var updated = next
+      if next.replacements != draft.replacements || next.blocks.count < draft.blocks.count || draft.blocks.contains(where: { old in !next.blocks.contains { $0.origin == old.origin } }) {
+        updated.cover = ""
+      }
+      if !next.blocks.contains(where: { $0.origin == source.blocks.first?.origin }) {
+        if next.edition == .voice { updated.edition = .continuous }
+        updated.audioID = nil; updated.bins = []; player?.stop(); player = nil
+      }
+      draft = updated
+    })
+  }
   var client: ServiceClient? = nil
   var owner: WorkspaceIdentity? = nil
   var isCurrent: @MainActor () -> Bool = { true }
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var readingLinksAvailable = false
+  @State private var linkCheckFailed = false
+  @State private var linkCheck = 0
   @State private var journeyStats: ServiceShareStats?
   @State private var statsStatus = "Loading statistics…"
   @State private var statsRetry = 0
@@ -45,8 +89,8 @@ struct ShareCardStudio: View {
   @State private var export: ShareCardExport?
   @State private var exportTask: Task<Void, Never>?
   init(document: ShareCardDocument, client: ServiceClient? = nil, owner: WorkspaceIdentity? = nil,
-    isCurrent: @escaping @MainActor () -> Bool = { true }) {
-    self.document = document; self.client = client; self.owner = owner; self.isCurrent = isCurrent
+    nearby: (@MainActor () -> [ServiceRecord])? = nil, isCurrent: @escaping @MainActor () -> Bool = { true }) {
+    self.source = document; self.nearby = nearby; _draft = State(initialValue: ShareDraft.initial(document)); self.client = client; self.owner = owner; self.isCurrent = isCurrent
     var initial = ShareCardOptions.recommended(for: document)
     if let owner, let saved = UserDefaults.standard.dictionary(forKey: "tormie.share-information.v1:" + owner.storageKey) {
       if let value = saved["showsDate"] as? Bool { initial.showsDate = value }
@@ -68,20 +112,22 @@ struct ShareCardStudio: View {
   private var waitingForPhotos: Bool { missingPhotos && !photoLoadFinished }
   private var renderKey: ShareCardPreviewKey {
     let ids = options.includesImages ? document.images.compactMap { photos[$0.id] == nil ? nil : $0.id } : []
-    var effectiveOptions = options
-    effectiveOptions.format = destination.format(options.format)
+    var effectiveOptions = draft.settings(options)
+    effectiveOptions.format = destination.format(effectiveOptions.format)
     if ids.isEmpty { effectiveOptions.includesImages = false }
-    return ShareCardPreviewKey(options: effectiveOptions, page: page, photoIDs: ids, stats: journeyStats)
+    return ShareCardPreviewKey(draft: draft, options: effectiveOptions, page: page, photoIDs: ids, stats: journeyStats)
   }
-  private var canExport: Bool { preview != nil && preparedKey == renderKey && !rendering && !exporting }
+  private var canExport: Bool { !pickingPhoto && draft.hasPair && (draft.edition != .voice || (!audioBusy && !draft.bins.isEmpty && recording != nil && draft.audioID == loadedAudioID)) && preview != nil && preparedKey == renderKey && !rendering && !exporting }
   private var canSaveImages: Bool { canExport && !waitingForPhotos }
   private var pageCount: Int { layout?.pages.count ?? 0 }
   private var sharesAllPagesByDefault: Bool { !document.images.isEmpty && pageCount > 1 }
   private var action: ShareCardAction {
-    destination.action(for: document, includesPhotos: options.includesImages && !document.images.isEmpty)
+    if draft.edition == .voice { return .shareImages }
+    return destination.action(for: document, includesPhotos: options.includesImages && !document.images.isEmpty)
   }
   private var primaryTitle: String {
     if exporting { return language.text(.iosSharePreparing) }
+    if draft.edition == .voice { return language.text(.shareStill) }
     switch action {
     case .shareImages: return exportTitle
     case .saveImages: return saveTitle
@@ -90,7 +136,8 @@ struct ShareCardStudio: View {
     }
   }
   private var canPerformAction: Bool {
-    switch action {
+    if !draft.hasPair { return false }
+    return switch action {
     case .shareImages: canExport
     case .saveImages: canSaveImages
     case .copyText, .openThreads: document.hasWords && !exporting
@@ -127,10 +174,10 @@ struct ShareCardStudio: View {
   var body: some View {
     NavigationStack {
       VStack(spacing: 0) {
-        if document.hasContent && customizing { pinnedPreview }
+        if source.hasContent && customizing { pinnedPreview }
         ScrollView {
         VStack(spacing: 18) {
-          if document.hasContent {
+          if source.hasContent {
             if !customizing { previewCard }
             if waitingForPhotos {
               Label {
@@ -147,6 +194,7 @@ struct ShareCardStudio: View {
               }
             }
             if pageCount > 1 && !customizing { pageControls }
+            editionTools
             stylePicker
             Button(language.text(customizing ? .iosShareDoneCustomizing : .shareCustomize)) { customizing.toggle() }
               .font(.subheadline).foregroundStyle(.secondary).frame(minHeight: 44)
@@ -181,7 +229,8 @@ struct ShareCardStudio: View {
                   Slider(value: Binding(get: { options.resolvedTextSize(for: document) }, set: { options.textSize = $0 }), in: 32...72, step: 2).accessibilityLabel(language.text(.iosShareCardTextSize))
                 }
                 if !document.images.isEmpty { Toggle(language.text(.shareIncludePhotos), isOn: $options.includesImages).frame(minHeight: 44) }
-                VStack(alignment: .leading, spacing: 0) {
+                if !draft.anonymous {
+                  VStack(alignment: .leading, spacing: 0) {
                   Text(language.text(.shareInformation)).font(.caption).foregroundStyle(.secondary)
                   if document.title != "Library entry" { Toggle(language.text(.shareRecordDate), isOn: $options.showsDate).frame(minHeight: 44) }
                   Toggle(language.text(.shareTormieSignature), isOn: $options.showsSignature).frame(minHeight: 44)
@@ -207,6 +256,7 @@ struct ShareCardStudio: View {
                       .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                   }
                 }
+              }
               }.padding(.top, 8)
             }
             if let error {
@@ -228,7 +278,7 @@ struct ShareCardStudio: View {
           ToolbarItem(placement: .cancellationAction) { Button(language.text(.shareDone)) { dismiss() } }
         }
         .safeAreaInset(edge: .bottom) {
-          if document.hasContent {
+          if source.hasContent {
             shareControls
           }
         }
@@ -244,10 +294,33 @@ struct ShareCardStudio: View {
       UserDefaults.standard.set(saved, forKey: key)
     }
     .task(id: statsRetry) { await loadStatistics() }
+    .task(id: linkCheck) { await checkReadingLinks() }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { linkCheck += 1 }
+    }
     .task(id: photoRetry) { await loadPhotos() }
     .task(id: renderKey) { await updatePreview() }
     .sheet(item: $export) { payload in ShareCardActivity(payload: payload) { if isCurrent() { handoffStatus = $0 } } }
-    .onDisappear { exportTask?.cancel() }
+    .sheet(item: $panel) { target in
+      if isCurrent() {
+        switch target {
+        case .compose, .privacy:
+          ShareDraftEditor(draft: editDraft, source: visibleSource, photos: photos, isCurrent: isCurrent, privacy: target == .privacy)
+        case .preview:
+          if let layout { ShareReader(layout: layout, page: $page) }
+        case .notes:
+          ShareNotePicker(notes: nearby?() ?? [], originalID: source.blocks.first?.origin, draft: editDraft,isCurrent: isCurrent)
+        case .links:
+          if let client,let owner { ShareReadingLinks(words:document.copyText,client:client,owner:owner,isCurrent:isCurrent) }
+        }
+      }
+    }
+    .onChange(of:draft.edition) { _,mode in
+      player?.stop(); player = nil; page = 0
+      if mode != .voice { clearPostcard() }
+    }
+    .task(id: postcardPick) { await loadPostcard() }
+    .onDisappear { exportTask?.cancel(); audioTask?.cancel(); player?.stop() }
   }
   private var shareControls: some View {
     VStack(spacing: 8) {
@@ -300,9 +373,33 @@ struct ShareCardStudio: View {
               }
             }
           }
-          if document.isNote {
+          if readingLinksAvailable {
+            Section {
+              Button(language.text(.shareLinks), systemImage: "link") { panel = .links }.disabled(!draft.hasPair)
+            }
+          } else if document.isNote {
             Section {
               Button(language.text(.sharePublicLinksUnavailable), systemImage: "link") {}.disabled(true)
+            }
+            if linkCheckFailed {
+              Button(language.text(.iosCardRetry) + " · " + language.text(.shareLinks), systemImage: "arrow.clockwise") { linkCheck += 1 }
+            }
+          }
+          Section {
+            Button(language.text(.sharePdf), systemImage: "doc.richtext") { additionalExport("pdf") }.disabled(!canExport)
+            Button(language.text(.shareMarkdown), systemImage: "doc.plaintext") { additionalExport("md") }.disabled(!document.hasWords)
+            Button(language.text(.shareShortCopy),systemImage: "text.quote") {
+              if isCurrent() {
+                let words = document.copyText
+                UIPasteboard.general.string = String(words.prefix(140)) + (words.count > 140 ? "…" : "")
+                handoffStatus = language.text(.shareCopiedSelectedText)
+              }
+            }.disabled(!document.hasWords)
+          }
+          if owner != nil {
+            Button(language.text(.sharePreset),systemImage:"bookmark") { savePreset() }
+            if UserDefaults.standard.data(forKey: presetKey) != nil {
+              Button(language.text(.shareRestoreStyle),systemImage:"bookmark.fill") { applyPreset() }
             }
           }
         } label: {
@@ -373,10 +470,22 @@ struct ShareCardStudio: View {
         if preview.size.height > 2000 {
           ScrollView(.vertical) { previewImage(preview) }.frame(height: 390).id(page)
         } else { previewImage(preview) }
+      } else if draft.edition == .voice {
+        VStack(spacing:16) {
+          Image(systemName:"waveform").font(.largeTitle)
+          Text(language.text(.shareVoicePending)).multilineTextAlignment(.center)
+        }.font(.subheadline).foregroundStyle(.secondary).padding(32)
+          .frame(maxWidth:.infinity,minHeight:200).background(Color(.systemBackground))
       } else { RoundedRectangle(cornerRadius: 4).fill(Color(.systemBackground)).aspectRatio(0.8, contentMode: .fit) }
       if rendering { ProgressView().padding(16).background(.regularMaterial, in: Capsule()) }
     }.frame(maxHeight: 390).shadow(color: .black.opacity(0.07), radius: 18, y: 8)
       .accessibilityIdentifier("share-card-preview")
+      .onTapGesture { panel = .compose }
+      .simultaneousGesture(DragGesture(minimumDistance: 36).onEnded { gesture in
+        let delta = gesture.translation
+        guard abs(delta.width) > abs(delta.height)*1.5, !rendering, pageCount > 1 else { return }
+        page = min(pageCount-1,max(0,page+(delta.width < 0 ? 1 : -1)))
+      })
   }
   /// Keeps the card in sight while the options below it are edited.
   private var pinnedPreview: some View {
@@ -421,18 +530,18 @@ struct ShareCardStudio: View {
   private var stylePicker: some View {
     ScrollView(.horizontal) {
       HStack(spacing: 12) {
-        ForEach(ShareCardStyle.allCases) { style in
+        ForEach(recommendedStyles) { style in
           Button { options.style = style } label: {
             VStack(spacing: 10) {
               let palette = ShareCardPalette(style)
               let excerpt = document.blocks.first(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                 .map { ChatMarkdown.previewText(String($0.text.prefix(240))) } ?? "Tormie"
               Text(String(excerpt.prefix(48)))
-                .font(style.typography.fonts.first.map { .custom($0, fixedSize: 4.3) } ?? .system(size: 4.3))
+                .font(style.typography.fonts.first.map { .custom($0, fixedSize: 6.2) } ?? .system(size: 6.2))
                 .lineSpacing(1).lineLimit(5).multilineTextAlignment(.leading)
                 .foregroundStyle(Color(uiColor: palette.ink))
-                .frame(width: 48, height: 44, alignment: .leading).clipped()
-                .frame(width: 64, height: 64)
+                .frame(width: 68, height: 48, alignment: .leading).clipped()
+                .frame(width: 84, height: 72)
                 .background(Color(uiColor: palette.paper))
                 .overlay(alignment: .top) {
                   if style.typography.topEdge > 0 {
@@ -443,13 +552,250 @@ struct ShareCardStudio: View {
                 .overlay { Rectangle().strokeBorder(options.style == style ? liveGreen : .clear, lineWidth: 1).padding(-4) }
                 .accessibilityHidden(true)
               Text(style.localizedTitle(language: language)).font(.system(size: 11)).foregroundStyle(options.style == style ? .primary : .secondary)
-            }.frame(width: 72).padding(5)
+            }.frame(width: 90).padding(5)
           }.buttonStyle(.plain).accessibilityLabel(language.text(.shareStyleAria).replacingOccurrences(of: "{style}", with: style.localizedTitle(language: language)))
             .accessibilityAddTraits(options.style == style ? .isSelected : [])
         }
       }
     }.scrollIndicators(.hidden)
   }
+  private var recommendedStyles: [ShareCardStyle] {
+    let picks: [ShareCardStyle] = !source.images.isEmpty ? [.postcard,.paper,.journal]
+      : source.title == "Conversation" ? [.paper,.typewriter,.midnight]
+      : source.copyText.count > 220 ? [.paper,.journal,.typewriter] : [.editorial,.terracotta,.botanical]
+    return picks + ShareCardStyle.allCases.filter { !picks.contains($0) }
+  }
+  private var presetKey: String {
+    let type = !source.audio.isEmpty ? "voice" : !source.images.isEmpty ? "photo" : !source.isNote ? "other" : source.copyText.count > 220 ? "essay" : "short"
+    return "tormie.edition.v1:" + (owner?.storageKey ?? "") + ":" + type
+  }
+  private func savePreset() {
+    guard isCurrent(), owner != nil else { return }
+    let values = [options.style.rawValue,options.font.rawValue,options.alignment.rawValue,options.format.rawValue,
+                  String(options.textSize),String(options.showsSignature)]
+    UserDefaults.standard.set(try? JSONEncoder().encode(values), forKey:presetKey)
+    handoffStatus = language.text(.sharePreset) + " ✓"
+  }
+  private func applyPreset() {
+    guard isCurrent(), owner != nil, let data = UserDefaults.standard.data(forKey:presetKey),
+      let values = try? JSONDecoder().decode([String].self,from:data), values.count == 6 else { return }
+    options.style = ShareCardStyle(rawValue:values[0]) ?? .paper
+    options.font = ShareCardFont(rawValue:values[1]) ?? .theme
+    options.alignment = ShareCardAlignment(rawValue:values[2]) ?? .left
+    options.format = ShareCardFormat(rawValue:values[3]) ?? .auto
+    options.textSize = max(0,min(72,Double(values[4]) ?? 0))
+    options.showsSignature = values[5] == "true"
+  }
+  private var editionTools: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 14) {
+        Menu {
+          ForEach(ShareEdition.allCases, id:\.self) { mode in
+            if (mode != .poster || source.numbers.count >= 2) && (mode != .voice || !document.audio.isEmpty) && (![.collection,.compare].contains(mode) || nearby != nil) {
+              Button(language.text(mode.message)) {
+                audioTask?.cancel(); player?.stop(); audioBusy = false
+                var next = draft; next.edition = mode
+                if mode == .compare {
+                  if next.blocks.count > 2 { panel = .compose; return }
+                  next.sort()
+                }
+                editDraft.wrappedValue = next
+                if (mode == .compare && !next.hasPair) || mode == .collection { panel = .notes }
+              }
+            }
+          }
+          Divider()
+          Button(language.text(.shareStartOver)) {
+            audioTask?.cancel(); player?.stop(); recording = nil; loadedAudioID = nil; audioBusy = false; clearPostcard()
+            editDraft.wrappedValue = ShareDraft.initial(source)
+          }
+        } label: {
+          HStack { Text(language.text(draft.edition.message)); Image(systemName:"chevron.down").font(.caption) }
+            .frame(minHeight:44)
+        }.accessibilityIdentifier("share-edition")
+        Spacer()
+        Button(language.text(.shareUndo),systemImage:"arrow.uturn.backward") {
+          if let last = past.popLast() { future.append(draft); draft = last }
+        }.disabled(past.isEmpty)
+        Button(language.text(.shareRedo),systemImage:"arrow.uturn.forward") {
+          if let next = future.popLast() { past.append(draft); draft = next }
+        }.disabled(future.isEmpty)
+        Button(language.text(.shareReader),systemImage:"rectangle.inset.filled.and.person.filled") { panel = .preview }.disabled(!canExport)
+      }.labelStyle(.iconOnly).buttonStyle(.borderless)
+      if draft.edition == .compare || draft.edition == .collection {
+        Button(language.text(draft.edition == .compare ? .sharePickRecord : .shareAddRecord), systemImage:"plus") { panel = .notes }.frame(minHeight:44)
+        if draft.edition == .compare && draft.hasPair {
+          Picker(language.text(.shareCompare),selection:editDraft.arrangement) {
+            Text(language.text(.shareStacked)).tag(ShareArrangement.stacked)
+            Text(language.text(.shareColumns)).tag(ShareArrangement.columns)
+            Text(language.text(.shareLetters)).tag(ShareArrangement.letters)
+          }.pickerStyle(.segmented)
+        }
+      }
+      if draft.edition == .voice { voiceControls }
+      HStack {
+        Button(language.text(.shareArrange),systemImage:"text.alignleft") { panel = .compose }
+        Spacer()
+        Button(language.text(.sharePrivacy) + (draft.risks.isEmpty ? "" : " · \(draft.risks.count)"),systemImage:"hand.raised") { panel = .privacy }
+      }.frame(minHeight:44)
+      if options.includesImages && document.images.count > 1 && !draft.individualPhotos {
+        Button(language.text(.shareOwnPages),systemImage:"rectangle.stack") { editDraft.wrappedValue.individualPhotos = true }
+          .font(.footnote)
+      }
+    }.font(.subheadline)
+  }
+  private var voiceControls: some View {
+    VStack(alignment:.leading,spacing:8) {
+      if audioBusy { ProgressView() }
+      else if source.audio.count > 1 {
+        Menu(language.text(.shareLoadVoice)) {
+          ForEach(Array(source.audio.enumerated()),id:\.element.id) { index, asset in
+            Button(language.text(.shareVoice) + " \(index+1)") { loadVoice(asset) }
+          }
+        }
+      } else if recording == nil, let asset = source.audio.first {
+        Button(language.text(.shareLoadVoice), systemImage:"waveform") { loadVoice(asset) }.frame(minHeight:44)
+      }
+      if source.images.isEmpty {
+        if pickingPhoto { ProgressView() }
+        else if postcardID != nil {
+          Button(language.text(.shareRemoveVoicePhoto),systemImage:"minus.circle") { clearPostcard() }
+        } else {
+          PhotosPicker(selection:$postcardPick,matching:.images) {
+            Label(language.text(.shareVoicePhoto), systemImage:"photo")
+          }
+        }
+      }
+      if let recording, draft.audioID == loadedAudioID {
+        Text(language.text(.shareClipHint)).font(.footnote).foregroundStyle(.secondary)
+        Stepper(language.text(.shareClipStart) + String(format:"  %.1f",draft.start), value: Binding(
+          get:{ draft.start },set:{ start in trim(recording,start:start,end:min(recording.duration,start+max(0.1,draft.end-draft.start))) }),
+          in:0...max(0,recording.duration-0.1),step:0.5)
+        Stepper(language.text(.shareClipEnd) + String(format:"  %.1f",draft.end), value: Binding(
+          get:{ draft.end },set:{ trim(recording,start:draft.start,end:$0) }),
+          in:min(draft.start+0.1,recording.duration)...min(draft.start+30,recording.duration),step:0.5)
+        HStack {
+          Button(language.text(player == nil ? .shareListen : .shareStopAudio)) { listen(recording) }
+          Spacer()
+          Button(language.text(.shareMovie) + " · \(Int(ceil(draft.end-draft.start)))s") { additionalExport("mp4") }
+            .disabled(!canExport || audioBusy || draft.bins.isEmpty)
+        }.frame(minHeight:44)
+      }
+      if audioError { Text(language.text(.shareFailed)).foregroundStyle(.secondary) }
+    }
+  }
+  private func clearPostcard() {
+    if let id = postcardID { photos.removeValue(forKey:id) }
+    postcardID = nil; postcardPick = nil; pickingPhoto = false
+  }
+  private func loadPostcard() async {
+    guard let item = postcardPick, isCurrent(), draft.edition == .voice else { return }
+    pickingPhoto = true
+    defer { if !Task.isCancelled { pickingPhoto = false; postcardPick = nil } }
+    do {
+      guard let data = try await item.loadTransferable(type:Data.self), data.count <= 32*1024*1024 else { throw ShareCardError.export }
+      let thumbnail = try await Task.detached(priority:.userInitiated) { try MediaPreviewDecoder.thumbnail(from:data) }.value
+      guard let image = UIImage(data:thumbnail.data) else { throw ShareCardError.export }
+      guard !Task.isCancelled, isCurrent(), draft.edition == .voice, postcardPick == item else { return }
+      let id = UUID().uuidString
+      photos[id] = image; postcardID = id; options.includesImages = true
+    } catch { if !Task.isCancelled { self.error = language.text(.sharePhotoLoadFailed) } }
+  }
+  private func loadVoice(_ asset: ServiceAsset) {
+    audioTask?.cancel(); player?.stop(); player = nil
+    recording = nil; loadedAudioID = nil; draft.audioID = nil; draft.bins = []
+    past = []; future = []
+    guard let owner, let client, isCurrent(), !source.isLocalRecord else { audioError = true; return }
+    audioBusy = true; audioError = false
+    audioTask = Task {
+      do {
+        let url = try await client.audioPlaybackFile(asset: asset, owner: owner)
+        let value: ShareRecording
+        do { value = try ShareRecording(url:url) } catch { try? FileManager.default.removeItem(at:url); throw error }
+        guard !Task.isCancelled,isCurrent() else { return }
+        past = []; future = []; recording = value; loadedAudioID = asset.id; draft.audioID = asset.id
+        trim(value,start:0,end:min(30,value.duration))
+      } catch { if !Task.isCancelled { audioBusy = false; audioError = true } }
+    }
+  }
+  private func trim(_ value: ShareRecording,start:Double,end:Double) {
+    player?.stop();player = nil
+    audioTask?.cancel(); audioBusy = true;audioError = false
+    draft.start = start;draft.end = end;draft.bins = []
+    let selectedID = draft.audioID
+    audioTask = Task {
+      do {
+        let task = Task.detached(priority:.userInitiated) { try value.waveform(from:start,to:end) }
+        let bins = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        guard !Task.isCancelled,isCurrent() else { return }
+        audioBusy = false
+        guard draft.audioID == selectedID, loadedAudioID == selectedID, draft.start == start, draft.end == end else { return }
+        draft.bins = bins
+      } catch { if !Task.isCancelled { audioBusy = false;audioError = true } }
+    }
+  }
+  private func listen(_ value: ShareRecording) {
+    guard isCurrent() else { return }
+    if let player { player.stop();self.player = nil;return }
+    guard !audioBusy, draft.audioID == loadedAudioID else { return }
+    do {
+      let next = try ShareAudition(value)
+      player = next
+      try next.play(start:draft.start,end:draft.end) { [weak next] in
+        if player === next { next?.stop();player = nil }
+      }
+    } catch { player = nil; audioError = true }
+  }
+  private func additionalExport(_ ext: String) {
+    guard isCurrent(),!exporting,let layout,canExport else { return }
+    let key = renderKey, words = document.copyText, audio = recording, image = preview
+    player?.stop();player = nil;exporting = true
+    exportTask = Task {
+      defer { exporting = false }
+      do {
+        let task = Task.detached(priority:.userInitiated) { () throws -> ShareCardExport in
+          let payload = try ShareCardExport(ext:ext)
+          let url = payload.files[0]
+          if ext == "md" { try Data(words.utf8).write(to:url,options:.atomic) }
+          else if ext == "pdf" {
+            let renderer = UIGraphicsPDFRenderer(bounds:CGRect(x:0,y:0,width:540,height:675))
+            var failure: Error?
+            try renderer.writePDF(to:url) { context in
+              for i in layout.pages.indices {
+                do {
+                  try Task.checkCancellation()
+                  try autoreleasepool {
+                    let bitmap = try layout.image(page:i)
+                    let rect = CGRect(x:0,y:0,width:bitmap.size.width/2,height:bitmap.size.height/2)
+                    context.beginPage(withBounds:rect,pageInfo:[:]);bitmap.draw(in:rect)
+                  }
+                } catch { failure = error; return }
+              }
+            }
+            if let failure { throw failure }
+          } else if let audio, let image { try await audio.movie(image:image,from:key.draft.start,to:key.draft.end,output:url) }
+          else { throw ShareCardError.export }
+          return payload
+        }
+        let payload = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        guard !Task.isCancelled, isCurrent(), renderKey == key else { return }
+        export = payload
+      } catch { if !Task.isCancelled && isCurrent() { handoffStatus = language.text(.shareFailed) } }
+    }
+  }
+
+  // A cached workspace can open even when its server is unreachable.
+  // Check support without sending the draft or delaying local exports.
+  private func checkReadingLinks() async {
+    readingLinksAvailable = false
+    linkCheckFailed = false
+    guard let client, let owner, isCurrent(), client.canManageReadingLinks(for: owner) else { return }
+    let config = try? await client.config()
+    guard !Task.isCancelled, isCurrent() else { return }
+    readingLinksAvailable = config?.capabilities.readingLinks == true
+    linkCheckFailed = config == nil
+  }
+
   private func loadStatistics() async {
     guard document.isNote, isCurrent() else { return }
     guard let client, let owner else { statsStatus = "Statistics unavailable. You can still share this card."; return }
@@ -526,7 +872,7 @@ struct ShareCardStudio: View {
   }
 
   private func updatePreview() async {
-    guard !Task.isCancelled, document.hasContent, isCurrent() else { return }
+    guard !Task.isCancelled, source.hasContent, isCurrent() else { return }
     let key = renderKey
     if preparedKey == key, preview != nil {
       rendering = false; error = nil
@@ -535,7 +881,7 @@ struct ShareCardStudio: View {
     previewRevision += 1
     let requestedRevision = previewRevision
     error = nil
-    guard document.hasWords || !key.photoIDs.isEmpty else {
+    guard document.hasWords || !key.photoIDs.isEmpty || !document.bins.isEmpty else {
       preparedKey = nil; layout = nil; preview = nil; rendering = false
       return
     }
@@ -544,7 +890,7 @@ struct ShareCardStudio: View {
     snapshot.journeyStats = journeyStats
     snapshot.languageCode = language.rawValue
     let document = snapshot, loadedPhotos = photos
-    let old = preparedKey?.options == key.options && preparedKey?.photoIDs == key.photoIDs && preparedKey?.stats == key.stats ? layout : nil
+    let old = preparedKey?.draft == draft && preparedKey?.options == key.options && preparedKey?.photoIDs == key.photoIDs && preparedKey?.stats == key.stats ? layout : nil
     do {
       // Let a slider settle before composing another bitmap.
       if let preparedKey, preparedKey.options != key.options, preparedKey.photoIDs == key.photoIDs {
@@ -553,7 +899,7 @@ struct ShareCardStudio: View {
       let task = Task.detached(priority: .userInitiated) { () throws -> (ShareCardLayout, UIImage, Int) in
         try Task.checkCancellation()
         let next = try old ?? ShareCardLayout(document: document, options: key.options, photos: loadedPhotos)
-        let index = old == nil ? 0 : min(key.page, max(0, next.ranges.count - 1))
+        let index = min(key.page, max(0, next.ranges.count - 1))
         return (next, try next.image(page: index), index)
       }
       let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
@@ -629,11 +975,16 @@ final class ShareCardExport: Identifiable, @unchecked Sendable {
       }
     } catch { try? FileManager.default.removeItem(at: directory); throw error }
   }
+  init(ext: String) throws {
+    directory = FileManager.default.temporaryDirectory.appendingPathComponent("TormieEdition-" + id.uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.complete])
+    files = [directory.appendingPathComponent("Tormie." + ext)]
+  }
   var imageProviders: [NSItemProvider] {
     files.map { file in
       let provider = NSItemProvider()
       provider.suggestedName = file.deletingPathExtension().lastPathComponent
-      provider.registerFileRepresentation(forTypeIdentifier: UTType.png.identifier, fileOptions: [], visibility: .all) {
+      provider.registerFileRepresentation(forTypeIdentifier: (UTType(filenameExtension: file.pathExtension) ?? .data).identifier, fileOptions: [], visibility: .all) {
         [self] completion in
         // An extension may request the file after the activity view appears.
         withExtendedLifetime(self) { completion(file, false, nil) }
