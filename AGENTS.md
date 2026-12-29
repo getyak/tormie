@@ -29,6 +29,8 @@ Use the [CI verification guide](docs/ci-checks.md) for updates. Check the plan a
 
 Keep credentials, private records, account-specific administration links, local exports and temporary assets out of Git. Use synthetic content when a demonstration needs data, and label it as synthetic.
 
+For owner-authorized Agent evaluations, retain the test account, isolated workspaces and receipts for later inspection. Follow the [evaluation guide](scripts/agent-eval/README.md). Give the owner one private entry point for the results and usage. Report total campaign usage separately from one person's capture and conversation usage.
+
 Keep imported originals private. Imports must not trigger model or speech processing. New capture feedback and explicit transcription remain separate visible actions. API tokens require source and history read scopes before they can include data in a write or model request.
 
 ## Local updates and releases
