@@ -133,14 +133,21 @@ private struct CallLine: Identifiable {
 @MainActor @Observable private final class CallModel {
   enum Phase { case setup, permission, connecting, active, ending, result }
   var phase: Phase = .setup
-  var keep = false, recent = false, slow = false, muted = false, captions = true
+  var keep = false
+  var recent = false
+  var slow = false
+  var muted = false
+  var captions = true
   var changingMute = false
   var voice = "marin"
   var lines: [CallLine] = []
   var marks = Set<Int>()
   var review = ""
-  var saved = false, spoke = false, copied = false
-  var seconds = 0, maximum = 600
+  var saved = false
+  var spoke = false
+  var copied = false
+  var seconds = 0
+  var maximum = 600
   var outcome = InterfaceMessage.callEnded
   var showResultDetail = false
   var level: Float = 0

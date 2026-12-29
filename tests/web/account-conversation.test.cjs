@@ -3292,7 +3292,7 @@ test('GPT-Live cancels pending microphone permission and stays hidden without th
     Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:()=>new Promise(resolve=>{
       window.grant=()=>resolve({getTracks:()=>[{stop(){window.stopped=true;}}]});
     })}});
-    await makeChat({chatPage:true,source:'macos',capabilities:{ai:true,live_calls:true}}).open();
+    await makeChat({chatPage:true,source:'macos',capabilities:{ai:false,live_calls:true}}).open();
   });
   await page.locator('.call-launch').click();
   await page.locator('[data-action=start]').click();

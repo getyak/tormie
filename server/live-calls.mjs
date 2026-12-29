@@ -83,6 +83,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
   function connect(client,identity) {
     const {user,verify}=identity, transcript=new CallTranscript();
     let pendingMute,closing,upstream,lease,frame,scope,watch,opened=0,ready=0,bytes=0,ended=false,muted=false;
+    let lastOutput=0,lastProviderPong=0;
     let pong=performance.now(),ping=pong,last=pong,lastCheck=0,lastControl=0,controlCount=0,drain;
     const send = value => {
       if (!isOpen(client))return;
@@ -170,12 +171,13 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
         if(event.type==='error')return stop('call_unavailable');
         if(event.type==='session.started') {
           if(ready || event.session?.model!==LIVE_MODEL)throw new Error('unexpected session');
-          ready=last=ping=pong=performance.now();
+          lastOutput=lastProviderPong=ready=last=ping=pong=performance.now();
           send({type:'ready',id:lease.id,model:LIVE_MODEL,sample_rate:LIVE_RATE,max_seconds:lease.seconds});
           return;
         }
         if(!ready)return;
         if(event.type==='session.output_audio.delta') {
+          lastOutput=performance.now();
           const pcm=Buffer.from(event.delta,'base64');
           if(pcm.length%2||pcm.length>96000)throw new Error('invalid audio');
           for(let offset=0;offset<pcm.length;offset+=9600)send(pcm.subarray(offset,offset+9600));
@@ -186,6 +188,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
           if(!pendingMute || pendingMute.id!==event.client_event_id)return;
           if(pendingMute.value!==(event.type==='session.input_audio.muted'))return stop('call_disconnected');
           muted=pendingMute.value;
+          lastOutput=performance.now();
           pendingMute=null;
           last=performance.now();
           send({type:'muted',value:muted});
@@ -208,6 +211,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
       upstream.on('close',()=>{providers.delete(upstream);clearTimeout(drain);stop('call_disconnected');});
       upstream.on('unexpected-response',(_,res)=>{res.resume();stop(res.statusCode===429?'call_busy':'call_unavailable');});
       upstream.on('message',onProvider);
+      upstream.on('pong',()=>{lastProviderPong=performance.now();});
       upstream.once('open',()=>{
         if(ended)return cleanupProvider();
         try {
@@ -251,8 +255,11 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
         if(!ready){if(now-(opened||last)>(opened?15000:6000))stop('call_timeout');return;}
         valid(true);
         if(closing)return;
-        if(now-pong>15000)return stop('call_disconnected');
-        if(now-ping>5000){client.ping();send({type:'heartbeat'});ping=now;}
+        if(now-pong>15000 || now-lastProviderPong>15000 || (!muted && now-lastOutput>15000))
+          return stop('call_disconnected');
+        if(now-ping>5000){
+          client.ping();upstream.ping();send({type:'heartbeat'});ping=now;
+        }
         if(pendingMute && now-pendingMute.at>4000)return stop('call_disconnected');
         if(now-ready>=lease.seconds*1000)return finishCall('call_limit');
         if(!muted && now-last>8000)stop('call_disconnected');

@@ -383,7 +383,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
   function canCall() {
     return current() && capability('live_calls')===true && !!conversationID &&
       agentID==='tormie' && !remoteSelected() && !target?.writing && !research &&
-      !target?.is_note_research && !accessLost && replyAvailable();
+      !target?.is_note_research && !accessLost;
   }
   function beginCall() {
     if(liveCall || !canCall() || captureBusy || sending || replyBlocksSend())return;

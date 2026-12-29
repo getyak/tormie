@@ -140,6 +140,11 @@ internal static class VoiceCallDialog
             {
                 session = await workspace.ConnectCallAsync(options, lifetime.Token);
                 if (lifetime.IsCancellationRequested || !current()) return;
+                player.PlaybackStopped += (_, e) =>
+                {
+                    if (active && e.Exception != null)
+                        root.DispatcherQueue.TryEnqueue(() => { if (active) { StopMedia(); lifetime.Cancel(); } });
+                };
                 player.Init(playback);
                 mic.DataAvailable += (_, e) => session.Capture(e.Buffer, e.BytesRecorded);
                 mic.RecordingStopped += (_, e) => { if (active && e.Exception != null) lifetime.Cancel(); };

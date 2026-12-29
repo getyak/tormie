@@ -39,7 +39,7 @@ public sealed partial class WorkspaceController : ICallWorkspace
             if (!IsCurrent(generation)) throw new OperationCanceledException();
             if (reply.Str("type") != "ready" || reply.Str("model") != "gpt-live-1.2" || reply.Int("sample_rate") != 24000)
                 throw new InvalidDataException(VoiceCall.Describe(reply.Str("reason")));
-            return new VoiceCall(socket, () => IsCurrent(generation), Math.Clamp(ready.Int("max_seconds"), 1, 600));
+            return new VoiceCall(socket, () => IsCurrent(generation), Math.Clamp(reply.Int("max_seconds"), 1, 600));
         }
         catch { socket.Dispose(); throw; }
     }

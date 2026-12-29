@@ -27,6 +27,7 @@ async function fixture(t,options={}) {
       if(event.type==='session.start')queueMicrotask(()=>this.deliver({type:'session.started',session:{model:event.session.model}}));
       if(event.type==='session.close'&&!this.manualClose)queueMicrotask(()=>this.deliver({type:'session.closed',reason:'close_requested',usage:{seconds:2}}));
     }
+    ping(){this.emit('pong');}
     deliver(event){this.emit('message',Buffer.from(JSON.stringify(event)),false);}
     terminate(){if(this.readyState===3)return;this.readyState=3;this.emit('close');}
   }
