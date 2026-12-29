@@ -65,7 +65,8 @@ public sealed class VoiceCall : IDisposable
         _current = current;
         _seconds = seconds;
     }
-    public bool Current => _current() && !_stop.IsCancellationRequested;
+    public bool OwnerCurrent => _current();
+    public bool Current => OwnerCurrent && !_stop.IsCancellationRequested;
 
     internal static byte[] Start(CallSettings value) => JsonSerializer.SerializeToUtf8Bytes(new
     {

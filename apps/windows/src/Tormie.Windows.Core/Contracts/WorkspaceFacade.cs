@@ -65,7 +65,7 @@ public sealed record SendOutcome(ChatMessage Message, RunInfo? Run, OutboxOperat
 /// <summary>The result of asking for a new conversation. A queued create has no service identity yet.</summary>
 public sealed record ConversationCreateOutcome(Conversation? Conversation, OutboxOperation Operation, bool Queued);
 
-public sealed record MessagesView(IReadOnlyList<ChatMessage> Messages, IReadOnlyList<RunInfo> Runs, string? NextCursor, bool FromCache);
+public sealed record MessagesView(IReadOnlyList<ChatMessage> Messages, IReadOnlyList<RunInfo> Runs, string? NextCursor, bool FromCache, bool CallEligible = false);
 
 /// <summary>UI-facing controller. Every method is safe to call from the UI thread.</summary>
 public interface IWorkspaceController : IAsyncDisposable

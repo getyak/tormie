@@ -70,17 +70,19 @@ internal static class VoiceCallDialog
         }
         timer.Tick += (_, _) =>
         {
-            if (active && session?.TimedOut == true)
-            {
-                StopMedia();
-                lifetime.Cancel();
-                return;
-            }
-            if (!current() || (active && session?.Current == false))
+            if (!current() || session?.OwnerCurrent == false)
             {
                 StopMedia();
                 lifetime.Cancel();
                 dialog.Hide();
+                return;
+            }
+            // A service-initiated end also stops the writer. Leave results and
+            // marked words available while the final receipt returns to the UI.
+            if (active && session != null && (session.TimedOut || !session.Current))
+            {
+                StopMedia();
+                if (session.TimedOut) lifetime.Cancel();
             }
             else if (active) status.Text = watch.Elapsed.ToString(@"mm\:ss") + (muted ? "   Microphone off" : "   Listening");
         };

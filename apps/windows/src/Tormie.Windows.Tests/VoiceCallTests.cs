@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Tormie.Windows.Core.Transport;
 using Tormie.Windows.Core.Workspace;
 using Xunit;
 
@@ -20,6 +21,24 @@ public sealed class VoiceCallTests
         Assert.False(start.GetProperty("keep").GetBoolean());
         Assert.False(start.GetProperty("recent").GetBoolean());
         Assert.Equal(7, start.EnumerateObject().Count());
+    }
+
+    [Theory]
+    [InlineData("daily", "tormie", false, null, true)]
+    [InlineData("topic", "tormie", false, null, true)]
+    [InlineData("card", "tormie", false, null, true)]
+    [InlineData("daily", "another", false, null, false)]
+    [InlineData("topic", "tormie", true, null, false)]
+    [InlineData("card", "tormie", false, "2026-01-01", false)]
+    [InlineData("legacy", "tormie", false, null, false)]
+    public void OnlyEligibleCurrentThreadsOfferCalls(string kind, string agent, bool research, string? archived, bool eligible)
+    {
+        var json = JsonSerializer.SerializeToElement(new { conversation = new {
+            id = "thread", agent_id = agent, kind, archived_at = archived, is_note_research = research
+        } });
+        Assert.Equal(eligible, TormieApiClient.SupportsCall(json, "thread"));
+        Assert.False(TormieApiClient.SupportsCall(json, "different"));
+        Assert.False(TormieApiClient.SupportsCall(default, "thread"));
     }
 
     [Fact]
