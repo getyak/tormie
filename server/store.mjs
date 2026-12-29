@@ -73,11 +73,28 @@ export class Store {
     this.db = new DatabaseSync(join(directory, 'tormie.sqlite'));
     const tagIndexExisted = !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='record_tags'").get();
     chmodSync(join(directory, 'tormie.sqlite'), 0o600);
+    // Rebuild only legacy tables whose expiry column was declared NOT NULL.
+    // Disable FK enforcement during the swap so dependent tables keep their rows.
+    for (const table of ['sessions', 'token_activity']) {
+      const columns = this.db.prepare(`PRAGMA table_info(${table})`).all();
+      if (!columns.some(column => column.name === 'expires_at' && column.notnull)) continue;
+      const definition = this.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(table).sql;
+      const objects = this.db.prepare("SELECT sql FROM sqlite_master WHERE tbl_name=? AND type IN ('index','trigger') AND sql IS NOT NULL").all(table);
+      const replacement = definition.replace(/expires_at\s+TEXT\s+NOT\s+NULL/i, 'expires_at TEXT').replace(new RegExp(`^(CREATE TABLE(?: IF NOT EXISTS)?\\s+)["\\x60\\[]?${table}["\\x60\\]]?`, 'i'), '$1' + table + '_expiry_new');
+      const names = columns.map(column => '"' + column.name.replaceAll('"', '""') + '"').join(',');
+      this.db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE');
+      try {
+        this.db.exec(`${replacement}; INSERT INTO ${table}_expiry_new (${names}) SELECT ${names} FROM ${table}; DROP TABLE ${table}; ALTER TABLE ${table}_expiry_new RENAME TO ${table};`);
+        for (const object of objects) this.db.exec(object.sql);
+        this.db.exec('COMMIT');
+      } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+      finally { this.db.exec('PRAGMA foreign_keys=ON'); }
+    }
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT NOT NULL UNIQUE,password_hash TEXT,salt TEXT,email_verified INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS account_avatars(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,revision INTEGER NOT NULL,photo TEXT NOT NULL,tone TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS identities(provider TEXT,subject TEXT,realm TEXT DEFAULT '',user_id TEXT NOT NULL REFERENCES users(id),email TEXT,PRIMARY KEY(provider,subject,realm));
-      CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),kind TEXT NOT NULL,scopes TEXT NOT NULL,expires_at TEXT NOT NULL,name TEXT,created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),kind TEXT NOT NULL,scopes TEXT NOT NULL,expires_at TEXT,name TEXT,created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS token_activity(
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         id TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,
@@ -123,6 +140,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS record_tags(record_id TEXT NOT NULL REFERENCES records(id),user_id TEXT NOT NULL REFERENCES users(id),tag TEXT NOT NULL,PRIMARY KEY(record_id,tag));
       CREATE INDEX IF NOT EXISTS tag_owner_path ON record_tags(user_id,tag,record_id);
       CREATE TABLE IF NOT EXISTS record_tag_indexed(record_id TEXT PRIMARY KEY REFERENCES records(id),user_id TEXT NOT NULL REFERENCES users(id),version INTEGER NOT NULL,index_version INTEGER NOT NULL);`);
+    // Only the device approval flow can attest to a grant's origin. Legacy
+    // names and scopes can also belong to manually created API credentials.
+    this.db.exec('CREATE TABLE IF NOT EXISTS cli_device_grants(hash TEXT PRIMARY KEY REFERENCES sessions(hash) ON DELETE CASCADE)');
     // The index is rebuildable; original records, revisions and source hashes
     // remain untouched. A marker commits only after a complete backfill.
     this.transaction(() => {
@@ -282,18 +302,19 @@ export class Store {
     if (apiTokenHash !== undefined && (kind !== 'api' || typeof apiTokenHash !== 'string' || apiTokenHash.length !== 64 || !/^[0-9a-f]+$/.test(apiTokenHash))) {
       throw new TypeError('A precommitted hash belongs only to an API token.');
     }
+    if (days === null && kind !== 'api') throw new TypeError('Sessions must expire.');
     const token = apiTokenHash === undefined ? (kind === 'api' ? 'tmk_' : 'tms_') + randomBytes(32).toString('base64url') : null;
     const hash = apiTokenHash ?? sha(token);
-    const expires_at = new Date(Date.now() + days * 86400000).toISOString();
+    const expires_at = days === null ? null : new Date(Date.now() + days * 86400000).toISOString();
     const createdAt=now();
     this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)').run(hash, user, kind, json(scopes), expires_at, name, createdAt);
     if(kind==='session' && !(previousHash && this.sessionDevices.rotate(previousHash,hash,user)))this.sessionDevices.create(hash,user,createdAt,device);
-    return { ...(token ? {token} : {}), ...(kind==='api'?{created_at:createdAt}:{}), expires_at, id: hash.slice(0, 24), scopes };
+    return { ...(token ? {token} : {}), ...(kind==='api'?{created_at:createdAt}:{}), expires_at, never_expires: expires_at === null, id: hash.slice(0, 24), scopes };
   }
   developerGrants(user) {
     // Revoked entries are informational only. Keep them out of the live token
     // list used by clients to reconcile revocation or an interrupted issuance.
-    const decode = row => ({ ...row, scopes: JSON.parse(row.scopes) });
+    const decode = row => ({ ...row, scopes: JSON.parse(row.scopes), never_expires: row.expires_at === null });
     const tokens = this.db.prepare(`SELECT substr(s.hash,1,24) AS id,s.name,s.scopes,s.expires_at,s.created_at,a.last_used_at
       FROM sessions s LEFT JOIN token_activity a ON a.user_id=s.user_id AND a.id=substr(s.hash,1,24) AND a.created_at=s.created_at
       WHERE s.user_id=? AND s.kind='api' ORDER BY s.created_at DESC`).all(user).map(decode);
@@ -303,7 +324,7 @@ export class Store {
   }
   authenticate(token) {
     if (typeof token !== 'string' || !/^tm[sk]_/.test(token)) fail(401, 'unauthorized', 'Sign in to continue.');
-    const row = this.db.prepare('SELECT * FROM sessions WHERE hash=? AND expires_at>?').get(sha(token), now());
+    const row = this.db.prepare('SELECT * FROM sessions WHERE hash=? AND (expires_at IS NULL OR expires_at>?)').get(sha(token), now());
     if (!row) fail(401, 'session_expired', 'Your session has expired. Sign in again.');
     if (row.kind === 'api') {
       // Only one timestamp per grant. A busy terminal should not force a

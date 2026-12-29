@@ -5647,8 +5647,8 @@ import XCTest
     destination.tap()
     let unavailable = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Public links unavailable")).firstMatch
     XCTAssertTrue(unavailable.waitForExistence(timeout: 5), "Share must explain why a public link cannot be generated.")
-    XCTAssertFalse(unavailable.isEnabled)
     snapshot("offline-share-options")
+    XCTAssertFalse(unavailable.isEnabled, unavailable.debugDescription)
   }
 
   func testPRODUCT04CrossClientSync() async throws {

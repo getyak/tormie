@@ -1473,3 +1473,15 @@
   & .card-record-header { min-height:22px; margin-bottom:12px; gap:0; }
   & .record-actions:empty { display:none; }
 }
+
+.share-excerpt-bar:not([hidden]) {
+  position: fixed; z-index: 1400; display: flex; align-items: center; flex-wrap: wrap;
+  max-width: calc(100vw - 16px); gap: 1px; border-radius: 10px; padding: 3px;
+  background: #26372d; color: white; box-shadow: 0 5px 18px #18291f26;
+}
+.share-excerpt-bar button:not([hidden]) {
+  display: block; border: 0; background: transparent; color: inherit; padding: 8px;
+  font: 500 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; border-radius: 7px;
+}
+.share-excerpt-bar button:hover { background: #ffffff20; }
+@media (pointer:coarse) { .share-excerpt-bar button { min-height: 44px; } }

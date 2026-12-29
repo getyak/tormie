@@ -645,3 +645,38 @@ test('share statistics contain only owned active metadata and require an interac
   const mismatch=await fetch(result.response.url,{headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':other.id}});
   assert.equal(mismatch.status,409);
 });
+
+test('reading links accept only sealed text from an interactive owner and enforce expiry and revocation',async t=>{
+  const {request,app,origin,token,user}=await fixture(t);
+  const {sealText}=await import('../../apps/web/share-links.mjs');
+  const {ciphertext,key}=await sealText('Synthetic · private example');
+  const create={ciphertext,hours:1};
+  const api=app.store.issueSession(user.id,{kind:'api',scopes:['records:read']});
+  assert.equal((await request('/reading-links',create,api.token)).response.status,403);
+  assert.equal((await request('/reading-links',null,api.token)).response.status,403);
+  assert.equal((await request('/reading-links',null)).response.status,401);
+  assert.equal((await request('/reading-links',{...create,hours:100},token)).response.status,400);
+  assert.equal((await request('/reading-links',{...create,ciphertext:'raw text'},token)).response.status,400);
+  const first=await request('/reading-links',create,token);
+  assert.equal(first.response.status,201);
+  const {id,expires,created}=first.data;
+  assert.equal(expires-created,3600000);
+  const url=origin+'/api/v1/reading/'+id;
+  const response=await fetch(url);
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('content-security-policy'),/default-src 'none'/);
+  assert.match(response.headers.get('cache-control'),/no-store/);
+  const page=await response.text();
+  assert.ok(page.includes(ciphertext)&&!page.includes(key)&&!page.includes('Synthetic')&&!page.includes(user.id));
+  assert.deepEqual((await request('/reading-links',null,token)).data.links,[first.data]);
+  const other=app.store.createUser('other-reading@example.invalid','synthetic-pass');
+  const peer=app.store.issueSession(other.id,{kind:'session'});
+  assert.deepEqual((await request('/reading-links',null,peer.token)).data.links,[]);
+  await request('/reading-links/revoke',{id},peer.token);
+  assert.equal((await fetch(url)).status,200);
+  assert.equal((await request('/reading-links/revoke',{id},token)).response.status,200);
+  assert.equal((await fetch(url)).status,404);
+  const second=await request('/reading-links',create,token);
+  app.store.db.prepare('UPDATE reading_links SET expires=0 WHERE id=?').run(second.data.id);
+  assert.equal((await fetch(origin+'/api/v1/reading/'+second.data.id)).status,404);
+});

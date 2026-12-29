@@ -1403,6 +1403,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             } else if kind == "window", sender === self.webView, let action = body["action"] as? String, ["quick", "expand", "pin"].contains(action) {
                 self.setWindowMode(action, focus: action != "pin")
                 respond(["ok": true, "compact": self.isCompact, "pinned": self.window.level == .floating])
+            } else if kind == "checkSharePhoto" {
+                guard let encoded = body["jpeg"] as? String, encoded.utf8.count <= 8 * 1024 * 1024 else {
+                    respond(["error": "Photo unavailable."]); return
+                }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let recognized = SharePhotoReview.words(encoded)
+                    DispatchQueue.main.async {
+                        guard isCurrent() else { respond(["cancelled": true]); return }
+                        if let recognized { respond(["text": recognized]) }
+                        else { respond(["error": "Check this photo manually."]) }
+                    }
+                }
             } else if kind == "saveOriginal" {
                 guard let base64=body["base64"] as? String,let filename=body["filename"] as? String,
                       let payload=OriginalFilePayload(base64:base64,filename:filename) else { respond(["error":"The original file could not be prepared."]);return }

@@ -1,0 +1,36 @@
+:root { color: #18251e; background: #fbf9f4; font: 16px/1.45 system-ui, sans-serif; }
+body { margin: auto; width: min(92%, 1440px); padding: 1rem 0 3rem; }
+a { color: #174832; text-underline-offset: .23em; }
+a:focus-visible, summary:focus-visible { outline: 3px solid #34734c; outline-offset: 2px; }
+header, .home, .links { display: flex; align-items: center; gap: clamp(.8rem, 2.5vw, 2rem); }
+header a { text-decoration: none; padding-block: .6rem; }
+header a:hover { text-decoration: underline; }
+.home { margin-right: auto; gap: .25em; font: bold 1.7rem Georgia, serif; letter-spacing: -.04em; }
+h1 { font: 500 clamp(2.25rem, 4.4vw, 4rem)/1.08 Georgia, serif; letter-spacing: -.045em; margin: .55em 0 .2em; }
+.intro { color: #4c6253; margin: 0 0 1.55rem; }
+.stage { display: grid; gap: 1.5rem; align-items: start; }
+video { display: block; width: 100%; height: auto; aspect-ratio: 16/9; border-radius: .8rem; background: #132a1d; box-shadow: 0 3px 18px #1d352420; }
+video::cue { color: white; background: #12291fee; font-size: clamp(13px, 1.55vw, 24px); }
+nav { max-height: 15rem; overflow: auto; scrollbar-width: thin; }
+nav a { display: flex; gap: 1rem; align-items: center; min-height: 44px; padding: .2rem .8rem; border-bottom: 1px solid #dcded2; text-decoration: none; }
+nav a:focus-visible { outline-offset: -3px; }
+nav a:hover { text-decoration: underline; }
+nav a[aria-current] { background: #e2ebdb; box-shadow: inset 3px 0 #174832; font-weight: 600; }
+nav span { font-size: .9em; font-variant-numeric: tabular-nums; color: #506750; }
+.links { flex-wrap: wrap; row-gap: .6em; margin: 1.4rem 0; }
+details { border-top: 1px solid #dcded2; color: #485b4a; padding: .95em 0; }
+details p { max-width: 74ch; }
+summary { cursor: pointer; }
+@media (min-width: 930px) {
+  .stage:has(nav:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(18.5rem, 24%); }
+  nav { align-self: stretch; height: 0; min-height: 100%; max-height: none; }
+}
+@media (max-width: 550px) {
+  body { width: 92%; padding-top: .5rem; font-size: .91rem; }
+  .home { font-size: 1.35rem; }
+  .home img { width: 21px; height: auto; }
+  header { font-size: .9em; gap: .8em; }
+  .stage { gap: 1rem; }
+  .intro { font-size: .94em; }
+  .links a:nth-child(3) { flex-basis: 100%; }
+}

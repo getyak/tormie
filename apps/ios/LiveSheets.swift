@@ -1561,7 +1561,7 @@ struct LiveRecordDetail: View {
         }
         .sheet(item: $shareRequest) { request in
           if request.isCurrent(in: store) {
-            ShareCardStudio(document: request.document, client: store.client, owner: request.owner,
+            ShareCardStudio(document: request.document, client: store.client, owner: request.owner, nearby: { store.records },
               isCurrent: { request.isCurrent(in: store) })
           }
         }

@@ -49,6 +49,8 @@ targets:
       - path: ShareCardCore.swift
       - path: ShareCardRenderer.swift
       - path: ShareCardStudio.swift
+      - path: ShareEditionViews.swift
+      - path: ShareRecording.swift
       - path: ChatMarkdown.swift
       - path: AssistantMarkdown.swift
       - path: MarkdownEditor.swift

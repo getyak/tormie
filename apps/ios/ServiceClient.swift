@@ -85,6 +85,7 @@ struct ServiceConfig: Decodable, Sendable {
     }
     var voiceWaveforms: Bool? = nil
     var sharedLibrary: Bool? = nil
+    var readingLinks: Bool? = nil
     var recordActivity: Bool? = nil
     var feedbackRunRetry: Bool? = nil
     var focusedCardDiscussions: Bool? = nil
@@ -1381,6 +1382,10 @@ struct ServiceClient: Sendable {
     guard response.counts.count == boundaries.count - 1,
       response.counts.allSatisfy({ (0...Int.max / 31).contains($0) }) else { throw WorkspaceError.invalidResponse }
     return response.counts
+  }
+  func canManageReadingLinks(for owner: WorkspaceIdentity) -> Bool {
+    expectedUserID == owner.userID && token != nil &&
+      (try? WorkspaceIdentity(baseURL: baseURL, userID: owner.userID)) == owner
   }
   func shareStats(owner: WorkspaceIdentity) async throws -> ServiceShareStats {
     guard expectedUserID == owner.userID,

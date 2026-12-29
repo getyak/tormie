@@ -1,3 +1,4 @@
+import {installShareSelection} from './share-selection.mjs';
 import {createNavigation} from './desktop-navigation.mjs';
 import {mountLanguage,presentation,activeTranslator} from './interface-language.mjs';
 const say=(key,args)=>activeTranslator()(key,args);
@@ -86,6 +87,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   host.onError?.(error);
  };
 
+ const clearExcerpts=installShareSelection({root,host,current,signal:events.signal,records:()=>notes.snapshot().records,t:key=>shellT(key),notify:showStatus});
  const mac=host.source==='macos',hasNotesSync=mac&&typeof host.syncNotes==='function';
  const unifiedMacChat=()=>mac&&host.capabilities?.()?.shared_agent_conversation===true;
  // Chat already opens the account responder. Preserve direct access to other devices.
@@ -168,7 +170,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   void chatNotesSearch.reader.open('records',detail).catch(report);
  },onRelated:detail=>open('related',{
   ...detail,restoreOnClose:notes.rememberReadingPosition(),resolveOpener:()=>notesPane.querySelector('[data-record="'+CSS.escape(detail.source.record_id)+'"] [data-card-menu]')||nav.querySelector('#sidebar-nav-records'),
- }),onShare:record=>host.shareNote(record),onLibrary:record=>void navigate('library',{record}).catch(report),onEditPlaces:(record,opener)=>places.editNote(record,opener),onAnnotate:source=>void open('annotation',{source}),onReminder:source=>void open('records',{source,reminder:true}),onWork:async(work,note)=>{if(work.scope==='local'){await capture.prepareClose();if(current())await host.inspectLocalWork?.(work);}else {
+ }),onShare:record=>host.shareNote(record,()=>notes.snapshot().records),onLibrary:record=>void navigate('library',{record}).catch(report),onEditPlaces:(record,opener)=>places.editNote(record,opener),onAnnotate:source=>void open('annotation',{source}),onReminder:source=>void open('records',{source,reminder:true}),onWork:async(work,note)=>{if(work.scope==='local'){await capture.prepareClose();if(current())await host.inspectLocalWork?.(work);}else {
   const destination=workTarget(work,!(work.kind==='conversation'&&work.conversation_id&&work.status==='complete'));
   if(host.source==='web'){
    destination.noteResult={preview:note?.quote?.trim().slice(0,320)||null};
@@ -579,6 +581,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   if(host.localArchive && (kind==='agent'||kind==='conversation'))return navigate(kind,detail);
   dismissWelcome();if(kind==='library'||kind==='places')return navigate(kind,detail);closeMore();const serial=++navigationSerial;if(!current())return;try{if(chatNotesSearch&&!await prepareChatNotesSearch())return;if(!current()||serial!==navigationSerial)return;if(kind==='agent'||kind==='conversation'&&!detail.card&&!detail.askNotes&&!detail.writingSession)await capture.prepareClose();if(page==='local-pane')await host.prepareLocalPane?.();if(!current()||serial!==navigationSerial)return;const opened=await workspace.open(kind,detail);if(current()&&serial===navigationSerial){if(kind==='conversation'&&page==='local-pane'){page='notes';renderPage();renderNavigation();}layout.dismiss();return opened;}}catch(error){if(current()&&serial===navigationSerial)report(error);}}
  async function navigate(next,detail={}){
+  clearExcerpts();
   dismissWelcome();
   if(host.localArchive && ['conversation','agent','plugins','library'].includes(next)){
    detail={...detail,localRoute:next};

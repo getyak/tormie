@@ -281,3 +281,21 @@ test('device challenge starts and interactive code guesses have separate rate li
   assert.ok(guesses.includes(429));
   assert.equal((await f.verify('approve', flow.user_code)).status, 429);
 });
+
+
+test('only live device grants refresh when near expiry', async t => {
+  const f=await fixture(t), flow=await f.start();
+  await f.verify('approve',flow.user_code);
+  await f.poll(flow);
+  const headers={Authorization:'Bearer '+flow.token};
+  const first=await f.request(device('refresh'),{},headers);
+  assert.equal(first.status,200);
+  f.app.store.db.prepare('UPDATE sessions SET expires_at=? WHERE hash=?').run(new Date(Date.now()+86400000).toISOString(),hashFor(flow.token));
+  const refreshed=await f.request(device('refresh'),{},headers);
+  assert.equal(refreshed.status,200);
+  assert.ok(Date.parse(refreshed.body.expires_at)>Date.now()+29*day);
+  const manual=f.app.store.issueSession(f.owner.id,{kind:'api',scopes:['records:read'],name:'Tormie CLI'});
+  assert.equal((await f.request(device('refresh'),{},{Authorization:'Bearer '+manual.token})).status,403);
+  f.app.store.db.prepare('UPDATE sessions SET expires_at=? WHERE hash=?').run(new Date(Date.now()-day).toISOString(),hashFor(flow.token));
+  assert.equal((await f.request(device('refresh'),{},headers)).status,401);
+});

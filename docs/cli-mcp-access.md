@@ -45,3 +45,8 @@ The scoped server rechecks the pinned account, token and service flags on each o
 - **Bounded results** may require a smaller limit or chunk length. The scoped server caps the complete MCP response at 32 KiB. Use returned cursors or offsets to continue.
 
 The public server offers no local file writes, arbitrary code execution, token administration, model dispatch or external account connections. Revoke the token in Developer access or the issuing workspace and remove the local secret when retiring a host.
+
+
+Knowledge credentials default to 90 days; choose 7, 30, 90, 365 days or an acknowledged permanent credential in Developer access. Permanent credentials remain valid until revoked. Connector credentials remain limited to 30 days. Developer access shows last use and offers replacement credentials near expiry; the old credential remains valid until expiry or revocation.
+
+New CLI device grants last 30 days and refresh opportunistically when used within seven days of expiry. Older grants retain their original expiry. Sign in again once to enable refresh. A token name cannot establish device approval. macOS stores the grant in Keychain; other supported Unix systems use `$XDG_CONFIG_HOME/tormie/credentials.json` (or `~/.config/tormie/credentials.json`) with private permissions.

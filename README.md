@@ -4,6 +4,12 @@ A memory companion grounded in what you save.
 
 Tormie is an English-first product being designed for quick, voice-first capture and an ongoing conversation with a long-term agent. Text, photos, video and files are also part of the intended capture model. Original words and files remain distinct from the agent's interpretation.
 
+<a href="https://tormie.com/watch/"><img src="apps/website/public/watch/poster.jpg" alt="Watch the Tormie product tour, 5 minutes and 8 seconds" width="560"></a>
+
+**[Watch the full tour · 5:08](https://tormie.com/watch/)** · Mandarin narration, English and Chinese subtitles · [YouTube](https://www.youtube.com/watch?v=-3Mno01r5Ms) · [哔哩哔哩](https://www.bilibili.com/video/BV1LY2gzWEzi/)
+
+Follow the [agent’s search and citations](https://tormie.com/watch/#t=81.255), [correct a learned preference](https://tormie.com/watch/#t=154.975), or [read a specific note version from the CLI](https://tormie.com/watch/#t=211.215). The final section covers [running Tormie on your Mac](https://tormie.com/watch/#t=252.925).
+
 ## Project status
 
 See [Tormie Docs](https://tormie.com/docs/) for platform availability and user guides. The [product help contract](docs/product-help.md) covers the shared Chat tool and publishing workflow.

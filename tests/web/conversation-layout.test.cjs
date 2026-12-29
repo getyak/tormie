@@ -221,6 +221,9 @@ test('Mac waits for native search ownership before painting a fallback Search fi
    assert.equal(await search.evaluate(el=>el===document.activeElement),true);
   }
  }
+ // The search response can trigger another work read as the cards render.
+ // Let it finish before WebKit tears down the last document, too.
+ await finishNoteReads();
 });
 
 test('Mac Chat, Ask Tormie and note discussion share one responder header and predictable menu',async t=>{
@@ -1186,7 +1189,9 @@ for(const engine of [chromium,webkit]){
   await pane.waitFor({state:'detached'});
   await page.setViewportSize({width:1150,height:740});
   await composeOnCard(page,id);
-  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic unsent question');
+  // The draft is restored before the composer accepts focus. WebKit would
+  // otherwise dispatch Escape to the document body while the pane is busy.
+  await page.waitForFunction(()=>document.querySelector('.card-discussion-pane[aria-busy="false"] .conversation-composer textarea:enabled')?.value==='Synthetic unsent question');
   await draft.press('Escape');
   await pane.waitFor({state:'detached'});
  });
