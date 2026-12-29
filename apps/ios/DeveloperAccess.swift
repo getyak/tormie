@@ -396,16 +396,15 @@ struct DeveloperAccessSettings: View {
     var active: [DeveloperGrant] = []
     var history: [DeveloperGrant] = []
     for grant in list {
-      let expired = RecordTimestamp.date(grant.expiresAt).map { $0 <= Date() } ?? true
-      if grant.revokedAt != nil || expired { history.append(grant) } else { active.append(grant) }
+      if grant.hasEnded { history.append(grant) } else { active.append(grant) }
     }
     active.sort {
-      (RecordTimestamp.date($0.createdAt ?? $0.expiresAt) ?? .distantPast)
-        > (RecordTimestamp.date($1.createdAt ?? $1.expiresAt) ?? .distantPast)
+      (($0.createdAt ?? $0.expiresAt).flatMap(RecordTimestamp.date) ?? .distantPast)
+        > (($1.createdAt ?? $1.expiresAt).flatMap(RecordTimestamp.date) ?? .distantPast)
     }
     history.sort {
-      (RecordTimestamp.date($0.revokedAt ?? $0.expiresAt) ?? .distantPast)
-        > (RecordTimestamp.date($1.revokedAt ?? $1.expiresAt) ?? .distantPast)
+      (($0.revokedAt ?? $0.expiresAt).flatMap(RecordTimestamp.date) ?? .distantPast)
+        > (($1.revokedAt ?? $1.expiresAt).flatMap(RecordTimestamp.date) ?? .distantPast)
     }
     return (active, history)
   }
@@ -434,13 +433,16 @@ struct DeveloperAccessSettings: View {
   }
 
   private func statusLine(_ grant: DeveloperGrant, ended: Bool) -> String {
-    let state = grant.revokedAt != nil ? language.text(.prefsGrantRevoked)
-      : ended ? language.text(.prefsExpired) : language.text(.prefsExpires)
-    return state + " " + formatDate(grant.revokedAt ?? grant.expiresAt)
+    if let revoked = grant.revokedAt {
+      return language.text(.prefsGrantRevoked) + " " + formatDate(revoked)
+    }
+    guard let expiry = grant.expiresAt else { return language.text(.prefsGrantNeverExpires) }
+    let state = ended ? language.text(.prefsExpired) : language.text(.prefsExpires)
+    return state + " " + formatDate(expiry)
   }
 
   private func soon(_ grant: DeveloperGrant, ended: Bool) -> Bool {
-    guard !ended, let expiry = RecordTimestamp.date(grant.expiresAt) else { return false }
+    guard !ended, let expiry = grant.expiry else { return false }
     let remaining = expiry.timeIntervalSinceNow
     return remaining > 0 && remaining <= 3 * 86400
   }

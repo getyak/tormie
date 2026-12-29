@@ -7,10 +7,19 @@ struct DeveloperGrant: Decodable, Identifiable, Equatable, Sendable {
   var id: String
   var name: String
   var scopes: [String]
-  var expiresAt: String
+  var expiresAt: String?
+  var neverExpires: Bool? = nil
   var createdAt: String? = nil
   var lastUsedAt: String? = nil
   var revokedAt: String? = nil
+
+  var expiry: Date? { expiresAt.flatMap(RecordTimestamp.date) }
+
+  var hasEnded: Bool {
+    if revokedAt != nil { return true }
+    if neverExpires == true { return false }
+    return expiry.map { $0 <= Date() } ?? true
+  }
 }
 
 struct DeveloperGrantsResponse: Decodable, Sendable {
@@ -105,7 +114,10 @@ enum DeveloperCredentialRules {
 
   static func grants(_ response: DeveloperGrantsResponse) throws -> [DeveloperGrant] {
     func check(_ grant: DeveloperGrant, revoked: Bool) throws {
-      guard tokenID(grant.id), scopes(grant.scopes), timestamp(grant.expiresAt),
+      let validExpiry = grant.neverExpires == true
+        ? grant.expiresAt == nil && grant.scopes == DeveloperCapability.knowledge.scopes
+        : grant.expiry != nil
+      guard tokenID(grant.id), scopes(grant.scopes), validExpiry,
         grant.createdAt == nil || timestamp(grant.createdAt!),
         grant.lastUsedAt == nil || timestamp(grant.lastUsedAt!),
         revoked ? (grant.revokedAt != nil && timestamp(grant.revokedAt!)) : grant.revokedAt == nil

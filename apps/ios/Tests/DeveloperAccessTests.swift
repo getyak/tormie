@@ -11,6 +11,16 @@ import Foundation
     precondition(DeveloperCredentialRules.displayName(grants[0]) == "My terminal")
     precondition(DeveloperCredentialRules.displayName(grants[1]) == "Tormie CLI Chat")
 
+    for (scope, permanent, expiry) in [("knowledge:read", false, "null"),
+                                       ("records:write", true, "null"),
+                                       ("knowledge:read", true, #""2031-01-01T00:00:00Z""#)] {
+      let invalid = Data(#"{"tokens":[{"id":"111111111111111111111111","name":"Synthetic","scopes":["\#(scope)"],"expires_at":\#(expiry),"never_expires":\#(permanent)}]}"#.utf8)
+      do {
+        _ = try DeveloperCredentialRules.grants(decoder.decode(DeveloperGrantsResponse.self, from: invalid))
+        preconditionFailure("An inconsistent lifetime was accepted")
+      } catch {}
+    }
+
     let badRevoked = Data(#"{"tokens":[],"revoked":[{"id":"222222222222222222222222","name":"Synthetic","scopes":["records:read"],"expires_at":"2026-01-01T00:00:00Z"}]}"#.utf8)
     do { _ = try DeveloperCredentialRules.grants(decoder.decode(DeveloperGrantsResponse.self, from: badRevoked)); preconditionFailure("A revoked entry without revoked_at was accepted") } catch {}
     let badScope = Data(#"{"tokens":[{"id":"111111111111111111111111","name":"Synthetic","scopes":["Not A Scope"],"expires_at":"2031-01-01T00:00:00Z"}]}"#.utf8)
@@ -106,10 +116,23 @@ import Foundation
       let storedConnector = listed.first { $0.id == connector.id }!
       precondition(storedKnowledge.scopes == ["knowledge:read"] && storedKnowledge.name == knowledgeName)
       precondition(storedConnector.scopes == ["agentroom:connector"] && storedConnector.name == connectorName)
-      let knowledgeExpiry = RecordTimestamp.date(storedKnowledge.expiresAt)!
+      let knowledgeExpiry = storedKnowledge.expiry!
       precondition(knowledgeExpiry.timeIntervalSinceNow > 80 * 86400)
-      let connectorExpiry = RecordTimestamp.date(storedConnector.expiresAt)!
+      let connectorExpiry = storedConnector.expiry!
       precondition(connectorExpiry.timeIntervalSinceNow <= 31 * 86400)
+
+      // A permanent read-only credential created on Web must not hide other grants on iOS.
+      struct IssuedID: Decodable, Sendable { let id: String }
+      let permanent: IssuedID = try await client.request("tokens", method: "POST", body: client.json([
+        "name": "Synthetic reader", "scopes": ["knowledge:read"],
+        "never_expires": true, "acknowledge_never_expires": true
+      ]), timeout: 15)
+      let mixed = try await client.developerGrants()
+      precondition(mixed.count == 4)
+      precondition(mixed.contains { $0.id == permanent.id && $0.neverExpires == true && !$0.hasEnded })
+      try await client.revokeDeveloperCredential(id: permanent.id)
+      let history = try await client.developerGrants()
+      precondition(history.contains { $0.id == permanent.id && $0.revokedAt != nil && $0.hasEnded })
 
       try await client.revokeDeveloperCredential(id: knowledge.id)
       let after = try await client.developerGrants()
