@@ -1,19 +1,27 @@
 import { clock, composeEdition, pickStyle, privateWords, redact, samplesFor, waveform } from './share-editions.mjs';
+import { shareProjection } from './share-markdown.mjs';
 import { readRecording, voiceMovie, proofPDF } from './share-output.mjs';
 
-export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scope,audioURL,save,paint,refresh,state,status,selectPage,photoOCR}) {
+export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scope,audioURL,save,paint,refresh,state,status,selectPage,photoOCR,decodePhoto}) {
   const $=selector=>dialog.querySelector(selector);
-  const label=key=>t('share.'+key);
+  const label=key=>t('share.'+(key==='poster'?'dataPoster':key));
   const choices=keys=>keys.map(key=>`<option value="${key}">${label(key)}</option>`).join('');
   const button=(key,caption=label(key))=>`<button type="button" class="quiet-button" data-do="${key}">${caption}</button>`;
   const note = source.kind==='note', audio = source.audio;
-  const original = source.blocks.map((block,index)=>({...block,date:note?source.date:undefined,origin:index}));
-  const initial = {mode:'continuous',items:original,anonymous:false,replacements:{},arrangement:'stacked',clips:[],edited:false};
+  const original = source.blocks.map((block,index)=>({...block,date:note?source.date:undefined,origin:index,derived:note?source.derived:block.derived}));
+  const ownsRecording=()=>draft.items.some(item=>item.origin===0);
+  const hasPhoto=original.some(i=>i.images?.length);
+  const audioOnly=audio?.length && !hasPhoto && !original[0]?.text.trim();
+  const initial = {mode:audioOnly?'voice':'continuous',items:original,anonymous:false,replacements:{},arrangement:'stacked',clips:[],edited:false};
   let draft = initial, history=[], future=[], buffer, start=0, end=0, playing, loading=false;
+  let voiceArt, artRevision=0;
+  const clearArt=()=>{artRevision++;voiceArt?.bitmap.close?.();voiceArt=null;};
+  signal.addEventListener('abort',clearArt,{once:true});
   const presetKey=scope && 'tormie.edition.v1:'+scope+':'+samplesFor(source);
   let preset;
   try {if (presetKey) preset=JSON.parse(localStorage.getItem(presetKey));}catch{}
-  const modeKeys=['continuous','carousel','book',...(source.candidates?['compare','collection']:[]),...(audio?['voice']:[])];
+  const metrics = note && (original[0].text.match(/^[•·*\s-]*\d[\d.,%]*[^\n]{1,34}$/gmu)||[]).length>=2;
+  const modeKeys=['continuous','carousel','book',...(metrics?['poster']:[]),...(source.candidates?['compare','collection']:[]),...(audio?['voice']:[])];
   $('.share-settings').insertAdjacentHTML('afterbegin',`
     <div class="edition-head">
       <select data-edition aria-label="${label('edition')}">${choices(modeKeys)}</select>
@@ -24,6 +32,7 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
     <div class="edition-voice" hidden>
       <select data-recording aria-label="${label('voice')}" ${audio?.length>1?'':'hidden'}></select>
       ${button('loadVoice')}
+      ${audio&&!hasPhoto?'<input type="file" hidden data-postcard accept="image/jpeg,image/png,image/webp">'+button('voicePhoto'):''}
       <div data-trim hidden>
         <div class="edition-row">
           <label>${label('clipStart')} <input type="number" min="0" step=".1" data-start></label>
@@ -47,7 +56,7 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
     <details class="edition-privacy"><summary><span>${label('privacy')}</span><span data-risk-count></span></summary>
       <label class="share-toggle"><input type="checkbox" data-anonymous>${label('anonymous')}</label>
       <div data-risks></div>
-      ${source.blocks.some(b=>b.images?.length)?button('scan')+'<p data-scan class="share-scope">'+label('inspect')+'</p>':''}
+      <div data-check-photos hidden>${button('scan')}<p data-scan class="share-scope">${label('inspect')}</p></div>
       <p class="share-scope">${label('privacyHint')}</p>
     </details>`);
   $('.share-refinements').insertAdjacentHTML('beforeend',`<div class="edition-row" ${presetKey?'':'hidden'}>${button('preset')}${button('restoreStyle')}</div>`);
@@ -57,6 +66,14 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
   const stop=()=>{if (playing) {void playing.close();playing=null;}action('listen').textContent=label('listen');};
   signal.addEventListener('abort',()=>{stop();buffer=null;history=[];future=[];},{once:true});
   const controls=$('.edition-compose');
+  const excerptSource=source.transcript;
+  if(excerptSource){
+    controls.querySelector('summary').insertAdjacentHTML('afterend',button('transcriptSource'));
+    action('transcriptSource').onclick=()=>{
+      if(!ownsRecording())return;
+      replace({items:[{...original[0],text:excerptSource,derived:true}],simple:false,cover:'',clips:[]});
+    };
+  }
   const styles=['plain','large','bold','marker','underline'];
   const snapshot=()=>({draft,style:pickStyle(options),excluded:original.flatMap(i=>i.images||[]).map(a=>a.excluded)});
   const originalState=snapshot();
@@ -66,7 +83,11 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
   }
   function replace(next, keep=false) {
     if (!alive()||state().busy) return;
-    remember();draft={...draft,...next};
+    remember();
+    if(next.items && (next.items.length<draft.items.length || draft.items.some(v=>!next.items.some(i=>i.origin===v.origin)))){
+      next={...next,cover:'',clips:[]};
+    }
+    draft={...draft,...next};
     sync(keep);
   }
   function restore(saved) {
@@ -77,7 +98,14 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
   }
   function sync(keep=false) {
     stop();
+    if(audio){
+      $('[data-edition] option[value=voice]').disabled=!ownsRecording();
+      if(!ownsRecording() && draft.mode==='voice')draft={...draft,mode:'continuous'};
+    }
     const voice=draft.mode==='voice';
+    if(!voice)clearArt();
+    if(action('voicePhoto'))action('voicePhoto').textContent=label(voiceArt?'removeVoicePhoto':'voicePhoto');
+    if(excerptSource)action('transcriptSource').hidden=!ownsRecording();
     const comparison=draft.mode==='compare', collection=draft.mode==='collection';
     $('[data-edition]').value=draft.mode;
     $('[data-anonymous]').checked=draft.anonymous;
@@ -96,12 +124,18 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
     }
     options.edition=draft.mode;
     options.wave=voice && buffer ? {bins:waveform(buffer,start,end),duration:end-start} : null;
-    options.bookTitle=label('bookTitle');options.bookEnd=label('bookEnd');
-    options.cover=redact(draft.cover||'',draft.replacements);
+    options.bookTitle=label(draft.mode==='poster'?'dataPoster':'bookTitle');options.bookEnd=label('bookEnd');
+    options.cover=shareProjection({text:redact(draft.cover||'',draft.replacements)},note).text;
     if (!keep) parts();
     refresh(keep);
   }
   function project() {
+    const value=projectText();
+    if(!voiceArt || draft.mode!=='voice' || !ownsRecording())return value;
+    const index=draft.items.findIndex(i=>i.origin===0);
+    return {...value,blocks:value.blocks.map((item,i)=>index===i?{...item,images:[voiceArt]}:item)};
+  }
+  function projectText() {
     if (draft===initial || (draft.simple && !draft.anonymous && !Object.keys(draft.replacements).length && draft.items.length===1)) {
       return draft.items[0]?.text===original[0]?.text ? source : {...source,title:source.derived?label('editedTranscript'):source.title,blocks:draft.items};
     }
@@ -110,7 +144,7 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
     return result;
   }
   function renderOptions() {
-    if (!draft.anonymous) return options;
+    if (!draft.anonymous) return draft.items.length===1 && ownsRecording() ? options : {...options,tags:[],showsLocation:false};
     return {...options,showsDate:false,showsTime:false,showsLocation:false,showsNotes:false,showsDays:false,
       showsCount:false,showsName:false,showsSignature:false,tags:[]};
   }
@@ -131,7 +165,7 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
         <textarea rows="3" aria-label="${label('cardText')} ${index+1}" spellcheck="false"></textarea>
         <div class="edition-row"><select aria-label="${label('emphasis')}">${choices(styles)}</select>
         <label class="share-toggle"><input type="checkbox">${label('newPage')}</label></div>
-        <div class="edition-row excerpt-tools">${button('excerpt')}${button('clip')}${button('split')}${button('cover')}${button('quote')}</div>`;
+        <div class="edition-row excerpt-tools">${button('excerpt')}${button('clip')}${button('split')}${button('paragraphs')}${button('cover')}${button('quote')}</div>`;
       const handle=node.querySelector('span');
       handle.ondragstart=e=>e.dataTransfer.setData('application/tormie-part',String(index));
       node.ondragover=e=>e.preventDefault();
@@ -142,8 +176,8 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
       remove.onclick=()=>replace({items:draft.items.filter((_,i)=>i!==index),simple:false});
       const set=(values,keep=false)=>replace({items:draft.items.map((v,i)=>i===index?{...v,...values}:v),edited:true,simple:false},keep);
       const area=node.querySelector('textarea'), title=node.querySelector('input'), emphasis=node.querySelector('select'), page=node.querySelector('[type=checkbox]');
-      title.value=item.heading||'';title.oninput=()=>set({heading:title.value},true);
-      area.value=item.text;area.oninput=()=>set({text:area.value},true);
+      title.value=redact(item.heading||"",draft.replacements);title.oninput=()=>set({heading:title.value},true);
+      area.value=redact(item.text,draft.replacements);area.oninput=()=>set({text:area.value},true);
       emphasis.value=item.emphasis||'plain';emphasis.onchange=()=>set({emphasis:emphasis.value},true);
       page.checked=!!item.startPage;page.disabled=!index;page.onchange=()=>set({startPage:page.checked},true);
       const selected=()=>area.value.slice(area.selectionStart,area.selectionEnd);
@@ -155,12 +189,19 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
         if(!selected())return area.focus();
         replace({clips:[...draft.clips,{...draft.items[index],text:selected(),images:[]}],simple:false});
       };
+      find('paragraphs').onclick=()=>{
+        const paragraphs=area.value.split(/(?<=\n)\s*\n/u).filter(part=>part.trim());
+        if(paragraphs.length<2)return;
+        const items=draft.items.slice(),v=items[index];
+        items.splice(index,1,...paragraphs.map((text,i)=>({...v,text,heading:i?'':v.heading,images:i===paragraphs.length-1?v.images:[],startPage:i===0&&v.startPage})));
+        replace({items,simple:false,mode:draft.mode==='compare'?'carousel':draft.mode});
+      };
       find('split').onclick=()=>{
         const at=area.selectionStart;
         if(!at||at===area.value.length)return area.focus();
         const items=draft.items.slice(),v=items[index];
         items.splice(index,1,{...v,text:area.value.slice(0,at),images:[]},{...v,text:area.value.slice(at),heading:'',startPage:true});
-        replace({items,simple:false});
+        replace({items,simple:false,mode:draft.mode==='compare'?'carousel':draft.mode});
       };
       list.append(node);
     });
@@ -174,21 +215,22 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
     const mode=e.target.value;
     if(['collection','compare'].includes(mode)){
       const records=source.candidates();
+      if(mode==='compare'&&draft.items.length>2){$('[data-edition]').value=draft.mode;controls.open=true;status(label('pickRecord'));return;}
       nearby.replaceChildren(new Option(label(mode==='compare'?'pickRecord':'addRecord'),''));
       records.forEach(({date,text},i)=>nearby.add(new Option(new Date(date).toLocaleDateString(options.language)+'  '+text.slice(0,45),String(i))));
       nearby.onchange=()=>{
         if(!nearby.value)return;
         const origin='extra'+nearby.value;
         const row={...records[+nearby.value],origin};
-        const items=(mode==='compare'?[draft.items.find(i=>i.origin===0)||draft.items[0]]:draft.items).filter(i=>i.origin!==origin);
+        const items=(draft.mode==='compare'?[draft.items.find(i=>i.origin===0)||draft.items[0]]:draft.items).filter(i=>i.origin!==origin);
         nearby.value='';replace({items:[...items,row].sort(byDate),simple:false});
       };
     }
-    replace({mode,simple:false,items: mode==='compare'?draft.items.slice(0,2).sort(byDate):draft.items});
+    replace({mode,simple:false,items: mode==='compare'?draft.items.slice().sort(byDate):draft.items});
   };
   $('[data-arrangement]').onchange=e=>replace({arrangement:e.target.value});
   action('chronological').onclick=()=>replace({items:draft.items.slice().sort(byDate)});
-  action('startOver').onclick=()=>{remember();restore(originalState);};
+  action('startOver').onclick=()=>{remember();clearArt();buffer=null;recording.selectedIndex=0;restore(originalState);};
   action('undo').onclick=()=>{if(history.length){future.push(snapshot());restore(history.pop());}};
   action('redo').onclick=()=>{if(future.length){history.push(snapshot());restore(future.pop());}};
   action('preset').onclick=()=>{
@@ -206,25 +248,44 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
       const value=document.createElement('span');value.textContent=word;
       const select=document.createElement('select');select.innerHTML=choices(['keep','mask','hide']);
       select.value=draft.replacements[word]||'keep';
-      select.onchange=()=>replace({replacements:{...draft.replacements,[word]:select.value}},true);
+      select.onchange=()=>replace({replacements:{...draft.replacements,[word]:select.value},clips:[],cover:''});
       row.append(value,select);risks.append(row);
     }
   }
-  if(action('scan')) action('scan').onclick=async()=>{
+  const visiblePhotos=()=>project().blocks.flatMap(b=>b.images||[]).filter(i=>!i.excluded && options.includesImages);
+  action('scan').onclick=async()=>{
     const box=$('[data-scan]');box.textContent=label('inspect');
-    const detector=window.TextDetector && new TextDetector();
-    for(const image of original.flatMap(i=>i.images||[])) {
+    for(const image of visiblePhotos()) {
       if(!image.bitmap||image.excluded)continue;
       try{
+        const detector=window.TextDetector && new TextDetector();
         const text=detector?(await detector.detect(image.bitmap)).map(v=>v.rawValue).join('\n'):await photoOCR?.(image);
         if(!alive())return;
         if(text!=null&&!privateWords(text).length)continue;
       }catch{ /* Always allow manual review when on-device OCR isn't available. */ }
+      if(!alive() || !visiblePhotos().includes(image))continue;
       const omit=document.createElement('button');omit.className='quiet-button';
       omit.textContent=label('hide')+' · '+image.number;
-      omit.onclick=()=>{remember();image.excluded=true;sync();omit.remove();};box.append(omit);
+      omit.onclick=()=>{if(image===voiceArt)clearArt();else{remember();image.excluded=true;}sync();omit.remove();};box.append(omit);
     }
   };
+  const file=$('[data-postcard]');
+  if(file){
+    action('voicePhoto').onclick=()=>{
+      if(voiceArt){clearArt();sync();return;}
+      file.click();
+    };
+    file.onchange=async()=>{
+      const chosen=file.files[0]; file.value='';
+      if(!chosen)return;
+      const version=++artRevision;
+      try{
+        const photo=await decodePhoto(chosen,signal);
+        if(!alive()||version!==artRevision||state().busy||draft.mode!=='voice'){photo.bitmap.close?.();return;}
+        voiceArt={...photo,number:1};sync();
+      }catch{if(alive())status(label('photoLoadFailed'));}
+    };
+  }
   const recording=$('[data-recording]');
   audio?.forEach((item,i)=>recording.add(new Option(label('voice')+' '+(i+1),item.id)));
   recording.onchange=()=>{buffer=null;sync();};
@@ -233,7 +294,7 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
     loading=true;recording.disabled=action('loadVoice').disabled=true;
     try{
       const value=await readRecording(audioURL(recording.value),ownerID,signal);
-      if(!alive())return;
+      if(!alive()||draft.mode!=='voice'||!ownsRecording())return;
       buffer=value;start=0;end=Math.min(30,buffer.duration);sync();
     }catch{status(label('failed'));}finally{loading=false;recording.disabled=action('loadVoice').disabled=false;}
   };
@@ -302,6 +363,10 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
     $('[data-items]').textContent=draft.items.length>1?String(draft.items.length):'';
     $('.edition-warning').hidden=options.photoLayout==='pages'||!pages.some(p=>p.images.some(i=>i.width<610||i.bitmap?.width<i.width*.65));
     $('.share-details').hidden=draft.anonymous;
+    $('[data-check-photos]').hidden=!visiblePhotos().length;
+    const tags=$('.share-tag-picker');
+    if(tags) tags.hidden=draft.anonymous||!ownsRecording()||draft.items.length>1;
+    $('.share-photo-picker').style.display=draft.items.some(i=>i.images?.length)?'':'none';
     if(unpaired||draft.mode==='voice'&&!buffer) for(const b of dialog.querySelectorAll('.share-actions button,[data-all]')) b.disabled=true;
     if(draft.mode==='voice') $('[data-share]').textContent=label('still');
     if($('[data-edit-text]')) $('[data-edit-text]').hidden=draft.items.length!==1||draft.items[0].origin!==0;
@@ -319,7 +384,9 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
   }
   controls.ontoggle=parts;
   parts();privacy();
-  return {edit,project,renderOptions,updateUI,privacy,focusPart,remember,
+  return {start:()=>{if(audioOnly)sync();},edit,project,renderOptions,updateUI,privacy,focusPart,remember,
     needsCompose:()=>draft.items.length!==1||draft.items[0].origin!==0,
-    get draft(){return draft;}};
+    resetText:()=>redact(original[0].text,draft.replacements),
+    get draft(){return draft;},
+    get firstText(){return redact(draft.items[0]?.text||'',draft.replacements);}};
 }

@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import Photos
+import PhotosUI
 import AVFoundation
 import UniformTypeIdentifiers
 
@@ -24,16 +25,35 @@ struct ShareCardStudio: View {
   @State private var past: [ShareDraft] = []
   @State private var future: [ShareDraft] = []
   @State private var recording: ShareRecording?
-  @State private var player: AVAudioPlayer?
+  @State private var player: ShareAudition?
+  @State private var loadedAudioID: String?
   @State private var audioTask: Task<Void, Never>?
   @State private var audioBusy = false
   @State private var audioError = false
-  private var document: ShareCardDocument { draft.project(source, language: language, dates: options.showsDate) }
+  @State private var postcardPick: PhotosPickerItem?
+  @State private var postcardID: String?
+  @State private var pickingPhoto = false
+  private var visibleSource: ShareCardDocument {
+    var value = source
+    if draft.edition == .voice, let id = postcardID, photos[id] != nil {
+      value.images = [ServiceAsset(id:id,mimeType:"image/jpeg")]
+    }
+    return value
+  }
+  private var document: ShareCardDocument { draft.project(visibleSource, language: language, dates: options.showsDate) }
   private var editDraft: Binding<ShareDraft> {
     Binding(get: { draft }, set: { next in
       if next == draft { return }
       past = Array((past + [draft]).suffix(32)); future = []
-      draft = next
+      var updated = next
+      if next.replacements != draft.replacements || next.blocks.count < draft.blocks.count || draft.blocks.contains(where: { old in !next.blocks.contains { $0.origin == old.origin } }) {
+        updated.cover = ""
+      }
+      if !next.blocks.contains(where: { $0.origin == source.blocks.first?.origin }) {
+        if next.edition == .voice { updated.edition = .continuous }
+        updated.audioID = nil; updated.bins = []; player?.stop(); player = nil
+      }
+      draft = updated
     })
   }
   var client: ServiceClient? = nil
@@ -66,7 +86,7 @@ struct ShareCardStudio: View {
   @State private var exportTask: Task<Void, Never>?
   init(document: ShareCardDocument, client: ServiceClient? = nil, owner: WorkspaceIdentity? = nil,
     nearby: (@MainActor () -> [ServiceRecord])? = nil, isCurrent: @escaping @MainActor () -> Bool = { true }) {
-    self.source = document; self.nearby = nearby; _draft = State(initialValue: ShareDraft(blocks: document.blocks)); self.client = client; self.owner = owner; self.isCurrent = isCurrent
+    self.source = document; self.nearby = nearby; _draft = State(initialValue: ShareDraft.initial(document)); self.client = client; self.owner = owner; self.isCurrent = isCurrent
     var initial = ShareCardOptions.recommended(for: document)
     if let owner, let saved = UserDefaults.standard.dictionary(forKey: "tormie.share-information.v1:" + owner.storageKey) {
       if let value = saved["showsDate"] as? Bool { initial.showsDate = value }
@@ -93,7 +113,7 @@ struct ShareCardStudio: View {
     if ids.isEmpty { effectiveOptions.includesImages = false }
     return ShareCardPreviewKey(draft: draft, options: effectiveOptions, page: page, photoIDs: ids, stats: journeyStats)
   }
-  private var canExport: Bool { draft.hasPair && (draft.edition != .voice || !draft.bins.isEmpty) && preview != nil && preparedKey == renderKey && !rendering && !exporting }
+  private var canExport: Bool { !pickingPhoto && draft.hasPair && (draft.edition != .voice || (!audioBusy && !draft.bins.isEmpty && recording != nil && draft.audioID == loadedAudioID)) && preview != nil && preparedKey == renderKey && !rendering && !exporting }
   private var canSaveImages: Bool { canExport && !waitingForPhotos }
   private var pageCount: Int { layout?.pages.count ?? 0 }
   private var sharesAllPagesByDefault: Bool { !document.images.isEmpty && pageCount > 1 }
@@ -277,16 +297,21 @@ struct ShareCardStudio: View {
       if isCurrent() {
         switch target {
         case .compose, .privacy:
-          ShareDraftEditor(draft: editDraft, source: source, photos: photos, isCurrent: isCurrent, privacy: target == .privacy)
+          ShareDraftEditor(draft: editDraft, source: visibleSource, photos: photos, isCurrent: isCurrent, privacy: target == .privacy)
         case .preview:
           if let layout { ShareReader(layout: layout, page: $page) }
         case .notes:
-          ShareNotePicker(notes: nearby?() ?? [],draft: editDraft,isCurrent: isCurrent)
+          ShareNotePicker(notes: nearby?() ?? [], originalID: source.blocks.first?.origin, draft: editDraft,isCurrent: isCurrent)
         case .links:
           if let client,let owner { ShareReadingLinks(words:document.copyText,client:client,owner:owner,isCurrent:isCurrent) }
         }
       }
     }
+    .onChange(of:draft.edition) { _,mode in
+      player?.stop(); player = nil; page = 0
+      if mode != .voice { clearPostcard() }
+    }
+    .task(id: postcardPick) { await loadPostcard() }
     .onDisappear { exportTask?.cancel(); audioTask?.cancel(); player?.stop() }
   }
   private var shareControls: some View {
@@ -428,6 +453,12 @@ struct ShareCardStudio: View {
         if preview.size.height > 2000 {
           ScrollView(.vertical) { previewImage(preview) }.frame(height: 390).id(page)
         } else { previewImage(preview) }
+      } else if draft.edition == .voice {
+        VStack(spacing:16) {
+          Image(systemName:"waveform").font(.largeTitle)
+          Text(language.text(.shareVoicePending)).multilineTextAlignment(.center)
+        }.font(.subheadline).foregroundStyle(.secondary).padding(32)
+          .frame(maxWidth:.infinity,minHeight:200).background(Color(.systemBackground))
       } else { RoundedRectangle(cornerRadius: 4).fill(Color(.systemBackground)).aspectRatio(0.8, contentMode: .fit) }
       if rendering { ProgressView().padding(16).background(.regularMaterial, in: Capsule()) }
     }.frame(maxHeight: 390).shadow(color: .black.opacity(0.07), radius: 18, y: 8)
@@ -543,11 +574,14 @@ struct ShareCardStudio: View {
       HStack(spacing: 14) {
         Menu {
           ForEach(ShareEdition.allCases, id:\.self) { mode in
-            if (mode != .voice || !source.audio.isEmpty) && (![.collection,.compare].contains(mode) || nearby != nil) {
+            if (mode != .poster || source.numbers.count >= 2) && (mode != .voice || !document.audio.isEmpty) && (![.collection,.compare].contains(mode) || nearby != nil) {
               Button(language.text(mode.message)) {
                 audioTask?.cancel(); player?.stop(); audioBusy = false
                 var next = draft; next.edition = mode
-                if mode == .compare { next.blocks = Array(next.blocks.prefix(2)); next.sort() }
+                if mode == .compare {
+                  if next.blocks.count > 2 { panel = .compose; return }
+                  next.sort()
+                }
                 editDraft.wrappedValue = next
                 if (mode == .compare && !next.hasPair) || mode == .collection { panel = .notes }
               }
@@ -555,8 +589,8 @@ struct ShareCardStudio: View {
           }
           Divider()
           Button(language.text(.shareStartOver)) {
-            audioTask?.cancel(); player?.stop(); recording = nil; audioBusy = false
-            editDraft.wrappedValue = ShareDraft(blocks:source.blocks)
+            audioTask?.cancel(); player?.stop(); recording = nil; loadedAudioID = nil; audioBusy = false; clearPostcard()
+            editDraft.wrappedValue = ShareDraft.initial(source)
           }
         } label: {
           HStack { Text(language.text(draft.edition.message)); Image(systemName:"chevron.down").font(.caption) }
@@ -605,7 +639,17 @@ struct ShareCardStudio: View {
       } else if recording == nil, let asset = source.audio.first {
         Button(language.text(.shareLoadVoice), systemImage:"waveform") { loadVoice(asset) }.frame(minHeight:44)
       }
-      if let recording, draft.audioID != nil {
+      if source.images.isEmpty {
+        if pickingPhoto { ProgressView() }
+        else if postcardID != nil {
+          Button(language.text(.shareRemoveVoicePhoto),systemImage:"minus.circle") { clearPostcard() }
+        } else {
+          PhotosPicker(selection:$postcardPick,matching:.images) {
+            Label(language.text(.shareVoicePhoto), systemImage:"photo")
+          }
+        }
+      }
+      if let recording, draft.audioID == loadedAudioID {
         Text(language.text(.shareClipHint)).font(.footnote).foregroundStyle(.secondary)
         Stepper(language.text(.shareClipStart) + String(format:"  %.1f",draft.start), value: Binding(
           get:{ draft.start },set:{ start in trim(recording,start:start,end:min(recording.duration,start+max(0.1,draft.end-draft.start))) }),
@@ -623,17 +667,36 @@ struct ShareCardStudio: View {
       if audioError { Text(language.text(.shareFailed)).foregroundStyle(.secondary) }
     }
   }
+  private func clearPostcard() {
+    if let id = postcardID { photos.removeValue(forKey:id) }
+    postcardID = nil; postcardPick = nil; pickingPhoto = false
+  }
+  private func loadPostcard() async {
+    guard let item = postcardPick, isCurrent(), draft.edition == .voice else { return }
+    pickingPhoto = true
+    defer { if !Task.isCancelled { pickingPhoto = false; postcardPick = nil } }
+    do {
+      guard let data = try await item.loadTransferable(type:Data.self), data.count <= 32*1024*1024 else { throw ShareCardError.export }
+      let thumbnail = try await Task.detached(priority:.userInitiated) { try MediaPreviewDecoder.thumbnail(from:data) }.value
+      guard let image = UIImage(data:thumbnail.data) else { throw ShareCardError.export }
+      guard !Task.isCancelled, isCurrent(), draft.edition == .voice, postcardPick == item else { return }
+      let id = UUID().uuidString
+      photos[id] = image; postcardID = id; options.includesImages = true
+    } catch { if !Task.isCancelled { error = language.text(.sharePhotoLoadFailed) } }
+  }
   private func loadVoice(_ asset: ServiceAsset) {
+    audioTask?.cancel(); player?.stop(); player = nil
+    recording = nil; loadedAudioID = nil; draft.audioID = nil; draft.bins = []
+    past = []; future = []
     guard let owner, let client, isCurrent(), !source.isLocalRecord else { audioError = true; return }
-    audioBusy = true; audioError = false; player?.stop(); player = nil
-    audioTask?.cancel()
+    audioBusy = true; audioError = false
     audioTask = Task {
       do {
         let url = try await client.audioPlaybackFile(asset: asset, owner: owner)
         let value: ShareRecording
         do { value = try ShareRecording(url:url) } catch { try? FileManager.default.removeItem(at:url); throw error }
         guard !Task.isCancelled,isCurrent() else { return }
-        past = []; future = []; recording = value; draft.audioID = asset.id
+        past = []; future = []; recording = value; loadedAudioID = asset.id; draft.audioID = asset.id
         trim(value,start:0,end:min(30,value.duration))
       } catch { if !Task.isCancelled { audioBusy = false; audioError = true } }
     }
@@ -642,25 +705,29 @@ struct ShareCardStudio: View {
     player?.stop();player = nil
     audioTask?.cancel(); audioBusy = true;audioError = false
     draft.start = start;draft.end = end;draft.bins = []
+    let selectedID = draft.audioID
     audioTask = Task {
       do {
         let task = Task.detached(priority:.userInitiated) { try value.waveform(from:start,to:end) }
         let bins = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
         guard !Task.isCancelled,isCurrent() else { return }
-        draft.bins = bins;audioBusy = false
+        audioBusy = false
+        guard draft.audioID == selectedID, loadedAudioID == selectedID, draft.start == start, draft.end == end else { return }
+        draft.bins = bins
       } catch { if !Task.isCancelled { audioBusy = false;audioError = true } }
     }
   }
   private func listen(_ value: ShareRecording) {
     guard isCurrent() else { return }
     if let player { player.stop();self.player = nil;return }
-    guard let next = try? AVAudioPlayer(contentsOf:value.url) else { audioError = true;return }
-    next.currentTime = draft.start;player = next;next.play()
-    let seconds = draft.end-draft.start
-    Task {
-      try? await Task.sleep(for:.seconds(seconds))
-      if player === next { next.stop();player = nil }
-    }
+    guard !audioBusy, draft.audioID == loadedAudioID else { return }
+    do {
+      let next = try ShareAudition(value)
+      player = next
+      try next.play(start:draft.start,end:draft.end) { [weak next] in
+        if player === next { next?.stop();player = nil }
+      }
+    } catch { player = nil; audioError = true }
   }
   private func additionalExport(_ ext: String) {
     guard isCurrent(),!exporting,let layout,canExport else { return }

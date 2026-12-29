@@ -301,7 +301,9 @@ final class ShareCardLayout: @unchecked Sendable {
       let visible = document.blocks.flatMap { shareCardPlainText($0.text).split(whereSeparator: \.isNewline).map(String.init) }
       let cover = title.isEmpty ? visible.first ?? language.text(.shareBookTitle) : shareCardPlainText(title)
       output.insert(Page(range: NSRange(), content: sheet, size: fixedSize, photos: [], divider: cover), at: 0)
-      output.append(Page(range: NSRange(location: text.length, length: 0), content: sheet, size: fixedSize, photos: [], divider: visible.last ?? language.text(.shareBookEnd)))
+      if !document.poster {
+        output.append(Page(range: NSRange(location: text.length, length: 0), content: sheet, size: fixedSize, photos: [], divider: visible.last ?? language.text(.shareBookEnd)))
+      }
     }
     guard !output.isEmpty else { throw ShareCardError.layout }
     pages = output
@@ -342,15 +344,35 @@ final class ShareCardLayout: @unchecked Sendable {
       for photo in item.photos { photo.image.draw(in: photo.rect) }
       let range = item.range
       if let title = item.divider {
-        let text = language.text(page == 0 ? .shareBookTitle : .shareBookEnd)
+        let text = language.text(document.poster ? .shareDataPoster : (page == 0 ? .shareBookTitle : .shareBookEnd))
         draw(text, x: metrics.left, y: metrics.top, font: .monospacedSystemFont(ofSize: 27, weight: .medium), color: palette.accent)
         palette.accent.setFill()
         cg.fill(CGRect(x: metrics.left, y: metrics.top + 55, width: item.content.width, height: 2))
-        let rect = item.content.insetBy(dx: 0, dy: 100)
-        (title as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [.font: UIFont.systemFont(ofSize: 78, weight: .medium), .foregroundColor: palette.ink], context: nil)
+        var rect = item.content.insetBy(dx: 0, dy: 100)
+        if document.poster {
+          rect.size.height = min(185,rect.height)
+          let room = item.content.maxY - rect.maxY - 36
+          let rows = document.numbers.prefix(min(3,max(0,Int(room/115))))
+          let height = min(204,room/CGFloat(max(1,rows.count)))
+          for (i,row) in rows.enumerated() {
+            let y = item.content.maxY - CGFloat(rows.count-i)*height
+            palette.accent.withAlphaComponent(0.4).setFill()
+            cg.fill(CGRect(x: rect.minX, y:y, width:rect.width,height:2))
+            let number = row.prefix { $0.isNumber || ".,%".contains($0) }
+            let caption = String(row.dropFirst(number.count))
+            let width = rect.width*0.48
+            let body = NSMutableParagraphStyle(); body.alignment = .right; body.lineBreakMode = .byTruncatingTail
+            let digits = String(number) as NSString
+            let font = UIFont.systemFont(ofSize:min(100,height*0.6),weight:.semibold)
+            let face = font.withSize(font.pointSize * min(1,width/max(1,digits.size(withAttributes:[.font:font]).width)))
+            digits.draw(at:CGPoint(x:rect.minX,y:y+height*0.14),withAttributes:[.font:face,.foregroundColor:palette.ink])
+            (caption as NSString).draw(in:CGRect(x:rect.maxX-width,y:y+height*0.35,width:width,height:55),withAttributes:[.font:UIFont.systemFont(ofSize:36),.foregroundColor:palette.accent,.paragraphStyle:body])
+          }
+        }
+        (title as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [.font: UIFont.systemFont(ofSize: document.poster ? 66 : 78, weight: .medium), .foregroundColor: palette.ink], context: nil)
       }
       if let days = document.span {
-        draw(language.text(.shareApart).replacingOccurrences(of: "{count}", with: String(days)), x: metrics.left, y: metrics.top, font: .systemFont(ofSize: 56, weight: .medium), color: palette.accent)
+        draw(language.text(.shareApart).replacingOccurrences(of: "{count}", with: String(days)), x: metrics.left, y: metrics.top, font: .systemFont(ofSize: 70, weight: .medium), color: palette.accent)
         palette.accent.setFill(); cg.fill(CGRect(x: metrics.left, y: metrics.top + 110, width: item.content.width, height: 2))
       }
       if !document.bins.isEmpty {
@@ -442,7 +464,7 @@ final class ShareCardLayout: @unchecked Sendable {
     }
     if options.showsLocation, let locationLabel = document.locationLabel { parts.append(locationLabel) }
     if options.showsCount {
-      let count = document.title == "Conversation" ? document.blocks.count : 1
+      let count = document.title == "Conversation" ? document.blocks.count : document.recordCount
       let message: InterfaceMessage = switch document.title {
       case "Conversation": count == 1 ? .shareMessageOne : .shareMessageOther
       case "Library entry": count == 1 ? .iosShareEntryOne : .iosShareEntryOther

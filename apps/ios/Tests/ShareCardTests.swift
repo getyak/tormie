@@ -93,6 +93,27 @@ import Foundation
     precondition(ShareCardOptions.recommended(for: photoDocument).style == .paper)
     precondition(ShareCardOptions.recommended(for: ShareCardDocument.record(record)).style == .editorial)
     precondition(ShareCardOptions.recommended(for: document).style == .paper)
+    precondition(ShareDraft.days("2026-03-07T23:58:00-05:00", "2026-03-09T00:01:00-04:00", zone:TimeZone(identifier:"America/New_York")!) == 2)
+    let synthetic = "Synthetic mail@example.test (/Users/test/private) @handle"
+    let risks = ShareDraft.risks(in: synthetic)
+    precondition(risks.contains("mail@example.test") && risks.contains("@handle"))
+    var draft = ShareDraft(blocks:photoDocument.blocks)
+    draft.edition = .compare
+    precondition(!draft.hasPair && photoDocument.audio.count == 1)
+    let other = ShareCardBlock(text:synthetic,date:"2026-03-09T00:00:00Z",origin:"second")
+    draft.blocks.append(other)
+    precondition(draft.hasPair)
+    for word in risks { draft.replacements[word] = .mask }
+    draft.anonymous = true
+    let safe = draft.project(photoDocument,language:.english,dates:true)
+    precondition(safe.date == nil && safe.span == nil && safe.locationLabel == nil)
+    precondition(!safe.copyText.contains("example") && !safe.copyText.contains("handle") && !safe.copyText.contains("/Users/"))
+    let safeOptions = draft.settings(journeyOptions)
+    precondition(!safeOptions.showsNotes && !safeOptions.showsDate && !safeOptions.showsSignature)
+    draft.blocks = [other]; draft.anonymous = false
+    let remaining = draft.project(photoDocument,language:.english,dates:true)
+    precondition(remaining.date == other.date && remaining.images.isEmpty && remaining.audio.isEmpty && remaining.locationLabel == nil)
+    precondition(photoDocument.images.count == 1 && photoDocument.locationLabel != nil)
     // Both native and browser clients consume the same synthetic contract.
     let fixtureURL = URL(fileURLWithPath: #filePath).absoluteURL.deletingLastPathComponent()
       .appendingPathComponent("../../../tests/fixtures/share-contract.json").standardized

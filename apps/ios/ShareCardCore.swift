@@ -168,6 +168,13 @@ struct ShareCardDocument: Identifiable, Sendable {
   var bins: [CGFloat] = []
   var duration: Double = 0
   var individualPhotos = false
+  var poster = false
+  var recordCount = 1
+  var numbers: [String] {
+    blocks.flatMap { $0.text.components(separatedBy:.newlines) }.map {
+      $0.trimmingCharacters(in:CharacterSet(charactersIn:" •·*-\t"))
+    }.filter { $0.count <= 36 && $0.first?.isNumber == true }
+  }
   var isNote: Bool { title == "Note" || title == "Derived transcript" }
   var copyText: String {
     blocks.map { block in block.author.map { $0 + "\n" + block.text } ?? block.text }.joined(separator: "\n\n")
@@ -194,7 +201,7 @@ struct ShareCardDocument: Identifiable, Sendable {
     }
     if options.showsLocation, let locationLabel { parts.append(locationLabel) }
     if options.showsCount {
-      let count = title == "Conversation" ? blocks.count : 1
+      let count = title == "Conversation" ? blocks.count : recordCount
       let noun = switch title {
       case "Conversation": "message"
       case "Library entry": "entry"
@@ -246,11 +253,12 @@ extension ServiceShareStats {
 }
 
 enum ShareEdition: String, CaseIterable, Sendable {
-  case continuous, carousel, book, compare, collection, voice
+  case continuous, carousel, book, poster, compare, collection, voice
   var message: InterfaceMessage {
     switch self {
     case .continuous: .shareContinuous
     case .carousel: .shareCarousel
+    case .poster: .shareDataPoster
     case .book: .shareBook
     case .compare: .shareCompare
     case .collection: .shareCollection
@@ -286,6 +294,9 @@ struct ShareDraft: Equatable, Sendable {
   var end = 0.0
   var bins: [CGFloat] = []
   var audioID: String?
+  static func initial(_ source: ShareCardDocument) -> Self {
+    Self(blocks:source.blocks, edition: !source.hasWords && source.images.isEmpty && !source.audio.isEmpty ? .voice : .continuous)
+  }
   var hasPair: Bool { edition != .compare || blocks.count == 2 }
   static func days(_ a: String?, _ b: String?, zone: TimeZone = .current) -> Int? {
     guard let a = a.flatMap(RecordTimestamp.date), let b = b.flatMap(RecordTimestamp.date) else { return nil }
@@ -315,13 +326,19 @@ struct ShareDraft: Equatable, Sendable {
       value.showsSignature = false; value.showsName = false; value.showsTime = false; value.showsDate = false
       value.showsCount = false; value.showsNotes = false; value.showsDays = false; value.showsLocation = false
     }
-    if [.carousel,.book].contains(edition), value.format == .auto { value.format = .portrait }
+    if [.carousel,.poster,.book,.voice].contains(edition), value.format == .auto { value.format = .portrait }
     return value
   }
   func project(_ source: ShareCardDocument, language: InterfaceLanguage, dates: Bool) -> ShareCardDocument {
     var copy = source
     let dateFormatter = DateFormatter()
     dateFormatter.locale = Locale(identifier: "en_US_POSIX"); dateFormatter.dateFormat = "yyyy.MM.dd"
+    let hasSource = blocks.contains { $0.origin == source.blocks.first?.origin }
+    if !hasSource {
+      copy.images = []; copy.audio = []; copy.locationLabel = nil; copy.attachedTranscript = nil
+      copy.date = blocks.first?.date
+      if source.isNote { copy.title = "Note" }
+    }
     if blocks.count > 1 || anonymous { copy.date = nil; copy.locationLabel = nil }
     copy.images.removeAll { omitted.contains($0.id) }
     copy.individualPhotos = individualPhotos
@@ -330,23 +347,25 @@ struct ShareDraft: Equatable, Sendable {
       block.text = redact(item.text)
       var labels: [String] = []
       if let name = item.author, !anonymous { labels.append(name) }
-      if item.transcript || source.title == "Derived transcript" && item.origin == source.blocks.first?.origin {
-        labels.append(language.text(item.text == source.blocks.first?.text || item.transcript ? .shareTranscriptSource : .shareEditedTranscript))
+      if item.transcript || (source.title == "Derived transcript" && item.origin == source.blocks.first?.origin) {
+        labels.append(language.text(item.text == source.blocks.first?.text || (item.transcript && (item.text == source.attachedTranscript || item.origin != source.blocks.first?.origin)) ? .shareTranscriptSource : .shareEditedTranscript))
       }
       if !anonymous, dates, blocks.count > 1, let date = item.date.flatMap(RecordTimestamp.date) {
         labels.append(dateFormatter.string(from: date))
       }
       if !item.chapter.isEmpty { labels.append(String(item.chapter.prefix(32))) }
       block.author = labels.isEmpty ? nil : redact(labels.joined(separator: "   ·   "))
-      if index > 0 && (edition == .book || (edition == .compare && arrangement == .letters)) { block.startsPage = true }
+      if index > 0 && (edition == .book || (edition == .carousel && item.origin != blocks[index-1].origin) || (edition == .compare && arrangement == .letters)) { block.startsPage = true }
       return block
     }
     if edition == .compare && blocks.count == 2 {
       if !anonymous && dates { copy.span = Self.days(blocks[0].date,blocks[1].date) }
       copy.columns = arrangement == .columns
     }
-    if edition == .book { copy.cover = redact(cover) }
-    if edition == .voice { copy.bins = bins; copy.duration = end-start }
+    copy.recordCount = max(1,Set(blocks.compactMap(\.origin)).count)
+    if edition == .book || edition == .poster { copy.cover = redact(cover); copy.poster = edition == .poster }
+    if [.book,.carousel,.poster].contains(edition) && source.images.count > 1 && copy.copyText.count > 200 { copy.individualPhotos = true }
+    if hasSource && edition == .voice { copy.bins = bins; copy.duration = end-start }
     return copy
   }
 }

@@ -2131,6 +2131,9 @@ enum InterfaceMessage: CaseIterable {
   case shareDataPoster
   case shareParagraphs
   case shareDraftInfo
+  case shareVoicePhoto
+  case shareRemoveVoicePhoto
+  case shareVoicePending
   case shareCardMode
   case shareTextMode
   case shareTextOnlyHint
@@ -8094,6 +8097,9 @@ enum InterfaceMessage: CaseIterable {
     case .shareDataPoster: return ["Data poster","数据海报","數據海報","データポスター"]
     case .shareParagraphs: return ["Split by paragraph","按段落拆分","依段落拆分","段落で分ける"]
     case .shareDraftInfo: return ["Only the selected words and included photos will be shared.","只分享选中的文字和勾选的图片。","只分享選取的文字和勾選的圖片。","選択した文章と写真のみを共有します。"]
+    case .shareVoicePhoto: return ["Add a photo","配一张照片","配一張照片","写真を添える"]
+    case .shareRemoveVoicePhoto: return ["Remove photo","移除配图","移除配圖","写真を外す"]
+    case .shareVoicePending: return ["Load the recording to choose a clip. Nothing plays automatically.","载入原声后可选片段，不会自动播放。","載入原聲後可選片段，不會自動播放。","録音を読み込んで範囲を選びます。自動再生はしません。"]
     case .shareCardMode: return ["Card","卡片","卡片","カード"]
     case .shareTextMode: return ["Text","文字","文字","テキスト"]
     case .shareTextOnlyHint: return ["Text only, including any Markdown.","仅含文字，保留 Markdown 标记。","僅含文字，保留 Markdown 標記。","Markdown 記法を含むテキストのみです。"]

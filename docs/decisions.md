@@ -563,3 +563,10 @@ The owner asked for the shortest chat connection path and for permission checks 
 ## 2026-12-25 — Progress updates speak as reply bubbles
 
 The owner asked that text the companion says while a run is working arrive as a normal chat bubble rather than a side-ruled excerpt. On Mac and Web desktop turns, live `run.commentary` and scan scope updates use the same assistant bubble as a reply. The moving portrait, plan and Activity rows still show the run is working. Once a turn settles, the updates keep folding into the Activity row beside the saved answer, so neither provisional text nor the final reply changes meaning.
+
+## 2026-12-29 — Composing a share
+
+The owner asked for consistent sharing across Web, Mac and iOS, especially grouped images, dated comparisons and voice postcards. The implementation keeps a direct image path and a separate draft for composition, appearance and privacy. It does not change the underlying record or request a transcription. See [sharing a note](sharing-layout.md) for the reading and output choices.
+
+Implementation choices include local calendar day differences, a 30-second clip limit, a silent still, a separate original-audio video and an explicit, time-limited text snapshot for reading links. The caller reviews the exact words before creating a link. Such snapshots are independent of later record edits. These are product defaults in this revision. A merge does not install a build or enable a service endpoint in production.
+

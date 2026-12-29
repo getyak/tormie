@@ -738,6 +738,12 @@ One request per account, a 30-second provider deadline, a 32 KiB response cap, a
 
 `GET /records/month-counts?days=…` requires an interactive session. Send 29–32 comma-separated Unix seconds for consecutive local midnights, including the first midnight of the following month. Each entry of `counts` covers one half-open interval and includes only the current account’s active notes by capture time, independent of tag and search filters. No note text or identifiers are returned.
 
+**Temporary reading links.** Interactive sessions can use `GET /reading-links` to list their active `{id,created,expires}` entries (Unix milliseconds) and `POST /reading-links/revoke` with `{id}` to delete one of their own snapshots. The revoke response is `{ok:true}` even for a missing or foreign UUID. Cookie writes require the service origin.
+
+`POST /reading-links` takes `{ciphertext,hours}`. The client seals up to 65,536 UTF-8 bytes from an explicitly reviewed text proof using a fresh AES-GCM key (256 bits). The standard base64 envelope holds the 12-byte nonce, ciphertext and 16-byte authentication tag. Use 1, 24 or 168 hours. The service allows 20 active snapshots per account, returns `201 {id,created,expires}`, and never accepts an attachment or record selector through this interface. Clients keep the base64 key in the URL fragment.
+
+`GET /reading/{id}` serves a no-store HTML reader without signing in. It decrypts in the recipient browser and assigns text via `textContent`. Missing, expired and revoked IDs return 404. Expired ciphertext is removed on startup and on list or create. Copies already retained by recipients persist independently. Origin deployments need HTTPS and must route the reader path to the service without intercepting it as a workspace navigation.
+
 `GET /records/share-stats` requires an interactive account session and expected-account context. It returns only `{total, first_captured_at, as_of}` for all owned non-trashed records, independent of search, tags and pagination. `first_captured_at` is null for an empty library and preserves imported capture chronology. No original bodies, IDs, email or attachment metadata are returned. API tokens cannot use this presentation endpoint. Responses are private/no-store. Clients compute inclusive calendar days in their current timezone using the frozen `as_of`; unavailable statistics never fall back to loaded-page counts.
 
 

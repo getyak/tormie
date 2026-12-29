@@ -85,3 +85,25 @@ final class ShareRecording: @unchecked Sendable {
     try await session.export(to: output, as: .mp4)
   }
 }
+
+/// Schedule only the approved sample frames. A delayed UI callback cannot play beyond the out point.
+@MainActor final class ShareAudition {
+  private let engine = AVAudioEngine()
+  private let node = AVAudioPlayerNode()
+  private let file: AVAudioFile
+  init(_ recording: ShareRecording) throws {
+    file = try AVAudioFile(forReading: recording.url)
+    engine.attach(node)
+    engine.connect(node, to: engine.mainMixerNode, format: file.processingFormat)
+  }
+  func play(start: Double,end: Double,completion: @escaping @MainActor @Sendable () -> Void) throws {
+    let rate = file.processingFormat.sampleRate
+    let first = AVAudioFramePosition(ceil(start*rate)), last = min(file.length,AVAudioFramePosition(floor(end*rate)))
+    guard first >= 0, last > first, end-start <= 30.001 else { throw ShareCardError.export }
+    try engine.start()
+    node.scheduleSegment(file,startingFrame:first,frameCount:AVAudioFrameCount(last-first),at:nil,
+      completionCallbackType:.dataPlayedBack) { _ in Task { @MainActor in completion() } }
+    node.play()
+  }
+  func stop() { node.stop();engine.stop() }
+}

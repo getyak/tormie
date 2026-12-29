@@ -1,3 +1,4 @@
+import {installShareSelection} from './share-selection.mjs';
 import {createNavigation} from './desktop-navigation.mjs';
 import {mountLanguage,presentation,activeTranslator} from './interface-language.mjs';
 const say=(key,args)=>activeTranslator()(key,args);
@@ -86,6 +87,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   host.onError?.(error);
  };
 
+ const clearExcerpts=installShareSelection({root,host,current,signal:events.signal,records:()=>notes.snapshot().records,t:key=>shellT(key),notify:showStatus});
  const mac=host.source==='macos',hasNotesSync=mac&&typeof host.syncNotes==='function';
  const unifiedMacChat=()=>mac&&host.capabilities?.()?.shared_agent_conversation===true;
  // Chat already opens the account responder. Preserve direct access to other devices.
@@ -579,6 +581,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   if(host.localArchive && (kind==='agent'||kind==='conversation'))return navigate(kind,detail);
   dismissWelcome();if(kind==='library'||kind==='places')return navigate(kind,detail);closeMore();const serial=++navigationSerial;if(!current())return;try{if(chatNotesSearch&&!await prepareChatNotesSearch())return;if(!current()||serial!==navigationSerial)return;if(kind==='agent'||kind==='conversation'&&!detail.card&&!detail.askNotes&&!detail.writingSession)await capture.prepareClose();if(page==='local-pane')await host.prepareLocalPane?.();if(!current()||serial!==navigationSerial)return;const opened=await workspace.open(kind,detail);if(current()&&serial===navigationSerial){if(kind==='conversation'&&page==='local-pane'){page='notes';renderPage();renderNavigation();}layout.dismiss();return opened;}}catch(error){if(current()&&serial===navigationSerial)report(error);}}
  async function navigate(next,detail={}){
+  clearExcerpts();
   dismissWelcome();
   if(host.localArchive && ['conversation','agent','plugins','library'].includes(next)){
    detail={...detail,localRoute:next};

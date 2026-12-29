@@ -120,10 +120,21 @@ export function renderCard(canvas, document, options, pages, index) {
     ctx.fillText(kicker,g.left,g.top);
     ctx.fillRect(g.left,g.top+55,g.contentWidth,2);
     if(cover){
-      const available=g.bottom-page.lines.at(-1)?.y-130;
-      const rows=figures.slice(0,Math.max(0,Math.floor(available/68)));
+      const available=g.bottom-(page.lines.at(-1)?.y||g.top)-130;
+      const poster=options.edition==='poster';
+      const rowHeight=poster?Math.min(204,Math.max(112,available/3)):68;
+      const rows=figures.slice(0,Math.max(0,Math.floor(available/rowHeight)));
       rows.forEach((row,i)=>{
-        const y=g.bottom-68*(rows.length-i);
+        const y=g.bottom-rowHeight*(rows.length-i);
+        const parts=poster && row.match(/^[•·*\s-]*([\d,.]+%?)\s*(.+)$/u);
+        if(parts){
+          ctx.globalAlpha=.4;ctx.fillRect(g.left,y,g.contentWidth,2);ctx.globalAlpha=1;
+          ctx.font='600 '+Math.min(rowHeight*.6,100)+'px -apple-system,sans-serif';
+          ctx.fillStyle=style.ink;ctx.fillText(parts[1],g.left,y+rowHeight*.18,g.contentWidth*.46);
+          ctx.fillStyle=style.accent;ctx.font='500 36px -apple-system,sans-serif';ctx.textAlign='right';
+          ctx.fillText(parts[2],g.left+g.contentWidth,y+rowHeight*.37,g.contentWidth*.49);
+          ctx.textAlign='left';return;
+        }
         ctx.fillRect(g.left,y-18,g.contentWidth,1);
         ctx.font='500 38px -apple-system, sans-serif';
         ctx.fillText(row,g.left,y,g.contentWidth);
@@ -133,7 +144,7 @@ export function renderCard(canvas, document, options, pages, index) {
     }
   }
   if(document.span!=null) {
-    ctx.font='500 56px '+g.font.replace(/^\d+px /,'');
+    ctx.font='500 70px '+g.font.replace(/^\d+px /,'');
     ctx.fillText(t('share.apart',{count:document.span}),g.left,g.top-160,g.contentWidth);
     ctx.fillRect(g.left,g.top-52,g.contentWidth,2);
     if(page.columnWidth)ctx.fillRect(540,g.top,1,g.bottom-g.top);
@@ -492,7 +503,8 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
   const photoQueue = [];
   const abort = new AbortController();
   const photoFeedback = $('[data-photo-feedback]'), photoStatus = $('[data-photo-status]'), withoutPhotos = $('[data-text-only]');
-  const photosBlocked = () => options.includesImages && attachments.some(asset => !asset.excluded && !asset.bitmap);
+  const activePhotos=()=>document.blocks.flatMap(b=>b.images||[]);
+  const photosBlocked = () => options.includesImages && activePhotos().some(asset => !asset.excluded && !asset.bitmap);
   const photoRows = attachments.map((asset, index) => {
     asset.number = index + 1;
     const row = doc.createElement('li'), label = doc.createElement('span');
@@ -541,7 +553,8 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
     } finally { thumb.width = thumb.height = 1; }
   }
   function photoControls() {
-    const pending = options.includesImages && attachments.some(asset => !asset.excluded && !asset.bitmap && !asset.failed);
+    const active = new Set(activePhotos());
+    const pending = options.includesImages && [...active].some(asset => !asset.excluded && !asset.bitmap && !asset.failed);
     let failed = 0;
     const photoLayout = $('[data-photo-layout]');
     photoLayout.disabled = busy || !options.includesImages;
@@ -549,9 +562,9 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
     if (note && attachments.length) photoLayout.options[0].textContent = t(automaticPhotoLayout(document.blocks[0]) === 'stack' ? 'share.autoStack' : 'share.autoGrid');
     for (const { asset, row, label, retry, remove, choice } of photoRows) {
       choice.disabled = busy;
-      choice.hidden = !asset.bitmap;
+      choice.hidden = !active.has(asset) || !asset.bitmap;
       choice.setAttribute('aria-pressed', String(!asset.excluded));
-      row.hidden = !options.includesImages || asset.excluded || (!asset.failed && activePhoto?.asset !== asset);
+      row.hidden = !active.has(asset) || !options.includesImages || asset.excluded || (!asset.failed && activePhoto?.asset !== asset);
       if (row.hidden) continue;
       if (asset.failed) failed++;
       const message = t(asset.failed ? 'share.photoFailed' : 'share.photoPreparing', { number: asset.number, total: attachments.length });
@@ -593,7 +606,7 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
     $('.share-pages').hidden = editing || pages.length < 2;
     proof.style.setProperty('--share-ratio', canvas.width / canvas.height);
     dimensions.hidden = editing || !pages.length;
-    dimensions.textContent = document !== sourceDocument ? t('share.editedCopy') : canvas.width + ' × ' + canvas.height + ' px';
+    dimensions.textContent = composer.draft.edited && document !== sourceDocument ? t('share.editedCopy') : canvas.width + ' × ' + canvas.height + ' px';
     if (editing) {
       dimensions.hidden = false;
       dimensions.textContent = t('share.editedCopy');
@@ -725,7 +738,7 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
     editor.oncompositionstart = () => { composing = true; queueReflow(); };
     editor.oncompositionend = () => { composing = false; editCardText(); };
     reset.onclick = () => {
-      editor.value = note.text;
+      editor.value = composer.resetText();
       editor.setSelectionRange(0, 0);
       editor.scrollTop = 0;
       editCardText();
@@ -738,7 +751,10 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
   const styleKeys={paper:'share.stylePaper',editorial:'share.styleBook',botanical:'share.styleMarker',midnight:'share.styleNight',terracotta:'share.styleLetter',postcard:'share.styleFieldNotes',journal:'share.styleMargin',typewriter:'share.styleTypewriter'};
   const formatKeys={auto:'share.formatFit',portrait:'share.formatPortrait',square:'share.formatSquare',story:'share.formatStory'};
   const styleTitle=style=>styleKeys[style.id]?t(styleKeys[style.id]):style.title;
-  const themes=[...SHARE_STYLES].sort((a,b)=>Number(b.id===recent)-Number(a.id===recent));
+  const recommended=note?.images?.length?['postcard','paper','journal']:note?
+    (note.text.length>220?['paper','journal','typewriter']:['editorial','terracotta','botanical']):['paper','typewriter','midnight'];
+  const priority=[recent,options.style,...recommended,...SHARE_STYLES.map(v=>v.id)];
+  const themes=[...SHARE_STYLES].sort((a,b)=>priority.indexOf(a.id)-priority.indexOf(b.id));
   for (const style of themes) {
     const button = doc.createElement('button'); button.type = 'button'; button.dataset.style = style.id;
     button.className = 'share-style'; button.setAttribute('aria-label', t('share.styleAria',{style:styleTitle(style)}));
@@ -840,7 +856,10 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
     $('[data-text-mode]').setAttribute('aria-pressed', String(asText));
     $('.share-workspace').hidden = $('.share-actions').hidden = asText;
     $('.share-text-proof').hidden = $('.share-text-actions').hidden = !asText;
-    if (asText) textPreview.value = documentText(document);
+    if (asText) {
+      textPreview.value = documentText(document);
+      $('[data-do=shortCopy]').textContent=t('share.shortCopy');
+    }
     else previewMode();
     status(asText ? '' : cardStatus, asText);
     controls();
@@ -885,11 +904,15 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
     photoControls();
     composer.updateUI(imageUnavailable);
   }
-  function update(reflow = false, keepPage = false) {
+  function update(reflow = false, keepPage = true) {
     if (!alive()) { dispose(); return; }
     if (composing) return;
     try {
       revision++; clearTimeout(timer);
+      // Text, copy and links must reflect edits even if a template font never loads.
+      const previousWords = textMode ? documentText(document) : null;
+      document = composer.project();
+      if (textMode && previousWords !== documentText(document)) textPreview.value = documentText(document);
       currentBlob = null;
       if (copyImage) copyImage.textContent = t('share.copyImage');
       controls();
@@ -904,6 +927,7 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
         editor.style.textAlign = geometry.alignment;
       }
       if (!templateReady(selectedStyle)) {
+        if (reflow) { frame.hidden = true; canvas.width = 1; pages = []; }
         loadingFont = true; currentBlob = null; controls(); status(t('share.preparingTemplate'));
         const requestedRevision = revision;
         void prepareShareTemplate(selectedStyle.id, options.font).then(() => {
@@ -913,11 +937,10 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
       }
       loadingFont = false;
       if (reflow || layoutDirty || !pages.length) {
-        document=composer.project();
         const visibleOptions=composer.renderOptions();
         const ctx = canvas.getContext('2d'); if (!ctx) throw new Error(t('share.renderUnavailable'));
         const hasText = documentText(document).trim();
-        const hasPhotos = options.includesImages && attachments.some(asset => !asset.excluded);
+        const hasPhotos = options.includesImages && document.blocks.some(block=>block.images?.some(asset=>!asset.excluded));
         let activeFont;
         const measure = (value, font) => {
           if (activeFont !== font) { ctx.font = font; activeFont = font; }
@@ -932,7 +955,7 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
       if (!pages.length) {
         canvas.width = canvas.height = 1;
         previewMode();
-        status(t('share.addTextOrPhotos'));
+        status(t(options.edition==='voice' && !options.wave?'share.voicePending':'share.addTextOrPhotos'));
         controls();
         return;
       }
@@ -1083,16 +1106,26 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
     }catch(error){if(current()&&error.name!=='AbortError')status(t('share.failed'));}
     finally{finishExport();}
   }
+  let lastEdition='continuous';
   const composer=mountComposer({dialog,source:sourceDocument,t,options,alive,signal:abort.signal,ownerID,
     scope:preferenceScopeKey,audioURL,save,paint,status,photoOCR,
+    decodePhoto:async(file,signal)=>{
+      if(file.size>SHARE_PHOTO_LIMIT)throw new Error(t('share.photoTooLarge'));
+      return decodeRaster(file,signal);
+    },
     state:()=>({pages,index,busy,text:documentText(document)}),
     selectPage:page=>{index=page;update();},
     refresh:keep=>{
+      if(options.edition!==lastEdition){
+        fitCard=['book','poster','carousel'].includes(options.edition);
+        lastEdition=options.edition;
+      }
       for(const key of ['format','font','alignment']) $('[data-'+key+']').value=options[key];
       $('[data-photo-layout]').value=options.photoLayout;
+      $('[data-signature]').checked=options.showsSignature;
       $('[data-auto-size]').checked=!options.textSize;
       if(options.textSize)$('[data-size]').value=options.textSize;
-      if(editor)editor.value=composer.draft.items[0]?.text||'';
+      if(editor)editor.value=composer.firstText;
       if(editing&&composer.needsCompose())editing=false;
       composer.privacy();
       update(true,keep);updateSamples();
@@ -1127,6 +1160,7 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
     finger=null;
   },{passive:true});
   installReadingLinks({dialog,request:linkRequest,origin:preferenceScope||location.origin,alive,label:key=>t('share.'+key),words:()=>documentText(document)});
+  composer.start();
   if (!hasContent) {
     $('.share-proof').textContent = t('share.noContent');
     $('.share-settings').hidden = true;

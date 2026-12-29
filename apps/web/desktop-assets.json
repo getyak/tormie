@@ -121,6 +121,7 @@
   "reply-ink.mjs",
   "select-menu.mjs",
   "share-core.mjs",
+  "share-selection.mjs",
   "share-editions.mjs",
   "share-links.mjs",
   "share-compose.mjs",

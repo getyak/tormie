@@ -22,7 +22,19 @@ export function createMacSharing({ getIdentity, nativeRequest, loadStats, linkRe
     const isCurrent = () => generation === expected && owner !== null && identityKey(getIdentity()) === owner;
     const retire = () => { if (generation === expected) dispose(); };
     if (!isCurrent()) return;
-    studio = openShareStudio({ document, linkRequest:getIdentity()?.userId ? linkRequest : null, saveFile:args=>actions.exportFile(args),
+    const photoOCR=nativeRequest && (async asset=>{
+      if(!isCurrent())return;
+      const preview=window.document.createElement('canvas');
+      preview.width=asset.width;preview.height=asset.height;
+      try {
+        preview.getContext('2d').drawImage(asset.bitmap,0,0,asset.width,asset.height);
+        const jpeg=preview.toDataURL('image/jpeg',.88).split(',')[1];
+        if(!isCurrent())return;
+        const result=await nativeRequest('checkSharePhoto',{jpeg});
+        return isCurrent()?result?.text:undefined;
+      } finally {preview.width=preview.height=1;}
+    });
+    studio = openShareStudio({ document, photoOCR, linkRequest:getIdentity()?.userId ? linkRequest : null, saveFile:args=>actions.exportFile(args),
       audioURL:id=>{const identity=getIdentity();return '/api/account/assets/'+encodeURIComponent(id)+'?workspace='+encodeURIComponent(identity.workspaceKey||identity.accountId||'')+'&epoch='+encodeURIComponent(identity.generation||0);}, isCurrent, ownerID: getIdentity()?.userId, preferenceScope: getIdentity()?.origin, workspaceKey:getIdentity()?.workspaceKey, loadStats: loadStats || (async () => { throw new Error("Statistics unavailable"); }), loadImage: (asset, { signal }) => { const identity = getIdentity(); const url = '/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + encodeURIComponent(identity.workspaceKey || identity.accountId || '') + '&epoch=' + encodeURIComponent(identity.generation || 0); return readShareImage(asset, { signal, url }); }, onClose: () => {
       if (generation !== expected) return;
       clearInterval(monitor); monitor = null; studio = null;

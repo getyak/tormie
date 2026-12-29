@@ -41,10 +41,10 @@ struct ShareDraftEditor: View {
             } footer: { Text(language.text(.shareInspect)) }
           }
         } else {
-          if let transcript = source.attachedTranscript {
+          if draft.blocks.contains(where: { $0.origin == source.blocks.first?.origin }), let transcript = source.attachedTranscript {
             Section {
               Button(language.text(.shareTranscriptSource)) {
-                draft.blocks = [ShareCardBlock(text: transcript, date: source.date, transcript: true, origin: source.blocks.first?.origin)]
+                clips = []; draft.cover = ""; draft.blocks = [ShareCardBlock(text: transcript, date: source.date, transcript: true, origin: source.blocks.first?.origin)]
               }
             }
           }
@@ -57,19 +57,27 @@ struct ShareDraftEditor: View {
           ForEach(Array(draft.blocks.indices), id: \.self) { index in
             Section {
               ShareWordEditor(block: Binding(
-                get: { draft.blocks.indices.contains(index) ? draft.blocks[index] : ShareCardBlock(text: "") },
+                get: {
+                  guard draft.blocks.indices.contains(index) else { return ShareCardBlock(text: "") }
+                  var safe = draft.blocks[index]
+                  safe.text = draft.redact(safe.text); safe.chapter = draft.redact(safe.chapter)
+                  return safe
+                },
                 set: { if draft.blocks.indices.contains(index) { draft.blocks[index] = $0 } }),
                 first: index == 0, clip: { clips.append($0) },
                 cover: { draft.cover = $0; draft.edition = .book },
                 quote: { if isCurrent() { UIPasteboard.general.string = draft.redact($0).components(separatedBy: .newlines).map { "> " + $0 }.joined(separator: "\n") } },
-                split: { tail in draft.blocks.insert(tail, at: index+1) })
+                split: { tails in
+                  if draft.edition == .compare { draft.edition = .carousel }
+                  draft.blocks.insert(contentsOf:tails, at:index+1)
+                })
             } header: {
               HStack {
                 Text("\(index+1)").monospacedDigit()
                 Spacer()
                 Button(language.text(.shareMoveUp), systemImage: "arrow.up") { draft.blocks.swapAt(index,index-1) }.disabled(index == 0)
                 Button(language.text(.shareMoveDown), systemImage: "arrow.down") { draft.blocks.swapAt(index,index+1) }.disabled(index+1 == draft.blocks.count)
-                Button(language.text(.shareOmit), systemImage: "minus.circle") { draft.blocks.remove(at:index) }.disabled(draft.blocks.count == 1)
+                Button(language.text(.shareOmit), systemImage: "minus.circle") { clips = []; draft.blocks.remove(at:index) }.disabled(draft.blocks.count == 1)
               }.labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.large)
             }
           }
@@ -106,7 +114,7 @@ struct ShareDraftEditor: View {
     }
   }
   @ViewBuilder private var photoList: some View {
-    ForEach(source.images) { asset in
+    ForEach(source.images.filter { _ in draft.blocks.contains { $0.origin == source.blocks.first?.origin } }) { asset in
       if let image = photos[asset.id] {
         Toggle(isOn: Binding(get: { !draft.omitted.contains(asset.id) },set: { include in
           if include { draft.omitted.remove(asset.id) } else { draft.omitted.insert(asset.id) }
@@ -128,7 +136,7 @@ private struct ShareWordEditor: View {
   let clip: (ShareCardBlock) -> Void
   let cover: (String) -> Void
   let quote: (String) -> Void
-  let split: (ShareCardBlock) -> Void
+  let split: ([ShareCardBlock]) -> Void
   @State private var selection: TextSelection?
   var body: some View {
     TextField(language.text(.shareSection), text: $block.chapter)
@@ -144,10 +152,17 @@ private struct ShareWordEditor: View {
         Button(language.text(.shareClip)) { if let selected { var value = block; value.text = selected; clip(value) } }.disabled(selected == nil)
         Button(language.text(.shareQuote)) { quote(selected ?? block.text) }
         Button(language.text(.shareCover)) { cover(selected ?? block.text) }
+        Button(language.text(.shareParagraphs)) {
+          let pieces = block.text.components(separatedBy:"\n\n").filter { !$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
+          guard pieces.count > 1 else { return }
+          var template = block; template.chapter = ""; template.startsPage = false
+          block.text = pieces[0]; selection = nil
+          split(pieces.dropFirst().map { var next = template; next.text = $0; return next })
+        }.disabled(!block.text.contains("\n\n"))
         Button(language.text(.shareSplit)) {
           guard let range, range.lowerBound > block.text.startIndex, range.lowerBound < block.text.endIndex else { return }
           var tail = block; tail.text = String(block.text[range.lowerBound...]); tail.startsPage = true; tail.chapter = ""
-          block.text = String(block.text[..<range.lowerBound]); selection = nil; split(tail)
+          block.text = String(block.text[..<range.lowerBound]); selection = nil; split([tail])
         }.disabled(range == nil)
       } label: { Label(language.text(.shareArrange),systemImage:"text.quote") }
     }
@@ -168,6 +183,7 @@ struct ShareNotePicker: View {
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.dismiss) private var dismiss
   let notes: [ServiceRecord]
+  let originalID: String?
   @Binding var draft: ShareDraft
   let isCurrent: @MainActor () -> Bool
   @State private var search = ""
@@ -180,7 +196,9 @@ struct ShareNotePicker: View {
         Button {
           guard isCurrent() else { return }
           let block = ShareCardBlock(text: record.text, date: record.capturedAt, transcript: record.bodyIsDerivedTranscript, origin: record.id)
-          if draft.edition == .compare { draft.blocks = Array(draft.blocks.prefix(1)) }
+          if draft.edition == .compare {
+            if let original = draft.blocks.first(where:{ $0.origin == originalID }) ?? draft.blocks.first { draft.blocks = [original] }
+          }
           draft.blocks.append(block); draft.sort()
           if draft.edition == .compare { dismiss() }
         } label: {

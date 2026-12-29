@@ -47,15 +47,18 @@ export function composeEdition(original, draft, t) {
   const span = pair && showDates ? daysApart(...dates) : null;
   const blocks = items.map((item,index)=>{
     const {text, author, date, heading, images, derived, emphasis, startPage} = item;
-    const labels = [!anonymous && author, derived && t('share.transcriptSource'),
+    const labels = [!anonymous && author, derived && t(draft.edited && item.origin===0?'share.editedTranscript':'share.transcriptSource'),
       showDates && date && (items.length > 1 || pair) && day(date)?.replaceAll('-','.'),
       heading].filter(Boolean);
     return {text:redact(text,replacements), images, author:redact(labels.join('   ·   '),replacements),
       emphasis, startPage: startPage || (pair && draft.arrangement==='letters' && index>0) || (mode==='book' && index>0)};
   });
   // A comparison has its own date captions. Never relabel another entry with the first note's metadata.
-  return {...original, blocks, date:items.length === 1 && !anonymous ? items[0].date : undefined,
-    location:items.length === 1 && !anonymous ? original.location : undefined,
+  const ownsMedia = items.some(item=>item.origin===0);
+  const sameNote = ownsMedia && items.length===1 && !anonymous;
+  return {...original, blocks, derived:!!original.derived && sameNote,
+    tags:sameNote?original.tags:[], audio:ownsMedia?original.audio:undefined, date:items.length === 1 && !anonymous ? items[0].date : undefined,
+    location:sameNote ? original.location : undefined,
     title:original.derived && draft.edited ? t('share.editedTranscript') : original.title,
     span, arrangement:pair ? draft.arrangement : undefined, count:new Set(items.map(i=>i.origin)).size};
 }
