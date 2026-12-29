@@ -1,7 +1,7 @@
-Offline recordings and repeat edits
+Voice calls in Chat
 
-• Record a voice note offline. Play it, reopen Tormie, then reconnect. Check delivery and transcription on the same note when you have enabled transcription.
-• Pause a recording in local drafts, reconnect and confirm it stays there until you resume.
-• Edit a note twice without a connection, including from search. Reopen the note and check that your latest changes survive sync.
-• Add a written caption to a recording. Check that the caption and transcript remain separate and try jumping to a timed sentence.
-• Try the calendar, larger text and reduced motion. Please report any duplicate notes or unexpected jumps in playback.
+• Open a Tormie chat, leave a draft, and tap the phone. Review the audio disclosure before starting. Calls require a supported service and both processing permissions.
+• Try a short conversation in English or Mandarin. Correct a number mid-sentence, pause, then interrupt the reply. Tell us how long the first words take and whether you hear an echo.
+• Mute and unmute, hide captions, and mark a sentence. After hanging up, edit and copy your marked words. Check that your draft is intact.
+• Check that captions stay out of chat by default. Try keeping them on a second call with synthetic content.
+• Try headphones, a network interruption, larger text and VoiceOver. Please report unexpected audio after ending a call. Leave private words and account details out of feedback.
