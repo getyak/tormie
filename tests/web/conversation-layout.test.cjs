@@ -221,6 +221,9 @@ test('Mac waits for native search ownership before painting a fallback Search fi
    assert.equal(await search.evaluate(el=>el===document.activeElement),true);
   }
  }
+ // The search response can trigger another work read as the cards render.
+ // Let it finish before WebKit tears down the last document, too.
+ await finishNoteReads();
 });
 
 test('Mac Chat, Ask Tormie and note discussion share one responder header and predictable menu',async t=>{
