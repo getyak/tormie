@@ -54,9 +54,35 @@ function joinNoteNumbers(rows) {
   }
 }
 
+// A short introduction followed by a list is common in pasted notes. Keep
+// this treatment local to the drawing projection. Never decorate chat replies,
+// prose ending in a colon, or numbers inside code, dates or links.
+function structureLists(rows) {
+  const plain = row => !row.marker && !row.quote && !row.table && !row.code && !row.heading &&
+    row.runs.length === 1 && !row.runs[0].code && !row.runs[0].link;
+  let sections = 0;
+  for (const [index, row] of rows.entries()) {
+    if (plain(row) && rows[index + 1]?.marker && /^.{1,36}[:：]$/u.test(row.runs[0].text)) {
+      row.heading = 2;
+      row.section = true;
+      sections++;
+    }
+    if (row.marker !== '• ' || row.quote || row.code) continue;
+    const [first] = row.runs;
+    if (!first || first.code || first.link || first.bold) continue;
+    if (/^\d+\s*[年月日]/u.test(first.text)) continue;
+    const value = /^\d+(?:,\d{3})*(?:\.\d+)?[%％]?(?=\s|[\p{Script=Han}])/u.exec(first.text)?.[0];
+    if (!value) continue;
+    row.runs.splice(0, 1, { ...first, text: value, metric: true }, { ...first, text: first.text.slice(value.length) });
+  }
+  const first = rows[0];
+  if (sections && plain(first) && rows[1].line > first.line + 1 && first.runs[0].text.length <= 52) first.heading = 1;
+}
+
 function shareRows(text, isNote) {
   const tokens = markdownTokens(text, { isNote });
-  if (!hasFormatting(tokens)) return null;
+  const pastedList = isNote && (text.match(/^[•·]/gmu)?.length || 0) >= 2;
+  if (!pastedList && !hasFormatting(tokens)) return null;
   const rows = [], items = [];
   let heading = 0, quote = 0, tableRow, header = false;
   function add(line, options = {}) {
@@ -105,7 +131,20 @@ function shareRows(text, isNote) {
     }
   }
   if (!rows.length) return null;
-  if (isNote) joinNoteNumbers(rows);
+  if (isNote) {
+    if (pastedList) {
+      for (const row of rows) {
+        const first = row.runs[0];
+        if (row.code || row.quote || row.marker || row.table || row.heading || !first || first.code || first.link) continue;
+        const content = first.text.replace(/^[•·][ \t]*/u, '');
+        if (content === first.text) continue;
+        row.marker = '• ';
+        first.text = content;
+      }
+    }
+    joinNoteNumbers(rows);
+    structureLists(rows);
+  }
   // A standalone bold opening is a common note title. Bold words inside a
   // sentence keep their normal size, as does a single-line quotation.
   const first = rows[0];
@@ -122,6 +161,7 @@ function shareRows(text, isNote) {
     cursor = end;
     const previous = rows[index - 1];
     row.space = previous && (row.line > previous.line + 1 || row.heading || previous.heading ||
+      (!row.marker && !row.depth && previous.marker) ||
       !!row.quote !== !!previous.quote || !!row.code !== !!previous.code);
   }
   return rows;
@@ -161,7 +201,7 @@ export function wrapShareRows(rows, geometry, measure, wrapText) {
       const start = text.length;
       text += run.text;
       const face = run.code ? Math.round(size * (row.code ? 1 : .9)) + 'px Menlo, "PingFang SC", monospace' : font;
-      return { ...run, start, end: text.length, font: (run.italic ? 'italic ' : '') + (row.heading || run.bold ? '700 ' : '') + face };
+      return { ...run, start, end: text.length, font: (run.italic ? 'italic ' : '') + (row.heading || run.bold || run.metric ? '700 ' : '') + face };
     });
     let first = 0;
     function advance(value, start, output) {
@@ -178,7 +218,7 @@ export function wrapShareRows(rows, geometry, measure, wrapText) {
       }
       return total;
     }
-    const wrapped = wrapText(text, width, advance);
+    const wrapped = wrapText(text, width, advance, !!row.heading);
     let offset = 0;
     for (const [i, line] of wrapped.entries()) {
       const marker = i ? '' : row.marker;
@@ -189,8 +229,8 @@ export function wrapShareRows(rows, geometry, measure, wrapText) {
       lines.push({
         text: marker + line.text, raw: i ? '' : row.raw, runs, size, height,
         width: lineWidth, indent: indent + hanging, quote: row.quote, rule: row.rule,
-        heading: row.heading, code: row.code,
-        gap: !i && row.space ? Math.round(fontSize * (row.heading ? .8 : .56)) : 0,
+        heading: row.heading, section: !i && row.section, code: row.code,
+        gap: !i && row.space ? Math.round(fontSize * (row.section ? 1.12 : row.heading ? .8 : .56)) : 0,
       });
       offset += line.raw.length;
     }
