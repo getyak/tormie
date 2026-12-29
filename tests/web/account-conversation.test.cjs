@@ -3216,7 +3216,7 @@ test('a pending voice message shows the shared bubble and transcribing state bef
 
 
 
-test('GPT-Live calls keep drafts, gate context, bookmark a correction and release the microphone',async t=>{
+async function liveCallFixture(t) {
   const {page}=await fixture(t);
   page.setDefaultTimeout(10000);
   await page.addStyleTag({url:'/capture-media.css'});
@@ -3230,6 +3230,7 @@ test('GPT-Live calls keep drafts, gate context, bookmark a correction and releas
       send(bytes){
         if(typeof bytes!=='string'){window.audioBytes=bytes.byteLength;return;}
         const event=JSON.parse(bytes);sent.push(event);
+        if(event.type==='start' && window.refuseCall)return this.deliver({type:'ended',reason:'call_unavailable',seconds:0});
         if(event.type==='start')this.deliver({type:'ready',sample_rate:24000,model:'gpt-live-1.2',max_seconds:600});
         if(event.type==='mute')this.deliver({type:'muted',value:event.value});
         if(event.type==='end')this.deliver({type:'ended',reason:'ended',seconds:12});
@@ -3246,6 +3247,55 @@ test('GPT-Live calls keep drafts, gate context, bookmark a correction and releas
     }}});
     await makeChat({chatPage:true,capabilities:{ai:true,live_calls:true}}).open();
   });
+  return page;
+}
+
+test('GPT-Live unavailable before ready releases audio, keeps the draft and waits for a manual retry',async t=>{
+  const page=await liveCallFixture(t);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.setViewportSize({width:340,height:670});
+  await page.evaluate(()=>{window.refuseCall=true;});
+  const input=page.getByRole('textbox',{name:'Message',exact:true});
+  await input.fill('Synthetic unsent draft');
+  await page.locator('.call-launch').click();
+  const action=name=>page.locator('[data-action="'+name+'"]');
+  await action('start').click();
+  await action('done').waitFor();
+  assert.equal(await page.locator('.call-stage h2').textContent(),'Voice calls are temporarily unavailable. Try again later.');
+  assert.equal(await page.evaluate(()=>mic.readyState),'ended');
+  assert.equal(await page.evaluate(()=>window.socket.readyState),3);
+  assert.equal(await page.evaluate(()=>!!window.audioBytes),false);
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'done');
+  assert.equal(await action('retry').isVisible(),true);
+  assert.ok(await page.locator('.live-call').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+  if(process.env.CALL_SCREEN_DIR)await page.screenshot({path:join(process.env.CALL_SCREEN_DIR,'unavailable.png')});
+  await action('done').click();
+  assert.deepEqual(await page.evaluate(()=>sent.map(e=>e.type)),['start']);
+  assert.equal(await input.inputValue(),'Synthetic unsent draft');
+  assert.equal(await page.evaluate(()=>calls.some(c=>['/records','/messages'].includes(c.path))),false);
+});
+
+for(const reason of ['call_unavailable','call_disconnected']){
+  test('GPT-Live reports missing caption confirmation after '+reason,async t=>{
+    const page=await liveCallFixture(t);
+    await page.locator('.call-launch').click();
+    await page.locator('.live-call [name="keep"]').check();
+    await page.locator('.live-call [data-action="start"]').click();
+    await page.waitForFunction(()=>window.audioBytes===1920);
+    await page.evaluate(reason=>{
+      socket.deliver({type:'caption',id:1,speaker:'user',text:'A synthetic sentence.'});
+      socket.deliver({type:'ended',reason,seconds:2});
+    },reason);
+    await page.locator('.live-call [data-action="done"]').waitFor();
+    assert.equal(await page.evaluate(()=>mic.readyState),'ended');
+    assert.match(await page.locator('.call-stage h2').textContent(),
+      reason==='call_unavailable'?/temporarily unavailable/:/Check your connection/);
+    assert.match(await page.locator('.call-sub').textContent(),/confirm that captions were saved/);
+  });
+}
+
+test('GPT-Live calls keep drafts, gate context, bookmark a correction and release the microphone',async t=>{
+  const page=await liveCallFixture(t);
   const input=page.getByRole('textbox',{name:'Message',exact:true});
   await page.setViewportSize({width:375,height:740});
   await input.fill('Synthetic draft stays here');

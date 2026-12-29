@@ -41,10 +41,26 @@ public sealed class VoiceCallTests
         Assert.False(TormieApiClient.SupportsCall(default, "thread"));
     }
 
+    [Theory]
+    [InlineData("call_unavailable")]
+    [InlineData("call_disconnected")]
+    public void OnlyAnInterruptedOptInCallNeedsAMissingReceiptWarning(string reason)
+    {
+        var notice = VoiceCall.Describe("call_unsaved");
+        Assert.DoesNotContain(notice, VoiceCall.Describe(reason));
+        Assert.DoesNotContain(notice, VoiceCall.DescribeEnd(reason, false, false));
+        Assert.Equal(VoiceCall.Describe(reason) + " " + notice, VoiceCall.DescribeEnd(reason, true, false));
+        Assert.DoesNotContain(notice, VoiceCall.DescribeEnd("ended", true, false));
+        Assert.Equal(notice, VoiceCall.DescribeEnd("call_unsaved", true, false));
+        Assert.Contains("captions saved", VoiceCall.DescribeEnd("ended", true, true));
+    }
+
     [Fact]
     public void ProviderDetailsStayPrivate()
     {
         Assert.DoesNotContain("synthetic private", VoiceCall.Describe("synthetic private"));
+        Assert.Equal("Voice calls are temporarily unavailable. Try again later.", VoiceCall.Describe("call_unavailable"));
+        Assert.Contains("connection", VoiceCall.Describe("call_disconnected"));
         Assert.Contains("Privacy", VoiceCall.Describe("voice_consent_required"));
     }
 }

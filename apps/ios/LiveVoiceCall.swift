@@ -253,6 +253,7 @@ private struct CallLine: Identifiable {
               case "call_limit": finish(.callLimit)
               case "call_revoked", "ai_consent_required", "voice_consent_required": finish(.callConsent)
               case "call_busy": finish(.callBusy)
+              case "call_unavailable": finish(.callUnavailable)
               case "call_context": finish(.callContext)
               case "call_unsaved": finish(.callUnsaved)
               default: finish(.callLost)
@@ -323,10 +324,11 @@ private struct CallLine: Identifiable {
   }
   func finish(_ reason: InterfaceMessage) {
     guard phase != .result else { return }
-    showResultDetail = began > 0 && reason != .callUnsaved && !(keep && !saved && reason == .callLost)
+    let missingReceipt = keep && began > 0 && !saved && (reason == .callLost || reason == .callUnavailable)
+    showResultDetail = began > 0 && reason != .callUnsaved && !missingReceipt
     review = lines.filter { marks.contains($0.id) }.map(\.text).joined(separator: "\n")
     phase = .result
-    outcome = keep && phase == .result && began > 0 && !saved && reason == .callLost ? .callUnsaved : reason
+    outcome = missingReceipt ? .callUnsaved : reason
     cancel()
   }
 }

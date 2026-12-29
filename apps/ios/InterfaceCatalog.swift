@@ -1989,6 +1989,7 @@ enum InterfaceMessage: CaseIterable {
   case callBusy
   case callLimit
   case callContext
+  case callUnavailable
   case callLost
   case callUnsaved
   case callRetry
@@ -8084,6 +8085,7 @@ enum InterfaceMessage: CaseIterable {
     case .callBusy: return ["All lines are busy. Try again shortly.","通话线路繁忙，请稍后再试。","通話線路忙碌，請稍後再試。","回線が混み合っています。しばらくしてからお試しください。"]
     case .callLimit: return ["Call time limit reached.","已达到通话时长上限。","已達通話時間上限。","通話時間の上限に達しました。"]
     case .callContext: return ["Reopen the current chat and try again.","请重新打开当前对话后重试。","請重新開啟目前對話後再試。","このチャットを開き直してください。"]
+    case .callUnavailable: return ["Voice calls are temporarily unavailable. Try again later.","语音通话暂时不可用，请稍后再试。","語音通話暫時無法使用，請稍後再試。","現在、音声通話を利用できません。しばらくしてからもう一度お試しください。"]
     case .callLost: return ["Call disconnected. Check your connection and try again.","通话已断开，请检查网络后重试。","通話已中斷，請檢查網路後重試。","通話が切断されました。接続を確認してください。"]
     case .callUnsaved: return ["Couldn’t confirm that captions were saved. Check this chat.","无法确认字幕是否保存，请查看当前对话。","無法確認字幕是否儲存，請查看目前對話。","字幕の保存を確認できませんでした。チャットを確認してください。"]
     case .callRetry: return ["Try again","重试","重試","再試行"]

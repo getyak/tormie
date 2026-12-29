@@ -3150,14 +3150,11 @@ import XCTest
     let restored = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", edited)).firstMatch
     XCTAssertTrue(restored.waitForExistence(timeout: 7))
     XCTAssertTrue(pending.allElementsBoundByIndex.contains { $0.identifier == "pending-record-" + id })
-    let shareAction = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Share")).firstMatch
+    let shareAction = app.descendants(matching: .any)["record-share-local"].firstMatch
     tapAndWait(more, for: shareAction)
-    let shareVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      self.visibleMenuAction("Share") != nil
-    }, object: nil)
-    XCTAssertEqual(XCTWaiter.wait(for: [shareVisible], timeout: 5), .completed)
+    XCTAssertEqual(shareAction.label, "Share")
     let studio = app.navigationBars["Share"]
-    tapAndWait(try XCTUnwrap(visibleMenuAction("Share")), for: studio)
+    tapAndWait(shareAction, for: studio, from: shareAction)
     let image = app.buttons["Share image"]
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: image)
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
@@ -3634,8 +3631,8 @@ import XCTest
     XCTAssertTrue(app.buttons["record-search-reference"].waitForExistence(timeout: 25))
     XCTAssertTrue(showingC.exists)
     snapshot("offline-search-acknowledged")
-    app.navigationBars.buttons.element(boundBy: 0).tap()
-    XCTAssertTrue(result.waitForExistence(timeout: 5))
+    tapAndWait(app.navigationBars.buttons.element(boundBy: 0), for: result,
+               from: app.buttons["record-search-reference"])
     XCTAssertFalse(result.label.contains("Not synced yet"))
     XCTAssertEqual(app.buttons.matching(identifier: "record-search-hit-" + id).count, 1)
     app.buttons["record-search-done"].tap()
@@ -4631,13 +4628,24 @@ import XCTest
     XCTAssertTrue(app.buttons["chat-voice"].isHittable)
     XCTAssertFalse(app.buttons["message-send"].exists)
     let before = try await referenceStatus()
-    let text = "SYNTHETIC GET-412 first line\nSecond line 中文 🌿"
+    let first = "SYNTHETIC GET-412 first line"
+    let second = "Second line 中文 🌿"
+    let text = first + "\n" + second
     // Clearing an empty composer can leave the simulator's software
     // keyboard unfocused. The first simulated modified Return then arrives
     // as an ordinary Send. Establish the same editing target as test03.
     input.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
-    typeDraft(text, into: input)
+    input.typeText(first)
+    try assertComposerBytes(input, first)
+    input.typeKey(.rightArrow, modifierFlags: .shift)
+    try assertComposerBytes(input, first)
+    input.typeKey(XCUIKeyboardKey(rawValue: "\n"), modifierFlags: .shift)
+    // Check the modified key before typing more. An ordinary Return would
+    // submit the first line and leave the second line in later voice tests.
+    try await assertNoReferenceDispatch(since: before)
+    try assertComposerBytes(input, first + "\n")
+    input.typeText(second)
     let complete = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: input)
     XCTAssertEqual(XCTWaiter.wait(for: [complete], timeout: 5), .completed,
       "Both lines and the composed characters must reach the text view")

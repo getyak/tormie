@@ -467,7 +467,10 @@ struct LiveRecordRow: View {
                     .accessibilityIdentifier("record-quote-local")
                 }
                 if let original = localActions.original { Button(language.text(.iosCardOriginal), systemImage: "doc.text", action: original) }
-                if let share = localActions.share { Button(language.text(.iosCardSharePlain), systemImage: "square.and.arrow.up", action: share) }
+                if let share = localActions.share {
+                  Button(language.text(.iosCardSharePlain), systemImage: "square.and.arrow.up", action: share)
+                    .accessibilityIdentifier("record-share-local")
+                }
                 if let retry = localActions.retry { Button(language.text(.iosCardRetrySync), systemImage: "arrow.clockwise", action: retry) }
                 if let pendingRecording, let audioStore, audioStore.canChangeVoiceHold(pendingRecording) {
                   VoiceDraftAction(store: audioStore, capture: pendingRecording)

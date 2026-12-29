@@ -78,6 +78,7 @@ public sealed class VoiceCall : IDisposable
     {
         "ended" => "Call ended.",
         "call_limit" => "Call time limit reached.",
+        "call_unavailable" => "Voice calls are temporarily unavailable. Try again later.",
         "call_busy" => "All lines are busy. Try again shortly.",
         "call_context" => "Reopen a Tormie conversation to make a call.",
         "call_revoked" or "voice_consent_required" or "ai_consent_required" =>
@@ -85,6 +86,17 @@ public sealed class VoiceCall : IDisposable
         "call_unsaved" => "Could not confirm that captions were saved. Check this chat.",
         _ => "Call disconnected. Check your connection and try again."
     };
+
+    // Use this only after the service accepted the call. An early rejection
+    // cannot leave the caller waiting for a transcript.
+    public static string DescribeEnd(string? reason, bool keep, bool saved)
+    {
+        var text = Describe(reason);
+        if (saved) return text + " Automatic captions saved to this chat.";
+        return keep && reason is not ("ended" or "call_limit" or "call_unsaved")
+            ? text + " " + Describe("call_unsaved")
+            : text;
+    }
 
     public void Capture(byte[] buffer, int count)
     {

@@ -6,7 +6,7 @@ const clock = seconds => Math.floor(seconds/60)+':'+String(seconds%60).padStart(
 const reasons = {
   ended:'ended', call_limit:'limit', call_busy:'busy', call_context:'context',
   call_revoked:'consent', ai_consent_required:'consent', voice_consent_required:'consent',
-  call_unsaved:'unsaved', microphone:'mic'
+  call_unsaved:'unsaved', call_unavailable:'unavailable', microphone:'mic'
 };
 
 export function callURL(identity,mac) {

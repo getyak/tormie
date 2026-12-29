@@ -138,6 +138,7 @@ internal static class VoiceCallDialog
         async Task RunAsync()
         {
             string outcome;
+            var capturing = false;
             try
             {
                 session = await workspace.ConnectCallAsync(options, lifetime.Token);
@@ -153,6 +154,7 @@ internal static class VoiceCallDialog
                 active = true;
                 player.Play();
                 mic.StartRecording();
+                capturing = true;
                 watch.Start();
                 dialog.CloseButtonText = "End call";
                 mute.IsEnabled = true;
@@ -162,9 +164,10 @@ internal static class VoiceCallDialog
                     playback.AddSamples(bytes, 0, count);
                 }, progress, lifetime.Token);
                 saved = end.Saved;
-                outcome = VoiceCall.Describe(end.Reason) + (saved ? " Automatic captions saved to this chat." : "");
+                outcome = VoiceCall.DescribeEnd(end.Reason, options.Keep, saved);
             }
-            catch (InvalidDataException error) { outcome = error.Message; }
+            catch (Exception) when (capturing) { outcome = VoiceCall.DescribeEnd("call_disconnected", options.Keep, false); }
+            catch (InvalidDataException error) when (session == null) { outcome = error.Message; }
             catch { outcome = "Call stopped. Check your connection and audio devices."; }
             finally { StopMedia(); finished = true; }
             if (!current()) return;

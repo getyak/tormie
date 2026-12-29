@@ -11,7 +11,7 @@ import {createPreviewServer} from '../../scripts/serve.mjs';
 import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import {CallTranscript,liveSession} from '../../server/live-session.mjs';
 
-async function fixture(t,options={}) {
+async function fixture(t,options={},startError=null) {
   const directory=mkdtempSync(join(tmpdir(),'tormie-live-'));
   const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_LIVE_CALLS:'1',TORMIE_OPENAI_API_KEY:'synthetic-live-secret',...options});
   const upstream=[], clients=[];
@@ -24,7 +24,7 @@ async function fixture(t,options={}) {
     send(bytes){
       const event=JSON.parse(bytes);
       this.frames.push(event);
-      if(event.type==='session.start')queueMicrotask(()=>this.deliver({type:'session.started',session:{model:event.session.model}}));
+      if(event.type==='session.start')queueMicrotask(()=>this.deliver(startError ?? {type:'session.started',session:{model:event.session.model}}));
       if(event.type==='session.close'&&!this.manualClose)queueMicrotask(()=>this.deliver({type:'session.closed',reason:'close_requested',usage:{seconds:2}}));
     }
     ping(){this.emit('pong');}
@@ -77,6 +77,17 @@ test('live calls require explicit activation, account sessions, same origin and 
   const {reply}=await f.open({},c);
   assert.equal(reply.model,'gpt-live-1.2');
   await finish(c);
+});
+
+test('a provider rejection before audio stays private and writes no transcript',async t=>{
+  const f=await fixture(t,{},{
+    type:'error',error:{code:'credit_balance_exhausted',message:'Synthetic billing details'}
+  });
+  const {reply}=await f.open({keep:true});
+  assert.deepEqual(reply,{type:'ended',reason:'call_unavailable',seconds:0});
+  assert.deepEqual(f.upstream[0].frames.map(e=>e.type),['session.start']);
+  assert.equal(f.app.store.listMessages(f.user.id,{conversation_id:f.chat.id}).messages.length,0);
+  assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM runs').get().n,0);
 });
 
 test('disclosure, processing consent and conversation ownership precede provider contact', async t=>{
