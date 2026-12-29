@@ -261,7 +261,14 @@ export function layoutCards(document, options = {}, measure, measureTag) {
   fresh();
   document.blocks.forEach((block, blockIndex) => {
     const rows = sharePhotoRows(block, options, geometry);
-    const lines = block.text || block.author ? measuredBlocks[blockIndex] : [];
+    const hasCaption = rows.length && document.kind === 'note' ? block.text.trim() : block.text;
+    const lines = hasCaption || block.author ? measuredBlocks[blockIndex] : [];
+    // Empty lines should never become a separate caption sheet. Attach the
+    // trailing raw bytes to the last painted line for source reconstruction.
+    if (rows.length && options.photoLayout === 'pages' && document.kind === 'note' && lines.length) {
+      const last = lines.findLastIndex(line => line.text.trim() || line.rule);
+      if (last >= 0 && last + 1 < lines.length) lines[last].raw += lines.splice(last + 1).map(line => line.raw).join('');
+    }
     const label = block.author || (document.derived ? document.title || 'Derived transcript' : '');
     const labelHeight = label && lines.length ? 52 : 0;
     const photoGap = geometry.style.photoGap || 40;

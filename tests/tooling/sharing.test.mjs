@@ -356,5 +356,13 @@ test('photo essays use full-width figures, optional album or individual sheets, 
   }
   doc.blocks[0].text = '';
   assert.equal(module.defaultShareStyle(doc), 'postcard');
-  assert.equal(layout('pages').length, 2);
+  for (const empty of ['', '   ', '\r\n', '\t\n']) {
+    doc.blocks[0].text = empty;
+    assert.deepEqual(layout('pages').map(p => p.images.length), [1, 1]);
+    assert.equal(module.documentText(doc), empty);
+  }
+  doc.blocks[0].text = 'Caption' + '\n'.repeat(30);
+  const [caption, ...images] = layout('pages', 'square');
+  assert.equal(caption.lines.map(line => line.raw).join(''), doc.blocks[0].text);
+  assert.deepEqual(images.map(p => p.images.length), [1, 1]);
 });

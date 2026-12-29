@@ -812,6 +812,8 @@ test('a phone can select photos, reset typography and save a set without losing 
   await studio.locator('[data-reset-layout]').click();
   assert.equal(await studio.locator('[data-alignment]').inputValue(), 'left');
   assert.equal(await studio.locator('.share-pages output').textContent(), '1 / 3');
+  assert.ok(await studio.getByText('Current page', { exact: true }).isVisible());
+  assert.equal(await studio.locator('[data-share]').getAttribute('aria-describedby'), 'sharePageScope');
   assert.ok(await studio.evaluate(e => e.scrollWidth <= e.clientWidth));
   await studio.getByRole('button', { name: 'Save all 3 pages' }).click();
   await page.waitForFunction(() => window.savedSheets.length === 3);

@@ -397,9 +397,11 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
       <button class="quiet-button" data-save>${t('share.saveImage')}</button><button class="quiet-button" data-copy>${t('share.copyText')}</button>
       ${note ? `<p class="share-scope">${t('share.publicLinksUnavailable')}</p>` : ''}
     </div></details>
-    <span data-page-scope hidden>${t('share.currentPage')}</span>
     ${canCopyImage ? `<button type="button" class="quiet-button" data-copy-image aria-label="${t('share.copyImage')}">${t('share.copyImage')}</button>` : ''}
-    <button class="solid-button" data-share>${exportFile ? t('share.shareImage') : t('share.downloadImage')}</button>
+    <div class="share-current">
+      <span id="sharePageScope" data-page-scope hidden>${t('share.currentPage')}</span>
+      <button class="solid-button" data-share>${exportFile ? t('share.shareImage') : t('share.downloadImage')}</button>
+    </div>
   </footer>
   <footer class="share-text-actions" hidden>
     <button class="${canShareText ? 'quiet-button' : 'solid-button'}" data-copy-text>${t('share.copyText')}</button>
@@ -820,6 +822,8 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     $('.share-modes').hidden = !hasWords && !editing;
     for (const button of dialog.querySelectorAll('.share-modes button, .share-text-actions button')) button.disabled = busy || composing || !hasWords;
     $('[data-page-scope]').hidden = pages.length < 2 || editing;
+    if (pages.length > 1 && !editing) shareAction.setAttribute('aria-describedby', 'sharePageScope');
+    else shareAction.removeAttribute('aria-describedby');
     summarizeSettings();
     const imageUnavailable = editing || busy || loadingFont || photosBlocked() || !pages.length || !currentBlob;
     for (const action of dialog.querySelectorAll('.share-actions button:not([data-copy]), [data-all]')) action.disabled = imageUnavailable;

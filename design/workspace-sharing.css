@@ -197,6 +197,7 @@
   position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 14px;
   flex-shrink: 0; padding: 10px 22px; border-top: 1px solid var(--line);
 }
+.share-current { display: flex; align-items: center; gap: 12px; }
 .share-export-options { margin-inline-end: auto; }
 .share-export-options summary { display: flex; align-items: center; gap: 6px; min-height: 44px; color: var(--action); font-size: 13px; }
 .share-export-menu { position: absolute; bottom: calc(100% - 6px); left: 20px; z-index: 2; display: flex; flex-direction: column; min-width: 190px; padding: 6px; border: 1px solid #e4e7df; border-radius: 10px; background: #fff; box-shadow: 0 8px 30px rgb(25 35 25 / 12%); }
@@ -228,7 +229,8 @@
   .share-actions, .share-text-actions { padding: 9px 12px; gap: 6px; }
   .share-actions .solid-button { min-width: 0; padding-inline: 11px; }
   .share-actions [data-copy-image] { padding-inline: 6px; }
-  .share-actions [data-page-scope] { display: none; }
+  .share-current { flex-direction: column; gap: 2px; }
+  .share-current [data-page-scope] { font-size: 11px; }
   .share-text-proof { padding: 12px; }
   .share-studio .share-setting-row select, .share-settings [type=text] { font-size: 16px; }
 }
