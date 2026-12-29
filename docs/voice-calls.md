@@ -19,6 +19,10 @@ Enable with `TORMIE_LIVE_CALLS=1` and the service OpenAI key. The capability rem
 3. Send `mute` with a boolean value. Suppress audio immediately on mute. Resume after the correlated provider acknowledgement. Send `end` to release local audio and drain final text for at most 4.5 seconds. Only `ended.message_id` confirms persistence. Never redial or retry audio automatically.
 4. GPT-Live handles speech. Responses delegation uses gpt-6-luna without tools. The relay accepts no client-selected endpoint, upstream prompt, credentials or raw provider events. Usage is reserved atomically per UTC day. Defaults are one call per account, six on the service, 600 seconds per call, 1,800 per account per day and 36,000 across the service. An attempt costs at least 15 seconds of internal allowance. The final provider duration replaces the reservation. Retain anonymous service totals independently from account erasure. These caps are not an invoice or a hard dollar limit.
 
+## Disable and rollback
+
+Set `TORMIE_LIVE_CALLS=0`, restart the current service and verify that discovery omits `live_calls` and new upgrades fail. Keep the schema-aware service running. A disabled deployment must still label previous transcripts, exclude them from automatic model history, and erase them with their owner. A pre-feature binary lacks these guards and may reject account erasure when the anonymous daily totals table exists. Roll back clients independently. For an emergency service regression, retain the receipt and privacy handling in a forward fix. Do not restore an outdated database over subsequent writes.
+
 ## Validation protocol
 
 Use synthetic speech and a dedicated test account. Keep recent context and persistence off for measurements. Report cold start separately. Define response latency from the last audible input sample to the first audible rendered output sample. Report network packet arrival separately. Check overlapping speech, hesitations, mic denial, muted reconnect, headset removal, backgrounding, partial captions, identity change and hangup while generating. No raw user speech, tokens or transcripts in telemetry.

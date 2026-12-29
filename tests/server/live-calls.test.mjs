@@ -56,7 +56,7 @@ async function fixture(t,options={}) {
     const c=connect(overrides,path);
     const [,res]=await once(c,'unexpected-response');res.resume();c.terminate();return res.statusCode;
   }
-  return {app,origin,ws,auth,user,headers,upstream,chat,connect,open,status};
+  return {app,directory,origin,ws,auth,user,headers,upstream,chat,connect,open,status};
 }
 const read=async ws=>JSON.parse((await once(ws,'message'))[0].toString());
 const finish=ws=>{ws.send(JSON.stringify({type:'end'}));return read(ws);};
@@ -232,4 +232,82 @@ test('calls bind note excerpts to the exact coordinate and revision the caller r
   await caption;
   assert.equal((await finish(socket)).message_id,reply.id);
   assert.equal(f.app.store.listMessages(user,{conversation_id:chat.id}).messages[0].sources[0].coordinate,ref.coordinate);
+});
+
+test('removing an account erases its transcript but cannot reset the service allowance',async t=>{
+  const f=await fixture(t,{TORMIE_LIVE_SERVICE_SECONDS:'35'});
+  const {socket}=await f.open();
+  const caption=read(socket);
+  f.upstream[0].deliver({type:'session.input_transcript.delta',delta:'Erasable.',start_ms:0,end_ms:12});
+  await caption;
+  assert.ok((await finish(socket)).message_id);
+  const {store}=f.app;
+  assert.equal(store.privacy.erase(f.user.id).deleted,true);
+  for(const table of ['voice_call_usage','message_voice_calls','messages']){
+    assert.equal(store.db.prepare('SELECT COUNT(*) n FROM '+table).get().n,0);
+  }
+  assert.equal(store.db.prepare('SELECT SUM(seconds) n FROM voice_call_totals').get().n,15);
+});
+
+test('a provider abort while hanging up cannot produce a success receipt',async t=>{
+  const f=await fixture(t);
+  const {socket}=await f.open();
+  const p=f.upstream[0];p.manualClose=true;
+  const caption=read(socket);
+  p.deliver({type:'session.input_transcript.delta',delta:'Interrupted.',start_ms:0,end_ms:60});
+  await caption;
+  const done=finish(socket);
+  while(p.frames.at(-1)?.type!=='session.close')await new Promise(r=>setImmediate(r));
+  p.deliver({type:'session.closed',reason:'connection_lost'});
+  assert.equal((await done).reason,'call_disconnected');
+  assert.equal(f.app.store.listMessages(f.user.id,{}).messages.length,0);
+});
+
+test('disabling calls on restart preserves receipt isolation and account erasure',async t=>{
+  const f=await fixture(t);
+  const {socket}=await f.open();
+  const caption=read(socket);
+  f.upstream[0].deliver({type:'session.input_transcript.delta',delta:'Private caption.',start_ms:0,end_ms:60});
+  await caption;
+  const id=(await finish(socket)).message_id;
+  assert.ok(id);
+  await f.app.close();
+  const config=configuration({TORMIE_DATA_DIR:f.directory,TORMIE_LIVE_CALLS:'0',TORMIE_OPENAI_API_KEY:'synthetic-live-secret'});
+  const off=createApplication({config,startBackgroundWork:false});
+  const server=createPreviewServer({application:off});
+  try{
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const origin='http://127.0.0.1:'+server.address().port;
+    const discovery=await (await fetch(origin+'/api/v1/config')).json();
+    assert.equal(discovery.capabilities.live_calls,undefined);
+    assert.equal(await f.status(f.headers,origin.replace('http:', 'ws:')+'/api/v1/voice/call'),404);
+    const [message]=off.store.listMessages(f.user.id,{conversation_id:f.chat.id}).messages;
+    assert.equal(message.id,id);
+    assert.equal(message.voice_call.model,'gpt-live-1.2');
+    assert.equal(off.conversationTools.evidence.inspect(f.user.id,message).state,'ineligible');
+    assert.equal(off.store.privacy.erase(f.user.id).deleted,true);
+    assert.equal(off.store.db.prepare('SELECT count(*) n FROM message_voice_calls').get().n,0);
+  }finally{
+    await off.close();
+    await new Promise(r=>server.close(r));
+  }
+});
+
+for(const mute of [true,false])test('a stalled '+(mute?'mute receipt':'provider stream')+' closes without persisting partial captions',async t=>{
+  const f=await fixture(t);
+  const {socket}=await f.open();
+  const p=f.upstream[0],caption=read(socket);
+  p.deliver({type:'session.input_transcript.delta',delta:'Partial.',start_ms:0,end_ms:12});
+  await caption;
+  const ended=read(socket);
+  if(mute){
+    socket.send(JSON.stringify({type:'mute',value:true}));
+    while(p.frames.at(-1)?.type!=='session.input_audio.mute')await new Promise(r=>setImmediate(r));
+    p.deliver({type:'session.input_audio.muted',client_event_id:'wrong'});
+  }
+  const now=performance.now();
+  t.mock.method(performance,'now',()=>now+(mute?4600:16000));
+  assert.equal((await ended).reason,'call_disconnected');
+  assert.equal(p.readyState,3);
+  assert.equal(f.app.store.listMessages(f.user.id,{}).messages.length,0);
 });

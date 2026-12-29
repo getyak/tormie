@@ -3219,6 +3219,8 @@ test('a pending voice message shows the shared bubble and transcribing state bef
 test('GPT-Live calls keep drafts, gate context, bookmark a correction and release the microphone',async t=>{
   const {page}=await fixture(t);
   page.setDefaultTimeout(10000);
+  await page.addStyleTag({url:'/capture-media.css'});
+  await page.addStyleTag({content:'body{margin:0;font:15px system-ui}*{box-sizing:border-box}#chat{height:100vh}'});
   await page.evaluate(async()=>{
     window.sent=[];
     window.WebSocket=class {
@@ -3245,7 +3247,16 @@ test('GPT-Live calls keep drafts, gate context, bookmark a correction and releas
     await makeChat({chatPage:true,capabilities:{ai:true,live_calls:true}}).open();
   });
   const input=page.getByRole('textbox',{name:'Message',exact:true});
+  await page.setViewportSize({width:375,height:740});
   await input.fill('Synthetic draft stays here');
+  const entry=page.locator('.call-launch');
+  await entry.waitFor();
+  assert.equal(await entry.getAttribute('aria-haspopup'),'dialog');
+  assert.equal(await entry.evaluate(node=>{
+    const b=node.getBoundingClientRect(),mic=document.querySelector('.conversation-voice').getBoundingClientRect();
+    return b.x>=mic.right-1 && b.right<=innerWidth && Math.abs(b.y+b.height/2-mic.y-mic.height/2)<4;
+  }),true);
+  if(process.env.CALL_SCREEN_DIR)await page.screenshot({path:join(process.env.CALL_SCREEN_DIR,'composer.png')});
   await input.press('Control+Shift+l');
   const key=a=>page.locator('[data-action="'+a+'"]');
   await key('start').waitFor();
@@ -3301,4 +3312,27 @@ test('GPT-Live cancels pending microphone permission and stays hidden without th
   await page.evaluate(()=>grant());
   await page.waitForFunction(()=>window.stopped);
   assert.equal(await page.locator('dialog.live-call').count(),0);
+});
+
+test('GPT-Live permission denial offers a fresh retry without sending or losing a draft',async t=>{
+  const {page}=await fixture(t);
+  page.setDefaultTimeout(10000);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.evaluate(async()=>{
+    Object.defineProperty(navigator,'mediaDevices',{value:undefined});
+    await makeChat({chatPage:true,capabilities:{ai:true,live_calls:true}}).open();
+  });
+  const input=page.getByRole('textbox',{name:'Message',exact:true});
+  await input.fill('Unsent');
+  await page.locator('.call-launch').click();
+  await page.locator('dialog input[name=keep]').check();
+  await page.locator('dialog [data-action=start]').click();
+  await page.locator('dialog [data-action=retry]').click();
+  assert.equal(await page.locator('dialog input[name=keep]').isChecked(),false);
+  await page.keyboard.press('Escape');
+  await page.locator('dialog.live-call').waitFor({state:'detached'});
+  assert.equal(await input.inputValue(),'Unsent');
+  assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);
+  assert.deepEqual(errors,[]);
 });

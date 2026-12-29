@@ -56,10 +56,14 @@ private final class CallInput: @unchecked Sendable {
   private var input: CallInput?
   private var attached = false
   private var active = false
+  private let microphoneLease = UUID()
   private var pending = 0
   private var generation = 0
 
   func start() throws {
+    guard CaptureMicrophoneGate.acquire(microphoneLease) else { throw LiveCaptionError.unavailable }
+    defer { if !active { CaptureMicrophoneGate.release(microphoneLease) } }
+    NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil)
     let session = AVAudioSession.sharedInstance()
     try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
     try session.setActive(true)
@@ -116,11 +120,12 @@ private final class CallInput: @unchecked Sendable {
     guard active else { return }
     active = false
     input?.setEnabled(false)
-    if attached { engine.inputNode.removeTap(onBus: 0); attached = false }
+    if attached { engine.inputNode.removeTap(onBus: 0); player.stop(); attached = false }
     generation += 1
-    player.stop(); engine.stop()
+    engine.stop()
     input = nil
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    CaptureMicrophoneGate.release(microphoneLease)
   }
 }
 
@@ -287,11 +292,15 @@ private struct CallLine: Identifiable {
     guard phase == .active, let socket else { return }
     phase = .ending
     audio?.stop()
-    sender?.cancel()
+    // The phase change stops the capture loop. Cancelling an in-flight send
+    // could tear down the socket before the server acknowledges the last turn.
+    let pending = sender
     limit(6)
     Task {
+      await pending?.value
+      guard phase == .ending, socket === self.socket, current() else { return }
       do { try await socket.send(.string(#"{"type":"end"}"#)) }
-      catch { if phase == .ending { finish(.callUnsaved) } }
+      catch { if phase == .ending { finish(keep ? .callUnsaved : .callLost) } }
     }
   }
   private func limit(_ seconds: Int) {
@@ -387,6 +396,7 @@ struct LiveVoiceCall: View {
     .onChange(of: store.voiceCallConversation) { _, id in
       if id != conversation { model.cancel(); dismiss() }
     }
+    .onChange(of: store.identity) { _, _ in model.cancel(); dismiss() }
     .onChange(of: store.conversationPresentationKey) { _, _ in model.cancel(); dismiss() }
     .onChange(of: scene) { _, phase in
       if phase == .background { model.cancel(); dismiss() }

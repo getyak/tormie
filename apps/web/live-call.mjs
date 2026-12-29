@@ -68,7 +68,7 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
   const bars = Array.from(dialog.querySelectorAll('i'));
   const lines = new Map(),marks=new Set();
   let audio,stream,processor,socket,timeout,ticker,opened=0,latest,muted=false,started=false;
-  let heard=0,speakingUntil=0,remaining=0,wasSpeaking=false;
+  let requestedMute,heard=0,speakingUntil=0,remaining=0,wasSpeaking=false;
   const mode = () => dialog.dataset.mode;
   const live = () => ['connecting','permission','active'].includes(mode());
   function stage(key,detail='') {
@@ -180,7 +180,7 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
     if(!current())return dismiss();
     if(mode()!=='active')return;
     const secs=Math.floor((performance.now()-opened)/1000);
-    sub.textContent=(remaining-secs<=30?say('remaining')+' '+clock(Math.max(0,remaining-secs)):clock(secs))+(muted?' · '+say('muted'):'');
+    sub.textContent=(remaining-secs<=30?say('remaining')+' '+clock(Math.max(0,remaining-secs)):clock(secs))+(muted&&wasSpeaking?' · '+say('muted'):'');
     if(performance.now()-heard>15000 || secs>remaining+6)fail();
   }
   function receive({data}) {
@@ -193,6 +193,8 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
     const e=JSON.parse(data);
     if(e.type==='ended')return finish(e);
     if(e.type==='muted'&&mode()==='active'){
+      if(!control('mute').disabled || e.value!==requestedMute)return fail();
+      requestedMute=undefined;
       muted=e.value;
       stream.getAudioTracks()[0].enabled=!muted;
       processor.port.postMessage(!muted);
@@ -202,7 +204,7 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
     if(e.type==='connected' && mac && mode()==='connecting')sendStart();
     if(e.type==='caption' && (mode()==='active'||mode()==='ending'))caption(e);
     if(e.type!=='ready'||mode()!=='connecting')return;
-    if(e.sample_rate!==24000||e.model!=='gpt-live-1.2')return fail();
+    if(e.sample_rate!==24000||e.model!=='gpt-live-1.2'||!Number.isInteger(e.max_seconds)||e.max_seconds<1||e.max_seconds>600)return fail();
     clearTimeout(timeout);
     dialog.dataset.mode='active';
     opened=performance.now();remaining=e.max_seconds;started=true;
@@ -228,14 +230,15 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
     stage('permission');
     control('cancel').focus();
     try{
+      if(!navigator.mediaDevices?.getUserMedia)return finish({reason:'microphone'});
       const context=audio=new AudioContext({latencyHint:'interactive'});
-      const work=context.audioWorklet.addModule(new URL('./live-call-audio.mjs',import.meta.url));
+      if(!context.audioWorklet)return finish({reason:'microphone'});
       const permission=navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
       const take=permission.then(media=>{
         if(audio!==context||!current())media.getTracks().forEach(track=>track.stop());
         else stream=media;
       });
-      await Promise.all([work,take,context.resume()]);
+      await Promise.all([take,context.audioWorklet.addModule(new URL('./live-call-audio.mjs',import.meta.url)),context.resume()]);
       if(audio!==context||!current()||!stream)return;
       const track=stream.getAudioTracks()[0];
       track.onended=()=>finish({reason:'microphone'});
@@ -263,7 +266,7 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
   };
   control('mute').onclick=()=>{
     if(mode()!=='active')return;
-    const value=!muted;
+    const value=requestedMute=!muted;
     control('mute').disabled=true;
     if(value){
       muted=true;
