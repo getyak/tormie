@@ -373,6 +373,18 @@ struct ShareCardStudio: View {
               }
             }
           }
+          if readingLinksAvailable {
+            Section {
+              Button(language.text(.shareLinks), systemImage: "link") { panel = .links }.disabled(!draft.hasPair)
+            }
+          } else if document.isNote {
+            Section {
+              Button(language.text(.sharePublicLinksUnavailable), systemImage: "link") {}.disabled(true)
+            }
+            if linkCheckFailed {
+              Button(language.text(.iosCardRetry) + " · " + language.text(.shareLinks), systemImage: "arrow.clockwise") { linkCheck += 1 }
+            }
+          }
           Section {
             Button(language.text(.sharePdf), systemImage: "doc.richtext") { additionalExport("pdf") }.disabled(!canExport)
             Button(language.text(.shareMarkdown), systemImage: "doc.plaintext") { additionalExport("md") }.disabled(!document.hasWords)
@@ -383,14 +395,6 @@ struct ShareCardStudio: View {
                 handoffStatus = language.text(.shareCopiedSelectedText)
               }
             }.disabled(!document.hasWords)
-          }
-          if readingLinksAvailable {
-            Button(language.text(.shareLinks), systemImage: "link") { panel = .links }.disabled(!draft.hasPair)
-          } else if document.isNote {
-            Button(language.text(.sharePublicLinksUnavailable), systemImage: "link") {}.disabled(true)
-            if linkCheckFailed {
-              Button(language.text(.iosCardRetry) + " · " + language.text(.shareLinks), systemImage: "arrow.clockwise") { linkCheck += 1 }
-            }
           }
           if owner != nil {
             Button(language.text(.sharePreset),systemImage:"bookmark") { savePreset() }
