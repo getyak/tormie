@@ -1,4 +1,5 @@
 import {expandSearchCards} from './search-card.mjs';
+import {createNoteLinks} from './note-links.mjs';
 import { observationConcept } from './notes-research.mjs';
 import { randomUUID } from 'node:crypto';
 import { fail, sha, validateID } from './store.mjs';
@@ -352,11 +353,21 @@ export class CardTools {
     this.resolveMany(user,refs,scope);
     return requireFits({derived:true,result:result.result,coverage:result.coverage,sources:refs},budget);
   }
-  eligible(user, scope, hidden = []) {
+  eligible(user, scope, hidden = [], linked = null) {
     const parameters = [user, user];
-    let selected = 'v.version=r.version';
+    let selected = linked ? '1' : 'v.version=r.version';
     if (scope.kind === 'selected') {
       selected = scope.refs.length ? '(' + scope.refs.map(value => { parameters.push(value.record_id, value.version); return '(v.record_id=? AND v.version=?)'; }).join(' OR ') + ')' : '0';
+    }
+    if(linked){
+      // A saved connection pins a revision. Intersect it with the existing
+      // grant, exclusions and feed before counting, ranking or paging.
+      // Bound the records join as well as the exact revision lookup. Otherwise
+      // SQLite can evaluate the source predicate for every note in the library.
+      const pairs=JSON.stringify([...linked.values()].map(({ref})=>[ref.record_id,ref.version]));
+      selected += " AND r.id IN (SELECT json_extract(value,'$[0]') FROM json_each(?))";
+      selected += " AND (v.record_id,v.version) IN (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))";
+      parameters.push(pairs,pairs);
     }
     for (const ref of hidden) {
       selected += ' AND NOT (v.record_id=? AND v.version=?)';
@@ -482,10 +493,11 @@ export class CardTools {
     const sort = args.sort ?? (!literalWords.length ? 'captured_desc' : 'relevance');
     if (!['relevance', 'captured_desc', 'captured_asc'].includes(sort)) fail(400, 'invalid_card_arguments', 'Unknown card sort order.');
     const hidden = referenceList(extra.excludedSources ?? [], { empty: true, max: 100 });
-    const eligible = this.eligible(user, scope, hidden), where = [], parameters = [...eligible.parameters];
+    const eligible = this.eligible(user, scope, hidden, extra.linked), where = [], parameters = [...eligible.parameters];
     this.filterRows(filters,where,parameters);
     const dataRevision = this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record'").get(user).revision;
-    const signature = fingerprint({ user, scope, mode, sort, query: fold(rawQuery).trim(), words: literalWords, filters, hidden, dataRevision, related: extra.seedRefs ?? null, automatic:extra.automaticSeed });
+    const signature = fingerprint({ user, scope, mode, sort, query: fold(rawQuery).trim(), words: literalWords, filters, hidden, dataRevision, related: extra.seedRefs ?? null, automatic:extra.automaticSeed,
+      ...(extra.linked?{links:[...extra.linked.values()]}:{}) });
     let after;
     if (args.cursor != null) {
       try { if (typeof args.cursor !== 'string' || args.cursor.length > 1200) throw new Error(); after = JSON.parse(Buffer.from(args.cursor, 'base64url').toString()); } catch { fail(400, 'invalid_card_cursor', 'The card cursor is invalid.'); }
@@ -567,7 +579,7 @@ export class CardTools {
       }
     }
     const duplicates = new Set();
-    const rows = extra.seedRefs ? candidates.filter(row => { if (duplicates.has(row.text_hash)) { excluded.duplicates++; return false; } duplicates.add(row.text_hash); return true; }) : candidates;
+    const rows = extra.seedRefs && !extra.linked ? candidates.filter(row => { if (duplicates.has(row.text_hash)) { excluded.duplicates++; return false; } duplicates.add(row.text_hash); return true; }) : candidates;
     const position = after ? rows.findIndex(row => row.id === after.i && row.version === after.v && row.score === after.r && row.captured_at === after.t) : -1;
     if (after && position < 0) fail(409, 'invalid_card_cursor', 'The cursor position is unavailable. Restart this search.');
     const remaining = rows.slice(position + 1), eligibleCount = condition
@@ -576,7 +588,7 @@ export class CardTools {
       query_info: { terms: (plan.segmented ? plan.terms : plan.literal).slice(0, 20).map(term => points(term).slice(0, 80).join('')), ...((plan.segmented ? plan.terms : plan.literal).some(term => points(term).length > 80) ? { terms_truncated: true } : {}), sort, ...(effectiveMode === 'literal' && mode === 'semantic' ? { fallback_reason: 'no_supported_concept' } : {}) },
       coverage: { eligible_revisions: eligibleCount, filtered_revisions: filteredCount, matched_revisions: rows.length, indexed_revisions: indexMatch ? filteredCount : 0, exhaustive: false },
       ...(observation?{expanded_terms:observation.groups[0]}:{}),
-      ...(extra.seedRefs ? { excluded, relationships_inferred: false } : {}), ...(extra.resolved_bounds ? { resolved_bounds: extra.resolved_bounds } : {}) };
+      ...(extra.seedRefs ? { excluded, relationships_inferred: false } : {}), ...(extra.linked?{saved_only:true}:{}), ...(extra.resolved_bounds ? { resolved_bounds: extra.resolved_bounds } : {}) };
     const cursorFor = row => Buffer.from(JSON.stringify({ s: signature, t: row.captured_at, i: row.id, v: row.version, r: row.score })).toString('base64url');
     const originals=[];
     for (const row of remaining.slice(0, limit)) {
@@ -587,6 +599,10 @@ export class CardTools {
         match_details: match.matches.slice(0, 6), matches_truncated: match.matches.length > 6,
         relevance_score: row.score, metadata: cardMetadata(resolved.record, filters.timezone, scope.includeAttachments) };
       item.read_args = { ...resolved.ref, offset: item.range_codepoints[0], length: Math.max(1200, item.range_codepoints[1] - item.range_codepoints[0]) };
+      if(extra.linked) {
+        item.match_kind='saved_link';
+        item.connections=extra.linked.get(recordIdentity(resolved.ref)).connections;
+      }
       result.items.push(item);
       result.next_cursor = remaining.length > result.items.length ? cursorFor(row) : null;
       while (bytes(result) > budget && omitCardDetails(item)) { /* Omit optional context before exact evidence. */ }
@@ -724,11 +740,41 @@ export class CardTools {
     return requireFits(result, budget);
   }
   related(user, args, scope, budget, { allowEmpty = false, excludedSources = [] } = {}) {
-    const sources = this.resolveMany(user, args.seeds ?? args.seed_refs ?? args.refs, scope);
+    const seeds = args.seeds ?? args.seed_refs ?? args.refs;
+    // Resolve every supplied grant before deduplication. The index in a
+    // saved-link receipt refers to the caller's original array.
+    const sources = args.saved_only === true
+      ? referenceList(seeds).map(value => this.resolve(user,value,scope))
+      : this.resolveMany(user,seeds,scope);
     const expansions = args.expansions ?? args.query_expansions ?? [];
     if (!Array.isArray(expansions) || expansions.length > 10) fail(400, 'invalid_card_arguments', 'Use at most 10 explicit query expansions.');
     for (const expansion of expansions) boundedText(expansion, 'Query expansion', 100, false);
     const query = args.query ?? args.task ?? '';
+    if (args.saved_only !== undefined && typeof args.saved_only !== 'boolean')
+      fail(400,'invalid_card_arguments','Use a boolean for saved_only.');
+    if (args.saved_only) {
+      if (query || expansions.length || (args.mode && !['auto','literal'].includes(args.mode)))
+        fail(400,'invalid_card_arguments','Look up saved links separately from similarity or keyword searches.');
+      const links=this.store.noteLinks??=createNoteLinks(this.store);
+      const hidden=new Set(referenceList(excludedSources,{empty:true,max:100}).map(recordIdentity));
+      const linked=new Map(),seen=new Set();
+      for(const [index,{ref:seed}] of sources.entries()){
+        if(hidden.has(recordIdentity(seed))||seen.has(identity(seed)))continue;
+        seen.add(identity(seed));
+        const {items}=links.list(user,seed.record_id,seed.version,this.store.noteLinkOrigins??[],{
+          exactAnchor:true,
+          admit:(ref,kind)=>!(kind==='outgoing'&&seed.coordinate!=='original_text') &&
+            !hidden.has(recordIdentity(ref)) && (scope.kind!=='selected'||scope.refs.some(g=>recordIdentity(g)===recordIdentity(ref)))
+        });
+        for(const {ref,kind} of items){
+          const key=recordIdentity(ref);
+          if(scope.kind==='selected'&&!scope.refs.some(g=>recordIdentity(g)===key&&(!g.coordinate||g.coordinate===ref.coordinate)))continue;
+          if(!linked.has(key))linked.set(key,{ref,connections:[]});
+          linked.get(key).connections.push({seed_index:index,kind});
+        }
+      }
+      return this.query(user,{...args,mode:'literal'},scope,budget,{excludedSources,linked,words:[],seedRefs:sources.map(s=>s.ref)});
+    }
     let words = queryWords(query);
     if (!words.length) {
       const bySource = sources.map(({ text, record }) => {

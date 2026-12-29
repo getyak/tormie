@@ -8,7 +8,7 @@ const formatDate = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 
 const coordinate = note => derivedRecordBody(note) ? 'derived_transcript' : 'original_text';
 const isAvailable = note => !note.pendingSync && note.library_organization?.excluded !== true;
 
-function cachedMatches(note, nearby) {
+export function cachedMatches(note, nearby) {
   if (!isAvailable(note)) return [];
   const terms = relatedNoteTerms(note.text), tags = new Set(note.tags || []);
   return nearby.filter(record => record.id !== note.id && record.text !== note.text && isAvailable(record)).map(record => {
@@ -21,7 +21,7 @@ function cachedMatches(note, nearby) {
   }).filter(item => item.score > 0).sort((a, b) => b.score - a.score).slice(0, 8);
 }
 
-function usable(item, source) {
+export function usable(item, source) {
   const ref = item?.ref;
   return ref && typeof ref.record_id === 'string' && ref.record_id !== source.record_id
     && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ref.record_id)
@@ -30,10 +30,16 @@ function usable(item, source) {
 }
 
 export function createRelatedNotes({ root, request, getIdentity, capabilities, onOriginal, source:platform, onFollowUp }) {
-  let revision = 0, pending, anchor;
+  let revision = 0, pending, anchor, launch;
   function render(status, items, token, isCurrent) {
     const heading = document.createElement('h2'); heading.textContent = say('reflection.related');
     root.className = 'related-notes-reader'; root.replaceChildren(heading);
+    if(launch && isCurrent()) {
+      const browse=document.createElement('button');
+      browse.type='button'; browse.className='related-followup'; browse.textContent=say('map.explore');
+      browse.onclick=()=>{if(token===revision&&isCurrent())launch(browse);};
+      root.append(browse);
+    }
     if(platform==='macos'&&anchor){
       const excerpt=document.createElement('blockquote');
       excerpt.textContent=anchor.quote?.slice(0,180)||say('desktop.savedNote');
@@ -70,7 +76,8 @@ export function createRelatedNotes({ root, request, getIdentity, capabilities, o
     }
     root.append(list);
   }
-  async function open({ source, nearby = () => [] }) {
+  async function open({ source, nearby = () => [], explore }) {
+    launch=explore;
     anchor=source;pending?.abort();
     const controller = new AbortController(); pending = controller;
     const token = ++revision, owner = workspaceIdentity(getIdentity());

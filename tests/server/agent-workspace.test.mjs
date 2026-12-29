@@ -10,6 +10,7 @@ import { CapabilityLibrary } from '../../server/capability-library.mjs';
 import { CardToolRoutes } from '../../server/card-tool-routes.mjs';
 import { createConnectionRoutes } from '../../server/connections.mjs';
 import { ConversationTools } from '../../server/conversation-tools.mjs';
+import { RunWorkspaceTools } from '../../server/run-workspace-tools.mjs';
 import { Store } from '../../server/store.mjs';
 
 function fixture(t, legacy) {
@@ -246,6 +247,13 @@ test('approved note-derived journal, blog, and Memory content preserves source e
     assert.ok(item.content);
     assert.equal(item.source_refs[0]?.record_id, original.id);
   }
+  const limited = workspace.snapshot(user, 'tormie', result.revision, {paths:['MEMORY.md'], allowSources:false});
+  assert.equal(file(limited, 'MEMORY.md').content, '');
+  assert.throws(() => workspace.propose(user, 'tormie', {...actor,allowSources:false}, {
+    base_revision:result.revision,
+    changes:[replacement(limited,'MEMORY.md','A view missing its sources')],
+  },'partial-memory'), {code:'workspace_source_denied'});
+  assert.equal(file(workspace.snapshot(user, 'tormie'), 'MEMORY.md').content,file(approved,'MEMORY.md').content);
   store.deleteRecord(user, original.id, {}, 'revoke-evidence');
   assert.ok(workspace.snapshot(user, 'tormie', result.revision, { paths }).files.every(item => !item.content));
 });
@@ -318,4 +326,55 @@ test('selected immutable Skills and tool descriptors use live authority without 
   assert.throws(() => workspace.snapshot(user, 'tormie', saved.revision, options), { code: 'capability_permission_changed' });
   assert.deepEqual(workspace.snapshot(user, 'tormie', saved.revision, { ...options, capabilityManifest: undefined }).files, []);
   assert.ok(file(workspace.snapshot(user, 'tormie'), inertPath));
+});
+
+test('a reviewed Memory patch changes only entries read at the pinned revision', t => {
+  const { user, workspace, store } = fixture(t);
+  const path = 'MEMORY.md';
+  const current = () => workspace.snapshot(user, 'tormie');
+  const initial = current();
+  const [one, two, three] = [randomUUID(), randomUUID(), randomUUID()];
+  const section = (id, text) => `<!-- tormie-entry:${id} -->\n## Rule\n\n${text}`;
+  const untouched = section(three, 'Unrelated writing rule');
+  const before = [section(one, '🌱 用晨光开头'), section(two, 'Retire me'), untouched].join('\n\n');
+  const snap = save(workspace, user, initial, [replacement(initial, path, before)]);
+  const input = { agent_id:'tormie', workspace_selection:{revision:snap.revision},
+    workspace_tools_authorized:true, space_sources_authorized:true, workspace_tool_reads:[] };
+  const tools = new RunWorkspaceTools({store,workspace}, {id:randomUUID(), user_id:user}, input);
+  const read = (offset, limit) => {
+    const args = { action:'read', path, offset, limit };
+    const result = tools.invoke(args);
+    input.workspace_tool_reads.push({arguments:args, proof:tools.proof(result)});
+    return result.next_offset;
+  };
+  const edits = [{op:'update',id:one,text:'用暮色开头'}, {op:'remove',id:two}, {op:'add',title:'Future',text:'Keep footnotes'}];
+  const memory = {base_hash:file(snap,path).hash, edits};
+  const patch = {action:'propose', memory};
+  const malformed = {code:'invalid_workspace_memory'};
+  assert.throws(() => tools.invoke(patch), malformed);
+  const offset = read(0, 65);
+  assert.throws(() => tools.invoke(patch), malformed);
+  const end = Array.from(before.split(untouched)[0]).length;
+  read(offset, end-offset);
+  for (const invalid of [
+    [...edits, edits[0]], [{op:'remove',id:three}], [{op:'remove',id:randomUUID()}],
+    [{op:'add',title:'Bad',text:section(three,'Injected')}], [{op:'add',title:'Bad\n# Title',text:'test'}],
+    [{op:'update',id:one,text:'x',other:true}], [{op:'add',title:'Overflow',text:'x\n'.repeat(300)}],
+  ]) assert.throws(() => tools.invoke({...patch,memory:{...memory,edits:invalid}}), malformed);
+  assert.throws(() => tools.invoke({...patch,memory:{...memory,base_hash:'a'.repeat(64)}}), {code:'workspace_file_conflict'});
+  assert.throws(() => tools.invoke({...patch,changes:[]}), {code:'invalid_workspace_arguments'});
+  input.workspace_proposal_only = true;
+  assert.throws(() => tools.invoke(patch), {code:'invalid_workspace_arguments'});
+  input.workspace_proposal_only = false;
+  const {proposal} = tools.invoke(patch);
+  assert.equal(proposal.status, 'pending');
+  assert.equal(tools.invoke(patch).proposal.id,proposal.id);
+  assert.equal(file(current(),path).content,before);
+  const approval = {action:'approve',expected_revision:snap.revision,proposal_version:proposal.version};
+  assert.equal(workspace.review(user,'tormie',proposal.id,approval,'approve-patch').status,'approved');
+  const after = file(current(),path).content;
+  assert.ok(after.startsWith(section(one,'用暮色开头')+'\n\n'+untouched+'\n\n'));
+  assert.ok(after.endsWith('## Future\n\nKeep footnotes'));
+  assert.ok(!after.includes(two));
+  assert.throws(() => tools.invoke(patch), {code:'workspace_content_withdrawn'});
 });

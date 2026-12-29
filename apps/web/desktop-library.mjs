@@ -1,4 +1,5 @@
 import { escapeHTML as esc } from './api.mjs';
+import { mountPersonalMemory } from './desktop-memory.mjs';
 import { mountCollections } from './desktop-collections.mjs';
 import { bindSpaceMenus, refreshSpacePin } from './desktop-space-view.mjs';
 import { mountWords, wordCover, wordsSpace } from './desktop-words.mjs';
@@ -49,7 +50,7 @@ function appendPage(previous, response) {
   return { ...response, entities: unique(previous.entities, response.entities), entries: unique(previous.entries, response.entries) };
 }
 
-export function createDesktopLibrary({ root, customCollections=()=>false, assetURL, wordsAvailable = () => false, wordPin, pagesAvailable = () => false, onSpace=()=>{}, onSpaceChange=()=>{}, collectionsAvailable = () => true, getIdentity, request, readLocal, share, onOriginal, onSettings, onNotes, onChanged }) {
+export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCollections=()=>false, assetURL, wordsAvailable = () => false, wordPin, pagesAvailable = () => false, onSpace=()=>{}, onSpaceChange=()=>{}, collectionsAvailable = () => true, getIdentity, request, readLocal, share, onOriginal, onSettings, onNotes, onChanged }) {
   const t=(key,args)=>activeTranslator()(key,args);
   const identity = workspaceIdentity(getIdentity()), owner = identityKey(identity);
   const current = () => !disposed && owner === identityKey(workspaceIdentity(getIdentity()));
@@ -117,6 +118,10 @@ export function createDesktopLibrary({ root, customCollections=()=>false, assetU
     }
     root.setAttribute('aria-label',t('nav.library'));
     onSpace(false);
+    if(view.kind==='memory'){
+      pages=mountPersonalMemory({root,call,current,onOriginal,identity,sections:sections('memory')});
+      return;
+    }
     if(view.kind==='collections'){
       pages=mountCollections({root,call,current,cache,assetURL,onOriginal,onSettings,sections:sections('browse'),
         onLegacy:item=>item?.legacy_id?show({kind:'entity',id:item.legacy_id,entity:{id:item.legacy_id,name:item.title,type:item.category}}):
@@ -259,8 +264,8 @@ export function createDesktopLibrary({ root, customCollections=()=>false, assetU
 
   function sections(selected){
     if(selected==='browse'&&view?.kind==='browse'&&customCollections())return button(esc(t('library.backCollections')),'browse','class="library-back"');
-    if(!spacesAvailable()||!collectionsAvailable())return '';
-    const choices=[['pages',t('nav.spaces'),spacesAvailable()],['browse',t('library.collections'),collectionsAvailable()]];
+    if(!memoryAvailable()&&(!spacesAvailable()||!collectionsAvailable()))return '';
+    const choices=[['pages',t('nav.spaces'),spacesAvailable()],['browse',t('library.collections'),collectionsAvailable()],['memory',t('personal.title'),memoryAvailable()]];
     return `<nav class="library-sections" aria-label="${esc(t('nav.library'))}">${choices.filter(([, ,available])=>available).map(([key,name])=>
       button(esc(name),key,selected===key?'aria-current="page"':'')).join('')}</nav>`;
   }
@@ -525,6 +530,9 @@ export function createDesktopLibrary({ root, customCollections=()=>false, assetU
     if (!control) return;
     const id = control.dataset.id;
     switch (control.dataset.libraryAction) {
+      case 'memory':
+        if(view.kind!=='memory'&&memoryAvailable()&&(!pages?.canLeave||pages.canLeave()))show({kind:'memory'},{remember:false});
+        return;
       case 'pages':
         if(view.kind!=='pages'&&spacesAvailable()&&(!pages?.canLeave||pages.canLeave()))show({kind:'pages'},{remember:false});
         return;
@@ -621,6 +629,7 @@ export function createDesktopLibrary({ root, customCollections=()=>false, assetU
   }, { signal: events.signal });
 
   function refresh() {
+    if(active&&view?.kind==='memory')return pages?.refresh();
     if(active&&view?.kind==='collections')return pages?.refresh();
     if (active && !flight && !busy && !view?.paged && ['browse', 'entity'].includes(view?.kind)) void load({quiet:!!view.data,remoteOnly:!!view.data});
   }
@@ -635,7 +644,7 @@ export function createDesktopLibrary({ root, customCollections=()=>false, assetU
     if (!available) tabs?.remove();
     search.closest('.library-content')?.classList.toggle('library-collections', available);
   }
-  const relabel=()=>{if(!current()||!active||!view)return;if(view.kind==='pages'||view.kind==='collections'){if(pages?.canLeave?.()===false)return;show(view,{remember:false});}else render();};
+  const relabel=()=>{if(!current()||!active||!view)return;if(view.kind==='pages'||view.kind==='collections'||view.kind==='memory'){if(pages?.canLeave?.()===false)return;show(view,{remember:false});}else render();};
   window.addEventListener('tormie-interface-change',relabel,{signal:events.signal});
   return { open, close, refresh, syncSections, syncWordPin, canLeave:()=>pages?.canLeave()??true, moved:row=>pages?.moved(row), dispose() { close(); disposed = true; events.abort(); root.replaceChildren(); } };
 }

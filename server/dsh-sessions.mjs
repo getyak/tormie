@@ -41,9 +41,12 @@ export class DshSessions {
     }
   }
 
-  open(row,input,model,previous,eligible) {
+  open(row,input,model,previous,eligible,personalMemory) {
     const key=[row.user_id,row.conversation_id];
-    const policy=sha(JSON.stringify([DSH_VERSION,model,...(input.page_access?[input.page_access]:[]),...(input.collection_access?['collections',input.collection_access]:[]),...(input.terminal_read_tools ? ['terminal-read',input.tool_session_hash] : []),...policyFields.map(field=>input[field])]));
+    // The worker log may still contain a previously quoted preference. Tie
+    // reuse to the current view, including edits, expiry and withdrawn items.
+    // Only the policy digest is persisted, never another profile copy.
+    const policy=sha(JSON.stringify([DSH_VERSION,model,...(personalMemory?.length?['personal',personalMemory]:[]),...(input.page_access?[input.page_access]:[]),...(input.collection_access?['collections',input.collection_access]:[]),...(input.terminal_read_tools ? ['terminal-read',input.tool_session_hash] : []),...policyFields.map(field=>input[field])]));
     const saved=this.db.prepare('SELECT * FROM dsh_checkpoints WHERE user_id=? AND conversation_id=?').get(...key);
     if(input.goal?.generation && (saved?.generation!==input.goal.generation || saved.policy!==policy))
       throw new Fault(409,'context_revision_conflict','Goal evidence changed. Start a new goal.');

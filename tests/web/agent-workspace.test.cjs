@@ -260,7 +260,7 @@ async function macOverview(t){
   workspace.dispose();
   space.profile.name='Tormie';space.profile.tagline='A little space for what stays with you.';
   window.permissions={user_id:identity.userId,ai_processing:true,voice_transcription:false,chat_model:'sol',
-   chat_thinking:'low',chat_thinking_options:['low','medium','high'],
+   chat_thinking:'low',chat_thinking_options:['low','medium','high','xhigh','max'],
    disclosure:{version:'1',voice:{provider:'Synthetic'},ai:{provider:'OpenAI and DeepSeek',chat_models:[
     {id:'sol',model:'gpt-6.2-sol',label:'OpenAI · GPT-6.2 Sol'},
     {id:'deepseek',model:'deepseek-flash',label:'DeepSeek · deepseek-flash'}]}}};
@@ -274,7 +274,13 @@ async function macOverview(t){
     calls.push({path,...options});
     if(window.hold)await window.hold;
     if(options.method==='PUT'){
-     if(options.body.chat_model)permissions.chat_model=options.body.chat_model;
+     if(options.body.chat_model){
+      permissions.chat_model=options.body.chat_model;
+      permissions.chat_thinking_efforts=permissions.chat_model==='deepseek'?
+       {low:'low',medium:'high',high:'max'}:{low:'low',medium:'medium',high:'high',xhigh:'xhigh',max:'max'};
+      permissions.chat_thinking_options=Object.keys(permissions.chat_thinking_efforts);
+      if(!permissions.chat_thinking_options.includes(permissions.chat_thinking))permissions.chat_thinking='medium';
+     }
      if(options.body.chat_thinking)permissions.chat_thinking=options.body.chat_thinking;
     }
     return structuredClone(permissions);
@@ -350,12 +356,34 @@ test('Mac overview saves thinking depth independently of the selected chat model
  assert.equal(await page.getByLabel('Chat model').inputValue(),'sol');
  assert.equal(await page.getByRole('button',{name:'Switch model'}).count(),0);
  assert.deepEqual(await page.evaluate(()=>calls.filter(c=>c.method==='PUT').map(c=>c.body)),[
-  {thinking_only:true,chat_thinking:'high',previous_chat_thinking:'low',ai_processing:true,voice_transcription:false,disclosure_version:'1'}]);
+  {thinking_only:true,chat_thinking:'high',previous_chat_thinking:'low',previous_chat_model:'sol',ai_processing:true,voice_transcription:false,disclosure_version:'1'}]);
  await page.evaluate(()=>{permissions.voice_transcription=true;});
  await depth.selectOption('medium');
  await page.getByText(/Thinking depth was not updated/).waitFor();
  assert.equal(await depth.inputValue(),'high');
  assert.equal(await page.evaluate(()=>calls.filter(c=>c.method==='PUT').length),1);
+});
+
+test('the depth picker shows provider efforts and sends the corresponding stable preference ID',async t=>{
+ const page=await macOverview(t);
+ const depth=page.getByRole('combobox',{name:'Thinking depth'});
+ await depth.waitFor();
+ const labels=()=>depth.locator('option').allTextContents();
+ assert.deepEqual(await labels(),['Low','Medium','High','Extra High','Max']);
+ for(const value of ['xhigh','max']){
+  await depth.selectOption(value);
+  await page.waitForFunction(v=>permissions.chat_thinking===v,value);
+  assert.equal(await depth.inputValue(),value);
+ }
+ await page.getByLabel('Chat model').selectOption('deepseek');
+ await page.getByRole('button',{name:'Switch model'}).click();
+ await page.getByText('Chat model updated on all devices.').waitFor();
+ assert.deepEqual(await labels(),['Low','High','Max']);
+ assert.equal(await depth.locator('option:checked').innerText(),'High');
+ await depth.selectOption({label:'Max'});
+ await page.getByText('Thinking depth updated on all devices.').waitFor();
+ assert.equal(await depth.inputValue(),'high');
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.method==='PUT').at(-1).body.previous_chat_model),'deepseek');
 });
 
 test('Mac model errors and stale reads cannot substitute the base model or follow a different Agent',async t=>{

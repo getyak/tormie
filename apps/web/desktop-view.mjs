@@ -1,5 +1,6 @@
 import {noteMarkdown} from './workspace-markdown.mjs';
 import {tagSpans} from './record-tags.mjs';
+import {localLinkSpans} from './record-link.mjs';
 import {icon} from './desktop-icons.mjs';
 import {activeTranslator,documentLanguage} from './interface-language.mjs';
 // Shared desktop presentation only. Hosts retain account authority and mounted writers.
@@ -61,20 +62,29 @@ export function desktopMoreMenu(items){
  </div></details>`;
 }
 
-export function desktopMarkdown(source,{id,tags=[],interactiveTags=true}={}){
+export function desktopMarkdown(source,{id,tags=[],interactiveTags=true,noteLinks=false}={}){
  const html=noteMarkdown(source);
  if(typeof document==='undefined')return html;
  const template=document.createElement('template');template.innerHTML=html;
  const walker=document.createTreeWalker(template.content,NodeFilter.SHOW_TEXT),nodes=[];
  while(walker.nextNode())nodes.push(walker.currentNode);
  for(const node of nodes){
-  if(node.parentElement?.closest('a,button,code,pre'))continue;
-  const spans=tagSpans(node.data,tags);
+  if(node.parentElement?.closest('a,button,code,pre,.markdown-image'))continue;
+  const spans=[...tagSpans(node.data,tags),...(noteLinks?localLinkSpans(node.data):[])].sort((a,b)=>a.start-b.start);
   if(!spans.length)continue;
   const fragment=document.createDocumentFragment();
   let offset=0;
   for(const span of spans){
+   if(span.start<offset)continue;
    fragment.append(document.createTextNode(node.data.slice(offset,span.start)));
+   if(span.record_id){
+    const link=document.createElement('button');
+    link.type='button';link.dataset.savedLink=span.record_id;link.dataset.version=String(span.version);
+    link.title=node.data.slice(span.start,span.end);
+    link.textContent=activeTranslator()('library.openOriginalVersion',{version:span.version});
+    fragment.append(link);offset=span.end;
+    continue;
+   }
    const tag=document.createElement(interactiveTags?'button':'span');
    if(interactiveTags){
     tag.type='button';tag.setAttribute('aria-label',activeTranslator()('desktop.filterByTag',{tag:span.tag}));

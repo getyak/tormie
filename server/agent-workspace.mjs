@@ -1,4 +1,5 @@
 import {chatGuide} from './proactive-guide.mjs';
+import { newConversationProof } from './conversation-evidence.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { emptySpace } from './agent-space.mjs';
 import { fail, validateID } from './store.mjs';
@@ -239,6 +240,51 @@ function memoryEntries(content, before, visible, metadata = [], namespace = MEMO
   return all;
 }
 
+// Compile entry edits into the same versioned proposal the owner can already
+// inspect, reject or rebase. Read ranges use Unicode code points, like read().
+export function patchWorkspaceMemory(content, edits, ranges, namespace) {
+  const invalid = () => fail(400, 'invalid_workspace_memory', 'Check the entry IDs, read ranges and edit fields.');
+  if (!Array.isArray(edits) || !edits.length) invalid();
+  const entries = memoryEntries(content, [], []);
+  if (renderMemory(entries).content !== content) invalid();
+  const seen = new Set();
+  const covered = new Set();
+  for (const [start, end] of ranges) for (let i = start; i < end; i++) covered.add(i);
+  let cursor = 0;
+  const readable = new Set();
+  for (const entry of entries) {
+    const section = Array.from(linkSection(entry));
+    if (section.every((_, i) => covered.has(cursor + i))) readable.add(entry.id);
+    cursor += section.length + 2;
+  }
+  const field = (value, max) => {
+    const text = boundedText(value, max, 'invalid_workspace_memory').trim();
+    if (!text || /<!--\s*tormie-entry:/iu.test(text)) invalid();
+    return text;
+  };
+  for (const edit of edits) {
+    const fields = { add:['op','title','text'], update:['op','id','title','text'], remove:['op','id'] }[edit?.op];
+    if (typeof edit?.op !== 'string' || !Array.isArray(fields) || Object.keys(edit).some(key => !fields.includes(key))) invalid();
+    const index = entries.findIndex(entry => entry.id === edit.id);
+    if (edit.op !== 'add' && (index < 0 || !readable.has(edit.id) || seen.has(edit.id))) invalid();
+    if (edit.op === 'remove') {
+      entries.splice(index, 1);
+      continue;
+    }
+    const title = edit.op === 'update' && edit.title === undefined ? entries[index].title : field(edit.title, 300);
+    if (title.includes('\n')) invalid();
+    const text = field(edit.text, 6000);
+    const id = edit.op === 'add' ? stableEntryID(namespace, [title, text]) : edit.id;
+    if (entries.some(entry => entry.title === title && entry.text === text || edit.op === 'add' && entry.id === id)) invalid();
+    seen.add(id);
+    if (index < 0) entries.push({ id, title, text });
+    else entries[index] = { id, title, text };
+  }
+  const result = renderMemory(entries);
+  if (result.included.length !== entries.length || result.content === content) invalid();
+  return result.content;
+}
+
 function fileShape(row, content, metadataOnly) {
   return { path: row.path, revision: row.revision, hash: stringHash(content), bytes: byteLength(content), ...(!metadataOnly ? { content } : {}) };
 }
@@ -393,7 +439,7 @@ export class AgentWorkspace {
   allowedEntries(user, entries, { allowSources = true, sourceAllowed, messageAllowed, liveEntries } = {}) {
     const live = liveEntries && new Set(liveEntries.filter(entry => entry.enabled).map(digest));
     const evidence = this.conversationEvidence;
-    const proof = evidence && { visiting: new Set(), cache: new Map(), remaining: 256 };
+    const proof = evidence && newConversationProof();
     return entries.filter(entry => {
       if (live && !live.has(digest(entry))) return false;
       if (!entry.sources?.length && !entry.message_id) return true;
@@ -529,6 +575,10 @@ export class AgentWorkspace {
       seen.add(caseKey);
       const existing = docs.get(path);
       const currentHash = existing ? stringHash(this.display(user, existing, { allowSources: actor.allowSources }).content) : null;
+      if (path === MEMORY && existing && actor.allowSources === false &&
+          currentHash !== stringHash(this.display(user, existing).content)) {
+        fail(403, 'workspace_source_denied', 'A partial Memory view cannot replace the full document.');
+      }
       if (change.op === 'create' ? existing || change.base_hash : !existing || currentHash !== change.base_hash) {
         fail(409, 'workspace_file_conflict', 'The selected file differs from the reviewed version.');
       }
@@ -714,7 +764,9 @@ export class AgentWorkspace {
       }
       if (input.changes === undefined && proposal.checks.some(check => {
         const file = this.document(user, agent, check.path, state.paths[check.path]);
-        return (file?.revision ?? null) !== check.revision || (file ? stringHash(this.display(user, file, { allowSources: check.allow_sources }).content) : null) !== check.hash;
+        return (file?.revision ?? null) !== check.revision ||
+          (file && check.path === MEMORY && stringHash(this.display(user, file).content) !== check.hash) ||
+          (file ? stringHash(this.display(user, file, { allowSources: check.allow_sources }).content) : null) !== check.hash;
       })) {
         fail(409, 'workspace_file_conflict', 'A target file changed. Review the base and current files before rebasing the proposal.');
       }

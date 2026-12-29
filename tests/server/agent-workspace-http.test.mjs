@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 import { createApplication } from '../../server/http.mjs';
 import { configuration } from '../../server/config.mjs';
+import { grantSyntheticProcessing } from '../helpers/privacy.mjs';
 import { ApiError, TormieClient } from '../../packages/cli/client.mjs';
 import { invokeCodex, runWorkspaceTurn } from '../../scripts/tormie-workspace-codex.mjs';
 import { createTormieMcp } from '../../packages/mcp/index.mjs';
@@ -323,4 +324,44 @@ test('workspace MCP pages source quotes authorized through legacy Memory and exc
     assert.equal(second.next_cursor, null);
     assert.deepEqual([...first.manifest.source_refs, ...second.manifest.source_refs], context.manifest.source_refs);
   }
+});
+
+test('automatic journal persists each eligible reply with real history and never repeats a completed run', async t => {
+  const {app,owner,sessionHash} = await fixture(t);
+  const {store,runs,workspace} = app;
+  grantSyntheticProcessing(app,owner);
+  const agent = 'tormie';
+  const conversation_id = app.agents.sharedConversation(owner).id;
+  const current = () => workspace.snapshot(owner,agent);
+  const enable = auto_journal => workspace.settings(owner,agent,{
+    auto_journal,expected_revision:current().revision
+  },randomUUID());
+  const reply = n => {
+    const message = store.createMessage(owner,{text:'Synthetic question '+n,conversation_id},randomUUID());
+    const run = runs.insert(owner,{kind:'conversation',agent_id:agent,conversation_id,message_id:message.id,
+      include_space:true,include_onboarding:true,include_workspace:true,space_sources_authorized:true,
+      tools_authorized:true,tool_session_hash:sessionHash});
+    store.db.prepare("UPDATE runs SET status='running',lease='synthetic-journal' WHERE id=?").run(run.id);
+    const row = runs.owned(owner,run.id), input = JSON.parse(row.input);
+    const context = runs.context(row,input);
+    if(n===2) assert.match(JSON.stringify(context.messages),/Synthetic answer 1/);
+    const text = 'Synthetic answer '+n;
+    runs.complete(row,input,text,{});
+    const result = runs.get(owner,run.id);
+    assert.equal(result.status,'complete');
+    return {date:input.workspace_selection.journal_date,run_id:run.id,message_id:result.message_id,text};
+  };
+  enable(true);
+  reply(1);
+  const second = reply(2);
+  const journal = () => current().files.filter(f=>f.path.startsWith('memory/')).map(f=>f.content).join('\n');
+  assert.match(journal(),/Synthetic answer 1/);
+  assert.match(journal(),/Synthetic answer 2/);
+  assert.equal(workspace.appendJournal(owner,agent,second),null);
+  enable(false);
+  reply(3);
+  assert.equal(store.db.prepare('SELECT count(*) n FROM agent_workspace_journal WHERE user_id=?').get(owner).n,2);
+  assert.doesNotMatch(journal(),/Synthetic answer 3/);
+  assert.equal(workspace.snapshot(owner,agent,undefined,{allowSources:false}).files
+    .filter(f=>f.path.startsWith('memory/')).every(f=>!f.content),true);
 });

@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {webkit} from 'playwright';
+import {fixture} from './helpers/mac-surface.mjs';
+import {recordLink} from '../../web/record-link.mjs';
+
+test('local Mac archive follows a copied address, preserves the old text and draws a backlink',async t=>{
+  const {page,state,errors}=await fixture(t,webkit,{native:true,timeout:15000});
+  const [a,b]=state.records;
+  a.id=randomUUID();b.id=randomUUID();b.version=1;
+  a.version=2;a.text='Edited after the walk';
+  const old={...a,version:1,text:'A bench by the river'};
+  const address=recordLink(a);
+  b.text='See '+address+' and '+recordLink(old)+'\n`'+address+'`';
+  state.recordsRevision='links';
+  await page.route('**/api/records/local-original/*',route=>route.fulfill({json:{data:{record:a,versions:[old],cached:true}}}));
+  await page.reload();
+  const link=page.locator('[data-saved-link="'+a.id+'"]');
+  await link.first().waitFor();
+  assert.equal(await link.count(),2);
+  await page.locator('[data-record="'+a.id+'"]').hover();
+  await page.locator('[data-note-map="'+a.id+'"]').click();
+  const map=page.locator('dialog.note-map');
+  await map.locator('[data-filter=links]').click();
+  await map.locator('[data-key="'+b.id+'@1"]').waitFor();
+  assert.equal(await map.locator('[data-nm=link]').count(),0);
+  await page.keyboard.press('Escape');
+  await link.nth(1).click();
+  await page.getByText(old.text,{exact:true}).first().waitFor();
+  assert.deepEqual(errors,[]);
+});

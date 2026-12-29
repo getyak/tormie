@@ -1,8 +1,7 @@
-// Configuration stays server-side. Only id and label are public.
-// Thinking depths are stable across models; each route maps them to provider values.
-export const chatThinkingDepths = ['low', 'medium', 'high'];
-const solThinking = { default: 'low', levels: { low: 'low', medium: 'medium', high: 'high' } };
+// Keep stored depth IDs stable. Only offer the distinct efforts on each route.
+const solThinking = { default: 'low', levels: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' } };
 const deepseekThinking = { default: 'medium', levels: { low: 'low', medium: 'high', high: 'max' } };
+export const chatThinkingDepths = Object.keys(solThinking.levels);
 
 export function chatThinking(route, depth) {
   const levels = route?.thinking?.levels;
@@ -27,7 +26,7 @@ export function chatModels(env, ai) {
   const models = [
     {id:'gpt-6.2-sol', label:'OpenAI · GPT-6.2 Sol', model:'gpt-6.2-sol',
       protocol:'openai-responses', key, endpoint:'https://api.openai.com/v1/responses',
-      reasoningEffort:'low', thinking: solThinking, maxInput:922000, contextWindow:1050000, maxOutput:128000},
+      reasoningEffort:solThinking.default, thinking: solThinking, maxInput:922000, contextWindow:1050000, maxOutput:128000},
     {id:'deepseek', label:'DeepSeek · '+ai.model, model:ai.model, protocol:'anthropic', thinking: deepseekThinking}
   ];
   const preferred = env.TORMIE_CHAT_DEFAULT || models[0].id;

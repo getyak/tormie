@@ -34,6 +34,10 @@ Consider a synthetic note about losing control of personal information. A useful
 
 When related notes are inferred from a seed, common framing words alone cannot establish a link. Rarer clues receive more weight within the eligible candidate set, counting duplicate text once. An explicit search for the same common words is still valid. A proactive review respects discussion exclusions and checks them again before continuing.
 
+When a chat has an explicit note source, the initial selection also includes `tormie_notes_related` if granted. For a request for saved links or backlinks, supply `seeds` with exact record IDs and versions and `saved_only: true`. Leave query and expansions out. Each result has `match_kind: "saved_link"` and a `connections` array. Its zero-based `seed_index` and `kind` identify a manual connection, outgoing link, current incoming mention, parent or child. A manual connection can pin an older version. Two different connected cards with identical text can both appear. A connection grants no access. If the user also wants similar notes, search separately and describe those as suggestions.
+
+For capture, retrieval and long-task checks see the [private replay guide](../scripts/agent-eval/README.md).
+
 ## Reading a search result
 
 For hosted search and related notes, the service checks both grants before including verified text. With read permission, a full layer has `exact_text: true` and its text is in `preview`. Cite it directly. This counts as an inspected version without adding a read call. A search-only grant keeps the previous preview contract.

@@ -153,6 +153,8 @@ const concepts = [
   ['exercise', 'workout', 'physical activity', '健身', '锻炼', '运动训练'],
   ['sleep quality', 'insomnia', 'trouble sleeping', '失眠', '睡眠质量', '睡不好'],
   ['travel', 'trip', 'vacation', '旅程', '旅行', '旅游', '度假'],
+  ['ferry', 'ferries', '渡轮', '轮渡', '船班', '渡船'],
+  ['delayed', 'delay', 'postponed', '晚点', '误点', '延误', '延期', '推迟'],
   ['moving house', 'relocation', 'move home', '搬家', '迁居', '搬迁'],
   ['budgeting', 'spending plan', 'expense tracking', '记账', '预算', '开支管理'],
   ['release', 'deployment', 'rollout', '发布上线', '部署', '上线'],

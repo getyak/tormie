@@ -131,6 +131,13 @@ private struct LibraryFeed: View {
 
   private var results: some View {
     List {
+      if entity == nil, scope.query.isEmpty, access.store.config?.capabilities.personalContextV1 == true {
+        NavigationLink {
+          PersonalMemoryPage(access: access)
+        } label: {
+          Label(language.text(.personalTitle), systemImage: "book.closed")
+        }.accessibilityIdentifier("library-personal-memory")
+      }
       if entity == nil, showObjectPicker {
         if typeSize >= .xxLarge {
           objectPicker.pickerStyle(.menu)
@@ -796,6 +803,306 @@ extension InterfaceLanguage {
     case "Couldn’t find objects. Change the search to try again.": return text(.iosLibraryLookupError)
     case "The service didn’t confirm this change. Try again.": return text(.iosLibraryChangeConfirmError)
     default: return message
+    }
+  }
+}
+
+// The account is pinned to the sheet's original epoch. No notes, credentials
+// or memory projections are put into the offline records cache.
+private struct PersonalMemoryPage: View {
+  struct Item: Identifiable, Decodable {
+    let id, section, value, basis, updated: String
+    let revision: Int
+    let until: String?
+    var needsReview: Bool { !["owner", "stated"].contains(basis) }
+  }
+  struct Settings: Decodable {
+    var notes = false
+    var messages = false
+    var chat = false
+  }
+  struct Grant: Decodable, Identifiable {
+    struct Rule: Decodable { let id: String; let revision: Int; let follow: Bool }
+    let id, name, expiresAt: String
+    let selection: [Rule]
+    func includes(_ item: Item) -> Bool {
+      selection.contains { $0.id == item.id && ($0.revision == item.revision || ($0.follow && item.basis == "owner")) }
+    }
+  }
+  struct Snapshot: Decodable {
+    let settings: Settings
+    let items: [Item]
+    let configured, aiAllowed, paused: Bool
+    let provider: String
+    let jobs: [String: Int]
+    let grants: [Grant]
+  }
+  struct Proof: Decodable {
+    struct Revision: Decodable {
+      struct Source: Decodable { let type, quote, time: String }
+      let value, updated: String
+      let source: Source?
+    }
+    let history: [Revision]
+  }
+  struct Token: Decodable { let token: String }
+  enum Panel: String, Identifiable {
+    case learning, edit, access
+    var id: String { rawValue }
+  }
+  let access: LibraryAccess
+  @Environment(\.interfaceLanguage) private var language
+  @State private var snapshot: Snapshot?
+  @State private var settings = Settings()
+  @State private var selected: Item?
+  @State private var panel: Panel?
+  @State private var proof: Proof?
+  @State private var text = ""
+  @State private var temporary = false
+  @State private var end = Date()
+  @State private var failed = false
+  @State private var saving = false
+  @State private var forget = false
+  @State private var recipient = ""
+  @State private var days = 30
+  @State private var shared = Set<String>()
+  @State private var following = Set<String>()
+  @State private var secret: String?
+  @State private var generation = UUID()
+
+  private func stamp(_ time: String) -> String {
+    RecordTimestamp.date(time)?.formatted(date: .abbreviated, time: .shortened) ?? time
+  }
+  private func edit(_ item: Item?) {
+    selected = item
+    text = item?.value ?? ""
+    temporary = item?.section == "now"
+    end = item?.until.flatMap { RecordTimestamp.date($0) } ?? Date().addingTimeInterval(86400)
+    proof = nil
+    panel = .edit
+  }
+
+  var body: some View {
+    if access.isCurrent {
+      List {
+        if failed { retry }
+        if let state = snapshot {
+          if state.paused { Text(language.text(.personalPaused)).foregroundStyle(.secondary) }
+          if state.jobs["failed"] != nil {
+            Button(language.text(.personalRetry)) { submit(["action": "retry"]) }
+          }
+          if state.jobs["processing"] != nil || state.jobs["queued"] != nil {
+            ProgressView(language.text(.personalProcessing))
+          }
+          if state.items.isEmpty {
+            Section {
+              Text(language.text(.personalEmpty)).font(.headline)
+              Text(language.text(.personalHint)).foregroundStyle(.secondary)
+            }
+          }
+          rows(state, "now")
+          rows(state, "ongoing")
+          Section {
+            Button(language.text(.personalControls)) { settings = state.settings; panel = .learning }
+            Button(language.text(.personalAccess)) { panel = .access }
+          }
+        } else if !failed { ProgressView() }
+      }.navigationTitle(language.text(.personalTitle))
+        .toolbar {
+          ToolbarItem(placement: .primaryAction) {
+            Button { edit(nil) } label: { Label(language.text(.personalAdd), systemImage: "plus") }
+          }
+        }
+        .refreshable { await load() }
+        .task {
+          await load()
+          while !Task.isCancelled && access.isCurrent {
+            let waiting = snapshot?.jobs.isEmpty == false
+            do { try await Task.sleep(for: .seconds(waiting ? 2 : 30)) } catch { break }
+            if panel == nil && !saving { await load() }
+          }
+        }
+        .sheet(item: $panel, onDismiss: {
+          secret = nil; shared.removeAll(); following.removeAll(); recipient = ""; proof = nil
+          Task { await load() }
+        }) { presented in
+          if access.isCurrent { editor(presented).interactiveDismissDisabled(saving) }
+        }
+    }
+  }
+
+  @ViewBuilder private func rows(_ state: Snapshot, _ section: String) -> some View {
+    let items = state.items.filter { $0.section == section }
+    if !items.isEmpty {
+      Section(language.text(section == "now" ? .personalNow : .personalOngoing)) {
+        ForEach(items) { item in
+          Button { edit(item) } label: {
+            VStack(alignment: .leading, spacing: 5) {
+              Text(item.value).foregroundStyle(.primary)
+              Text(item.until.map { language.text(.personalUntil) + " " + stamp($0) } ?? stamp(item.updated))
+                .font(.caption).foregroundStyle(.secondary)
+              if item.needsReview { Text(language.text(.personalPrivate)).font(.caption) }
+              ForEach(state.grants.filter { $0.includes(item) }) { grant in
+                Text(language.text(.personalSharing) + " " + grant.name).font(.caption)
+              }
+            }
+          }.buttonStyle(.plain)
+        }
+      }
+    }
+  }
+
+  private var retry: some View {
+    Text(language.text(.personalError)).foregroundStyle(.secondary)
+  }
+
+  private func editor(_ presented: Panel) -> some View {
+    NavigationStack {
+      Form {
+        if failed { retry }
+        if presented == .learning, let state = snapshot {
+          Section {
+            Text(language.text(.personalEnable).replacingOccurrences(of: "{provider}", with: state.provider))
+            if !state.configured || !state.aiAllowed { Text(language.text(.personalNeedAI)) }
+            Toggle(language.text(.personalLearnNotes), isOn: $settings.notes)
+            Toggle(language.text(.personalLearnMessages), isOn: $settings.messages)
+            Toggle(language.text(.personalUseChat), isOn: $settings.chat)
+            Button(language.text(.personalSave)) {
+              submit(["action": "settings", "settings": ["notes": settings.notes, "messages": settings.messages,
+                "chat": settings.chat, "timezone": TimeZone.current.identifier] as [String: Any]])
+            }
+          } footer: { Text(language.text(.personalExplain)) }
+          .disabled(!state.configured || !state.aiAllowed)
+        } else if presented == .edit {
+          editFields
+        } else if let state = snapshot { sharing(state) }
+      }.disabled(saving)
+        .navigationTitle(language.text(presented == .access ? .personalAccess : presented == .learning ? .personalControls : .personalTitle))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button(language.text(.personalClose)) { panel = nil }.disabled(saving)
+          }
+        }
+    }
+  }
+
+  @ViewBuilder private var editFields: some View {
+    Section {
+      TextField(language.text(.personalValue), text: $text, axis: .vertical)
+      Picker(language.text(.personalTitle), selection: $temporary) {
+        Text(language.text(.personalOngoing)).tag(false)
+        Text(language.text(.personalNow)).tag(true)
+      }.pickerStyle(.segmented)
+      if temporary { DatePicker(language.text(.personalUntil), selection: $end, in: Date()...) }
+      Button(language.text(.personalSave)) {
+        var data: [String: Any] = ["action": "save", "value": text, "section": temporary ? "now" : "ongoing"]
+        if let selected { data["id"] = selected.id; data["revision"] = selected.revision }
+        if temporary { data["until"] = ISO8601DateFormatter().string(from: end) }
+        submit(data)
+      }.disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.utf16.count > 500 || (temporary && end <= Date()))
+    }
+    if let selected {
+      Section {
+        if let proof {
+          ForEach(Array(proof.history.enumerated()), id: \.offset) { index, revision in
+            VStack(alignment: .leading, spacing: 6) {
+              if index > 0 { Text(language.text(.personalHistory)).font(.caption); Text(revision.value) }
+              if let source = revision.source {
+                Text(language.text(source.type == "notes" ? .personalNotes : .personalMessages) + " · " + stamp(source.time))
+                  .font(.footnote).foregroundStyle(.secondary)
+                Text(source.quote).textSelection(.enabled)
+              } else { Text(language.text(.personalOwner) + " · " + stamp(revision.updated)) }
+            }
+          }
+        } else if !failed { ProgressView() }
+      }.task(id: selected.id) {
+        guard let client = access.client else { return }
+        do {
+          let result: Proof = try await client.request("personal-memory/" + selected.id)
+          try access.checkCurrent()
+          proof = result
+        } catch { if !Task.isCancelled && access.isCurrent { failed = true } }
+      }
+      Button(language.text(.personalForget), role: .destructive) { forget = true }
+        .confirmationDialog(language.text(.personalForgetAsk), isPresented: $forget, titleVisibility: .visible) {
+          Button(language.text(.personalForget), role: .destructive) {
+            submit(["action": "forget", "id": selected.id, "revision": selected.revision])
+          }
+        }
+    }
+  }
+
+  private func binding(_ id: String, _ ids: Binding<Set<String>>) -> Binding<Bool> {
+    Binding(get: { ids.wrappedValue.contains(id) }, set: { on in
+      if on { ids.wrappedValue.insert(id) } else { ids.wrappedValue.remove(id) }
+    })
+  }
+
+  @ViewBuilder private func sharing(_ state: Snapshot) -> some View {
+    if let secret {
+      Text(language.text(.personalSecret))
+      Text(access.store.serverAddress).textSelection(.enabled)
+      Text(access.store.session?.user.id.uuidString ?? "").textSelection(.enabled)
+      Text(secret).textSelection(.enabled).privacySensitive()
+    } else {
+      ForEach(state.grants) { grant in
+        Section(grant.name) {
+          Text(stamp(grant.expiresAt)).font(.footnote)
+          ForEach(state.items.filter { grant.includes($0) }) { item in Text(item.value) }
+          Button(language.text(.personalRevoke), role: .destructive) { submit(["action": "revoke", "id": grant.id]) }
+        }
+      }
+      Section {
+        Text(language.text(.personalChoose))
+        ForEach(state.items.filter { !$0.needsReview }) { item in
+          Toggle(item.value, isOn: binding(item.id, $shared))
+          if shared.contains(item.id) {
+            Toggle(language.text(.personalFollow), isOn: binding(item.id, $following)).font(.footnote)
+          }
+        }
+        TextField(language.text(.personalRecipient), text: $recipient)
+        Stepper(language.text(.personalDays) + " · \(days)", value: $days, in: 1...90)
+        Button(language.text(.personalGrant)) {
+          let selection = state.items.filter { shared.contains($0.id) }.map { item -> [String: Any] in
+            ["id": item.id, "revision": item.revision, "follow": following.contains(item.id)]
+          }
+          submit(["action": "grant", "selection": selection, "name": recipient, "days": days])
+        }.disabled(shared.isEmpty || recipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
+    }
+  }
+
+  private func load() async {
+    guard let client = access.client else { return }
+    let request = UUID()
+    generation = request
+    do {
+      let latest: Snapshot = try await client.request("personal-memory")
+      try access.checkCurrent()
+      guard generation == request, panel == nil else { return }
+      snapshot = latest; failed = false
+    } catch { if !Task.isCancelled && access.isCurrent && generation == request { failed = true } }
+  }
+
+  private func submit(_ payload: [String: Any]) {
+    guard !saving, let client = access.client else { return }
+    saving = true; generation = UUID()
+    Task { @MainActor in
+      defer { saving = false }
+      do {
+        let data = try client.json(payload)
+        if payload["action"] as? String == "grant" {
+          let result: Token = try await client.request("personal-memory", method: "POST", body: data)
+          try access.checkCurrent()
+          secret = result.token
+        } else {
+          let result: Snapshot = try await client.request("personal-memory", method: "POST", body: data)
+          try access.checkCurrent()
+          snapshot = result; panel = nil
+        }
+        failed = false
+      } catch { if !Task.isCancelled && access.isCurrent { failed = true } }
     }
   }
 }

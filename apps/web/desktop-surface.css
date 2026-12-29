@@ -246,7 +246,7 @@
 /* Touch has no hover reveal. A mouse or trackpad keeps shortcuts quiet until
    the pointer or keyboard enters the card, without shifting the timestamp. */
 @media (hover:hover) and (pointer:fine) {
-  :is(.desktop-surface,#application.desktop-surface) .record:not(:hover,:focus-visible,:has(:focus-visible)) .record-actions > :is(.record-insight:not([data-unread]),.record-share) {
+  :is(.desktop-surface,#application.desktop-surface) .record:not(:hover,:focus-visible,:has(:focus-visible)) .record-actions > :is(.record-insight:not([data-unread]),.record-share,[data-note-map]) {
     opacity:0;
     pointer-events:none;
   }
@@ -1485,3 +1485,7 @@
 }
 .share-excerpt-bar button:hover { background: #ffffff20; }
 @media (pointer:coarse) { .share-excerpt-bar button { min-height: 44px; } }
+.desktop-surface .note-markdown button[data-saved-link] {
+  display:inline; background:none; padding:0; border:0; color:inherit; font:inherit;
+  cursor:pointer; text-decoration:underline; text-underline-offset:3px;
+}
