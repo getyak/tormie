@@ -38,7 +38,7 @@ dialog.live-call {
   & button { font:inherit; font-weight:550; cursor:pointer; border:0; padding:0 18px; color:var(--fg);
     min-width:46px; min-height:46px; border-radius:24px; background:var(--soft);
     display:inline-flex; align-items:center; justify-content:center; gap:8px; }
-  & button:disabled { opacity:.42; cursor:default; }
+  & button:is(:disabled,[aria-disabled=true]) { opacity:.42; cursor:default; }
   & button:enabled:hover { filter:brightness(.94); }
   & button:enabled:active { transform:scale(.96); }
   & :focus-visible { outline:3px solid #78a48d; outline-offset:2px; }

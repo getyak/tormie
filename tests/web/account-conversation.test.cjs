@@ -3276,6 +3276,8 @@ test('GPT-Live calls keep drafts, gate context, bookmark a correction and releas
     socket.deliver({type:'caption',id:1,speaker:'assistant',text:'Five minutes out, then turn around.'});
   });
   await key('bookmark').click();
+  assert.equal(await key('bookmark').getAttribute('aria-disabled'),'true');
+  assert.ok(await page.locator('dialog.live-call').evaluate(node=>node.contains(document.activeElement)));
   await page.evaluate(()=>socket.deliver({type:'caption',id:0,speaker:'user',text:'Take a short walk tomorrow.'}));
   assert.equal(await page.locator('.call-words > div').count(),2);
   await page.setViewportSize({width:350,height:650});

@@ -1178,7 +1178,9 @@ for(const engine of [chromium,webkit]){
   await pane.locator('.conversation-agent-avatar').click();
   await back.waitFor();
   await page.setViewportSize({width:320,height:640});
-  await pane.locator('.discussion-agent-heading').waitFor();
+  // The heading was already visible before resize. Wait for the new drawer
+  // geometry before comparing the trailing edges of the panel and its button.
+  await page.locator('.workspace[data-card-discussion-layout=drawer][data-companion-full] .discussion-agent-heading').waitFor();
   await checkClose();
   await close.click();
   await pane.waitFor({state:'detached'});

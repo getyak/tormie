@@ -164,7 +164,8 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
     line.text=line.body.textContent=text.trim();
     if(speaker==='user'&&line.text){
       latest=id;
-      control('bookmark').disabled=marks.has(id);
+      control('bookmark').disabled=false;
+      control('bookmark').setAttribute('aria-disabled',String(marks.has(id)));
     }
     if(stick)words.scrollTop=words.scrollHeight;
   }
@@ -193,12 +194,12 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
     const e=JSON.parse(data);
     if(e.type==='ended')return finish(e);
     if(e.type==='muted'&&mode()==='active'){
-      if(!control('mute').disabled || e.value!==requestedMute)return fail();
+      if(requestedMute===undefined || e.value!==requestedMute)return fail();
       requestedMute=undefined;
       muted=e.value;
       stream.getAudioTracks()[0].enabled=!muted;
       processor.port.postMessage(!muted);
-      control('mute').disabled=false;
+      control('mute').removeAttribute('aria-disabled');
       updateMute();
     }
     if(e.type==='connected' && mac && mode()==='connecting')sendStart();
@@ -265,9 +266,10 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
     if(current())onRetry();
   };
   control('mute').onclick=()=>{
-    if(mode()!=='active')return;
+    if(mode()!=='active'||requestedMute!==undefined)return;
     const value=requestedMute=!muted;
-    control('mute').disabled=true;
+    // Keep focus in the modal while the service acknowledges the toggle.
+    control('mute').setAttribute('aria-disabled','true');
     if(value){
       muted=true;
       stream.getAudioTracks()[0].enabled=false;
@@ -277,10 +279,10 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
     socket.send(JSON.stringify({type:'mute',value}));
   };
   control('bookmark').onclick=()=>{
-    if(latest===undefined)return;
+    if(latest===undefined || marks.has(latest))return;
     marks.add(latest);
     notice.textContent=say('marked');
-    control('bookmark').disabled=true;
+    control('bookmark').setAttribute('aria-disabled','true');
   };
   control('captions').onclick=()=>{
     words.hidden=!words.hidden;
@@ -294,6 +296,11 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
   };
   get('textarea').oninput=()=>{control('copy').textContent=say('copy');};
   dialog.oncancel=e=>{e.preventDefault();end();};
+  dialog.onclick=event=>{
+    // WebKit may drop focus to the document when a button is clicked.
+    if(mode()==='active' && !dialog.contains(document.activeElement))
+      event.target.closest('button')?.focus({preventScroll:true});
+  };
   dialog.onkeydown=e=>{
     e.stopPropagation();
     if(mode()!=='active'||e.repeat||e.metaKey||e.ctrlKey||e.altKey||e.isComposing)return;
