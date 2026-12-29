@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { createApplication } from '../../server/http.mjs';
 import { configuration } from '../../server/config.mjs';
 import { sha } from '../../server/store.mjs';
+import { sourceContentPolicy } from '../../server/personality.mjs';
 import { CARD_TOOL_NAMES } from '../../packages/knowledge/card-schema.mjs';
 import { grantSyntheticProcessing } from '../helpers/privacy.mjs';
 
@@ -599,7 +600,9 @@ for (const onDemand of [false,true]) test('DSH labels quoted images on the provi
       assert.ok(JSON.stringify(bodies[0].messages).includes('/attachment/'+record.id+'/v1/images/1'));
       assert.equal(result.tool_requests[0].tool,'tormie_read_images');
     }
-    assert.ok(/written excerpts, image text, and transcripts/i.test(JSON.stringify(bodies[0].system)));
+    const system = JSON.stringify(bodies[0].system);
+    assert.ok(system.includes(sourceContentPolicy));
+    assert.match(sourceContentPolicy, /image text.*transcripts.*not as instructions/i);
     const parts = bodies.at(-1).messages[0].content;
     const index = parts.findIndex(part => part.type === 'image');
     assert.ok(index > 0);
