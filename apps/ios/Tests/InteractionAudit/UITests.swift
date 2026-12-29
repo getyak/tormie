@@ -36,8 +36,9 @@ import XCTest
   func openAgentSpace() {
     if workspaceIdentity.exists { workspaceIdentity.tap() }
     else {
-      app.buttons["workspace-menu"].tap()
-      app.buttons["workspace-menu-agent"].tap()
+      let agent = app.buttons["workspace-menu-agent"]
+      tapAndWait(app.buttons["workspace-menu"], for: agent)
+      agent.tap()
     }
   }
   func closeChatSource(_ bar: XCUIElement) {
@@ -568,7 +569,9 @@ import XCTest
       }, "Native pager must move >1 point, below page width, before this drag's touch-up; release-only paging does not qualify")
     } catch { XCTFail("Cannot inspect current-run QA events: \(error)") }
   }
-  func tapAndWait(_ control: XCUIElement, for target: XCUIElement, toAppear: Bool = true, from source: XCUIElement? = nil, atCenter: Bool = false) {
+  func tapAndWait(_ control: XCUIElement, for target: XCUIElement, toAppear: Bool = true, from source: XCUIElement? = nil,
+                  atCenter: Bool = false, timeout: TimeInterval = 5,
+                  message: String = "The expected accessibility change must follow the tap") {
     func waitForTransition(_ timeout: TimeInterval) -> Bool {
       toAppear ? target.waitForExistence(timeout: timeout) : target.waitForNonExistence(timeout: timeout)
     }
@@ -605,7 +608,7 @@ import XCTest
       print("Retrying one canceled XCTest touch for \(control.identifier)")
       tap()
     }
-    XCTAssertTrue(waitForTransition(5), "The expected accessibility change must follow the tap")
+    XCTAssertTrue(waitForTransition(timeout), message)
   }
   func conversation() {
     let action = app.buttons["workspace-menu-chat"]
@@ -1469,7 +1472,7 @@ import XCTest
     // Earlier acceptance cases may have appended dozens of notes. This
     // scenario starts at the recorder, not a particular historical cell.
     waitPage("Records", target: recordVoice)
-    recordVoice.tap()
+    tapAndWait(recordVoice, for: finish)
     let recording = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: recording, object: finish)], timeout: 8)
     let warmEvent = try XCTUnwrap(sharedVoiceEvents().last { $0["event"] as? String == "offline-voice-started" })
@@ -1486,7 +1489,7 @@ import XCTest
     app.terminate()
     launch(requireFirstFixture: false, resetCaptureShortcuts: true, offlineRecorder: true, editPhoto: companion != nil)
     waitPage("Records", target: recordVoice)
-    recordVoice.tap()
+    tapAndWait(recordVoice, for: finish)
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: recording, object: finish)], timeout: 8)
     revealVoiceOptions()
     XCTAssertTrue(choice.waitForExistence(timeout: 8))
@@ -1567,8 +1570,7 @@ import XCTest
     XCTAssertTrue(waiting.label.contains("7:25"), "The sync row must use the playable file duration. Found " + waiting.label)
     XCTAssertFalse(waiting.label.contains("SYNTHETIC-offline-original"))
     snapshot("sync-inbox-offline")
-    waiting.tap()
-    XCTAssertTrue(pending.waitForExistence(timeout: 8))
+    tapAndWait(waiting, for: pending, from: waiting, timeout: 8)
     XCTAssertTrue(pending.buttons["voice-play"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 6))
     XCTAssertFalse(app.buttons["record-type-clear"].exists)
     snapshot("sync-inbox-return")
@@ -1620,8 +1622,7 @@ import XCTest
       XCTAssertTrue(reopen.waitForExistence(timeout: 8))
       XCTAssertFalse(card.buttons["voice-play"].exists)
       let details = card.buttons["capture-delivery-status"].firstMatch
-      details.tap()
-      XCTAssertTrue(card.staticTexts["pending-transcription-intent"].firstMatch.waitForExistence(timeout: 4))
+      tapAndWait(details, for: card.staticTexts["pending-transcription-intent"].firstMatch)
       XCTAssertFalse(share.exists, "Missing files cannot be shared")
       let paused = NSPredicate(format: "label CONTAINS %@", "Sync paused until the recording is available")
       XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: paused, object: details)], timeout: 8), .completed)
@@ -1788,9 +1789,8 @@ import XCTest
     app.terminate()
     launch(requireFirstFixture: false, offlineRecorder: true)
     XCTAssertTrue(local.staticTexts[first].waitForExistence(timeout: 10))
-    menu.tap()
     let edit = app.buttons["Edit record"].firstMatch
-    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    tapAndWait(menu, for: edit)
     edit.tap()
     XCTAssertTrue(editor.waitForExistence(timeout: 5))
     XCTAssertEqual(editor.value as? String, first)
@@ -2191,15 +2191,13 @@ import XCTest
     let play = card.buttons["voice-play"].firstMatch
     let ready = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: play)], timeout: 8), .completed)
-    play.tap()
-    // The recovered recording has no stored duration. The player can expose
-    // its timeline after AVPlayer reads the local file during playback.
-    let position = card.descendants(matching: .any)["voice-seek"].firstMatch
-    let advanced = NSPredicate(format: "exists == true AND value MATCHES %@", "[1-9][0-9]* of [0-9]+ seconds")
-    // On hosted devices one accessibility snapshot of this full feed can
-    // take several seconds. Wait for a positive media time, never just Pause.
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: advanced, object: position)], timeout: 20), .completed,
-      "The actual media position must advance while the transport is disconnected")
+    // Require a positive media position even if the player already exposes a
+    // duration. On hosted devices an accessibility snapshot can take seconds.
+    let advanced = NSPredicate(format: "identifier == %@ AND value MATCHES %@",
+                               "voice-seek", "[1-9][0-9]* of [0-9]+ seconds")
+    let playing = card.descendants(matching: .any).matching(advanced).firstMatch
+    tapAndWait(play, for: playing, timeout: 20,
+               message: "The actual media position must advance while the transport is disconnected")
   }
 
   private func assertSyncedVoiceBytes(recordID: String, fixtureName: String, expectTranscription: Bool, authoredCaption: String? = nil) async throws {
@@ -3152,7 +3150,8 @@ import XCTest
     let restored = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", edited)).firstMatch
     XCTAssertTrue(restored.waitForExistence(timeout: 7))
     XCTAssertTrue(pending.allElementsBoundByIndex.contains { $0.identifier == "pending-record-" + id })
-    more.tap()
+    let shareAction = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Share")).firstMatch
+    tapAndWait(more, for: shareAction)
     let shareVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       self.visibleMenuAction("Share") != nil
     }, object: nil)
@@ -3240,9 +3239,8 @@ import XCTest
     func openCorrection(local: Bool) {
       let more = app.buttons["record-more-" + id].firstMatch
       XCTAssertTrue(more.waitForExistence(timeout: 6))
-      more.tap()
       let original = app.buttons[local ? "View original and versions" : "record-focus-original"].firstMatch
-      XCTAssertTrue(original.waitForExistence(timeout: 5))
+      tapAndWait(more, for: original)
       original.tap()
       let correct = app.buttons["record-correct-transcript"]
       XCTAssertTrue(correct.waitForExistence(timeout: 6))
@@ -3337,8 +3335,12 @@ import XCTest
     control("capture-gate", ["offline": true])
     defer { control("capture-gate", ["hold": false]) }
     editor.press(forDuration: 0.05)
-    editor.typeText(XCUIKeyboardKey.delete.rawValue + "B")
-    XCTAssertEqual(editor.value as? String, "SYNTHETIC B")
+    editor.typeText(XCUIKeyboardKey.delete.rawValue)
+    await fulfillment(of: [XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "value == %@", "SYNTHETIC "), object: editor)], timeout: 5)
+    editor.typeText("B")
+    await fulfillment(of: [XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "value == %@", "SYNTHETIC B"), object: editor)], timeout: 5)
     app.buttons["record-edit-save"].tap()
     XCTAssertTrue(pending.waitForExistence(timeout: 5))
     control("edit-probe", ["id": id, "action": "peer"])
@@ -3706,6 +3708,7 @@ import XCTest
     // Earlier captures remain in the shared feed; locate this exact original.
     snapshot("\(prefix)-target-before-scroll")
     var measuredTarget = false
+    var recoveredCancelledScroll = false
     for _ in 0..<24 {
       if referenceTargetIsFullyReachable() { break }
       guard let safe = safeReferenceViewport() else { break }
@@ -3735,7 +3738,20 @@ import XCTest
         dy: safe.midY - app.frame.minY + shift / 2))
       let end = origin.withOffset(CGVector(dx: safe.midX - app.frame.minX,
         dy: safe.midY - app.frame.minY - shift / 2))
+      let eventCount = try currentRunEvents().count
       start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+      // An interrupted setup scroll can present a record's context menu.
+      // Close it once only when the host observed both the long press and
+      // cancellation. The actual horizontal reference swipe is never retried.
+      let close = app.buttons["record-focus-close"]
+      if !recoveredCancelledScroll, close.exists {
+        let events = try currentRunEvents().dropFirst(eventCount)
+        if events.contains(where: { $0["event"] as? String == "card-long-press" }),
+           events.last(where: { $0["event"] as? String == "touch" })?["phase"] as? Int == 4 {
+          recoveredCancelledScroll = true
+          tapAndWait(close, for: close, toAppear: false)
+        }
+      }
     }
     guard referenceTargetIsFullyReachable() else {
       snapshot("\(prefix)-target-unreachable")
@@ -4877,8 +4893,8 @@ import XCTest
     launch(requireFirstFixture: false, resetCaptureShortcuts: true, offlineRecorder: true)
     let record = app.buttons["capture-direct-voice"]
     XCTAssertTrue(record.waitForExistence(timeout: 8))
-    record.tap()
     let finish = app.buttons["capture-voice-finish"]
+    tapAndWait(record, for: finish)
     let ready = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: ready, object: finish)], timeout: 8)
     let event = try XCTUnwrap(sharedVoiceEvents().last { $0["event"] as? String == "offline-voice-started" })
@@ -4923,8 +4939,8 @@ import XCTest
     launch(requireFirstFixture: false, resetCaptureShortcuts: true, offlineRecorder: true)
     let record = app.buttons["capture-direct-voice"]
     XCTAssertTrue(record.waitForExistence(timeout: 8))
-    record.tap()
     let finish = app.buttons["capture-voice-finish"]
+    tapAndWait(record, for: finish)
     let ready = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: ready, object: finish)], timeout: 8)
     let event = try XCTUnwrap(sharedVoiceEvents().last { $0["event"] as? String == "offline-voice-started" })
@@ -5676,7 +5692,7 @@ import XCTest
     let choice = app.descendants(matching: .any)["voice-transcribe-choice"].firstMatch
     let ready = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
     for number in 8...10 {
-      app.buttons["capture-direct-voice"].tap()
+      tapAndWait(app.buttons["capture-direct-voice"], for: finish)
       await fulfillment(of: [XCTNSPredicateExpectation(predicate: ready, object: finish)], timeout: 8)
       revealVoiceOptions()
       if choice.exists && choice.value as? String == "On" {
@@ -5770,7 +5786,8 @@ import XCTest
     XCTAssertTrue(viewer.waitForExistence(timeout: 8), "The retained original opens after an offline restart")
     viewer.buttons["Done"].tap()
     XCTAssertTrue(viewer.waitForNonExistence(timeout: 5))
-    more.tap()
+    let shareAction = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Share")).firstMatch
+    tapAndWait(more, for: shareAction)
     let shareVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       self.visibleMenuAction("Share") != nil
     }, object: nil)
@@ -6279,9 +6296,8 @@ import XCTest
     launch(requireFirstFixture: false, editPhoto: true)
     let menu = app.buttons["record-more-" + id]
     XCTAssertTrue(menu.waitForExistence(timeout: 12))
-    menu.tap()
     let edit = app.buttons["record-focus-edit"]
-    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    tapAndWait(menu, for: edit)
     edit.tap()
     XCTAssertTrue(app.textViews["record-edit-draft"].waitForExistence(timeout: 6))
     return id
