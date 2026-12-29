@@ -177,6 +177,17 @@ test('consent scopes recent text, enforces usage budget and supports ephemeral c
   assert.equal((await f.open()).reply.reason,'call_limit');
   assert.equal(f.app.store.listMessages(f.user.id,{}).messages.length,2);
 });
+test('both call speeds distinguish unfinished speech from complete requests',()=>{
+  for (const patience of ['medium','low']) {
+    const session=liveSession({patience});
+    assert.equal(session.speech_eagerness,patience);
+    assert.match(session.instructions,/silence after an unfinished clause.*respond with silence/);
+    assert.match(session.instructions,/complete request, answer promptly/);
+    assert.match(session.instructions,/skip the preamble/i);
+    assert.equal(session.instructions.includes('extra thinking time'),patience==='low');
+  }
+});
+
 test('short interruptions do not split the speaker and silence never creates a receipt',()=>{
   const tr=new CallTranscript();
   assert.equal(tr.text(1),'');
