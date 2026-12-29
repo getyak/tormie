@@ -180,3 +180,18 @@ test('the built-in import Skill is guidance only and follows active Tormie onboa
  for(const override of [{agent_id:'other'},{onboarding_context:null},{conversation_mode:'card'},{capability_manifest:{mode:'none',skills:[]}}])
   assert.deepEqual(dshSkills({...runtime,input:{...input,...override}}),[]);
 });
+
+test('native sessions never replay a corrected, forgotten or expired personal default',t=>{
+  const {store,owner,save}=fixture(t);
+  const row=owner('profile'),sessions=new DshSessions(store.db);
+  const resume=items=>sessions.open(row,{},'synthetic',{id:'answer',role:'assistant'},()=>({sources:[]}),items);
+  const prior=[{section:'ongoing',value:'Use the route first.'}];
+  const next=[{section:'ongoing',value:'Use a scene first.'}];
+  save(resume(prior));
+  assert.ok(resume(prior).checkpoint);
+  const corrected=resume(next);
+  assert.equal(corrected.checkpoint,undefined);
+  save(corrected);
+  assert.ok(resume(next).checkpoint);
+  assert.equal(resume([]).checkpoint,undefined);
+});

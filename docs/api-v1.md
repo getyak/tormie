@@ -1,5 +1,24 @@
 # Tormie API v1 implementation contract
 
+## Personal Memory
+
+Services with `personal_context_v1` provide an account-level Memory page, independent of each Agent's workspace. Signed-in owners use `GET /personal-memory` for the current rows, settings, queue status and grants. `GET /personal-memory/:id` resolves the owner-only history and exact evidence, including source ID, version, time, quote and UTF-16 range. Invalidated sources are withdrawn. Neither response belongs in an offline notes cache.
+
+`POST /personal-memory` accepts one strict JSON action per request.
+
+| Action | Arguments | Effect |
+| --- | --- | --- |
+| `settings` | `settings` with booleans `notes`, `messages`, `chat` and an IANA `timezone` | Three independent choices, initially off. Enabling requires the current AI disclosure and configured provider. Turning off learning cancels work for the affected channel. |
+| `save` | `section` (`now` or `ongoing`), `value`, exclusive ISO `until` for now, and `id` plus `revision` on correction | Create or correct one statement. The original is unchanged. Stale revisions return 409. |
+| `forget` | `id`, `revision` | Remove a statement and its earlier wordings. Its consumed source receipt cannot enqueue again. |
+| `retry` | None | Reschedule failed reviews for this owner, subject to live consent and source checks. |
+| `grant` | `name`, `days` (1–90), nonempty `selection` of `{id,revision,follow?}` | Issue a single-purpose `profile:read` token, shown once. Only direct statements and owner-confirmed items qualify. By default a wording change removes the field. Follow permits subsequent owner edits of that item. Newly inferred replacements need a new decision. |
+| `revoke` | Grant `id` | Stop future reads. A recipient can retain copies already received. |
+
+A successful interactive save enqueues an eligible new original in its existing idempotent transaction. Ordinary signed-in messages authored by the user can qualify separately. Save-only notes, imports, API writes, edits, quoted evidence, message-only chat, research runs, drafts and assistant output do not enroll themselves. The background worker binds the source, verifies exact evidence, and applies a batch atomically. The Agent can call `tormie_memory_remember`, `tormie_memory_retire` or `tormie_memory_skip`. A correction can supersede an earlier observation. Unconfirmed questions and tentative patterns stay private. Each owner can independently allow directly stated and confirmed items in ordinary first-party Tormie chat. Background work does not edit Agent instructions or originals.
+
+`GET /profile` requires a dedicated Bearer credential and the matching `X-Tormie-User-ID`. A note or workspace token cannot substitute for a Memory grant. Returns `{schema:"profile.v1",revision,items:[{section,value,valid_until?}]}` in a private, no-store response. Optionally pass `?if_revision=…` for a conditional read. Current source visibility, expiry and grant checks precede the unchanged response. A profile credential can inspect its own session ID and service capabilities, without email, source reading or any write permission. See the [CLI and MCP guide](cli-mcp-access.md#read-a-shared-personal-summary).
+
 ## Agent Markdown workspaces
 
 On iPhone, the Soul and Memory cards open the selected Agent’s `SOUL.md` and `MEMORY.md` directly when the service supports Markdown workspaces. Services advertising `agent_markdown_memory_safe_edits` preserve entries hidden by source availability during file replacement. On earlier services, the iPhone shows the Memory file and routes service-hosted Agent edits through Curated memories. That list also provides original sources and per-entry inclusion. Ordinary signed-in chat admits the saved Soul as owner instructions and eligible Memory as quoted reference data. A version-anchored discussion keeps its reviewed instruction revision.
@@ -51,7 +70,14 @@ When hosted model selection is enabled, `GET /privacy` includes account `chat_mo
 
 The Mac Agent overview reads the built-in chat model from the account preference. The provider and model on the Agent space describe the service runtime. A model-only PUT adds `model_only: true` to the existing privacy body. The server checks the expected model, disclosure and both permissions, rejects a stale snapshot with 409, and leaves the consent record untouched. A successful switch stops active replies.
 
-When the selected chat model supports configurable thinking depth, `GET /privacy` also includes `chat_thinking` (`low`, `medium` or `high`) and `chat_thinking_options`. Each model maps those levels to its provider's effort setting; an unset preference uses the model's own default. A thinking-only PUT adds `thinking_only: true` together with `chat_thinking`, `previous_chat_thinking`, the current disclosure version and both unchanged permissions. Unknown or stale values return 409 without changing stored preferences. A depth change applies to newly admitted runs and does not cancel active replies. Existing clients can omit all thinking fields, and changing only the model keeps a saved depth when the new model supports it.
+When the selected chat model supports configurable thinking depth, `GET /privacy` includes the current preference ID in `chat_thinking`, an ordered list of valid IDs in `chat_thinking_options` and their provider values in `chat_thinking_efforts`. Display the provider value and send the ID. Older services may omit the mapping, in which case display the ID.
+
+| Model | Preference IDs in order | Effective efforts in order | Default effort |
+| --- | --- | --- | --- |
+| [GPT-6.2 Sol](https://developers.openai.com/api/docs/guides/deployment-checklist) | low, medium, high, xhigh, max | low, medium, high, xhigh, max | low |
+| [DeepSeek Flash](https://api-docs.deepseek.com/guides/thinking_mode/) | low, medium, high | low, high, max | high |
+
+A thinking-only PUT sends `thinking_only: true`, `chat_thinking`, `previous_chat_thinking`, the current disclosure version and both unchanged permissions. Include `previous_chat_model` to detect a concurrent model switch even if the depth ID is unchanged. Older clients may omit this check. Unknown or stale choices return 409. A depth change applies to newly admitted runs and leaves active replies running. Switching models keeps the saved ID. A model that cannot use it applies its own default until the user chooses another depth. Switching back restores the saved choice if it has not been changed.
 
 When `GET /config.capabilities.deepseek_harness` is enabled, new built-in Tormie conversation and card feedback Runs use the isolated DSH SDK. Existing Run, context, approval, source and retry endpoints are unchanged. Completed DSH runs report `metrics.execution_engine: "dsh"`. A saved tool decision resumes the same run with its admitted receipts.
 
@@ -449,7 +475,7 @@ All messages are retained. Context compilation supplies system rules, a bounded 
 
 `POST /tokens`: `{ "name": "...", "scopes": ["records:read", "records:write", "messages:read", "messages:write", "agent:run"], "expires_in_days": 30 }` -> `{ "token": "shown-once", "id": "24-hex-characters", "scopes": [], "created_at": "ISO", "expires_at": "ISO" }`. Tokens are hashed at rest. Lifetimes are 1–365 days, defaulting to 90. For the sole `knowledge:read` scope, `{ "never_expires": true, "acknowledge_never_expires": true }` creates a permanent credential. Its `expires_at` is null and `never_expires` is true. Connector credentials retain their 30-day cap. `GET /tokens` lists metadata including nullable `last_used_at` and `never_expires` only. `DELETE /tokens/:id` revokes. Narrow scopes default to read only. Administrative/session/token-management operations are not available through MCP tokens.
 
-`POST /tokens/:id/renew` requires an interactive session and returns a new secret once with the same name, scopes and lifetime. The existing credential remains valid. Renewing a permanent credential requires `{ "acknowledge_never_expires": true }`. `POST /auth/cli/device/refresh` accepts the device grant itself and extends a live grant to 30 days from now only when it expires within seven days. Only grants recorded at device approval can refresh. Older grants keep their original expiry until the next sign-in.
+`POST /tokens/:id/renew` requires an interactive session and returns a new secret once with the same name, scopes and lifetime. The existing credential remains valid. Memory grants require a new selection in Memory and cannot use this generic renewal endpoint. Renewing a permanent credential requires `{ "acknowledge_never_expires": true }`. `POST /auth/cli/device/refresh` accepts the device grant itself and extends a live grant to 30 days from now only when it expires within seven days. Only grants recorded at device approval can refresh. Older grants keep their original expiry until the next sign-in.
 
 `/config.capabilities.cli_knowledge_read` advertises dedicated CLI Beta grants. Issue one from an interactive session with `scopes: ["knowledge:read"]` and the expected owner UUID in `X-Tormie-User-ID`. This scope must be the token's sole scope. It permits `GET /auth/session`, `GET /config`, and the `tormie_notes_search` and `tormie_notes_read` operations on `POST /card-tools/call`. The two reads require the same owner UUID, the exact shared card schema, and a live bearer token. The server applies Library source exclusions and supplies exact text-layer references and continuations. This grant omits attachment metadata and denies binary access, general record reads, writes, model dispatch and other tools.
 

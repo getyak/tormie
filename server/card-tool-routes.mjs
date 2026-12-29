@@ -204,7 +204,7 @@ export class CardToolRoutes {
       // note list, in either language.
       if(definition.name==='tormie_notes_list'&&listNoun&&(/\b(?:list(?:s|ing)?|all notes|every note)\b/u.test(intent)||/全部|所有|遍历/u.test(intent)))score+=3;
       if(definition.name==='tormie_notes_on_date'&&/\b(?:dates?|calendar|day)\b|日期|某天/u.test(intent))score+=3;
-      if(definition.name==='tormie_notes_related'&&/\b(?:related|similar)\b|相似|相关|关联|有联系/u.test(intent))score+=7;
+      if(definition.name==='tormie_notes_related'&&/\b(?:related|similar|backlinks?|linked notes|saved connections?)\b|相似|相关|关联|有联系|双链|反链|双向链接/u.test(intent))score+=7;
       // The remaining tools need their own word in either language: a Chinese
       // request requires a card noun, so the same words about something else
       // never reach the note family.

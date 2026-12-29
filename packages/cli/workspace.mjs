@@ -23,7 +23,7 @@ export async function workspaceStatus(client, { requestedScopes, expectedUserId 
     (/^[a-z_]+:(read|write|run)$/.test(scope) || ['agent-workspace:read', 'agent-workspace:propose', 'notes:propose'].includes(scope))))].slice(0, 32) : [];
   const effective = requestedScopes ? granted.filter(scope => requestedScopes.includes(scope)) : granted;
   const capabilityEntries = Object.entries(config.capabilities ?? {})
-    .filter(([name, value]) => /^[a-z_]{1,48}$/.test(name) && typeof value === 'boolean');
+    .filter(([name, value]) => /^[a-z_][a-z0-9_]{0,47}$/.test(name) && typeof value === 'boolean');
   const capabilities = Object.fromEntries(capabilityEntries.slice(0, MAX_CAPABILITIES));
   return {
     authenticated: true,

@@ -10,6 +10,7 @@ import {join} from 'node:path';
 import {createServer} from 'node:http';
 import {createApplication} from '../../server/http.mjs';
 import {configuration} from '../../server/config.mjs';
+import {chatModels} from '../../server/chat-models.mjs';
 
 async function fixture(t){
  const directory=mkdtempSync(join(tmpdir(),'tormie-privacy-'));
@@ -228,6 +229,34 @@ test('thinking depth saves independently of model switches and cannot overwrite 
  assert.equal(switched.status,200);
  assert.equal(switched.data.chat_model,'deepseek');
  assert.equal(switched.data.chat_thinking,'high');
+});
+
+test('Sol offers five efforts and restores a saved depth after switching through DeepSeek',async t=>{
+ const {app,request,user,peer}=await fixture(t);
+ app.config.chat=chatModels({TORMIE_CHAT_SOL:'1',TORMIE_OPENAI_API_KEY:'synthetic'},{dsh:{},model:'deepseek-flash'});
+ const before=(await request('/privacy')).data;
+ const sol=before.chat_model;
+ assert.deepEqual(before.chat_thinking_options,['low','medium','high','xhigh','max']);
+ assert.equal(before.chat_thinking_efforts.max,'max');
+ const put=patch=>request('/privacy',{method:'PUT',body:{disclosure_version:before.disclosure.version,
+  ai_processing:false,voice_transcription:false,...patch}});
+ const set=(previous_chat_model,previous_chat_thinking,chat_thinking)=>
+  put({thinking_only:true,previous_chat_model,previous_chat_thinking,chat_thinking});
+ const change=(previous_chat_model,chat_model)=>put({model_only:true,previous_chat_model,chat_model});
+ for(const invalid of ['none','ultra',['high']])assert.equal((await set(sol,'low',invalid)).status,409);
+ assert.equal((await set(sol,'low','xhigh')).data.chat_thinking,'xhigh');
+ assert.equal((await set(sol,'xhigh','max')).data.chat_thinking,'max');
+ assert.equal(app.store.privacy.chatThinking(peer.id),'low');
+ const switched=await change(sol,'deepseek');
+ assert.equal(switched.data.chat_thinking,'medium');
+ assert.deepEqual(switched.data.chat_thinking_options,['low','medium','high']);
+ assert.deepEqual(switched.data.chat_thinking_efforts,{low:'low',medium:'high',high:'max'});
+ assert.equal((await set(sol,'medium','low')).status,409);
+ assert.equal((await set('deepseek','medium','xhigh')).status,409);
+ assert.equal((await set('deepseek','medium','max')).status,409);
+ assert.equal(app.store.privacy.chatThinking(user.id),'medium');
+ assert.equal((await change('deepseek',sol)).data.chat_thinking,'max');
+ assert.equal((await request('/privacy')).data.disclosure.version,before.disclosure.version);
 });
 
 test('model-only switches cannot overwrite consent or a concurrent model choice',async t=>{

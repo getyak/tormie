@@ -74,6 +74,11 @@ enum RootCommand {
         #[command(subcommand)]
         command: NoteCommand,
     },
+    /// Read the owner's explicitly shared Memory selection.
+    Profile {
+        #[command(subcommand)]
+        command: ProfileCommand,
+    },
     /// Manage private, versioned Library Spaces.
     Space(Box<knowledge::PageArgs>),
     /// Report the local installation without network access.
@@ -421,6 +426,7 @@ pub(crate) fn discovery(compact: bool) -> Value {
         ("notes list", "read", &["records:read"][..]),
         ("notes search", "read", &["records:read"][..]),
         ("notes read", "read", &["records:read"][..]),
+        ("profile show", "read", &["profile:read"][..]),
         ("auth login", "request_authorization", &[][..]),
         ("auth status", "observe", &[][..]),
         ("auth session", "observe", &[][..]),
@@ -652,6 +658,7 @@ impl Cli {
                 }
                 NoteCommand::Browse(args) => output(args.execute(connection)?),
             },
+            Some(RootCommand::Profile { command }) => command.execute(connection),
             Some(RootCommand::Space(args)) => output(args.execute(connection)?),
             Some(RootCommand::Knowledge(command)) if command.markdown() => {
                 if self.json {
@@ -895,6 +902,66 @@ fn note_schema(command: &[String]) -> Result<Value, Failure> {
 
 fn print_help(command: &mut clap::Command) -> Result<(), Failure> {
     command.print_long_help().map_err(|_| output_failure())
+}
+
+#[derive(Subcommand)]
+enum ProfileCommand {
+    /// Show the released summary. Use a dedicated profile token.
+    Show {
+        #[arg(long, default_value = "json", value_parser = ["json", "markdown"])]
+        format: String,
+        /// Check a previous revision belonging to this connection.
+        #[arg(long)]
+        if_revision: Option<String>,
+    },
+}
+
+impl ProfileCommand {
+    fn execute(self, connection: Connection) -> Result<(), Failure> {
+        let Self::Show {
+            format,
+            if_revision,
+        } = self;
+        let api = connection.connect(true)?;
+        api.check_scope("profile:read")?;
+        let query: Vec<_> = if_revision
+            .as_deref()
+            .map(|r| ("if_revision", r))
+            .into_iter()
+            .collect();
+        let view = api.get("/profile", &query)?;
+        if format == "json" || view["unchanged"] == true {
+            return output(view);
+        }
+        let mut out = io::stdout().lock();
+        writeln!(out, "# About me").map_err(|_| output_failure())?;
+        for (section, heading) in [("now", "Now"), ("ongoing", "Over time")] {
+            let mut first = true;
+            for row in view["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|r| r["section"] == section)
+            {
+                if first {
+                    writeln!(out, "\n## {heading}").map_err(|_| output_failure())?;
+                    first = false;
+                }
+                let text = row["value"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let end = row["valid_until"]
+                    .as_str()
+                    .map(|v| format!(" (until {v})"))
+                    .unwrap_or_default();
+                writeln!(out, "- {text}{end}").map_err(|_| output_failure())?;
+            }
+        }
+        Ok(())
+    }
 }
 
 fn output_failure() -> Failure {

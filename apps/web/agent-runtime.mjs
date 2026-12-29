@@ -7,7 +7,8 @@ const tr=(key,args={})=>activeTranslator()(key,args);
 
 const display = value => ({deepseek:'DeepSeek',openai:'OpenAI',openrouter:'OpenRouter','deepseek-flash':'DeepSeek Flash'})[value] || value;
 const label = model => model.model==='deepseek-flash' ? display(model.model) : model.label;
-const depthLabel = value => value.charAt(0).toUpperCase()+value.slice(1);
+const depthLabel = value => value==='xhigh'?'Extra High':value.charAt(0).toUpperCase()+value.slice(1);
+const effortFor = (settings,depth) => settings.chat_thinking_efforts?.[depth] ?? depth;
 const row = (title,value,hint='') => `<div class="aw-route"><div><strong>${esc(title)}</strong>${hint?`<small>${esc(hint)}</small>`:''}</div><span>${esc(value)}</span></div>`;
 
 // Only built-in conversations and feedback follow the account's chat preference.
@@ -30,7 +31,7 @@ export function createChatModelControl({request,owner,current,mount}){
   const depths=privacy.chat_thinking_options;
   const depthSelected=depthChoice||privacy.chat_thinking;
   const thinking=privacy.chat_thinking&&Array.isArray(depths)&&depths.length?`<div class="aw-route aw-thinking-route"><div><strong>${esc(tr('agent.thinkingDepth'))}</strong><small>${esc(tr('agent.thinkingDepthHint'))}</small></div>
-   <label class="aw-model-choice"><select data-thinking-depth aria-label="${esc(tr('agent.thinkingDepth'))}" ${saving||choice?'disabled':''}>${depths.map(depth=>`<option value="${esc(depth)}" ${depth===depthSelected?'selected':''}>${esc(depthLabel(depth))}</option>`).join('')}</select>${icon('down',15)}</label></div>`:'';
+   <label class="aw-model-choice"><select data-thinking-depth aria-label="${esc(tr('agent.thinkingDepth'))}" ${saving||choice?'disabled':''}>${depths.map(depth=>`<option value="${esc(depth)}" ${depth===depthSelected?'selected':''}>${esc(depthLabel(effortFor(privacy,depth)))}</option>`).join('')}</select>${icon('down',15)}</label></div>`:'';
   return `<div class="aw-route aw-chat-route"><div><strong>${esc(tr('agent.chatModel'))}</strong><small>${esc(tr('agent.chatModelHint'))}</small></div>
    <label class="aw-model-choice"><select aria-label="${esc(tr('agent.chatModel'))}" ${saving?'disabled':''}>${options}</select>${icon('down',15)}</label></div>
    ${thinking}
@@ -60,6 +61,9 @@ export function createChatModelControl({request,owner,current,mount}){
   const depths=data.chat_thinking_options;
   if((data.chat_thinking!=null||depths!=null)&&(!Array.isArray(depths)||!depths.length||
      !depths.every(depth=>typeof depth==='string'&&depth)||!depths.includes(data.chat_thinking)))throw Error(tr('agent.unknownThinkingDepth'));
+  const efforts=data.chat_thinking_efforts;
+  if(efforts!=null&&(!depths||!depths.every(depth=>Object.hasOwn(efforts,depth)&&
+     typeof efforts[depth]==='string'&&efforts[depth])))throw Error(tr('agent.unknownThinkingDepth'));
   return data;
  }
  async function load(focus=false){
@@ -109,14 +113,16 @@ export function createChatModelControl({request,owner,current,mount}){
    if(fresh.chat_thinking!==privacy.chat_thinking||fresh.chat_model!==privacy.chat_model||
       fresh.disclosure.version!==privacy.disclosure.version||
       fresh.ai_processing!==privacy.ai_processing||fresh.voice_transcription!==privacy.voice_transcription||
-      fresh.chat_thinking_options?.join(',')!==privacy.chat_thinking_options?.join(',')){
+      fresh.chat_thinking_options?.join(',')!==privacy.chat_thinking_options?.join(',')||
+      privacy.chat_thinking_options.some(depth=>effortFor(fresh,depth)!==effortFor(privacy,depth))){
     throw Error(tr('agent.settingsChanged'));
    }
    const result=checked(await request('/privacy',{method:'PUT',idempotencyKey:crypto.randomUUID(),body:{
-    thinking_only:true,chat_thinking:next,previous_chat_thinking:privacy.chat_thinking,
+    thinking_only:true,chat_thinking:next,previous_chat_thinking:privacy.chat_thinking,previous_chat_model:privacy.chat_model,
     disclosure_version:privacy.disclosure.version,ai_processing:privacy.ai_processing,voice_transcription:privacy.voice_transcription
    }}));
-   if(result.chat_thinking!==next)throw Error(tr('agent.unconfirmedChange'));
+   if(result.chat_model!==privacy.chat_model||result.chat_thinking!==next||
+      effortFor(result,next)!==effortFor(privacy,next))throw Error(tr('agent.unconfirmedChange'));
    privacy=result;receipt=tr('agent.depthUpdated');
   }catch{
    try{

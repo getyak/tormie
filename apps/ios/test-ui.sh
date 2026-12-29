@@ -2,15 +2,16 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s <booted-simulator-UDID> [--performance|--composer]\n' "$0"
+  printf 'Usage: %s <booted-simulator-UDID> [--performance|--composer|--memory]\n' "$0"
   printf 'Default: five functional tests. --composer: typing, emoji and attachment flow only.\n'
   printf '%s\n' '--performance: only the five-iteration scrolling test.'
+  printf '%s\n' '--memory: add, verify and forget a personal memory in Library.'
   printf 'Uses a disposable 5000-note synthetic service on loopback port 4197; AI is disabled.\n'
 }
 if [[ $# -lt 1 || $# -gt 2 ]]; then usage >&2; exit 2; fi
 simulator_udid="$1"
 mode="${2:-functional}"
-if [[ "$mode" != functional && "$mode" != --performance && "$mode" != --composer ]]; then usage >&2; exit 2; fi
+if [[ "$mode" != functional && "$mode" != --performance && "$mode" != --composer && "$mode" != --memory ]]; then usage >&2; exit 2; fi
 if [[ ! "$simulator_udid" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
   printf 'Pass the UDID of an already booted disposable iOS simulator.\n' >&2
   exit 2
@@ -95,6 +96,8 @@ xcrun simctl privacy "$simulator_udid" grant photos com.tormie.prototype
 test_args=()
 if [[ "$mode" == --performance ]]; then
   test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testScrollingPerformance)
+elif [[ "$mode" == --memory ]]; then
+  test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testLibraryMemory)
 elif [[ "$mode" == --composer ]]; then
   test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testPagingAndComposerDuringSync)
 else

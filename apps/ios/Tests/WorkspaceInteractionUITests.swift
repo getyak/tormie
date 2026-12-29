@@ -59,10 +59,16 @@ final class WorkspaceInteractionUITests: XCTestCase {
     // Email-only fixtures show the form directly; provider-enabled services
     // offer the email entrance first. Both paths use the real sign-in form.
     if email.waitForExistence(timeout: 15) {
-      email.tap(); email.typeText("fluid-simulator@example.invalid")
+      // A restored fixture can lose first responder as its stale session
+      // finishes expiring. Reacquire the field if the keyboard never opened.
+      XCTAssertTrue(email.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      email.tap()
+      if !app.keyboards.firstMatch.waitForExistence(timeout: 3) { email.tap() }
+      // Use the form's Next and Go actions. The password suggestion bar
+      // can cover the next field in portrait, especially on a stale session.
+      email.typeText("fluid-simulator@example.invalid\n")
       let password = app.secureTextFields["auth-password"]
-      password.tap(); password.typeText("synthetic-fluid-preview")
-      app.buttons["auth-submit"].tap()
+      password.typeText("synthetic-fluid-preview\n")
       // iOS can present this after the workspace has already appeared. Handle
       // only the synthetic credential offer; unexpected system alerts fail.
       // Password AutoFill owns a separate SafariViewService window, rather
@@ -149,6 +155,58 @@ final class WorkspaceInteractionUITests: XCTestCase {
     }
     XCTAssertTrue(pageButton(app, "Records").waitForExistence(timeout: 4))
   }
+  func testLibraryMemory() {
+    let app = workspace()
+    let menu = app.buttons["workspace-menu"]
+    XCTAssertTrue(menu.waitForExistence(timeout: 15))
+    // A late system prompt can cover the menu after the feed is visible.
+    // Resolve only the fixture's password offer. A tap also drives the
+    // existing XCTest interruption monitor for a newly arriving alert.
+    let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    if !menu.isHittable {
+      for host in [system, XCUIApplication(bundleIdentifier: "com.apple.SafariViewService"), app] {
+        if host.staticTexts["Save Password?"].exists, host.buttons["Not Now"].exists {
+          host.buttons["Not Now"].tap()
+          break
+        }
+      }
+    }
+    menu.tap()
+    let library = app.buttons["workspace-library"]
+    XCTAssertTrue(library.waitForExistence(timeout: 10))
+    library.tap()
+    let destination = app.buttons["library-personal-memory"]
+    XCTAssertTrue(destination.waitForExistence(timeout: 15))
+    destination.tap()
+    let add = app.buttons["Add memory"]
+    XCTAssertTrue(add.waitForExistence(timeout: 10))
+    add.tap()
+    // SwiftUI exposes a multiline TextField as a text view on some runtimes.
+    let field = app.descendants(matching: .any).matching(
+      NSPredicate(format: "elementType IN %@", [XCUIElement.ElementType.textField.rawValue, XCUIElement.ElementType.textView.rawValue])
+    ).firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    field.tap()
+    field.typeText("Start travel stories with a map.")
+    app.buttons["Save"].tap()
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Start travel stories with a map.")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.staticTexts["Now"].exists)
+    XCTAssertTrue(app.buttons["Share"].exists)
+    let proof = XCTAttachment(screenshot: app.screenshot())
+    proof.name = "Library Memory"
+    proof.lifetime = .keepAlways
+    self.add(proof)
+    row.tap()
+    let forget = app.buttons["Forget"].firstMatch
+    XCTAssertTrue(forget.waitForExistence(timeout: 10))
+    forget.tap()
+    let confirm = app.sheets.buttons["Forget"].firstMatch
+    XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+    confirm.tap()
+    XCTAssertTrue(app.staticTexts["What would you like Tormie to remember next time?"].waitForExistence(timeout: 10))
+  }
+
   func testWorkspaceMenuDestinations() {
     let app = workspace()
     let menu = app.buttons["workspace-menu"]

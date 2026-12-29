@@ -9,7 +9,7 @@ export function exposure(input) {
     input.note_research ? 'search' :
     input.context_anchor || input.card_reflection ? 'card' : 'chat';
   const first = new Set([...core,...web]);
-  if(scene!=='chat')first.add('tormie_notes_related');
+  if(scene!=='chat'||input.sources?.length||input.selected_sources?.length)first.add('tormie_notes_related');
   if(scene==='search'){
     first.add('tormie_notes_on_date');
     first.add('tormie_notes_list');

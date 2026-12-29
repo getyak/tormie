@@ -466,6 +466,7 @@ export class Store {
     if (bindWriting && interactive && record.meta.source === 'macos') this.cardContexts?.bindWriting(user, record);
     if (this.proactive?.paused(user)) return { record, automatic:false };
     if (interactive) {
+      this.personalMemory?.enqueue(user,'notes',record);
       this.taskInbox?.capture(user, record, input.task_capture);
       this.proactive?.capture(user, record, input.task_capture);
     }

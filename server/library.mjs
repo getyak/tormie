@@ -1,3 +1,4 @@
+import { RunFailure } from './run-failure.mjs';
 import { LibraryCollections } from './library-collections.mjs';
 import { LibraryPages } from './library-pages.mjs';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
@@ -97,8 +98,18 @@ function createSchema(db) {
   db.prepare('INSERT INTO library_cursor_key SELECT ? WHERE NOT EXISTS(SELECT 1 FROM library_cursor_key)').run(randomBytes(32).toString('hex'));
 }
 
+const relativeDays = new Map([
+  ['前天',-2],['昨天',-1],['昨日',-1],['昨晚',-1],['今天',0],['今日',0],['今晚',0],
+  ['明天',1],['明日',1],['后天',2],['yesterday',-1],['last night',-1],['today',0],['tonight',0],['tomorrow',1]
+]);
 function occurrence(record, date, relative) {
   if (!date) return { occurred_at:record.captured_at, date_precision:'capture' };
+  // Use the capture calendar for unambiguous words, even if a model supplied
+  // a contradictory offset. A broad period cannot justify an exact day.
+  const phrase=date.trim().toLowerCase();
+  if (/^(?:[上这本下去今明](?:周|星期|个月|月|年)|最近|[前这]几天|(?:last|this|next) (?:week|month|year)|recently)$/u.test(phrase))
+    return { occurred_at:record.captured_at, date_precision:'capture' };
+  relative=relativeDays.get(phrase)??relative;
   let timezone = record.meta?.timezone || 'UTC', formatter;
   try { formatter = new Intl.DateTimeFormat('en-CA', { timeZone:timezone, year:'numeric', month:'2-digit', day:'2-digit' }); }
   catch { timezone = 'UTC'; formatter = new Intl.DateTimeFormat('en-CA', { timeZone:timezone, year:'numeric', month:'2-digit', day:'2-digit' }); }
@@ -331,7 +342,7 @@ export class Library {
       bounded.throwIfAborted();
       const categories = this.collections.organizerCategories(job.user_id);
       const output = categories.length ? await this.organize({
-        text, categories, signal:bounded, recordID:job.record_id, version:job.version,
+        text, categories, capturedAt:record.captured_at, timezone:record.meta?.timezone, signal:bounded, recordID:job.record_id, version:job.version,
         stillAuthorized:()=>this.liveJob(job) && json(categories)===json(this.collections.organizerCategories(job.user_id))
       }) : {entries:[],collections:[]};
       bounded.throwIfAborted();
@@ -358,10 +369,13 @@ export class Library {
         }
         this.publish(job,record,candidates);
       });
-    } catch {
+    } catch (error) {
       this.store.transaction(() => {
         if (!this.liveJob(job)) this.abandonStaleJob(job);
         else if (signal?.aborted) this.updateJob(job,'queued',[],0,true);
+        // Replaying an unchanged request after an explicit provider refusal
+        // cannot repair it. Leave the failure visible for owner-initiated retry.
+        else if (error instanceof RunFailure && !error.retryable) this.updateJob(job,'failed',[],0);
         else this.updateJob(job,job.attempts >= ATTEMPTS ? 'failed' : 'queued',[],1000*2**(job.attempts-1));
       });
     } finally { this.active.delete(controller); }

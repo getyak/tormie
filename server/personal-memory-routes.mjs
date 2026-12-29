@@ -1,0 +1,54 @@
+import {z} from 'zod';
+import {fail} from './store.mjs';
+
+const id=z.string().uuid();
+const selection=z.strictObject({id,revision:z.number().int().positive(),follow:z.boolean().default(false)});
+const action=z.discriminatedUnion('action',[
+  z.strictObject({action:z.literal('settings'),settings:z.strictObject({
+    notes:z.boolean(),messages:z.boolean(),chat:z.boolean(),timezone:z.string().min(1).max(80)
+  })}),
+  z.strictObject({action:z.literal('save'),id:id.optional(),revision:z.number().int().positive().optional(),
+    section:z.enum(['now','ongoing']),value:z.string().trim().min(1).max(500),until:z.string().datetime({offset:true}).optional()}),
+  z.strictObject({action:z.literal('forget'),id,revision:z.number().int().positive()}),
+  z.strictObject({action:z.literal('retry')}),
+  z.strictObject({action:z.literal('grant'),name:z.string().trim().min(1).max(100),days:z.number().int().min(1).max(90),
+    selection:z.array(selection).min(1)}),
+  z.strictObject({action:z.literal('revoke'),id:z.string().regex(/^[\da-f]{24}$/)})
+]);
+
+export async function personalMemoryRoute(memory,request,response,{session,path,method,json,data,reauth,url}){
+  const user=session.user_id;
+  response.setHeader('Cache-Control','private, no-store');
+  if(path==='/profile'){
+    if(method!=='GET'||session.kind!=='api'||session.scopes.length!==1||session.scopes[0]!=='profile:read')
+      fail(403,'profile_denied','Use a dedicated read-only profile connection.');
+    if(request.headers['x-tormie-user-id']!==user)fail(409,'user_context_required','Specify the approved account.');
+    if([...url.searchParams.keys()].some(k=>k!=='if_revision')||url.searchParams.getAll('if_revision').length>1)
+      fail(400,'invalid_profile_query','Use only if_revision.');
+    const view=memory.profile(session);
+    return json(response,200,url.searchParams.get('if_revision')===view.revision
+      ?{schema:view.schema,revision:view.revision,unchanged:true}:view);
+  }
+  if(session.kind!=='session')fail(403,'session_required','Open Memory in your signed-in Library.');
+  if(method==='GET'&&path==='/personal-memory')return json(response,200,memory.inspect(user));
+  if(method==='GET'&&path.startsWith('/personal-memory/'))return json(response,200,memory.detail(user,path.slice('/personal-memory/'.length)));
+  if(method!=='POST'||path!=='/personal-memory')fail(404,'not_found','Unknown Memory operation.');
+  const parsed=action.safeParse(await data(request,65536));
+  if(!parsed.success)fail(400,'invalid_memory','Check the selected details.');
+  const input=parsed.data;
+  const current=reauth();
+  if(current.user_id!==user||current.kind!=='session')fail(403,'session_required','Sign in again.');
+  const result=memory.store.transaction(()=>{
+    switch(input.action){
+      case 'settings': memory.configure(user,input.settings);break;
+      case 'save': case 'forget': memory.edit(user,input);break;
+      case 'retry':memory.retry(user);break;
+      case 'grant':return memory.issue(user,input);
+      case 'revoke':
+        memory.db.prepare(`DELETE FROM sessions WHERE user_id=? AND substr(hash,1,24)=?
+          AND hash IN (SELECT hash FROM personal_grants WHERE user_id=?)`).run(user,input.id,user);
+        break;
+    }
+  });
+  return json(response,200,result||memory.inspect(user));
+}

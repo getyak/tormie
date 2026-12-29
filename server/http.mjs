@@ -1,4 +1,5 @@
 import {readingLinks} from './reading-links.mjs';
+import {createNoteLinks} from './note-links.mjs';
 import {withHistoryReads} from './history-reads.mjs';
 import {visibleAnswerView} from './answer-view.mjs';
 import { createTranscriptReview } from './transcript-review.mjs';
@@ -65,6 +66,8 @@ import { noteReviewPage } from './external-note-review-page.mjs';
 import { AgentRoomCredentials } from './agentroom-credentials.mjs';
 import {WritingCompanion} from './writing-companion.mjs';
 import {SetupSuggestions} from './setup-suggestions.mjs';
+import { PersonalMemory } from './personal-memory.mjs';
+import { personalMemoryRoute } from './personal-memory-routes.mjs';
 import { Library } from './library.mjs';
 import { libraryOrganizer } from './library-organizer.mjs';
 import { Panels, panelRoute } from './panels.mjs';
@@ -134,6 +137,11 @@ function assembleApplication({
   const library = new Library(store, { privacy, organize: libraryOrganizer(config.ai, fetchImpl) });
   library.pages.scriptHashes = new Set(config.page_script_hashes || []);
   store.library = library;
+  const personalMemory = new PersonalMemory(store,config.ai,fetchImpl);
+  store.personalMemory = personalMemory;
+  const noteLinks = createNoteLinks(store);
+  store.noteLinks = noteLinks;
+  store.noteLinkOrigins = [apiOrigin,webOrigin?.origin].filter(Boolean);
   const panels = new Panels({ store, privacy, config, fetchImpl });
   store.panels = panels;
   const feedback = new FeedbackService({ store, config: config.feedback, fetchImpl });
@@ -228,13 +236,14 @@ function assembleApplication({
   try {
     if (startBackgroundWork) {
       store.words.start();
-      library.start(); panels.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); reviews.resume(); agentTools.start(); remoteChat.start();
+      library.start(); personalMemory.start(); panels.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); reviews.resume(); agentTools.start(); remoteChat.start();
     }
   } catch (error) {
     remoteChat.close();
     agentTools.close();
     trashCleanup.close();
     tasks.close();
+    void personalMemory.stop().catch(() => {});
     void library.stop().catch(() => {});
     void panels.stop().catch(() => {});
     void voiceJobs.close().catch(() => {});
@@ -286,6 +295,7 @@ function assembleApplication({
       setupSuggestions.revoke(user);
       writingCompanion.revoke(user);
       panels.revoke(user);
+      personalMemory.revoke(user);
       library.setSettings(user, { enabled:false });
       runs.cancelActiveForOwner(user);
       remoteChat.reconcile();
@@ -405,8 +415,8 @@ function assembleApplication({
         shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true,
         ai: !!config.ai.enabled, vision: !!config.ai.vision,
         voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key,
-        sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true,
-        record_version_pages: true, record_text_restoration: true, related_note_sources: true,
+        sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true, personal_context_v1:true,
+        record_version_pages: true, record_text_restoration: true, related_note_sources: true, note_connections: true,
         notes_page_revisions: true, note_edit_proposals: true, note_edit_review: true, continuous_chat: true, chat_steering: true, note_research_scope: true, verbatim_note_research: true, note_research_sessions: true, scoped_note_research_sessions: true, agent_note_search: true, agent_search_start: true,
         card_vision: !!config.ai.vision, image_tools: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
         note_places: true, note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
@@ -512,6 +522,10 @@ function assembleApplication({
     if (workspaceCredential(session) && (!request.headers.authorization?.startsWith('Bearer ') || !workspaceCredentialRoute(method, path))) {
       fail(403, 'scope_denied', 'This credential only allows workspace reads and proposals.');
     }
+    const profileOnly=session?.kind==='api'&&session.scopes.includes('profile:read');
+    if(profileOnly&&(!request.headers.authorization?.startsWith('Bearer ')||session.scopes.length!==1||
+      method!=='GET'||!['/auth/session','/config','/profile'].includes(path)))
+      fail(403,'scope_denied','This credential only allows reading a shared profile.');
     const knowledge = isKnowledgeToken(session);
     const knowledgeCall = method === 'POST' && path === '/card-tools/call';
     if (knowledge && (session.scopes.length !== 1 || !request.headers.authorization?.startsWith('Bearer ') ||
@@ -622,7 +636,7 @@ function assembleApplication({
       const extra = session.kind === 'api'
         ? { token: { kind: 'api', scopes: session.scopes, expires_at: session.expires_at, ...agentRoomBinding } }
         : request.headers.authorization === undefined ? { workspace: workspaceConfiguration() } : {};
-      const result = { user: session.user, session: { expires_at: session.expires_at, realm: origin }, ...extra };
+      const result = { user: profileOnly?{id:session.user_id}:session.user, session: { expires_at: session.expires_at, realm: origin }, ...extra };
       // Representation equality only. The live cookie, account checks, device
       // tracking and renewal above are mandatory even on a bodyless response.
       const revision = request.headers['x-tormie-if-session'];
@@ -695,6 +709,8 @@ function assembleApplication({
           fail(404,'not_found','Asset not found.');
       }
     };
+    if(path==='/personal-memory'||path.startsWith('/personal-memory/')||path==='/profile')
+      return personalMemoryRoute(personalMemory,request,response,{session,path,method,json,data,url,reauth:()=>store.authenticate(supplied)});
     if(path==='/writing-companion/session'&&method==='POST'){
       sessionOnly(session);
       const draft_id=(await data(request,2048))?.draft_id;
@@ -860,6 +876,9 @@ function assembleApplication({
       sessionOnly(session);
       const original = store.db.prepare("SELECT * FROM sessions WHERE user_id=? AND kind='api' AND substr(hash,1,24)=?").get(user, renewal[1]);
       if (!original) fail(404, 'not_found', 'Credential not found.');
+      // A Memory credential needs an explicit selection and revision for each item.
+      if (JSON.parse(original.scopes).includes('profile:read'))
+        fail(403, 'profile_selection_required', 'Review the selected items in Memory to issue a new credential.');
       const input = await data(request);
       if (original.expires_at === null && input.acknowledge_never_expires !== true) fail(400, 'invalid_expiry', 'Acknowledge the risk to renew a permanent credential.');
       const days = original.expires_at === null ? null : Math.max(1, Math.min(365, Math.round((Date.parse(original.expires_at) - Date.parse(original.created_at)) / 86400000)));
@@ -1134,6 +1153,21 @@ function assembleApplication({
       const { record, current } = store.getRecordVersion(user, id, Number(recordVersionPath[2]), { currentTextMetadataOnly: true });
       return json(response, 200, { record, current: { version: current.version, coordinate: recordTextLayer(current).coordinate },
         edit_capabilities: { replace_metadata_tags: true } });
+    }
+    const linksPath = path.match(/^\/records\/([0-9a-f-]+)\/links$/i);
+    if (linksPath && ['GET','PUT'].includes(method)) {
+      sessionOnly(session);
+      scope(session,'records:read');
+      const id = validateID(linksPath[1]);
+      if (method==='PUT') {
+        scope(session,'records:write');
+        const input = await data(request);
+        request.assertActive();
+        return json(response,200,noteLinks.change(user,id,input));
+      }
+      const version = url.searchParams.get('version');
+      if (url.searchParams.size!==1 || !/^[1-9]\d*$/.test(version)) fail(400,'invalid_version','Choose a saved note version.');
+      return json(response,200,noteLinks.list(user,id,Number(version),[origin,apiOrigin,webOrigin?.origin].filter(Boolean)));
     }
     const relatedNotesPath = path.match(/^\/records\/([0-9a-f-]+)\/related$/i);
     if (relatedNotesPath && method === 'GET') {
@@ -1722,6 +1756,10 @@ function assembleApplication({
         }
         const message=store.insertMessage(user,{...input,sources,conversation_id:conversation.id},'user',reply);
         const signedIn=session.kind==='session';
+        if(signedIn&&agent.id==='tormie'&&!agentRoomBinding&&!reflection&&!messageOnly&&!input.writing_draft&&
+           !researchSession&&!input.note_research&&!calendarNoteSearch&&!input.note_edit_target&&!input.reply_to_message_id&&
+           !conversation.anchor&&!message.sources?.length&&!input.text?.trimStart().startsWith('/'))
+          personalMemory.enqueue(user,'messages',message);
         const canReadSources=signedIn||session.scopes.includes('records:read');
         const run=useAI?runs.insert(user,{
           dshClient:{goal:/^\/goal\s+\S/u.test(input.text||'')&&!input.note_research&&!input.writing_draft,timeZone:input.context_timezone,interactive:signedIn&&!agentRoomBinding&&input.dsh_interactive===true,
@@ -1922,7 +1960,7 @@ function assembleApplication({
   return { handle, upgrade: voiceBridge.upgrade, store, library, panels, config, agents, runs, tasks, workspace, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
     async close() {
       if (closed) return; closed = true; store.runEvents.close(); phone?.close(); setupSuggestions.close(); writingCompanion.revoke(); trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
-      try { await panels.stop(); await library.stop(); await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
+      try { await panels.stop(); await personalMemory.stop(); await library.stop(); await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
       finally { store.close(); releaseInstance(); }
     } };
 }

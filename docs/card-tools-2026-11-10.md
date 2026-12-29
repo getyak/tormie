@@ -18,7 +18,7 @@ The composer stays light. Replies show a collapsed service receipt, exact-versio
 | `tormie_notes_read` | record_id, version, offset, length | Exact saved text/transcript chunk, snapshot hash and Unicode codepoint range. Attachments are separate. |
 | `tormie_notes_on_date` | date or start_date/end_date, timezone, field | Inclusive calendar dates resolved into half-open timestamp bounds with IANA/DST support; field is capture/creation/modification. |
 | `tormie_notes_terms` | refs, max_terms, language hint | Deterministic literal words and occurrence spans. No invented synonyms or extra model call. |
-| `tormie_notes_related` | seeds, query, expansions, filters | Explicit lexical expansion, seed/duplicate exclusion and match evidence. Similarity does not imply agreement. |
+| `tormie_notes_related` | seeds, saved_only, query, expansions, filters | Use saved_only for explicit, revision-pinned links. Ordinary lexical expansion excludes the seed and duplicate text. Similarity does not imply agreement. |
 | `tormie_groups_preview` | candidates and proposed title/member/rationale groups | Validated transient groups, duplicates and unassigned refs; inferred relationships remain labeled. |
 | `tormie_context_build` | refs, pinned_refs, task, groups, byte_budget | Bounded exact excerpts, time coverage, actual bytes and omissions. No hidden summarizer. |
 | `tormie_collection_save` | reviewed draft, title, expected_revision, optional collection_id | Versioned derived membership/evidence, payload-bound idempotency and separate human-approved write authority. |

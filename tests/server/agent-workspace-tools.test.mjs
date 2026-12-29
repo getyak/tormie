@@ -50,3 +50,15 @@ test('scheduled Agent can only submit dated or blog output proposals to the revi
   assert.equal(tools.invoke({action:'propose',changes:[{op:'create',path:'blogs/scheduled.md',content:'Draft.'}]}).proposal.status,'pending');
   assert.deepEqual(receipts.map(entry=>[entry.agent,entry.args.base_revision,entry.actor.paths]),[['synthetic-mac-workspace',8,['memory/*','blogs/*']]]);
 });
+
+test('a mistaken memory path gets safe repair instructions without a read or draft',()=>{
+  const input={agent_id:'tormie',workspace_tools_authorized:true,workspace_selection:{revision:2}};
+  const tools=new RunWorkspaceTools({workspace:{}},{id:'run-1',user_id:'owner'},input);
+  const repair=tools.attempt({action:'read',path:'memory.md'});
+  assert.equal(repair.error.code,'invalid_workspace_path');
+  assert.match(repair.error.hint,/MEMORY\.md/);
+  assert.equal(repair.result,undefined);
+  assert.throws(()=>tools.attempt({action:'read',path:'BOOTSTRAP.md'}),{code:'workspace_path_denied'});
+  input.workspace_tools_authorized=false;
+  assert.throws(()=>tools.attempt({action:'list'}),{code:'workspace_tools_unavailable'});
+});
