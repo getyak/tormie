@@ -1084,6 +1084,11 @@ test('editions reading links require explicit creation and reveal only the curre
   const offline=studio.getByRole('button',{name:'Public links unavailable'});
   await offline.waitFor();
   assert.ok(await offline.isDisabled());
+  await studio.locator('.share-export-options summary').click();
+  await studio.locator('[data-style=midnight]').click();
+  await studio.locator('[data-share]:enabled').waitFor();
+  await studio.locator('.share-export-options summary').click();
+  assert.ok(await offline.isDisabled(), 'A preview refresh must not re-enable links while offline');
   await context.setOffline(false);
   await studio.getByRole('button',{name:'Reading links'}).click();
   const sheet=studio.locator('.edition-links');

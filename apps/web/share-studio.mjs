@@ -890,8 +890,10 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
     else shareAction.removeAttribute('aria-describedby');
     summarizeSettings();
     const imageUnavailable = editing || busy || loadingFont || photosBlocked() || !pages.length || !currentBlob;
-    for (const action of dialog.querySelectorAll('.share-actions button:not([data-copy]), [data-all]')) action.disabled = imageUnavailable;
+    for (const action of dialog.querySelectorAll('.share-actions button:not([data-copy],[data-reading-links]), [data-all]')) action.disabled = imageUnavailable;
     $('[data-copy]').disabled = composing || !hasWords;
+    const links = $('[data-reading-links]');
+    if (links) links.disabled = navigator.onLine === false || busy || composing || editing || !hasWords;
     $('[data-reset-layout]').disabled = busy || (options.font === 'theme' && options.alignment === 'left' && !options.textSize);
     if (editor) {
       editor.readOnly = busy;
@@ -1159,7 +1161,7 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
     if(Math.abs(dx)>Math.max(56,Math.abs(dy)*1.5)) $(dx<0?'[data-next]':'[data-previous]').click();
     finger=null;
   },{passive:true});
-  installReadingLinks({dialog,signal:abort.signal,request:linkRequest,origin:preferenceScope||location.origin,alive,label:key=>t('share.'+key),words:()=>documentText(document)});
+  installReadingLinks({dialog,signal:abort.signal,controls,request:linkRequest,origin:preferenceScope||location.origin,alive,label:key=>t('share.'+key),words:()=>documentText(document)});
   composer.start();
   if (!hasContent) {
     $('.share-proof').textContent = t('share.noContent');
