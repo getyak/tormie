@@ -823,3 +823,32 @@ test('a phone can select photos, reset typography and save a set without losing 
   await studio.locator('[data-close]').click();
   assert.equal(await page.evaluate(() => window.untouched.blocks[0].images.some(image => 'excluded' in image || 'bitmap' in image)), false);
 });
+
+test('Web copies the encoded current PNG, reports denial and keeps download available', async t => {
+  const { page } = await workspace(t, { count: 1, viewport: { width: 375, height: 812 } });
+  await page.evaluate(() => {
+    // Exercise the real ClipboardItem representation without touching the host clipboard.
+    window.pngWrites = 0;
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      async write([item]) {
+        if (++window.pngWrites === 1) throw new DOMException('Synthetic denial', 'NotAllowedError');
+        const png = await item.getType('image/png');
+        const reader = new FileReader();
+        reader.onload = () => { window.clipboardImage = reader.result; };
+        reader.readAsDataURL(png);
+      },
+    } });
+  });
+  await page.locator('[data-card-menu]').click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
+  const studio = page.locator('.share-studio');
+  const copy = studio.getByRole('button', { name: 'Copy image', exact: true });
+  await copy.click();
+  await studio.getByText('Copy didn’t finish. Try again or choose Save image.', { exact: true }).waitFor();
+  assert.equal(await studio.locator('[data-save]').isEnabled(), true);
+  await studio.locator('[data-style=journal]').click();
+  await copy.click();
+  await page.waitForFunction(() => window.clipboardImage && document.querySelector('[data-copy-image]').textContent === 'Copied');
+  assert.equal(await page.evaluate(() => window.clipboardImage), await studio.locator('canvas').evaluate(c => c.toDataURL()));
+  assert.ok(await studio.evaluate(e => e.clientWidth >= e.scrollWidth));
+});

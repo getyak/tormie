@@ -13,7 +13,7 @@ Web and the Mac workspace use the same local share dialog. The decision starts w
 | Photo without a caption | Image controls, with an optional draft caption. | Available once the draft has words. |
 | Media with neither words nor photos | An explanation points to the existing original-file route. | Unavailable. |
 
-The card reads Markdown without fetching any destinations. The text review shows literal syntax, including link destinations, so the user can review what leaves the app. Text remains available during photo, font or PNG errors. The Web Share API can share text where supported. Mac uses text copy and the existing native PNG bridge. No public link is created.
+The card reads Markdown without fetching any destinations. The text review shows literal syntax, including link destinations, so the user can review what leaves the app. Text remains available during photo, font or PNG errors. Browsers with the required capabilities can share text with Web Share and copy the current PNG directly to the clipboard. A clipboard failure leaves Save image available. Mac uses text copy and the existing native PNG bridge. No public link is created.
 
 ## Reading the image
 

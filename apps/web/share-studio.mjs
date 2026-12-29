@@ -308,6 +308,8 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   dialog.className = 'share-studio';
   dialog.setAttribute('aria-labelledby', 'shareStudioTitle');
   const canShareText = !exportFile && typeof navigator.share === 'function';
+  const canCopyPNG = exportFile ? canCopyImage : typeof navigator.clipboard?.write === 'function'
+    && typeof window.ClipboardItem === 'function' && window.ClipboardItem.supports?.('image/png') !== false;
   const attachments = sourceDocument.blocks.flatMap(block => block.images || []);
   dialog.innerHTML = `<header class="share-heading">
     <h2 id="shareStudioTitle">${t('share.title')}</h2>
@@ -397,7 +399,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
       <button class="quiet-button" data-save>${t('share.saveImage')}</button><button class="quiet-button" data-copy>${t('share.copyText')}</button>
       ${note ? `<p class="share-scope">${t('share.publicLinksUnavailable')}</p>` : ''}
     </div></details>
-    ${canCopyImage ? `<button type="button" class="quiet-button" data-copy-image aria-label="${t('share.copyImage')}">${t('share.copyImage')}</button>` : ''}
+    ${canCopyPNG ? `<button type="button" class="quiet-button" data-copy-image aria-label="${t('share.copyImage')}">${t('share.copyImage')}</button>` : ''}
     <div class="share-current">
       <span id="sharePageScope" data-page-scope hidden>${t('share.currentPage')}</span>
       <button class="solid-button" data-share>${exportFile ? t('share.shareImage') : t('share.downloadImage')}</button>
@@ -933,6 +935,12 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
           if (result?.cancelled) { status(''); return; }
           if (copy) copyImage.textContent = t('share.copied');
           status(copy ? t('share.imageCopied') : share ? '' : t('share.imageSaved'));
+        } else if (copy) {
+          // Use the already encoded page while the click still grants access.
+          await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })]);
+          if (!alive() || expected !== revision) return;
+          copyImage.textContent = t('share.copied');
+          status(t('share.imageCopied'));
         } else if (share && canShareFile(file)) {
           // Some browsers lose transient activation while encoding. Their error
           // remains visible and Save image is always a usable separate action.
