@@ -97,6 +97,12 @@ export function configuration(values = environment()) {
   return {
     page_script_hashes: (values.TORMIE_PAGE_SCRIPT_HASHES || '').split(',').filter(hash=>/^[a-f0-9]{64}$/.test(hash)),
     chat: chatModels(values,{...ai,dsh}),
+    liveCalls: values.TORMIE_LIVE_CALLS==='1' ? {
+      key: values.TORMIE_OPENAI_API_KEY || values.OPENAI_API_KEY || '',
+      concurrency: number('TORMIE_LIVE_CONCURRENCY', 6, 1, 100),
+      dailySeconds: number('TORMIE_LIVE_DAILY_SECONDS', 1800, 30, 86400),
+      serviceSeconds: number('TORMIE_LIVE_SERVICE_SECONDS', 36000, 30, 8640000),
+    } : undefined,
     default_tormie_note_access: !/^(0|false)$/i.test(values.TORMIE_DEFAULT_TORMIE_NOTE_ACCESS || ''),
     agent_markdown_workspace: !/^(0|false)$/i.test(values.TORMIE_AGENT_MARKDOWN_WORKSPACE || ''),
     managed_mcp: managedMCP,

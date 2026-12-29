@@ -39,6 +39,7 @@ import { AudioWaveformService } from './audio-waveform.mjs';
 import { sendAsset } from './asset-stream.mjs';
 import { ImagePreviewService, sendImagePreview } from './image-previews.mjs';
 import { MAX_VISION_IMAGES } from './vision.mjs';
+import {createLiveCalls} from './live-calls.mjs';
 import { createVoiceBridge, LIVE_LEAD_FRAMES } from './voice-stream.mjs';
 import { acquireInstance } from './instance.mjs';
 import { sharedSignIn } from './shared-sign-in.mjs';
@@ -124,7 +125,7 @@ export function createApplication({ config = configuration(), store = null, fetc
 
 function assembleApplication({
   config, store, agents, connections, fetchImpl, releaseInstance, apiOrigin, webOrigin, oauth = null, runs = null,
-  voiceProvider, startBackgroundWork = true, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata))
+  voiceProvider, liveProvider, startBackgroundWork = true, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata))
 }) {
   const originalVerifier = createOriginalVerifier();
   const recordPlaces = new RecordPlaces(store, config.photon_url, fetchImpl);
@@ -275,7 +276,32 @@ function assembleApplication({
       return session.user_id;
     },
   });
+  const liveCalls = createLiveCalls({config:config.liveCalls,store,agents,Provider:liveProvider,authenticate(request){
+    const origin=originOf(request);
+    const native=request.headers.authorization?.startsWith('Bearer ');
+    if ((!native || request.headers.origin) && request.headers.origin!==origin)
+      fail(403,'invalid_origin','Open the signed-in service.');
+    const token=bearer(request);
+    const session=store.authenticate(token);
+    sessionOnly(session);
+    const owner=native?request.headers['x-tormie-user-id']:new URL(request.url,origin).searchParams.get('owner');
+    if(owner!==session.user_id)fail(409,'user_context_mismatch','Sign in again.');
+    limitRate(request,'voice_call',12,session.user_id);
+    const proof=store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?");
+    return {user:owner,verify(light=false){
+      if(!proof.get(session.hash,owner,new Date().toISOString()))fail(401,'session_expired','Sign in again.');
+      if(light)return;
+      privacy.assertOpen(owner);
+      privacy.require(owner,'ai_processing');
+      privacy.require(owner,'voice_transcription');
+    }};
+  }});
+  const upgrade=(request,socket,head)=>{
+    if(request.url?.split('?')[0]==='/api/v1/voice/call')liveCalls.upgrade(request,socket,head);
+    else voiceBridge.upgrade(request,socket,head);
+  };
   privacy.onRevoke = (user, { ai, voice, modelChanged }) => {
+    if(ai||voice||modelChanged)liveCalls.stopUser(user);
     if (ai || voice || modelChanged) reviews.cancel(user);
     if(modelChanged && !ai) runs.cancelActiveForOwner(user);
     if (ai) {
@@ -420,6 +446,7 @@ function assembleApplication({
         note_voice_edits: true, transcript_review: true, transcript_chat: true, writing_companion:true, writing_sessions:true, note_import:true,
         connector_credentials_v1:true,
         voice_caption_edits: true, record_layer_restoration: true, voice_attachment_transcripts: true,
+        ...(liveCalls.enabled ? {live_calls:true} : {}),
       },
     };
   }
@@ -794,7 +821,7 @@ function assembleApplication({
       return json(response,200,accountAvatar(store.db,user,input));
     }
     if(path==='/privacy'&&['GET','PUT'].includes(method)){sessionOnly(session);return json(response,200,method==='GET'?privacy.read(user):privacy.update(user,await data(request)));}
-    if(path==='/auth/account'&&method==='DELETE'){sessionOnly(session);const input=await data(request);if(input.confirmation!=='DELETE')fail(400,'deletion_confirmation_required','Type DELETE to permanently delete this account.');privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});privacy.deleting.add(user);try{await oauth.revokeApple(user);store.authenticate(supplied);privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});const result=privacy.erase(user);store.words.forget(user);recordPlaces.discovery.clear(user);setCookie(response,origin,'',new Date(0).toISOString());return json(response,200,result);}finally{privacy.deleting.delete(user);}}
+    if(path==='/auth/account'&&method==='DELETE'){sessionOnly(session);const input=await data(request);if(input.confirmation!=='DELETE')fail(400,'deletion_confirmation_required','Type DELETE to permanently delete this account.');privacy.assertIdle(user,{voiceBusy:liveCalls.busy(user)||(voiceOwners.get(user)||0)>0,runs});privacy.deleting.add(user);try{await oauth.revokeApple(user);store.authenticate(supplied);privacy.assertIdle(user,{voiceBusy:liveCalls.busy(user)||(voiceOwners.get(user)||0)>0,runs});const result=privacy.erase(user);store.words.forget(user);recordPlaces.discovery.clear(user);setCookie(response,origin,'',new Date(0).toISOString());return json(response,200,result);}finally{privacy.deleting.delete(user);}}
     if (method === 'POST' && path === '/auth/logout') {
       store.revoke(supplied);
       if (session.kind === 'session') {
@@ -1871,9 +1898,9 @@ function assembleApplication({
     } finally {request.releasePrivacy?.();}
   };
   let closed = false;
-  return { handle, upgrade: voiceBridge.upgrade, store, library, panels, config, agents, runs, tasks, workspace, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
+  return { handle, upgrade, store, library, panels, config, agents, runs, tasks, workspace, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
     async close() {
-      if (closed) return; closed = true; store.runEvents.close(); phone?.close(); setupSuggestions.close(); writingCompanion.revoke(); trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
+      if (closed) return; closed = true; store.runEvents.close(); phone?.close(); setupSuggestions.close(); writingCompanion.revoke(); trashCleanup.close(); voiceShutdown.abort(); liveCalls.close(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
       try { await panels.stop(); await library.stop(); await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
       finally { store.close(); releaseInstance(); }
     } };
