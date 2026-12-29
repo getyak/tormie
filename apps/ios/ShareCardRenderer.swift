@@ -102,6 +102,8 @@ final class ShareCardLayout: @unchecked Sendable {
     let content: CGRect
     let size: CGSize
     let photos: [Photo]
+    var divider: String?
+    var secondColumn: Int?
   }
   let document: ShareCardDocument
   let options: ShareCardOptions
@@ -123,8 +125,11 @@ final class ShareCardLayout: @unchecked Sendable {
     let language = InterfaceLanguage(rawValue: document.languageCode) ?? .english
     self.language = language
     _ = ShareCardFonts.registration
-    let metrics = options.typography
-    let pointSize: CGFloat = options.resolvedTextSize(for: document)
+    var metrics = options.typography
+    if document.span != nil { metrics.top += 162 }
+    if !document.bins.isEmpty { metrics.top += 216 }
+    let columns = document.columns && document.images.isEmpty && document.blocks.count == 2
+    let pointSize: CGFloat = min(columns ? 44 : 72, options.resolvedTextSize(for: document))
     textSize = pointSize
     let palette = ShareCardPalette(options.style)
     let regular = UIFont.systemFont(ofSize: pointSize)
@@ -143,8 +148,11 @@ final class ShareCardLayout: @unchecked Sendable {
     paragraph.alignment = options.alignment == .center ? .center : options.alignment == .right ? .right : .left
     let text = NSMutableAttributedString(string: "")
     var authors: [(NSRange, String)] = [], insertedBreaks: [Int] = []
+    var forced: [Int] = [], second = 0
     for (index, block) in document.blocks.enumerated() {
-      if index > 0 { text.append(NSAttributedString(string: "\n\n")) }
+      if index > 0 && block.startsPage { forced.append(text.length) }
+      if index == 1 { second = text.length }
+      if index > 0 && !block.startsPage { text.append(NSAttributedString(string: "\n\n")) }
       let label = block.author.map { $0 == "You" ? language.text(.iosResearchYou) : $0 }
         ?? (document.title == "Derived transcript" ? language.text(.captureDerivedTranscript) : nil)
       if let label {
@@ -152,10 +160,19 @@ final class ShareCardLayout: @unchecked Sendable {
           .font: UIFont.systemFont(ofSize: 28, weight: .medium), .foregroundColor: palette.accent, .paragraphStyle: paragraph]))
       }
       let start = text.length
-      let display = shareDisplayText(shareCardPlainText(block.text), font: font, width: metrics.width)
+      let face: UIFont
+      switch block.emphasis {
+      case .bold: face = .boldSystemFont(ofSize: pointSize)
+      case .large: face = font.withSize(pointSize * 1.22)
+      default: face = font
+      }
+      let display = shareDisplayText(shareCardPlainText(block.text), font: face, width: metrics.width)
       insertedBreaks += display.breaks.map { start + $0 }
       text.append(NSAttributedString(string: display.text, attributes: [
-        .font: font, .foregroundColor: palette.ink, .paragraphStyle: paragraph]))
+        .font: face, .foregroundColor: palette.ink, .paragraphStyle: paragraph]))
+      let range = NSRange(location: start, length: text.length - start)
+      if block.emphasis == .underline { text.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range) }
+      if block.emphasis == .marker { text.addAttribute(.backgroundColor, value: palette.accent.withAlphaComponent(0.22), range: range) }
       if let author = block.author {
         authors.append((NSRange(location: start, length: text.length - start), author == "You" ? language.text(.iosResearchYou) : author))
       }
@@ -168,7 +185,7 @@ final class ShareCardLayout: @unchecked Sendable {
     let footerHeight: CGFloat = options.footerHeight
     let bottom = maxHeight - footerHeight
     let photoGap: CGFloat = 24
-    let rows = Self.photoRows(selectedPhotos, width: metrics.width,
+    let rows = document.individualPhotos ? selectedPhotos.flatMap { Self.photoRows([$0], width: metrics.width, maximumHeight: bottom - metrics.top, gap: photoGap) } : Self.photoRows(selectedPhotos, width: metrics.width,
       maximumHeight: min(metrics.photoHeight, bottom - metrics.top), gap: photoGap)
     var measure: CGFloat = metrics.width
     if options.format == .auto, text.length == 0, document.images.count == 1,
@@ -177,7 +194,7 @@ final class ShareCardLayout: @unchecked Sendable {
       measure = min(measure, max(440, ceil(row.height * photo.size.width / photo.size.height)))
     }
     let pageWidth = metrics.left + measure + metrics.right
-    let leadsWithPhoto = document.isNote && document.blocks.count == 1
+    let leadsWithPhoto = !document.individualPhotos && document.isNote && document.blocks.count == 1
       && NoteCopyLength(document.blocks.first?.text ?? "") == .short
     let textGap = max(40, pointSize * 0.72)
     func place(_ row: PhotoRow, y: CGFloat, height: CGFloat) -> [Photo] {
@@ -197,6 +214,18 @@ final class ShareCardLayout: @unchecked Sendable {
       }
     }
     var output: [Page] = [], offset = 0, rowIndex = 0
+    if columns && second > 0 && second < text.length {
+      let size = CGSize(width: (measure - 60)/2, height: bottom - metrics.top)
+      let path = CGPath(rect: CGRect(origin: .zero, size: size), transform: nil)
+      let fits = [CFRange(location: 0, length: second), CFRange(location: second, length: text.length-second)].allSatisfy { range in
+        CTFrameGetVisibleStringRange(CTFramesetterCreateFrame(framesetter, range, path, nil)).length == range.length
+      }
+      if fits {
+        let height = options.format == .auto ? max(1350, ceil(CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRange(), nil, size, nil).height + metrics.top + footerHeight)) : maxHeight
+        output.append(Page(range: NSRange(location: 0, length: text.length), content: CGRect(x: metrics.left, y: metrics.top, width: measure, height: height - metrics.top - footerHeight), size: CGSize(width: pageWidth, height: height), photos: [], secondColumn: second))
+        offset = text.length
+      }
+    }
     while offset < text.length || rowIndex < rows.count {
       try Task.checkCancellation()
       let continued = offset > 0 ? authors.first(where: { NSLocationInRange(offset, $0.0) })?.1 : nil
@@ -217,8 +246,21 @@ final class ShareCardLayout: @unchecked Sendable {
       var usedBottom = top
       if offset < text.length {
         let path = CGPath(rect: CGRect(origin: .zero, size: content.size), transform: nil)
-        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: offset, length: 0), path, nil)
+        let limit = forced.first { $0 > offset } ?? text.length
+        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: offset, length: limit - offset), path, nil)
         range.length = CTFrameGetVisibleStringRange(frame).length
+        // Keep a chapter heading or a short lead with the following line.
+        if options.format != .auto && offset + range.length < limit {
+          let lines = CTFrameGetLines(frame) as! [CTLine]
+          if lines.count >= 3, let last = lines.last {
+            let row = CTLineGetStringRange(last)
+            let words = (text.string as NSString).substring(with: NSRange(location: row.location, length: row.length))
+            let trimmed = words.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasSuffix(":") || trimmed.hasSuffix("：") || (trimmed.count < 32 && words.hasSuffix("\n\n")) {
+              range.length = row.location - offset
+            }
+          }
+        }
         guard range.length > 0 else { throw ShareCardError.layout }
         offset += range.length
         let fit = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRange(location: range.location, length: range.length), nil,
@@ -228,6 +270,7 @@ final class ShareCardLayout: @unchecked Sendable {
       if offset == text.length {
         var rowTop = range.length > 0 ? usedBottom + textGap : usedBottom
         while rowIndex < rows.count, rowTop < bottom {
+          if document.individualPhotos && (range.length > 0 || !placedPhotos.isEmpty) { break }
           let row = rows[rowIndex]
           let availableHeight = bottom - rowTop
           let height = min(row.height, availableHeight)
@@ -248,6 +291,17 @@ final class ShareCardLayout: @unchecked Sendable {
         content.origin.y += max(0, (height - footerHeight - usedBottom) / 2)
       }
       output.append(Page(range: range, content: content, size: CGSize(width: pageWidth, height: height), photos: placedPhotos))
+    }
+    let sheet = CGRect(x: metrics.left, y: metrics.top, width: measure, height: bottom - metrics.top)
+    let fixedSize = CGSize(width: pageWidth, height: options.format == .auto ? 1080 : maxHeight)
+    if output.isEmpty && !document.bins.isEmpty {
+      output.append(Page(range: NSRange(), content: sheet, size: fixedSize, photos: []))
+    }
+    if let title = document.cover, !output.isEmpty {
+      let visible = document.blocks.flatMap { shareCardPlainText($0.text).split(whereSeparator: \.isNewline).map(String.init) }
+      let cover = title.isEmpty ? visible.first ?? language.text(.shareBookTitle) : shareCardPlainText(title)
+      output.insert(Page(range: NSRange(), content: sheet, size: fixedSize, photos: [], divider: cover), at: 0)
+      output.append(Page(range: NSRange(location: text.length, length: 0), content: sheet, size: fixedSize, photos: [], divider: visible.last ?? language.text(.shareBookEnd)))
     }
     guard !output.isEmpty else { throw ShareCardError.layout }
     pages = output
@@ -287,7 +341,38 @@ final class ShareCardLayout: @unchecked Sendable {
       cg.interpolationQuality = .high
       for photo in item.photos { photo.image.draw(in: photo.rect) }
       let range = item.range
-      if range.length > 0 {
+      if let title = item.divider {
+        let text = language.text(page == 0 ? .shareBookTitle : .shareBookEnd)
+        draw(text, x: metrics.left, y: metrics.top, font: .monospacedSystemFont(ofSize: 27, weight: .medium), color: palette.accent)
+        palette.accent.setFill()
+        cg.fill(CGRect(x: metrics.left, y: metrics.top + 55, width: item.content.width, height: 2))
+        let rect = item.content.insetBy(dx: 0, dy: 100)
+        (title as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [.font: UIFont.systemFont(ofSize: 78, weight: .medium), .foregroundColor: palette.ink], context: nil)
+      }
+      if let days = document.span {
+        draw(language.text(.shareApart).replacingOccurrences(of: "{count}", with: String(days)), x: metrics.left, y: metrics.top, font: .systemFont(ofSize: 56, weight: .medium), color: palette.accent)
+        palette.accent.setFill(); cg.fill(CGRect(x: metrics.left, y: metrics.top + 110, width: item.content.width, height: 2))
+      }
+      if !document.bins.isEmpty {
+        let step = item.content.width / CGFloat(document.bins.count)
+        let seconds = Int(ceil(document.duration))
+        draw(language.text(.shareVoice) + String(format: "   %02d:%02d", seconds/60, seconds%60), x: metrics.left, y: metrics.top, font: .monospacedSystemFont(ofSize: 27, weight: .medium), color: palette.accent)
+        palette.accent.setFill()
+        for (i, value) in document.bins.enumerated() {
+          let height = 5 + value * 112
+          UIBezierPath(roundedRect: CGRect(x: metrics.left + CGFloat(i)*step, y: metrics.top+112-height/2, width: step*0.58, height: height), cornerRadius: step*0.29).fill()
+        }
+      }
+      if let second = item.secondColumn {
+        let width = (item.content.width - 60)/2
+        for (i, part) in [CFRange(location: 0, length: second), CFRange(location: second, length: range.length-second)].enumerated() {
+          cg.saveGState(); cg.textMatrix = .identity
+          cg.translateBy(x: item.content.minX + CGFloat(i)*(width+60), y: item.content.maxY); cg.scaleBy(x: 1, y: -1)
+          let rect = CGRect(x: 0, y: 0, width: width, height: item.content.height)
+          CTFrameDraw(CTFramesetterCreateFrame(framesetter, part, CGPath(rect: rect, transform: nil), nil), cg)
+          cg.restoreGState()
+        }
+      } else if range.length > 0 {
         if range.location > 0, let author = authorRanges.first(where: { NSLocationInRange(range.location, $0.0) })?.1 {
           draw(language.text(.iosShareContinued).replacingOccurrences(of: "{author}", with: author), x: item.content.minX, y: item.content.minY - 52, font: .systemFont(ofSize: 28, weight: .medium), color: palette.accent)
         }
@@ -296,11 +381,13 @@ final class ShareCardLayout: @unchecked Sendable {
         cg.translateBy(x: item.content.minX, y: item.content.maxY); cg.scaleBy(x: 1, y: -1)
         let path = CGPath(rect: CGRect(origin: .zero, size: item.content.size), transform: nil)
         let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: range.location, length: range.length), path, nil)
-        if options.style == .botanical {
+        if options.style == .botanical || document.blocks.contains(where: { $0.emphasis == .marker }) {
           let lines = CTFrameGetLines(frame) as! [CTLine]
           var origins = [CGPoint](repeating: .zero, count: lines.count); CTFrameGetLineOrigins(frame, CFRange(), &origins)
-          UIColor(red: 0.898, green: 0.929, blue: 0.788, alpha: 1).setFill()
+          palette.accent.withAlphaComponent(0.20).setFill()
           for (index, line) in lines.enumerated() {
+            let position = CTLineGetStringRange(line).location
+            if options.style != .botanical && attributed.attribute(.backgroundColor, at: position, effectiveRange: nil) == nil { continue }
             let width = CTLineGetTypographicBounds(line, nil, nil, nil)
             guard width > 0 else { continue }
             cg.fill(CGRect(x: origins[index].x - 4, y: origins[index].y - textSize * 0.18, width: width + 8, height: textSize * 1.13))

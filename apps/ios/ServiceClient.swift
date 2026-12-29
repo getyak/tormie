@@ -1381,6 +1381,10 @@ struct ServiceClient: Sendable {
       response.counts.allSatisfy({ (0...Int.max / 31).contains($0) }) else { throw WorkspaceError.invalidResponse }
     return response.counts
   }
+  func canManageReadingLinks(for owner: WorkspaceIdentity) -> Bool {
+    expectedUserID == owner.userID && token != nil &&
+      (try? WorkspaceIdentity(baseURL: baseURL, userID: owner.userID)) == owner
+  }
   func shareStats(owner: WorkspaceIdentity) async throws -> ServiceShareStats {
     guard expectedUserID == owner.userID,
       try WorkspaceIdentity(baseURL: baseURL, userID: owner.userID) == owner else { throw WorkspaceError.notAuthenticated }

@@ -17,6 +17,8 @@ const placeSearch = {
   saved: value => value === '1',
 };
 const routes = [
+  ['GET|POST', /^reading-links$/],
+  ['POST', /^reading-links\/revoke$/],
   ['POST', /^library\/collections\/(?:browse|films|log_film|read|schema|define|put|remove|settings)$/],
   ['GET|POST', /^library\/words$/],
   ['GET|POST', /^library\/pages\/access$/],

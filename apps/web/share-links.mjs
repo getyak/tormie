@@ -1,0 +1,92 @@
+// The random key remains after '#' and is never part of the HTTP request.
+function base64(bytes) {
+  let binary='';
+  for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
+  return btoa(binary);
+}
+export async function sealText(text) {
+  const bytes=new TextEncoder().encode(text);
+  if(!bytes.length||bytes.length>65536)throw new Error('Length');
+  const key=crypto.getRandomValues(new Uint8Array(32)),iv=crypto.getRandomValues(new Uint8Array(12));
+  const secret=await crypto.subtle.importKey('raw',key,'AES-GCM',false,['encrypt']);
+  const payload=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},secret,bytes));
+  const sealed=new Uint8Array(12+payload.length);
+  sealed.set(iv);sealed.set(payload,12);
+  return {ciphertext:base64(sealed),key:base64(key)};
+}
+
+export function installReadingLinks({dialog,request,origin,alive,label,words}){
+  if(!request || !crypto.subtle || !origin || !/^https:\/\/|^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin))return;
+  const entry=document.createElement('button');
+  entry.className='quiet-button';entry.textContent=label('links');
+  const menu=dialog.querySelector('.share-export-menu');
+  menu.querySelector('p')?.remove();menu.append(entry);
+  const sheet=document.createElement('dialog');
+  sheet.className='edition-reader edition-links';
+  sheet.innerHTML=`<div class="edition-row"><strong>${label('links')}</strong><button class="quiet-button" data-exit>${label('done')}</button></div>
+    <p>${label('linkConsent')}</p><pre></pre><div class="edition-row">
+    <select aria-label="${label('expires')}"><option value="1">${label('hour')}</option><option value="24">${label('day')}</option><option value="168">${label('week')}</option></select>
+    <button class="solid-button" data-create>${label('createLink')}</button></div>
+    <div data-created hidden><input type="text" readonly aria-label="${label('links')}"><button class="quiet-button" data-link>${label('copyLink')}</button></div>
+    <p role="status"></p><div data-active></div>`;
+  dialog.append(sheet);
+  const $=selector=>sheet.querySelector(selector);
+  let generation=0,created;
+  const active=stamp=>alive()&&sheet.open&&generation===stamp;
+  const run=async work=>{
+    const stamp=++generation;
+    $('[role=status]').textContent='';
+    for(const b of sheet.querySelectorAll('button:not([data-exit])')) b.disabled=true;
+    try{await work(stamp);}catch{if(active(stamp))$('[role=status]').textContent=label('failed');}
+    finally{
+      if(active(stamp)){
+        for(const b of sheet.querySelectorAll('button:not([data-exit])'))b.disabled=false;
+        $('[data-create]').disabled=!$('pre').textContent.trim()||!!created;
+      }
+    }
+  };
+  const post=(path,body)=>request(path,{method:'POST',body,idempotencyKey:crypto.randomUUID()});
+  async function list(stamp){
+    if(!active(stamp))return;
+    const {links}=await request('/reading-links');
+    if(!active(stamp))return;
+    const rows=$('[data-active]');rows.replaceChildren();
+    for(const item of links){
+      const row=document.createElement('div');row.className='edition-row';
+      const span=document.createElement('span');span.textContent=label('expires')+' · '+new Date(item.expires).toLocaleString()+' · '+item.id.slice(0,6);
+      const revoke=document.createElement('button');revoke.className='quiet-button';revoke.textContent=label('revoke');
+      revoke.onclick=()=>run(async token=>{
+        if(!active(token))return;
+        await post('/reading-links/revoke',{id:item.id});
+        if(!active(token))return;
+        if(created===item.id){created=null;$('input').value='';$('[data-created]').hidden=true;}
+        await list(token);
+      });
+      row.append(span,revoke);rows.append(row);
+    }
+  }
+  entry.onclick=()=>{
+    if(!alive())return;
+    menu.parentElement.open=false;
+    $('pre').textContent=words();sheet.showModal();void run(list);
+  };
+  $('[data-exit]').onclick=()=>sheet.close();
+  sheet.oncancel=e=>e.stopPropagation();
+  sheet.onclose=()=>{generation++;created=null;$('[data-created]').hidden=true;$('input').value='';$('pre').textContent='';$('[data-active]').replaceChildren();};
+  $('[data-create]').onclick=()=>run(async stamp=>{
+    const hours=Number($('select').value);
+    const {ciphertext,key}=await sealText($('pre').textContent);
+    if(!active(stamp))return;
+    const result=await post('/reading-links',{ciphertext,hours});
+    if(!active(stamp))return;
+    created=result.id;
+    $('input').value=new URL('/api/v1/reading/'+encodeURIComponent(result.id)+'#'+key,origin).href;
+    $('[data-created]').hidden=false;
+    await list(stamp);
+  });
+  $('[data-link]').onclick=async()=>{
+    if(!alive()||!created)return;
+    try{await navigator.clipboard.writeText($('input').value);$('[role=status]').textContent=label('copied');}
+    catch{$('input').focus();$('input').select();}
+  };
+}

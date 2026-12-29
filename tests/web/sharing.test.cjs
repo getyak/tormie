@@ -852,3 +852,102 @@ test('Web copies the encoded current PNG, reports denial and keeps download avai
   assert.equal(await page.evaluate(() => window.clipboardImage), await studio.locator('canvas').evaluate(c => c.toDataURL()));
   assert.ok(await studio.evaluate(e => e.clientWidth >= e.scrollWidth));
 });
+
+async function editionEvidence(page, name) {
+  const folder = process.env.TORMIE_SHARE_EVIDENCE;
+  if (!folder) return;
+  await mkdir(folder,{recursive:true});
+  await page.screenshot({path:join(folder,name+'.png')});
+  const png=await page.locator('.share-proof canvas').evaluate(c=>c.toDataURL().split(',')[1]);
+  await writeFile(join(folder,name+'-card.png'),Buffer.from(png,'base64'));
+}
+
+test('editions compose selected dated notes, redact all outputs and export the entire booklet PDF',async t=>{
+  const {page,records}=await commonNotes(t,3);
+  records[0].text='Synthetic · 第一次独自出海\n\n到了灯塔，才想起口袋里还有昨天的车票。';
+  records[0].captured_at='2026-04-12T06:15:00Z';
+  records[1].text='Synthetic · 海边的第一个清晨\n\n今天学会了打水手结。\nmail@example.test';
+  records[1].captured_at='2025-04-12T06:15:00Z';
+  records[2].text='PRIVATE UNSELECTED';
+  await page.reload();
+  await page.locator('[data-capture-ready]').waitFor({state:'attached'});
+  await page.locator('[data-record]').filter({hasText:'第一次独自出海'}).first().locator('[data-card-menu]').click();
+  await page.getByRole('menuitem',{name:'Share',exact:true}).click();
+  const s=page.locator('.share-studio');
+  const ready=()=>s.locator('[data-share]:enabled').waitFor({timeout:12000});
+  await ready();
+  await s.locator('[data-edition]').selectOption('compare');
+  assert.equal(await s.locator('[data-share]').isDisabled(),true);
+  const first=await s.locator('[data-nearby] option').filter({hasText:'第一个清晨'}).getAttribute('value',{timeout:5000});
+  await s.locator('[data-nearby]').selectOption(first);
+  await ready();
+  await editionEvidence(page,'comparison');
+  await s.locator('[data-arrangement]').selectOption('columns');
+  await ready();
+  await editionEvidence(page,'columns');
+  await s.locator('.edition-privacy summary').click();
+  await s.locator('[data-risks] select').selectOption('mask');
+  await s.locator('[data-anonymous]').check();
+  await s.locator('[data-text-mode]').click();
+  const words=await s.locator('.share-text-proof textarea').inputValue();
+  assert.match(words,/第一个清晨[\s\S]+•••[\s\S]+第一次独自出海/);
+  assert.doesNotMatch(words,/2025|2026|example|PRIVATE/);
+  await s.locator('[data-card-mode]').click();
+  await s.locator('[data-anonymous]').uncheck();
+  await s.locator('[data-edition]').selectOption('book');
+  await ready();
+  assert.equal(await s.locator('.share-pages output').innerText(),'1 / 4');
+  await editionEvidence(page,'book');
+  await s.locator('[data-do=reader]').click();
+  await s.locator('.edition-reader select').selectOption('nine');
+  assert.equal(await s.locator('.edition-reader img').count(),4);
+  await editionEvidence(page,'grid');
+  await s.locator('.edition-reader img').last().click();
+  await ready();
+  assert.equal(await s.locator('.share-pages output').innerText(),'4 / 4');
+  await s.locator('.share-export-options summary').click();
+  const [file]=await Promise.all([page.waitForEvent('download'),s.locator('[data-do=pdf]').click()]);
+  assert.equal(file.suggestedFilename(),'Tormie.pdf');
+  const data=await (await import('node:fs/promises')).readFile(await file.path());
+  assert.match(data.toString('latin1'),/^%PDF-1\.4[\s\S]*\/Count 4 /);
+  if(process.env.TORMIE_SHARE_EVIDENCE) await file.saveAs(join(process.env.TORMIE_SHARE_EVIDENCE,'proof.pdf'));
+  assert.equal(records[1].text.includes('mail@example.test'),true);
+  await page.setViewportSize({width:390,height:844});
+  await s.locator('[data-edition]').selectOption('carousel');
+  await ready();
+  await editionEvidence(page,'mobile');
+  assert.equal(await s.evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+});
+
+test('editions voice postcard only reads the selected recording on request and exports a trimmed video',async t=>{
+  const {page}=await workspace(t,{count:1});
+  let reads=0;
+  const samples=24000;
+  const wav=Buffer.alloc(44+samples*2);
+  wav.write('RIFF');wav.writeUInt32LE(36+samples*2,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);
+  wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);wav.writeUInt32LE(16000,28);
+  wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(samples*2,40);
+  // Synthetic pulse train with changing amplitude. No microphone, speech or music.
+  for(let i=0;i<samples;i+=10)wav.writeInt16LE(i%5000,44+i*2);
+  await page.route('**/api/v1/assets/synthetic-audio',route=>{reads++;return route.fulfill({body:wav,contentType:'audio/wav'});});
+  await page.evaluate(async()=>{
+    const {openShareStudio}=await import('/share-studio.mjs');
+    const {noteDocument}=await import('/share-core.mjs');
+    openShareStudio({document:noteDocument('Synthetic · 雨停之前\n\n最后一班渡船靠岸了。',{date:'2026-06-23T17:30:00Z',assets:[{id:'synthetic-audio',mime_type:'audio/wav'}]})});
+  });
+  const s=page.locator('.share-studio');
+  await s.locator('[data-edition]').selectOption('voice');
+  assert.equal(reads,0);
+  await s.locator('[data-do=loadVoice]').click();
+  await s.locator('[data-start]').fill('1');
+  await s.locator('[data-start]').press('Tab');
+  await s.locator('[data-share]:enabled').waitFor();
+  assert.equal(reads,1);
+  assert.equal(await s.locator('[data-share]').textContent(),'Static image');
+  await editionEvidence(page,'voice');
+  if(await s.locator('[data-do=movie]').isVisible()){
+    const [file]=await Promise.all([page.waitForEvent('download',{timeout:15000}),s.locator('[data-do=movie]').click()]);
+    assert.match(file.suggestedFilename(),/^Tormie\.(webm|mp4)$/);
+    if(process.env.TORMIE_SHARE_EVIDENCE)await file.saveAs(join(process.env.TORMIE_SHARE_EVIDENCE,file.suggestedFilename()));
+  } else assert.equal(await s.locator('[data-trim] p').isVisible(),true);
+});

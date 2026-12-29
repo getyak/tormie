@@ -140,9 +140,15 @@ enum ShareCardAlignment: String, CaseIterable, Identifiable, Sendable {
   var id: String { rawValue }
   var title: String { rawValue.capitalized }
 }
-struct ShareCardBlock: Sendable {
-  let text: String
+struct ShareCardBlock: Sendable, Equatable {
+  var text: String
   var author: String? = nil
+  var date: String? = nil
+  var chapter = ""
+  var emphasis: ShareEmphasis = .plain
+  var startsPage = false
+  var transcript = false
+  var origin: String? = nil
 }
 struct ShareCardDocument: Identifiable, Sendable {
   let id = UUID()
@@ -154,6 +160,14 @@ struct ShareCardDocument: Identifiable, Sendable {
   var isLocalRecord = false
   var journeyStats: ServiceShareStats? = nil
   var languageCode: String = "en"
+  var audio: [ServiceAsset] = []
+  var attachedTranscript: String?
+  var span: Int?
+  var columns = false
+  var cover: String?
+  var bins: [CGFloat] = []
+  var duration: Double = 0
+  var individualPhotos = false
   var isNote: Bool { title == "Note" || title == "Derived transcript" }
   var copyText: String {
     blocks.map { block in block.author.map { $0 + "\n" + block.text } ?? block.text }.joined(separator: "\n\n")
@@ -165,7 +179,7 @@ struct ShareCardDocument: Identifiable, Sendable {
         .map { "> " + $0 }.joined(separator: "\n")
     }.joined(separator: "\n\n")
   }
-  var hasContent: Bool { hasWords || !images.isEmpty }
+  var hasContent: Bool { hasWords || !images.isEmpty || !audio.isEmpty }
   func metadata(_ options: ShareCardOptions) -> String {
     var parts: [String] = []
     if let date = date.flatMap(RecordTimestamp.date) {
@@ -194,9 +208,11 @@ struct ShareCardDocument: Identifiable, Sendable {
   var hasWords: Bool { blocks.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
   static func record(_ record: ServiceRecord) -> Self {
     Self(title: record.bodyIsDerivedTranscript ? "Derived transcript" : "Note",
-      blocks: [ShareCardBlock(text: record.text)], date: record.capturedAt,
+      blocks: [ShareCardBlock(text: record.text, date: record.capturedAt, origin: record.id)], date: record.capturedAt,
       images: (record.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") == true },
-      locationLabel: record.meta?.captureContext?.savedLocationLabel, isLocalRecord: record.version == 0)
+      locationLabel: record.meta?.captureContext?.savedLocationLabel, isLocalRecord: record.version == 0,
+      audio: (record.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("audio/") == true },
+      attachedTranscript: record.attachedTranscriptText)
   }
   static func libraryEntry(_ entry: LibraryEntry) -> Self {
     Self(title: "Library entry", blocks: [ShareCardBlock(text: entry.summary)])
@@ -226,5 +242,111 @@ extension ServiceShareStats {
       }
     }
     return parts.joined(separator: " · ")
+  }
+}
+
+enum ShareEdition: String, CaseIterable, Sendable {
+  case continuous, carousel, book, compare, collection, voice
+  var message: InterfaceMessage {
+    switch self {
+    case .continuous: .shareContinuous
+    case .carousel: .shareCarousel
+    case .book: .shareBook
+    case .compare: .shareCompare
+    case .collection: .shareCollection
+    case .voice: .shareVoice
+    }
+  }
+}
+enum ShareEmphasis: CaseIterable, Sendable {
+  case plain, large, bold, marker, underline
+  var message: InterfaceMessage {
+    switch self {
+    case .plain: .sharePlain
+    case .large: .shareLarge
+    case .bold: .shareBold
+    case .marker: .shareMarker
+    case .underline: .shareUnderline
+    }
+  }
+}
+enum ShareArrangement: Sendable { case stacked, columns, letters }
+enum ShareRedaction: Sendable { case keep, mask, hide }
+
+struct ShareDraft: Equatable, Sendable {
+  var blocks: [ShareCardBlock]
+  var edition: ShareEdition = .continuous
+  var arrangement: ShareArrangement = .stacked
+  var anonymous = false
+  var individualPhotos = false
+  var omitted = Set<String>()
+  var cover = ""
+  var replacements: [String:ShareRedaction] = [:]
+  var start = 0.0
+  var end = 0.0
+  var bins: [CGFloat] = []
+  var audioID: String?
+  var hasPair: Bool { edition != .compare || blocks.count == 2 }
+  static func days(_ a: String?, _ b: String?, zone: TimeZone = .current) -> Int? {
+    guard let a = a.flatMap(RecordTimestamp.date), let b = b.flatMap(RecordTimestamp.date) else { return nil }
+    var calendar = Calendar(identifier: .gregorian); calendar.timeZone = zone
+    return calendar.dateComponents([.day], from: calendar.startOfDay(for: min(a,b)), to: calendar.startOfDay(for: max(a,b))).day
+  }
+  mutating func sort() {
+    blocks.sort { ($0.date.flatMap(RecordTimestamp.date) ?? .distantPast) < ($1.date.flatMap(RecordTimestamp.date) ?? .distantPast) }
+  }
+  static let pattern = try! NSRegularExpression(pattern: #"https?://[^\s<>"）。，、]+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|@[\w.-]{2,}|(?:/Users/|/home/|[a-z]:\\)[^\s)]+|\+?\d[\d ().-]{7,}\d|(?:地址|住址|address|姓名|name)\s*[：:]\s*[^\n，。;]{2,90}|[\p{Han}]{2,}(?:路|街|巷)\d+号|\d+ +[a-z. ]+ +(?:road|st|street|avenue|ave|lane)\b"#, options: .caseInsensitive)
+  static func risks(in text: String) -> [String] {
+    let value = text as NSString
+    return pattern.matches(in: text, range: NSRange(location: 0, length: value.length)).map { value.substring(with: $0.range) }
+  }
+  var risks: [String] {
+    Array(Set(Self.risks(in: (blocks.flatMap { [$0.author ?? "", $0.chapter, $0.text] } + [cover]).joined(separator: "\n")))).sorted()
+  }
+  func redact(_ value: String) -> String {
+    replacements.keys.sorted { $0.count > $1.count }.reduce(value) { result, word in
+      guard let mode = replacements[word], mode != .keep else { return result }
+      return result.replacingOccurrences(of: word, with: mode == .mask ? "•••" : "")
+    }
+  }
+  func settings(_ initial: ShareCardOptions) -> ShareCardOptions {
+    var value = initial
+    if anonymous {
+      value.showsSignature = false; value.showsName = false; value.showsTime = false; value.showsDate = false
+      value.showsCount = false; value.showsNotes = false; value.showsDays = false; value.showsLocation = false
+    }
+    if [.carousel,.book].contains(edition), value.format == .auto { value.format = .portrait }
+    return value
+  }
+  func project(_ source: ShareCardDocument, language: InterfaceLanguage, dates: Bool) -> ShareCardDocument {
+    var copy = source
+    let dateFormatter = DateFormatter()
+    dateFormatter.locale = Locale(identifier: "en_US_POSIX"); dateFormatter.dateFormat = "yyyy.MM.dd"
+    if blocks.count > 1 || anonymous { copy.date = nil; copy.locationLabel = nil }
+    copy.images.removeAll { omitted.contains($0.id) }
+    copy.individualPhotos = individualPhotos
+    copy.blocks = blocks.enumerated().map { index, item in
+      var block = item
+      block.text = redact(item.text)
+      var labels: [String] = []
+      if let name = item.author, !anonymous { labels.append(name) }
+      if item.transcript || source.title == "Derived transcript" && item.origin == source.blocks.first?.origin {
+        labels.append(language.text(item.text == source.blocks.first?.text || item.transcript ? .shareTranscriptSource : .shareEditedTranscript))
+      }
+      if !anonymous, dates, blocks.count > 1, let date = item.date.flatMap(RecordTimestamp.date) {
+        labels.append(dateFormatter.string(from: date))
+      }
+      if !item.chapter.isEmpty { labels.append(String(item.chapter.prefix(32))) }
+      block.author = labels.isEmpty ? nil : redact(labels.joined(separator: "   ·   "))
+      if index > 0 && (edition == .book || (edition == .compare && arrangement == .letters)) { block.startsPage = true }
+      return block
+    }
+    if edition == .compare && blocks.count == 2 {
+      if !anonymous && dates { copy.span = Self.days(blocks[0].date,blocks[1].date) }
+      copy.columns = arrangement == .columns
+    }
+    if edition == .book { copy.cover = redact(cover) }
+    if edition == .voice { copy.bins = bins; copy.duration = end-start }
+    return copy
   }
 }

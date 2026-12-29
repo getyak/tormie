@@ -168,7 +168,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   void chatNotesSearch.reader.open('records',detail).catch(report);
  },onRelated:detail=>open('related',{
   ...detail,restoreOnClose:notes.rememberReadingPosition(),resolveOpener:()=>notesPane.querySelector('[data-record="'+CSS.escape(detail.source.record_id)+'"] [data-card-menu]')||nav.querySelector('#sidebar-nav-records'),
- }),onShare:record=>host.shareNote(record),onLibrary:record=>void navigate('library',{record}).catch(report),onEditPlaces:(record,opener)=>places.editNote(record,opener),onAnnotate:source=>void open('annotation',{source}),onReminder:source=>void open('records',{source,reminder:true}),onWork:async(work,note)=>{if(work.scope==='local'){await capture.prepareClose();if(current())await host.inspectLocalWork?.(work);}else {
+ }),onShare:record=>host.shareNote(record,()=>notes.snapshot().records),onLibrary:record=>void navigate('library',{record}).catch(report),onEditPlaces:(record,opener)=>places.editNote(record,opener),onAnnotate:source=>void open('annotation',{source}),onReminder:source=>void open('records',{source,reminder:true}),onWork:async(work,note)=>{if(work.scope==='local'){await capture.prepareClose();if(current())await host.inspectLocalWork?.(work);}else {
   const destination=workTarget(work,!(work.kind==='conversation'&&work.conversation_id&&work.status==='complete'));
   if(host.source==='web'){
    destination.noteResult={preview:note?.quote?.trim().slice(0,320)||null};

@@ -1,3 +1,6 @@
+import { installReadingLinks } from './share-links.mjs';
+import { mountComposer } from './share-compose.mjs';
+import { clock } from './share-editions.mjs';
 import {presentation,translator,activeTranslator} from './interface-language.mjs';
 import { imagePreviewURL } from './api.mjs';
 import { shareProjection } from './share-markdown.mjs';
@@ -108,16 +111,60 @@ export function renderCard(canvas, document, options, pages, index) {
   ctx.fillStyle = style.accent;
   const textX = g.alignment === 'center' ? g.left + g.contentWidth / 2 : g.alignment === 'right' ? g.left + g.contentWidth : g.left;
   ctx.textAlign = g.alignment;
-  for (const label of page.labels) ctx.fillText(label.text, textX, label.y);
+  const columnX = dx=>page.columnWidth ? g.left+(dx||0)+(g.alignment==='center'?page.columnWidth/2:g.alignment==='right'?page.columnWidth:0) : textX;
+  for (const label of page.labels) ctx.fillText(label.text, columnX(label.dx), label.y,page.columnWidth||g.contentWidth);
+  ctx.textAlign='left';
+  if(page.divider) {
+    const {kicker,figures,cover}=page.divider;
+    ctx.font='500 27px Menlo, monospace';
+    ctx.fillText(kicker,g.left,g.top);
+    ctx.fillRect(g.left,g.top+55,g.contentWidth,2);
+    if(cover){
+      const available=g.bottom-page.lines.at(-1)?.y-130;
+      const rows=figures.slice(0,Math.max(0,Math.floor(available/68)));
+      rows.forEach((row,i)=>{
+        const y=g.bottom-68*(rows.length-i);
+        ctx.fillRect(g.left,y-18,g.contentWidth,1);
+        ctx.font='500 38px -apple-system, sans-serif';
+        ctx.fillText(row,g.left,y,g.contentWidth);
+      });
+    }else{
+      ctx.fillRect(g.left,g.bottom-36,54,5);
+    }
+  }
+  if(document.span!=null) {
+    ctx.font='500 56px '+g.font.replace(/^\d+px /,'');
+    ctx.fillText(t('share.apart',{count:document.span}),g.left,g.top-160,g.contentWidth);
+    ctx.fillRect(g.left,g.top-52,g.contentWidth,2);
+    if(page.columnWidth)ctx.fillRect(540,g.top,1,g.bottom-g.top);
+  }
+  if(options.wave){
+    const {bins,duration}=options.wave;
+    const step=g.contentWidth/bins.length;
+    ctx.font='500 27px Menlo, monospace';
+    ctx.fillText(t('share.voice'),g.left,g.top-216);
+    ctx.textAlign='right';ctx.fillText(clock(Math.ceil(duration)),g.left+g.contentWidth,g.top-216);
+    bins.forEach((v,i)=>{
+      const h=5+v*112;
+      ctx.beginPath();ctx.roundRect(g.left+i*step,g.top-104-h/2,step*.58,h,step*.29);ctx.fill();
+    });
+  }
   for (const line of page.lines) {
     if (line.runs) {
       ctx.textAlign = 'left';
-      drawMarkdownLine(ctx, line, g);
+      drawMarkdownLine(ctx,line,page.columnWidth ? {...g,left:g.left+line.dx,contentWidth:page.columnWidth}:g);
       continue;
     }
     ctx.textAlign = g.alignment;
-    ctx.font = g.font; ctx.fillStyle = style.ink;
-    const lineX = textX + (line.indent || 0);
+    ctx.font = line.font || g.font; ctx.fillStyle = style.ink;
+    const lineX = columnX(line.dx) + (line.indent || 0);
+    if (line.emphasis==='underline'||line.emphasis==='marker') {
+      const width=ctx.measureText(line.text).width;
+      const x=lineX-(g.alignment==='center'?width/2:g.alignment==='right'?width:0);
+      ctx.fillStyle=style.accent;ctx.globalAlpha=line.emphasis==='marker'?.22:.85;
+      ctx.fillRect(x,line.y+g.fontSize*(line.emphasis==='marker'?.25:1.3),width,line.emphasis==='marker'?g.fontSize:3);
+      ctx.globalAlpha=1;ctx.fillStyle=style.ink;
+    }
     if (style.marker && line.text.trim()) {
       ctx.fillStyle = style.marker;
       const lineWidth = ctx.measureText(line.text).width;
@@ -290,12 +337,12 @@ export async function readShareImage(asset, { signal, url, headers = {} } = {}) 
 const png = canvas => new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error(activeTranslator()('share.imageSaveFailed'))), 'image/png'));
 const pngFile = (blob, page) => new File([blob], `Tormie-${String(page + 1).padStart(3, '0')}.png`, { type: 'image/png' });
 const canShareFile = file => typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] }) === true;
-export function openShareStudio({ document: sourceDocument, isCurrent = () => true, onClose = () => {}, exportFile, canCopyImage = false, ownerID, preferenceScope, workspaceKey, loadStats, loadImage = (asset, options) => readShareImage(asset, { ...options, ...(ownerID ? { headers: { "X-Tormie-User-ID": ownerID } } : {}) }) }) {
+export function openShareStudio({ document: sourceDocument, linkRequest, saveFile, photoOCR, audioURL=id=>"/api/v1/assets/"+encodeURIComponent(id), isCurrent = () => true, onClose = () => {}, exportFile, canCopyImage = false, ownerID, preferenceScope, workspaceKey, loadStats, loadImage = (asset, options) => readShareImage(asset, { ...options, ...(ownerID ? { headers: { "X-Tormie-User-ID": ownerID } } : {}) }) }) {
   // Preparation, omissions and bitmap lifetimes belong to this dialog only.
   sourceDocument = { ...sourceDocument, blocks: sourceDocument.blocks.map(block => block.images
     ? { ...block, images: block.images.map(image => ({ ...image })) } : block) };
   let document = sourceDocument;
-  const hasContent = sourceDocument.blocks.some(block => block.text.trim() || block.images?.length);
+  const hasContent = sourceDocument.audio?.length || sourceDocument.blocks.some(block => block.text.trim() || block.images?.length);
   const note = hasContent && sourceDocument.kind === 'note' ? sourceDocument.blocks[0] : null;
   const opener = window.document.activeElement;
   const doc = window.document;
@@ -663,18 +710,14 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
       (editing ? editor : editText).focus({ preventScroll: true });
     }
     editText.onclick = toggleEditor;
-    canvas.onclick = toggleEditor;
+
     editor.value = note.text;
     editor.setSelectionRange(0, 0);
     const initialEditorValue = editor.value;
     function editCardText() {
       if (!alive() || busy || composing) return;
       const text = editor.value === initialEditorValue ? note.text : editor.value;
-      document = text === note.text ? sourceDocument : {
-        ...sourceDocument,
-        title: sourceDocument.derived ? t('share.editedTranscript') : sourceDocument.title,
-        blocks: [{ ...note, text }],
-      };
+      document = composer.edit(text);
       updateSamples();
       queueReflow();
     }
@@ -840,6 +883,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     $('[data-next]').disabled = busy || composing || layoutDirty || loadingFont || index + 1 >= pages.length;
     for (const input of dialog.querySelectorAll('.share-settings input, .share-settings select, .share-style, [data-retry-preview], [data-retry-stats]')) input.disabled = busy;
     photoControls();
+    composer.updateUI(imageUnavailable);
   }
   function update(reflow = false, keepPage = false) {
     if (!alive()) { dispose(); return; }
@@ -869,6 +913,8 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
       }
       loadingFont = false;
       if (reflow || layoutDirty || !pages.length) {
+        document=composer.project();
+        const visibleOptions=composer.renderOptions();
         const ctx = canvas.getContext('2d'); if (!ctx) throw new Error(t('share.renderUnavailable'));
         const hasText = documentText(document).trim();
         const hasPhotos = options.includesImages && attachments.some(asset => !asset.excluded);
@@ -877,7 +923,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
           if (activeFont !== font) { ctx.font = font; activeFont = font; }
           return ctx.measureText(value).width;
         };
-        pages = hasText || hasPhotos ? layoutCards(document, options, measure, value => measure(value, shareTagFont(geometry))) : [];
+        pages = hasText || hasPhotos || options.wave ? layoutCards(document, visibleOptions, measure, value => measure(value, shareTagFont(geometry))) : [];
         index = keepPage ? Math.min(index, Math.max(0, pages.length - 1)) : 0;
         if (!keepPage) readingPosition = preview.scrollTop = 0;
         layoutDirty = false;
@@ -891,7 +937,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
         return;
       }
       if (options.textSize === 0) $('[data-size]').value = pages[index].geometry.fontSize;
-      renderCard(canvas, document, options, pages, index);
+      renderCard(canvas, document, composer.renderOptions(), pages, index);
       currentBlob = null;
       const encodingRevision = revision;
       if (!photosBlocked()) png(canvas).then(blob => {
@@ -907,9 +953,9 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
       status(''); controls();
     } catch (error) { pages = []; currentBlob = null; $('[data-retry-preview]').hidden = false; controls(); status(error.message + t('share.tryAnotherStyle')); }
   }
-  function download(blob, page) {
+  function download(blob, page, filename) {
     const url = URL.createObjectURL(blob); urls.add(url);
-    const link = doc.createElement('a'); link.href = url; link.download = `Tormie-${String(page + 1).padStart(3, '0')}.png`;
+    const link = doc.createElement('a'); link.href = url; link.download = filename || `Tormie-${String(page + 1).padStart(3, '0')}.png`;
     doc.body.append(link); link.click(); link.remove();
     const timer = setTimeout(() => { URL.revokeObjectURL(url); urls.delete(url); revokeTimers.delete(timer); }, 60000); revokeTimers.add(timer);
   }
@@ -922,7 +968,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     try {
       const indices = all ? pages.map((_, i) => i) : [index];
       for (const page of indices) {
-        if (all) { status(t('share.savingImage',{page:page+1,total:pages.length})); renderCard(output, document, options, pages, page); }
+        if (all) { status(t('share.savingImage',{page:page+1,total:pages.length})); renderCard(output, document, composer.renderOptions(), pages, page); }
         // Current-page PNG is already encoded before the gesture, preserving
         // transient user activation for iOS/Safari's native share sheet.
         let blob = currentBlob;
@@ -971,7 +1017,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     if (!alive()) { dispose(); return; }
     if (composing || !documentText(document).trim()) return;
     const fromText = textMode;
-    try { await navigator.clipboard.writeText(documentText(document)); status(t('share.copiedSelectedText'), fromText); }
+    try { await navigator.clipboard.writeText(textMode ? textPreview.value : documentText(document)); status(t('share.copiedSelectedText'), fromText); }
     catch {
       if (fromText && alive() && textMode) { textPreview.focus(); textPreview.select(); }
       status(t(fromText || note ? 'share.copyManualCard' : 'share.copyManualSelected'), fromText);
@@ -982,7 +1028,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     if (!textMode || busy || composing || !documentText(document).trim()) return;
     status('', true);
     busy = true; controls();
-    try { await navigator.share({ text: documentText(document) }); }
+    try { await navigator.share({ text: textPreview.value }); }
     catch (error) { if (error.name !== 'AbortError') status(t('share.textShareError'), true); }
     finally { finishExport(); }
   };
@@ -1018,6 +1064,69 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     }
     if (alive()) controls();
   }
+  const paint=page=>{
+    const output=doc.createElement('canvas');
+    renderCard(output,document,composer.renderOptions(),pages,page);
+    return output;
+  };
+  async function save(create) {
+    if(!alive()||busy||!currentBlob||editing)return;
+    const expected=revision, current=()=>alive()&&expected===revision;
+    busy=true;controls();$('.share-export-options').open=false;
+    try {
+      const [blob,ext]=await create(current);
+      if(!current())return;
+      const filename='Tormie.'+ext;
+      if(saveFile) { if((await saveFile({blob,filename,isCurrent:current}))?.cancelled)return; }
+      else download(blob,0,filename);
+      if(current())status(t('share.downloadPrepared'));
+    }catch(error){if(current()&&error.name!=='AbortError')status(t('share.failed'));}
+    finally{finishExport();}
+  }
+  const composer=mountComposer({dialog,source:sourceDocument,t,options,alive,signal:abort.signal,ownerID,
+    scope:preferenceScopeKey,audioURL,save,paint,status,photoOCR,
+    state:()=>({pages,index,busy,text:documentText(document)}),
+    selectPage:page=>{index=page;update();},
+    refresh:keep=>{
+      for(const key of ['format','font','alignment']) $('[data-'+key+']').value=options[key];
+      $('[data-photo-layout]').value=options.photoLayout;
+      $('[data-auto-size]').checked=!options.textSize;
+      if(options.textSize)$('[data-size]').value=options.textSize;
+      if(editor)editor.value=composer.draft.items[0]?.text||'';
+      if(editing&&composer.needsCompose())editing=false;
+      composer.privacy();
+      update(true,keep);updateSamples();
+    }
+  });
+  dialog.addEventListener('click',event=>{
+    if(event.target.closest('[data-style], [data-reset-layout], .share-photos button')&&!busy) composer.remember();
+  },true);
+  dialog.addEventListener('change',event=>{
+    if(event.target.matches('[data-format],[data-font],[data-alignment],[data-photo-layout],[data-auto-size]')&&!busy) composer.remember();
+  },true);
+  canvas.onclick=e=>{
+    const page=pages[index];if(!page||busy)return;
+    const rect=canvas.getBoundingClientRect(),x=(e.clientX-rect.left)*canvas.width/rect.width,y=(e.clientY-rect.top)*canvas.height/rect.height;
+    if(y>page.geometry.bottom&&!composer.draft.anonymous){
+      $('.share-details').open=true;$('.share-details summary').focus();return;
+    }
+    if(page.images.some(i=>x>=i.x&&x<=i.x+i.width&&y>=i.y&&y<=i.y+i.height)){
+      $('[data-photo-layout]').focus();return;
+    }
+    if(!editor||composer.needsCompose()) {
+      const line=page.lines.find(l=>l.y<=y&&y<l.y+l.height&&(!page.columnWidth||x>=(l.dx||0)+page.geometry.left&&x<(l.dx||0)+page.geometry.left+page.columnWidth));
+      composer.focusPart(line?.block||0);
+    } else editText.click();
+  };
+  let finger;
+  canvas.addEventListener('touchstart',e=>{finger=e.touches.length===1?e.touches[0]:null;},{passive:true});
+  canvas.addEventListener('touchend',e=>{
+    if(!finger||!e.changedTouches.length)return;
+    const dx=e.changedTouches[0].clientX-finger.clientX,dy=e.changedTouches[0].clientY-finger.clientY;
+    if(Math.abs(dx)>Math.max(56,Math.abs(dy)*1.5)) $(dx<0?'[data-next]':'[data-previous]').click();
+    finger=null;
+  },{passive:true});
+  installReadingLinks({dialog,request:linkRequest,origin:preferenceScope||location.origin,alive,label:key=>t('share.'+key),words:()=>documentText(document)});
   if (!hasContent) {
     $('.share-proof').textContent = t('share.noContent');
     $('.share-settings').hidden = true;

@@ -172,3 +172,6 @@ import UniformTypeIdentifiers
   }
 }
 let liveGreen = Color(red: 0.216, green: 0.353, blue: 0.294)
+extension View {
+  func inverseFilledLabel() -> some View { self.foregroundStyle(.white) }
+}
