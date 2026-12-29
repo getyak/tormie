@@ -97,6 +97,7 @@ export function cardSettings(options = {}, document) {
   return { style, format, footerHeight, fontSize, alignment: ['center', 'right'].includes(options.alignment) ? options.alignment : 'left', font: `${fontSize}px ${family}`, lineHeight: Math.ceil(fontSize * style.leading), width: 1080, height: format.height, left: style.left || 90, top: style.top || 96, bottom: format.height - footerHeight, contentWidth: 1080 - (style.left || 90) - (style.right || 90) };
 }
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const chineseWords = new Intl.Segmenter('zh', { granularity: 'word' });
 const closing = /^[，。！？；：、）】》」』〉〕］｝,.!?;:%…]/u;
 const opening = /[（【《「『〈〔［｛]$/u;
 const eastAsian = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}，。！？；：、）】》」』〉〕］｝]/u;
@@ -134,13 +135,17 @@ export function wrapText(text, width, measure, balance = false) {
   // Two-line leads and short quotations benefit from a deliberate phrase
   // break. Measure both halves in the actual font and retain every source byte.
   if (balance && lines.length === 2 && units.length <= 100 && /\p{Script=Han}/u.test(text) && !/[\r\n]/.test(text)) {
+    const breaks = new Set(Array.from(chineseWords.segment(text), part => part.index));
     let best = Infinity;
     for (let i = 1; i < units.length; i++) {
       if (!canBreakBetween(units[i - 1], units[i])) continue;
       const a = units.slice(0, i).join(''), b = units.slice(i).join('');
       const left = measure(a.trimEnd(), 0), right = measure(b.trimEnd(), a.length);
       if (!left || !right || Math.max(left, right) > width) continue;
-      const cost = Math.abs(left - right) - (/[，、。？！：；]$/.test(a) ? .3 * width : 0);
+      // Prefer whole words over exact symmetry and a comma over a mid-clause
+      // split. Keep a fallback for a word wider than the entire line.
+      const cost = Math.abs(left - right) + (breaks.has(a.length) ? 0 : width)
+        - (/[，、。？！：；]$/.test(a) ? .48 * width : 0);
       if (cost >= best) continue;
       best = cost;
       lines[0] = { raw: a, text: a.trimEnd() };

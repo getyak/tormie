@@ -331,6 +331,8 @@ test('a pasted report has a lead, grouped lists and measured numbers without cha
   assert.equal(page.lines.length, 2);
   assert.ok(page.lines.every(line => [...line.text].length >= 5));
   assert.equal(page.lines.map(line => line.raw).join(''), quote.blocks[0].text);
+  const [lead] = module.layoutCards(module.noteDocument('一整年，我在山里走了 42 次。'), { style: 'paper' }, measure);
+  assert.ok(lead.lines.some(line => line.text.includes('山里')), 'short leads keep Chinese words together');
 });
 
 test('photo essays use full-width figures, optional album or individual sheets, without cropping', () => {
