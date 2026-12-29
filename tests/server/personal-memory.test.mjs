@@ -1,0 +1,397 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createApplication} from '../../server/http.mjs';
+import {configuration} from '../../server/config.mjs';
+import {compileContext} from '../../server/context.mjs';
+
+const settings={notes:true,messages:true,chat:true,timezone:'Asia/Shanghai'};
+const plan='For travel stories I prefer the route first.';
+const note={text:plan,kind:'text',meta:{source:'web'}};
+const claim=(quote=plan,value='Travel stories start with the route.')=>({value,quote,basis:'stated',section:'ongoing'});
+async function fixture(t){
+  const dir=mkdtempSync(join(tmpdir(),'memory-unit-'));
+  const config=configuration({TORMIE_DATA_DIR:dir,DEEPSEEK_API_KEY:'synthetic'});
+  let choose=()=>[claim()];
+  const calls=[];
+  const fetchImpl=async(_,options)=>{
+    const data=JSON.parse(options.body);
+    const source=Object.assign({},...data.messages.filter(m=>m.role==='user').map(m=>JSON.parse(m.content)));
+    calls.push({source,tools:data.tools.map(t=>t.function.name)});
+    const items=await choose(source);
+    const tools=items.map(({tool='tormie_memory_remember',...args},i)=>({
+      id:'call_'+i,type:'function',function:{name:tool,arguments:JSON.stringify(args)}
+    }));
+    return Response.json({choices:[{message:tools.length?{role:'assistant',content:null,tool_calls:tools}:{role:'assistant',content:'SKIP'},
+      finish_reason:tools.length?'tool_calls':'stop'}]});
+  };
+  const app=createApplication({config,fetchImpl,startBackgroundWork:false});
+  const {store}=app;
+  const memory=store.personalMemory;
+  const server=createServer(app.handle);
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const origin='http://127.0.0.1:'+server.address().port;
+  const user=store.createUser('qa@example.invalid','synthetic-password').id;
+  const session=store.issueSession(user);
+  const req=async(path,{method,body,key=crypto.randomUUID(),token=session.token,owner=user,headers}={})=>{
+    const response=await fetch(origin+'/api/v1'+path,{method:method||(body?'POST':'GET'),headers:{
+      'Content-Type':'application/json',Authorization:'Bearer '+token,'X-Tormie-User-ID':owner,'Idempotency-Key':key,...headers
+    },body:body?JSON.stringify(body):undefined});
+    return {status:response.status,...await response.json()};
+  };
+  const change=body=>req('/personal-memory',{body});
+  const setup=async()=>{
+    const privacy=await req('/privacy');
+    const consent=await req('/privacy',{method:'PUT',body:{ai_processing:true,voice_transcription:false,disclosure_version:privacy.disclosure.version}});
+    assert.equal(consent.status,200);
+    const enabled=await change({action:'settings',settings});
+    assert.equal(enabled.status,200,JSON.stringify(enabled));
+  };
+  t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));await app.close();rmSync(dir,{recursive:true,force:true});});
+  return {memory,store,user,req,change,setup,calls,choose:fn=>{choose=fn;},origin};
+}
+
+test('enrollment, both signed-in capture paths, exact source evidence, retry and source withdrawal',async t=>{
+  const {req,change,setup,calls,memory,user}=await fixture(t);
+  assert.equal((await change({action:'settings',settings})).status,403);
+  assert.equal((await req('/records',{body:note})).status,201);
+  assert.equal(await memory.processNext(),false);
+  await setup();
+  const key=crypto.randomUUID();
+  const result=await req('/records',{key,body:note});
+  assert.equal(result.status,201);
+  await req('/records',{key,body:note});
+  assert.equal(calls.length,0);
+  assert.equal(await memory.processNext(),true);
+  assert.equal(await memory.processNext(),false);
+  assert.deepEqual(calls[0].tools,['tormie_memory_remember','tormie_memory_retire','tormie_memory_skip']);
+  const view=await req('/personal-memory');
+  assert.equal(view.items.length,1,JSON.stringify(view));
+  const entry=view.items[0];
+  const detail=await req('/personal-memory/'+entry.id);
+  assert.equal(detail.history[0].source.quote,plan);
+  assert.equal(detail.history[0].source.id,result.record.id);
+  assert.equal(memory.chat(user).length,1);
+  const capture=await req('/library/captures',{body:note});
+  assert.ok([200,201].includes(capture.status),JSON.stringify(capture));
+  assert.equal(await memory.processNext(),true);
+  assert.equal((await req('/personal-memory')).items.length,1);
+  const update=await req('/records/'+result.record.id,{method:'PATCH',body:{text:'New sentence',version:1,expected_version:1}});
+  assert.equal(update.status,200,JSON.stringify(update));
+  assert.equal(memory.chat(user).length,0);
+  assert.equal(await memory.processNext(),false);
+});
+
+test('only signed-in original notes and ordinary human turns can enroll',async t=>{
+  const {setup,req,store,user,memory,calls,choose}=await fixture(t);
+  await setup();
+  const api=store.issueSession(user,{kind:'api',scopes:['records:write','records:read','messages:write','messages:read']});
+  assert.equal((await req('/records',{body:note,token:api.token})).status,201);
+  assert.equal((await req('/records',{body:note,headers:{'X-Tormie-Save-Only':'1'}})).status,201);
+  store.importRecords(user,[{text:plan,kind:'text',meta:{source:'flomo',source_id:'demo-1'},captured_at:new Date().toISOString()}],'import-synthetic');
+  await req('/records',{body:{text:'password: very-secret-demo'}});
+  assert.equal(await memory.processNext(),false);
+  choose(()=>[]);
+  const turn=await req('/messages',{body:{text:'Only this postcard in English.',request_ai:false}});
+  assert.equal(turn.status,201,JSON.stringify(turn));
+  assert.equal(await memory.processNext(),true);
+  assert.equal(calls[0].source.source,'messages');
+  assert.equal((await req('/personal-memory')).items.length,0);
+});
+
+
+test('agent chooses scope-matched replacement, skips one-off instructions, retires completed work',async t=>{
+  const {setup,req,memory,user,choose}=await fixture(t);
+  await setup();
+  const save=async(text,chooser)=>{
+    choose(chooser);
+    await req('/messages',{body:{text,request_ai:false}});
+    assert.ok(await memory.processNext());
+    return memory.rows(user);
+  };
+  const first=await save(plan,()=>[claim()]);
+  assert.equal(first.length,1);
+  const once='Only this postcard in English.';
+  assert.deepEqual(await save(once,()=>[claim(once,'Prefer English.')]),first);
+  const newText='From now on start travel stories with a scene.';
+  const next=await save(newText,({previous})=>[{...claim(newText,'Open travel stories with a scene.'),replaces:previous[0].id}]);
+  assert.equal(next.length,1);
+  assert.equal(memory.detail(user,next[0].id).history[1].source.quote,plan);
+  const today='I am studying until Friday.';
+  const withGoal=await save(today,()=>[{...claim(today,'Study.'),section:'now',date_phrase:'Friday',until:new Date(Date.now()+86400000).toISOString()}]);
+  assert.equal(withGoal.length,2);
+  const done='I finished studying.';
+  const final=await save(done,()=>[{tool:'tormie_memory_retire',id:withGoal[0].id,quote:done}]);
+  assert.deepEqual(final,next);
+
+  const booklet='这次我在做手册，明天完成。';
+  const until=new Date(Date.now()+86400000).toISOString();
+  const dated=await save(booklet,()=>[{...claim(booklet,'正在做手册。'),section:'now',date_phrase:'明天',until}]);
+  assert.equal(dated.length,2);
+  assert.equal(dated[0].until,until);
+  assert.equal(dated[0].value,'正在做手册。');
+  assert.equal(memory.detail(user,dated[0].id).history[0].source.quote,booklet);
+});
+
+test('signed-in decisions outrank generated content, grant revisions and forgetting are scoped',async t=>{
+  const {setup,req,memory,user,store,change}=await fixture(t);
+  await setup();
+  await req('/records',{body:note});await memory.processNext();
+  const [item]=memory.rows(user);
+  const selection=[{id:item.id,revision:1}];
+  const issue=(name,follow=false)=>change({action:'grant',name,selection:selection.map(r=>({...r,follow})),days:1});
+  const fixed=await issue('Writer'),live=await issue('Editor',true);
+  assert.ok(live.token&&fixed.token);
+  const renewal=await req(`/tokens/${fixed.id}/renew`,{body:{}});
+  assert.equal(renewal.status,403);
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM personal_grants WHERE user_id=?').get(user).n,2);
+  const view=await req('/profile',fixed);
+  assert.deepEqual(view.items,[{value:item.value,section:'ongoing'}]);
+  assert.deepEqual(Object.keys((await req('/auth/session',fixed)).user),['id']);
+  assert.equal((await req('/profile?if_revision='+view.revision,fixed)).unchanged,true);
+  assert.equal((await req('/profile?extra=yes',fixed)).status,400);
+  assert.equal((await req('/records',fixed)).status,403);
+  assert.equal((await req('/personal-memory',fixed)).status,403);
+  assert.equal((await req('/profile',{token:store.issueSession(user,{kind:'api',scopes:['records:read']}).token})).status,403);
+  assert.equal((await req('/tokens',{body:{scopes:['profile:read']}})).status,400);
+  const second=store.createUser('second@example.invalid','synthetic-test-pass').id;
+  const other={owner:second,token:store.issueSession(second).token};
+  assert.equal((await req('/personal-memory/'+item.id,other)).status,404);
+  assert.equal((await req('/profile',{...fixed,owner:second})).status,409);
+  assert.equal((await req('/personal-memory',{...other,body:{action:'grant',name:'Other',days:1,selection}})).status,409);
+  await change({action:'save',section:'ongoing',value:'Do not send this other item'});
+  assert.equal((await req('/profile',live)).revision,view.revision);
+  const edit={action:'save',...selection[0],value:'Use a map first.',section:'ongoing'};
+  assert.equal((await change(edit)).status,200);
+  assert.equal((await change(edit)).status,409);
+  assert.deepEqual((await req('/profile',fixed)).items,[]);
+  assert.deepEqual((await req('/profile',live)).items,[{value:edit.value,section:'ongoing'}]);
+  assert.equal(memory.detail(user,item.id).history.length,2);
+  await change({action:'forget',id:item.id,revision:2});
+  assert.deepEqual((await req('/profile',live)).items,[]);
+  assert.equal((await req('/personal-memory/'+item.id)).status,404);
+  await change({action:'revoke',id:live.id});
+  assert.equal((await req('/profile?if_revision='+view.revision,live)).status,401);
+});
+
+test('expiry, private review and opt-in are checked when building the next context',async t=>{
+  const {setup,memory,user,change,req,store,choose}=await fixture(t);
+  await setup();
+  choose(()=>[{...claim(),basis:'tentative'}]);
+  await req('/records',{body:note});await memory.processNext();
+  const item=memory.rows(user)[0];
+  assert.equal((await change({action:'grant',name:'Test',days:2,selection:[{id:item.id,revision:1}]})).status,409);
+  assert.deepEqual(memory.chat(user),[]);
+  const add=await change({action:'save',section:'now',until:new Date(Date.now()+60000).toISOString(),value:'Booklet deadline.'});
+  const compile=mode=>JSON.stringify(compileContext({mode,messages:[{role:'user',text:'Write.',id:'a'}],personalMemory:memory.chat(user)}).messages);
+  assert.match(compile('main'),/Booklet deadline/);
+  assert.doesNotMatch(compile('message_only'),/Booklet deadline/);
+  await change({action:'settings',settings:{...settings,chat:false}});
+  assert.doesNotMatch(compile('main'),/Booklet deadline/);
+  const row=add.items.find(i=>i.section==='now');
+  const token=await change({action:'grant',name:'Test',days:2,selection:[{id:row.id,revision:1}]});
+  store.db.prepare('UPDATE personal_items SET until=? WHERE id=?').run('2010-01-01T00:00:00.000Z',row.id);
+  assert.deepEqual((await req('/profile',token)).items,[]);
+  assert.ok(!memory.rows(user).some(r=>r.id===row.id));
+});
+
+test('mismatched spans fail closed, retry works, consent revoked mid-flight discards results',async t=>{
+  const {setup,memory,user,choose,req,change}=await fixture(t);
+  await setup();
+  choose(()=>[claim('not present')]);
+  await req('/records',{body:note});await memory.processNext();
+  assert.equal(memory.inspect(user).jobs.failed,1);
+  assert.deepEqual(memory.rows(user),[]);
+  await change({action:'retry'});
+  let release,started;
+  const sent=new Promise(resolve=>{started=resolve;});
+  choose(()=>new Promise(resolve=>{release=resolve;started();}));
+  const pending=memory.processNext();await sent;
+  await req('/privacy',{method:'PUT',body:{ai_processing:false,voice_transcription:false}});
+  release([claim()]);await pending;
+  assert.deepEqual(memory.rows(user),[]);
+  assert.equal(memory.settings(user).notes,false);
+  assert.equal(await memory.processNext(),false);
+});
+
+test('both MCP hosts expose one profile tool and observe revocation on a connected session',async t=>{
+  const {createTormieMcp}=await import('../../packages/mcp/index.mjs');
+  const {createScopedMcp}=await import('../../packages/public-cli/scoped-mcp.mjs');
+  const {TormieClient}=await import('../../packages/cli/client.mjs');
+  const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
+  const {InMemoryTransport}=await import('@modelcontextprotocol/sdk/inMemory.js');
+  const {origin,user,change}=await fixture(t);
+  const {items:[row]}=await change({action:'save',section:'ongoing',value:'Start with a map.'});
+  for(const host of ['repository','public']){
+    const grant=await change({action:'grant',name:host,days:2,selection:[{id:row.id,revision:1}]});
+    const service=host==='repository'
+      ?await createTormieMcp({client:new TormieClient({baseUrl:origin,token:grant.token,expectedUserId:user}),requestedScopes:['profile:read']})
+      :await createScopedMcp({TORMIE_TOKEN:grant.token,TORMIE_EXPECTED_USER_ID:user,TORMIE_MCP_SCOPES:'profile:read'},
+        (url,opts)=>fetch(origin+new URL(url).pathname+new URL(url).search,opts),'0.1');
+    const client=new Client({name:'memory-test',version:'0.1'});
+    const [a,b]=InMemoryTransport.createLinkedPair();
+    await service.connect(a);await client.connect(b);
+    try{
+      assert.deepEqual((await client.listTools()).tools.map(t=>t.name).sort(),['tormie_profile_get','tormie_workspace_status']);
+      const read=()=>client.callTool({name:'tormie_profile_get',arguments:{}});
+      const result=await read();
+      assert.match(JSON.stringify(result),/Start with a map/);
+      assert.doesNotMatch(JSON.stringify(result),/source_id|example.invalid/);
+      await change({action:'revoke',id:grant.id});
+      assert.equal((await read()).isError,true);
+    }finally{await client.close();await service.close();}
+  }
+});
+
+
+test('deferred extraction recovers a stale lease and respects independent channels, deletion and retry',async t=>{
+  const {setup,req,store,memory,change,user,choose,calls}=await fixture(t);
+  await setup();
+  await change({action:'settings',settings:{...settings,messages:false}});
+  await req('/messages',{body:{text:plan,request_ai:false}});
+  assert.equal(await memory.processNext(),false);
+  const {record}=await req('/records',{body:note});
+  const abandoned=memory.claim();
+  assert.ok(abandoned);
+  assert.equal(memory.claim(),undefined);
+  store.db.prepare('UPDATE personal_jobs SET ready=0 WHERE id=?').run(abandoned.id);
+  assert.equal(await memory.processNext(),true);
+  assert.equal(memory.authorized(abandoned),false);
+  assert.equal(calls.length,1);
+  const [item]=memory.rows(user);
+  const grant=await change({action:'grant',name:'Example',selection:[{id:item.id,revision:1}],days:1});
+  const trash=await req('/records/'+record.id,{method:'DELETE',body:{expected_version:1}});
+  assert.equal(trash.status,200);
+  assert.deepEqual(memory.rows(user),[]);
+  assert.deepEqual((await req('/profile',grant)).items,[]);
+  const once='这一次请用英语回答。';
+  choose(()=>[{...claim(once,'仅本次使用英语。'),section:'now',until:'2099-01-01T00:00:00Z'}]);
+  await req('/records',{body:{text:once}});await memory.processNext();
+  assert.deepEqual(memory.rows(user),[]);
+  assert.equal(memory.inspect(user).last.status,'skipped');
+  await req('/records',{body:{text:plan}});
+  await change({action:'settings',settings:{...settings,notes:false}});
+  assert.equal(await memory.processNext(),false);
+});
+
+test('disabled sources and owner corrections stay out of fresh extraction requests',async t=>{
+  const {setup,req,change,memory,user,choose,calls}=await fixture(t);
+  await setup();
+  await req('/records',{body:note});
+  await memory.processNext();
+  const [row]=memory.rows(user);
+  await change({action:'settings',settings:{...settings,notes:false}});
+  choose(()=>[{tool:'tormie_memory_skip'}]);
+  const sample=async()=>{
+    await req('/messages',{body:{text:'A short unrelated thought.',request_ai:false}});
+    assert.equal(await memory.processNext(),true);
+    assert.deepEqual(calls.at(-1).source.previous,[]);
+    assert.equal(memory.inspect(user).last.status,'skipped');
+  };
+  await sample();
+  await change({action:'settings',settings});
+  await change({action:'save',id:row.id,revision:1,section:row.section,value:'Start with a route.'});
+  await sample();
+  assert.equal(memory.chat(user)[0].value,'Start with a route.');
+});
+
+test('account deletion removes Memory work, history and all grants without affecting a peer',async t=>{
+  const {setup,req,change,memory,user,store}=await fixture(t);
+  await setup();
+  const peer=store.createUser('peer@example.invalid','synthetic-test-pass').id;
+  memory.add(peer,{section:'ongoing',basis:'owner',value:'Peer only.'});
+  await req('/records',{body:note});
+  await memory.processNext();
+  const [row]=memory.rows(user);
+  const grant=await change({action:'grant',name:'Writer',days:3,selection:[{id:row.id,revision:row.revision}]});
+  await req('/records',{body:{text:'Another queued thought.'}});
+  assert.equal(memory.inspect(user).jobs.queued,1);
+  const erase=await req('/auth/account',{method:'DELETE',body:{confirmation:'DELETE'}});
+  assert.equal(erase.deleted,true,JSON.stringify(erase));
+  for(const table of ['personal_jobs','personal_items','personal_grants','personal_settings']){
+    assert.equal(store.db.prepare('SELECT count(*) AS n FROM '+table+' WHERE user_id=?').get(user).n,0);
+  }
+  assert.equal(await memory.processNext(),false);
+  assert.equal((await req('/profile',grant)).status,401);
+  assert.equal(memory.rows(peer)[0].value,'Peer only.');
+});
+
+test('a new deadline supersedes the same goal wording, keeping evidence for both dates',async t=>{
+  const {setup,req,memory,user,choose}=await fixture(t);
+  await setup();
+  const date=days=>new Date(Date.now()+days*86400000).toISOString();
+  const first=date(5),extended=date(10);
+  for(const until of [first,extended]){
+    const phrase=until.slice(0,10);
+    const text='I am editing the atlas until '+phrase+'.';
+    choose(({previous})=>[{...claim(text,'Editing the atlas.'),section:'now',date_phrase:phrase,until,
+      ...(previous.length?{replaces:previous[0].id}:{})}]);
+    await req('/messages',{body:{text,request_ai:false}});
+    await memory.processNext();
+    const active=memory.rows(user);
+    assert.equal(active.length,1);
+    assert.equal(active[0].until,until);
+  }
+  const detail=memory.detail(user,memory.rows(user)[0].id);
+  assert.deepEqual(detail.history.map(h=>h.source.quote.slice(-11,-1)),[extended.slice(0,10),first.slice(0,10)]);
+});
+
+test('overlapping memory jobs have independent cancellation, while writes for one owner stay ordered',async t=>{
+  const {setup,store,user,memory}=await fixture(t);
+  await setup();
+  const other=store.createUser('parallel@example.invalid','synthetic-password').id;
+  store.privacy.update(other,{ai_processing:true,voice_transcription:false,disclosure_version:store.privacy.disclosure().version});
+  memory.configure(other,settings);
+  const add=owner=>store.library.capture(owner,note,crypto.randomUUID());
+  add(user);add(user);add(other);
+  const pending=[];
+  memory.agent=async(_source,_job,{signal})=>new Promise(resolve=>pending.push({signal,resolve}));
+  const first=memory.processNext(),second=memory.processNext();
+  assert.equal(pending.length,2);
+  assert.equal(await memory.processNext(),false);
+  memory.configure(user,{...settings,notes:false});
+  const aborted=pending.map(p=>p.signal.aborted);
+  pending[1].resolve([]);
+  await second;
+  pending[0].resolve([]);
+  await first;
+  assert.deepEqual(aborted,[true,false]);
+  const jobs=store.db.prepare('SELECT status FROM personal_jobs ORDER BY rowid').all();
+  assert.deepEqual(jobs.map(j=>j.status),['cancelled','cancelled','skipped']);
+});
+
+test('restoring the original after a withdrawal cannot silently reinstate chat memory or start extraction',async t=>{
+  const {store,user,req,memory,setup,calls}=await fixture(t);
+  await setup();
+  const {record}=await req('/records',{body:note});
+  assert.equal(await memory.processNext(),true);
+  assert.equal(memory.chat(user).length,1);
+  const trash=store.deleteRecord(user,record.id,{expected_version:1},crypto.randomUUID());
+  assert.deepEqual(memory.chat(user),[]);
+  const key=crypto.randomUUID();
+  for(let i=0;i<2;i++)store.restoreRecord(user,record.id,{expected_deleted_at:trash.deleted_at},key);
+  assert.equal(store.getCurrentRecord(user,record.id).text,note.text);
+  assert.equal(await memory.processNext(),false);
+  assert.equal(calls.length,1);
+  assert.deepEqual(memory.chat(user),[]);
+  assert.equal(store.db.prepare('SELECT status FROM personal_jobs WHERE source_id=?').get(record.id).status,'withdrawn');
+});
+
+test('an undated focus cannot replace an explicit deadline, even with a matching ID',async t=>{
+  const {setup,req,memory,user,choose}=await fixture(t);
+  await setup();
+  const until=new Date(Date.now()+7*86400000).toISOString(), date_phrase=until.slice(0,10);
+  const text='I am editing the atlas until '+date_phrase+'.';
+  choose(()=>[{...claim(text,'Editing the atlas.'),section:'now',until,date_phrase}]);
+  await req('/messages',{body:{text,request_ai:false}});
+  await memory.processNext();
+  const [original]=memory.rows(user);
+  const update='I may work on maps again.';
+  choose(()=>[{...claim(update,'Working on maps.'),section:'now',replaces:original.id}]);
+  await req('/messages',{body:{text:update,request_ai:false}});
+  await memory.processNext();
+  assert.deepEqual(memory.rows(user).map(row=>[row.id,row.until]),[[original.id,until]]);
+});

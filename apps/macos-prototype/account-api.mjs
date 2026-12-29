@@ -19,6 +19,8 @@ const placeSearch = {
 const routes = [
   ['GET|POST', /^reading-links$/],
   ['POST', /^reading-links\/revoke$/],
+  ['GET|POST', /^personal-memory$/],
+  ['GET', new RegExp(`^personal-memory/${uuid}$`, 'i')],
   ['POST', /^library\/collections\/(?:browse|films|log_film|read|schema|define|put|remove|settings)$/],
   ['GET|POST', /^library\/words$/],
   ['GET|POST', /^library\/pages\/access$/],
@@ -88,6 +90,7 @@ const routes = [
   ['GET|PUT|POST', /^writing-companion$/],
   ['POST', /^writing-companion\/session$/],
   ['GET', new RegExp(`^records/${uuid}$`, 'i')],
+  ['GET|PUT', new RegExp(`^records/${uuid}/links$`, 'i'), ['version'], { values:{version:skillVersion.version} }],
   ['GET', new RegExp(`^records/${uuid}/related$`, 'i'), ['version', 'coordinate'], { values: {
     version: skillVersion.version, coordinate: value => ['original_text', 'derived_transcript'].includes(value),
   }, error: 'Choose an exact saved note version.' }],
@@ -316,7 +319,12 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
       Array.isArray(result.scopes) && (((body.purpose === 'connector' || body.purpose === 'agentroom') &&
         result.scopes.length === 1 && result.scopes[0] === 'agentroom:connector') ||
         (Array.isArray(body.scopes) && result.scopes.length === body.scopes.length && body.scopes.every(scope => result.scopes.includes(scope))));
-    if (!issuedWorkspaceGrant && !issuedDeveloperCredential) throw fail('The service returned an unexpected credential.', 502);
+    const issuedMemoryGrant = method==='POST' && pathname==='personal-memory' && body?.action==='grant' &&
+      !Object.hasOwn(result,'access_token') && /^[a-f0-9]{24}$/.test(result.id ?? '') &&
+      /^tmk_[A-Za-z0-9_-]{43}$/.test(result.token ?? '') && typeof result.expires_at==='string' &&
+      Number.isFinite(Date.parse(result.expires_at)) && Array.isArray(result.scopes) &&
+      result.scopes.length===1 && result.scopes[0]==='profile:read';
+    if (!issuedWorkspaceGrant && !issuedDeveloperCredential && !issuedMemoryGrant) throw fail('The service returned an unexpected credential.', 502);
   }
   if (result?.authorization_url) validateHandoff(result.authorization_url, account.origin, '/api/v1/connections/oauth/start', 'state');
   if (pathname === 'auth/link/native' && result?.url) validateHandoff(result.url, account.origin, '/api/v1/auth/link/native/start', 'ticket');

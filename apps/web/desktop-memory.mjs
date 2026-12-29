@@ -1,0 +1,216 @@
+import {escapeHTML as esc} from './api.mjs';
+import {activeTranslator,documentLanguage} from './interface-language.mjs';
+import {icon} from './desktop-icons.mjs';
+
+const t=(name,values)=>esc(activeTranslator()('personal.'+name,values));
+const date=(value,timed=false)=>new Intl.DateTimeFormat(documentLanguage(),{dateStyle:'medium',...(timed?{timeStyle:'short'}:{})}).format(new Date(value));
+const localTime=value=>{
+  const d=new Date(value);
+  return new Date(d.valueOf()-60000*d.getTimezoneOffset()).toISOString().slice(0,16);
+};
+const button=(action,title=action,cls='')=>`<button type="button" class="${cls}" data-mem="${action}">${t(title)}</button>`;
+const checkbox=(name,title,checked=false)=>`<label class="pm-check"><input type="checkbox" name="${name}" ${checked?'checked':''}> ${t(title)}</label>`;
+const review=row=>!['owner','stated'].includes(row.basis);
+const match=(rule,row)=>rule.id===row.id&&(rule.revision===row.revision||rule.follow&&row.basis==='owner');
+
+export function mountPersonalMemory({root,call,sections,identity,current,onOriginal}){
+  const controller=new AbortController();
+  const {signal}=controller;
+  let state,mode='',selected,history,timer,busy=false,serial=0,error=false;
+  let credential;
+  const live=()=>current()&&!signal.aborted;
+  const request=(body,path='')=>call('/personal-memory'+path,{signal,...(body?{method:'POST',body}:{})});
+  const available=()=>state.items.filter(row=>!review(row));
+  function learning(){
+    const {settings,provider,configured,ai_allowed}=state;
+    return `<form data-pm="settings" class="pm-panel">
+      <h2>${t('controls')}</h2>
+      <p>${t('enable',{provider:provider||'AI'})}</p>
+      ${!configured||!ai_allowed?`<p role="alert">${t('needAI')}</p>`:''}
+      <fieldset ${configured&&ai_allowed?'':'disabled'}>
+      ${checkbox('notes','learnNotes',settings.notes)}
+      ${checkbox('messages','learnMessages',settings.messages)}
+      ${checkbox('chat','useChat',settings.chat)}
+      </fieldset>
+      <p>${t('explain')}</p>
+      <div class="pm-actions"><button class="pm-primary" ${configured&&ai_allowed?'':'disabled'}>${t('save')}</button>${button('cancel')}</div>
+    </form>`;
+  }
+  function form(){
+    return `<form class="pm-panel" data-pm="save"><label>${t('value')}
+      <textarea autofocus required rows="3" name="value" maxlength="500">${esc(selected?.value||'')}</textarea></label>
+      <label class="pm-date"><select name="section" aria-label="${t('title')}">
+      ${['ongoing','now'].map(k=>`<option value="${k}" ${selected?.section===k?'selected':''}>${t(k)}</option>`).join('')}</select>
+      <span ${selected?.section==='now'?'':'hidden'}>${t('until')} <input type="datetime-local" name="until"
+      ${selected?.section==='now'?'required':''} value="${selected?.until?localTime(selected.until):''}" min="${localTime(Date.now())}"></span></label>
+      <div class="pm-actions"><button class="pm-primary">${t('save')}</button>${button('cancel')}</div></form>`;
+  }
+  function sharing(){
+    const rows=available();
+    const grants=state.grants.map(g=>`<article data-grant="${g.id}">
+      <div class="pm-actions"><strong>${esc(g.name)}</strong> <small>${date(g.expires_at,true)}</small>${button('revoke')}</div>
+      ${rows.filter(r=>g.selection.some(a=>match(a,r))).map(r=>`<p>${esc(r.value)}${g.selection.some(a=>a.id===r.id&&a.follow)?' · '+t('follow'):''}</p>`).join('')}</article>`).join('');
+    if(credential)return `<section class="pm-panel"><p>${t('secret')}</p><pre>${esc(identity.origin)}\n${esc(identity.userId)}</pre>
+      <input type="text" autocomplete="off" readonly data-secret aria-label="Token" value="${esc(credential)}">${button('cancel','close')}</section>`;
+    return `<div class="pm-panel">${grants?`<h2>${t('sharing')}</h2>${grants}`:''}
+      <form data-pm="grant"><p>${t('choose')}</p>
+      ${rows.map(row=>`<div class="pm-pick"><label class="pm-check"><input type="checkbox" name="item" value="${row.id}">
+        <span>${esc(row.value)}${row.until?' · '+date(row.until,true):''}</span></label>
+        <label class="pm-check pm-follow" hidden><input type="checkbox" name="follow" value="${row.id}">${t('follow')}</label></div>`).join('')}
+      ${rows.length?`<div class="pm-fields"><label>${t('recipient')}<input name="name" required maxlength="100" autocomplete="off"></label>
+        <label>${t('days')}<input type="number" required min="1" max="90" value="30" name="days"></label></div>`:''}
+      <div class="pm-actions">${rows.length?`<button disabled class="pm-primary">${t('grant')}</button>${button('export')}`:''}${button('cancel','close')}</div>
+      </form></div>`;
+  }
+  function evidence(){
+    if(!history)return `<p role="status">${t('loading')}</p>`;
+    return `<div class="pm-evidence">${history.map(({source,updated,value},i)=>`
+      ${i?`<small>${t('history')} · ${date(updated)}</small><p>${esc(value)}</p>`:''}
+      ${source?`<small>${t(source.type)} · ${date(source.time,true)}</small>
+        <blockquote>${esc(source.quote)}</blockquote>
+        ${source.type==='notes'?`<button type="button" data-mem="source" data-index="${i}">${t('original')}</button>`:''}`:
+        `<small>${t('owner')} · ${date(updated)}</small>`}`).join('')}
+      <div class="pm-actions">${button('edit',review(selected)?'confirm':'edit')}${button('forget')}</div></div>`;
+  }
+  function section(key){
+    const rows=state.items.filter(row=>row.section===key);
+    if(!rows.length)return '';
+    return `<section class="pm-list"><h2>${t(key)}</h2>${rows.map(row=>{
+      const open=selected?.id===row.id;
+      const owners=state.grants.filter(g=>g.selection.some(rule=>match(rule,row))).map(g=>esc(g.name));
+      const caption=[row.until?t('until')+' · '+date(row.until,true):date(row.updated),review(row)?t('private'):row.basis==='owner'?t('owner'):'',
+        owners.length?t('sharing')+' '+owners.join(', '):''].filter(Boolean).join(' · ');
+      return `<article data-id="${row.id}"><button class="pm-row" type="button" data-mem="read" aria-expanded="${open}">
+        <span>${esc(row.value)}<small>${caption}</small></span><span aria-hidden="true">›</span></button>
+        ${open?mode==='edit'?form():mode==='forget'?`<div class="pm-panel"><p>${t('forgetAsk')}</p><div class="pm-actions">${button('remove','forget')}${button('cancel')}</div></div>`:evidence():''}</article>`;
+    }).join('')}</section>`;
+  }
+  function render(){
+    if(!live())return;
+    const controls=`<div class="library-tools"><button class="library-create" type="button" data-mem="add" aria-label="${t('add')}">${icon('plus',16)}<span>${t('add')}</span></button></div>`;
+    root.innerHTML=`<div class="library-content personal-memory">
+      <header class="library-title library-heading"><h1 tabindex="-1">${esc(activeTranslator()('nav.library'))}</h1>${state?controls:''}</header>
+      ${sections}<div class="pm-body"><div role="alert" data-pm-error></div>
+      ${!state?error?'':`<p role="status">${t('loading')}</p>`:`
+        <div class="pm-tools">${button('controls')}${button('access')}</div>
+        ${mode==='controls'?learning():mode==='access'?sharing():mode==='add'?form():''}
+        ${state.paused?`<p>${t('paused')}</p>`:''}
+        ${state.jobs.queued||state.jobs.processing?`<p role="status">${t('processing')}</p>`:''}
+        ${state.jobs.failed?button('retry'):''}
+        ${section('now')}${section('ongoing')}
+        ${!state.items.length&&!mode?`<section class="pm-empty"><h2>${t('empty')}</h2><p>${t(state.last?.status==='skipped'?'skipped':'hint')}</p></section>`:''}
+      `}</div></div>`;
+    if(error)showError();
+    root.querySelector('textarea[autofocus]')?.focus();
+  }
+  function showError(){
+    const box=root.querySelector('[data-pm-error]');
+    if(box)box.innerHTML=t('error')+' '+button('again');
+  }
+  function reset(){selected=history=credential=undefined;mode='';error=false;serial++;}
+  function schedule(){
+    clearTimeout(timer);
+    if(!state||!live()||mode)return;
+    const remaining=state.items.filter(r=>r.until).map(r=>Date.parse(r.until)-Date.now());
+    const delay=state.jobs.processing||state.jobs.queued?1500:Math.min(30000,...remaining);
+    timer=setTimeout(()=>void refresh(),Math.max(500,delay));
+  }
+  async function refresh(){
+    if(busy||mode||!live())return;
+    const seq=++serial;
+    try{
+      const next=await request();
+      if(live()&&seq===serial){
+        if(error||JSON.stringify(state)!==JSON.stringify(next)){state=next;error=false;render();}
+        schedule();
+      }
+    }catch{if(live()&&seq===serial){error=true;render();}}
+  }
+  async function submit(body){
+    if(!live()||busy)return;
+    serial++;busy=true;
+    const container=root.querySelector('.pm-body');
+    container.inert=true;
+    try{
+      const next=await request(body);
+      if(!live())return;
+      reset();
+      if(body.action==='grant'){mode='access';credential=next.token;}
+      else {state=next;if(body.action==='revoke')mode='access';}
+      render();schedule();
+    }catch{if(live())showError();}
+    finally{busy=false;container.inert=false;}
+  }
+  root.addEventListener('change',event=>{
+    const target=event.target;
+    if(target.name==='section'&&target.form?.dataset.pm==='save'){
+      const dateInput=target.form.elements.until;
+      dateInput.parentElement.hidden=target.value!=='now';
+      dateInput.required=target.value==='now';
+      dateInput.disabled=!dateInput.required;
+    }
+    if(target.name==='item'&&target.form?.dataset.pm==='grant'){
+      target.closest('.pm-pick').querySelector('.pm-follow').hidden=!target.checked;
+      target.form.querySelector('button.pm-primary').disabled=!target.form.querySelector('input[name=item]:checked');
+    }
+  },{signal});
+  root.addEventListener('submit',event=>{
+    const form=event.target;
+    if(!form.dataset.pm)return;
+    event.preventDefault();
+    const fields=new FormData(form);
+    if(form.dataset.pm==='settings')return void submit({action:'settings',settings:{notes:fields.has('notes'),messages:fields.has('messages'),
+      chat:fields.has('chat'),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone}});
+    if(form.dataset.pm==='save')return void submit({action:'save',...(selected?{id:selected.id,revision:selected.revision}:{}),
+      value:fields.get('value'),section:fields.get('section'),...(fields.get('section')==='now'?{until:new Date(fields.get('until')).toISOString()}:{})});
+    if(form.dataset.pm==='grant'){
+      const selection=available().filter(r=>fields.getAll('item').includes(r.id))
+        .map(({id,revision})=>({id,revision,follow:fields.getAll('follow').includes(id)}));
+      if(selection.length)void submit({action:'grant',name:fields.get('name'),days:Number(fields.get('days')),selection});
+    }
+  },{signal});
+  root.addEventListener('click',async event=>{
+    const control=event.target.closest('[data-mem]');
+    if(!control||busy||!live())return;
+    const action=control.dataset.mem;
+    if(action==='source'){
+      const source=history[Number(control.dataset.index)].source;
+      return onOriginal({record_id:source.id,version:source.version,quote:source.quote,coordinate:'original_text'});
+    }
+    if(action==='retry')return submit({action:'retry'});
+    if(action==='revoke')return submit({action:'revoke',id:control.closest('article').dataset.grant});
+    if(action==='remove')return submit({action:'forget',id:selected.id,revision:selected.revision});
+    if(action==='export'){
+      const picked=new FormData(control.form).getAll('item');
+      const rows=available().filter(r=>picked.includes(r.id));
+      if(!rows.length)return;
+      const content=['# About me',...['now','ongoing'].flatMap(key=>{
+        const items=rows.filter(row=>row.section===key);
+        return items.length?['## '+activeTranslator()('personal.'+key),...items.map(r=>'- '+r.value.replace(/\s+/gu,' ')+(r.until?' ('+r.until+')':''))]:[];
+      })].join('\n\n');
+      const link=document.createElement('a');
+      link.href=URL.createObjectURL(new Blob([content],{type:'text/markdown'}));link.download='ABOUT.md';link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),1000);return;
+    }
+    if(action==='edit'||action==='forget'){mode=action;render();return;}
+    const id=control.closest('article')?.dataset.id;
+    const close=selected?.id===id&&action==='read'||mode===action;
+    const wasSecret=!!credential;
+    reset();clearTimeout(timer);
+    if(action==='cancel'||action==='again'||close||wasSecret){render();return refresh();}
+    mode=action;
+    if(mode==='read'){
+      selected=state.items.find(row=>row.id===id);
+      const seq=serial;
+      render();
+      try{
+        const result=await request(null,'/'+id);
+        if(!live()||serial!==seq)return;
+        history=result.history;
+      }catch{if(!live()||serial!==seq)return;error=true;}
+    }
+    render();
+  },{signal});
+  render();void refresh();
+  return {refresh,canLeave:()=>!busy,moved(){},dispose(){reset();clearTimeout(timer);controller.abort();root.replaceChildren();}};
+}

@@ -8,7 +8,7 @@ const body={model:route.model,system:[{type:'text',text:'Synthetic'}],messages:[
   tools:[{name:'lookup',input_schema:{type:'object'}}]};
 test('chat thinking depths map to each provider and override Sol reasoning effort',()=>{
   const {models}=chatModels({TORMIE_CHAT_SOL:'1',TORMIE_OPENAI_API_KEY:'synthetic'}, {dsh:{},model:'deepseek-flash'});
-  assert.deepEqual(models[0].thinking.levels,{low:'low',medium:'medium',high:'high'});
+  assert.deepEqual(models[0].thinking.levels,{low:'low',medium:'medium',high:'high',xhigh:'xhigh',max:'max'});
   assert.deepEqual(models[1].thinking.levels,{low:'low',medium:'high',high:'max'});
   assert.deepEqual(chatThinking(models[0]),{depth:'low',effort:'low'});
   assert.deepEqual(chatThinking(models[0],'high'),{depth:'high',effort:'high'});
@@ -18,7 +18,10 @@ test('chat thinking depths map to each provider and override Sol reasoning effor
   const outbound={thinking:{type:'disabled'}};
   applyAnthropicThinking(outbound,chatThinking(models[1],'low'));
   assert.deepEqual(outbound,{thinking:{type:'enabled'},output_config:{effort:'low'}});
-  assert.equal(openAIRequest({...body,messages:[{role:'user',content:'x'}]},{...route,reasoningEffort:'high'}).reasoning.effort,'high');
+  for(const depth of ['low','medium','high','xhigh','max']){
+    const {effort}=chatThinking(models[0],depth);
+    assert.equal(openAIRequest({...body,messages:[{role:'user',content:'x'}]},{...route,reasoningEffort:effort}).reasoning.effort,depth);
+  }
 });
 
 test('Sol retains long context, images and paired tool receipts without hidden thinking',()=>{

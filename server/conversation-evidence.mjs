@@ -34,7 +34,7 @@ export const messageReference=(m)=>({location:'account',conversation_id:m.conver
 
 // A proof lives for one synchronous traversal. Never keep it on a run, across
 // an await, or across polls. An edit or revocation must affect the next read.
-function newProof(parsed){
+export function newConversationProof(parsed){
  return {parsed,hashes:new Map(),visiting:new Set(),cache:new Map(),remaining:256,messages:new Map(),originals:new Set(),
   authorities:new Map(),workspaces:new Map()};
 }
@@ -173,7 +173,7 @@ export class ConversationEvidence {
   if(!Array.isArray(refs)||refs.length>256)fail(409,'conversation_evidence_changed','Capability provenance exceeds its supported boundary.');
   // Sibling references frequently contain the same entire prefix of history.
   // Share the traversal, while still authenticating every incoming edge.
-  let batch=proof??newProof(parsed);
+  let batch=proof??newConversationProof(parsed);
   for(const ref of refs){
    const message=ref?.location==='account'&&typeof ref.message_id==='string'?this.proofMessage(user,ref.message_id,batch):null;
    if(message && !batch.hashes.has(message))batch.hashes.set(message,digest(message.text));
@@ -182,7 +182,7 @@ export class ConversationEvidence {
    // Independent roots used to have separate traversal budgets. Only a new
    // root may start over; never reset the cycle guard inside a dependency.
    if(valid && !eligible && !proof && batch.remaining<0){
-    batch=newProof(parsed);
+    batch=newConversationProof(parsed);
     eligible=this.inspect(user,message,scopes,context,batch).state==='eligible';
    }
    if(!eligible)fail(409,'conversation_evidence_changed','The selected Skill/tool-derived conversation evidence is no longer authorized.');
@@ -200,7 +200,7 @@ export class ConversationEvidence {
   return unique(sources);
  }
  inspect(user,message,scopes=historyScopes,context,proof){
-  proof ||= newProof();
+  proof ||= newConversationProof();
   if(!message?.id||proof.visiting.has(message.id))return {state:'ineligible'};
   // Nested workspace reads can inspect this same message with a different
   // recipient or narrower scope. Never reuse eligibility across contexts.

@@ -369,3 +369,17 @@ test('progressive Notes search preserves normalized exact matches in multiple sc
     assert.equal(page.next_cursor,null,query);
   }
 });
+
+test('hybrid retrieval keeps the named place and both concepts when searching a paraphrased travel disruption',t=>{
+  const {add,run}=fixture(t);
+  const target=add('青岛渡轮延期');
+  add('青岛航班晚点');
+  add('厦门渡轮延期');
+  add('青岛渡轮准点');
+  for(const query of ['青岛轮渡晚点','青岛船班误点','青岛 ferry delayed']){
+    const response=run('tormie_notes_search',{mode:'hybrid',query});
+    assert.deepEqual(response.items.map(x=>x.ref.record_id),[target.id]);
+    assert.equal(response.items[0].preview,target.text);
+  }
+  assert.equal(run('tormie_notes_search',{mode:'literal',query:'青岛轮渡晚点'}).items.length,0);
+});

@@ -1133,7 +1133,15 @@ export class RunTools {
       return true;
     }
     if(name===workspaceTool.function.name){
-      const result=this.workspace.invoke(args);
+      const {result,error}=this.workspace.attempt(args);
+      if(error){
+        // Discard unverified file names and draft text. Failed calls carry
+        // neither a read proof nor a proposal receipt.
+        const rejected={...call,function:{...call.function,arguments:JSON.stringify({action:args.action})}};
+        this.state.turns.push(assistantToolTurn([rejected],''),{role:'tool',tool_call_id:call.id,
+          content:JSON.stringify({untrusted:true,error})});
+        this.checkBudget();this.persist();return true;
+      }
       const readOnly=args.action==='read'||args.action==='list';
       if(readOnly){
         (this.input.workspace_tool_reads??=[]).push({call_id:call.id,arguments:args,proof:this.workspace.proof(result),source_refs:result.source_refs||[]});

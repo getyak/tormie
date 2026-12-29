@@ -45,6 +45,17 @@ for(const engine of [chromium,webkit])test(engine.name()+': real helper menu ope
  assert.ok(await page.evaluate(()=>nativeCalls.some(call=>call.kind==='workspaceToolbar'&&call.enabled)));
  assert.ok(await page.evaluate(()=>nativeCalls.some(call=>call.kind==='installationWorkspaceReady')));
  const trigger=page.locator('[data-desktop-menu="'+note.id+'"]');
+ await page.locator('[data-record="'+note.id+'"]').hover();
+ await page.locator('[data-note-map="'+note.id+'"]').click();
+ const map=page.locator('dialog.note-map');
+ await map.locator('[data-nm=link]').click();
+ await map.locator('.nm-results button').filter({hasText:'Another synthetic'}).click();
+ await map.getByText('Notes linked',{exact:true}).waitFor();
+ await map.locator('[data-filter=links]').click();
+ await map.locator('[data-key="'+otherNote.id+'@1"]').click();
+ await map.locator('[data-key="'+note.id+'@1"]').waitFor();
+ await page.keyboard.press('Escape');
+ await map.waitFor({state:'detached'});
  await trigger.click();
  const noteMenu=page.getByRole('menu',{name:'Note actions'});
  await noteMenu.waitFor();

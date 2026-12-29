@@ -1,0 +1,76 @@
+# Evaluating the notebook Agent
+
+Run `node --test tests/tooling/agent-eval.test.mjs` offline. The tests use synthetic records. These modules read no credentials and do not select a paid destination. The programmatic interface requires an explicit transport.
+
+## Private campaign
+
+Use an owner-only directory outside the repository. Confirm origin, account ID, model project, budget and permission to process the chosen material before connecting a provider. Filter sensitive content before sampling. Never point a lane at a live workspace. Local replay databases contain **private originals and responses**. Restrict the parent directory and its backups, including SQLite journals. Keep them out of CI, version control, debug traces and shared reports.
+
+Order inputs by original time with a stable tie-breaker. Give each version an opaque, unique reference. Freeze model, code, input, settings and evaluation date for each comparison. Each lane takes a prefix of history and then receives new captures one at a time. Seed records use save-only receipts. This operation never requests model work for the seed. Capture tests explicitly submit the later text as a new note in an isolated workspace. They do not change the import path.
+
+The following synthetic example assumes the caller provides a private `dir`, a validated dollar ceiling `amount`, and `send(body, {id, signal})` returning the parsed Responses result with its usage. The sender should forward the request ID for accounting, reject redirects and disable implicit retries. No provider keys belong in this directory.
+
+```js
+import {join} from 'node:path';
+import {existsSync} from 'node:fs';
+import {Budget} from './ledger.mjs';
+import {responsesAdapter} from './responses.mjs';
+import {replayCaptures} from './replay.mjs';
+import {judgeLane} from './judge.mjs';
+import {report} from './metrics.mjs';
+
+export async function evaluate({dir,amount,send,variant,compareTo}) {
+  const rows = [
+    {ref:'a',ts:'2026-01-01T01:00:00Z',body:'Synthetic history',tags:[]},
+    {ref:'b',ts:'2026-01-02T01:00:00Z',body:'I plan to read the book North Quay.',tags:[]}
+  ];
+  const budget = new Budget(join(dir,'budget.db'),amount);
+  try {
+    const adapter = responsesAdapter({budget,variant,send});
+    const stop = () => adapter.stop() || existsSync(join(dir,'PAUSE')) || existsSync(join(dir,'CANCEL'));
+    const offset = 1;
+    await replayCaptures({dir:join(dir,variant+'-'+offset),rows,variant,seed:1,offset,
+      transport:adapter.transport,stop,onReceipt:({idx,feedback})=>console.log(idx,feedback)});
+    if (!stop()) await judgeLane({dir,variant,offset,compareTo,asOf:'2026-01-03',judge:adapter.judge,stop});
+    if (!stop()) return report({dir,variant,offsets:[offset]});
+  } finally { budget.close(); }
+}
+```
+
+For a mixed-model run, pass a stage map such as `models: {memory:'gpt-6.1-terra', library:'gpt-6-luna', feedback:'gpt-6-luna'}` to `responsesAdapter`. Omitted stages default to `gpt-6.2-sol`. Set `expected`, `judge` and `blind` explicitly when changing the rater. The reservation records its own model. Verify that the sender does not substitute a different one. Keep the stage map fixed on resume. When changing both prompts and models, report the combined difference and also compare the prompts on a fixed model.
+
+On supported Responses models, `cachePrior:true` adds a [cache breakpoint](https://developers.openai.com/api/docs/guides/prompt-caching) after the earlier Memory observations. It preserves the entire input. Compare actual cache reads, writes and cost per checked card. Never treat cache reuse as authorization to use a withdrawn source. The ledger rejects unpriced cache lifetimes.
+
+Pass `prepareOnly:true` to `replayCaptures` to load a historical prefix without a transport. Resume with the same inputs and a transport. The checkpoint advances after each save-only receipt. When sharing a process, finish opening large stores before starting timed provider work. Allow only one writer per lane. Use distinct non-overlapping offsets for concurrent lanes. Parallel prefixes reproduce earlier originals, but do not carry another lane’s generated state. Use one lane for a continuous cross-capture memory experiment. Run the baseline first, then a new variant with the same offsets and `compareTo` set to the baseline name. Run one judge per offset at a time. Changing the rubric or provider requires a separate campaign. The bridge buffers a text response before streaming to the feedback worker. Elapsed time measures completion of all three workers, so measure first-token latency separately.
+
+Create PAUSE or CANCEL to stop scheduling work. In-flight calls may finish. Resume a paused job by removing PAUSE and submitting the same arguments. Inspect interrupted receipts and pending spend before retrying. A completed capture, verdict or pairing is reused. Transport failure or incomplete accounting halts the adapter. A crash after sending a request can still incur charges. The shared ledger retains that reservation. A new request needs its own reservation. A budget refusal in a concurrent lane can be temporary until other requests settle. Reconcile unknowns against provider receipts before releasing any hold. Review [the provider price schedule](https://developers.openai.com/api/docs/pricing) before using the Sol, Terra or Luna text-only estimates. It does not cover external tools, files, audio, images or other service tiers.
+
+## Interpret the evidence
+
+- Compare expected input count with checked, nonempty replies, Library readiness, Memory failures, judged rows and unlabeled rows. A ready job can correctly save nothing. Inspect written cases separately. A positive means at least one write per source. Agreement measures whether any action was expected. It cannot certify the identity, date, status, basis or truth of a specific item.
+- The tool-free expectation pass sees only the original and dates. The grading pass sees the reply, execution state and saved items. Both return fixed labels. A model judging its own family can share its errors. Keep uncertain labels separate and review disagreements. Check whether private review candidates were promoted to stated facts. Never count tentative material as usable conversation context.
+- Randomize A/B positions. Check order stability by reversing them. Keep a later time window for confirmation. Report usefulness and unsupported claims separately. Strong overall scores can conceal rare missed writes.
+- Test link retrieval with disjoint text, duplicate originals and exact revisions. Check removal and restoration against **both** ends, search pages and memory consent. Test owner correction, one-turn exceptions, expiry and forgetting across fresh and resumed sessions. Verify each write against persisted state, including approval and retry. Run the actual conversation harness separately with `node scripts/eval-harness.mjs` where the pinned runtime is available.
+
+Explicit incoming references follow the useful distinction in [Trilium backlinks](https://docs.triliumnotes.org/user-guide/note-types/text/links/backlinks). [QMD](https://github.com/tobi/qmd) offers a complementary approach to ranked discovery. Similarity alone cannot establish an authored link. [LangMem](https://langchain-ai.github.io/langmem/reference/tools/) separates memory operations, while [Graphiti](https://github.com/getzep/graphiti) tracks changing facts over time. Tormie retains its existing source versions, owner approvals, expiration and withdrawal rules. None of these comparisons require another copy of the notebook or a new external service.
+
+## Retain an evaluation and report one person's usage
+
+Keep the original authorized account and each isolated workspace in place. Use a separate private campaign directory for the next experiment. On the owner's machine, maintain an account index under `~/.local/state/tormie-agent-eval/` with a link to every run, its dates, the comparison viewer and the cost breakdown. Exclude this directory from public artifacts. Record whether the results are available in the app or only in the local viewer. Do not merge conflicting test histories into a live account.
+
+After all workers stop, verify that the stage prefixes in the campaign ledger identify the intended run and every lane for that prefix. Call `retainCampaign` with a private source fingerprint matched to the verified identity. The function indexes workspaces already under that directory and pins their owner fingerprints, relative paths and aggregate usage in an owner-only `retained.json`. Repeating the operation verifies the index. A changed identity or usage fails the comparison. The index is not a backup of the databases. Preserve the directory, including any SQLite sidecars, under the owner's normal private backup policy.
+
+```js
+import {retainCampaign, forecast} from './usage.mjs';
+const {usage}=retainCampaign({
+  dir, captures:{candidate:[0,250]}, dialogues:{routine:[0]}
+}, verifiedSourceFingerprint);
+const day=forecast(usage.capture,10,usage.dialogues.routine,3);
+```
+
+Here the final replay occupies `candidate-0` and `candidate-250`. The dialogue workspace is `dialogues/routine-0`. Capture receipts must use the exact suffixes `.feedback`, `.library`, `.memory`. Dialogue prefixes are exclusive to the named scenario. A user turn can involve many model calls. The ledger has no lane ID, so keep variants and workloads on distinct stage prefixes. Never extrapolate the price of a whole benchmark to a user.
+
+- Report campaign totals, time zone, settled and missing receipts, and estimates separately from actual charges or revenue. Cache hits are part of input tokens. A legacy ledger keeps its stored estimates.
+- Divide the three capture workers' observed usage by unique checked cards, including silent outcomes. Exclude tuning runs, model grading, blind comparisons and separately replayed retries from the single-user estimate. Show input, output and costs by stage.
+- For dialogues, divide model usage by completed user turns, including all tool calls. Show short and long conversations separately. Give a daily and monthly example with explicit activity and cache assumptions. Historical note dates measure activity, not the dates of API calls.
+- Preserve one private comparison page across versions. Keep per-run results separate and accessible from the index. Use the source identifier and exact revision, not the note body alone, when joining records.

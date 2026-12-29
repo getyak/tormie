@@ -358,3 +358,18 @@ test('developer credentials and CLI approval cross the pinned Mac bridge with ex
   ]) await assert.rejects(handleAccountAPI(bad));
   assert.equal(f.calls.length, 7);
 });
+
+test('Memory only returns a dedicated profile credential on explicit grant creation',async()=>{
+ const f=fixture();
+ const grant={id:'c'.repeat(24),token:'tmk_'+'a'.repeat(43),scopes:['profile:read'],expires_at:new Date().toISOString()};
+ const path='/personal-memory';
+ const issue=()=>handleAccountAPI({...f,path,method:'POST',body:{action:'grant'}});
+ f.account.signedInRequest=async()=>grant;
+ assert.deepEqual(await issue(),grant);
+ await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
+ await assert.rejects(handleAccountAPI({...f,path,method:'POST',body:{action:'save'}}));
+ for(const change of [{token:'tms_'+'a'.repeat(43)},{scopes:['records:read']},{access_token:'unexpected'}]){
+  f.account.signedInRequest=async()=>({...grant,...change});
+  await assert.rejects(issue());
+ }
+});

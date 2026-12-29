@@ -308,6 +308,8 @@ export class RunService {
       fail(403,'pages_denied','Enable Agent access in Library → Spaces to discuss this Space.');
     input.space_sources_authorized = !messageOnly && space_sources_authorized === true;
     if(!messageOnly&&kind==='conversation'&&agent_id==='tormie'&&include_onboarding) {
+      if(include_workspace&&!agentroom_connector&&!note_research&&!note_research_session&&!calendar_note_search&&!writing_draft&&!task_id&&!card_reflection)
+        input.personal_memory_allowed=true;
       const progress=this.onboarding?.snapshot(user);
       if(progress)input.onboarding_context=progress;
     }
@@ -898,6 +900,9 @@ export class RunService {
         budget:this.inputBudget(input)-reservedInput});
     }
     const sources = this.sources(row, input);
+    const mode=row.kind==='feedback'?'feedback':input.conversation_mode??
+      (row.kind==='conversation'?(input.context_anchor?'card':this.store.conversation(row.user_id,row.conversation_id).is_primary?'main':'conversation'):row.kind);
+    const personalMemory=input.personal_memory_allowed&&['main','conversation'].includes(mode)?this.store.personalMemory?.chat(row.user_id):undefined;
     let history,referencedFeedback=null; let summary = { priorSummary: null, references: [], reused: false, coverage: 0 };
     if (row.kind === 'delegation') history = [{role:'user',text:'An owner-approved Agent delegated this bounded task. This is an Agent invocation, not a newly typed human message. Use only the supplied task, selected sources and saved preferences. Do not delegate again or take external actions. Task: ' + input.task_prompt}];
     else if(row.kind==='scheduled' && input.task_space){
@@ -947,7 +952,7 @@ export class RunService {
       let recent=this.store.db.prepare(ordered+' LIMIT ?').all(...scope.args,native?2:windowSize).reverse();
       if(native && recent.at(-1)?.id===input.message_id){
         this.dshSessions??=new DshSessions(this.store.db);
-        session=this.dshSessions.open(row,input,this.chatRoute(input)?.model??this.config.ai.model,recent.at(-2),message=>this.eligibleHistory(row,input,message));
+        session=this.dshSessions.open(row,input,this.chatRoute(input)?.model??this.config.ai.model,recent.at(-2),message=>this.eligibleHistory(row,input,message),personalMemory);
         if(session.checkpoint)recent=recent.slice(-1);
       }
       if(native && !session?.checkpoint)recent=this.store.db.prepare(ordered).all(...scope.args).reverse();
@@ -1036,8 +1041,6 @@ export class RunService {
         agentSpace.profile = { ...agentSpace.profile, role: '' };
       }
     }
-    const mode=row.kind==='feedback'?'feedback':input.conversation_mode??
-      (row.kind==='conversation'?(input.context_anchor?'card':this.store.conversation(row.user_id,row.conversation_id).is_primary?'main':'conversation'):row.kind);
     const toolDiscovery=input.execution_engine==='dsh'?'dsh':this.config.ai.tool_namespaces?'namespaces':'search';
     let anchorMetadata;
     if(mode==='card' && input.context_anchor){
@@ -1048,7 +1051,7 @@ export class RunService {
         ? {tags:tags||[]} : {tags_omitted:true})};
     }
     const referenceDay=input.tool_state?.requests?.some(request=>request.reference_day_read&&request.tool==='tormie_notes_read'&&request.status==='complete') ? input.reference_day : null;
-    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, writingDraft:input.writing_draft, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, turnImages:turnImages(input), agentSpace, workspace, reactionActions, onboardingContext:input.onboarding_context, responderName:input.agent_name, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true,
+    const compiled = compileContext({ personalMemory, messages: history, sources, referencedFeedback, budget, mode, writingDraft:input.writing_draft, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, turnImages:turnImages(input), agentSpace, workspace, reactionActions, onboardingContext:input.onboarding_context, responderName:input.agent_name, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true,
       chatBubbles:!!input.chat_sequence,steeredFrom:input.steered_from,
       scopedResearch:!agentSearch(input) && !!input.note_research_session && !!input.note_research_scope,
       researchSkill:input.research_skill,

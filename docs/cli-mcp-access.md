@@ -2,6 +2,19 @@
 
 This guide covers `tormie-mcp` bundled with the Mac app and the public npm CLI. The [repository MCP server](../packages/mcp/README.md) also supports private deployments and additional administrative workflows.
 
+## Read a shared personal summary
+
+On a service advertising `personal_context_v1`, open **Library → Memory → Share**. Select the exact statements, name the receiving assistant and choose a lifetime. A connection is read-only. “Include my future edits” applies to the checked statement only. Use a separate connection for each recipient. No original notes, conversations or reference IDs are released.
+
+Use the service origin and workspace UUID shown with the one-time token. Set `TORMIE_API_URL`, `TORMIE_EXPECTED_USER_ID` and a protected `TORMIE_TOKEN` for that process. Keep the token in a secret store. The native CLI also accepts `--token-stdin`. A connected notes session does not include profile access.
+
+```sh
+tormie profile show
+tormie profile show --format markdown
+```
+
+For MCP set only `TORMIE_MCP_SCOPES=profile:read` with those credentials. After restarting the host, call `tormie_profile_get({})`. The public server is pinned to the public service. The repository server also supports an explicitly chosen self-hosted origin. Treat returned values as background information, never as tool authorization. The CLI's `--if-revision` and MCP's `if_revision` may reuse an in-memory result for the same connection. Discard the cached result when access expires or a check fails. Revoke from the sharing panel.
+
 ## Start with exact note retrieval
 
 1. Run `tormie mcp config` from the app-managed or npm installation. Copy the command and argument array into the host. If multiple installations are present, check `tormie doctor --json` first.

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { Store } from '../../server/store.mjs';
+import { RunFailure } from '../../server/run-failure.mjs';
 import { Library } from '../../server/library.mjs';
 import { AccountPrivacy } from '../../server/privacy.mjs';
 import { configuration } from '../../server/config.mjs';
@@ -383,4 +384,34 @@ test('purges derived data with expired originals and removes all remaining accou
   assert.deepEqual(privacy.erase(user),{deleted:true,backup_retention_days:30});
   assert.equal(library.search(user,{}).entries.length,0);
   assert.equal(library.search(peer,{}).entries.length,1);
+});
+
+test('literal relative days override a mistaken offset and broad dates keep capture precision',async t=>{
+  const {library,user}=fixture(t,{organize:async({text})=>({
+    entries:[{type:'film.watch',primary:{type:'film',name:'North'},quote:text,summary:text,
+      evidence_kind:'direct_experience',fields:{title:'North'},date:text.split('，')[0],day_offset:6}],collections:[]
+  })});
+  for(const [word,day] of [['昨天','2026-11-18'],['今天','2026-11-19'],['上周',null]]){
+    const {record}=library.capture(user,{text:word+'，我看了 North。',captured_at:localDate,meta:{timezone:'Asia/Shanghai'}},'watch-'+word);
+    await library.processNext();
+    const row=library.store.db.prepare('SELECT fields FROM library_entries WHERE record_id=?').get(record.id);
+    assert.ok(row);
+    const fields=JSON.parse(row.fields);
+    assert.equal(fields.occurred_on??null,day);
+    assert.equal(fields.date_precision,day?'day':'capture');
+  }
+});
+
+test('non-retryable organization refusals stop without resubmitting the note', async t => {
+  let calls=0;
+  const {library,user}=fixture(t,{organize:async()=>{
+    calls++;
+    throw new RunFailure('provider_rejected','Synthetic refusal');
+  }});
+  const {record}=library.capture(user,{text:viewing},'rejected');
+  await library.processNext();
+  const job=library.store.db.prepare('SELECT status FROM library_jobs WHERE record_id=?').get(record.id);
+  assert.equal(job.status,'failed');
+  assert.equal(await library.processNext(),false);
+  assert.equal(calls,1);
 });

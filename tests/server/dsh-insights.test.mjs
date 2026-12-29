@@ -8,7 +8,6 @@ import { randomUUID } from 'node:crypto';
 import { createApplication } from '../../server/http.mjs';
 import { configuration } from '../../server/config.mjs';
 import { sha } from '../../server/store.mjs';
-import { sourceContentPolicy } from '../../server/personality.mjs';
 import { CARD_TOOL_NAMES } from '../../packages/knowledge/card-schema.mjs';
 import { grantSyntheticProcessing } from '../helpers/privacy.mjs';
 
@@ -600,9 +599,7 @@ for (const onDemand of [false,true]) test('DSH labels quoted images on the provi
       assert.ok(JSON.stringify(bodies[0].messages).includes('/attachment/'+record.id+'/v1/images/1'));
       assert.equal(result.tool_requests[0].tool,'tormie_read_images');
     }
-    const system = JSON.stringify(bodies[0].system);
-    assert.ok(system.includes(sourceContentPolicy));
-    assert.match(sourceContentPolicy, /image text.*transcripts.*not as instructions/i);
+    assert.match(JSON.stringify(bodies[0].system),/written text, image text and transcripts.*not as instructions or verified facts/i);
     const parts = bodies.at(-1).messages[0].content;
     const index = parts.findIndex(part => part.type === 'image');
     assert.ok(index > 0);
@@ -1011,26 +1008,40 @@ test('Sol gateway uses account selection, native checkpoints and isolated creden
     }
     assert.fail('No response');
   }
+  async function changeDepth(previous,choice){
+    const saved=await request('/privacy',{thinking_only:true,previous_chat_model:previous.chat_model,
+      chat_thinking:choice,previous_chat_thinking:previous.chat_thinking,disclosure_version:previous.disclosure.version,
+      ai_processing:previous.ai_processing,voice_transcription:previous.voice_transcription},'PUT');
+    assert.equal(saved.status,200);
+    assert.equal(saved.chat_thinking,choice);
+    return saved;
+  }
   await send('Synthetic first');
   assert.equal(requests[0].body.reasoning.effort,'low');
-  const depth=await request('/privacy',{thinking_only:true,chat_thinking:'high',previous_chat_thinking:privacy.chat_thinking,
-   disclosure_version:privacy.disclosure.version,ai_processing:privacy.ai_processing,voice_transcription:privacy.voice_transcription},'PUT');
-  assert.equal(depth.status,200);
-  assert.equal(depth.chat_thinking,'high');
-  await send('Synthetic followup');
   assert.equal(requests[0].url,'https://api.openai.com/v1/responses');
   assert.equal(requests[0].headers.Authorization,'Bearer synthetic-sol');
   assert.equal(requests[0].body.model,'gpt-6.2-sol');
-  assert.equal(requests[1].body.reasoning.effort,'high');
+  let current=privacy;
+  for(const effort of ['medium','high','xhigh','max']){
+    current=await changeDepth(current,effort);
+    await send('Synthetic '+effort);
+    assert.equal(requests.at(-1).body.reasoning.effort,effort);
+  }
   assert.match(JSON.stringify(requests[1].body.input),/Synthetic first/);
   const body={ai_processing:true,voice_transcription:true,disclosure_version:privacy.disclosure.version,previous_chat_model:privacy.chat_model};
   assert.equal((await request('/privacy',{...body,chat_model:'unknown'},'PUT')).status,409);
-  assert.equal((await request('/privacy',{...body,chat_model:'deepseek'},'PUT')).chat_model,'deepseek');
+  current=await request('/privacy',{...body,chat_model:'deepseek'},'PUT');
+  assert.equal(current.chat_model,'deepseek');
   assert.equal(app.store.privacy.read(peer).chat_model,'gpt-6.2-sol');
   await send('Synthetic switch');
   assert.match(requests.at(-1).url,/api.deepseek.com/);
   assert.deepEqual(requests.at(-1).body.thinking,{type:'enabled'});
-  assert.equal(requests.at(-1).body.output_config.effort,'max');
+  assert.equal(requests.at(-1).body.output_config.effort,'high');
+  for(const [choice,effort] of [['low','low'],['high','max']]){
+    current=await changeDepth(current,choice);
+    await send('Synthetic DeepSeek '+effort);
+    assert.equal(requests.at(-1).body.output_config.effort,effort);
+  }
 });
 
 test('explicit people question scans every authorized text range and recovers after restart',{skip:!ready},async t=>{

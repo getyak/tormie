@@ -32,6 +32,7 @@ pub(crate) struct Api {
 #[derive(Deserialize)]
 struct Account {
     id: Uuid,
+    #[serde(default)]
     email: String,
 }
 
@@ -237,6 +238,13 @@ impl Connection {
                 )
             }
         })?;
+        if user.email.is_empty()
+            && !session.token.as_ref().is_some_and(|grant| {
+                grant.kind == "api" && grant.scopes == ["profile:read"] && account.is_some()
+            })
+        {
+            return Err(invalid_response());
+        }
         if account.is_some_and(|account| user.id != account)
             || email.is_some_and(|expected| canonical_email(&user.email) != expected)
             || saved.as_ref().is_some_and(|profile| {

@@ -131,7 +131,8 @@ export class AccountPrivacy {
   if(this.config.chat){
    const preference=this.preference(user),model=preference?.model??this.config.chat.preferred;
    const route=this.chatRoute(model),thinking=route?chatThinking(route,preference?.thinking):undefined;
-   chat={chat_model:model,...(thinking?{chat_thinking:thinking.depth,chat_thinking_options:Object.keys(route.thinking.levels)}:{})};
+   chat={chat_model:model,...(thinking?{chat_thinking:thinking.depth,
+    chat_thinking_options:Object.keys(route.thinking.levels),chat_thinking_efforts:{...route.thinking.levels}}:{})};
   }
   return {...chat,user_id:user,ai_processing:current&&!!row.ai_processing,voice_transcription:!!voiceCurrent&&!!row?.voice_transcription,updated_at:row?.updated_at||null,disclosure};
  }
@@ -166,6 +167,7 @@ export class AccountPrivacy {
      input.voice_transcription!==previous.voice_transcription))
    fail(409,'privacy_disclosure_changed','Review your current settings before changing the model.');
   if(input.thinking_only===true && (!input.chat_thinking || input.chat_model!==undefined ||
+     (input.previous_chat_model!==undefined && input.previous_chat_model!==previous.chat_model) ||
      input.previous_chat_thinking!==previous.chat_thinking ||
      input.disclosure_version!==disclosure.version || input.ai_processing!==previous.ai_processing ||
      input.voice_transcription!==previous.voice_transcription))
@@ -178,18 +180,19 @@ export class AccountPrivacy {
    const route=this.chatRoute(targetModel);
    return !!route?.thinking?.levels && Object.hasOwn(route.thinking.levels,value);
   };
-  if(input.chat_thinking!==undefined && thinkingChange){
-   if(input.thinking_only!==true && (input.ai_only || input.disclosure_version!==disclosure.version ||
+  if(input.chat_thinking!==undefined){
+   if(thinkingChange && input.thinking_only!==true && (input.ai_only || input.disclosure_version!==disclosure.version ||
       input.previous_chat_thinking!==previous.chat_thinking))
     fail(409,'privacy_disclosure_changed','Refresh the available thinking depths before saving.');
-   if(!supportsThinking(input.chat_thinking))
+   if(typeof input.chat_thinking!=='string' || !supportsThinking(input.chat_thinking))
     fail(409,'privacy_disclosure_changed','Refresh the available thinking depths before saving.');
   }
   const write=()=>{
    const stored=this.preference(user);
    const model=input.chat_model!==undefined ? input.chat_model : previous.chat_model;
-   let thinking=input.chat_thinking!==undefined ? input.chat_thinking : (stored?.thinking ?? null);
-   if(thinking && !supportsThinking(thinking))thinking=null;
+   // A model-only switch uses the new route's default for an unsupported
+   // depth. Keep the explicit preference so switching back can restore it.
+   const thinking=input.chat_thinking ?? stored?.thinking ?? null;
    if(change || thinkingChange || (input.chat_thinking!==undefined && (stored?.thinking ?? null)!==thinking))
     this.store.db.prepare('INSERT INTO chat_preferences(user_id,model,thinking) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET model=excluded.model,thinking=excluded.thinking').run(user,model,thinking);
    if(input.model_only===true || input.thinking_only===true)return;

@@ -174,7 +174,7 @@ function grantList(t,lang,{tokens,loading,busy}){
       ${line(t('prefs.grantIdentifier'),`<code>${id}</code>`)}
      </dl>
     </details>
-    ${soon?button(t('prefs.renewCredential'),`data-developer-renew="${id}" ${loading||busy?'disabled':''}`):''}
+    ${soon&&!token.scopes.includes('profile:read')?button(t('prefs.renewCredential'),`data-developer-renew="${id}" ${loading||busy?'disabled':''}`):''}
     ${ended?'':button(t('prefs.revoke'),`id="as-developer-revoke-${id}" data-developer-revoke="${id}" aria-label="${t('prefs.revokeLabel')}${name} · ${id.slice(-6)}" ${loading?'disabled':''}`,'as-text-danger')}
    </div>`;
  };
