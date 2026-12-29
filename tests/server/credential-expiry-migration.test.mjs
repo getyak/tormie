@@ -23,7 +23,7 @@ test('legacy session migration preserves rows, indexes and revocation trigger', 
     db.close();
     const store=new Store(directory);
     assert.equal(store.db.prepare("SELECT name FROM sessions WHERE hash='hash'").get().name,'synthetic');
-    assert.deepEqual(store.db.prepare('SELECT hash FROM cli_device_grants ORDER BY hash').all().map(row=>row.hash),['read','write']);
+    assert.equal(store.db.prepare('SELECT count(*) AS n FROM cli_device_grants').get().n, 0, 'legacy token names and scopes cannot prove device approval');
     assert.equal(store.db.prepare("SELECT * FROM pragma_table_info('sessions') WHERE name='expires_at'").get().notnull,0);
     assert.ok(store.db.prepare("SELECT 1 FROM sqlite_master WHERE name='session_test_index'").get());
     store.db.prepare("DELETE FROM sessions WHERE hash='hash'").run();

@@ -1,3 +1,5 @@
+import { filmPath, serveFilm } from "./film.mjs";
+
 const BODY_LIMIT = 2048;
 const HOUR = 60 * 60 * 1000;
 const CONSENT_VERSION = "2026-11-07";
@@ -137,7 +139,7 @@ async function limiterKey(ip, bucket, secret) {
 
 const windowsReleaseBase = "https://github.com/getyak/tormie/releases";
 // Change the cache key when the website ships a newly verified fallback.
-const windowsFallback = "windows-v0.1.4";
+const windowsFallback = "windows-v0.1.5";
 const windowsChannel = `https://raw.githubusercontent.com/getyak/tormie/windows-downloads/windows-x64.json?preview=${windowsFallback}`;
 const windowsTagPattern = /^windows-v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/;
 const windowsDownloadFiles = new Map([
@@ -273,6 +275,8 @@ export default {
         status: 308,
         headers: { Location: `https://tormie.com${url.pathname}${url.search}` },
       });
+    } else if (url.pathname === filmPath) {
+      response = serveFilm(request, env.ASSETS);
     } else if (windowsDownloadFiles.has(url.pathname)) {
       response = await windowsDownload(request, windowsDownloadFiles.get(url.pathname));
     } else if (url.pathname === "/api/early-access") {

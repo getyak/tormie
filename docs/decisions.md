@@ -1,5 +1,11 @@
 # Decisions
 
+## 2026-12-28 — Keep progress messages visible in Chat
+
+The owner asked to keep each message readable after a reply finishes. This supersedes the December 21 and 25 decisions to fold progress into Activity. Web and Mac show each available `run.commentary` item as a plain-text bubble before the saved answer, including on reopening a conversation. The service still determines which updates can be shown. Only the saved answer supplies text for Copy and Reply.
+
+[Muse](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/) presents conversation as everyday messaging. [ChatGPT](https://help.openai.com/en/articles/9237897-searching-the-web-with-chatgpt) provides a separate way to inspect sources. In Tormie, the conversation stays readable in sequence while people can inspect tool receipts and sources on demand.
+
 ## 2026-12-23 — Local mailbox for Mac chat history
 
 Treat the account-bound Mac cache as a local mailbox rather than a text-only preview. A full page read stores the visible messages with their authorized `answer_view`, `citation_sources` and `sync_tag`, plus the newest 20 terminal runs with their tool records and tags. Mount those messages and runs together when a conversation opens, with the local reading position, before the background refresh.

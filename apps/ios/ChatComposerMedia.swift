@@ -393,6 +393,7 @@ struct ChatAudioPlayer: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var seekPosition = 0.0
   @State private var previewing = false
+  @State private var showElapsed = false
   @State private var waveform: VoiceWaveform?
   @State private var waveformUnavailable = false
   @State private var detailedWaveform: VoiceWaveform?
@@ -413,6 +414,7 @@ struct ChatAudioPlayer: View {
       .onAppear { playback.language = language }
       .onChange(of: language) { _, next in playback.language = next }
       .onChange(of: key) { _, _ in
+        showElapsed = false
         showDetail(nil); playback.release(); playback.chooseSpeed(1)
       }
       .onChange(of: playback.position) { _, _ in playback.checkFailure() }
@@ -544,14 +546,23 @@ struct ChatAudioPlayer: View {
   }
   private var speedControl: some View {
     let value = rateLabel(playback.speed)
-    let stamp = playback.duration > 0
-      ? clock(previewing ? seekPosition : max(0, playback.duration - playback.position).rounded(.up)) : "--:--"
-    let timing = language.text(previewing ? .iosAudioTimePreview : .iosAudioTimeRemaining)
+    let remaining = max(0, playback.duration - playback.position).rounded(.up)
+    let position = showElapsed ? clock(playback.position) : clock(remaining)
+    let stamp = playback.duration > 0 ? (previewing ? clock(seekPosition) : position) : "--:--"
+    let timing = language.text(previewing ? .iosAudioTimePreview : (showElapsed ? .iosElapsedTime : .iosAudioTimeRemaining))
     return Menu {
       Picker(language.text(.chatVoiceSpeed), selection: Binding(
         get: { playback.speed }, set: { playback.chooseSpeed($0) }
       )) {
         ForEach(VoicePlayback.rates, id: \.self) { option in Text(rateLabel(option)).tag(option) }
+      }
+      if compact && playback.duration > 0 {
+        Divider()
+        Button {
+          showElapsed.toggle()
+        } label: {
+          Label(language.text(showElapsed ? .iosAudioTimeRemaining : .iosElapsedTime), systemImage: "clock")
+        }.accessibilityIdentifier("voice-toggle-clock")
       }
     } label: {
       VStack(spacing: 1) {
@@ -565,8 +576,9 @@ struct ChatAudioPlayer: View {
         }.font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(liveVoiceTint)
         if compact {
           ZStack {
-            Text(clock(max(playback.duration, 600))).hidden().accessibilityHidden(true)
-            Text(stamp)
+            // Keep the scrub target fixed when switching clocks or previewing a seek.
+            Text("−" + clock(max(playback.duration.rounded(.up), 600))).hidden().accessibilityHidden(true)
+            Text(!previewing && !showElapsed && playback.duration > 0 && remaining > 0 ? "−" + stamp : stamp)
           }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
         }
       }.fixedSize().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())

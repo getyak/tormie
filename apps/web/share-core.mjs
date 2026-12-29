@@ -15,7 +15,7 @@ export const SHARE_STYLES = [
   { id: 'botanical', title: 'Marker', paper: '#f9fbf3', ink: '#2e3529', accent: '#66744f', marker: '#e5edc9', leading: 1.7 },
   { id: 'midnight', title: 'Night', paper: '#28303b', ink: '#f1efe9', accent: '#abb6c5', serif: true, leading: 1.7, left: 140, right: 140, top: 152, fonts: [{ name: 'Tormie Book', asset: '/design/fonts/TormieBook-Regular.woff2' }], family: '"Tormie Book", "Songti SC", Georgia, serif' },
   { id: 'terracotta', title: 'Letter', paper: '#fff5ed', ink: '#583f35', accent: '#8c6753', cursive: true, leading: 1.7, left: 132, right: 132, top: 140, sizes: [72, 64, 54], fonts: cursiveFonts, family: cursiveFamily },
-  { id: 'postcard', title: 'Field notes', paper: '#edf2ef', ink: '#2b3e37', accent: '#657b6b', cursive: true, leading: 1.5, left: 72, right: 72, top: 72, sizes: [52, 48, 42], photoHeight: 840, photoGap: 32, fonts: cursiveFonts, family: cursiveFamily },
+  { id: 'postcard', title: 'Field notes', paper: '#edf2ef', ink: '#2b3e37', accent: '#657b6b', cursive: true, leading: 1.5, left: 72, right: 72, top: 72, sizes: [52, 48, 42], photoGap: 32, fonts: cursiveFonts, family: cursiveFamily },
   { id: 'journal', title: 'Margin', paper: '#f8f8f2', ink: '#28352d', accent: '#657762', leading: 1.55, left: 112, right: 112, top: 120, minimumHeight: 720, topEdge: 8, family: '"Avenir Next", "PingFang SC", sans-serif' },
   { id: 'typewriter', title: 'Typewriter', paper: '#f1f2ed', ink: '#303735', accent: '#68745f', leading: 1.7, left: 104, right: 104, sizes: [62, 54, 48], family: 'Menlo, "SFMono-Regular", "PingFang SC", monospace' },
 ];
@@ -41,7 +41,10 @@ export function noteDocument(body, { derived = false, date, assets = [], tags = 
   return { kind: 'note', title: derived ? 'Derived transcript' : 'Note', derived, date, tags: noteTags, ...(location ? { location } : {}), blocks: [{ text: body, images: shareImages(assets) }] };
 }
 export function defaultShareStyle(document) {
-  if (document.blocks.some(block => block.images?.length)) return 'postcard';
+  if (document.blocks.some(block => block.images?.length)) {
+    // A caption can use handwriting. An essay with an illustration is still an essay.
+    return noteCopyLength(shareProjection(document.blocks[0], true).text) === 'long' ? 'paper' : 'postcard';
+  }
   return document.kind === 'note' && visibleLength(document) <= 180 ? 'editorial' : 'paper';
 }
 function visibleLength(document) {
@@ -94,6 +97,7 @@ export function cardSettings(options = {}, document) {
   return { style, format, footerHeight, fontSize, alignment: ['center', 'right'].includes(options.alignment) ? options.alignment : 'left', font: `${fontSize}px ${family}`, lineHeight: Math.ceil(fontSize * style.leading), width: 1080, height: format.height, left: style.left || 90, top: style.top || 96, bottom: format.height - footerHeight, contentWidth: 1080 - (style.left || 90) - (style.right || 90) };
 }
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const chineseWords = new Intl.Segmenter('zh', { granularity: 'word' });
 const closing = /^[，。！？；：、）】》」』〉〕］｝,.!?;:%…]/u;
 const opening = /[（【《「『〈〔［｛]$/u;
 const eastAsian = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}，。！？；：、）】》」』〉〕］｝]/u;
@@ -104,7 +108,7 @@ function canBreakBetween(before, after) {
     && (breakableSpace.test(before) || eastAsian.test(before) || eastAsian.test(after));
 }
 
-export function wrapText(text, width, measure) {
+export function wrapText(text, width, measure, balance = false) {
   const units = Array.from(graphemes.segment(text), item => item.segment), lines = [];
   let offset = 0, start = 0;
   while (offset < units.length) {
@@ -128,6 +132,27 @@ export function wrapText(text, width, measure) {
     start += raw.length;
   }
   if (!lines.length || /[\r\n]$/.test(text)) lines.push({ raw: '', text: '' });
+  // Two-line leads and short quotations benefit from a deliberate phrase
+  // break. Measure both halves in the actual font and retain every source byte.
+  if (balance && lines.length === 2 && units.length <= 100 && /\p{Script=Han}/u.test(text) && !/[\r\n]/.test(text)) {
+    const breaks = new Set(Array.from(chineseWords.segment(text), part => part.index));
+    let best = Infinity;
+    for (let i = 1; i < units.length; i++) {
+      if (!canBreakBetween(units[i - 1], units[i])) continue;
+      const a = units.slice(0, i).join(''), b = units.slice(i).join('');
+      const left = measure(a.trimEnd(), 0), right = measure(b.trimEnd(), a.length);
+      if (!left || !right || Math.max(left, right) > width) continue;
+      // Prefer whole words over exact symmetry and a comma over a mid-clause
+      // split. Keep a fallback for a word wider than the entire line.
+      const cost = Math.abs(left - right) + (breaks.has(a.length) ? 0 : width)
+        - (/[，、。？！：；]$/.test(a) ? .48 * width : 0);
+      if (cost >= best) continue;
+      best = cost;
+      lines[0] = { raw: a, text: a.trimEnd() };
+      lines[1] = { raw: b, text: b.trimEnd() };
+    }
+    if (best !== Infinity) return lines;
+  }
   // Rebalance short Chinese paragraph endings at a valid break that still fits.
   start = 0;
   for (let i = 1; i < lines.length; i++) {
@@ -179,7 +204,7 @@ function wrapCardText(text, geometry, measure) {
       }
     }
     const indent = measure(prefix);
-    const wrapped = wrapText(body, geometry.contentWidth - indent, measure);
+    const wrapped = wrapText(body, geometry.contentWidth - indent, measure, !prefix && sourceLines.length === 1 && text.length <= 56);
     if (index < sourceLines.length - 1 && /[\r\n]$/u.test(body)) wrapped.pop();
     if (prefix) {
       wrapped[0].raw = originalPrefix + wrapped[0].raw;
@@ -194,18 +219,26 @@ function wrapCardText(text, geometry, measure) {
 }
 export const shareTagFont = geometry => geometry.font.replace(/^\d+px/, '26px');
 
-function sharePhotoRows(images, options, geometry) {
-  if (options.includesImages === false) return [];
-  const available = (images || []).filter(image => !image.excluded && (image.bitmap || image.number));
+export function automaticPhotoLayout(block) {
+  return noteCopyLength(shareProjection(block, true).text) === 'long' ? 'stack' : 'grid';
+}
+
+function sharePhotoRows(block, options, geometry) {
+  if (options.includesImages === false || !block.images?.length) return [];
+  const available = block.images.filter(image => !image.excluded && (image.bitmap || image.number));
+  const layout = options.photoLayout && options.photoLayout !== 'auto' ? options.photoLayout : automaticPhotoLayout(block);
   const gap = 24;
-  const maximumHeight = Math.min(geometry.style.photoHeight || 1040, geometry.bottom - geometry.top);
+  const maximumHeight = geometry.bottom - geometry.top;
   const ratio = image => (image.width || 4) / (image.height || 3);
   const rows = [];
   for (let index = 0; index < available.length; index++) {
     const first = available[index], next = available[index + 1];
     const firstRatio = ratio(first), nextRatio = next ? ratio(next) : 0;
     const pairHeight = (geometry.contentWidth - gap) / (firstRatio + nextRatio);
-    if (next && Math.max(firstRatio, nextRatio) <= 2 * Math.min(firstRatio, nextRatio) && pairHeight >= 148) {
+    // An odd album opens with a full-width photograph. Do not strand a little
+    // half-row at the end or enlarge a panorama to match a portrait.
+    if (layout === 'grid' && next && (available.length - index) % 2 === 0 &&
+        Math.max(firstRatio, nextRatio) <= 2 * Math.min(firstRatio, nextRatio) && pairHeight >= 148) {
       rows.push({ photos: [first, next], ratios: [firstRatio, nextRatio], height: Math.min(maximumHeight, pairHeight), gap });
       index++;
     } else {
@@ -232,8 +265,15 @@ export function layoutCards(document, options = {}, measure, measureTag) {
   const nextPage = () => { if (occupied()) pages.push(current); fresh(); };
   fresh();
   document.blocks.forEach((block, blockIndex) => {
-    const rows = sharePhotoRows(block.images, options, geometry);
-    const lines = block.text || block.author ? measuredBlocks[blockIndex] : [];
+    const rows = sharePhotoRows(block, options, geometry);
+    const hasCaption = rows.length && document.kind === 'note' ? block.text.trim() : block.text;
+    const lines = hasCaption || block.author ? measuredBlocks[blockIndex] : [];
+    // Empty lines should never become a separate caption sheet. Attach the
+    // trailing raw bytes to the last painted line for source reconstruction.
+    if (rows.length && options.photoLayout === 'pages' && document.kind === 'note' && lines.length) {
+      const last = lines.findLastIndex(line => line.text.trim() || line.rule);
+      if (last >= 0 && last + 1 < lines.length) lines[last].raw += lines.splice(last + 1).map(line => line.raw).join('');
+    }
     const label = block.author || (document.derived ? document.title || 'Derived transcript' : '');
     const labelHeight = label && lines.length ? 52 : 0;
     const photoGap = geometry.style.photoGap || 40;
@@ -241,7 +281,8 @@ export function layoutCards(document, options = {}, measure, measureTag) {
       if (y + height > geometry.bottom) nextPage();
       const widths = row.ratios.map(ratio => Math.max(1, Math.floor(ratio * height)));
       const spare = Math.max(0, geometry.contentWidth - widths.reduce((sum, width) => sum + width, 0) - row.gap * (widths.length - 1));
-      let x = geometry.left + (geometry.alignment === 'right' ? spare : geometry.alignment === 'center' ? spare / 2 : 0);
+      // A constrained image is optically centered independently of text alignment.
+      let x = geometry.left + Math.floor(spare / 2);
       row.photos.forEach((image, index) => {
         current.images.push({ ...image, x, y, width: widths[index], height });
         x += widths[index] + row.gap;
@@ -249,7 +290,7 @@ export function layoutCards(document, options = {}, measure, measureTag) {
       y += height + row.gap;
     };
     // Lead with one photo row only when its caption can stay on the page.
-    if (rows.length && lines.length && document.kind === 'note' && noteCopyLength(shareProjection(block, true).text) === 'short') {
+    if (options.photoLayout !== 'pages' && rows.length && lines.length && document.kind === 'note' && noteCopyLength(shareProjection(block, true).text) === 'short') {
       const captionHeight = lines.reduce((sum, line) => sum + line.height + (line.gap || 0), 0);
       const available = geometry.bottom - y - captionHeight - labelHeight - photoGap;
       const height = Math.min(rows[0].height, available);
@@ -273,7 +314,10 @@ export function layoutCards(document, options = {}, measure, measureTag) {
       current.lines.push({ ...line, block: blockIndex, y }); y += line.height;
     }
     if (rows.length && lines.length) y += photoGap;
-    for (const row of rows) placeRow(row);
+    for (const row of rows) {
+      if (options.photoLayout === 'pages') nextPage();
+      placeRow(row);
+    }
     if (lines.length) y += geometry.lineHeight * 0.55;
   });
   if (document.kind === 'note' && options.tags?.length) {
@@ -313,6 +357,10 @@ export function layoutCards(document, options = {}, measure, measureTag) {
       ? Math.min(geometry.height, Math.max(page.images.length ? 0 : geometry.style.minimumHeight ?? 1080, fittedHeight))
       : geometry.height;
     page.geometry = { ...geometry, height, bottom: height - geometry.footerHeight };
+    if (page.images.length && !page.lines.length && !page.tags.length && geometry.format.id !== 'auto') {
+      const offset = Math.max(0, (page.geometry.bottom - bottom) / 2);
+      for (const image of page.images) image.y += offset;
+    }
     if (pages.length === 1 && !page.images.length && document.blocks.length === 1 && !page.labels.length) {
       const offset = Math.max(0, (page.geometry.bottom - bottom) / 2);
       for (const line of page.lines) line.y += offset;

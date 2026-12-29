@@ -134,6 +134,22 @@ a:hover { color: var(--pine); }
 .try-demo:hover { color: white; background: #0e3828; transform: translateY(-2px); }
 .get-app { min-height: 44px; gap: .48em; font-size: clamp(1rem, 1.49vw, 1.4rem); font-weight: 450; }
 .get-app .icon { width: 1.15em; }
+.watch-tour {
+  display: inline-flex;
+  align-items: center;
+  gap: .5em;
+  min-height: 44px;
+  margin-top: .7rem;
+  padding-inline: 1em;
+  background: var(--paper);
+  border: 1px solid #17483242;
+  border-radius: 999px;
+  color: var(--pine);
+  font-weight: 550;
+  text-decoration: none;
+}
+.watch-tour:hover { text-decoration: underline; }
+.watch-tour span { font-size: .9em; font-variant-numeric: tabular-nums; font-weight: 400; }
 
 #demo { min-width: 0; scroll-margin-top: 1.5rem; }
 #sample-chat {

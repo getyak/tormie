@@ -2609,7 +2609,7 @@ test('a live writing task reports actual reading progress in its own turn and St
   assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);
 });
 
-test('a committed timeline receipt replaces a partial immediately without requesting another page', async t=>{
+test('a committed timeline receipt keeps progress visible and replaces only the partial reply', async t=>{
   const {page}=await fixture(t);
   await page.setViewportSize({width:360,height:700});
   await page.addStyleTag({content:'body{margin:0;font:15px system-ui}*{box-sizing:border-box}#chat{height:100vh}'});
@@ -2649,16 +2649,66 @@ test('a committed timeline receipt replaces a partial immediately without reques
   await page.getByText('Canonical reply',{exact:true}).waitFor();
   assert.equal(await page.locator('.partial-reply').count(),0);
   assert.deepEqual(await page.evaluate(()=>historyReads),['0']);
-  assert.equal(await updates.count(),2);
-  assert.equal(await updates.first().isVisible(),false);
-  assert.equal(await page.locator('.message-body .chat-commentary').count(),0);
-  await page.locator('.chat-commentary summary').click();
+  assert.equal(await page.locator('.chat-commentary summary').count(),0);
+  assert.deepEqual(await updates.allInnerTexts(),['I’ll check the dates first.','One entry looks back at an earlier year.']);
+  assert.ok(await updates.first().isVisible());
   assert.ok(await updates.last().isVisible());
+  assert.equal(await page.locator('.message-body .chat-commentary').count(),0);
   if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'progress-done.png')});
   await page.evaluate(()=>chat.refresh());
   assert.deepEqual(await page.evaluate(()=>historyReads.at(-1).split('.')),['q'.repeat(22),'m'.repeat(22),'r'.repeat(22)]);
+  assert.equal(await page.locator('.chat-commentary p:visible').count(),2);
   assert.equal(await page.getByText('Canonical reply',{exact:true}).count(),1);
   assert.equal(await page.getByText('Synthetic question',{exact:true}).count(),1);
+});
+
+for(const entry of ['chat','directory'])test('Mac chat history shows separate updates and copies only the answer via '+entry, async t=>{
+  const {page}=await fixture(t);
+  await page.setViewportSize({width:960,height:720});
+  await page.addStyleTag({url:'/capture-media.css'});
+  await page.addStyleTag({content:'html,body{height:100%;margin:0;font:15px system-ui}*{box-sizing:border-box}#chat{width:100%}'});
+  await page.evaluate(async entry=>{
+    const chatPage=entry==='chat';
+    document.body.className='discussion-workspace';
+    document.querySelector('#chat').className='discussion-detail';
+    if(chatPage)document.body.dataset.chatPage='';
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.copied=value;}}});
+    const question={id:crypto.randomUUID(),role:'user',text:'最近都去了哪些公园？'};
+    const answer={id:ids.message,role:'assistant',text:'去了两处，西山公园和湖滨公园。'};
+    window.syntheticMessages=[question,answer];
+    window.syntheticRuns=[{id:ids.run,kind:'conversation',status:'complete',trigger_message_id:question.id,
+      message_id:answer.id,commentary:['我先看看这个月的散步记录。','找到了三次散步，其中两次去了同一个公园。']}];
+    await makeChat({source:'macos',chatPage,target:{kind:'topic',conversationID:ids.conversation}}).open();
+  },entry);
+  const row=page.locator('.message.assistant[data-message-id]');
+  const bubbles=row.locator('.chat-commentary > p, .message-body');
+  assert.deepEqual(await bubbles.allInnerTexts(),['我先看看这个月的散步记录。','找到了三次散步，其中两次去了同一个公园。','去了两处，西山公园和湖滨公园。']);
+  const [first,second,answer]=await bubbles.evaluateAll(nodes=>nodes.map(node=>{
+    const {x,y,bottom}=node.getBoundingClientRect();
+    const {backgroundColor,borderRadius,padding,fontSize,lineHeight}=getComputedStyle(node);
+    return {y,bottom,style:{x,backgroundColor,borderRadius,padding,fontSize,lineHeight}};
+  }));
+  assert.deepEqual(first.style,answer.style);
+  assert.deepEqual(second.style,answer.style);
+  assert.notEqual(first.style.backgroundColor,'rgba(0, 0, 0, 0)');
+  assert.equal(await row.evaluate(node=>getComputedStyle(node).backgroundColor),'rgba(0, 0, 0, 0)');
+  assert.ok(second.y>first.bottom && answer.y>second.bottom);
+  assert.equal(second.y-first.bottom,answer.y-second.bottom);
+  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'progress-history-'+entry+'.png')});
+  await row.locator('.conversation-message-menu summary').click();
+  await row.getByRole('button',{name:'Copy',exact:true}).click();
+  assert.equal(await page.evaluate(()=>copied),'Tormie:\n去了两处，西山公园和湖滨公园。');
+  await page.setViewportSize({width:375,height:740});
+  await row.locator('.conversation-message-menu summary').click();
+  await row.getByRole('button',{name:'Reply',exact:true}).click();
+  const quote=page.locator('.conversation-reply-context');
+  assert.equal(await quote.locator('blockquote').innerText(),'去了两处，西山公园和湖滨公园。');
+  const remove=quote.getByRole('button',{name:'Remove reply'});
+  const title=await quote.locator('strong').boundingBox(),action=await remove.boundingBox();
+  assert.ok(action.y<title.y+title.height && action.x>=title.x+title.width);
+  await remove.click({timeout:5000});
+  await quote.waitFor({state:'detached',timeout:3000});
+  assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);
 });
 
 test('chat file preview stays local, falls back for undecodable photos and closes with its account',async t=>{

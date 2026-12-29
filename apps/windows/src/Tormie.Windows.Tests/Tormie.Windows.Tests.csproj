@@ -20,6 +20,7 @@
     <Compile Include="..\Tormie.Windows.App\Infrastructure\AsyncRelayCommand.cs" Link="App\AsyncRelayCommand.cs" />
     <Compile Include="..\Tormie.Windows.App\ViewModels\SpacesViewModel.cs" Link="App\SpacesViewModel.cs" />
     <Compile Include="..\Tormie.Windows.App\ViewModels\QuickCaptureViewModel.cs" Link="App\QuickCaptureViewModel.cs" />
+    <Compile Include="..\Tormie.Windows.App\ViewModels\VoiceTimeline.cs" Link="App\VoiceTimeline.cs" />
   </ItemGroup>
 
 </Project>

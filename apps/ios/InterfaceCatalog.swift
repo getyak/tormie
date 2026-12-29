@@ -2050,6 +2050,23 @@ enum InterfaceMessage: CaseIterable {
   case sharePhotoDeviceDecodeFailed
   case shareImageSaveFailed
   case sharePhotoPlaceholder
+  case shareCardMode
+  case shareTextMode
+  case shareTextOnlyHint
+  case shareShareText
+  case shareTextShareError
+  case sharePhotoLayout
+  case shareAutoGrid
+  case shareAutoStack
+  case shareGrid
+  case shareStack
+  case shareSeparate
+  case shareIncludePhoto
+  case shareCurrentPage
+  case shareResetLayout
+  case shareEditedCopy
+  case shareTextAndAlignment
+  case shareNoInfo
   case shareTitle
   case shareClose
   case shareDone
@@ -7924,6 +7941,23 @@ enum InterfaceMessage: CaseIterable {
     case .sharePhotoDeviceDecodeFailed: return ["This device couldn’t decode the photo.","此设备无法解码这张照片。","此裝置無法解碼這張照片。","このデバイスでは写真をデコードできませんでした。"]
     case .shareImageSaveFailed: return ["The image could not be saved. Try again.","图片未能保存，请重试。","圖片未能儲存，請重試。","画像を保存できませんでした。再試行してください。"]
     case .sharePhotoPlaceholder: return ["Photo {number}","照片 {number}","照片 {number}","写真 {number}"]
+    case .shareCardMode: return ["Card","卡片","卡片","カード"]
+    case .shareTextMode: return ["Text","文字","文字","テキスト"]
+    case .shareTextOnlyHint: return ["Text only, including any Markdown.","仅含文字，保留 Markdown 标记。","僅含文字，保留 Markdown 標記。","Markdown 記法を含むテキストのみです。"]
+    case .shareShareText: return ["Share text","分享文字","分享文字","テキストを共有"]
+    case .shareTextShareError: return ["Couldn’t share text. Try copying it.","文字分享失败，请尝试复制。","文字分享失敗，請嘗試複製。","共有できませんでした。コピーをお試しください。"]
+    case .sharePhotoLayout: return ["Photo layout","配图方式","配圖方式","写真の配置"]
+    case .shareAutoGrid: return ["Auto · Album","自动 · 相册","自動 · 相簿","自動 · アルバム"]
+    case .shareAutoStack: return ["Auto · Full width","自动 · 大图","自動 · 大圖","自動 · 全幅"]
+    case .shareGrid: return ["Album","相册拼图","相簿拼圖","アルバム"]
+    case .shareStack: return ["Full width","逐张大图","逐張大圖","全幅"]
+    case .shareSeparate: return ["One per page","每张单独一页","每張單獨一頁","1ページに1枚"]
+    case .shareIncludePhoto: return ["Include photo {number}","包含第 {number} 张图","包含第 {number} 張圖","写真 {number} を含める"]
+    case .shareCurrentPage: return ["Current page","当前页","目前頁面","このページ"]
+    case .shareResetLayout: return ["Reset typography","还原文字排版","還原文字排版","文字組みをリセット"]
+    case .shareEditedCopy: return ["Edited for this card only","仅修改本次分享内容","僅修改這次分享內容","この共有のみの編集"]
+    case .shareTextAndAlignment: return ["Typography","文字排版","文字排版","文字組み"]
+    case .shareNoInfo: return ["None","无","無","なし"]
     case .shareTitle: return ["Share","分享","分享","共有"]
     case .shareClose: return ["Close sharing","关闭分享","關閉分享","共有を閉じる"]
     case .shareDone: return ["Done","完成","完成","完了"]

@@ -423,6 +423,6 @@ test('Mac Markdown sharing keeps the same pixels when fitting a long card and co
   await studio.locator('[data-copy]').click();
   assert.equal(await page.evaluate(() => window.shareSource), source);
   await studio.locator('[data-edit-text]').click();
-  assert.equal(await studio.locator('textarea').inputValue(), source);
+  assert.equal(await studio.locator('#shareCardText').inputValue(), source);
   assert.deepEqual(external, []);
 });

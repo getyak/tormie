@@ -1,5 +1,5 @@
 const PREFIX='tormie-web-v1:'+new URL(self.registration.scope).pathname+':';
-const CACHE=PREFIX+'20261225-pending-edits';
+const CACHE=PREFIX+'20261229-share-layout';
 // Replaced at packaging time with the immutable public filenames of this build.
 const RELEASE=null;
 // The manifest supplies the shared desktop. Only browser shell resources belong here.

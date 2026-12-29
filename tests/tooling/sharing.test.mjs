@@ -234,7 +234,7 @@ test('photo-count and text-length combinations keep every selected original and 
         }
         if (index === 0) assert.ok(pages[0].images[0].y < pages[0].lines[0].y);
         else assert.ok(!pages[0].images.length || pages[0].lines[0].y < pages[0].images[0].y);
-        if (count >= 2) {
+        if (count >= 2 && count % 2 === 0 && index !== 2) {
           const images = pages.flatMap(page => page.images);
           assert.equal(images[0].y, images[1].y, 'Consecutive portraits can share one row');
         }
@@ -308,4 +308,63 @@ test('a Markdown heading preserves loose numbered notes and hidden destinations 
   assert.equal(page.lines.map(line => line.raw).join(''), doc.blocks[0].text);
   doc.blocks[0].text = '新内容';
   assert.equal(module.layoutCards(doc, {}, text => text.length * 24)[0].lines[0].text, '新内容');
+});
+
+test('a pasted report has a lead, grouped lists and measured numbers without changing the source', () => {
+  const measure = (text, font) => Array.from(text).length * parseInt(font.match(/(\d+)px/)[1]);
+  for (const bullet of ['-', '•', '·']) {
+    const source = ['这一年，我走了很多条山路。', '', '路上的记录：', bullet + ' 1,234 公里', bullet + ' 82.5% 林地',
+      '', '四季：', bullet + ' 3 月开花', bullet + ' 6 月下雨'].join('\r\n');
+    const doc = module.noteDocument(source);
+    const lines = module.layoutCards(doc, { style: 'paper' }, measure).flatMap(page => page.lines);
+    assert.equal(lines[0].heading, 1);
+    assert.deepEqual(lines.filter(line => line.section).map(line => line.text), ['路上的记录：', '四季：']);
+    assert.deepEqual(lines.flatMap(line => line.runs.filter(run => run.metric).map(run => run.text)), ['1,234', '82.5%']);
+    assert.equal(lines.map(line => line.raw).join(''), source);
+    assert.equal(module.documentText(doc), source);
+    assert.ok(lines.every(line => line.width + line.indent <= 864));
+    const reply = module.conversationDocument([{id: 'a', role: 'assistant', text: source}], new Set(['a']));
+    assert.ok(module.layoutCards(reply, {}, measure).flatMap(page => page.lines).every(line => !line.heading));
+  }
+  const quote = module.noteDocument('风停下来，我才听见溪水的声音。');
+  const [page] = module.layoutCards(quote, { style: 'editorial' }, measure);
+  assert.equal(page.lines.length, 2);
+  assert.ok(page.lines.every(line => [...line.text].length >= 5));
+  assert.equal(page.lines.map(line => line.raw).join(''), quote.blocks[0].text);
+  const [lead] = module.layoutCards(module.noteDocument('一整年，我在山里走了 42 次。'), { style: 'paper' }, measure);
+  assert.ok(lead.lines.some(line => line.text.includes('山里')), 'short leads keep Chinese words together');
+});
+
+test('photo essays use full-width figures, optional album or individual sheets, without cropping', () => {
+  const doc = module.noteDocument('Chapter\n'.repeat(12), { assets: [1, 2, 3].map(n => ({ id: 'photo-' + n, mime_type: 'image/png' })) });
+  const figures = doc.blocks[0].images;
+  figures.forEach(image => Object.assign(image, { bitmap: {}, width: 900, height: 1200 }));
+  const layout = (photoLayout, format = 'auto') => module.layoutCards(doc, { photoLayout, format }, t => t.length * 24);
+  assert.equal(module.defaultShareStyle(doc), 'paper');
+  const [page] = layout('auto');
+  assert.ok(page.images.every(image => image.width === 864 && image.height === 1152 && image.x === 108));
+  const [hero, left, right] = layout('grid')[0].images;
+  assert.ok(hero.width === 864 && left.y === right.y && left.y > hero.y && left.x < right.x);
+  assert.equal(layout('pages').length, 4);
+  figures[1].excluded = true;
+  const pages = layout('pages', 'square');
+  assert.deepEqual(pages.flatMap(page => page.images.map(i => i.id)), ['photo-1', 'photo-3']);
+  for (const page of pages.filter(page => page.images.length)) {
+    assert.equal(page.lines.length, 0);
+    assert.equal(page.images.length, 1);
+    const [image] = page.images;
+    assert.ok(Math.abs(image.x * 2 + image.width - 1080) <= 1);
+    assert.ok(Math.abs(image.width - image.height * .75) < 1);
+  }
+  doc.blocks[0].text = '';
+  assert.equal(module.defaultShareStyle(doc), 'postcard');
+  for (const empty of ['', '   ', '\r\n', '\t\n']) {
+    doc.blocks[0].text = empty;
+    assert.deepEqual(layout('pages').map(p => p.images.length), [1, 1]);
+    assert.equal(module.documentText(doc), empty);
+  }
+  doc.blocks[0].text = 'Caption' + '\n'.repeat(30);
+  const [caption, ...images] = layout('pages', 'square');
+  assert.equal(caption.lines.map(line => line.raw).join(''), doc.blocks[0].text);
+  assert.deepEqual(images.map(p => p.images.length), [1, 1]);
 });

@@ -136,10 +136,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS record_tags(record_id TEXT NOT NULL REFERENCES records(id),user_id TEXT NOT NULL REFERENCES users(id),tag TEXT NOT NULL,PRIMARY KEY(record_id,tag));
       CREATE INDEX IF NOT EXISTS tag_owner_path ON record_tags(user_id,tag,record_id);
       CREATE TABLE IF NOT EXISTS record_tag_indexed(record_id TEXT PRIMARY KEY REFERENCES records(id),user_id TEXT NOT NULL REFERENCES users(id),version INTEGER NOT NULL,index_version INTEGER NOT NULL);`);
-    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cli_device_grants'").get()) {
-      this.db.exec(`CREATE TABLE cli_device_grants(hash TEXT PRIMARY KEY REFERENCES sessions(hash) ON DELETE CASCADE);
-        INSERT INTO cli_device_grants SELECT hash FROM sessions WHERE kind='api' AND name='Tormie CLI' AND scopes IN ('["records:read"]','["records:read","records:write"]');`);
-    }
+    // Only the device approval flow can attest to a grant's origin. Legacy
+    // names and scopes can also belong to manually created API credentials.
+    this.db.exec('CREATE TABLE IF NOT EXISTS cli_device_grants(hash TEXT PRIMARY KEY REFERENCES sessions(hash) ON DELETE CASCADE)');
     // The index is rebuildable; original records, revisions and source hashes
     // remain untouched. A marker commits only after a complete backfill.
     this.transaction(() => {

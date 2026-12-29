@@ -1,0 +1,296 @@
+WEBVTT
+
+00:00:00.362 --> 00:00:03.555 line:6%
+Tormie is an open-source personal memory
+system.
+
+00:00:04.032 --> 00:00:07.792 line:6%
+You can always go back to what you wrote or
+recorded.
+
+00:00:07.792 --> 00:00:11.400 line:6%
+And you can check what the assistant
+remembers, one item at a time.
+
+00:00:11.652 --> 00:00:15.480 line:6%
+Start with three places in Tormie.
+
+00:00:15.732 --> 00:00:19.080 line:6%
+Notes holds the originals and their
+attachments.
+
+00:00:19.332 --> 00:00:23.640 line:6%
+In Chat, the agent uses those materials to
+answer your questions.
+
+00:00:23.892 --> 00:00:25.652 line:6%
+Then there's Library.
+
+00:00:25.652 --> 00:00:29.652 line:6%
+Here you'll find the people and preferences
+it picked up,
+
+00:00:29.652 --> 00:00:32.440 line:6%
+along with the pages you created together.
+
+00:00:34.022 --> 00:00:37.290 line:6%
+Raise your wrist and say a few words.
+
+00:00:37.922 --> 00:00:42.402 line:6%
+The watch saves the recording and passes it
+to your phone.
+
+00:00:42.402 --> 00:00:44.790 line:6%
+Then it syncs to your workspace.
+
+00:00:45.202 --> 00:00:49.990 line:6%
+Offline? The original recording stays on
+your watch.
+
+00:00:50.402 --> 00:00:55.202 line:6%
+On your phone, you can add text, photos,
+audio and files
+
+00:00:55.202 --> 00:00:57.110 line:6%
+to a note.
+
+00:00:57.862 --> 00:01:02.265 line:6%
+Edit what you just wrote and save it.
+That's version two.
+
+00:01:02.582 --> 00:01:06.810 line:6%
+To see how you first put it, open version
+one.
+
+00:01:08.652 --> 00:01:11.612 line:6%
+Here are the project documents I organized
+on my Mac,
+
+00:01:11.612 --> 00:01:14.320 line:6%
+plus three original drawings from the
+design process.
+
+00:01:14.572 --> 00:01:18.800 line:6%
+Look in the lower left. It says “On this
+Mac.”
+
+00:01:19.212 --> 00:01:21.255 line:6%
+These notes live on this computer.
+
+00:01:21.507 --> 00:01:24.615 line:6%
+Let's see the agent at work.
+
+00:01:25.107 --> 00:01:27.907 line:6%
+I've saved six notes in the web app,
+
+00:01:27.907 --> 00:01:30.455 line:6%
+all based on Tormie's technical
+documentation.
+
+00:01:31.147 --> 00:01:34.015 line:6%
+How do I run a personal server on my Mac?
+
+00:01:34.347 --> 00:01:37.695 line:6%
+Does saving a note send it to a model?
+
+00:01:38.267 --> 00:01:40.735 line:6%
+First, look at what it searched for.
+
+00:01:41.597 --> 00:01:45.357 line:6%
+The first two searches combined several
+keywords.
+
+00:01:45.357 --> 00:01:47.025 line:6%
+Neither found a match.
+
+00:01:47.517 --> 00:01:51.825 line:6%
+On the third try, it dropped the keywords
+and found six candidates.
+
+00:01:52.237 --> 00:01:56.385 line:6%
+It opened three of them to check the
+originals.
+
+00:01:57.037 --> 00:01:59.505 line:6%
+This run used DeepSeek.
+
+00:01:59.757 --> 00:02:02.090 line:6%
+It split the reply into two parts.
+
+00:02:02.317 --> 00:02:05.660 line:6%
+The first explains how to start the server.
+
+00:02:05.917 --> 00:02:08.877 line:6%
+The second says that even without a model,
+
+00:02:08.877 --> 00:02:11.665 line:6%
+you can still save and sync notes.
+
+00:02:11.917 --> 00:02:15.277 line:6%
+It also points out that if proactive review
+is on,
+
+00:02:15.277 --> 00:02:19.185 line:6%
+eligible new notes may go to the model for
+processing.
+
+00:02:19.677 --> 00:02:21.505 line:6%
+What backs that up?
+
+00:02:21.757 --> 00:02:24.625 line:6%
+Click the citation to see the original.
+
+00:02:25.307 --> 00:02:27.615 line:6%
+This conversation used version one.
+
+00:02:28.187 --> 00:02:31.707 line:6%
+Even if I edit the note tomorrow, today's
+reply
+
+00:02:31.707 --> 00:02:34.735 line:6%
+will still point to the passage it used.
+
+00:02:35.227 --> 00:02:37.055 line:6%
+What about long-term memory?
+
+00:02:37.387 --> 00:02:40.890 line:6%
+Here I've only enabled learning from new
+notes.
+
+00:02:41.457 --> 00:02:43.137 line:6%
+When I introduce Tormie,
+
+00:02:43.137 --> 00:02:48.165 line:6%
+I like to define it first, then show tool
+calls and sources.
+
+00:02:48.417 --> 00:02:52.577 line:6%
+A moment later, that preference appears in
+Library.
+
+00:02:52.577 --> 00:02:57.125 line:6%
+Open it to check the original wording or
+correct the interpretation.
+
+00:02:58.627 --> 00:03:01.107 line:6%
+I asked it to turn those deployment
+instructions
+
+00:03:01.107 --> 00:03:04.295 line:6%
+into a pre-launch checklist.
+
+00:03:04.947 --> 00:03:07.107 line:6%
+It created a page.
+
+00:03:07.107 --> 00:03:09.655 line:6%
+Open it and you'll see five items.
+
+00:03:09.987 --> 00:03:14.775 line:6%
+Check items off as you go. Your progress is
+saved.
+
+00:03:15.427 --> 00:03:18.387 line:6%
+I also asked it to diagram the data flow.
+
+00:03:18.387 --> 00:03:21.507 line:6%
+It made two web pages. I chose this one.
+
+00:03:21.507 --> 00:03:25.595 line:6%
+Expand a section to see which content may
+go to a model.
+
+00:03:25.847 --> 00:03:30.087 line:6%
+To share a note, choose a layout
+
+00:03:30.087 --> 00:03:31.215 line:6%
+and export an image.
+
+00:03:31.467 --> 00:03:33.387 line:6%
+If you prefer the terminal,
+
+00:03:33.387 --> 00:03:36.415 line:6%
+you can fetch context from the command
+line.
+
+00:03:37.077 --> 00:03:39.625 line:6%
+This token can only read notes.
+
+00:03:40.277 --> 00:03:44.425 line:6%
+On my first search, I saved the read
+parameters it returned.
+
+00:03:44.757 --> 00:03:47.625 line:6%
+I then revised the note to version two.
+
+00:03:47.877 --> 00:03:52.345 line:6%
+With the saved parameters, I still get
+version one.
+
+00:03:52.997 --> 00:03:57.145 line:6%
+Other assistants can use these tools
+through MCP.
+
+00:03:57.817 --> 00:04:02.765 line:6%
+Pass in the same parameters and you get the
+same sentence back.
+
+00:04:03.577 --> 00:04:08.605 line:6%
+What happens if I try to write a new note
+with that read-only token?
+
+00:04:09.017 --> 00:04:12.445 line:6%
+The server refuses the write.
+
+00:04:13.177 --> 00:04:15.805 line:6%
+Finally, let's look at self-hosting.
+
+00:04:16.137 --> 00:04:20.297 line:6%
+On a Mac, install the dependencies and
+build the chat interface.
+
+00:04:20.297 --> 00:04:24.125 line:6%
+Initialize the workspace and start the
+personal server.
+
+00:04:24.537 --> 00:04:27.325 line:6%
+Open another terminal and check its status.
+
+00:04:27.927 --> 00:04:32.087 line:6%
+Connect your phone and computer to the same
+trusted network.
+
+00:04:32.087 --> 00:04:34.780 line:6%
+Scan the one-time pairing code with your
+phone.
+
+00:04:35.047 --> 00:04:38.315 line:6%
+Keep your Mac awake while syncing.
+
+00:04:38.647 --> 00:04:40.715 line:6%
+Can you move your data?
+
+00:04:41.047 --> 00:04:43.767 line:6%
+I imported a note and its original image
+
+00:04:43.767 --> 00:04:46.155 line:6%
+into another, empty workspace.
+
+00:04:46.487 --> 00:04:49.500 line:6%
+A second import added nothing.
+
+00:04:49.847 --> 00:04:54.635 line:6%
+Finally, I compared the two images byte for
+byte. They match.
+
+00:04:55.082 --> 00:04:59.895 line:6%
+Keep your originals, trace replies to
+sources and correct memories.
+
+00:05:00.122 --> 00:05:01.882 line:6%
+That's Tormie.
+
+00:05:01.882 --> 00:05:03.722 line:6%
+Try it on the website.
+
+00:05:03.722 --> 00:05:05.340 line:6%
+The code is on GitHub.

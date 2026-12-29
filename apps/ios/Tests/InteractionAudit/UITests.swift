@@ -2532,6 +2532,28 @@ import XCTest
     XCTAssertEqual(app.staticTexts["qa-shared-page"].label, "Records")
     snapshot("shared-voice-cancelled")
   }
+  func testSharedVoiceClockSwitchKeepsPositionAndSilence() async throws {
+    launchSharedVoice()
+    let baseline = try await sharedVoiceStatus()
+    let speed = app.buttons["voice-speed"].firstMatch
+    let seek = app.descendants(matching: .any)["voice-seek"].firstMatch
+    let before = seek.frame.width
+    let initial = seek.value as? String
+    XCTAssertEqual(app.buttons.matching(identifier: "voice-play").count, 1)
+    for expected in ["Elapsed time", "Time remaining"] {
+      let toggle = app.buttons["voice-toggle-clock"].firstMatch
+      tapAndWait(speed, for: toggle)
+      toggle.tap()
+      XCTAssertTrue(toggle.waitForNonExistence(timeout: 5))
+      XCTAssertTrue((speed.value as? String)?.contains(expected) == true)
+      XCTAssertEqual(seek.frame.width, before, accuracy: 1)
+      XCTAssertEqual(seek.value as? String, initial)
+    }
+    let status = try await sharedVoiceStatus()
+    XCTAssertEqual(status["ranges"] as? Int, baseline["ranges"] as? Int)
+    snapshot("shared-voice-clock")
+  }
+
   func testSharedVoiceWaveformAndJobSync() async throws {
     control("shared-voice-gate", ["hold": true])
     // The fixture service also counted earlier scenarios on this same asset.

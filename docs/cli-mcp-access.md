@@ -49,4 +49,4 @@ The public server offers no local file writes, arbitrary code execution, token a
 
 Knowledge credentials default to 90 days; choose 7, 30, 90, 365 days or an acknowledged permanent credential in Developer access. Permanent credentials remain valid until revoked. Connector credentials remain limited to 30 days. Developer access shows last use and offers replacement credentials near expiry; the old credential remains valid until expiry or revocation.
 
-CLI device grants last 30 days and refresh opportunistically when used within seven days of expiry. macOS stores the grant in Keychain; other supported Unix systems use `$XDG_CONFIG_HOME/tormie/credentials.json` (or `~/.config/tormie/credentials.json`) with private permissions.
+New CLI device grants last 30 days and refresh opportunistically when used within seven days of expiry. Older grants retain their original expiry. Sign in again once to enable refresh. A token name cannot establish device approval. macOS stores the grant in Keychain; other supported Unix systems use `$XDG_CONFIG_HOME/tormie/credentials.json` (or `~/.config/tormie/credentials.json`) with private permissions.

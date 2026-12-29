@@ -84,3 +84,9 @@ A source build, local synthetic API result, public domain/TLS result, actual app
 ## Public guides
 
 The [Docs page](https://tormie.com/docs/) is rendered by Vite from the [public product guide](../../packages/knowledge/product-guide.mjs). Each topic is a stable section link. Search filters the rendered document locally. With JavaScript disabled the entire guide and its links remain available. The download page uses the same availability labels. Follow the [edition checklist](../../docs/product-help.md) when a client or access condition changes.
+
+## Product tour
+
+The homepage and project README link to `/watch/`. The full 5:08 tour has Mandarin narration, in-picture Chinese subtitles, an English track and chapter links. The poster and captions are in Git. Keep the MP4 out of Git.
+
+`npm run build` retrieves the public 1080p master from R2 and verifies its length and SHA-256 before writing segments below the Workers asset limit. For a repeat or offline build, set `TORMIE_FILM` to the absolute path of the verified MP4. Preview playback with Wrangler locally after the build. Vite alone does not implement the media route. Confirm a seek across segments, a suffix request and an ordinary GET before publishing. The Worker serves the original bytes from same-origin static assets without a storage binding or an external player.

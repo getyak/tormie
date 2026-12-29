@@ -129,6 +129,8 @@ Sharing offers eight purpose-built templates: Paper, Book, Marker, Night, Letter
 
 Web and Mac compose share images from the reader’s Markdown tokens. Give a note’s standalone bold opening line a title scale when more text follows. Keep inline emphasis at body size. Measure the visible words in their actual fonts, including when choosing the automatic size. Show link labels and image descriptions without resolving their destinations. The editor and Copy text retain the exact Markdown. Theme samples use the same visible words. Fit card changes only the preview scale and Reading width returns to the same place.
 
+Web and Mac share a [card and text review](docs/sharing-layout.md). Keep the preview visible while changing format, photo arrangement, typography and information. Give a long illustrated note a reading face and full-width figures by default. Use the album treatment for shorter captions, with an option for individual photo pages. Preserve the selected words and make the scope of each export clear.
+
 Desktop photo cards use the note’s length to place the caption and photos. Pending and failed attachments keep their place in the preview. Each unavailable photo can be retried or removed from the card before export. Note and day totals are opt-in under Information.
 
 Native capture uses three configurable actions, with text inside the dock rather than an extra keyboard control. Settings previews their arrangement; text opens a quiet, flexible editor and explicit voice entry starts recording directly. Existing-session inspection stays passive. See [the capture design](docs/superpowers/specs/2026-11-05-capture-buttons-design.md) and [verification limits](docs/capture-buttons-2026-11-05.md).
@@ -397,4 +399,4 @@ Automations in Settings groups work by when it happens. Show the account-wide Pr
 
 ## Progress updates in Chat
 
-While a run is working, text the companion says before or between its tools is the companion speaking. Show it as an ordinary assistant reply bubble in order, not as a side-ruled excerpt; keep side rules for quoting someone else's words. The moving portrait, plan and Activity rows already say the run is working, so the bubble needs no provisional styling. Once the turn settles, the same updates fold into the Activity row beside the saved answer. See [progress decisions](docs/decisions.md).
+On Web and Mac, show each update from the companion in its own reply bubble. Keep the same order, alignment and spacing while the answer arrives and when someone returns to the chat. The answer follows the updates directly, without an Activity heading, count or disclosure. Copy and Reply act on the saved answer. Sources, approvals and tool details keep their own controls. See [progress decisions](docs/decisions.md).
