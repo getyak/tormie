@@ -172,6 +172,7 @@ struct LiveMessageComposer: View {
   @State private var photos = false
   @State private var files = false
   @State private var voice = false
+  @State private var calling = false
   @State private var editor = false
   @State private var originalInfo = false
   @State private var picked: [PhotosPickerItem] = []
@@ -185,7 +186,7 @@ struct LiveMessageComposer: View {
   @State private var focused = false
   private var canAttach: Bool { store.canAttachChatMedia }
   private var canSendMessageOnly: Bool { isActive && !busy && !chatVoice.active && store.canSendMessageOnly }
-  private var conversationBusy: Bool { importing || chatVoice.active || chatVoice.finishing || attachments || photos || files || voice || editor || emoji != nil || source != nil }
+  private var conversationBusy: Bool { importing || chatVoice.active || chatVoice.finishing || attachments || photos || files || voice || calling || editor || emoji != nil || source != nil }
   private var busy: Bool { importing || store.preparingChatMedia || store.savingMessage || chatVoice.finishing }
   private var primary: ChatComposerPrimary {
     chatVoice.active ? .voice : ChatComposerPrimary.resolve(text: store.messageDraft,
@@ -308,6 +309,11 @@ struct LiveMessageComposer: View {
       .alert(language.text(.iosChatAttachedOriginals), isPresented: $originalInfo) { Button(language.text(.iosAlertOk), role: .cancel) {} } message: {
         Text(language.text(.iosChatAttachedOriginalsDetail))
       }
+      .sheet(isPresented: $calling) {
+        if let conversation = store.voiceCallConversation {
+          LiveVoiceCall(store: store, conversation: conversation)
+        }
+      }
       .sheet(isPresented: $voice) { ChatVoiceSheet(store: store, voice: chatVoice) }
       .sheet(isPresented: $editor) { ChatFullDraftEditor(store: store) }
       .sheet(item: $source) { selected in
@@ -428,7 +434,13 @@ struct LiveMessageComposer: View {
       saving: store.savingMessage, waiting: store.conversationWaitingForReply,
       showsActions: canAttach || canSendMessageOnly || hasSavedRecordings || store.conversationContextLabel != nil,
       attachments: attachments, canAttach: canAttach, canSendMessageOnly: canSendMessageOnly,
-      maximumVoiceHeight: maximumVoiceHeight, reviewingVoice: voice, openActions: {
+      maximumVoiceHeight: maximumVoiceHeight, reviewingVoice: voice,
+      openCall: store.voiceCallConversation == nil ? nil : {
+        guard isActive, !conversationBusy, !busy, !store.conversationWaitingForReply else { return }
+        focused = false
+        stopForPresentation()
+        calling = true
+      }, openActions: {
         if !attachments { stopForPresentation(); chatVoice.bind(store) }
         pickerOwner = store.identity
         pickerConversationKey = store.conversationPresentationKey
@@ -440,7 +452,7 @@ struct LiveMessageComposer: View {
     !chatVoice.capture.drafts.isEmpty || chatVoice.capture.error != nil
   }
   private var keyboardEnabled: Bool {
-    isActive && emoji == nil && !editor && !attachments && !photos && !files && !voice && source == nil
+    isActive && emoji == nil && !editor && !attachments && !photos && !files && !voice && !calling && source == nil
       && !busy && (chatVoice.active || store.canSendChat)
   }
   private var draftBody: String { ChatReplyText.split(store.messageDraft)?.body ?? store.messageDraft }
@@ -525,7 +537,7 @@ struct LiveMessageComposer: View {
   }
   private func retireComposerPresentation() {
     chatVoice.interrupt(); importTask?.cancel()
-    importing = false; attachments = false; photos = false; files = false; voice = false; editor = false
+    calling = false; importing = false; attachments = false; photos = false; files = false; voice = false; editor = false
     attachmentDestination = nil; pickerOwner = nil; pickerConversationKey = nil; picked = []
     invalidateEmoji(); emojiInput.pendingSelection = nil
     store.conversationComposerBusy = false
@@ -599,6 +611,7 @@ struct ChatInputBar: View {
   var reviewingVoice = false
   var voiceDestination: VoiceRecordingModule.Destination = .chat
   var voiceHint: String? = nil
+  var openCall: (() -> Void)? = nil
   let openActions: () -> Void
   let openEmoji: () -> Void
   let openEditor: () -> Void
@@ -644,6 +657,7 @@ struct ChatInputBar: View {
         HStack(spacing: 10) {
           attachmentMenu
           emojiButton
+          callButton
           Button(action: openEditor) { icon("arrow.up.left.and.arrow.down.right", size: 44) }
             .buttonStyle(.plain).accessibilityLabel(language.text(.iosChatExpandDraft))
             .accessibilityIdentifier("chat-expand-draft")
@@ -656,6 +670,7 @@ struct ChatInputBar: View {
         attachmentMenu
         messageField
         emojiButton
+        callButton
         VStack(spacing: 0) {
           if draftBody.utf8.count > 240 || draftBody.contains("\n") {
             Button(action: openEditor) { icon("arrow.up.left.and.arrow.down.right", size: 44) }
@@ -722,6 +737,18 @@ struct ChatInputBar: View {
             .accessibilityHidden(true)
         }
       }
+  }
+  @ViewBuilder private var callButton: some View {
+    if let openCall {
+      Button(action: openCall) {
+        Image(systemName: "phone.fill").font(.system(size: 16)).foregroundStyle(liveGreen)
+          .frame(width: 34, height: 34).background(liveGreen.opacity(0.09), in: Circle())
+          .frame(width: 44, height: 44).contentShape(Circle())
+      }
+      .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active || waiting || !isActive || attachments)
+      .keyboardShortcut("l", modifiers: [.command, .shift])
+      .accessibilityLabel(language.text(.callTitle)).accessibilityIdentifier("chat-live-call")
+    }
   }
   private var emojiButton: some View {
     Button(action: openEmoji) { icon("face.smiling", size: 44) }

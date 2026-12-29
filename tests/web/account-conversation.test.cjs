@@ -3215,3 +3215,90 @@ test('a pending voice message shows the shared bubble and transcribing state bef
 });
 
 
+
+test('GPT-Live calls keep drafts, gate context, bookmark a correction and release the microphone',async t=>{
+  const {page}=await fixture(t);
+  page.setDefaultTimeout(10000);
+  await page.evaluate(async()=>{
+    window.sent=[];
+    window.WebSocket=class {
+      readyState=1;
+      bufferedAmount=0;
+      constructor(url){window.socket=this;window.endpoint=String(url);queueMicrotask(()=>this.onopen());}
+      send(bytes){
+        if(typeof bytes!=='string'){window.audioBytes=bytes.byteLength;return;}
+        const event=JSON.parse(bytes);sent.push(event);
+        if(event.type==='start')this.deliver({type:'ready',sample_rate:24000,model:'gpt-live-1.2',max_seconds:600});
+        if(event.type==='mute')this.deliver({type:'muted',value:event.value});
+        if(event.type==='end')this.deliver({type:'ended',reason:'ended',seconds:12});
+      }
+      close(){this.readyState=3;}
+      deliver(event){this.onmessage({data:JSON.stringify(event)});}
+    };
+    Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{
+      const context=new AudioContext(),out=context.createMediaStreamDestination();
+      const oscillator=context.createOscillator();oscillator.connect(out);oscillator.start();
+      await context.resume();
+      window.mic=out.stream.getAudioTracks()[0];
+      return out.stream;
+    }}});
+    await makeChat({chatPage:true,capabilities:{ai:true,live_calls:true}}).open();
+  });
+  const input=page.getByRole('textbox',{name:'Message',exact:true});
+  await input.fill('Synthetic draft stays here');
+  await input.press('Control+Shift+l');
+  const key=a=>page.locator('[data-action="'+a+'"]');
+  await key('start').waitFor();
+  assert.equal(await page.evaluate(()=>!!window.mic),false);
+  if(process.env.CALL_SCREEN_DIR)await page.screenshot({path:join(process.env.CALL_SCREEN_DIR,'ready.png')});
+  await key('start').click();
+  await page.waitForFunction(()=>window.audioBytes===1920);
+  assert.deepEqual(await page.evaluate(()=>sent[0]),{
+    type:'start',disclosure:'openai-live-v1',conversation_id:'20000000-0000-4000-8000-000000000001',
+    voice:'marin',patience:'medium',keep:false,recent:false});
+  await page.keyboard.press('m');
+  assert.equal(await page.evaluate(()=>mic.enabled),false);
+  await key('mute').click();
+  assert.equal(await page.evaluate(()=>mic.enabled),true);
+  await page.evaluate(()=>{
+    socket.deliver({type:'caption',id:0,speaker:'user',text:'Take a short walk'});
+    socket.deliver({type:'caption',id:1,speaker:'assistant',text:'Five minutes out, then turn around.'});
+  });
+  await key('bookmark').click();
+  await page.evaluate(()=>socket.deliver({type:'caption',id:0,speaker:'user',text:'Take a short walk tomorrow.'}));
+  assert.equal(await page.locator('.call-words > div').count(),2);
+  await page.setViewportSize({width:350,height:650});
+  if(process.env.CALL_SCREEN_DIR)await page.screenshot({path:join(process.env.CALL_SCREEN_DIR,'active.png')});
+  assert.ok(await page.locator('.live-call').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+  await page.keyboard.press('c');
+  assert.ok(await page.locator('.call-words').isHidden());
+  await page.keyboard.press('Escape');
+  await key('done').waitFor();
+  assert.equal(await page.evaluate(()=>mic.readyState),'ended');
+  assert.equal(await page.locator('dialog textarea').inputValue(),'Take a short walk tomorrow.');
+  await key('done').click();
+  assert.equal(await input.inputValue(),'Synthetic draft stays here');
+  assert.deepEqual(await page.evaluate(()=>sent.map(e=>e.type)),['start','mute','mute','end']);
+  assert.equal(await page.evaluate(()=>calls.some(c=>['/records','/messages'].includes(c.path))),false);
+});
+
+test('GPT-Live cancels pending microphone permission and stays hidden without the capability',async t=>{
+  const {page}=await fixture(t);
+  page.setDefaultTimeout(10000);
+  await page.evaluate(async()=>{await makeChat({chatPage:true}).open();});
+  assert.ok(await page.locator('.call-launch').isHidden());
+  await page.evaluate(async()=>{
+    chat.dispose();
+    Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:()=>new Promise(resolve=>{
+      window.grant=()=>resolve({getTracks:()=>[{stop(){window.stopped=true;}}]});
+    })}});
+    await makeChat({chatPage:true,source:'macos',capabilities:{ai:true,live_calls:true}}).open();
+  });
+  await page.locator('.call-launch').click();
+  await page.locator('[data-action=start]').click();
+  await page.waitForFunction(()=>!!window.grant);
+  await page.locator('[data-action=cancel]').click();
+  await page.evaluate(()=>grant());
+  await page.waitForFunction(()=>window.stopped);
+  assert.equal(await page.locator('dialog.live-call').count(),0);
+});

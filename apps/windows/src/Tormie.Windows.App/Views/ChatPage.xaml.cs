@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
 using Tormie.Windows.App.ViewModels;
 using Tormie.Windows.Core.Contracts;
+using Tormie.Windows.Core.Workspace;
 
 namespace Tormie.Windows.App.Views;
 
@@ -36,7 +37,12 @@ public sealed partial class ChatPage : Page, IWorkspacePage
             }
         };
 
-        Loaded += async (_, _) => await _viewModel.LoadAsync();
+        Loaded += async (_, _) =>
+        {
+            await _viewModel.LoadAsync();
+            CallButton.Visibility = controller is ICallWorkspace && controller.State.Capabilities.Has("live_calls")
+                ? Visibility.Visible : Visibility.Collapsed;
+        };
     }
 
     public void AcceptStagedReferences() => _viewModel.AcceptStagedReferences();
@@ -80,6 +86,23 @@ public sealed partial class ChatPage : Page, IWorkspacePage
             ThreadColumn.Width = new GridLength(1, GridUnitType.Star);
             BackButton.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private async void OnCallClick(object sender, RoutedEventArgs e)
+    {
+        if (_controller is not ICallWorkspace calls || _viewModel.SelectedConversation is not { } chat
+            || _viewModel.IsBusy || _viewModel.CanCancelRun || !CallButton.IsEnabled) return;
+        var owner = _controller.State;
+        bool Current() => IsLoaded && _controller.State.SignedIn && owner.User?.Id == _controller.State.User?.Id
+            && owner.Origin == _controller.State.Origin && _viewModel.SelectedConversation?.Id == chat.Id;
+        CallButton.IsEnabled = false;
+        try
+        {
+            if (await VoiceCallDialog.ShowAsync(this, calls, chat.Id, Current) && Current())
+                await _viewModel.LoadAsync();
+        }
+        catch { if (Current()) CallButton.Content = "Try calling again"; }
+        finally { CallButton.IsEnabled = true; }
     }
 
     private void OnBackClick(object sender, RoutedEventArgs e) => ShowConversationList();

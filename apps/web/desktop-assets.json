@@ -1,6 +1,9 @@
 [
   "account-conversation.css",
   "account-conversation.mjs",
+  "live-call.mjs",
+  "live-call-audio.mjs",
+  "live-call.css",
   "answer-view.mjs",
   "answer-view.css",
   "account-devices.css",

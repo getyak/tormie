@@ -111,6 +111,14 @@
                 AutomationProperties.Name="Cancel the running agent" />
           </StackPanel>
         </StackPanel>
+        <Button x:Name="CallButton" Grid.Column="2" Click="OnCallClick" Visibility="Collapsed"
+            MinWidth="44" MinHeight="44" ToolTipService.ToolTip="Talk with Tormie (Ctrl+Shift+L)"
+            AutomationProperties.AutomationId="Tormie.Chat.LiveCall" AutomationProperties.Name="Talk with Tormie">
+          <Button.KeyboardAccelerators>
+            <KeyboardAccelerator Key="L" Modifiers="Control,Shift" />
+          </Button.KeyboardAccelerators>
+          <FontIcon Glyph="&#xE717;" FontSize="18" />
+        </Button>
       </Grid>
 
       <ListView
