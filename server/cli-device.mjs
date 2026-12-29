@@ -119,6 +119,7 @@ export class CliDeviceLogin {
     const { scopes, expires_at } = this.store.issueSession(flow.user.id, {
       kind: 'api', scopes: scopesFor(flow.access), days: 30, name: 'Tormie CLI', apiTokenHash: flow.tokenHash,
     });
+    this.store.db.prepare('INSERT INTO cli_device_grants(hash) VALUES(?)').run(flow.tokenHash);
     flow.receipt = { status: 'approved', user: flow.user, scopes, expires_at };
     return flow.receipt;
   }

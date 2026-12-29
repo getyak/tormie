@@ -496,6 +496,17 @@ function assembleApplication({
       try { session = store.authenticate(supplied); }
       catch (error) { if (error.status !== 401) throw error; }
     }
+    if (method === 'POST' && path === '/auth/cli/device/refresh') {
+      if (!request.headers.authorization?.startsWith('Bearer ')) fail(401, 'unauthorized', 'Sign in to continue.');
+      const grant = store.authenticate(supplied);
+      if (grant.kind !== 'api' || !store.db.prepare('SELECT 1 FROM cli_device_grants WHERE hash=?').get(grant.hash)) fail(403, 'scope_denied', 'This credential cannot be refreshed.');
+      let expires_at = grant.expires_at;
+      if (expires_at && Date.parse(expires_at) <= Date.now() + 7 * 86400000) {
+        expires_at = new Date(Date.now() + 30 * 86400000).toISOString();
+        store.db.prepare('UPDATE sessions SET expires_at=? WHERE hash=?').run(expires_at, grant.hash);
+      }
+      return json(response, 200, { expires_at });
+    }
     const agentRoomBinding = agentRoom.binding(session);
     agentRoom.route(agentRoomBinding, request, path, url);
     if (workspaceCredential(session) && (!request.headers.authorization?.startsWith('Bearer ') || !workspaceCredentialRoute(method, path))) {
@@ -821,6 +832,7 @@ function assembleApplication({
     if (path === '/tokens' && method === 'POST') {
       sessionOnly(session); const input = await data(request);
       if (input.purpose === 'connector' || input.purpose === 'agentroom') {
+        if (input.never_expires || input.acknowledge_never_expires) fail(400, 'invalid_expiry', 'This credential must expire.');
         const reviewer = store.authenticate(supplied);
         sessionOnly(reviewer);
         return json(response, 201, agentRoom.create(reviewer.user_id, input));
@@ -831,13 +843,33 @@ function assembleApplication({
         if (scopes.length !== 1) fail(400, 'invalid_scope', 'Knowledge access must be the only scope on this token.');
         if (request.headers['x-tormie-user-id'] === undefined) fail(409, 'user_context_required', 'Specify the approved workspace to issue a token.');
       }
-      const days = input.expires_in_days ?? 30; if (!Number.isInteger(days) || days < 1 || days > 90) fail(400, 'invalid_expiry', 'Use a token lifetime from 1 to 90 days.');
+      if (input.never_expires === true) {
+        if (input.acknowledge_never_expires !== true || input.expires_in_days !== undefined || scopes.length !== 1 || scopes[0] !== KNOWLEDGE_SCOPE) fail(400, 'invalid_expiry', 'Permanent credentials require acknowledgment and read-only knowledge access.');
+      } else if (input.never_expires !== undefined && input.never_expires !== false || input.acknowledge_never_expires !== undefined) fail(400, 'invalid_expiry', 'Choose a valid token lifetime.');
+      const days = input.never_expires === true ? null : (input.expires_in_days === undefined ? 90 : input.expires_in_days);
+      if ((days === null && input.never_expires !== true) || (days !== null && (!Number.isInteger(days) || days < 1 || days > 365))) fail(400, 'invalid_expiry', 'Use a token lifetime from 1 to 365 days.');
       return json(response, 201, store.issueSession(user, { kind: 'api', scopes: [...new Set(scopes)], days, name: String(input.name || 'Agent').slice(0, 100) }));
     }
     if (path === '/tokens' && method === 'GET') {
       sessionOnly(session);
       if (url.searchParams.get('history') === '1') return json(response, 200, store.developerGrants(user));
-      return json(response, 200, { tokens: store.db.prepare("SELECT substr(hash,1,24) AS id,name,scopes,expires_at,created_at FROM sessions WHERE user_id=? AND kind='api'").all(user).map(row => ({ ...row, scopes: JSON.parse(row.scopes) })) });
+      return json(response, 200, { tokens: store.developerGrants(user).tokens });
+    }
+    const renewal = path.match(/^\/tokens\/([a-f0-9]{24})\/renew$/);
+    if (renewal && method === 'POST') {
+      sessionOnly(session);
+      const original = store.db.prepare("SELECT * FROM sessions WHERE user_id=? AND kind='api' AND substr(hash,1,24)=?").get(user, renewal[1]);
+      if (!original) fail(404, 'not_found', 'Credential not found.');
+      const input = await data(request);
+      if (original.expires_at === null && input.acknowledge_never_expires !== true) fail(400, 'invalid_expiry', 'Acknowledge the risk to renew a permanent credential.');
+      const days = original.expires_at === null ? null : Math.max(1, Math.min(365, Math.round((Date.parse(original.expires_at) - Date.parse(original.created_at)) / 86400000)));
+      const replacement = store.transaction(() => {
+        const issued = store.issueSession(user, {kind:'api', scopes:JSON.parse(original.scopes), days, name:original.name});
+        const binding = store.db.prepare('SELECT conversation_id FROM agentroom_credentials WHERE session_hash=? AND user_id=?').get(original.hash, user);
+        if (binding) store.db.prepare('INSERT INTO agentroom_credentials VALUES(?,?,?)').run(sha(issued.token), user, binding.conversation_id);
+        return issued;
+      });
+      return json(response, 201, replacement);
     }
     if (path.startsWith('/tokens/') && method === 'DELETE') { sessionOnly(session); store.db.prepare("DELETE FROM sessions WHERE user_id=? AND kind='api' AND substr(hash,1,24)=?").run(user, path.split('/')[2]); return json(response, 200, { ok: true }); }
     if (path === '/feedback' && method === 'POST') {

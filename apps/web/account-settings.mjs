@@ -9,8 +9,8 @@ import {deviceName,validateDevices} from './account-devices.mjs';
 import {createCapabilitySettings} from './capability-settings.mjs';
 
 const DEVELOPER_SCOPE = 'knowledge:read';
-const DEVELOPER_DAYS = 30;
-const DEVELOPER_DAY_CHOICES = [7, 30, 90];
+const DEVELOPER_DAYS = 90;
+const DEVELOPER_DAY_CHOICES = [7, 30, 90, 365];
 const CONNECTOR_DAYS = 30;
 const tokenID = value => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
 const agentRoomScopes = ['agentroom:connector'];
@@ -38,7 +38,7 @@ function cliDeviceFailure(error,step) {
 function developerTokenList(result) {
   if (!Array.isArray(result?.tokens)) throw new Error('Credentials could not be verified.');
   const parse = ({id,name,scopes,expires_at,created_at,last_used_at,revoked_at}, revoked) => {
-    if (!tokenID(id) || typeof name !== 'string' || !Array.isArray(scopes) || !scopes.every(scope => typeof scope === 'string' && /^[a-z_][a-z_-]*:[a-z_]+$/.test(scope)) || !timestamp(expires_at)) throw new Error('Credentials could not be verified.');
+    if (!tokenID(id) || typeof name !== 'string' || !Array.isArray(scopes) || !scopes.every(scope => typeof scope === 'string' && /^[a-z_][a-z_-]*:[a-z_]+$/.test(scope)) || (expires_at!==null && !timestamp(expires_at))) throw new Error('Credentials could not be verified.');
     if ((created_at!=null&&!timestamp(created_at))||(last_used_at!=null&&!timestamp(last_used_at))||
         (revoked?!timestamp(revoked_at):revoked_at!=null)) throw new Error('Credentials could not be verified.');
     return {id,name,scopes,expiresAt:expires_at,createdAt:created_at,lastUsedAt:last_used_at,revokedAt:revoked_at};
@@ -194,7 +194,7 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     const createForm=sameSection&&developerCreate?root.querySelector('[data-developer-form]'):null;
     if(createForm){
       const checked=createForm.querySelector('input[name="capability"]:checked');
-      developerDraft={name:createForm.elements.label?.value||'',capability:checked?.value||developerDraft.capability,days:Number(createForm.elements.days?.value)||developerDraft.days};
+      developerDraft={name:createForm.elements.label?.value||'',capability:checked?.value||developerDraft.capability,days:createForm.elements.days?.value==='never'?'never':Number(createForm.elements.days?.value)||developerDraft.days,acknowledged:!!createForm.elements.acknowledged?.checked};
     }
     const navScroll=priorNav&&{left:priorNav.scrollLeft,top:priorNav.scrollTop};
     const historyOpen=sameSection&&root.querySelector('.ad-history details')?.open;
@@ -492,14 +492,32 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
       const hint=root.querySelector('[data-developer-expiry-hint]');
       const max=capability==='connector'?CONNECTOR_DAYS:Math.max(...DEVELOPER_DAY_CHOICES);
       if(select){
-        [...select.options].forEach(option=>{option.disabled=Number(option.value)>max;});
-        if(Number(select.value)>max)select.value=String(CONNECTOR_DAYS);
+        [...select.options].forEach(option=>{option.disabled=capability==='connector'&&(option.value==='never'||Number(option.value)>max);});
+        if(select.value==='never'&&capability==='connector'||Number(select.value)>max)select.value=String(CONNECTOR_DAYS);
         developerDraft={...developerDraft,days:Number(select.value)||DEVELOPER_DAYS};
       }
       if(hint)hint.hidden=capability!=='connector';
+      render();
     });
-    bind('#as-developer-days','change',(_,node)=>{developerDraft={...developerDraft,days:Number(node.value)||DEVELOPER_DAYS};});
+    bind('#as-developer-days','change',(_,node)=>{developerDraft={...developerDraft,days:node.value==='never'?'never':Number(node.value)||DEVELOPER_DAYS};render();});
+    bind('[name=acknowledged]','change',(_,node)=>{developerDraft={...developerDraft,acknowledged:node.checked};root.querySelector('#as-developer-create').disabled=!node.checked;});
     bind('#as-developer-name','input',(_,node)=>{developerDraft={...developerDraft,name:node.value};});
+    bind('[data-developer-renew]','click',(_,node)=>{
+      if(busy||developerLoading||developerSecret||developerPending)return;
+      const id=node.dataset.developerRenew;
+      return act(async token=>{
+        try {
+          const created=await call(`/tokens/${id}/renew`,{method:'POST',body:{}},token);
+          if(!tokenID(created.id)||typeof created.token!=='string'||!/^tmk_[\w-]{43}$/.test(created.token))throw new Error('Credential response was incomplete.');
+          if(!valid(token))return;
+          developerSecret=created.token;
+          try { await readDeveloperTokens(token); } catch { developerTokens=null; }
+          if(valid(token))status('Replacement credential created.');
+        } catch {
+          if(valid(token))status('Could not renew the credential. Check the credential list before trying again.','error');
+        }
+      });
+    });
     bind('[data-developer-done]','click',()=>{clearDeveloperSecret();status('Store the token in your host before using it.');render();root.querySelector('#as-developer-new')?.focus({preventScroll:true});});
     bind('[data-developer-form]','submit',(event,form)=>{
       event.preventDefault();
@@ -509,7 +527,9 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
       if(capability==='knowledge'&&!knowledgeCredentialAvailable()||capability==='connector'&&!connectorCredentialAvailable())return;
       const scopes=capability==='connector'?agentRoomScopes:[DEVELOPER_SCOPE];
       const requested=Number(form.elements.days?.value);
-      const days=DEVELOPER_DAY_CHOICES.includes(requested)?Math.min(requested,capability==='connector'?CONNECTOR_DAYS:90):DEVELOPER_DAYS;
+      const permanent=capability==='knowledge'&&form.elements.days?.value==='never';
+      if(permanent&&!form.elements.acknowledged?.checked)return;
+      const days=DEVELOPER_DAY_CHOICES.includes(requested)?Math.min(requested,capability==='connector'?CONNECTOR_DAYS:365):DEVELOPER_DAYS;
       const label=form.elements.label.value.trim();
       if(!label||label.length>60){
         developerError='Enter a name for this terminal, MCP host or assistant.';
@@ -521,8 +541,8 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
         setDeveloperPending(name);
         try {
           const grant=capability==='connector'?{purpose:connectorCredentialPurpose()}:{scopes};
-          const created=await call('/tokens',{method:'POST',body:{name,...grant,expires_in_days:days},signal:AbortSignal.timeout(12000)},token);
-          if(!tokenID(created.id)||!matchesScopes(created.scopes,scopes)||!timestamp(created.expires_at)||typeof created.token!=='string'||!/^tmk_[\w-]{43}$/.test(created.token))throw new Error('Credential response was incomplete.');
+          const created=await call('/tokens',{method:'POST',body:{name,...grant,...(permanent?{never_expires:true,acknowledge_never_expires:true}:{expires_in_days:days})},signal:AbortSignal.timeout(12000)},token);
+          if(!tokenID(created.id)||!matchesScopes(created.scopes,scopes)||(created.expires_at!==null&&!timestamp(created.expires_at))||typeof created.token!=='string'||!/^tmk_[\w-]{43}$/.test(created.token))throw new Error('Credential response was incomplete.');
           developerSecret=created.token;developerCreate=false;developerDraft={name:'',capability:'',days:DEVELOPER_DAYS};developerError='';setDeveloperPending('');
           const createdAt=timestamp(created.created_at)?created.created_at:null;
           developerTokens=[{id:created.id,name,scopes:created.scopes,createdAt,expiresAt:created.expires_at},...developerTokens.filter(value=>value.id!==created.id||value.revokedAt)];

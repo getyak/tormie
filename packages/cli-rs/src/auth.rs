@@ -896,7 +896,8 @@ pub(crate) fn status(selection: crate::api::Connection) -> Result<Value, Failure
                 "access": pending.access,
             }))
         }
-        Some(Stored::Connected(saved)) => {
+        Some(Stored::Connected(mut saved)) => {
+            refresh_grant(&mut saved);
             if expiry(&saved.expires_at).is_none_or(|until| until <= now()) {
                 return Ok(saved_status(&saved, false));
             }
@@ -928,7 +929,25 @@ pub(crate) fn logout(selection: crate::api::Connection) -> Result<Value, Failure
 }
 
 pub(crate) fn saved_credentials() -> Result<Option<SavedCredentials>, Failure> {
-    load_credentials(&system::Keychain)
+    let mut saved = load_credentials(&system::Keychain)?;
+    if let Some(ref mut grant) = saved { refresh_grant(grant); }
+    Ok(saved)
+}
+
+fn refresh_grant(saved: &mut SavedCredentials) {
+    if expiry(&saved.expires_at).is_none_or(|until| until > now() + chrono::Duration::days(WARN_EXPIRY_DAYS)) { return; }
+    let result = (|| -> Result<String, Failure> {
+        let service = Service::new(parse_origin(&saved.origin)?)?;
+        let result: Value = response(send(service.request(Method::POST, "/auth/cli/device/refresh").bearer_auth(&saved.token))?)?;
+        let value = result["expires_at"].as_str().ok_or_else(invalid_response)?;
+        if expiry(value).is_none_or(|until| until <= now()) { return Err(invalid_response()); }
+        Ok(value.to_string())
+    })();
+    if let Ok(value) = result {
+        let mut updated = saved.clone();
+        updated.expires_at = value;
+        if system::Keychain.save(&Stored::Connected(updated.clone())).is_ok() { *saved = updated; }
+    }
 }
 
 fn load_credentials(vault: &impl Vault) -> Result<Option<SavedCredentials>, Failure> {
@@ -954,6 +973,17 @@ fn load_credentials(vault: &impl Vault) -> Result<Option<SavedCredentials>, Fail
 
 pub(crate) fn has_saved_credentials() -> Result<bool, Failure> {
     Ok(system::Keychain.load()?.is_some())
+}
+
+#[cfg(unix)]
+fn lock_file(file: &std::fs::File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    // The open file owns the advisory lock until the guard is dropped.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1033,7 +1063,7 @@ mod system {
 
     pub(super) fn guard() -> Result<Guard, Failure> {
         let account = keychain_account()?;
-        let home = std::env::home_dir().ok_or_else(vault_error)?;
+        let home = std::env::var_os("HOME").filter(|value| !value.is_empty()).map(std::path::PathBuf::from).ok_or_else(vault_error)?;
         let directory = home.join("Library/Application Support/Tormie Native CLI");
         fs::DirBuilder::new()
             .mode(0o700)
@@ -1048,7 +1078,7 @@ mod system {
             .mode(0o600)
             .open(directory.join(format!("authorization-{account}.lock")))
             .map_err(|_| vault_error())?;
-        file.try_lock().map_err(|_| {
+        lock_file(&file).map_err(|_| {
             Failure::operational(
                 "authorization_busy",
                 409,
@@ -1059,39 +1089,100 @@ mod system {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod system {
     use super::*;
+    use std::fs::{self, OpenOptions};
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    use std::path::PathBuf;
 
     pub(super) struct Keychain;
-    pub(super) struct Guard;
-
-    fn unsupported() -> Failure {
-        Failure::operational(
-            "keychain_unsupported",
-            503,
-            "Saved device authorization requires macOS Keychain. Supply a scoped token explicitly on this system.",
-        )
+    pub(super) struct Guard { _file: std::fs::File }
+    fn error() -> Failure { Failure::operational("vault_unavailable", 503, "Could not access the local credential vault.") }
+    fn directory() -> Result<PathBuf, Failure> {
+        let base = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map(PathBuf::from)
+            .filter(|v| v.is_absolute()).or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|p| PathBuf::from(p).join(".config"))).ok_or_else(error)?;
+        let dir = base.join("tormie");
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(|_| error())?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|_| error())?;
+        Ok(dir)
     }
-
     impl Vault for Keychain {
         fn load(&self) -> Result<Option<Stored>, Failure> {
-            Ok(None)
+            match fs::read(directory()?.join("credentials.json")) {
+                Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| error()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(_) => Err(error()),
+            }
         }
-        fn save(&self, _: &Stored) -> Result<(), Failure> {
-            Err(unsupported())
+        fn save(&self, state: &Stored) -> Result<(), Failure> {
+            let dir = directory()?;
+            let tmp = dir.join(format!(".credentials-{}.tmp", Uuid::new_v4()));
+            let result = (|| {
+                let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|_| error())?;
+                serde_json::to_writer(&mut file, state).map_err(|_| error())?;
+                file.sync_all().map_err(|_| error())?;
+                fs::rename(&tmp, dir.join("credentials.json")).map_err(|_| error())
+            })();
+            if result.is_err() { let _ = fs::remove_file(tmp); }
+            result
         }
         fn clear(&self) -> Result<(), Failure> {
-            Err(unsupported())
+            match fs::remove_file(directory()?.join("credentials.json")) {
+                Ok(()) => Ok(()), Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()), Err(_) => Err(error())
+            }
         }
     }
-
-    pub(super) fn require_keychain() -> Result<(), Failure> {
-        Err(unsupported())
+    #[cfg(test)]
+    #[test]
+    fn file_vault_round_trip_and_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        if std::env::var_os("TORMIE_VAULT_TEST_CHILD").is_none() {
+            let base = std::env::temp_dir().join(format!("tormie-vault-test-{}", Uuid::new_v4()));
+            std::fs::create_dir_all(&base).unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "auth::system::file_vault_round_trip_and_permissions"])
+                .env("TORMIE_VAULT_TEST_CHILD", "1")
+                .env("XDG_CONFIG_HOME", &base)
+                .status().unwrap();
+            std::fs::remove_dir_all(base).unwrap();
+            assert!(status.success());
+            return;
+        }
+        let base = PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap());
+        let state = Stored::Connected(SavedCredentials {
+            origin: "https://example.invalid".into(), user_id: Uuid::new_v4(),
+            email: "synthetic@example.invalid".into(), token: "synthetic".into(),
+            expires_at: "2099-01-01T00:00:00Z".into(), scopes: vec!["records:read".into()],
+        });
+        Keychain.save(&state).unwrap();
+        assert!(matches!(Keychain.load().unwrap(), Some(Stored::Connected(_))));
+        assert_eq!(std::fs::metadata(base.join("tormie")).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::metadata(base.join("tormie/credentials.json")).unwrap().permissions().mode() & 0o777, 0o600);
+        Keychain.clear().unwrap();
+        assert!(Keychain.load().unwrap().is_none());
     }
+    pub(super) fn require_keychain() -> Result<(), Failure> { directory().map(|_| ()) }
     pub(super) fn guard() -> Result<Guard, Failure> {
-        Err(unsupported())
+        let file = OpenOptions::new().read(true).write(true).create(true).mode(0o600).open(directory()?.join("credentials.lock")).map_err(|_| error())?;
+        lock_file(&file).map_err(|_| Failure::operational("authorization_busy",409,"Wait for the current auth command, or interrupt it before retrying."))?;
+        Ok(Guard { _file: file })
     }
+}
+
+#[cfg(not(unix))]
+mod system {
+    use super::*;
+    pub(super) struct Keychain;
+    pub(super) struct Guard;
+    fn unsupported() -> Failure { Failure::operational("vault_unavailable", 503, "Saved device authorization is unavailable on this system.") }
+    impl Vault for Keychain {
+        fn load(&self) -> Result<Option<Stored>, Failure> { Ok(None) }
+        fn save(&self, _: &Stored) -> Result<(), Failure> { Err(unsupported()) }
+        fn clear(&self) -> Result<(), Failure> { Err(unsupported()) }
+    }
+    pub(super) fn require_keychain() -> Result<(), Failure> { Err(unsupported()) }
+    pub(super) fn guard() -> Result<Guard, Failure> { Err(unsupported()) }
 }
 
 #[cfg(test)]
