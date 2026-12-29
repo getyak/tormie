@@ -36,7 +36,7 @@ test('the default studio offers a composed card and a direct share path without 
   const studio = page.locator('.share-studio');
   await page.waitForFunction(()=>!document.querySelector('[data-share]').disabled);
   assert.equal(await studio.getByLabel('Font',{exact:true}).isVisible(),false);
-  assert.equal(await studio.getByLabel('Format',{exact:true}).isVisible(),false);
+  assert.equal(await studio.getByLabel('Format',{exact:true}).isVisible(),true);
   assert.equal(await studio.locator('[data-copy]').isVisible(),false);
   assert.equal(await studio.locator('[data-save]').isVisible(),false);
   assert.equal(await studio.locator('[data-share]').isVisible(),true);
@@ -366,7 +366,8 @@ test('failed photos stay individual and do not hide later photos on the card', a
   await studio.getByText('Photo 2 of 3 couldn’t load.', { exact: true }).waitFor();
   await page.waitForFunction(() => {
     const canvas = document.querySelector('.share-studio canvas');
-    const column = canvas.getContext('2d').getImageData(540, 0, 1, canvas.height).data;
+    // In an odd album the last image occupies the right column.
+    const column = canvas.getContext('2d').getImageData(800, 0, 1, canvas.height).data;
     return column.some((value, index) => index % 4 === 1 && value === 133 && column[index - 1] === 23);
   });
   assert.equal(await studio.locator('[data-share]').isDisabled(), true);
@@ -753,4 +754,70 @@ test('a thousand-character share card fills the preview width and scrolls on one
   await ready();
   assert.equal(await canvas.isVisible(), true);
   assert.equal(await editor.isVisible(), false);
+});
+
+test('text mode shares only the reviewed draft and returns to the same card', async t => {
+  const { page, records } = await workspace(t, { count: 1 });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: async data => { window.textShare = data; } });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.textCopy = text; } } });
+  });
+  await page.locator('[data-card-menu]').click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
+  const studio = page.locator('.share-studio');
+  await studio.locator('[data-style=midnight]').click();
+  await studio.locator('[data-edit-text]').click();
+  const draft = '  **Synthetic** / 分享\n\nText 👩🏽‍🚀  ';
+  await studio.locator('#shareCardText').fill(draft);
+  await studio.locator('[data-edit-text]').click();
+  await studio.locator('[data-share]:enabled').waitFor();
+  const png = await studio.locator('canvas').evaluate(c => c.toDataURL());
+  await studio.locator('[data-text-mode]').click();
+  assert.equal(await studio.locator('.share-text-proof textarea').inputValue(), draft);
+  assert.equal(await studio.locator('[data-share]').isVisible(), false);
+  await studio.getByRole('button', { name: 'Copy text' }).click();
+  await studio.getByRole('button', { name: 'Share text', exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => [window.textCopy, window.textShare]), [draft, { text: draft }]);
+  await studio.locator('[data-card-mode]').click();
+  assert.equal(await studio.locator('canvas').evaluate(c => c.toDataURL()), png);
+  assert.equal(await studio.locator('.share-readable pre').textContent(), records[0].text);
+});
+
+test('a phone can select photos, reset typography and save a set without losing the draft', async t => {
+  const { page } = await workspace(t, { count: 1, viewport: { width: 375, height: 812 } });
+  await page.evaluate(async () => {
+    const { openShareStudio } = await import('/share-studio.mjs');
+    const { noteDocument } = await import('/share-core.mjs');
+    const assets = ['a','b','c'].map(id => ({ id, mime_type: 'image/png' }));
+    window.untouched = noteDocument('Synthetic caption', { assets });
+    window.savedSheets = [];
+    openShareStudio({
+      document: window.untouched,
+      loadImage: async asset => {
+        const bitmap = document.createElement('canvas');
+        bitmap.width = 300; bitmap.height = 400;
+        const ctx = bitmap.getContext('2d');
+        ctx.fillStyle = { a: 'red', b: 'green', c: 'blue' }[asset.id]; ctx.fillRect(0, 0, 300, 400);
+        return { bitmap, width: 300, height: 400 };
+      },
+      exportFile: async ({ filename }) => { window.savedSheets.push(filename); },
+    });
+  });
+  const studio = page.locator('.share-studio');
+  await studio.locator('[data-share]:enabled').waitFor();
+  await studio.locator('[data-photo-layout]').selectOption('pages');
+  await studio.getByRole('button', { name: 'Include photo 2' }).click();
+  await studio.locator('.share-refinements > summary').click();
+  await studio.locator('[data-alignment]').selectOption('right');
+  await studio.locator('[data-reset-layout]').click();
+  assert.equal(await studio.locator('[data-alignment]').inputValue(), 'left');
+  assert.equal(await studio.locator('.share-pages output').textContent(), '1 / 3');
+  assert.ok(await studio.evaluate(e => e.scrollWidth <= e.clientWidth));
+  await studio.getByRole('button', { name: 'Save all 3 pages' }).click();
+  await page.waitForFunction(() => window.savedSheets.length === 3);
+  assert.deepEqual(await page.evaluate(() => window.savedSheets), ['Tormie-001.png', 'Tormie-002.png', 'Tormie-003.png']);
+  await studio.getByRole('button', { name: 'Include photo 2' }).click();
+  assert.equal(await studio.locator('.share-pages output').textContent(), '1 / 4');
+  await studio.locator('[data-close]').click();
+  assert.equal(await page.evaluate(() => window.untouched.blocks[0].images.some(image => 'excluded' in image || 'bitmap' in image)), false);
 });

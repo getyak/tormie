@@ -1,7 +1,7 @@
 import {presentation,translator,activeTranslator} from './interface-language.mjs';
 import { imagePreviewURL } from './api.mjs';
 import { shareProjection } from './share-markdown.mjs';
-import { SHARE_STYLES, SHARE_FORMATS, cardSettings, layoutCards, documentText, shareMetadata, shareTemplate, defaultShareStyle, shareJourney, shareFooterLayout, shareDisplayName, shareTagFont } from './share-core.mjs';
+import { SHARE_STYLES, SHARE_FORMATS, cardSettings, layoutCards, documentText, shareMetadata, shareTemplate, defaultShareStyle, automaticPhotoLayout, shareJourney, shareFooterLayout, shareDisplayName, shareTagFont } from './share-core.mjs';
 
 const fontLoads = new Map(), readyFonts = new Set();
 const templateReady = style => (style.fonts || []).every(font => readyFonts.has(font.name));
@@ -25,6 +25,11 @@ function drawMarkdownLine(ctx, line, geometry) {
   let x = left + indent + (alignment === 'center' ? spare / 2 : alignment === 'right' ? spare : 0);
   const top = y + Math.round((height - size) * .32);
   ctx.fillStyle = style.accent;
+  if (line.section && y > geometry.top) {
+    ctx.globalAlpha = .26;
+    ctx.fillRect(left, y - Math.round(size * .45), contentWidth, 2);
+    ctx.globalAlpha = 1;
+  }
   if (line.rule) {
     ctx.globalAlpha = .4;
     ctx.fillRect(left + indent, y + Math.floor(height / 2), contentWidth - indent, 2);
@@ -57,7 +62,7 @@ function drawMarkdownLine(ctx, line, geometry) {
     ctx.fillText(run.text, x, runY);
     // WebKit can paint the single-weight Book and Letter faces unchanged
     // even when the canvas font requests a bold weight.
-    if ((run.bold || line.heading) && run.font.includes('"Tormie ')) {
+    if ((run.bold || run.metric || line.heading) && run.font.includes('"Tormie ')) {
       ctx.strokeStyle = style.ink;
       ctx.lineWidth = size * .019;
       ctx.lineJoin = 'round';
@@ -286,6 +291,9 @@ const png = canvas => new Promise((resolve, reject) => canvas.toBlob(blob => blo
 const pngFile = (blob, page) => new File([blob], `Tormie-${String(page + 1).padStart(3, '0')}.png`, { type: 'image/png' });
 const canShareFile = file => typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] }) === true;
 export function openShareStudio({ document: sourceDocument, isCurrent = () => true, onClose = () => {}, exportFile, canCopyImage = false, ownerID, preferenceScope, workspaceKey, loadStats, loadImage = (asset, options) => readShareImage(asset, { ...options, ...(ownerID ? { headers: { "X-Tormie-User-ID": ownerID } } : {}) }) }) {
+  // Preparation, omissions and bitmap lifetimes belong to this dialog only.
+  sourceDocument = { ...sourceDocument, blocks: sourceDocument.blocks.map(block => block.images
+    ? { ...block, images: block.images.map(image => ({ ...image })) } : block) };
   let document = sourceDocument;
   const hasContent = sourceDocument.blocks.some(block => block.text.trim() || block.images?.length);
   const note = hasContent && sourceDocument.kind === 'note' ? sourceDocument.blocks[0] : null;
@@ -296,28 +304,107 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   }
   // Keep the exported image in the language shown when its preview was opened.
   const {lang:language,t}=presentation({origin:preferenceScope||location.origin,userId:ownerID,workspaceKey});
-  const dialog = doc.createElement('dialog'); dialog.className = note ? 'share-studio share-note-studio' : 'share-studio'; dialog.setAttribute('aria-labelledby', 'shareStudioTitle');
-  dialog.innerHTML = `<header class="share-heading"><h2 id="shareStudioTitle">${t('share.title')}</h2><button type="button" class="quiet-button" data-close aria-label="${t('share.close')}">${t('share.done')}</button></header>
-    <div class="share-workspace"><section class="share-proof" aria-label="${t('share.cardPreview')}"><div class="share-canvas-frame"><div class="share-canvas-scroll"><canvas role="img" aria-label="${t(note?.images?.length ? 'share.cardPreviewImage' : 'share.selectedWordsPreview')}"></canvas></div></div>
-    <div class="share-photo-feedback" data-photo-feedback hidden><p data-photo-status role="status" class="share-scope"></p><ul data-photo-issues></ul><button type="button" class="quiet-button" data-text-only hidden>${t('share.continueWithoutPhotos')}</button></div>
-    ${note ? `<div class="share-paper-editor" hidden><textarea id="shareCardText" aria-label="${t('share.cardText')}" placeholder="${t('share.cardTextPlaceholder')}" spellcheck="false"></textarea></div>
-    <div class="share-preview-tools"><span class="share-dimensions" hidden></span>
-    <button type="button" class="quiet-button" data-fit hidden>${t('share.fitCard')}</button>
-    <button type="button" class="quiet-button" data-reset-text hidden>${t('share.resetText')}</button>
-    <button type="button" class="quiet-button" data-edit-text aria-controls="shareCardText">${t('share.editText')}</button></div>` : ''}
-    <div class="share-pages"><button class="quiet-button" data-previous aria-label="${t('share.previousPage')}">${t('share.previous')}</button><output aria-live="polite"></output><button class="quiet-button" data-next aria-label="${t('share.nextPage')}">${t('share.next')}</button></div></section>
+  const dialog = doc.createElement('dialog');
+  dialog.className = 'share-studio';
+  dialog.setAttribute('aria-labelledby', 'shareStudioTitle');
+  const canShareText = !exportFile && typeof navigator.share === 'function';
+  const attachments = sourceDocument.blocks.flatMap(block => block.images || []);
+  dialog.innerHTML = `<header class="share-heading">
+    <h2 id="shareStudioTitle">${t('share.title')}</h2>
+    <div class="share-modes" role="group" aria-label="${t('share.title')}" hidden>
+      <button type="button" data-card-mode aria-pressed="true">${t('share.cardMode')}</button>
+      <button type="button" data-text-mode aria-pressed="false">${t('share.textMode')}</button>
+    </div>
+    <button type="button" class="quiet-button" data-close autofocus aria-label="${t('share.close')}">${t('share.done')}</button>
+  </header>
+  <div class="share-workspace">
+    <section class="share-proof" aria-label="${t('share.cardPreview')}">
+      <div class="share-canvas-frame"><div class="share-canvas-scroll"><canvas role="img" aria-label="${t(note?.images?.length ? 'share.cardPreviewImage' : 'share.selectedWordsPreview')}"></canvas></div></div>
+      ${note ? `<div class="share-paper-editor" hidden><textarea id="shareCardText" aria-label="${t('share.cardText')}" placeholder="${t('share.cardTextPlaceholder')}" spellcheck="false"></textarea></div>` : ''}
+      <div class="share-preview-tools">
+        <span class="share-dimensions" hidden></span>
+        <button type="button" class="quiet-button" data-fit hidden>${t('share.fitCard')}</button>
+        ${note ? `<button type="button" class="quiet-button" data-reset-text hidden>${t('share.resetText')}</button>
+        <button type="button" class="quiet-button" data-edit-text aria-controls="shareCardText">${t('share.editText')}</button>` : ''}
+      </div>
+      <div class="share-pages" hidden><button class="quiet-button" data-previous aria-label="${t('share.previousPage')}">${t('share.previous')}</button><output aria-live="polite"></output><button class="quiet-button" data-next aria-label="${t('share.nextPage')}">${t('share.next')}</button>
+        <button class="quiet-button" data-all hidden>${t('share.saveAllPages')}</button></div>
+    </section>
     <section class="share-settings" aria-label="${t('share.design')}">
-    <fieldset class="share-theme-picker"><legend class="${note ? 'share-theme-label' : 'share-visually-hidden'}">${t('share.theme')}</legend><div class="share-styles"></div></fieldset>
-    ${note && sourceDocument.tags?.length ? `<fieldset class="share-tag-picker"><legend class="share-theme-label">${t('share.tagsOnCard')}</legend><div class="share-tag-options"></div></fieldset>` : ''}
-    <details class="share-refinements"><summary>${t('share.customize')}</summary><div class="share-customize-grid"><label>${t('share.font')}<select data-font aria-label="${t('share.font')}"><option value="theme">${t('share.fontTheme')}</option><option value="serif">${t('share.fontSerif')}</option><option value="sans">${t('share.fontSans')}</option><option value="mono">${t('share.fontMono')}</option><option value="cursive">${t('share.fontCursive')}</option></select></label><label>${t('share.alignment')}<select data-alignment aria-label="${t('share.alignment')}"><option value="left">${t('share.alignLeft')}</option><option value="center">${t('share.alignCenter')}</option><option value="right">${t('share.alignRight')}</option></select></label>
-    <label>${t('share.format')}<select data-format aria-label="${t('share.format')}"></select></label><div><label class="share-toggle"><input type="checkbox" data-auto-size checked>${t('share.autoTextSize')}</label><label class="share-size-label">${t('share.textSize')}<input type="range" min="32" max="72" step="2" value="48" data-size aria-label="${t('share.textSize')}"></label></div>
-    <label class="share-toggle" data-images-label hidden><input type="checkbox" data-images checked>${t('share.includePhotos')}</label>
-    <details class="share-details"><summary>${t('share.information')}</summary><label class="share-toggle"><input type="checkbox" data-date checked>${t('share.recordDate')}</label><label class="share-toggle"><input type="checkbox" data-time>${t('share.recordTime')}</label><label class="share-toggle" data-location-control hidden><input type="checkbox" data-location>${t('share.includeLocation')}</label><label class="share-toggle"><input type="checkbox" data-count>${t('share.selectionCount')}</label><label class="share-toggle"><input type="checkbox" data-signature checked>${t('share.tormieSignature')}</label><div data-journey-controls hidden><label class="share-toggle"><input type="checkbox" data-notes>${t('share.totalNotes')}</label><label class="share-toggle"><input type="checkbox" data-days>${t('share.daysOfNotes')}</label><p class="share-scope">${t('share.calendarDaysHint')}</p><p data-stats-status role="status" class="share-scope"></p><button type="button" class="quiet-button" data-retry-stats hidden>${t('share.retryStats')}</button></div><label class="share-toggle"><input type="checkbox" data-name>${t('share.showName')}</label><label>${t('share.displayName')}<input type="text" data-display-name aria-label="${t('share.displayName')}" maxlength="160" autocomplete="off"></label><p class="share-scope">${t('share.onlyEnabledInfo')}</p></details>
-    <details class="share-readable"><summary>${t(note ? 'share.readOriginal' : 'share.readSelected')}</summary><pre></pre></details></div></details>
-    <p data-status role="status" class="share-status"></p><button type="button" class="quiet-button" data-retry-preview hidden>${t('share.retryPreview')}</button></section></div>
-    <footer class="share-actions"><details class="share-export-options"><summary>${t('share.moreWays')}</summary><div class="share-export-menu">
-    <button class="quiet-button" data-save>${t('share.saveImage')}</button><button class="quiet-button" data-all hidden>${t('share.saveAllPages')}</button><button class="quiet-button" data-copy>${t('share.copyText')}</button>
-    ${note ? `<p class="share-scope">${t('share.publicLinksUnavailable')}</p>` : ''}</div></details>${canCopyImage ? `<button type="button" class="quiet-button" data-copy-image aria-label="${t('share.copyImage')}">${t('share.copyImage')}</button>` : ''}<button class="solid-button" data-share>${exportFile ? t('share.shareImage') : t('share.downloadImage')}</button></footer>`;
+      <div class="share-photo-feedback" data-photo-feedback hidden><p data-photo-status role="status" class="share-scope"></p><ul data-photo-issues></ul><button type="button" class="quiet-button" data-text-only hidden>${t('share.continueWithoutPhotos')}</button></div>
+      <fieldset class="share-theme-picker"><legend class="share-theme-label">${t('share.theme')}</legend><div class="share-styles"></div></fieldset>
+      <label class="share-setting-row">${t('share.format')}<select data-format aria-label="${t('share.format')}"></select></label>
+      <div class="share-photo-picker" data-images-label hidden>
+        <div class="share-setting-row">
+          <label class="share-toggle"><input type="checkbox" data-images checked>${t('share.includePhotos')}</label>
+          <select data-photo-layout aria-label="${t('share.photoLayout')}">
+            <option value="auto"></option><option value="stack">${t('share.stack')}</option>
+            <option value="grid">${t('share.grid')}</option><option value="pages">${t('share.separate')}</option>
+          </select>
+        </div>
+        <div class="share-photos"></div>
+      </div>
+      <details class="share-refinements"><summary><span>${t('share.textAndAlignment')}</span><span data-type-summary></span></summary>
+        <div class="share-customize-grid">
+          <label>${t('share.font')}<select data-font aria-label="${t('share.font')}">
+            <option value="theme">${t('share.fontTheme')}</option>
+            <option value="serif">${t('share.fontSerif')}</option>
+            <option value="sans">${t('share.fontSans')}</option>
+            <option value="mono">${t('share.fontMono')}</option>
+            <option value="cursive">${t('share.fontCursive')}</option>
+          </select></label>
+          <label>${t('share.alignment')}<select data-alignment aria-label="${t('share.alignment')}">
+            <option value="left">${t('share.alignLeft')}</option>
+            <option value="center">${t('share.alignCenter')}</option>
+            <option value="right">${t('share.alignRight')}</option>
+          </select></label>
+          <label class="share-toggle"><input type="checkbox" data-auto-size checked>${t('share.autoTextSize')}</label>
+          <label class="share-size-label">${t('share.textSize')}<input type="range" min="32" max="72" step="2" value="48" data-size aria-label="${t('share.textSize')}"></label>
+        </div>
+        <button type="button" class="quiet-button" data-reset-layout>${t('share.resetLayout')}</button>
+      </details>
+      <details class="share-details"><summary><span>${t('share.information')}</span><span data-info-summary></span></summary>
+        <div class="share-info-grid">
+          <label class="share-toggle"><input type="checkbox" data-date checked>${t('share.recordDate')}</label>
+          <label class="share-toggle"><input type="checkbox" data-time>${t('share.recordTime')}</label>
+          <label class="share-toggle" data-location-control hidden><input type="checkbox" data-location>${t('share.includeLocation')}</label>
+          <label class="share-toggle"><input type="checkbox" data-count>${t('share.selectionCount')}</label>
+          <label class="share-toggle"><input type="checkbox" data-signature checked>${t('share.tormieSignature')}</label>
+          <div data-journey-controls hidden>
+            <label class="share-toggle"><input type="checkbox" data-notes>${t('share.totalNotes')}</label>
+            <label class="share-toggle"><input type="checkbox" data-days>${t('share.daysOfNotes')}</label>
+            <p class="share-scope">${t('share.calendarDaysHint')}</p>
+            <p data-stats-status role="status" class="share-scope"></p>
+            <button type="button" class="quiet-button" data-retry-stats hidden>${t('share.retryStats')}</button>
+          </div>
+          <label class="share-toggle"><input type="checkbox" data-name>${t('share.showName')}</label>
+          <label>${t('share.displayName')}<input type="text" data-display-name aria-label="${t('share.displayName')}" maxlength="160" autocomplete="off"></label>
+          <p class="share-scope">${t('share.onlyEnabledInfo')}</p>
+        </div>
+      </details>
+      ${note && sourceDocument.tags?.length ? `<fieldset class="share-tag-picker"><legend class="share-theme-label">${t('share.tagsOnCard')}</legend><div class="share-tag-options"></div></fieldset>` : ''}
+
+      <details class="share-readable"><summary>${t(note ? 'share.readOriginal' : 'share.readSelected')}</summary><pre></pre></details>
+    </section>
+  </div>
+  <section class="share-text-proof" hidden>
+    <textarea readonly aria-label="${t('share.textMode')}" spellcheck="false"></textarea>
+    <p class="share-scope">${t('share.textOnlyHint')}</p>
+  </section>
+  <div class="share-feedback"><p data-status role="status" class="share-status"></p><button type="button" class="quiet-button" data-retry-preview hidden>${t('share.retryPreview')}</button></div>
+  <footer class="share-actions">
+    <details class="share-export-options"><summary>${t('share.moreWays')}</summary><div class="share-export-menu">
+      <button class="quiet-button" data-save>${t('share.saveImage')}</button><button class="quiet-button" data-copy>${t('share.copyText')}</button>
+      ${note ? `<p class="share-scope">${t('share.publicLinksUnavailable')}</p>` : ''}
+    </div></details>
+    <span data-page-scope hidden>${t('share.currentPage')}</span>
+    ${canCopyImage ? `<button type="button" class="quiet-button" data-copy-image aria-label="${t('share.copyImage')}">${t('share.copyImage')}</button>` : ''}
+    <button class="solid-button" data-share>${exportFile ? t('share.shareImage') : t('share.downloadImage')}</button>
+  </footer>
+  <footer class="share-text-actions" hidden>
+    <button class="${canShareText ? 'quiet-button' : 'solid-button'}" data-copy-text>${t('share.copyText')}</button>
+    ${canShareText ? `<button class="solid-button" data-share-text>${t('share.shareText')}</button>` : ''}
+  </footer>`;
   doc.body.append(dialog);
   const $ = selector => dialog.querySelector(selector), canvas = $('canvas');
   const shareAction = $('[data-share]');
@@ -326,9 +413,9 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   const editor = $('#shareCardText'), reset = $('[data-reset-text]'), preview = $('.share-canvas-scroll');
   const proof = $('.share-proof'), paperEditor = $('.share-paper-editor'), editText = $('[data-edit-text]');
   const fit = $('[data-fit]'), dimensions = $('.share-dimensions');
-  let composing = false, editing = false, fitCard = false, readingPosition = 0;
+  let textMode = false, composing = false, editing = false, fitCard = false, readingPosition = 0;
   let disposed = false, revision = 0, timer, busy = false, pages = [], index = 0, currentBlob = null, layoutDirty = false;
-  let options = { language, style: defaultShareStyle(document), font: 'theme', alignment: 'left', format: 'auto', textSize: 0, showsDate: true, showsTime: false, showsCount: false, showsSignature: true, includesImages: true, showsNotes: false, showsDays: false, showsName: false, displayName: '' };
+  let options = { language, style: defaultShareStyle(document), font: 'theme', alignment: 'left', format: 'auto', photoLayout: 'auto', textSize: 0, showsDate: true, showsTime: false, showsCount: false, showsSignature: true, includesImages: true, showsNotes: false, showsDays: false, showsName: false, displayName: '' };
   const preferenceScopeKey = ownerID ? JSON.stringify([preferenceScope || location.origin, ownerID]) : null;
   const preferenceKey = preferenceScopeKey && 'tormie.share-information.v2:' + preferenceScopeKey;
   const commonInformationFlags = ['showsDate','showsTime','showsCount','showsSignature','showsName'];
@@ -352,7 +439,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   };
   let loadingFont = false, activePhoto = null;
   const photoQueue = [];
-  const abort = new AbortController(), attachments = document.blocks.flatMap(block => block.images || []);
+  const abort = new AbortController();
   const photoFeedback = $('[data-photo-feedback]'), photoStatus = $('[data-photo-status]'), withoutPhotos = $('[data-text-only]');
   const photosBlocked = () => options.includesImages && attachments.some(asset => !asset.excluded && !asset.bitmap);
   const photoRows = attachments.map((asset, index) => {
@@ -374,12 +461,45 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     };
     row.append(label, retry, remove);
     $('[data-photo-issues]').append(row);
-    return { asset, row, label, retry, remove };
+    const choice = doc.createElement('button');
+    choice.type = 'button';
+    choice.setAttribute('aria-label', t('share.includePhoto', { number: asset.number }));
+    choice.hidden = true;
+    choice.onclick = () => {
+      asset.excluded = !asset.excluded;
+      update(true, true);
+    };
+    $('.share-photos').append(choice);
+    return { asset, row, label, retry, remove, choice };
   });
+  function showThumbnail(asset, choice) {
+    // Do not fetch a second rendition or retain another full-size bitmap.
+    const thumb = doc.createElement('canvas');
+    const scale = Math.min(1, 112 / Math.max(asset.width, asset.height));
+    thumb.width = Math.max(1, Math.round(asset.width * scale));
+    thumb.height = Math.max(1, Math.round(asset.height * scale));
+    try {
+      thumb.getContext('2d').drawImage(asset.bitmap, 0, 0, thumb.width, thumb.height);
+      const image = doc.createElement('img');
+      image.alt = '';
+      image.src = thumb.toDataURL();
+      choice.replaceChildren(image);
+    } catch {
+      // The decoded image can still be used if the small preview fails.
+      choice.textContent = String(asset.number);
+    } finally { thumb.width = thumb.height = 1; }
+  }
   function photoControls() {
     const pending = options.includesImages && attachments.some(asset => !asset.excluded && !asset.bitmap && !asset.failed);
     let failed = 0;
-    for (const { asset, row, label, retry, remove } of photoRows) {
+    const photoLayout = $('[data-photo-layout]');
+    photoLayout.disabled = busy || !options.includesImages;
+    $('.share-photos').hidden = !options.includesImages || attachments.length < 2;
+    if (note && attachments.length) photoLayout.options[0].textContent = t(automaticPhotoLayout(document.blocks[0]) === 'stack' ? 'share.autoStack' : 'share.autoGrid');
+    for (const { asset, row, label, retry, remove, choice } of photoRows) {
+      choice.disabled = busy;
+      choice.hidden = !asset.bitmap;
+      choice.setAttribute('aria-pressed', String(!asset.excluded));
       row.hidden = !options.includesImages || asset.excluded || (!asset.failed && activePhoto?.asset !== asset);
       if (row.hidden) continue;
       if (asset.failed) failed++;
@@ -395,13 +515,15 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     withoutPhotos.hidden = !failed || !documentText(document).trim();
     withoutPhotos.disabled = busy;
   }
+  const hasDate = document.date && Number.isFinite(new Date(document.date).valueOf());
+  for (const key of ['date', 'time']) $(`[data-${key}]`).closest('label').hidden = !hasDate;
   $('[data-journey-controls]').hidden = document.kind !== 'note';
   $('[data-images-label]').hidden = !attachments.length;
   const urls = new Set(), revokeTimers = new Set();
   const alive = () => !disposed && isCurrent();
   const frame = $('.share-canvas-frame');
   function readingProgress() {
-    if (!note || editing || fitCard || !pages.length) return;
+    if (textMode || editing || fitCard || !pages.length) return;
     const { scrollHeight, clientHeight, scrollTop } = preview;
     const scrolls = scrollHeight > clientHeight + 1;
     fit.hidden = !scrolls;
@@ -413,19 +535,22 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   }
   function previewMode() {
     const canZoom = pages.length && canvas.height > canvas.width;
-    const isLong = note ? canZoom && !fitCard : pages.length && canvas.height > 2000;
+    const isLong = canZoom && !fitCard;
     proof.classList.toggle('is-long', isLong);
     frame.hidden = editing || !pages.length;
     frame.classList.remove('is-scrollable');
     $('.share-pages').hidden = editing || pages.length < 2;
-    if (!editor) return;
     proof.style.setProperty('--share-ratio', canvas.width / canvas.height);
     dimensions.hidden = editing || !pages.length;
-    dimensions.textContent = canvas.width + ' × ' + canvas.height + ' px';
+    dimensions.textContent = document !== sourceDocument ? t('share.editedCopy') : canvas.width + ' × ' + canvas.height + ' px';
+    if (editing) {
+      dimensions.hidden = false;
+      dimensions.textContent = t('share.editedCopy');
+    }
     fit.hidden = editing || !canZoom;
     fit.textContent = fitCard ? t('share.readingWidth') : t('share.fitCard');
     if (isLong) readingProgress();
-    paperEditor.hidden = !editing;
+    if (paperEditor) paperEditor.hidden = !editing;
     if (isLong) {
       preview.tabIndex = 0;
       preview.setAttribute('role', 'region');
@@ -433,10 +558,14 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     } else {
       for (const attribute of ['tabindex', 'role', 'aria-label']) preview.removeAttribute(attribute);
     }
+    if (!editor) return;
     reset.hidden = !editing;
     editText.textContent = editing ? t('share.doneEditing') : t('share.editText');
   }
-  const status = text => {
+  let cardStatus = '';
+  const status = (text, forText = false) => {
+    if (!forText) cardStatus = text;
+    if (textMode !== forText) return;
     if (!alive()) return;
     const label = $('[data-status]');
     label.classList.toggle('share-visually-hidden', text === t('share.imageCopied'));
@@ -509,7 +638,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     controls();
     if (!composing) timer = setTimeout(() => update(true), 100);
   }
-  if (editor) {
+  {
     const resize = new ResizeObserver(readingProgress);
     resize.observe(preview);
     abort.signal.addEventListener('abort', () => resize.disconnect(), { once: true });
@@ -520,6 +649,8 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
       previewMode();
       preview.scrollTop = fitCard ? 0 : readingPosition;
     };
+  }
+  if (editor) {
     function toggleEditor() {
       if (!alive() || busy || composing) return;
       editing = !editing;
@@ -593,6 +724,14 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   $('[data-format]').value = 'auto';
   $('[data-auto-size]').onchange = event => { options.textSize = event.target.checked ? 0 : Number($('[data-size]').value); update(true); };
   for (const key of ['font', 'alignment']) $('[data-' + key + ']').onchange = event => { options[key] = event.target.value; update(true); };
+  $('[data-photo-layout]').onchange = event => { options.photoLayout = event.target.value; update(true); };
+  $('[data-reset-layout]').onclick = () => {
+    options.font = $('[data-font]').value = 'theme';
+    options.alignment = $('[data-alignment]').value = 'left';
+    $('[data-auto-size]').checked = true;
+    options.textSize = 0;
+    update(true);
+  };
   $('[data-images]').onchange = event => { options.includesImages = event.target.checked; update(true); };
   withoutPhotos.onclick = () => {
     options.includesImages = false; $('[data-images]').checked = false; update(true);
@@ -634,9 +773,58 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   $('[data-retry-stats]').onclick = prepareStatistics;
   $('[data-previous]').onclick = () => { index--; readingPosition = preview.scrollTop = 0; update(); };
   $('[data-next]').onclick = () => { index++; readingPosition = preview.scrollTop = 0; update(); };
+  for (const details of dialog.querySelectorAll('.share-settings details')) {
+    details.addEventListener('toggle', () => {
+      if (!details.open || !alive() || textMode) return;
+      const area = $('.share-settings');
+      const bounds = area.getBoundingClientRect();
+      const content = details.getBoundingClientRect();
+      if (content.bottom > bounds.bottom) {
+        area.scrollTop += Math.min(content.top - bounds.top, content.bottom - bounds.bottom) + 8;
+      }
+    });
+  }
+  const textPreview = $('.share-text-proof textarea');
+  function switchMode(asText) {
+    if (busy || composing || !alive() || (asText && !documentText(document).trim())) return;
+    textMode = asText;
+    $('.share-export-options').open = false;
+    $('[data-card-mode]').setAttribute('aria-pressed', String(!asText));
+    $('[data-text-mode]').setAttribute('aria-pressed', String(asText));
+    $('.share-workspace').hidden = $('.share-actions').hidden = asText;
+    $('.share-text-proof').hidden = $('.share-text-actions').hidden = !asText;
+    if (asText) textPreview.value = documentText(document);
+    else previewMode();
+    status(asText ? '' : cardStatus, asText);
+    controls();
+  }
+  $('[data-card-mode]').onclick = () => switchMode(false);
+  $('[data-text-mode]').onclick = () => switchMode(true);
+  function summarizeSettings() {
+    const info = [
+      hasDate && options.showsDate && t('share.recordDate'),
+      hasDate && options.showsTime && t('share.recordTime'),
+      options.showsLocation && t('share.includeLocation'),
+      options.showsCount && t('share.selectionCount'),
+      options.showsSignature && 'Tormie',
+      options.showsNotes && t('share.totalNotes'),
+      options.showsDays && t('share.daysOfNotes'),
+      options.showsName && options.displayName && t('share.displayName'),
+    ].filter(Boolean);
+    $('[data-info-summary]').textContent = info.join(' · ') || t('share.noInfo');
+    $('[data-type-summary]').textContent = [$('[data-font]').selectedOptions[0].textContent,
+      $('[data-alignment]').selectedOptions[0].textContent, options.textSize ? options.textSize + ' px' : ''].filter(Boolean).join(' · ');
+  }
   function controls() {
-    for (const action of dialog.querySelectorAll('.share-actions button:not([data-copy])')) action.disabled = editing || busy || loadingFont || photosBlocked() || !pages.length || !currentBlob;
-    $('[data-copy]').disabled = composing || !documentText(document).trim();
+    const hasWords = !!documentText(document).trim();
+    $('.share-modes').hidden = !hasWords && !editing;
+    for (const button of dialog.querySelectorAll('.share-modes button, .share-text-actions button')) button.disabled = busy || composing || !hasWords;
+    $('[data-page-scope]').hidden = pages.length < 2 || editing;
+    summarizeSettings();
+    const imageUnavailable = editing || busy || loadingFont || photosBlocked() || !pages.length || !currentBlob;
+    for (const action of dialog.querySelectorAll('.share-actions button:not([data-copy]), [data-all]')) action.disabled = imageUnavailable;
+    $('[data-copy]').disabled = composing || !hasWords;
+    $('[data-reset-layout]').disabled = busy || (options.font === 'theme' && options.alignment === 'left' && !options.textSize);
     if (editor) {
       editor.readOnly = busy;
       editText.disabled = busy || composing;
@@ -721,7 +909,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   }
   async function exportImage({ share = false, all = false, copy = false } = {}) {
     if (!alive()) { dispose(); return; }
-    if (editing || busy || loadingFont || photosBlocked() || !pages.length || !currentBlob) return;
+    if (textMode || editing || busy || loadingFont || photosBlocked() || !pages.length || !currentBlob) return;
     if (copyImage) copyImage.textContent = t('share.copyImage');
     busy = true; controls(); const expected = revision;
     const output = all ? doc.createElement('canvas') : canvas;
@@ -752,7 +940,13 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     } catch (error) {
       if (error.name === 'AbortError') status('');
       else status(copy ? t('share.copyFailed') : t('share.shareFailed'));
-    } finally { if (all) output.width = output.height = 1; if (alive()) { busy = false; if (pendingStats) { const stats = pendingStats; pendingStats = null; applyStatistics(stats); } else controls(); } }
+    } finally { if (all) output.width = output.height = 1; finishExport(); }
+  }
+  function finishExport() {
+    if (!alive()) return;
+    busy = false;
+    if (pendingStats) { const stats = pendingStats; pendingStats = null; applyStatistics(stats); }
+    else controls();
   }
   if (copyImage) copyImage.onclick = () => {
     $('.share-export-options').open = false;
@@ -761,10 +955,24 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   shareAction.onclick = () => exportImage({ share: shareCurrent });
   $('[data-save]').onclick = () => exportImage();
   $('[data-all]').onclick = () => exportImage({ all: true });
-  $('[data-copy]').onclick = async () => {
+  $('[data-copy]').onclick = $('[data-copy-text]').onclick = async () => {
     if (!alive()) { dispose(); return; }
-    try { await navigator.clipboard.writeText(documentText(document)); status(t('share.copiedSelectedText')); }
-    catch { status(note ? t('share.copyManualCard') : t('share.copyManualSelected')); }
+    if (composing || !documentText(document).trim()) return;
+    const fromText = textMode;
+    try { await navigator.clipboard.writeText(documentText(document)); status(t('share.copiedSelectedText'), fromText); }
+    catch {
+      if (fromText && alive() && textMode) { textPreview.focus(); textPreview.select(); }
+      status(t(fromText || note ? 'share.copyManualCard' : 'share.copyManualSelected'), fromText);
+    }
+  };
+  if (canShareText) $('[data-share-text]').onclick = async () => {
+    if (!alive()) { dispose(); return; }
+    if (!textMode || busy || composing || !documentText(document).trim()) return;
+    status('', true);
+    busy = true; controls();
+    try { await navigator.share({ text: documentText(document) }); }
+    catch (error) { if (error.name !== 'AbortError') status(t('share.textShareError'), true); }
+    finally { finishExport(); }
   };
   async function prepareImages(selected = attachments) {
     if (!alive()) return;
@@ -782,7 +990,10 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
       const photoTimer = setTimeout(cancel, 24_000);
       try {
         const loaded = await loadImage(asset, { signal: request.signal });
-        if (alive() && !asset.excluded) Object.assign(asset, loaded);
+        if (alive() && !asset.excluded) {
+          Object.assign(asset, loaded);
+          if (attachments.length > 1) showThumbnail(asset, photoRows[asset.number - 1].choice);
+        }
         else loaded.bitmap?.close?.();
       } catch {
         if (alive() && !asset.excluded) asset.failed = true;
