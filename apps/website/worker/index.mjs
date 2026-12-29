@@ -1,3 +1,5 @@
+import { filmPath, serveFilm } from "./film.mjs";
+
 const BODY_LIMIT = 2048;
 const HOUR = 60 * 60 * 1000;
 const CONSENT_VERSION = "2026-11-07";
@@ -273,6 +275,8 @@ export default {
         status: 308,
         headers: { Location: `https://tormie.com${url.pathname}${url.search}` },
       });
+    } else if (url.pathname === filmPath) {
+      response = serveFilm(request, env.ASSETS);
     } else if (windowsDownloadFiles.has(url.pathname)) {
       response = await windowsDownload(request, windowsDownloadFiles.get(url.pathname));
     } else if (url.pathname === "/api/early-access") {
