@@ -353,7 +353,7 @@ struct ShareDraft: Equatable, Sendable {
       if !anonymous, dates, blocks.count > 1, let date = item.date.flatMap(RecordTimestamp.date) {
         labels.append(dateFormatter.string(from: date))
       }
-      if !item.chapter.isEmpty { labels.append(String(item.chapter.prefix(32))) }
+      if !item.chapter.isEmpty { labels.append(String(redact(item.chapter).prefix(32))) }
       block.author = labels.isEmpty ? nil : redact(labels.joined(separator: "   ·   "))
       if index > 0 && (edition == .book || (edition == .carousel && item.origin != blocks[index-1].origin) || (edition == .compare && arrangement == .letters)) { block.startsPage = true }
       return block

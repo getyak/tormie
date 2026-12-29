@@ -14,7 +14,7 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
   const audioOnly=audio?.length && !hasPhoto && !original[0]?.text.trim();
   const initial = {mode:audioOnly?'voice':'continuous',items:original,anonymous:false,replacements:{},arrangement:'stacked',clips:[],edited:false};
   let draft = initial, history=[], future=[], buffer, start=0, end=0, playing, loading=false;
-  let voiceArt, artRevision=0;
+  let voiceArt, artRevision=0, pendingAudio;
   const clearArt=()=>{artRevision++;voiceArt?.bitmap.close?.();voiceArt=null;};
   signal.addEventListener('abort',clearArt,{once:true});
   const presetKey=scope && 'tormie.edition.v1:'+scope+':'+samplesFor(source);
@@ -64,7 +64,7 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
   $('.share-text-proof').insertAdjacentHTML('beforeend',`<div class="edition-row">${button('shortCopy')}${button('quote')}</div>`);
   const action=key=>$('button[data-do="'+key+'"]');
   const stop=()=>{if (playing) {void playing.close();playing=null;}action('listen').textContent=label('listen');};
-  signal.addEventListener('abort',()=>{stop();buffer=null;history=[];future=[];},{once:true});
+  signal.addEventListener('abort',()=>{stop();cancelRecording();buffer=null;history=[];future=[];},{once:true});
   const controls=$('.edition-compose');
   const excerptSource=source.transcript;
   if(excerptSource){
@@ -103,7 +103,8 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
       if(!ownsRecording() && draft.mode==='voice')draft={...draft,mode:'continuous'};
     }
     const voice=draft.mode==='voice';
-    if(!voice)clearArt();
+    if(!voice){clearArt();cancelRecording();}
+    if(!ownsRecording())buffer=null;
     if(action('voicePhoto'))action('voicePhoto').textContent=label(voiceArt?'removeVoicePhoto':'voicePhoto');
     if(excerptSource)action('transcriptSource').hidden=!ownsRecording();
     const comparison=draft.mode==='compare', collection=draft.mode==='collection';
@@ -230,7 +231,7 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
   };
   $('[data-arrangement]').onchange=e=>replace({arrangement:e.target.value});
   action('chronological').onclick=()=>replace({items:draft.items.slice().sort(byDate)});
-  action('startOver').onclick=()=>{remember();clearArt();buffer=null;recording.selectedIndex=0;restore(originalState);};
+  action('startOver').onclick=()=>{remember();clearArt();cancelRecording();buffer=null;recording.selectedIndex=0;restore(originalState);};
   action('undo').onclick=()=>{if(history.length){future.push(snapshot());restore(history.pop());}};
   action('redo').onclick=()=>{if(future.length){history.push(snapshot());restore(future.pop());}};
   action('preset').onclick=()=>{
@@ -288,15 +289,31 @@ export function mountComposer({dialog,source,t,options,alive,signal,ownerID,scop
   }
   const recording=$('[data-recording]');
   audio?.forEach((item,i)=>recording.add(new Option(label('voice')+' '+(i+1),item.id)));
-  recording.onchange=()=>{buffer=null;sync();};
+  // A reset can leave the same note and mode visible while switching from
+  // recording B to A. Only the latest request for the selected asset may win.
+  function cancelRecording(){
+    pendingAudio?.abort();
+    pendingAudio=null;
+    loading=false;
+    action('loadVoice').disabled=false;
+  }
+  recording.onchange=()=>{cancelRecording();buffer=null;sync();};
   action('loadVoice').onclick=async()=>{
-    if(loading || !alive())return;
+    if(loading || !alive() || !ownsRecording() || draft.mode!=='voice')return;
+    const request=pendingAudio=new AbortController(), id=recording.value;
+    const valid=()=>request===pendingAudio && id===recording.value && alive() && draft.mode==='voice' && ownsRecording();
     loading=true;recording.disabled=action('loadVoice').disabled=true;
     try{
-      const value=await readRecording(audioURL(recording.value),ownerID,signal);
-      if(!alive()||draft.mode!=='voice'||!ownsRecording())return;
+      const value=await readRecording(audioURL(id),ownerID,request.signal);
+      if(!valid())return;
       buffer=value;start=0;end=Math.min(30,buffer.duration);sync();
-    }catch{status(label('failed'));}finally{loading=false;recording.disabled=action('loadVoice').disabled=false;}
+    }catch{if(valid())status(label('failed'));}
+    finally{
+      if(request===pendingAudio){
+        pendingAudio=null;loading=false;
+        recording.disabled=action('loadVoice').disabled=state().busy;
+      }
+    }
   };
   $('[data-start]').onchange=e=>{
     start=Math.max(0,Math.min(buffer.duration-.1,Number(e.target.value)||0));

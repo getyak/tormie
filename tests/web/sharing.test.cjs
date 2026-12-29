@@ -1104,13 +1104,30 @@ test('editions open an audio-only note directly, keep an optional photo local an
   const photo=await page.evaluate(async()=>{
     const {openShareStudio}=await import('/share-studio.mjs');
     const {noteDocument}=await import('/share-core.mjs');
-    openShareStudio({document:noteDocument('',{assets:[{id:'synthetic-audio',mime_type:'audio/wav'}]})});
+    openShareStudio({document:noteDocument('',{assets:['first','second'].map(id=>({id,mime_type:'audio/wav'}))})});
+    // Hold decode, including after fetch has finished, while reset selects A.
+    const fetch=window.fetch;
+    window.fetch=(url,options)=>String(url).endsWith('/second') ? Promise.resolve(new Response(new Uint8Array(12))) : fetch(url,options);
+    window.OfflineAudioContext=class {
+      decodeAudioData(){return new Promise(resolve=>{window.completeSecond=()=>resolve({
+        duration:2,length:2,sampleRate:1,numberOfChannels:1,getChannelData:()=>[0,1]
+      });});}
+    };
     const canvas=document.createElement('canvas');canvas.getContext('2d').fillRect(0,0,300,150);
     return canvas.toDataURL().split(',')[1];
   });
   const studio=page.locator('.share-studio');
   assert.equal(await studio.locator('[data-edition]').inputValue(),'voice');
   await studio.locator('[data-do=loadVoice]').waitFor();
+  await studio.locator('[data-recording]').selectOption('second');
+  await studio.locator('[data-do=loadVoice]').click();
+  await page.waitForFunction(()=>!!window.completeSecond);
+  await studio.locator('.edition-compose summary').click();
+  await studio.locator('[data-do=startOver]').click();
+  await page.evaluate(()=>window.completeSecond());
+  assert.equal(await studio.locator('[data-recording]').inputValue(),'first');
+  assert.equal(await studio.locator('[data-trim]').isVisible(),false);
+  assert.equal(await studio.locator('[data-do=loadVoice]').isEnabled(),true);
   await studio.locator('[data-postcard]').setInputFiles({name:'synthetic.png',mimeType:'image/png',buffer:Buffer.from(photo,'base64')});
   await studio.getByRole('button',{name:'Remove photo'}).waitFor();
   assert.equal(await studio.locator('[data-share]').isDisabled(),true);

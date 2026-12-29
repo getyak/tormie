@@ -801,7 +801,7 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
     $('[data-close]').focus();
   };
   $('[data-retry-preview]').onclick = () => update(true);
-  $('[data-format]').onchange = event => { options.format = event.target.value; update(true); };
+  $('[data-format]').onchange = event => { options.format = event.target.value; update(true, false); };
   $('[data-size]').oninput = event => { options.textSize = Number(event.target.value); $('[data-auto-size]').checked = false; queueReflow(); };
   for (const [key, option] of [['date','showsDate'], ['time','showsTime'], ['count','showsCount'], ['signature','showsSignature'], ['notes','showsNotes'], ['days','showsDays'], ['name','showsName']]) {
     $('[data-' + key + ']').checked = options[option];

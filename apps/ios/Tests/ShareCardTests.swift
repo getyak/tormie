@@ -102,12 +102,14 @@ import Foundation
     precondition(!draft.hasPair && photoDocument.audio.count == 1)
     let other = ShareCardBlock(text:synthetic,date:"2026-03-09T00:00:00Z",origin:"second")
     draft.blocks.append(other)
+    draft.blocks[0].chapter = "Contact for review: mail@example.test"
     precondition(draft.hasPair)
     for word in risks { draft.replacements[word] = .mask }
     draft.anonymous = true
     let safe = draft.project(photoDocument,language:.english,dates:true)
     precondition(safe.date == nil && safe.span == nil && safe.locationLabel == nil)
     precondition(!safe.copyText.contains("example") && !safe.copyText.contains("handle") && !safe.copyText.contains("/Users/"))
+    precondition(safe.blocks[0].author == "Contact for review: •••")
     let safeOptions = draft.settings(journeyOptions)
     precondition(!safeOptions.showsNotes && !safeOptions.showsDate && !safeOptions.showsSignature)
     draft.blocks = [other]; draft.anonymous = false

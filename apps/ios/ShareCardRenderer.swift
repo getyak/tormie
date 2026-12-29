@@ -87,7 +87,7 @@ private func shareCardPlainText(_ source: String) -> String {
     result += text
     previousWasList = block.marker != nil
   }
-  return result
+  return source.trimmingCharacters(in:.newlines) == result ? source : result
 }
 
 /// A page owns geometry and a text range; only the requested bitmap is rendered.

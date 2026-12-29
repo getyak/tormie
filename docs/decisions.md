@@ -569,4 +569,3 @@ The owner asked that text the companion says while a run is working arrive as a 
 The owner asked for consistent sharing across Web, Mac and iOS, especially grouped images, dated comparisons and voice postcards. The implementation keeps a direct image path and a separate draft for composition, appearance and privacy. It does not change the underlying record or request a transcription. See [sharing a note](sharing-layout.md) for the reading and output choices.
 
 Implementation choices include local calendar day differences, a 30-second clip limit, a silent still, a separate original-audio video and an explicit, time-limited text snapshot for reading links. The caller reviews the exact words before creating a link. Such snapshots are independent of later record edits. These are product defaults in this revision. A merge does not install a build or enable a service endpoint in production.
-
