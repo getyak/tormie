@@ -682,7 +682,7 @@ struct ShareCardStudio: View {
       guard !Task.isCancelled, isCurrent(), draft.edition == .voice, postcardPick == item else { return }
       let id = UUID().uuidString
       photos[id] = image; postcardID = id; options.includesImages = true
-    } catch { if !Task.isCancelled { error = language.text(.sharePhotoLoadFailed) } }
+    } catch { if !Task.isCancelled { self.error = language.text(.sharePhotoLoadFailed) } }
   }
   private func loadVoice(_ asset: ServiceAsset) {
     audioTask?.cancel(); player?.stop(); player = nil
