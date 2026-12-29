@@ -59,6 +59,7 @@ struct ShareCardStudio: View {
   var client: ServiceClient? = nil
   var owner: WorkspaceIdentity? = nil
   var isCurrent: @MainActor () -> Bool = { true }
+  @State private var readingLinksAvailable = false
   @State private var journeyStats: ServiceShareStats?
   @State private var statsStatus = "Loading statistics…"
   @State private var statsRetry = 0
@@ -290,6 +291,14 @@ struct ShareCardStudio: View {
       UserDefaults.standard.set(saved, forKey: key)
     }
     .task(id: statsRetry) { await loadStatistics() }
+    .task(id: statsRetry) {
+      // A cached workspace can open even when its server is unreachable.
+      // Check capabilities without sending any of the draft or delaying local exports.
+      readingLinksAvailable = false
+      guard let client, let owner, isCurrent(), client.canManageReadingLinks(for: owner),
+        let config = try? await client.config(), !Task.isCancelled, isCurrent() else { return }
+      readingLinksAvailable = config.capabilities.readingLinks == true
+    }
     .task(id: photoRetry) { await loadPhotos() }
     .task(id: renderKey) { await updatePreview() }
     .sheet(item: $export) { payload in ShareCardActivity(payload: payload) { if isCurrent() { handoffStatus = $0 } } }
@@ -376,8 +385,10 @@ struct ShareCardStudio: View {
               }
             }.disabled(!document.hasWords)
           }
-          if owner != nil && client != nil {
-            Button(language.text(.shareLinks),systemImage:"link") { panel = .links }.disabled(!draft.hasPair)
+          if readingLinksAvailable {
+            Button(language.text(.shareLinks), systemImage: "link") { panel = .links }.disabled(!draft.hasPair)
+          } else if document.isNote {
+            Button(language.text(.sharePublicLinksUnavailable), systemImage: "link") {}.disabled(true)
           }
           if owner != nil {
             Button(language.text(.sharePreset),systemImage:"bookmark") { savePreset() }

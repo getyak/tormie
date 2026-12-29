@@ -15,7 +15,7 @@ export async function sealText(text) {
   return {ciphertext:base64(sealed),key:base64(key)};
 }
 
-export function installReadingLinks({dialog,request,origin,alive,label,words}){
+export function installReadingLinks({dialog,signal,request,origin,alive,label,words}){
   if(!request || !crypto.subtle || !origin || !/^https:\/\/|^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin))return;
   const entry=document.createElement('button');
   entry.className='quiet-button';entry.textContent=label('links');
@@ -31,18 +31,28 @@ export function installReadingLinks({dialog,request,origin,alive,label,words}){
     <p role="status"></p><div data-active></div>`;
   dialog.append(sheet);
   const $=selector=>sheet.querySelector(selector);
-  let generation=0,created;
+  let generation=0,created,busy=false;
+  function connectivity(){
+    entry.disabled=navigator.onLine===false;
+    entry.textContent=label(entry.disabled?'publicLinksUnavailable':'links');
+    // Preserve a generated URL across a connection change. Only the open sheet has its key.
+    const blocked=entry.disabled||busy;
+    $('[data-create]').disabled=blocked||!$('pre').textContent.trim()||!!created;
+    $('[data-create]').textContent=label(entry.disabled?'publicLinksUnavailable':'createLink');
+    for(const revoke of sheet.querySelectorAll('[data-active] button'))revoke.disabled=blocked;
+  }
+  window.addEventListener('online',connectivity,{signal});
+  window.addEventListener('offline',connectivity,{signal});
+  connectivity();
   const active=stamp=>alive()&&sheet.open&&generation===stamp;
   const run=async work=>{
-    const stamp=++generation;
+    if(busy||entry.disabled)return;
+    const stamp=++generation;busy=true;
     $('[role=status]').textContent='';
-    for(const b of sheet.querySelectorAll('button:not([data-exit])')) b.disabled=true;
+    connectivity();
     try{await work(stamp);}catch{if(active(stamp))$('[role=status]').textContent=label('failed');}
     finally{
-      if(active(stamp)){
-        for(const b of sheet.querySelectorAll('button:not([data-exit])'))b.disabled=false;
-        $('[data-create]').disabled=!$('pre').textContent.trim()||!!created;
-      }
+      if(active(stamp)){busy=false;connectivity();}
     }
   };
   const post=(path,body)=>request(path,{method:'POST',body,idempotencyKey:crypto.randomUUID()});
@@ -66,17 +76,17 @@ export function installReadingLinks({dialog,request,origin,alive,label,words}){
     }
   }
   entry.onclick=()=>{
-    if(!alive())return;
+    if(!alive()||entry.disabled)return;
     menu.parentElement.open=false;
     $('pre').textContent=words();sheet.showModal();void run(list);
   };
   $('[data-exit]').onclick=()=>sheet.close();
   sheet.oncancel=e=>e.stopPropagation();
-  sheet.onclose=()=>{generation++;created=null;$('[data-created]').hidden=true;$('input').value='';$('pre').textContent='';$('[data-active]').replaceChildren();};
+  sheet.onclose=()=>{generation++;busy=false;created=null;$('[data-created]').hidden=true;$('input').value='';$('pre').textContent='';$('[data-active]').replaceChildren();};
   $('[data-create]').onclick=()=>run(async stamp=>{
     const hours=Number($('select').value);
     const {ciphertext,key}=await sealText($('pre').textContent);
-    if(!active(stamp))return;
+    if(!active(stamp)||entry.disabled)return;
     const result=await post('/reading-links',{ciphertext,hours});
     if(!active(stamp))return;
     created=result.id;

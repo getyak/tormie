@@ -1159,7 +1159,7 @@ export function openShareStudio({ document: sourceDocument, linkRequest, saveFil
     if(Math.abs(dx)>Math.max(56,Math.abs(dy)*1.5)) $(dx<0?'[data-next]':'[data-previous]').click();
     finger=null;
   },{passive:true});
-  installReadingLinks({dialog,request:linkRequest,origin:preferenceScope||location.origin,alive,label:key=>t('share.'+key),words:()=>documentText(document)});
+  installReadingLinks({dialog,signal:abort.signal,request:linkRequest,origin:preferenceScope||location.origin,alive,label:key=>t('share.'+key),words:()=>documentText(document)});
   composer.start();
   if (!hasContent) {
     $('.share-proof').textContent = t('share.noContent');

@@ -1080,6 +1080,11 @@ test('editions reading links require explicit creation and reveal only the curre
   await studio.locator('.edition-privacy summary').click();
   await studio.locator('[data-risks] select').selectOption('mask');
   await studio.locator('.share-export-options summary').click();
+  await context.setOffline(true);
+  const offline=studio.getByRole('button',{name:'Public links unavailable'});
+  await offline.waitFor();
+  assert.ok(await offline.isDisabled());
+  await context.setOffline(false);
   await studio.getByRole('button',{name:'Reading links'}).click();
   const sheet=studio.locator('.edition-links');
   assert.doesNotMatch(await sheet.locator('pre').innerText(),/example/);
@@ -1087,6 +1092,13 @@ test('editions reading links require explicit creation and reveal only the curre
   await sheet.locator('[data-create]').click();
   await sheet.locator('[data-created] input').waitFor();
   const link=await sheet.locator('[data-created] input').inputValue();
+  await sheet.locator('[data-active] button:enabled').waitFor();
+  await context.setOffline(true);
+  await sheet.locator('[data-active] button:disabled').waitFor();
+  assert.equal(await sheet.locator('[data-created] input').inputValue(),link);
+  assert.ok(await sheet.locator('[data-link]').isEnabled());
+  await context.setOffline(false);
+  await sheet.locator('[data-active] button:enabled').waitFor();
   const reader=await context.newPage();
   await reader.route(origin+'/**',route=>route.continue());
   await reader.goto(link.split('#')[0]);

@@ -2,6 +2,13 @@ import Foundation
 
 @main struct ShareCardTests {
   static func main() {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    for flag in ["", ",\"reading_links\":false", ",\"reading_links\":true"] {
+      let data = Data("{\"ai\":false,\"voice\":true,\"sync\":true\(flag)}".utf8)
+      let settings = try! decoder.decode(ServiceConfig.Capabilities.self, from: data)
+      precondition((settings.readingLinks == true) == flag.hasSuffix("true"))
+    }
     var journeyOptions = ShareCardOptions(); journeyOptions.showsNotes = true; journeyOptions.showsDays = true
     let stats = ServiceShareStats(total: 5019, firstCapturedAt: "2026-03-07T23:00:00-05:00", asOf: "2026-03-09T01:00:00-04:00")
     precondition(stats.journey(journeyOptions, timeZone: TimeZone(identifier: "America/New_York")!) == "5,019 NOTES · 3 DAYS")

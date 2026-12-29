@@ -17,6 +17,30 @@ async function macSharing(t) {
   return fixture;
 }
 
+test('Mac checks the current account capability before offering reading links', async t => {
+  const { page } = await macSharing(t);
+  await page.evaluate(async () => {
+    const { createMacSharing } = await import('/sharing.mjs');
+    let available = false;
+    const sharing = createMacSharing({
+      getIdentity: () => ({ origin: 'https://synthetic.test', userId: 'synthetic-owner' }),
+      linksAvailable: () => available,
+      linkRequest: async () => ({ links: [] }),
+    });
+    window.showWithLinks = value => {
+      available = value;
+      sharing.shareNote({ text: 'Synthetic reading link capability.' });
+    };
+  });
+  for (const enabled of [false, true, false]) {
+    await page.evaluate(value => window.showWithLinks(value), enabled);
+    const menu = page.locator('.share-studio .share-export-options');
+    await menu.locator('summary').click();
+    await menu.getByText(enabled ? 'Reading links' : 'Public links unavailable', { exact: true }).waitFor();
+    assert.equal(await menu.getByRole('button', { name: 'Reading links' }).count(), Number(enabled));
+  }
+});
+
 test('Mac cursive image sharing retains the preview after cancellation and failed export', async t => {
   const { page } = await macSharing(t);
   await page.evaluate(async () => {

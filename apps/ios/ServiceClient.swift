@@ -84,6 +84,7 @@ struct ServiceConfig: Decodable, Sendable {
     }
     var voiceWaveforms: Bool? = nil
     var sharedLibrary: Bool? = nil
+    var readingLinks: Bool? = nil
     var recordActivity: Bool? = nil
     var feedbackRunRetry: Bool? = nil
     var focusedCardDiscussions: Bool? = nil
