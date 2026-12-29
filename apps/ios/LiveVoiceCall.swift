@@ -427,6 +427,7 @@ struct LiveVoiceCall: View {
       Text(language.text(.callPrivacy)).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
       Button { call.start(store, conversation: conversation) } label: {
         Label(language.text(.callStart), systemImage: "phone.fill")
+          .foregroundStyle(conversationCanvas)
           .font(.headline).frame(maxWidth: .infinity, minHeight: 40)
       }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).accessibilityIdentifier("live-call-start")
     }.tint(liveGreen)
@@ -491,7 +492,9 @@ struct LiveVoiceCall: View {
           UIPasteboard.general.string = call.review; call.copied = true
         }.buttonStyle(.bordered)
       }
-      Button(language.text(.callDone)) { dismiss() }.buttonStyle(.borderedProminent)
+      Button { dismiss() } label: {
+        Text(language.text(.callDone)).foregroundStyle(conversationCanvas)
+      }.buttonStyle(.borderedProminent)
     }.tint(liveGreen)
   }
 }
