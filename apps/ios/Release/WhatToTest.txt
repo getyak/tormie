@@ -1,7 +1,15 @@
 Voice calls in Chat
 
 • Open a Tormie chat, leave a draft, and tap the phone. Review the audio disclosure before starting. Calls require a supported service and both processing permissions.
-• Try a short conversation in English or Mandarin. Correct a number mid-sentence, pause, then interrupt the reply. Tell us how long the first words take and whether you hear an echo.
+• Try a short conversation in English or Mandarin with GPT-Live and with Doubao Seeduplex. Correct a number mid-sentence, pause, then interrupt the reply. Tell us how long the first words take and whether you hear an echo.
+• With Doubao, turn on Use chat tools and ask it to look something up in your notes. Check that the request and result stay in chat and that any approval appears there.
 • Mute and unmute, hide captions, and mark a sentence. After hanging up, edit and copy your marked words. Check that your draft is intact.
 • Check that captions stay out of chat by default. Try keeping them on a second call with synthetic content.
 • Try headphones, a network interruption, larger text and VoiceOver. Please report unexpected audio after ending a call. Leave private words and account details out of feedback.
+
+Share cards and App Switcher privacy
+
+• Open a note and choose Share. Try Layout, Then & now, Voice postcard and a reading link. Switch styles and formats, then share the card as images to WeChat, Files or another app.
+• Select exact text in a long note and share it as a card. Check that the text, photos, dates and audio stay as you set them.
+• In Settings → Privacy & data, turn on Hide App Switcher preview. Switch apps and confirm the cover appears; turn it off and confirm your previous screen returns.
+• Watch pending and retry indicators beside a chat message and confirm they do not cover the text.
