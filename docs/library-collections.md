@@ -16,6 +16,8 @@ Enable AI processing and **Settings → Library → Organize new text notes with
 
 The Agent may make zero or more tool calls. For example, a synthetic note saying “今天去看了复仇者联盟” can produce a Films entry with status **Watched**. Titles need no special punctuation. The Agent decides whether a note expresses an intention, describes an experience or supports neither. It may record several observations about the same occasion.
 
+Automatic People entries need a name, a stable nickname or an unambiguous family role in the quoted evidence. For example, “my friend” alone cannot identify someone across notes. In “my friend Lin”, use “Lin”. Include the preceding sentence in the quote if it identifies the person. An anonymous companion can be omitted while keeping the film or book. This check applies to new automatic entries and leaves manual entries and originals intact.
+
 ## What changed
 
 | Former behavior | Current owner |
@@ -51,7 +53,7 @@ An entry template overrides the category template. The renderer copies supported
 
 ## Agent and API
 
-Check `/api/v1/config` for `capabilities.library_collections`. Interactive chat access starts off. The owner can select **Read** or **Read and edit**. Each run checks its original grant and the current grant. A subsequent permission increase requires a new run. External API credentials require both `records:read` and `library:read`. Writes also require `library:write` and the owner's edit setting. The separate public read-only CLI grant does not grant these permissions.
+Check `/api/v1/config` for `capabilities.library_collections`. New accounts start with read and edit access. Existing choices persist. The owner can select **Read** or **Read and edit**. Each run checks its original grant and the current grant. A subsequent permission increase requires a new run. External API credentials require both `records:read` and `library:read`. Writes also require `library:write` and the owner's edit setting. The separate public read-only CLI grant does not grant these permissions.
 
 Use JSON POST requests under `/api/v1/library/collections/`. The authenticated owner alone can post `{"mode":"off"}` to `settings`. The other actions map directly to `tormie_collection_<action>` in the workspace MCP server and Tormie Agent.
 
@@ -79,3 +81,11 @@ The organizer can call `tormie_library_record` for built-in experiences and peop
 The active workspace keeps loaded views in memory and refreshes them in the background. Mac also persists first screens for Spaces, Collections and Words under the signed-in service origin and account ID. The private file is bounded to 512 KiB. It excludes search results, Words source previews and Space bodies. Cached content may be stale until refresh. A cache never grants permission to edit or to start an Agent action.
 
 For regression coverage, see [service and tools](../tests/integration/agent-collections.test.mjs), [desktop rendering and delayed requests](../tests/web/collections.test.cjs) and [Mac account isolation](../apps/macos-prototype/tests/library-home-cache.test.mjs).
+
+## Contact review
+
+In a signed-in Tormie chat, ask to add or update a contact. The Agent searches private People first, including aliases, notes and tags. A proposal can select only a match from that search. A name shared by multiple people needs clarification or a distinct nickname. Generic descriptions cannot be saved as names. No system address book is imported.
+
+The assistant returns an editable card. Check name, alias, relationship, company, phone, email, tags and notes. Save to confirm or dismiss to leave People unchanged. An update starts from the prior fields and checks the revision again at confirmation. A saved profile appears above the original observations. To rename someone with a linked timeline, use an alias to preserve the grouping. Profiles and original observations can be managed separately.
+
+Automatic note organization only proposes observations supported by the quoted passage. Mentioning a person in a note never saves a contact profile.

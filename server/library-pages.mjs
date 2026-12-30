@@ -75,7 +75,7 @@ export class LibraryPages {
     const saved=this.db.prepare('SELECT mode,generation FROM agent_page_grants WHERE user_id=? AND agent_id=?').get(user,agent);
     if(saved)return saved;
     const legacy=agent==='tormie'&&this.db.prepare('SELECT mode FROM library_page_access WHERE user_id=?').get(user);
-    return {mode:legacy?.mode??'off',generation:0};
+    return {mode:legacy?.mode??(this.store.hasAgentDefaults?.(user)?'edit':'off'),generation:0};
   }
   access(user,mode,agent='tormie'){
     const current=this.grant(user,agent);

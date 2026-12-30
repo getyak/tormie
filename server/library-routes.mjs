@@ -40,6 +40,14 @@ export async function libraryRoute(library, request, response, context) {
     requireLive();
     return send(200,{...result,change_token:changeToken()});
   }
+  if(method==='POST'&&['/library/contacts/search','/library/contacts/save','/library/contacts/dismiss'].includes(path)){
+    sessionOnly(session);
+    const input=await data(request,24000);
+    requireLive();
+    const action=path.split('/').at(-1);
+    return send(200,action==='search'?library.contacts.search(user,input)
+      :library.contacts.decide(user,action,input,requireKey(key(request))));
+  }
   if(path==='/library/collections/settings'&&method==='POST'){
     sessionOnly(session);
     const settings=await data(request,1024);

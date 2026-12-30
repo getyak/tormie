@@ -120,6 +120,55 @@ test('Agent tools organize unquoted films, plans and custom categories with live
   assert.equal(await app.library.processNext(),false);
   assert.equal((await post(user,'browse',{category})).total,0);
 });
+test('anonymous people never create Library identities or suppress independent experiences',async t=>{
+  const observation=(subject,quote)=>({type:'person.observation',primary:{type:'person',name:subject},
+    evidence_kind:'observation',fields:{subject,observation:quote},quote,summary:quote});
+  const examples=new Map([
+    ['我朋友发来消息。\n错过了末班车。',[observation('我朋友','错过了末班车。')]],
+    ['我的一个朋友换了工作。',[observation('我的一个朋友','我的一个朋友换了工作。')]],
+    ['朋友到了。',[observation('朋友','朋友到了。')]],
+    ['My friend arrived.',[observation('My friend','My friend arrived.')]],
+    ['他刚到。',[observation('他','他刚到。')]],
+    ['友達が来た。',[observation('友達','友達が来た。')]],
+    ['小林来电。小陈说晚点出发。',[observation('小林','小陈说晚点出发。')]],
+  ]);
+  const together='我同事和小林也在。'+plain;
+  examples.set(together,[observation('我同事',together),{...film,quote:together,
+    participants:[{type:'person',name:'我同事'},{type:'person',name:'小林'}]}]);
+  const named='我朋友小林发来消息。她错过了末班车。';
+  examples.set(named,[observation('小林',named)]);
+  const dad='爸爸学会了游泳。';
+  examples.set(dad,[observation('爸爸',dad)]);
+  const {app,owner,connect}=await fixture(t,async(url,opts)=>{
+    const {text}=JSON.parse(JSON.parse(opts.body).messages[1].content);
+    return organizerResponse({entries:examples.get(text)});
+  });
+  enable(app,owner);
+  const user=connect(owner);
+  let companion;
+  for(const text of examples.keys()){
+    const {record}=await capture(user,text);
+    await app.library.processNext();
+    const {organization}=await user.request('/library/records/'+record.id+'/organization');
+    assert.equal(organization.status,'ready',text);
+    assert.equal((await user.request('/records/'+record.id)).record.text,text);
+    if(text===together){
+      assert.equal(organization.entry_count,1);
+      assert.deepEqual(organization.entries[0].entities.map(e=>e.name).sort(),[title,'小林'].sort());
+      companion=organization.entries[0].entities.find(e=>e.role==='participant').id;
+    }else if(text===named||text===dad){
+      assert.equal(organization.entry_count,1);
+      const [entry]=organization.entries;
+      assert.equal(entry.source.quote,text);
+      assert.equal(entry.entities[0].name,text===named?'小林':'爸爸');
+      if(text===named)assert.equal(entry.entities[0].id,companion);
+    }else{
+      assert.equal(organization.entry_count,0,text);
+      assert.deepEqual(organization.entities,[]);
+    }
+  }
+  assert.equal((await post(user,'browse',{category:'person'})).total,2);
+});
 test('tool feedback repairs an invalid quote without committing a partial or duplicate batch',async t=>{
   let calls=0;
   const {app,owner,connect}=await fixture(t,async(url,opts)=>{
@@ -288,4 +337,86 @@ test('Film shelf groups visible entries before sorting, filtering and pagination
   assert.equal((await post(user,'films',{sort:'title'})).items[0].title,'A Train');
   assert.equal((await post(user,'films',{query:'zebra'})).film_counts.all,1);
   assert.equal((await post(connect(peer),'films',{})).total,0);
+});
+
+test('Contact cards require a People search, a signed-in owner and explicit, versioned review',async t=>{
+  const {app,owner,peer,connect}=await fixture(t);
+  const user=connect(owner),people=app.library.contacts;
+  grantSyntheticProcessing(app,owner);
+  await post(user,'settings',{mode:'edit'});
+  const m=app.store.createMessage(owner.id,{text:'Create a contact for my friend.'},randomUUID());
+  const run=app.runs.insert(owner.id,{kind:'conversation',message_id:m.id,tools_authorized:true,agent_id:'tormie',
+    dshClient:{contacts:true},tool_session_hash:sha(user.token)});
+  const row=app.runs.owned(owner.id,run.id);
+  const tools=new RunTools(app.runs,row,JSON.parse(row.input));
+  tools.prepareDshTools();tools.checkBudget({messages:[]});
+  app.store.db.prepare("UPDATE runs SET status='running',lease='synthetic' WHERE id=?").run(row.id);
+  row.lease='synthetic';row.status='running';
+  const invoke=(name,args)=>tools.invokeDshTool(name,args,new AbortController().signal);
+  const call=async(name,args)=>{
+    await invoke('search_tools',{namespace:'contacts',query:name});
+    const result=await invoke('tormie_call_tool',{name,arguments_json:JSON.stringify(args)});
+    return result.result??result;
+  };
+  const propose=args=>call('tormie_contact_propose',args);
+  const search=query=>call('tormie_contacts_search',{query});
+  const review=(who,action,body,key=randomUUID())=>who.request('/library/contacts/'+action,{method:'POST',body,key});
+  assert.ok((await propose({search_id:randomUUID(),changes:{name:'Test Person'}})).error);
+  const {search_id}=await search('Test Person');
+  assert.ok(search_id);
+  assert.equal((await propose({search_id,changes:{name:'我朋友',tags:['runner']}})).needs_name,true);
+  const attach=()=>app.store.transaction(()=>app.store.insertAssistantResult(owner.id,{text:'Review',conversation_id:m.conversation_id},
+    id=>people.attach(owner.id,id,tools.state.contact_drafts.splice(0))));
+  const reply=attach();
+  const [draft]=people.cards(owner.id,reply.id);
+  assert.equal(draft.profile.name,'');
+  assert.equal((await search('')).items.length,0);
+  const profile={...draft.profile,name:'Test Person',alias:'Sky'};
+  const body={profile,card_id:draft.id},key=randomUUID();
+  await assert.rejects(review(connect(peer),'save',body),{status:404});
+  await assert.rejects(review(connect(owner,scopes),'save',body),{status:403});
+  await assert.rejects(review(user,'save',{...body,profile:{...profile,name:'我朋友'}}),{status:400});
+  const saved=await review(user,'save',body,key);
+  assert.deepEqual(await review(user,'save',body,key),saved);
+  assert.equal(people.cards(owner.id,reply.id)[0].state,'saved');
+  await assert.rejects(review(user,'save',{profile}),{status:409});
+  const found=await search('sky');
+  assert.equal(found.items[0].profile.name,profile.name);
+  const target=found.items[0].target;
+  assert.ok((await propose({search_id,target_id:target.id,changes:{company:'Office'}})).error);
+  assert.equal((await propose({search_id:found.search_id,target_id:target.id,changes:{company:'Office'}})).operation,'update');
+  const [update]=people.cards(owner.id,attach().id);
+  assert.deepEqual(update.profile.tags,['runner']);
+  assert.equal(update.previous.company,'');
+  await review(user,'save',{target,profile:{...profile,notes:'Newer edit'}});
+  await assert.rejects(review(user,'save',{card_id:update.id,profile:update.profile}),{status:409});
+  assert.equal((await review(user,'dismiss',{card_id:update.id})).state,'dismissed');
+  assert.equal((await search('Sky')).items[0].profile.notes,'Newer edit');
+  await post(user,'settings',{mode:'off'});
+  assert.equal(tools.contactDefinitions().length,0);
+});
+
+test('New signups get built-in access once, with processing gated on the current disclosure',async t=>{
+  const {app,owner,connect}=await fixture(t,async()=>{throw Error('Unexpected model request');});
+  const {store,library}=app;
+  const {user}=await connect(owner).request('/auth/email/register',{method:'POST',body:{client:'cli',email:'fresh@example.invalid',password:'synthetic-password'}});
+  const identity={provider:'apple',subject:'new-test',email:'apple@example.invalid',email_verified:true};
+  const apple=store.resolveIdentity(identity);
+  for(const {id} of [user,apple]){
+    assert.equal(library.collections.settings(id).mode,'edit');
+    assert.equal(library.pages.access(id),'edit');
+    assert.equal(library.settings(id).agent_read_enabled,true);
+    assert.equal(store.privacy.read(id).ai_processing,false);
+    assert.equal(store.personalMemory.settings(id).chat,false);
+    grantSyntheticProcessing(app,id);
+    assert.equal(library.settings(id).enabled,true);
+    assert.equal(store.personalMemory.settings(id).chat,true);
+    assert.equal(store.proactive.preference(id).cards,true);
+    library.collections.settings(id,{mode:'off'});
+    library.setSettings(id,{enabled:false});
+    grantSyntheticProcessing(app,id);
+    assert.equal(library.settings(id).enabled,false);
+  }
+  assert.equal(library.collections.settings(store.resolveIdentity(identity).id).mode,'off');
+  assert.equal(library.collections.settings(owner.id).mode,'off');
 });

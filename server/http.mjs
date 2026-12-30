@@ -46,6 +46,7 @@ import {createLiveCalls} from './live-calls.mjs';
 import { createVoiceBridge, LIVE_LEAD_FRAMES } from './voice-stream.mjs';
 import { acquireInstance } from './instance.mjs';
 import { sharedSignIn } from './shared-sign-in.mjs';
+import { installAccountDefaults } from './account-defaults.mjs';
 import { OnboardingStore } from './onboarding.mjs';
 import { createConnectionRoutes } from './connections.mjs';
 import { ConversationTools } from './conversation-tools.mjs';
@@ -183,6 +184,7 @@ function assembleApplication({
   remoteChat.tools=remoteAgentTools;
   runs.remoteTools=remoteAgentTools;
   const tasks = new AgentTaskService({store,runs});
+  installAccountDefaults(store);
   const workspace = config.agent_markdown_workspace === false ? null : new AgentWorkspace({store,agents});
   const workspaceRoutes = workspace && new AgentWorkspaceRoutes({store,workspace,tasks,capabilities,remoteChat});
   if (workspace) {
@@ -366,6 +368,8 @@ function assembleApplication({
     if(session.kind==='session' && value?.role==='assistant'){
       const answer_view=visibleAnswerView(store,session.user_id,value);
       if(answer_view)value={...value,answer_view};
+      const contacts=value.evidence_withheld?[]:library.contacts.cards(session.user_id,value.id);
+      if(contacts.length)value={...value,contact_cards:contacts};
       const spaces=library.pages.attachments(session.user_id,value.id);
       const cards=tasks.messageCards(session.user_id,value.id);
       if(spaces.length||cards.length)return {...value,...(spaces.length?{spaces}:{}),...(cards.length?{schedule_cards:cards}:{})};
@@ -471,7 +475,7 @@ function assembleApplication({
         dsh_interactions:!!config.ai.dsh, memory_history:true, terminal_dsh:!!config.ai.dsh,
         library_pages:true, library_collections:true, main_writing_draft:true,
         ...(phone ? { phone_code_v1: true } : {}),
-        answer_view_v1:true, chat_timeline:true, chat_run_events:true, card_reflection:true, proactive_mode:true, agenda:true, agent_task_triggers:true, note_words:true,
+        contact_cards:true, answer_view_v1:true, chat_timeline:true, chat_run_events:true, card_reflection:true, proactive_mode:true, agenda:true, agent_task_triggers:true, note_words:true,
         note_voice_edits: true, transcript_review: true, transcript_chat: true, writing_companion:true, writing_sessions:true, note_import:true,
         connector_credentials_v1:true,
         voice_caption_edits: true, record_layer_restoration: true, voice_attachment_transcripts: true, reading_links:true,
@@ -698,7 +702,11 @@ function assembleApplication({
     if (method === 'POST' && ['/auth/email/login', '/auth/email/register'].includes(path)) {
       limitRate(request, 'password', 20); const input = await data(request);
       if (!['web', 'native', 'cli', undefined].includes(input.client)) fail(400, 'invalid_client', 'Unknown sign-in client.');
-      const user = path.endsWith('register') ? store.createUser(input.email, input.password) : store.login(input.email, input.password);
+      const user = path.endsWith('register') ? store.transaction(() => {
+        const created = store.createUser(input.email, input.password);
+        store.initializeAccount(created.id);
+        return created;
+      }) : store.login(input.email, input.password);
       const token = store.issueSession(user.id,{device:{...deviceMetadata(request.headers,input.client),sign_in_method:'email'}}); setCookie(response, origin, token.token, token.expires_at);
       return json(response, path.endsWith('register') ? 201 : 200, sessionResult(user, token, origin, input.client));
     }
@@ -1810,6 +1818,7 @@ function assembleApplication({
         const canReadSources=signedIn||session.scopes.includes('records:read');
         const run=useAI?runs.insert(user,{
           dshClient:{goal:/^\/goal\s+\S/u.test(input.text||'')&&!input.note_research&&!input.writing_draft,timeZone:input.context_timezone,interactive:signedIn&&!agentRoomBinding&&input.dsh_interactive===true,
+            contacts:signedIn&&!agentRoomBinding&&request.headers['x-tormie-contact-cards']==='1',
             answerView:signedIn&&!agentRoomBinding&&request.headers['x-tormie-answer-view']==='1',
             schedule:signedIn&&!agentRoomBinding&&request.headers['x-tormie-schedule-cards']==='1'},
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,chatSequence,card_reflection:reflection,

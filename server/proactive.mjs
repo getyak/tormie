@@ -103,7 +103,7 @@ export class ProactiveMode {
     // never enroll a populated workspace or cover the user's existing notes.
     const fresh=first&&!this.db.prepare('SELECT 1 FROM records WHERE user_id=? LIMIT 1').get(user)
       &&!this.db.prepare('SELECT 1 FROM messages WHERE user_id=? LIMIT 1').get(user);
-    return {...defaultMode,enabled:fresh,configured:false};
+    return {...defaultMode,enabled:fresh,cards:!!this.store.hasAgentDefaults?.(user),configured:false};
   }
   notice(user){
     const row=this.row(user);

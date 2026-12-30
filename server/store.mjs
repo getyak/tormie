@@ -293,6 +293,7 @@ export class Store {
         const existing = this.db.prepare('SELECT * FROM users WHERE email=?').get(normalized);
         if (existing) fail(409, 'explicit_link_required', 'Sign in to your existing account, then explicitly link this provider. An email match does not merge accounts.');
         const id = randomUUID(); this.db.prepare('INSERT INTO users(id,email,email_verified,created_at) VALUES(?,?,1,?)').run(id, normalized, now()); user = this.publicUser(id);
+        this.initializeAccount?.(id);
       }
       this.db.prepare('INSERT INTO identities VALUES(?,?,?,?,?)').run(provider, subject, realm, user.id, normalized);
       return this.publicUser(user.id);

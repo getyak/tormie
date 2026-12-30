@@ -8,7 +8,7 @@ Services with `personal_context_v1` provide an account-level Memory page, indepe
 
 | Action | Arguments | Effect |
 | --- | --- | --- |
-| `settings` | `settings` with booleans `notes`, `messages`, `chat` and an IANA `timezone` | Three independent choices, initially off. Enabling requires the current AI disclosure and configured provider. Turning off learning cancels work for the affected channel. |
+| `settings` | `settings` with booleans `notes`, `messages`, `chat` and an IANA `timezone` | Three independent choices. New signups start with all three on after AI consent. Enabling requires the current AI disclosure and configured provider. Turning off learning cancels work for the affected channel. |
 | `save` | `section` (`now` or `ongoing`), `value`, exclusive ISO `until` for now, and `id` plus `revision` on correction | Create or correct one statement. The original is unchanged. Stale revisions return 409. |
 | `forget` | `id`, `revision` | Remove a statement and its earlier wordings. Its consumed source receipt cannot enqueue again. |
 | `retry` | None | Reschedule failed reviews for this owner, subject to live consent and source checks. |
@@ -425,13 +425,17 @@ The `spaces_panel` capability retains private, account-wide boards for existing 
 
 ## Shared Library
 
+New email and provider signups receive built-in note and history access, editable collections and pages, Agent journaling and offline workspace access. The first current AI consent activates organization, personal memory and proactive cards for future activity. Existing account choices, provider authentication, processing consent, source exclusions, imports and owner confirmations remain separate. The privacy view identifies these accounts with `agent_defaults`.
+
+When config advertises `contact_cards`, send `X-Tormie-Contact-Cards: 1` alongside chat tools on a signed-in message. Assistant messages may return `contact_cards` with a pending profile, prior values and versioned target. The owner's session can POST to `/library/contacts/search` with `{query,offset?}`, `/library/contacts/save` with `{profile,card_id?}` or `{profile,target?}`, and `/library/contacts/dismiss` with `{card_id}`. Use an idempotency key for decisions. A conflicting target requires reloading People. See [contact review](library-collections.md#contact-review).
+
 [Library Collections](library-collections.md) use the `library_collections` capability. Owner category definitions accept `organize` and `instructions` for background tool use. Retired `rule` and `automatic` inputs are no longer accepted. Chat access remains independent.
 
 `POST /library/collections/films` returns a filtered, sorted shelf with status counts. `POST /library/collections/log_film` appends a diary entry and requires the same write scopes and idempotency key as `put`. See [Films](library-collections.md#films) for cover provenance and tool arguments.
 
 [Private Library Pages](library-pages.md) use the independent `library_pages` capability and explicit page access grants.
 
-The `shared_library` capability advertises a private account-wide Library. Interactive text captures can use `POST /library/captures` with the existing record input and a stable `Idempotency-Key`. The saved record is returned immediately with a separate `organization.status`. `GET /library/settings` reports the organizer's provider, availability, AI permission and disclosure version in `organization`. Organization starts off. To enable it, an owner with current AI processing consent sends `PATCH /library/settings` with `{enabled:true,disclosure_version}`. Owners can separately enable recall of organized entries in built-in Agent replies with `agent_read_enabled`. Conversation-only Agents retain their tool-free mode. Imports and ordinary record saves do not enter the Library queue.
+The `shared_library` capability advertises a private account-wide Library. Interactive text captures can use `POST /library/captures` with the existing record input and a stable `Idempotency-Key`. The saved record is returned immediately with a separate `organization.status`. `GET /library/settings` reports the organizer's provider, availability, AI permission and disclosure version in `organization`. New signups start with organization and recall after AI consent. To enable it again, an owner with current AI processing consent sends `PATCH /library/settings` with `{enabled:true,disclosure_version}`. Owners can separately enable recall of organized entries in built-in Agent replies with `agent_read_enabled`. Conversation-only Agents retain their tool-free mode. Imports and ordinary record saves do not enter the Library queue.
 
 - `POST /library/search` filters objects and typed entries. `GET /library/entities/:id` pages through an object’s entries. `GET /library/records/:id/organization` reports actual preparation progress and related entries. `POST /library/recall` returns a bounded evidence pack with exact version and quote coordinates. Supply `entry_types` for category requests and `terms` for literal original-note search. Without filters, recall uses known names and the literal question.
 - `POST /library/changes` creates a version-bound correction or source exclusion proposal. `POST /library/changes/:id/confirm` requires an interactive owner and a stable request key. Read confirmed status through `GET /library/changes/:id`. Excluded originals remain available in the owner’s Notes and are removed from Agent search and evidence.

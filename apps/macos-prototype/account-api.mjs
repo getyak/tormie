@@ -22,6 +22,7 @@ const routes = [
   ['GET|POST', /^personal-memory$/],
   ['GET', new RegExp(`^personal-memory/${uuid}$`, 'i')],
   ['POST', /^library\/collections\/(?:browse|films|log_film|read|schema|define|put|remove|settings)$/],
+  ['POST', /^library\/contacts\/(?:search|save|dismiss)$/],
   ['GET|POST', /^library\/words$/],
   ['GET|POST', /^library\/pages\/access$/],
   ['POST', /^library\/pages\/read$/, ['full','view'], { values:{full:value=>value==='1',view:value=>value==='1'} }],

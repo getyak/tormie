@@ -48,6 +48,8 @@ test('PRODUCT-12 three deliveries of one note.created event admit one feedback r
     },
   });
   grantSyntheticProcessing(app, user);
+  // Count only this request. New accounts can also learn from each new note.
+  app.store.personalMemory.configure(user.id,{notes:false,messages:false,chat:false,timezone:'UTC'});
   const create = await request('/records', { text: 'Synthetic note created for event replay.' }, token, 'note-created');
   assert.equal(create.response.status, 201);
   const note = create.data.record;
@@ -203,6 +205,8 @@ test('G-02 G-06 replay a question pinned to B after C, with one provider request
     },
   });
   grantSyntheticProcessing(app, user);
+  // Count only this request. New accounts can also learn from each new note.
+  app.store.personalMemory.configure(user.id,{notes:false,messages:false,chat:false,timezone:'UTC'});
   const { data: { record } } = await request('/records', { text: 'Synthetic A 19-amber' }, token, 'quote-a');
   const b = app.store.updateRecord(user.id, record.id, { text: 'Synthetic B 47-lantern', expected_version: 1 }, 'quote-b');
   app.store.updateRecord(user.id, record.id, { text: 'Synthetic C 82-forest', expected_version: 2 }, 'quote-c');

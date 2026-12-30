@@ -3258,6 +3258,7 @@ struct LiveMessageBubble: View {
           onReply: { await store.sendReplyOption($0) },
           settled: store.hasLaterUserMessage(after: message)).id(message.id)
       }
+      ForEach(message.contactCards ?? []) { card in ChatPersonCard(store: store, card: card) }
       ForEach(message.scheduleCards ?? []) { card in
         ChatScheduleButton(store:store,card:card)
       }
@@ -3358,6 +3359,7 @@ struct LiveAssistantBubble: View {
               settled: store.hasLaterUserMessage(after: message)).id(message.id)
           }
         }
+        ForEach(message.contactCards ?? []) { card in ChatPersonCard(store: store, card: card) }
         ForEach(message.scheduleCards ?? []) { card in
           ChatScheduleButton(store:store,card:card)
         }

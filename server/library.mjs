@@ -1,3 +1,4 @@
+import {ContactCards} from './contact-cards.mjs';
 import { RunFailure } from './run-failure.mjs';
 import { LibraryCollections } from './library-collections.mjs';
 import { LibraryPages } from './library-pages.mjs';
@@ -142,6 +143,7 @@ export class Library {
     store.transaction(() => createSchema(this.db));
     this.pages = new LibraryPages(store);
     this.collections = new LibraryCollections(this);
+    this.contacts = new ContactCards(this);
     this.cursorKey = this.db.prepare('SELECT key FROM library_cursor_key').get().key;
   }
 

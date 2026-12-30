@@ -303,6 +303,8 @@ export class RunService {
       if(grant&&grant.mode!=='off')Object.assign(input,{page_access:grant.mode,page_generation:grant.generation});
       const collectionMode=agent_id==='tormie'?this.library?.collections?.settings(user).mode:null;
       if(collectionMode&&collectionMode!=='off')input.collection_access=collectionMode;
+      if(dshClient?.contacts && !automaticCard && !proactive && tool_session_hash && agent_id==='tormie' && !writing_draft)
+        input.contact_cards=true;
     }
     if (!messageOnly && kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true,...(terminal_read_tools===true?{terminal_read_tools:true}:{}),builtin_tools_only:builtin_tools_only===true, tool_session_hash, tool_origin, conversation_tool_grant:this.conversationTools.snapshot(user,agent_id), card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
     if(input.tools_authorized&&this.capabilities)input.capability_manifest=this.capabilities.resolve(user,agent_id);
@@ -411,7 +413,7 @@ export class RunService {
     // Do not widen a grant, inherit a new policy or replay an external action.
     for(const key of ['agent_id','context_revision','space_version','memory_space_version','workspace_selection',
       'privacy_disclosure_version','tools_authorized','tool_session_hash','tool_origin','builtin_tools_only',
-      'conversation_tool_grant','card_tool_grant','capability_manifest','collection_access','page_access','page_generation',
+      'conversation_tool_grant','card_tool_grant','capability_manifest','contact_cards','collection_access','page_access','page_generation',
       'execution_engine','chat_model','chat_thinking','dsh_interactive','answer_view_v1','allow_reaction','note_create_review']){
       if(json(prior[key])!==json(next[key]))return;
     }
@@ -1058,6 +1060,7 @@ export class RunService {
       scopedResearch:!agentSearch(input) && !!input.note_research_session && !!input.note_research_scope,
       researchSkill:input.research_skill,
       verbatimNoteSearch:!!input.note_research_scope && history.at(-1)?.text===input.note_research_scope.q,
+      contactCards:input.contact_cards && !!input.collection_access && input.capability_manifest?.mode!=='none',
       publicNotesFallback:!input.note_research_scope || input.scoped_notes_empty===true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: (!scopedAnalysis || input.interactive_search && !input.exhaustive_notes) && input.tools_authorized === true && (input.proactive?.retrieval || row.kind === 'conversation' && !!this.connections), toolDiscovery, searchEvidence:scopedAnalysis, referenceDay, referenceDayRequested:!!input.reference_day });
     if(helpAvailable(row,input) && localMatches('tormie_help',null,history.find(m=>m.id===input.message_id)?.text?.toLowerCase()??''))
       compiled.messages[0].content+='\nFor Tormie availability, features or usage, consult tormie_help (discover by name if needed) and cite its dated source. For platform counts, lead with availability.public_entry_count and public_entry_points. Label invitations, private previews and companions separately. For current access use capabilities and distinguish grants from public facts. Never infer product facts from personal history. If unavailable, state the gap.';
@@ -1228,6 +1231,8 @@ export class RunService {
         agent_id: input.agent_id || 'tormie', agent_name: input.agent_name || 'Tormie'
       }, messageID => {
         this.timings.get(row.id)?.mark('message_written');
+        if(!partial && input.contact_cards && input.tool_state?.contact_drafts?.length)
+          this.library.contacts.attach(row.user_id,messageID,input.tool_state.contact_drafts);
         this.library?.pages?.attach(row.user_id,messageID,input.updated_space?[input.updated_space]:input.tool_state?.page_actions);
         this.store.db.prepare("UPDATE runs SET status='complete',lease=NULL,conversation_id=?,message_id=?,partial_text=?,metrics=?,input=?,error=NULL,updated_at=? WHERE id=? AND status='running' AND lease=?")
           .run(destination, messageID, text, json(metrics), json(input), now(), row.id, row.lease);

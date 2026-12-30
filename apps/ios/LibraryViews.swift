@@ -131,6 +131,13 @@ private struct LibraryFeed: View {
 
   private var results: some View {
     List {
+      if entity == nil, scope.query.isEmpty, access.store.config?.capabilities.contactCards == true {
+        NavigationLink {
+          PeopleDirectoryView(access: access)
+        } label: {
+          Label(language.text(.contactPeople), systemImage: "person.crop.rectangle.stack")
+        }.accessibilityIdentifier("library-contacts")
+      }
       if entity == nil, scope.query.isEmpty, access.store.config?.capabilities.personalContextV1 == true {
         NavigationLink {
           PersonalMemoryPage(access: access)
@@ -1104,5 +1111,186 @@ private struct PersonalMemoryPage: View {
         failed = false
       } catch { if !Task.isCancelled && access.isCurrent { failed = true } }
     }
+  }
+}
+
+private struct PersonHeader: View {
+  let profile: PersonProfile
+  let status: String
+  @Environment(\.interfaceLanguage) private var language
+  var body: some View {
+    HStack(spacing: 12) {
+      Text(profile.name.first.map { String($0).uppercased() } ?? "＋")
+        .font(.title3.weight(.medium)).foregroundStyle(liveGreen)
+        .frame(width: 46, height: 46).background(liveGreen.opacity(0.1), in: Circle())
+      VStack(alignment: .leading, spacing: 3) {
+        if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary) }
+        Text(profile.name.isEmpty ? language.text(.contactName) : profile.name).font(.headline)
+        let subtitle = [profile.relationship, profile.company, profile.alias].filter { !$0.isEmpty }.joined(separator: " · ")
+        if !subtitle.isEmpty { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
+      }
+      Spacer(minLength: 0)
+    }
+  }
+}
+
+struct ChatPersonCard: View {
+  let store: WorkspaceStore
+  let card: PersonCard
+  @Environment(\.interfaceLanguage) private var language
+  @State private var receipt: PersonCard?
+  @State private var editing = false
+  var body: some View {
+    let current = receipt ?? card
+    if let profile = current.profile {
+      let pending = current.state == "pending"
+      VStack(alignment: .leading, spacing: 9) {
+        PersonHeader(profile: profile, status: language.text(pending ? (current.target == nil ? .contactCreate : .contactUpdate) : .contactSaved))
+        ForEach([profile.phone,profile.email,profile.tags.joined(separator: " · "),profile.notes].indices, id: \.self) { i in
+          let value = [profile.phone,profile.email,profile.tags.joined(separator: " · "),profile.notes][i]
+          if !value.isEmpty { Text(value).font(.subheadline).lineLimit(3) }
+        }
+        if pending {
+          Button { editing = true } label: {
+            Text(language.text(.contactReview)).frame(maxWidth: .infinity, minHeight: 34)
+          }.buttonStyle(.borderedProminent).tint(liveGreen).accessibilityIdentifier("contact-review")
+        }
+      }
+      .padding(14).background(liveGreen.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+      .sheet(isPresented: $editing) {
+        if let epoch = store.connectionOwnerEpoch {
+          PersonEditor(access: LibraryAccess(store: store, epoch: epoch), card: current) { receipt = $0 }
+        }
+      }
+    } else if current.state == "dismissed" {
+      Text(language.text(.contactDismissed)).font(.caption).foregroundStyle(.secondary)
+    }
+  }
+}
+
+private struct PersonEditor: View {
+  let access: LibraryAccess
+  let card: PersonCard
+  let applied: (PersonCard) -> Void
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dismiss) private var dismiss
+  @State private var profile: PersonProfile
+  @State private var tags: String
+  @State private var busy = false
+  @State private var failure: String?
+  @State private var key = UUID()
+  init(access: LibraryAccess, card: PersonCard, applied: @escaping (PersonCard) -> Void) {
+    self.access = access; self.card = card; self.applied = applied
+    _profile = State(initialValue: card.profile ?? PersonProfile())
+    _tags = State(initialValue: card.profile?.tags.joined(separator: ", ") ?? "")
+  }
+  @ViewBuilder private func field(_ label: InterfaceMessage, _ binding: Binding<String>, _ old: String?, lines: Bool = false) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(language.text(label)).font(.caption).foregroundStyle(.secondary)
+      TextField(language.text(label), text: binding, axis: lines ? .vertical : .horizontal)
+        .lineLimit(lines ? 2...6 : 1...1)
+      if let old, !old.isEmpty, old != binding.wrappedValue {
+        Text(language.text(.contactPrevious).replacingOccurrences(of: "{value}", with: old))
+          .font(.footnote).foregroundStyle(.secondary)
+      }
+    }
+  }
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          field(.contactName, $profile.name, card.previous?.name)
+          field(.contactAlias, $profile.alias, card.previous?.alias)
+          field(.contactRelationship, $profile.relationship, card.previous?.relationship)
+          field(.contactCompany, $profile.company, card.previous?.company)
+        }
+        Section {
+          field(.contactPhone, $profile.phone, card.previous?.phone).keyboardType(.phonePad)
+          field(.contactEmail, $profile.email, card.previous?.email).keyboardType(.emailAddress).textInputAutocapitalization(.never)
+          field(.contactTags, $tags, card.previous?.tags.joined(separator: ", "))
+          field(.contactNotes, $profile.notes, card.previous?.notes, lines: true)
+        }
+        if let failure { Text(failure).foregroundStyle(.red) }
+        if !card.id.isEmpty {
+          Button(language.text(.contactDismiss), role: .destructive) { Task { await submit(false) } }
+        }
+      }.disabled(busy)
+        .navigationTitle(language.text(card.target == nil ? .contactCreate : .contactUpdate))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button(language.text(.iosCancel)) { dismiss() }.disabled(busy) }
+          ToolbarItem(placement: .confirmationAction) {
+            Button(language.text(.iosNoteAccessSave)) { Task { await submit(true) } }
+              .disabled(busy || profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          }
+        }
+    }.interactiveDismissDisabled(busy).tint(liveGreen)
+      .onChange(of: profile) { key = UUID() }.onChange(of: tags) { key = UUID() }
+      .onChange(of: access.isCurrent) { if !access.isCurrent { dismiss() } }
+  }
+  private func submit(_ save: Bool) async {
+    guard !busy, let client = access.client else { return }
+    busy = true; failure = nil
+    defer { busy = false }
+    var data = profile
+    data.tags = tags.components(separatedBy: CharacterSet(charactersIn: ",，、")).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    do {
+      let result = try await client.reviewPerson(card, profile: save ? data : nil, key: save ? key : UUID())
+      try access.checkCurrent()
+      applied(result); dismiss()
+    } catch { failure = error.localizedDescription }
+  }
+}
+
+private struct PeopleDirectoryView: View {
+  let access: LibraryAccess
+  @Environment(\.interfaceLanguage) private var language
+  @State private var query = ""
+  @State private var list: [PersonDirectory.Item] = []
+  @State private var next: Int?
+  @State private var draft: PersonCard?
+  @State private var busy = false
+  @State private var failure: String?
+  @State private var request = UUID()
+  var body: some View {
+    List {
+      ForEach(list) { item in
+        Button {
+          draft = PersonCard(id:"",state:"pending",profile:item.profile,previous:item.profile,target:item.target)
+        } label: {
+          PersonHeader(profile:item.profile,status:item.observation ?? item.profile.tags.joined(separator:" · "))
+        }.foregroundStyle(.primary)
+      }
+      if busy { ProgressView() }
+      if let failure { Text(failure) }
+      if let next, !busy {
+        Button(language.text(.shareNext)) { Task { await load(next) } }
+      }
+      if list.isEmpty && !busy && failure == nil { Text(language.text(.contactEmpty)).foregroundStyle(.secondary) }
+    }
+    .navigationTitle(language.text(.contactPeople))
+    .searchable(text: $query, prompt: language.text(.contactFind))
+    .toolbar {
+      Button(language.text(.contactCreate), systemImage:"plus") {
+        draft = PersonCard(id:"",state:"pending",profile:PersonProfile())
+      }
+    }
+    .task(id: query) { await load(0) }
+    .sheet(item: $draft) { item in
+      PersonEditor(access:access,card:item) { _ in Task { await load(0) } }
+    }
+  }
+  private func load(_ offset: Int) async {
+    guard let client = access.client else { return }
+    let token = UUID(); request = token; busy = true; failure = nil
+    if offset == 0 { list = []; next = nil }
+    defer { if token == request { busy = false } }
+    do {
+      if !query.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
+      let page = try await client.searchPeople(query,offset:offset)
+      try access.checkCurrent()
+      guard token == request else { return }
+      list += page.items; next = page.nextOffset
+    } catch { if !Task.isCancelled && token == request { failure = error.localizedDescription } }
   }
 }

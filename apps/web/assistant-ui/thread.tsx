@@ -8,6 +8,17 @@ import type { Run, SavedMessage } from './types';
 import { citationAttributes } from '../card-citation-core.mjs';
 import { collectMessageCitationSources } from '../insight-sources.mjs';
 
+import {renderContact} from '../contact-card.mjs';
+function Contacts({original}:{original:SavedMessage}) {
+  const node=useRef<HTMLDivElement>(null);
+  const {host}=useContext(ConversationContext);
+  const key=JSON.stringify(original.contact_cards);
+  useLayoutEffect(()=>{
+    if(!host.contactRequest || !node.current)return;
+    node.current.replaceChildren(...(original.contact_cards||[]).map(c=>renderContact(c,host.contactRequest!)));
+  },[key,host]);
+  return <div ref={node}/>;
+}
 function Answer({ original }: { original: SavedMessage }) {
   const node = useRef<HTMLDivElement>(null);
   const { host } = useContext(ConversationContext);
@@ -58,6 +69,7 @@ export function Message() {
   return <MessagePrimitive.Root className={`${eventOnly ? 'aui-run-event' : `message ${assistant ? 'assistant' : 'user'}`} aui-message`} data-message-id={original?.id} data-saved-message-id={original?.id} data-run-id={run?.id}>
     {!eventOnly && <div className="aui-message-author">{assistant && <span className="aui-avatar"><img src="/design/assets/tormie/app-icon.png" alt="" /></span>}<span>{assistant ? 'Tormie' : 'You'}</span>{original?.created_at && <time dateTime={original.created_at}>{Number.isFinite(Date.parse(original.created_at)) ? new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(new Date(original.created_at)) : ''}</time>}</div>}
     <div className="aui-message-content"><MessagePrimitive.Parts components={{ Text: assistant ? Markdown : undefined, Reasoning, tools: { Fallback: ToolCard }, Empty: () => running ? <span className="aui-writing" role="status">Writing<span>…</span></span> : null }} /></div>
+    {assistant && !!original?.contact_cards?.length && <Contacts original={original} />}
     {assistant && !!original?.answer_view && <Answer original={original} />}
     {sources.length > 0 && <details className="message-sources aui-sources" open={!assistant || undefined}><summary><FileText size={14} />Sources <span>{sources.length}</span><ChevronDown size={13} /></summary><div className="aui-source-grid" onClick={event => { const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-source-record]'); if (button) host.onSource(button.dataset.sourceRecord!, button.dataset.sourceVersion!); }} dangerouslySetInnerHTML={{ __html: sources.map(source => host.sourceHTML(source, assistant)).join('') }} /></details>}
     {failed && <p className="aui-error" role="alert">{run?.error?.message || 'The reply did not finish. Your message was saved.'}</p>}

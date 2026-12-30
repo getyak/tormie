@@ -149,7 +149,7 @@ export class LibraryCollections {
       fail(403,'owner_required','Only the owner can change background organization.');
     const type={id:old?.id||randomUUID(),name:input.name,builtin:Boolean(old?.builtin),revision:(old?.revision||0)+1,
       fields:input.fields,layout:input.layout,organize,instructions,template:input.template||''};
-    if(old)for(const row of this.db.prepare('SELECT fields FROM collection_events WHERE user_id=? AND category=?').iterate(user,type.id)){
+    if(old)for(const row of this.db.prepare('SELECT fields FROM collection_events WHERE user_id=? AND category=? AND actor<>\'contact\'').iterate(user,type.id)){
       if(!validFields(JSON.parse(row.fields),type))invalid('Keep fields used by existing entries. New required fields need values first.');
     }
     this.db.prepare('INSERT OR REPLACE INTO collection_types VALUES(?,?,?,?)').run(user,type.id,normalize(type.name),json(type));
@@ -168,6 +168,7 @@ export class LibraryCollections {
         WHERE e.id=? AND e.user_id=? AND ${visible}`).get(input.id,user);
       if(!old)missing();
     }
+    if(old?.actor==='contact' && (actor!=='owner'||action!=='remove'))invalid('Use the contact card to change a profile.');
     if(old?.revision!==input.expected_revision)conflict();
     if(action==='remove'){
       this.db.prepare('DELETE FROM collection_events WHERE user_id=? AND id=?').run(user,input.id);
@@ -249,7 +250,8 @@ export class LibraryCollections {
     }
     const project=row=>({
       id:row.id,title:row.title,category:row.category,summary:row.summary,fields:JSON.parse(row.fields),
-      actor:row.actor,revision:row.revision,occurred_at:row.occurred_at,
+      actor:row.actor==='contact'?'owner':row.actor,revision:row.revision,
+      ...(row.actor==='contact'?{contact:JSON.parse(row.fields),count:groups.get(json([row.category,row.title_key])).events.length}:{} ),occurred_at:row.occurred_at,
       ...(row.legacy_id?{legacy_id:row.legacy_id}:{}),
       ...(row.template?{template:row.template}:{}),
       ...(row.record_id?{source:{record_id:row.record_id,version:row.version,...(row.quote?{quote:row.quote}:{})}}:{}),
@@ -259,7 +261,7 @@ export class LibraryCollections {
     for(const group of groups.values()){
       counts.set(group.category,(counts.get(group.category)||0)+1);
       if(search&&!normalize(group.title).includes(search)&&!group.events.some(e=>normalize(e.summary+' '+e.fields).includes(search)))continue;
-      group.events.sort((a,b)=>b.occurred_at.localeCompare(a.occurred_at));
+      group.events.sort((a,b)=>Number(b.actor==='contact')-Number(a.actor==='contact')||b.occurred_at.localeCompare(a.occurred_at));
       if(group.category==='film'){
         group.film=filmOverview(group.events);
         filmCounts.all++;
@@ -285,6 +287,6 @@ export class LibraryCollections {
       ...(category==='film'?(title?{film:matches[0]?.film}:{film_counts:filmCounts}):{}),
       ...(!title?{categories:types.map(t=>({id:t.id,name:t.name,layout:t.layout,builtin:t.builtin,revision:t.revision,
         count:counts.get(t.id)||0,...(actor==='owner'?{template:t.template,fields:t.fields}:{} )}))}:{}),
-      ...(actor==='owner'?{settings:{...this.settings(user),organizing:this.library.settings(user).enabled}}:{})};
+      ...(actor==='owner'?{settings:{...this.settings(user),contact_cards:true,organizing:this.library.settings(user).enabled}}:{})};
   }
 }

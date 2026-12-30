@@ -890,6 +890,7 @@ enum InterfaceMessage: CaseIterable {
   case prefsLoadingPrivacySettings
   case prefsReviewPrivacy
   case prefsProcessingPermissions
+  case prefsAgentDefaults
   case prefsAllowAiProcessing
   case prefsAiReplies
   case prefsAiImageScope
@@ -5301,6 +5302,30 @@ enum InterfaceMessage: CaseIterable {
   case switcherWaitingFor
   case switcherToolDeclined
   case switcherChatWith
+  case contactPeople
+  case contactCreate
+  case contactUpdate
+  case contactSaved
+  case contactDismissed
+  case contactDismiss
+  case contactSave
+  case contactName
+  case contactAlias
+  case contactRelationship
+  case contactCompany
+  case contactPhone
+  case contactEmail
+  case contactTags
+  case contactNotes
+  case contactMore
+  case contactTagHint
+  case contactPrevious
+  case contactReview
+  case contactEdit
+  case contactError
+  case contactConflict
+  case contactFind
+  case contactEmpty
   case collectionsGallery
   case collectionsNumber
   case collectionsYesNo
@@ -7031,6 +7056,7 @@ enum InterfaceMessage: CaseIterable {
     case .prefsLoadingPrivacySettings: return ["Loading privacy settings…","正在加载隐私设置…","正在載入隱私設定…","プライバシー設定を読み込み中…"]
     case .prefsReviewPrivacy: return ["Privacy information changed. Review the updated details before saving.","隐私说明已更新，请查看后再保存。","隱私說明已更新，請查看後再儲存。","プライバシー情報が更新されました。内容を確認してから保存してください。"]
     case .prefsProcessingPermissions: return ["Processing permissions","数据处理权限","資料處理權限","データ処理の権限"]
+    case .prefsAgentDefaults: return ["Agents start with access to notes, chat history, collections and pages. Allowing AI also enables automatic organization, memory and proactive suggestions for new activity. You can change these in Settings.","智能体默认能访问笔记、聊天记录、合集和页面。首次允许 AI 处理后，新内容会开启自动整理、记忆和主动建议。你可以在设置中分别关闭。","代理程式預設能存取筆記、聊天紀錄、合集和頁面。首次允許 AI 處理後，新內容會開啟自動整理、記憶和主動建議。可在設定中分別關閉。","エージェントは初期設定でノート、会話履歴、コレクション、ページにアクセスできます。AI 処理を許可すると、新しい内容の自動整理、メモリ、提案も有効になります。設定で変更できます。"]
     case .prefsAllowAiProcessing: return ["Allow AI processing","允许 AI 处理数据","允許 AI 處理資料","AI による処理を許可"]
     case .prefsAiReplies: return ["AI replies","AI 回复","AI 回覆","AI の返信"]
     case .prefsAiImageScope: return ["Your message and selected sources. The Agent can inspect photos in this note and current attachments as needed.","Tormie 会发送你的消息和所选资料。需要时，智能体还可查看这条笔记中的照片和当前附件。","Tormie 會傳送你的訊息和所選資料。需要時，代理程式還可查看這則筆記中的照片和目前附件。","メッセージと選択した資料を送信します。必要に応じて、エージェントはこのノートの写真と現在の添付ファイルを確認できます。"]
@@ -11442,6 +11468,30 @@ enum InterfaceMessage: CaseIterable {
     case .switcherWaitingFor: return ["Waiting for {name}…","正在等待 {name}…","正在等待 {name}…","{name} を待っています…"]
     case .switcherToolDeclined: return ["A tool request was declined. This chat only supports text.","工具请求被拒绝。此对话仅支持文本。","工具請求被拒絕。此對話僅支援文字。","ツールのリクエストが拒否されました。このチャットはテキストのみに対応しています。"]
     case .switcherChatWith: return ["{name} chat","{name} 对话","{name} 對話","{name} チャット"]
+    case .contactPeople: return ["Contacts","联系人","聯絡人","連絡先"]
+    case .contactCreate: return ["New contact","新建联系人","新增聯絡人","連絡先を作成"]
+    case .contactUpdate: return ["Update contact","更新联系人","更新聯絡人","連絡先を更新"]
+    case .contactSaved: return ["Saved in People","已保存到人物","已儲存到人物","人物に保存しました"]
+    case .contactDismissed: return ["Not saved","未保存","未儲存","保存しませんでした"]
+    case .contactDismiss: return ["Dismiss","忽略","略過","閉じる"]
+    case .contactSave: return ["Save contact","保存联系人","儲存聯絡人","連絡先を保存"]
+    case .contactName: return ["Name or nickname","姓名或昵称","姓名或暱稱","名前またはニックネーム"]
+    case .contactAlias: return ["Also known as","别名","別名","別名"]
+    case .contactRelationship: return ["Relationship","关系","關係","関係"]
+    case .contactCompany: return ["Organization","公司或组织","公司或組織","所属"]
+    case .contactPhone: return ["Phone","电话","電話","電話番号"]
+    case .contactEmail: return ["Email","邮箱","電郵","メール"]
+    case .contactTags: return ["Tags","标签","標籤","タグ"]
+    case .contactNotes: return ["Notes","备注","備註","メモ"]
+    case .contactMore: return ["More details","更多资料","更多資料","詳細"]
+    case .contactTagHint: return ["Separate tags with commas","多个标签用逗号分隔","用逗號分隔標籤","カンマ区切りで入力"]
+    case .contactPrevious: return ["Previously {value}","原为「{value}」","原為「{value}」","変更前は「{value}」"]
+    case .contactReview: return ["Review contact","核对联系人","確認聯絡人","連絡先を確認"]
+    case .contactEdit: return ["Edit details","编辑资料","編輯資料","詳細を編集"]
+    case .contactError: return ["Check the name and details, then try again.","请检查姓名和资料后重试。","請檢查姓名和資料後再試。","名前と内容を確認してください。"]
+    case .contactConflict: return ["Check People for an existing contact or a newer version.","请在人物中核对同名联系人或最新资料。","請在人物中核對同名聯絡人或最新資料。","同名の連絡先や更新内容を確認してください。"]
+    case .contactFind: return ["Search contacts","搜索联系人","搜尋聯絡人","連絡先を検索"]
+    case .contactEmpty: return ["No contacts found","没有找到联系人","找不到聯絡人","連絡先が見つかりません"]
     case .collectionsGallery: return ["Gallery","画廊","畫廊","ギャラリー"]
     case .collectionsNumber: return ["Number","数字","數字","数値"]
     case .collectionsYesNo: return ["Yes / no","是 / 否","是 / 否","はい / いいえ"]

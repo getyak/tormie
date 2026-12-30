@@ -952,6 +952,10 @@ async function mountLegacyAssistant(epoch) {
   const { mountAssistantChat } = await import('./assistant-ui.generated.mjs');
   if (!isCurrent()) return;
   assistantChat = mountAssistantChat({ root, scroller,
+    contactRequest: (path,options) => {
+      if(!isCurrent())throw new Error('The account changed. Reopen this conversation.');
+      return request(path,options);
+    },
     getCitationOwner: () => isCurrent() ? JSON.stringify([location.origin, state.user.id, state.epoch]) : null,
     loadCitationSource: (source, options) => {
       if (!isCurrent()) throw new Error('The account changed. Reopen this conversation.');
