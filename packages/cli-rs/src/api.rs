@@ -864,18 +864,17 @@ fn write_capability_cache(origin: &str, account: Option<Uuid>, capabilities: &Va
     {
         return;
     }
-    let created = match fs::create_dir(directory) {
-        Ok(()) => true,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
-        Err(_) => return,
+    #[cfg(unix)]
+    let result = {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(directory)
     };
-    if created {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            // Change permissions only on the directory this call created.
-            let _ = fs::set_permissions(directory, fs::Permissions::from_mode(0o700));
-        }
+    #[cfg(not(unix))]
+    let result = fs::create_dir(directory);
+    match result {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return,
     }
     let Ok(metadata) = fs::symlink_metadata(directory) else {
         return;

@@ -142,7 +142,7 @@ actually entered the pack. To recover omitted or truncated candidates, run
 advancing `search.next_cursor`. When a tight byte budget omits the cursor list
 (`search.recovery.cursor_replay: "walk_next_cursor"`), start from
 `search.recovery.input` and follow each page's `next_cursor` up to
-`search.pages_fetched` pages. Its argv pins the service origin and expected
+`search.pages_fetched` pages. If even the minimum recovery envelope cannot fit the requested `--byte-budget`, the CLI rejects with `output_budget_exceeded` before search or build calls; increase the budget or reduce the query or task size. Its argv pins the service origin and expected
 account; its input retains the selected Agent policy. Keep the same protected
 token environment and do not execute it by evaluating a shell string. Optional Memory is a
 separate derived layer. The requested CLI total budget is 2–32 KiB (JSON bytes),

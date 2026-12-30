@@ -297,7 +297,7 @@ fn invoke(origin: &str, args: &[&str], input: &str) -> Output {
     invoke_with_env(origin, args, input, &[])
 }
 
-fn invoke_with_env(origin: &str, args: &[&str], input: &str, extra: &[(&str, &str)]) -> Output {
+fn configured_command(origin: &str, args: &[&str], extra: &[(&str, &str)]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tormie-native"));
     command.env_clear();
     for (key, value) in extra {
@@ -311,12 +311,17 @@ fn invoke_with_env(origin: &str, args: &[&str], input: &str, extra: &[(&str, &st
             std::env::var_os("SystemRoot").expect("Windows requires SystemRoot"),
         );
     }
-    let mut child = command
+    command
         .env("TORMIE_API_URL", origin)
         .env("TORMIE_EXPECTED_USER_ID", ACCOUNT)
         .env("TORMIE_TOKEN", TOKEN)
         .env("HTTP_PROXY", "http://127.0.0.1:1")
-        .args(args)
+        .args(args);
+    command
+}
+
+fn invoke_with_env(origin: &str, args: &[&str], input: &str, extra: &[(&str, &str)]) -> Output {
+    let mut child = configured_command(origin, args, extra)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -329,6 +334,37 @@ fn invoke_with_env(origin: &str, args: &[&str], input: &str, extra: &[(&str, &st
         .write_all(input.as_bytes())
         .unwrap();
     child.wait_with_output().unwrap()
+}
+
+fn invoke_with_env_timeout(origin: &str, args: &[&str], extra: &[(&str, &str)]) -> Output {
+    use std::time::{Duration, Instant};
+    let mut child = configured_command(origin, args, extra)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            use std::io::Read;
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            if let Some(mut pipe) = child.stdout.take() {
+                let _ = pipe.read_to_end(&mut stdout);
+            }
+            if let Some(mut pipe) = child.stderr.take() {
+                let _ = pipe.read_to_end(&mut stderr);
+            }
+            return Output { status, stdout, stderr };
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("CLI invocation timed out");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -522,6 +558,109 @@ fn context_pages_omit_long_recovery_cursors_when_the_budget_is_tight() {
     );
     assert!(result.stdout.len() < 2048, "{}", result.stdout.len());
     assert_eq!(fixture.join().unwrap().len(), 8);
+}
+
+#[test]
+fn context_rejects_unrepresentable_recovery_budget_before_search() {
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+    ]);
+    let cursor = "c".repeat(900);
+    let result = invoke(
+        &origin,
+        &[
+            "context",
+            "--query",
+            "Synthetic",
+            "--cursor",
+            &cursor,
+            "--pages",
+            "2",
+            "--byte-budget",
+            "2048",
+        ],
+        "",
+    );
+    assert_eq!(result.status.code(), Some(1));
+    let diagnostic: Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(diagnostic["error"]["code"], "output_budget_exceeded");
+    assert_eq!(diagnostic["error"]["http_status"], 413);
+    assert!(
+        diagnostic["error"]["next_action"]
+            .as_str()
+            .unwrap()
+            .contains("--byte-budget")
+    );
+    assert_eq!(fixture.join().unwrap().len(), 2);
+}
+
+#[test]
+fn context_combined_reference_limit_and_walk_fallback_keep_hints_consistent() {
+    let long_cursor = "c".repeat(900);
+    let mut responses = vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+    ];
+    for page in 0..3u64 {
+        let mut items = Vec::new();
+        for offset in 0..8u64 {
+            items.push(json!({"ref":{"record_id":ACCOUNT,"version":page * 8 + offset + 1}}));
+        }
+        let next = if page < 2 {
+            json!(long_cursor)
+        } else {
+            Value::Null
+        };
+        responses.push((
+            200,
+            json!({"result":{"items":items,"next_cursor":next,"coverage":{"eligible":24}}}),
+        ));
+    }
+    responses.push((200, json!({"result":{"evidence":[]}})));
+    let (origin, fixture) = server::start(responses);
+    let query = "x".repeat(500);
+    let result = invoke(
+        &origin,
+        &[
+            "context",
+            "--query",
+            &query,
+            "--pages",
+            "3",
+            "--byte-budget",
+            "2048",
+        ],
+        "",
+    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let output: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(output["search"]["pages_fetched"], 3);
+    assert_eq!(output["search"]["refs_collected"], 24);
+    assert_eq!(output["search"]["refs_submitted"], 20);
+    assert_eq!(output["search"]["truncated_refs"], true);
+    assert!(output["search"]["recovery"].get("cursors").is_none());
+    assert_eq!(output["search"]["recovery"]["cursor_replay"], "walk_next_cursor");
+    let gaps: Vec<&str> = output["known_gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        gaps.iter().any(|gap| gap.contains("Submitted the first 20 of 24 references")),
+        "{gaps:?}"
+    );
+    assert!(
+        gaps.iter().any(|gap| gap.contains("Recovery cursors were omitted")),
+        "{gaps:?}"
+    );
+    assert!(
+        gaps.iter().all(|gap| !gap.contains("recovery.cursors")),
+        "{gaps:?}"
+    );
+    assert!(result.stdout.len() < 2048);
+    assert_eq!(fixture.join().unwrap().len(), 6);
 }
 
 #[test]
@@ -726,25 +865,23 @@ fn capability_cache_ignores_fifo_files_without_blocking() {
         (200, session(ACCOUNT, &["records:read"])),
         (200, json!({"capabilities":{"card_tools":true}})),
         (200, stats_body.clone()),
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (200, stats_body),
     ]);
     let first = invoke_with_env(&origin, &["stats"], "", &[("TORMIE_CAPABILITY_CACHE", &cache)]);
     assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
-    assert_eq!(fixture.join().unwrap().len(), 3);
     let nested = dir.join("capabilities");
     let file = std::fs::read_dir(&nested).unwrap().next().unwrap().unwrap().path();
     std::fs::remove_file(&file).unwrap();
     let cpath = CString::new(file.as_os_str().as_bytes()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(cpath.as_ptr(), 0o600) }, 0);
-    let (origin, fixture) = server::start(vec![
-        (200, session(ACCOUNT, &["records:read"])),
-        (200, json!({"capabilities":{"card_tools":true}})),
-        (200, stats_body),
-    ]);
-    let result = invoke_with_env(&origin, &["stats"], "", &[("TORMIE_CAPABILITY_CACHE", &cache)]);
+    let result = invoke_with_env_timeout(&origin, &["stats"], &[("TORMIE_CAPABILITY_CACHE", &cache)]);
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let requests = fixture.join().unwrap();
-    assert_eq!(requests.len(), 3);
-    assert!(requests[1].start.starts_with("GET /api/v1/config "));
+    assert_eq!(requests.len(), 6);
+    assert!(requests[3].start.starts_with("GET /api/v1/auth/session "));
+    assert!(requests[4].start.starts_with("GET /api/v1/config "));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

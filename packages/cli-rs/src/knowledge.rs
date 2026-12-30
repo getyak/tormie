@@ -1175,6 +1175,35 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
         .and_then(|value| value.as_u64())
         .unwrap_or(1)
         .clamp(1, 5) as usize;
+    let mut recovery_input = args.clone();
+    if let Some(agent) = agent {
+        recovery_input["agent"] = json!(agent);
+    }
+    let minimal = json!({
+        "schema_version": 1, "kind": "tormie_context", "context": {},
+        "search": {
+            "coverage": {}, "next_cursor": null,
+            "pages_fetched": pages, "requested_pages": pages,
+            "stop_reason": "reference_limit",
+            "refs_collected": 0, "refs_submitted": 0, "truncated_refs": true,
+            "recovery": {
+                "command": "search",
+                "argv": ["search", "--base-url", api.origin(), "--expected-user-id", api.session()["user"]["id"], "--input-stdin"],
+                "input": recovery_input,
+                "cursor_replay": "walk_next_cursor"
+            },
+            "effective_mode": null, "semantic_available": null
+        },
+        "byte_budget": byte_budget,
+        "known_gaps": ["Recovery cursors were omitted to stay within the byte budget; replay pages by starting from search.recovery.input and following each page's next_cursor for search.pages_fetched pages."]
+    });
+    if json_len(&minimal) + 512 >= byte_budget {
+        return Err(Failure::operational(
+            "output_budget_exceeded",
+            413,
+            "Increase --byte-budget so recovery.input and the response envelope fit, or reduce the query or task size.",
+        ));
+    }
     let mut search_args = args.clone();
     let mut refs: Vec<Value> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -1263,9 +1292,9 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
     });
     if stop_reason == "reference_limit" {
         result["known_gaps"].as_array_mut().unwrap().push(json!(if refs_collected > refs_submitted {
-            format!("Submitted the first {refs_submitted} of {refs_collected} references to stay within the {MAX_CONTEXT_REFS}-reference context build limit; inspect context.coverage for what entered the pack and use search.recovery.input with search.recovery.cursors for later pages.")
+            format!("Submitted the first {refs_submitted} of {refs_collected} references to stay within the {MAX_CONTEXT_REFS}-reference context build limit; inspect context.coverage for what entered the pack and use search.recovery to replay later pages.")
         } else {
-            format!("Stopped at the {MAX_CONTEXT_REFS}-reference context build limit before all requested pages; inspect context.coverage and use search.recovery.input with search.recovery.cursors for later pages.")
+            format!("Stopped at the {MAX_CONTEXT_REFS}-reference context build limit before all requested pages; inspect context.coverage and use search.recovery to replay later pages.")
         }));
     }
     if found["next_cursor"].as_str().is_some_and(|cursor| !cursor.is_empty()) {
