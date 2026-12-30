@@ -4,7 +4,8 @@ import {fail, validateID} from './store.mjs';
 import {recordTextLayer} from './record-text.mjs';
 import {CallTranscript, LIVE_DISCLOSURE, LIVE_MODEL, LIVE_RATE, LIVE_VOICES, liveSession} from './live-session.mjs';
 
-import {SEED_ENDPOINT,SEED_MODEL,SEED_DISCLOSURE,SeedEvents,SeedInput,SeedOutput,seedSession} from './seeduplex.mjs';
+import {SeedTools} from './seed-tools.mjs';
+import {SEED_TOOLS_DISCLOSURE,SEED_ENDPOINT,SEED_MODEL,SEED_DISCLOSURE,SeedEvents,SeedInput,SeedOutput,seedSession} from './seeduplex.mjs';
 
 const endpoint = 'wss://api.openai.com/v1/live/sessions';
 const deny = (socket,status) => socket.end('HTTP/1.1 '+status+' Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
@@ -86,7 +87,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
   function connect(client,identity) {
     const {user,verify}=identity, transcript=new CallTranscript();
     let pendingMute,closing,upstream,lease,frame,scope,watch,opened=0,ready=0,bytes=0,ended=false,muted=false;
-    let seedInput,seedOutput,seedEvents,captionFailed=false;
+    let seedInput,seedOutput,seedEvents,tools,captionFailed=false;
     let lastOutput=0,lastProviderPong=0;
     let pong=performance.now(),ping=pong,last=pong,lastCheck=0,lastControl=0,controlCount=0,drain;
     const send = value => {
@@ -171,6 +172,11 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
         if(binary)throw new Error('invalid event');
         if(ended)return;
         const message=JSON.parse(data.toString());
+        if(tools && ready && !closing && (message.type==='response.function_call_arguments.done' ||
+            message.type?.startsWith('conversation.item.input_audio_transcription.') && !message.type.endsWith('.delta'))){
+          valid(true);
+          tools.observe(message,performance.now());
+        }
         const event=seedEvents ? seedEvents.read(message,Math.max(0,Math.round(performance.now()-(ready||opened)))) : message;
         if(!event)return;
         if(event.type==='caption.failed'){captionFailed=true;return;}
@@ -183,7 +189,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
         if(event.type==='error') {
           // Disclose only the actionable category. Keep provider messages private.
           if(!ready && !seedEvents && event.error?.code==='credit_balance_exhausted')return stop('call_model_quota');
-          return stop('call_unavailable');
+          return stop(ready && tools ? 'call_disconnected' : 'call_unavailable');
         }
         if(event.type==='session.started') {
           if(ready || event.session?.model!==frame.model)throw new Error('unexpected session');
@@ -231,14 +237,20 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
       }catch{stop('call_disconnected');}
     }
     function start(input) {
-      if(!only(input,['type','model','disclosure','conversation_id','voice','patience','keep','recent','note']) || input.type!=='start' ||
+      if(!only(input,['type','model','disclosure','conversation_id','voice','patience','keep','recent','note','time_zone']) || input.type!=='start' ||
         typeof input.keep!=='boolean' || typeof input.recent!=='boolean' ||
         !['medium','low'].includes(input.patience))return stop('call_consent');
       // Only legacy OpenAI clients may omit the model. Never change providers on failure.
       const model=input.model===undefined ? LIVE_MODEL : input.model;
       const useSeed=model===SEED_MODEL;
+      const withTools=useSeed && input.disclosure===SEED_TOOLS_DISCLOSURE;
+      if(withTools){
+        if(!identity.chat || typeof input.time_zone!=='string' || !input.time_zone || input.time_zone.length>100)
+          return stop('call_consent');
+        try { new Intl.DateTimeFormat('en',{timeZone:input.time_zone}); } catch {return stop('call_consent');}
+      }else if('time_zone' in input)return stop('call_consent');
       if(useSeed) {
-        if(input.disclosure!==SEED_DISCLOSURE || input.voice!=='vv' || input.recent || 'note' in input)return stop('call_consent');
+        if((!withTools && input.disclosure!==SEED_DISCLOSURE) || input.voice!=='vv' || input.recent || 'note' in input)return stop('call_consent');
         if(!seed)return stop('call_unavailable');
       } else {
         if(model!==LIVE_MODEL || input.disclosure!==LIVE_DISCLOSURE || !LIVE_VOICES.includes(input.voice))return stop('call_consent');
@@ -252,6 +264,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
       opened=performance.now();
       if(useSeed) {
         seedEvents=new SeedEvents();
+        if(withTools)tools=new SeedTools({start:identity.chat,write,send,scope,zone:frame.time_zone});
         seedOutput=new SeedOutput(pcm=>{
           if(ended || closing)return;
           valid();
@@ -261,6 +274,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
           valid();
           if(ended || closing || muted || pendingMute)throw new Error('Audio disabled');
           write(event);
+          tools?.forwarded();
         },()=>stop('call_disconnected'));
       }
       const headers=useSeed ? {'X-Api-Key':config.seedKey,'X-Api-Connect-Id':randomUUID()} : {Authorization:'Bearer '+config.key};
@@ -279,7 +293,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
         if(ended)return cleanupProvider();
         try {
           valid(true);
-          write(useSeed ? seedSession(frame.patience) : {type:'session.start',event_id:'start',session:liveSession({...frame,history:scope.history})});
+          write(useSeed ? seedSession(frame.patience,withTools) : {type:'session.start',event_id:'start',session:liveSession({...frame,history:scope.history})});
         }catch{stop('call_unavailable');}
       });
     }
@@ -303,6 +317,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
           if(seedInput){
             // Seeduplex documents no mute ACK. Confirm our local forwarding gate
             // only, after discarding both the queued frames and filter history.
+            tools?.mute();
             seedInput.clear();
             muted=command.value;
             write({type:muted?'input_audio_mute.commit':'input_audio_unmute.commit',event_id:randomUUID()});
@@ -338,7 +353,8 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
         }
         if(pendingMute && now-pendingMute.at>4000)return stop('call_disconnected');
         if(now-ready>=lease.seconds*1000)return finishCall('call_limit');
-        if(!muted && now-last>8000)stop('call_disconnected');
+        if(!muted && now-last>8000)return stop('call_disconnected');
+        tools?.tick(now);
       }catch(e){stop(errorCode(e));}
     },500);watch.unref();
   }

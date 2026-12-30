@@ -314,9 +314,11 @@ private struct SavedVoiceTextKey: Hashable {
     if var currentConfig = config {
       if next.capabilities.liveCalls != currentConfig.capabilities.liveCalls ||
           next.capabilities.liveSeeduplex != currentConfig.capabilities.liveSeeduplex ||
+          next.capabilities.liveSeeduplexTools != currentConfig.capabilities.liveSeeduplexTools ||
           next.capabilities.liveCallSession != currentConfig.capabilities.liveCallSession {
         currentConfig.capabilities.liveCalls = next.capabilities.liveCalls
         currentConfig.capabilities.liveSeeduplex = next.capabilities.liveSeeduplex
+        currentConfig.capabilities.liveSeeduplexTools = next.capabilities.liveSeeduplexTools
         currentConfig.capabilities.liveCallSession = next.capabilities.liveCallSession
         config = currentConfig
       }
@@ -2478,6 +2480,7 @@ private struct SavedVoiceTextKey: Hashable {
     if config?.capabilities.liveCallSession == true {
       config?.capabilities.liveCalls = nil
       config?.capabilities.liveSeeduplex = nil
+      config?.capabilities.liveSeeduplexTools = nil
     }
     endRecordingWindow()
     recordingRestriction = false
