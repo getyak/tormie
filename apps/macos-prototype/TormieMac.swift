@@ -555,6 +555,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             capturePanel.makeKeyAndOrderFront(nil)
             return
         }
+        // Check before reparenting the WebView. Hiding it even briefly ends
+        // an active voice call and releases the microphone.
+        guard let webView else { return }
+        let epoch = nativeEpoch
+        webView.evaluateJavaScript("!document.querySelector('dialog.live-call[open]')") { [weak self, weak webView] allowed, _ in
+            guard let self, let webView, self.webView === webView,
+                  self.nativeEpoch == epoch, self.capturePanel == nil,
+                  self.keyboardWorkspaceReady, self.recordWindowOwner.isReady, !self.shortcuts.editing,
+                  allowed as? Bool == true else { return }
+            self.presentShortcutCapture(action, floating: floating)
+        }
+    }
+
+    private func presentShortcutCapture(_ action: MacShortcut, floating: Bool) {
         guard let host = webView.superview else { return }
         let front = NSWorkspace.shared.frontmostApplication
         returnApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front

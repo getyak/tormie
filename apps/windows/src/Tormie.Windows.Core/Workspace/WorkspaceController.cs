@@ -557,7 +557,7 @@ public sealed partial class WorkspaceController : IWorkspaceController
             await CacheChatAsync(store, key, rows, ct).ConfigureAwait(false);
             if (!IsCurrent(generation)) return new MessagesView(Array.Empty<ChatMessage>(), Array.Empty<RunInfo>(), null, false);
             _connection = ConnectionState.Online;
-            return new MessagesView(rows, page.Runs, page.NextCursor, false);
+            return new MessagesView(rows, page.Runs, page.NextCursor, false, page.CallEligible);
         }
         catch (ApiException error) when (error.Status is 401 or 403 or 404 or 410)
         {

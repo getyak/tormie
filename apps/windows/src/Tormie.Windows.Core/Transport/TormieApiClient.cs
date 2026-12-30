@@ -357,6 +357,12 @@ public sealed class TormieApiClient : ITormieApiClient, IDisposable
         return json.Prop("conversation") is { } element ? Json.Conversation(element) : Json.Conversation(json);
     }
 
+    // Only the authenticated, current history page contains the resolved chat context.
+    internal static bool SupportsCall(JsonElement page, string id) =>
+        page.Prop("conversation") is { } chat && chat.Str("id") == id && chat.Str("agent_id") == "tormie"
+        && chat.Str("kind") is ("daily" or "topic" or "card")
+        && chat.Prop("archived_at") is null && !chat.Bool("is_note_research");
+
     public async Task<MessagePage> ListMessagesAsync(string conversationId, int limit, string? cursor, CancellationToken ct = default)
     {
         var query = new List<string>
@@ -370,7 +376,7 @@ public sealed class TormieApiClient : ITormieApiClient, IDisposable
         foreach (var item in json.Items("messages")) messages.Add(Json.Message(item));
         var runs = new List<RunInfo>();
         foreach (var item in json.Items("runs")) runs.Add(Json.Run(item));
-        return new MessagePage(messages, json.Str("next_cursor"), runs);
+        return new MessagePage(messages, json.Str("next_cursor"), runs, SupportsCall(json, conversationId));
     }
 
     public Task<SendMessageResult> SendMessageAsync(MessageSendInput input, string idempotencyKey, CancellationToken ct = default) =>

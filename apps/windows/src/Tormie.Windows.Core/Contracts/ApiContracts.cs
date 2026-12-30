@@ -159,7 +159,7 @@ public sealed record ChatMessage(
     string? AgentId = null,
     string? AgentName = null);
 
-public sealed record MessagePage(IReadOnlyList<ChatMessage> Messages, string? NextCursor, IReadOnlyList<RunInfo> Runs);
+public sealed record MessagePage(IReadOnlyList<ChatMessage> Messages, string? NextCursor, IReadOnlyList<RunInfo> Runs, bool CallEligible = false);
 
 public sealed record Conversation(string Id, string Title, DateTimeOffset UpdatedAt);
 

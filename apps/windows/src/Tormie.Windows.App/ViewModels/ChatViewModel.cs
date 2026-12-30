@@ -61,6 +61,12 @@ public sealed class ChatViewModel : ObservableObject
     private string _statusText = string.Empty;
     private bool _hasRun;
     private bool _canCancelRun;
+    private bool _callEligible;
+    public bool CallEligible
+    {
+        get => _callEligible;
+        private set => SetProperty(ref _callEligible, value);
+    }
     private bool _messageOnlyAvailable;
     private bool _isBusy;
     private RunInfo? _activeRun;
@@ -166,6 +172,7 @@ public sealed class ChatViewModel : ObservableObject
             }
 
             _conversationGeneration++;
+            CallEligible = false;
             Messages.Clear();
             _activeRun = null;
             HasRun = false;
@@ -328,6 +335,7 @@ public sealed class ChatViewModel : ObservableObject
                 return;
             }
 
+            CallEligible = !view.FromCache && view.CallEligible;
             Messages.Clear();
             foreach (var message in view.Messages)
             {
@@ -355,6 +363,7 @@ public sealed class ChatViewModel : ObservableObject
         {
             if (Current && generation == _conversationGeneration && request == _messageRequest)
             {
+                CallEligible = false;
                 if (ex is ApiException { Status: 401 or 403 or 404 or 410 }) Messages.Clear();
                 StatusText = ex.Message;
             }

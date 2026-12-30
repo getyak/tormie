@@ -117,6 +117,10 @@ export class Store {
       CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,title TEXT NOT NULL,updated_at TEXT NOT NULL,is_primary INTEGER NOT NULL DEFAULT 0);
       CREATE UNIQUE INDEX IF NOT EXISTS primary_conversation ON conversations(user_id) WHERE is_primary=1;
       CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,conversation_id TEXT NOT NULL REFERENCES conversations(id),role TEXT NOT NULL,text TEXT NOT NULL,sources TEXT NOT NULL,created_at TEXT NOT NULL,status TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS message_voice_calls(
+        message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        model TEXT NOT NULL,seconds INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS message_agent_authors(message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,user_id TEXT NOT NULL,agent_id TEXT NOT NULL,name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS message_replies(message_id TEXT PRIMARY KEY REFERENCES messages(id),user_id TEXT NOT NULL, target_id TEXT NOT NULL REFERENCES messages(id), evidence TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS message_reactions(message_id TEXT NOT NULL REFERENCES messages(id),user_id TEXT NOT NULL,actor TEXT NOT NULL,emoji TEXT,updated_at TEXT NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(message_id,actor));
@@ -1144,6 +1148,8 @@ export class Store {
       if(reply){message.reply_to_message_id=reply.target_id;if(reply.requires_space)message.context_requires_space=true;if(reply.card_handoff)message.card_handoff=true;}
       return message;
     }
+    const call=this.db.prepare('SELECT model,seconds FROM message_voice_calls WHERE user_id=? AND message_id=?').get(row.user_id,row.id);
+    if(call)message.voice_call=call;
     const author=this.db.prepare('SELECT agent_id,name FROM message_agent_authors WHERE message_id=? AND user_id=?').get(row.id,row.user_id);
     const authored=author?{...message,agent_id:author.agent_id,agent_name:author.name}:message;
     const run = this.db.prepare("SELECT id,input FROM runs WHERE user_id=? AND message_id=? AND status='complete' ORDER BY rowid DESC LIMIT 1").get(row.user_id,row.id);

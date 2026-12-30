@@ -1,3 +1,4 @@
+import {openLiveCall} from './live-call.mjs';
 import {renderAnswerView} from './answer-view.mjs';
 import {reviewTranscript} from './transcript-review.mjs';
 import {ruleParts,scheduleDate} from './task-schedule.mjs';
@@ -378,8 +379,37 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     const run=currentVisibleReply();
     if (run?.conversation_id===conversationID && run?.id) return run;
   }
+  let liveCall;
+  function canCall() {
+    return current() && (capability('live_calls')===true || capability('live_seeduplex')===true) && !!conversationID &&
+      agentID==='tormie' && !remoteSelected() && !target?.writing && !research &&
+      !target?.is_note_research && !accessLost;
+  }
+  function beginCall(preferred) {
+    if(liveCall || !canCall() || captureBusy || sending || replyBlocksSend())return;
+    const owner=copy(bound),token=epoch,conversation=conversationID;
+    const openai=capability('live_calls')===true,seed=capability('live_seeduplex')===true;
+    const valid=()=>current(owner,token)&&conversation===conversationID&&canCall()&&root.isConnected &&
+      openai===(capability('live_calls')===true) && seed===(capability('live_seeduplex')===true);
+    ui.attachments.open=false;
+    setEmojiOpen(false);
+    disposeVoiceReplyPlayers();
+    liveCall=openLiveCall({
+      preferred,openai,seed,
+      identity:owner,mac:source==='macos',conversation,
+      note:target?.kind==='card'&&notePreview&&target.revision&&notePreview.coordinate?
+        {...normalizedSource(notePreview),revision:target.revision}:null,
+      character:replyActivityCharacter,current:valid,
+      onSaved(){if(valid())void refresh().catch(error=>{if(valid())announce(error.message,true);});},
+      onRetry:beginCall,onClose(){liveCall=null;if(valid())ui.call.focus({preventScroll:true});}
+    });
+  }
   function updateSendAvailability() {
     if (!ui.send) return;
+    if(ui.call){
+      ui.call.hidden=!canCall() || captureBusy;
+      ui.call.disabled=sending || replyBlocksSend();
+    }
     const stop=requestedStop();
     const blocked = sending || chatKeyboard.composing || ui.input.disabled || ui.fields?.disabled ||
       !canSend() || !hasContent() || captureBusy ||
@@ -619,6 +649,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     return card;
   }
   function clearWork() {
+    liveCall?.dismiss();
     disposeVoiceReplyPlayers();
     spaceObserver?.disconnect();
     editObserver?.disconnect();
@@ -1159,6 +1190,18 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     ui.live = node('div',undefined,'conversation-live-transcript');
     if (directVoice) {
       ui.voice = node('div',undefined,'conversation-voice');
+      ui.call=button('',beginCall,'call-launch');
+      ui.call.innerHTML=icon('phone',18);
+      ui.call.hidden=true;
+      ui.call.setAttribute('aria-label',translateUI('call.title'));
+      ui.call.setAttribute('aria-haspopup','dialog');
+      ui.call.setAttribute('aria-keyshortcuts','Meta+Shift+L Control+Shift+L');
+      ui.call.title=translateUI('call.title')+' · '+(/Mac/.test(navigator.platform)?'⌘⇧L':'Ctrl+Shift+L');
+      root.addEventListener('keydown',event=>{
+        if(event.defaultPrevented||event.repeat||event.isComposing||event.altKey||!event.shiftKey||
+          !(event.metaKey||event.ctrlKey)||event.key.toLowerCase()!=='l'||ui.call.hidden||ui.call.disabled)return;
+        event.preventDefault();beginCall();
+      },{signal:messageMenuEvents.signal});
       ui.mediaOptions = node('div',undefined,'conversation-media-options');
       attachmentPanel.append(ui.mediaOptions);
     } else if (suppliedMedia) attachmentPanel.append(ui.live, ui.media);
@@ -1298,7 +1341,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       }
       responderControl.prepend(ui.responderMark,ui.switcher?.trigger||ui.responderPicker);
     }
-    actions.append(...(research?[]:[ui.attachments]),ui.emojiToggle,...(directVoice?[ui.voice]:[]),...(responderControl?[responderControl]:[]),
+    actions.append(...(research?[]:[ui.attachments]),ui.emojiToggle,...(directVoice?[ui.voice,ui.call]:[]),...(responderControl?[responderControl]:[]),
       ...(contextBar?[]:[options]),ui.send);
     ui.status=node('p','', 'conversation-status');ui.status.setAttribute('role','status');
     ui.contextUsage=node('details',undefined,'conversation-context-usage');
@@ -2030,6 +2073,16 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
         request.innerHTML=icon('insight',15);
         request.append(textOf(message));
         body.append(discussionCard(reflection),request);
+      }else if(message.voice_call){
+        body.classList.add('call-receipt');
+        const [title,notice,...lines]=message.text.split('\n\n');
+        body.append(node('strong',title),node('small',notice));
+        for(const line of lines){
+          const mine=line.startsWith('You · ');
+          const item=node('p');
+          item.append(node('b',mine?translateUI('call.me'):'Tormie'),document.createTextNode(line.slice(mine?6:9)));
+          body.append(item);
+        }
       }else{
         body.innerHTML=inlineTurns && message.role==='assistant' && !message.note_edit_proposal && !research
           ? chatReplyMarkdown(textOf(message),trustedSources)
@@ -3279,6 +3332,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     return onAgentSpace({agentID});
   }
   function updateAgentIdentity(){
+    if(ui.call)ui.call.hidden=!canCall()||captureBusy;
     updateContextUsage();
     const defaultTitle=translateUI('chat.withAgent',{name:agentName});
     const neutral=shared()||!target?.title||['daily','primary'].includes(target?.kind)||target?.title==='With '+agentName;
