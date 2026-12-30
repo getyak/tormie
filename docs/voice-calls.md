@@ -8,9 +8,11 @@ The initial choices share neither previous messages nor a note. A GPT-Live call 
 
 The bookmark control marks the caller's current automatic caption for review and copying. It does not create a note. Captions can contain errors and may cover words interrupted during playback. Selecting **Keep automatic captions** stores one typed, source-linked message on confirmed shutdown if the user spoke. The message has a mixed-speaker text fallback for older readers. Automatic text-model history skips it. Explicit reply can reuse it subject to source checks. Tormie stores no audio for this feature. OpenAI processes the call and selected context with session storage off. This setting is not a guarantee about provider abuse monitoring.
 
+On iPhone, Capture & voice holds the default call model, voice where supported, and listening preference. The same controls open from the model row before a call. Preferences stay on that device and are scoped to the account and service. Sharing recent messages and keeping captions remain per-call choices.
+
 ## Service boundary
 
-Set `TORMIE_LIVE_CALLS=1` and configure one or both providers on the server. Both are off by default.
+Set `TORMIE_LIVE_CALLS=1` and configure one or both providers on the server. Both are off by default. To limit a pilot, set `TORMIE_LIVE_USER_IDS` to comma-separated account UUIDs. An empty value admits nobody. Omitting the variable keeps the usual service-wide behavior. In a pilot, an authenticated session must refresh configuration after login. The WebSocket endpoint enforces the same restriction independently of discovery.
 
 | Model | Service credential | Discovery | First frame |
 | --- | --- | --- | --- |

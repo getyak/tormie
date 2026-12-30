@@ -64,7 +64,7 @@ async function fixture(t,options={},startError=null) {
     const c=connect(overrides,path);
     const [,res]=await once(c,'unexpected-response');res.resume();c.terminate();return res.statusCode;
   }
-  return {app,directory,origin,ws,auth,user,headers,upstream,chat,connect,open,status};
+  return {app,config,directory,origin,ws,auth,user,headers,upstream,chat,connect,open,status};
 }
 const read=async ws=>JSON.parse((await once(ws,'message'))[0].toString());
 const finish=ws=>{ws.send(JSON.stringify({type:'end'}));return read(ws);};
@@ -646,4 +646,31 @@ test('hanging up while waiting cannot save a cancelled answer from a late final 
   const [message]=f.app.store.listMessages(f.user.id,{conversation_id:f.chat.id}).messages;
   assert.match(message.text,/You · 等我一下。/);
   assert.doesNotMatch(message.text,/好的|慢慢想/);
+});
+
+test('a scoped voice pilot advertises and admits only the selected signed-in accounts',async t=>{
+  const f=await fixture(t,{...dual,TORMIE_LIVE_USER_IDS:''});
+  async function discover(headers){
+    const response=await fetch(f.origin+'/api/v1/config',{headers});
+    assert.match(response.headers.get('cache-control'),/no-store/);
+    const {capabilities:c}=await response.json();
+    assert.equal(c.live_call_session,true);
+    return [!!c.live_calls,!!c.live_seeduplex];
+  }
+  assert.deepEqual(await discover(f.headers),[false,false]);
+  assert.equal(await f.status(),403);
+  assert.equal(f.upstream.length,0);
+  f.config.liveCalls.users.add(f.user.id);
+  assert.deepEqual(await discover(),[false,false]);
+  assert.deepEqual(await discover({Authorization:'Bearer expired'}),[false,false]);
+  assert.deepEqual(await discover(f.headers),[true,true]);
+  const other=f.app.store.createUser('other-caller@example.invalid','synthetic-password');
+  const session=f.app.store.issueSession(other.id);
+  const headers={Authorization:'Bearer '+session.token,'X-Tormie-User-ID':other.id};
+  assert.deepEqual(await discover(headers),[false,false]);
+  assert.equal(await f.status(headers),403);
+  assert.equal(f.upstream.length,0);
+  const {socket,reply}=await f.open({...seed,keep:false});
+  assert.equal(reply.type,'ready');
+  await finish(socket);
 });
