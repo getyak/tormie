@@ -27,7 +27,7 @@ export function voiceChat({runs,store,agents,user,sessionHash,origin}) {
       // Avoid reading multi-megabyte tool evidence on the audio clock.
       const row=progress.get(user,run.id);
       if(row.conversation_id!==scope.id || row.kind!=='conversation')throw new Error('Wrong thread');
-      if(runs.interactions.waiting.has(row.id))return {status:'review'};
+      if(runs.interactions.waiting.has(run.id))return {status:'review'};
       if(row.status==='pending'||row.status==='running')return;
       if(row.status==='awaiting_approval'||row.status==='waiting_for_answer')return {status:'review'};
       if(row.status==='waiting_for_agent')return {status:'pending'};

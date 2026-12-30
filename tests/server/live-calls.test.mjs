@@ -698,7 +698,8 @@ test('chat delegation needs signed-in discovery, an enabled chat engine and a se
   assert.equal(f.upstream.length,0);
 });
 
-test('one completed voice request creates a scoped chat run, with no provider-written command', {timeout:6000},async t=>{
+for(const question of [false,true])test('one scoped chat run for voice, returning to chat for '+
+    (question?'interactive questions':'approval'),{timeout:6000},async t=>{
   const f=await fixture(t,enabledTools);
   f.app.runs.wake=()=>{};
   const {socket,reply}=await f.open(toolSession);
@@ -720,11 +721,14 @@ test('one completed voice request creates a scoped chat run, with no provider-wr
   assert.equal(input.note_create_review,true);
   assert.equal(row.conversation_id,f.chat.id);
   assert.equal(f.app.store.listMessages(f.user.id,{}).messages[0].text,text);
-  f.app.store.db.prepare("UPDATE runs SET status='awaiting_approval' WHERE id=?").run(row.id);
-  assert.deepEqual(await read(socket),{type:'tool',status:'review'});
+  const status=question?'running':'awaiting_approval';
+  f.app.store.db.prepare('UPDATE runs SET status=? WHERE id=?').run(status,row.id);
+  if(question)f.app.runs.interactions.waiting.set(row.id,{});
+  try { assert.deepEqual(await read(socket),{type:'tool',status:'review'}); }
+  finally { f.app.runs.interactions.waiting.delete(row.id); }
   const result=p.frames.find(e=>e.type==='conversation.item.create');
   assert.deepEqual(result.items,[{role:'tool',call_id:'ok1',content:[{type:'input_text',text:'{"status":"review"}'}]}]);
-  assert.equal(f.app.runs.owned(f.user.id,row.id).status,'awaiting_approval');
+  assert.equal(f.app.runs.owned(f.user.id,row.id).status,status);
   await finish(socket);
 });
 
