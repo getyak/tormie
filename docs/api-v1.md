@@ -221,6 +221,10 @@ Pages take a limit of 1–20. Account and local Pi readers examine up to 128 can
 
 The raw conversation list preserves IDs and order for history-only tokens and uses a neutral card title without source access. The MCP compatibility message reader requires positive service support for its evidence view and an eligible mark on every disclosed row. Unattested rows retain their IDs, ordering and continuation with empty text and sources.
 
+## Live conversations
+
+When `GET /config` advertises `capabilities.live_calls`, a signed-in account may open the same-origin WebSocket at `/api/v1/voice/call`. See [Voice calls in chat](voice-calls.md) for the disclosure, context selection, frame order, close receipt, quotas and rollback procedure.
+
 ## November 11 shared voice jobs and waveforms (source implementation)
 
 `GET /config.capabilities` adds `voice_jobs` and `voice_waveforms`. Older clients retain the synchronous routes below; new clients save originals before admitting shared work.

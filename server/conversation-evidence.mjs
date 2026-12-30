@@ -217,8 +217,9 @@ export class ConversationEvidence {
  // byte-identical ancestors within a page or active execution. Never retain an
  // eligibility decision, live permission or revision proof.
  historyInput(user,message,parsed){
-  const row=this.store.db.prepare(`SELECT m.sources,r.input,reply.evidence
-    FROM messages m LEFT JOIN message_replies reply ON reply.user_id=m.user_id AND reply.message_id=m.id
+  const row=this.store.db.prepare(`SELECT m.sources,r.input,reply.evidence,vc.message_id voice_call
+    FROM messages m LEFT JOIN message_voice_calls vc ON vc.user_id=m.user_id AND vc.message_id=m.id
+    LEFT JOIN message_replies reply ON reply.user_id=m.user_id AND reply.message_id=m.id
     LEFT JOIN runs r ON m.role='assistant' AND r.status='complete' AND r.message_id=m.id
       AND r.user_id=m.user_id AND r.conversation_id=m.conversation_id
     WHERE m.user_id=? AND m.id=? ORDER BY r.rowid DESC LIMIT 1`).get(user,message.id);
@@ -226,8 +227,11 @@ export class ConversationEvidence {
   const page=parsed?undefined:historyInputs(this.store,user);
   const prior=(parsed??page?.inputs)?.get(message.id);
   if(prior && prior.user===user && prior.row.input===row.input && prior.row.sources===row.sources &&
-    prior.row.evidence===row.evidence)return prior.decoded;
-  const run=row.input?JSON.parse(row.input):{};
+    prior.row.evidence===row.evidence && prior.row.voice_call===row.voice_call)return prior.decoded;
+  // Call captions are a mixed-speaker document. The user can explicitly
+  // quote the document, but it must never be replayed as an assistant turn.
+  const run=row.input?JSON.parse(row.input):row.voice_call?
+    {voice_call:true, memory_manifest:[], capability_provenance_version:1}:{};
   const reply=row.evidence?JSON.parse(row.evidence):null;
   const sources=compactSources([JSON.parse(row.sources||'[]'),run.sources,run.context_sources,
     reply?.sources,run.conversation_record_sources,run.card_record_sources,run.memory_sources,
@@ -252,6 +256,7 @@ export class ConversationEvidence {
   if(message?.status!=='complete')return {state:'unavailable'};
   if(context?.excluded_conversations?.includes(message.conversation_id))return unavailable;
   const {sources,run,basis,hasSpaceSources}=this.historyInput(user,message,proof.parsed);
+  if(run.voice_call && context?.reply_to_message_id!==message.id)return unavailable;
   // Same-day excerpts were admitted for one reviewed draft. A later model
   // turn may reuse that answer only when the person explicitly quotes it.
   if(context && context.reply_to_message_id!==message.id && run.tool_state?.requests?.some(request=>

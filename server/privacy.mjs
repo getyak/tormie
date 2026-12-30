@@ -27,6 +27,7 @@ const retainedTables = new Set([
   // Recovery receipts have their own lifecycle after the account row is gone.
   'account_deletions', 'account_deletion_files', 'nango_connection_cleanup',
   // Service-wide migration state, cursor signing material and feedback topics.
+  'voice_call_totals', // Anonymous UTC date and cumulative seconds only.
   'agent_workspace_meta', 'note_index_meta', 'onboarding_migrations', 'library_cursor_key', 'feedback_subjects',
 ]);
 

@@ -1,0 +1,502 @@
+import AVFoundation
+import SwiftUI
+import UIKit
+
+// The audio tap owns its converter. The UI never waits on network IO inside a
+// tap, and a muted or stopped microphone cannot feed the next call.
+private final class CallInput: @unchecked Sendable {
+  private let lock = NSLock()
+  private let converter: AVAudioConverter
+  private var bytes = Data()
+  private var enabled = false
+  private var failed = false
+  init?(_ source: AVAudioFormat) {
+    guard source.sampleRate > 0, source.channelCount > 0,
+          let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: false),
+          let converter = AVAudioConverter(from: source, to: pcm) else { return nil }
+    self.converter = converter
+  }
+  func setEnabled(_ value: Bool) {
+    lock.withLock {
+      enabled = value
+      bytes.removeAll(keepingCapacity: true)
+      converter.reset()
+    }
+  }
+  func capture(_ buffer: AVAudioPCMBuffer) {
+    lock.withLock {
+      guard enabled, !failed else { return }
+      guard converter.inputFormat == buffer.format, bytes.count < 24000,
+        let output = AVAudioPCMBuffer(pcmFormat: converter.outputFormat,
+          frameCapacity: AVAudioFrameCount(ceil(Double(buffer.frameLength)*24000/buffer.format.sampleRate))+64)
+      else { failed = true; return }
+      var fed = false
+      var error: NSError?
+      let status = converter.convert(to: output, error: &error) { _, state in
+        guard !fed else { state.pointee = .noDataNow; return nil }
+        fed = true; state.pointee = .haveData; return buffer
+      }
+      guard error == nil, status != .error, let samples = output.int16ChannelData?[0] else { failed = true; return }
+      bytes.append(Data(bytes: samples, count: Int(output.frameLength)*2))
+    }
+  }
+  func read() throws -> Data? {
+    try lock.withLock {
+      guard !failed else { throw LiveCaptionError.unavailable }
+      guard enabled, bytes.count >= 1920 else { return nil }
+      defer { bytes.removeFirst(1920) }
+      return Data(bytes.prefix(1920))
+    }
+  }
+}
+
+@MainActor private final class CallAudio {
+  private let engine = AVAudioEngine()
+  private let player = AVAudioPlayerNode()
+  private var input: CallInput?
+  private var attached = false
+  private var active = false
+  private let microphoneLease = UUID()
+  private var pending = 0
+  private var generation = 0
+
+  func start() throws {
+    guard CaptureMicrophoneGate.acquire(microphoneLease) else { throw LiveCaptionError.unavailable }
+    defer { if !active { CaptureMicrophoneGate.release(microphoneLease) } }
+    NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil)
+    let session = AVAudioSession.sharedInstance()
+    try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+    try session.setActive(true)
+    active = true
+    let mic = engine.inputNode
+    #if !targetEnvironment(simulator)
+    try mic.setVoiceProcessingEnabled(true)
+    #endif
+    let format = mic.outputFormat(forBus: 0)
+    guard let source = CallInput(format),
+          let playback = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1),
+          engine.outputNode.outputFormat(forBus: 0).channelCount > 0 else { throw LiveCaptionError.unavailable }
+    input = source
+    engine.attach(player)
+    engine.connect(player, to: engine.mainMixerNode, format: playback)
+    mic.installTap(onBus: 0, bufferSize: 960, format: format) { buffer, _ in source.capture(buffer) }
+    attached = true
+    engine.prepare()
+    try engine.start()
+    player.play()
+  }
+  func enable(_ value: Bool) { input?.setEnabled(value) }
+  func next() throws -> Data? { try input?.read() }
+
+  func play(_ pcm: Data) throws -> Float {
+    guard engine.isRunning, !pcm.isEmpty, pcm.count <= 9600, pcm.count.isMultiple(of: 2),
+          let buffer = AVAudioPCMBuffer(pcmFormat: player.outputFormat(forBus: 0),
+            frameCapacity: AVAudioFrameCount(pcm.count/2)), let destination = buffer.floatChannelData?[0]
+    else { throw LiveCaptionError.unavailable }
+    let frames = pcm.count/2
+    buffer.frameLength = AVAudioFrameCount(frames)
+    var peak: Float = 0
+    pcm.withUnsafeBytes { raw in
+      for i in 0..<frames {
+        let value = Float(raw.loadUnaligned(fromByteOffset: i*2, as: Int16.self))/32768
+        destination[i] = value; peak = max(peak, abs(value))
+      }
+    }
+    // Reset stale playback after a network stall. Never queue seconds of old speech.
+    if pending + frames > 12000 {
+      generation += 1; player.stop(); pending = 0; player.play()
+    }
+    let token = generation
+    pending += frames
+    player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+      Task { @MainActor in
+        guard let self, token == self.generation else { return }
+        self.pending -= frames
+      }
+    }
+    return peak
+  }
+  func stop() {
+    guard active else { return }
+    active = false
+    input?.setEnabled(false)
+    if attached { engine.inputNode.removeTap(onBus: 0); player.stop(); attached = false }
+    generation += 1
+    engine.stop()
+    input = nil
+    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    CaptureMicrophoneGate.release(microphoneLease)
+  }
+}
+
+private struct CallLine: Identifiable {
+  var id: Int
+  var mine: Bool
+  var text: String
+}
+
+@MainActor @Observable private final class CallModel {
+  enum Phase { case setup, permission, connecting, active, ending, result }
+  var phase: Phase = .setup
+  var keep = false
+  var recent = false
+  var slow = false
+  var muted = false
+  var captions = true
+  var changingMute = false
+  var voice = "marin"
+  var lines: [CallLine] = []
+  var marks = Set<Int>()
+  var review = ""
+  var saved = false
+  var spoke = false
+  var copied = false
+  var seconds = 0
+  var maximum = 600
+  var outcome = InterfaceMessage.callEnded
+  var showResultDetail = false
+  var level: Float = 0
+  var lastMine: Int? { lines.last(where: { $0.mine })?.id }
+  var title: InterfaceMessage {
+    switch phase {
+    case .setup: .callIntro
+    case .permission: .callPermission
+    case .connecting: .callConnecting
+    case .active: spoke ? .callSpeaking : (muted ? .callMuted : .callListening)
+    case .ending: .callEnding
+    case .result: outcome
+    }
+  }
+
+  @ObservationIgnored private var audio: CallAudio?
+  @ObservationIgnored private var socket: URLSessionWebSocketTask?
+  @ObservationIgnored private var task: Task<Void, Never>?
+  @ObservationIgnored private var sender: Task<Void, Never>?
+  @ObservationIgnored private var deadline: Task<Void, Never>?
+  @ObservationIgnored private var controls: [String] = []
+  @ObservationIgnored private var lastSpeech = -Double.infinity
+  @ObservationIgnored private var heard = 0.0
+  @ObservationIgnored private var began = 0.0
+  @ObservationIgnored private var current: () -> Bool = { false }
+
+  func start(_ store: WorkspaceStore, conversation: String) {
+    guard phase == .setup, let owner = store.identity, let client = store.client,
+          conversation == store.voiceCallConversation else { return }
+    let presentation = store.conversationPresentationKey
+    current = { [weak store] in
+      store?.identity == owner && store?.conversationPresentationKey == presentation &&
+        store?.voiceCallConversation == conversation
+    }
+    phase = .permission
+    task = Task {
+      do {
+        let privacy = try await client.processingPrivacy()
+        guard current(), !Task.isCancelled else { return }
+        guard privacy.aiProcessing, privacy.voiceTranscription else { return finish(.callConsent) }
+        let permitted = await AVAudioApplication.requestRecordPermission()
+        guard current(), !Task.isCancelled else { return }
+        guard permitted else { return finish(.callMic) }
+        let graph = CallAudio()
+        audio = graph
+        try graph.start()
+        phase = .connecting
+        let ws = try client.voiceCallSocket(owner: owner)
+        socket = ws; ws.maximumMessageSize = 65536
+        ws.resume()
+        limit(19)
+        let frame: [String: Any] = ["type":"start","disclosure":"openai-live-v1","conversation_id":conversation,
+          "voice":voice,"keep":keep,"recent":recent,"patience":slow ? "low" : "medium"]
+        let payload = try JSONSerialization.data(withJSONObject: frame)
+        try await ws.send(.string(String(decoding: payload, as: UTF8.self)))
+        while current(), !Task.isCancelled {
+          let message = try await ws.receive()
+          guard current(), !Task.isCancelled, ws === socket else { return }
+          heard = ProcessInfo.processInfo.systemUptime
+          switch message {
+          case .data(let data):
+            if phase == .active {
+              let peak = try graph.play(data)
+              let now = ProcessInfo.processInfo.systemUptime
+              if peak > 0.021 { lastSpeech = now }
+              spoke = now - lastSpeech < 0.35
+              level = min(1, sqrt(peak*3))
+            }
+          case .string(let string):
+            guard let value = try JSONSerialization.jsonObject(with: Data(string.utf8)) as? [String: Any] else {
+              throw LiveCaptionError.invalidResponse
+            }
+            switch value["type"] as? String {
+            case "ready":
+              guard phase == .connecting, value["model"] as? String == "gpt-live-1.2",
+                    value["sample_rate"] as? Int == 24000, let duration = value["max_seconds"] as? Int,
+                    (1...600).contains(duration) else { throw LiveCaptionError.invalidResponse }
+              phase = .active; maximum = duration; began = ProcessInfo.processInfo.systemUptime
+              graph.enable(true); limit(duration + 5)
+              sender = Task { await self.sendAudio(ws, graph) }
+            case "muted":
+              guard let value = value["value"] as? Bool, changingMute else { throw LiveCaptionError.invalidResponse }
+              muted = value
+              graph.enable(!muted)
+              changingMute = false
+            case "caption":
+              if let id = value["id"] as? Int, let speaker = value["speaker"] as? String,
+                 let text = value["text"] as? String, !text.isEmpty {
+                let line = CallLine(id: id, mine: speaker == "user", text: text)
+                if let index = lines.firstIndex(where: { $0.id == id }) { lines[index] = line }
+                else { lines.append(line) }
+              }
+            case "ended":
+              seconds = value["seconds"] as? Int ?? seconds
+              saved = value["message_id"] != nil
+              switch value["reason"] as? String {
+              case "ended": finish(.callEnded)
+              case "call_limit": finish(.callLimit)
+              case "call_revoked", "ai_consent_required", "voice_consent_required": finish(.callConsent)
+              case "call_busy": finish(.callBusy)
+              case "call_unavailable": finish(.callUnavailable)
+              case "call_context": finish(.callContext)
+              case "call_unsaved": finish(.callUnsaved)
+              default: finish(.callLost)
+              }
+              if saved, current() { Task { await store.synchronize(waitForWrites: false) } }
+              return
+            default: break
+            }
+          @unknown default: throw LiveCaptionError.invalidResponse
+          }
+        }
+      } catch {
+        if !Task.isCancelled { finish(phase == .permission ? .callMic : .callLost) }
+      }
+    }
+  }
+  private func sendAudio(_ ws: URLSessionWebSocketTask, _ graph: CallAudio) async {
+    do {
+      while !Task.isCancelled, current(), phase == .active, ws === socket {
+        seconds = Int(ProcessInfo.processInfo.systemUptime - began)
+        if !controls.isEmpty { try await ws.send(.string(controls.removeFirst())) }
+        else if !muted, let next = try graph.next() { try await ws.send(.data(next)) }
+        else { try await Task.sleep(for: .milliseconds(12)) }
+      }
+    } catch {
+      if !Task.isCancelled { finish(.callLost) }
+    }
+  }
+  func toggleMute() {
+    guard phase == .active, !changingMute else { return }
+    changingMute = true
+    let value = !muted
+    if value { muted = true; audio?.enable(false) }
+    controls.append(value ? #"{"type":"mute","value":true}"# : #"{"type":"mute","value":false}"#)
+  }
+  func end() {
+    guard phase == .active, let socket else { return }
+    phase = .ending
+    audio?.stop()
+    // The phase change stops the capture loop. Cancelling an in-flight send
+    // could tear down the socket before the server acknowledges the last turn.
+    let pending = sender
+    limit(6)
+    Task {
+      await pending?.value
+      guard phase == .ending, socket === self.socket, current() else { return }
+      do { try await socket.send(.string(#"{"type":"end"}"#)) }
+      catch { if phase == .ending { finish(keep ? .callUnsaved : .callLost) } }
+    }
+  }
+  private func limit(_ seconds: Int) {
+    deadline?.cancel()
+    deadline = Task {
+      for _ in 0..<seconds {
+        try? await Task.sleep(for: .seconds(1))
+        if Task.isCancelled { return }
+        if phase == .active && ProcessInfo.processInfo.systemUptime - heard > 15 { break }
+      }
+      if !Task.isCancelled { finish(phase == .ending && keep ? .callUnsaved : .callLost) }
+    }
+  }
+  func cancel() {
+    task?.cancel(); task = nil
+    sender?.cancel(); sender = nil
+    deadline?.cancel(); deadline = nil
+    audio?.stop(); audio = nil
+    socket?.cancel(with: .normalClosure, reason: nil); socket = nil
+  }
+  func finish(_ reason: InterfaceMessage) {
+    guard phase != .result else { return }
+    let missingReceipt = keep && began > 0 && !saved && (reason == .callLost || reason == .callUnavailable)
+    showResultDetail = began > 0 && reason != .callUnsaved && !missingReceipt
+    review = lines.filter { marks.contains($0.id) }.map(\.text).joined(separator: "\n")
+    phase = .result
+    outcome = missingReceipt ? .callUnsaved : reason
+    cancel()
+  }
+}
+
+struct LiveVoiceCall: View {
+  let store: WorkspaceStore
+  let conversation: String
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var scene
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var model = CallModel()
+
+  private var timerText: String {
+    let left = max(0, model.maximum - model.seconds)
+    let remaining = model.phase == .active && left <= 30
+    let time = remaining ? left : model.seconds
+    return (remaining ? language.text(.callRemaining) + " " : "") + String(format: "%d:%02d", time/60, time%60)
+  }
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(spacing: 20) {
+          TormieCompanion(state: model.phase == .active ? .listening : .idle, size: 104)
+            .padding(22)
+            .background(liveGreen.opacity(0.09), in: Circle())
+            .scaleEffect(reduceMotion || model.phase != .active ? 1 : 1 + CGFloat(model.level)*0.07)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: model.level)
+          VStack(spacing: 6) {
+            Text(language.text(model.title)).font(.title2.weight(.semibold))
+              .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+            if model.phase == .setup { Text(language.text(.callHint)).foregroundStyle(.secondary) }
+            if model.phase == .active || model.showResultDetail {
+              Text(timerText).monospacedDigit().foregroundStyle(.secondary)
+            }
+            if model.phase == .active && model.muted && model.spoke {
+              Text(language.text(.callMuted)).foregroundStyle(.secondary)
+            }
+          }
+          switch model.phase {
+          case .setup: setup
+          case .active: transcript
+          case .result: result
+          default: ProgressView()
+          }
+        }.padding(20)
+      }
+      .background(conversationCanvas)
+      .navigationTitle(language.text(.callTitle))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        if model.phase != .active && model.phase != .ending {
+          ToolbarItem(placement: .cancellationAction) {
+            Button(language.text(model.phase == .result ? .callDone : .callCancel)) {
+              model.cancel(); dismiss()
+            }
+          }
+        }
+      }
+      .safeAreaInset(edge: .bottom) {
+        if model.phase == .active { controls }
+      }
+    }
+    .interactiveDismissDisabled(model.phase == .active || model.phase == .ending)
+    .onDisappear { model.cancel() }
+    .onChange(of: store.voiceCallConversation) { _, id in
+      if id != conversation { model.cancel(); dismiss() }
+    }
+    .onChange(of: store.identity) { _, _ in model.cancel(); dismiss() }
+    .onChange(of: store.conversationPresentationKey) { _, _ in model.cancel(); dismiss() }
+    .onChange(of: scene) { _, phase in
+      if phase == .background { model.cancel(); dismiss() }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in
+      if model.phase == .active || model.phase == .connecting { model.finish(.callMic) }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { note in
+      if let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+         reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
+         model.phase == .active || model.phase == .connecting { model.finish(.callMic) }
+    }
+  }
+
+  private var setup: some View {
+    @Bindable var call = model
+    return VStack(spacing: 14) {
+      Divider()
+      DisclosureGroup(language.text(.callOptions)) {
+        Picker(language.text(.callVoice), selection: $call.voice) {
+          ForEach(["marin", "bailin", "tanyang", "gleam"], id: \.self) { Text($0.capitalized).tag($0) }
+        }.pickerStyle(.segmented).padding(.vertical, 10)
+        Toggle(language.text(.callLow), isOn: $call.slow)
+        Toggle(language.text(.callRecent), isOn: $call.recent)
+      }
+      Divider()
+      Toggle(language.text(.callKeep), isOn: $call.keep)
+      Text(language.text(.callPrivacy)).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+      Button { call.start(store, conversation: conversation) } label: {
+        Label(language.text(.callStart), systemImage: "phone.fill")
+          .foregroundStyle(conversationCanvas)
+          .font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+      }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).accessibilityIdentifier("live-call-start")
+    }.tint(liveGreen)
+  }
+
+  @ViewBuilder private var transcript: some View {
+    if model.captions {
+      ScrollViewReader { reader in
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 12) {
+            ForEach(model.lines) { line in
+              VStack(alignment: .leading, spacing: 3) {
+                Text(line.mine ? language.text(.callMe) : "Tormie").font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
+                Text(verbatim: line.text).textSelection(.enabled)
+              }.frame(maxWidth: .infinity, alignment: .leading).id(line.id)
+            }
+          }
+        }.frame(height: 182)
+          .onChange(of: model.lines.last?.text) { _, _ in
+            if let id = model.lines.last?.id { reader.scrollTo(id, anchor: .bottom) }
+          }
+      }
+    }
+    if !model.marks.isEmpty { Text(language.text(.callMarked)).font(.footnote).foregroundStyle(.secondary) }
+  }
+
+  private var controls: some View {
+    HStack(spacing: 12) {
+      Button { model.toggleMute() } label: {
+        Image(systemName: model.muted ? "mic.slash.fill" : "mic.fill").frame(width: 50, height: 50)
+          .background(model.muted ? Color.red.opacity(0.17) : liveGreen.opacity(0.1), in: Circle())
+      }.accessibilityLabel(language.text(model.muted ? .callUnmute : .callMute))
+        .disabled(model.changingMute).keyboardShortcut("m", modifiers: []).accessibilityIdentifier("live-call-mute")
+      Button { model.captions.toggle() } label: {
+        Image(systemName: model.captions ? "captions.bubble.fill" : "captions.bubble").frame(width: 50, height: 50)
+          .background(liveGreen.opacity(0.1), in: Circle())
+      }.accessibilityLabel(language.text(.callCaptions)).keyboardShortcut("c", modifiers: [])
+      Button {
+        if let id = model.lastMine { model.marks.insert(id) }
+      } label: {
+        Image(systemName: model.marks.contains(model.lastMine ?? -1) ? "bookmark.fill" : "bookmark")
+          .frame(width: 50, height: 50).background(liveGreen.opacity(0.1), in: Circle())
+      }.accessibilityLabel(language.text(.callBookmark)).keyboardShortcut("b", modifiers: [])
+        .disabled(model.lastMine == nil || model.marks.contains(model.lastMine ?? -1))
+      Button { model.end() } label: {
+        Image(systemName: "phone.down.fill").frame(width: 68, height: 50).foregroundStyle(.white).background(.red, in: Capsule())
+      }.accessibilityLabel(language.text(.callEnd)).keyboardShortcut(.cancelAction).accessibilityIdentifier("live-call-end")
+    }.font(.title3).tint(liveGreen).padding(.vertical, 16).frame(maxWidth: .infinity).background(.ultraThinMaterial)
+  }
+
+  private var result: some View {
+    @Bindable var call = model
+    return VStack(spacing: 16) {
+      if call.showResultDetail {
+        Text(language.text(call.saved ? .callSaved : .callTemporary)).foregroundStyle(.secondary)
+      }
+      if !call.marks.isEmpty {
+        Text(language.text(.callReview)).font(.subheadline)
+        TextEditor(text: $call.review).frame(minHeight: 120)
+          .onChange(of: call.review) { _, _ in call.copied = false }
+        Button(language.text(call.copied ? .callCopied : .callCopy)) {
+          UIPasteboard.general.string = call.review; call.copied = true
+        }.buttonStyle(.bordered)
+      }
+      Button { dismiss() } label: {
+        Text(language.text(.callDone)).foregroundStyle(conversationCanvas)
+      }.buttonStyle(.borderedProminent)
+    }.tint(liveGreen)
+  }
+}

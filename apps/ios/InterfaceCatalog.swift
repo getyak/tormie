@@ -1952,6 +1952,48 @@ enum InterfaceMessage: CaseIterable {
   case chatPreviousDraftLabel
   case chatReturnSharedSettings
   case chatStopReply
+  case callTitle
+  case callIntro
+  case callHint
+  case callPrivacy
+  case callStart
+  case callCancel
+  case callDone
+  case callOptions
+  case callVoice
+  case callLow
+  case callRecent
+  case callNote
+  case callKeep
+  case callPermission
+  case callConnecting
+  case callListening
+  case callSpeaking
+  case callMuted
+  case callMute
+  case callUnmute
+  case callEnd
+  case callCaptions
+  case callBookmark
+  case callMarked
+  case callReview
+  case callCopy
+  case callCopied
+  case callMe
+  case callEnding
+  case callEnded
+  case callSaved
+  case callTemporary
+  case callMic
+  case callConsent
+  case callBusy
+  case callLimit
+  case callContext
+  case callUnavailable
+  case callLost
+  case callUnsaved
+  case callRetry
+  case callRemaining
   case chatRefresh
   case chatShareSelected
   case chatTryMessagesAgain
@@ -8006,6 +8048,48 @@ enum InterfaceMessage: CaseIterable {
     case .chatPreviousDraftLabel: return ["Previous {name} draft · kept separately","之前的 {name} 草稿 · 单独保存","之前的 {name} 草稿 · 單獨儲存","以前の {name} 下書き · 個別に保存"]
     case .chatReturnSharedSettings: return ["Return to the shared conversation to open Agent settings.","请返回共享对话以打开智能体设置。","請返回共享對話以開啟智慧體設定。","エージェント設定を開くには共有の会話に戻ってください。"]
     case .chatStopReply: return ["Stop reply","停止回复","停止回覆","返信を停止"]
+    case .callTitle: return ["Talk with Tormie","和 Tormie 通话","與 Tormie 通話","Tormie と通話"]
+    case .callIntro: return ["What’s on your mind?","想聊点什么？","想聊些什麼？","何から話しましょうか？"]
+    case .callHint: return ["Take your time. You can interrupt me mid-sentence.","慢慢说，随时可以打断我。","慢慢說，隨時可以打斷我。","ゆっくりどうぞ。話の途中でも割り込めます。"]
+    case .callPrivacy: return ["OpenAI processes your voice and selected context for this AI call. Tormie does not save the audio. Calls last up to 10 minutes.","通话中，OpenAI 会处理你的声音和选中的上下文。Tormie 不保存音频。每次最多通话 10 分钟。","通話時，OpenAI 會處理你的聲音與選取的內容。Tormie 不儲存音訊。每次通話最長 10 分鐘。","AI 通話では音声と選択した内容を OpenAI が処理します。Tormie は音声を保存しません。1 回最長 10 分です。"]
+    case .callStart: return ["Start call","开始通话","開始通話","通話を開始"]
+    case .callCancel: return ["Cancel","取消","取消","キャンセル"]
+    case .callDone: return ["Done","完成","完成","完了"]
+    case .callOptions: return ["Voice and context","声音与上下文","聲音與上下文","声と共有内容"]
+    case .callVoice: return ["Voice","声音","聲音","声"]
+    case .callLow: return ["Wait longer before replying","多等我一会儿再回答","多等我一會兒再回答","返答する前に長めに待つ"]
+    case .callRecent: return ["Share up to 3 recent text messages I wrote here","带上我在这里最近发的最多 3 条纯文本消息","附上我在這裡最近傳送的最多 3 則純文字訊息","ここで自分が書いた最近のテキストを最大 3 件共有"]
+    case .callNote: return ["Share the first 2,000 characters of this note version","带上当前版本笔记的前 2,000 个字","附上目前版本筆記的前 2,000 字","この版のノートの冒頭 2,000 文字を共有"]
+    case .callKeep: return ["Keep automatic captions in this chat","在本对话中保留自动字幕","在這段對話保留自動字幕","このチャットに自動字幕を残す"]
+    case .callPermission: return ["Waiting for microphone access…","等待麦克风授权…","等待麥克風授權…","マイクの許可を待っています…"]
+    case .callConnecting: return ["Connecting…","正在连接…","正在連線…","接続中…"]
+    case .callListening: return ["I’m listening","我在听","我在聽","聞いています"]
+    case .callSpeaking: return ["Tormie is speaking","Tormie 在说话","Tormie 正在說話","Tormie が話しています"]
+    case .callMuted: return ["Microphone off","麦克风已关闭","麥克風已關閉","マイクはオフです"]
+    case .callMute: return ["Mute","静音","靜音","ミュート"]
+    case .callUnmute: return ["Unmute","取消静音","取消靜音","ミュート解除"]
+    case .callEnd: return ["End call","挂断","掛斷","通話を終了"]
+    case .callCaptions: return ["Captions","字幕","字幕","字幕"]
+    case .callBookmark: return ["Mark my last words","标记我刚说的话","標記我剛說的話","自分の直前の発言をマーク"]
+    case .callMarked: return ["Marked for review after this call","已标记，通话后可查看","已標記，通話後可查看","通話後に確認できます"]
+    case .callReview: return ["Your marked words · edit before copying","你标记的话 · 可修改后复制","你標記的話 · 可修改後複製","マークした発言を編集してコピー"]
+    case .callCopy: return ["Copy text","复制文字","複製文字","テキストをコピー"]
+    case .callCopied: return ["Copied","已复制","已複製","コピーしました"]
+    case .callMe: return ["You","你","你","自分"]
+    case .callEnding: return ["Ending call…","正在结束通话…","正在結束通話…","終了中…"]
+    case .callEnded: return ["Call ended","通话已结束","通話已結束","通話が終了しました"]
+    case .callSaved: return ["Automatic captions saved to this chat. They may contain errors.","自动字幕已保存到本对话，内容可能有误。","自動字幕已儲存到這段對話，內容可能有誤。","自動字幕をチャットに保存しました。誤りがある場合があります。"]
+    case .callTemporary: return ["No captions saved to chat.","没有保存字幕到对话。","沒有儲存字幕到對話。","字幕はチャットに保存されていません。"]
+    case .callMic: return ["Check microphone access and your audio device, then try again.","请检查麦克风权限和音频设备后重试。","請檢查麥克風權限與音訊裝置後重試。","マイクの権限とオーディオ機器を確認してください。"]
+    case .callConsent: return ["Enable AI and voice transcription in Privacy before calling.","请先在隐私设置中允许 AI 处理和语音转写。","請先在隱私設定中允許 AI 處理與語音轉寫。","プライバシー設定で AI 処理と文字起こしを許可してください。"]
+    case .callBusy: return ["All lines are busy. Try again shortly.","通话线路繁忙，请稍后再试。","通話線路忙碌，請稍後再試。","回線が混み合っています。しばらくしてからお試しください。"]
+    case .callLimit: return ["Call time limit reached.","已达到通话时长上限。","已達通話時間上限。","通話時間の上限に達しました。"]
+    case .callContext: return ["Reopen the current chat and try again.","请重新打开当前对话后重试。","請重新開啟目前對話後再試。","このチャットを開き直してください。"]
+    case .callUnavailable: return ["Voice calls are temporarily unavailable. Try again later.","语音通话暂时不可用，请稍后再试。","語音通話暫時無法使用，請稍後再試。","現在、音声通話を利用できません。しばらくしてからもう一度お試しください。"]
+    case .callLost: return ["Call disconnected. Check your connection and try again.","通话已断开，请检查网络后重试。","通話已中斷，請檢查網路後重試。","通話が切断されました。接続を確認してください。"]
+    case .callUnsaved: return ["Couldn’t confirm that captions were saved. Check this chat.","无法确认字幕是否保存，请查看当前对话。","無法確認字幕是否儲存，請查看目前對話。","字幕の保存を確認できませんでした。チャットを確認してください。"]
+    case .callRetry: return ["Try again","重试","重試","再試行"]
+    case .callRemaining: return ["Time left","剩余时间","剩餘時間","残り時間"]
     case .chatRefresh: return ["Refresh","刷新","重新整理","更新"]
     case .chatShareSelected: return ["Share selected","分享所选","分享所選","選択項目を共有"]
     case .chatTryMessagesAgain: return ["Try messages again","重新尝试加载消息","重新嘗試載入訊息","メッセージを再読み込み"]

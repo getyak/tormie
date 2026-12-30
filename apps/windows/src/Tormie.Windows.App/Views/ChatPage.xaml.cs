@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
 using Tormie.Windows.App.ViewModels;
 using Tormie.Windows.Core.Contracts;
+using Tormie.Windows.Core.Workspace;
 
 namespace Tormie.Windows.App.Views;
 
@@ -15,6 +16,7 @@ public sealed partial class ChatPage : Page, IWorkspacePage
     private readonly ChatViewModel _viewModel;
     private readonly IWorkspaceController _controller;
     private bool _openingSource;
+    private bool _inCall;
     private bool _composing;
     private bool _narrow;
     private bool _showingThread;
@@ -28,6 +30,9 @@ public sealed partial class ChatPage : Page, IWorkspacePage
         RootGrid.DataContext = _viewModel;
         _viewModel.PropertyChanged += (_, args) =>
         {
+            if (args.PropertyName is nameof(ChatViewModel.CallEligible) or nameof(ChatViewModel.IsBusy)
+                or nameof(ChatViewModel.CanCancelRun) or nameof(ChatViewModel.SelectedConversation))
+                UpdateCallButton();
             if (args.PropertyName == nameof(ChatViewModel.SelectedConversation))
             {
                 ConversationList.SelectedItem = _viewModel.SelectedConversation;
@@ -36,7 +41,11 @@ public sealed partial class ChatPage : Page, IWorkspacePage
             }
         };
 
-        Loaded += async (_, _) => await _viewModel.LoadAsync();
+        Loaded += async (_, _) =>
+        {
+            await _viewModel.LoadAsync();
+            UpdateCallButton();
+        };
     }
 
     public void AcceptStagedReferences() => _viewModel.AcceptStagedReferences();
@@ -80,6 +89,32 @@ public sealed partial class ChatPage : Page, IWorkspacePage
             ThreadColumn.Width = new GridLength(1, GridUnitType.Star);
             BackButton.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private void UpdateCallButton()
+    {
+        CallButton.Visibility = _controller is ICallWorkspace && _controller.State.Capabilities.Has("live_calls")
+            && _viewModel.SelectedConversation is not null && _viewModel.CallEligible
+            ? Visibility.Visible : Visibility.Collapsed;
+        CallButton.IsEnabled = !_inCall && !_viewModel.IsBusy && !_viewModel.CanCancelRun;
+    }
+
+    private async void OnCallClick(object sender, RoutedEventArgs e)
+    {
+        if (_controller is not ICallWorkspace calls || _viewModel.SelectedConversation is not { } chat
+            || CallButton.Visibility != Visibility.Visible || !CallButton.IsEnabled) return;
+        var owner = _controller.State;
+        bool Current() => IsLoaded && _controller.State.SignedIn && owner.User?.Id == _controller.State.User?.Id
+            && owner.Origin == _controller.State.Origin && _viewModel.SelectedConversation?.Id == chat.Id;
+        _inCall = true;
+        UpdateCallButton();
+        try
+        {
+            if (await VoiceCallDialog.ShowAsync(this, calls, chat.Id, Current) && Current())
+                await _viewModel.LoadAsync();
+        }
+        catch { if (Current()) CallButton.Content = "Try calling again"; }
+        finally { _inCall = false; UpdateCallButton(); }
     }
 
     private void OnBackClick(object sender, RoutedEventArgs e) => ShowConversationList();
