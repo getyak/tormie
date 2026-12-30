@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {noteIDs,readThrough,waitForRange} from '../../../tests/web/helpers/notes-window.cjs';
 import assert from 'node:assert/strict';
 import {webkit} from 'playwright';
 import {fixture} from './helpers/mac-surface.mjs';
@@ -455,26 +456,7 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  assert.deepEqual(errors,[]);
 });
 
-const noteIDs=page=>page.locator('#saved-notes [data-record]').evaluateAll(nodes=>nodes.map(node=>node.dataset.record));
 async function waitFirst(page,id){await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,id);}
-// Follow the last rendered row into the next window, checking the overlap.
-// This visits every note in order even when one page spans several windows.
-async function readThrough(page,count){
- const ids=[];
- const cards=page.locator('#saved-notes [data-record]');
- while(ids.length<count){
-  const batch=await noteIDs(page);
-  const start=ids.length?ids.indexOf(batch[0]):0;
-  assert.ok(start>=0,'the next viewport overlaps the previous one');
-  assert.deepEqual(batch.slice(0,ids.length-start),ids.slice(start));
-  ids.push(...batch.slice(ids.length-start));
-  if(ids.length>=count)break;
-  const tail=batch.at(-1);
-  await cards.last().evaluate(node=>node.scrollIntoView({block:'start'}));
-  await page.waitForFunction(last=>Array.from(document.querySelectorAll('#saved-notes [data-record]')).at(-1)?.dataset.record!==last,tail);
- }
- return ids;
-}
 async function chooseOrder(page,sort){
  const response=page.waitForResponse(reply=>{const u=new URL(reply.url());return u.pathname==='/api/shared/records'&&u.searchParams.get('sort')===sort;});
  await page.getByRole('button',{name:'Notes, filter notes',exact:true}).click();await page.getByRole('combobox',{name:'Note order'}).selectOption(sort);await response;
@@ -529,7 +511,7 @@ for(const terminal of [true,false])test(`Mac inline oldest feed shows pending or
  assert.equal(await page.locator('#saved-notes [data-record="pending-late"]').count(),terminal?1:0);
  if(terminal)assert.deepEqual(await noteIDs(page),[early.id,pending.id]);
  else{
-  assert.equal(await page.locator('#saved-notes [data-note-gap]').last().getAttribute('data-end'),'60');
+  await waitForRange(page,60);
   assert.deepEqual(await readThrough(page,originals.length+1),[...originals.map(note=>note.id),pending.id]);
  }
  assert.deepEqual(errors,[]);

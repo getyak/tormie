@@ -1,4 +1,5 @@
 'use strict';
+const {waitForRange}=require('./helpers/notes-window.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {readFile}=require('node:fs/promises');
 const {workspace}=require('./helpers/workspace.cjs');
@@ -618,7 +619,7 @@ test('returning from search restores the previous Notes reading position before 
  await feed.locator('[data-record]').first().waitFor();
  const position=await feed.evaluate(node=>{node.scrollTop=750;return node.scrollTop;});
  // Scrolling within a viewport of the end starts the next twelve-card page.
- await feed.locator('[data-record]').nth(23).waitFor({state:'attached'});
+ await waitForRange(page,24);
  const beforeSearch=await feed.locator('[data-record]').count();
  assert.ok(position>0);
  await search.fill('Synthetic absent result');

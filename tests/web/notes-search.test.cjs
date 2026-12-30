@@ -1,4 +1,5 @@
 'use strict';
+const {waitForRange}=require('./helpers/notes-window.cjs');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { randomUUID } = require('node:crypto');
@@ -302,14 +303,7 @@ test('Product 11 keeps the current Notes range and reading position while analys
   });
   await page.reload();
   const cards = page.locator('#saved-notes [data-record]');
-  // The feed represents offscreen results with gaps. Check the logical
-  // range as well as the cards that stay on screen while analysis runs.
-  const waitForRange = (count, first) => page.waitForFunction(({ count, first }) => {
-    const items = document.querySelectorAll('#saved-notes [data-note-card-list] > :is([data-record],[data-note-gap])');
-    return (!first || items[0]?.dataset.record === first) && Array.from(items).reduce((total, item) =>
-      total + (item.dataset.record ? 1 : Number(item.dataset.end) - Number(item.dataset.noteGap)), 0) === count;
-  }, { count, first });
-  await waitForRange(28);
+  await waitForRange(page,28);
   const search = page.getByRole('searchbox', { name: 'Search Notes' });
   await search.fill('coastal'); await search.press('Enter');
   await page.locator('[data-record="' + records[3].id + '"] [data-record-tag]').click();
@@ -318,7 +312,7 @@ test('Product 11 keeps the current Notes range and reading position while analys
   await title.click(); await filters.getByRole('combobox', { name: 'Note order' }).selectOption('oldest');
   await title.click(); await filters.getByLabel('From').fill('2026-10-30'); await filters.getByLabel('Through').fill('2026-10-30');
   await filters.getByRole('button', { name: 'Apply', exact: true }).click();
-  await waitForRange(25, records.at(-1).id);
+  await waitForRange(page,25, records.at(-1).id);
   const ids = await cards.evaluateAll(nodes => nodes.map(node => node.dataset.record));
   const started = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/messages');
   await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
