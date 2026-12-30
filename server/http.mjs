@@ -458,7 +458,8 @@ function assembleApplication({
         note_voice_edits: true, transcript_review: true, transcript_chat: true, writing_companion:true, writing_sessions:true, note_import:true,
         connector_credentials_v1:true,
         voice_caption_edits: true, record_layer_restoration: true, voice_attachment_transcripts: true, reading_links:true,
-        ...(liveCalls.enabled ? {live_calls:true} : {}),
+        ...(liveCalls.openai ? {live_calls:true} : {}),
+        ...(liveCalls.seed ? {live_seeduplex:true} : {}),
       },
     };
   }

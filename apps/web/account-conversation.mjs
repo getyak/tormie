@@ -381,18 +381,21 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
   }
   let liveCall;
   function canCall() {
-    return current() && capability('live_calls')===true && !!conversationID &&
+    return current() && (capability('live_calls')===true || capability('live_seeduplex')===true) && !!conversationID &&
       agentID==='tormie' && !remoteSelected() && !target?.writing && !research &&
       !target?.is_note_research && !accessLost;
   }
-  function beginCall() {
+  function beginCall(preferred) {
     if(liveCall || !canCall() || captureBusy || sending || replyBlocksSend())return;
     const owner=copy(bound),token=epoch,conversation=conversationID;
-    const valid=()=>current(owner,token)&&conversation===conversationID&&canCall()&&root.isConnected;
+    const openai=capability('live_calls')===true,seed=capability('live_seeduplex')===true;
+    const valid=()=>current(owner,token)&&conversation===conversationID&&canCall()&&root.isConnected &&
+      openai===(capability('live_calls')===true) && seed===(capability('live_seeduplex')===true);
     ui.attachments.open=false;
     setEmojiOpen(false);
     disposeVoiceReplyPlayers();
     liveCall=openLiveCall({
+      preferred,openai,seed,
       identity:owner,mac:source==='macos',conversation,
       note:target?.kind==='card'&&notePreview&&target.revision&&notePreview.coordinate?
         {...normalizedSource(notePreview),revision:target.revision}:null,

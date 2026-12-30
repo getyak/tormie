@@ -31,17 +31,21 @@ export class CallTranscript {
   #segments = [];
   #tails = new Map();
   #length = 0;
-  append(speaker, text, start, end) {
+  #keys = new Map();
+  append(speaker, text, start, end, key, replace=false) {
     if (!text || typeof text!=='string' || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start) return;
-    this.#length += Buffer.byteLength(text);
+    let segment=this.#tails.get(speaker);
+    if (key!==undefined && this.#keys.get(speaker)!==key)segment=undefined;
+    this.#length += Buffer.byteLength(text) - (replace && segment ? Buffer.byteLength(segment.text) : 0);
     if (this.#length > 96000 || this.#segments.length >= 2048) throw new Error('transcript limit');
-    let segment = this.#tails.get(speaker);
-    if (!segment || start - segment.end > 1350 || start < segment.start || segment.text.length > 650) {
+    if (!segment || (key===undefined && (start - segment.end > 1350 || start < segment.start || segment.text.length > 650))) {
       segment = {id:this.#segments.length,speaker,text:'',start,end};
       this.#segments.push(segment);
       this.#tails.set(speaker,segment);
+      if(key!==undefined)this.#keys.set(speaker,key);
     }
-    segment.text += text;
+    segment.text = replace ? text : segment.text+text;
+    if (key!==undefined && segment.text.length>8000) throw new Error('caption limit');
     segment.end = Math.max(end,segment.end);
     return {...segment};
   }

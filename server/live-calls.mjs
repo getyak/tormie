@@ -4,6 +4,8 @@ import {fail, validateID} from './store.mjs';
 import {recordTextLayer} from './record-text.mjs';
 import {CallTranscript, LIVE_DISCLOSURE, LIVE_MODEL, LIVE_RATE, LIVE_VOICES, liveSession} from './live-session.mjs';
 
+import {SEED_ENDPOINT,SEED_MODEL,SEED_DISCLOSURE,SeedEvents,SeedInput,seedSession} from './seeduplex.mjs';
+
 const endpoint = 'wss://api.openai.com/v1/live/sessions';
 const deny = (socket,status) => socket.end('HTTP/1.1 '+status+' Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
 const isOpen = socket => socket?.readyState === WebSocket.OPEN;
@@ -17,7 +19,8 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
   const active = new Map(), clients = new Set(), providers = new Set();
   const server = new WebSocketServer({noServer:true,maxPayload:12000,perMessageDeflate:false});
   let closed = false;
-  const enabled = !!config?.key;
+  const openai=!!config?.key,seed=!!config?.seedKey;
+  const enabled=openai || seed;
   if (enabled) store.db.exec(`
     CREATE TABLE IF NOT EXISTS voice_call_totals(day TEXT PRIMARY KEY,seconds INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS voice_call_usage(
@@ -83,6 +86,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
   function connect(client,identity) {
     const {user,verify}=identity, transcript=new CallTranscript();
     let pendingMute,closing,upstream,lease,frame,scope,watch,opened=0,ready=0,bytes=0,ended=false,muted=false;
+    let seedInput,seedEvents,captionFailed=false;
     let lastOutput=0,lastProviderPong=0;
     let pong=performance.now(),ping=pong,last=pong,lastCheck=0,lastControl=0,controlCount=0,drain;
     const send = value => {
@@ -106,6 +110,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
       lastCheck=performance.now();
     }
     function cleanupProvider(){
+      seedInput?.clear();
       clearTimeout(drain);
       providers.delete(upstream);
       if (upstream && upstream.readyState!==WebSocket.CLOSED)upstream.terminate();
@@ -115,6 +120,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
     function finishCall(reason) {
       if(ended || closing)return;
       closing={reason,at:performance.now()};
+      seedInput?.clear();
       drain=setTimeout(()=>stop(frame.keep?'call_unsaved':'call_disconnected'),4500);
       drain.unref();
       try {write({type:'session.close'});}
@@ -144,10 +150,11 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
       try {
         if (receipt && closing && ready && frame.keep) {
           valid(true);
+          if(captionFailed)throw new Error('Incomplete captions');
           const text=transcript.text(seconds);
           if (text) saved=store.transaction(()=>store.insertAssistantResult(user,{
             id:lease.id,conversation_id:scope.id,agent_id:'tormie',agent_name:'Tormie',text,sources:scope.sources
-          },id=>store.db.prepare('INSERT INTO message_voice_calls VALUES(?,?,?,?)').run(id,user,LIVE_MODEL,seconds))).id;
+          },id=>store.db.prepare('INSERT INTO message_voice_calls VALUES(?,?,?,?)').run(id,user,frame.model,seconds))).id;
         }
       } catch {reason='call_unsaved';}
       try {
@@ -160,8 +167,11 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
     function onProvider(data,binary) {
       try {
         if(binary)throw new Error('invalid event');
-        const event=JSON.parse(data.toString());
         if(ended)return;
+        const message=JSON.parse(data.toString());
+        const event=seedEvents ? seedEvents.read(message,Math.max(0,Math.round(performance.now()-(ready||opened)))) : message;
+        if(!event)return;
+        if(event.type==='caption.failed'){captionFailed=true;return;}
         if(event.type==='session.closed') {
           if(!closing || event.reason!=='close_requested')return stop('call_disconnected');
           return stop(closing.reason,event);
@@ -170,19 +180,24 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
         valid();
         if(event.type==='error')return stop('call_unavailable');
         if(event.type==='session.started') {
-          if(ready || event.session?.model!==LIVE_MODEL)throw new Error('unexpected session');
+          if(ready || event.session?.model!==frame.model)throw new Error('unexpected session');
           lastOutput=lastProviderPong=ready=last=ping=pong=performance.now();
-          send({type:'ready',id:lease.id,model:LIVE_MODEL,sample_rate:LIVE_RATE,max_seconds:lease.seconds});
+          send({type:'ready',id:lease.id,model:frame.model,sample_rate:LIVE_RATE,max_seconds:lease.seconds});
           return;
         }
         if(!ready)return;
+        if(seedEvents && event.type==='interrupt'){
+          send({type:'interrupt'});
+          return;
+        }
         if(event.type==='session.output_audio.delta') {
           lastOutput=performance.now();
           const pcm=Buffer.from(event.delta,'base64');
           if(pcm.length%2||pcm.length>96000)throw new Error('invalid audio');
           for(let offset=0;offset<pcm.length;offset+=9600)send(pcm.subarray(offset,offset+9600));
         } else if(['session.input_transcript.delta','session.output_transcript.delta'].includes(event.type)) {
-          const item=transcript.append(event.type==='session.input_transcript.delta'?'user':'assistant',event.delta,event.start_ms,event.end_ms);
+          const item=transcript.append(event.type==='session.input_transcript.delta'?'user':'assistant',event.delta,event.start_ms,event.end_ms,
+            seedEvents ? event.key : undefined, Boolean(seedEvents && event.replace));
           if(item)send({type:'caption',...item});
         } else if(['session.input_audio.muted','session.input_audio.unmuted'].includes(event.type)) {
           if(!pendingMute || pendingMute.id!==event.client_event_id)return;
@@ -196,16 +211,35 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
       }catch{stop('call_disconnected');}
     }
     function start(input) {
-      if(!only(input,['type','disclosure','conversation_id','voice','patience','keep','recent','note']) || input.type!=='start' ||
-        input.disclosure!==LIVE_DISCLOSURE || typeof input.keep!=='boolean' || typeof input.recent!=='boolean' ||
-        !LIVE_VOICES.includes(input.voice) || !['medium','low'].includes(input.patience))return stop('call_consent');
+      if(!only(input,['type','model','disclosure','conversation_id','voice','patience','keep','recent','note']) || input.type!=='start' ||
+        typeof input.keep!=='boolean' || typeof input.recent!=='boolean' ||
+        !['medium','low'].includes(input.patience))return stop('call_consent');
+      // Only legacy OpenAI clients may omit the model. Never change providers on failure.
+      const model=input.model===undefined ? LIVE_MODEL : input.model;
+      const useSeed=model===SEED_MODEL;
+      if(useSeed) {
+        if(input.disclosure!==SEED_DISCLOSURE || input.voice!=='vv' || input.recent || 'note' in input)return stop('call_consent');
+        if(!seed)return stop('call_unavailable');
+      } else {
+        if(model!==LIVE_MODEL || input.disclosure!==LIVE_DISCLOSURE || !LIVE_VOICES.includes(input.voice))return stop('call_consent');
+        if(!openai)return stop('call_unavailable');
+      }
       verify();
-      frame=input;
+      frame={...input,model};
       scope=context(user,frame);
       lease=reserve(user);
       active.set(user,stop);
       opened=performance.now();
-      upstream=new Provider(endpoint,{headers:{Authorization:'Bearer '+config.key},perMessageDeflate:false,maxPayload:512000,handshakeTimeout:10000});
+      if(useSeed) {
+        seedEvents=new SeedEvents();
+        seedInput=new SeedInput(event=>{
+          valid();
+          if(ended || closing || muted || pendingMute)throw new Error('Audio disabled');
+          write(event);
+        },()=>stop('call_disconnected'));
+      }
+      const headers=useSeed ? {'X-Api-Key':config.seedKey,'X-Api-Connect-Id':randomUUID()} : {Authorization:'Bearer '+config.key};
+      upstream=new Provider(useSeed?SEED_ENDPOINT:endpoint,{headers,perMessageDeflate:false,maxPayload:512000,handshakeTimeout:10000});
       providers.add(upstream);
       upstream.on('error',()=>stop('call_unavailable'));
       upstream.on('close',()=>{providers.delete(upstream);clearTimeout(drain);stop('call_disconnected');});
@@ -216,7 +250,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
         if(ended)return cleanupProvider();
         try {
           valid(true);
-          write({type:'session.start',event_id:'start',session:liveSession({...frame,history:scope.history})});
+          write(useSeed ? seedSession(frame.patience) : {type:'session.start',event_id:'start',session:liveSession({...frame,history:scope.history})});
         }catch{stop('call_unavailable');}
       });
     }
@@ -237,6 +271,16 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
           if(!ready || command.type!=='mute'||typeof command.value!=='boolean')throw new Error('invalid control');
           valid(true);
           if(pendingMute || command.value===muted)return stop('call_disconnected');
+          if(seedInput){
+            // Seeduplex documents no mute ACK. Confirm our local forwarding gate
+            // only, after discarding both the queued frames and filter history.
+            seedInput.clear();
+            muted=command.value;
+            write({type:muted?'input_audio_mute.commit':'input_audio_unmute.commit',event_id:randomUUID()});
+            last=lastOutput=now;
+            send({type:'muted',value:muted});
+            return;
+          }
           pendingMute={value:command.value,id:randomUUID(),at:now};
           write({type:command.value?'session.input_audio.mute':'session.input_audio.unmute',event_id:pendingMute.id});
           last=now;
@@ -246,7 +290,10 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
         valid();
         last=now;bytes+=data.length;
         if(bytes>LIVE_RATE*2*((now-ready)/1000+1.5))throw new Error('audio lead');
-        if (!muted && !pendingMute)write({type:'session.input_audio.append',audio:data.toString('base64')});
+        if (!muted && !pendingMute){
+          if(seedInput)seedInput.push(data);
+          else write({type:'session.input_audio.append',audio:data.toString('base64')});
+        }
       }catch(e){stop(errorCode(e));}
     });
     watch=setInterval(()=>{
@@ -255,7 +302,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
         if(!ready){if(now-(opened||last)>(opened?15000:6000))stop('call_timeout');return;}
         valid(true);
         if(closing)return;
-        if(now-pong>15000 || now-lastProviderPong>15000 || (!muted && now-lastOutput>15000))
+        if(now-pong>15000 || now-lastProviderPong>15000 || (!seedInput && !muted && now-lastOutput>15000))
           return stop('call_disconnected');
         if(now-ping>5000){
           client.ping();upstream.ping();send({type:'heartbeat'});ping=now;
@@ -266,7 +313,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
       }catch(e){stop(errorCode(e));}
     },500);watch.unref();
   }
-  return {upgrade,enabled,busy:user=>active.has(user),stopUser:user=>active.get(user)?.('call_revoked'),
+  return {upgrade,enabled,openai,seed,busy:user=>active.has(user),stopUser:user=>active.get(user)?.('call_revoked'),
     close(){
       closed=true;
       for(const stop of [...clients])stop('call_disconnected');

@@ -282,7 +282,7 @@ private struct SavedVoiceTextKey: Hashable {
   var aiProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.aiProcessing == true }
   var voiceProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.voiceTranscription == true }
   var voiceCallConversation: String? {
-    guard config?.capabilities.liveCalls == true, selectedConversationAgentID == "tormie",
+    guard config?.capabilities.liveCalls == true || config?.capabilities.liveSeeduplex == true, selectedConversationAgentID == "tormie",
           session != nil, identity != nil, activation == nil, !changingConversationAgent else { return nil }
     return selectedConversationID
   }

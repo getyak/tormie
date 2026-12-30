@@ -24,8 +24,9 @@ async function fixture(t,options={},startError=null) {
     send(bytes){
       const event=JSON.parse(bytes);
       this.frames.push(event);
+      if(event.type==='session.create')queueMicrotask(()=>this.deliver(startError ?? {type:'session.created',session:{id:'fresh'}}));
       if(event.type==='session.start')queueMicrotask(()=>this.deliver(startError ?? {type:'session.started',session:{model:event.session.model}}));
-      if(event.type==='session.close'&&!this.manualClose)queueMicrotask(()=>this.deliver({type:'session.closed',reason:'close_requested',usage:{seconds:2}}));
+      if(event.type==='session.close'&&!this.manualClose)queueMicrotask(()=>this.deliver(this.frames[0].type==='session.create'?{type:'session.closed'}:{type:'session.closed',reason:'close_requested',usage:{seconds:2}}));
     }
     ping(){this.emit('pong');}
     deliver(event){this.emit('message',Buffer.from(JSON.stringify(event)),false);}
@@ -332,4 +333,151 @@ for(const mute of [true,false])test('a stalled '+(mute?'mute receipt':'provider 
   assert.equal((await ended).reason,'call_disconnected');
   assert.equal(p.readyState,3);
   assert.equal(f.app.store.listMessages(f.user.id,{}).messages.length,0);
+});
+
+const dual={TORMIE_SEEDUPLEX_API_KEY:'synthetic-voice-only'};
+const seed={model:'doubao-seeduplex-3.0',voice:'vv',disclosure:'volcengine-seeduplex-v1'};
+
+test('Seeduplex needs a separate capability and never borrows OpenAI or ASR credentials',async t=>{
+  const legacy=await fixture(t,{DOUBAO_ASR_STREAMING_RESOURCE_ID:'synthetic-asr'});
+  assert.equal((await legacy.open(seed)).reply.reason,'call_unavailable');
+  assert.equal(legacy.upstream.length,0);
+  const f=await fixture(t,{...dual,TORMIE_OPENAI_API_KEY:''});
+  const info=await (await fetch(f.origin+'/api/v1/config')).json();
+  assert.equal(info.capabilities.live_seeduplex,true);
+  assert.equal(info.capabilities.live_calls,undefined);
+  assert.ok(!JSON.stringify(info).includes(dual.TORMIE_SEEDUPLEX_API_KEY));
+  assert.equal((await f.open()).reply.reason,'call_unavailable');
+  assert.equal(f.upstream.length,0);
+  const {socket,reply}=await f.open(seed);
+  assert.equal(reply.model,seed.model);
+  assert.equal((await finish(socket)).reason,'ended');
+});
+
+test('switching models never carries consent, notes, history or a remote session across calls',async t=>{
+  const f=await fixture(t,dual);
+  for(const invalid of [{model:null},{model:'unlisted'},{disclosure:seed.disclosure},
+    {...seed,disclosure:'openai-live-v1'},{...seed,voice:'marin'},{...seed,note:null},
+    {...seed,recent:true},{...seed,session_id:'outside'}]){
+    assert.equal((await f.open(invalid)).reply.reason,'call_consent');
+  }
+  assert.equal(f.upstream.length,0);
+  const a=await f.open();
+  assert.equal(a.reply.model,'gpt-live-1.2');
+  assert.equal((await f.open(seed)).reply.reason,'call_busy');
+  await finish(a.socket);
+  const b=await f.open(seed);
+  assert.equal(b.reply.model,seed.model);
+  const [gpt,p]=f.upstream;
+  assert.equal(gpt.settings.headers['X-Api-Key'],undefined);
+  assert.equal(p.url,'wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue');
+  assert.equal(p.settings.headers.Authorization,undefined);
+  assert.equal(p.settings.headers['X-Api-Key'],dual.TORMIE_SEEDUPLEX_API_KEY);
+  assert.match(p.settings.headers['X-Api-Connect-Id'],/^[a-f0-9-]{36}$/);
+  assert.equal(p.frames[0].type,'session.create');
+  const {session}=p.frames[0];
+  assert.equal(session.model,'1.2.6.1');
+  assert.equal(session.audio.input.format.rate,16000);
+  assert.equal(session.audio.output.format.rate,24000);
+  assert.equal(session.audio.output.voice,'zh_female_vv_jupiter_bigtts');
+  assert.equal(session.id,undefined);
+  assert.deepEqual(p.frames[0].extension.dialog.extra,{enable_volc_websearch:false,enable_music:false});
+  assert.equal(session.extension,undefined);
+  assert.ok(!JSON.stringify(session).includes(f.user.id));
+  assert.ok(!JSON.stringify(session).includes(f.chat.id));
+  await finish(b.socket);
+});
+
+test('Seeduplex reblocks PCM, clears queued sound on mute and replaces Chinese partial captions', {timeout:5000},async t=>{
+  const f=await fixture(t,dual);
+  const {socket,reply}=await f.open(seed);
+  const p=f.upstream[0];
+  socket.send(Buffer.alloc(1920,1));
+  while(p.frames.length<3)await new Promise(r=>setTimeout(r,5));
+  for(const frame of p.frames.slice(1)){
+    assert.equal(frame.type,'input_audio_buffer.append');
+    assert.equal(Buffer.from(frame.audio,'base64').length,640);
+  }
+  socket.send(Buffer.alloc(9600,2));
+  socket.send(JSON.stringify({type:'mute',value:true}));
+  assert.deepEqual(await read(socket),{type:'muted',value:true});
+  socket.send(Buffer.alloc(1920,2));
+  await new Promise(r=>setTimeout(r,60));
+  assert.equal(p.frames.at(-1).type,'input_audio_mute.commit');
+  socket.send(JSON.stringify({type:'mute',value:false}));
+  assert.deepEqual(await read(socket),{type:'muted',value:false});
+  socket.send(Buffer.alloc(960));
+  while(p.frames.at(-1).type!=='input_audio_buffer.append')await new Promise(r=>setTimeout(r,5));
+  assert.deepEqual(Buffer.from(p.frames.at(-1).audio,'base64'),Buffer.alloc(640));
+  async function from(event){
+    const next=read(socket);
+    p.deliver(event);
+    return next;
+  }
+  const user='conversation.item.input_audio_transcription.';
+  assert.equal((await from({type:user+'started'})).type,'interrupt');
+  const first=await from({type:user+'delta',delta:'我想'});
+  const final=await from({type:user+'completed',transcript:'我想散步。'});
+  assert.equal(final.id,first.id);
+  assert.equal(final.text,'我想散步。');
+  const ai=await from({type:'response.output_text.delta',response_id:'old',delta:'那就'});
+  assert.equal((await from({type:'response.output_text.done',response_id:'old',text:'那就走吧。'})).id,ai.id);
+  const pcm=Buffer.alloc(1920,1);
+  const sound=once(socket,'message');
+  p.deliver({type:'response.output_audio.delta',response_id:'old',audio:pcm.toString('base64')});
+  assert.deepEqual((await sound)[0],pcm);
+  assert.equal((await from({type:user+'started'})).type,'interrupt');
+  p.deliver({type:'response.output_audio.delta',response_id:'old',audio:pcm.toString('base64')});
+  assert.notEqual((await from({type:user+'completed',transcript:'等一下。'})).id,first.id);
+  const ended=await finish(socket);
+  assert.equal(ended.message_id,reply.id);
+  const [message]=f.app.store.listMessages(f.user.id,{conversation_id:f.chat.id}).messages;
+  assert.equal(message.voice_call.model,seed.model);
+  assert.match(message.text,/You · 我想散步。/);
+  assert.match(message.text,/Tormie · 那就走吧。/);
+  assert.doesNotMatch(message.text,/我想我想|那就那就/);
+});
+
+test('Seeduplex rejects mismatched sessions and never retries another provider',async t=>{
+  for(const error of [{type:'error',message:'private detail'},{type:'session.created',session:{id:'x',model:'wrong'}}]){
+    const f=await fixture(t,dual,error);
+    const {reply}=await f.open(seed);
+    assert.equal(reply.type,'ended');
+    assert.equal(reply.message_id,undefined);
+    assert.ok(!JSON.stringify(reply).includes('private detail'));
+    assert.equal(f.upstream.length,1);
+  }
+});
+
+test('late audio cannot resume after a barge-in when ASR finishes first',async()=>{
+  const {SeedEvents}=await import('../../server/seeduplex.mjs');
+  const events=new SeedEvents();
+  const audio={type:'response.output_audio.delta',delta:'AAAA'};
+  events.read({...audio,response_id:'previous'});
+  assert.equal(events.read({type:'conversation.item.input_audio_transcription.started'}).type,'interrupt');
+  events.read({type:'conversation.item.input_audio_transcription.completed',transcript:'改成上海'},500);
+  assert.equal(events.read(audio),undefined);
+  assert.equal(events.read({...audio,response_id:'previous'}),undefined);
+  events.read({type:'response.output_audio.started',response_id:'next'});
+  assert.equal(events.read(audio).delta,audio.delta);
+});
+
+test('a failed Seeduplex caption or aborted shutdown cannot persist a partial call',async t=>{
+  for(const failed of [true,false]){
+    const f=await fixture(t,dual);
+    const {socket}=await f.open(seed);
+    const p=f.upstream[0];
+    const caption=read(socket);
+    p.deliver({type:'conversation.item.input_audio_transcription.delta',delta:'还没说完'});
+    await caption;
+    if(failed)p.deliver({type:'conversation.item.input_audio_transcription.failed'});
+    p.manualClose=true;
+    const receipt=finish(socket);
+    while(p.frames.at(-1).type!=='session.close')await new Promise(r=>setTimeout(r,5));
+    p.deliver({type:'session.closed',...(!failed?{reason:'connection_lost'}:{})});
+    const end=await receipt;
+    assert.equal(end.message_id,undefined);
+    assert.equal(end.reason,failed?'call_unsaved':'call_disconnected');
+    assert.equal(f.app.store.listMessages(f.user.id,{conversation_id:f.chat.id}).messages.length,0);
+  }
 });

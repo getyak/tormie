@@ -1,0 +1,135 @@
+// The relay owns the provider URL, voice and session shape. Never forward a
+// client-supplied API key, dialog id, history or arbitrary provider options.
+export const SEED_MODEL = 'doubao-seeduplex-3.0';
+export const SEED_DISCLOSURE = 'volcengine-seeduplex-v1';
+export const SEED_ENDPOINT = 'wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue';
+export const SEED_VERSION = '1.2.6.1';
+
+export function seedSession(patience) {
+  const instructions = [
+    '你是 Tormie 的 AI 语音助手。先听用户说完，随用户的语言自然切换，简短回答。',
+    '用户改口时以最后的意思为准。停顿不代表说完。听到打断立即让出话轮。',
+    '用户倾诉时，先回应一个具体细节，不揣测或诊断，不急着给建议。最多追问一个问题。',
+    '你只知道这次通话，没有记录、日记、历史或工具权限。不能替用户发送消息或执行操作。',
+    patience==='low' ? '请给我更多思考时间。遇到未完的句子，安静等待至少三秒，不插话，不催促。' : ''
+  ].join('');
+  return {type:'session.create',session:{
+    // The API reference and the provider's Python demo both use format.rate.
+    model:SEED_VERSION,instructions,
+    audio:{input:{format:{type:'pcm',rate:16000}},
+      output:{format:{type:'pcm_s16le',rate:24000},voice:'zh_female_vv_jupiter_bigtts'}}
+  },extension:{dialog:{extra:{enable_volc_websearch:false,enable_music:false}}}};
+}
+
+// Streaming 24 -> 16 kHz polyphase low-pass. Two samples per three source
+// samples. Keep the filter history across transport frames, never across mute.
+const taps=48;
+const phases=[0,0.5].map(offset=>{
+  const coefficients=Array.from({length:taps},(_,i)=>{
+    const x=i-(taps-1)/2+offset;
+    const window=0.5-0.5*Math.cos(2*Math.PI*i/(taps-1));
+    return window*(x===0 ? 0.6 : Math.sin(Math.PI*0.6*x)/(Math.PI*x));
+  });
+  const total=coefficients.reduce((a,b)=>a+b);
+  return coefficients.map(value=>value/total);
+});
+
+export class SeedInput {
+  #samples=new Int16Array(taps);
+  #cursor=0;
+  #phase=0;
+  #packet=Buffer.alloc(640);
+  #offset=0;
+  #queue=[];
+  #timer;
+  #next=0;
+  constructor(send,fail) { this.send=send; this.fail=fail; }
+  push(data) {
+    for(let i=0;i<data.length;i+=2) {
+      this.#samples[this.#cursor]=data.readInt16LE(i);
+      this.#cursor=(this.#cursor+1)%taps;
+      const phase=this.#phase;
+      this.#phase=(phase+1)%3;
+      if(phase===2)continue;
+      let value=0;
+      for(let j=0;j<taps;j++)value+=this.#samples[(this.#cursor+taps-1-j)%taps]*phases[phase][j];
+      this.#packet.writeInt16LE(Math.max(-32768,Math.min(32767,Math.round(value))),this.#offset);
+      this.#offset+=2;
+      if(this.#offset===640){
+        if(this.#queue.length>=20)throw new Error('Audio backlog');
+        this.#queue.push(this.#packet);
+        this.#packet=Buffer.alloc(640);
+        this.#offset=0;
+      }
+    }
+    if(!this.#timer)this.#pump();
+  }
+  #pump() {
+    this.#timer=undefined;
+    if(!this.#queue.length)return;
+    const now=performance.now();
+    if(this.#next-now<1) {
+      const pcm=this.#queue.shift();
+      try { this.send({type:'input_audio_buffer.append',audio:pcm.toString('base64')}); }
+      catch { this.fail(); return; }
+      this.#next=this.#next ? Math.max(this.#next+20,now+18) : now+20;
+    }
+    if(this.#queue.length)this.#timer=setTimeout(()=>this.#pump(),Math.ceil(this.#next-now));
+  }
+  clear() {
+    clearTimeout(this.#timer);
+    this.#timer=undefined;
+    this.#next=this.#cursor=this.#phase=this.#offset=0;
+    this.#queue.length=0;
+    this.#samples.fill(0);
+    this.#packet.fill(0);
+  }
+}
+
+// The provider's Web demo replaces the user hypothesis and appends the
+// assistant's deltas. An optional final text supersedes the partial text.
+export class SeedEvents {
+  #turn=0;
+  #reply=0;
+  #interrupted=false;
+  #responseId;
+  #stale=new Set();
+  read(event,ms) {
+    const type=event.type;
+    const text=event.text || event.delta || event.transcript || event.content;
+    const id=event.response_id;
+    if(type==='error')return event;
+    if(type==='session.created') {
+      if(typeof event.session?.id!=='string' || !event.session.id.trim() || (event.session.model && event.session.model!==SEED_VERSION))throw new Error('Invalid session');
+      return {type:'session.started',session:{model:SEED_MODEL}};
+    }
+    if(type==='session.closed')return {type:'session.closed',reason:event.error || (event.reason && event.reason!=='close_requested')?'error':'close_requested'};
+    if(type==='conversation.item.input_audio_transcription.started') {
+      if(this.#responseId)this.#stale.add(this.#responseId);
+      this.#responseId=undefined;
+      this.#turn++;
+      this.#reply++;
+      this.#interrupted=true;
+      return {type:'interrupt'};
+    }
+    if(type==='conversation.item.input_audio_transcription.failed')return {type:'caption.failed'};
+    if(type==='conversation.item.input_audio_transcription.delta' || type==='conversation.item.input_audio_transcription.completed'){
+      // ASR completion is not an audio boundary. Wait for a new response id
+      // or explicit audio start before admitting untagged audio again.
+      return {type:'session.input_transcript.delta',delta:text,start_ms:ms,end_ms:ms,key:this.#turn,replace:true};
+    }
+    if(id && this.#stale.has(id))return;
+    if(type==='response.output_audio.started' || (id && id!==this.#responseId && type?.startsWith('response.output_'))){
+      this.#interrupted=false;
+    }
+    if(this.#interrupted && type==='response.output_audio.delta')return;
+    if(id && type?.startsWith('response.output_'))this.#responseId=id;
+    if(type==='response.output_audio.delta')return {type:'session.output_audio.delta',delta:event.audio||event.delta};
+    if(type==='response.output_text.delta'||type==='response.output_text.done') {
+      const done=type.endsWith('.done');
+      const key=this.#reply;
+      if(done)this.#reply++;
+      return {type:'session.output_transcript.delta',delta:text,start_ms:ms,end_ms:ms,key,replace:done};
+    }
+  }
+}

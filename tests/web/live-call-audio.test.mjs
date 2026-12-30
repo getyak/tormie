@@ -56,3 +56,13 @@ test('stale downlink after a renderer stall is discarded',async t=>{
   send(new Int16Array(2400).fill(-4800).buffer);
   assert.ok(run(1024).every(value=>value<0));
 });
+
+test('a barge-in discards old playback without muting the caller',async t=>{
+  const {run,send,packets}=await graph(t,24000);
+  send(true);
+  send(new Int16Array(4800).fill(8192).buffer);
+  assert.ok(run(128).some(sample=>sample>0));
+  send('interrupt');
+  assert.ok(run(1200).every(sample=>sample===0));
+  assert.ok(packets.some(packet=>packet.pcm));
+});

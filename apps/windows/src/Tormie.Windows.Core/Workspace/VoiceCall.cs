@@ -5,7 +5,7 @@ using Tormie.Windows.Core.Transport;
 
 namespace Tormie.Windows.Core.Workspace;
 
-public sealed record CallSettings(string Conversation, string Voice, bool Wait, bool Recent, bool Keep);
+public sealed record CallSettings(string Conversation, string Voice, bool Wait, bool Recent, bool Keep, bool Seed = false);
 public sealed record CallUpdate(string Type, int Id = 0, string? Speaker = null, string? Text = null,
     string? Reason = null, bool Saved = false, int Seconds = 0);
 
@@ -23,7 +23,7 @@ public sealed partial class WorkspaceController : ICallWorkspace
         var session = api.BoundSession;
         var endpoint = new Uri(api.Origin + "/api/v1/voice/call");
         if (session?.User is null || string.IsNullOrEmpty(session.AccessToken)
-            || !State.Capabilities.Has("live_calls") || (endpoint.Scheme != "https" && !endpoint.IsLoopback))
+            || !State.Capabilities.Has(settings.Seed ? "live_seeduplex" : "live_calls") || (endpoint.Scheme != "https" && !endpoint.IsLoopback))
             throw new InvalidOperationException("Open a signed-in workspace with voice calls.");
         var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("Authorization", "Bearer " + session.AccessToken);
@@ -37,7 +37,7 @@ public sealed partial class WorkspaceController : ICallWorkspace
             await socket.SendAsync(VoiceCall.Start(settings).AsMemory(), WebSocketMessageType.Text, true, limit.Token);
             var reply = await LiveVoiceSession.ReadAsync(socket, limit.Token);
             if (!IsCurrent(generation)) throw new OperationCanceledException();
-            if (reply.Str("type") != "ready" || reply.Str("model") != "gpt-live-1.2" || reply.Int("sample_rate") != 24000)
+            if (reply.Str("type") != "ready" || reply.Str("model") != (settings.Seed ? "doubao-seeduplex-3.0" : "gpt-live-1.2") || reply.Int("sample_rate") != 24000)
                 throw new InvalidDataException(VoiceCall.Describe(reply.Str("reason")));
             return new VoiceCall(socket, () => IsCurrent(generation), Math.Clamp(reply.Int("max_seconds"), 1, 600));
         }
@@ -68,11 +68,24 @@ public sealed class VoiceCall : IDisposable
     public bool OwnerCurrent => _current();
     public bool Current => OwnerCurrent && !_stop.IsCancellationRequested;
 
-    internal static byte[] Start(CallSettings value) => JsonSerializer.SerializeToUtf8Bytes(new
+    internal static byte[] Start(CallSettings value)
     {
-        type = "start", disclosure = "openai-live-v1", conversation_id = value.Conversation,
-        voice = value.Voice, patience = value.Wait ? "low" : "medium", recent = value.Recent, keep = value.Keep
-    });
+        if (value.Seed)
+        {
+            if (value.Recent || value.Voice != "vv") throw new InvalidDataException("Check your call settings.");
+            return JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                type = "start", model = "doubao-seeduplex-3.0", disclosure = "volcengine-seeduplex-v1",
+                conversation_id = value.Conversation, voice = "vv", patience = value.Wait ? "low" : "medium",
+                recent = false, keep = value.Keep
+            });
+        }
+        return JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            type = "start", disclosure = "openai-live-v1", conversation_id = value.Conversation,
+            voice = value.Voice, patience = value.Wait ? "low" : "medium", recent = value.Recent, keep = value.Keep
+        });
+    }
 
     public static string Describe(string? reason) => reason switch
     {
@@ -138,7 +151,7 @@ public sealed class VoiceCall : IDisposable
         finally { _stop.Cancel(); }
     }
 
-    public async Task<CallUpdate> ListenAsync(Action<byte[], int> play, IProgress<CallUpdate> display, CancellationToken cancellation)
+    public async Task<CallUpdate> ListenAsync(Action<byte[], int> play, IProgress<CallUpdate> display, CancellationToken cancellation, Action? interrupt = null)
     {
         using var registration = cancellation.Register(_stop.Cancel);
         _stop.CancelAfter(TimeSpan.FromSeconds(_seconds + 6));
@@ -167,7 +180,8 @@ public sealed class VoiceCall : IDisposable
                 }
                 using var doc = JsonDocument.Parse(buffer.AsMemory(0, used));
                 var e = doc.RootElement;
-                if (e.Str("type") == "muted")
+                if (e.Str("type") == "interrupt") interrupt?.Invoke();
+                else if (e.Str("type") == "muted")
                 {
                     _muted = e.GetProperty("value").GetBoolean();
                     display.Report(new("muted", Text: _muted ? "on" : "off"));

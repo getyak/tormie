@@ -1955,6 +1955,10 @@ enum InterfaceMessage: CaseIterable {
   case callTitle
   case callIntro
   case callHint
+  case callModel
+  case callSeedPrivacy
+  case callSeed
+  case callSeedOptions
   case callPrivacy
   case callStart
   case callCancel
@@ -8051,6 +8055,10 @@ enum InterfaceMessage: CaseIterable {
     case .callTitle: return ["Talk with Tormie","和 Tormie 通话","與 Tormie 通話","Tormie と通話"]
     case .callIntro: return ["What’s on your mind?","想聊点什么？","想聊些什麼？","何から話しましょうか？"]
     case .callHint: return ["Take your time. You can interrupt me mid-sentence.","慢慢说，随时可以打断我。","慢慢說，隨時可以打斷我。","ゆっくりどうぞ。話の途中でも割り込めます。"]
+    case .callModel: return ["Call model","通话模型","通話模型","通話モデル"]
+    case .callSeedPrivacy: return ["Volcengine processes this call and may retain the conversation. No notes or chat history are shared. Tormie does not save audio. Up to 10 minutes.","火山引擎处理本次通话，可能保留对话。不会发送笔记或聊天历史。Tormie 不保存音频。每次最多 10 分钟。","火山引擎處理本次通話，可能保留對話。不會傳送筆記或聊天歷史。Tormie 不儲存音訊。每次最多 10 分鐘。","火山エンジンが通話を処理し、会話を保持する場合があります。メモやチャット履歴は送りません。Tormie は音声を保存しません。最長 10 分です。"]
+    case .callSeed: return ["Doubao · Seeduplex 3.0","豆包 · Seeduplex 3.0","豆包 · Seeduplex 3.0","Doubao · Seeduplex 3.0"]
+    case .callSeedOptions: return ["Listening preferences","倾听偏好","聆聽偏好","聞き方の設定"]
     case .callPrivacy: return ["OpenAI processes your voice and selected context for this AI call. Tormie does not save the audio. Calls last up to 10 minutes.","通话中，OpenAI 会处理你的声音和选中的上下文。Tormie 不保存音频。每次最多通话 10 分钟。","通話時，OpenAI 會處理你的聲音與選取的內容。Tormie 不儲存音訊。每次通話最長 10 分鐘。","AI 通話では音声と選択した内容を OpenAI が処理します。Tormie は音声を保存しません。1 回最長 10 分です。"]
     case .callStart: return ["Start call","开始通话","開始通話","通話を開始"]
     case .callCancel: return ["Cancel","取消","取消","キャンセル"]

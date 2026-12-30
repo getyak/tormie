@@ -98,6 +98,7 @@ export function configuration(values = environment()) {
     page_script_hashes: (values.TORMIE_PAGE_SCRIPT_HASHES || '').split(',').filter(hash=>/^[a-f0-9]{64}$/.test(hash)),
     chat: chatModels(values,{...ai,dsh}),
     liveCalls: values.TORMIE_LIVE_CALLS==='1' ? {
+      seedKey: values.TORMIE_SEEDUPLEX_API_KEY?.trim() || '',
       key: values.TORMIE_OPENAI_API_KEY || values.OPENAI_API_KEY || '',
       concurrency: number('TORMIE_LIVE_CONCURRENCY', 6, 1, 100),
       dailySeconds: number('TORMIE_LIVE_DAILY_SECONDS', 1800, 30, 86400),

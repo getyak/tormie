@@ -56,6 +56,8 @@ dialog.live-call {
   & summary::-webkit-details-marker { display:none; }
   & details[open] summary svg { transform:rotate(180deg); }
   & input[type=checkbox] { width:18px; height:18px; flex:none; accent-color:var(--leaf); margin:0; }
+  & label:has(select[name="model"]) { flex-wrap:wrap; }
+  & select[name="model"] { max-width:100%; min-height:44px; }
   & select { margin-inline-start:auto; color:var(--fg); background:var(--soft); border:none; border-radius:10px; padding:7px; font:inherit; }
   & .call-config > :is(details,label) { border-bottom:1px solid var(--rule); }
   & .call-config > details { border-top:1px solid var(--rule); }

@@ -88,6 +88,13 @@ private final class CallInput: @unchecked Sendable {
   func enable(_ value: Bool) { input?.setEnabled(value) }
   func next() throws -> Data? { try input?.read() }
 
+  func interrupt() {
+    guard active, attached else { return }
+    generation += 1
+    player.stop()
+    pending = 0
+    player.play()
+  }
   func play(_ pcm: Data) throws -> Float {
     guard engine.isRunning, !pcm.isEmpty, pcm.count <= 9600, pcm.count.isMultiple(of: 2),
           let buffer = AVAudioPCMBuffer(pcmFormat: player.outputFormat(forBus: 0),
@@ -104,7 +111,7 @@ private final class CallInput: @unchecked Sendable {
     }
     // Reset stale playback after a network stall. Never queue seconds of old speech.
     if pending + frames > 12000 {
-      generation += 1; player.stop(); pending = 0; player.play()
+      interrupt()
     }
     let token = generation
     pending += frames
@@ -144,6 +151,7 @@ private struct CallLine: Identifiable {
   var muted = false
   var captions = true
   var changingMute = false
+  var useSeed = false
   var voice = "marin"
   var lines: [CallLine] = []
   var marks = Set<Int>()
@@ -182,10 +190,13 @@ private struct CallLine: Identifiable {
   func start(_ store: WorkspaceStore, conversation: String) {
     guard phase == .setup, let owner = store.identity, let client = store.client,
           conversation == store.voiceCallConversation else { return }
+    let seed = useSeed
+    let selected = seed ? "doubao-seeduplex-3.0" : "gpt-live-1.2"
     let presentation = store.conversationPresentationKey
     current = { [weak store] in
       store?.identity == owner && store?.conversationPresentationKey == presentation &&
-        store?.voiceCallConversation == conversation
+        store?.voiceCallConversation == conversation &&
+        (seed ? store?.config?.capabilities.liveSeeduplex : store?.config?.capabilities.liveCalls) == true
     }
     phase = .permission
     task = Task {
@@ -204,8 +215,10 @@ private struct CallLine: Identifiable {
         socket = ws; ws.maximumMessageSize = 65536
         ws.resume()
         limit(19)
-        let frame: [String: Any] = ["type":"start","disclosure":"openai-live-v1","conversation_id":conversation,
-          "voice":voice,"keep":keep,"recent":recent,"patience":slow ? "low" : "medium"]
+        var frame: [String: Any] = ["type":"start","conversation_id":conversation,
+          "disclosure":seed ? "volcengine-seeduplex-v1" : "openai-live-v1",
+          "voice":seed ? "vv" : voice,"keep":keep,"recent":!seed && recent,"patience":slow ? "low" : "medium"]
+        if seed { frame["model"] = selected }
         let payload = try JSONSerialization.data(withJSONObject: frame)
         try await ws.send(.string(String(decoding: payload, as: UTF8.self)))
         while current(), !Task.isCancelled {
@@ -227,12 +240,14 @@ private struct CallLine: Identifiable {
             }
             switch value["type"] as? String {
             case "ready":
-              guard phase == .connecting, value["model"] as? String == "gpt-live-1.2",
+              guard phase == .connecting, value["model"] as? String == selected,
                     value["sample_rate"] as? Int == 24000, let duration = value["max_seconds"] as? Int,
                     (1...600).contains(duration) else { throw LiveCaptionError.invalidResponse }
               phase = .active; maximum = duration; began = ProcessInfo.processInfo.systemUptime
               graph.enable(true); limit(duration + 5)
               sender = Task { await self.sendAudio(ws, graph) }
+            case "interrupt":
+              if phase == .active { graph.interrupt(); spoke = false; lastSpeech = 0; level = 0 }
             case "muted":
               guard let value = value["value"] as? Bool, changingMute else { throw LiveCaptionError.invalidResponse }
               muted = value
@@ -394,6 +409,11 @@ struct LiveVoiceCall: View {
       }
     }
     .interactiveDismissDisabled(model.phase == .active || model.phase == .ending)
+    .onAppear {
+      if model.phase == .setup && store.config?.capabilities.liveCalls != true { model.useSeed = true }
+    }
+    .onChange(of: store.config?.capabilities.liveCalls) { _, _ in model.cancel(); dismiss() }
+    .onChange(of: store.config?.capabilities.liveSeeduplex) { _, _ in model.cancel(); dismiss() }
     .onDisappear { model.cancel() }
     .onChange(of: store.voiceCallConversation) { _, id in
       if id != conversation { model.cancel(); dismiss() }
@@ -417,16 +437,28 @@ struct LiveVoiceCall: View {
     @Bindable var call = model
     return VStack(spacing: 14) {
       Divider()
-      DisclosureGroup(language.text(.callOptions)) {
-        Picker(language.text(.callVoice), selection: $call.voice) {
-          ForEach(["marin", "bailin", "tanyang", "gleam"], id: \.self) { Text($0.capitalized).tag($0) }
-        }.pickerStyle(.segmented).padding(.vertical, 10)
+      if store.config?.capabilities.liveSeeduplex == true {
+        LabeledContent(language.text(.callModel)) {
+          if store.config?.capabilities.liveCalls == true {
+            Picker(language.text(.callModel), selection: $call.useSeed) {
+              Text("GPT-Live 1.2").tag(false)
+              Text(language.text(.callSeed)).tag(true)
+            }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("live-call-model")
+          } else { Text(language.text(.callSeed)) }
+        }.onChange(of: call.useSeed) { _, _ in call.recent = false; call.keep = false }
+      }
+      DisclosureGroup(language.text(call.useSeed ? .callSeedOptions : .callOptions)) {
+        if !call.useSeed {
+          Picker(language.text(.callVoice), selection: $call.voice) {
+            ForEach(["marin", "bailin", "tanyang", "gleam"], id: \.self) { Text($0.capitalized).tag($0) }
+          }.pickerStyle(.segmented).padding(.vertical, 10)
+        }
         Toggle(language.text(.callLow), isOn: $call.slow)
-        Toggle(language.text(.callRecent), isOn: $call.recent)
+        if !call.useSeed { Toggle(language.text(.callRecent), isOn: $call.recent) }
       }
       Divider()
       Toggle(language.text(.callKeep), isOn: $call.keep)
-      Text(language.text(.callPrivacy)).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+      Text(language.text(call.useSeed ? .callSeedPrivacy : .callPrivacy)).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
       Button { call.start(store, conversation: conversation) } label: {
         Label(language.text(.callStart), systemImage: "phone.fill")
           .foregroundStyle(conversationCanvas)

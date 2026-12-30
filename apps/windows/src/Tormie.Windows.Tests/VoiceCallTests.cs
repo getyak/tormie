@@ -7,6 +7,19 @@ namespace Tormie.Windows.Tests;
 
 public sealed class VoiceCallTests
 {
+    [Fact]
+    public void SeeduplexRequiresSeparateConsentAndNoHistory()
+    {
+        var options = new CallSettings("thread", "vv", true, false, false, true);
+        using var doc = JsonDocument.Parse(VoiceCall.Start(options));
+        var start = doc.RootElement;
+        Assert.Equal("volcengine-seeduplex-v1", start.Str("disclosure"));
+        Assert.Equal("doubao-seeduplex-3.0", start.Str("model"));
+        Assert.Equal("vv", start.Str("voice"));
+        Assert.False(start.GetProperty("recent").GetBoolean());
+        Assert.Throws<System.IO.InvalidDataException>(() => VoiceCall.Start(options with { Recent = true }));
+    }
+
     [Theory]
     [InlineData(true, "low")]
     [InlineData(false, "medium")]
