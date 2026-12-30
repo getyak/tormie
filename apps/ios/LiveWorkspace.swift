@@ -779,6 +779,8 @@ struct AccountWorkspace: View {
   @State private var recordShare: RecordShareRequest?
   @State private var voiceCapture = VoiceCapture()
   @State private var chatVoice = ChatVoiceController()
+  // The composer can be recreated when changing conversations.
+  @State private var callAfterSwitch: UUID?
   @State private var setupAssistant = SetupAssistantModel()
   @State private var chatVoiceHeight: CGFloat = 420
   @State private var voiceStartTask: Task<Void, Never>?
@@ -927,7 +929,8 @@ struct AccountWorkspace: View {
             if !store.selectingMessages {
               VStack(spacing: 4) {
                 systemRecordingBanner
-                LiveMessageComposer(store: store, chatVoice: chatVoice, setupAssistant: setupAssistant, isActive: tab == 1 && discussion == nil,
+                LiveMessageComposer(store: store, chatVoice: chatVoice, setupAssistant: setupAssistant,
+                  callAfterSwitch: $callAfterSwitch, isActive: tab == 1 && discussion == nil,
                   maximumVoiceHeight: chatVoiceHeight, resignToken: composerResignToken,
                   onBeginEditing: { chatLatestRequest &+= 1 },
                   openRecorder: { openRecorder(destination: .chat) })
@@ -3100,6 +3103,7 @@ struct ChatReplyPreview: View {
   }
 }
 struct ChatSentText: View {
+  @Environment(\.dynamicTypeSize) private var proseSize
   @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
   @Environment(\.interfaceLanguage) private var language
   let text: String
@@ -3115,7 +3119,7 @@ struct ChatSentText: View {
         } else { ChatReplyPreview(quote: reply.quote, caption: reply.author + " · " + language.text(.iosLiveQuotedMessage)) }
       }
       if !(reply?.body ?? text).isEmpty {
-        Text(reply?.body ?? text).font(.body).lineSpacing(lineSpacing).textSelection(.enabled)
+        Text(reply?.body ?? text).font(.tormieProse(.body, size: proseSize)).lineSpacing(lineSpacing).textSelection(.enabled)
           .accessibilityLabel(language.text(.iosResearchYou) + ": " + (reply?.body ?? text))
       }
     }

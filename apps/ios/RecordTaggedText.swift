@@ -89,6 +89,12 @@ struct RecordTaggedText: View {
   var omitted = false
   var overflows: Binding<Bool> = .constant(false)
   var proseFont: Font = .body
+  @Environment(\.dynamicTypeSize) private var proseSize
+  private var readingFont: Font {
+    if proseFont == .body { return .tormieProse(.body, size: proseSize) }
+    if proseFont == .subheadline { return .tormieProse(.subheadline, size: proseSize) }
+    return proseFont
+  }
   @ScaledMetric(relativeTo: .body) private var paragraphGap: CGFloat = 4
   @Environment(\.colorScheme) private var colorScheme
   @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.noteLineSpacing
@@ -102,7 +108,7 @@ struct RecordTaggedText: View {
     }
     for run in value.runs {
       if run[RecordMarkdown.Heading.self] != nil, run.inlinePresentationIntent?.contains(.code) != true {
-        value[run.range].font = proseFont.weight(.semibold)
+        value[run.range].font = readingFont.weight(.semibold)
       }
     }
     var tags: [RecordTagSpan] = []
@@ -127,7 +133,7 @@ struct RecordTaggedText: View {
   var body: some View {
     let reading = presentation
     let content = Text(reading.text)
-      .font(proseFont)
+      .font(readingFont)
       .lineSpacing(lineSpacing)
       .foregroundStyle(colorScheme == .dark ? Color.primary : liveInk)
     content.tint(liveVoiceTint)

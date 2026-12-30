@@ -1,3 +1,4 @@
+import {voiceLookup} from './voice-chat.mjs';
 import {localMatches} from './tool-exposure.mjs';
 import {helpAvailable,normalizeHelpLinks} from './product-help.mjs';
 import {viewTools,viewGuide,presentAnswer,finishAnswer} from './answer-view.mjs';
@@ -260,6 +261,7 @@ export class RunService {
       const thinking=this.store.privacy.chatThinking(user,input.chat_model);
       if(thinking)input.chat_thinking=thinking;
     }
+    if(dshClient?.voiceCall===true && kind==='conversation' && !messageOnly && tools_authorized && tool_session_hash)input.voice_call=true;
     if(input.execution_engine==='dsh' && dshClient && !messageOnly){
       input.dsh_interactive=dshClient.interactive===true && tools_authorized && !!tool_session_hash;
       if(dshClient.answerView && tools_authorized && tool_session_hash && kind==='conversation' &&
@@ -1343,6 +1345,18 @@ export class RunService {
             cacheMetrics:metrics,onCacheRead:value=>{cachedInGeneration=value;}},status);
         return requestModel(options,status);
       };
+      if(input.voice_call && toolRuntime && budget>=12000) {
+        const answer=await voiceLookup(toolRuntime,controller.signal);
+        if(controller.signal.aborted || !this.current(row))return;
+        if(answer){
+          this.store.privacy?.requireRun(row.user_id,input);
+          this.authorizeEvidence(row,input,toolRuntime);
+          input.note_grounding=true;
+          Object.assign(metrics,{duration_ms:Date.now()-began,output_bytes:Buffer.byteLength(answer),completed_at:now(),provider_requests:0});
+          timing.phase='save';
+          return this.complete(row,input,answer,metrics);
+        }
+      }
       await toolRuntime?.prefetchReferenceDay(budget,controller.signal);
       let context;
       if(agentSearch(input)&&!input.exhaustive_notes){

@@ -64,7 +64,7 @@ async function fixture(t,options={},startError=null) {
     const c=connect(overrides,path);
     const [,res]=await once(c,'unexpected-response');res.resume();c.terminate();return res.statusCode;
   }
-  return {app,directory,origin,ws,auth,user,headers,upstream,chat,connect,open,status};
+  return {app,config,directory,origin,ws,auth,user,headers,upstream,chat,connect,open,status};
 }
 const read=async ws=>JSON.parse((await once(ws,'message'))[0].toString());
 const finish=ws=>{ws.send(JSON.stringify({type:'end'}));return read(ws);};
@@ -646,4 +646,332 @@ test('hanging up while waiting cannot save a cancelled answer from a late final 
   const [message]=f.app.store.listMessages(f.user.id,{conversation_id:f.chat.id}).messages;
   assert.match(message.text,/You · 等我一下。/);
   assert.doesNotMatch(message.text,/好的|慢慢想/);
+});
+
+test('a scoped voice pilot advertises and admits only the selected signed-in accounts',async t=>{
+  const f=await fixture(t,{...dual,TORMIE_LIVE_USER_IDS:''});
+  async function discover(headers){
+    const response=await fetch(f.origin+'/api/v1/config',{headers});
+    assert.match(response.headers.get('cache-control'),/no-store/);
+    const {capabilities:c}=await response.json();
+    assert.equal(c.live_call_session,true);
+    return [!!c.live_calls,!!c.live_seeduplex];
+  }
+  assert.deepEqual(await discover(f.headers),[false,false]);
+  assert.equal(await f.status(),403);
+  assert.equal(f.upstream.length,0);
+  f.config.liveCalls.users.add(f.user.id);
+  assert.deepEqual(await discover(),[false,false]);
+  assert.deepEqual(await discover({Authorization:'Bearer expired'}),[false,false]);
+  assert.deepEqual(await discover(f.headers),[true,true]);
+  const other=f.app.store.createUser('other-caller@example.invalid','synthetic-password');
+  const session=f.app.store.issueSession(other.id);
+  const headers={Authorization:'Bearer '+session.token,'X-Tormie-User-ID':other.id};
+  assert.deepEqual(await discover(headers),[false,false]);
+  assert.equal(await f.status(headers),403);
+  assert.equal(f.upstream.length,0);
+  const {socket,reply}=await f.open({...seed,keep:false});
+  assert.equal(reply.type,'ready');
+  f.config.liveCalls.users.clear();
+  const end=read(socket);
+  f.upstream[0].deliver({type:'response.output_text.delta',response_id:'late',delta:'withheld'});
+  assert.equal((await end).type,'ended');
+});
+
+const toolSession={...seed,keep:false,disclosure:'volcengine-seeduplex-tools-v1',time_zone:'Asia/Shanghai'};
+const enabledTools={...dual,DEEPSEEK_API_KEY:'synthetic-only'};
+const started=item_id=>({type:'conversation.item.input_audio_transcription.started',item_id});
+const completed=(item_id,text)=>({type:'conversation.item.input_audio_transcription.completed',item_id,text});
+const invoke=(call_id,utterance)=>({type:'response.function_call_arguments.done',
+  items:[{name:'tormie_chat',call_id,arguments:JSON.stringify({utterance})}]});
+
+test('chat delegation needs signed-in discovery, an enabled chat engine and a separate disclosure',async t=>{
+  const off=await fixture(t,dual);
+  assert.equal((await off.open(toolSession)).reply.reason,'call_consent');
+  const f=await fixture(t,enabledTools);
+  const flags=async headers=>(await (await fetch(f.origin+'/api/v1/config',{headers})).json()).capabilities;
+  assert.equal((await flags(f.headers)).live_seeduplex_tools,true);
+  assert.equal((await flags({})).live_seeduplex_tools,undefined);
+  for(const bad of [{...seed,time_zone:'UTC'},{...toolSession,time_zone:'not a zone'},{...toolSession,recent:true},
+    {...toolSession,note:{}},{...toolSession,tools:[]},{...toolSession,model:'gpt-live-1.2'}])
+    assert.equal((await f.open(bad)).reply.reason,'call_consent');
+  assert.equal(f.upstream.length,0);
+});
+
+for(const question of [false,true])test('one scoped chat run for voice, returning to chat for '+
+    (question?'interactive questions':'approval'),{timeout:6000},async t=>{
+  const f=await fixture(t,enabledTools);
+  f.app.runs.wake=()=>{};
+  const {socket,reply}=await f.open(toolSession);
+  assert.equal(reply.type,'ready');
+  const p=f.upstream[0];
+  assert.deepEqual(p.frames[0].session.tools.map(t=>t.name),['tormie_chat']);
+  socket.send(Buffer.alloc(1920,3));
+  for(let i=0;i<50&&!p.frames.some(e=>e.type==='input_audio_buffer.append');i++)await new Promise(r=>setTimeout(r,10));
+  const text='请使用工具搜索我的笔记。';
+  p.deliver(started('one'));assert.equal((await read(socket)).type,'interrupt');
+  p.deliver(completed('one',text));assert.equal((await read(socket)).type,'caption');
+  p.deliver(invoke('ok1','搜索我的笔记'));
+  assert.deepEqual(await read(socket),{type:'tool',status:'running'});
+  p.deliver(invoke('ok1','搜索我的笔记'));
+  const rows=f.app.store.db.prepare("SELECT * FROM runs WHERE user_id=? AND kind='conversation'").all(f.user.id);
+  assert.equal(rows.length,1);
+  const row=rows[0],input=JSON.parse(row.input);
+  assert.equal(input.tools_authorized,true);
+  assert.equal(input.note_create_review,true);
+  assert.equal(row.conversation_id,f.chat.id);
+  assert.equal(f.app.store.listMessages(f.user.id,{}).messages[0].text,text);
+  const status=question?'running':'awaiting_approval';
+  f.app.store.db.prepare('UPDATE runs SET status=? WHERE id=?').run(status,row.id);
+  if(question)f.app.runs.interactions.waiting.set(row.id,{});
+  try { assert.deepEqual(await read(socket),{type:'tool',status:'review'}); }
+  finally { f.app.runs.interactions.waiting.delete(row.id); }
+  const lines=p.frames.filter(e=>e.type==='speech_text_buffer.commit');
+  assert.deepEqual(lines.map(e=>e.text),['好，我来查一下。','需要你到聊天里确认一下。']);
+  assert.equal(f.app.runs.owned(f.user.id,row.id).status,status);
+  await finish(socket);
+});
+
+test('voice delegation ignores stale, muted, incomplete, repeated and rewritten instructions',async()=>{
+  const {SeedTools}=await import('../../server/seed-tools.mjs');
+  const submitted=[],replies=[];
+  const tools=new SeedTools({write:e=>replies.push(e),send:()=>{},start:(_,text)=>{
+    submitted.push(text);return ()=>({status:'complete',answer:'private answer'});
+  }});
+  const emit=event=>tools.observe(event,10);
+  const turn=(id,text)=>{emit(started(id));emit(completed(id,text));};
+  tools.forwarded();
+  emit(started('first'));emit(invoke('a','unconfirmed'));
+  emit(completed('first','find notes'));
+  tools.mute();
+  turn('delayed','old command');emit(invoke('b','old command'));
+  tools.forwarded();turn('first','find notes');emit(invoke('c','find notes'));
+  tools.forwarded();turn('price','记录价格 1.5 元');
+  emit(invoke('price-value','记录价格 15 元'));
+  tools.forwarded();turn('second','keep this note');
+  emit({...invoke('d','keep this note'),response_id:'stale'});
+  emit(invoke('e','delete this note'));
+  emit({...invoke('f','keep this note'),item_id:'first'});
+  assert.equal(submitted.length,0);
+  emit(invoke('g','keep this note'));emit(invoke('g','keep this note'));emit(invoke('h','keep this note'));
+  tools.forwarded();turn('third','interrupt');
+  tools.tick(20);
+  assert.deepEqual(submitted,['keep this note']);
+  assert.equal(JSON.stringify(replies).includes('private answer'),false);
+  tools.tick(2100);
+  assert.equal(JSON.stringify(replies.at(-1)).includes('private answer'),true);
+});
+
+test('a delayed tool startup preserves queued speech, bounds silence and clears it on mute',async()=>{
+  const {SeedInput}=await import('../../server/seeduplex.mjs');
+  let now=0,timer;
+  const clock={performance:{now:()=>now},setTimeout(fn,ms){return timer={fn,time:now+ms};},clearTimeout(){timer=undefined;}};
+  const frames=[];
+  const input=new SeedInput(event=>frames.push(Buffer.from(event.audio,'base64')),()=>assert.fail(),clock);
+  function drain(){
+    while(timer){const task=timer;timer=undefined;now=task.time;task.fn();}
+  }
+  // Server resumes with 1.6 seconds in the WebSocket receive queue.
+  for(let i=0;i<40;i++)input.push(Buffer.alloc(1920,3));
+  drain();
+  assert.equal(frames.length,80);
+  assert.ok(frames.every(f=>f.some(x=>x!==0)));
+  const n=frames.length;
+  for(let i=0;i<110;i++)input.push(Buffer.alloc(1920));
+  input.push(Buffer.alloc(1920,3));drain();
+  assert.ok(frames.length-n<45);
+  assert.ok(frames.at(-1).some(x=>x!==0));
+  input.push(Buffer.alloc(1920,2));input.clear();
+  assert.equal(timer,undefined);
+  assert.throws(()=>{for(let i=0;i<90;i++)input.push(Buffer.alloc(1920,5));},{code:'call_busy'});
+  input.clear();
+});
+
+test('a slower chat search can still answer aloud without starting another run',async()=>{
+  const {SeedTools}=await import('../../server/seed-tools.mjs');
+  let done=false,starts=0;
+  const replies=[];
+  const tools=new SeedTools({write:e=>replies.push(e),send:()=>{},start:()=>{
+    starts++;return ()=>done?{status:'complete',answer:'14:40'}:undefined;
+  }});
+  tools.forwarded();
+  tools.observe(started('A'),1);
+  tools.observe(completed('A','会议几点'),2);
+  tools.observe(invoke('A1','会议几点'),3);
+  tools.tick(21000);
+  assert.deepEqual(replies,[{type:'speech_text_buffer.commit',text:'好，我来查一下。'}]);
+  done=true;tools.tick(21500);tools.tick(47000);
+  assert.equal(starts,1);
+  assert.equal(replies.length,2);
+  assert.deepEqual(replies[1],{type:'speech_text_buffer.commit',text:'14:40'});
+});
+
+test('a live time lookup uses a real scoped tool receipt and a verified note without a planning turn',{timeout:8500},async t=>{
+  const f=await fixture(t,enabledTools);
+  const {runs,store}=f.app;
+  const user=f.user.id;
+  const grant=runs.cardTools.snapshot(user);
+  runs.cardTools.save(user,'tormie',{expected_generation:grant.generation,enabled:true,
+    tools:['tormie_notes_search','tormie_notes_read'],scope:{kind:'library'}},'grant');
+  const note=store.createRecord(user,{text:'[Synthetic] 松林项目的会议时间是下午三点半。'},'time');
+  let dispatches=0;
+  runs.fetch=async()=>{dispatches++;throw new Error('Unexpected model call');};
+  const {socket}=await f.open(toolSession);
+  const events=[];
+  socket.on('message',(data,binary)=>{if(!binary)events.push(JSON.parse(data));});
+  socket.send(Buffer.alloc(1920,3));
+  const p=f.upstream[0];
+  for(let i=0;i<50&&!p.frames.some(e=>e.type==='input_audio_buffer.append');i++)await new Promise(r=>setTimeout(r,10));
+  const question='查一下我的笔记，松林项目几点开会？';
+  p.deliver(started('one'));p.deliver(completed('one',question));p.deliver(invoke('lookup',question));
+  p.deliver({type:'response.output_audio.started',tts_type:'chat_tts_text',response_id:'ack'});
+  p.deliver({type:'response.output_audio.done',response_id:'ack'});
+  for(let i=0;i<55 && events.filter(e=>e.type==='tool').length<2;i++)await new Promise(r=>setTimeout(r,80));
+  assert.equal(dispatches,0);
+  assert.deepEqual(events.filter(e=>e.type==='tool').map(e=>e.status),['running','complete']);
+  assert.deepEqual(p.frames.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text),['好，我来查一下。','笔记里写的是下午三点半。']);
+  const reply=store.listMessages(user,{}).messages.find(m=>m.role==='assistant');
+  assert.equal(reply.sources[0].record_id,note.id);
+  p.deliver({type:'response.output_audio.started',tts_type:'chat_tts_text',response_id:'final'});
+  assert.equal((await read(socket)).text,reply.text);
+  assert.equal((await finish(socket)).reason,'ended');
+});
+
+async function backgroundLookup() {
+  const {SeedTools}=await import('../../server/seed-tools.mjs');
+  const messages=[],replies=[];
+  let allowed=true,ready=true;
+  const tools=new SeedTools({write:e=>replies.push(e),send:e=>messages.push(e.status),start:()=>()=>{
+    if(!allowed)throw new Error('revoked');
+    if(ready)return {status:'complete',answer:'**14:40** [note](tormie://private)'};
+  }});
+  tools.forwarded();
+  tools.observe(started('first'),1);
+  tools.observe(completed('first','查一下笔记'),2);
+  tools.observe(invoke('lookup','查一下笔记'),3);
+  tools.forwarded();
+  assert.equal(replies[0].text,'好，我来查一下。');
+  return {tools,messages,replies,revoke(){allowed=false;},delay(){ready=false;}};
+}
+
+test('background completion waits for ASR, the next reply and the playback queue, then speaks once',async()=>{
+  const {tools,replies,messages}=await backgroundLookup();
+  tools.observe(started('next'),100);
+  tools.tick(3200);
+  tools.observe(completed('next','三加五等于几'),3500);
+  tools.tick(3850);
+  tools.observe({type:'response.output_audio.started'},3900);
+  tools.tick(6000);
+  tools.observe({type:'response.output_audio.done'},6200);
+  tools.tick(7000,true);
+  assert.deepEqual(messages,['running']);
+  tools.tick(7500);
+  tools.tick(9600);
+  assert.deepEqual(messages,['running','complete']);
+  assert.equal(replies.length,2);
+  assert.equal(replies[1].text,'14:40 note');
+});
+
+test('mute or a spoken privacy request only leaves the result in chat',async()=>{
+  for(const text of ['请不要读出来，旁边有人','别说出来，只放聊天里','算了，不用了',"Please don't read it aloud.",null]){
+    const {tools,replies,messages}=await backgroundLookup();
+    if(text){
+      tools.observe(started('other'),100);
+      tools.observe(completed('other',text),1000);
+    }else tools.mute();
+    tools.tick(5000);
+    assert.deepEqual(messages,['running','complete']);
+    assert.equal(replies.length,1);
+  }
+});
+
+test('revocation while busy and missing or duplicate provider events never leak or stall a result',async()=>{
+  const {tools,replies,messages,revoke}=await backgroundLookup();
+  tools.observe(started('first'),100);
+  tools.tick(2700,true);
+  revoke();tools.tick(3200);
+  assert.deepEqual(messages,['running','failed']);
+  assert.ok(!JSON.stringify(replies).includes('14:40'));
+  for(const event of [started('unfinished'),{type:'response.output_audio.started',tts_type:'chat_tts_text'}]){
+    const f=await backgroundLookup();
+    f.tools.observe(event,100);
+    f.delay();f.tools.tick(45005);
+    assert.deepEqual(f.messages,['running','pending']);
+    assert.equal(f.replies.length,1);
+  }
+});
+
+test('a long answer speaks its lead once and keeps citation details in chat',async()=>{
+  const {SeedTools}=await import('../../server/seed-tools.mjs');
+  const replies=[];
+  const tools=new SeedTools({write:e=>replies.push(e),send:()=>{},start:()=>()=>({
+    status:'complete',answer:'下午 2:40 开会。来源是[原始笔记](#source/private)，也写了下午 2:40。\n\n其余细节见来源。'
+  })});
+  tools.forwarded();
+  tools.observe(started('a'),0);
+  tools.observe(completed('a','查一下我的笔记'),1);
+  tools.observe(invoke('a','查一下我的笔记'),2);
+  tools.tick(4500);
+  assert.equal(replies[1].text,'下午 2:40 开会。 详细内容在聊天里。');
+});
+
+test('time lookup falls through on ambiguous, partial, stale or ungranted results',async()=>{
+  const {voiceLookup}=await import('../../server/voice-chat.mjs');
+  const question='请使用工具，搜索我的笔记，告诉我松林项目的会议是几点。';
+  const input={voice_call:true,agent_id:'tormie',tools_authorized:true,sources:[],selected_sources:[],card_tool_grant:{enabled:true}};
+  const item={exact_text:true,coordinate:'original_text',preview:'松林项目的会议时间是下午两点。'};
+  let calls=0,items=[item],allowed=false;
+  const runtime={input,row:{},state:{requests:[],turns:[]},
+    service:{store:{db:{prepare:()=>({get:()=>({text:question})})}},
+      cardTools:{catalog:()=>[{name:'tormie_notes_search'},{name:'tormie_notes_read'}]}},
+    cardToolGranted:()=>allowed,
+    prefetchCardRead:async(_,{query})=>{calls++;assert.equal(query,'松林项目');return {coverage:{exhaustive:true},items};}};
+  assert.equal(await voiceLookup(runtime),undefined);
+  assert.equal(calls,0);
+  allowed=true;
+  assert.equal(await voiceLookup(runtime),'笔记里写的是下午两点。');
+  for(const result of [[],[item,item],[{...item,text_truncated:true}],[{...item,coordinate:'derived_transcript'}],
+    [{...item,preview:'松林项目的会议时间是下午两点。已经取消。'}],
+    [{...item,preview:'松林项目的会议时间是下午两点。下午三点结束。'}]]){
+    items=result;
+    assert.equal(await voiceLookup(runtime),undefined);
+  }
+});
+
+test('a busy rejection consumes only the matched turn, including across a new call ID',async()=>{
+  const {tools,messages,replies}=await backgroundLookup();
+  tools.observe(started('second'),100);
+  tools.observe(completed('second','帮我保存这条笔记'),200);
+  tools.observe(invoke('late','查一下笔记'),250);
+  tools.observe(invoke('write','帮我保存这条笔记'),300);
+  assert.equal(JSON.parse(replies.at(-1).items[0].content[0].text).status,'busy');
+  tools.tick(2600);
+  assert.deepEqual(messages,['running','complete']);
+  tools.observe(invoke('repeat','帮我保存这条笔记'),2900);
+  assert.deepEqual(messages,['running','complete','failed']);
+});
+
+test('a stale ASR failure cannot erase the next request to keep results private',async()=>{
+  for(const id of ['old',undefined]){
+    const {tools,replies,messages}=await backgroundLookup();
+    tools.observe(started('old'),100);
+    tools.forwarded();
+    tools.observe(started('new'),200);
+    tools.observe({type:'conversation.item.input_audio_transcription.failed',item_id:id},250);
+    tools.observe(completed('new','请不要读出来'),300);
+    tools.tick(3100);
+    assert.deepEqual(messages,['running','complete']);
+    assert.equal(replies.length,1);
+  }
+});
+
+test('a follow-up about privacy cannot start a second run or overwrite a successful status',async()=>{
+  const {tools,replies,messages}=await backgroundLookup();
+  tools.observe(started('private'),100);
+  tools.observe(completed('private','请不要读出来，旁边有人'),200);
+  tools.tick(300);
+  tools.observe(invoke('quiet','请不要读出来'),400);
+  tools.observe(invoke('quiet2','请不要读出来，旁边有人'),500);
+  assert.deepEqual(messages,['running','complete']);
+  assert.deepEqual(replies.slice(1).map(e=>JSON.parse(e.items[0].content[0].text)),[{status:'quiet'},{status:'quiet'}]);
 });

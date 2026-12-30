@@ -164,7 +164,7 @@ struct MarkdownEditor: UIViewRepresentable {
     private func apply(to view: UITextView) {
       styling = true; defer { styling = false }
       let selection = view.selectedRange, offset = view.contentOffset
-      let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection)
+      let font = UIFont.tormieProse(.body, traits: view.traitCollection)
       let paragraph = NSMutableParagraphStyle(); paragraph.lineSpacing = 5; paragraph.paragraphSpacing = 5
       let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.label, .paragraphStyle: paragraph]
       let active = MarkdownWriting.activeParagraph(in: view.text, selection: selection)
@@ -177,7 +177,7 @@ struct MarkdownEditor: UIViewRepresentable {
         switch span.kind {
         case .heading(let level):
           let style: UIFont.TextStyle = level == 1 ? .title2 : (level == 2 ? .title3 : .headline)
-          view.textStorage.addAttribute(.font, value: UIFont.preferredFont(forTextStyle: style, compatibleWith: view.traitCollection), range: span.range)
+          view.textStorage.addAttribute(.font, value: UIFont.tormieProse(style, traits: view.traitCollection), range: span.range)
         case .strong:
           view.textStorage.addAttribute(.font, value: UIFont(descriptor: font.fontDescriptor.withSymbolicTraits(.traitBold) ?? font.fontDescriptor, size: 0), range: span.range)
         case .emphasis:

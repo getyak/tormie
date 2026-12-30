@@ -56,6 +56,8 @@ struct ServiceConfig: Decodable, Sendable {
   struct Capabilities: Decodable, Sendable {
     var liveCalls: Bool? = nil
     var liveSeeduplex: Bool? = nil
+    var liveSeeduplexTools: Bool? = nil
+    var liveCallSession: Bool? = nil
     var phoneCodeV1: Bool? = nil
     var ai: Bool
     var voice: Bool

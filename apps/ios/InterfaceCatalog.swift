@@ -1956,9 +1956,26 @@ enum InterfaceMessage: CaseIterable {
   case callIntro
   case callHint
   case callModel
+  case callTools
+  case callToolsHint
+  case callToolsPrivacy
+  case callToolsStart
+  case callToolRunning
+  case callToolDone
+  case callToolPending
+  case callToolReview
+  case callToolFailed
   case callSeedPrivacy
   case callSeed
   case callSeedOptions
+  case callDefaults
+  case callChecking
+  case callNotEnabled
+  case callCheckFailed
+  case callNeedsTormie
+  case callSwitchTormie
+  case callDefaultsNote
+  case callDefaultVoice
   case callPrivacy
   case callStart
   case callCancel
@@ -1971,6 +1988,25 @@ enum InterfaceMessage: CaseIterable {
   case callKeep
   case callPermission
   case callConnecting
+  case callMicCheck
+  case callMicTest
+  case callMicTestHint
+  case callNoMicSignal
+  case callNoMicHelp
+  case callInputMuted
+  case callConnected
+  case callInput
+  case callWaiting
+  case callQuiet
+  case callDelayed
+  case callUnrecognized
+  case callRetryInput
+  case callRetrying
+  case callVolumeOff
+  case callMicLevel
+  case callSpeakNow
+  case callTryAgain
+  case callReconnect
   case callListening
   case callSpeaking
   case callMuted
@@ -6818,7 +6854,7 @@ enum InterfaceMessage: CaseIterable {
     case .iosReferenceOpen: return ["Open unsent reference, version {version}","查看未发送的引用，第 {version} 版","查看未傳送的引用，第 {version} 版","未送信の引用を開く、バージョン {version}"]
     case .iosReferenceEdit: return ["Open note update target, version {version}","查看待修改的笔记，第 {version} 版","查看待修改的筆記，第 {version} 版","更新するノートを開く、バージョン {version}"]
     case .iosReferenceRemove: return ["Remove unsent reference","移除未发送的引用","移除未傳送的引用","未送信の引用を削除"]
-    case .iosChatPrompt: return ["Type or hold to talk","输入消息，或按住说话","輸入訊息，或按住說話","入力または長押しで話す"]
+    case .iosChatPrompt: return ["Type or hold to talk","输入或按住说话","輸入或按住說話","入力または長押しで話す"]
     case .iosChatTo: return ["Message {name}","给 {name} 发消息","傳訊息給 {name}","{name} にメッセージを送る"]
     case .iosChatStart: return ["Write a thought or ask a question.","聊聊刚才的想法，或问个问题。","聊聊剛才的想法，或問個問題。","思いついたことや質問を書いてみましょう。"]
     case .iosChatStorage: return ["Messages are saved on your server.\nAI replies are off.","消息会保存在你的服务器上。\n尚未启用 AI 回复。","訊息會儲存在你的伺服器上。\n尚未啟用 AI 回覆。","メッセージはご自身のサーバーに保存されます。\nAI の返信はオフです。"]
@@ -8059,9 +8095,26 @@ enum InterfaceMessage: CaseIterable {
     case .callIntro: return ["What’s on your mind?","想聊点什么？","想聊些什麼？","何から話しましょうか？"]
     case .callHint: return ["Take your time. You can interrupt me mid-sentence.","慢慢说，随时可以打断我。","慢慢說，隨時可以打斷我。","ゆっくりどうぞ。話の途中でも割り込めます。"]
     case .callModel: return ["Call model","通话模型","通話模型","通話モデル"]
+    case .callTools: return ["Use chat tools","使用聊天工具","使用聊天工具","チャットのツールを使う"]
+    case .callToolsHint: return ["Doubao can ask Tormie to search notes and use connected tools. Requests and answers stay in chat. Doubao receives a reply excerpt.","豆包可请 Tormie 查笔记、使用已授权的工具。委托的指令和结果会留在聊天里，豆包会收到回答摘录。","豆包可請 Tormie 查筆記、使用已授權的工具。委託的指令與結果會留在聊天裡，豆包會收到回答摘錄。","豆包から Tormie にノート検索や許可済みの操作を依頼できます。依頼と結果はチャットに残り、回答の抜粋が豆包に送られます。"]
+    case .callToolsPrivacy: return ["Spoken requests can search notes and use authorized tools. They and the results stay in chat even with captions off. Review approvals there. Volcengine receives audio and reply excerpts and may retain them. Tormie saves no audio. Up to 10 minutes.","说话就能查笔记、使用已授权的工具。即使不保留字幕，委托的指令和结果也会留在聊天里，需要确认时请回到聊天。火山引擎会收到语音和回答摘录，可能保留对话。Tormie 不保存录音。每次最多 10 分钟。","說話就能查筆記、使用已授權的工具。即使不保留字幕，委託的指令和結果也會留在聊天裡，需要確認時請回到聊天。火山引擎會收到語音和回答摘錄，可能保留對話。Tormie 不儲存錄音。每次最多 10 分鐘。","ノート検索や許可済みの操作ができます。字幕を保存しなくても依頼と結果はチャットに残ります。承認はチャットで行います。火山エンジンに音声と回答の抜粋を送り、保存される場合があります。Tormie は録音を保存しません。最長10分。"]
+    case .callToolsStart: return ["Call with tools","开始工具通话","開始工具通話","ツールを有効にして通話"]
+    case .callToolRunning: return ["Working in chat…","正在用聊天工具…","正在使用聊天工具…","チャットで処理中…"]
+    case .callToolDone: return ["See the full reply in chat","完整回答见聊天","完整回答見聊天","詳しい回答はチャットで確認できます"]
+    case .callToolPending: return ["Check progress in chat","可在聊天里查看进度","可在聊天裡查看進度","進捗はチャットで確認できます"]
+    case .callToolReview: return ["Continue in chat to review","请回到聊天确认","請回到聊天確認","チャットで内容を確認してください"]
+    case .callToolFailed: return ["Couldn’t verify the result. Check chat before retrying.","结果未确认，重试前请先查看聊天","結果未確認，重試前請先查看聊天","結果を確認できません。再試行前にチャットを確認してください"]
     case .callSeedPrivacy: return ["Volcengine processes this call and may retain the conversation. No notes or chat history are shared. Tormie does not save audio. Up to 10 minutes.","火山引擎处理本次通话，可能保留对话。不会发送笔记或聊天历史。Tormie 不保存音频。每次最多 10 分钟。","火山引擎處理本次通話，可能保留對話。不會傳送筆記或聊天歷史。Tormie 不儲存音訊。每次最多 10 分鐘。","火山エンジンが通話を処理し、会話を保持する場合があります。メモやチャット履歴は送りません。Tormie は音声を保存しません。最長 10 分です。"]
     case .callSeed: return ["Doubao · Seeduplex 3.0","豆包 · Seeduplex 3.0","豆包 · Seeduplex 3.0","Doubao · Seeduplex 3.0"]
     case .callSeedOptions: return ["Listening preferences","倾听偏好","聆聽偏好","聞き方の設定"]
+    case .callDefaults: return ["Voice calls","语音通话","語音通話","音声通話"]
+    case .callChecking: return ["Checking call access…","正在检查通话权限…","正在檢查通話權限…","通話の利用状況を確認中…"]
+    case .callNotEnabled: return ["Voice calls are not enabled for this account on this server.","当前服务器尚未为这个账号开通语音通话。","目前的伺服器尚未為此帳號開通語音通話。","このサーバーでは、このアカウントの音声通話が有効になっていません。"]
+    case .callCheckFailed: return ["Couldn’t connect to the conversation. Check your connection and try again.","暂时连不上对话，请检查网络后重试。","暫時無法連上對話，請檢查網路後重試。","会話に接続できません。接続を確認してから再試行してください。"]
+    case .callNeedsTormie: return ["Voice calls are available in your chat with Tormie. Your draft will be kept.","语音通话需要切换到 Tormie，当前草稿会保留。","語音通話需切換至 Tormie，目前的草稿會保留。","音声通話には Tormie への切り替えが必要です。下書きは保持されます。"]
+    case .callSwitchTormie: return ["Switch to Tormie","切换到 Tormie","切換至 Tormie","Tormie に切り替える"]
+    case .callDefaultsNote: return ["Applies to your calls on this iPhone. Sharing recent messages and saving captions are always off at the start of a call.","仅用于此账号在这台 iPhone 上的通话。每次拨号时，分享近期消息和保存字幕都默认关闭。","僅用於此帳號在這台 iPhone 上的通話。每次撥號時，分享近期訊息和儲存字幕都預設關閉。","この iPhone での通話に適用されます。最近のメッセージの共有と字幕の保存は通話ごとにオフになります。"]
+    case .callDefaultVoice: return ["Default voice","默认音色","預設音色","標準の声"]
     case .callPrivacy: return ["OpenAI processes your voice and selected context for this AI call. Tormie does not save the audio. Calls last up to 10 minutes.","通话中，OpenAI 会处理你的声音和选中的上下文。Tormie 不保存音频。每次最多通话 10 分钟。","通話時，OpenAI 會處理你的聲音與選取的內容。Tormie 不儲存音訊。每次通話最長 10 分鐘。","AI 通話では音声と選択した内容を OpenAI が処理します。Tormie は音声を保存しません。1 回最長 10 分です。"]
     case .callStart: return ["Start call","开始通话","開始通話","通話を開始"]
     case .callCancel: return ["Cancel","取消","取消","キャンセル"]
@@ -8074,6 +8127,25 @@ enum InterfaceMessage: CaseIterable {
     case .callKeep: return ["Keep automatic captions in this chat","在本对话中保留自动字幕","在這段對話保留自動字幕","このチャットに自動字幕を残す"]
     case .callPermission: return ["Waiting for microphone access…","等待麦克风授权…","等待麥克風授權…","マイクの許可を待っています…"]
     case .callConnecting: return ["Connecting…","正在连接…","正在連線…","接続中…"]
+    case .callMicCheck: return ["Checking microphone…","正在检查麦克风…","正在檢查麥克風…","マイクを確認中…"]
+    case .callMicTest: return ["Try saying hello","请说一声“喂”","請說一聲「喂」","声を出してください"]
+    case .callMicTestHint: return ["The call starts after the mic check. Test audio stays on this iPhone.","检测到声音后再连接。试音不会上传。","偵測到聲音後再連線。試音不會上傳。","音声を検出してから接続します。テスト音声は送信されません。"]
+    case .callNoMicSignal: return ["No microphone signal","麦克风没有声音","麥克風沒有聲音","マイクの音が届いていません"]
+    case .callNoMicHelp: return ["Check the microphone in Voice Memos or try a headset, then retry.","请用系统「语音备忘录」检查收音，或连接带麦克风的耳机再试。","請用系統「語音備忘錄」檢查收音，或連接有麥克風的耳機再試。","ボイスメモでマイクを確認するか、ヘッドセットを接続してから再試行してください。"]
+    case .callInputMuted: return ["Your iPhone microphone is muted. Unmute it and try again.","iPhone 麦克风已静音，请解除静音后重试。","iPhone 麥克風已靜音，請解除靜音後重試。","iPhone のマイクのミュートを解除して再試行してください。"]
+    case .callConnected: return ["Connected","已接通","已接通","接続しました"]
+    case .callInput: return ["Picking up your voice","正在收音","正在收音","音声を受信中"]
+    case .callWaiting: return ["Waiting for a reply","等待回复","等待回覆","返答を待っています"]
+    case .callQuiet: return ["No clear voice yet","还没听到清晰的人声","還沒聽到清晰的人聲","まだ声が届いていません"]
+    case .callDelayed: return ["Still waiting for a reply","还没收到回复","還沒收到回覆","まだ返答が届いていません"]
+    case .callUnrecognized: return ["Speech not recognized","刚才的话没识别出来","剛才的話沒辨識出來","音声を認識できませんでした"]
+    case .callRetryInput: return ["Restart microphone","重新收音","重新收音","マイクを再起動"]
+    case .callRetrying: return ["Restarting microphone…","正在恢复收音…","正在恢復收音…","マイクを再起動中…"]
+    case .callVolumeOff: return ["Turn up the call volume","请调高通话音量","請調高通話音量","通話音量を上げてください"]
+    case .callMicLevel: return ["Microphone level","麦克风音量","麥克風音量","マイクの音量"]
+    case .callSpeakNow: return ["Go ahead, you can interrupt any time.","可以说话了，随时打断我。","可以說話了，隨時打斷我。","お話しください。いつでも割り込めます。"]
+    case .callTryAgain: return ["Try another sentence or reconnect.","可以再说一次，或重新连接。","可以再說一次，或重新連線。","もう一度話すか、再接続してください。"]
+    case .callReconnect: return ["Reconnect","重新连接","重新連線","再接続"]
     case .callListening: return ["I’m listening","我在听","我在聽","聞いています"]
     case .callSpeaking: return ["Tormie is speaking","Tormie 在说话","Tormie 正在說話","Tormie が話しています"]
     case .callMuted: return ["Microphone off","麦克风已关闭","麥克風已關閉","マイクはオフです"]

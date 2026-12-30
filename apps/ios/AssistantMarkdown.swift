@@ -36,6 +36,7 @@ struct AssistantMarkdown: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.interfaceLanguage) private var language
   @StateObject private var presentation: MarkdownPresentation
+  @Environment(\.dynamicTypeSize) private var proseSize
   @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
   @ScaledMetric(relativeTo: .body) private var paragraphSpacing: CGFloat = 12
   @ScaledMetric(relativeTo: .body) private var listSpacing: CGFloat = 6
@@ -168,7 +169,7 @@ struct AssistantMarkdown: View {
     return paragraphSpacing
   }
   private func font(_ block: ChatMarkdownBlock) -> Font {
-    guard let level = block.heading else { return .body }
+    guard let level = block.heading else { return .tormieProse(.body, size: proseSize) }
     return ReadingTypography.heading(ReadingHeading(level: level, text: block.text))
   }
 }

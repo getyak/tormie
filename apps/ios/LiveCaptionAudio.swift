@@ -239,6 +239,123 @@ enum DeviceDictation {
 }
 #endif
 
+// The server confirms interruptions. While that confirmation travels, lower
+// only this player's volume. Never stop the input tap or throw away audio on
+// the basis of microphone energy alone. Each measurement spans 40 ms.
+struct CallPlaybackDucking {
+  private var quietFrames = 0
+  private var loudFrames = 0
+  private var started: TimeInterval?
+  private var lastSpeech: TimeInterval = 0
+
+  mutating func update(rms: Float, threshold: Float, playing: Bool, at now: TimeInterval) -> Bool {
+    let loud = rms >= max(0.012, threshold * 1.6)
+    if !playing {
+      started = nil
+      loudFrames = 0
+    }
+    if !loud {
+      quietFrames = min(4, quietFrames + 1)
+      loudFrames = 0
+    } else if started != nil {
+      lastSpeech = now
+    } else if playing && quietFrames >= 4 {
+      loudFrames += 1
+      if loudFrames >= 2 {
+        started = now
+        lastSpeech = now
+      }
+    } else {
+      quietFrames = 0
+    }
+    guard let started else { return false }
+    // A false detection, including continuous noise, must recover without
+    // waiting for the provider. Re-arm only after another quiet interval.
+    // Allow for a two-second network acknowledgment on a busy connection.
+    if now - lastSpeech >= 0.48 || now - started >= 2.5 {
+      self = CallPlaybackDucking()
+      return false
+    }
+    return true
+  }
+}
+
+// The audio tap owns its converter. The UI never waits on network IO inside a
+// tap, and a muted or stopped microphone cannot feed the next call.
+final class LiveCallInput: @unchecked Sendable {
+  private let lock = NSLock()
+  private let converter: AVAudioConverter
+  private var bytes = Data()
+  private var enabled = false
+  private var testingInput = true
+  private var nonzeroBlocks = 0
+  private var lastSignal: TimeInterval = -.infinity
+  var hasSignal: Bool {
+    lock.withLock { !failed && ProcessInfo.processInfo.systemUptime - lastSignal < 2 }
+  }
+  private var failed = false
+  private var lastTap: TimeInterval?
+  var receiving: Bool {
+    lock.withLock {
+      guard !failed, let lastTap else { return false }
+      return ProcessInfo.processInfo.systemUptime - lastTap < 1
+    }
+  }
+  init?(_ source: AVAudioFormat) {
+    guard source.sampleRate > 0, source.channelCount > 0,
+          let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: false),
+          let converter = AVAudioConverter(from: source, to: pcm) else { return nil }
+    self.converter = converter
+  }
+  func setEnabled(_ value: Bool) {
+    lock.withLock {
+      testingInput = false
+      enabled = value
+      bytes.removeAll(keepingCapacity: true)
+      converter.reset()
+    }
+  }
+  func capture(_ buffer: AVAudioPCMBuffer) {
+    lock.withLock {
+      guard buffer.frameLength > 0, !failed else { return }
+      guard converter.inputFormat == buffer.format else { failed = true; return }
+      lastTap = ProcessInfo.processInfo.systemUptime
+      guard enabled || testingInput else { return }
+      guard bytes.count < 24000,
+        let output = AVAudioPCMBuffer(pcmFormat: converter.outputFormat,
+          frameCapacity: AVAudioFrameCount(ceil(Double(buffer.frameLength)*24000/buffer.format.sampleRate))+64)
+      else { failed = true; return }
+      var fed = false
+      var error: NSError?
+      let status = converter.convert(to: output, error: &error) { _, state in
+        guard !fed else { state.pointee = .noDataNow; return nil }
+        fed = true; state.pointee = .haveData; return buffer
+      }
+      guard error == nil, status != .error, let samples = output.int16ChannelData?[0] else { failed = true; return }
+      if testingInput {
+        // Converter callbacks also arrive on devices delivering digital silence.
+        // Do not retain this block or send any part of the microphone check.
+        let block = UnsafeBufferPointer(start: samples, count: Int(output.frameLength))
+        // The resampler can bleed the previous block into the leading
+        // samples of a silent one. Check the settled half of each block.
+        let signal = block.dropFirst(block.count / 2).contains { $0 != 0 }
+        nonzeroBlocks = signal ? min(3, nonzeroBlocks + 1) : 0
+        if nonzeroBlocks >= 3 { lastSignal = ProcessInfo.processInfo.systemUptime }
+        return
+      }
+      bytes.append(Data(bytes: samples, count: Int(output.frameLength)*2))
+    }
+  }
+  func read() throws -> Data? {
+    try lock.withLock {
+      guard !failed else { throw LiveCaptionError.unavailable }
+      guard enabled, bytes.count >= 1920 else { return nil }
+      defer { bytes.removeFirst(1920) }
+      return Data(bytes.prefix(1920))
+    }
+  }
+}
+
 // The engine can keep reporting isRunning across a broken input route. Count
 // writes, never amplitude. A quiet room still supplies frames. Pausing must
 // not spend the grace period that belongs to a subsequent resume.
