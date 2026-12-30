@@ -72,6 +72,8 @@ public sealed class VoiceCallTests
     public void ProviderDetailsStayPrivate()
     {
         Assert.DoesNotContain("synthetic private", VoiceCall.Describe("synthetic private"));
+        Assert.Equal("The service can’t access this voice model.", VoiceCall.Describe("call_model_access"));
+        Assert.Equal("This voice model has run out of call credits.", VoiceCall.Describe("call_model_quota"));
         Assert.Equal("Voice calls are temporarily unavailable. Try again later.", VoiceCall.Describe("call_unavailable"));
         Assert.Contains("connection", VoiceCall.Describe("call_disconnected"));
         Assert.Contains("Privacy", VoiceCall.Describe("voice_consent_required"));

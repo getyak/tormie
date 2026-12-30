@@ -6,6 +6,7 @@ const clock = seconds => Math.floor(seconds/60)+':'+String(seconds%60).padStart(
 const reasons = {
   ended:'ended', call_limit:'limit', call_busy:'busy', call_context:'context',
   call_revoked:'consent', ai_consent_required:'consent', voice_consent_required:'consent',
+  call_model_access:'modelAccess', call_model_quota:'modelQuota',
   call_unsaved:'unsaved', call_unavailable:'unavailable', microphone:'mic'
 };
 
@@ -133,7 +134,9 @@ export function openLiveCall({preferred,openai,seed,identity,mac,conversation,no
     const text=Array.from(marks,k=>lines.get(k)?.text.trim()).filter(Boolean).join('\n');
     get('textarea').value=text;
     get('textarea').parentNode.hidden=control('copy').hidden=!text;
-    control('retry').hidden=!failed || !!text || reason==='call_revoked';
+    const blocked=reason==='call_model_access' || reason==='call_model_quota';
+    control('retry').hidden=!failed || !!text || reason==='call_revoked' || (blocked && !(openai && seed));
+    if(blocked)control('retry').textContent=say('chooseModel');
     const saved=id?say('saved'):failed && started && option('keep').checked?say('unsaved'):say('temporary');
     stage(reasons[reason]||'lost',started?clock(seconds??Math.floor((performance.now()-opened)/1000))+' · '+saved:'');
     control('done').focus();

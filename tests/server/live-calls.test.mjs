@@ -19,7 +19,14 @@ async function fixture(t,options={},startError=null) {
     readyState=0; bufferedAmount=0; frames=[];
     constructor(url,settings) {
       super();this.url=url;this.settings=settings;upstream.push(this);
-      queueMicrotask(()=>{if(!this.readyState){this.readyState=1;this.emit('open');}});
+      queueMicrotask(()=>{
+        if(this.readyState)return;
+        if(startError?.http)return this.emit('unexpected-response',{},{
+          statusCode:startError.http,headers:{private:'synthetic-private-info'},resume(){}
+        });
+        this.readyState=1;
+        this.emit('open');
+      });
     }
     send(bytes){
       const event=JSON.parse(bytes);
@@ -85,7 +92,7 @@ test('a provider rejection before audio stays private and writes no transcript',
     type:'error',error:{code:'credit_balance_exhausted',message:'Synthetic billing details'}
   });
   const {reply}=await f.open({keep:true});
-  assert.deepEqual(reply,{type:'ended',reason:'call_unavailable',seconds:0});
+  assert.deepEqual(reply,{type:'ended',reason:'call_model_quota',seconds:0});
   assert.deepEqual(f.upstream[0].frames.map(e=>e.type),['session.start']);
   assert.equal(f.app.store.listMessages(f.user.id,{conversation_id:f.chat.id}).messages.length,0);
   assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM runs').get().n,0);
@@ -515,4 +522,15 @@ test('timer jitter does not accumulate across a minute of Seeduplex speech',asyn
   assert.ok(times.at(-1)<=59984);
   assert.ok(times.every((value,i)=>!i || value-times[i-1]>=15));
   input.clear();
+});
+
+test('upstream access rejection is distinct from the caller session, rate limits and network faults',async t=>{
+  for(const [http,reason] of [[401,'call_model_access'],[403,'call_model_access'],[429,'call_busy'],[500,'call_unavailable']]){
+    const f=await fixture(t,dual,{http});
+    const {reply}=await f.open(seed);
+    assert.deepEqual(reply,{type:'ended',reason,seconds:0});
+    assert.equal(f.upstream.length,1);
+    assert.equal(f.upstream[0].frames.length,0);
+    assert.equal(f.app.store.listMessages(f.user.id,{conversation_id:f.chat.id}).messages.length,0);
+  }
 });

@@ -268,6 +268,8 @@ private struct CallLine: Identifiable {
               case "call_limit": finish(.callLimit)
               case "call_revoked", "ai_consent_required", "voice_consent_required": finish(.callConsent)
               case "call_busy": finish(.callBusy)
+              case "call_model_access": finish(.callModelAccess)
+              case "call_model_quota": finish(.callModelQuota)
               case "call_unavailable": finish(.callUnavailable)
               case "call_context": finish(.callContext)
               case "call_unsaved": finish(.callUnsaved)

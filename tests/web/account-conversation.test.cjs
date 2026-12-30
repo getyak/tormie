@@ -3230,7 +3230,7 @@ async function liveCallFixture(t,capabilities={live_calls:true}) {
       send(bytes){
         if(typeof bytes!=='string'){window.audioBytes=bytes.byteLength;return;}
         const event=JSON.parse(bytes);sent.push(event);
-        if(event.type==='start' && window.refuseCall)return this.deliver({type:'ended',reason:'call_unavailable',seconds:0});
+        if(event.type==='start' && window.refuseCall)return this.deliver({type:'ended',reason:window.blockReason||'call_unavailable',seconds:0});
         if(event.type==='start')this.deliver({type:'ready',sample_rate:24000,model:window.readyModel||event.model||'gpt-live-1.2',max_seconds:600});
         if(event.type==='mute')this.deliver({type:'muted',value:event.value});
         if(event.type==='end')this.deliver({type:'ended',reason:'ended',seconds:12});
@@ -3290,6 +3290,27 @@ test('Seeduplex changes the disclosure, clears sharing, and keeps the chosen mod
   await action('end').click();
   await action('done').click();
   assert.equal(await page.evaluate(()=>mic.readyState),'ended');
+});
+
+test('blocked model setup offers a manual switch without redialing or sharing earlier context',async t=>{
+  const page=await liveCallFixture(t,{live_seeduplex:true,live_calls:true});
+  await page.evaluate(()=>{window.refuseCall=true;window.blockReason='call_model_access';});
+  await page.locator('.call-launch').click();
+  const select=page.locator('.call-config [name=model]');
+  await select.selectOption('doubao-seeduplex-3.0');
+  await page.locator('[data-action=start]').click();
+  await page.getByRole('button',{name:'Choose model'}).click();
+  assert.equal(await select.inputValue(),'doubao-seeduplex-3.0');
+  assert.equal(await page.evaluate(()=>sent.length),1);
+  assert.equal(await page.evaluate(()=>mic.readyState),'ended');
+  await select.selectOption('gpt-live-1.2');
+  assert.equal(await page.evaluate(()=>sent.length),1);
+  await page.evaluate(()=>{window.refuseCall=false;});
+  await page.locator('[data-action=start]').click();
+  await page.locator('[data-action=end]').click();
+  await page.locator('[data-action=done]').click();
+  assert.deepEqual(await page.evaluate(()=>sent.filter(e=>e.type==='start').map(e=>[e.disclosure,e.recent,e.keep])),
+    [['volcengine-seeduplex-v1',false,false],['openai-live-v1',false,false]]);
 });
 
 test('Seeduplex alone is usable and a mismatched model cannot receive audio',async t=>{

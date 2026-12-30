@@ -178,7 +178,11 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
         }
         if(closing && !['session.input_transcript.delta','session.output_transcript.delta','error'].includes(event.type))return;
         valid();
-        if(event.type==='error')return stop('call_unavailable');
+        if(event.type==='error') {
+          // Disclose only the actionable category. Keep provider messages private.
+          if(!ready && !seedEvents && event.error?.code==='credit_balance_exhausted')return stop('call_model_quota');
+          return stop('call_unavailable');
+        }
         if(event.type==='session.started') {
           if(ready || event.session?.model!==frame.model)throw new Error('unexpected session');
           lastOutput=lastProviderPong=ready=last=ping=pong=performance.now();
@@ -243,7 +247,11 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
       providers.add(upstream);
       upstream.on('error',()=>stop('call_unavailable'));
       upstream.on('close',()=>{providers.delete(upstream);clearTimeout(drain);stop('call_disconnected');});
-      upstream.on('unexpected-response',(_,res)=>{res.resume();stop(res.statusCode===429?'call_busy':'call_unavailable');});
+      upstream.on('unexpected-response',(_,res)=>{
+        res.resume();
+        if(res.statusCode===401 || res.statusCode===403)return stop('call_model_access');
+        stop(res.statusCode===429?'call_busy':'call_unavailable');
+      });
       upstream.on('message',onProvider);
       upstream.on('pong',()=>{lastProviderPong=performance.now();});
       upstream.once('open',()=>{

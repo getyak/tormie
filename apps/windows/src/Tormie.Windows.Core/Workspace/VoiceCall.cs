@@ -91,6 +91,8 @@ public sealed class VoiceCall : IDisposable
     {
         "ended" => "Call ended.",
         "call_limit" => "Call time limit reached.",
+        "call_model_access" => "The service can’t access this voice model.",
+        "call_model_quota" => "This voice model has run out of call credits.",
         "call_unavailable" => "Voice calls are temporarily unavailable. Try again later.",
         "call_busy" => "All lines are busy. Try again shortly.",
         "call_context" => "Reopen a Tormie conversation to make a call.",
