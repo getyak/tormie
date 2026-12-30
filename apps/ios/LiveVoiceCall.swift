@@ -10,6 +10,13 @@ private final class CallInput: @unchecked Sendable {
   private var bytes = Data()
   private var enabled = false
   private var failed = false
+  private var lastTap: TimeInterval?
+  var receiving: Bool {
+    lock.withLock {
+      guard !failed, let lastTap else { return false }
+      return ProcessInfo.processInfo.systemUptime - lastTap < 1
+    }
+  }
   init?(_ source: AVAudioFormat) {
     guard source.sampleRate > 0, source.channelCount > 0,
           let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: false),
@@ -25,8 +32,11 @@ private final class CallInput: @unchecked Sendable {
   }
   func capture(_ buffer: AVAudioPCMBuffer) {
     lock.withLock {
-      guard enabled, !failed else { return }
-      guard converter.inputFormat == buffer.format, bytes.count < 24000,
+      guard buffer.frameLength > 0, !failed else { return }
+      guard converter.inputFormat == buffer.format else { failed = true; return }
+      lastTap = ProcessInfo.processInfo.systemUptime
+      guard enabled else { return }
+      guard bytes.count < 24000,
         let output = AVAudioPCMBuffer(pcmFormat: converter.outputFormat,
           frameCapacity: AVAudioFrameCount(ceil(Double(buffer.frameLength)*24000/buffer.format.sampleRate))+64)
       else { failed = true; return }
@@ -60,7 +70,19 @@ private final class CallInput: @unchecked Sendable {
   private var pending = 0
   private var generation = 0
 
-  func start() throws {
+  var receiving: Bool { engine.isRunning && input?.receiving == true }
+
+  private func installInput() throws {
+    let mic = engine.inputNode
+    let format = mic.outputFormat(forBus: 0)
+    guard let source = CallInput(format) else { throw LiveCaptionError.unavailable }
+    if attached { mic.removeTap(onBus: 0) }
+    input = source
+    mic.installTap(onBus: 0, bufferSize: 960, format: format) { buffer, _ in source.capture(buffer) }
+    attached = true
+  }
+
+  func start() async throws {
     guard CaptureMicrophoneGate.acquire(microphoneLease) else { throw LiveCaptionError.unavailable }
     defer { if !active { CaptureMicrophoneGate.release(microphoneLease) } }
     NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil)
@@ -68,22 +90,36 @@ private final class CallInput: @unchecked Sendable {
     try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
     try session.setActive(true)
     active = true
-    let mic = engine.inputNode
     #if !targetEnvironment(simulator)
-    try mic.setVoiceProcessingEnabled(true)
+    try engine.inputNode.setVoiceProcessingEnabled(true)
     #endif
-    let format = mic.outputFormat(forBus: 0)
-    guard let source = CallInput(format),
-          let playback = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1),
+    guard let playback = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1),
           engine.outputNode.outputFormat(forBus: 0).channelCount > 0 else { throw LiveCaptionError.unavailable }
-    input = source
     engine.attach(player)
     engine.connect(player, to: engine.mainMixerNode, format: playback)
-    mic.installTap(onBus: 0, bufferSize: 960, format: format) { buffer, _ in source.capture(buffer) }
-    attached = true
+    try installInput()
     engine.prepare()
     try engine.start()
-    player.play()
+    // Voice processing can reconfigure the built-in mic immediately after
+    // start() succeeds. Verify a live tap before opening the provider socket.
+    // The input stays disabled and discards samples until the ready event.
+    var restarts = 0
+    for _ in 0..<20 {
+      try await Task.sleep(for: .milliseconds(80))
+      try Task.checkCancellation()
+      guard active else { throw LiveCaptionError.unavailable }
+      if !engine.isRunning {
+        guard restarts < 2 else { throw LiveCaptionError.unavailable }
+        restarts += 1
+        try installInput()
+        engine.prepare()
+        try engine.start()
+      } else if receiving {
+        player.play()
+        return
+      }
+    }
+    throw LiveCaptionError.unavailable
   }
   func enable(_ value: Bool) { input?.setEnabled(value) }
   func next() throws -> Data? { try input?.read() }
@@ -164,6 +200,7 @@ private struct CallLine: Identifiable {
   var outcome = InterfaceMessage.callEnded
   var showResultDetail = false
   var level: Float = 0
+  var usingAudio: Bool { audio != nil && (phase == .permission || phase == .connecting || phase == .active) }
   var lastMine: Int? { lines.last(where: { $0.mine })?.id }
   var title: InterfaceMessage {
     switch phase {
@@ -213,7 +250,8 @@ private struct CallLine: Identifiable {
         guard permitted else { return finish(.callMic) }
         let graph = CallAudio()
         audio = graph
-        try graph.start()
+        try await graph.start()
+        guard !Task.isCancelled, current(), audio === graph else { graph.stop(); return }
         phase = .connecting
         let ws = try client.voiceCallSocket(owner: owner)
         socket = ws; ws.maximumMessageSize = 65536
@@ -247,6 +285,7 @@ private struct CallLine: Identifiable {
               guard phase == .connecting, value["model"] as? String == selected,
                     value["sample_rate"] as? Int == 24000, let duration = value["max_seconds"] as? Int,
                     (1...600).contains(duration) else { throw LiveCaptionError.invalidResponse }
+              guard graph.receiving else { return finish(.callMic) }
               phase = .active; maximum = duration; began = ProcessInfo.processInfo.systemUptime
               graph.enable(true); limit(duration + 5)
               sender = Task { await self.sendAudio(ws, graph) }
@@ -296,8 +335,14 @@ private struct CallLine: Identifiable {
       while !Task.isCancelled, current(), phase == .active, ws === socket {
         seconds = Int(ProcessInfo.processInfo.systemUptime - began)
         if !controls.isEmpty { try await ws.send(.string(controls.removeFirst())) }
-        else if !muted, let next = try graph.next() { try await ws.send(.data(next)) }
-        else { try await Task.sleep(for: .milliseconds(12)) }
+        else {
+          guard graph.receiving else { return finish(.callMic) }
+          let next: Data?
+          do { next = muted ? nil : try graph.next() }
+          catch { return finish(.callMic) }
+          if let next { try await ws.send(.data(next)) }
+          else { try await Task.sleep(for: .milliseconds(12)) }
+        }
       }
     } catch {
       if !Task.isCancelled { finish(.callLost) }
@@ -591,12 +636,12 @@ struct LiveVoiceCall: View {
       if phase == .background { model.cancel(); dismiss() }
     }
     .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in
-      if model.phase == .active || model.phase == .connecting { model.finish(.callMic) }
+      if model.usingAudio { model.finish(.callMic) }
     }
     .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { note in
       if let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
          reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
-         model.phase == .active || model.phase == .connecting { model.finish(.callMic) }
+         model.usingAudio { model.finish(.callMic) }
     }
   }
 
