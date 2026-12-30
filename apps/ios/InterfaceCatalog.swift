@@ -1960,6 +1960,11 @@ enum InterfaceMessage: CaseIterable {
   case callSeed
   case callSeedOptions
   case callDefaults
+  case callChecking
+  case callNotEnabled
+  case callCheckFailed
+  case callNeedsTormie
+  case callSwitchTormie
   case callDefaultsNote
   case callDefaultVoice
   case callPrivacy
@@ -8066,6 +8071,11 @@ enum InterfaceMessage: CaseIterable {
     case .callSeed: return ["Doubao · Seeduplex 3.0","豆包 · Seeduplex 3.0","豆包 · Seeduplex 3.0","Doubao · Seeduplex 3.0"]
     case .callSeedOptions: return ["Listening preferences","倾听偏好","聆聽偏好","聞き方の設定"]
     case .callDefaults: return ["Voice calls","语音通话","語音通話","音声通話"]
+    case .callChecking: return ["Checking call access…","正在检查通话权限…","正在檢查通話權限…","通話の利用状況を確認中…"]
+    case .callNotEnabled: return ["Voice calls are not enabled for this account on this server.","当前服务器尚未为这个账号开通语音通话。","目前的伺服器尚未為此帳號開通語音通話。","このサーバーでは、このアカウントの音声通話が有効になっていません。"]
+    case .callCheckFailed: return ["Couldn’t connect to the conversation. Check your connection and try again.","暂时连不上对话，请检查网络后重试。","暫時無法連上對話，請檢查網路後重試。","会話に接続できません。接続を確認してから再試行してください。"]
+    case .callNeedsTormie: return ["Voice calls are available in your chat with Tormie. Your draft will be kept.","语音通话需要切换到 Tormie，当前草稿会保留。","語音通話需切換至 Tormie，目前的草稿會保留。","音声通話には Tormie への切り替えが必要です。下書きは保持されます。"]
+    case .callSwitchTormie: return ["Switch to Tormie","切换到 Tormie","切換至 Tormie","Tormie に切り替える"]
     case .callDefaultsNote: return ["Applies to your calls on this iPhone. Sharing recent messages and saving captions are always off at the start of a call.","仅用于此账号在这台 iPhone 上的通话。每次拨号时，分享近期消息和保存字幕都默认关闭。","僅用於此帳號在這台 iPhone 上的通話。每次撥號時，分享近期訊息和儲存字幕都預設關閉。","この iPhone での通話に適用されます。最近のメッセージの共有と字幕の保存は通話ごとにオフになります。"]
     case .callDefaultVoice: return ["Default voice","默认音色","預設音色","標準の声"]
     case .callPrivacy: return ["OpenAI processes your voice and selected context for this AI call. Tormie does not save the audio. Calls last up to 10 minutes.","通话中，OpenAI 会处理你的声音和选中的上下文。Tormie 不保存音频。每次最多通话 10 分钟。","通話時，OpenAI 會處理你的聲音與選取的內容。Tormie 不儲存音訊。每次通話最長 10 分鐘。","AI 通話では音声と選択した内容を OpenAI が処理します。Tormie は音声を保存しません。1 回最長 10 分です。"]

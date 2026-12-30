@@ -507,6 +507,27 @@ extension WorkspaceDisk {
       return result
     }
     do {
+      let preview = makeStore("voice-call-discovery")
+      preview.session = ServiceSession(user: user, accessToken: "synthetic-preview")
+      await preview.discoverConfiguration()
+      check(!preview.hasCallModels && preview.voiceCallConversation == nil, "Public discovery cannot enable a provider")
+      await preview.refreshCallAvailability()
+      check(preview.showsCallEntry && preview.voiceCallConversation == "synthetic-preview-primary",
+        "A signed-in call resolves its primary ID before message history arrives")
+      check(preview.state?.primaryConversationID == nil && preview.messages.isEmpty,
+        "A call lookup never populates the chat cache")
+      preview.session = ServiceSession(user: user, accessToken: "synthetic-offline")
+      await preview.refreshCallAvailability()
+      check(!preview.hasCallModels && preview.voiceCallConversation == nil,
+        "A refreshed account without permission cannot reuse the previous provider")
+      preview.config?.capabilities.liveSeeduplex = true
+      check(preview.voiceCallConversation == nil, "Revocation clears the provisional ID")
+      preview.state?.primaryConversationID = "synthetic-first-sync"
+      check(preview.voiceCallConversation == "synthetic-first-sync", "First sync publishes an empty primary conversation")
+      preview.state = nil
+      check(preview.voiceCallConversation == nil, "Retiring the owner removes the call target")
+    }
+    do {
       let marker = "SYNTHETIC_PRIVATE_中文"
       let files = ChatMediaStore(root: root.appendingPathComponent("private-report-files"))
       let workspace = makeStore("private-report", files: files)

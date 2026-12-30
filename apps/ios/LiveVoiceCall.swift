@@ -201,7 +201,11 @@ private struct CallLine: Identifiable {
     phase = .permission
     task = Task {
       do {
-        let privacy = try await client.processingPrivacy()
+        async let privacyRequest = client.processingPrivacy()
+        await store.refreshCallAvailability()
+        guard current(), !Task.isCancelled else { return }
+        guard store.callAccess == .confirmed else { return finish(.callCheckFailed) }
+        let privacy = try await privacyRequest
         guard current(), !Task.isCancelled else { return }
         guard privacy.aiProcessing, privacy.voiceTranscription else { return finish(.callConsent) }
         let permitted = await AVAudioApplication.requestRecordPermission()
@@ -372,6 +376,70 @@ struct VoiceCallPreferences {
   }
   var slow: Bool {
     UserDefaults.standard.object(forKey: prefix + "slow") as? Bool ?? true
+  }
+}
+
+struct VoiceCallAccess: View {
+  let store: WorkspaceStore
+  @Environment(\.interfaceLanguage) private var language
+  var body: some View {
+    if store.callAccess == .checking || store.callAccess == .pending {
+      ProgressView(language.text(.callChecking))
+    } else {
+      Text(language.text(store.callAccess == .confirmed && !store.hasCallModels
+        ? .callNotEnabled : .callCheckFailed))
+      if let email = store.session?.user.email {
+        Text(email).font(.footnote).foregroundStyle(.secondary).privacySensitive()
+      }
+      Button(language.text(.callRetry)) {
+        Task { await store.refreshCallAvailability() }
+      }.accessibilityIdentifier("call-access-retry")
+    }
+  }
+}
+
+struct VoiceCallEntry: View {
+  let store: WorkspaceStore
+  let switchToTormie: () -> Void
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dismiss) private var dismiss
+  @State private var entered = false
+
+  var body: some View {
+    Group {
+      if let conversation = store.voiceCallConversation, entered || store.callAccess == .confirmed {
+        LiveVoiceCall(store: store, conversation: conversation).onAppear { entered = true }
+      } else if entered {
+        Color.clear.onAppear { dismiss() }
+      } else {
+        NavigationStack {
+          Form {
+            if store.callAccess == .confirmed, store.hasCallModels, store.selectedConversationAgentID != "tormie" {
+              Section {
+                Text(language.text(.callNeedsTormie))
+                Button(language.text(.callSwitchTormie), action: switchToTormie)
+                  .accessibilityIdentifier("call-switch-tormie")
+              }
+            } else {
+              Section { VoiceCallAccess(store: store) }
+            }
+          }
+          .navigationTitle(language.text(.callTitle))
+          .navigationBarTitleDisplayMode(.inline)
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+              Button(language.text(.callCancel)) { dismiss() }
+            }
+          }
+        }.tint(settingsTint)
+      }
+    }
+    .task {
+      if store.voiceCallConversation == nil || store.callAccess != .confirmed {
+        await store.refreshCallAvailability()
+      }
+    }
+    .onChange(of: store.connectionOwnerEpoch) { _, _ in dismiss() }
   }
 }
 

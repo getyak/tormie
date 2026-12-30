@@ -1,6 +1,28 @@
 import Foundation
 #if os(iOS)
 import SwiftUI
+import UIKit
+import CoreText
+
+// SF's legibility set adds bars to uppercase I and distinguishes l, 1 and 0.
+// Keep the preferred text style, language fallback and the original text.
+extension UIFont {
+  static func tormieProse(_ style: UIFont.TextStyle, traits: UITraitCollection) -> UIFont {
+    let original = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits)
+    let features: [[UIFontDescriptor.FeatureKey: Int]] = [
+      [.type: kStylisticAlternativesType, .selector: kStylisticAltSixOnSelector]
+    ]
+    let descriptor = original.fontDescriptor.addingAttributes([.featureSettings: features])
+    return UIFont(descriptor: descriptor, size: 0)
+  }
+}
+
+extension Font {
+  static func tormieProse(_ style: UIFont.TextStyle, size: DynamicTypeSize) -> Font {
+    let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+    return Font(UIFont.tormieProse(style, traits: traits) as CTFont)
+  }
+}
 
 extension EnvironmentValues {
   @Entry var interfaceLanguage = InterfaceLanguage.resolve("system")

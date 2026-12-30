@@ -1,3 +1,4 @@
+import CoreText
 import SwiftUI
 import UIKit
 
@@ -7,6 +8,25 @@ import UIKit
     var checks = 0, failures = 0
     func check(_ value: Bool, _ label: String) {
       checks += 1; if !value { failures += 1; print("FAIL \(label)") }
+    }
+    do {
+      let normal = UITraitCollection(preferredContentSizeCategory: .large)
+      let large = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraLarge)
+      for style in [UIFont.TextStyle.body, .callout, .subheadline] {
+        let font = UIFont.tormieProse(style, traits: normal)
+        let standard = UIFont.preferredFont(forTextStyle: style, compatibleWith: normal)
+        check(font.pointSize == standard.pointSize && UIFont.tormieProse(style, traits: large).pointSize > font.pointSize,
+          "Legibility variants follow the system text size")
+        let sample = "AI Il1 你好"
+        let text = NSAttributedString(string: sample, attributes: [.font: font])
+        let glyphs = CTLineCreateWithAttributedString(text)
+        let runs = CTLineGetGlyphRuns(glyphs) as! [CTRun]
+        let first = runs[0]
+        var ids = [CGGlyph](repeating: 0, count: CTRunGetGlyphCount(first))
+        CTRunGetGlyphs(first, CFRangeMake(0, 0), &ids)
+        check(text.string == sample && ids.count >= 6 && Set(ids[3...5]).count == 3,
+          "The system draws distinct I, l and 1 glyphs without changing the text")
+      }
     }
     do {
       let document = Draft(), writer = WritingEditorControl(draftByteLimit: 4_194_304)

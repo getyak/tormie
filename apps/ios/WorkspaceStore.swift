@@ -283,27 +283,61 @@ private struct SavedVoiceTextKey: Hashable {
   var voiceProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.voiceTranscription == true }
   // Public discovery cannot grant an account-scoped call. Resolve against
   // the active session, and never accept a result from a retired workspace.
+  enum CallAccess { case pending, checking, confirmed, failed }
+  private(set) var callAccess: CallAccess = .pending
   @ObservationIgnored private var callProbeID: UUID?
+  // The cache is deliberately ignored by Observation. Publish this small part
+  // separately, including the first sync of an empty conversation.
+  private var callPrimaryID: String?
+  private var resolvedCallID: String?
+  var hasCallModels: Bool {
+    config?.capabilities.liveCalls == true || config?.capabilities.liveSeeduplex == true
+  }
+  var showsCallEntry: Bool {
+    // A preview must explain missing access, even before configuration arrives.
+    // Other distribution channels retain their normal capability discovery.
+    identity != nil && (hasCallModels || Bundle.main.bundleIdentifier == "com.tormie.prototype")
+  }
+
   func refreshCallAvailability() async {
     guard let owner = identity, let epoch = connectionOwnerEpoch, let client else { return }
     let id = UUID()
     callProbeID = id
-    guard let next = try? await client.config(), !Task.isCancelled, id == callProbeID,
-          owner == identity, epoch == connectionOwnerEpoch else { return }
-    guard var current = config else { config = next; return }
-    guard next.capabilities.liveCalls != current.capabilities.liveCalls ||
-          next.capabilities.liveSeeduplex != current.capabilities.liveSeeduplex ||
-          next.capabilities.liveCallSession != current.capabilities.liveCallSession else { return }
-    current.capabilities.liveCalls = next.capabilities.liveCalls
-    current.capabilities.liveSeeduplex = next.capabilities.liveSeeduplex
-    current.capabilities.liveCallSession = next.capabilities.liveCallSession
-    config = current
+    callAccess = .checking
+    func current() -> Bool {
+      id == callProbeID && owner == identity && epoch == connectionOwnerEpoch
+    }
+    defer {
+      if current(), callAccess == .checking { callAccess = .failed }
+    }
+    guard let next = try? await readServiceConfiguration(client), !Task.isCancelled, current() else { return }
+    if var currentConfig = config {
+      if next.capabilities.liveCalls != currentConfig.capabilities.liveCalls ||
+          next.capabilities.liveSeeduplex != currentConfig.capabilities.liveSeeduplex ||
+          next.capabilities.liveCallSession != currentConfig.capabilities.liveCallSession {
+        currentConfig.capabilities.liveCalls = next.capabilities.liveCalls
+        currentConfig.capabilities.liveSeeduplex = next.capabilities.liveSeeduplex
+        currentConfig.capabilities.liveCallSession = next.capabilities.liveCallSession
+        config = currentConfig
+      }
+    } else {
+      config = next
+    }
+    guard hasCallModels else { resolvedCallID = nil; callAccess = .confirmed; return }
+    if callPrimaryID == nil && resolvedCallID == nil {
+      // A call can be set up before message history finishes loading. Do not
+      // promote another Agent's thread, mutate the draft or fetch its messages.
+      guard let primary = try? await client.sharedConversation(), !primary.id.isEmpty,
+            !Task.isCancelled, current() else { return }
+      if callPrimaryID == nil { resolvedCallID = primary.id }
+    }
+    callAccess = .confirmed
   }
 
   var voiceCallConversation: String? {
-    guard config?.capabilities.liveCalls == true || config?.capabilities.liveSeeduplex == true, selectedConversationAgentID == "tormie",
-          session != nil, identity != nil, activation == nil, !changingConversationAgent else { return nil }
-    return selectedConversationID
+    guard hasCallModels, selectedConversationAgentID == "tormie",
+          connectionOwnerEpoch != nil, !changingConversationAgent else { return nil }
+    return callPrimaryID ?? resolvedCallID
   }
   var canUseLiveCaptions: Bool { voiceProcessingAllowed && config?.voice?.liveCaptions == true }
   var config: ServiceConfig? {
@@ -1365,6 +1399,8 @@ private struct SavedVoiceTextKey: Hashable {
       deferredDeletions = next?.deferredDeletions ?? []
     }
     let primary = next?.primaryConversationID
+    let callID = next?.sharedConversationID ?? primary
+    if callPrimaryID != callID { callPrimaryID = callID; resolvedCallID = nil }
     let primaryChanged = previous?.primaryConversationID != primary
     var replyInputsChanged = primaryChanged
     if identity != next?.identity {
@@ -2089,9 +2125,8 @@ private struct SavedVoiceTextKey: Hashable {
     defer { discoveringConfiguration = false }
     do {
       let loaded = try await readServiceConfiguration(service)
-      // Configuration is public and origin-bound, independent of the account
-      // generation. Signing out during restoration must leave a usable entrance.
-      guard serverAddress == address else { return }
+      // Never let a late anonymous response erase an authenticated result.
+      guard serverAddress == address, config == nil else { return }
       config = loaded
     } catch {
       if serverAddress == address, session == nil { self.error = friendly(error) }
@@ -2436,6 +2471,10 @@ private struct SavedVoiceTextKey: Hashable {
   /// Call after capturing immutable draft checkpoints. Revoke local authority
   /// and retire request state in one actor turn before touching disk or network.
   private func retireWorkspace(openingAnotherSession: Bool) -> UUID {
+    callProbeID = nil
+    callAccess = .pending
+    resolvedCallID = nil
+    callPrimaryID = nil
     if config?.capabilities.liveCallSession == true {
       config?.capabilities.liveCalls = nil
       config?.capabilities.liveSeeduplex = nil

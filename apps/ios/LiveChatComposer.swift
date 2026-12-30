@@ -79,7 +79,10 @@ private struct ChatDraftField: UIViewRepresentable {
     view.textContainerInset = .init(top: 11, left: 4, bottom: 11, right: 4)
     view.textColor = UIColor(liveInk)
     view.tintColor = UIColor(liveGreen)
-    view.font = .preferredFont(forTextStyle: .callout)
+    view.font = .tormieProse(.callout, traits: view.traitCollection)
+    view.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (field: ChatTextView, _: UITraitCollection) in
+      field.font = .tormieProse(.callout, traits: field.traitCollection)
+    }
     view.adjustsFontForContentSizeCategory = true
     view.returnKeyType = .send
     view.autocapitalizationType = .sentences
@@ -157,6 +160,7 @@ struct LiveMessageComposer: View {
   @Bindable var store: WorkspaceStore
   @Bindable var chatVoice: ChatVoiceController
   @Bindable var setupAssistant: SetupAssistantModel
+  @Binding var callAfterSwitch: UUID?
   var isActive = true
   var maximumVoiceHeight: CGFloat = 420
   var resignToken = 0
@@ -173,6 +177,7 @@ struct LiveMessageComposer: View {
   @State private var files = false
   @State private var voice = false
   @State private var calling = false
+  @State private var switchForCall = false
   @State private var editor = false
   @State private var originalInfo = false
   @State private var picked: [PhotosPickerItem] = []
@@ -310,9 +315,29 @@ struct LiveMessageComposer: View {
         Text(language.text(.iosChatAttachedOriginalsDetail))
       }
       .task(id: store.connectionOwnerEpoch) { await store.refreshCallAvailability() }
-      .sheet(isPresented: $calling) {
-        if let conversation = store.voiceCallConversation {
-          LiveVoiceCall(store: store, conversation: conversation)
+      .onChange(of: callAfterSwitch, initial: true) { _, epoch in
+        guard let epoch else { return }
+        callAfterSwitch = nil
+        guard epoch == store.connectionOwnerEpoch, isActive, !conversationBusy, !busy,
+              !store.conversationWaitingForReply, store.selectedConversationAgentID == "tormie",
+              store.showsCallEntry else { return }
+        focused = false
+        calling = true
+      }
+      .sheet(isPresented: $calling, onDismiss: {
+        guard switchForCall else { return }
+        switchForCall = false
+        guard let epoch = store.connectionOwnerEpoch else { return }
+        Task { @MainActor in
+          guard epoch == store.connectionOwnerEpoch, isActive, !conversationBusy else { return }
+          store.conversationComposerBusy = false
+          guard await store.selectConversationAgent("tormie"), epoch == store.connectionOwnerEpoch else { return }
+          callAfterSwitch = epoch
+        }
+      }) {
+        VoiceCallEntry(store: store) {
+          switchForCall = true
+          calling = false
         }
       }
       .sheet(isPresented: $voice) { ChatVoiceSheet(store: store, voice: chatVoice) }
@@ -436,7 +461,7 @@ struct LiveMessageComposer: View {
       showsActions: canAttach || canSendMessageOnly || hasSavedRecordings || store.conversationContextLabel != nil,
       attachments: attachments, canAttach: canAttach, canSendMessageOnly: canSendMessageOnly,
       maximumVoiceHeight: maximumVoiceHeight, reviewingVoice: voice,
-      openCall: store.voiceCallConversation == nil ? nil : {
+      openCall: !store.showsCallEntry ? nil : {
         guard isActive, !conversationBusy, !busy, !store.conversationWaitingForReply else { return }
         focused = false
         stopForPresentation()
@@ -538,7 +563,7 @@ struct LiveMessageComposer: View {
   }
   private func retireComposerPresentation() {
     chatVoice.interrupt(); importTask?.cancel()
-    calling = false; importing = false; attachments = false; photos = false; files = false; voice = false; editor = false
+    switchForCall = false; calling = false; importing = false; attachments = false; photos = false; files = false; voice = false; editor = false
     attachmentDestination = nil; pickerOwner = nil; pickerConversationKey = nil; picked = []
     invalidateEmoji(); emojiInput.pendingSelection = nil
     store.conversationComposerBusy = false
@@ -709,7 +734,7 @@ struct ChatInputBar: View {
       .frame(maxWidth: .infinity, minHeight: 44)
       .overlay(alignment: .leading) {
         if draftBody.isEmpty {
-          Text(messagePrompt).font(.callout).foregroundStyle(liveReadingAnnotation)
+          Text(messagePrompt).font(.tormieProse(.callout, size: typeSize)).foregroundStyle(liveReadingAnnotation)
             .lineLimit(1).padding(.horizontal, 4).allowsHitTesting(false).accessibilityHidden(true)
         }
       }

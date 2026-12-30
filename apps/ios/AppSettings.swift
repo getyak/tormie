@@ -218,10 +218,12 @@ struct CaptureSettings: View {
   var body: some View {
     Form {
       SettingsScope(title: language.text(.iosCaptureScopeTitle), detail: language.text(.iosCaptureScopeDetail))
-      if let owner = store.identity,
-         store.config?.capabilities.liveSeeduplex == true || store.config?.capabilities.liveCalls == true {
-        VoiceCallSettings(store: store, owner: owner)
-          .id(owner.storageKey)
+      if let owner = store.identity, store.showsCallEntry {
+        if store.hasCallModels && store.callAccess == .confirmed {
+          VoiceCallSettings(store: store, owner: owner).id(owner.storageKey)
+        } else {
+          Section(language.text(.callDefaults)) { VoiceCallAccess(store: store) }
+        }
       }
       CaptureShortcutSettings()
       Section {
