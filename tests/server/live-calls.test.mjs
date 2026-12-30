@@ -726,8 +726,8 @@ for(const question of [false,true])test('one scoped chat run for voice, returnin
   if(question)f.app.runs.interactions.waiting.set(row.id,{});
   try { assert.deepEqual(await read(socket),{type:'tool',status:'review'}); }
   finally { f.app.runs.interactions.waiting.delete(row.id); }
-  const result=p.frames.find(e=>e.type==='conversation.item.create');
-  assert.deepEqual(result.items,[{role:'tool',call_id:'ok1',content:[{type:'input_text',text:'{"status":"review"}'}]}]);
+  const lines=p.frames.filter(e=>e.type==='speech_text_buffer.commit');
+  assert.deepEqual(lines.map(e=>e.text),['好，我来查一下。','需要你到聊天里确认一下。']);
   assert.equal(f.app.runs.owned(f.user.id,row.id).status,status);
   await finish(socket);
 });
@@ -758,7 +758,7 @@ test('voice delegation ignores stale, muted, incomplete, repeated and rewritten 
   tools.tick(20);
   assert.deepEqual(submitted,['keep this note']);
   assert.equal(JSON.stringify(replies).includes('private answer'),false);
-  emit(invoke('i','interrupt'));tools.tick(30);
+  tools.tick(2100);
   assert.equal(JSON.stringify(replies.at(-1)).includes('private answer'),true);
 });
 
@@ -799,9 +799,141 @@ test('a slower chat search can still answer aloud without starting another run',
   tools.observe(completed('A','会议几点'),2);
   tools.observe(invoke('A1','会议几点'),3);
   tools.tick(21000);
-  assert.equal(replies.length,0);
+  assert.deepEqual(replies,[{type:'speech_text_buffer.commit',text:'好，我来查一下。'}]);
   done=true;tools.tick(21500);tools.tick(47000);
   assert.equal(starts,1);
-  assert.equal(replies.length,1);
-  assert.equal(JSON.parse(replies[0].items[0].content[0].text).answer,'14:40');
+  assert.equal(replies.length,2);
+  assert.deepEqual(replies[1],{type:'speech_text_buffer.commit',text:'14:40'});
+});
+
+test('a live time lookup uses a real scoped tool receipt and a verified note without a planning turn',{timeout:8500},async t=>{
+  const f=await fixture(t,enabledTools);
+  const {runs,store}=f.app;
+  const user=f.user.id;
+  const grant=runs.cardTools.snapshot(user);
+  runs.cardTools.save(user,'tormie',{expected_generation:grant.generation,enabled:true,
+    tools:['tormie_notes_search','tormie_notes_read'],scope:{kind:'library'}},'grant');
+  const note=store.createRecord(user,{text:'[Synthetic] 松林项目的会议时间是下午三点半。'},'time');
+  let dispatches=0;
+  runs.fetch=async()=>{dispatches++;throw new Error('Unexpected model call');};
+  const {socket}=await f.open(toolSession);
+  const events=[];
+  socket.on('message',(data,binary)=>{if(!binary)events.push(JSON.parse(data));});
+  socket.send(Buffer.alloc(1920,3));
+  const p=f.upstream[0];
+  for(let i=0;i<50&&!p.frames.some(e=>e.type==='input_audio_buffer.append');i++)await new Promise(r=>setTimeout(r,10));
+  const question='查一下我的笔记，松林项目几点开会？';
+  p.deliver(started('one'));p.deliver(completed('one',question));p.deliver(invoke('lookup',question));
+  p.deliver({type:'response.output_audio.started',tts_type:'chat_tts_text',response_id:'ack'});
+  p.deliver({type:'response.output_audio.done',response_id:'ack'});
+  for(let i=0;i<55 && events.filter(e=>e.type==='tool').length<2;i++)await new Promise(r=>setTimeout(r,80));
+  assert.equal(dispatches,0);
+  assert.deepEqual(events.filter(e=>e.type==='tool').map(e=>e.status),['running','complete']);
+  assert.deepEqual(p.frames.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text),['好，我来查一下。','笔记里写的是下午三点半。']);
+  const reply=store.listMessages(user,{}).messages.find(m=>m.role==='assistant');
+  assert.equal(reply.sources[0].record_id,note.id);
+  p.deliver({type:'response.output_audio.started',tts_type:'chat_tts_text',response_id:'final'});
+  assert.equal((await read(socket)).text,reply.text);
+  assert.equal((await finish(socket)).reason,'ended');
+});
+
+async function backgroundLookup() {
+  const {SeedTools}=await import('../../server/seed-tools.mjs');
+  const messages=[],replies=[];
+  let allowed=true,ready=true;
+  const tools=new SeedTools({write:e=>replies.push(e),send:e=>messages.push(e.status),start:()=>()=>{
+    if(!allowed)throw new Error('revoked');
+    if(ready)return {status:'complete',answer:'**14:40** [note](tormie://private)'};
+  }});
+  tools.forwarded();
+  tools.observe(started('first'),1);
+  tools.observe(completed('first','查一下笔记'),2);
+  tools.observe(invoke('lookup','查一下笔记'),3);
+  tools.forwarded();
+  assert.equal(replies[0].text,'好，我来查一下。');
+  return {tools,messages,replies,revoke(){allowed=false;},delay(){ready=false;}};
+}
+
+test('background completion waits for ASR, the next reply and the playback queue, then speaks once',async()=>{
+  const {tools,replies,messages}=await backgroundLookup();
+  tools.observe(started('next'),100);
+  tools.tick(3200);
+  tools.observe(completed('next','三加五等于几'),3500);
+  tools.tick(3850);
+  tools.observe({type:'response.output_audio.started'},3900);
+  tools.tick(6000);
+  tools.observe({type:'response.output_audio.done'},6200);
+  tools.tick(7000,true);
+  assert.deepEqual(messages,['running']);
+  tools.tick(7500);
+  tools.tick(9600);
+  assert.deepEqual(messages,['running','complete']);
+  assert.equal(replies.length,2);
+  assert.equal(replies[1].text,'14:40 note');
+});
+
+test('mute or a spoken privacy request only leaves the result in chat',async()=>{
+  for(const text of ['请不要读出来，旁边有人','别说出来，只放聊天里','算了，不用了',"Please don't read it aloud.",null]){
+    const {tools,replies,messages}=await backgroundLookup();
+    if(text){
+      tools.observe(started('other'),100);
+      tools.observe(completed('other',text),1000);
+    }else tools.mute();
+    tools.tick(5000);
+    assert.deepEqual(messages,['running','complete']);
+    assert.equal(replies.length,1);
+  }
+});
+
+test('revocation while busy and missing or duplicate provider events never leak or stall a result',async()=>{
+  const {tools,replies,messages,revoke}=await backgroundLookup();
+  tools.observe(started('first'),100);
+  tools.tick(2700,true);
+  revoke();tools.tick(3200);
+  assert.deepEqual(messages,['running','failed']);
+  assert.ok(!JSON.stringify(replies).includes('14:40'));
+  for(const event of [started('unfinished'),{type:'response.output_audio.started',tts_type:'chat_tts_text'}]){
+    const f=await backgroundLookup();
+    f.tools.observe(event,100);
+    f.delay();f.tools.tick(45005);
+    assert.deepEqual(f.messages,['running','pending']);
+    assert.equal(f.replies.length,1);
+  }
+});
+
+test('a long answer speaks its lead once and keeps citation details in chat',async()=>{
+  const {SeedTools}=await import('../../server/seed-tools.mjs');
+  const replies=[];
+  const tools=new SeedTools({write:e=>replies.push(e),send:()=>{},start:()=>()=>({
+    status:'complete',answer:'下午 2:40 开会。\n\n这是[原始笔记](#source/private)中重复的时间，下午 2:40。'
+  })});
+  tools.forwarded();
+  tools.observe(started('a'),0);
+  tools.observe(completed('a','查一下我的笔记'),1);
+  tools.observe(invoke('a','查一下我的笔记'),2);
+  tools.tick(4500);
+  assert.equal(replies[1].text,'下午 2:40 开会。 详细内容在聊天里。');
+});
+
+test('time lookup falls through on ambiguous, partial, stale or ungranted results',async()=>{
+  const {voiceLookup}=await import('../../server/voice-chat.mjs');
+  const question='请使用工具，搜索我的笔记，告诉我松林项目的会议是几点。';
+  const input={voice_call:true,agent_id:'tormie',tools_authorized:true,sources:[],selected_sources:[],card_tool_grant:{enabled:true}};
+  const item={exact_text:true,coordinate:'original_text',preview:'松林项目的会议时间是下午两点。'};
+  let calls=0,items=[item],allowed=false;
+  const runtime={input,row:{},state:{requests:[],turns:[]},
+    service:{store:{db:{prepare:()=>({get:()=>({text:question})})}},
+      cardTools:{catalog:()=>[{name:'tormie_notes_search'},{name:'tormie_notes_read'}]}},
+    cardToolGranted:()=>allowed,
+    prefetchCardRead:async(_,{query})=>{calls++;assert.equal(query,'松林项目');return {coverage:{exhaustive:true},items};}};
+  assert.equal(await voiceLookup(runtime),undefined);
+  assert.equal(calls,0);
+  allowed=true;
+  assert.equal(await voiceLookup(runtime),'笔记里写的是下午两点。');
+  for(const result of [[],[item,item],[{...item,text_truncated:true}],[{...item,coordinate:'derived_transcript'}],
+    [{...item,preview:'松林项目的会议时间是下午两点。已经取消。'}],
+    [{...item,preview:'松林项目的会议时间是下午两点。下午三点结束。'}]]){
+    items=result;
+    assert.equal(await voiceLookup(runtime),undefined);
+  }
 });

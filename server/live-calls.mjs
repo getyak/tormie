@@ -172,12 +172,14 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
         if(binary)throw new Error('invalid event');
         if(ended)return;
         const message=JSON.parse(data.toString());
+        let announcement;
         if(tools && ready && !closing && (message.type==='response.function_call_arguments.done' ||
+            message.type==='response.output_audio.started' || message.type==='response.output_audio.done' ||
             message.type?.startsWith('conversation.item.input_audio_transcription.') && !message.type.endsWith('.delta'))){
           valid(true);
-          tools.observe(message,performance.now());
+          announcement=tools.observe(message,performance.now());
         }
-        const event=seedEvents ? seedEvents.read(message,Math.max(0,Math.round(performance.now()-(ready||opened)))) : message;
+        const event=seedEvents ? seedEvents.read(message,Math.max(0,Math.round(performance.now()-(ready||opened))),announcement) : message;
         if(!event)return;
         if(event.type==='caption.failed'){captionFailed=true;return;}
         if(event.type==='session.closed') {
@@ -354,7 +356,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
         if(pendingMute && now-pendingMute.at>4000)return stop('call_disconnected');
         if(now-ready>=lease.seconds*1000)return finishCall('call_limit');
         if(!muted && now-last>8000)return stop('call_disconnected');
-        tools?.tick(now);
+        tools?.tick(now,seedOutput.playing);
       }catch(e){stop(errorCode(e));}
     },500);watch.unref();
   }
