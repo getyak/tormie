@@ -158,6 +158,23 @@ fn context_pages_bounds_match_the_documented_payload_and_parser() {
     assert_eq!(flags["minimum"], 1);
     assert_eq!(flags["maximum"], 5);
     assert_eq!(flags["default"], 1);
+    for (name, key, expected) in [
+        ("byte_budget", "minimum", json!(2048)),
+        ("byte_budget", "maximum", json!(32768)),
+        ("query", "maxLength", json!(500)),
+        ("task", "maxLength", json!(1000)),
+        ("limit", "maximum", json!(20)),
+    ] {
+        assert_eq!(
+            payload["flags_schema"]["properties"][name][key],
+            expected,
+            "{name}.{key}"
+        );
+    }
+    let parent = data(&["schema", "context"]);
+    assert_eq!(parent["flags_schema"]["properties"]["pages"]["minimum"], 1);
+    assert_eq!(parent["flags_schema"]["properties"]["pages"]["maximum"], 5);
+    assert_eq!(parent["flags_schema"]["properties"]["pages"]["default"], 1);
     for value in ["0", "6"] {
         let result = run(&["context", "--pages", value]);
         assert_eq!(result.status.code(), Some(2), "pages={value}");

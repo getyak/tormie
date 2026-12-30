@@ -713,6 +713,41 @@ fn capability_cache_expires_and_is_not_read_through_a_symlinked_directory() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(unix)]
+#[test]
+fn capability_cache_ignores_fifo_files_without_blocking() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let dir = std::env::temp_dir().join(format!("tormie-capability-fifo-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cache = dir.to_str().unwrap().to_owned();
+    let stats_body = json!({"result":{"count":2,"scope":"library","as_of":"2026-12-31T00:00:00Z","filters":{}}});
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (200, stats_body.clone()),
+    ]);
+    let first = invoke_with_env(&origin, &["stats"], "", &[("TORMIE_CAPABILITY_CACHE", &cache)]);
+    assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
+    assert_eq!(fixture.join().unwrap().len(), 3);
+    let nested = dir.join("capabilities");
+    let file = std::fs::read_dir(&nested).unwrap().next().unwrap().unwrap().path();
+    std::fs::remove_file(&file).unwrap();
+    let cpath = CString::new(file.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(cpath.as_ptr(), 0o600) }, 0);
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (200, stats_body),
+    ]);
+    let result = invoke_with_env(&origin, &["stats"], "", &[("TORMIE_CAPABILITY_CACHE", &cache)]);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let requests = fixture.join().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[1].start.starts_with("GET /api/v1/config "));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn opt_in_timing_reports_failures_and_requires_exactly_one() {
     let (origin, fixture) = server::start(vec![

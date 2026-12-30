@@ -249,6 +249,43 @@ fn enrich(schema: &mut Value, words: &[String], flag_schema: Value) -> Result<()
     Ok(())
 }
 
+fn align_flag_constraints(schema: &mut Value, payload: &Value) {
+    let Some(properties) = payload.get("properties").and_then(Value::as_object) else {
+        return;
+    };
+    let Some(flags) = schema
+        .get_mut("flags_schema")
+        .and_then(|flags| flags.get_mut("properties"))
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    for (name, payload_property) in properties {
+        let (Some(payload_property), Some(flag)) = (
+            payload_property.as_object(),
+            flags.get_mut(name).and_then(Value::as_object_mut),
+        ) else {
+            continue;
+        };
+        if flag.get("type") != payload_property.get("type") {
+            continue;
+        }
+        for key in [
+            "minimum",
+            "maximum",
+            "minLength",
+            "maxLength",
+            "minItems",
+            "maxItems",
+            "default",
+        ] {
+            if let Some(value) = payload_property.get(key) {
+                flag.insert(key.to_owned(), value.clone());
+            }
+        }
+    }
+}
+
 pub(super) fn schema(words: &[String]) -> Result<Value, Failure> {
     let inventory = discovery(false);
     if words.is_empty() {
@@ -308,17 +345,17 @@ pub(super) fn schema(words: &[String]) -> Result<Value, Failure> {
     } else if schema.get("commands").is_none() {
         return Err(Failure::input("No schema is available for this command."));
     }
-    if matches!(name.as_str(), "context get" | "context")
-        && let Some(pages) = schema
-            .get_mut("flags_schema")
-            .and_then(|flags| flags.get_mut("properties"))
-            .and_then(|properties| properties.get_mut("pages"))
-    {
-        pages["minimum"] = json!(1);
-        pages["maximum"] = json!(5);
-        pages["default"] = json!(1);
-        pages["description"] =
-            json!("Follow up to this many bounded search pages before building the pack (default 1, maximum 5).");
+    let payload = schema.get("input_schema").cloned().or_else(|| {
+        (name == "context").then(|| {
+            entries
+                .iter()
+                .find(|row| row["command"] == "context get")
+                .and_then(|row| row.get("input_schema"))
+                .cloned()
+        })?
+    });
+    if let Some(payload) = payload {
+        align_flag_constraints(&mut schema, &payload);
     }
     schema["schema_version"] = json!(1);
     schema["product"] = json!("Tormie");

@@ -215,7 +215,7 @@
           "task": {"type":"string","maxLength":1000},
           "byte_budget": {"type":"integer","minimum":2048,"maximum":32768},
           "include_memory": {"type":"boolean"},
-          "pages": {"type":"integer","minimum":1,"maximum":5,"description":"Follow up to this many bounded search pages before building the pack. Default 1; maximum 5."},
+          "pages": {"type":"integer","minimum":1,"maximum":5,"default":1,"description":"Follow up to this many bounded search pages before building the pack. Default 1; maximum 5."},
           "agent": {"type":"string","description":"Optional CLI transport selector for the owned Agent policy; preserved in recovery inputs."}
         },
         "required": [],
