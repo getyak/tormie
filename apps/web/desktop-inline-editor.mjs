@@ -124,7 +124,9 @@ export function createInlineCardEditor({
   function grow(draft){
     const node=field(draft);
     if(!node?.isConnected)return;
-    if(node.tagName!=='TEXTAREA'){
+    // Shared desktop CSS already sizes textareas to content. A forced
+    // zero-height layout here can clamp the scroll position near the end.
+    if(node.tagName!=='TEXTAREA'||(node.closest('.common-desktop-root')&&CSS.supports('field-sizing','content'))){
       node.style.setProperty('min-height',Math.max(draft.minimum||0,54)+'px','important');
       return;
     }
@@ -168,6 +170,7 @@ export function createInlineCardEditor({
       ||hasEdits(draft)&&(!hasContent(draft,record)||changed||pendingConflict(record));
     draft.host.querySelector('[data-inline-cancel]').disabled=draft.saving||draft.closing||draft.recording||draft.pendingPermission;
     const readOnly=!!(draft.closing||draft.loading||draft.restoreError||draft.savingMedia);
+    draft.host.toggleAttribute('data-closing',!!draft.closing);
     const input=field(draft);
     if(input?.tagName==='TEXTAREA')input.readOnly=readOnly;
     else if(input){
@@ -199,7 +202,7 @@ export function createInlineCardEditor({
     for(const button of draft.host.parentElement?.querySelectorAll('[data-remove-saved-image]')||[]){
       button.disabled=!!(draft.saving||draft.closing||draft.loading||draft.restoreError);
     }
-    status.textContent=draft.loading?copy('edit.restoring'):draft.error||(!draft.noteTools&&draft.pasting?copy('capture.readingImage'):'')||(unavailable?copy('edit.originalUnavailable'):draft.saving?copy('ios.spaceSaving'):emptyAfterRemoval?copy('edit.emptySave'):'');
+    status.textContent=draft.loading?(draft.showRestoring?copy('edit.restoring'):''):draft.error||(!draft.noteTools&&draft.pasting?copy('capture.readingImage'):'')||(unavailable?copy('edit.originalUnavailable'):draft.saving?copy('ios.spaceSaving'):emptyAfterRemoval?copy('edit.emptySave'):'');
     const conflict=draft.host.querySelector('[data-inline-conflict]');
     const signature=changed?JSON.stringify([record.version,record.text]):'';
     const html=changed?'<p>'+(firstTranscript?copy('edit.transcriptCompare'):copy('edit.noteChanged'))+'</p><details><summary>'+escape(copy('edit.viewVersion',{version:record.version}))+'</summary><div class="inline-latest">'+escape(record.text)+'</div></details><button type="button" data-inline-rebase>'+escape(copy('edit.saveAsNew'))+'</button>':'';
@@ -251,7 +254,7 @@ export function createInlineCardEditor({
     host.innerHTML=`<div data-inline-writing></div><div class="inline-edit-footer" role="group" aria-label="${escape(copy('edit.controls'))}">
       <div class="inline-edit-tools" role="toolbar" aria-label="${escape(copy('edit.tools'))}"></div>
       ${iconSave?`<div class="inline-edit-actions">${cancelButton}<span data-inline-count class="note-character-count" title="${escape(copy('capture.characters'))}"></span>
-      <button type="button" data-inline-save data-save-icon aria-label="${escape(copy('ios.saveChanges'))}" title="${escape(copy('edit.saveChangesShortcut'))}">${icon('save',19)}</button></div>`
+      <button type="button" data-inline-save data-save-icon aria-label="${escape(copy('ios.saveChanges'))}" title="${escape(copy('edit.saveChangesShortcut'))}">${icon('check',16)}<span>${escape(copy('capture.save'))}</span></button></div>`
       :`<div class="inline-edit-actions"><span data-inline-count aria-hidden="true"></span>${cancelButton}<button type="button" data-inline-save title="${escape(copy('edit.saveChangesShortcut'))}">${escape(copy('ios.saveChanges'))}</button></div>`}
       </div><p data-inline-status role="status"></p><button type="button" data-inline-retry hidden>${escape(copy('edit.retryDraft'))}</button><div data-inline-conflict></div>`;
     if(!liveFormatting)host.querySelector('[data-inline-save]').setAttribute('aria-label',copy('edit.saveEdit'));
@@ -390,7 +393,14 @@ export function createInlineCardEditor({
   }
   async function restore(draft){
     const adapter=storage();if(!adapter){draft.loading=false;return;}
-    const attempt=(draft.restoreAttempt||0)+1;draft.restoreAttempt=attempt;draft.loading=true;draft.restoreError=false;draft.error='';refresh(draft);
+    const attempt=(draft.restoreAttempt||0)+1;draft.restoreAttempt=attempt;draft.loading=true;draft.showRestoring=false;draft.restoreError=false;draft.error='';refresh(draft);
+    // Keep the field protected immediately, but avoid a one-frame status
+    // line (and a layout change) when the local draft is already available.
+    const hint=setTimeout(()=>{
+      if(current(draft)&&draft.restoreAttempt===attempt&&draft.loading){
+        draft.showRestoring=true;refresh(draft);
+      }
+    },140);
     try{const [value]=await Promise.all([adapter.read(key(draft.id)),draft.media?.restore({strict:true})]);if(!current(draft)||draft.restoreAttempt!==attempt)return;
       if(value!==null&&value!==undefined){
         if(typeof value.text!=='string'||!Number.isInteger(value.expectedVersion)||value.expectedVersion<(draft.record.canCorrectVoice?0:1))throw new Error(copy('edit.readFailed'));
@@ -411,16 +421,22 @@ export function createInlineCardEditor({
       draft.anchor=null;
       if(draft.removedImages.size)onChange();
     }catch(error){if(current(draft)&&draft.restoreAttempt===attempt){draft.loading=false;draft.restoreError=true;draft.error=error.message||copy('edit.restoreFailed');refresh(draft);}}
+    finally{clearTimeout(hint);}
   }
-  function retire(draft){
-    draft.media?.dispose();
-    draft.noteTools?.dispose();
-    draft.resize?.disconnect();
-    draft.editor.dispose();
-    draft.host.remove();
+  function retire(draft,replace){
     drafts.delete(draft.id);
     openDrafts.delete(draft.id);
     if(focusDraft===draft.id)focusDraft=null;
+    // Let the list capture its reading anchor while the editor still occupies
+    // its full height. Removing a long edit first can move the next note up a screen.
+    try{replace();}
+    finally{
+      draft.media?.dispose();
+      draft.noteTools?.dispose();
+      draft.resize?.disconnect();
+      draft.editor.dispose();
+      draft.host.remove();
+    }
   }
   function captureReturnFocus(draft){
     if(!draft.host.contains(document.activeElement))return ()=>{};
@@ -478,12 +494,10 @@ export function createInlineCardEditor({
         const items=draft.media?.attachments()||[];
         if(items.length)await draft.media.clear({strict:true});
         if(!current(draft))return;
-        if(!onlyUnchanged||draft.dirty)await storage()?.remove(key(draft.id),{expectedKey:draft.savedKey??null});
+        if(draft.dirty)await storage()?.remove(key(draft.id),{expectedKey:draft.savedKey??null});
       }
       if(!current(draft)||owner!==getIdentity())return;
-      retire(draft);
-      onDiscard(draft.id);
-      onChange();
+      retire(draft,()=>{onDiscard(draft.id);onChange();});
       returnFocus();
     }
     catch(error){
@@ -552,8 +566,7 @@ export function createInlineCardEditor({
         if(!current(draft))return;
       }
       if(draft.revision===revision&&!draft.composing){
-        retire(draft);
-        onSaved(state,draft.id);
+        retire(draft,()=>onSaved(state,draft.id));
         returnFocus();
       }else{
         draft.expectedVersion=state.version;
@@ -634,7 +647,10 @@ export function createInlineCardEditor({
         const saveButton=host.querySelector('[data-inline-save]');
         if(saveButton){
           saveButton.title=copy('edit.saveChangesShortcut');
-          if(iconSave)saveButton.setAttribute('aria-label',copy('ios.saveChanges'));
+          if(iconSave){
+            saveButton.setAttribute('aria-label',copy('ios.saveChanges'));
+            saveButton.querySelector('span').textContent=copy('capture.save');
+          }
           else saveButton.textContent=copy('ios.saveChanges');
           if(!liveFormatting)saveButton.setAttribute('aria-label',copy('edit.saveEdit'));
         }

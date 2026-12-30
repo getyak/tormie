@@ -37,7 +37,7 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: reaching the end d
   await page.locator('.records-list [data-record]').first().waitFor();
   const scroller=page.locator('[data-mac-notes-scroll]');
   await scroller.evaluate(node=>{node.scrollTop=node.scrollHeight;});
-  await page.waitForFunction(()=>document.querySelectorAll('.records-list > [data-record]').length===50,{timeout:8000}).catch(()=>{});
+  await page.locator('[data-record="'+records[FIRST-1].id+'"]').waitFor();
   await page.waitForTimeout(200);
   // The reader reaches for the end again while the appended page is still in flight.
   await scroller.evaluate(node=>{node.scrollTop=node.scrollHeight;});
@@ -45,7 +45,7 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: reaching the end d
   release();
   // The next page has to be appended, not merely requested: a prefetch may already
   // have asked for it without the reader ever receiving it.
-  await page.waitForFunction(count=>document.querySelectorAll('.records-list > [data-record]').length>=count,FIRST+2,{timeout:8000});
+  await page.locator('[data-record="'+records[FIRST+1].id+'"]').waitFor();
   assert.ok(cursors.includes(String(FIRST+1)),'the page after the in-flight read is requested: '+JSON.stringify(cursors));
   assert.deepEqual(errors,[]);
 });

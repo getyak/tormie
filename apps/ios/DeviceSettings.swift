@@ -165,6 +165,7 @@ private enum DeviceSignOut {
 
 struct PrivacyAccountSettings: View {
   @Environment(\.interfaceLanguage) private var language
+  @AppStorage(AppSwitcherPrivacy.key) private var hideSwitcherPreview = false
   private struct PermissionRequest {
     let kind: String
     let epoch: UUID
@@ -188,6 +189,12 @@ struct PrivacyAccountSettings: View {
     Form {
       SettingsScope(title: language.text(processingOnly ? .iosProcessingConsentAccount : .iosYourDataChoices), detail: language.text(processingOnly ? .iosPrivacyIntro : .iosPrivacySeparate))
       if !processingOnly {
+        Section {
+          Toggle(language.text(.iosHideSwitcherPreview), isOn: $hideSwitcherPreview)
+            .accessibilityIdentifier("privacy-hide-switcher-preview")
+        } footer: {
+          Text(language.text(.iosHideSwitcherPreviewDetail))
+        }
         Section {
           NavigationLink { PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false) } label: {
             SettingsRow(language.text(.iosProvidersProcessing), detail: language.text(.iosAiTranscriptionConsent), symbol: "hand.raised")

@@ -256,9 +256,17 @@ extension UIApplication {
     guard let scene = notification.object as? UIWindowScene else { return }
     let cover = scene.windows.first { $0.accessibilityIdentifier == "private-workspace-preview" && !$0.isHidden }
     let opaque = cover?.isOpaque == true && cover?.alpha == 1 && cover?.backgroundColor?.cgColor.alpha == 1
-    let coversScene = cover?.frame.contains(scene.coordinateSpace.bounds) == true
+    let coversScene = cover?.frame.contains(scene.effectiveGeometry.coordinateSpace.bounds) == true
     let separate = cover?.isKeyWindow == false && (cover?.windowLevel.rawValue ?? 0) > UIWindow.Level.alert.rawValue
-    QAMetrics.mark("private-preview", ["opaque": opaque, "full": coversScene, "separate": separate])
+    let artwork = cover?.rootViewController?.view.subviews.compactMap { $0 as? UIImageView }
+      .contains { $0.accessibilityIdentifier == "private-preview-companion" && $0.image?.isSymbolImage == false && $0.frame.width > 60 } == true
+    QAMetrics.mark("private-preview", ["covered": cover != nil, "opaque": opaque, "full": coversScene, "separate": separate, "artwork": artwork])
+    // Render only the opaque privacy view. Never capture the underlying scene.
+    if QAMetrics.run.contains("testBackgroundPreview"), artwork, opaque, let view = cover?.rootViewController?.view {
+      let style = view.traitCollection.userInterfaceStyle == .dark ? "dark" : "light"
+      let image = UIGraphicsImageRenderer(bounds: view.bounds).image { view.layer.render(in: $0.cgContext) }
+      try? image.pngData()?.write(to: URL(fileURLWithPath: QAMetrics.root + "/__AUDIT_PHASE__-privacy-" + style + ".png"))
+    }
   }
 }
 #if TORMIE_QA_SHARE
@@ -366,6 +374,9 @@ private struct QAOrderedShare: View {
     try? Data("__AUDIT_PHASE__".utf8).write(
       to: URL(fileURLWithPath: QAMetrics.root + "/__AUDIT_PHASE__-host.txt"), options: .atomic)
     let env = ProcessInfo.processInfo.environment
+    if env["TORMIE_QA_RESET_SWITCHER_PREVIEW"] == "1" {
+      UserDefaults.standard.removeObject(forKey: AppSwitcherPrivacy.key)
+    }
     if env["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] == "1" {
       UserDefaults.standard.set(CaptureShortcuts.encode(CaptureShortcuts.defaults), forKey: CaptureShortcuts.key)
     }
@@ -438,7 +449,8 @@ private struct QAOrderedShare: View {
               .accessibilityIdentifier("qa-synthetic-chat-voice")
           }
         }
-        .preferredColorScheme(ProcessInfo.processInfo.environment["TORMIE_QA_DARK"] == "1" ? .dark : .light)
+        .preferredColorScheme(QAMetrics.run.contains("testBackgroundPreview") ? nil :
+          (ProcessInfo.processInfo.environment["TORMIE_QA_DARK"] == "1" ? .dark : .light))
         .environment(\.dynamicTypeSize, textSize)
     }
   }

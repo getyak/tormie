@@ -2631,21 +2631,37 @@ struct LiveConversation: View {
     }
   }
   @ViewBuilder private func pendingRow(_ message: QueuedMessage, proxy: ScrollViewProxy) -> some View {
-    ChatMessageSurface(fromUser: true) {
+    ChatMessageSurface(fromUser: true, indicator: {
+      PendingChatStatus(store: store, message: message)
+    }) {
       ChatSentText(text: message.displayText, onOpenQuote: { openQuote($0, proxy: proxy) })
       ForEach(message.attachments ?? []) { media in
         HStack(spacing: 10) {
           if media.kind == "image" { ChatLocalImage(store: store, media: media).frame(width: 92) }
           else if media.kind == "audio" { LocalVoicePlayer(store: store, media: media) }
           else { Label(media.kind == "audio" ? language.text(.iosAttVoiceMessage) : media.filename, systemImage: media.kind == "audio" ? "waveform" : "doc") }
-          Image(systemName: media.source != nil ? "checkmark.circle" : "clock").foregroundStyle(.secondary)
+          if media.source != nil {
+            Image(systemName: "checkmark.circle").foregroundStyle(.secondary)
+          }
         }.padding(10).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
       }
       ForEach(message.sources) { ref in
         pendingSourceButton(ref, message: message)
       }
-      PendingChatStatus(store: store, message: message) { result in
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { voiceMove = result }
+      if store.canKeepVoiceMessage(message) {
+        Button {
+          let key = store.conversationPresentationKey, owner = store.identity
+          Task {
+            let result = await store.keepVoiceMessage(message.id)
+            guard key == store.conversationPresentationKey, owner == store.identity else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { voiceMove = result }
+          }
+        } label: {
+          Label(language.text(.iosVoiceMoveDraft), systemImage: "tray.and.arrow.down")
+            .font(.footnote.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(TormiePressStyle()).foregroundStyle(liveGreen)
+          .accessibilityHint(language.text(.iosVoiceMoveHint))
+          .accessibilityIdentifier("voice-to-drafts-" + message.id.uuidString.lowercased())
       }
     }
   }
@@ -3071,13 +3087,19 @@ struct ReferencePreviewContent: View {
       .foregroundStyle(liveInk).frame(maxWidth: .infinity, alignment: .leading)
   }
 }
-struct ChatMessageSurface<Content: View>: View {
+struct ChatMessageSurface<Content: View, Indicator: View>: View {
   let fromUser: Bool
   var readingWidth = false
+  @ViewBuilder var indicator: () -> Indicator
   @ViewBuilder var content: () -> Content
   var body: some View {
     HStack(alignment: .bottom, spacing: 0) {
-      if fromUser { Spacer(minLength: 48) }
+      if fromUser {
+        // Use the existing margin. A receipt must never stretch the bubble
+        // or change the text wrapping when the server acknowledges a send.
+        Spacer(minLength: 4)
+        ZStack { indicator() }.frame(width: 44)
+      }
       VStack(alignment: .leading, spacing: 6, content: content)
         .padding(.horizontal, 13).padding(.vertical, readingWidth ? 11 : 9)
         .frame(maxWidth: readingWidth ? 680 : nil, alignment: .leading)
@@ -3128,33 +3150,36 @@ struct ChatSentText: View {
 private struct PendingChatStatus: View {
   @Bindable var store: WorkspaceStore
   let message: QueuedMessage
-  let moved: (WorkspaceStore.VoiceDraftMove) -> Void
   @Environment(\.interfaceLanguage) private var language
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var showingIssue = false
+  @State private var showProgress = false
   var body: some View {
-    HStack {
-      Spacer(minLength: 0)
-      if store.canKeepVoiceMessage(message) {
-        Button {
-          let key = store.conversationPresentationKey, owner = store.identity
-          Task {
-            let result = await store.keepVoiceMessage(message.id)
-            if key == store.conversationPresentationKey, owner == store.identity { moved(result) }
-          }
-        } label: {
-          Label(language.text(.iosVoiceMoveDraft), systemImage: "tray.and.arrow.down")
-            .font(.footnote.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
-        }.buttonStyle(TormiePressStyle()).foregroundStyle(liveGreen)
-          .accessibilityHint(language.text(.iosVoiceMoveHint))
-          .accessibilityIdentifier("voice-to-drafts-" + message.id.uuidString.lowercased())
-      }
+    Group {
       if store.deliveryFailures[message.id] != nil {
         Button { showingIssue = true } label: {
-          ReplyStateGlyph(state: .attention).frame(width: 44, height: 44)
+          ReplyStateGlyph(state: .attention).frame(width: 44, height: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(language.text(.iosLiveMessageNeedsAttention))
       } else {
-        ReplyStateGlyph(state: store.queuedMessageReplyState(message) ?? .queued)
-          .accessibilityLabel(localizedDeliveryStatus(store.deliveryStatus(message.id), language))
+        Group {
+          if store.networkPathOffline {
+            Image(systemName: "wifi.slash")
+          } else if !store.isSendingMessage(message.id) || reduceMotion {
+            Image(systemName: "arrow.up.circle")
+          } else {
+            ProgressView().controlSize(.mini).tint(liveReadingAnnotation)
+          }
+        }
+        .font(.footnote).foregroundStyle(liveReadingAnnotation)
+        .opacity(showProgress || store.networkPathOffline ? 1 : 0)
+        .frame(width: 44, height: 38)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(localizedDeliveryStatus(store.deliveryStatus(message.id), language))
+        .task(id: message.id) {
+          showProgress = false
+          do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+          showProgress = true
+        }
       }
     }.accessibilityIdentifier("pending-chat-status-" + message.id.uuidString.lowercased())
       .alert(language.text(.iosSendMessage), isPresented: $showingIssue) {
@@ -3179,14 +3204,14 @@ struct LiveMessageBubble: View {
   @State private var showReplyIssue = false
   private var fromUser: Bool { message.role == "user" }
   var body: some View {
-    VStack(alignment: .trailing, spacing: 0) {
-      ChatMessageSurface(fromUser: fromUser) { bubbleContent }
+    ChatMessageSurface(fromUser: fromUser, indicator: {
       if fromUser, discussionAnchor == nil, let state = store.sentReplyState(message),
         !store.waitingOnlyForNoteReview(store.sentReplyRun(message)),
         state == .attention || (state == .working && !store.hasLiveReply(for: message)) {
         replyStatus(state)
       }
-    }.modifier(ChatMessageActions(message: message, reactionsAvailable: discussionAnchor == nil && store.config?.capabilities.messageReactions == true,
+    }) { bubbleContent }
+    .modifier(ChatMessageActions(message: message, reactionsAvailable: discussionAnchor == nil && store.config?.capabilities.messageReactions == true,
       onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.messageAuthor(message),
       onShowReply: replyDestination, quickReaction: store.quickReaction(for: message),
       shareOwner: store.identity, shareEpoch: store.connectionOwnerEpoch,
@@ -3257,14 +3282,13 @@ struct LiveMessageBubble: View {
     ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
   }
   @ViewBuilder private func replyStatus(_ state: ReplyIndicatorState) -> some View {
-    HStack {
-      Spacer(minLength: 0)
+    Group {
       if state == .attention {
         replyStatusButton(state) { showReplyIssue = true }
       } else if store.canStopSentReply(message) {
         replyStatusButton(state, label: language.text(.iosLiveReplyInProgress)) { showReplyIssue = true }
       } else {
-        ReplyStateGlyph(state: state).frame(minHeight: 19)
+        ReplyStateGlyph(state: state).frame(height: 38)
       }
     }.accessibilityIdentifier("sent-reply-status-" + message.id)
   }
@@ -3272,7 +3296,7 @@ struct LiveMessageBubble: View {
                                  action: @escaping () -> Void) -> some View {
     Button(action: action) {
       ReplyStateGlyph(state: state)
-        .frame(width: 44, height: 44, alignment: .trailing)
+        .frame(width: 44, height: 44)
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -3314,7 +3338,7 @@ struct LiveAssistantBubble: View {
     }
   }
   @ViewBuilder private func assistantSurface(text: String, readingWidth: Bool, reviewing: Bool) -> some View {
-    ChatMessageSurface(fromUser: false, readingWidth: readingWidth) {
+    ChatMessageSurface(fromUser: false, readingWidth: readingWidth, indicator: { EmptyView() }) {
       let author = message.map(store.messageAuthor) ?? (discussion == nil ? store.runAuthor(runID) : "Tormie")
       if author != "Tormie" || (discussion == nil && store.selectedConversationAgentID != "tormie") {
         Text(author).font(.caption.weight(.semibold)).foregroundStyle(liveGreen)

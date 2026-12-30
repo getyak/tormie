@@ -1,4 +1,5 @@
 'use strict';
+const {noteIDs,readThrough}=require('./helpers/notes-window.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {join}=require('node:path');
@@ -335,8 +336,7 @@ for(const width of [1440,390])test(`chronological selection reads complete pages
  await title.click();await panel.getByRole('combobox',{name:'Note order'}).selectOption('oldest');
  await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records.at(-1).id);
  assert.equal(await title.evaluate(node=>node===document.activeElement),true);
- const loadAll=async()=>{for(let i=0;i<12&&await cards.count()<73;i++){await page.locator('[data-desktop-feed]').evaluate(node=>node.scrollTop=node.scrollHeight);await page.waitForTimeout(150);}};
- await loadAll();assert.equal(await cards.count(),73);assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(n=>n.dataset.record)),[...records].reverse().map(n=>n.id));
+ assert.deepEqual(await readThrough(page,73),[...records].reverse().map(n=>n.id));
  await title.click();await panel.waitFor();
  const dateBounds=await panel.evaluate(node=>({menu:node.getBoundingClientRect().toJSON(),form:node.querySelector('form').getBoundingClientRect().toJSON()}));
  assert.ok(dateBounds.form.width>0&&dateBounds.form.height>0,'date controls must have a visible layout');
@@ -348,7 +348,7 @@ for(const width of [1440,390])test(`chronological selection reads complete pages
  assert.equal(await editor.evaluate(node=>node===window.orderEditor),true);assert.equal(await editor.evaluate(node=>node.value??node.textContent),'Synthetic order draft');assert.equal(await search.evaluate(node=>node===document.activeElement),false);
  await title.click();await panel.getByRole('button',{name:'All notes',exact:true}).click();await page.waitForTimeout(200);assert.equal(reads.at(-1).sort,'oldest');assert.equal(reads.at(-1).captured_from,undefined);
  await title.click();await panel.getByRole('combobox',{name:'Note order'}).selectOption('newest');await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records[0].id);
- await loadAll();assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(n=>n.dataset.record)),records.map(n=>n.id));
+ assert.deepEqual(await readThrough(page,73),records.map(n=>n.id));
 });
 
 test('scrolling a cached Notes page during refresh resumes its missing page', async t => {
@@ -376,14 +376,15 @@ test('scrolling a cached Notes page during refresh resumes its missing page', as
  await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records.at(-1).id);
  holdNewest=true;
  await title.click();await order.selectOption('newest');await refreshStarted;
- assert.equal(await cards.count(),17);
+ const firstPage=await noteIDs(page);
+ assert.equal(firstPage.length,17);
  await page.locator('[data-desktop-feed]').evaluate(node=>{
   node.scrollTop=node.scrollHeight;
   node.dispatchEvent(new Event('scroll'));
  });
  release();
- await cards.nth(33).waitFor({timeout:2500});
- assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.record)),records.map(record=>record.id));
+ await page.locator('[data-record="'+records[17].id+'"]').waitFor({timeout:2500});
+ assert.deepEqual(await readThrough(page,34,firstPage),records.map(record=>record.id));
 });
 
 test('oldest pending capture opens a same-device receipt without clearing scope',async t=>{

@@ -1,4 +1,5 @@
 'use strict';
+const {readThrough}=require('./helpers/notes-window.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {mkdtemp,rm,mkdir,copyFile,chmod}=require('node:fs/promises');
@@ -1023,12 +1024,8 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
   await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,filler[0].id);
   if(mac)await page.locator('[data-note-cache]').waitFor({state:'hidden'});
   assert.equal(await cards.count(),20);
-  const scrollPort=mac?page.locator('[data-mac-notes-scroll]'):feed;
-  await scrollPort.evaluate(node=>{node.scrollTop=node.scrollHeight;});
-  await cards.nth(25).waitFor({state:'attached'});
+  assert.deepEqual(await readThrough(page,26),filler.map(record=>record.id));
   assert.ok(pages.includes(200),'the continuation was read successfully');
-  assert.equal(await cards.count(),26);
-  assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.record)),filler.map(record=>record.id));
   await open();
   await links.first().waitFor({state:'attached'});
   assert.deepEqual((await citations()).map(link=>link.record_id),[filler[0].id]);

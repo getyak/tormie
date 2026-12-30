@@ -78,6 +78,7 @@ function releasePhotos() {
 let spaceQAAgent;
 let setupBaseline;
 let captureGate = false;
+let holdChat = false;
 let captureOffline = false;
 let rejectShortNoteRead = 0;
 let holdShortNoteRead = false;
@@ -236,7 +237,8 @@ const server = createServer(async (req, res) => {
       JSON.parse(explicit.content.slice(explicitPrefix.length)).find(source => source.record_id === fixtures.find(item => item.index === 0).id);
     const captureFeedback = product05 && messages.some(message =>
       typeof message.content === 'string' && message.content.includes(product05.text));
-    const chunks = captureFeedback
+    // Keep the user's short turn in the viewport for the delivery geometry check.
+    const chunks = latest?.content === 'Hi again?' ? ['SYNTHETIC quick reply.'] : captureFeedback
       ? ['SYNTHETIC feedback on the saved capture.']
       : quoteOnly
       ? ['SYNTHETIC reply to your card.', `\n\n[Cited card](#tormie-source/${quoteOnly.record_id}/${quoteOnly.version}/${quoteOnly.coordinate})`]
@@ -255,6 +257,7 @@ const server = createServer(async (req, res) => {
       releaseEditProbe();
       delay = 0;
       captureGate = false;
+      holdChat = false;
       captureOffline = false;
       rejectShortNoteRead = 0;
       releaseShortReads();
@@ -415,6 +418,7 @@ const server = createServer(async (req, res) => {
       let body = ''; for await (const chunk of req) body += chunk;
       const value = JSON.parse(body);
       captureGate = value.hold === true;
+      holdChat = value.messages === true;
       watchedOfflineReads = 0;
       watchedOfflineAsset = value.offline && typeof value.watchRecording === 'string'
         ? store.getRecord(user.id, value.watchRecording).record.assets.find(asset => asset.mime_type?.startsWith('audio/'))?.id
@@ -606,7 +610,8 @@ const server = createServer(async (req, res) => {
     }
     req.socket.destroy(); return;
   }
-  if (captureGate && isTextCapture) await new Promise(resolve => heldCaptures.push(resolve));
+  const isChat = req.method === 'POST' && ['/api/v1/messages', '/api/v1/messages/message-only'].includes(req.url);
+  if (captureGate && (isTextCapture || (holdChat && isChat))) await new Promise(resolve => heldCaptures.push(resolve));
   if (editProbe && !editProbe.compare && req.method === 'PATCH' && req.url === '/api/v1/records/' + editProbe.id) {
     // Withhold only the successful acknowledgement. The normal HTTP handler
     // must have committed B before the user edits C and kills the client.

@@ -778,6 +778,7 @@ private struct SavedVoiceTextKey: Hashable {
       return committingCaptures.contains(capture.id) ? previousLocalEdits[capture.id] : capture
     }
   }
+  func isSendingMessage(_ id: UUID) -> Bool { messageDeliveryStages[id] != nil || committingMessages.contains(id) }
   func deliveryStatus(_ id: UUID) -> String {
     if committingCaptures.contains(id) || committingMessages.contains(id) { return "Saving on this device…" }
     if let stage = messageDeliveryStages[id] { return stage.label }
@@ -883,10 +884,6 @@ private struct SavedVoiceTextKey: Hashable {
       state?.pending.items[index].syncBlocked = true
       self.error = WorkspaceError.storage.localizedDescription
     }
-  }
-  func queuedMessageReplyState(_ message: QueuedMessage) -> ReplyIndicatorState? {
-    guard message.requestAI else { return nil }
-    return deliveryFailures[message.id] == nil ? .queued : .attention
   }
   func sentReplyState(_ message: ServiceMessage) -> ReplyIndicatorState? {
     sentReplyStatuses[message.id.lowercased()]?.indicator

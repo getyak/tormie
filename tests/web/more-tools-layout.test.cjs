@@ -41,7 +41,9 @@ test('Notes toolbars keep full-size actions and Save on one row as the writing c
  await draft.fill('Synthetic draft');
  await page.locator('[data-record] .record-body').first().dblclick();
  await page.locator('.inline-edit-footer').waitFor();
- for(const width of [1280,712,375,320,390,820,1280]){
+ // A wider fallback font on Linux used to push Files into the overflow menu.
+ await page.addStyleTag({content:'@media (width: 321px) { .inline-edit-actions button { font: 15px monospace !important; } }'});
+ for(const width of [1280,712,375,320,321,390,820,1280]){
   await page.setViewportSize({width,height:800});
   await page.waitForFunction(()=>document.querySelector('.shell').getAnimations().every(a=>a.playState!=='running'));
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -56,6 +58,7 @@ test('Notes toolbars keep full-size actions and Save on one row as the writing c
    return {invalid:invalid.map(b=>b.getAttribute('aria-label')),labels:controls.map(b=>b.getAttribute('aria-label'))};
   }));
   assert.equal(rows.length,2);
+  assert.equal(await page.locator('[data-inline-save] span').isVisible(),true,width+'px Save label');
   for(const {invalid,labels} of rows){
    assert.deepEqual(invalid,[],width+'px');
    for(const label of ['Add files','Record voice'])assert.ok(labels.includes(label),width+'px '+label);

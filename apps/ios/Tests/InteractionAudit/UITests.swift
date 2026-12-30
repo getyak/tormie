@@ -300,6 +300,7 @@ import XCTest
     XCTAssertFalse(app.switches["Allow AI processing"].exists)
     settingsControl("privacy-processing").tap()
     XCTAssertTrue(app.switches["Allow AI processing"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.switches["privacy-hide-switcher-preview"].exists)
     XCTAssertFalse(app.buttons["Delete account"].exists, "Processing consent is separate from destructive account actions")
     snapshot("settings-processing")
     app.buttons["settings-done"].tap()
@@ -460,8 +461,9 @@ import XCTest
     case captureRetry = "capture-retry"
   }
 
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, recordingDraft: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false, pendingRecording: String? = nil, waitForInitialRecordsLayout: Bool = false, editPhoto: Bool = false) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, recordingDraft: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false, pendingRecording: String? = nil, waitForInitialRecordsLayout: Bool = false, editPhoto: Bool = false, resetSwitcherPreview: Bool = false) {
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
+    app.launchEnvironment["TORMIE_QA_RESET_SWITCHER_PREVIEW"] = resetSwitcherPreview ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_EMPTY_OUTBOX"] = startWithEmptyOutbox ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_EDIT_PHOTO"] = editPhoto ? "1" : "0"
@@ -2889,6 +2891,10 @@ import XCTest
     panel.buttons["Done"].tap()
   }
 
+  private var systemShareClose: XCUIElement {
+    app.buttons.matching(NSPredicate(format: "identifier == %@ OR label ==[c] %@", "header.closeButton", "Close")).firstMatch
+  }
+
   func test23ShareCardFormatsAndSystemCancellation() {
     launch()
     app.buttons["record-more-" + firstID].tap()
@@ -2923,7 +2929,7 @@ import XCTest
       let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: share)
       XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
       share.tap()
-      let close = app.buttons["Close"].firstMatch
+      let close = systemShareClose
       XCTAssertTrue(close.waitForExistence(timeout: 10))
       snapshot("share-system-" + format.components(separatedBy: " ").first!.lowercased())
       close.tap()
@@ -3159,7 +3165,7 @@ import XCTest
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: image)
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
     image.tap()
-    let close = app.buttons["Close"].firstMatch
+    let close = systemShareClose
     XCTAssertTrue(close.waitForExistence(timeout: 10))
     close.tap()
     studio.buttons["Done"].tap()
@@ -5637,7 +5643,7 @@ import XCTest
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: export)
     await fulfillment(of: [ready], timeout: 12)
     export.tap()
-    let close = app.buttons["Close"].firstMatch
+    let close = systemShareClose
     XCTAssertTrue(close.waitForExistence(timeout: 10))
     let png = try Data(contentsOf: URL(fileURLWithPath: root + "/share-" + runName + ".png"))
     XCTAssertEqual(Array(png.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
@@ -5806,7 +5812,7 @@ import XCTest
     let shareImage = app.buttons["Share image"]
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: shareImage)], timeout: 12)
     shareImage.tap()
-    let close = app.buttons["Close"].firstMatch
+    let close = systemShareClose
     XCTAssertTrue(close.waitForExistence(timeout: 10))
     close.tap()
     studio.buttons["Done"].tap()
@@ -6107,6 +6113,17 @@ import XCTest
       XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expected, object: primary)], timeout: 8), .completed)
       XCTAssertTrue(app.navigationBars["Share"].exists)
       if platform == "WeChat" {
+        XCTAssertTrue(primary.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        primary.tap()
+        let close = systemShareClose
+        XCTAssertTrue(app.staticTexts["Save Image"].waitForExistence(timeout: 15))
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 12))
+        // iOS may replace the initial placeholder header while loading the thumbnail.
+        _ = close.wait(for: \.label, toEqual: "Close", timeout: 15)
+        snapshot("wechat-image-sheet")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 15), "Dismiss the system image sheet")
+        XCTAssertTrue(primary.wait(for: \.isHittable, toEqual: true, timeout: 12))
         app.buttons["Copy as Quote"].tap()
         XCTAssertTrue(app.staticTexts["Quote copied. Paste it into your WeChat chat."].waitForExistence(timeout: 5))
         snapshot("wechat-quote")
@@ -6322,31 +6339,119 @@ import XCTest
     return current
   }
 
+  func testPendingChatIndicatorStaysBesideShortText() async throws {
+    launch(requireFirstFixture: false)
+    conversation()
+    let input = app.textViews["message-draft"]
+    let text = "Hi again?"
+    let oldIDs = Set(try await syntheticSavedMessages().compactMap { $0["id"] as? String })
+    replaceChatDraft(input, with: text)
+    control("capture-gate", ["hold": true, "messages": true])
+    defer { control("capture-gate", [:]) }
+    app.buttons["message-send"].tap()
+    let indicator = app.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier BEGINSWITH 'pending-chat-status-'")).firstMatch
+    XCTAssertTrue(indicator.waitForExistence(timeout: 8))
+    let words = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    XCTAssertTrue(words.waitForExistence(timeout: 5))
+    let start = words.frame
+    snapshot("chat-waiting")
+    XCTAssertLessThanOrEqual(indicator.frame.maxX, words.frame.minX)
+    XCTAssertLessThan(abs(indicator.frame.midY - words.frame.midY), 8)
+    XCTAssertGreaterThan(indicator.frame.minX, app.frame.midX)
+    control("capture-gate", [:])
+    XCTAssertTrue(indicator.waitForNonExistence(timeout: 12))
+    XCTAssertTrue(words.waitForExistence(timeout: 5))
+    // This shared conversation adds a quoted note on receipt. Its wider frame
+    // moves the text left, but must not reflow the short message itself.
+    XCTAssertEqual(words.frame.width, start.width, accuracy: 1)
+    XCTAssertEqual(words.frame.height, start.height, accuracy: 1)
+    let originals = try await syntheticSavedMessages().filter {
+      !oldIDs.contains($0["id"] as? String ?? "") && $0["role"] as? String == "user"
+    }
+    XCTAssertEqual(originals.count, 1)
+    XCTAssertEqual(originals.first?["text"] as? String, text)
+    snapshot("chat-accepted")
+  }
+
+  private func checkSwitcherCover(_ expected: Bool) throws {
+    let count = try currentRunEvents().filter { $0["event"] as? String == "private-preview" }.count
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 6) || app.state == .runningBackgroundSuspended)
+    app.activate()
+    let events = try currentRunEvents().filter { $0["event"] as? String == "private-preview" }
+    XCTAssertGreaterThan(events.count, count)
+    XCTAssertEqual(events.last?["covered"] as? Bool, expected)
+  }
+
+  private func changeSwitcherPrivacy(from initial: Bool) {
+    let settings = app.buttons["workspace-menu-settings"]
+    tapAndWait(app.buttons["workspace-menu"], for: settings)
+    let home = app.navigationBars["Settings"]
+    tapAndWait(settings, for: home, from: settings)
+    let toggle = app.switches["privacy-hide-switcher-preview"].firstMatch
+    tapAndWait(settingsControl("settings-privacy"), for: toggle, from: home)
+    XCTAssertEqual(toggle.value as? String, initial ? "1" : "0")
+    if !initial { snapshot("switcher-default") }
+    // A long simulated tap can enter thumb tracking on a busy device.
+    // Slide the thumb to its destination within the trailing switch.
+    let trailing = toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+    let off = trailing.withOffset(CGVector(dx: -56, dy: 0))
+    let on = trailing.withOffset(CGVector(dx: -24, dy: 0))
+    (initial ? on : off).press(forDuration: 0.2, thenDragTo: initial ? off : on)
+    let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", initial ? "0" : "1"), object: toggle)
+    XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 6), .completed)
+    if !initial { snapshot("switcher-enabled") }
+    tapAndWait(app.buttons["settings-done"], for: toggle, toAppear: false)
+    XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 8))
+  }
+
   func testBackgroundPreviewCoversPresentedEditorAndKeepsTheDraft() throws {
+    launch(requireFirstFixture: false, resetSwitcherPreview: true)
+    try checkSwitcherCover(false)
+    changeSwitcherPrivacy(from: false)
+    try checkSwitcherCover(true)
+    // beginEdgeEdit launches a new process. Only the saved choice can protect it.
+    app.terminate()
     _ = beginEdgeEdit(photos: 1)
     let editor = app.textViews["record-edit-draft"]
     editor.tap()
     editor.typeText("ynthetic local words")
     let original = try XCTUnwrap(editor.value as? String)
-    let count = try currentRunEvents().filter { $0["event"] as? String == "private-preview" }.count
-    XCUIDevice.shared.press(.home)
-    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 6) || app.state == .runningBackgroundSuspended)
-    app.activate()
-    XCTAssertTrue(editor.waitForExistence(timeout: 6))
-    let events = try currentRunEvents().filter { $0["event"] as? String == "private-preview" }
-    XCTAssertGreaterThan(events.count, count)
-    let evidence = try XCTUnwrap(events.last)
-    for field in ["opaque", "full", "separate"] { XCTAssertEqual(evidence[field] as? Bool, true, field) }
-    let all = try currentRunEvents()
-    let background = try XCTUnwrap(all.lastIndex { $0["event"] as? String == "private-preview" })
-    let active = all.dropFirst(background + 1).first { $0["event"] as? String == "private-preview-return" }
-    XCTAssertEqual(active?["uncovered"] as? Bool, true, "The privacy layer was removed on activation")
-    XCTAssertEqual(editor.value as? String, original)
-    XCTAssertTrue(editor.isHittable)
-    editor.tap()
-    editor.typeText(" after return")
-    XCTAssertTrue((editor.value as? String)?.contains("after return") == true)
+    let device = XCUIDevice.shared
+    let previous = device.appearance
+    defer { device.appearance = previous }
+    for dark in [false, true] {
+      device.appearance = dark ? .dark : .light
+      let count = try currentRunEvents().filter { $0["event"] as? String == "private-preview" }.count
+      XCUIDevice.shared.press(.home)
+      XCTAssertTrue(app.wait(for: .runningBackground, timeout: 6) || app.state == .runningBackgroundSuspended)
+      app.activate()
+      XCTAssertTrue(editor.waitForExistence(timeout: 6))
+      let events = try currentRunEvents().filter { $0["event"] as? String == "private-preview" }
+      XCTAssertGreaterThan(events.count, count)
+      let evidence = try XCTUnwrap(events.last)
+      for field in ["opaque", "full", "separate", "artwork"] { XCTAssertEqual(evidence[field] as? Bool, true, field) }
+      let all = try currentRunEvents()
+      let background = try XCTUnwrap(all.lastIndex { $0["event"] as? String == "private-preview" })
+      let active = all.dropFirst(background + 1).first { $0["event"] as? String == "private-preview-return" }
+      XCTAssertEqual(active?["uncovered"] as? Bool, true, "The privacy layer was removed on activation")
+      XCTAssertEqual(editor.value as? String, original)
+      XCTAssertTrue(editor.isHittable)
+      let style = dark ? "dark" : "light"
+      XCTAssertTrue(FileManager.default.fileExists(atPath: root + "/" + phase + "-privacy-" + style + ".png"))
+    }
+    // Tapping a focused insertion point again opens the system edit menu.
+    if !app.keyboards.firstMatch.waitForExistence(timeout: 3) { editor.tap() }
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
+    editor.typeText("42")
+    let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "42"), object: editor)
+    XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 6), .completed)
     snapshot("background-private-editor-return")
+    app.terminate()
+    launch(requireFirstFixture: false)
+    changeSwitcherPrivacy(from: true)
+    try checkSwitcherCover(false)
   }
 
   func testSyncReportContainsNoOriginalOrDeviceIdentity() async throws {

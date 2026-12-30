@@ -24,7 +24,9 @@ export function desktopCard({
  // An Agent proposal has a status instead of a capture time. It must not
  // participate in feed navigation, shortcuts or record actions.
  const record=id==null?'':` tabindex="0" data-record="${esc(id)}"`;
- const title=heading||`<time class="card-record-time" datetime="${esc(timestamp)}" title="${esc(stampTitle)}">${esc(stampLabel)}</time>`;
+ const parts=/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$/.exec(stampLabel);
+ const stamp=parts?`${parts[1]} <span class="card-record-clock">${parts[2]}</span>`:esc(stampLabel);
+ const title=heading||`<time class="card-record-time" datetime="${esc(timestamp)}" title="${esc(stampTitle)}">${stamp}</time>`;
  return `<article class="record note-card${editing?' is-editing':''} ${esc(classes)}"${record} aria-label="${esc(label)}" ${attributes}><div class="record-top card-record-header">${title}${badges}<div class="record-actions">${actions}</div></div>${body}${details}</article>`;
 }
 export function desktopInsightButton(id,{local=false,hint,unread=false}={}){

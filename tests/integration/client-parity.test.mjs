@@ -266,9 +266,9 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
         assert.ok(Math.abs(captureX-columnX)<=1&&Math.abs(captureWidth-columnWidth)<=1,host+' capture follows the reading column');
         assert.ok(Math.abs(cardX-columnX)<=1&&Math.abs(cardWidth-columnWidth)<=1,host+' note follows the reading column');
         const [top,inset,bottom]=snapshot['[data-record="'+note.id+'"]'].padding.split(' ').map(parseFloat);
-        assert.equal(top,12);
+        assert.equal(top,9,host+' uses the shared compact timestamp inset');
         assert.ok(Math.abs(inset-Math.max(12,Math.min(cardWidth*.03,20)))<.05,host+' note padding follows its card width');
-        assert.equal(bottom,16);
+        assert.equal(bottom,15,host+' preserves space below the note body');
         if(width===1440)assert.equal(columnWidth,limit);
       }
       const cardKey='[data-record="'+note.id+'"]';

@@ -75,6 +75,8 @@
   --note-card-type-leading: 1.65;
 }
 :is(#app,#application) [data-note-card-list] {
+  --note-card-line: color-mix(in srgb, var(--mac-line) 58%, var(--mac-paper));
+  --note-card-lift: 0 1px 2px #17192205;
   display: grid;
   grid-template-columns: minmax(0,1fr);
   gap: 12px;
@@ -92,7 +94,7 @@
   min-width: 0;
   width: 100%;
   margin: 0;
-  padding: 12px clamp(12px,3cqi,20px) 16px;
+  padding: 9px clamp(12px,3cqi,20px) 15px;
   border: 1px solid var(--note-card-line,var(--hairline,#dedee3));
   border-radius: 14px;
   background: var(--note-card-paper,var(--paper,#fff));
@@ -111,7 +113,7 @@
   align-items: center;
   gap: 8px;
   min-height: 28px;
-  margin-bottom: 8px;
+  margin-bottom: 3px;
   color: var(--note-card-secondary,var(--secondary,#61636c));
 }
 :is(#app,#application,.agent-note-surface) .note-card .card-record-time {
@@ -121,6 +123,7 @@
   font-variant-numeric: tabular-nums;
   color: inherit;
 }
+.card-record-time .card-record-clock { margin-inline-start: .28em; font-weight: 550; }
 :is(#app,#application,.agent-note-surface) .note-card .record-actions {
   display: flex;
   align-items: center;
@@ -158,7 +161,7 @@
   font: inherit;
   white-space: pre-wrap;
 }
-:is(#app,#application,.agent-note-surface) .note-card :is(.note-markdown,.note-card-writing) :is(ol,ul) > li { margin-block-end: .5em; }
+:is(#app,#application,.agent-note-surface) .note-card :is(.note-markdown,.note-card-writing) :is(ol,ul) > li { margin-block-end: .42em; }
 :is(#app,#application,.agent-note-surface) .note-card :is(.note-markdown,.note-card-writing) :is(ol,ul) > li:last-child { margin-block-end: 0; }
 :is(#app,#application,.agent-note-surface) .note-card :is(.note-markdown,.note-card-writing,[data-inline-writing] .vditor-reset) > :last-child { margin-block-end: 0; }
 :is(#app,#application,.agent-note-surface) .note-card :is(.note-markdown,.note-card-writing) > :first-child { margin-block-start: 0; }
@@ -252,9 +255,18 @@
   }
 }
 /* Keep the focus indicator inside the clipped Notes viewport. */
-:is(.desktop-surface,#application.desktop-surface) :is(.record[data-record],.record-scroll,#recordScroller):focus:not(:focus-visible) { outline:none; }
-:is(.desktop-surface,#application.desktop-surface) :is(.record[data-record],.record-scroll,#recordScroller):focus-visible {
-  outline:2px solid #426e55; outline-offset:-2px;
+:is(.desktop-surface,#application.desktop-surface) :is(.record[data-record],.record-scroll,#recordScroller,#saved-notes):focus:not(:focus-visible) { outline:none; }
+:is(.desktop-surface,#application.desktop-surface) :is(.record[data-record],.record-scroll,#recordScroller,#saved-notes):focus-visible {
+  outline:2px solid var(--mac-accent,#426e55); outline-offset:-2px;
+}
+/* Keep the original date beside a deep keyboard match without duplicating the header. */
+@media (min-height: 500px) and (pointer: fine) {
+  .note-card[data-deep-result]:not(.is-editing) .card-record-header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--note-card-paper,var(--paper,#fff));
+  }
 }
 :is(.desktop-surface,#application.desktop-surface) .record-body { font-size:var(--writing-size,15px); line-height:var(--writing-leading,1.65); overflow-wrap:anywhere; white-space:normal; }
 :is(.desktop-surface,#application.desktop-surface) .record-body>:first-child { margin-top:0; }
@@ -589,7 +601,7 @@
 :where(:root) {
   --mac-paper: #fff;
   --mac-canvas: #fdfdfc;
-  --mac-notes-canvas: #f7f7f9;
+  --mac-notes-canvas: #f6f7f6;
   --mac-ink: #222327;
   --mac-secondary: #61636c;
   --mac-line: #dedee3;
@@ -644,7 +656,7 @@
   min-height: 51px;
   margin: 0 auto;
   padding-block: 7px;
-  border-bottom: 1px solid color-mix(in srgb, var(--mac-line) 70%, transparent);
+  border-bottom: 0;
 }
 :root :is(#app,#application).common-desktop-root [data-mac-notes] .feed-heading .wordmark {
   font-size: 22px;
@@ -665,19 +677,34 @@
   background: transparent;
 }
 :root :is(#app,#application).common-desktop-root .desktop-notes-search {
-  flex-basis: 6rem;
+  flex-basis: 10rem;
   min-width: 34px;
-  width: 6rem;
+  width: 10rem;
+}
+@container note-column (max-width: 540px) {
+  :root :is(#app,#application).common-desktop-root .desktop-notes-search {
+    flex-basis: 7rem;
+    width: 7rem;
+  }
+}
+.notes-search-key {
+  flex: none;
+  padding-inline-end: 7px;
+  font: 500 12px/1.4 system-ui, sans-serif;
+}
+.desktop-notes-search:is(:focus-within,[data-search-active]) .notes-search-key { display:none; }
+@container notes-search (max-width: 132px) {
+  .notes-search-key { display: none; }
 }
 :root :is(#app,#application).common-desktop-root .desktop-notes-tools > [data-desktop-drafts] { border: 0; padding: 0; }
 :root :is(#app,#application).common-desktop-root .desktop-notes-tools .desktop-search-field {
   min-height:38px;
   padding-inline:10px 4px;
-  border:1px solid var(--mac-line);
-  border-radius:13px;
-  background:color-mix(in srgb,var(--mac-paper) 68%,transparent);
+  border:1px solid transparent;
+  border-radius:11px;
+  background:color-mix(in srgb,var(--mac-control) 74%,transparent);
   color:var(--mac-secondary);
-  box-shadow:0 1px 2px #17192206;
+  box-shadow:none;
   transition:border-color .14s, background-color .14s, box-shadow .14s;
 }
 :root :is(#app,#application).common-desktop-root .desktop-notes-tools .desktop-search-field:hover {
@@ -716,7 +743,7 @@
   min-block-size: 0;
   width: calc(100% - 2 * var(--mac-notes-gutter));
   max-width: var(--mac-notes-width);
-  margin: 10px auto 12px;
+  margin: 5px auto 14px;
   padding-inline: 0;
 }
 :root :is(#app,#application).common-desktop-root .shell:not(.quick-note) [data-mac-notes-capture] :is(.mac-capture-rest, .mac-note-composer) {
@@ -724,9 +751,11 @@
 }
 :root :is(#app,#application).common-desktop-root .shell:not(.quick-note) [data-mac-notes-capture] .mac-capture-rest {
   background: var(--mac-paper);
+  border-color: color-mix(in srgb, var(--mac-focus) 40%, var(--mac-line));
+  box-shadow: 0 2px 5px color-mix(in srgb, var(--mac-accent) 6%, transparent);
 }
 :root :is(#app,#application).common-desktop-root .shell:not(.quick-note) [data-mac-notes-capture] .mac-capture-rest:hover {
-  background: var(--mac-hover);
+  border-color: var(--mac-focus);
 }
 /* Pass the available height down to the document. The toolbar stays outside
    its scroll area and the writer shrinks naturally when text is removed. */
@@ -779,7 +808,7 @@
   border-radius: 14px;
   background: var(--mac-control);
   color: var(--mac-secondary);
-  transition: background-color 140ms ease;
+  transition: border-color 140ms ease;
 }
 :is(#app,#application).common-desktop-root .mac-capture-rest:hover { background: var(--mac-hover); }
 :is(#app,#application).common-desktop-root [data-composer-open] .mac-capture-rest { display: none; }
@@ -791,12 +820,28 @@
 }
 :is(#app,#application).common-desktop-root .mac-capture-rest button:focus-visible { outline: 2px solid var(--mac-focus); }
 :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-rest] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   flex: 1;
   min-width: 0;
   min-height: 40px;
   margin-inline-start: 4px;
-  padding-inline: 12px;
+  padding-inline: 12px 0;
+  font-size: 15px;
   text-align: start;
+}
+:is(#app,#application).common-desktop-root [data-capture-rest] > svg {
+  flex: none;
+  color: var(--mac-accent);
+}
+:is(#app,#application).common-desktop-root [data-capture-rest-state] {
+  flex: none;
+  color: var(--mac-accent-ink);
+  font-size: 13px;
+  font-weight: 600;
+  padding-inline-end: 10px;
+  border-inline-end: 1px solid var(--mac-line);
 }
 :is(#app,#application).common-desktop-root .mac-capture-rest [data-has-draft] { color: var(--mac-ink); }
 :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-rest-label] {
@@ -808,8 +853,12 @@
 :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-voice] {
   display: grid;
   place-items: center;
+  flex: none;
   width: 38px;
   height: 38px;
+  color: var(--mac-accent-ink);
+  border-radius: 50%;
+  background: var(--mac-accent-wash);
 }
 :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-voice]:hover { background: var(--mac-press); }
 :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-voice]:disabled { opacity: .42; }
@@ -845,7 +894,7 @@
 }
 @media (hover: hover) and (pointer: fine) {
   :is(#app,#application).common-desktop-root .record [data-card-menu] {
-    opacity: .4;
+    opacity: .76;
     transition: opacity 140ms ease;
   }
   :is(#app,#application).common-desktop-root .record:is(:hover,:focus-within) [data-card-menu] { opacity: 1; }
@@ -1136,12 +1185,29 @@
 }
 :root :is(#app,#application).common-desktop-root .inline-edit-actions [data-inline-cancel] { margin-inline-end: 4px; }
 :root :is(#app,#application).common-desktop-root .inline-edit-footer [data-inline-save][data-save-icon] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding-inline: 11px;
+  font-weight: 600;
   background: var(--mac-accent);
   color: var(--mac-paper);
 }
 :root :is(#app,#application).common-desktop-root .inline-edit-footer [data-inline-save][data-save-icon]:disabled {
   background: var(--mac-control);
   color: var(--mac-secondary);
+}
+/* Keep Files, Voice and More beside the labeled actions even with wider system fonts. */
+@container note-column (max-width: 360px) {
+  :root :is(#app,#application).common-desktop-root .inline-edit-actions {
+    gap: 4px;
+    & [data-inline-cancel] { margin-inline-end: 0; }
+    & [data-inline-save][data-save-icon] {
+      padding-inline: 8px;
+      & svg { display: none; }
+    }
+  }
 }
 :root :is(#app.common-desktop-root,#application.common-desktop-root,#mac-shortcut-capture) [data-capture-status][data-quiet-save] {
   position: absolute;
