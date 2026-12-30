@@ -69,6 +69,7 @@ private final class CallInput: @unchecked Sendable {
   private let microphoneLease = UUID()
   private var pending = 0
   private var generation = 0
+  private var previousHaptics = false
 
   var playbackDrained: Bool { pending == 0 }
   var receiving: Bool { engine.isRunning && input?.receiving == true }
@@ -90,14 +91,31 @@ private final class CallInput: @unchecked Sendable {
     let session = AVAudioSession.sharedInstance()
     try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
     try session.setActive(true)
+    previousHaptics = session.allowHapticsAndSystemSoundsDuringRecording
+    try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
     active = true
     #if !targetEnvironment(simulator)
     try engine.inputNode.setVoiceProcessingEnabled(true)
+    engine.inputNode.isVoiceProcessingAGCEnabled = true
     #endif
     guard let playback = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1),
           engine.outputNode.outputFormat(forBus: 0).channelCount > 0 else { throw LiveCaptionError.unavailable }
     engine.attach(player)
     engine.connect(player, to: engine.mainMixerNode, format: playback)
+    try await startInput()
+  }
+
+  func restartInput() async throws {
+    guard active, attached else { throw LiveCaptionError.unavailable }
+    input?.setEnabled(false)
+    generation += 1
+    player.stop()
+    pending = 0
+    engine.stop()
+    try await startInput()
+  }
+
+  private func startInput() async throws {
     try installInput()
     engine.prepare()
     try engine.start()
@@ -125,8 +143,25 @@ private final class CallInput: @unchecked Sendable {
   func enable(_ value: Bool) { input?.setEnabled(value) }
   func next() throws -> Data? { try input?.read() }
 
+  func connected() {
+    // Local UI cue. It never enters the network send queue.
+    let frames = 4080
+    var pcm = Data(count: frames * 2)
+    pcm.withUnsafeMutableBytes { bytes in
+      for i in 0..<frames {
+        let t = Double(i) / 24000
+        let envelope = sin(.pi * Double(i) / Double(frames))
+        let phase = 2 * Double.pi * (560 * t + 1110 * t * t)
+        let sample = Int16(5100 * envelope * envelope * sin(phase))
+        bytes.storeBytes(of: sample, toByteOffset: i * 2, as: Int16.self)
+      }
+    }
+    _ = try? play(pcm)
+    UINotificationFeedbackGenerator().notificationOccurred(.success)
+  }
+
   func interrupt() {
-    guard active, attached else { return }
+    guard active, attached, engine.isRunning else { return }
     generation += 1
     player.stop()
     pending = 0
@@ -150,6 +185,7 @@ private final class CallInput: @unchecked Sendable {
     if pending + frames > 12000 {
       interrupt()
     }
+    if !player.isPlaying { player.play() }
     let token = generation
     pending += frames
     player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
@@ -168,10 +204,78 @@ private final class CallInput: @unchecked Sendable {
     generation += 1
     engine.stop()
     input = nil
+    try? AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(previousHaptics)
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     CaptureMicrophoneGate.release(microphoneLease)
   }
 }
+
+// Measures the same 40 ms PCM blocks that go to the relay. No audio or text is
+// retained here. Local activity and a provider transcription are distinct.
+struct CallSignal {
+  enum State: Equatable { case connected, listening, input, waiting, quiet, unrecognized, delayed }
+  private(set) var level: Float = 0
+  private(set) var lastInput: TimeInterval = -.infinity
+  private var lastReply: TimeInterval = -.infinity
+  private var lastCaption: TimeInterval = -.infinity
+  private var activityStart: TimeInterval?
+  private var start: TimeInterval = 0
+  private var attack = 0
+  private var floor: Float = 0.0009
+
+  mutating func reset(at now: TimeInterval) {
+    self = CallSignal()
+    start = now
+  }
+
+  mutating func process(_ pcm: Data, at now: TimeInterval) {
+    guard pcm.count >= 2, pcm.count.isMultiple(of: 2) else { return }
+    var power: Float = 0
+    pcm.withUnsafeBytes { bytes in
+      for i in stride(from: 0, to: bytes.count, by: 2) {
+        let value = Float(bytes.loadUnaligned(fromByteOffset: i, as: Int16.self)) / 32768
+        power += value * value
+      }
+    }
+    let rms = sqrt(power / Float(pcm.count / 2))
+    let threshold = max(0.0012, min(0.012, floor * 2.6))
+    if rms < threshold {
+      floor += (rms - floor) * (rms < floor ? 0.22 : 0.025)
+    }
+    level = max(level * 0.68, min(1, sqrt(max(0, rms - floor * 0.65) * 16)))
+    attack = rms >= threshold ? min(3, attack + 1) : 0
+    if attack >= 2 {
+      if activityStart == nil { activityStart = now }
+      lastInput = now
+    }
+  }
+
+  mutating func caption(at now: TimeInterval) { lastCaption = now }
+  mutating func replied(at now: TimeInterval) {
+    lastReply = now
+    activityStart = nil
+  }
+
+  func state(at now: TimeInterval) -> State {
+    let end = max(lastInput, lastCaption)
+    // A noisy room can keep the energy detector high indefinitely. Only
+    // provider progress can postpone the stalled-recognition hint.
+    if let activityStart, now - max(activityStart, lastCaption) >= 7 {
+      return lastCaption > lastReply ? .delayed : .unrecognized
+    }
+    if lastInput > lastReply && now - lastInput < 0.46 { return .input }
+    if end > lastReply {
+      if now - end > 5 {
+        return lastCaption > lastReply ? .delayed : .unrecognized
+      }
+      return .waiting
+    }
+    if !end.isFinite && !lastReply.isFinite && now - start < 1.35 { return .connected }
+    if now - max(start, lastReply) >= 5 { return .quiet }
+    return .listening
+  }
+}
+
 
 private struct CallLine: Identifiable {
   var id: Int
@@ -195,6 +299,43 @@ private struct CallLine: Identifiable {
   var review = ""
   var saved = false
   var spoke = false
+  var inputState = CallSignal.State.connected
+  var meter = [Float](repeating: 0, count: 23)
+  var restarting = false
+  var route = ""
+  var volumeOff = false
+  @ObservationIgnored private var signal = CallSignal()
+  @ObservationIgnored private var nextMeter: TimeInterval = 0
+  @ObservationIgnored private var lastDeviceCheck: TimeInterval = -.infinity
+  var inputLevel: Float { meter.last ?? 0 }
+  var canRestart: Bool {
+    phase == .active && !spoke && !muted && !changingMute && !restarting &&
+      (inputState == .quiet || inputState == .unrecognized)
+  }
+
+  private func resetSignal() {
+    signal.reset(at: ProcessInfo.processInfo.systemUptime)
+    inputState = .connected
+    meter = [Float](repeating: 0, count: 23)
+    nextMeter = 0
+  }
+
+  private func updateSignal(at now: TimeInterval) {
+    if now - lastDeviceCheck >= 0.75 {
+      let session = AVAudioSession.sharedInstance()
+      let ports = session.currentRoute
+      let devices = [ports.inputs.first?.portName, ports.outputs.first?.portName].compactMap { $0 }
+      route = devices.first == devices.last ? (devices.first ?? "") : devices.joined(separator: " · ")
+      volumeOff = session.outputVolume < 0.01
+      lastDeviceCheck = now
+    }
+    guard now >= nextMeter, !muted, !restarting else { return }
+    nextMeter = now + 0.075
+    let next = signal.state(at: now)
+    if inputState != next { inputState = next }
+    meter.removeFirst()
+    meter.append(signal.level)
+  }
   var copied = false
   var seconds = 0
   var maximum = 600
@@ -208,7 +349,21 @@ private struct CallLine: Identifiable {
     case .setup: .callIntro
     case .permission: .callPermission
     case .connecting: .callConnecting
-    case .active: spoke ? .callSpeaking : (muted ? .callMuted : .callListening)
+    case .active:
+      if restarting { .callRetrying }
+      else if spoke { .callSpeaking }
+      else if muted { .callMuted }
+      else {
+        switch inputState {
+        case .connected: .callConnected
+        case .input: .callInput
+        case .waiting: .callWaiting
+        case .quiet: .callQuiet
+        case .unrecognized: .callUnrecognized
+        case .delayed: .callDelayed
+        case .listening: .callListening
+        }
+      }
     case .ending: .callEnding
     case .result: outcome
     }
@@ -270,10 +425,19 @@ private struct CallLine: Identifiable {
           heard = ProcessInfo.processInfo.systemUptime
           switch message {
           case .data(let data):
+            // Do not feed a stopped player during the short mic restart.
+            // Leave any following packets in the WebSocket's receive queue.
+            while restarting && phase == .active && current() {
+              try await Task.sleep(for: .milliseconds(20))
+            }
+            guard !Task.isCancelled, current(), ws === socket else { return }
             if phase == .active {
               let peak = try graph.play(data)
               let now = ProcessInfo.processInfo.systemUptime
-              if peak > 0.021 { lastSpeech = now }
+              if peak > 0.021 {
+                lastSpeech = now
+                signal.replied(at: now)
+              }
               spoke = now - lastSpeech < 0.35
               level = min(1, sqrt(peak*3))
             }
@@ -288,19 +452,24 @@ private struct CallLine: Identifiable {
                     (1...600).contains(duration) else { throw LiveCaptionError.invalidResponse }
               guard graph.receiving else { return finish(.callMic) }
               phase = .active; maximum = duration; began = ProcessInfo.processInfo.systemUptime
-              graph.enable(true); limit(duration + 5)
+              resetSignal()
+              graph.connected()
+              graph.enable(true)
+              limit(duration + 5)
               sender = Task { await self.sendAudio(ws, graph) }
             case "interrupt":
-              if phase == .active { graph.interrupt(); spoke = false; lastSpeech = 0; level = 0 }
+              if phase == .active && !restarting { graph.interrupt(); spoke = false; lastSpeech = 0; level = 0 }
             case "muted":
               guard let value = value["value"] as? Bool, changingMute else { throw LiveCaptionError.invalidResponse }
               muted = value
+              resetSignal()
               graph.enable(!muted)
               changingMute = false
             case "caption":
               if let id = value["id"] as? Int, let speaker = value["speaker"] as? String,
                  let text = value["text"] as? String, !text.isEmpty {
                 let line = CallLine(id: id, mine: speaker == "user", text: text)
+                if line.mine { signal.caption(at: ProcessInfo.processInfo.systemUptime) }
                 if let index = lines.firstIndex(where: { $0.id == id }) { lines[index] = line }
                 else { lines.append(line) }
               }
@@ -341,13 +510,29 @@ private struct CallLine: Identifiable {
           spoke = false
           level = 0
         }
+        if restarting {
+          do { try await graph.restartInput() }
+          catch {
+            if !Task.isCancelled, phase == .active { finish(.callMic) }
+            return
+          }
+          guard !Task.isCancelled, current(), phase == .active, socket === ws else { return }
+          resetSignal()
+          graph.enable(!muted)
+          restarting = false
+          continue
+        }
+        updateSignal(at: now)
         if !controls.isEmpty { try await ws.send(.string(controls.removeFirst())) }
         else {
           guard graph.receiving else { return finish(.callMic) }
           let next: Data?
           do { next = muted ? nil : try graph.next() }
           catch { return finish(.callMic) }
-          if let next { try await ws.send(.data(next)) }
+          if let next {
+            signal.process(next, at: now)
+            try await ws.send(.data(next))
+          }
           else { try await Task.sleep(for: .milliseconds(12)) }
         }
       }
@@ -356,10 +541,10 @@ private struct CallLine: Identifiable {
     }
   }
   func toggleMute() {
-    guard phase == .active, !changingMute else { return }
+    guard phase == .active, !changingMute, !restarting else { return }
     changingMute = true
     let value = !muted
-    if value { muted = true; audio?.enable(false) }
+    if value { muted = true; audio?.enable(false); resetSignal() }
     controls.append(value ? #"{"type":"mute","value":true}"# : #"{"type":"mute","value":false}"#)
   }
   func end() {
@@ -427,7 +612,7 @@ struct VoiceCallPreferences {
     return Self.voices.contains(stored) ? stored : "marin"
   }
   var slow: Bool {
-    UserDefaults.standard.object(forKey: prefix + "slow") as? Bool ?? true
+    UserDefaults.standard.object(forKey: prefix + "slow") as? Bool ?? false
   }
 }
 
@@ -578,8 +763,15 @@ struct LiveVoiceCall: View {
           TormieCompanion(state: model.phase == .active ? .listening : .idle, size: 104)
             .padding(22)
             .background(liveGreen.opacity(0.09), in: Circle())
-            .scaleEffect(reduceMotion || model.phase != .active ? 1 : 1 + CGFloat(model.level)*0.07)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: model.level)
+            .background {
+              if model.phase == .active && !model.muted {
+                Circle().stroke(liveGreen.opacity(0.23), lineWidth: 2)
+                  .scaleEffect(reduceMotion ? 1 : 1.02 + CGFloat(energy) * 0.19)
+              }
+            }
+            .scaleEffect(reduceMotion || model.phase != .active ? 1 : 1 + CGFloat(energy) * 0.065)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: energy)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: model.phase == .active)
           VStack(spacing: 6) {
             Text(language.text(model.title)).font(.title2.weight(.semibold))
               .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
@@ -593,7 +785,9 @@ struct LiveVoiceCall: View {
           }
           switch model.phase {
           case .setup: setup
-          case .active: transcript
+          case .active:
+            feedback
+            transcript
           case .result: result
           default: ProgressView()
           }
@@ -678,6 +872,46 @@ struct LiveVoiceCall: View {
     }.tint(liveGreen)
   }
 
+  private var energy: Float {
+    model.spoke ? model.level : (model.muted ? 0 : model.inputLevel)
+  }
+
+  private var feedback: some View {
+    VStack(spacing: 8) {
+      if !model.muted {
+        HStack(spacing: 4) {
+          Image(systemName: "mic.fill").font(.caption).padding(.trailing, 4)
+          ForEach(model.meter.indices, id: \.self) { i in
+            Capsule().frame(width: 3, height: 4 + 26 * CGFloat(model.meter[i]))
+              .opacity(0.36 + 0.64 * Double(model.meter[i]))
+          }
+        }
+        .frame(height: 30)
+        .foregroundStyle(liveGreen)
+        .animation(reduceMotion ? nil : .linear(duration: 0.075), value: model.meter)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(language.text(.callMicLevel))
+        .accessibilityValue(Text(model.inputLevel, format: .percent.precision(.fractionLength(0))))
+        .accessibilityIdentifier("live-call-input-level")
+      }
+      if model.volumeOff {
+        Label(language.text(.callVolumeOff), systemImage: "speaker.slash.fill")
+      } else if model.inputState == .connected && !model.muted && !model.spoke {
+        Text(language.text(.callSpeakNow))
+      } else {
+        Text(model.route).lineLimit(2)
+      }
+      if model.canRestart {
+        Button(language.text(.callRetryInput)) { if model.canRestart { model.restarting = true } }
+          .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(liveGreen)
+          .accessibilityIdentifier("live-call-restart-input")
+      } else if model.inputState == .delayed && !model.muted && !model.spoke && !model.restarting {
+        Text(language.text(.callTryAgain))
+      }
+    }
+    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+  }
+
   @ViewBuilder private var transcript: some View {
     if model.captions {
       ScrollViewReader { reader in
@@ -705,7 +939,7 @@ struct LiveVoiceCall: View {
         Image(systemName: model.muted ? "mic.slash.fill" : "mic.fill").frame(width: 50, height: 50)
           .background(model.muted ? Color.red.opacity(0.17) : liveGreen.opacity(0.1), in: Circle())
       }.accessibilityLabel(language.text(model.muted ? .callUnmute : .callMute))
-        .disabled(model.changingMute).keyboardShortcut("m", modifiers: []).accessibilityIdentifier("live-call-mute")
+        .disabled(model.changingMute || model.restarting).keyboardShortcut("m", modifiers: []).accessibilityIdentifier("live-call-mute")
       Button { model.captions.toggle() } label: {
         Image(systemName: model.captions ? "captions.bubble.fill" : "captions.bubble").frame(width: 50, height: 50)
           .background(liveGreen.opacity(0.1), in: Circle())
@@ -736,6 +970,14 @@ struct LiveVoiceCall: View {
         Button(language.text(call.copied ? .callCopied : .callCopy)) {
           UIPasteboard.general.string = call.review; call.copied = true
         }.buttonStyle(.bordered)
+      }
+      if call.marks.isEmpty && (call.outcome == .callLost || call.outcome == .callMic || call.outcome == .callEnded) {
+        Button(language.text(.callReconnect)) {
+          model = CallModel()
+          applyPreferences()
+        }
+        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(liveGreen)
+        .accessibilityIdentifier("live-call-reconnect")
       }
       Button { dismiss() } label: {
         Text(language.text(.callDone)).foregroundStyle(conversationCanvas)

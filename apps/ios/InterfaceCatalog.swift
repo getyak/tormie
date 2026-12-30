@@ -1979,6 +1979,19 @@ enum InterfaceMessage: CaseIterable {
   case callKeep
   case callPermission
   case callConnecting
+  case callConnected
+  case callInput
+  case callWaiting
+  case callQuiet
+  case callDelayed
+  case callUnrecognized
+  case callRetryInput
+  case callRetrying
+  case callVolumeOff
+  case callMicLevel
+  case callSpeakNow
+  case callTryAgain
+  case callReconnect
   case callListening
   case callSpeaking
   case callMuted
@@ -8090,6 +8103,19 @@ enum InterfaceMessage: CaseIterable {
     case .callKeep: return ["Keep automatic captions in this chat","在本对话中保留自动字幕","在這段對話保留自動字幕","このチャットに自動字幕を残す"]
     case .callPermission: return ["Waiting for microphone access…","等待麦克风授权…","等待麥克風授權…","マイクの許可を待っています…"]
     case .callConnecting: return ["Connecting…","正在连接…","正在連線…","接続中…"]
+    case .callConnected: return ["Connected","已接通","已接通","接続しました"]
+    case .callInput: return ["Picking up your voice","正在收音","正在收音","音声を受信中"]
+    case .callWaiting: return ["Waiting for a reply","等待回复","等待回覆","返答を待っています"]
+    case .callQuiet: return ["No clear voice yet","还没听到清晰的人声","還沒聽到清晰的人聲","まだ声が届いていません"]
+    case .callDelayed: return ["Still waiting for a reply","还没收到回复","還沒收到回覆","まだ返答が届いていません"]
+    case .callUnrecognized: return ["Speech not recognized","刚才的话没识别出来","剛才的話沒辨識出來","音声を認識できませんでした"]
+    case .callRetryInput: return ["Restart microphone","重新收音","重新收音","マイクを再起動"]
+    case .callRetrying: return ["Restarting microphone…","正在恢复收音…","正在恢復收音…","マイクを再起動中…"]
+    case .callVolumeOff: return ["Turn up the call volume","请调高通话音量","請調高通話音量","通話音量を上げてください"]
+    case .callMicLevel: return ["Microphone level","麦克风音量","麥克風音量","マイクの音量"]
+    case .callSpeakNow: return ["Go ahead, you can interrupt any time.","可以说话了，随时打断我。","可以說話了，隨時打斷我。","お話しください。いつでも割り込めます。"]
+    case .callTryAgain: return ["Try another sentence or reconnect.","可以再说一次，或重新连接。","可以再說一次，或重新連線。","もう一度話すか、再接続してください。"]
+    case .callReconnect: return ["Reconnect","重新连接","重新連線","再接続"]
     case .callListening: return ["I’m listening","我在听","我在聽","聞いています"]
     case .callSpeaking: return ["Tormie is speaking","Tormie 在说话","Tormie 正在說話","Tormie が話しています"]
     case .callMuted: return ["Microphone off","麦克风已关闭","麥克風已關閉","マイクはオフです"]
