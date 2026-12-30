@@ -3216,12 +3216,12 @@ test('a pending voice message shows the shared bubble and transcribing state bef
 
 
 
-async function liveCallFixture(t) {
+async function liveCallFixture(t,capabilities={live_calls:true}) {
   const {page}=await fixture(t);
   page.setDefaultTimeout(10000);
   await page.addStyleTag({url:'/capture-media.css'});
   await page.addStyleTag({content:'body{margin:0;font:15px system-ui}*{box-sizing:border-box}#chat{height:100vh}'});
-  await page.evaluate(async()=>{
+  await page.evaluate(async capabilities=>{
     window.sent=[];
     window.WebSocket=class {
       readyState=1;
@@ -3230,8 +3230,8 @@ async function liveCallFixture(t) {
       send(bytes){
         if(typeof bytes!=='string'){window.audioBytes=bytes.byteLength;return;}
         const event=JSON.parse(bytes);sent.push(event);
-        if(event.type==='start' && window.refuseCall)return this.deliver({type:'ended',reason:'call_unavailable',seconds:0});
-        if(event.type==='start')this.deliver({type:'ready',sample_rate:24000,model:'gpt-live-1.2',max_seconds:600});
+        if(event.type==='start' && window.refuseCall)return this.deliver({type:'ended',reason:window.blockReason||'call_unavailable',seconds:0});
+        if(event.type==='start')this.deliver({type:'ready',sample_rate:24000,model:window.readyModel||event.model||'gpt-live-1.2',max_seconds:600});
         if(event.type==='mute')this.deliver({type:'muted',value:event.value});
         if(event.type==='end')this.deliver({type:'ended',reason:'ended',seconds:12});
       }
@@ -3245,10 +3245,85 @@ async function liveCallFixture(t) {
       window.mic=out.stream.getAudioTracks()[0];
       return out.stream;
     }}});
-    await makeChat({chatPage:true,capabilities:{ai:true,live_calls:true}}).open();
-  });
+    await makeChat({chatPage:true,capabilities:{ai:true,...capabilities}}).open();
+  },capabilities);
   return page;
 }
+
+test('Seeduplex changes the disclosure, clears sharing, and keeps the chosen model on manual retry',async t=>{
+  const page=await liveCallFixture(t,{live_calls:true,live_seeduplex:true});
+  await page.setViewportSize({width:340,height:670});
+  await page.locator('.call-launch').click();
+  const action=name=>page.locator('[data-action="'+name+'"]');
+  const field=name=>page.locator('.call-config [name="'+name+'"]');
+  assert.equal(await field('model').inputValue(),'gpt-live-1.2');
+  await page.locator('.call-config summary').click();
+  await field('recent').check();
+  await field('keep').check();
+  await field('model').selectOption('doubao-seeduplex-3.0');
+  assert.equal(await field('voice').isVisible(),false);
+  assert.equal(await field('recent').isVisible(),false);
+  assert.equal(await field('keep').isChecked(),false);
+  assert.match(await page.locator('.call-config p').textContent(),/Volcengine/);
+  await field('model').selectOption('gpt-live-1.2');
+  assert.equal(await field('recent').isChecked(),false);
+  assert.equal(await field('voice').isVisible(),true);
+  await field('model').selectOption('doubao-seeduplex-3.0');
+  assert.ok(await page.locator('.live-call').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+  if(process.env.CALL_SCREEN_DIR)await page.screenshot({path:join(process.env.CALL_SCREEN_DIR,'model.png')});
+  await page.evaluate(()=>{window.refuseCall=true;});
+  await action('start').click();
+  await action('retry').click();
+  assert.equal(await field('model').inputValue(),'doubao-seeduplex-3.0');
+  assert.equal(await page.evaluate(()=>sent.length),1);
+  const first=await page.evaluate(()=>sent[0]);
+  assert.equal(first.disclosure,'volcengine-seeduplex-v1');
+  assert.equal(first.voice,'vv');
+  assert.equal(first.model,'doubao-seeduplex-3.0');
+  assert.equal(first.recent,false);
+  assert.equal(first.keep,false);
+  assert.equal(first.note,undefined);
+  await page.evaluate(()=>{window.refuseCall=false;});
+  await action('start').click();
+  await action('end').waitFor();
+  await page.evaluate(()=>window.socket.deliver({type:'interrupt'}));
+  await action('end').click();
+  await action('done').click();
+  assert.equal(await page.evaluate(()=>mic.readyState),'ended');
+});
+
+test('blocked model setup offers a manual switch without redialing or sharing earlier context',async t=>{
+  const page=await liveCallFixture(t,{live_seeduplex:true,live_calls:true});
+  await page.evaluate(()=>{window.refuseCall=true;window.blockReason='call_model_access';});
+  await page.locator('.call-launch').click();
+  const select=page.locator('.call-config [name=model]');
+  await select.selectOption('doubao-seeduplex-3.0');
+  await page.locator('[data-action=start]').click();
+  await page.getByRole('button',{name:'Choose model'}).click();
+  assert.equal(await select.inputValue(),'doubao-seeduplex-3.0');
+  assert.equal(await page.evaluate(()=>sent.length),1);
+  assert.equal(await page.evaluate(()=>mic.readyState),'ended');
+  await select.selectOption('gpt-live-1.2');
+  assert.equal(await page.evaluate(()=>sent.length),1);
+  await page.evaluate(()=>{window.refuseCall=false;});
+  await page.locator('[data-action=start]').click();
+  await page.locator('[data-action=end]').click();
+  await page.locator('[data-action=done]').click();
+  assert.deepEqual(await page.evaluate(()=>sent.filter(e=>e.type==='start').map(e=>[e.disclosure,e.recent,e.keep])),
+    [['volcengine-seeduplex-v1',false,false],['openai-live-v1',false,false]]);
+});
+
+test('Seeduplex alone is usable and a mismatched model cannot receive audio',async t=>{
+  const page=await liveCallFixture(t,{live_seeduplex:true});
+  await page.locator('.call-launch').click();
+  assert.equal(await page.locator('.call-config [name=model]').inputValue(),'doubao-seeduplex-3.0');
+  await page.evaluate(()=>{window.readyModel='gpt-live-1.2';});
+  await page.locator('[data-action=start]').click();
+  await page.locator('[data-action=done]').waitFor();
+  assert.equal(await page.evaluate(()=>mic.readyState),'ended');
+  assert.equal(await page.evaluate(()=>!!window.audioBytes),false);
+  assert.equal(await page.evaluate(()=>sent.length),1);
+});
 
 test('GPT-Live unavailable before ready releases audio, keeps the draft and waits for a manual retry',async t=>{
   const page=await liveCallFixture(t);

@@ -41,6 +41,7 @@ import { AudioWaveformService } from './audio-waveform.mjs';
 import { sendAsset } from './asset-stream.mjs';
 import { ImagePreviewService, sendImagePreview } from './image-previews.mjs';
 import { MAX_VISION_IMAGES } from './vision.mjs';
+import {voiceChat} from './voice-chat.mjs';
 import {createLiveCalls} from './live-calls.mjs';
 import { createVoiceBridge, LIVE_LEAD_FRAMES } from './voice-stream.mjs';
 import { acquireInstance } from './instance.mjs';
@@ -287,6 +288,17 @@ function assembleApplication({
       return session.user_id;
     },
   });
+  const callUsers = config.liveCalls?.users;
+  const mayCall = user => !callUsers || (!!user && callUsers.has(user));
+  function callConfigOwner(supplied) {
+    if (!supplied || (!callUsers && !config.liveCalls?.seedKey)) return;
+    try {
+      const session = store.authenticate(supplied);
+      if (session.kind === 'session') return session.user_id;
+    } catch (error) {
+      if (error.status !== 401) throw error;
+    }
+  }
   const liveCalls = createLiveCalls({config:config.liveCalls,store,agents,Provider:liveProvider,authenticate(request){
     const origin=originOf(request);
     const native=request.headers.authorization?.startsWith('Bearer ');
@@ -297,15 +309,20 @@ function assembleApplication({
     sessionOnly(session);
     const owner=native?request.headers['x-tormie-user-id']:new URL(request.url,origin).searchParams.get('owner');
     if(owner!==session.user_id)fail(409,'user_context_mismatch','Sign in again.');
+    if (!mayCall(owner)) fail(403,'call_unavailable','Calls are not enabled for this account.');
     limitRate(request,'voice_call',12,session.user_id);
     const proof=store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?");
-    return {user:owner,verify(light=false){
-      if(!proof.get(session.hash,owner,new Date().toISOString()))fail(401,'session_expired','Sign in again.');
-      if(light)return;
-      privacy.assertOpen(owner);
-      privacy.require(owner,'ai_processing');
-      privacy.require(owner,'voice_transcription');
-    }};
+    return {user:owner,
+      chat:native && config.ai.enabled ? voiceChat({runs,store,agents,user:owner,sessionHash:session.hash,origin}) : null,
+      verify(light=false){
+        if (!mayCall(owner)) fail(403,'call_revoked','Call access ended.');
+        if(!proof.get(session.hash,owner,new Date().toISOString()))fail(401,'session_expired','Sign in again.');
+        if(light)return;
+        privacy.assertOpen(owner);
+        privacy.require(owner,'ai_processing');
+        privacy.require(owner,'voice_transcription');
+      }
+    };
   }});
   const upgrade=(request,socket,head)=>{
     if(request.url?.split('?')[0]==='/api/v1/voice/call')liveCalls.upgrade(request,socket,head);
@@ -419,7 +436,7 @@ function assembleApplication({
   function setCookie(response, origin, token, expires) {
     response.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.max(0, Math.floor((Date.parse(expires) - Date.now()) / 1000))}${origin.startsWith('https:') ? '; Secure' : ''}`);
   }
-  function workspaceConfiguration() {
+  function workspaceConfiguration(owner) {
     return {
       voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled, live_lead_frames: voiceBridge.enabled ? LIVE_LEAD_FRAMES : 0 },
       // Older status clients retain the first 64 capability flags. Append new flags.
@@ -458,14 +475,17 @@ function assembleApplication({
         note_voice_edits: true, transcript_review: true, transcript_chat: true, writing_companion:true, writing_sessions:true, note_import:true,
         connector_credentials_v1:true,
         voice_caption_edits: true, record_layer_restoration: true, voice_attachment_transcripts: true, reading_links:true,
-        ...(liveCalls.enabled ? {live_calls:true} : {}),
+        ...(callUsers ? {live_call_session:true} : {}),
+        ...(liveCalls.openai && mayCall(owner) ? {live_calls:true} : {}),
+        ...(liveCalls.seed && mayCall(owner) ? {live_seeduplex:true} : {}),
+        ...(liveCalls.seed && owner && mayCall(owner) && config.ai.enabled ? {live_seeduplex_tools:true} : {}),
       },
     };
   }
   function sessionResult(user, token, origin, client = 'web') {
     return { user, session: { expires_at: token.expires_at, realm: origin }, ...(['native', 'cli'].includes(client)
       ? { access_token: token.token, expires_at: token.expires_at }
-      : { workspace: workspaceConfiguration() }) };
+      : { workspace: workspaceConfiguration(user.id) }) };
   }
   function limitRate(request, namespace, max = 20, address = clientAddress(request, config.trust_cloudflare_proxy)) {
     const id = namespace + ':' + address; const previous = rates.get(id);
@@ -565,7 +585,7 @@ function assembleApplication({
     if (method === 'GET' && noteActionPath?.[2] === 'review') return noteReviewPage(response);
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', auth: { mode: 'server', providers: { email: true, google: !phone && oauth.isConfigured('google'), apple: !phone && oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, ...workspaceConfiguration(), limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', auth: { mode: 'server', providers: { email: true, google: !phone && oauth.isConfigured('google'), apple: !phone && oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, ...workspaceConfiguration(callConfigOwner(supplied)), limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -662,7 +682,7 @@ function assembleApplication({
       if (!session) return json(response, 200, { user: null });
       const extra = session.kind === 'api'
         ? { token: { kind: 'api', scopes: session.scopes, expires_at: session.expires_at, ...agentRoomBinding } }
-        : request.headers.authorization === undefined ? { workspace: workspaceConfiguration() } : {};
+        : request.headers.authorization === undefined ? { workspace: workspaceConfiguration(session.user_id) } : {};
       const result = { user: profileOnly?{id:session.user_id}:session.user, session: { expires_at: session.expires_at, realm: origin }, ...extra };
       // Representation equality only. The live cookie, account checks, device
       // tracking and renewal above are mandatory even on a bodyless response.

@@ -264,6 +264,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {})
         if route.endswith('/sync') or route.endswith('/auth/session'):
             return self.reply(503, {'error': {'message': 'Synthetic pull unavailable; independent writes work.'}})
+        if self.headers.get('Authorization') == 'Bearer synthetic-preview' and self.headers.get('X-Tormie-User-ID'):
+            if route == '/api/v1/config':
+                return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {
+                    'ai': True, 'voice': True, 'sync': True, 'live_call_session': True, 'live_seeduplex': True}})
+            if route == '/api/v1/conversation':
+                return self.reply(200, {'conversation': {'id': 'synthetic-preview-primary'}})
         if route.endswith('/config'):
             if not config_release.is_set():
                 config_entered.set()

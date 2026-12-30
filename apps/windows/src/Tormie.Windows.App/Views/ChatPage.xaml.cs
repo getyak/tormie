@@ -93,7 +93,7 @@ public sealed partial class ChatPage : Page, IWorkspacePage
 
     private void UpdateCallButton()
     {
-        CallButton.Visibility = _controller is ICallWorkspace && _controller.State.Capabilities.Has("live_calls")
+        CallButton.Visibility = _controller is ICallWorkspace && (_controller.State.Capabilities.Has("live_calls") || _controller.State.Capabilities.Has("live_seeduplex"))
             && _viewModel.SelectedConversation is not null && _viewModel.CallEligible
             ? Visibility.Visible : Visibility.Collapsed;
         CallButton.IsEnabled = !_inCall && !_viewModel.IsBusy && !_viewModel.CanCancelRun;
@@ -110,7 +110,8 @@ public sealed partial class ChatPage : Page, IWorkspacePage
         UpdateCallButton();
         try
         {
-            if (await VoiceCallDialog.ShowAsync(this, calls, chat.Id, Current) && Current())
+            if (await VoiceCallDialog.ShowAsync(this, calls, chat.Id, Current,
+                _controller.State.Capabilities.Has("live_calls"), _controller.State.Capabilities.Has("live_seeduplex")) && Current())
                 await _viewModel.LoadAsync();
         }
         catch { if (Current()) CallButton.Content = "Try calling again"; }

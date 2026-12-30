@@ -6,6 +6,7 @@ const clock = seconds => Math.floor(seconds/60)+':'+String(seconds%60).padStart(
 const reasons = {
   ended:'ended', call_limit:'limit', call_busy:'busy', call_context:'context',
   call_revoked:'consent', ai_consent_required:'consent', voice_consent_required:'consent',
+  call_model_access:'modelAccess', call_model_quota:'modelQuota',
   call_unsaved:'unsaved', call_unavailable:'unavailable', microphone:'mic'
 };
 
@@ -21,7 +22,7 @@ export function callURL(identity,mac) {
 }
 
 // A new dialog owns exactly one call. No persistent preferences or audio.
-export function openLiveCall({identity,mac,conversation,note,character,current,onSaved,onClose,onRetry}) {
+export function openLiveCall({preferred,openai,seed,identity,mac,conversation,note,character,current,onSaved,onClose,onRetry}) {
   const dialog=document.createElement('dialog');
   dialog.setAttribute('aria-labelledby','call-name');
   dialog.className='live-call';
@@ -36,6 +37,9 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
       <div class="call-meter" aria-hidden="true">${'<i></i>'.repeat(21)}</div>
     </section>
     <div class="call-config">
+      ${seed?'<label>'+say('model')+'<select name="model"'+(openai?'':' disabled')+'>'+
+          (openai?'<option value="gpt-live-1.2">GPT-Live 1.2</option>':'')+
+          '<option value="doubao-seeduplex-3.0">'+say('seed')+'</option></select></label>':''}
       <details><summary>${say('options')} ${icon('down',16)}</summary>
         <label>${say('voice')} <select name="voice">${['Marin','Bailin','Tanyang','Gleam'].map(v=>'<option value="'+v.toLowerCase()+'">'+v+'</option>').join('')}</select></label>
         <label><input type="checkbox" name="slow">${say('low')}</label>
@@ -69,6 +73,26 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
   const lines = new Map(),marks=new Set();
   let audio,stream,processor,socket,timeout,ticker,opened=0,latest,muted=false,started=false;
   let requestedMute,heard=0,speakingUntil=0,remaining=0,wasSpeaking=false;
+  let selected='gpt-live-1.2';
+  function selectModel() {
+    selected=option('model')?.value || 'gpt-live-1.2';
+    const doubao=selected==='doubao-seeduplex-3.0';
+    for(const key of ['recent','note','keep']){
+      const field=option(key);
+      if(field)field.checked=false;
+    }
+    for(const key of ['voice','recent','note']){
+      const field=option(key);
+      if(field)field.closest('label').hidden=doubao;
+    }
+    get('summary').firstChild.textContent=say(doubao?'seedOptions':'options')+' ';
+    get('.call-config p').textContent=say(doubao?'seedPrivacy':'privacy');
+  }
+  if(seed){
+    if(preferred==='doubao-seeduplex-3.0')option('model').value=preferred;
+    option('model').onchange=()=>{if(mode()==='setup')selectModel();};
+    selectModel();
+  }
   const mode = () => dialog.dataset.mode;
   const live = () => ['connecting','permission','active'].includes(mode());
   function stage(key,detail='') {
@@ -110,7 +134,9 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
     const text=Array.from(marks,k=>lines.get(k)?.text.trim()).filter(Boolean).join('\n');
     get('textarea').value=text;
     get('textarea').parentNode.hidden=control('copy').hidden=!text;
-    control('retry').hidden=!failed || !!text || reason==='call_revoked';
+    const blocked=reason==='call_model_access' || reason==='call_model_quota';
+    control('retry').hidden=!failed || !!text || reason==='call_revoked' || (blocked && !(openai && seed));
+    if(blocked)control('retry').textContent=say('chooseModel');
     const saved=id?say('saved'):failed && started && option('keep').checked?say('unsaved'):say('temporary');
     stage(reasons[reason]||'lost',started?clock(seconds??Math.floor((performance.now()-opened)/1000))+' · '+saved:'');
     control('done').focus();
@@ -192,6 +218,13 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
       return;
     }
     const e=JSON.parse(data);
+    if(e.type==='interrupt' && mode()==='active'){
+      processor.port.postMessage('interrupt');
+      speakingUntil=0;
+      wasSpeaking=false;
+      updateMute();
+      return;
+    }
     if(e.type==='ended')return finish(e);
     if(e.type==='muted'&&mode()==='active'){
       if(requestedMute===undefined || e.value!==requestedMute)return fail();
@@ -205,7 +238,7 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
     if(e.type==='connected' && mac && mode()==='connecting')sendStart();
     if(e.type==='caption' && (mode()==='active'||mode()==='ending'))caption(e);
     if(e.type!=='ready'||mode()!=='connecting')return;
-    if(e.sample_rate!==24000||e.model!=='gpt-live-1.2'||!Number.isInteger(e.max_seconds)||e.max_seconds<1||e.max_seconds>600)return fail();
+    if(e.sample_rate!==24000||e.model!==selected||!Number.isInteger(e.max_seconds)||e.max_seconds<1||e.max_seconds>600)return fail();
     clearTimeout(timeout);
     dialog.dataset.mode='active';
     opened=performance.now();remaining=e.max_seconds;started=true;
@@ -217,15 +250,19 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
   }
   function sendStart(){
     if(!current())return dismiss();
+    const doubao=selected==='doubao-seeduplex-3.0';
     socket.send(JSON.stringify({
-      type:'start',disclosure:'openai-live-v1',conversation_id:conversation,
-      voice:option('voice').value,patience:option('slow').checked?'low':'medium',
-      keep:option('keep').checked,recent:option('recent').checked,
-      ...(option('note')?.checked?{note:{record_id:note.record_id,version:note.version,coordinate:note.coordinate,revision:note.revision}}:{})
+      type:'start',conversation_id:conversation,
+      ...(doubao ? {model:selected,disclosure:'volcengine-seeduplex-v1',voice:'vv'} :
+        {disclosure:'openai-live-v1',voice:option('voice').value}),
+      patience:option('slow').checked?'low':'medium',
+      keep:option('keep').checked,recent:!doubao && option('recent').checked,
+      ...(!doubao && option('note')?.checked?{note:{record_id:note.record_id,version:note.version,coordinate:note.coordinate,revision:note.revision}}:{})
     }));
   }
   async function start(){
     if(mode()!=='setup'||!current())return;
+    if(selected==='doubao-seeduplex-3.0' ? !seed : !openai)return dismiss();
     dialog.dataset.mode='permission';
     get('.call-config').hidden=true;
     stage('permission');
@@ -263,7 +300,7 @@ export function openLiveCall({identity,mac,conversation,note,character,current,o
   control('end').onclick=end;
   control('retry').onclick=()=>{
     dismiss();
-    if(current())onRetry();
+    if(current())onRetry(selected);
   };
   control('mute').onclick=()=>{
     if(mode()!=='active'||requestedMute!==undefined)return;

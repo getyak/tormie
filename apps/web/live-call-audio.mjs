@@ -11,6 +11,11 @@ export class LiveAudio extends AudioWorkletProcessor {
     this.head = this.count = this.phase = 0;
     this.primed = false;
     this.port.onmessage = ({data}) => {
+      if (data === 'interrupt') {
+        this.head = this.count = this.phase = this.outPeak = 0;
+        this.primed = false;
+        return;
+      }
       if (typeof data === 'boolean') {
         this.enabled = data;
         this.pos = this.sum = this.weight = this.inPeak = 0;

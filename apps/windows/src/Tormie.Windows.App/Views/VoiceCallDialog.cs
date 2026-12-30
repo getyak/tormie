@@ -10,7 +10,7 @@ namespace Tormie.Windows.App.Views;
 internal static class VoiceCallDialog
 {
     public static async Task<bool> ShowAsync(FrameworkElement root, ICallWorkspace workspace,
-        string conversation, Func<bool> current)
+        string conversation, Func<bool> current, bool openAI, bool seed)
     {
         var voice = new ComboBox { Header = "Voice", ItemsSource = new[] { "Marin", "Bailin", "Tanyang", "Gleam" }, SelectedIndex = 0 };
         var wait = new CheckBox { Content = "Wait longer before replying" };
@@ -21,14 +21,33 @@ internal static class VoiceCallDialog
             Text = "OpenAI processes your voice and selected context for this AI call. Tormie does not save audio. Calls last up to 10 minutes. Use headphones to avoid echo.",
             TextWrapping = TextWrapping.Wrap
         };
+        if (!openAI && !seed) return false;
+        const string doubao = "Doubao · Seeduplex 3.0";
+        var model = new ComboBox
+        {
+            Header = "Model", ItemsSource = openAI ? new[] { "GPT-Live 1.2", doubao } : new[] { doubao },
+            SelectedIndex = 0, IsEnabled = openAI && seed, Visibility = seed ? Visibility.Visible : Visibility.Collapsed
+        };
+        var original = explanation.Text;
+        bool UseSeed() => seed && model.SelectedItem as string == doubao;
+        void UpdateOptions()
+        {
+            recent.IsChecked = keep.IsChecked = false;
+            voice.Visibility = recent.Visibility = UseSeed() ? Visibility.Collapsed : Visibility.Visible;
+            explanation.Text = UseSeed()
+                ? "Volcengine processes your voice and may retain recent turns. No notes or chat history are shared. Tormie does not save audio. Calls last up to 10 minutes. Use headphones to avoid echo."
+                : original;
+        }
+        model.SelectionChanged += (_, _) => UpdateOptions();
+        UpdateOptions();
         var setup = new ContentDialog
         {
             XamlRoot = root.XamlRoot, Title = "Talk with Tormie", PrimaryButtonText = "Start call", CloseButtonText = "Cancel",
-            Content = new StackPanel { Spacing = 10, Children = { voice, wait, recent, keep, explanation } }
+            Content = new StackPanel { Spacing = 10, Children = { model, voice, wait, recent, keep, explanation } }
         };
         if (await setup.ShowAsync() != ContentDialogResult.Primary || !current()) return false;
-        var options = new CallSettings(conversation, ((string)voice.SelectedItem).ToLowerInvariant(),
-            wait.IsChecked == true, recent.IsChecked == true, keep.IsChecked == true);
+        var options = new CallSettings(conversation, UseSeed() ? "vv" : ((string)voice.SelectedItem).ToLowerInvariant(),
+            wait.IsChecked == true, recent.IsChecked == true, keep.IsChecked == true, UseSeed());
         var status = new TextBlock { Text = "Connecting…" };
         var words = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         var transcript = new ScrollViewer { Height = 200, Content = words };
@@ -162,7 +181,7 @@ internal static class VoiceCallDialog
                 {
                     if (playback.BufferedBytes + count > playback.BufferLength) playback.ClearBuffer();
                     playback.AddSamples(bytes, 0, count);
-                }, progress, lifetime.Token);
+                }, progress, lifetime.Token, playback.ClearBuffer);
                 saved = end.Saved;
                 outcome = VoiceCall.DescribeEnd(end.Reason, options.Keep, saved);
             }

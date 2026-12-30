@@ -223,7 +223,7 @@ The raw conversation list preserves IDs and order for history-only tokens and us
 
 ## Live conversations
 
-When `GET /config` advertises `capabilities.live_calls`, a signed-in account may open the same-origin WebSocket at `/api/v1/voice/call`. See [Voice calls in chat](voice-calls.md) for the disclosure, context selection, frame order, close receipt, quotas and rollback procedure.
+When `GET /config` advertises `capabilities.live_calls` (GPT-Live) or `capabilities.live_seeduplex` (Doubao Seeduplex), a signed-in account may open the same-origin WebSocket at `/api/v1/voice/call`. See [Voice calls in chat](voice-calls.md) for the disclosure, context selection, frame order, close receipt, quotas and rollback procedure.
 
 ## November 11 shared voice jobs and waveforms (source implementation)
 
