@@ -1134,37 +1134,101 @@ private struct PersonHeader: View {
   }
 }
 
+private struct PersonMemoryField: View {
+  @Binding var text: String
+  let previous: String?
+  @Environment(\.interfaceLanguage) private var language
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(language.text(.contactMemory)).font(.subheadline.weight(.medium))
+      TextField(language.text(.contactMemoryHint), text: $text, axis: .vertical)
+        .lineLimit(3...9).font(.body).padding(10)
+        .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.secondary.opacity(0.25)))
+        .accessibilityLabel(language.text(.contactMemory)).accessibilityIdentifier("contact-memory")
+      if text.utf16.count > 8000 { Text(language.text(.contactMemoryFull)).font(.footnote).foregroundStyle(.red) }
+      if let previous, !previous.isEmpty, previous != text {
+        DisclosureGroup(language.text(.contactOldMemory)) {
+          Text(previous).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+        }.font(.footnote)
+      }
+    }
+  }
+}
+
 struct ChatPersonCard: View {
   let store: WorkspaceStore
   let card: PersonCard
   @Environment(\.interfaceLanguage) private var language
   @State private var receipt: PersonCard?
   @State private var editing = false
+  @State private var memory: String
+  @State private var busy = false
+  @State private var failure: String?
+  @State private var key = UUID()
+  init(store: WorkspaceStore, card: PersonCard) {
+    self.store = store
+    self.card = card
+    _memory = State(initialValue: card.profile?.notes ?? "")
+  }
+  private var draft: PersonCard {
+    var copy = card
+    copy.profile?.notes = memory
+    return copy
+  }
   var body: some View {
     let current = receipt ?? card
     if let profile = current.profile {
       let pending = current.state == "pending"
+      let details = [profile.phone, profile.email, profile.tags.joined(separator: " · ")]
       VStack(alignment: .leading, spacing: 9) {
         PersonHeader(profile: profile, status: language.text(pending ? (current.target == nil ? .contactCreate : .contactUpdate) : .contactSaved))
-        ForEach([profile.phone,profile.email,profile.tags.joined(separator: " · "),profile.notes].indices, id: \.self) { i in
-          let value = [profile.phone,profile.email,profile.tags.joined(separator: " · "),profile.notes][i]
-          if !value.isEmpty { Text(value).font(.subheadline).lineLimit(3) }
+        ForEach(details.indices, id: \.self) { i in
+          if !details[i].isEmpty { Text(details[i]).font(.subheadline).lineLimit(3) }
         }
         if pending {
-          Button { editing = true } label: {
-            Text(language.text(.contactReview)).frame(maxWidth: .infinity, minHeight: 34)
-          }.buttonStyle(.borderedProminent).tint(liveGreen).accessibilityIdentifier("contact-review")
+          PersonMemoryField(text: $memory, previous: card.previous?.notes)
+          if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
+          ViewThatFits(in: .horizontal) {
+            HStack { actions(profile) }
+            VStack { actions(profile) }
+          }
+        } else if !profile.notes.isEmpty {
+          Text(language.text(.contactMemory)).font(.caption).foregroundStyle(.secondary)
+          Text(profile.notes).textSelection(.enabled)
         }
       }
+      .disabled(busy).tint(liveGreen)
+      .onChange(of: memory) { key = UUID() }
       .padding(14).background(liveGreen.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
       .sheet(isPresented: $editing) {
         if let epoch = store.connectionOwnerEpoch {
-          PersonEditor(access: LibraryAccess(store: store, epoch: epoch), card: current) { receipt = $0 }
+          PersonEditor(access: LibraryAccess(store: store, epoch: epoch), card: draft) { receipt = $0 }
         }
       }
     } else if current.state == "dismissed" {
       Text(language.text(.contactDismissed)).font(.caption).foregroundStyle(.secondary)
     }
+  }
+  @ViewBuilder private func actions(_ profile: PersonProfile) -> some View {
+    Button(language.text(.contactEdit)) { editing = true }
+      .buttonStyle(.bordered).accessibilityIdentifier("contact-review")
+    Button(language.text(.contactSave)) { Task { await save() } }
+      .buttonStyle(.borderedProminent).accessibilityIdentifier("contact-save")
+      .disabled(profile.name.isEmpty || memory.utf16.count > 8000)
+  }
+  private func save() async {
+    guard !busy, let epoch = store.connectionOwnerEpoch, let profile = draft.profile else { return }
+    let access = LibraryAccess(store: store, epoch: epoch)
+    guard let client = access.client else { return }
+    busy = true
+    failure = nil
+    defer { busy = false }
+    do {
+      let result = try await client.reviewPerson(card, profile: profile, key: key)
+      try access.checkCurrent()
+      receipt = result
+    } catch { failure = error.localizedDescription }
   }
 }
 
@@ -1184,11 +1248,10 @@ private struct PersonEditor: View {
     _profile = State(initialValue: card.profile ?? PersonProfile())
     _tags = State(initialValue: card.profile?.tags.joined(separator: ", ") ?? "")
   }
-  @ViewBuilder private func field(_ label: InterfaceMessage, _ binding: Binding<String>, _ old: String?, lines: Bool = false) -> some View {
+  @ViewBuilder private func field(_ label: InterfaceMessage, _ binding: Binding<String>, _ old: String?) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       Text(language.text(label)).font(.caption).foregroundStyle(.secondary)
-      TextField(language.text(label), text: binding, axis: lines ? .vertical : .horizontal)
-        .lineLimit(lines ? 2...6 : 1...1)
+      TextField("", text: binding).accessibilityLabel(language.text(label))
       if let old, !old.isEmpty, old != binding.wrappedValue {
         Text(language.text(.contactPrevious).replacingOccurrences(of: "{value}", with: old))
           .font(.footnote).foregroundStyle(.secondary)
@@ -1204,11 +1267,11 @@ private struct PersonEditor: View {
           field(.contactRelationship, $profile.relationship, card.previous?.relationship)
           field(.contactCompany, $profile.company, card.previous?.company)
         }
+        Section { PersonMemoryField(text: $profile.notes, previous: card.previous?.notes) }
         Section {
           field(.contactPhone, $profile.phone, card.previous?.phone).keyboardType(.phonePad)
           field(.contactEmail, $profile.email, card.previous?.email).keyboardType(.emailAddress).textInputAutocapitalization(.never)
           field(.contactTags, $tags, card.previous?.tags.joined(separator: ", "))
-          field(.contactNotes, $profile.notes, card.previous?.notes, lines: true)
         }
         if let failure { Text(failure).foregroundStyle(.red) }
         if !card.id.isEmpty {
@@ -1221,7 +1284,7 @@ private struct PersonEditor: View {
           ToolbarItem(placement: .cancellationAction) { Button(language.text(.iosCancel)) { dismiss() }.disabled(busy) }
           ToolbarItem(placement: .confirmationAction) {
             Button(language.text(.iosNoteAccessSave)) { Task { await submit(true) } }
-              .disabled(busy || profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+              .disabled(busy || profile.notes.utf16.count > 8000 || profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           }
         }
     }.interactiveDismissDisabled(busy).tint(liveGreen)

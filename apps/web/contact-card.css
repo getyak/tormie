@@ -24,3 +24,8 @@
 .people-card p {color:light-dark(#9e3522,#ffbaaa);font-size:13px}
 .cl>.people-card {margin:18px auto}
 @media(pointer:coarse){.people-card footer button{min-height:44px}}
+.people-memory textarea {min-height:5.6em;max-height:18em;field-sizing:content;resize:vertical;line-height:1.5}
+.people-memory textarea:focus {outline:2px solid #548968;outline-offset:1px}
+.people-memory details {margin-top:6px;font-size:13px;white-space:pre-wrap}
+.people-memory details div {margin-top:4px;opacity:.8}
+@media(min-width:760px){.people-card:has(.people-memory){width:440px;max-width:100%}}

@@ -42,7 +42,7 @@ export async function libraryRoute(library, request, response, context) {
   }
   if(method==='POST'&&['/library/contacts/search','/library/contacts/save','/library/contacts/dismiss'].includes(path)){
     sessionOnly(session);
-    const input=await data(request,24000);
+    const input=await data(request,65536);
     requireLive();
     const action=path.split('/').at(-1);
     return send(200,action==='search'?library.contacts.search(user,input)

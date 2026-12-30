@@ -12,14 +12,18 @@ export function renderContact(card,request,{editing=false,cancel,saved}={}){
     root.dataset.contactState=card.state;
     const done=card.state!=='pending',prior=done?null:card.previous;
     const title=done?card.state:card.target?'update':'create';
-    const data=fields.filter(k=>k!=='name'&&(value(profile[k])||value(prior?.[k])));
+    const data=fields.filter(k=>k!=='name'&&(done||k!=='notes')&&(value(profile[k])||value(prior?.[k])));
     const markup=k=>{
-      const old=value(prior?.[k]),v=value(profile[k]),label=esc(words(k));
+      const old=value(prior?.[k]),v=value(profile[k]),label=esc(words(k==='notes'?'memory':k));
+      if(k==='notes'&&!done){
+        const original=old&&old!==v?'<details><summary>'+esc(words('oldMemory'))+'</summary><div>'+esc(old)+'</div></details>':'';
+        return `<div class="people-memory"><label>${label}<textarea name="notes" rows="3" maxlength="8000"
+          placeholder="${esc(words('memoryHint'))}">${esc(v)}</textarea></label>${original}</div>`;
+      }
       const change=old&&old!==v?'<small>'+esc(words('previous',{value:old}))+'</small>':'';
       if(!editing)return '<div><dt>'+label+'</dt><dd>'+esc(v)+change+'</dd></div>';
-      return '<label>'+label+(k==='notes'?'<textarea name="notes" rows="2" maxlength="1200">'+esc(v)+'</textarea>':
-        '<input name="'+k+'" autocomplete="off" maxlength="'+(k==='email'?254:k==='tags'?1200:160)+'" value="'+esc(v)+'" '+
-        (k==='name'?'required':k==='tags'?'placeholder="'+esc(words('tagHint'))+'"':'')+'>')+change+'</label>';
+      return '<label>'+label+'<input name="'+k+'" autocomplete="off" maxlength="'+(k==='email'?254:k==='tags'?1200:160)+'" value="'+esc(v)+'" '+
+        (k==='name'?'required':k==='tags'?'placeholder="'+esc(words('tagHint'))+'"' :'')+'>'+change+'</label>';
     };
     const name=profile.name||words('name');
     const extra=fields.slice(4);
@@ -31,10 +35,13 @@ export function renderContact(card,request,{editing=false,cancel,saved}={}){
       <div><small>${esc(words(title))}</small>${card.state!=='dismissed'?'<strong>'+esc(name)+'</strong>':''}</div></header>
       ${editing?fields.slice(0,4).map(markup).join('')+
         '<details '+(extra.some(k=>profile[k])?'open':'')+'><summary>'+esc(words('more'))+'</summary>'+extra.map(markup).join('')+'</details>':
-        '<dl>'+data.map(markup).join('')+'</dl>'}
+        '<dl>'+data.map(markup).join('')+'</dl>'+(done?'':markup('notes'))}
       <p role="status"></p>${actions}</form>`;
     const form=root.querySelector('form');
-    form.oninput=()=>{key=crypto.randomUUID();};
+    form.oninput=e=>{
+      key=crypto.randomUUID();
+      if(e.target.name==='notes')profile.notes=e.target.value;
+    };
     form.onsubmit=e=>{e.preventDefault();e.stopPropagation();void submit('save');};
     form.onclick=e=>{
       const control=e.target.closest('[data-contact]');
@@ -46,6 +53,7 @@ export function renderContact(card,request,{editing=false,cancel,saved}={}){
   async function submit(action){
     if(busy)return;
     const form=root.querySelector('form');
+    if(action==='save')profile.notes=form.elements.namedItem('notes').value.trim();
     if(editing){
       profile=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,v.trim()]));
       profile.tags=profile.tags.split(/[,，、]/u).map(x=>x.trim()).filter(Boolean);

@@ -96,7 +96,7 @@ test('Chat presents an editable contact before saving and restores its receipt',
      return call('tormie_contacts_search',{query:'Jules'});
    }
    if(results.length===1)return call('tormie_contact_propose',{search_id:JSON.parse(results[0].content).result.search_id,
-     changes:{name:'Jules',relationship:'Friend',tags:['Running']}});
+     changes:{name:'Jules',relationship:'Friend',tags:['Running'],memory:'We met at the river trail.'}});
    return {content:'Please review the contact.'};
  });
  const browser=await chromium.launch();
@@ -109,19 +109,22 @@ test('Chat presents an editable contact before saving and restores its receipt',
  page.setDefaultTimeout(12000);
  await page.goto(fixture.origin+'/?view=chat');
  const chat=page.locator('.account-conversation');
- await chat.getByRole('textbox',{name:'Message',exact:true}).fill('Add my friend Jules as a contact. Tag Running.');
+ await chat.getByRole('textbox',{name:'Message',exact:true}).fill('Add my friend Jules as a contact. Tag Running. We met at the river trail.');
  await chat.getByRole('button',{name:'Send',exact:true}).click();
  const card=chat.locator('.people-card');
  await card.waitFor();
  const search=()=>fixture.app.library.contacts.search(user.id,{query:'Jules'}).items;
  assert.equal(search().length,0);
  if(process.env.TORMIE_COLLECTION_SHOTS)await page.screenshot({path:resolve(process.env.TORMIE_COLLECTION_SHOTS,'chat-contact.png')});
- await card.locator('[data-contact=edit]').click();
- await card.locator('textarea').fill('Evening runs');
+ const memory=card.getByRole('textbox',{name:'Memory'});
+ assert.equal(await memory.inputValue(),'We met at the river trail.');
+ const revised='We met at the river trail.\nWe run together on Fridays.';
+ await memory.fill(revised);
  await card.locator('[type=submit]').click();
  await chat.locator('[data-contact-state=saved]').waitFor();
- assert.equal(search()[0].profile.notes,'Evening runs');
+ assert.equal(search()[0].profile.notes,revised);
  await page.reload();
  await chat.locator('[data-contact-state=saved]').waitFor();
  assert.equal(await card.locator('button').count(),0);
+ assert.ok((await card.textContent()).includes(revised));
 });

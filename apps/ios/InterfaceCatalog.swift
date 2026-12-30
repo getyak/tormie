@@ -5316,6 +5316,10 @@ enum InterfaceMessage: CaseIterable {
   case contactPhone
   case contactEmail
   case contactTags
+  case contactMemory
+  case contactMemoryHint
+  case contactOldMemory
+  case contactMemoryFull
   case contactNotes
   case contactMore
   case contactTagHint
@@ -11482,6 +11486,10 @@ enum InterfaceMessage: CaseIterable {
     case .contactPhone: return ["Phone","电话","電話","電話番号"]
     case .contactEmail: return ["Email","邮箱","電郵","メール"]
     case .contactTags: return ["Tags","标签","標籤","タグ"]
+    case .contactMemory: return ["Memory","记忆","記憶","メモリー"]
+    case .contactMemoryHint: return ["What would you like to remember about them or your time together?","想记住对方的哪些事？也可以写下你们的共同经历。","想記住對方的哪些事？也可以寫下你們的共同經歷。","相手のことや、一緒に過ごした時間について覚えておきたいこと"]
+    case .contactOldMemory: return ["Previous memory","查看原记忆","查看原記憶","変更前のメモリー"]
+    case .contactMemoryFull: return ["Shorten this memory to 8,000 characters to save.","请将记忆缩短到 8,000 字符以内再保存。","請將記憶縮短至 8,000 字元以內再儲存。","8,000 文字以内にしてください。"]
     case .contactNotes: return ["Notes","备注","備註","メモ"]
     case .contactMore: return ["More details","更多资料","更多資料","詳細"]
     case .contactTagHint: return ["Separate tags with commas","多个标签用逗号分隔","用逗號分隔標籤","カンマ区切りで入力"]
