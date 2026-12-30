@@ -218,6 +218,11 @@ struct CaptureSettings: View {
   var body: some View {
     Form {
       SettingsScope(title: language.text(.iosCaptureScopeTitle), detail: language.text(.iosCaptureScopeDetail))
+      if let owner = store.identity,
+         store.config?.capabilities.liveSeeduplex == true || store.config?.capabilities.liveCalls == true {
+        VoiceCallSettings(store: store, owner: owner)
+          .id(owner.storageKey)
+      }
       CaptureShortcutSettings()
       Section {
         Toggle(language.text(.iosCaptureTranscribeNew), isOn: $store.transcribeNewVoice)
@@ -243,6 +248,7 @@ struct CaptureSettings: View {
       } footer: { Text(language.text(.iosCaptureSeparateFooter)) }
     }.navigationTitle(language.text(.iosCapture)).navigationBarTitleDisplayMode(.inline).settingsDone()
       .accessibilityIdentifier("capture-settings")
+      .task(id: store.connectionOwnerEpoch) { await store.refreshCallAvailability() }
   }
 }
 

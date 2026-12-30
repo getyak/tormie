@@ -309,6 +309,7 @@ struct LiveMessageComposer: View {
       .alert(language.text(.iosChatAttachedOriginals), isPresented: $originalInfo) { Button(language.text(.iosAlertOk), role: .cancel) {} } message: {
         Text(language.text(.iosChatAttachedOriginalsDetail))
       }
+      .task(id: store.connectionOwnerEpoch) { await store.refreshCallAvailability() }
       .sheet(isPresented: $calling) {
         if let conversation = store.voiceCallConversation {
           LiveVoiceCall(store: store, conversation: conversation)

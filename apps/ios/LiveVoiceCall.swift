@@ -350,6 +350,78 @@ private struct CallLine: Identifiable {
   }
 }
 
+// Scoped to the signed-in workspace. Consent for context and retention is never persisted.
+struct VoiceCallPreferences {
+  static let voices = ["marin", "bailin", "tanyang", "gleam"]
+  let prefix: String
+  let hasSeed: Bool
+  let hasLive: Bool
+
+  init(owner: WorkspaceIdentity, config: ServiceConfig?) {
+    prefix = "tormie.voice.calls." + owner.storageKey + "."
+    hasSeed = config?.capabilities.liveSeeduplex == true
+    hasLive = config?.capabilities.liveCalls == true
+  }
+
+  var seed: Bool {
+    hasSeed && (!hasLive || UserDefaults.standard.string(forKey: prefix + "model") != "openai")
+  }
+  var voice: String {
+    let stored = UserDefaults.standard.string(forKey: prefix + "voice") ?? ""
+    return Self.voices.contains(stored) ? stored : "marin"
+  }
+  var slow: Bool {
+    UserDefaults.standard.object(forKey: prefix + "slow") as? Bool ?? true
+  }
+}
+
+struct VoiceCallSettings: View {
+  let store: WorkspaceStore
+  let owner: WorkspaceIdentity
+  @Environment(\.interfaceLanguage) private var language
+  @AppStorage private var provider: String
+  @AppStorage private var voice: String
+  @AppStorage private var slow: Bool
+
+  init(store: WorkspaceStore, owner: WorkspaceIdentity) {
+    self.store = store
+    self.owner = owner
+    let prefs = VoiceCallPreferences(owner: owner, config: store.config)
+    _provider = AppStorage(wrappedValue: prefs.seed ? "seed" : "openai", prefs.prefix + "model")
+    _voice = AppStorage(wrappedValue: prefs.voice, prefs.prefix + "voice")
+    _slow = AppStorage(wrappedValue: prefs.slow, prefs.prefix + "slow")
+  }
+
+  var body: some View {
+    let prefs = VoiceCallPreferences(owner: owner, config: store.config)
+    let seed = prefs.hasSeed && (!prefs.hasLive || provider != "openai")
+    let name = seed ? language.text(.callSeed) : "GPT-Live 1.2"
+    Section {
+      if prefs.hasSeed && prefs.hasLive {
+        SettingsChoice(title: language.text(.callModel), value: name, selection: $provider) {
+          Text(language.text(.callSeed)).tag("seed")
+          Text("GPT-Live 1.2").tag("openai")
+        }.accessibilityIdentifier("live-call-model")
+      } else {
+        LabeledContent(language.text(.callModel), value: name)
+      }
+      if seed {
+        LabeledContent(language.text(.callVoice), value: language.text(.callDefaultVoice))
+      } else {
+        SettingsChoice(title: language.text(.callVoice), value: (VoiceCallPreferences.voices.contains(voice) ? voice : "marin").capitalized, selection: $voice) {
+          ForEach(VoiceCallPreferences.voices, id: \.self) { Text($0.capitalized).tag($0) }
+        }.accessibilityIdentifier("live-call-voice")
+      }
+      Toggle(language.text(.callLow), isOn: $slow)
+        .accessibilityIdentifier("live-call-patience")
+    } header: {
+      Text(language.text(.callDefaults))
+    } footer: {
+      Text(language.text(.callDefaultsNote))
+    }
+  }
+}
+
 struct LiveVoiceCall: View {
   let store: WorkspaceStore
   let conversation: String
@@ -358,6 +430,19 @@ struct LiveVoiceCall: View {
   @Environment(\.scenePhase) private var scene
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var model = CallModel()
+  @State private var editingPreferences = false
+
+  private func applyPreferences() {
+    guard model.phase == .setup, let owner = store.identity else { return }
+    let prefs = VoiceCallPreferences(owner: owner, config: store.config)
+    if prefs.seed != model.useSeed {
+      model.keep = false
+      model.recent = false
+    }
+    model.useSeed = prefs.seed
+    model.voice = prefs.voice
+    model.slow = prefs.slow
+  }
 
   private var timerText: String {
     let left = max(0, model.maximum - model.seconds)
@@ -411,8 +496,20 @@ struct LiveVoiceCall: View {
       }
     }
     .interactiveDismissDisabled(model.phase == .active || model.phase == .ending)
-    .onAppear {
-      if model.phase == .setup && store.config?.capabilities.liveCalls != true { model.useSeed = true }
+    .onAppear { applyPreferences() }
+    .sheet(isPresented: $editingPreferences, onDismiss: applyPreferences) {
+      if let owner = store.identity {
+        NavigationStack {
+          Form { VoiceCallSettings(store: store, owner: owner) }
+            .navigationTitle(language.text(.callDefaults))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+              ToolbarItem(placement: .confirmationAction) {
+                Button(language.text(.callDone)) { editingPreferences = false }
+              }
+            }
+        }.tint(settingsTint)
+      }
     }
     .onChange(of: store.config?.capabilities.liveCalls) { _, _ in model.cancel(); dismiss() }
     .onChange(of: store.config?.capabilities.liveSeeduplex) { _, _ in model.cancel(); dismiss() }
@@ -439,26 +536,18 @@ struct LiveVoiceCall: View {
     @Bindable var call = model
     return VStack(spacing: 14) {
       Divider()
-      if store.config?.capabilities.liveSeeduplex == true {
-        LabeledContent(language.text(.callModel)) {
-          if store.config?.capabilities.liveCalls == true {
-            Picker(language.text(.callModel), selection: $call.useSeed) {
-              Text("GPT-Live 1.2").tag(false)
-              Text(language.text(.callSeed)).tag(true)
-            }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("live-call-model")
-          } else { Text(language.text(.callSeed)) }
-        }.onChange(of: call.useSeed) { _, _ in call.recent = false; call.keep = false }
-      }
-      DisclosureGroup(language.text(call.useSeed ? .callSeedOptions : .callOptions)) {
-        if !call.useSeed {
-          Picker(language.text(.callVoice), selection: $call.voice) {
-            ForEach(["marin", "bailin", "tanyang", "gleam"], id: \.self) { Text($0.capitalized).tag($0) }
-          }.pickerStyle(.segmented).padding(.vertical, 10)
-        }
-        Toggle(language.text(.callLow), isOn: $call.slow)
-        if !call.useSeed { Toggle(language.text(.callRecent), isOn: $call.recent) }
-      }
+      Button { editingPreferences = true } label: {
+        HStack(spacing: 10) {
+          Image(systemName: "waveform")
+          Text(call.useSeed ? language.text(.callSeed) : "GPT-Live 1.2 · " + call.voice.capitalized)
+            .multilineTextAlignment(.leading)
+          Spacer()
+          Image(systemName: "slider.horizontal.3")
+        }.frame(minHeight: 44).contentShape(Rectangle())
+      }.accessibilityIdentifier("live-call-preferences")
+        .accessibilityHint(language.text(.callSeedOptions))
       Divider()
+      if !call.useSeed { Toggle(language.text(.callRecent), isOn: $call.recent) }
       Toggle(language.text(.callKeep), isOn: $call.keep)
       Text(language.text(call.useSeed ? .callSeedPrivacy : .callPrivacy)).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
       Button { call.start(store, conversation: conversation) } label: {

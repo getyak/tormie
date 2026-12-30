@@ -281,6 +281,25 @@ private struct SavedVoiceTextKey: Hashable {
   }
   var aiProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.aiProcessing == true }
   var voiceProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.voiceTranscription == true }
+  // Public discovery cannot grant an account-scoped call. Resolve against
+  // the active session, and never accept a result from a retired workspace.
+  func refreshCallAvailability() async {
+    guard let owner = identity, let epoch = connectionOwnerEpoch, let client,
+          config == nil || config?.capabilities.liveCallSession == true ||
+            (config?.capabilities.liveCalls != true && config?.capabilities.liveSeeduplex != true)
+    else { return }
+    guard let next = try? await client.config(), !Task.isCancelled,
+          owner == identity, epoch == connectionOwnerEpoch else { return }
+    if config == nil { config = next; return }
+    guard next.capabilities.liveCallSession == true || config?.capabilities.liveCallSession == true ||
+            next.capabilities.liveCalls == true || next.capabilities.liveSeeduplex == true else { return }
+    var current = config
+    current?.capabilities.liveCalls = next.capabilities.liveCalls
+    current?.capabilities.liveSeeduplex = next.capabilities.liveSeeduplex
+    current?.capabilities.liveCallSession = next.capabilities.liveCallSession
+    config = current
+  }
+
   var voiceCallConversation: String? {
     guard config?.capabilities.liveCalls == true || config?.capabilities.liveSeeduplex == true, selectedConversationAgentID == "tormie",
           session != nil, identity != nil, activation == nil, !changingConversationAgent else { return nil }
@@ -2417,6 +2436,10 @@ private struct SavedVoiceTextKey: Hashable {
   /// Call after capturing immutable draft checkpoints. Revoke local authority
   /// and retire request state in one actor turn before touching disk or network.
   private func retireWorkspace(openingAnotherSession: Bool) -> UUID {
+    if config?.capabilities.liveCallSession == true {
+      config?.capabilities.liveCalls = nil
+      config?.capabilities.liveSeeduplex = nil
+    }
     endRecordingWindow()
     recordingRestriction = false
     expediteEditorWrites()
