@@ -695,7 +695,7 @@ test('desktop note typography and keyboard targets hold up at both audit sizes',
 });
 
 test('Web enters the common persistent desktop application and reads beyond one page',async t=>{
- const {page}=await current(t);await page.locator('[data-desktop-application]').waitFor({timeout:5000});
+ const {page,records}=await current(t);await page.locator('[data-desktop-application]').waitFor({timeout:5000});
  await page.locator('[data-capture-rest]').click();
  await page.locator('[data-capture-ready]').waitFor();const live=page.getByRole('textbox',{name:'New record',exact:true});await live.waitFor();await captureSourceToggle(page);const input=page.getByRole('textbox',{name:'New record Markdown source',exact:true});await input.fill('Synthetic retained original 中文  ');
  const feed=page.locator('[data-desktop-feed]');
@@ -703,7 +703,9 @@ test('Web enters the common persistent desktop application and reads beyond one 
  // Exercise the cursor chain across the old 50-item boundary as well.
  for(const size of [24,36,48,60]){
   await feed.evaluate(node=>node.scrollTop=node.scrollHeight);
-  await feed.locator('[data-record]').nth(size-1).waitFor({state:'attached'});
+  // The viewport can be smaller than two pages. Verify each page by its
+  // first new record instead of requiring all earlier pages to stay mounted.
+  await feed.locator('[data-record="'+records[size-12].id+'"]').waitFor({state:'attached'});
  }
  const ids=await feed.locator('[data-record]').evaluateAll(nodes=>nodes.map(node=>node.dataset.record));
  assert.equal(new Set(ids).size,ids.length);
@@ -741,9 +743,9 @@ test('Notes reads reply status for the final scroll position after a slow reques
  const scrollTo = async record => {
   const target=feed.locator('[data-record="'+record.id+'"]');
   while(!await target.count()){
-   const length=await feed.locator('[data-record]').count();
+   const tail=await feed.locator('[data-record]').last().getAttribute('data-record');
    await feed.evaluate(node=>node.scrollTop=node.scrollHeight);
-   await feed.locator('[data-record]').nth(length).waitFor({state:'attached'});
+   await page.waitForFunction(id=>Array.from(document.querySelectorAll('[data-desktop-feed] [data-record]')).at(-1)?.dataset.record!==id,tail);
   }
   await feed.evaluate(async (scroller,id)=>{
   const card = scroller.querySelector('[data-record="'+CSS.escape(id)+'"]');

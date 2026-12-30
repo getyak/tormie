@@ -114,12 +114,15 @@ test('Mac Notes keeps pasted photos in one quiet row and previews the unsent ori
   const editor = writer.getByRole('textbox', { name: 'New record', exact: true });
   await editor.focus();
   const metrics = await editor.evaluate(field => {
-    const root = getComputedStyle(document.documentElement), style = getComputedStyle(field);
-    const size = parseFloat(root.getPropertyValue('--writing-size'));
-    return { size, leading: size * parseFloat(root.getPropertyValue('--writing-leading')),
+    // The native composer overrides the page default. Its inline editor
+    // shares the writing metrics of the capture surface, not the document.
+    const writer = getComputedStyle(field.closest('.capture')), style = getComputedStyle(field);
+    const size = parseFloat(writer.getPropertyValue('--writing-size'));
+    return { size, leading: size * parseFloat(writer.getPropertyValue('--writing-leading')),
       actualSize: parseFloat(style.fontSize), actualLeading: parseFloat(style.lineHeight) };
   });
-  assert.equal(metrics.actualSize, metrics.size, 'native Notes uses the shared desktop type size');
+  assert.equal(metrics.size, 16, 'native Notes keeps the Mac composer size');
+  assert.equal(metrics.actualSize, metrics.size, 'the editor uses the composer type size');
   assert.ok(Math.abs(metrics.actualLeading - metrics.leading) < 0.1, 'native Notes uses the shared line height');
   const initial = (await writer.boundingBox()).height;
   const pasted = await imageTransfer(page, 'paste', 'image.png');

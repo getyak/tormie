@@ -507,7 +507,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  }
  let workCheckedAt=0,workForceQueued=false;
  async function refreshWork({reuseRange=false,force=false}={}){
-  if(!current()||!scroller.clientHeight||list.inert)return;
+  if(!current()||(!force&&workTimer)||!scroller.clientHeight||list.inert)return;
   if(workFlight){
    workRefreshQueued=true;
    workForceQueued||=force;
@@ -672,6 +672,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    if(photos.length===1)portrait=recovery?.portrait===true;
    const responsive=preview&&columns===1&&!recovery?.src
     ?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${esc(preview)} 960w" sizes="(max-width: 760px) 92vw, 650px"`:'';
+   const dimensions=columns===1&&recovery?.width&&recovery?.height?`width="${recovery.width}" height="${recovery.height}"`:'';
    const remaining=index===visibleCount-1?photos.length-visibleCount:0;
    const label=remaining?t('notes.openPhotoMore',{index:index+1,total:photos.length,remaining})
     :photos.length===1?t('notes.openPhotoOne',{name:filename}):t('notes.openPhoto',{index:index+1,total:photos.length,name:filename});
@@ -680,7 +681,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
     <span class="desktop-photo-placeholder">${icon('image',20)}<span class="desktop-photo-error" id="${failureID}">
       <strong>${esc(t('notes.previewUnavailable'))}</strong><span class="desktop-photo-filename" title="${esc(filename)}">${esc(filename)}</span>
     </span></span>
-    <img loading="lazy" decoding="async" src="${esc(recovery?.src||source)}" ${responsive} data-photo-src="${esc(source)}" ${recovery?.unavailable?"hidden":""} ${preview?`data-original-src="${esc(original)}"`:''} alt="${esc(filename)}">
+    <img loading="lazy" decoding="async" ${dimensions} src="${esc(recovery?.src||source)}" ${responsive} data-photo-src="${esc(source)}" ${recovery?.unavailable?"hidden":""} ${preview?`data-original-src="${esc(original)}"`:''} alt="${esc(filename)}">
     <span class="desktop-photo-expand" aria-hidden="true">${icon('expand',14)}</span>
     ${remaining?`<span class="desktop-photo-more" aria-hidden="true">+${remaining}</span>`:''}
    </button>`;
@@ -712,13 +713,19 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  list.addEventListener('load',event=>{
   const photo=event.target,tile=photo.closest?.('[data-note-photo]');
   if(!tile||!current())return;
+  // Single images gain their final aspect ratio when decoded. An image
+  // completing above the viewport must not push the current paragraph away.
+  const single=tile.closest('[data-photo-columns="1"]');
+  const above=single&&tile.getBoundingClientRect().bottom<=scroller.getBoundingClientRect().top;
+  const restore=above?rememberReadingPosition():null;
   const source=photo.dataset.photoSrc,previous=thumbnailRecovery.get(source);
   if(thumbnailRecovery.size>=256&&!previous)thumbnailRecovery.delete(thumbnailRecovery.keys().next().value);
   const portrait=photo.naturalHeight>photo.naturalWidth;
-  thumbnailRecovery.set(source,{...previous,ready:true,unavailable:false,portrait});
-  tile.closest('[data-photo-columns="1"]')?.toggleAttribute('data-photo-portrait',portrait);
+  thumbnailRecovery.set(source,{...previous,ready:true,unavailable:false,portrait,width:photo.naturalWidth,height:photo.naturalHeight});
+  single?.toggleAttribute('data-photo-portrait',portrait);
   tile.dataset.photoState='ready';
   tile.removeAttribute('aria-describedby');
+  restore?.();
  },true);
  list.addEventListener('click',event=>{
   const trigger=event.target.closest('[data-note-photo]');
@@ -926,18 +933,35 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    stampTitle:outbox?t('notes.waitingSync'):t('notes.versionLabel',{version:note.version}),badges,actions,
    writing,attachments,photoFirst,photoCopyLength,editor:editing?inline.markup(note.id):null,details});
  }
- // Cards keep their mounted DOM until their own inputs change, so appending a page
- // never re-renders, re-parses or re-compares the notes already on screen.
- const cardNodes=new Map();
- // A long account keeps every loaded note in memory, but materialising thousands of
- // cards makes each appended page re-lay out the whole document: a forced layout
- // after one page measured 6.7ms at 50 cards and 65ms at 3000. The list therefore
- // keeps a window of cards around the reading position and rebuilds the rest from
- // the loaded records on demand. The anchor card always stays inside the window, so
- // restoring the reading position already compensates for a window that moved.
- const WINDOW_CARDS=600,WINDOW_ABOVE=150,WINDOW_EDGE=600;
- let windowStart=0,windowRecords=[],revealId=null,revealEdge=null,revealFraction=0,lastScrollTop=0;
- const rememberScroll=()=>{lastScrollTop=scroller.scrollTop;};
+ // The scrollbar covers all loaded records. Only the viewport, a buffer in
+ // both directions and active cards have live editors, players and Markdown.
+ const cardNodes=new Map(),cardHeights=new Map();
+ const OVERSCAN=6,SHIFT=2;
+ let windowStart=0,windowEnd=0,windowRecords=[],revealId=null,rowGap=12;
+ function windowRange(length,anchor){
+  // Allow even a screen full of the shortest cards. Move a few at a time
+  // so ordinary scrolling does not rebuild the window for every new row.
+  const size=Math.max(20,Math.ceil(scroller.clientHeight/64)+2*OVERSCAN);
+  const start=Math.max(0,Math.min(length-size,Math.floor((anchor-OVERSCAN)/SHIFT)*SHIFT));
+  return {start,end:Math.min(length,start+size)};
+ }
+ function estimatedHeight(note){
+  const known=cardHeights.get(note.id);
+  if(known?.version===note.version)return known.height;
+  // Estimates are only used for notes the reader hasn't visited yet.
+  return 88+Math.floor((note.text?.length||0)/50)*26+(note.assets?.length?140:0);
+ }
+ function gapBefore(start,end,cursor){
+  if(start>=end)return;
+  let height=-rowGap;
+  for(let i=start;i<end;i++)height+=estimatedHeight(windowRecords[i])+rowGap;
+  const gap=list.ownerDocument.createElement('div');
+  gap.setAttribute('aria-hidden','true');
+  gap.dataset.noteGap=start;
+  gap.dataset.end=end;
+  gap.style.height=height+'px';
+  list.insertBefore(gap,cursor);
+ }
  function cardSignature(note,flags){
   const assets=note.assets||[];
   return JSON.stringify([
@@ -961,32 +985,48 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   for(const note of records)if(editing(note.id))pinned.add(note.id);
   return pinned;
  }
- function reconcileCards(records,emptyMarkup,drafts,editing,anchorId){
-  if(!records.length){cardNodes.clear();windowRecords=[];windowStart=0;reconcileVoiceDOM(list,emptyMarkup);return;}
+ function reconcileCards(records,emptyMarkup,drafts,editing,anchorId,moving=false){
+  if(!records.length){
+   cardNodes.clear();windowRecords=[];windowStart=windowEnd=0;
+   reconcileVoiceDOM(list,emptyMarkup);return [];
+  }
+  const anchor=anchorId?records.findIndex(note=>note.id===anchorId):0;
+  const {start,end}=windowRange(records.length,Math.max(0,anchor));
+  const pinned=pinnedRecordIds(records,editing);
+  const mounted=[];
+  for(let index=0;index<records.length;index++){
+   if(index>=start&&index<end||pinned.has(records[index].id))mounted.push(index);
+  }
+  const kept=new Set(mounted.map(index=>records[index].id));
+  // Batch layout reads before any writes. Only measure a card as it leaves
+  // the window. Its old height then replaces it in the gap at the same spot.
+  if(records.length>end||start)rowGap=parseFloat(getComputedStyle(list).rowGap)||0;
+  for(const [id,entry] of cardNodes){
+   if(kept.has(id)||entry.node.classList.contains('is-editing'))continue;
+   const height=entry.node.getBoundingClientRect().height;
+   if(height)cardHeights.set(id,{version:entry.version,height});
+  }
+  windowRecords=records;windowStart=start;windowEnd=end;
+  for(const [id,entry] of cardNodes){
+   if(!kept.has(id)){entry.node.remove();cardNodes.delete(id);}
+  }
+  for(const gap of list.querySelectorAll(':scope > [data-note-gap]'))gap.remove();
   const capabilityStamp=host.source+'|'+JSON.stringify(host.capabilities?.()||null);
   const workStamps=new Map();
   for(const item of work){
    if(!visibleWork(item))continue;
    workStamps.set(item.record_id,(workStamps.get(item.record_id)||'')+JSON.stringify([replies.checked,item.run_id,item.version,item.source_version,item.status,item.scope,item.agent_name,item.agent_id,item.text,item.truncated?1:0]));
   }
-  windowRecords=records;
-  const total=records.length;
-  let start=0,end=total;
-  if(total>WINDOW_CARDS){
-   let anchor=anchorId?records.findIndex(note=>note.id===anchorId):-1;
-   if(anchor<0)anchor=Math.min(total-1,windowStart+WINDOW_ABOVE);
-   start=Math.min(Math.max(anchor-WINDOW_ABOVE,0),total-WINDOW_CARDS);
-   end=start+WINDOW_CARDS;
-  }
-  windowStart=start;
-  const pinned=pinnedRecordIds(records,editing);
-  const mounted=records.filter((note,index)=>index>=start&&index<end||pinned.has(note.id));
-  const kept=new Set(mounted.map(note=>note.id));
-  for(const [id,entry] of cardNodes){
-   if(!kept.has(id)){entry.node.remove();cardNodes.delete(id);}
-  }
-  let cursor=list.firstChild;
-  for(const note of mounted){
+  let cursor=list.firstChild,previous=0;
+  for(const index of mounted){
+   gapBefore(previous,index,cursor);
+   previous=index+1;
+   const note=records[index];
+   if(moving&&cardNodes.has(note.id)){
+    // Scrolling alone changes no card inputs. Leave retained DOM untouched.
+    cursor=cardNodes.get(note.id).node.nextSibling;
+    continue;
+   }
    const id=note.id,isEditing=editing(id),hasDraft=drafts.has(id),receipt=libraryReceipts.get(id);
    const signature=cardSignature(note,[isEditing?1:0,hasDraft?1:0,pins[id]?1:0,unreadWriting.has(id)?1:0,workStamps.get(id)||'',receipt?receipt.version+':'+JSON.stringify(receipt.organization||null):'',capabilityStamp].join('|'));
    let entry=cardNodes.get(id);
@@ -1001,25 +1041,42 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
      node=template.content.firstElementChild;
     }
     if(!node){cardNodes.delete(id);continue;}
-    entry={node,signature};cardNodes.set(id,entry);
+    entry={node,signature,version:note.version};cardNodes.set(id,entry);
    }
+   entry.index=index;
    if(entry.node!==cursor)list.insertBefore(entry.node,cursor);
    cursor=entry.node.nextSibling;
   }
   while(cursor){const next=cursor.nextSibling;cursor.remove();cursor=next;}
+  gapBefore(previous,records.length,null);
+  return mounted.map(index=>records[index]);
  }
  function readingPosition(){
   if(scrollPort&&scroller.scrollTop<=1)return {top:0};
   const top=scroller.getBoundingClientRect().top;
   const card=list.children[firstCardAfter(top)];
-  const anchor=card?.dataset.record?card:null;
-  return {id:anchor?.dataset.record,offset:anchor?anchor.getBoundingClientRect().top-top:0,top:scroller.scrollTop};
+  let offset=card?card.getBoundingClientRect().top-top:0;
+  if(card?.hasAttribute('data-note-gap')){
+   // A scrollbar drag can land beyond the buffer. Locate the corresponding
+   // record inside this gap, including gaps on either side of a pinned edit.
+   const end=Number(card.dataset.end);
+   let index=Number(card.dataset.noteGap);
+   while(index<end-1){
+    const span=estimatedHeight(windowRecords[index])+rowGap;
+    if(offset+span>0)break;
+    offset+=span;index++;
+   }
+   return {id:windowRecords[index].id,index,offset,top:scroller.scrollTop,estimated:true};
+  }
+  return {id:card?.dataset.record,offset,top:scroller.scrollTop};
  }
- function restoreReadingPosition({id,offset,top}){
-  const anchor=id?list.querySelector('[data-record="'+CSS.escape(id)+'"]'):null;
-  if(anchor)scroller.scrollTop+=anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top-offset;
-  else scroller.scrollTop=top;
-  rememberScroll();
+ function restoreReadingPosition({id,offset,top,estimated}){
+  const anchor=cardNodes.get(id)?.node;
+  if(anchor){
+   const box=anchor.getBoundingClientRect();
+   const delta=box.top-scroller.getBoundingClientRect().top-(estimated?Math.max(offset,1-box.height):offset);
+   if(Math.abs(delta)>=1)scroller.scrollTop+=delta;
+  }else if(scroller.scrollTop!==top)scroller.scrollTop=top;
  }
  function rememberReadingPosition(){
   const scope=desktopScopeKey(feed.summary()),position=readingPosition();
@@ -1113,8 +1170,6 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   // position this scope had before its cards were rebuilt.
   const anchorId=revealId||(showAtTop?records[0]?.id:restore.id);
   revealId=null;
-  // A different scope starts its own window at the top of its own records.
-  if(changed)windowStart=0;
   if(mac){
    followUps.clear();
    for(const item of records){
@@ -1124,7 +1179,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
     followUps.get(parent.record_id).push(item);
    }
   }
-  reconcileCards(records,emptyMarkup,drafts,editing,anchorId);
+  const mounted=reconcileCards(records,emptyMarkup,drafts,editing,anchorId);
   // Browser-local timing only. Do not record note IDs, text or account details.
   if(measureOpening&&state.records.length){
    measureOpening=false;
@@ -1136,12 +1191,9 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   }
   paintSearchMatches(state.query);
   renderDrafts(drafts);
-  voices.sync(list,records);inline.attach(root.closest('.records-pane')||root);
+  voices.sync(list,mounted);inline.attach(root.closest('.records-pane')||root);
   if(showAtTop||!changed&&manualRevealGeneration===feed.scopeGeneration&&position.top<=1)scroller.scrollTop=0;
   else restoreReadingPosition(restore);
-  if(revealEdge==='fraction')scroller.scrollTop=revealFraction*Math.max(0,scroller.scrollHeight-scroller.clientHeight);
-  revealEdge=null;revealFraction=0;
-  rememberScroll();
   updateSearchContext(state);
   const clearEmpty=list.querySelector('[data-empty-clear]');if(clearEmpty)clearEmpty.onclick=clearSearch;
   let tagLabel=state.tag;
@@ -1182,12 +1234,16 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const state=feed.summary();
   if(state.pages&&!state.loading&&!state.error&&!state.query&&!state.tag&&!state.from&&!state.before&&state.sort==='newest')void feed.next();
  }
- const viewportObserver=host.openingPageSize && typeof ResizeObserver!=='undefined' ? new ResizeObserver(fillViewport) : null;
+ const viewportObserver=typeof ResizeObserver!=='undefined'?new ResizeObserver(entries=>{
+  if(!current()||list.inert)return;
+  if(entries.some(entry=>entry.target===scroller))moveWindow();
+  if(host.openingPageSize)fillViewport();
+ }):null;
  viewportObserver?.observe(scroller);
- viewportObserver?.observe(list);
+ if(host.openingPageSize)viewportObserver?.observe(list);
  function autoPage(){
   const height=scroller.clientHeight;
-  if(!current()||root.hidden||!height||scroller.scrollHeight-scroller.scrollTop-height>=Math.max(600,height)){
+  if(!current()||root.hidden||!height||scroller.scrollHeight-scroller.scrollTop-height>=Math.max(600,(mac?6:2)*height)){
    pendingPageScope=null;
    return;
   }
@@ -1206,38 +1262,21 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   pendingPageScope=null;
   if(!state.error)queueMicrotask(()=>{if(desktopScopeKey(feed.summary())===scope)autoPage();});
  }
- // Where the window would start if it were rebuilt around the card that is still
- // on screen. A window that would not move is never rebuilt for nothing.
- function movedWindowStart(){
-  const total=windowRecords.length;
-  if(total<=WINDOW_CARDS)return windowStart;
-  const id=readingPosition().id;
-  const visible=id?windowRecords.findIndex(note=>note.id===id):-1;
-  if(visible<0)return windowStart;
-  const anchor=Math.min(Math.max(visible,windowStart),windowStart+WINDOW_CARDS-1);
-  return Math.min(Math.max(anchor-WINDOW_ABOVE,0),total-WINDOW_CARDS);
- }
- // Scrolling back into the top of the window materialises the notes above it, and
- // reading to its end materialises the notes below it, so every loaded note stays
- // reachable by scrolling alone. The reading position is restored from the card
- // that is still on screen, so nothing moves under the reader.
- function revealAbove(){
-  if(!windowStart||!current())return;
-  const first=cardNodes.get(windowRecords[windowStart]?.id)?.node;
-  if(!first||scroller.getBoundingClientRect().top-first.getBoundingClientRect().top>WINDOW_EDGE)return;
-  if(movedWindowStart()>=windowStart)return;
-  revealId=windowRecords[windowStart].id;render();
- }
- function revealBelow(){
-  if(!current()||windowStart+WINDOW_CARDS>=windowRecords.length)return;
-  const last=windowRecords[windowStart+WINDOW_CARDS-1];
-  const edge=cardNodes.get(last.id)?.node;
-  if(!edge||edge.getBoundingClientRect().bottom-scroller.getBoundingClientRect().bottom>WINDOW_EDGE)return;
-  if(movedWindowStart()<=windowStart)return;
-  const visible=readingPosition().id;
-  const index=windowRecords.findIndex(note=>note.id===visible);
-  revealId=index>=windowStart+WINDOW_CARDS?last.id:visible;
-  render();
+ function moveWindow(){
+  if(!current()||!windowRecords.length||!scroller.clientHeight)return;
+  const position=readingPosition();
+  const index=position.index??cardNodes.get(position.id)?.index??0;
+  const {start,end}=windowRange(windowRecords.length,index);
+  if(start===windowStart&&end===windowEnd)return;
+  const bottom=position.estimated&&scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=1;
+  const editing=id=>recoveryOpen!==id&&inline.isEditing(id);
+  const players=list.querySelectorAll('[data-voice-slot]');
+  const mounted=reconcileCards(windowRecords,'',edits(),editing,position.id,true);
+  if(feed.summary().query)paintSearchMatches(feed.summary().query);
+  const slots=list.querySelectorAll('[data-voice-slot]');
+  if(players.length!==slots.length||Array.from(slots).some((slot,i)=>slot!==players[i]))voices.sync(list,mounted);
+  if(bottom)scroller.scrollTop=scroller.scrollHeight;
+  else restoreReadingPosition(position);
  }
  // Bring one record into the document when the window no longer holds it.
  function reveal(id){
@@ -1245,34 +1284,24 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(!windowRecords.some(note=>note.id===id))return;
   revealId=id;render();
  }
- // A scrollbar drag covers more ground in one event than any wheel or trackpad
- // gesture. The thumb therefore scrubs the whole loaded list by position: half way
- // down the thumb is half way through the notes, and the ends are the newest and
- // oldest notes. Without this the thumb only ever addressed the current window.
- const JUMP_VIEWPORTS=6,JUMP_MINIMUM=3600;
- function scrollJump(){
-  const delta=Math.abs(scroller.scrollTop-lastScrollTop);
-  lastScrollTop=scroller.scrollTop;
-  if(delta<=JUMP_MINIMUM)return false;
-  return delta>JUMP_VIEWPORTS*scroller.clientHeight;
- }
- function scrubTo(fraction){
-  const total=windowRecords.length;
-  if(!current()||total<=WINDOW_CARDS)return false;
-  const start=Math.min(Math.max(Math.round(fraction*(total-WINDOW_CARDS)),0),total-WINDOW_CARDS);
-  const anchor=windowRecords[Math.min(total-1,start+WINDOW_ABOVE)];
-  if(!anchor)return false;
-  revealId=anchor.id;revealEdge='fraction';revealFraction=fraction;render();
-  return true;
+ // Let WebKit paint a normal scroll from the buffer before creating the
+ // next cards. A scrollbar jump can cross the entire buffer in one event.
+ let windowTimer,workTimer,lastWindowTop=0;
+ function updateWindow(){
+  windowTimer=null;
+  if(list.inert||!current())return;
+  moveWindow();
+  lastWindowTop=scroller.scrollTop;
+  autoPage();
  }
  scroller.addEventListener('scroll',()=>{
-  if(list.inert)return;
-  const jump=scrollJump();
-  autoPage();
-  const range=scroller.scrollHeight-scroller.clientHeight;
-  const scrubbed=jump&&scrubTo(range>0?Math.min(Math.max(scroller.scrollTop/range,0),1):0);
-  if(!scrubbed){revealAbove();revealBelow();}
-  void refreshWork({reuseRange:true});
+  if(list.inert||!current())return;
+  clearTimeout(workTimer);
+  workTimer=setTimeout(()=>{workTimer=null;void refreshWork({reuseRange:true});},100);
+  if(Math.abs(scroller.scrollTop-lastWindowTop)>=scroller.clientHeight/2){
+   clearTimeout(windowTimer);
+   updateWindow();
+  }else if(!windowTimer)windowTimer=setTimeout(updateWindow,0);
  },{passive:true});
  // Use the logical order, including unmounted cards. Focusing a tall result
  // normally scrolls to its top and can leave the matching sentence offscreen.
@@ -1337,7 +1366,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(event.key!=='PageDown'&&event.key!=='PageUp')return;
   event.preventDefault();
   const page=Math.max(1,scroller.clientHeight-32);
-  scroller.scrollTop+=event.key==='PageDown'?page:-page;rememberScroll();
+  scroller.scrollTop+=event.key==='PageDown'?page:-page;
  });
  function openFilters(tag=feed.summary().tag){
   const query=searchQuery,previous=feed.summary();
@@ -1697,7 +1726,8 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    updateSearchContext(feed.summary());
    if(list.querySelector('.no-records'))render();
   },
-  ready,selectTag,clearScope,closeFilters,prepareClose:inline.prepareClose,refresh:options=>feed.refresh(options),focusSearch,dismissSearch,saved,rememberReadingPosition,
+  ready,selectTag,clearScope,closeFilters,prepareClose:inline.prepareClose,focusSearch,dismissSearch,saved,rememberReadingPosition,
+  refresh:options=>options?.background&&options.maxAge&&workTimer?undefined:feed.refresh(options),
   editFocusedNote(){
    const card=document.activeElement?.closest('[data-record]');
    const note=card&&root.contains(card)?record(card.dataset.record):null;
@@ -1749,12 +1779,12 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    globalThis.CSS?.highlights?.delete(SEARCH_HIGHLIGHT);
    clearReferenceSwipe();swipeEvents.abort();
    closeFilters();filterEvents.abort();heading.replaceChildren();root.querySelector('.desktop-pending-receipt')?.remove();
-   viewportObserver?.disconnect();
+   viewportObserver?.disconnect();clearTimeout(workTimer);clearTimeout(windowTimer);
    disposed=true;workSerial++;clearTimeout(searchTimer);clearTimeout(loadingTimer);
    document.removeEventListener('click',draftClick);document.removeEventListener('toggle',draftToggle,true);
    retireDraftLookup();
    window.removeEventListener('online',retryThumbnails);
-   cardNodes.clear();windowRecords=[];windowStart=0;revealId=null;revealEdge=null;revealFraction=0;lastScrollTop=0;feed.dispose();voices.dispose?.();voices.reset?.();inline.reset();menu.dispose();searchRoot.replaceChildren();root.replaceChildren();
+   cardNodes.clear();cardHeights.clear();windowRecords=[];windowStart=windowEnd=0;revealId=null;feed.dispose();voices.dispose?.();voices.reset?.();inline.reset();menu.dispose();searchRoot.replaceChildren();root.replaceChildren();
   },
  };
 

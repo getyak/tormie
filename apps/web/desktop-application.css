@@ -496,6 +496,17 @@
   background:var(--field);
   min-height:120px;
 }
+/* Only the controls fade. Text, caret and scroll geometry remain stable. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-note-card-list] .inline-edit-footer { transition:opacity 100ms ease-out; }
+  [data-note-card-list] [data-closing] .inline-edit-footer { opacity:.55; }
+  @starting-style {
+    [data-note-card-list] .inline-edit-footer { opacity:.55; }
+  }
+}
+/* Commit the intrinsic height together with the ready state so the reader
+   can keep a stable anchor when a thumbnail finishes above the viewport. */
+.record-media [data-photo-columns="1"] .desktop-photo-tile[data-photo-state=loading] img { position:absolute; }
 .record-media [data-photo-columns="1"] .desktop-photo-tile[data-photo-state=ready] {
   min-height:0;
   width:fit-content;

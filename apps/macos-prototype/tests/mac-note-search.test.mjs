@@ -457,13 +457,23 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
 
 const noteIDs=page=>page.locator('#saved-notes [data-record]').evaluateAll(nodes=>nodes.map(node=>node.dataset.record));
 async function waitFirst(page,id){await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,id);}
-async function loadNotes(page,count){
- for(let tries=0;tries<8;tries++){
-  const before=await page.locator('#saved-notes [data-record]').count();if(before>=count)return;
-  await page.locator('[data-mac-notes-scroll]').evaluate(node=>node.scrollTop=node.scrollHeight);
-  await page.waitForFunction(before=>document.querySelectorAll('#saved-notes [data-record]').length>before,before);
+// Follow the last rendered row into the next window, checking the overlap.
+// This visits every note in order even when one page spans several windows.
+async function readThrough(page,count){
+ const ids=[];
+ const cards=page.locator('#saved-notes [data-record]');
+ while(ids.length<count){
+  const batch=await noteIDs(page);
+  const start=ids.length?ids.indexOf(batch[0]):0;
+  assert.ok(start>=0,'the next viewport overlaps the previous one');
+  assert.deepEqual(batch.slice(0,ids.length-start),ids.slice(start));
+  ids.push(...batch.slice(ids.length-start));
+  if(ids.length>=count)break;
+  const tail=batch.at(-1);
+  await cards.last().evaluate(node=>node.scrollIntoView({block:'start'}));
+  await page.waitForFunction(last=>Array.from(document.querySelectorAll('#saved-notes [data-record]')).at(-1)?.dataset.record!==last,tail);
  }
- assert.fail('the verified feed did not reach the requested page depth');
+ return ids;
 }
 async function chooseOrder(page,sort){
  const response=page.waitForResponse(reply=>{const u=new URL(reply.url());return u.pathname==='/api/shared/records'&&u.searchParams.get('sort')===sort;});
@@ -504,8 +514,8 @@ for(const verified of [true,false])test(`Mac inline fallback verifies order and 
  await chooseOrder(page,'oldest');
  if(!verified){await page.getByText('This service did not apply the selected note order.',{exact:false}).waitFor();assert.deepEqual(await noteIDs(page),[]);}
  else{
-  await page.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await waitFirst(page,all[0].id);await loadNotes(page,200);
-  assert.deepEqual(await noteIDs(page),all.map(note=>note.id));assert.deepEqual([...new Set(localReads.map(read=>Number(read.offset)))],[0,60,120,180]);
+  await page.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await waitFirst(page,all[0].id);
+  assert.deepEqual(await readThrough(page,200),all.map(note=>note.id));assert.deepEqual([...new Set(localReads.map(read=>Number(read.offset)))],[0,60,120,180]);
  }
  assert.deepEqual(errors,[]);
 });
@@ -519,9 +529,8 @@ for(const terminal of [true,false])test(`Mac inline oldest feed shows pending or
  assert.equal(await page.locator('#saved-notes [data-record="pending-late"]').count(),terminal?1:0);
  if(terminal)assert.deepEqual(await noteIDs(page),[early.id,pending.id]);
  else{
-  assert.deepEqual(await noteIDs(page),originals.slice(0,60).map(note=>note.id));
-  await loadNotes(page,originals.length+1);
-  assert.deepEqual(await noteIDs(page),[...originals.map(note=>note.id),pending.id]);
+  assert.equal(await page.locator('#saved-notes [data-note-gap]').last().getAttribute('data-end'),'60');
+  assert.deepEqual(await readThrough(page,originals.length+1),[...originals.map(note=>note.id),pending.id]);
  }
  assert.deepEqual(errors,[]);
 });
@@ -539,9 +548,9 @@ test('Mac shared keywords, tag and dates retain a contiguous order through remot
  const query=page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='coast review');await input.fill('coast review');await input.press('Enter');await query;
  await page.locator('#saved-notes [data-record="scope-000"] [data-record-tag]').click();
  const title=page.getByRole('button',{name:'Notes, filter notes',exact:true}),menu=page.getByRole('dialog',{name:'Filter notes',exact:true});await title.click();await menu.getByLabel('From',{exact:true}).fill('2026-11-10');await menu.getByLabel('Through',{exact:true}).fill('2026-11-10');await menu.getByRole('button',{name:'Apply',exact:true}).click();
- await waitFirst(page,matching[0].id);await loadNotes(page,73);assert.deepEqual(await noteIDs(page),matching.map(note=>note.id));
+ await waitFirst(page,matching[0].id);assert.deepEqual(await readThrough(page,73),matching.map(note=>note.id));
  const scoped=reads.at(-1);assert.equal(scoped.q,'coast review');assert.equal(scoped.match,'keywords');assert.equal(scoped.tag,'#Trips/child');assert.equal(scoped.captured_from,from);assert.equal(scoped.captured_before,before);assert.equal(scoped.sort,'oldest');
- offline=true;await chooseOrder(page,'newest');await page.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await waitFirst(page,matching.at(-1).id);await loadNotes(page,73);assert.deepEqual(await noteIDs(page),[...matching].reverse().map(note=>note.id));
+ offline=true;await chooseOrder(page,'newest');await page.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await waitFirst(page,matching.at(-1).id);assert.deepEqual(await readThrough(page,73),[...matching].reverse().map(note=>note.id));
  assert.ok(reads.some(read=>read.source==='device'&&Number(read.offset)===60&&read.sort==='newest'&&read.q==='coast review'&&read.tag==='#Trips/child'&&read.captured_from===from&&read.captured_before===before));
  assert.equal(await input.inputValue(),'coast review');assert.equal(await editor.innerText(),'Synthetic retained intersection draft');assert.deepEqual(errors,[]);
 });
