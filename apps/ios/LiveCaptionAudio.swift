@@ -271,7 +271,8 @@ struct CallPlaybackDucking {
     guard let started else { return false }
     // A false detection, including continuous noise, must recover without
     // waiting for the provider. Re-arm only after another quiet interval.
-    if now - lastSpeech >= 0.48 || now - started >= 1.8 {
+    // Allow for a two-second network acknowledgment on a busy connection.
+    if now - lastSpeech >= 0.48 || now - started >= 2.5 {
       self = CallPlaybackDucking()
       return false
     }

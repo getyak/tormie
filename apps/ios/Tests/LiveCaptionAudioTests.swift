@@ -16,11 +16,13 @@ import Foundation
     check(!level(0.05, 18) && level(0.05, 19), "Two local frames lower playback before server confirmation")
     check(level(0, 24) && !level(0, 32), "Bridge short pauses and restore after a false alarm")
     for i in 33..<39 { _ = level(0, i) }
-    for i in 39..<100 { _ = level(0.05, i) }
-    check(!level(0.05, 100), "Persistent noise cannot mute the player indefinitely")
-    for i in 101..<108 { _ = level(0, i, playing: false) }
-    check(!level(0.04, 108) && level(0.04, 109), "Speech can interrupt the beginning of a reply")
-    check(!level(0.04, 110, playing: false), "The next reply starts at normal volume")
+    for i in 39..<97 { _ = level(0.05, i) }
+    check(level(0.05, 97), "Keep speech lowered through a slow interruption acknowledgment")
+    for i in 98..<106 { _ = level(0.05, i) }
+    check(!level(0.05, 106), "Persistent noise cannot mute the player indefinitely")
+    for i in 107..<114 { _ = level(0, i, playing: false) }
+    check(!level(0.04, 114) && level(0.04, 115), "Speech can interrupt the beginning of a reply")
+    check(!level(0.04, 116, playing: false), "The next reply starts at normal volume")
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("synthetic-caption-audio-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
