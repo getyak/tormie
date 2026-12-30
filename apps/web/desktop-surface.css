@@ -1198,6 +1198,17 @@
   background: var(--mac-control);
   color: var(--mac-secondary);
 }
+/* Keep Files, Voice and More beside the labeled actions even with wider system fonts. */
+@container note-column (max-width: 360px) {
+  :root :is(#app,#application).common-desktop-root .inline-edit-actions {
+    gap: 4px;
+    & [data-inline-cancel] { margin-inline-end: 0; }
+    & [data-inline-save][data-save-icon] {
+      padding-inline: 8px;
+      & svg { display: none; }
+    }
+  }
+}
 :root :is(#app.common-desktop-root,#application.common-desktop-root,#mac-shortcut-capture) [data-capture-status][data-quiet-save] {
   position: absolute;
   width: 1px;
