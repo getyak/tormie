@@ -88,8 +88,11 @@ fn usage_errors_include_the_matching_long_help_without_echoing_input() {
         assert!(result.stdout.is_empty());
         assert!(!String::from_utf8_lossy(&result.stderr).contains("SYNTHETIC_SECRET"));
         let json: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+        assert_eq!(json["schema_version"], 1);
         let error = &json["error"];
         assert_eq!(error["code"], "invalid_arguments");
+        assert!(error.get("help").is_none(), "{args:?}");
+        assert!(result.stderr.len() < 1024, "{args:?} {}", result.stderr.len());
         let cmd = [&["tormie"][..], path, &["--help"]].concat().join(" ");
         assert!(
             error["next_action"].as_str().unwrap().contains(&cmd),
@@ -97,12 +100,61 @@ fn usage_errors_include_the_matching_long_help_without_echoing_input() {
         );
         let help = run(&[path, &["--help"]].concat(), "");
         assert!(help.status.success() && help.stderr.is_empty());
-        assert_eq!(
-            error["help"],
-            String::from_utf8(help.stdout).unwrap(),
-            "{args:?}"
-        );
     }
+}
+
+#[test]
+fn parse_and_validation_diagnostics_name_fields_without_echoing_input() {
+    let invalid = run(&["search", "--limit", "SYNTHETIC_SECRET"], "");
+    assert_eq!(invalid.status.code(), Some(2));
+    let json: serde_json::Value = serde_json::from_slice(&invalid.stderr).unwrap();
+    assert_eq!(json["error"]["message"], "Invalid value for `--limit`.");
+    assert!(!String::from_utf8_lossy(&invalid.stderr).contains("SYNTHETIC_SECRET"));
+    let conflict = run(&["search", "--token-stdin", "--input-stdin"], "");
+    assert_eq!(conflict.status.code(), Some(2));
+    let json: serde_json::Value = serde_json::from_slice(&conflict.stderr).unwrap();
+    let message = json["error"]["message"].as_str().unwrap();
+    assert!(message.contains("--token-stdin") && message.contains("--input-stdin"), "{message}");
+    let bad_json = run(&["search", "--input-stdin"], "{bad");
+    assert_eq!(bad_json.status.code(), Some(2));
+    let json: serde_json::Value = serde_json::from_slice(&bad_json.stderr).unwrap();
+    let message = json["error"]["message"].as_str().unwrap();
+    assert!(message.contains("Invalid JSON input") && message.contains("line 1"), "{message}");
+    assert!(!message.contains("{bad"));
+    let empty = run(&["related", "--seeds", "[]"], "");
+    assert_eq!(empty.status.code(), Some(2));
+    let json: serde_json::Value = serde_json::from_slice(&empty.stderr).unwrap();
+    let message = json["error"]["message"].as_str().unwrap();
+    assert!(message.contains("`seeds`") && message.contains("at least 1 item"), "{message}");
+}
+
+#[test]
+fn root_help_groups_commands_and_matches_tormie_help() {
+    let flag = run(&["--help"], "");
+    assert!(flag.status.success() && flag.stderr.is_empty());
+    let text = String::from_utf8(flag.stdout.clone()).unwrap();
+    for heading in [
+        "Find and read:",
+        "Capture and chat:",
+        "Memory and Spaces:",
+        "Workspace and automation:",
+        "Setup and diagnostics:",
+    ] {
+        assert!(text.contains(heading), "{heading}");
+    }
+    for command in [
+        "search", "read", "context", "notes", "add", "ask", "chat", "memory", "library",
+        "space", "agent", "auth", "doctor", "schema",
+    ] {
+        assert!(text.contains(&format!("\n  {command} ")), "{command}");
+    }
+    assert!(!text.contains("Commands:\n"));
+    let command = run(&["help"], "");
+    assert!(command.status.success());
+    assert_eq!(flag.stdout, command.stdout);
+    let no_args = run(&[], "");
+    assert!(no_args.status.success());
+    assert_eq!(flag.stdout, no_args.stdout);
 }
 
 #[test]
@@ -228,8 +280,15 @@ const OTHER: &str = "6c9e8faf-070f-4aa0-b7a2-760c70b08f9f";
 const TOKEN: &str = "tmk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn invoke(origin: &str, args: &[&str], input: &str) -> Output {
+    invoke_with_env(origin, args, input, &[])
+}
+
+fn invoke_with_env(origin: &str, args: &[&str], input: &str, extra: &[(&str, &str)]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tormie-native"));
     command.env_clear();
+    for (key, value) in extra {
+        command.env(key, value);
+    }
     #[cfg(windows)]
     {
         // Winsock expands %SystemRoot% when it loads network providers.
@@ -256,6 +315,114 @@ fn invoke(origin: &str, args: &[&str], input: &str) -> Output {
         .write_all(input.as_bytes())
         .unwrap();
     child.wait_with_output().unwrap()
+}
+
+#[test]
+fn knowledge_scope_denial_lists_missing_and_granted_scopes() {
+    let (origin, fixture) = server::start(vec![(200, session(ACCOUNT, &["records:read"]))]);
+    let result = invoke(&origin, &["memory", "list"], "");
+    assert_eq!(result.status.code(), Some(1));
+    let diagnostic: Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(diagnostic["schema_version"], 1);
+    assert_eq!(diagnostic["error"]["code"], "scope_denied");
+    assert_eq!(diagnostic["error"]["missing_scopes"], json!(["space:read"]));
+    assert_eq!(diagnostic["error"]["granted_scopes"], json!(["records:read"]));
+    assert!(
+        diagnostic["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("space:read")
+    );
+    assert_eq!(fixture.join().unwrap().len(), 1);
+}
+
+#[test]
+fn context_can_follow_bounded_search_pages() {
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (
+            200,
+            json!({"result":{"items":[{"ref":{"record_id":ACCOUNT,"version":1}}],"next_cursor":"next-page","coverage":{"eligible":2}}}),
+        ),
+        (
+            200,
+            json!({"result":{"items":[{"ref":{"record_id":OTHER,"version":1}}],"next_cursor":null,"coverage":{"eligible":2}}}),
+        ),
+        (
+            200,
+            json!({"result":{"evidence":[{"text":"Synthetic","ref":{"record_id":OTHER,"version":1}}]}}),
+        ),
+    ]);
+    let result = invoke(
+        &origin,
+        &["context", "Synthetic", "--limit", "1", "--pages", "2"],
+        "",
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let requests = fixture.join().unwrap();
+    assert_eq!(requests.len(), 5);
+    assert_eq!(requests[2].body["arguments"]["query"], "Synthetic");
+    assert!(requests[2].body["arguments"].get("cursor").is_none());
+    assert_eq!(requests[3].body["arguments"]["cursor"], "next-page");
+    assert_eq!(requests[4].body["arguments"]["refs"].as_array().unwrap().len(), 2);
+    let output: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(output["search"]["pages_fetched"], 2);
+    assert_eq!(output["search"]["requested_pages"], 2);
+    assert!(output["search"]["next_cursor"].is_null());
+    assert!(
+        output["known_gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|gap| gap.as_str().unwrap().contains("2 bounded search pages"))
+    );
+}
+
+#[test]
+fn capabilities_are_cached_briefly_without_skipping_session_checks() {
+    let dir = std::env::temp_dir().join(format!("tormie-capability-cache-{}", uuid::Uuid::new_v4()));
+    let cache = dir.to_str().unwrap().to_owned();
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (
+            200,
+            json!({"result":{"count":2,"scope":"library","as_of":"2026-12-31T00:00:00Z","filters":{}}}),
+        ),
+        (200, session(ACCOUNT, &["records:read"])),
+        (
+            200,
+            json!({"result":{"count":2,"scope":"library","as_of":"2026-12-31T00:00:00Z","filters":{}}}),
+        ),
+    ]);
+    let first = invoke_with_env(&origin, &["stats"], "", &[("TORMIE_CAPABILITY_CACHE", &cache)]);
+    assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
+    let second = invoke_with_env(&origin, &["stats"], "", &[("TORMIE_CAPABILITY_CACHE", &cache)]);
+    assert!(second.status.success(), "{}", String::from_utf8_lossy(&second.stderr));
+    let requests = fixture.join().unwrap();
+    assert_eq!(requests.len(), 5);
+    assert!(requests[1].start.starts_with("GET /api/v1/config "));
+    assert!(requests[3].start.starts_with("GET /api/v1/auth/session "));
+    assert!(requests[4].start.starts_with("POST /api/v1/card-tools/call "));
+    let entries: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(entries.len(), 1);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&entries[0]).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn session(account: &str, scopes: &[&str]) -> Value {
@@ -344,6 +511,16 @@ fn wrong_workspace_or_missing_scope_keeps_writes_out_of_the_service() {
         assert_eq!(result.status.code(), Some(1));
         let failure: Value = serde_json::from_slice(&result.stderr).unwrap();
         assert_eq!(failure["error"]["code"], expected_code);
+        if expected_code == "scope_denied" {
+            assert_eq!(failure["error"]["missing_scopes"], json!(["records:write"]));
+            assert_eq!(failure["error"]["granted_scopes"], json!(["records:read"]));
+            assert!(
+                failure["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("records:write")
+            );
+        }
         assert!(result.stdout.is_empty());
         assert_eq!(fixture.join().unwrap().len(), 1);
     }

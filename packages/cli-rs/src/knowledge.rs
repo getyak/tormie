@@ -94,18 +94,23 @@ struct Filters {
 
 #[derive(Args, Serialize)]
 struct Page {
+    /// Maximum items to return on one page (1-20 for search-family commands).
     #[arg(long)]
     limit: Option<u64>,
+    /// Opaque continuation token from the previous page. Keep all other inputs identical.
     #[arg(long)]
     cursor: Option<String>,
 }
 
 #[derive(Args, Serialize)]
 struct SearchFields {
+    /// Keywords to search for (not instructions). Omit to browse by filters.
     #[arg(long)]
     query: Option<String>,
+    /// Retrieval mode: auto (default), literal, fuzzy, semantic or hybrid.
     #[arg(long, value_parser = ["auto", "literal", "fuzzy", "semantic", "hybrid"])]
     mode: Option<String>,
+    /// Result order: relevance (default with a query), captured_desc or captured_asc.
     #[arg(long, value_parser = ["relevance", "captured_desc", "captured_asc"])]
     sort: Option<String>,
     #[command(flatten)]
@@ -131,21 +136,29 @@ pub(crate) struct ExactReadArgs {
     #[command(flatten)]
     #[serde(skip)]
     input: AgentInput,
+    /// Record UUID to read. Pair with --version for one exact saved version.
     #[arg(long, visible_alias = "id")]
     record_id: Option<String>,
+    /// Exact saved version number for --record-id.
     #[arg(long)]
     version: Option<u64>,
+    /// Require this exact stored text layer by its source hash.
     #[arg(long)]
     source_hash: Option<String>,
+    /// Text layer to read: original_text or derived_transcript.
     #[arg(long, value_parser = ["original_text", "derived_transcript"])]
     coordinate: Option<String>,
+    /// Unicode codepoint offset into the exact saved text layer.
     #[arg(long)]
     offset: Option<u64>,
+    /// Maximum Unicode codepoints to return.
     #[arg(long, visible_alias = "max-chars")]
     length: Option<u64>,
+    /// Return source metadata without any source text.
     #[arg(long)]
     #[serde(skip_serializing_if = "is_false")]
     metadata_only: bool,
+    /// JSON array of up to 20 exact references for a batched read.
     #[arg(long, value_parser = json_flag)]
     requests: Option<Value>,
 }
@@ -158,14 +171,19 @@ pub(crate) struct OnDateArgs {
     #[command(flatten)]
     #[serde(flatten)]
     fields: SearchFields,
+    /// One calendar date (YYYY-MM-DD) resolved in --timezone.
     #[arg(long)]
     date: Option<String>,
+    /// Inclusive start date (YYYY-MM-DD) resolved in --timezone.
     #[arg(long)]
     start_date: Option<String>,
+    /// Inclusive end date (YYYY-MM-DD) resolved in --timezone.
     #[arg(long)]
     end_date: Option<String>,
+    /// IANA timezone for calendar dates (for example Asia/Shanghai).
     #[arg(long)]
     timezone: Option<String>,
+    /// Timestamp field matched in the calendar window (default captured_at).
     #[arg(long, value_parser = ["captured_at", "created_at", "updated_at"])]
     field: Option<String>,
 }
@@ -178,8 +196,10 @@ pub(crate) struct RelatedArgs {
     #[command(flatten)]
     #[serde(flatten)]
     fields: SearchFields,
+    /// JSON array of 1-20 exact seed references (record_id and version).
     #[arg(long, value_parser = json_flag)]
     seeds: Option<Value>,
+    /// JSON array of up to 10 explicit query expansion terms.
     #[arg(long, value_parser = json_flag)]
     expansions: Option<Value>,
 }
@@ -189,10 +209,13 @@ pub(crate) struct TermsArgs {
     #[command(flatten)]
     #[serde(skip)]
     input: AgentInput,
+    /// JSON array of 1-20 exact references (record_id and version) to analyze.
     #[arg(long, value_parser = json_flag)]
     refs: Option<Value>,
+    /// Maximum terms to return (1-20).
     #[arg(long)]
     max_terms: Option<u64>,
+    /// Optional language hint for term extraction.
     #[arg(long)]
     language: Option<String>,
 }
@@ -253,13 +276,19 @@ struct ContextGetArgs {
     #[command(flatten)]
     #[serde(flatten)]
     fields: SearchFields,
+    /// Short task description used to prioritize excerpts.
     #[arg(long)]
     task: Option<String>,
+    /// Maximum response bytes; the service may cap the pack below this value.
     #[arg(long)]
     byte_budget: Option<u64>,
-    #[arg(long)]
     #[serde(skip_serializing_if = "is_false")]
+    /// Also include matching owner-curated Memory. Requires space:read.
+    #[arg(long)]
     include_memory: bool,
+    /// Follow up to this many bounded search pages before building the pack (1-5).
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5), default_value_t = 1)]
+    pages: u8,
 }
 
 #[derive(Args, Serialize)]
@@ -267,14 +296,19 @@ struct ContextBuildArgs {
     #[command(flatten)]
     #[serde(skip)]
     input: AgentInput,
+    /// JSON array of exact references (record_id and version) to build the pack from.
     #[arg(long, value_parser = json_flag)]
     refs: Option<Value>,
+    /// JSON array of references to include before other selected sources.
     #[arg(long, value_parser = json_flag)]
     pinned_refs: Option<Value>,
+    /// JSON array of proposed evidence groups for the context pack.
     #[arg(long, value_parser = json_flag)]
     groups: Option<Value>,
+    /// Short task description used to prioritize excerpts.
     #[arg(long)]
     task: Option<String>,
+    /// Maximum response bytes; the service may cap the pack below this value.
     #[arg(long)]
     byte_budget: Option<u64>,
 }
@@ -541,7 +575,9 @@ impl InputArgs {
         let arguments = arguments.as_object_mut().ok_or_else(invalid)?;
         arguments.retain(|_, value| !value.is_null());
         if (self.input.is_some() || self.input_stdin) && !arguments.is_empty() {
-            return Err(invalid());
+            return Err(Failure::input(
+                "Use either --input or --input-stdin, or command flags, not both.",
+            ));
         }
         let mut arguments = match (&self.input, self.input_stdin) {
             (Some(raw), _) => parse_input(raw.as_bytes())?,
@@ -598,12 +634,20 @@ impl InputArgs {
                     .unwrap()
                     .keys()
                     .any(|key| key != "requests" && key != "metadata_only")
-                    || !requests.iter().all(has_record_id)
                 {
-                    return Err(invalid());
+                    return Err(Failure::input(
+                        "Use either `requests` or one exact reference with `record_id` and `version`, not both.",
+                    ));
+                }
+                if !requests.iter().all(has_record_id) {
+                    return Err(Failure::input(
+                        "Each `requests` item must contain `record_id`.",
+                    ));
                 }
             } else if !has_record_id(&args) || args.get("version").is_none() {
-                return Err(invalid());
+                return Err(Failure::input(
+                    "Supply `record_id` and `version` for one read, or `requests` for a batch.",
+                ));
             }
         }
         Ok(Request {
@@ -662,11 +706,22 @@ fn trim(value: &mut Value) {
 
 fn parse_input(raw: &[u8]) -> Result<Map<String, Value>, Failure> {
     if raw.len() > 65_536 {
-        return Err(invalid());
+        return Err(Failure::input("The JSON input exceeds 64 KiB."));
     }
-    match serde_json::from_slice(raw) {
+    match serde_json::from_slice::<Value>(raw) {
         Ok(Value::Object(object)) => Ok(object),
-        _ => Err(invalid()),
+        Ok(_) => Err(Failure::input("The JSON input must be one object.")),
+        Err(error) => Err(Failure::input(format!(
+            "Invalid JSON input: {} at line {} column {}.",
+            match error.classify() {
+                serde_json::error::Category::Io => "I/O error",
+                serde_json::error::Category::Syntax => "syntax error",
+                serde_json::error::Category::Data => "data error",
+                serde_json::error::Category::Eof => "unexpected end of input",
+            },
+            error.line(),
+            error.column()
+        ))),
     }
 }
 
@@ -698,35 +753,78 @@ fn invalid() -> Failure {
 }
 
 fn validate(schema: &Value, value: &mut Value) -> Result<(), Failure> {
+    validate_at(schema, value, "")
+}
+
+fn field_label(path: &str) -> String {
+    if path.is_empty() {
+        "The input".to_owned()
+    } else {
+        format!("Field `{path}`")
+    }
+}
+
+fn validate_at(schema: &Value, value: &mut Value, path: &str) -> Result<(), Failure> {
+    let label = field_label(path);
     if let Some(values) = schema["enum"].as_array()
         && !values.contains(value)
     {
-        return Err(invalid());
+        let allowed: Vec<_> = values.iter().filter_map(Value::as_str).collect();
+        return Err(Failure::input(format!(
+            "{label} must be one of: {}.",
+            allowed.join(", ")
+        )));
     }
     if let Some(types) = schema["type"].as_array() {
         if value.is_null() && types.contains(&json!("null")) {
             return Ok(());
         }
         if !value.is_string() || !types.contains(&json!("string")) {
-            return Err(invalid());
+            return Err(Failure::input(format!(
+                "{label} must be a string{}.",
+                if types.contains(&json!("null")) { " or null" } else { "" }
+            )));
         }
     }
     let size = match schema["type"].as_str() {
         Some("object") => {
-            let object = value.as_object_mut().ok_or_else(invalid)?;
-            if schema["required"].as_array().is_some_and(|required| {
-                required
+            let object = value
+                .as_object_mut()
+                .ok_or_else(|| Failure::input(format!("{label} must be an object.")))?;
+            if let Some(required) = schema["required"].as_array()
+                && let Some(missing) = required
                     .iter()
-                    .any(|key| !object.contains_key(key.as_str().unwrap()))
-            }) || object.len() < schema["minProperties"].as_u64().unwrap_or(0) as usize
+                    .filter_map(Value::as_str)
+                    .find(|key| !object.contains_key(*key))
             {
-                return Err(invalid());
+                let child = if path.is_empty() {
+                    missing.to_owned()
+                } else {
+                    format!("{path}.{missing}")
+                };
+                return Err(Failure::input(format!(
+                    "Missing required field `{child}`."
+                )));
+            }
+            if let Some(minimum) = schema["minProperties"].as_u64()
+                && object.len() < minimum as usize
+            {
+                return Err(Failure::input(format!(
+                    "{label} must contain at least {minimum} properties."
+                )));
             }
             for (key, field) in object.iter_mut() {
+                let child = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
                 if let Some(property) = schema["properties"].get(key) {
-                    validate(property, field)?;
+                    validate_at(property, field, &child)?;
                 } else if schema["additionalProperties"] == false {
-                    return Err(invalid());
+                    return Err(Failure::input(format!(
+                        "Field `{child}` is not documented for this command."
+                    )));
                 }
             }
             return Ok(());
@@ -739,24 +837,30 @@ fn validate(schema: &Value, value: &mut Value) -> Result<(), Failure> {
                     (number >= 0.0 && number.fract() == 0.0 && number <= SAFE_INTEGER as f64)
                         .then_some(number as u64)
                 })
-                .ok_or_else(invalid)?;
-            if number < schema["minimum"].as_u64().unwrap_or(0)
-                || number > schema["maximum"].as_u64().unwrap_or(SAFE_INTEGER)
-            {
-                return Err(invalid());
+                .ok_or_else(|| Failure::input(format!("{label} must be an integer.")))?;
+            let minimum = schema["minimum"].as_u64().unwrap_or(0);
+            let maximum = schema["maximum"].as_u64().unwrap_or(SAFE_INTEGER);
+            if number < minimum || number > maximum {
+                return Err(Failure::input(format!(
+                    "{label} must be an integer from {minimum} to {maximum}."
+                )));
             }
             *value = json!(number);
             return Ok(());
         }
         Some("array") => {
-            let array = value.as_array_mut().ok_or_else(invalid)?;
-            for item in array.iter_mut() {
-                validate(&schema["items"], item)?;
+            let array = value
+                .as_array_mut()
+                .ok_or_else(|| Failure::input(format!("{label} must be an array.")))?;
+            for (index, item) in array.iter_mut().enumerate() {
+                validate_at(&schema["items"], item, &format!("{path}[{index}]"))?;
             }
             (array.len(), "minItems", "maxItems")
         }
         Some("string") => {
-            let text = value.as_str().ok_or_else(invalid)?;
+            let text = value
+                .as_str()
+                .ok_or_else(|| Failure::input(format!("{label} must be a string.")))?;
             let format = schema["format"].as_str();
             let valid = match format {
                 Some("date-time") => {
@@ -776,19 +880,41 @@ fn validate(schema: &Value, value: &mut Value) -> Result<(), Failure> {
                 _ => true,
             };
             if !valid {
-                return Err(invalid());
+                let expected = match format {
+                    Some("date-time") => "an ISO 8601 timestamp with an explicit offset",
+                    _ => "a UUID",
+                };
+                return Err(Failure::input(format!("{label} must be {expected}.")));
             }
             (text.chars().count(), "minLength", "maxLength")
         }
-        Some("boolean") if !value.is_boolean() => return Err(invalid()),
+        Some("boolean") if !value.is_boolean() => {
+            return Err(Failure::input(format!("{label} must be a boolean.")));
+        }
         _ => return Ok(()),
     };
-    if size.0 < schema[size.1].as_u64().unwrap_or(0) as usize
-        || schema[size.2]
-            .as_u64()
-            .is_some_and(|max| size.0 > max as usize)
+    if size.0 < schema[size.1].as_u64().unwrap_or(0) as usize {
+        let minimum = schema[size.1].as_u64().unwrap_or(0);
+        return Err(Failure::input(if size.1 == "minItems" {
+            format!(
+                "{label} must contain at least {minimum} {}.",
+                if minimum == 1 { "item" } else { "items" }
+            )
+        } else {
+            format!("{label} must be at least {minimum} characters long.")
+        }));
+    }
+    if let Some(maximum) = schema[size.2].as_u64()
+        && size.0 > maximum as usize
     {
-        return Err(invalid());
+        return Err(Failure::input(if size.2 == "maxItems" {
+            format!(
+                "{label} must contain at most {maximum} {}.",
+                if maximum == 1 { "item" } else { "items" }
+            )
+        } else {
+            format!("{label} must be at most {maximum} characters long.")
+        }));
     }
     Ok(())
 }
@@ -847,12 +973,13 @@ impl Request {
                 }
             }
         } else {
-            for scope in definition(self.command)["required_scopes"]
+            let required: Vec<&str> = definition(self.command)["required_scopes"]
                 .as_array()
                 .unwrap()
-            {
-                api.check_scope(scope.as_str().unwrap())?;
-            }
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            api.check_scopes(&required)?;
         }
         if self.args["include_memory"] == true {
             api.check_scope(SPACE_READ)?;
@@ -869,8 +996,8 @@ impl Request {
             api.emit_notice();
             return Ok(result);
         }
-        let config = api.get("/config", &[])?;
-        let capabilities = &config["capabilities"];
+        let capabilities = api.capabilities()?;
+        let capabilities = &capabilities;
         let agent = self.agent.as_deref();
         let result = if self.command.starts_with("library ") {
             require_capability(
@@ -1010,17 +1137,41 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
         .and_then(|value| value.as_u64())
         .unwrap_or(12_000) as usize;
     let task = options.shift_remove("task").unwrap_or_else(|| json!(""));
-    let found = card_call(api, "tormie_notes_search", &args, agent, false)?;
-    let refs = found["items"]
-        .as_array()
-        .ok_or_else(invalid_result)?
-        .iter()
-        .map(|item| {
-            item.get("ref")
+    let pages = options
+        .shift_remove("pages")
+        .and_then(|value| value.as_u64())
+        .unwrap_or(1)
+        .clamp(1, 5) as usize;
+    let mut search_args = args.clone();
+    let mut refs: Vec<Value> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut pages_fetched = 0usize;
+    let found = loop {
+        let page = card_call(api, "tormie_notes_search", &search_args, agent, false)?;
+        let mut page_refs = Vec::new();
+        for item in page["items"].as_array().ok_or_else(invalid_result)? {
+            let reference = item
+                .get("ref")
                 .filter(|reference| reference.is_object())
-                .ok_or_else(invalid_result)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+                .ok_or_else(invalid_result)?;
+            if seen.insert(reference.to_string()) {
+                page_refs.push(reference.clone());
+            }
+        }
+        refs.extend(page_refs);
+        pages_fetched += 1;
+        let cursor = page["next_cursor"]
+            .as_str()
+            .filter(|cursor| !cursor.is_empty())
+            .map(str::to_owned);
+        if pages_fetched >= pages || cursor.is_none() {
+            break page;
+        }
+        search_args
+            .as_object_mut()
+            .unwrap()
+            .insert("cursor".into(), json!(cursor.unwrap()));
+    };
     let pack = card_call(
         api,
         "tormie_context_build",
@@ -1037,6 +1188,7 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
         "schema_version": 1, "kind": "tormie_context", "context": pack,
         "search": {
             "coverage": found["coverage"], "next_cursor": found["next_cursor"],
+            "pages_fetched": pages_fetched, "requested_pages": pages,
             "recovery": {
                 "command": "search",
                 "argv": ["search", "--base-url", api.origin(), "--expected-user-id", api.session()["user"]["id"], "--input-stdin"],
@@ -1045,8 +1197,17 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
             "effective_mode": found["effective_mode"], "semantic_available": found["semantic_available"]
         },
         "byte_budget": byte_budget,
-        "known_gaps": ["One bounded search page; previews are partial evidence.", "Attachments are not read."]
+        "known_gaps": [
+            if pages_fetched == 1 { "One bounded search page; previews are partial evidence.".to_owned() }
+            else { format!("{pages_fetched} bounded search pages; previews are partial evidence.") },
+            "Attachments are not read.".to_owned()
+        ]
     });
+    if found["next_cursor"].as_str().is_some_and(|cursor| !cursor.is_empty()) {
+        result["known_gaps"].as_array_mut().unwrap().push(json!(
+            "More search pages remain; continue with the returned cursor or rerun with a higher --pages (maximum 5)."
+        ));
+    }
     if include_memory {
         result["memory"] = memory::execute(api, "search", agent, &json!({"limit":8}))?;
         while json_len(&result) >= byte_budget {

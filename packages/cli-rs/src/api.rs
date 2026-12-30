@@ -1,6 +1,7 @@
 use std::env;
-use std::fs::File;
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Utc};
@@ -8,6 +9,7 @@ use reqwest::blocking::{Body, Client, RequestBuilder, Response};
 use reqwest::{Method, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
@@ -427,19 +429,57 @@ impl Api {
     }
 
     pub fn check_scope(&self, scope: &str) -> Result<(), Failure> {
-        if self.scopes.is_none() || self.has_scope(scope) {
-            Ok(())
-        } else {
-            Err(Failure::operational(
-                "scope_denied",
-                403,
-                if self.saved_profile && scope == "records:write" {
-                    "The saved profile is read-only. Run tormie auth logout, then tormie auth login --access write to review and approve a write grant."
-                } else {
-                    "Use an explicitly authorized token with the required scope."
-                },
-            ))
+        self.check_scopes(&[scope])
+    }
+
+    pub fn check_scopes(&self, scopes: &[&str]) -> Result<(), Failure> {
+        if self.scopes.is_none() {
+            return Ok(());
         }
+        let missing: Vec<String> = scopes
+            .iter()
+            .filter(|scope| !self.has_scope(scope))
+            .map(|scope| (*scope).to_owned())
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let next_action = if self.saved_profile
+            && missing.iter().any(|scope| scope == "records:write")
+        {
+            "The saved profile is read-only. Run tormie auth logout, then tormie auth login --access write to review and approve a write grant.".to_owned()
+        } else {
+            "Use an explicitly authorized token or grant with the required scope.".to_owned()
+        };
+        let message = if let [scope] = missing.as_slice() {
+            format!("The current grant is missing the required scope `{scope}`.")
+        } else {
+            format!(
+                "The current grant is missing required scopes: {}.",
+                missing
+                    .iter()
+                    .map(|scope| format!("`{scope}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let mut failure =
+            Failure::operational("scope_denied", 403, &next_action).scopes(missing, self.scopes.clone());
+        failure.message = message;
+        Err(failure)
+    }
+
+    pub fn capabilities(&self) -> Result<Value, Failure> {
+        if let Some(capabilities) = read_capability_cache(self.origin(), self.account) {
+            return Ok(capabilities);
+        }
+        let config = self.get("/config", &[])?;
+        let capabilities = config
+            .get("capabilities")
+            .cloned()
+            .unwrap_or(Value::Null);
+        write_capability_cache(self.origin(), self.account, &capabilities);
+        Ok(capabilities)
     }
 
     pub fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, Failure> {
@@ -589,6 +629,132 @@ fn endpoint(origin: &Url, path: &str) -> Result<Url, Failure> {
     let mut url = origin.clone();
     url.set_path(&format!("/api/v1{path}"));
     Ok(url)
+}
+
+const CAPABILITY_CACHE_SCHEMA: u64 = 1;
+const CAPABILITY_CACHE_TTL_SECONDS: u64 = 300;
+
+fn capability_cache_dir() -> Option<PathBuf> {
+    if let Some(value) = env::var_os("TORMIE_CAPABILITY_CACHE") {
+        let text = value.to_string_lossy();
+        if text == "off" || text == "0" {
+            return None;
+        }
+        if !text.is_empty() {
+            return Some(PathBuf::from(value));
+        }
+    }
+    if let Some(directory) = env::var_os("XDG_CACHE_HOME").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(directory).join("tormie").join("capabilities"));
+    }
+    let home = env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .or_else(|| env::var_os("USERPROFILE").filter(|value| !value.is_empty()))?;
+    let home = PathBuf::from(home);
+    if cfg!(target_os = "macos") {
+        Some(home.join("Library/Caches/tormie/capabilities"))
+    } else if cfg!(windows) {
+        let base = env::var_os("LOCALAPPDATA")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Local"));
+        Some(base.join("tormie").join("capabilities"))
+    } else {
+        Some(home.join(".cache").join("tormie").join("capabilities"))
+    }
+}
+
+fn capability_cache_file(origin: &str, account: Option<Uuid>) -> Option<PathBuf> {
+    let directory = capability_cache_dir()?;
+    let account = account.map(|id| id.to_string()).unwrap_or_default();
+    let key = format!(
+        "v{CAPABILITY_CACHE_SCHEMA}|{origin}|{account}|{}",
+        env!("CARGO_PKG_VERSION")
+    );
+    let digest = Sha256::digest(key.as_bytes());
+    let name: String = digest
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Some(directory.join(format!("{name}.json")))
+}
+
+fn read_capability_cache(origin: &str, account: Option<Uuid>) -> Option<Value> {
+    let path = capability_cache_file(origin, account)?;
+    let metadata = fs::symlink_metadata(&path).ok()?;
+    if !metadata.file_type().is_file() || metadata.len() > 256 * 1024 {
+        return None;
+    }
+    let record: Value = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+    let fetched = record["fetched_at"].as_u64()?;
+    let now = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    let expected_account = account.map(|id| id.to_string()).unwrap_or_default();
+    if record["schema_version"].as_u64()? != CAPABILITY_CACHE_SCHEMA
+        || record["origin"].as_str()? != origin
+        || record["account"].as_str().unwrap_or_default() != expected_account
+        || now < fetched
+        || now - fetched > CAPABILITY_CACHE_TTL_SECONDS
+        || !record["capabilities"].is_object()
+    {
+        return None;
+    }
+    Some(record["capabilities"].clone())
+}
+
+fn write_capability_cache(origin: &str, account: Option<Uuid>, capabilities: &Value) {
+    if !capabilities.is_object() {
+        return;
+    }
+    let Some(path) = capability_cache_file(origin, account) else {
+        return;
+    };
+    let Some(directory) = path.parent() else {
+        return;
+    };
+    if fs::create_dir_all(directory).is_err() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(directory, fs::Permissions::from_mode(0o700));
+    }
+    let now = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let record = json!({
+        "schema_version": CAPABILITY_CACHE_SCHEMA,
+        "origin": origin,
+        "account": account.map(|id| id.to_string()).unwrap_or_default(),
+        "fetched_at": now,
+        "capabilities": capabilities,
+    });
+    let Ok(serialized) = serde_json::to_vec(&record) else {
+        return;
+    };
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("capabilities");
+    let temp = directory.join(format!(".{stem}.{}.tmp", std::process::id()));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    if let Ok(mut file) = options.open(&temp) {
+        if file.write_all(&serialized).is_ok() && file.flush().is_ok() {
+            let _ = fs::rename(&temp, &path);
+        }
+    }
+    let _ = fs::remove_file(&temp);
 }
 
 fn send(request: RequestBuilder) -> Result<Response, Failure> {

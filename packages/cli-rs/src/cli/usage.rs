@@ -48,29 +48,130 @@ fn suggestion<'a>(error: &clap::Error, command: &'a Command) -> Option<&'a str> 
     command.find_subcommand(names.last()?)?.get_bin_name()
 }
 
+fn context_string(error: &clap::Error, kind: ContextKind) -> Option<&str> {
+    match error.get(kind)? {
+        ContextValue::String(value) => Some(value.as_str()),
+        _ => None,
+    }
+}
+
+fn context_strings(error: &clap::Error, kind: ContextKind) -> Vec<String> {
+    match error.get(kind) {
+        Some(ContextValue::String(value)) => vec![value.clone()],
+        Some(ContextValue::Strings(values)) => values.clone(),
+        _ => Vec::new(),
+    }
+}
+
+// Map clap context values to registered command-tree names. Raw input values
+// are never echoed because they may contain credentials or note text.
+fn known_arg(command: &Command, raw: &str) -> Option<String> {
+    let token = raw.split_whitespace().next()?.trim_end_matches(',');
+    let name = token.trim_start_matches('-');
+    if name.is_empty() {
+        return None;
+    }
+    for arg in command.get_arguments() {
+        if let Some(long) = arg.get_long()
+            && long == name
+        {
+            return Some(format!("--{long}"));
+        }
+        if token.starts_with('-')
+            && let Some(short) = arg.get_short()
+            && token == format!("-{short}")
+        {
+            return Some(token.to_owned());
+        }
+        if arg.get_id() == name {
+            return Some(
+                arg.get_long()
+                    .map(|long| format!("--{long}"))
+                    .unwrap_or_else(|| name.to_owned()),
+            );
+        }
+    }
+    None
+}
+
+fn known_args(error: &clap::Error, kind: ContextKind, command: &Command) -> Vec<String> {
+    let mut names = Vec::new();
+    for raw in context_strings(error, kind) {
+        if let Some(name) = known_arg(command, &raw)
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+    }
+    names
+}
+
+fn list(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|name| format!("`{name}`"))
+        .collect::<Vec<_>>()
+        .join(" and ")
+}
+
 pub(super) fn parse_failure(error: &clap::Error, command: &Command) -> Failure {
-    // Raw clap errors can contain credentials or note text.
-    let message = match error.kind() {
+    // Raw clap errors can contain credentials or note text. Name only values
+    // from the registered command tree and never echo user input.
+    match error.kind() {
         ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
-            "A subcommand is required."
+            Failure::input("A subcommand is required.")
         }
         ErrorKind::InvalidSubcommand => {
             if let Some(name) = suggestion(error, command) {
                 return Failure::input(format!("Unknown command. Did you mean `{name}`?"));
             }
-            "Unknown command."
+            Failure::input("Unknown command.")
         }
         ErrorKind::UnknownArgument => {
-            if let Some(ContextValue::String(flag)) = error.get(ContextKind::SuggestedArg) {
+            if let Some(flag) = context_string(error, ContextKind::SuggestedArg) {
                 return Failure::input(format!("Unknown argument. Did you mean `{flag}`?"));
             }
-            "Unknown argument."
+            Failure::input("Unknown argument.")
         }
-        ErrorKind::MissingRequiredArgument => "A required argument is missing.",
-        ErrorKind::InvalidValue | ErrorKind::ValueValidation => "Invalid argument value.",
-        _ => "Invalid flags, values, or argument combination.",
-    };
-    Failure::input(message)
+        ErrorKind::MissingRequiredArgument => {
+            let args = known_args(error, ContextKind::InvalidArg, command);
+            if args.is_empty() {
+                Failure::input("A required argument is missing.")
+            } else {
+                Failure::input(format!("Missing required argument: {}.", list(&args)))
+            }
+        }
+        ErrorKind::InvalidValue | ErrorKind::ValueValidation => {
+            let args = known_args(error, ContextKind::InvalidArg, command);
+            if args.is_empty() {
+                Failure::input("Invalid argument value.")
+            } else {
+                Failure::input(format!("Invalid value for {}.", list(&args)))
+            }
+        }
+        ErrorKind::ArgumentConflict => {
+            let mut args = known_args(error, ContextKind::InvalidArg, command);
+            for prior in known_args(error, ContextKind::PriorArg, command) {
+                if !args.contains(&prior) {
+                    args.push(prior);
+                }
+            }
+            if args.len() >= 2 {
+                Failure::input(format!("{} cannot be used together.", list(&args)))
+            } else {
+                Failure::input("Conflicting arguments or flags.")
+            }
+        }
+        ErrorKind::TooManyValues | ErrorKind::TooFewValues | ErrorKind::WrongNumberOfValues => {
+            let args = known_args(error, ContextKind::InvalidArg, command);
+            if let [arg] = args.as_slice() {
+                Failure::input(format!("`{arg}` received the wrong number of values."))
+            } else {
+                Failure::input("An argument received the wrong number of values.")
+            }
+        }
+        _ => Failure::input("Invalid flags, values, or argument combination."),
+    }
 }
 
 pub(super) fn input_error(failure: impl FnOnce(&Command) -> Failure) -> ExitCode {
@@ -85,26 +186,21 @@ pub(super) fn input_error(failure: impl FnOnce(&Command) -> Failure) -> ExitCode
     };
     let mut error = failure(command);
     let path = command.get_bin_name().unwrap_or("tormie");
-    let help = command.clone().render_long_help().to_string();
+    error.next_action = format!("Run `{path} --help` for usage.");
     if io::stderr().is_terminal() && !env::args_os().any(|word| word == "--json") {
         let _ = writeln!(
             io::stderr().lock(),
-            "error: {}\n\n$ {path} --help\n{}",
-            error.message,
-            help.trim_end()
+            "error: {}\n\n$ {path} --help",
+            error.message
         );
         return ExitCode::from(error.exit);
     }
-    error.next_action = format!("Run `{path} --help` for usage.");
-    emit_json(error, Some(help))
+    emit_json(error)
 }
 
-pub(super) fn emit_json(error: Failure, help: Option<String>) -> ExitCode {
+pub(super) fn emit_json(error: Failure) -> ExitCode {
     let exit = ExitCode::from(error.exit);
-    let mut diagnostic = json!({"error": error});
-    if let Some(help) = help {
-        diagnostic["error"]["help"] = json!(help);
-    }
+    let diagnostic = json!({"schema_version": 1, "error": error});
     let mut out = io::stderr().lock();
     let _ = serde_json::to_writer(&mut out, &diagnostic);
     let _ = writeln!(&mut out);

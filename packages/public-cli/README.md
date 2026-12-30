@@ -28,7 +28,7 @@ tormie search --query "smaller experiment" --limit 5
 tormie schema read
 ```
 
-Pipe a selected search result's `read_args` as JSON into `tormie read --input-stdin`. Cite the returned record ID and version, and distinguish the original from the transcript. Continue from the returned cursor or read reference when the response is partial. Commands emit JSON on stdout and actionable errors on stderr.
+Pipe a selected search result's `read_args` as JSON into `tormie read --input-stdin`. Cite the returned record ID and version, and distinguish the original from the transcript. Continue from the returned cursor or read reference when the response is partial. Commands emit JSON on stdout and actionable errors on stderr. Error objects use `schema_version: 1` with `code`, `http_status`, `retryable`, `next_action` and `message`; scope failures add `missing_scopes` and `granted_scopes`. Service capability checks are cached per origin and account for up to five minutes; set `TORMIE_CAPABILITY_CACHE=off` to disable the cache.
 
 ## Chat with Tormie Agent
 

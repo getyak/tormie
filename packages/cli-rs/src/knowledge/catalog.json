@@ -107,7 +107,7 @@
           "sort": {"enum":["relevance","captured_desc","captured_asc"]},
           "limit": {"type":"integer","minimum":1,"maximum":20},
           "cursor": {"type":["string","null"]},
-          "seeds": {"type":"array","items":{"type":"object","properties":{"record_id":{"type":"string"},"version":{"type":"integer","minimum":1},"source_hash":{"type":"string"},"coordinate":{"enum":["original_text","derived_transcript"]}},"required":["record_id","version"],"additionalProperties":false},"maxItems":20},
+          "seeds": {"type":"array","minItems":1,"items":{"type":"object","properties":{"record_id":{"type":"string"},"version":{"type":"integer","minimum":1},"source_hash":{"type":"string"},"coordinate":{"enum":["original_text","derived_transcript"]}},"required":["record_id","version"],"additionalProperties":false},"maxItems":20},
           "expansions": {"type":"array","items":{"type":"string","maxLength":100},"maxItems":10},
           "agent": {"type":"string","description":"Optional CLI transport selector for the owned Agent policy; preserved in recovery inputs."}
         },
@@ -126,7 +126,7 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "refs": {"type":"array","items":{"type":"object","properties":{"record_id":{"type":"string"},"version":{"type":"integer","minimum":1},"source_hash":{"type":"string"},"coordinate":{"enum":["original_text","derived_transcript"]}},"required":["record_id","version"],"additionalProperties":false},"maxItems":20},
+          "refs": {"type":"array","minItems":1,"items":{"type":"object","properties":{"record_id":{"type":"string"},"version":{"type":"integer","minimum":1},"source_hash":{"type":"string"},"coordinate":{"enum":["original_text","derived_transcript"]}},"required":["record_id","version"],"additionalProperties":false},"maxItems":20},
           "max_terms": {"type":"integer","minimum":1,"maximum":20},
           "language": {"type":"string","maxLength":40},
           "agent": {"type":"string","description":"Optional CLI transport selector for the owned Agent policy; preserved in recovery inputs."}
@@ -197,7 +197,7 @@
     },
     {
       "command": "context get",
-      "description": "Search one page and build a transient exact-source context pack. Optional curated Memory stays separate; no model call.",
+      "description": "Search one bounded page (or up to --pages bounded pages) and build a transient exact-source context pack. Optional curated Memory stays separate; no model call.",
       "required_scopes": ["records:read"],
       "conditional_scopes": [{"scope":"space:read","when":"--include-memory or include_memory=true"}],
       "effect": "read",
@@ -215,6 +215,7 @@
           "task": {"type":"string","maxLength":1000},
           "byte_budget": {"type":"integer","minimum":2048,"maximum":32768},
           "include_memory": {"type":"boolean"},
+          "pages": {"type":"integer","minimum":1,"maximum":5,"description":"Follow up to this many bounded search pages before building the pack. Default 1; maximum 5."},
           "agent": {"type":"string","description":"Optional CLI transport selector for the owned Agent policy; preserved in recovery inputs."}
         },
         "required": [],

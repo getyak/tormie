@@ -18,19 +18,21 @@ const offline = command === undefined
   || ['help', 'schema', 'version', 'update', 'doctor', 'mcp', 'setup', '--version', '-V', '--help', '-h'].includes(command);
 const passwordLogin = args.includes('auth') && args.includes('login')
   && args.some(arg => arg === '--email' || arg.startsWith('--email='));
-if (passwordLogin && !deliberateOrigin && !offline) {
-  process.stderr.write(`${JSON.stringify({error: {
-    code: 'origin_required',
-    next_action: 'Pass --base-url with the service that should receive the password.',
+function fail(code, nextAction, exit, message) {
+  process.stderr.write(`${JSON.stringify({schema_version: 1, error: {
+    code, http_status: 0, retryable: false, next_action: nextAction, message,
   }})}\n`);
-  process.exit(2);
+  return exit;
+}
+if (passwordLogin && !deliberateOrigin && !offline) {
+  process.exit(fail('origin_required',
+    'Pass --base-url with the service that should receive the password.', 2,
+    'The packaged CLI requires an explicit service for password sign-in.'));
 }
 if (!offline && token && inherited !== undefined && inherited !== 'https://api.tormie.com' && !deliberateOrigin) {
-  process.stderr.write(`${JSON.stringify({error: {
-    code: 'unsupported_origin',
-    next_action: 'Clear TORMIE_API_URL for production, or pass --base-url explicitly for the intended private service.',
-  }})}\n`);
-  process.exit(2);
+  process.exit(fail('unsupported_origin',
+    'Clear TORMIE_API_URL for production, or pass --base-url explicitly for the intended private service.', 2,
+    'The packaged CLI cannot send a token to the configured service origin.'));
 }
 const official = inherited === undefined && token && !deliberateOrigin;
 const child = spawn(binary, args, {
@@ -39,11 +41,9 @@ const child = spawn(binary, args, {
   stdio: 'inherit',
 });
 child.once('error', () => {
-  process.stderr.write(`${JSON.stringify({ error: {
-    code: 'native_binary_unavailable',
-    next_action: `Install a Tormie package containing the Rust executable for ${target}.`,
-  } })}\n`);
-  process.exitCode = 1;
+  process.exitCode = fail('native_binary_unavailable',
+    `Install a Tormie package containing the Rust executable for ${target}.`, 1,
+    'The packaged Tormie executable could not start.');
 });
 child.once('exit', (code, signal) => {
   if (signal && process.platform !== 'win32') process.kill(process.pid, signal);

@@ -12,7 +12,9 @@ tormie schema read
 
 Use `tormie help FAMILY` to discover commands. Ordinary note reads and source-grounded search/read, Memory, Library and attachment operations use their existing service contracts. Conversations, sync, token administration, drafts for connection/tool reviews, flomo import and private export run in Rust as well. See [the full CLI guide](../cli/README.md).
 
-Append `--help` at any depth, for example `tormie auth --help` or `tormie agent workspace files --help`. A missing subcommand, typo or invalid argument prints the matching help on stderr and exits with code 2. Suggested corrections never run automatically. With `--json` or redirected stderr, the same help is available as `error.help` in a single JSON diagnostic.
+Append `--help` at any depth, for example `tormie auth --help` or `tormie agent workspace files --help`. `tormie --help` groups commands by task. A missing subcommand, typo or invalid argument prints a short diagnostic on stderr and exits with code 2. Suggested corrections never run automatically. With `--json` or redirected stderr, the diagnostic is one JSON object with `schema_version: 1` and an `error` object; `next_action` names the matching help command. Permission failures also report `missing_scopes` and `granted_scopes` metadata without widening the grant.
+
+Search and read capability metadata is cached per origin and account for up to five minutes; set `TORMIE_CAPABILITY_CACHE=off` to disable the cache. Every invocation still verifies its session and saved grant before reading data.
 
 ## Authorization
 

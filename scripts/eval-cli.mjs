@@ -60,6 +60,11 @@ try {
   }
   for (const name of ['add', 'ask', 'context get', 'library recall', 'memory read',
     'attachments list', 'agent workspace propose', 'notes import', 'mcp config']) assert.ok(list.includes(name), name);
+  const contextGet = invoke(['schema', 'context', 'get']);
+  assert.equal(contextGet.input_schema.properties.pages.maximum, 5);
+  assert.equal(contextGet.flags_schema.properties.pages.default, 1);
+  assert.equal(invoke(['schema', 'related']).input_schema.properties.seeds.minItems, 1);
+  assert.equal(invoke(['schema', 'terms']).input_schema.properties.refs.minItems, 1);
   for (const action of ['list','read','history','create','update','state','delete','restore','rollback']) {
     const item = invoke(['schema', 'space', action]);
     assert.equal(item.command, 'library pages ' + action);
@@ -77,16 +82,27 @@ try {
   }
   for (const args of [['add', '--stdin', '--token-stdin'], ['ask', '--stdin', '--token-stdin'],
     ['space','update','--input','{}'], ['context', '--format', 'markdown', '--json']]) {
-    const {error} = invoke(args, {input: fixture, code: 2});
+    const {schema_version, error} = invoke(args, {input: fixture, code: 2});
+    assert.equal(schema_version, 1);
     assert.ok(error.code && error.next_action && !JSON.stringify(error).includes('Synthetic'));
+    assert.equal(error.help, undefined);
   }
+  const malformed = invoke(['search', '--input-stdin'], {input: '{bad', code: 2});
+  assert.ok(malformed.error.message.includes('line 1') && !JSON.stringify(malformed).includes('{bad'));
+  const invalidValue = invoke(['search', '--limit', 'SYNTHETIC_SECRET_VALUE'], {code: 2});
+  assert.equal(invalidValue.error.message, 'Invalid value for `--limit`.');
+  assert.ok(!JSON.stringify(invalidValue).includes('SYNTHETIC_SECRET_VALUE'));
+  const conflict = invoke(['search', '--token-stdin', '--input-stdin'], {code: 2});
+  assert.ok(conflict.error.message.includes('--token-stdin') && conflict.error.message.includes('--input-stdin'));
+  const emptySeeds = invoke(['related', '--seeds', '[]'], {code: 2});
+  assert.ok(emptySeeds.error.message.includes('`seeds`') && emptySeeds.error.message.includes('at least 1 item'));
   const doctor = invoke(['doctor', '--json']);
   assert.equal(doctor.version, invoke(['version']).version);
   assert.equal(invoke(['setup', '--json']).opened, false);
   timings.sort((a,b) => a-b);
   console.log(JSON.stringify({version: doctor.version, commands: list.length, schemas: complete,
     full_bytes: size(full), compact_bytes: size(brief), space_actions: 9, input_modes: 3,
-    rejected_invalid_calls: 4, invocations, offline_p95_ms: +timings[Math.floor(0.95 * timings.length)].toFixed(2)}));
+    rejected_invalid_calls: 8, invocations, offline_p95_ms: +timings[Math.floor(0.95 * timings.length)].toFixed(2)}));
 } finally {
   rmSync(home, {recursive: true, force: true});
 }
