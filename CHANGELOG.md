@@ -18,6 +18,8 @@
 - Keep different verified provider emails in separate accounts, reject historical cross-email bindings and stop startup before background work when stored ownership is inconsistent.
 - Bind browser reads, writes, media and provider-link navigation to the intended account; retain queued originals under their original owner after a cookie changes.
 
+- Improve the Rust Tormie CLI: short versioned error diagnostics with safe field-level hints and missing-scope metadata, task-grouped root help, bounded `context --pages` recovery (20-reference build limit, shared `recovery.input` and `recovery.cursors`, `refs_submitted` counts, `walk_next_cursor` budget fallback), a short-lived capability cache, and opt-in `TORMIE_TIMING=1` phase timings. Pre-release context fields `refs_included` and `recovery.inputs` were replaced by `refs_submitted` and `recovery.cursors`.
+
 ## 0.1.8 — 2026-11-03
 
 - Keep reading-chrome collapse out of the record/page view tree, and return leftward dragging to native interactive paging and settling.

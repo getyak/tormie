@@ -473,6 +473,58 @@ fn context_pages_respect_the_reference_limit_and_keep_page_recovery() {
 }
 
 #[test]
+fn context_pages_omit_long_recovery_cursors_when_the_budget_is_tight() {
+    let long_cursor = "c".repeat(900);
+    let mut responses = vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+    ];
+    for version in 1..=5u64 {
+        let next = if version < 5 { json!(long_cursor) } else { Value::Null };
+        responses.push((
+            200,
+            json!({"result":{
+                "items":[{"ref":{"record_id":ACCOUNT,"version":version}}],
+                "next_cursor":next,
+                "coverage":{"eligible":5}
+            }}),
+        ));
+    }
+    responses.push((200, json!({"result":{"evidence":[]}})));
+    let (origin, fixture) = server::start(responses);
+    let result = invoke(
+        &origin,
+        &[
+            "context",
+            "--query",
+            "Synthetic",
+            "--limit",
+            "1",
+            "--pages",
+            "5",
+            "--byte-budget",
+            "2048",
+        ],
+        "",
+    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let output: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(output["search"]["pages_fetched"], 5);
+    assert!(output["search"]["recovery"].get("cursors").is_none());
+    assert_eq!(output["search"]["recovery"]["cursor_replay"], "walk_next_cursor");
+    assert_eq!(output["search"]["recovery"]["input"]["query"], "Synthetic");
+    assert!(
+        output["known_gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|gap| gap.as_str().unwrap().contains("Recovery cursors were omitted"))
+    );
+    assert!(result.stdout.len() < 2048, "{}", result.stdout.len());
+    assert_eq!(fixture.join().unwrap().len(), 8);
+}
+
+#[test]
 fn context_pages_share_one_recovery_input_within_a_small_budget() {
     let query = "x".repeat(500);
     let (origin, fixture) = server::start(vec![
@@ -672,6 +724,8 @@ fn opt_in_timing_reports_failures_and_requires_exactly_one() {
     let stderr = String::from_utf8_lossy(&failed.stderr);
     assert!(stderr.contains("\"phase\":\"capabilities_fetch\""), "{stderr}");
     assert!(stderr.contains("\"ok\":false"), "{stderr}");
+    assert!(stderr.contains("Retry the request."), "{stderr}");
+    assert!(!stderr.contains("Retry an unconfirmed write"), "{stderr}");
     assert!(!stderr.contains(TOKEN));
     assert_eq!(fixture.join().unwrap().len(), 2);
     let (origin, fixture) = server::start(vec![

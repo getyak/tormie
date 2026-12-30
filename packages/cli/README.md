@@ -139,7 +139,10 @@ actually entered the pack. To recover omitted or truncated candidates, run
 `tormie` with the returned `search.recovery.argv` array and pipe
 `search.recovery.input` to stdin, setting `cursor` to the matching entry of
 `search.recovery.cursors` when it is not null; replay every such page before
-advancing `search.next_cursor`. Its argv pins the service origin and expected
+advancing `search.next_cursor`. When a tight byte budget omits the cursor list
+(`search.recovery.cursor_replay: "walk_next_cursor"`), start from
+`search.recovery.input` and follow each page's `next_cursor` up to
+`search.pages_fetched` pages. Its argv pins the service origin and expected
 account; its input retains the selected Agent policy. Keep the same protected
 token environment and do not execute it by evaluating a shell string. Optional Memory is a
 separate derived layer. The requested CLI total budget is 2–32 KiB (JSON bytes),

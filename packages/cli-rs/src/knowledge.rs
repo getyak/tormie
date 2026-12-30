@@ -1294,6 +1294,20 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
             ));
         }
     }
+    if json_len(&result) >= byte_budget
+        && result["search"]["recovery"]["cursors"]
+            .as_array()
+            .is_some_and(|cursors| cursors.len() > 1)
+    {
+        result["search"]["recovery"]
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("cursors");
+        result["search"]["recovery"]["cursor_replay"] = json!("walk_next_cursor");
+        result["known_gaps"].as_array_mut().unwrap().push(json!(
+            "Recovery cursors were omitted to stay within the byte budget; replay pages by starting from search.recovery.input and following each page's next_cursor for search.pages_fetched pages."
+        ));
+    }
     // The JSON writer appends one newline.
     if json_len(&result) >= byte_budget {
         return Err(Failure::operational(

@@ -1,5 +1,5 @@
 use std::env;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
@@ -707,25 +707,109 @@ fn private_cache_directory(metadata: &fs::Metadata) -> bool {
     }
 }
 
+#[cfg(unix)]
+fn open_private_cache_directory(directory: &std::path::Path) -> Option<File> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::FromRawFd;
+    let path = CString::new(directory.as_os_str().as_bytes()).ok()?;
+    let fd = unsafe {
+        libc::open(
+            path.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return None;
+    }
+    let directory = unsafe { File::from_raw_fd(fd) };
+    private_cache_directory(&directory.metadata().ok()?).then_some(directory)
+}
+
+#[cfg(unix)]
+fn open_cache_file_at(directory: &std::path::Path, name: &str) -> Option<File> {
+    use std::ffi::CString;
+    use std::os::unix::io::{AsRawFd, FromRawFd};
+    let directory = open_private_cache_directory(directory)?;
+    let name = CString::new(name).ok()?;
+    let fd = unsafe {
+        libc::openat(
+            directory.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return None;
+    }
+    Some(unsafe { File::from_raw_fd(fd) })
+}
+
+#[cfg(unix)]
+fn write_cache_file_at(directory: &std::path::Path, name: &str, serialized: &[u8]) -> Option<()> {
+    use std::ffi::CString;
+    use std::os::unix::io::{AsRawFd, FromRawFd};
+    let directory = open_private_cache_directory(directory)?;
+    let stem = name.strip_suffix(".json").unwrap_or(name);
+    let temp_name = format!(".{stem}.{}.tmp", std::process::id());
+    let temp = CString::new(temp_name.as_str()).ok()?;
+    let fd = unsafe {
+        libc::openat(
+            directory.as_raw_fd(),
+            temp.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            0o600,
+        )
+    };
+    if fd < 0 {
+        return None;
+    }
+    let mut file = unsafe { File::from_raw_fd(fd) };
+    let written = file.write_all(serialized).is_ok() && file.flush().is_ok();
+    drop(file);
+    if !written {
+        unsafe {
+            libc::unlinkat(directory.as_raw_fd(), temp.as_ptr(), 0);
+        }
+        return None;
+    }
+    let target = CString::new(name).ok()?;
+    let renamed = unsafe {
+        libc::renameat(
+            directory.as_raw_fd(),
+            temp.as_ptr(),
+            directory.as_raw_fd(),
+            target.as_ptr(),
+        )
+    };
+    if renamed != 0 {
+        unsafe {
+            libc::unlinkat(directory.as_raw_fd(), temp.as_ptr(), 0);
+        }
+        return None;
+    }
+    Some(())
+}
+
 fn read_capability_cache(origin: &str, account: Option<Uuid>) -> Option<Value> {
     let path = capability_cache_file(origin, account)?;
     let directory = path.parent()?;
-    let directory_metadata = fs::symlink_metadata(directory).ok()?;
-    if !private_cache_directory(&directory_metadata) {
-        return None;
-    }
-    let path_metadata = fs::symlink_metadata(&path).ok()?;
-    if !path_metadata.file_type().is_file() || path_metadata.len() > 256 * 1024 {
-        return None;
-    }
-    let mut options = OpenOptions::new();
-    options.read(true);
+    let file_name = path.file_name()?.to_str()?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
-    let file = options.open(&path).ok()?;
+    let file = open_cache_file_at(directory, file_name)?;
+    #[cfg(not(unix))]
+    let file = {
+        use std::fs::OpenOptions;
+        let directory_metadata = fs::symlink_metadata(directory).ok()?;
+        if !private_cache_directory(&directory_metadata) {
+            return None;
+        }
+        let path_metadata = fs::symlink_metadata(&path).ok()?;
+        if !path_metadata.file_type().is_file() || path_metadata.len() > 256 * 1024 {
+            return None;
+        }
+        OpenOptions::new().read(true).open(&path).ok()?
+    };
     let metadata = file.metadata().ok()?;
     if !metadata.file_type().is_file() || metadata.len() > 256 * 1024 {
         return None;
@@ -813,27 +897,30 @@ fn write_capability_cache(origin: &str, account: Option<Uuid>, capabilities: &Va
     let Ok(serialized) = serde_json::to_vec(&record) else {
         return;
     };
-    let stem = path
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("capabilities");
-    let temp = directory.join(format!(".{stem}.{}.tmp", std::process::id()));
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    let Some(file_name) = path.file_name().and_then(|value| value.to_str()) else {
+        return;
+    };
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        let _ = write_cache_file_at(directory, file_name, &serialized);
     }
-    if let Ok(mut file) = options.open(&temp) {
-        if file.write_all(&serialized).is_ok() && file.flush().is_ok() {
-            if fs::rename(&temp, &path).is_err() {
-                let _ = fs::remove_file(&path);
-                let _ = fs::rename(&temp, &path);
+    #[cfg(not(unix))]
+    {
+        use std::fs::OpenOptions;
+        let stem = file_name.strip_suffix(".json").unwrap_or(file_name);
+        let temp = directory.join(format!(".{stem}.{}.tmp", std::process::id()));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        if let Ok(mut file) = options.open(&temp) {
+            if file.write_all(&serialized).is_ok() && file.flush().is_ok() {
+                if fs::rename(&temp, &path).is_err() {
+                    let _ = fs::remove_file(&path);
+                    let _ = fs::rename(&temp, &path);
+                }
             }
         }
+        let _ = fs::remove_file(&temp);
     }
-    let _ = fs::remove_file(&temp);
 }
 
 pub(crate) fn timing(phase: &str, started: Instant, ok: bool) {
@@ -916,7 +1003,7 @@ fn successful(response: Response) -> Result<Response, Failure> {
             401 | 403 => "Check the token, expiry, and required scope.",
             409 => "Check the expected workspace and whether the idempotency key was already used.",
             408 | 429 | 500..=599 => {
-                "Retry an unconfirmed write with the same input and idempotency key."
+                "Retry the request. For an unconfirmed write, reuse the same input and idempotency key."
             }
             _ => "Check the command schema and service requirements before retrying.",
         };
