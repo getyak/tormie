@@ -217,7 +217,7 @@ struct LiveMessageComposer: View {
       mediaTray
 
       if !store.conversationWaitingForReply, let reason = store.conversationSendDisabledReason {
-        Text(reason).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text(language.workspaceMessageText(reason)).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("conversation-agent-send-unavailable")
       } else if store.savesPersonalChatWithoutReplies, !setupAssistant.active,
         !store.messages.isEmpty || !store.messageDraft.isEmpty || !store.references.isEmpty ||
@@ -734,8 +734,12 @@ struct ChatInputBar: View {
       .frame(maxWidth: .infinity, minHeight: 44)
       .overlay(alignment: .leading) {
         if draftBody.isEmpty {
-          Text(messagePrompt).font(.tormieProse(.callout, size: typeSize)).foregroundStyle(liveReadingAnnotation)
-            .lineLimit(1).padding(.horizontal, 4).allowsHitTesting(false).accessibilityHidden(true)
+          ViewThatFits(in: .horizontal) {
+            Text(messagePrompt).fixedSize(horizontal: true, vertical: false)
+            Text(language.text(.chatInput))
+          }
+          .font(.tormieProse(.callout, size: typeSize)).foregroundStyle(liveReadingAnnotation)
+          .lineLimit(1).padding(.horizontal, 4).allowsHitTesting(false).accessibilityHidden(true)
         }
       }
       .onChange(of: focused) { _, active in

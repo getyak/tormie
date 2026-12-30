@@ -6826,7 +6826,7 @@ enum InterfaceMessage: CaseIterable {
     case .iosReferenceOpen: return ["Open unsent reference, version {version}","查看未发送的引用，第 {version} 版","查看未傳送的引用，第 {version} 版","未送信の引用を開く、バージョン {version}"]
     case .iosReferenceEdit: return ["Open note update target, version {version}","查看待修改的笔记，第 {version} 版","查看待修改的筆記，第 {version} 版","更新するノートを開く、バージョン {version}"]
     case .iosReferenceRemove: return ["Remove unsent reference","移除未发送的引用","移除未傳送的引用","未送信の引用を削除"]
-    case .iosChatPrompt: return ["Type or hold to talk","输入消息，或按住说话","輸入訊息，或按住說話","入力または長押しで話す"]
+    case .iosChatPrompt: return ["Type or hold to talk","输入或按住说话","輸入或按住說話","入力または長押しで話す"]
     case .iosChatTo: return ["Message {name}","给 {name} 发消息","傳訊息給 {name}","{name} にメッセージを送る"]
     case .iosChatStart: return ["Write a thought or ask a question.","聊聊刚才的想法，或问个问题。","聊聊剛才的想法，或問個問題。","思いついたことや質問を書いてみましょう。"]
     case .iosChatStorage: return ["Messages are saved on your server.\nAI replies are off.","消息会保存在你的服务器上。\n尚未启用 AI 回复。","訊息會儲存在你的伺服器上。\n尚未啟用 AI 回覆。","メッセージはご自身のサーバーに保存されます。\nAI の返信はオフです。"]
