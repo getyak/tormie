@@ -481,3 +481,38 @@ test('a failed Seeduplex caption or aborted shutdown cannot persist a partial ca
     assert.equal(f.app.store.listMessages(f.user.id,{conversation_id:f.chat.id}).messages.length,0);
   }
 });
+
+test('timer jitter does not accumulate across a minute of Seeduplex speech',async()=>{
+  const {SeedInput}=await import('../../server/seeduplex.mjs');
+  let now=0,timer;
+  const clock={
+    performance:{now:()=>now},
+    setTimeout(fn,ms) {
+      assert.equal(timer,undefined);
+      // Every wakeup is 3 ms late. A relative scheduler eventually overflows.
+      return timer={fn,time:now+ms+3};
+    },
+    clearTimeout(){timer=undefined;}
+  };
+  const times=[];
+  const input=new SeedInput(()=>times.push(now),()=>assert.fail('relay failed'),clock);
+  function advance(end) {
+    while(timer && timer.time<=end){
+      const task=timer;
+      timer=undefined;
+      now=task.time;
+      task.fn();
+    }
+    now=end;
+  }
+  const pcm=Buffer.alloc(1920);
+  for(let ms=0;ms<60000;ms+=40) {
+    advance(ms);
+    input.push(pcm);
+  }
+  advance(60020);
+  assert.equal(times.length,3000);
+  assert.ok(times.at(-1)<=59984);
+  assert.ok(times.every((value,i)=>!i || value-times[i-1]>=15));
+  input.clear();
+});

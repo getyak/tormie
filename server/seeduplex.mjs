@@ -42,8 +42,13 @@ export class SeedInput {
   #offset=0;
   #queue=[];
   #timer;
-  #next=0;
-  constructor(send,fail) { this.send=send; this.fail=fail; }
+  #deadline;
+  #earliest=0;
+  constructor(send,fail,clock=globalThis) {
+    this.send=send;
+    this.fail=fail;
+    this.clock=clock;
+  }
   push(data) {
     for(let i=0;i<data.length;i+=2) {
       this.#samples[this.#cursor]=data.readInt16LE(i);
@@ -67,19 +72,28 @@ export class SeedInput {
   #pump() {
     this.#timer=undefined;
     if(!this.#queue.length)return;
-    const now=performance.now();
-    if(this.#next-now<1) {
+    const now=this.clock.performance.now();
+    // Anchor deadlines to the PCM sample clock. Re-basing on each late timer
+    // accumulates even small wake-up delays until normal audio overflows.
+    // Limit catch-up to 5 ms per packet and never burst after a long gap.
+    if(this.#deadline===undefined || now-this.#deadline>400)this.#deadline=now;
+    if(Math.max(this.#deadline,this.#earliest)-now<1) {
       const pcm=this.#queue.shift();
       try { this.send({type:'input_audio_buffer.append',audio:pcm.toString('base64')}); }
       catch { this.fail(); return; }
-      this.#next=this.#next ? Math.max(this.#next+20,now+18) : now+20;
+      this.#deadline+=20;
+      this.#earliest=now+15;
     }
-    if(this.#queue.length)this.#timer=setTimeout(()=>this.#pump(),Math.ceil(this.#next-now));
+    if(this.#queue.length) {
+      const wait=Math.max(this.#deadline,this.#earliest)-this.clock.performance.now();
+      this.#timer=this.clock.setTimeout(()=>this.#pump(),Math.max(1,Math.ceil(wait)));
+    }
   }
   clear() {
-    clearTimeout(this.#timer);
+    this.clock.clearTimeout(this.#timer);
     this.#timer=undefined;
-    this.#next=this.#cursor=this.#phase=this.#offset=0;
+    this.#deadline=undefined;
+    this.#earliest=this.#cursor=this.#phase=this.#offset=0;
     this.#queue.length=0;
     this.#samples.fill(0);
     this.#packet.fill(0);
