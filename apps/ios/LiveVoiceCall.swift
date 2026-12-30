@@ -103,6 +103,10 @@ import UIKit
     UINotificationFeedbackGenerator().notificationOccurred(.success)
   }
 
+  func duck(_ active: Bool) {
+    player.volume = active ? 0.08 : 1
+  }
+
   func interrupt() {
     guard active, attached, engine.isRunning else { return }
     generation += 1
@@ -165,13 +169,15 @@ struct CallSignal {
   private var start: TimeInterval = 0
   private var attack = 0
   private var floor: Float = 0.0009
+  var ducking = CallPlaybackDucking()
+  private(set) var lowerPlayback = false
 
   mutating func reset(at now: TimeInterval) {
     self = CallSignal()
     start = now
   }
 
-  mutating func process(_ pcm: Data, at now: TimeInterval) {
+  mutating func process(_ pcm: Data, playing: Bool, at now: TimeInterval) {
     guard pcm.count >= 2, pcm.count.isMultiple(of: 2) else { return }
     var power: Float = 0
     pcm.withUnsafeBytes { bytes in
@@ -182,6 +188,7 @@ struct CallSignal {
     }
     let rms = sqrt(power / Float(pcm.count / 2))
     let threshold = max(0.0012, min(0.012, floor * 2.6))
+    lowerPlayback = ducking.update(rms: rms, threshold: threshold, playing: playing, at: now)
     if rms < threshold {
       floor += (rms - floor) * (rms < floor ? 0.22 : 0.025)
     }
@@ -236,12 +243,20 @@ private struct CallLine: Identifiable {
   var captions = true
   var changingMute = false
   var useSeed = false
+  var tools = false
+  var toolStatus: InterfaceMessage?
   var voice = "marin"
   var lines: [CallLine] = []
   var marks = Set<Int>()
   var review = ""
   var saved = false
   var spoke = false
+  private var lowered = false
+  private func lowerPlayback(_ value: Bool) {
+    guard lowered != value else { return }
+    lowered = value
+    audio?.duck(value)
+  }
   var inputState = CallSignal.State.connected
   var meter = [Float](repeating: 0, count: 23)
   var restarting = false
@@ -252,11 +267,12 @@ private struct CallLine: Identifiable {
   @ObservationIgnored private var lastDeviceCheck: TimeInterval = -.infinity
   var inputLevel: Float { meter.last ?? 0 }
   var canRestart: Bool {
-    phase == .active && !spoke && !muted && !changingMute && !restarting &&
+    phase == .active && toolStatus != .callToolRunning && !spoke && !muted && !changingMute && !restarting &&
       (inputState == .quiet || inputState == .unrecognized)
   }
 
   private func resetSignal() {
+    lowerPlayback(false)
     signal.reset(at: ProcessInfo.processInfo.systemUptime)
     inputState = .connected
     meter = [Float](repeating: 0, count: 23)
@@ -296,8 +312,10 @@ private struct CallLine: Identifiable {
     case .connecting: .callConnecting
     case .active:
       if restarting { .callRetrying }
+      else if lowered || (!muted && inputState == .input && !spoke) { .callInput }
       else if spoke { .callSpeaking }
       else if muted { .callMuted }
+      else if toolStatus == .callToolRunning { .callToolRunning }
       else {
         switch inputState {
         case .connected: .callConnected
@@ -329,6 +347,7 @@ private struct CallLine: Identifiable {
     guard phase == .setup, let owner = store.identity, let client = store.client,
           conversation == store.voiceCallConversation else { return }
     let seed = useSeed
+    let delegate = seed && tools
     let selected = seed ? "doubao-seeduplex-3.0" : "gpt-live-1.2"
     let presentation = store.conversationPresentationKey
     current = { [weak store] in
@@ -342,6 +361,7 @@ private struct CallLine: Identifiable {
         async let privacyRequest = client.processingPrivacy()
         await store.refreshCallAvailability()
         guard current(), !Task.isCancelled else { return }
+        if delegate && store.config?.capabilities.liveSeeduplexTools != true { return finish(.callCheckFailed) }
         guard store.callAccess == .confirmed else { return finish(.callCheckFailed) }
         let privacy = try await privacyRequest
         guard current(), !Task.isCancelled else { return }
@@ -378,6 +398,10 @@ private struct CallLine: Identifiable {
           "disclosure":seed ? "volcengine-seeduplex-v1" : "openai-live-v1",
           "voice":seed ? "vv" : voice,"keep":keep,"recent":!seed && recent,"patience":slow ? "low" : "medium"]
         if seed { frame["model"] = selected }
+        if delegate {
+          frame["disclosure"] = "volcengine-seeduplex-tools-v1"
+          frame["time_zone"] = TimeZone.current.identifier
+        }
         let payload = try JSONSerialization.data(withJSONObject: frame)
         try await ws.send(.string(String(decoding: payload, as: UTF8.self)))
         while current(), !Task.isCancelled {
@@ -421,13 +445,31 @@ private struct CallLine: Identifiable {
               limit(duration + 5)
               sender = Task { await self.sendAudio(ws, graph) }
             case "interrupt":
-              if phase == .active && !restarting { graph.interrupt(); spoke = false; lastSpeech = 0; level = 0 }
+              if phase == .active && !restarting {
+                graph.interrupt()
+                signal.ducking = CallPlaybackDucking()
+                lowerPlayback(false)
+                spoke = false; lastSpeech = 0; level = 0
+              }
             case "muted":
               guard let value = value["value"] as? Bool, changingMute else { throw LiveCaptionError.invalidResponse }
               muted = value
               resetSignal()
               graph.enable(!muted)
               changingMute = false
+            case "tool":
+              guard delegate, phase == .active else { continue }
+              switch value["status"] as? String {
+              case "running": toolStatus = .callToolRunning
+              case "complete": toolStatus = .callToolDone
+              case "pending": toolStatus = .callToolPending
+              case "review": toolStatus = .callToolReview
+              default: toolStatus = .callToolFailed
+              }
+              if toolStatus != .callToolRunning {
+                signal.replied(at: ProcessInfo.processInfo.systemUptime)
+                Task { await store.synchronize(waitForWrites: false) }
+              }
             case "caption":
               if let id = value["id"] as? Int, let speaker = value["speaker"] as? String,
                  let text = value["text"] as? String, !text.isEmpty {
@@ -451,7 +493,7 @@ private struct CallLine: Identifiable {
               case "call_unsaved": finish(.callUnsaved)
               default: finish(.callLost)
               }
-              if saved, current() { Task { await store.synchronize(waitForWrites: false) } }
+              if saved || toolStatus != nil, current() { Task { await store.synchronize(waitForWrites: false) } }
               return
             default: break
             }
@@ -496,7 +538,8 @@ private struct CallLine: Identifiable {
           do { next = muted ? nil : try graph.next() }
           catch { return finish(.callMic) }
           if let next {
-            signal.process(next, at: now)
+            signal.process(next, playing: useSeed && (spoke || !graph.playbackDrained), at: now)
+            lowerPlayback(signal.lowerPlayback)
             try await ws.send(.data(next))
           }
           else { try await Task.sleep(for: .milliseconds(12)) }
@@ -577,6 +620,7 @@ struct VoiceCallPreferences {
     let stored = UserDefaults.standard.string(forKey: prefix + "voice") ?? ""
     return Self.voices.contains(stored) ? stored : "marin"
   }
+  var tools: Bool { UserDefaults.standard.bool(forKey: prefix + "tools") }
   var slow: Bool {
     UserDefaults.standard.object(forKey: prefix + "slow") as? Bool ?? false
   }
@@ -653,6 +697,7 @@ struct VoiceCallSettings: View {
   @AppStorage private var provider: String
   @AppStorage private var voice: String
   @AppStorage private var slow: Bool
+  @AppStorage private var tools: Bool
 
   init(store: WorkspaceStore, owner: WorkspaceIdentity) {
     self.store = store
@@ -660,6 +705,7 @@ struct VoiceCallSettings: View {
     let prefs = VoiceCallPreferences(owner: owner, config: store.config)
     _provider = AppStorage(wrappedValue: prefs.seed ? "seed" : "openai", prefs.prefix + "model")
     _voice = AppStorage(wrappedValue: prefs.voice, prefs.prefix + "voice")
+    _tools = AppStorage(wrappedValue: prefs.tools, prefs.prefix + "tools")
     _slow = AppStorage(wrappedValue: prefs.slow, prefs.prefix + "slow")
   }
 
@@ -678,6 +724,10 @@ struct VoiceCallSettings: View {
       }
       if seed {
         LabeledContent(language.text(.callVoice), value: language.text(.callDefaultVoice))
+        if store.config?.capabilities.liveSeeduplexTools == true {
+          Toggle(language.text(.callTools), isOn: $tools).accessibilityIdentifier("voice-call-tools")
+          Text(language.text(.callToolsHint)).font(.footnote).foregroundStyle(.secondary)
+        }
       } else {
         SettingsChoice(title: language.text(.callVoice), value: (VoiceCallPreferences.voices.contains(voice) ? voice : "marin").capitalized, selection: $voice) {
           ForEach(VoiceCallPreferences.voices, id: \.self) { Text($0.capitalized).tag($0) }
@@ -713,6 +763,7 @@ struct LiveVoiceCall: View {
     model.useSeed = prefs.seed
     model.voice = prefs.voice
     model.slow = prefs.slow
+    model.tools = prefs.seed && store.config?.capabilities.liveSeeduplexTools == true && prefs.tools
   }
 
   private var timerText: String {
@@ -830,11 +881,15 @@ struct LiveVoiceCall: View {
       }.accessibilityIdentifier("live-call-preferences")
         .accessibilityHint(language.text(.callSeedOptions))
       Divider()
+      if call.useSeed && store.config?.capabilities.liveSeeduplexTools == true {
+        Toggle(language.text(.callTools), isOn: $call.tools)
+          .accessibilityIdentifier("live-call-tools")
+      }
       if !call.useSeed { Toggle(language.text(.callRecent), isOn: $call.recent) }
       Toggle(language.text(.callKeep), isOn: $call.keep)
-      Text(language.text(call.useSeed ? .callSeedPrivacy : .callPrivacy)).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+      Text(language.text(call.useSeed ? (call.tools ? .callToolsPrivacy : .callSeedPrivacy) : .callPrivacy)).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
       Button { call.start(store, conversation: conversation) } label: {
-        Label(language.text(.callStart), systemImage: "phone.fill")
+        Label(language.text(call.useSeed && call.tools ? .callToolsStart : .callStart), systemImage: "phone.fill")
           .foregroundStyle(conversationCanvas)
           .font(.headline).frame(maxWidth: .infinity, minHeight: 40)
       }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).accessibilityIdentifier("live-call-start")
@@ -869,6 +924,10 @@ struct LiveVoiceCall: View {
         Text(language.text(.callSpeakNow))
       } else {
         Text(model.route).lineLimit(2)
+      }
+      if let status = model.toolStatus, model.title != .callToolRunning {
+        Label(language.text(status), systemImage: "bubble.left")
+          .accessibilityIdentifier("live-call-tool-status")
       }
       if model.canRestart {
         Button(language.text(.callRetryInput)) { if model.canRestart { model.restarting = true } }
@@ -929,6 +988,10 @@ struct LiveVoiceCall: View {
   private var result: some View {
     @Bindable var call = model
     return VStack(spacing: 16) {
+      if let status = call.toolStatus {
+        Label(language.text(status == .callToolRunning ? .callToolPending : status), systemImage: "bubble.left")
+          .foregroundStyle(.secondary)
+      }
       if call.outcome == .callNoMicSignal {
         Text(language.text(.callNoMicHelp)).foregroundStyle(.secondary)
       }

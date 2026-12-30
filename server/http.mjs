@@ -41,6 +41,7 @@ import { AudioWaveformService } from './audio-waveform.mjs';
 import { sendAsset } from './asset-stream.mjs';
 import { ImagePreviewService, sendImagePreview } from './image-previews.mjs';
 import { MAX_VISION_IMAGES } from './vision.mjs';
+import {voiceChat} from './voice-chat.mjs';
 import {createLiveCalls} from './live-calls.mjs';
 import { createVoiceBridge, LIVE_LEAD_FRAMES } from './voice-stream.mjs';
 import { acquireInstance } from './instance.mjs';
@@ -290,7 +291,7 @@ function assembleApplication({
   const callUsers = config.liveCalls?.users;
   const mayCall = user => !callUsers || (!!user && callUsers.has(user));
   function callConfigOwner(supplied) {
-    if (!callUsers || !supplied) return;
+    if (!supplied || (!callUsers && !config.liveCalls?.seedKey)) return;
     try {
       const session = store.authenticate(supplied);
       if (session.kind === 'session') return session.user_id;
@@ -311,14 +312,17 @@ function assembleApplication({
     if (!mayCall(owner)) fail(403,'call_unavailable','Calls are not enabled for this account.');
     limitRate(request,'voice_call',12,session.user_id);
     const proof=store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?");
-    return {user:owner,verify(light=false){
-      if (!mayCall(owner)) fail(403,'call_revoked','Call access ended.');
-      if(!proof.get(session.hash,owner,new Date().toISOString()))fail(401,'session_expired','Sign in again.');
-      if(light)return;
-      privacy.assertOpen(owner);
-      privacy.require(owner,'ai_processing');
-      privacy.require(owner,'voice_transcription');
-    }};
+    return {user:owner,
+      chat:native && config.ai.enabled ? voiceChat({runs,store,agents,user:owner,sessionHash:session.hash,origin}) : null,
+      verify(light=false){
+        if (!mayCall(owner)) fail(403,'call_revoked','Call access ended.');
+        if(!proof.get(session.hash,owner,new Date().toISOString()))fail(401,'session_expired','Sign in again.');
+        if(light)return;
+        privacy.assertOpen(owner);
+        privacy.require(owner,'ai_processing');
+        privacy.require(owner,'voice_transcription');
+      }
+    };
   }});
   const upgrade=(request,socket,head)=>{
     if(request.url?.split('?')[0]==='/api/v1/voice/call')liveCalls.upgrade(request,socket,head);
@@ -474,6 +478,7 @@ function assembleApplication({
         ...(callUsers ? {live_call_session:true} : {}),
         ...(liveCalls.openai && mayCall(owner) ? {live_calls:true} : {}),
         ...(liveCalls.seed && mayCall(owner) ? {live_seeduplex:true} : {}),
+        ...(liveCalls.seed && owner && mayCall(owner) && config.ai.enabled ? {live_seeduplex_tools:true} : {}),
       },
     };
   }
