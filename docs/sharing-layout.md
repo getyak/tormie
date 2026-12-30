@@ -18,6 +18,8 @@ The card reads Markdown without fetching any destinations. The text review shows
 
 ## Reading the image
 
+On iPhone, both WeChat and Any App pass one native image per selected page to the system sheet, in preview order. Keep the quote on its own copy action. The [share_plus iOS implementation](https://github.com/fluttercommunity/plus_plugins/blob/main/packages/share_plus/share_plus/ios/share_plus/Sources/share_plus/FPPSharePlusPlugin.m) also distinguishes image objects from file URLs. PDF, Markdown and video remain file exports. To check compatibility on a device, use synthetic single and multi-page cards in both routes, choose WeChat and cancel at the recipient picker. Opening the iOS sheet alone does not establish that WeChat accepted the images.
+
 A short quotation can use Book and open space. A caption with photos can use Field notes. A longer illustrated note starts in Paper. The existing reader length classification drives this choice. Users can select any of the eight themes independently of the image arrangement.
 
 - Balance two-line Chinese quotations and headings at measured grapheme boundaries. Prefer a natural punctuation break when it fits.

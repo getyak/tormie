@@ -150,23 +150,37 @@ import UniformTypeIdentifiers
     precondition(social.pages.count > 1 && social.pages.allSatisfy { $0.size == CGSize(width: 1080, height: 1350) })
     precondition(social.reconstructedText == longPhoto.copyText && social.pages.flatMap(\.photos).count == 3)
     let socialExport = try ShareCardExport(layout: social, pages: Array(social.pages.indices))
-    let providers = socialExport.imageProviders
-    precondition(providers.count == social.pages.count)
-    for (index, provider) in providers.enumerated() {
-      precondition(provider.suggestedName == String(format: "Tormie-%03d", index + 1))
-      precondition(provider.hasItemConformingToTypeIdentifier(UTType.png.identifier))
-      let bytes = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
-        _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.png.identifier) { url, error in
-          continuation.resume(with: Result {
-            guard let url else { throw error ?? ShareCardError.export }
-            return try Data(contentsOf: url)
-          })
+    guard let items = socialExport.activityItems as? [UIImage] else { throw ShareCardError.export }
+    precondition(items.count == social.pages.count)
+    for (index, image) in items.enumerated() {
+      let file = socialExport.files[index]
+      precondition(file.lastPathComponent == String(format: "Tormie-%03d.png", index + 1))
+      let bytes = try Data(contentsOf: file)
+      precondition(image.size == social.pages[index].size && image.pngData() == UIImage(data: bytes)?.pngData())
+      let provider = NSItemProvider(object: image)
+      precondition(provider.hasItemConformingToTypeIdentifier(UTType.image.identifier))
+      let size = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<CGSize, Error>) in
+        _ = provider.loadObject(ofClass: UIImage.self) { object, error in
+          guard let image = object as? UIImage else {
+            continuation.resume(throwing: error ?? ShareCardError.export)
+            return
+          }
+          continuation.resume(returning: image.size)
         }
       }
-      let expected = try Data(contentsOf: socialExport.files[index])
-      precondition(bytes == expected && UIImage(data: bytes)?.size == social.pages[index].size)
+      precondition(size == image.size)
     }
-    evidence.append(["case": "social-image-handoff", "orderedPNGPages": providers.count, "exactRangeCoverage": true])
+    let current = try ShareCardExport(layout: social, pages: [1])
+    guard let pageItems = current.activityItems as? [UIImage] else { throw ShareCardError.export }
+    precondition(pageItems.count == 1 && pageItems[0].pngData() == items[1].pngData())
+    let photosOnly = try ShareCardExport(layout: social, pages: [0], forPhotos: true)
+    precondition(photosOnly.files.count == 1 && UIImage(contentsOfFile: photosOnly.files[0].path) != nil)
+    for ext in ["pdf", "md", "mp4"] {
+      let file = try ShareCardExport(ext: ext)
+      precondition(file.activityItems as? [URL] == file.files && file.files[0].pathExtension == ext)
+    }
+    evidence.append(["case": "social-image-handoff", "orderedPNGPages": items.count,
+                     "exactRangeCoverage": true, "nativeImageReadback": true, "singlePage": true])
     evidence.append(["case": "mixed-proportions", "shortCaptionSharesPhotoPage": true, "orderedPhotos": true, "aspectPreserved": true])
     evidence.append(["case": "photo-pagination", "pages": split.pages.count, "exactRangeCoverage": true, "fullExport": true])
     let first = ShareCardBlock(text:"Synthetic · 海边的清晨",date:"2025-04-12T06:00:00Z",origin:"a")

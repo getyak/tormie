@@ -376,6 +376,8 @@ enum InterfaceMessage: CaseIterable {
   case iosDeviceDetail
   case iosPrivacy
   case iosPrivacyDetail
+  case iosHideSwitcherPreview
+  case iosHideSwitcherPreviewDetail
   case iosHelp
   case iosHelpDetail
   case authApple
@@ -6514,7 +6516,9 @@ enum InterfaceMessage: CaseIterable {
     case .iosDevices: return ["Devices & sync","设备与同步","裝置與同步","デバイスと同期"]
     case .iosDeviceDetail: return ["Signed-in devices and Apple Watch","已登录设备和 Apple Watch","已登入的裝置和 Apple Watch","ログイン中のデバイスと Apple Watch"]
     case .iosPrivacy: return ["Privacy & data","隐私与数据","隱私權與資料","プライバシーとデータ"]
-    case .iosPrivacyDetail: return ["Processing choices and account data","处理偏好和账号数据","處理選項與帳號資料","処理設定とアカウントデータ"]
+    case .iosPrivacyDetail: return ["App Switcher preview, processing choices and account data","后台预览、处理偏好和账号数据","背景預覽、處理選項與帳號資料","アプリのプレビュー、処理設定とアカウントデータ"]
+    case .iosHideSwitcherPreview: return ["Hide App Switcher preview","隐藏后台预览","隱藏背景預覽","アプリのプレビューを隠す"]
+    case .iosHideSwitcherPreviewDetail: return ["When you switch apps on this device, show a Tormie illustration instead of the current screen.","开启后，这台设备的多任务界面会用 Tormie 插画遮住当前页面。","開啟後，這台裝置的 App 切換器會用 Tormie 插圖遮住目前的畫面。","このデバイスでアプリを切り替えるときに、現在の画面の代わりに Tormie のイラストを表示します。"]
     case .iosHelp: return ["Help & about","帮助与关于","說明與關於","ヘルプとアプリ情報"]
     case .iosHelpDetail: return ["Getting started, support and app details","入门指南、支持和应用信息","入門指南、支援與應用程式資訊","使い方、サポート、アプリ情報"]
     case .authApple: return ["Continue with Apple","使用 Apple 登录","使用 Apple 登入","Apple で続ける"]

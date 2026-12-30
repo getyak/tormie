@@ -300,7 +300,13 @@ struct ShareCardStudio: View {
     }
     .task(id: photoRetry) { await loadPhotos() }
     .task(id: renderKey) { await updatePreview() }
-    .sheet(item: $export) { payload in ShareCardActivity(payload: payload) { if isCurrent() { handoffStatus = $0 } } }
+    .sheet(item: $export) { payload in
+      ShareCardActivity(payload: payload) { message in
+        guard export == nil || export?.id == payload.id else { return }
+        export = nil
+        if isCurrent(), let message { handoffStatus = message }
+      }
+    }
     .sheet(item: $panel) { target in
       if isCurrent() {
         switch target {
@@ -778,7 +784,7 @@ struct ShareCardStudio: View {
           return payload
         }
         let payload = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
-        guard !Task.isCancelled, isCurrent(), renderKey == key else { return }
+        guard confirmExport(key) else { return }
         export = payload
       } catch { if !Task.isCancelled && isCurrent() { handoffStatus = language.text(.shareFailed) } }
     }
@@ -913,19 +919,29 @@ struct ShareCardStudio: View {
       else { self.error = "The preview couldn’t be prepared. Try again." }
     }
   }
+  private func confirmExport(_ key: ShareCardPreviewKey) -> Bool {
+    guard !Task.isCancelled, isCurrent() else { return false }
+    guard renderKey == key else {
+      // A late photo or account total may have changed the preview during export.
+      handoffStatus = "Sharing didn’t finish. Your preview is here; try again."
+      return false
+    }
+    return true
+  }
   private func prepareExport(all: Bool, saveToPhotos: Bool = false) {
     guard isCurrent(), saveToPhotos ? canSaveImages : canExport, let layout else { return }
     exporting = true; error = nil; handoffStatus = nil
+    let key = renderKey
     let indices = all ? Array(layout.pages.indices) : [page]
     exportTask = Task {
       defer { exporting = false }
       do {
-        let task = Task.detached(priority: .userInitiated) { try ShareCardExport(layout: layout, pages: indices) }
+        let task = Task.detached(priority: .userInitiated) { try ShareCardExport(layout: layout, pages: indices, forPhotos: saveToPhotos) }
         let payload = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
-        guard !Task.isCancelled, isCurrent() else { return }
+        guard confirmExport(key) else { return }
         if saveToPhotos {
           let authorization = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-          guard !Task.isCancelled, isCurrent() else { return }
+          guard confirmExport(key) else { return }
           guard authorization == .authorized || authorization == .limited else {
             handoffStatus = action == .shareImages
               ? "Allow Add Photos access in Settings, or share with the button below."
@@ -960,7 +976,12 @@ final class ShareCardExport: Identifiable, @unchecked Sendable {
   let id = UUID()
   let directory: URL
   private(set) var files: [URL] = []
-  init(layout: ShareCardLayout, pages: [Int]) throws {
+  // An image-only handoff also covers WeChat selected from the generic sheet.
+  // Do not combine the card with a file URL, caption or link.
+  private var images: [UIImage] = []
+  var activityItems: [Any] { images.isEmpty ? files : images }
+  init(layout: ShareCardLayout, pages: [Int], forPhotos: Bool = false) throws {
+    guard !pages.isEmpty else { throw ShareCardError.export }
     directory = FileManager.default.temporaryDirectory.appendingPathComponent("TormieCards-" + id.uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
       attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
@@ -970,7 +991,13 @@ final class ShareCardExport: Identifiable, @unchecked Sendable {
         try autoreleasepool {
           guard let data = try layout.image(page: page).pngData() else { throw ShareCardError.export }
           let file = directory.appendingPathComponent(String(format: "Tormie-%03d.png", page + 1))
-          try data.write(to: file, options: [.atomic, .completeFileProtectionUnlessOpen]); files.append(file)
+          try data.write(to: file, options: [.atomic, .completeFileProtectionUnlessOpen])
+          files.append(file)
+          if !forPhotos {
+            // Keep the compressed backing, not every full-size render buffer.
+            guard let image = UIImage(contentsOfFile: file.path) else { throw ShareCardError.export }
+            images.append(image)
+          }
         }
       }
     } catch { try? FileManager.default.removeItem(at: directory); throw error }
@@ -980,32 +1007,18 @@ final class ShareCardExport: Identifiable, @unchecked Sendable {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.complete])
     files = [directory.appendingPathComponent("Tormie." + ext)]
   }
-  var imageProviders: [NSItemProvider] {
-    files.map { file in
-      let provider = NSItemProvider()
-      provider.suggestedName = file.deletingPathExtension().lastPathComponent
-      provider.registerFileRepresentation(forTypeIdentifier: (UTType(filenameExtension: file.pathExtension) ?? .data).identifier, fileOptions: [], visibility: .all) {
-        [self] completion in
-        // An extension may request the file after the activity view appears.
-        withExtendedLifetime(self) { completion(file, false, nil) }
-        return nil
-      }
-      return provider
-    }
-  }
-
   deinit { try? FileManager.default.removeItem(at: directory) }
 }
 private struct ShareCardActivity: UIViewControllerRepresentable {
   let payload: ShareCardExport
-  let onError: (String?) -> Void
+  let onFinish: (String?) -> Void
   func makeUIViewController(context: Context) -> UIActivityViewController {
-    let configuration = UIActivityItemsConfiguration(itemProviders: payload.imageProviders)
-    let controller = UIActivityViewController(activityItemsConfiguration: configuration)
+    let controller = UIActivityViewController(activityItems: payload.activityItems, applicationActivities: nil)
     controller.completionWithItemsHandler = { [payload] _, _, _, error in
-      // Keep only these generated images alive through activity completion.
+      // Keep the generated files alive through activity completion.
       _ = payload
-      if error != nil { DispatchQueue.main.async { onError("Sharing didn’t finish. Your preview is here; try again.") } }
+      let message = error == nil ? nil : "Sharing didn’t finish. Your preview is here; try again."
+      DispatchQueue.main.async { onFinish(message) }
     }
     return controller
   }

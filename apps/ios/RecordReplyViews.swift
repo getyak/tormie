@@ -424,7 +424,7 @@ struct NoteDiscussionView: View {
               }
             }
             if let text = session.queuedText {
-              ChatMessageSurface(fromUser: true) { ChatSentText(text: text) }
+              ChatMessageSurface(fromUser: true, indicator: { EmptyView() }) { ChatSentText(text: text) }
             }
             if session.busy {
               if session.activeRun?.partialText?.isEmpty == false ||
