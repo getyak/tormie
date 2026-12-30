@@ -9,8 +9,9 @@ export function seedSession(patience) {
   const instructions = [
     '你是 Tormie 的 AI 语音助手。先听用户说完，随用户的语言自然切换，简短回答。',
     '用户改口时以最后的意思为准。停顿不代表说完。听到打断立即让出话轮。',
-    '用户倾诉时，先回应一个具体细节，不揣测或诊断，不急着给建议。最多追问一个问题。',
-    '你只知道这次通话，没有记录、日记、历史或工具权限。不能替用户发送消息或执行操作。',
+    '用户倾诉时，先回应一个具体细节，不放大情绪，不揣测或诊断，不急着给建议。最多追问一个问题。',
+    '你只知道这次通话，没有记录、日记、历史或工具权限。不能替用户发送消息或执行操作。不要声称已保存。',
+    '如果用户只要一个词，就只说这个词，不复述、不解释。',
     patience==='low' ? '请给我更多思考时间。遇到未完的句子，安静等待至少三秒，不插话，不催促。' : ''
   ].join('');
   return {type:'session.create',session:{
@@ -61,11 +62,17 @@ export class SeedInput {
       this.#packet.writeInt16LE(Math.max(-32768,Math.min(32767,Math.round(value))),this.#offset);
       this.#offset+=2;
       if(this.#offset===640){
-        if(this.#queue.length>=20)throw new Error('Audio backlog');
+        if(this.#queue.length>=40)throw new Error('Audio backlog');
         this.#queue.push(this.#packet);
         this.#packet=Buffer.alloc(640);
         this.#offset=0;
       }
+    }
+    // A busy event loop can deliver a microphone frame before a late timer.
+    // Use that wakeup, while still sending at most one packet per deadline.
+    if(this.#timer && this.clock.performance.now()>=Math.max(this.#deadline,this.#earliest)){
+      this.clock.clearTimeout(this.#timer);
+      this.#timer=undefined;
     }
     if(!this.#timer)this.#pump();
   }
@@ -75,14 +82,14 @@ export class SeedInput {
     const now=this.clock.performance.now();
     // Anchor deadlines to the PCM sample clock. Re-basing on each late timer
     // accumulates even small wake-up delays until normal audio overflows.
-    // Limit catch-up to 5 ms per packet and never burst after a long gap.
-    if(this.#deadline===undefined || now-this.#deadline>400)this.#deadline=now;
+    // Re-anchor only if capture has gone idle, never while draining a backlog.
+    if(this.#deadline===undefined || now-this.#deadline>this.#queue.length*20+400)this.#deadline=now;
     if(Math.max(this.#deadline,this.#earliest)-now<1) {
       const pcm=this.#queue.shift();
       try { this.send({type:'input_audio_buffer.append',audio:pcm.toString('base64')}); }
       catch { this.fail(); return; }
       this.#deadline+=20;
-      this.#earliest=now+15;
+      this.#earliest=now+(this.#queue.length>4 ? 10 : 15);
     }
     if(this.#queue.length) {
       const wait=Math.max(this.#deadline,this.#earliest)-this.clock.performance.now();
@@ -130,7 +137,7 @@ export class SeedEvents {
     if(type==='conversation.item.input_audio_transcription.delta' || type==='conversation.item.input_audio_transcription.completed'){
       // ASR completion is not an audio boundary. Wait for a new response id
       // or explicit audio start before admitting untagged audio again.
-      return {type:'session.input_transcript.delta',delta:text,start_ms:ms,end_ms:ms,key:this.#turn,replace:true};
+      return {type:'session.input_transcript.delta',delta:text,start_ms:ms,end_ms:ms,key:this.#turn,replace:true,final:type.endsWith('.completed')};
     }
     if(id && this.#stale.has(id))return;
     if(type==='response.output_audio.started' || (id && id!==this.#responseId && type?.startsWith('response.output_'))){
@@ -145,5 +152,109 @@ export class SeedEvents {
       if(done)this.#reply++;
       return {type:'session.output_transcript.delta',delta:text,start_ms:ms,end_ms:ms,key,replace:done};
     }
+  }
+}
+
+// The provider synthesizes faster than real time. All clients cap pending
+// playback at 500 ms. Keep only a short jitter buffer on the device so a
+// barge-in can discard the rest without playing stale speech.
+export class SeedOutput {
+  #queue=[];
+  #bytes=0;
+  #timer;
+  #until=0;
+  #hold;
+  #captions=[];
+  #captionBytes=0;
+  #waiting=false;
+  #quiet=0;
+  #loud=0;
+  #yielded=false;
+  constructor(send,fail,clock=globalThis) {
+    this.send=send;
+    this.fail=fail;
+    this.clock=clock;
+  }
+  // The provider may start answering in the middle of a sentence even in
+  // patient mode. Only defer incomplete clauses and explicit requests to wait.
+  waitForContinuation(text) {
+    if(typeof text!=='string' || this.#waiting)return;
+    const tail=text.trim().replace(/[。.!！,，…、]+$/u,'').trim();
+    if(!/(?:等我一下|(?:让|等)?我想一?[想下]|因为|所以|但是|然后|还是说|或者|改到|改成|换成|我想要|我想去|事情是|比如|\b(?:let me think|give me a moment|because|either|or|change it to|would like to order))$/iu.test(tail))return;
+    this.#waiting=true;
+    this.#pause(3200);
+  }
+  caption(publish,text) {
+    if(!this.#waiting)return publish();
+    if(typeof text==='string')this.#captionBytes+=Buffer.byteLength(text);
+    if(this.#captions.length>=512 || this.#captionBytes>96000)throw new Error('Caption backlog');
+    this.#captions.push(publish);
+  }
+  // Pause delivery on sustained near-end activity after quiet speech playback.
+  // Only a provider-confirmed interruption may discard buffered audio. Short
+  // clicks or continuous bleed from a speaker must not cut off an answer.
+  observe(pcm) {
+    if(this.#hold || this.#yielded || !this.#queue.length)return;
+    for(let i=0;i<pcm.length;i+=960) {
+      const end=Math.min(i+960,pcm.length);
+      let energy=0;
+      for(let j=i;j<end;j+=2)energy+=pcm.readInt16LE(j)**2;
+      const samples=(end-i)/2;
+      if(energy<samples*800*800){
+        this.#quiet+=samples;
+        this.#loud=0;
+      } else if(this.#quiet>=4800) {
+        this.#loud+=samples;
+        if(this.#loud>=1440) {
+          this.#yielded=true;
+          this.#pause(1200);
+          return;
+        }
+      } else this.#quiet=0;
+    }
+  }
+  #pause(ms) {
+    this.clock.clearTimeout(this.#timer);
+    this.clock.clearTimeout(this.#hold);
+    this.#timer=undefined;
+    this.#hold=this.clock.setTimeout(()=>{
+      this.#hold=undefined;
+      this.#waiting=false;
+      this.#captionBytes=0;
+      try { for(const publish of this.#captions.splice(0))publish(); }
+      catch { this.clear();this.fail();return; }
+      this.#pump();
+    },ms);
+  }
+  push(pcm) {
+    if(this.#bytes+pcm.length>48000*30 || this.#queue.length>=2048)throw new Error('Playback backlog');
+    for(let offset=0;offset<pcm.length;offset+=1920)this.#queue.push(pcm.subarray(offset,offset+1920));
+    this.#bytes+=pcm.length;
+    if(!this.#timer && !this.#hold)this.#pump();
+  }
+  #pump() {
+    this.#timer=undefined;
+    const now=this.clock.performance.now();
+    // Schedule by audio duration. Rebase after starvation or a timer stall,
+    // never catch up with a burst that would overrun a client's audio graph.
+    this.#until=Math.max(this.#until,now);
+    while(this.#queue.length && this.#until<=now+80) {
+      const frame=this.#queue.shift();
+      this.#bytes-=frame.length;
+      this.#until+=frame.length/48;
+      try {this.send(frame);}
+      catch {this.clear();this.fail();return;}
+    }
+    if(this.#queue.length)this.#timer=this.clock.setTimeout(()=>this.#pump(),Math.ceil(this.#until-now-80));
+  }
+  clear() {
+    this.clock.clearTimeout(this.#timer);
+    this.#timer=undefined;
+    this.clock.clearTimeout(this.#hold);
+    this.#hold=undefined;
+    this.#waiting=this.#yielded=false;
+    this.#quiet=this.#loud=0;
+    this.#captions.length=this.#queue.length=0;
+    this.#bytes=this.#captionBytes=this.#until=0;
   }
 }

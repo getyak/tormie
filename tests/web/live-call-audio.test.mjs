@@ -66,3 +66,45 @@ test('a barge-in discards old playback without muting the caller',async t=>{
   assert.ok(run(1200).every(sample=>sample===0));
   assert.ok(packets.some(packet=>packet.pcm));
 });
+
+test('burst synthesis stays within the player buffer and preserves the first words',async t=>{
+  const {SeedOutput}=await import('../../server/seeduplex.mjs');
+  const {send,run}=await graph(t,24000);
+  let now=0,timer;
+  const clock={
+    performance:{now:()=>now},
+    setTimeout(fn,ms){assert.equal(timer,undefined);return timer={fn,at:now+ms};},
+    clearTimeout(){timer=undefined;}
+  };
+  const all=[],rendered=[];
+  const speaker=new SeedOutput(frame=>{all.push(frame);send(Uint8Array.from(frame).buffer);},()=>assert.fail('playback failed'),clock);
+  function advance(until) {
+    function render(end) {if(end>now)rendered.push(...run((end-now)*24,0));now=end;}
+    while(timer && timer.at<=until){
+      const task=timer;
+      timer=undefined;
+      render(task.at);
+      task.fn();
+    }
+    render(until);
+  }
+  // 1.575 seconds generated in ~150 ms, including a non-aligned last chunk.
+  const pcm=Buffer.alloc(75592);
+  for(let i=0;i<pcm.length;i+=2)pcm.writeInt16LE(1024+i%23000,i);
+  for(let i=0;i<pcm.length;i+=16384) {
+    advance((i/16384)*38);
+    speaker.push(pcm.subarray(i,i+16384));
+  }
+  assert.ok(Buffer.concat(all).length <= (now+120)*48);
+  advance(1600);
+  assert.deepEqual(Buffer.concat(all),pcm);
+  for(let i=0;i<pcm.length/2-1;i++)assert.equal(rendered[i],pcm.readInt16LE(i*2)/32768);
+  speaker.clear();
+  speaker.push(pcm);
+  const queued=all.length;
+  speaker.clear();
+  send('interrupt');
+  advance(2100);
+  assert.equal(all.length,queued);
+  assert.ok(rendered.slice(1600*24).every(x=>x===0));
+});

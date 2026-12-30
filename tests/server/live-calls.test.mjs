@@ -534,3 +534,95 @@ test('upstream access rejection is distinct from the caller session, rate limits
     assert.equal(f.app.store.listMessages(f.user.id,{conversation_id:f.chat.id}).messages.length,0);
   }
 });
+
+test('Seeduplex cancels unsent playback on user speech and on hangup', {timeout:4500},async t=>{
+  const f=await fixture(t,dual);
+  const {socket}=await f.open(seed);
+  const p=f.upstream[0],events=[];
+  socket.on('message',(data,binary)=>events.push(binary?data.length:JSON.parse(data).type));
+  const audio={type:'response.output_audio.delta',response_id:'first',delta:Buffer.alloc(48000,1).toString('base64')};
+  p.deliver(audio);
+  p.deliver({type:'conversation.item.input_audio_transcription.started'});
+  while(!events.includes('interrupt'))await new Promise(r=>setTimeout(r,5));
+  assert.deepEqual(events,[1920,1920,1920,'interrupt']);
+  await new Promise(r=>setTimeout(r,100));
+  assert.equal(events.at(-1),'interrupt');
+  const received=once(socket,'message');
+  p.deliver({...audio,response_id:'second'});
+  await received;
+  socket.send(JSON.stringify({type:'end'}));
+  await once(socket,'close');
+  assert.equal(events.at(-1),'ended');
+  assert.ok(events.length<15);
+  assert.equal(p.readyState,3);
+});
+
+function playbackClock(){
+  let now=0,timer;
+  return {
+    performance:{now:()=>now},
+    setTimeout(fn,delay){
+      assert.equal(timer,undefined);
+      return timer={fn,at:now+delay};
+    },
+    clearTimeout(id){if(timer===id)timer=undefined;},
+    advance(end) {
+      while(timer && timer.at<=end) {
+        const task=timer;
+        timer=undefined;
+        now=task.at;
+        task.fn();
+      }
+      now=end;
+    }
+  };
+}
+
+test('extended waiting defers captions and audio together, then cancels or releases both',async()=>{
+  const {SeedOutput}=await import('../../server/seeduplex.mjs');
+  const clock=playbackClock(),events=[];
+  const output=new SeedOutput(()=>events.push('audio'),()=>assert.fail('playback failed'),clock);
+  const reply=()=>{
+    output.caption(()=>events.push('text'),'好');
+    output.push(Buffer.alloc(1920));
+  };
+  output.waitForContinuation('让我想一想，我想把周五的会改到。');
+  reply();
+  clock.advance(3000);
+  assert.deepEqual(events,[]);
+  output.clear();
+  clock.advance(3300);
+  assert.deepEqual(events,[]);
+  output.waitForContinuation('下周一上午。');
+  reply();
+  assert.deepEqual(events,['text','audio']);
+  output.waitForContinuation('Let me think...');
+  reply();
+  clock.advance(6499);
+  assert.equal(events.length,2);
+  clock.advance(6500);
+  assert.deepEqual(events,['text','audio','text','audio']);
+  output.waitForContinuation('等我一下');
+  assert.throws(()=>output.caption(()=>{},'大'.repeat(32001)),/Caption backlog/);
+  output.clear();
+});
+
+test('near-end speech yields playback without discarding it on a false alarm',async()=>{
+  const {SeedOutput}=await import('../../server/seeduplex.mjs');
+  const clock=playbackClock();
+  let bytes=0;
+  const output=new SeedOutput(frame=>bytes+=frame.length,()=>assert.fail('playback failed'),clock);
+  output.push(Buffer.alloc(48000));
+  output.observe(Buffer.alloc(9600));
+  output.observe(Buffer.alloc(960,7));
+  clock.advance(120);
+  assert.equal(bytes,6*1920);
+  output.observe(Buffer.alloc(9600));
+  output.observe(Buffer.alloc(2880,7));
+  clock.advance(1319);
+  assert.equal(bytes,6*1920);
+  clock.advance(2400);
+  assert.equal(bytes,48000);
+  assert.throws(()=>output.push(Buffer.alloc(48000*30+2)),/Playback backlog/);
+  output.clear();
+});

@@ -4,7 +4,7 @@ import {fail, validateID} from './store.mjs';
 import {recordTextLayer} from './record-text.mjs';
 import {CallTranscript, LIVE_DISCLOSURE, LIVE_MODEL, LIVE_RATE, LIVE_VOICES, liveSession} from './live-session.mjs';
 
-import {SEED_ENDPOINT,SEED_MODEL,SEED_DISCLOSURE,SeedEvents,SeedInput,seedSession} from './seeduplex.mjs';
+import {SEED_ENDPOINT,SEED_MODEL,SEED_DISCLOSURE,SeedEvents,SeedInput,SeedOutput,seedSession} from './seeduplex.mjs';
 
 const endpoint = 'wss://api.openai.com/v1/live/sessions';
 const deny = (socket,status) => socket.end('HTTP/1.1 '+status+' Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
@@ -86,7 +86,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
   function connect(client,identity) {
     const {user,verify}=identity, transcript=new CallTranscript();
     let pendingMute,closing,upstream,lease,frame,scope,watch,opened=0,ready=0,bytes=0,ended=false,muted=false;
-    let seedInput,seedEvents,captionFailed=false;
+    let seedInput,seedOutput,seedEvents,captionFailed=false;
     let lastOutput=0,lastProviderPong=0;
     let pong=performance.now(),ping=pong,last=pong,lastCheck=0,lastControl=0,controlCount=0,drain;
     const send = value => {
@@ -111,6 +111,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
     }
     function cleanupProvider(){
       seedInput?.clear();
+      seedOutput?.clear();
       clearTimeout(drain);
       providers.delete(upstream);
       if (upstream && upstream.readyState!==WebSocket.CLOSED)upstream.terminate();
@@ -121,6 +122,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
       if(ended || closing)return;
       closing={reason,at:performance.now()};
       seedInput?.clear();
+      seedOutput?.clear();
       drain=setTimeout(()=>stop(frame.keep?'call_unsaved':'call_disconnected'),4500);
       drain.unref();
       try {write({type:'session.close'});}
@@ -191,6 +193,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
         }
         if(!ready)return;
         if(seedEvents && event.type==='interrupt'){
+          seedOutput.clear();
           send({type:'interrupt'});
           return;
         }
@@ -198,11 +201,22 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
           lastOutput=performance.now();
           const pcm=Buffer.from(event.delta,'base64');
           if(pcm.length%2||pcm.length>96000)throw new Error('invalid audio');
-          for(let offset=0;offset<pcm.length;offset+=9600)send(pcm.subarray(offset,offset+9600));
+          if(seedOutput)seedOutput.push(pcm);
+          else for(let offset=0;offset<pcm.length;offset+=9600)send(pcm.subarray(offset,offset+9600));
         } else if(['session.input_transcript.delta','session.output_transcript.delta'].includes(event.type)) {
-          const item=transcript.append(event.type==='session.input_transcript.delta'?'user':'assistant',event.delta,event.start_ms,event.end_ms,
-            seedEvents ? event.key : undefined, Boolean(seedEvents && event.replace));
-          if(item)send({type:'caption',...item});
+          const userCaption=event.type==='session.input_transcript.delta';
+          const publish=()=>{
+            if(ended)return;
+            valid();
+            const item=transcript.append(userCaption?'user':'assistant',event.delta,event.start_ms,event.end_ms,
+              seedEvents ? event.key : undefined, Boolean(seedEvents && event.replace));
+            if(item)send({type:'caption',...item});
+          };
+          if(!userCaption && seedOutput)seedOutput.caption(publish,event.delta);
+          else {
+            publish();
+            if(!closing && seedOutput && event.final && frame.patience==='low')seedOutput.waitForContinuation(event.delta);
+          }
         } else if(['session.input_audio.muted','session.input_audio.unmuted'].includes(event.type)) {
           if(!pendingMute || pendingMute.id!==event.client_event_id)return;
           if(pendingMute.value!==(event.type==='session.input_audio.muted'))return stop('call_disconnected');
@@ -236,6 +250,11 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
       opened=performance.now();
       if(useSeed) {
         seedEvents=new SeedEvents();
+        seedOutput=new SeedOutput(pcm=>{
+          if(ended || closing)return;
+          valid();
+          send(pcm);
+        },()=>stop('call_disconnected'));
         seedInput=new SeedInput(event=>{
           valid();
           if(ended || closing || muted || pendingMute)throw new Error('Audio disabled');
@@ -299,7 +318,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
         last=now;bytes+=data.length;
         if(bytes>LIVE_RATE*2*((now-ready)/1000+1.5))throw new Error('audio lead');
         if (!muted && !pendingMute){
-          if(seedInput)seedInput.push(data);
+          if(seedInput){seedOutput.observe(data);seedInput.push(data);}
           else write({type:'session.input_audio.append',audio:data.toString('base64')});
         }
       }catch(e){stop(errorCode(e));}
