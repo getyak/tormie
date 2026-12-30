@@ -626,3 +626,24 @@ test('near-end speech yields playback without discarding it on a false alarm',as
   assert.throws(()=>output.push(Buffer.alloc(48000*30+2)),/Playback backlog/);
   output.clear();
 });
+
+test('hanging up while waiting cannot save a cancelled answer from a late final caption',{timeout:4500},async t=>{
+  const f=await fixture(t,dual);
+  const {socket}=await f.open({...seed,patience:'low',keep:true});
+  const p=f.upstream[0],events=[];
+  p.manualClose=true;
+  socket.on('message',(data,binary)=>events.push(binary?'audio':JSON.parse(data).type));
+  p.deliver({type:'conversation.item.input_audio_transcription.completed',text:'等我一下。'});
+  p.deliver({type:'response.output_text.delta',response_id:'withheld',delta:'好的'});
+  p.deliver({type:'response.output_audio.delta',response_id:'withheld',audio:Buffer.alloc(1920,1).toString('base64')});
+  socket.send(JSON.stringify({type:'end'}));
+  while(p.frames.at(-1)?.type!=='session.close')await new Promise(r=>setTimeout(r,5));
+  const closed=once(socket,'close');
+  p.deliver({type:'response.output_text.done',response_id:'withheld',text:'好的，你慢慢想。'});
+  p.deliver({type:'session.closed'});
+  await closed;
+  assert.deepEqual(events,['caption','ended']);
+  const [message]=f.app.store.listMessages(f.user.id,{conversation_id:f.chat.id}).messages;
+  assert.match(message.text,/You · 等我一下。/);
+  assert.doesNotMatch(message.text,/好的|慢慢想/);
+});

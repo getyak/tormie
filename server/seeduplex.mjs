@@ -175,6 +175,7 @@ export class SeedOutput {
     this.fail=fail;
     this.clock=clock;
   }
+  get waiting() {return this.#waiting;}
   // The provider may start answering in the middle of a sentence even in
   // patient mode. Only defer incomplete clauses and explicit requests to wait.
   waitForContinuation(text) {

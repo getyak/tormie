@@ -120,7 +120,7 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
     // and usage. Retain the owner slot until the provider confirms shutdown.
     function finishCall(reason) {
       if(ended || closing)return;
-      closing={reason,at:performance.now()};
+      closing={reason,at:performance.now(),cancelledReply:seedOutput?.waiting};
       seedInput?.clear();
       seedOutput?.clear();
       drain=setTimeout(()=>stop(frame.keep?'call_unsaved':'call_disconnected'),4500);
@@ -205,6 +205,8 @@ export function createLiveCalls({config,store,agents,authenticate,Provider=WebSo
           else for(let offset=0;offset<pcm.length;offset+=9600)send(pcm.subarray(offset,offset+9600));
         } else if(['session.input_transcript.delta','session.output_transcript.delta'].includes(event.type)) {
           const userCaption=event.type==='session.input_transcript.delta';
+          // A late final must not resurrect a reply cancelled before playback.
+          if(!userCaption && closing?.cancelledReply)return;
           const publish=()=>{
             if(ended)return;
             valid();
