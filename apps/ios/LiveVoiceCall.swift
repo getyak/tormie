@@ -70,6 +70,7 @@ private final class CallInput: @unchecked Sendable {
   private var pending = 0
   private var generation = 0
 
+  var playbackDrained: Bool { pending == 0 }
   var receiving: Bool { engine.isRunning && input?.receiving == true }
 
   private func installInput() throws {
@@ -333,7 +334,13 @@ private struct CallLine: Identifiable {
   private func sendAudio(_ ws: URLSessionWebSocketTask, _ graph: CallAudio) async {
     do {
       while !Task.isCancelled, current(), phase == .active, ws === socket {
-        seconds = Int(ProcessInfo.processInfo.systemUptime - began)
+        let now = ProcessInfo.processInfo.systemUptime
+        seconds = Int(now - began)
+        // Some providers finish on a voiced frame with no trailing silence.
+        if (spoke || level > 0), graph.playbackDrained, now - lastSpeech >= 0.35 {
+          spoke = false
+          level = 0
+        }
         if !controls.isEmpty { try await ws.send(.string(controls.removeFirst())) }
         else {
           guard graph.receiving else { return finish(.callMic) }
