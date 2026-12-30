@@ -389,13 +389,14 @@ fn context_can_follow_bounded_search_pages() {
     assert_eq!(output["search"]["requested_pages"], 2);
     assert_eq!(output["search"]["stop_reason"], "exhaustive");
     assert_eq!(output["search"]["refs_collected"], 2);
-    assert_eq!(output["search"]["refs_included"], 2);
+    assert_eq!(output["search"]["refs_submitted"], 2);
     assert_eq!(output["search"]["truncated_refs"], false);
     assert!(output["search"]["next_cursor"].is_null());
-    let inputs = output["search"]["recovery"]["inputs"].as_array().unwrap();
-    assert_eq!(inputs.len(), 2);
-    assert!(inputs[0].get("cursor").is_none());
-    assert_eq!(inputs[1]["cursor"], "next-page");
+    let cursors = output["search"]["recovery"]["cursors"].as_array().unwrap();
+    assert_eq!(cursors.len(), 2);
+    assert!(cursors[0].is_null());
+    assert_eq!(cursors[1], "next-page");
+    assert_eq!(output["search"]["recovery"]["input"]["query"], "Synthetic");
     assert!(
         output["known_gaps"]
             .as_array()
@@ -431,12 +432,14 @@ fn context_pages_respect_the_reference_limit_and_keep_page_recovery() {
     assert_eq!(output["search"]["pages_fetched"], 2);
     assert_eq!(output["search"]["stop_reason"], "reference_limit");
     assert_eq!(output["search"]["refs_collected"], 24);
-    assert_eq!(output["search"]["refs_included"], 20);
+    assert_eq!(output["search"]["refs_submitted"], 20);
     assert_eq!(output["search"]["truncated_refs"], true);
     assert_eq!(output["search"]["next_cursor"], "page-three");
-    let inputs = output["search"]["recovery"]["inputs"].as_array().unwrap();
-    assert_eq!(inputs.len(), 2);
-    assert_eq!(inputs[1]["cursor"], "page-two");
+    let cursors = output["search"]["recovery"]["cursors"].as_array().unwrap();
+    assert_eq!(cursors.len(), 2);
+    assert!(cursors[0].is_null());
+    assert_eq!(cursors[1], "page-two");
+    assert!(output["search"].get("refs_included").is_none());
     assert!(
         output["known_gaps"]
             .as_array()
@@ -463,9 +466,49 @@ fn context_pages_respect_the_reference_limit_and_keep_page_recovery() {
     assert_eq!(output["search"]["pages_fetched"], 1);
     assert_eq!(output["search"]["stop_reason"], "reference_limit");
     assert_eq!(output["search"]["refs_collected"], 20);
+    assert_eq!(output["search"]["refs_submitted"], 20);
     assert_eq!(output["search"]["truncated_refs"], false);
     assert_eq!(output["search"]["next_cursor"], "more-candidates");
-    assert_eq!(output["search"]["recovery"]["inputs"].as_array().unwrap().len(), 1);
+    assert_eq!(output["search"]["recovery"]["cursors"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn context_pages_share_one_recovery_input_within_a_small_budget() {
+    let query = "x".repeat(500);
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (
+            200,
+            json!({"result":{"items":[{"ref":{"record_id":ACCOUNT,"version":1}}],"next_cursor":"page-two","coverage":{"eligible":2}}}),
+        ),
+        (
+            200,
+            json!({"result":{"items":[{"ref":{"record_id":OTHER,"version":1}}],"next_cursor":null,"coverage":{"eligible":2}}}),
+        ),
+        (200, json!({"result":{"evidence":[]}})),
+    ]);
+    let result = invoke(
+        &origin,
+        &[
+            "context",
+            "--query",
+            &query,
+            "--limit",
+            "1",
+            "--pages",
+            "2",
+            "--byte-budget",
+            "2048",
+        ],
+        "",
+    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(result.stdout.len() < 2048, "{}", result.stdout.len());
+    let output: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(output["search"]["recovery"]["cursors"].as_array().unwrap().len(), 2);
+    assert_eq!(output["search"]["recovery"]["input"]["query"], query);
+    assert_eq!(fixture.join().unwrap().len(), 5);
 }
 
 #[test]
@@ -566,6 +609,80 @@ fn capabilities_are_cached_briefly_without_skipping_session_checks() {
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn capability_cache_expires_and_is_not_read_through_a_symlinked_directory() {
+    let dir = std::env::temp_dir().join(format!("tormie-capability-expiry-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cache = dir.to_str().unwrap().to_owned();
+    let stats_body = json!({"result":{"count":2,"scope":"library","as_of":"2026-12-31T00:00:00Z","filters":{}}});
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (200, stats_body.clone()),
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (200, stats_body.clone()),
+    ]);
+    let first = invoke_with_env(&origin, &["stats"], "", &[("TORMIE_CAPABILITY_CACHE", &cache)]);
+    assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
+    let nested = dir.join("capabilities");
+    let file = std::fs::read_dir(&nested).unwrap().next().unwrap().unwrap().path();
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    record["fetched_at"] = json!(1);
+    std::fs::write(&file, serde_json::to_vec(&record).unwrap()).unwrap();
+    let second = invoke_with_env(&origin, &["stats"], "", &[("TORMIE_CAPABILITY_CACHE", &cache)]);
+    assert!(second.status.success(), "{}", String::from_utf8_lossy(&second.stderr));
+    let requests = fixture.join().unwrap();
+    assert_eq!(requests.len(), 6);
+    assert!(requests[3].start.starts_with("GET /api/v1/auth/session "));
+    assert!(requests[4].start.starts_with("GET /api/v1/config "));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let link_root = std::env::temp_dir().join(format!("tormie-capability-link-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(link_root.join("alternate")).unwrap();
+        symlink(link_root.join("alternate"), link_root.join("capabilities")).unwrap();
+        let link_cache = link_root.to_str().unwrap().to_owned();
+        let (origin, fixture) = server::start(vec![
+            (200, session(ACCOUNT, &["records:read"])),
+            (200, json!({"capabilities":{"card_tools":true}})),
+            (200, stats_body),
+        ]);
+        let linked = invoke_with_env(&origin, &["stats"], "", &[("TORMIE_CAPABILITY_CACHE", &link_cache)]);
+        assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+        let requests = fixture.join().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[1].start.starts_with("GET /api/v1/config "));
+        assert_eq!(std::fs::read_dir(link_root.join("alternate")).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&link_root);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn opt_in_timing_reports_failures_and_requires_exactly_one() {
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (503, json!({"error":{"code":"unavailable"}})),
+    ]);
+    let failed = invoke_with_env(&origin, &["stats"], "", &[("TORMIE_TIMING", "1")]);
+    assert_eq!(failed.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("\"phase\":\"capabilities_fetch\""), "{stderr}");
+    assert!(stderr.contains("\"ok\":false"), "{stderr}");
+    assert!(!stderr.contains(TOKEN));
+    assert_eq!(fixture.join().unwrap().len(), 2);
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (200, json!({"result":{"count":2,"scope":"library","as_of":"2026-12-31T00:00:00Z","filters":{}}})),
+    ]);
+    let disabled = invoke_with_env(&origin, &["stats"], "", &[("TORMIE_TIMING", "0")]);
+    assert!(disabled.status.success(), "{}", String::from_utf8_lossy(&disabled.stderr));
+    assert!(disabled.stderr.is_empty(), "{}", String::from_utf8_lossy(&disabled.stderr));
+    assert_eq!(fixture.join().unwrap().len(), 3);
 }
 
 #[test]

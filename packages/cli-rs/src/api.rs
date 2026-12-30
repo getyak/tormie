@@ -222,7 +222,7 @@ impl Connection {
         };
         let started = Instant::now();
         let response = api.get("/auth/session", &[]);
-        timing("auth_session", started);
+        timing("auth_session", started, response.is_ok());
         let response = response.map_err(|error| {
             if api.saved_profile && error.http_status == 401 {
                 Failure::operational("credential_revoked", 401, login_hint)
@@ -479,11 +479,12 @@ impl Api {
     pub fn capabilities(&self) -> Result<Value, Failure> {
         let started = Instant::now();
         if let Some(capabilities) = read_capability_cache(self.origin(), self.account) {
-            timing("capabilities_cache_hit", started);
+            timing("capabilities_cache_hit", started, true);
             return Ok(capabilities);
         }
-        let config = self.get("/config", &[])?;
-        timing("capabilities_fetch", started);
+        let response = self.get("/config", &[]);
+        timing("capabilities_fetch", started, response.is_ok());
+        let config = response?;
         let capabilities = config
             .get("capabilities")
             .cloned()
@@ -690,13 +691,61 @@ fn capability_cache_file(origin: &str, account: Option<Uuid>) -> Option<PathBuf>
     Some(directory.join(format!("{name}.json")))
 }
 
+fn private_cache_directory(metadata: &fs::Metadata) -> bool {
+    if !metadata.file_type().is_dir() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        metadata.uid() == unsafe { libc::geteuid() }
+            && metadata.permissions().mode() & 0o077 == 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 fn read_capability_cache(origin: &str, account: Option<Uuid>) -> Option<Value> {
     let path = capability_cache_file(origin, account)?;
-    let metadata = fs::symlink_metadata(&path).ok()?;
+    let directory = path.parent()?;
+    let directory_metadata = fs::symlink_metadata(directory).ok()?;
+    if !private_cache_directory(&directory_metadata) {
+        return None;
+    }
+    let path_metadata = fs::symlink_metadata(&path).ok()?;
+    if !path_metadata.file_type().is_file() || path_metadata.len() > 256 * 1024 {
+        return None;
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(&path).ok()?;
+    let metadata = file.metadata().ok()?;
     if !metadata.file_type().is_file() || metadata.len() > 256 * 1024 {
         return None;
     }
-    let record: Value = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if metadata.uid() != unsafe { libc::geteuid() }
+            || metadata.permissions().mode() & 0o077 != 0
+        {
+            return None;
+        }
+    }
+    let mut bytes = Vec::new();
+    let mut limited = file.take(256 * 1024 + 1);
+    limited.read_to_end(&mut bytes).ok()?;
+    if bytes.len() > 256 * 1024 {
+        return None;
+    }
+    let record: Value = serde_json::from_slice(&bytes).ok()?;
     let fetched = record["fetched_at"].as_u64()?;
     let now = SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -736,22 +785,19 @@ fn write_capability_cache(origin: &str, account: Option<Uuid>, capabilities: &Va
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
         Err(_) => return,
     };
-    let Ok(metadata) = fs::symlink_metadata(directory) else {
-        return;
-    };
-    if !metadata.file_type().is_dir() {
-        return;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        if metadata.uid() != unsafe { libc::geteuid() } {
-            return;
-        }
-        if created {
+    if created {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
             // Change permissions only on the directory this call created.
             let _ = fs::set_permissions(directory, fs::Permissions::from_mode(0o700));
         }
+    }
+    let Ok(metadata) = fs::symlink_metadata(directory) else {
+        return;
+    };
+    if !private_cache_directory(&metadata) {
+        return;
     }
     let now = SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -781,18 +827,25 @@ fn write_capability_cache(origin: &str, account: Option<Uuid>, capabilities: &Va
     }
     if let Ok(mut file) = options.open(&temp) {
         if file.write_all(&serialized).is_ok() && file.flush().is_ok() {
-            let _ = fs::rename(&temp, &path);
+            if fs::rename(&temp, &path).is_err() {
+                let _ = fs::remove_file(&path);
+                let _ = fs::rename(&temp, &path);
+            }
         }
     }
     let _ = fs::remove_file(&temp);
 }
 
-pub(crate) fn timing(phase: &str, started: Instant) {
-    if env::var_os("TORMIE_TIMING").is_some() {
+pub(crate) fn timing(phase: &str, started: Instant, ok: bool) {
+    if env::var_os("TORMIE_TIMING").is_some_and(|value| value == "1") {
         let _ = writeln!(
             std::io::stderr().lock(),
             "{}",
-            json!({"timing": {"phase": phase, "ms": started.elapsed().as_millis() as u64}})
+            json!({"timing": {
+                "phase": phase,
+                "ms": started.elapsed().as_millis() as u64,
+                "ok": ok
+            }})
         );
     }
 }

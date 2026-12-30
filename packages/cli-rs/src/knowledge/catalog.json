@@ -202,7 +202,7 @@
       "conditional_scopes": [{"scope":"space:read","when":"--include-memory or include_memory=true"}],
       "effect": "read",
       "example": "tormie context get --query \"工作\" --include-memory --byte-budget 12000",
-      "continuation": "Search next_cursor for additional candidates. Read exact evidence before broad conclusions.",
+      "continuation": "Search next_cursor for additional candidates. Use --pages (1-5) for bounded multi-page context; inspect search.stop_reason, search.refs_submitted, search.recovery and context.coverage, replaying pages through recovery.cursors before advancing next_cursor.",
       "input_schema": {
         "type": "object",
         "properties": {

@@ -130,12 +130,18 @@ revision. Stale revisions/cursors require rediscovery. Only enabled Memory
 with currently valid sources is projected; original inputs, transcripts and
 interpretations remain separate. The CLI does not compile or write Memory.
 
-`context get` retrieves one page, builds a transient exact-source excerpt pack
-and reports candidate coverage/cursor plus omissions. Run `tormie` with the returned `search.recovery.argv` array and pipe
-`search.recovery.input` to stdin to recover budget-omitted candidates on the same
-page before advancing `search.next_cursor`. Its argv pins the service origin and
-expected account; its input retains the selected Agent policy. Keep the same
-protected token environment and do not execute it by evaluating a shell string. Optional Memory is a
+`context get` retrieves one page by default (or up to `--pages` bounded pages, 1–5),
+builds a transient exact-source excerpt pack and reports candidate
+coverage/cursor plus omissions. At most 20 references are submitted to one
+build; `search.refs_collected`, `search.refs_submitted`, `search.truncated_refs`,
+`search.stop_reason` and `context.coverage` describe what was submitted and what
+actually entered the pack. To recover omitted or truncated candidates, run
+`tormie` with the returned `search.recovery.argv` array and pipe
+`search.recovery.input` to stdin, setting `cursor` to the matching entry of
+`search.recovery.cursors` when it is not null; replay every such page before
+advancing `search.next_cursor`. Its argv pins the service origin and expected
+account; its input retains the selected Agent policy. Keep the same protected
+token environment and do not execute it by evaluating a shell string. Optional Memory is a
 separate derived layer. The requested CLI total budget is 2–32 KiB (JSON bytes),
 while the existing service caps its context tool at 4,000 bytes; increasing the
 CLI envelope does not widen that service cap. Memory removed for budget reports

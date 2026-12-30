@@ -1100,7 +1100,7 @@ fn card_call(
     }
     let started = std::time::Instant::now();
     let response = api.post(&path, &body, None);
-    crate::api::timing("card_call", started);
+    crate::api::timing("card_call", started, response.is_ok());
     let result = match response {
         Ok(response) => response
             .get("result")
@@ -1179,9 +1179,14 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
     let mut refs: Vec<Value> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut pages_fetched = 0usize;
-    let mut page_inputs: Vec<Value> = Vec::new();
+    let mut page_cursors: Vec<Value> = Vec::new();
     let (found, truncated_refs, stop_reason) = loop {
-        page_inputs.push(search_args.clone());
+        page_cursors.push(
+            search_args
+                .get("cursor")
+                .cloned()
+                .unwrap_or(Value::Null),
+        );
         let page = card_call(api, "tormie_notes_search", &search_args, agent, false)?;
         for item in page["items"].as_array().ok_or_else(invalid_result)? {
             let reference = item
@@ -1219,8 +1224,8 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
             .insert("cursor".into(), json!(cursor.unwrap()));
     };
     let refs_collected = refs.len();
-    let refs_included = refs_collected.min(MAX_CONTEXT_REFS);
-    refs.truncate(refs_included);
+    let refs_submitted = refs_collected.min(MAX_CONTEXT_REFS);
+    refs.truncate(refs_submitted);
     let pack = card_call(
         api,
         "tormie_context_build",
@@ -1232,11 +1237,6 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
     )?;
     if let Some(agent) = agent {
         args["agent"] = json!(agent);
-        for input in &mut page_inputs {
-            if let Some(object) = input.as_object_mut() {
-                object.insert("agent".into(), json!(agent));
-            }
-        }
     }
     let mut result = json!({
         "schema_version": 1, "kind": "tormie_context", "context": pack,
@@ -1244,13 +1244,13 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
             "coverage": found["coverage"], "next_cursor": found["next_cursor"],
             "pages_fetched": pages_fetched, "requested_pages": pages,
             "stop_reason": stop_reason,
-            "refs_collected": refs_collected, "refs_included": refs_included,
+            "refs_collected": refs_collected, "refs_submitted": refs_submitted,
             "truncated_refs": truncated_refs,
             "recovery": {
                 "command": "search",
                 "argv": ["search", "--base-url", api.origin(), "--expected-user-id", api.session()["user"]["id"], "--input-stdin"],
                 "input": args,
-                "inputs": page_inputs
+                "cursors": page_cursors
             },
             "effective_mode": found["effective_mode"], "semantic_available": found["semantic_available"]
         },
@@ -1262,10 +1262,10 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
         ]
     });
     if stop_reason == "reference_limit" {
-        result["known_gaps"].as_array_mut().unwrap().push(json!(if refs_collected > refs_included {
-            format!("Included the first {refs_included} of {refs_collected} references to stay within the {MAX_CONTEXT_REFS}-reference context build limit; use search.recovery.inputs or --cursor for later candidates.")
+        result["known_gaps"].as_array_mut().unwrap().push(json!(if refs_collected > refs_submitted {
+            format!("Submitted the first {refs_submitted} of {refs_collected} references to stay within the {MAX_CONTEXT_REFS}-reference context build limit; inspect context.coverage for what entered the pack and use search.recovery.input with search.recovery.cursors for later pages.")
         } else {
-            format!("Stopped at the {MAX_CONTEXT_REFS}-reference context build limit before all requested pages; use search.recovery.inputs or --cursor for later candidates.")
+            format!("Stopped at the {MAX_CONTEXT_REFS}-reference context build limit before all requested pages; inspect context.coverage and use search.recovery.input with search.recovery.cursors for later pages.")
         }));
     }
     if found["next_cursor"].as_str().is_some_and(|cursor| !cursor.is_empty()) {
