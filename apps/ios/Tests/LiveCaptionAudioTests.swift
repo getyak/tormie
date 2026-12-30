@@ -21,6 +21,29 @@ import Foundation
     let input = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
     input.frameLength = 1024
     for index in 0..<1024 { input.floatChannelData![0][index] = Float(sin(Double(index) * 2 * .pi * 500 / 48000) * 0.25) }
+    let call = LiveCallInput(format)!
+    let silent = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
+    silent.frameLength = 1024
+    silent.floatChannelData![0].update(repeating: 0, count: 1024)
+    for _ in 0..<30 { call.capture(silent) }
+    check(call.receiving && !call.hasSignal, "A live tap delivering digital silence cannot start a call")
+    call.capture(input)
+    call.capture(input)
+    for _ in 0..<4 { call.capture(silent) }
+    check(!call.hasSignal, "Two short bursts and a resampler tail do not pass the microphone check")
+    for _ in 0..<3 { call.capture(input) }
+    check(call.hasSignal, "A sustained microphone signal passes the local check")
+    call.setEnabled(true)
+    let preflight = try call.read()
+    check(preflight == nil, "The network cannot read any preflight audio")
+    for _ in 0..<5 { call.capture(input) }
+    let sent = try call.read()
+    check(sent?.count == 1920 && sent!.contains { $0 != 0 }, "Calls send 40 ms of signed 24 kHz PCM")
+    call.setEnabled(false)
+    for _ in 0..<3 { call.capture(input) }
+    call.setEnabled(true)
+    let muted = try call.read()
+    check(muted == nil, "Unmute discards captured and queued speech")
     var packets = 0, nonzero = false
     for _ in 0..<48 {
       writer.append(input)

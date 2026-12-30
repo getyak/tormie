@@ -2,68 +2,10 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-// The audio tap owns its converter. The UI never waits on network IO inside a
-// tap, and a muted or stopped microphone cannot feed the next call.
-private final class CallInput: @unchecked Sendable {
-  private let lock = NSLock()
-  private let converter: AVAudioConverter
-  private var bytes = Data()
-  private var enabled = false
-  private var failed = false
-  private var lastTap: TimeInterval?
-  var receiving: Bool {
-    lock.withLock {
-      guard !failed, let lastTap else { return false }
-      return ProcessInfo.processInfo.systemUptime - lastTap < 1
-    }
-  }
-  init?(_ source: AVAudioFormat) {
-    guard source.sampleRate > 0, source.channelCount > 0,
-          let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: false),
-          let converter = AVAudioConverter(from: source, to: pcm) else { return nil }
-    self.converter = converter
-  }
-  func setEnabled(_ value: Bool) {
-    lock.withLock {
-      enabled = value
-      bytes.removeAll(keepingCapacity: true)
-      converter.reset()
-    }
-  }
-  func capture(_ buffer: AVAudioPCMBuffer) {
-    lock.withLock {
-      guard buffer.frameLength > 0, !failed else { return }
-      guard converter.inputFormat == buffer.format else { failed = true; return }
-      lastTap = ProcessInfo.processInfo.systemUptime
-      guard enabled else { return }
-      guard bytes.count < 24000,
-        let output = AVAudioPCMBuffer(pcmFormat: converter.outputFormat,
-          frameCapacity: AVAudioFrameCount(ceil(Double(buffer.frameLength)*24000/buffer.format.sampleRate))+64)
-      else { failed = true; return }
-      var fed = false
-      var error: NSError?
-      let status = converter.convert(to: output, error: &error) { _, state in
-        guard !fed else { state.pointee = .noDataNow; return nil }
-        fed = true; state.pointee = .haveData; return buffer
-      }
-      guard error == nil, status != .error, let samples = output.int16ChannelData?[0] else { failed = true; return }
-      bytes.append(Data(bytes: samples, count: Int(output.frameLength)*2))
-    }
-  }
-  func read() throws -> Data? {
-    try lock.withLock {
-      guard !failed else { throw LiveCaptionError.unavailable }
-      guard enabled, bytes.count >= 1920 else { return nil }
-      defer { bytes.removeFirst(1920) }
-      return Data(bytes.prefix(1920))
-    }
-  }
-}
-
 @MainActor private final class CallAudio {
   private let engine = AVAudioEngine()
   private let player = AVAudioPlayerNode()
-  private var input: CallInput?
+  private var input: LiveCallInput?
   private var attached = false
   private var active = false
   private let microphoneLease = UUID()
@@ -71,13 +13,14 @@ private final class CallInput: @unchecked Sendable {
   private var generation = 0
   private var previousHaptics = false
 
+  var hasSignal: Bool { input?.hasSignal == true && receiving }
   var playbackDrained: Bool { pending == 0 }
   var receiving: Bool { engine.isRunning && input?.receiving == true }
 
   private func installInput() throws {
     let mic = engine.inputNode
     let format = mic.outputFormat(forBus: 0)
-    guard let source = CallInput(format) else { throw LiveCaptionError.unavailable }
+    guard let source = LiveCallInput(format) else { throw LiveCaptionError.unavailable }
     if attached { mic.removeTap(onBus: 0) }
     input = source
     mic.installTap(onBus: 0, bufferSize: 960, format: format) { buffer, _ in source.capture(buffer) }
@@ -284,7 +227,7 @@ private struct CallLine: Identifiable {
 }
 
 @MainActor @Observable private final class CallModel {
-  enum Phase { case setup, permission, connecting, active, ending, result }
+  enum Phase { case setup, permission, checkingMic, testingMic, connecting, active, ending, result }
   var phase: Phase = .setup
   var keep = false
   var recent = false
@@ -342,12 +285,14 @@ private struct CallLine: Identifiable {
   var outcome = InterfaceMessage.callEnded
   var showResultDetail = false
   var level: Float = 0
-  var usingAudio: Bool { audio != nil && (phase == .permission || phase == .connecting || phase == .active) }
+  var usingAudio: Bool { audio != nil && phase != .ending && phase != .result }
   var lastMine: Int? { lines.last(where: { $0.mine })?.id }
   var title: InterfaceMessage {
     switch phase {
     case .setup: .callIntro
     case .permission: .callPermission
+    case .checkingMic: .callMicCheck
+    case .testingMic: .callMicTest
     case .connecting: .callConnecting
     case .active:
       if restarting { .callRetrying }
@@ -404,10 +349,26 @@ private struct CallLine: Identifiable {
         let permitted = await AVAudioApplication.requestRecordPermission()
         guard current(), !Task.isCancelled else { return }
         guard permitted else { return finish(.callMic) }
+        phase = .checkingMic
+        guard !AVAudioApplication.shared.isInputMuted else { return finish(.callInputMuted) }
         let graph = CallAudio()
         audio = graph
         try await graph.start()
+        for tick in 0..<60 {
+          guard !Task.isCancelled, current(), audio === graph else { graph.stop(); return }
+          if graph.hasSignal { break }
+          guard !AVAudioApplication.shared.isInputMuted else { return finish(.callInputMuted) }
+          if tick == 8 {
+            // Give a reconfigured device one fresh capture graph before asking
+            // for a local sound check. No server or provider socket exists yet.
+            try await graph.restartInput()
+            phase = .testingMic
+          }
+          try await Task.sleep(for: .milliseconds(100))
+        }
         guard !Task.isCancelled, current(), audio === graph else { graph.stop(); return }
+        guard !AVAudioApplication.shared.isInputMuted else { return finish(.callInputMuted) }
+        guard graph.hasSignal else { return finish(.callNoMicSignal) }
         phase = .connecting
         let ws = try client.voiceCallSocket(owner: owner)
         socket = ws; ws.maximumMessageSize = 65536
@@ -450,7 +411,9 @@ private struct CallLine: Identifiable {
               guard phase == .connecting, value["model"] as? String == selected,
                     value["sample_rate"] as? Int == 24000, let duration = value["max_seconds"] as? Int,
                     (1...600).contains(duration) else { throw LiveCaptionError.invalidResponse }
+              guard !AVAudioApplication.shared.isInputMuted else { return finish(.callInputMuted) }
               guard graph.receiving else { return finish(.callMic) }
+              guard graph.hasSignal else { return finish(.callNoMicSignal) }
               phase = .active; maximum = duration; began = ProcessInfo.processInfo.systemUptime
               resetSignal()
               graph.connected()
@@ -496,7 +459,10 @@ private struct CallLine: Identifiable {
           }
         }
       } catch {
-        if !Task.isCancelled { finish(phase == .permission ? .callMic : .callLost) }
+        if !Task.isCancelled {
+          let preparing = phase == .permission || phase == .checkingMic || phase == .testingMic
+          finish(preparing ? .callMic : .callLost)
+        }
       }
     }
   }
@@ -776,6 +742,9 @@ struct LiveVoiceCall: View {
             Text(language.text(model.title)).font(.title2.weight(.semibold))
               .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
             if model.phase == .setup { Text(language.text(.callHint)).foregroundStyle(.secondary) }
+            if model.phase == .testingMic {
+              Text(language.text(.callMicTestHint)).font(.footnote).foregroundStyle(.secondary)
+            }
             if model.phase == .active || model.showResultDetail {
               Text(timerText).monospacedDigit().foregroundStyle(.secondary)
             }
@@ -960,6 +929,9 @@ struct LiveVoiceCall: View {
   private var result: some View {
     @Bindable var call = model
     return VStack(spacing: 16) {
+      if call.outcome == .callNoMicSignal {
+        Text(language.text(.callNoMicHelp)).foregroundStyle(.secondary)
+      }
       if call.showResultDetail {
         Text(language.text(call.saved ? .callSaved : .callTemporary)).foregroundStyle(.secondary)
       }
@@ -971,7 +943,8 @@ struct LiveVoiceCall: View {
           UIPasteboard.general.string = call.review; call.copied = true
         }.buttonStyle(.bordered)
       }
-      if call.marks.isEmpty && (call.outcome == .callLost || call.outcome == .callMic || call.outcome == .callEnded) {
+      if call.marks.isEmpty && (call.outcome == .callLost || call.outcome == .callMic ||
+        call.outcome == .callNoMicSignal || call.outcome == .callInputMuted || call.outcome == .callEnded) {
         Button(language.text(.callReconnect)) {
           model = CallModel()
           applyPreferences()

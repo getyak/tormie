@@ -1979,6 +1979,12 @@ enum InterfaceMessage: CaseIterable {
   case callKeep
   case callPermission
   case callConnecting
+  case callMicCheck
+  case callMicTest
+  case callMicTestHint
+  case callNoMicSignal
+  case callNoMicHelp
+  case callInputMuted
   case callConnected
   case callInput
   case callWaiting
@@ -8103,6 +8109,12 @@ enum InterfaceMessage: CaseIterable {
     case .callKeep: return ["Keep automatic captions in this chat","在本对话中保留自动字幕","在這段對話保留自動字幕","このチャットに自動字幕を残す"]
     case .callPermission: return ["Waiting for microphone access…","等待麦克风授权…","等待麥克風授權…","マイクの許可を待っています…"]
     case .callConnecting: return ["Connecting…","正在连接…","正在連線…","接続中…"]
+    case .callMicCheck: return ["Checking microphone…","正在检查麦克风…","正在檢查麥克風…","マイクを確認中…"]
+    case .callMicTest: return ["Try saying hello","请说一声“喂”","請說一聲「喂」","声を出してください"]
+    case .callMicTestHint: return ["The call starts after the mic check. Test audio stays on this iPhone.","检测到声音后再连接。试音不会上传。","偵測到聲音後再連線。試音不會上傳。","音声を検出してから接続します。テスト音声は送信されません。"]
+    case .callNoMicSignal: return ["No microphone signal","麦克风没有声音","麥克風沒有聲音","マイクの音が届いていません"]
+    case .callNoMicHelp: return ["Check the microphone in Voice Memos or try a headset, then retry.","请用系统「语音备忘录」检查收音，或连接带麦克风的耳机再试。","請用系統「語音備忘錄」檢查收音，或連接有麥克風的耳機再試。","ボイスメモでマイクを確認するか、ヘッドセットを接続してから再試行してください。"]
+    case .callInputMuted: return ["Your iPhone microphone is muted. Unmute it and try again.","iPhone 麦克风已静音，请解除静音后重试。","iPhone 麥克風已靜音，請解除靜音後重試。","iPhone のマイクのミュートを解除して再試行してください。"]
     case .callConnected: return ["Connected","已接通","已接通","接続しました"]
     case .callInput: return ["Picking up your voice","正在收音","正在收音","音声を受信中"]
     case .callWaiting: return ["Waiting for a reply","等待回复","等待回覆","返答を待っています"]
