@@ -5,6 +5,22 @@ import Foundation
   static func main() async throws {
     var checks = 0
     func check(_ value: Bool, _ text: String) { checks += 1; if !value { fatalError(text) } }
+    var ducking = CallPlaybackDucking()
+    func level(_ rms: Float, _ frame: Int, playing: Bool = true) -> Bool {
+      ducking.update(rms: rms, threshold: 0.002, playing: playing, at: Double(frame) * 0.04)
+    }
+    for i in 0..<12 { check(!level(0.04, i), "Continuous bleed is not an interruption") }
+    for i in 12..<16 { _ = level(0, i) }
+    check(!level(0.05, 16), "A brief tap does not lower playback")
+    check(!level(0, 17), "An isolated click is ignored")
+    check(!level(0.05, 18) && level(0.05, 19), "Two local frames lower playback before server confirmation")
+    check(level(0, 24) && !level(0, 32), "Bridge short pauses and restore after a false alarm")
+    for i in 33..<39 { _ = level(0, i) }
+    for i in 39..<100 { _ = level(0.05, i) }
+    check(!level(0.05, 100), "Persistent noise cannot mute the player indefinitely")
+    for i in 101..<108 { _ = level(0, i, playing: false) }
+    check(!level(0.04, 108) && level(0.04, 109), "Speech can interrupt the beginning of a reply")
+    check(!level(0.04, 110, playing: false), "The next reply starts at normal volume")
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("synthetic-caption-audio-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }

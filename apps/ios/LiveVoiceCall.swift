@@ -103,6 +103,10 @@ import UIKit
     UINotificationFeedbackGenerator().notificationOccurred(.success)
   }
 
+  func duck(_ active: Bool) {
+    player.volume = active ? 0.08 : 1
+  }
+
   func interrupt() {
     guard active, attached, engine.isRunning else { return }
     generation += 1
@@ -165,13 +169,15 @@ struct CallSignal {
   private var start: TimeInterval = 0
   private var attack = 0
   private var floor: Float = 0.0009
+  var ducking = CallPlaybackDucking()
+  private(set) var lowerPlayback = false
 
   mutating func reset(at now: TimeInterval) {
     self = CallSignal()
     start = now
   }
 
-  mutating func process(_ pcm: Data, at now: TimeInterval) {
+  mutating func process(_ pcm: Data, playing: Bool, at now: TimeInterval) {
     guard pcm.count >= 2, pcm.count.isMultiple(of: 2) else { return }
     var power: Float = 0
     pcm.withUnsafeBytes { bytes in
@@ -182,6 +188,7 @@ struct CallSignal {
     }
     let rms = sqrt(power / Float(pcm.count / 2))
     let threshold = max(0.0012, min(0.012, floor * 2.6))
+    lowerPlayback = ducking.update(rms: rms, threshold: threshold, playing: playing, at: now)
     if rms < threshold {
       floor += (rms - floor) * (rms < floor ? 0.22 : 0.025)
     }
@@ -244,6 +251,12 @@ private struct CallLine: Identifiable {
   var review = ""
   var saved = false
   var spoke = false
+  private var lowered = false
+  private func lowerPlayback(_ value: Bool) {
+    guard lowered != value else { return }
+    lowered = value
+    audio?.duck(value)
+  }
   var inputState = CallSignal.State.connected
   var meter = [Float](repeating: 0, count: 23)
   var restarting = false
@@ -259,6 +272,7 @@ private struct CallLine: Identifiable {
   }
 
   private func resetSignal() {
+    lowerPlayback(false)
     signal.reset(at: ProcessInfo.processInfo.systemUptime)
     inputState = .connected
     meter = [Float](repeating: 0, count: 23)
@@ -298,6 +312,7 @@ private struct CallLine: Identifiable {
     case .connecting: .callConnecting
     case .active:
       if restarting { .callRetrying }
+      else if lowered || (!muted && inputState == .input && !spoke) { .callInput }
       else if spoke { .callSpeaking }
       else if muted { .callMuted }
       else if toolStatus == .callToolRunning { .callToolRunning }
@@ -430,7 +445,12 @@ private struct CallLine: Identifiable {
               limit(duration + 5)
               sender = Task { await self.sendAudio(ws, graph) }
             case "interrupt":
-              if phase == .active && !restarting { graph.interrupt(); spoke = false; lastSpeech = 0; level = 0 }
+              if phase == .active && !restarting {
+                graph.interrupt()
+                signal.ducking = CallPlaybackDucking()
+                lowerPlayback(false)
+                spoke = false; lastSpeech = 0; level = 0
+              }
             case "muted":
               guard let value = value["value"] as? Bool, changingMute else { throw LiveCaptionError.invalidResponse }
               muted = value
@@ -518,7 +538,8 @@ private struct CallLine: Identifiable {
           do { next = muted ? nil : try graph.next() }
           catch { return finish(.callMic) }
           if let next {
-            signal.process(next, at: now)
+            signal.process(next, playing: useSeed && (spoke || !graph.playbackDrained), at: now)
+            lowerPlayback(signal.lowerPlayback)
             try await ws.send(.data(next))
           }
           else { try await Task.sleep(for: .milliseconds(12)) }
@@ -904,7 +925,7 @@ struct LiveVoiceCall: View {
       } else {
         Text(model.route).lineLimit(2)
       }
-      if let status = model.toolStatus, status != .callToolRunning {
+      if let status = model.toolStatus, model.title != .callToolRunning {
         Label(language.text(status), systemImage: "bubble.left")
           .accessibilityIdentifier("live-call-tool-status")
       }

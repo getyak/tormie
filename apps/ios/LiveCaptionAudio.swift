@@ -239,6 +239,46 @@ enum DeviceDictation {
 }
 #endif
 
+// The server confirms interruptions. While that confirmation travels, lower
+// only this player's volume. Never stop the input tap or throw away audio on
+// the basis of microphone energy alone. Each measurement spans 40 ms.
+struct CallPlaybackDucking {
+  private var quietFrames = 0
+  private var loudFrames = 0
+  private var started: TimeInterval?
+  private var lastSpeech: TimeInterval = 0
+
+  mutating func update(rms: Float, threshold: Float, playing: Bool, at now: TimeInterval) -> Bool {
+    let loud = rms >= max(0.012, threshold * 1.6)
+    if !playing {
+      started = nil
+      loudFrames = 0
+    }
+    if !loud {
+      quietFrames = min(4, quietFrames + 1)
+      loudFrames = 0
+    } else if started != nil {
+      lastSpeech = now
+    } else if playing && quietFrames >= 4 {
+      loudFrames += 1
+      if loudFrames >= 2 {
+        started = now
+        lastSpeech = now
+      }
+    } else {
+      quietFrames = 0
+    }
+    guard let started else { return false }
+    // A false detection, including continuous noise, must recover without
+    // waiting for the provider. Re-arm only after another quiet interval.
+    if now - lastSpeech >= 0.48 || now - started >= 1.8 {
+      self = CallPlaybackDucking()
+      return false
+    }
+    return true
+  }
+}
+
 // The audio tap owns its converter. The UI never waits on network IO inside a
 // tap, and a muted or stopped microphone cannot feed the next call.
 final class LiveCallInput: @unchecked Sendable {
