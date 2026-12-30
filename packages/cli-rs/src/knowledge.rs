@@ -23,6 +23,7 @@ const RECORDS_READ: &str = "records:read";
 const SPACE_READ: &str = "space:read";
 const SOURCE_GRANT: &str = "knowledge:read";
 const SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+const MAX_CONTEXT_REFS: usize = 20;
 
 #[derive(Subcommand)]
 pub(crate) enum KnowledgeCommand {
@@ -286,9 +287,9 @@ struct ContextGetArgs {
     /// Also include matching owner-curated Memory. Requires space:read.
     #[arg(long)]
     include_memory: bool,
-    /// Follow up to this many bounded search pages before building the pack (1-5).
-    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5), default_value_t = 1)]
-    pages: u8,
+    /// Follow up to this many bounded search pages before building the pack (default 1, maximum 5).
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
+    pages: Option<u8>,
 }
 
 #[derive(Args, Serialize)]
@@ -752,6 +753,21 @@ fn invalid() -> Failure {
     Failure::input("Supply documented knowledge arguments or one bounded JSON object.")
 }
 
+fn reference_identity(reference: &Value) -> String {
+    let text = |key: &str| reference.get(key).and_then(Value::as_str).unwrap_or_default();
+    let version = reference
+        .get("version")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
+    format!(
+        "{}|{}|{}|{}",
+        text("record_id"),
+        version,
+        text("source_hash"),
+        text("coordinate")
+    )
+}
+
 fn validate(schema: &Value, value: &mut Value) -> Result<(), Failure> {
     validate_at(schema, value, "")
 }
@@ -822,9 +838,11 @@ fn validate_at(schema: &Value, value: &mut Value, path: &str) -> Result<(), Fail
                 if let Some(property) = schema["properties"].get(key) {
                     validate_at(property, field, &child)?;
                 } else if schema["additionalProperties"] == false {
-                    return Err(Failure::input(format!(
-                        "Field `{child}` is not documented for this command."
-                    )));
+                    return Err(Failure::input(if path.is_empty() {
+                        "The input contains an undocumented field.".to_owned()
+                    } else {
+                        format!("Field `{path}` contains an undocumented field.")
+                    }));
                 }
             }
             return Ok(());
@@ -957,11 +975,23 @@ impl Request {
                 || !matches!(self.command, "search" | "read")
                 || api.session()["token"]["scopes"] != json!([SOURCE_GRANT])
             {
+                let required: Vec<&str> = definition(self.command)["required_scopes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                let missing: Vec<String> = required
+                    .iter()
+                    .filter(|scope| !api.has_scope(scope))
+                    .map(|scope| (*scope).to_owned())
+                    .collect();
                 return Err(Failure::operational(
                     "scope_denied",
                     403,
                     "This grant permits only direct note search and exact text reads.",
-                ));
+                )
+                .scopes(missing, api.granted_scopes()));
             }
             if self.command == "read" {
                 let has_valid_id = |value: &Value| value["record_id"].as_str().is_some_and(is_uuid);
@@ -1068,7 +1098,10 @@ fn card_call(
     if agent.is_none() && api.session()["token"]["kind"] != "api" {
         body["scope"] = json!({"kind": "library"});
     }
-    let result = match api.post(&path, &body, None) {
+    let started = std::time::Instant::now();
+    let response = api.post(&path, &body, None);
+    crate::api::timing("card_call", started);
+    let result = match response {
         Ok(response) => response
             .get("result")
             .filter(|result| result.is_object())
@@ -1146,32 +1179,48 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
     let mut refs: Vec<Value> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut pages_fetched = 0usize;
-    let found = loop {
+    let mut page_inputs: Vec<Value> = Vec::new();
+    let (found, truncated_refs, stop_reason) = loop {
+        page_inputs.push(search_args.clone());
         let page = card_call(api, "tormie_notes_search", &search_args, agent, false)?;
-        let mut page_refs = Vec::new();
         for item in page["items"].as_array().ok_or_else(invalid_result)? {
             let reference = item
                 .get("ref")
                 .filter(|reference| reference.is_object())
                 .ok_or_else(invalid_result)?;
-            if seen.insert(reference.to_string()) {
-                page_refs.push(reference.clone());
+            if seen.insert(reference_identity(reference)) {
+                refs.push(reference.clone());
             }
         }
-        refs.extend(page_refs);
         pages_fetched += 1;
         let cursor = page["next_cursor"]
             .as_str()
             .filter(|cursor| !cursor.is_empty())
             .map(str::to_owned);
-        if pages_fetched >= pages || cursor.is_none() {
-            break page;
+        if refs.len() > MAX_CONTEXT_REFS {
+            break (page, true, "reference_limit");
+        }
+        if pages_fetched >= pages {
+            break (
+                page,
+                false,
+                if cursor.is_some() { "page_limit" } else { "exhaustive" },
+            );
+        }
+        if cursor.is_none() {
+            break (page, false, "exhaustive");
+        }
+        if refs.len() >= MAX_CONTEXT_REFS {
+            break (page, false, "reference_limit");
         }
         search_args
             .as_object_mut()
             .unwrap()
             .insert("cursor".into(), json!(cursor.unwrap()));
     };
+    let refs_collected = refs.len();
+    let refs_included = refs_collected.min(MAX_CONTEXT_REFS);
+    refs.truncate(refs_included);
     let pack = card_call(
         api,
         "tormie_context_build",
@@ -1183,16 +1232,25 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
     )?;
     if let Some(agent) = agent {
         args["agent"] = json!(agent);
+        for input in &mut page_inputs {
+            if let Some(object) = input.as_object_mut() {
+                object.insert("agent".into(), json!(agent));
+            }
+        }
     }
     let mut result = json!({
         "schema_version": 1, "kind": "tormie_context", "context": pack,
         "search": {
             "coverage": found["coverage"], "next_cursor": found["next_cursor"],
             "pages_fetched": pages_fetched, "requested_pages": pages,
+            "stop_reason": stop_reason,
+            "refs_collected": refs_collected, "refs_included": refs_included,
+            "truncated_refs": truncated_refs,
             "recovery": {
                 "command": "search",
                 "argv": ["search", "--base-url", api.origin(), "--expected-user-id", api.session()["user"]["id"], "--input-stdin"],
-                "input": args
+                "input": args,
+                "inputs": page_inputs
             },
             "effective_mode": found["effective_mode"], "semantic_available": found["semantic_available"]
         },
@@ -1203,6 +1261,13 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
             "Attachments are not read.".to_owned()
         ]
     });
+    if stop_reason == "reference_limit" {
+        result["known_gaps"].as_array_mut().unwrap().push(json!(if refs_collected > refs_included {
+            format!("Included the first {refs_included} of {refs_collected} references to stay within the {MAX_CONTEXT_REFS}-reference context build limit; use search.recovery.inputs or --cursor for later candidates.")
+        } else {
+            format!("Stopped at the {MAX_CONTEXT_REFS}-reference context build limit before all requested pages; use search.recovery.inputs or --cursor for later candidates.")
+        }));
+    }
     if found["next_cursor"].as_str().is_some_and(|cursor| !cursor.is_empty()) {
         result["known_gaps"].as_array_mut().unwrap().push(json!(
             "More search pages remain; continue with the returned cursor or rerun with a higher --pages (maximum 5)."

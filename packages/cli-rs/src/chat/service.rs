@@ -396,10 +396,11 @@ impl ChatService {
     fn open(connection: Connection, args: ChatArgs) -> Result<Self, Failure> {
         let api = connection.connect_for_chat()?;
         let interactive = api.uses_interactive_session();
-        let missing: Vec<_> = crate::mac_account::CHAT_SCOPES
+        let missing: Vec<String> = crate::mac_account::CHAT_SCOPES
             .iter()
             .copied()
             .filter(|scope| api.check_scope(scope).is_err())
+            .map(str::to_owned)
             .collect();
         if !missing.is_empty() {
             let mut error = Failure::operational(
@@ -410,7 +411,8 @@ impl ChatService {
                 } else {
                     "Supply an approved token that can read and write messages and run Tormie Agent."
                 },
-            );
+            )
+            .scopes(missing.clone(), api.granted_scopes());
             error.message = format!(
                 "Tormie chat is missing permission for {}.",
                 missing.join(", ")

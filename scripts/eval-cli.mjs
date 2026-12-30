@@ -61,7 +61,10 @@ try {
   for (const name of ['add', 'ask', 'context get', 'library recall', 'memory read',
     'attachments list', 'agent workspace propose', 'notes import', 'mcp config']) assert.ok(list.includes(name), name);
   const contextGet = invoke(['schema', 'context', 'get']);
+  assert.equal(contextGet.input_schema.properties.pages.minimum, 1);
   assert.equal(contextGet.input_schema.properties.pages.maximum, 5);
+  assert.equal(contextGet.flags_schema.properties.pages.minimum, 1);
+  assert.equal(contextGet.flags_schema.properties.pages.maximum, 5);
   assert.equal(contextGet.flags_schema.properties.pages.default, 1);
   assert.equal(invoke(['schema', 'related']).input_schema.properties.seeds.minItems, 1);
   assert.equal(invoke(['schema', 'terms']).input_schema.properties.refs.minItems, 1);
@@ -96,13 +99,19 @@ try {
   assert.ok(conflict.error.message.includes('--token-stdin') && conflict.error.message.includes('--input-stdin'));
   const emptySeeds = invoke(['related', '--seeds', '[]'], {code: 2});
   assert.ok(emptySeeds.error.message.includes('`seeds`') && emptySeeds.error.message.includes('at least 1 item'));
+  const unknownKey = invoke(['search', '--input-stdin'], {input: '{"SYNTHETIC_SECRET":"x"}', code: 2});
+  assert.equal(unknownKey.error.message, 'The input contains an undocumented field.');
+  assert.ok(!JSON.stringify(unknownKey).includes('SYNTHETIC_SECRET'));
+  const nestedUnknownKey = invoke(['search', '--input-stdin'], {input: '{"filters":{"SYNTHETIC_SECRET":"x"}}', code: 2});
+  assert.equal(nestedUnknownKey.error.message, 'Field `filters` contains an undocumented field.');
+  assert.ok(!JSON.stringify(nestedUnknownKey).includes('SYNTHETIC_SECRET'));
   const doctor = invoke(['doctor', '--json']);
   assert.equal(doctor.version, invoke(['version']).version);
   assert.equal(invoke(['setup', '--json']).opened, false);
   timings.sort((a,b) => a-b);
   console.log(JSON.stringify({version: doctor.version, commands: list.length, schemas: complete,
     full_bytes: size(full), compact_bytes: size(brief), space_actions: 9, input_modes: 3,
-    rejected_invalid_calls: 8, invocations, offline_p95_ms: +timings[Math.floor(0.95 * timings.length)].toFixed(2)}));
+    rejected_invalid_calls: 10, invocations, offline_p95_ms: +timings[Math.floor(0.95 * timings.length)].toFixed(2)}));
 } finally {
   rmSync(home, {recursive: true, force: true});
 }

@@ -2,7 +2,7 @@ use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Utc};
 use reqwest::blocking::{Body, Client, RequestBuilder, Response};
@@ -220,7 +220,10 @@ impl Connection {
             notice: None,
             session: Value::Null,
         };
-        let response = api.get("/auth/session", &[]).map_err(|error| {
+        let started = Instant::now();
+        let response = api.get("/auth/session", &[]);
+        timing("auth_session", started);
+        let response = response.map_err(|error| {
             if api.saved_profile && error.http_status == 401 {
                 Failure::operational("credential_revoked", 401, login_hint)
             } else {
@@ -469,11 +472,18 @@ impl Api {
         Err(failure)
     }
 
+    pub fn granted_scopes(&self) -> Option<Vec<String>> {
+        self.scopes.clone()
+    }
+
     pub fn capabilities(&self) -> Result<Value, Failure> {
+        let started = Instant::now();
         if let Some(capabilities) = read_capability_cache(self.origin(), self.account) {
+            timing("capabilities_cache_hit", started);
             return Ok(capabilities);
         }
         let config = self.get("/config", &[])?;
+        timing("capabilities_fetch", started);
         let capabilities = config
             .get("capabilities")
             .cloned()
@@ -641,7 +651,7 @@ fn capability_cache_dir() -> Option<PathBuf> {
             return None;
         }
         if !text.is_empty() {
-            return Some(PathBuf::from(value));
+            return Some(PathBuf::from(value).join("capabilities"));
         }
     }
     if let Some(directory) = env::var_os("XDG_CACHE_HOME").filter(|value| !value.is_empty()) {
@@ -715,13 +725,33 @@ fn write_capability_cache(origin: &str, account: Option<Uuid>, capabilities: &Va
     let Some(directory) = path.parent() else {
         return;
     };
-    if fs::create_dir_all(directory).is_err() {
+    if let Some(parent) = directory.parent()
+        && !parent.exists()
+        && fs::create_dir_all(parent).is_err()
+    {
+        return;
+    }
+    let created = match fs::create_dir(directory) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
+        Err(_) => return,
+    };
+    let Ok(metadata) = fs::symlink_metadata(directory) else {
+        return;
+    };
+    if !metadata.file_type().is_dir() {
         return;
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(directory, fs::Permissions::from_mode(0o700));
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if metadata.uid() != unsafe { libc::geteuid() } {
+            return;
+        }
+        if created {
+            // Change permissions only on the directory this call created.
+            let _ = fs::set_permissions(directory, fs::Permissions::from_mode(0o700));
+        }
     }
     let now = SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -755,6 +785,16 @@ fn write_capability_cache(origin: &str, account: Option<Uuid>, capabilities: &Va
         }
     }
     let _ = fs::remove_file(&temp);
+}
+
+pub(crate) fn timing(phase: &str, started: Instant) {
+    if env::var_os("TORMIE_TIMING").is_some() {
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "{}",
+            json!({"timing": {"phase": phase, "ms": started.elapsed().as_millis() as u64}})
+        );
+    }
 }
 
 fn send(request: RequestBuilder) -> Result<Response, Failure> {

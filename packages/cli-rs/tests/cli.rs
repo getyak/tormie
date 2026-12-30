@@ -126,6 +126,20 @@ fn parse_and_validation_diagnostics_name_fields_without_echoing_input() {
     let json: serde_json::Value = serde_json::from_slice(&empty.stderr).unwrap();
     let message = json["error"]["message"].as_str().unwrap();
     assert!(message.contains("`seeds`") && message.contains("at least 1 item"), "{message}");
+    for (input, expected) in [
+        ("{\"SYNTHETIC_SECRET\":\"x\"}", "The input contains an undocumented field."),
+        (
+            "{\"filters\":{\"SYNTHETIC_SECRET\":\"x\"}}",
+            "Field `filters` contains an undocumented field.",
+        ),
+    ] {
+        let unknown = run(&["search", "--input-stdin"], input);
+        assert_eq!(unknown.status.code(), Some(2));
+        let stderr = String::from_utf8_lossy(&unknown.stderr);
+        assert!(!stderr.contains("SYNTHETIC_SECRET"), "{stderr}");
+        let json: serde_json::Value = serde_json::from_slice(&unknown.stderr).unwrap();
+        assert_eq!(json["error"]["message"], expected);
+    }
 }
 
 #[test]
@@ -373,7 +387,15 @@ fn context_can_follow_bounded_search_pages() {
     let output: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(output["search"]["pages_fetched"], 2);
     assert_eq!(output["search"]["requested_pages"], 2);
+    assert_eq!(output["search"]["stop_reason"], "exhaustive");
+    assert_eq!(output["search"]["refs_collected"], 2);
+    assert_eq!(output["search"]["refs_included"], 2);
+    assert_eq!(output["search"]["truncated_refs"], false);
     assert!(output["search"]["next_cursor"].is_null());
+    let inputs = output["search"]["recovery"]["inputs"].as_array().unwrap();
+    assert_eq!(inputs.len(), 2);
+    assert!(inputs[0].get("cursor").is_none());
+    assert_eq!(inputs[1]["cursor"], "next-page");
     assert!(
         output["known_gaps"]
             .as_array()
@@ -384,8 +406,120 @@ fn context_can_follow_bounded_search_pages() {
 }
 
 #[test]
+fn context_pages_respect_the_reference_limit_and_keep_page_recovery() {
+    let mut first = Vec::new();
+    for version in 1..=12u64 {
+        first.push(json!({"ref":{"record_id":ACCOUNT,"version":version}}));
+    }
+    let mut second = Vec::new();
+    for version in 13..=24u64 {
+        second.push(json!({"ref":{"record_id":ACCOUNT,"version":version}}));
+    }
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (200, json!({"result":{"items":first,"next_cursor":"page-two","coverage":{"eligible":24}}})),
+        (200, json!({"result":{"items":second,"next_cursor":"page-three","coverage":{"eligible":24}}})),
+        (200, json!({"result":{"evidence":[]}})),
+    ]);
+    let result = invoke(&origin, &["context", "Synthetic", "--pages", "2"], "");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let requests = fixture.join().unwrap();
+    assert_eq!(requests.len(), 5);
+    assert_eq!(requests[4].body["arguments"]["refs"].as_array().unwrap().len(), 20);
+    let output: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(output["search"]["pages_fetched"], 2);
+    assert_eq!(output["search"]["stop_reason"], "reference_limit");
+    assert_eq!(output["search"]["refs_collected"], 24);
+    assert_eq!(output["search"]["refs_included"], 20);
+    assert_eq!(output["search"]["truncated_refs"], true);
+    assert_eq!(output["search"]["next_cursor"], "page-three");
+    let inputs = output["search"]["recovery"]["inputs"].as_array().unwrap();
+    assert_eq!(inputs.len(), 2);
+    assert_eq!(inputs[1]["cursor"], "page-two");
+    assert!(
+        output["known_gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|gap| gap.as_str().unwrap().contains("first 20 of 24 references"))
+    );
+
+    let mut twenty = Vec::new();
+    for version in 1..=20u64 {
+        twenty.push(json!({"ref":{"record_id":OTHER,"version":version}}));
+    }
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (200, json!({"result":{"items":twenty,"next_cursor":"more-candidates","coverage":{"eligible":40}}})),
+        (200, json!({"result":{"evidence":[]}})),
+    ]);
+    let result = invoke(&origin, &["context", "Synthetic", "--pages", "3"], "");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let requests = fixture.join().unwrap();
+    assert_eq!(requests.len(), 4);
+    let output: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(output["search"]["pages_fetched"], 1);
+    assert_eq!(output["search"]["stop_reason"], "reference_limit");
+    assert_eq!(output["search"]["refs_collected"], 20);
+    assert_eq!(output["search"]["truncated_refs"], false);
+    assert_eq!(output["search"]["next_cursor"], "more-candidates");
+    assert_eq!(output["search"]["recovery"]["inputs"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn context_dedupes_references_by_identity_not_key_order() {
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (
+            200,
+            json!({"result":{"items":[
+                {"ref":{"record_id":ACCOUNT,"version":1,"coordinate":"original_text"}},
+                {"ref":{"coordinate":"original_text","version":1,"record_id":ACCOUNT}},
+                {"ref":{"version":1,"record_id":ACCOUNT,"coordinate":"derived_transcript"}}
+            ],"next_cursor":null,"coverage":{"eligible":1}}})),
+        (200, json!({"result":{"evidence":[]}})),
+    ]);
+    let result = invoke(&origin, &["context", "Synthetic"], "");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let requests = fixture.join().unwrap();
+    let refs = requests[3].body["arguments"]["refs"].as_array().unwrap();
+    assert_eq!(refs.len(), 2);
+    assert_eq!(refs[0]["coordinate"], "original_text");
+    assert_eq!(refs[1]["coordinate"], "derived_transcript");
+}
+
+#[test]
+fn context_accepts_json_input_without_explicit_page_flags() {
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (200, json!({"result":{"items":[],"next_cursor":null,"coverage":{"eligible":0}}})),
+        (200, json!({"result":{"evidence":[]}})),
+    ]);
+    let result = invoke(
+        &origin,
+        &["context", "--input-stdin"],
+        "{\"query\":\"Synthetic\"}",
+    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let requests = fixture.join().unwrap();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(requests[2].body["arguments"]["query"], "Synthetic");
+    assert!(requests[2].body["arguments"].get("pages").is_none());
+}
+
+#[test]
 fn capabilities_are_cached_briefly_without_skipping_session_checks() {
     let dir = std::env::temp_dir().join(format!("tormie-capability-cache-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let cache = dir.to_str().unwrap().to_owned();
     let (origin, fixture) = server::start(vec![
         (200, session(ACCOUNT, &["records:read"])),
@@ -409,7 +543,8 @@ fn capabilities_are_cached_briefly_without_skipping_session_checks() {
     assert!(requests[1].start.starts_with("GET /api/v1/config "));
     assert!(requests[3].start.starts_with("GET /api/v1/auth/session "));
     assert!(requests[4].start.starts_with("POST /api/v1/card-tools/call "));
-    let entries: Vec<_> = std::fs::read_dir(&dir)
+    let nested = dir.join("capabilities");
+    let entries: Vec<_> = std::fs::read_dir(&nested)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .collect();
@@ -418,11 +553,39 @@ fn capabilities_are_cached_briefly_without_skipping_session_checks() {
     {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(
+            std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        assert_eq!(
+            std::fs::metadata(&nested).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
             std::fs::metadata(&entries[0]).unwrap().permissions().mode() & 0o777,
             0o600
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn opt_in_timing_emits_phase_durations_without_content_or_credentials() {
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (
+            200,
+            json!({"result":{"count":2,"scope":"library","as_of":"2026-12-31T00:00:00Z","filters":{}}}),
+        ),
+    ]);
+    let result = invoke_with_env(&origin, &["stats"], "", &[("TORMIE_TIMING", "1")]);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    for phase in ["auth_session", "capabilities_fetch", "card_call"] {
+        assert!(stderr.contains(&format!("\"phase\":\"{phase}\"")), "{stderr}");
+    }
+    assert!(!stderr.contains(TOKEN));
+    assert_eq!(fixture.join().unwrap().len(), 3);
 }
 
 fn session(account: &str, scopes: &[&str]) -> Value {
