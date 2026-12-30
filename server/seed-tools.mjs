@@ -80,12 +80,13 @@ export class SeedTools {
   observe(event,now) {
     if(event.type==='conversation.item.input_audio_transcription.started'){
       if(typeof event.item_id!=='string'||!event.item_id || event.item_id.length>160 || this.#seen.has(event.item_id))return;
-      this.#turn=undefined;
-      this.#listening=this.#fresh;
+      // A privacy instruction may suppress playback even if this ASR
+      // boundary has no fresh audio to authorize another operation.
+      this.#turn={id:event.item_id,authorized:this.#fresh};
+      this.#listening=true;
       this.#speaking=false;
       this.#announcement=undefined;
       this.#seen.add(event.item_id);
-      if(this.#fresh)this.#turn={id:event.item_id};
       this.#fresh=false;
     }
     if(event.type==='response.output_audio.started'){
@@ -102,6 +103,8 @@ export class SeedTools {
       if(!this.#listening)this.#quietAfter=now+240;
     }
     if(event.type==='conversation.item.input_audio_transcription.failed'){
+      if(event.item_id && event.item_id!==this.#turn?.id)return;
+      if(this.#pending)this.#pending.silent=true;
       this.#turn=undefined;
       this.#listening=false;
       this.#quietAfter=now+1200;
@@ -111,7 +114,11 @@ export class SeedTools {
       this.#listening=false;
       this.#quietAfter=now+1600;
       const text=event.text?.trim();
-      if(!text || Buffer.byteLength(text)>8000){this.#turn=undefined;return;}
+      if(!text || Buffer.byteLength(text)>8000){
+        if(this.#pending)this.#pending.silent=true;
+        this.#turn=undefined;
+        return;
+      }
       if(this.#pending && chatOnly(text,true))this.#pending.silent=true;
       Object.assign(this.#turn,{text,at:now});
     }
@@ -124,19 +131,21 @@ export class SeedTools {
     const turn=this.#turn;
     let args;
     try { args=JSON.parse(item.arguments); } catch { /* reject below */ }
+    if(item.name!=='tormie_chat' || !args || typeof args!=='object' ||
+      Array.isArray(args) || Object.keys(args).length!==1 || !turn?.authorized || !turn.text || now-turn.at>8000 ||
+      event.response_id || item.response_id || (event.item_id && event.item_id!==turn.id) ||
+      !quotation(args.utterance) || quotation(args.utterance)!==quotation(turn.text)) {
+      this.#reply(item.call_id,{status:'failed'});
+      if(!this.#pending)this.send({type:'tool',status:'failed'});
+      return;
+    }
+    // A valid request consumes this utterance even when the slot is busy.
+    // A fresh provider call ID must not turn a rejection into a later write.
+    this.#turn=undefined;
     if(this.#pending){
       this.#reply(item.call_id,{status:'busy'});
       return;
     }
-    if(item.name!=='tormie_chat' || !args || typeof args!=='object' ||
-      Array.isArray(args) || Object.keys(args).length!==1 || !turn?.text || now-turn.at>8000 ||
-      event.response_id || item.response_id || (event.item_id && event.item_id!==turn.id) ||
-      !quotation(args.utterance) || quotation(args.utterance)!==quotation(turn.text)) {
-      this.#reply(item.call_id,{status:'failed'});
-      this.send({type:'tool',status:'failed'});
-      return;
-    }
-    this.#turn=undefined;
     let poll;
     try { poll=this.start(this.scope,turn.text,this.zone); }
     catch {

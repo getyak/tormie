@@ -937,3 +937,30 @@ test('time lookup falls through on ambiguous, partial, stale or ungranted result
     assert.equal(await voiceLookup(runtime),undefined);
   }
 });
+
+test('a busy rejection consumes only the matched turn, including across a new call ID',async()=>{
+  const {tools,messages,replies}=await backgroundLookup();
+  tools.observe(started('second'),100);
+  tools.observe(completed('second','帮我保存这条笔记'),200);
+  tools.observe(invoke('late','查一下笔记'),250);
+  tools.observe(invoke('write','帮我保存这条笔记'),300);
+  assert.equal(JSON.parse(replies.at(-1).items[0].content[0].text).status,'busy');
+  tools.tick(2600);
+  assert.deepEqual(messages,['running','complete']);
+  tools.observe(invoke('repeat','帮我保存这条笔记'),2900);
+  assert.deepEqual(messages,['running','complete','failed']);
+});
+
+test('a stale ASR failure cannot erase the next request to keep results private',async()=>{
+  for(const id of ['old',undefined]){
+    const {tools,replies,messages}=await backgroundLookup();
+    tools.observe(started('old'),100);
+    tools.forwarded();
+    tools.observe(started('new'),200);
+    tools.observe({type:'conversation.item.input_audio_transcription.failed',item_id:id},250);
+    tools.observe(completed('new','请不要读出来'),300);
+    tools.tick(3100);
+    assert.deepEqual(messages,['running','complete']);
+    assert.equal(replies.length,1);
+  }
+});
