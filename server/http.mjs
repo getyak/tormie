@@ -312,6 +312,7 @@ function assembleApplication({
     limitRate(request,'voice_call',12,session.user_id);
     const proof=store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?");
     return {user:owner,verify(light=false){
+      if (!mayCall(owner)) fail(403,'call_revoked','Call access ended.');
       if(!proof.get(session.hash,owner,new Date().toISOString()))fail(401,'session_expired','Sign in again.');
       if(light)return;
       privacy.assertOpen(owner);

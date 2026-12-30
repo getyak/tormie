@@ -672,5 +672,8 @@ test('a scoped voice pilot advertises and admits only the selected signed-in acc
   assert.equal(f.upstream.length,0);
   const {socket,reply}=await f.open({...seed,keep:false});
   assert.equal(reply.type,'ready');
-  await finish(socket);
+  f.config.liveCalls.users.clear();
+  const end=read(socket);
+  f.upstream[0].deliver({type:'response.output_text.delta',response_id:'late',delta:'withheld'});
+  assert.equal((await end).type,'ended');
 });

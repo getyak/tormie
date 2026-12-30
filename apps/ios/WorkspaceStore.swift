@@ -283,20 +283,20 @@ private struct SavedVoiceTextKey: Hashable {
   var voiceProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.voiceTranscription == true }
   // Public discovery cannot grant an account-scoped call. Resolve against
   // the active session, and never accept a result from a retired workspace.
+  @ObservationIgnored private var callProbeID: UUID?
   func refreshCallAvailability() async {
-    guard let owner = identity, let epoch = connectionOwnerEpoch, let client,
-          config == nil || config?.capabilities.liveCallSession == true ||
-            (config?.capabilities.liveCalls != true && config?.capabilities.liveSeeduplex != true)
-    else { return }
-    guard let next = try? await client.config(), !Task.isCancelled,
+    guard let owner = identity, let epoch = connectionOwnerEpoch, let client else { return }
+    let id = UUID()
+    callProbeID = id
+    guard let next = try? await client.config(), !Task.isCancelled, id == callProbeID,
           owner == identity, epoch == connectionOwnerEpoch else { return }
-    if config == nil { config = next; return }
-    guard next.capabilities.liveCallSession == true || config?.capabilities.liveCallSession == true ||
-            next.capabilities.liveCalls == true || next.capabilities.liveSeeduplex == true else { return }
-    var current = config
-    current?.capabilities.liveCalls = next.capabilities.liveCalls
-    current?.capabilities.liveSeeduplex = next.capabilities.liveSeeduplex
-    current?.capabilities.liveCallSession = next.capabilities.liveCallSession
+    guard var current = config else { config = next; return }
+    guard next.capabilities.liveCalls != current.capabilities.liveCalls ||
+          next.capabilities.liveSeeduplex != current.capabilities.liveSeeduplex ||
+          next.capabilities.liveCallSession != current.capabilities.liveCallSession else { return }
+    current.capabilities.liveCalls = next.capabilities.liveCalls
+    current.capabilities.liveSeeduplex = next.capabilities.liveSeeduplex
+    current.capabilities.liveCallSession = next.capabilities.liveCallSession
     config = current
   }
 
@@ -7343,7 +7343,9 @@ private struct SavedVoiceTextKey: Hashable {
     syncPaused = false
     let resumed = resumePendingDelivery()
     refreshActiveVoiceResults(reconnected: true)
+    async let calls: Void = refreshCallAvailability()
     await refreshWorkspace(deliver: !resumed)
+    await calls
   }
   func networkPathChanged(available: Bool, epoch: UUID) {
     guard connectionOwnerEpoch == epoch else { return }
