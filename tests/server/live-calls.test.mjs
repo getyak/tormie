@@ -905,7 +905,7 @@ test('a long answer speaks its lead once and keeps citation details in chat',asy
   const {SeedTools}=await import('../../server/seed-tools.mjs');
   const replies=[];
   const tools=new SeedTools({write:e=>replies.push(e),send:()=>{},start:()=>()=>({
-    status:'complete',answer:'下午 2:40 开会。\n\n这是[原始笔记](#source/private)中重复的时间，下午 2:40。'
+    status:'complete',answer:'下午 2:40 开会。来源是[原始笔记](#source/private)，也写了下午 2:40。\n\n其余细节见来源。'
   })});
   tools.forwarded();
   tools.observe(started('a'),0);
@@ -963,4 +963,15 @@ test('a stale ASR failure cannot erase the next request to keep results private'
     assert.deepEqual(messages,['running','complete']);
     assert.equal(replies.length,1);
   }
+});
+
+test('a follow-up about privacy cannot start a second run or overwrite a successful status',async()=>{
+  const {tools,replies,messages}=await backgroundLookup();
+  tools.observe(started('private'),100);
+  tools.observe(completed('private','请不要读出来，旁边有人'),200);
+  tools.tick(300);
+  tools.observe(invoke('quiet','请不要读出来'),400);
+  tools.observe(invoke('quiet2','请不要读出来，旁边有人'),500);
+  assert.deepEqual(messages,['running','complete']);
+  assert.deepEqual(replies.slice(1).map(e=>JSON.parse(e.items[0].content[0].text)),[{status:'quiet'},{status:'quiet'}]);
 });

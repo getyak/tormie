@@ -17,12 +17,12 @@ function spoken(result,copy) {
   if(!answer)return copy.more;
   // A chat answer often repeats its lead in a paragraph with citations.
   // Keep the first self-contained sentence, not a second reading of the note.
-  const lead=answer.match(/^(.{3,100}?(?:[。！？]|[.!?](?=\s)))(?:\s|$)/u)?.[1];
-  const long=[...answer].length>(/[\p{Script=Han}\p{Script=Hiragana}]/u.test(answer)?48:140);
-  if(lead && (long || /\n\s*\n/u.test(result.answer)))return lead+' '+copy.more;
-  if(!result.truncated && !long)return answer;
-  const prefix=answer.match(/^.{2,60}?[。！？]|^.{2,135}?[.!?](?=\s)/u)?.[0];
-  return prefix ? prefix+' '+copy.more : copy.more;
+  const cjk=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Hangul}]/u.test(answer);
+  const lead=answer.match(/^.{2,60}?[。！？]|^.{2,135}?[.!?](?=\s|$)/u)?.[0];
+  const verbose=result.truncated || [...answer].length>(cjk?48:140);
+  if(lead && lead!==answer && (verbose || /\n\s*\n|\]\(#/u.test(result.answer)))return lead+' '+copy.more;
+  if(!verbose)return answer;
+  return lead ? lead+' '+copy.more : copy.more;
 }
 
 // Function events have no ASR item ID on the current wire protocol. Require
@@ -119,7 +119,12 @@ export class SeedTools {
         this.#turn=undefined;
         return;
       }
-      if(this.#pending && chatOnly(text,true))this.#pending.silent=true;
+      if(this.#pending && chatOnly(text,true)){
+        this.#pending.silent=true;
+        // A playback instruction is not a second delegated chat request.
+        // This still applies if the worker finishes before the function event.
+        this.#turn.quiet=chatOnly(text);
+      }
       Object.assign(this.#turn,{text,at:now});
     }
     if(event.type!=='response.function_call_arguments.done')return;
@@ -129,6 +134,10 @@ export class SeedTools {
     if(this.#used.has(item.call_id))return;
     this.#used.add(item.call_id);
     const turn=this.#turn;
+    if(turn?.quiet){
+      this.#reply(item.call_id,{status:'quiet'});
+      return;
+    }
     let args;
     try { args=JSON.parse(item.arguments); } catch { /* reject below */ }
     if(item.name!=='tormie_chat' || !args || typeof args!=='object' ||
