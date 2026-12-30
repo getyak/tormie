@@ -92,8 +92,8 @@ export class DesktopFeed{
   return note && structuredClone(note);
  }
  summary(){
-  const {query, tag, from, before, sort, loading, requestKind, error, pages, total, searchStage, nextSearchStage} = this.#ownedState();
-  return {query, tag, from, before, sort, loading, requestKind, error, pages, total, searchStage, nextSearchStage};
+  const {query, tag, from, before, sort, loading, requestKind, error, pages, total, searchStage, nextSearchStage, records, hasMore, cached} = this.#ownedState();
+  return {query, tag, from, before, sort, loading, requestKind, error, pages, total, searchStage, nextSearchStage, loadedCount:records.length, hasMore, cached};
  }
  emit(){this.onChange(this.view());}
  current(serial,owner){
@@ -119,6 +119,11 @@ export class DesktopFeed{
   await this.load(this.state.pages?'refresh':'initial',{quiet:!!this.state.pages,conditional:true,opening:true});
  }
  async next({retry=false}={}){
+  // Keyboard navigation can reach the end during automatic paging.
+  if(this.state.loading&&this.state.requestKind==='append'){
+   await this.readFlight;
+   return;
+  }
   if(this.state.loading||!this.state.hasMore||this.state.error&&!retry)return;
   await this.load('append');
  }

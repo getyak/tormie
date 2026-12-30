@@ -470,6 +470,147 @@ test('keyboard search opens a saved original and restores focus to the draft on 
  assert.equal(calls.some(c=>c.method==='POST'&&['/records','/messages'].includes(c.endpoint)),false);
 });
 
+test('Notes keyboard results reveal a deep match and return through the query to the unsaved writer',async t=>{
+ const {page,records,calls}=await current(t,{count:3,viewport:{width:920,height:680}});
+ records[0].text='Synthetic pier at dawn.';
+ records[1].text='A long synthetic entry.\n\n'.repeat(55)+'The pier at sunset.\n\n'+'More field notes.\n\n'.repeat(50);
+ await page.locator('[data-capture-rest]').click();
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ const status=page.locator('.desktop-search-context [role=status]');
+ await editor.fill('Keep this unfinished thought.');
+ await editor.press('Control+k');
+ await search.fill('pier');await search.press('Enter');
+ await status.getByText('2 notes',{exact:true}).waitFor();
+ const openHint=page.locator('.notes-result-keys [data-interface="settings.open"]');
+ assert.equal(await openHint.isVisible(),false);
+ const focused=()=>page.evaluate(()=>document.activeElement?.dataset.record);
+ await search.press('ArrowDown');
+ assert.equal(await focused(),records[0].id);
+ assert.equal(await openHint.isVisible(),true);
+ await page.keyboard.press('ArrowDown');
+ assert.equal(await focused(),records[1].id);
+ const hit=await page.evaluate(()=>{
+  const frame=document.querySelector('#saved-notes').getBoundingClientRect();
+  const ranges=[...CSS.highlights.get('tormie-notes-search')];
+  const match=ranges.find(range=>document.activeElement.contains(range.startContainer));
+  const rect=match.getBoundingClientRect();
+  const date=document.activeElement.querySelector('.card-record-time').getBoundingClientRect();
+  return {word:match.toString(),visible:rect.top>=frame.top&&rect.bottom<=frame.bottom,
+   dated:date.top>=frame.top&&date.bottom<=rect.top};
+ });
+ assert.deepEqual(hit,{word:'pier',visible:true,dated:true});
+ const tall=page.locator('[data-desktop-feed] [data-record="'+records[1].id+'"]');
+ const time=tall.locator('.card-record-time');
+ const before=await time.boundingBox();
+ await tall.getByRole('button',{name:'Note actions',exact:true}).click();
+ await page.getByRole('menuitem',{name:'Edit',exact:true}).waitFor();
+ assert.deepEqual(await time.boundingBox(),before);
+ await page.keyboard.press('Escape');
+ await tall.focus();
+ await page.keyboard.press('ArrowUp');
+ assert.equal(await focused(),records[0].id);
+ await page.keyboard.press('ArrowUp');
+ assert.ok(await search.evaluate(n=>n===document.activeElement));
+ await search.press('Escape');
+ assert.ok(await editor.evaluate(n=>n===document.activeElement));
+ assert.equal(await editor.evaluate(n=>n.value??n.textContent),'Keep this unfinished thought.');
+ await page.locator('.mac-composer-close').click();
+ await page.locator('[data-capture-rest-state]').getByText('Note draft',{exact:true}).waitFor();
+ await page.locator('[data-capture-rest]').click();
+ assert.equal(await editor.evaluate(n=>n.value??n.textContent),'Keep this unfinished thought.');
+ assert.equal(calls.some(c=>c.method==='POST'&&['/records','/messages'].includes(c.endpoint)),false);
+});
+
+test('leaving a Notes result restores the exact draft insertion point and selection',async t=>{
+ const {page,calls}=await current(t,{count:3});
+ await page.locator('[data-capture-rest]').click();
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ const paragraph=editor.locator('p').first();
+ const roundTrip=async()=>{
+  await search.fill('note 2');await search.press('Enter');
+  await page.locator('.desktop-search-context [role=status]').getByText('1 note',{exact:true}).waitFor();
+  await search.press('ArrowDown');
+  await page.keyboard.press('Escape');
+  assert.ok(await editor.evaluate(node=>node===document.activeElement));
+ };
+ await editor.fill('Before after.');
+ await paragraph.evaluate(p=>getSelection().collapse(p.firstChild,7));
+ await editor.press('Control+k');
+ await roundTrip();
+ await page.keyboard.insertText('again ');
+ assert.equal((await editor.innerText()).replaceAll('\u00a0',' '),'Before again after.');
+ await editor.fill('Before during after.');
+ await paragraph.evaluate(p=>getSelection().setBaseAndExtent(p.firstChild,13,p.firstChild,7));
+ await search.click();
+ await roundTrip();
+ assert.equal(await page.evaluate(()=>getSelection().toString()),'during');
+ await page.keyboard.insertText('and');
+ assert.equal(await editor.innerText(),'Before and after.');
+ assert.equal(calls.some(c=>c.method==='POST'&&['/records','/messages'].includes(c.endpoint)),false);
+});
+
+test('Notes never presents a staged or cached result count as complete',async t=>{
+ const {page,records}=await current(t,{count:3});
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ const status=page.locator('.desktop-search-context [role=status]');
+ let release;
+ const wait=new Promise(resolve=>release=resolve);
+ t.after(release);
+ await page.route('**/api/v1/records?*',async route=>{
+  const params=new URL(route.request().url()).searchParams;
+  if(params.get('q')==='offline')return route.fulfill({json:{records,total:3,cached:true,next_cursor:null}});
+  if(params.get('q')!=='pier')return route.fallback();
+  if(!params.has('cursor'))return route.fulfill({json:{
+   records:records.slice(0,1),total:1,next_cursor:'more',search_stage:'exact',next_search_stage:'spelling',
+  }});
+  await wait;
+  return route.fulfill({json:{records:records.slice(1),total:null,next_cursor:null,search_stage:'spelling'}});
+ });
+ await search.fill('pier');await search.press('Enter');
+ await status.getByText('1+ notes',{exact:true}).waitFor();
+ await search.press('ArrowDown');
+ await page.keyboard.press('ArrowDown');
+ assert.equal(await page.evaluate(()=>document.activeElement.dataset.record),records[0].id);
+ release();
+ await status.getByText('3 notes',{exact:true}).waitFor();
+ await page.waitForFunction(id=>document.activeElement.dataset.record===id,records[1].id);
+ await search.fill('offline');await search.press('Enter');
+ await page.locator('[data-note-cache]').waitFor();
+ assert.equal(await status.textContent(),'Search results');
+});
+
+test('a delayed result page does not take focus back from an unsaved draft',async t=>{
+ const {page,records}=await current(t,{count:3});
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ const status=page.locator('.desktop-search-context [role=status]');
+ let release,started;
+ const wait=new Promise(resolve=>release=resolve);
+ const requested=new Promise(resolve=>started=resolve);
+ t.after(release);
+ await page.route('**/api/v1/records?*',async route=>{
+  const params=new URL(route.request().url()).searchParams;
+  if(params.get('q')!=='pier')return route.fallback();
+  if(!params.has('cursor'))return route.fulfill({json:{records:records.slice(0,1),total:3,next_cursor:'more'}});
+  started();
+  await wait;
+  return route.fulfill({json:{records:records.slice(1),total:3,next_cursor:null}});
+ });
+ await search.fill('pier');await search.press('Enter');
+ await status.getByText('3 notes',{exact:true}).waitFor();
+ await search.press('ArrowDown');
+ await page.keyboard.press('ArrowDown');
+ await requested;
+ await page.locator('[data-capture-rest]').click();
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ await editor.fill('One unfinished sentence.');
+ release();
+ await page.locator('[data-desktop-feed] [data-record="'+records[1].id+'"]').waitFor();
+ assert.ok(await editor.evaluate(node=>node===document.activeElement));
+ assert.equal(await editor.evaluate(node=>node.value??node.textContent),'One unfinished sentence.');
+});
+
 test('returning from search restores the previous Notes reading position before revalidation',async t=>{
  const {page}=await current(t,{count:80});
  const search=page.getByRole('searchbox',{name:'Search Notes'});
@@ -831,6 +972,22 @@ test('typing an existing tag ranks exact and nested spellings and keeps the sele
  assert.match(await live.innerText(),/Filed #Tormie/);
 });
 
+test('a single exact tag keeps the writer compact, while alternatives remain selectable',async t=>{
+ const {page,context}=await current(t,{count:0});
+ await context.route('**/api/v1/tags',route=>route.fulfill({json:{tags:[{path:'#Walks',count:7}]}}));
+ const input=await sourceInput(page);
+ const suggestions=page.getByRole('group',{name:'Suggested tags',exact:true});
+ await input.pressSequentially('#Wal');
+ await suggestions.getByRole('button',{name:'#Walks',exact:true}).waitFor();
+ await input.pressSequentially('ks');
+ assert.equal(await suggestions.count(),0);
+ assert.ok(await input.evaluate(node=>node.dispatchEvent(new KeyboardEvent('keydown',{
+  key:'ArrowUp',bubbles:true,cancelable:true
+ }))));
+ await input.press('Enter');
+ assert.equal(await input.inputValue(),'#Walks ');
+});
+
 test('tag search starts with recent tags and Return confirms a new inline tag',async t=>{
  const {page,context,records}=await current(t,{count:0});
  await context.route('**/api/v1/tags',route=>route.fulfill({json:{tags:[
@@ -846,6 +1003,7 @@ test('tag search starts with recent tags and Return confirms a new inline tag',a
  await suggestions.getByRole('button',{name:'#项目/计划',exact:true}).waitFor();
  assert.equal(await suggestions.locator('[aria-current]').textContent(),'#项目/计划');
  await live.pressSequentially('新标签');
+ assert.equal(await suggestions.count(),0,'an already highlighted new tag needs no duplicate button');
  assert.equal(await live.evaluate(node=>node.dispatchEvent(new KeyboardEvent('keydown',{
   key:'Enter',keyCode:229,isComposing:true,bubbles:true,cancelable:true
  }))),true,'IME confirmation is left to the input method');

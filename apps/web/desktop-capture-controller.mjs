@@ -31,7 +31,7 @@ const attachmentIntent = item => [item.id,item.transcriptionRequested===true,ite
 const mediaIntent = items => JSON.stringify(items.map(attachmentIntent));
 
 /** Persistent authoring surface: neither routing nor a feed update remounts it. */
-export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoot=root,host,capturePreferences,importedDraft,onSaved=()=>{},onCommitted=()=>{},onPending=()=>{},onRecovered,onDraftReplaced=()=>{},onWritingEdit,onWritingSave,onDiscuss=()=>{},onError=()=>{},onDurableSave,onEmptySave}){
+export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoot=root,host,capturePreferences,importedDraft,onSaved=()=>{},onCommitted=()=>{},onPending=()=>{},onRecovered,onDraftReplaced=()=>{},onWritingEdit,onWritingSave,onDiscuss=()=>{},onError=()=>{},onDurableSave,onEmptySave,onRecordingChange}){
  let t=translator('en'),receiptKey=null;
  const identity=workspaceIdentity(host.getIdentity()),owner=identityKey(identity),key='desktop-capture-v1:'+(host.composerID||'main');
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
@@ -298,6 +298,8 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   if(!mediaState.recording && !mediaState.pendingPermission && (state.pendingPermission || state.recording)) {
    slot.toggleAttribute('data-voice-empty',!text.trim() && !attachmentCount && !draftLocation);
   }
+  const recording=!!(state.recording||state.pendingPermission);
+  if(recording!==!!(mediaState.recording||mediaState.pendingPermission))onRecordingChange?.(recording);
   mediaState=state;
   attachmentCount=items.length;
   updateSaveState();
@@ -436,6 +438,11 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   if (!path || !/[\p{L}\p{N}]/u.test(tagQuery.query) || matches.some(tag=>tag.path===path)) return matches;
   return [...matches.slice(0,5),{path,create:true}];
  }
+ // A single exact spelling is already highlighted in the text. Return still
+ // confirms it, but there is no list to navigate or dismiss.
+ function onlyTypedTag(tags) {
+  return tags.length===1 && tags[0].path==='#'+tagQuery.query;
+ }
  function chooseTag(path) {
   if (!tagQuery || !tagChoices().some(tag=>tag.path===path)) return false;
   const completion=tagQuery;
@@ -456,6 +463,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
    tagQuery=null;renderPicker();return false;
   }
   const tags=tagChoices();
+  if (onlyTypedTag(tags) && event.key!=='Enter') return false;
   if (event.key==='Escape') tagQuery=null;
   else if (!tags.length) return false;
   else if (event.key==='Enter' && !event.shiftKey && !event.altKey) {if(!chooseTag(tags[tagIndex]?.path))return false;}
@@ -474,7 +482,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   }
   if(picker.firstChild)picker.replaceChildren();
   const tags=tagChoices();
-  if(!tags.length)return;
+  if(!tags.length||onlyTypedTag(tags))return;
   const results=document.createElement('div');results.className='capture-tag-suggestions';results.setAttribute('role','group');results.setAttribute('aria-label',t('capture.suggestedTags'));
   for(const [index,tag] of tags.entries()){
    const button=document.createElement('button');button.type='button';button.textContent=tag.create?t('capture.useTag',{path:tag.path}):tag.path;button.dataset.selectCaptureTag=tag.path;

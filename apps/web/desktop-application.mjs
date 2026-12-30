@@ -114,12 +114,14 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   <div class="capture-dock" data-mac-notes-capture>
   <div id="mac-note-search-slot"></div>
   <div class="mac-capture-rest">
-   <button type="button" data-capture-rest aria-label="${esc(shellT('nav.capture'))}" aria-expanded="false" aria-controls="mac-note-composer"><span data-capture-rest-label>${esc(shellT('capture.write'))}</span></button>
+   <button type="button" data-capture-rest aria-label="${esc(shellT('nav.capture'))}" aria-expanded="false" aria-controls="mac-note-composer">
+    ${icon('compose',19)}<span data-capture-rest-state hidden></span><span data-capture-rest-label>${esc(shellT('capture.write'))}</span>
+   </button>
    <button type="button" data-capture-voice data-interface-label="capture.recordVoice" aria-label="${esc(shellT('capture.recordVoice'))}" title="${esc(shellT('capture.recordVoice'))}">${icon('mic',17)}</button>
   </div><section id="mac-note-composer" class="mac-note-composer" data-interface-label="notes.new" aria-label="${esc(shellT('notes.new'))}" inert>
    ${mac?`<button type="button" class="mac-draft-chat icon-button" data-draft-chat hidden aria-expanded="false" aria-controls="notes-companion-slot">${icon('insight',17)}</button>`:''}
    ${mac&&host.onFloatWriter?`<button type="button" class="mac-composer-float icon-button" data-interface-label="desktop.floatDraft" data-interface-title="desktop.floatDraftHint" aria-label="${esc(shellT('desktop.floatDraft'))}" title="${esc(shellT('desktop.floatDraftHint'))}">${icon('floating',17)}</button>`:''}
-   <button type="button" class="mac-composer-close icon-button" data-interface-label="desktop.closeEditor" aria-label="${esc(shellT('desktop.closeEditor'))}" title="${esc(shellT('desktop.closeEditor'))}">${icon('close',14)}</button>
+   <button type="button" class="mac-composer-close icon-button" data-interface-label="desktop.closeEditor" aria-label="${esc(shellT('desktop.closeEditor'))}" data-interface-title="app.keepDraftClose" title="${esc(shellT('app.keepDraftClose'))}">${icon('down',17)}</button>
    <div data-desktop-capture></div>${writingReferencesEntry}
   </section><div data-mac-outbox></div>
  </div>
@@ -203,7 +205,16 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   if(receipt?.scope!=='device')host.onSaved?.({record});
  };
  let companion;
- const capture=createDesktopCapture({onWritingEdit:event=>companion?.edit(event),onWritingSave:()=>companion?.saving(),capturePreferences,docked:true,root:root.querySelector('[data-desktop-capture]'),draftRoot:root.querySelector('[data-desktop-drafts]'),outboxRoot:root.querySelector('[data-mac-outbox]')||undefined,host:{...host,placeRecords},onEmptySave:()=>{if(!quickNote)return closeComposer();},onRecovered:()=>void focusCapture().catch(report),onPending,onSaved:onCaptureSaved,onDraftReplaced:(id,unread)=>{
+ const closeButton=notesPane.querySelector('.mac-composer-close');
+ function onRecordingChange(recording){
+  // This control discards a live recording. Completed attachments and text
+  // survive collapsing the editor.
+  const key=recording?'capture.cancelRecording':'app.keepDraftClose';
+  closeButton.dataset.interfaceTitle=key;
+  closeButton.title=shellT(key);
+  closeButton.innerHTML=recording?icon('close',14):icon('down',17);
+ }
+ const capture=createDesktopCapture({onRecordingChange,onWritingEdit:event=>companion?.edit(event),onWritingSave:()=>companion?.saving(),capturePreferences,docked:true,root:root.querySelector('[data-desktop-capture]'),draftRoot:root.querySelector('[data-desktop-drafts]'),outboxRoot:root.querySelector('[data-mac-outbox]')||undefined,host:{...host,placeRecords},onEmptySave:()=>{if(!quickNote)return closeComposer();},onRecovered:()=>void focusCapture().catch(report),onPending,onSaved:onCaptureSaved,onDraftReplaced:(id,unread)=>{
   if(id&&unread)notes.markWritingUnread(id,true);
   companion?.reset();
   writingSession=null;
@@ -231,6 +242,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   read:()=>capture.writingText(),caret:()=>capture.writingCaret()
  });
  const restButton=notesPane.querySelector('[data-capture-rest]');
+ const restState=restButton.querySelector('[data-capture-rest-state]');
  const restLabel=notesPane.querySelector('[data-capture-rest-label]');
  let writeHint=shellT('capture.write');
  function showRestDraft(){
@@ -238,7 +250,11 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   const hasDraft=!!(text||attachmentCount||hasLocation||pending);
   restButton.setAttribute('aria-label',hasDraft?shellT('desktop.resumeDraft'):shellT('nav.capture'));
   restButton.toggleAttribute('data-has-draft',hasDraft);
-  restLabel.textContent=text.split('\n')[0]||(attachmentCount?(attachmentCount===1?shellT('desktop.oneAttachment'):shellT('desktop.nAttachment',{count:attachmentCount})):pending?shellT('desktop.pendingSave'):hasLocation?shellT('desktop.locationDraft'):writeHint);
+  const preview=text.split('\n',1)[0]||(attachmentCount?(attachmentCount===1?shellT('desktop.oneAttachment'):shellT('desktop.nAttachment',{count:attachmentCount})):hasLocation?shellT('desktop.locationDraft'):'');
+  const status=pending?shellT('desktop.pendingSave'):shellT('ios.noteDraft');
+  restState.hidden=!hasDraft||!preview;
+  restState.textContent=restState.hidden?'':status;
+  restLabel.textContent=preview||(hasDraft?status:writeHint);
  }
  function setComposerOpen(open){
   if(!open)showRestDraft();
@@ -286,7 +302,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    capture.focus();
    void capture.startVoice().catch(report);
   },eventOptions);
-  composePanel.querySelector('.mac-composer-close').addEventListener('click',()=>void closeComposer().catch(report),eventOptions);
+  closeButton.addEventListener('click',()=>void closeComposer().catch(report),eventOptions);
   const floatWriter=composePanel.querySelector('.mac-composer-float');
   floatWriter?.addEventListener('mousedown',event=>{if(event.button===0)event.preventDefault();},eventOptions);
   floatWriter?.addEventListener('click',async()=>{

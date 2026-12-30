@@ -100,6 +100,42 @@ test('Mac Notes opens with an unfocused writer and individually framed cards',as
   assert.deepEqual(errors,[]);
 });
 
+test('WebKit keeps collapsed draft highlighting off search counts and card timestamps',async t=>{
+  const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:true});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const editor=page.getByRole('textbox',{name:'New record',exact:true});
+  await editor.fill('A synthetic draft. #Walks');
+  const tags=()=>page.evaluate(()=>Array.from(CSS.highlights.get('tormie-capture-tags')||[],range=>range.toString()));
+  assert.deepEqual(await tags(),['#Walks']);
+  await page.locator('.mac-composer-close').click();
+  await editor.waitFor({state:'hidden'});
+  // A hidden Range can paint unrelated text without changing its computed
+  // styles. Compare pixels with the draft highlight switched off and on.
+  const unaffected=async locator=>{
+    const before=await locator.screenshot();
+    await page.evaluate(()=>{
+      window.draftTags=CSS.highlights.get('tormie-capture-tags');
+      CSS.highlights.delete('tormie-capture-tags');
+    });
+    const after=await locator.screenshot();
+    await page.evaluate(()=>{
+      if(window.draftTags)CSS.highlights.set('tormie-capture-tags',window.draftTags);
+      delete window.draftTags;
+    });
+    assert.ok(before.equals(after),'The draft must not tint text outside its editor');
+  };
+  const search=page.getByRole('searchbox',{name:'Search Notes'});
+  await search.fill('Synthetic');await search.press('Enter');
+  await page.waitForFunction(()=>CSS.highlights.get('tormie-notes-search')?.size);
+  await unaffected(page.locator('.desktop-search-context strong'));
+  await search.press('Escape');
+  await unaffected(page.locator('#saved-notes .card-record-time').first());
+  await page.locator('[data-capture-rest]').click();
+  assert.deepEqual(await tags(),['#Walks']);
+  assert.equal(await editor.innerText(),'A synthetic draft. #Walks');
+  assert.deepEqual(errors,[]);
+});
+
 test('Mac Notes uses one card frame in the feed, search, tags, editing and local archive',async t=>{
   const {page,state,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false,
     searchPage:({route,params,state})=>{
@@ -140,16 +176,28 @@ test('Mac Notes uses one card frame in the feed, search, tags, editing and local
   const tag=card.getByRole('button',{name:'Filter by #Layout',exact:true});
   const contrast=locator=>locator.evaluate(node=>{
     const style=getComputedStyle(node);
-    const luminance=value=>value.match(/\d+/g).slice(0,3).map(Number)
-      .map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4)
-      .reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
-    const foreground=luminance(style.color),background=luminance(style.backgroundColor);
+    // color-mix() serializes as color(srgb …) with unit fractions in WebKit.
+    // Paint over the real menu surface so translucent focus colors count too.
+    const context=document.createElement('canvas').getContext('2d');
+    const luminance=value=>{
+      context.fillStyle=value;
+      context.fillRect(0,0,1,1);
+      return Array.from(context.getImageData(0,0,1,1).data).slice(0,3)
+        .map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4)
+        .reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+    };
+    if(node.matches('[role=menuitem]'))luminance(getComputedStyle(node.closest('[role=menu]')).backgroundColor);
+    const background=luminance(style.backgroundColor),foreground=luminance(style.color);
     return {dark:background<foreground,ratio:(foreground+.05)/(background+.05)};
   });
   await card.getByRole('button',{name:'Note actions',exact:true}).click();
   const menu=page.getByRole('menu',{name:'Note actions',exact:true});
   await menu.waitFor();
-  for(const element of [tag,menu,menu.locator('.card-menu-meta')]){
+  // The compact Mac menu omits the web footer. Check its focused action.
+  assert.equal(await menu.locator('.card-menu-meta').count(),0);
+  await page.keyboard.press('ArrowDown');
+  const selected=menu.locator('[role=menuitem]:focus-visible');
+  for(const element of [tag,menu,selected]){
     const {dark,ratio}=await contrast(element);
     assert.ok(dark&&ratio>=4.5,'Dark Mac controls keep readable text on a dark surface');
   }
@@ -252,6 +300,8 @@ test('the Mac editor cross discards the active recording and preserves the typed
   const capture=page.getByRole('region',{name:'Capture a note'});
   const editor=capture.getByRole('textbox',{name:'New record',exact:true});
   await editor.fill('Synthetic draft beside the microphone.');
+  const close=page.getByRole('button',{name:'Close editor',exact:true});
+  assert.equal(await close.getAttribute('title'),'Keep draft and close');
   await page.evaluate(()=>{
     window.syntheticMicrophoneStops=0;
     Object.defineProperty(navigator,'mediaDevices',{value:{
@@ -272,7 +322,8 @@ test('the Mac editor cross discards the active recording and preserves the typed
   });
   await capture.getByRole('button',{name:'Record voice',exact:true}).click();
   await capture.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
-  await page.getByRole('button',{name:'Close editor',exact:true}).click();
+  assert.equal(await close.getAttribute('title'),'Cancel recording');
+  await close.click();
   await editor.waitFor({state:'hidden'});
   await page.locator('[data-capture-rest]').click();
   assert.equal(await editor.innerText(),'Synthetic draft beside the microphone.');

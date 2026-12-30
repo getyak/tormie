@@ -222,6 +222,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  searchRoot.innerHTML=`
   <div class="desktop-search-field">
    ${icon('search',16)}<input type="search" aria-label="Search Notes" aria-keyshortcuts="${mac?'Meta+K Meta+F Control+K':'Meta+K Control+K'}" maxlength="500" placeholder="${mac||touch?'Search':'⌘K'}" title="Search Notes${touch?'':mac?' (⌘K or ⌘F)':' (⌘K)'}">
+   ${mac&&!touch&&!host.nativeShortcuts?'<kbd class="notes-search-key" aria-hidden="true">⌘K</kbd>':''}
    <button type="button" data-clear-search aria-label="Clear search" title="Clear search" hidden>${icon('close',14)}</button>
    <div class="notes-ask-actions" hidden>
     <button type="button" data-ask-note-search aria-keyshortcuts="Meta+Enter Control+Enter">
@@ -236,7 +237,14 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   </div>`;
  root.innerHTML=`<section class="desktop-notes-content">
   <div class="desktop-filter-bar">
-   <div class="desktop-search-context" hidden><strong role="status">Search results</strong><span></span></div>
+   <div class="desktop-search-context" hidden>
+    <strong role="status"></strong>
+    <div class="notes-result-keys" aria-hidden="true" hidden>
+     <kbd><span class="result-selected">↑</span>↓</kbd><span data-interface="mention.navigate"></span>
+     <kbd class="result-selected">↵</kbd><span class="result-selected" data-interface="settings.open"></span>
+     <kbd>Esc</kbd><span data-interface="library.back"></span>
+    </div>
+   </div>
   </div>
   <p class="desktop-note-cache" data-note-cache role="status" hidden>${esc(t(host.source==='web'?'notes.cacheWeb':'notes.cacheMac'))}</p>
   <div class="desktop-note-scope desktop-save-context"><span data-note-saved-status role="status" hidden></span><button data-view-new-note class="text-button" type="button" hidden>View note</button></div>
@@ -404,7 +412,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   allNotes.setAttribute('aria-pressed',String(!filtered));
   heading.querySelector('[data-all-check]').hidden=filtered;
  }
- function updateSearchContext({query,loading,error,pages,total,searchStage,nextSearchStage}){
+ function updateSearchContext({query,loading,error,pages,total,searchStage,nextSearchStage,records,loadedCount,hasMore,cached}){
   updateGuideVisibility();
   if(!searchContext||!search)return;
   const value=searchQuery,pending=value!==query;
@@ -412,7 +420,19 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const checkingSpelling=!error&&searchStage==='exact'&&nextSearchStage==='spelling'&&total===0;
   const searching=pending||!!value&&loading&&!pages||checkingSpelling;
   const heading=searchContext.querySelector('strong');
-  const label=checkingSpelling&&!pending?t('notes.checking'):searching?t('notes.searching'):error&&!pages?t('notes.unavailable'):t('notes.results');
+  const loaded=loadedCount??records?.length??0;
+  // A first-stage total excludes later spelling matches. Keep cached and
+  // unfinished results distinct from a verified final count.
+  let label=t('notes.results');
+  if(checkingSpelling&&!pending)label=t('notes.checking');
+  else if(searching)label=t('notes.searching');
+  else if(error&&!pages)label=t('notes.unavailable');
+  else if(value&&pages&&!error&&!cached&&loaded){
+   const exact=!searchStage&&Number.isSafeInteger(total)&&total>loaded;
+   const count=hasMore&&exact?total:loaded;
+   const partial=hasMore&&!exact;
+   label=count===1&&!partial?t('tags.oneNote'):t('tags.notes',{count:count.toLocaleString()+(partial?'+':'')});
+  }
   searchContext.hidden=!value;
   const agentSearch=host.capabilities?.()?.agent_note_search===true;
   if(ask.dataset.agent!==String(agentSearch)){
@@ -424,8 +444,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(optionsButton.hidden&&askMenu.matches(':popover-open'))askMenu.hidePopover();
   root.querySelector('.desktop-filter-bar').hidden=!value;
   if(heading.textContent!==label)heading.textContent=label;
-  const terms=searchContext.querySelector('span');
-  if(terms.textContent!==value)terms.textContent=terms.title=value;
+  searchContext.querySelector('.notes-result-keys').hidden=touch||!loaded||searching||!!error;
   scroller.toggleAttribute('data-search-pending',pending);
   scroller.setAttribute('aria-busy',String(searching));
  }
@@ -1011,8 +1030,10 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  // Search matches are painted as CSS highlights, so the reading stream keeps its
  // exact text nodes: selection, inline editing and card reconciliation are untouched.
  const SEARCH_HIGHLIGHT='tormie-notes-search';
+ let firstHit;
  const searchHighlightPattern=terms=>{const source=[...new Set(terms)].filter(Boolean).map(term=>term.replace(/[.*+?^${}()|[\]\\$]/g,'\\$&')).join('|');return source?new RegExp(source,'giu'):null;};
  function paintSearchMatches(query){
+  firstHit=new WeakMap();
   if(!globalThis.CSS?.highlights||!globalThis.Highlight)return;
   const question=/[？?]$|哪些|什么|什麼|如何|哪位|为什么/u.test(query);
   const pattern=query?searchHighlightPattern(noteFilterTerms(query).filter(term=>
@@ -1028,6 +1049,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
      if(!match[0].length){pattern.lastIndex++;continue;}
      const range=document.createRange();
      range.setStart(node,match.index);range.setEnd(node,match.index+match[0].length);
+     if(!firstHit.has(body))firstHit.set(body,range);
      ranges.add(range);
     }
    }
@@ -1041,6 +1063,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const scope=desktopScopeKey(state),position=readingPosition();
   const changed=renderedScope!==scope;
   if(changed&&renderedScope!==null){
+   list.querySelector('[data-deep-result]')?.removeAttribute('data-deep-result');
    saveStatus.hidden=true;saveStatus.textContent='';
    positions.delete(renderedScope);
    positions.set(renderedScope,position);
@@ -1251,9 +1274,57 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(!scrubbed){revealAbove();revealBelow();}
   void refreshWork({reuseRange:true});
  },{passive:true});
+ // Use the logical order, including unmounted cards. Focusing a tall result
+ // normally scrolls to its top and can leave the matching sentence offscreen.
+ function focusResult(index){
+  const note=windowRecords[index];
+  if(!note)return;
+  list.querySelector('[data-deep-result]')?.removeAttribute('data-deep-result');
+  reveal(note.id);
+  const card=cardNodes.get(note.id)?.node;
+  if(!card||list.inert)return;
+  card.focus({preventScroll:true});
+  const frame=scroller.getBoundingClientRect();
+  const box=card.getBoundingClientRect();
+  if(box.height<=frame.height){
+   card.scrollIntoView({block:'nearest'});
+   return;
+  }
+  const hit=searchQuery&&firstHit?.get(card.querySelector('.record-body'))?.getBoundingClientRect();
+  // Pointer down transfers focus before click. Keep the header under the
+  // pointer while the reader operates its menu, even in unfocused WebKit.
+  card.toggleAttribute('data-deep-result',!!hit?.height&&frame.height>=180);
+  const header=card.querySelector('.card-record-header');
+  const inset=header&&getComputedStyle(header).position==='sticky'?header.offsetHeight:0;
+  const context=inset+Math.floor(Math.max(0,frame.height-inset)/3);
+  const top=hit?.height?Math.max(box.top,hit.top-context):box.top;
+  scroller.scrollTop+=top-frame.top;
+ }
+ async function focusAfterPage(target){
+  const generation=feed.scopeGeneration;
+  await feed.next();
+  if(!current()||generation!==feed.scopeGeneration||target!==document.activeElement||
+     !searchQuery||feed.summary().query!==searchQuery||list.inert)return;
+  const index=windowRecords.findIndex(note=>note.id===target.dataset.record);
+  if(index>=0)focusResult(index+1);
+ }
  feedRegion.addEventListener('keydown',event=>{
   if(current()&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey){
    const target=event.target;
+   if((event.key==='ArrowDown'||event.key==='ArrowUp')&&target.matches('[data-record]:not(.is-editing)')&&
+      searchQuery&&!list.inert&&feed.summary().query===searchQuery){
+    const index=windowRecords.findIndex(note=>note.id===target.dataset.record);
+    if(index<0)return;
+    const next=index+(event.key==='ArrowDown'?1:-1);
+    event.preventDefault();
+    if(next<0){
+     const opener=searchOpener;
+     search.focus({preventScroll:true});
+     searchOpener=opener;
+    }else if(next<windowRecords.length)focusResult(next);
+    else void focusAfterPage(target);
+    return;
+   }
    if(event.key==='Escape'&&(search.value||searchOpener)&&!target.closest('input,textarea,select,[contenteditable]')){
     event.preventDefault();event.stopPropagation();dismissSearch();return;
    }
@@ -1301,7 +1372,14 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  }
  function rememberSearchOpener(node){
   if(!(node instanceof HTMLElement)||node===document.body||searchRoot.contains(node))return;
-  searchOpener={node,recordID:node.closest('[data-record]')?.dataset.record};
+  // Pointer down and shortcuts arrive before focus moves. The subsequent
+  // focus event can already have replaced the rich editor's selection.
+  if(node===searchOpener?.node&&node!==document.activeElement)return;
+  const selection=node.isContentEditable&&window.getSelection();
+  const range=selection?.rangeCount&&node.contains(selection.getRangeAt(0).commonAncestorContainer)
+   ?selection.getRangeAt(0).cloneRange():null;
+  const backward=range&&!range.collapsed&&selection.anchorNode===range.endContainer&&selection.anchorOffset===range.endOffset;
+  searchOpener={node,recordID:node.closest('[data-record]')?.dataset.record,range,backward};
  }
  function dismissSearch(){
   const opener=searchOpener;
@@ -1313,6 +1391,12 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    const original=opener?.node,card=opener?.recordID&&list.querySelector('[data-record="'+CSS.escape(opener.recordID)+'"]');
    const target=original?.isConnected&&original.getClientRects().length&&!original.closest('[inert]')?original:card;
    (target||feedRegion).focus({preventScroll:true});
+   const range=opener?.range;
+   if(range&&target===original&&target===document.activeElement&&target.contains(range.commonAncestorContainer)){
+    const start=[range.startContainer,range.startOffset],end=[range.endContainer,range.endOffset];
+    if(opener.backward)window.getSelection()?.setBaseAndExtent(...end,...start);
+    else window.getSelection()?.setBaseAndExtent(...start,...end);
+   }
    return !!target;
   };
   if(!restore()&&opening)void opening.then(()=>{if(current()&&document.activeElement===feedRegion)restore();});
@@ -1335,15 +1419,13 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    dismissSearch();
   }
   if(event.key==='ArrowDown'&&!list.inert&&!event.defaultPrevented&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&feed.summary().query===searchQuery){
-   if(windowStart)reveal(windowRecords[0]?.id);
-   const first=list.querySelector('[data-record]');
-   if(first){event.preventDefault();first.focus();}
+   if(windowRecords.length){event.preventDefault();focusResult(0);}
   }
  });
  const focusSearch=opener=>{
+  rememberSearchOpener(opener);
   search.focus({preventScroll:true});
   if(mac&&document.activeElement!==search)search.focus();
-  rememberSearchOpener(opener);
  };
  function applyOrder(value){
   clearTimeout(searchTimer);

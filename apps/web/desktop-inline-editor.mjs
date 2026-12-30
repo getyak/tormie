@@ -251,7 +251,7 @@ export function createInlineCardEditor({
     host.innerHTML=`<div data-inline-writing></div><div class="inline-edit-footer" role="group" aria-label="${escape(copy('edit.controls'))}">
       <div class="inline-edit-tools" role="toolbar" aria-label="${escape(copy('edit.tools'))}"></div>
       ${iconSave?`<div class="inline-edit-actions">${cancelButton}<span data-inline-count class="note-character-count" title="${escape(copy('capture.characters'))}"></span>
-      <button type="button" data-inline-save data-save-icon aria-label="${escape(copy('ios.saveChanges'))}" title="${escape(copy('edit.saveChangesShortcut'))}">${icon('save',19)}</button></div>`
+      <button type="button" data-inline-save data-save-icon aria-label="${escape(copy('ios.saveChanges'))}" title="${escape(copy('edit.saveChangesShortcut'))}">${icon('check',16)}<span>${escape(copy('capture.save'))}</span></button></div>`
       :`<div class="inline-edit-actions"><span data-inline-count aria-hidden="true"></span>${cancelButton}<button type="button" data-inline-save title="${escape(copy('edit.saveChangesShortcut'))}">${escape(copy('ios.saveChanges'))}</button></div>`}
       </div><p data-inline-status role="status"></p><button type="button" data-inline-retry hidden>${escape(copy('edit.retryDraft'))}</button><div data-inline-conflict></div>`;
     if(!liveFormatting)host.querySelector('[data-inline-save]').setAttribute('aria-label',copy('edit.saveEdit'));
@@ -634,7 +634,10 @@ export function createInlineCardEditor({
         const saveButton=host.querySelector('[data-inline-save]');
         if(saveButton){
           saveButton.title=copy('edit.saveChangesShortcut');
-          if(iconSave)saveButton.setAttribute('aria-label',copy('ios.saveChanges'));
+          if(iconSave){
+            saveButton.setAttribute('aria-label',copy('ios.saveChanges'));
+            saveButton.querySelector('span').textContent=copy('capture.save');
+          }
           else saveButton.textContent=copy('ios.saveChanges');
           if(!liveFormatting)saveButton.setAttribute('aria-label',copy('edit.saveEdit'));
         }
