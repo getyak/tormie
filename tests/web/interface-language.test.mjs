@@ -45,6 +45,10 @@ test('context usage and default chat labels follow the selected interface langua
  assert.equal(contextStatus(run).label,'Last input 25% · History condensed');
  assert.equal(translator('zh-Hant')('chat.withAgent',{name:'Tormie'}),'與 Tormie 對話');
  assert.equal(translator('ja')('chat.sourceCount',{n:6}),'6 件の出典');
+ assert.equal(translator('zh-Hans')('workspace.bootUnreachable'),'无法连接 Tormie。登录状态已保留，准备好后请重试。');
+ assert.equal(translator('zh-Hant')('workspace.offlineReaderTitle'),'離線 · 最近的筆記 · 唯讀');
+ assert.equal(translator('ja')('workspace.cancelOpening'),'Tormie を開くのをキャンセル');
+ assert.match(translator('ja')('workspace.bootOfflineQueued'),/オフライン/);
  assert.equal(translator('zh-Hans')('notes.askAgent'),'问智能体');
  assert.equal(translator('zh-Hant')('notes.askAgent'),'詢問代理程式');
  assert.equal(translator('ja')('notes.askAgent'),'エージェントに聞く');
