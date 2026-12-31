@@ -1,0 +1,44 @@
+.task-card {
+  box-sizing:border-box; width:min(100%,480px); margin:12px 0;
+  border:1px solid color-mix(in srgb,currentColor 14%,transparent); border-radius:16px;
+  background:color-mix(in srgb,Canvas 96%,#558265); color:CanvasText;
+  font:normal 14px/1.5 system-ui,sans-serif; overflow-wrap:anywhere; text-align:start;
+}
+.task-card,.task-card *{box-sizing:border-box}
+.task-card-body{margin:0;padding:16px;display:grid;gap:10px}
+.task-card-head{display:flex;gap:10px;align-items:center}
+.task-card-icon{display:grid;place-items:center;flex:none;width:38px;height:38px;border-radius:11px;background:color-mix(in srgb,#639779 15%,transparent);color:#295740}
+.task-card-head small{display:block;font-size:12px;line-height:1.35;color:color-mix(in srgb,currentColor 66%,transparent)}
+.task-card-head strong{display:block;font-size:16px;line-height:1.35;font-weight:600}
+.task-card-meta{margin:0;font-size:13px;line-height:1.45;color:color-mix(in srgb,currentColor 72%,transparent)}
+.task-card-instructions{border-top:1px solid color-mix(in srgb,currentColor 10%,transparent);padding-top:2px}
+.task-card-instructions>summary{display:flex;align-items:center;gap:8px;min-height:36px;cursor:pointer;font-size:13px;line-height:1.4;font-weight:500;padding:6px 0;color:#375a4b;list-style:none}
+.task-card-instructions>summary::-webkit-details-marker{display:none}
+.task-card-instructions>summary::before{content:"";flex:none;width:5px;height:5px;border-inline-end:1.5px solid currentColor;border-block-end:1.5px solid currentColor;transform:rotate(-45deg);transition:transform 150ms ease}
+.task-card-instructions[open]>summary::before{transform:rotate(45deg)}
+.task-card-instructions p{margin:2px 0;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,Canvas 80%,#eef3ef);font-size:13px;line-height:1.55;white-space:pre-wrap;max-height:200px;overflow:auto}
+.task-card-status{margin:0;font-size:13px;line-height:1.45;color:#375a4b}
+.task-card-status:empty{display:none}
+.task-card-status[data-error="true"]{color:light-dark(#9e3522,#ffbaaa)}
+.task-card-conflict{display:grid;gap:6px;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,#b56a3b 10%,Canvas);font-size:13px;line-height:1.45}
+.task-card-conflict p{margin:0}
+.task-card-conflict>div{display:flex;flex-wrap:wrap;gap:6px}
+.task-card-editor{display:grid;gap:10px;margin:0}
+.task-card-editor label{display:grid;gap:4px;font-size:13px;line-height:1.4}
+.task-card input,.task-card textarea,.task-card select{font:inherit;font-size:14px;padding:8px 10px;background:Canvas;color:inherit;border-radius:8px;box-sizing:border-box;width:100%;border:1px solid color-mix(in srgb,currentColor 19%,transparent)}
+.task-card textarea{resize:vertical;min-height:84px;max-height:220px;line-height:1.5}
+.task-card input:focus-visible,.task-card textarea:focus-visible,.task-card select:focus-visible,.task-card summary:focus-visible,.task-card:focus-visible{outline:2px solid #4e6d5b;outline-offset:1px}
+.task-card-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+@media(min-width:520px){.task-card-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.task-card-grid label:last-child{grid-column:1/-1}}
+.task-card-hint{margin:0;font-size:12px;line-height:1.45;color:color-mix(in srgb,currentColor 68%,transparent)}
+.task-card-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;border-top:1px solid color-mix(in srgb,currentColor 10%,transparent);padding-top:10px}
+.task-card-spacer{flex:1 1 auto}
+.task-card .task-card-actions button,.task-card .task-card-conflict button,.account-conversation .task-card button{font:inherit;font-size:13px;font-weight:500;line-height:1.4;color:#375a4b;min-height:36px;border:0;background:transparent;padding:6px 10px;border-radius:9px;cursor:pointer}
+.task-card .task-card-primary,.account-conversation .task-card .task-card-primary{background:#295740;color:white;padding-inline:14px}
+.task-card .task-card-link,.account-conversation .task-card .task-card-link{color:color-mix(in srgb,currentColor 68%,transparent);padding-inline:2px}
+.task-card button:disabled{opacity:.55;cursor:default}
+@media(hover:hover){.task-card button:not(:disabled):hover{box-shadow:inset 0 0 0 1px currentColor}.task-card .task-card-primary:not(:disabled):hover{box-shadow:none;filter:brightness(1.08)}}
+.task-card.is-busy{opacity:.86}
+@media(pointer:coarse){.task-card button{min-height:44px}}
+@media(max-width:420px){.task-card-body{padding:14px}}
+@media(prefers-reduced-motion:reduce){.task-card-instructions>summary::before{transition:none}}

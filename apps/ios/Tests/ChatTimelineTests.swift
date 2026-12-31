@@ -22,6 +22,62 @@ import Foundation
        case .object(let first) = entries.first, case .string(let text) = first["text"] {
       check(text == "Draft an opening from the three questions", "Replies keep the exact text to send")
     } else { check(false, "The bounded replies fixture must decode") }
+    let readingFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/answer-view-reading.json")
+    let reading = try! decoder.decode(ServiceMessage.self, from: Data(contentsOf: readingFixture))
+    if case .object(let view) = reading.answerView, case .object(let spec) = view["spec"],
+       case .object(let nodes) = spec["elements"],
+       case .object(let title) = nodes["title"], case .object(let titleProps) = title["props"],
+       case .object(let detail) = nodes["detail"], case .object(let detailProps) = detail["props"] {
+      check(titleProps["level"] == .number(1), "Heading level survives service decoding")
+      check(detailProps["open"] == .bool(true), "Disclosure open state survives service decoding")
+    } else { check(false, "The reading page fixture must decode") }
+    let checklistFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/answer-view-checklist.json")
+    let checklist = try! decoder.decode(ServiceMessage.self, from: Data(contentsOf: checklistFixture))
+    if case .object(let view) = checklist.answerView, case .object(let spec) = view["spec"],
+       case .object(let nodes) = spec["elements"], case .object(let steps) = nodes["steps"],
+       case .object(let props) = steps["props"], case .array(let items) = props["items"],
+       case .object(let firstItem) = items.first, case .object(let checked) = firstItem["checked"] {
+      check(checked["$bindState"] == .string("/step1"), "Checklist keeps its boolean state binding")
+    } else { check(false, "The checklist fixture must decode") }
+    let tableFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/answer-view-table.json")
+    let tableMessage = try! decoder.decode(ServiceMessage.self, from: Data(contentsOf: tableFixture))
+    if case .object(let view) = tableMessage.answerView, case .object(let spec) = view["spec"],
+       case .object(let nodes) = spec["elements"], case .object(let books) = nodes["books"],
+       case .object(let props) = books["props"], case .array(let columns) = props["columns"],
+       case .array(let rows) = props["rows"], case .object(let metric) = nodes["mentioned"],
+       case .object(let metricProps) = metric["props"] {
+      check(columns.count == 3 && rows.count == 3, "Table fixture keeps its columns and rows")
+      check(metricProps["value"] == .number(12), "Metric keeps its numeric value")
+    } else { check(false, "The table fixture must decode") }
+    let memoryFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/chat-memory-cards.json")
+    let memoryMessage = try! decoder.decode(ServiceMessage.self, from: Data(contentsOf: memoryFixture))
+    if let cards = memoryMessage.memoryCards, cards.count == 3 {
+      check(cards[0].state == "pending" && cards[0].profile?.section == "now" && cards[0].profile?.until == "2027-01-15T09:00:00.000Z", "Pending Memory card keeps its profile and end date")
+      check(cards[1].previous?.value == "I prefer evening walks." && cards[1].target?.revision == 3, "Saved Memory card keeps its previous wording and target revision")
+      check(cards[2].state == "dismissed" && cards[2].profile == nil, "Dismissed Memory card decodes without a profile")
+    } else { check(false, "The Memory card fixture must decode") }
+    let placeFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/chat-place-cards.json")
+    let placeMessage = try! decoder.decode(ServiceMessage.self, from: Data(contentsOf: placeFixture))
+    if let cards = placeMessage.placeCards, let place = cards.first?.places?.first, let notes = place.notes, notes.count == 2 {
+      check(place.label == "Kyoto" && place.category == "City" && place.detail == "Kyoto Prefecture, Japan", "Place card keeps its saved place")
+      check(cards.first?.query == "Kyoto" && notes.last?.title == "Tea by the river.", "Place card keeps its query and note references")
+      check(notes.first?.version == 2 && notes.first?.quote == "A quiet morning in Kyoto.", "Place card note keeps the exact version to open")
+    } else { check(false, "The Place card fixture must decode") }
+    let collectionFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/chat-collection-cards.json")
+    let collectionMessage = try! decoder.decode(ServiceMessage.self, from: Data(contentsOf: collectionFixture))
+    if let cards = collectionMessage.collectionCards, let film = cards.first, let schema = film.schema, let profile = film.profile {
+      var stars = 0
+      if let value = profile.fields["stars"], case .number(let number) = value { stars = Int(number) }
+      check(cards.count == 2 && film.state == "saved" && profile.title == "Spirited Away" && stars == 4, "Saved collection card keeps its profile and typed fields")
+      check(schema.count == 4 && schema.first?.key == "status" && film.target?.revision == 4 && film.source?.recordId.isEmpty == false, "Collection card keeps its schema, target revision and source")
+      check(cards.last?.state == "dismissed" && cards.last?.profile == nil && cards.last?.title == "Piranesi", "Dismissed collection card decodes as a minimal receipt")
+    } else { check(false, "The collection card fixture must decode") }
+    let reminderFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/chat-reminder-cards.json")
+    let reminderMessage = try! decoder.decode(ServiceMessage.self, from: Data(contentsOf: reminderFixture))
+    if let cards = reminderMessage.reminderCards, let reminder = cards.first {
+      check(cards.count == 1 && reminder.state == "proposed" && reminder.source.recordId == "12121212-1111-4111-8111-111111111111" && reminder.source.version == 1, "Reminder card keeps its exact source version")
+      check(reminder.preview == "Book the Kyoto tea house before the trip." && reminder.at == "2027-01-01T09:00:00.000Z", "Reminder card keeps its preview and suggested time")
+    } else { check(false, "The Reminder card fixture must decode") }
     let firstID = UUID(), secondID = UUID(), answerID = UUID()
     let first = ServiceMessage(id: firstID.uuidString.lowercased(), role: "user", text: "Synthetic first",
       createdAt: "2026-11-04T01:00:00Z")

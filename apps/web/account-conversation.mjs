@@ -1,4 +1,9 @@
 import {renderContact} from './contact-card.mjs';
+import {renderTaskCard,applyTaskCard} from './task-card.mjs';
+import {renderCollectionCard} from './collection-card.mjs';
+import {renderMemoryCard} from './memory-card.mjs';
+import {renderPlaceCard} from './place-card.mjs';
+import {renderReminderCard} from './reminder-card.mjs';
 import {openLiveCall} from './live-call.mjs';
 import {renderAnswerView} from './answer-view.mjs';
 import {reviewTranscript} from './transcript-review.mjs';
@@ -245,7 +250,7 @@ function replyFailure(run){
  * transport, Blob-capable WorkspaceDrafts and sharing. onOriginal receives
  * an exact source object {record_id,version,quote,...}. Opening/referencing never sends a message.
  */
-export function createAccountConversation({ root, onNavigate, request, assetURL, notePreview, latestNoteAction, onOpenSpace, onSpacesChanged, openExternal, agentBridge, onManageLocalAgents, readLocalChat, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, liveCaptions, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onTranscriptRecord=()=>{}, noteEditView=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, macChat=false, paneMode=null, source, onBack=null, onBackToMain=null, prepareContext=null, cardIO=null, capabilities = {} } = {}) {
+export function createAccountConversation({ root, onNavigate, request, assetURL, notePreview, latestNoteAction, onOpenSpace, onSpacesChanged, openExternal, agentBridge, onManageLocalAgents, readLocalChat, getIdentity, drafts, reminders = null, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, liveCaptions, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onTranscriptRecord=()=>{}, noteEditView=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, macChat=false, paneMode=null, source, onBack=null, onBackToMain=null, prepareContext=null, cardIO=null, capabilities = {} } = {}) {
   const macDiscussion=source==='macos'&&contextBar&&target?.kind==='card';
   const localChat = !!cardIO || source === 'macos' && !!readLocalChat && (chatPage || !!prepareContext);
   let mainSnapshot=null, previousAI=false, accessLost=false;
@@ -2102,6 +2107,71 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
           row.append(panel);
         }
       }
+      if(message.role==='assistant'&&Array.isArray(message.collection_cards)&&!message.evidence_withheld){
+        const owner=copy(bound),token=epoch,messageID=message.id;
+        const updateCollectionCard=next=>{
+          const target=messages.find(item=>item.id===messageID);
+          if(target?.collection_cards)target.collection_cards=target.collection_cards.map(item=>item.id===next.id?next:item);
+        };
+        for(const card of message.collection_cards){
+          if(!card?.id)continue;
+          let panel=retained?.row.querySelector(':scope > .collection-card[data-collection-card-id="'+CSS.escape(card.id)+'"]');
+          if(panel?.updateCard){
+            panel.updateCard(card);
+          }else{
+            panel=renderCollectionCard(card,{
+              request:(path,options)=>call(path,options,owner,token),
+              onSource:source=>{
+                if(current(owner,token))Promise.resolve(onOriginal({...copy(source),identity:copy(owner)},panel))
+                  .catch(error=>{if(current(owner,token))announce(error.message,true);});
+              },
+              onUpdate:updateCollectionCard
+            });
+            if(panel)panel.dataset.collectionCardId=card.id;
+          }
+          if(panel)row.append(panel);
+        }
+      }
+      if(message.role==='assistant'&&Array.isArray(message.memory_cards)&&!message.evidence_withheld){
+        const owner=copy(bound),token=epoch,messageID=message.id;
+        const updateMemoryCard=next=>{
+          const target=messages.find(item=>item.id===messageID);
+          if(target?.memory_cards)target.memory_cards=target.memory_cards.map(item=>item.id===next.id?next:item);
+        };
+        for(const card of message.memory_cards){
+          if(!card?.id)continue;
+          let panel=retained?.row.querySelector(':scope > .memory-card[data-memory-card-id="'+CSS.escape(card.id)+'"]');
+          if(panel?.updateCard){panel.updateCard(card);}
+          else{
+            panel=renderMemoryCard(card,{request:(path,options)=>call(path,options,owner,token),onUpdate:updateMemoryCard});
+            if(panel)panel.dataset.memoryCardId=card.id;
+          }
+          if(panel)row.append(panel);
+        }
+      }
+      if(message.role==='assistant'&&Array.isArray(message.place_cards)&&!message.evidence_withheld){
+        const owner=copy(bound),token=epoch;
+        for(const card of message.place_cards){
+          const panel=renderPlaceCard(card,{onOpen:source=>{
+            if(current(owner,token))Promise.resolve(onOriginal({...copy(source),identity:copy(owner)})).catch(error=>{if(current(owner,token))announce(error.message,true);});
+          }});
+          if(panel)row.append(panel);
+        }
+      }
+      if(message.role==='assistant'&&Array.isArray(message.reminder_cards)&&!message.evidence_withheld&&reminders){
+        const owner=copy(bound),token=epoch;
+        for(const card of message.reminder_cards){
+          if(!card?.id)continue;
+          let panel=retained?.row.querySelector(':scope > .reminder-card[data-reminder-card-id="'+CSS.escape(card.id)+'"]');
+          if(!panel){
+            panel=renderReminderCard(card,{reminders,drafts,onOpen:source=>{
+              if(current(owner,token))Promise.resolve(onOriginal({...copy(source),identity:copy(owner)})).catch(error=>{if(current(owner,token))announce(error.message,true);});
+            }});
+            if(panel)panel.dataset.reminderCardId=card.id;
+          }
+          if(panel)row.append(panel);
+        }
+      }
       if(message.answer_view){
         const owner=copy(bound),token=epoch;
         const panel=renderAnswerView(message,{
@@ -2138,18 +2208,24 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
         }
       }
       if(message.role==='assistant'&&Array.isArray(message.schedule_cards)){
+        const owner=copy(bound),token=epoch,messageID=message.id;
+        const updateScheduleCard=next=>{
+          const target=messages.find(item=>item.id===messageID);
+          if(target?.schedule_cards)target.schedule_cards=target.schedule_cards.map(item=>item.id===next.id?next:item);
+        };
         for(const card of message.schedule_cards){
-          if(!UUID.test(card?.id)||!card.rrule)continue;
-          const control=button('',runAction(()=>onAgentSpace({agentID:'tormie',tab:'tasks',taskID:card.id})),'chat-schedule-card');
-          control.dataset.scheduleId=card.id;
-          const label=translateUI('chat.'+(({draft:'scheduleDraft',active:'scheduleActive',paused:'schedulePaused',ended:'scheduleEnded'})[card.state]||'scheduleTask'));
-          const head=node('span',label);
-          head.insertAdjacentHTML('afterbegin',icon('clock',16));
-          const when=card.state==='ended'?'':scheduleDate(card.scheduled_at);
-          control.append(head,node('strong',card.title),
-            node('span',[ruleParts(card.rrule).repeat,when&&translateUI('chat.localTime',{time:when})].filter(Boolean).join(' · ')),
-            node('b',translateUI(card.state==='draft'?'chat.reviewEnable':'chat.manageTask')));
-          row.append(control);
+          if(!UUID.test(card?.id||'')||!card.rrule)continue;
+          let panel=retained?.row.querySelector(':scope > .task-card[data-schedule-id="'+CSS.escape(card.id)+'"]');
+          if(panel?.updateCard){
+            panel.updateCard(card);
+          }else{
+            panel=renderTaskCard(card,{
+              request:(path,options)=>call(path,options,owner,token),
+              onOpen:onAgentSpace?detail=>{void runAction(()=>onAgentSpace(detail))();}:undefined,
+              onUpdate:updateScheduleCard
+            });
+          }
+          if(panel){panel.dataset.scheduleId=card.id;row.append(panel);}
         }
       }
       if(onOpenSpace&&message.role==='assistant'&&Array.isArray(message.spaces)){
@@ -3941,9 +4017,8 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       if(!Array.isArray(message.schedule_cards))continue;
       message.schedule_cards=message.schedule_cards.flatMap(card=>{
         if(card.id!==task.id||card.version>task.version)return [card];
-        return task.archived?[]:[{id:task.id,title:task.title,version:task.version,rrule:task.rrule,
-          timezone:task.timezone,scheduled_at:task.next_run_at??task.scheduled_at,
-          state:task.ended?'ended':task.enabled?'active':task.pending_review?'draft':'paused'}];
+        const next=applyTaskCard(card,task);
+        return next?[next]:[];
       });
     }
     renderMessages();

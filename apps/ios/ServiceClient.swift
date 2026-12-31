@@ -859,6 +859,109 @@ struct PersonCard: Codable, Equatable, Identifiable, Sendable {
   var previous: PersonProfile?
   var target: PersonTarget?
 }
+struct MemoryCardProfile: Codable, Equatable, Sendable {
+  var value: String
+  var section: String
+  var scope: String?
+  var until: String?
+}
+struct MemoryCardTarget: Codable, Equatable, Sendable {
+  var id: String
+  var revision: Int
+}
+struct MemoryCard: Codable, Equatable, Identifiable, Sendable {
+  var id: String
+  var state: String
+  var profile: MemoryCardProfile?
+  var previous: MemoryCardProfile?
+  var target: MemoryCardTarget?
+}
+struct ReminderCardSource: Codable, Equatable, Sendable {
+  var recordId: String
+  var version: Int
+  var coordinate: String?
+  var quote: String?
+}
+struct ReminderCard: Codable, Equatable, Identifiable, Sendable {
+  var id: String
+  var state: String?
+  var source: ReminderCardSource
+  var preview: String?
+  var at: String?
+}
+struct CollectionCardCategory: Codable, Equatable, Sendable {
+  var id: String
+  var name: String
+  var layout: String?
+}
+struct CollectionCardSchemaField: Codable, Equatable, Identifiable, Sendable {
+  var key: String
+  var label: String
+  var type: String
+  var isRequired: Bool?
+  var id: String { key }
+  enum CodingKeys: String, CodingKey { case key, label, type, isRequired = "required" }
+}
+struct CollectionCardTarget: Codable, Equatable, Sendable {
+  var id: String
+  var revision: Int
+  var title: String?
+}
+struct CollectionCardSource: Codable, Equatable, Sendable {
+  var recordId: String
+  var version: Int
+  var quote: String?
+  var coordinate: String?
+}
+struct CollectionCardProfile: Codable, Equatable, Sendable {
+  var title: String
+  var summary: String
+  var fields: [String: MCPJSON]
+  enum CodingKeys: String, CodingKey { case title, summary, fields }
+  init(title: String, summary: String, fields: [String: MCPJSON] = [:]) {
+    self.title = title; self.summary = summary; self.fields = fields
+  }
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    title = try c.decode(String.self, forKey: .title)
+    summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+    fields = try c.decodeIfPresent([String: MCPJSON].self, forKey: .fields) ?? [:]
+  }
+}
+struct CollectionCard: Codable, Equatable, Identifiable, Sendable {
+  var id: String
+  var state: String
+  var category: CollectionCardCategory?
+  var schema: [CollectionCardSchemaField]?
+  var target: CollectionCardTarget?
+  var profile: CollectionCardProfile?
+  var previous: CollectionCardProfile?
+  var occurredAt: String?
+  var source: CollectionCardSource?
+  var title: String?
+}
+struct PlaceCardNote: Codable, Equatable, Identifiable, Sendable {
+  var id: String
+  var title: String?
+  var capturedAt: String?
+  var version: Int?
+  var quote: String?
+  var coordinate: String?
+}
+struct PlaceCardPlace: Codable, Equatable, Identifiable, Sendable {
+  var id: String
+  var label: String
+  var category: String?
+  var detail: String?
+  var count: Int?
+  var notes: [PlaceCardNote]?
+}
+struct PlaceCard: Codable, Equatable, Identifiable, Sendable {
+  var id: String
+  var state: String?
+  var query: String?
+  var places: [PlaceCardPlace]?
+}
 struct PersonDirectory: Decodable, Sendable {
   struct Item: Decodable, Identifiable, Sendable {
     var profile: PersonProfile
@@ -900,6 +1003,10 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
   }
   var replyTo: Reply? = nil
   var contactCards: [PersonCard]? = nil
+  var memoryCards: [MemoryCard]? = nil
+  var collectionCards: [CollectionCard]? = nil
+  var placeCards: [PlaceCard]? = nil
+  var reminderCards: [ReminderCard]? = nil
   var scheduleCards: [ChatScheduleCard]? = nil
   var answerView: MCPJSON? = nil
   var noteEditProposal: Bool? = nil
@@ -909,7 +1016,7 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
     case id
     case conversationID = "conversationId"
     case agentID = "agentId"
-    case role, text, sources, answerView, contactCards, scheduleCards, memorySources, citationSources, agentName, spaceVersion, reactions, reactionVersion, replyTo, noteEditProposal, createdAt, status
+    case role, text, sources, answerView, contactCards, memoryCards, collectionCards, placeCards, reminderCards, scheduleCards, memorySources, citationSources, agentName, spaceVersion, reactions, reactionVersion, replyTo, noteEditProposal, createdAt, status
   }
 }
 // Shared conversation identities must remain available to lightweight client
@@ -1314,6 +1421,7 @@ struct ServiceClient: Sendable {
       req.setValue("1", forHTTPHeaderField: "X-Tormie-Answer-View")
       req.setValue("1", forHTTPHeaderField: "X-Tormie-Contact-Cards")
       req.setValue("1", forHTTPHeaderField: "X-Tormie-Schedule-Cards")
+      req.setValue("1", forHTTPHeaderField: "X-Tormie-Reminder-Cards")
     }
     if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
     if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
@@ -1648,6 +1756,30 @@ struct ServiceClient: Sendable {
       method: "POST", body: json(data), idempotency: key.uuidString, timeout: 20)
     guard card.id.isEmpty || result.id == card.id, result.state == (profile == nil ? "dismissed" : "saved")
       else { throw WorkspaceError.invalidResponse }
+    return result
+  }
+  func reviewMemoryCard(_ card: MemoryCard, action: String, profile: MemoryCardProfile? = nil, key: UUID) async throws -> MemoryCard {
+    var data: [String: Any] = ["card_id": card.id]
+    if let profile { data["profile"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)) }
+    let result: MemoryCard = try await request("personal-memory/cards/" + action,
+      method: "POST", body: json(data), idempotency: key.uuidString, timeout: 20)
+    guard result.id == card.id, result.state == (action == "dismiss" ? "dismissed" : "saved")
+      else { throw WorkspaceError.invalidResponse }
+    return result
+  }
+  func reviewCollectionCard(_ card: CollectionCard, action: String, profile: CollectionCardProfile? = nil, key: UUID) async throws -> CollectionCard {
+    var data: [String: Any] = ["card_id": card.id]
+    if let profile { data["profile"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)) }
+    let result: CollectionCard = try await request("library/collections/cards/" + action,
+      method: "POST", body: json(data), idempotency: key.uuidString, timeout: 20)
+    guard result.id == card.id, result.state == (action == "dismiss" ? "dismissed" : "saved")
+      else { throw WorkspaceError.invalidResponse }
+    return result
+  }
+  func undoPerson(_ card: PersonCard, key: UUID) async throws -> PersonCard {
+    let result: PersonCard = try await request("library/contacts/undo", method: "POST",
+      body: json(["card_id": card.id]), idempotency: key.uuidString, timeout: 20)
+    guard result.id == card.id, result.state == "saved" else { throw WorkspaceError.invalidResponse }
     return result
   }
   func librarySettings() async throws -> LibrarySettings {

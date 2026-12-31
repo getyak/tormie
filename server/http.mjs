@@ -72,6 +72,7 @@ import {WritingCompanion} from './writing-companion.mjs';
 import {SetupSuggestions} from './setup-suggestions.mjs';
 import { PersonalMemory } from './personal-memory.mjs';
 import { personalMemoryRoute } from './personal-memory-routes.mjs';
+import { ReminderCards } from './reminder-cards.mjs';
 import { Library } from './library.mjs';
 import { libraryOrganizer } from './library-organizer.mjs';
 import { Panels, panelRoute } from './panels.mjs';
@@ -136,6 +137,7 @@ function assembleApplication({
 }) {
   const originalVerifier = createOriginalVerifier();
   const recordPlaces = new RecordPlaces(store, config.photon_url, fetchImpl);
+  store.recordPlaces = recordPlaces;
   const privacy = new AccountPrivacy({store,config}); store.privacy=privacy;
   const snapshots = readingLinks(store);
   const library = new Library(store, { privacy, organize: libraryOrganizer(config.ai, fetchImpl) });
@@ -143,6 +145,7 @@ function assembleApplication({
   store.library = library;
   const personalMemory = new PersonalMemory(store,config.ai,fetchImpl);
   store.personalMemory = personalMemory;
+  store.reminderCards = new ReminderCards(store);
   const noteLinks = createNoteLinks(store);
   store.noteLinks = noteLinks;
   store.noteLinkOrigins = [apiOrigin,webOrigin?.origin].filter(Boolean);
@@ -371,6 +374,14 @@ function assembleApplication({
       if(answer_view)value={...value,answer_view};
       const contacts=value.evidence_withheld?[]:library.contacts.cards(session.user_id,value.id);
       if(contacts.length)value={...value,contact_cards:contacts};
+      const collectionCards=value.evidence_withheld?[]:library.collectionCards.cards(session.user_id,value.id);
+      if(collectionCards.length)value={...value,collection_cards:collectionCards};
+      const memoryCards=value.evidence_withheld?[]:store.personalMemory?.cards?.cards(session.user_id,value.id)||[];
+      if(memoryCards.length)value={...value,memory_cards:memoryCards};
+      const placeCards=value.evidence_withheld?[]:store.recordPlaces?.cards?.cards(session.user_id,value.id)||[];
+      if(placeCards.length)value={...value,place_cards:placeCards};
+      const reminderCards=value.evidence_withheld?[]:store.reminderCards?.cards(session.user_id,value.id)||[];
+      if(reminderCards.length)value={...value,reminder_cards:reminderCards};
       const spaces=library.pages.attachments(session.user_id,value.id);
       const cards=tasks.messageCards(session.user_id,value.id);
       if(spaces.length||cards.length)return {...value,...(spaces.length?{spaces}:{}),...(cards.length?{schedule_cards:cards}:{})};
@@ -484,6 +495,7 @@ function assembleApplication({
         ...(liveCalls.openai && mayCall(owner) ? {live_calls:true} : {}),
         ...(liveCalls.seed && mayCall(owner) ? {live_seeduplex:true} : {}),
         ...(liveCalls.seed && owner && mayCall(owner) && config.ai.enabled ? {live_seeduplex_tools:true} : {}),
+        collection_cards:true, memory_cards:true, place_cards:true, reminder_cards:true,
         memory_search_aliases: true,
       },
     };
@@ -1853,7 +1865,8 @@ function assembleApplication({
           dshClient:{goal:/^\/goal\s+\S/u.test(input.text||'')&&!input.note_research&&!input.writing_draft,timeZone:input.context_timezone,interactive:signedIn&&!agentRoomBinding&&input.dsh_interactive===true,
             contacts:signedIn&&!agentRoomBinding&&request.headers['x-tormie-contact-cards']==='1',
             answerView:signedIn&&!agentRoomBinding&&request.headers['x-tormie-answer-view']==='1',
-            schedule:signedIn&&!agentRoomBinding&&request.headers['x-tormie-schedule-cards']==='1'},
+            schedule:signedIn&&!agentRoomBinding&&request.headers['x-tormie-schedule-cards']==='1',
+            reminders:signedIn&&!agentRoomBinding&&request.headers['x-tormie-reminder-cards']==='1'},
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,chatSequence,card_reflection:reflection,
           ...(messageOnly?{context_mode:'message_only'}:{}),
           writing_draft:input.writing_draft,

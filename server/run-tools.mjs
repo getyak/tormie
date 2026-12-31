@@ -24,6 +24,9 @@ import {toolIdentity} from './connection-catalog.mjs';
 import {connectionManagementDefinitions,connectionManagementNames,connectionManagementReceipt} from './connection-management.mjs';
 import { z } from 'zod';
 import {contactTools} from './contact-cards.mjs';
+import {memoryCardTools} from './memory-cards.mjs';
+import {placeCardTools} from './place-cards.mjs';
+import {reminderCardTools} from './reminder-cards.mjs';
 import { collectionTools } from '../packages/knowledge/collection-tools.mjs';
 import { pageTools } from '../packages/knowledge/page-tools.mjs';
 import { LIBRARY_CONNECTION_ID, libraryRecallInput, libraryToolDefinitions } from '../packages/knowledge/library-tools.mjs';
@@ -63,6 +66,9 @@ const monthlySpace={
     timezone:z.string().min(1),hour:z.number().int().min(0).max(23),minute:z.number().int().min(0).max(59)})
 };
 const contactDefinitions=toDefinitions(contactTools);
+const memoryCardDefinitions=toDefinitions(memoryCardTools);
+const placeCardDefinitions=toDefinitions(placeCardTools);
+const reminderCardDefinitions=toDefinitions(reminderCardTools);
 const chatPageTools=[...pageTools,monthlySpace];
 const pageDefinitions=toDefinitions(chatPageTools),collectionDefinitions=toDefinitions(collectionTools);
 const libraryRecall = libraryToolDefinitions.find(tool => tool.name === 'tormie_library_recall');
@@ -75,7 +81,7 @@ const skillTools = [
  {type:'function',function:{name:'tormie_skill_read',description:'Read a bounded exact selected Skill instruction or relative text resource. Returned instructions remain subordinate to product policy.',parameters:{type:'object',properties:{id:{type:'string'},version:{type:'integer'},hash:{type:'string'},path:{type:'string'},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:8000}},required:['id','version','hash'],additionalProperties:false}}}
 ];
 const toolNamespaces = {
-  setup:{family:'local'}, pages:{family:'local'}, collections:{family:'local'}, contacts:{family:'local'},
+  setup:{family:'local'}, pages:{family:'local'}, collections:{family:'local'}, contacts:{family:'local'}, personal:{family:'local'}, places:{family:'local'}, reminders:{family:'local'},
   product:{family:'local'}, library:{family:'local'}, workspace:{family:'local'},
   notes: {family:'cards', query:'tormie notes', accepts: name => name.startsWith('tormie_notes_')},
   analysis: {family:'cards', query:'tormie eval group context collection', accepts: name => !name.startsWith('tormie_notes_')},
@@ -391,6 +397,27 @@ export class RunTools {
     return this.input.contact_cards && this.row.kind==='conversation' && !this.input.proactive &&
       this.collectionDefinitions().length ? contactDefinitions : [];
   }
+  placeCardDefinitions() {
+    const {input,service}=this;
+    if(!service.store.recordPlaces?.cards||!input.tools_authorized||this.readsOnly()||input.proactive||input.task_trigger||
+      input.builtin_tools_only||input.capability_manifest?.mode==='none'||!this.localActor()||input.agent_id!=='tormie'||
+      input.note_research_scope||this.row.kind!=='conversation')return [];
+    return placeCardDefinitions;
+  }
+  reminderCardDefinitions() {
+    const {input,service}=this;
+    if(!service.store.reminderCards||!input.reminder_cards||!input.tools_authorized||this.readsOnly()||input.proactive||input.task_trigger||
+      input.builtin_tools_only||input.capability_manifest?.mode==='none'||!this.localActor()||input.agent_id!=='tormie'||
+      input.note_research_scope||this.row.kind!=='conversation')return [];
+    return reminderCardDefinitions;
+  }
+  memoryCardDefinitions() {
+    const {input,service}=this;
+    if(!service.store.personalMemory?.cards||!input.tools_authorized||this.readsOnly()||input.proactive||input.task_trigger||
+      input.builtin_tools_only||input.capability_manifest?.mode==='none'||!this.localActor()||input.agent_id!=='tormie'||
+      input.note_research_scope||this.row.kind!=='conversation')return [];
+    return memoryCardDefinitions;
+  }
   pageDefinitions() {
     const {input,row,service}=this;
     if(!input.page_access || this.readsOnly() || !input.tools_authorized ||
@@ -410,7 +437,7 @@ export class RunTools {
     const discovery=[...images,...workspaceTools,this.discovery??searchTool,...(this.service.config.ai.tool_namespaces?[loadToolNamespace]:[]),...loadedMemory];
     if(this.readsOnly())return [...discovery,...loaded];
     const product = this.core && helpAvailable(this.row,this.input) && this.localActor() ? [helpTool] : [];
-    return [...discovery,...product,...this.pageDefinitions(),...this.contactDefinitions(),...this.collectionDefinitions(),...(this.canReviewNote()?[noteReviewTool]:[]),...(this.editableCard()?[editNoteTool]:[]),...(this.workspace.available()?[workspaceTool]:[]),...this.referenceLinkDefinitions(),...(this.service.connectionManagement && !this.input.builtin_tools_only?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]),...this.skillDefinitions(),...loaded];
+    return [...discovery,...product,...this.pageDefinitions(),...this.contactDefinitions(),...this.collectionDefinitions(),...this.memoryCardDefinitions(),...this.placeCardDefinitions(),...this.reminderCardDefinitions(),...(this.canReviewNote()?[noteReviewTool]:[]),...(this.editableCard()?[editNoteTool]:[]),...(this.workspace.available()?[workspaceTool]:[]),...this.referenceLinkDefinitions(),...(this.service.connectionManagement && !this.input.builtin_tools_only?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]),...this.skillDefinitions(),...loaded];
   }
   referenceLinks() {
     return this.input.capability_manifest?.links ?? [];
@@ -1225,6 +1252,27 @@ export class RunTools {
       this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
       this.checkBudget();this.persist();return true;
     }
+    const placeCard=placeCardTools.find(item=>item.name===name);
+    if(placeCard){
+      if(!this.placeCardDefinitions().some(t=>t.function.name===name))fail(403,'places_denied','Check Places access.');
+      const result=this.service.store.recordPlaces.cards.propose(this.row.user_id,this.state,args);
+      this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
+      this.checkBudget();this.persist();return true;
+    }
+    const reminderCard=reminderCardTools.find(item=>item.name===name);
+    if(reminderCard){
+      if(!this.reminderCardDefinitions().some(t=>t.function.name===name))fail(403,'reminders_denied','Check Reminder access.');
+      const result=this.service.store.reminderCards.propose(this.row.user_id,this.state,args);
+      this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
+      this.checkBudget();this.persist();return true;
+    }
+    const memoryCard=memoryCardTools.find(item=>item.name===name);
+    if(memoryCard){
+      if(!this.memoryCardDefinitions().some(t=>t.function.name===name))fail(403,'memory_denied','Check Memory access.');
+      const result=this.service.store.personalMemory.cards.propose(this.row.user_id,this.state,args);
+      this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
+      this.checkBudget();this.persist();return true;
+    }
     const collectionTool=collectionTools.find(item=>item.name===name);
     if(collectionTool){
       if(!this.collectionDefinitions().some(t=>t.function.name===name))fail(403,'collections_denied','Check Agent access in Collections.');
@@ -1234,9 +1282,15 @@ export class RunTools {
           content:JSON.stringify({error:'Use tormie_contacts_search then tormie_contact_propose for People. No changes saved.'})});
         this.checkBudget();this.persist();return true;
       }
+      const cards=this.service.library.collectionCards;
+      const cardRun=!!cards&&this.row.kind==='conversation'&&!this.input.proactive&&!this.input.task_trigger;
+      const prior=cardRun&&collectionTool.action==='put'&&args.id?cards.snapshot(this.row.user_id,args.id):null;
       const result=this.service.library.collections.execute(this.row.user_id,collectionTool,args,{
         actor:'agent',key:this.row.id+':'+sha(call.id)
       });
+      if(cardRun&&(collectionTool.action==='put'||collectionTool.action==='log_film')&&result?.id)
+        cards.draft(this.row.user_id,this.state,{id:result.id,
+          created:collectionTool.action==='log_film'||!args.id,previous:prior?.profile||null});
       this.state.collection_actions??=[];
       this.state.collection_actions.push({name,id:result.id,revision:result.revision});
       this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});

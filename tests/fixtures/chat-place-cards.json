@@ -1,0 +1,26 @@
+{
+  "id": "eeeeeeee-1111-4111-8111-111111111111",
+  "role": "assistant",
+  "text": "You saved two notes in Kyoto.",
+  "created_at": "2026-12-31T18:10:00Z",
+  "place_cards": [
+    {
+      "id": "ffffffff-1111-4111-8111-111111111111",
+      "state": "saved",
+      "query": "Kyoto",
+      "places": [
+        {
+          "id": "wikidata:Q34600",
+          "label": "Kyoto",
+          "category": "City",
+          "detail": "Kyoto Prefecture, Japan",
+          "count": 2,
+          "notes": [
+            {"id": "10000000-0000-4000-8000-000000000001", "title": "A quiet morning in Kyoto.", "captured_at": "2026-12-31T02:00:00Z", "version": 2, "quote": "A quiet morning in Kyoto."},
+            {"id": "10000000-0000-4000-8000-000000000002", "title": "Tea by the river.", "captured_at": "2026-12-30T02:00:00Z", "version": 1, "quote": "Tea by the river."}
+          ]
+        }
+      ]
+    }
+  ]
+}
