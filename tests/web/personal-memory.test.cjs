@@ -130,6 +130,7 @@ test('Library Memory resolves conflicts, merges duplicates, splits and forgets a
   assert.match(pendingText,/Travel stories start with the route/);
   assert.match(pendingText,/Travel stories open with a scene/);
   assert.equal(await p.locator('.pm-conflicts blockquote').innerText(),next);
+  assert.equal(await p.locator('.pm-conflicts [data-mem=conflict-source]').count(),1);
   if(process.env.TORMIE_MEMORY_SHOTS)await p.screenshot({path:join(process.env.TORMIE_MEMORY_SHOTS,'memory-conflict-desktop.png')});
   await p.setViewportSize({width:390,height:820});
   assert(await p.locator('.pm-body').evaluate(el=>el.scrollWidth<=el.clientWidth+1));

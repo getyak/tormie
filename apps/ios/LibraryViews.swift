@@ -825,7 +825,7 @@ private struct PersonalMemoryPage: View {
   }
   struct Conflict: Identifiable, Decodable {
     struct Side: Decodable { let value: String; let scope: String? }
-    struct Source: Decodable { let type, time, quote: String }
+    struct Source: Decodable { let type, time, quote: String; let id: String?; let version: Int? }
     let id: String
     let revision: Int
     let value: String
@@ -1054,6 +1054,14 @@ private struct PersonalMemoryPage: View {
             Text(language.text(.personalCurrent) + ": " + label(conflict.current.value, conflict.current.scope)).font(.subheadline)
             Text(language.text(.personalProposed) + ": " + label(conflict.value, conflict.scope)).font(.subheadline)
             Text(conflict.source.quote).font(.footnote).foregroundStyle(.secondary)
+            if conflict.source.type == "notes", let id = conflict.source.id, let version = conflict.source.version {
+              NavigationLink {
+                LibrarySourceDetail(access: access,
+                  source: LibrarySource(recordID: id, version: version, coordinate: "original_text", sourceHash: "", quote: conflict.source.quote))
+              } label: {
+                Label(language.text(.personalOriginal), systemImage: "doc.text")
+              }.font(.footnote)
+            }
             HStack {
               Button(language.text(.personalUseNew)) {
                 submit(["action": "resolve", "id": conflict.id, "revision": conflict.revision, "resolution": "replace"])

@@ -132,6 +132,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
         </div>
         <small>${t(row.source.type)} · ${date(row.source.time,true)}</small>
         <blockquote>${esc(row.source.quote)}</blockquote>
+        ${row.source.type==='notes'?`<button type="button" data-mem="conflict-source" data-id="${row.id}">${t('original')}</button>`:''}
         <div class="pm-actions">
           <button type="button" class="pm-primary" data-mem="resolve-replace" data-id="${row.id}" data-revision="${row.revision}">${t('useNew')}</button>
           <button type="button" data-mem="resolve-keep" data-id="${row.id}" data-revision="${row.revision}">${t('keepBoth')}</button>
@@ -339,6 +340,12 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     if(action==='source'){
       const source=history[Number(control.dataset.index)].source;
       return onOriginal({record_id:source.id,version:source.version,quote:source.quote,coordinate:'original_text'});
+    }
+    if(action==='conflict-source'){
+      const row=(state.conflicts||[]).find(item=>item.id===control.dataset.id);
+      if(row?.source?.type==='notes')
+        return onOriginal({record_id:row.source.id,version:row.source.version,quote:row.source.quote,coordinate:'original_text'});
+      return;
     }
     if(action==='reopen')return submit({action:'reopen',id:control.dataset.id,revision:Number(control.dataset.revision)});
     if(action==='forget-retired')return submit({action:'forget',id:control.dataset.id,revision:Number(control.dataset.revision)});
