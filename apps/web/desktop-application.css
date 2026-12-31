@@ -1661,6 +1661,11 @@
   :root body .desktop-workspace-dialog .account-conversation .conversation-composer textarea { min-height:44px; }
   :root body .desktop-workspace-dialog .account-conversation.desktop-chat .conversation-attachment-panel button:not([hidden]),
   :root body .desktop-workspace-dialog .account-conversation .conversation-attachment-panel summary { min-width:44px; min-height:44px; }
+  :root body .desktop-workspace-dialog :is(.conversation-directory,.discussion-inspection) :is(button,summary) { min-width:44px; min-height:44px; }
+  :root body .desktop-workspace-dialog :is(.conversation-directory,.discussion-inspection) :is(input:not([type=checkbox]):not([type=radio]),select) { min-width:44px; min-height:44px; }
+  :root body .desktop-workspace-dialog .chat-history-row,
+  :root body .desktop-workspace-dialog [data-chat-page] .conversation-directory[open] .side-chats-results button.chat-history-row { min-height:44px; }
+  :root body .desktop-workspace-dialog .chat-popover-close { min-width:44px; min-height:44px; }
 }
 
 /* Keep narrow Notes headers calm: search is a compact 44px target until opened. */
