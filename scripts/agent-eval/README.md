@@ -77,7 +77,7 @@ Here the final replay occupies `candidate-0` and `candidate-250`. The dialogue w
 
 ## Offline retrieval comparison
 
-Run `node scripts/agent-eval/experience-replay.mjs` for a deterministic, synthetic diagnostic against the checkout's CardTools, People directory, Library recall and conversation search. It uses a disposable local store, no account credentials and no provider. Output includes the expected sources, ranked hits with versions and text layers, separate counts of note searches and directory lookups, People lookup outcomes, Library recall keys and conversation search outcomes. The saved-link checks cover both directions, restricted scope, an edited target and removal.
+Run `node scripts/agent-eval/experience-replay.mjs` for a deterministic, synthetic diagnostic against the checkout's CardTools, People directory, Library recall, curated Memory matching and conversation search. It uses a disposable local store, no account credentials and no provider. Output includes the expected sources, ranked hits with versions and text layers, separate counts of note searches and directory lookups, People lookup outcomes, Library recall keys and conversation search outcomes. The saved-link checks cover both directions, restricted scope, an edited target and removal.
 
 Each query gets at most three records. Count one hit per expected record per query. Compare literal and hybrid searches against two **assisted** conditions. One appends the results of manually supplied clues. The other checks a synthetic contact alias or a supplied film title and keeps the remaining literal terms. These are diagnostic conditions with different inputs and costs. They do not measure model performance or prove that a ranking change will generalize. Use held-out queries and controlled single-variable trials before shipping a retrieval change.
 
@@ -104,3 +104,7 @@ Library recall with an explicit alias term (`terms: ["小秋"]`) resolves to the
 ### Conversation search
 
 Conversation search checks six queries (five positive expectations for one message or title, one negative query): exact phrase, spaced terms, punctuation, framed speech (`上次说的 预算 发布`), a title term split across words, and an absent term. Literal substring matching previously found only the exact phrase (1/5 expected); the current plan matching finds all five with 0 extra. Literal phrases still take precedence, every remaining meaningful term must occur, question fillers are ignored, and a short Chinese name is not split into independent characters. The account executor and local desktop reader use the same matching helpers from the shared conversation contract.
+
+### Curated Memory search
+
+Curated Memory matching checks five queries (four positive item expectations and one negative query): exact phrase, spaced terms, punctuation, a People alias and an absent term. The runtime previously matched only one literal full-string query (1/4 expected); it now finds all four with 0 extra. Matching uses the same literal-first term plan as conversation search, may resolve an unambiguous People alias when collection access is enabled, and never returns ineligible sources. The MCP reader keeps its existing whitespace-term search.

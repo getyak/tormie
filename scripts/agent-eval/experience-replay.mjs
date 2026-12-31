@@ -10,6 +10,7 @@ import {Library} from '../../server/library.mjs';
 import {CardTools} from '../../server/card-tools.mjs';
 import {createNoteLinks} from '../../server/note-links.mjs';
 import {RunService} from '../../server/runs.mjs';
+import {searchCuratedMemory} from '../../server/memory-search.mjs';
 
 const directory=mkdtempSync(join(tmpdir(),'tormie-recall-'));
 const store=new Store(directory);
@@ -147,6 +148,35 @@ try {
       extra:[...new Set(keys)].filter(key => !expectedRecall.includes(key)).length};
   };
   const libraryRecall = {alias:recallLane(['小秋']),literal:recallLane(['林知秋'])};
+  const memoryItems=[
+    {id:'travel',title:'旅行偏好',text:'坐飞机时喜欢靠窗座位。'},
+    {id:'drink',title:'饮品',text:'平时喝乌龙茶。'},
+    {id:'person',title:'朋友',text:'林知秋喜欢桂花茶。'},
+    {id:'boring',title:'待办',text:'整理书架上的旧照片。'}
+  ];
+  const memoryDirectory=contacts.identities(owner);
+  const memoryCases=[
+    ['原词','旅行偏好',['travel']],
+    ['多词','旅行 靠窗',['travel']],
+    ['标点','靠窗座位？',['travel']],
+    ['别名','小秋',['person']],
+    ['无此记录','乌龙茶 咖啡',[]]
+  ];
+  const memoryResults=memoryCases.map(([type,query,expected])=>{
+    const found=searchCuratedMemory(memoryItems,query,{aliasDirectory:memoryDirectory}).map(item=>item.id);
+    return {type,query,expected,found};
+  });
+  let memoryHit=0,memoryTotal=0,memoryReturned=0,memoryExtra=0,memoryComplete=0,memoryPositive=0;
+  for(const row of memoryResults){
+    const found=new Set(row.found);
+    memoryTotal+=row.expected.length;
+    memoryReturned+=found.size;
+    memoryHit+=row.expected.filter(key=>found.has(key)).length;
+    memoryExtra+=row.found.filter(key=>!row.expected.includes(key)).length;
+    if(row.expected.length){memoryPositive++;if(row.expected.every(key=>found.has(key)))memoryComplete++;}
+  }
+  const memory={hit:memoryHit,total:memoryTotal,returned:memoryReturned,extra:memoryExtra,
+    positive:memoryPositive,complete:memoryComplete};
   const runs=new RunService({store,config:{ai:{}}});
   const chat=runs.agents.contexts.topic(owner,'tormie',{title:'季度复盘计划'});
   const chatMessage=store.createMessage(owner,{conversation_id:chat.id,text:'我们下周讨论预算方案和发布时间。'},randomUUID());
@@ -190,7 +220,7 @@ try {
   links.change(owner,palette.id,{...link,remove:connection.id});
   assert.deepEqual(linked(palette),[]);
   assert.deepEqual(linked(ferry),[]);
-  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,conversations,conversationResults,savedLinks:'passed'},null,2));
+  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,memory,memoryResults,conversations,conversationResults,savedLinks:'passed'},null,2));
 } finally {
   store.close();
   rmSync(directory,{recursive:true,force:true});

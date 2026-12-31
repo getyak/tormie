@@ -10,6 +10,7 @@ import { emailReviewDigest, confirmEmailReview } from './gmail.mjs';
 import { Fault, fail, sha } from './store.mjs';
 import { editNoteTool, draftCardEdit, NOTE_REVIEW_CONNECTION, noteReviewTool, noteReviewSchema, proposedNote, reviewedNote } from './chat-note-review.mjs';
 import { unique } from '../packages/conversation-tools/contract.mjs';
+import { searchCuratedMemory } from './memory-search.mjs';
 import { CONVERSATION_CONNECTION_ID, resultReferences } from './conversation-tools.mjs';
 import { publicURL, webPermissionTarget, WEB_CONNECTION_ID } from './web-search.mjs';
 import { confirmedEmptyNotes } from './note-search-outcome.mjs';
@@ -1171,9 +1172,11 @@ export class RunTools {
           (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 3)))
         fail(400, 'invalid_memory_query', 'Search Memory with one short query and a limit of one to three.');
       const space = this.service.agents.context(this.row.user_id,this.input);
-      const query = args.query.trim().normalize('NFKC').toLowerCase();
-      const found = (space?.memory || []).filter(item => contextAllows(this.input,item.sources) &&
-        (item.title + '\n' + item.text).normalize('NFKC').toLowerCase().includes(query)).slice(0,args.limit ?? 3);
+      const library = this.service.library;
+      const aliasDirectory = library?.contacts && library.collections?.settings?.(this.row.user_id)?.mode !== 'off'
+        ? library.contacts.identities(this.row.user_id) : [];
+      const found = searchCuratedMemory((space?.memory || []).filter(item => contextAllows(this.input,item.sources)),
+        args.query,{aliasDirectory}).slice(0,args.limit ?? 3);
       const manifest = found.map(item => ({agent_id:this.input.agent_id,item_id:item.id,revision:memoryRevision(item)}));
       const sourcePreviews = item => (item.sources || []).map(source => ({
         ...compactSources([source])[0],quote:[...(source.quote || '')].slice(0,240).join('')
