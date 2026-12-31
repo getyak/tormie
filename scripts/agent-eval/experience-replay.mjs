@@ -53,6 +53,11 @@ try {
     company:'',email:'',phone:'',notes:'喜欢摄影，上次一起去青岛拍渡轮。'}},randomUUID());
   contacts.decide(owner,'save',{profile:{name:'周予安',alias:'',tags:[],relationship:'邻居',
     company:'',email:'',phone:'',notes:'帮我照看猫，搬家时送过陶瓷盖子。'}},randomUUID());
+  const feedFound=store.listRecords(owner,{q:'小秋',match:'keywords',limit:20}).records.map(record=>notes.get(record.id)).filter(Boolean);
+  const feedAliasExpected=['run','tea','voice'];
+  const feedAlias={query:'小秋',keys:feedFound,expected:feedAliasExpected,
+    hit:feedAliasExpected.filter(key=>feedFound.includes(key)).length,total:feedAliasExpected.length,
+    extra:feedFound.filter(key=>!feedAliasExpected.includes(key)).length};
   const filmTitles=new Map([['千与千寻','Spirited Away']]);
   const cases=[
     ['原词','松柏桥',['run','neighbor']],
@@ -272,7 +277,7 @@ try {
   links.change(owner,palette.id,{...link,remove:connection.id});
   assert.deepEqual(linked(palette),[]);
   assert.deepEqual(linked(ferry),[]);
-  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
+  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,feedAlias,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
 } finally {
   store.close();
   rmSync(directory,{recursive:true,force:true});

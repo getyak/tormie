@@ -1,6 +1,6 @@
 import { foldCardText, noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
 import { derivedRecordBody, spokenParagraphs } from '../apps/web/record-text-layer.mjs';
-import { hasSpellingMatch, supportsSpellingTolerance } from './card-search.mjs';
+import { aliasQueryPlan, hasSpellingMatch, supportsSpellingTolerance } from './card-search.mjs';
 
 const quoted = term => '"' + term.replaceAll('"', '""') + '"';
 const hanPair = /^\p{Script=Han}{2}$/u;
@@ -129,8 +129,14 @@ export function noteIndexMatch(user, branches) {
   return 'user_id : ' + quoted(user) + ' AND (' + usable.map(terms => '(' + terms.join(' AND ') + ')').join(' OR ') + ')';
 }
 
+export function noteFeedAliasPlan(store, user, query) {
+  const library = store.library;
+  if (!String(query ?? '').trim() || !library?.contacts || library.collections?.settings?.(user)?.mode === 'off') return null;
+  return aliasQueryPlan(query, library.contacts.identities(user));
+}
+
 // Trigram candidates are verified against the owned note; terms may span fields.
-export function noteFeedTextFilter(store, user, query, { spelling = true, indexed = true } = {}) {
+function noteFeedTextCore(store, user, query, { spelling = true, indexed = true } = {}) {
   const terms = noteFilterTerms(query);
   // A spelling correction can change every trigram in a short word.
   // Exact required terms still narrow the candidates when present.
@@ -169,4 +175,16 @@ export function noteFeedTextFilter(store, user, query, { spelling = true, indexe
     }
   }
   return { where, parameters, spelling: spelling && terms.some(supportsSpellingTolerance) };
+}
+
+export function noteFeedTextFilter(store, user, query, options = {}) {
+  const primary = noteFeedTextCore(store, user, query, options);
+  const alias = noteFeedAliasPlan(store, user, query);
+  if (!alias) return primary;
+  const alternate = noteFeedTextCore(store, user, alias.alternate, options);
+  return {
+    where: [`((${primary.where.join(' AND ')}) OR (${alternate.where.join(' AND ')}))`],
+    parameters: [...primary.parameters, ...alternate.parameters],
+    spelling: primary.spelling || alternate.spelling,
+  };
 }

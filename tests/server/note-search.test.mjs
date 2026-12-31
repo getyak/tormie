@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../../server/store.mjs';
+import { Library } from '../../server/library.mjs';
 import { recordTextLayer } from '../../server/record-text.mjs';
 
 const raw = '去 北 京 看 展 览。';
@@ -90,4 +92,29 @@ test('existing indexed rows are rebuilt once for displayed speech search', t => 
   reopened.db.prepare('UPDATE records SET text=? WHERE id=?').run('Synthetic replacement', derived.id);
   assert.equal(reopened.db.prepare('SELECT count(*) AS n FROM note_fulltext WHERE record_id=?').get(derived.id).n, 0);
   assert.equal(reopened.db.prepare('SELECT count(*) AS n FROM note_fulltext_pending WHERE record_id=?').get(derived.id).n, 1);
+});
+
+test('list keyword search resolves saved People aliases in both directions when collections are readable', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'note-search-alias-'));
+  const store = new Store(directory), library = new Library(store);
+  store.library = library;
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const user = store.createUser('note-search-alias@example.invalid', 'synthetic-password').id;
+  const other = store.createUser('note-search-alias-peer@example.invalid', 'synthetic-password').id;
+  const canonical = store.createRecord(user, { text: '林知秋喜欢桂花茶。' }, 'canonical-person');
+  const aliasOnly = store.createRecord(user, { text: '小秋约我周末喝茶。' }, 'alias-person');
+  store.createRecord(other, { text: '林知秋 隔壁账号' }, 'other-alias');
+  library.collections.settings(user, { mode: 'read' });
+  library.contacts.decide(user, 'save', {
+    profile: { name: '林知秋', alias: '小秋', tags: [], relationship: '', company: '', email: '', phone: '', notes: '' }
+  }, randomUUID());
+  const keyword = (q, options = {}) => store.listRecords(user, { q, match: 'keywords', ...options }).records.map(record => record.id).sort();
+  const expected = [canonical.id, aliasOnly.id].sort();
+  assert.deepEqual(keyword('小秋'), expected);
+  assert.deepEqual(keyword('林知秋'), expected);
+  assert.deepEqual(keyword('小秋', { search_order: 'exact_first' }), expected);
+  library.collections.settings(user, { mode: 'off' });
+  assert.deepEqual(keyword('小秋'), [aliasOnly.id]);
+  assert.deepEqual(keyword('林知秋'), [canonical.id]);
+  assert.deepEqual(store.listRecords(user, { q: '小秋', match: 'literal' }).records.map(record => record.id), [aliasOnly.id]);
 });

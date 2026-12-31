@@ -1,6 +1,6 @@
 import {privateAnswerView} from './answer-view.mjs';
 import { capturePlaceContext, replaceCapturePlace } from '../apps/web/note-location.mjs';
-import { installNoteIndex, noteFeedTextFilter } from './note-index.mjs';
+import { installNoteIndex, noteFeedAliasPlan, noteFeedTextFilter } from './note-index.mjs';
 import { installPlaces, recordPlaceFilter } from './record-places.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
@@ -639,6 +639,7 @@ export class Store {
   listRecords(user, { limit = 60, cursor = null, match = '', sort = 'newest', if_revision, search_order, ...scope } = {}, { agent = false, revisionEpoch, canContinue } = {}) {
     const filter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
     const { where, args, q, responseScope } = filter;
+    const feedAlias = match === 'keywords' && q.trim() ? noteFeedAliasPlan(this, user, q) : null;
     const direction = sort === 'oldest' ? 'ASC' : 'DESC';
     const comparison = sort === 'oldest' ? '>' : '<';
     limit = Math.min(100, Math.max(1, Number(limit) || 60));
@@ -651,7 +652,7 @@ export class Store {
       // Chat and run activity do not change Notes. Record events also cover
       // derived voice-job state returned on the record, without a version edit.
       const { seq } = this.db.prepare("SELECT max(seq) AS seq FROM (SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record' UNION ALL SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record_place')").get(user, user);
-      notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope, ...(progressive ? ['exact_first'] : [])]));
+      notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope, ...(progressive ? ['exact_first'] : []), ...(feedAlias ? ['alias', feedAlias.alternate] : [])]));
       if (!cursor && if_revision === notesRevision) return { unchanged: true, notes_revision: notesRevision, server_time: now(), ...responseScope };
     }
     let cursorSQL = '';
