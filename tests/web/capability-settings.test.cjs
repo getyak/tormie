@@ -5,12 +5,12 @@ const {readFile}=require('node:fs/promises');
 const {join}=require('node:path');
 const {chromium,webkit}=require('playwright');
 
-async function fixture(t,{local=false,deferOpen=false}={}){
+async function fixture(t,{local=false,deferOpen=false,viewport={width:1280,height:720},hasTouch=false}={}){
  const server=createServer(async(req,res)=>{if(req.url==='/')return res.end('<!doctype html><html lang="en"><title>Synthetic unified setup</title><body></body></html>');try{if(/^\/assets\/plugins\/[a-z-]+\.png$/.test(req.url)){
   res.setHeader('Content-Type','image/png');
   return res.end(await readFile(join(__dirname,'../../apps/ios/Resources/ConnectApps',req.url.split('/').pop())));
  }res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(await readFile(join(__dirname,'../../apps/web',req.url)));}catch{res.writeHead(404).end();}});
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const browser=await chromium.launch();const page=await browser.newPage();page.setDefaultTimeout(1500);t.after(async()=>{await browser.close();await new Promise(resolve=>server.close(resolve));});await page.goto('http://127.0.0.1:'+server.address().port,{timeout:10000});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const browser=await chromium.launch();const context=await browser.newContext({viewport,hasTouch});const page=await context.newPage();page.setDefaultTimeout(1500);t.after(async()=>{await browser.close();await new Promise(resolve=>server.close(resolve));});await page.goto('http://127.0.0.1:'+server.address().port,{timeout:10000});
  await page.evaluate(async({local:addLocal,deferOpen})=>{
   window.calls=[];window.owner='synthetic-owner';window.setup={connections:[],skills:[],links:[]};
   const library=window.library={agents:[{id:'tormie',name:'Tormie'},{id:'contact',name:'Synthetic Pi',location:'mac'}],connections:[{id:'tormie-cards',name:'Tormie notes',status:'connected',kind:'cards',generation:1,tools:[{name:'tormie_notes_stats',schemaHash:'synthetic-stats-schema',description:'Count notes',inputSchema:{type:'object'}},{name:'tormie_notes_read',schemaHash:'synthetic-read-schema',description:'Read an original',inputSchema:{type:'object'}}]}],skills:[{id:'method',version:1,name:'Synthetic method',description:'Read a source',instructions:'Read the synthetic original.',requires:['tormie-cards'],resources:[]}]};
@@ -686,4 +686,34 @@ test('slow preset setup leaves other plugins usable without allowing duplicate s
   finishSetup({connection});
  });
  await page.getByRole('button',{name:'Manage deepwiki',exact:true}).waitFor({timeout:5000});
+});
+test('the shared capability dialog keeps 44px touch targets and fits narrow phones', async t => {
+  for (const width of [320, 390]) {
+    const page = await fixture(t, { viewport: { width, height: 844 }, hasTouch: true });
+    const smallControls = () => page.evaluate(() => {
+      const root = document.querySelector('.unified-capability-settings');
+      if (!root) return [{ label: 'missing root', width: 0, height: 0 }];
+      const visible = e => { if (e.disabled || e.closest('[inert]') || e.closest('[hidden]')) return false; const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+      const controls = [...new Set([...root.querySelectorAll('button, summary, input:not([type=checkbox]):not([type=radio]), select, textarea')])].filter(visible);
+      const small = controls.map(e => { const r = e.getBoundingClientRect(); return { label: (e.getAttribute('aria-label') || e.textContent || e.tagName).trim().replace(/\s+/g, ' ').slice(0, 26), width: Math.round(r.width), height: Math.round(r.height) }; }).filter(item => item.width < 44 || item.height < 44);
+      const labels = [...root.querySelectorAll('label')].filter(l => l.querySelector('input[type=checkbox]') && !l.closest('[hidden]')).filter(visible).map(l => { const r = l.getBoundingClientRect(); return { label: 'label: ' + l.textContent.trim().replace(/\s+/g, ' ').slice(0, 24), width: Math.round(r.width), height: Math.round(r.height) }; }).filter(item => item.width < 44 || item.height < 44);
+      return [...small, ...labels];
+    });
+    const assertClean = async state => {
+      assert.deepEqual(await smallControls(), [], 'capability dialog controls are 44px at ' + width + ' (' + state + ')');
+      assert.equal(await page.locator('.unified-capability-settings').evaluate(node => node.scrollWidth > node.clientWidth + 1), false, 'capability dialog has no horizontal overflow at ' + width + ' (' + state + ')');
+    };
+    await assertClean('connections');
+    for (const tab of ['Connect Apps', 'Skills', 'Reference links', 'Connections']) {
+      await page.getByRole('button', { name: tab, exact: true }).click();
+      await page.waitForTimeout(150);
+      await assertClean(tab);
+    }
+    for (const name of ['Add from link', 'Review access', 'Advanced']) {
+      const summary = page.locator('.unified-capability-settings summary').filter({ hasText: name }).first();
+      if (!(await summary.count())) continue;
+      if (!(await summary.evaluate(node => node.parentElement.open))) await summary.click();
+      await assertClean(name);
+    }
+  }
 });
