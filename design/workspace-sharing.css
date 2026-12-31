@@ -329,3 +329,19 @@
   .edition-links input { background: #1a211b; color: #eef2ea; border-color: var(--line); }
   .edition-links pre { color: #282d29; }
 }
+/* Touch keeps the sharing controls easy to hit on a phone. */
+@media (pointer: coarse) {
+  .share-studio .share-modes button { display:inline-flex; align-items:center; justify-content:center; min-height:44px; }
+  .share-studio .quiet-button,
+  .share-studio .solid-button,
+  .share-studio :is(.edition-head,.edition-row) .quiet-button { min-width:44px; min-height:44px; }
+  .share-studio .share-settings select,
+  .share-studio .share-settings [type=text],
+  .share-studio .share-settings input[type=range],
+  .share-studio .share-setting-row select { min-height:44px; }
+  .share-studio .share-settings summary,
+  .share-studio .share-export-options summary { min-height:44px; }
+  .share-studio .share-toggle { min-height:44px; }
+  .share-studio .share-pages .quiet-button,
+  .share-studio .share-preview-tools .quiet-button { min-height:44px; }
+}
