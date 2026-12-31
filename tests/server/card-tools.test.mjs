@@ -554,3 +554,24 @@ test('saved derived collections are searchable, readable and hide unavailable so
   assert.equal(run('tormie_saved_collections_search',{query:'露营'}).total,0);
   assert.throws(()=>run('tormie_saved_collections_read',{collection_id:id}),{status:404});
 });
+
+test('mixed media and content queries require the media kind and match the remaining clue', t => {
+  const { add, run } = fixture(t);
+  const audio=add('随手记',{kind:'audio',meta:{text_layer:'original_text',transcript:{text:'早上买咖啡，收据放在桌上。',derived:true,provider:'doubao'}}});
+  const image=add('收据归档',{kind:'image'});
+  const text=add('咖啡清单',{});
+  const voice=run('tormie_notes_search',{query:'语音 咖啡',mode:'auto'});
+  assert.ok(voice.items.some(item=>item.ref.record_id===audio.id));
+  assert.equal(voice.items.some(item=>item.ref.record_id===text.id),false);
+  assert.equal(voice.query_info.media_filter,'audio');
+  const photo=run('tormie_notes_search',{query:'照片 收据',mode:'auto'});
+  assert.deepEqual(photo.items.map(item=>item.ref.record_id),[image.id]);
+  const cross=run('tormie_notes_search',{query:'语音 收据',mode:'auto'});
+  assert.ok(cross.items.some(item=>item.ref.record_id===audio.id));
+  assert.equal(cross.items.some(item=>item.ref.record_id===image.id),false);
+  assert.equal(run('tormie_notes_search',{query:'语音 咖啡 不存在的词',mode:'auto'}).items.length,0);
+  assert.equal(run('tormie_notes_search',{query:'语音 咖啡',mode:'literal'}).items.length,0);
+  const pure=run('tormie_notes_search',{query:'语音',mode:'auto'});
+  assert.ok(pure.items.some(item=>item.ref.record_id===audio.id));
+  assert.equal(pure.items.some(item=>item.ref.record_id===text.id),false);
+});

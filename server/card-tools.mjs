@@ -10,7 +10,7 @@ import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConce
 import { flushNoteIndex, noteIndexMatch } from './note-index.mjs';
 import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
 import { relatedNoteTerms } from '../apps/web/note-filter-terms.mjs';
-import { mediaCondition, mediaQueryKind, matchesMedia } from './media-query.mjs';
+import { mediaCondition, mediaQueryKind, matchesMedia, mixedMediaQuery } from './media-query.mjs';
 import { foldPlace } from './place-search.mjs';
 
 const inlineText = Symbol('read-authorized search');
@@ -555,6 +555,9 @@ export class CardTools {
     const mode = args.mode ?? (extra.seedRefs ? 'literal' : 'auto');
     if (!['auto', 'literal', 'fuzzy', 'semantic', 'hybrid'].includes(mode)) fail(400, 'invalid_card_arguments', 'Unknown search mode.');
     const rawQuery = extra.words?.join(' ') ?? args.query ?? args.q ?? '';
+    const mediaAllowed = ['auto', 'hybrid'].includes(mode) && scope.kind === 'library' && scope.includeAttachments !== false;
+    const mixedMedia = mediaAllowed ? mixedMediaQuery(rawQuery) : null;
+    const requiredMedia = mixedMedia?.mediaKind ?? null;
     const hybrid = mode === 'hybrid' || mode === 'semantic';
     const observation=mode==='hybrid'&&!extra.words&&scope.noteResearchScope?.mode==='question'&&
       scope.noteResearchScope.q===rawQuery?observationConcept(rawQuery):null;
@@ -576,12 +579,12 @@ export class CardTools {
     const rawExpansions = extra.words || extra.seedRefs ? [] : (args.expansions === undefined ? [] : args.expansions);
     if (!Array.isArray(rawExpansions) || rawExpansions.length > 10) fail(400, 'invalid_card_arguments', 'Use at most 10 expansion phrases.');
     const placeTerm = ['auto', 'hybrid'].includes(mode) && scope.kind === 'library' ? foldPlace(rawQuery) : '';
-    const mediaKind = ['auto', 'hybrid'].includes(mode) && scope.kind === 'library' && scope.includeAttachments !== false ? mediaQueryKind(rawQuery) : null;
+    const mediaKind = mediaAllowed ? mediaQueryKind(rawQuery) : null;
     const placeIDs = new Set();
     if (placeTerm && this.store.db.prepare('SELECT 1 FROM record_places WHERE user_id=? LIMIT 1').get(user))
       for (const row of this.store.db.prepare(`SELECT DISTINCT linked.record_id FROM record_places linked, json_each(linked.search_names) n WHERE linked.user_id=? AND n.value=?`).all(user, placeTerm))
         placeIDs.add(row.record_id);
-    const expansions = [], expansionSeen = new Set([fold(rawQuery).trim()]);
+    const expansions = [], expansionSeen = new Set([fold(rawQuery).trim()].filter(Boolean));
     for (const value of rawExpansions) {
       boundedText(value, 'Expansion', 100, false);
       const text = value.trim(), key = fold(text).trim();
@@ -602,6 +605,18 @@ export class CardTools {
       const expansionLexicalPlans = effectiveMode === 'semantic' ? [] : [expansionPlan.literal, ...(expansionPlan.segmented ? [expansionPlan.terms] : [])];
       return { value, plan: expansionPlan, alias: expansionAlias, concept: expansionConcept, lexicalPlans: expansionLexicalPlans };
     });
+    const mixedStrategy = mixedMedia ? (() => {
+      const text = mixedMedia.terms.join(' ');
+      const words = queryWords(text, { allowQuestion: true });
+      const mixedPlan = prepareCardQuery(text, hybrid ? 'auto' : effectiveMode);
+      if (hybrid) {
+        mixedPlan.literal = words; mixedPlan.fuzzy = false;
+        mixedPlan.segmented = effectiveMode !== 'literal';
+        mixedPlan.terms = noteFilterTerms(text);
+      }
+      if (mixedPlan.segmented && mixedPlan.terms.length > 40) fail(400, 'invalid_card_arguments', 'Use at most 40 segmented query terms.');
+      return { plan: mixedPlan, alias: aliasQueryPlan(text, directory), concept: hybrid ? conceptQuery(text) : null };
+    })() : null;
     const filters = normalizeFilters(args.filters), limit = integer(args.limit, 12, 1, 20);
     const sort = args.sort ?? (!literalWords.length ? 'captured_desc' : 'relevance');
     if (!['relevance', 'captured_desc', 'captured_asc'].includes(sort)) fail(400, 'invalid_card_arguments', 'Unknown card sort order.');
@@ -610,7 +625,7 @@ export class CardTools {
     this.filterRows(filters,where,parameters);
     const dataRevision = this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record'").get(user).revision;
     const placeRevision = placeTerm ? this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record_place'").get(user).revision : 0;
-    const signature = fingerprint({ user, scope, mode, sort, query: fold(rawQuery).trim(), words: literalWords, filters, hidden, dataRevision, placeRevision, related: extra.seedRefs ?? null, automatic:extra.automaticSeed,
+    const signature = fingerprint({ user, scope, mode, sort, query: fold(rawQuery).trim(), words: literalWords, filters, hidden, dataRevision, placeRevision, related: extra.seedRefs ?? null, automatic:extra.automaticSeed, ...(requiredMedia ? { requiredMedia } : {}),
       ...(aliasPlan ? { alias: { query: aliasPlan.alternate, literal: aliasPlan.literal, terms: aliasPlan.terms } } : {}),
       ...(expansions.length ? { expansions, expansionAliases: expansionStrategies.map(strategy => strategy.alias ? { query: strategy.alias.alternate, literal: strategy.alias.literal, terms: strategy.alias.terms } : null) } : {}),
       ...(extra.linked?{links:[...extra.linked.values()]}:{}) });
@@ -666,7 +681,20 @@ export class CardTools {
       if (!mediaKind || !mediaMatched) return null;
       return { kind: 'media', matches: [{ query: rawQuery.trim(), matched_text: mediaKind, field: 'media', kind: 'literal' }], score: 4200 };
     };
-    const matchLayer = (text, tags, assetText = '', placeMatched = false, mediaMatched = false) => {
+    const matchMixed = (text, tags, assetText = '') => {
+      if (!mixedStrategy) return null;
+      const lexical = effectiveMode === 'semantic' ? null : matchCardLayer(text, tags, mixedStrategy.plan, extra.any === true);
+      const alias = lexical ? null : matchAliasPlan(mixedStrategy.alias, text, tags);
+      const conceptMatch = lexical || alias ? null : matchConceptLayer(text, tags, mixedStrategy.concept);
+      const direct = lexical || alias || conceptMatch;
+      if (direct) return { ...direct, score: direct.score - 80 };
+      if (!assetText || effectiveMode === 'semantic') return null;
+      const hit = matchCardLayer(assetText, [], mixedStrategy.plan, extra.any === true);
+      if (!hit) return null;
+      const matches = hit.matches.map(({ range_codepoints, ...rest }) => ({ ...rest, field: 'attachment' }));
+      return { ...hit, matches, kind: 'attachment', score: Math.round(hit.score * 0.6) - 80 };
+    };
+    const matchLayer = (text, tags, assetText = '', placeMatched = false, mediaMatched = false, mixedMatched = false) => {
       const lexical = effectiveMode === 'semantic' ? null : matchCardLayer(text, tags, plan, extra.any === true);
       const alias = lexical ? null : matchAlias(text, tags);
       const expanded = lexical || alias ? null : matchConceptLayer(text, tags, concept);
@@ -681,7 +709,7 @@ export class CardTools {
       }
       const primary = lexical || alias || expanded || (acceptable ? { ...partial, kind: 'partial', score: 1600 + partial.matches.length * 100 } : null);
       const expandedMatch = primary ? null : (expansionStrategies.length ? matchExpansions(text, tags) : null);
-      const matched = primary || expandedMatch || matchPlaces(placeMatched) || matchAttachments(assetText) || matchMedia(mediaMatched);
+      const matched = primary || expandedMatch || matchPlaces(placeMatched) || matchAttachments(assetText) || matchMedia(mediaMatched) || (mixedMatched ? matchMixed(text, tags, assetText) : null);
       return rankCardMatch(matched, plan, text);
     };
     const lexicalPlans = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];
@@ -739,6 +767,7 @@ export class CardTools {
         bindings.push(indexMatch, user, user);
         if (placeMatch) { parts.push(placeMatch); bindings.push(user, placeTerm); }
         if (mediaKind) { const clause = mediaCondition(mediaKind, 'assets_json'); if (clause) parts.push(clause); }
+        if (requiredMedia) { const clause = mediaCondition(requiredMedia, 'assets_json'); if (clause) parts.push(clause); }
         sql += (condition ? ' AND' : ' WHERE') + ' (' + parts.join(' OR ') + ')';
       }
       for (const row of this.store.db.prepare(sql).iterate(...bindings)) {
@@ -748,11 +777,12 @@ export class CardTools {
         const assetText = scope.includeAttachments === false ? '' : assetSearchText({ assets });
         const placeMatched = placeTerm && placeIDs.has(row.id);
         const mediaMatched = mediaKind ? matchesMedia(row.kind, assets, mediaKind) : false;
+        const mixedMatched = requiredMedia ? matchesMedia(row.kind, assets, requiredMedia) : false;
         // Rank only granted layers. A match count or ordering can reveal hidden words too.
         const allows = layer => scope.kind !== 'selected' || scope.refs.some(ref =>
           ref.record_id === row.id && ref.version === row.version && (!ref.coordinate || ref.coordinate === layer));
-        let match = allows(row.coordinate) ? matchLayer(row.text, tags, assetText, placeMatched, mediaMatched) : null, coordinate = row.coordinate, text = row.text;
-        const transcript = row.transcript_text === null || !allows('derived_transcript') ? null : matchLayer(row.transcript_text, tags, assetText, placeMatched, mediaMatched);
+        let match = allows(row.coordinate) ? matchLayer(row.text, tags, assetText, placeMatched, mediaMatched, mixedMatched) : null, coordinate = row.coordinate, text = row.text;
+        const transcript = row.transcript_text === null || !allows('derived_transcript') ? null : matchLayer(row.transcript_text, tags, assetText, placeMatched, mediaMatched, mixedMatched);
         if (transcript && (!match || transcript.score > match.score || (transcript.score === match.score && transcript.matches.some(hit => hit.field === 'text') && !match.matches.some(hit => hit.field === 'text')))) {
           match = transcript; coordinate = 'derived_transcript'; text = row.transcript_text;
         }
@@ -779,7 +809,7 @@ export class CardTools {
     const resolvedAliases = [...new Map([...(aliasPlan?.resolved ?? []), ...expansionStrategies.flatMap(strategy => strategy.alias?.resolved ?? [])]
       .map(item => [JSON.stringify([item.term,item.name]),item])).values()];
     const result = { items: [], next_cursor: null, effective_mode: effectiveMode, semantic_available: hybrid, ...(hybrid ? { semantic_method: 'local_concepts' } : {}),
-      query_info: { terms: (plan.segmented ? plan.terms : plan.literal).slice(0, 20).map(term => points(term).slice(0, 80).join('')), ...((plan.segmented ? plan.terms : plan.literal).some(term => points(term).length > 80) ? { terms_truncated: true } : {}), sort, ...(effectiveMode === 'literal' && mode === 'semantic' ? { fallback_reason: 'no_supported_concept' } : {}) },
+      query_info: { terms: (plan.segmented ? plan.terms : plan.literal).slice(0, 20).map(term => points(term).slice(0, 80).join('')), ...((plan.segmented ? plan.terms : plan.literal).some(term => points(term).length > 80) ? { terms_truncated: true } : {}), sort, ...(requiredMedia ? { media_filter: requiredMedia } : {}), ...(effectiveMode === 'literal' && mode === 'semantic' ? { fallback_reason: 'no_supported_concept' } : {}) },
       coverage: { eligible_revisions: eligibleCount, filtered_revisions: filteredCount, matched_revisions: rows.length, indexed_revisions: indexMatch ? filteredCount : 0, exhaustive: false },
       ...(observation?{expanded_terms:observation.groups[0]}:{}), ...(resolvedAliases.length ? { resolved_aliases: resolvedAliases } : {}),
       ...(expansions.length ? { expanded_queries: expansions } : {}),
@@ -790,7 +820,8 @@ export class CardTools {
       const resolved = this.resolve(user, { record_id: row.id, version: row.version, source_hash: row.hash, coordinate: row.coordinate }, scope);
       const assetText = scope.includeAttachments === false ? '' : assetSearchText(resolved.record);
       const mediaMatched = mediaKind ? matchesMedia(resolved.record.kind, resolved.record.assets ?? [], mediaKind) : false;
-      const match = matchLayer(resolved.text, resolved.record.tags ?? [], assetText, placeTerm && placeIDs.has(row.id), mediaMatched);
+      const mixedMatched = requiredMedia ? matchesMedia(resolved.record.kind, resolved.record.assets ?? [], requiredMedia) : false;
+      const match = matchLayer(resolved.text, resolved.record.tags ?? [], assetText, placeTerm && placeIDs.has(row.id), mediaMatched, mixedMatched);
       const item = { ...this.preview(resolved, [], 280), ...cardExcerpt(resolved.text, match.matches),
         matched_terms: match.matches.map(match => match.query), match_kind: match.kind,
         ...(match.expansion ? { matched_expansion: match.expansion } : {}),

@@ -23,11 +23,12 @@ export function noteFilterTerms(value) {
 const mediaWords = new Map([
   ['语音','audio'],['录音','audio'],['音频','audio'],['声音','audio'],['audio','audio'],['voice','audio'],['recording','audio'],['recordings','audio'],
   ['图片','image'],['照片','image'],['图像','image'],['相片','image'],['image','image'],['images','image'],['photo','image'],['photos','image'],['picture','image'],['pictures','image'],
-  ['视频','video'],['录像','video'],['video','video'],['videos','video'],
+  ['视频','video'],['录像','video'],['录屏','video'],['video','video'],['videos','video'],
+  ['截图','image'],['截屏','image'],['屏幕截图','image'],['screenshot','image'],['screenshots','image'],
   ['文件','file'],['文档','file'],['file','file'],['files','file'],['document','file'],['documents','file'],
   ['附件','attachment'],['attachment','attachment'],['attachments','attachment']
 ]);
-const mediaFillers = new Set(['我的','所有','全部','一些','这些','那些','一个','一张','一条','一份','里','中','的','这个','那个']);
+const mediaFillers = new Set(['我的','所有','全部','一些','这些','那些','一个','一张','一条','一份','里','中','的','这个','那个','消息','带','有','含','包含','带有','含有','附','附带','拍','拍摄','录','录制']);
 export function mediaQueryKind(query) {
   const terms = segmentNoteQuery(query).filter(term => !mediaFillers.has(term));
   if (!terms.length) return null;
@@ -38,6 +39,17 @@ export function mediaQueryKind(query) {
     kind = next;
   }
   return kind;
+}
+export function mixedMediaQuery(query) {
+  const terms = segmentNoteQuery(query).filter(term => !mediaFillers.has(term));
+  if (!terms.length) return null;
+  const kinds = [], rest = [];
+  for (const term of terms) {
+    const kind = mediaWords.get(term);
+    if (kind) kinds.push(kind); else rest.push(term);
+  }
+  if (!kinds.length || !rest.length || new Set(kinds).size !== 1) return null;
+  return { mediaKind: kinds[0], terms: rest };
 }
 export function matchesMedia(kind, assets = [], mediaKind) {
   const mimes = (Array.isArray(assets) ? assets : []).map(asset => typeof asset === 'string' ? null : asset?.mime_type ?? asset?.mimeType).filter(value => typeof value === 'string');

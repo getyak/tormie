@@ -229,6 +229,8 @@ try {
     ['语音','语音',['voice']],
     ['照片','照片',['invoice']],
     ['附件','附件',['invoice']],
+    ['混合语音','语音 带合照',['voice']],
+    ['混合照片','照片 发票',['invoice']],
     ['混合词','语音 咖啡',[]]
   ];
   const mediaResults=mediaCases.map(([type,query,expected])=>{
