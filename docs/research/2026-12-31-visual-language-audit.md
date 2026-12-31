@@ -45,3 +45,18 @@ Working references: Things 3 for calm density and space-before-lines; Bear/Craft
 - Focused browser suites: Notes shortcuts, reading density, quiet workspace, design theme 21/21; layout, records and composer polish pass when run sequentially; `desktop-application.test.cjs` reached 77 passing subtests before the 600s command timeout with no failures observed.
 - Responsive audit: no document horizontal overflow at 320, 390, 768, 1024, 1280 and 1440 for sign-in and Notes, or at 390/768 for Chat in light and dark.
 - Not covered here: native iOS SwiftUI, a rebuilt Mac app, the manual appearance override (the app follows system appearance), rendered share-image canvas themes, Places map tiles, and first-run onboarding flow in dark appearance. Legacy services without `desktop_application` intentionally keep their existing light layout.
+
+## Follow-up pass: first-run guide, approvals and share compose
+
+A second pass covered the secondary flows left open above.
+
+- **First-run guide.** The onboarding dialog is now a compact 760px paper card that shrinks to its content (642px tall) instead of a full-height form frame, with a 370px rounded card on phones. The header keeps the serif `Tormie` wordmark visible on every width and places Close at the trailing edge. Inside, the guide shows the folded-paper companion at 88px (76px on phones), a 38px serif title, token-driven actions with one filled primary action, the Proactive Mode switch in its own quiet field card, and Skip for now as a quiet text button. At 560px and below, primary and secondary actions stack full width. The note-import preview keeps the full dialog size and its own layout.
+- **Approval review.** Exact tool arguments keep their values but read as labeled fact chips instead of raw monospace. Each field pairs a muted 12px system label with a 13px/500 system value on a faint hairline card, in both appearances. This keeps Title, Date, Time and Calendar easy to scan on a 390px phone while preserving exact argument text and all approval choices.
+- **Share studio compose.** In dark appearance, the Compose body editor, voice clip inputs, movie action and edition reader now use dark fields with light ink. The exported proof (card canvas and Text tab) keeps its own paper theme. This fixes light text on a white editor field in the dark Compose panel.
+
+### Follow-up verification
+
+- `tests/web/onboarding.test.cjs` 9/9, `tests/web/conversation-tools.test.cjs` 15/15 and `tests/web/design-theme.test.cjs` 2/2 passed individually after the change.
+- Onboarding captures at 1440 and 390 px in light/dark: dialog 760 × 642 on desktop and 370 × 661 on mobile, no horizontal overflow, serif heading 38/30px.
+- Share studio Compose and Text captures at 1440 dark, plus Chat thread captures at 390 light/dark, were reviewed; no overflow in the Chat thread.
+- A combined parallel run of four browser test files showed one timeout under load; each file passed when rerun on its own.

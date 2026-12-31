@@ -2891,3 +2891,37 @@ dialog.note-review .nr-foot .nr-apply:disabled {opacity:.55;cursor:wait}
   .note-review .nr-line {grid-template-columns:2.2em 1.55em minmax(0,1fr);padding-right:14px}
   .note-review .nr-diff {font-size:14px}
 }
+
+/* Approval previews read as calm labeled facts, not raw code. Keep exact values. */
+.account-conversation .chat-argument-preview { align-items: center; gap: 7px 8px; }
+.account-conversation .chat-argument-preview > span:not(.chat-detail-label):not(.chat-trace-chevron) {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid var(--conversation-line, var(--mac-line, var(--line, #e2e6de)));
+  border-radius: 9px;
+  background: var(--trace-surface, color-mix(in srgb, var(--conversation-ink, var(--mac-ink, #232b25)) 4%, var(--conversation-paper, var(--mac-paper, #fffefa))));
+}
+.account-conversation .chat-field-name {
+  display: inline;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border-radius: 0;
+  color: var(--trace-muted, var(--mac-secondary, var(--conversation-muted, #59655b)));
+  font: 12px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  font-weight: 500;
+}
+.account-conversation .chat-argument-preview bdi {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--conversation-ink, var(--trace-ink, var(--mac-ink, #232b25)));
+  font: 500 13px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
