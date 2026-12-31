@@ -632,3 +632,10 @@ dialog.tm-agenda [data-checks]:empty {display:none}
 @media (pointer: coarse) {
   .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings .ac-palette button { width: 44px; height: 44px; }
 }
+
+/* Coarse pointers keep the Schedule dialog close, fields and actions at 44px. */
+@media (pointer: coarse) {
+  dialog.tm-agenda :is(button, summary, input:not([type=checkbox]):not([type=radio]), select, textarea) { min-height: 44px; }
+  dialog.tm-agenda [data-close] { min-width: 44px; min-height: 44px; padding: 0; }
+  dialog.tm-agenda label { min-height: 44px; }
+}
