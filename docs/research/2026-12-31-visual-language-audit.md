@@ -233,3 +233,6 @@ Additional browser passes with the shared contrast scanner found no new low-cont
 - Onboarding note-import preview: three synthetic Markdown files previewed and the Choose notes list expanded at 1440px and 390px in light and dark; 0 low-contrast text and 0 horizontal overflow.
 - Help & support panel at 1440px in light and dark; 0 low-contrast text and 0 horizontal overflow. The desktop panel links to the help guide and email support rather than the legacy feedback form.
 - Dark-mode bright-surface heuristic over the secondary surfaces (Tags, Agents overview, Trash, Connections & Skills, Help and Share studio): no unintended light panels; the only bright candidates were Library Space/Word cover art, the account portrait and Share studio's theme swatch samples.
+- Mobile dark bright-surface heuristic at 390px over Notes, Chat, Calendar, Library, Tags, Agents, Trash, Settings and Saved permissions: no unintended light panels and no horizontal overflow.
+- 320px secondary pages in light and dark: Notes, Chat, Calendar, Library, Tags, Agents, Trash, Settings and Saved permissions report 0 low-contrast text and 0 horizontal overflow.
+- Films at 320px in light and dark: two-column gallery, 288px Add film form and film detail all report 0 low-contrast text and 0 horizontal overflow.
