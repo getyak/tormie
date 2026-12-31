@@ -204,6 +204,12 @@ A second pass covered the secondary flows left open above.
 - **Empty star visibility and shape.** Remaining rating slots shared the filled-star glyph and drew it in `var(--library-rule)` (1.25:1 light, 1.38:1 dark), so the denominator was almost invisible. Empty slots now render as outline stars (`☆`) in the library muted token (`#59655b` light, `#aab6aa` dark; 6.06:1 and 7.20:1), so the rating reads by shape as well as color while the `role="img"` label stays unchanged.
 - **Verification.** `tests/web/design-theme.test.cjs` adds a light/dark test asserting the filled and empty star colors and their contrast against the library paper. Local synthetic captures of the film shelf in both themes report 0 contrast offenders and 0 horizontal overflow; the earlier shelf, detail and list scans at 1440px and 390px found only these star colors; `npm run check` passes.
 
+## Twenty-seventh pass: Film entry remove action
+
+- **Danger action contrast.** In the film entry editor, Remove entry drew `#b9604e` directly: 4.29:1 on light paper `#fffefa` and 3.49:1 on dark paper `#202821` at 13px. `.cl button.cl-danger` now uses the shared error token (`--tormie-error`: `#96453e` light, `#efb0a8` dark), matching other destructive actions at roughly 6.5:1 and 8.3:1.
+- **Film form coverage.** Add film, Log film and Edit entry forms were scanned at 1440px in light and dark with seven synthetic films: 0 low-contrast text, 0 horizontal overflow, no page errors. Only the Remove entry text had failed before the change.
+- **Verification.** The design-theme test now also asserts Remove entry resolves to `rgb(150, 69, 62)` in light and `rgb(239, 176, 168)` in dark with contrast above 4.5:1 alongside the star checks. Local captures of all three forms were reviewed.
+
 ## Coverage confirmations
 
 Additional browser passes with the shared contrast scanner found no new low-contrast text, missing dark surfaces or horizontal overflow:
@@ -217,3 +223,4 @@ Additional browser passes with the shared contrast scanner found no new low-cont
 - Placeholder-aware pass over Notes (closed and opened composer), Chat, Library, Places, Settings, Tags, Trash, Share studio, Agents and Connections & Skills: no placeholder below 4.5:1.
 - First-run Getting started guide: fresh synthetic accounts in light and dark at 1440, 390 and 320px, the full guide page opened from Settings, and the note-import source chooser.
 - Library Collections Films: seven synthetic films across the gallery shelf, list view and film detail at 1440px and 390px in light and dark; after the star fix the shelf reports no low-contrast text or horizontal overflow.
+- Films forms: Add film, Log film and Edit entry at 1440px in light and dark with seven synthetic films; 0 low-contrast text and 0 horizontal overflow, with Remove entry using the shared error token.

@@ -494,7 +494,7 @@ test('touch help dialog keeps its close control at 44px', async t => {
   assert.ok(close.width >= 44 && close.height >= 44, 'help close target is 44px: ' + JSON.stringify(close));
 });
 
-test('Film ratings keep filled and empty stars readable in both appearances', async t => {
+test('Film ratings and remove action stay readable in both appearances', async t => {
   const { page } = await desktop(t, { count: 1 });
   await page.addStyleTag({ url: '/desktop-library.css' });
   const read = () => page.evaluate(() => {
@@ -503,24 +503,30 @@ test('Film ratings keep filled and empty stars readable in both appearances', as
       host = document.createElement('div');
       host.className = 'desktop-library';
       host.dataset.syntheticFilmStars = '';
-      host.innerHTML = '<div class="cl"><span class="film-stars" role="img" aria-label="4 out of 5 stars">★★★★<span>☆</span></span></div>';
+      host.innerHTML = '<div class="cl"><span class="film-stars" role="img" aria-label="4 out of 5 stars">★★★★<span>☆</span></span><form class="cl-form"><button class="cl-danger" type="button">Remove entry</button></form></div>';
       document.querySelector('.common-desktop-root').append(host);
     }
     const stars = host.querySelector('.film-stars');
     const empty = stars.querySelector('span');
-    return { filled: getComputedStyle(stars).color, empty: getComputedStyle(empty).color, paper: getComputedStyle(host).backgroundColor };
+    const remove = host.querySelector('.cl-danger');
+    return { filled: getComputedStyle(stars).color, empty: getComputedStyle(empty).color, remove: getComputedStyle(remove).color, paper: getComputedStyle(host).backgroundColor };
   });
   const light = await read();
   assert.equal(light.paper, 'rgb(255, 254, 250)');
   assert.equal(light.filled, 'rgb(138, 94, 18)');
   assert.equal(light.empty, 'rgb(89, 101, 91)');
+  assert.equal(light.remove, 'rgb(150, 69, 62)');
   assert.ok(contrast(light.filled, light.paper) > 4.5, 'light filled stars contrast');
   assert.ok(contrast(light.empty, light.paper) > 4.5, 'light empty stars contrast');
+  assert.ok(contrast(light.remove, light.paper) > 4.5, 'light remove entry contrast');
   await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForTimeout(250);
   const dark = await read();
   assert.equal(dark.paper, 'rgb(32, 40, 33)');
   assert.equal(dark.filled, 'rgb(217, 164, 90)');
   assert.equal(dark.empty, 'rgb(170, 182, 170)');
+  assert.equal(dark.remove, 'rgb(239, 176, 168)');
   assert.ok(contrast(dark.filled, dark.paper) > 4.5, 'dark filled stars contrast');
   assert.ok(contrast(dark.empty, dark.paper) > 4.5, 'dark empty stars contrast');
+  assert.ok(contrast(dark.remove, dark.paper) > 4.5, 'dark remove entry contrast');
 });
