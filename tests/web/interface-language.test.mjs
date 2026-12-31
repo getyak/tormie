@@ -46,6 +46,10 @@ test('context usage and default chat labels follow the selected interface langua
  assert.equal(translator('zh-Hant')('chat.withAgent',{name:'Tormie'}),'與 Tormie 對話');
  assert.equal(translator('ja')('chat.sourceCount',{n:6}),'6 件の出典');
  assert.equal(translator('zh-Hans')('workspace.bootUnreachable'),'无法连接 Tormie。登录状态已保留，准备好后请重试。');
+ assert.equal(translator('zh-Hans')('auth.serviceUnavailable'),'此服务暂时无法登录。');
+ assert.equal(translator('zh-Hans')('auth.sessionEnded'),'登录已结束，请重新登录后继续。');
+ assert.match(translator('zh-Hant')('auth.accountDeleted'),/帳號已刪除/);
+ assert.match(translator('ja')('auth.unsavedWordsTitle'),/未保存/);
  assert.equal(translator('zh-Hant')('workspace.offlineReaderTitle'),'離線 · 最近的筆記 · 唯讀');
  assert.equal(translator('ja')('workspace.cancelOpening'),'Tormie を開くのをキャンセル');
  assert.match(translator('ja')('workspace.bootOfflineQueued'),/オフライン/);

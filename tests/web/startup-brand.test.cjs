@@ -181,3 +181,12 @@ test('Chinese startup localizes checking, cancellation and network recovery', as
   await retry.click();
   await page.getByRole('alert').filter({ hasText: '无法连接 Tormie。登录状态已保留，准备好后请重试。' }).waitFor();
 });
+
+test('Chinese sign-in fallback localizes unavailable message and cancel label', async t => {
+  const { page, context } = await workspace(t, { signedIn: false, count: 0, viewport: { width: 390, height: 844 }, hasTouch: true, locale: 'zh-CN' });
+  await context.route('**/api/v1/config', route => route.fulfill({ json: { auth: { mode: 'server', providers: { email: false, google: false, apple: false }, identity_policy: 'email-scoped-v1' }, capabilities: {} } }));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.getByRole('alert').filter({ hasText: '此服务暂时无法登录。' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '重试', exact: true }).isVisible(), true);
+  assert.equal(await page.locator('#cancelBoot').getAttribute('aria-label'), '取消打开 Tormie');
+});

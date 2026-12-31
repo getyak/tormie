@@ -492,9 +492,9 @@ function authGate(message = '', unavailable = false) {
   const retryOnly = unavailable || (!emailAvailable && !providers.length && !shared);
   const methods = retryOnly ? `
     <div class="auth-service-feedback">
-      <p class="inline-error" role="alert">${esc(message || 'Sign-in is not available on this service yet.')}</p>
+      <p class="inline-error" role="alert">${esc(message || t('auth.serviceUnavailable'))}</p>
       <button id="retryBoot" class="solid-button" type="button">${esc(t('auth.retry'))}</button>
-      <button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>${esc(t('auth.cancel'))}</button>
+      <button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="${esc(t('workspace.cancelOpening'))}" hidden>${esc(t('auth.cancel'))}</button>
     </div>` : `
     ${message ? `<p class="inline-error" role="alert">${esc(message)}</p>` : ''}
     ${signInProviders(t, providers, shared, emailAvailable)}
@@ -1312,8 +1312,9 @@ async function request(path, options) {
     if (epoch !== state.epoch) throw new APIError('The account changed. Reopen the requested item.');
     if (path === '/auth/session' && state.user && result.user?.id !== state.user.id) throw new APIError('Your session ended. Sign in to continue.', 401);
     if (deletesAccount && result.deleted === true) {
-      const notice = 'Account deleted. All Tormie sessions and API tokens are revoked.' +
-        (result.originals_cleanup_pending === true ? ' Original-file cleanup will retry automatically.' : '');
+      const noticeText = presentation(null).t;
+      const notice = noticeText('auth.accountDeleted') +
+        (result.originals_cleanup_pending === true ? noticeText('auth.accountDeletedCleanup') : '');
       await signOutBrowser({ accountDeleted: true, notice });
     }
     return result;
@@ -1325,8 +1326,9 @@ async function request(path, options) {
     if (authorityLost && (deletesAccount || accountDeletionEpoch !== epoch) && state.user && epoch === state.epoch) {
       // Keep unsaved words reachable in this tab while reauthentication happens.
       const capture = $('#captureInput')?.value || '', chat = $('#chatInput')?.value || '';
-      authGate(error.status === 409 ? 'The signed-in account changed. Sign in again before continuing. Queued originals remain with their original account.' : 'Your session ended. Sign in to continue.');
-      if (capture || chat) dialog('Unsaved words', `<p>Your session ended before these words were saved. Copy them before signing in.</p>${capture ? `<h3>Record draft</h3><pre class="original-content">${esc(capture)}</pre>` : ''}${chat ? `<h3>Message draft</h3><pre class="original-content">${esc(chat)}</pre>` : ''}`);
+      const gateCopy = presentation(null);
+      authGate(error.status === 409 ? gateCopy.t('auth.accountChanged') : gateCopy.t('auth.sessionEnded'));
+      if (capture || chat) dialog(gateCopy.t('auth.unsavedWordsTitle'), `<p>${esc(gateCopy.t('auth.unsavedWordsBody'))}</p>${capture ? `<h3>${esc(gateCopy.t('auth.unsavedRecordDraft'))}</h3><pre class="original-content">${esc(capture)}</pre>` : ''}${chat ? `<h3>${esc(gateCopy.t('auth.unsavedMessageDraft'))}</h3><pre class="original-content">${esc(chat)}</pre>` : ''}`);
     }
     throw error;
   } finally {
