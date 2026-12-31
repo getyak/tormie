@@ -172,6 +172,11 @@ A second pass covered the secondary flows left open above.
 - **Trash item audit.** A delete/restore round trip with one synthetic note confirmed populated Trash items and the deletion notice pass contrast and overflow checks in light and dark before restoring the synthetic data.
 - **Verification.** `tests/web/personal-memory.test.cjs` now asserts the 43px mark on the empty state; the targeted Library Memory test passes 1/1 and local 1440px light/dark captures were reviewed.
 
+## Twenty-first pass: Agents title parity
+
+- **Agents title across appearances.** The Agents overview h1 was 24px bold sans in light appearance but a 30px/560 display serif only inside the dark media block. The display serif styles (30px, weight 560, line-height 1.16, `letter-spacing:-.02em`) now live in the base rule and the duplicate dark override is removed, so light and dark show the same title.
+- **Verification.** `tests/web/agent-workspace.test.cjs` asserts the light heading resolves to the display serif, 30px and weight 560 before switching to dark. Local 1440px light and dark Agents captures were reviewed after the change.
+
 ## Coverage confirmations
 
 Additional browser passes with the shared contrast scanner found no new low-contrast text, missing dark surfaces or horizontal overflow:
