@@ -65,16 +65,18 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',canFloat=true,a
   styleReady=new Promise((resolve,reject)=>{if(!link){link=document.createElement('link');link.rel='stylesheet';link.href='/desktop-card-menu.css';document.head.append(link);}link.addEventListener('load',resolve,{once:true});link.addEventListener('error',reject,{once:true});});return styleReady;
  }
  function items(container){return [...container.querySelectorAll('[role=menuitem]:not(:disabled)')];}
- function position(menu,rect,submenu=false){
+ function position(menu,rect,submenu=false,atPointer=false){
   const margin=8,space=window.innerHeight-margin*2;menu.style.maxHeight=space+'px';
-  const bounds=menu.getBoundingClientRect();let left=submenu?rect.right+4:rect.right-bounds.width;
+  const bounds=menu.getBoundingClientRect();let left=submenu?rect.right+4:atPointer?rect.left:rect.right-bounds.width;
   if(submenu&&left+bounds.width>window.innerWidth-margin)left=rect.left-bounds.width-4;
+  if(atPointer&&left+bounds.width>window.innerWidth-margin)left=left-bounds.width;
   if(!submenu){
    const opensLeft=left+ bounds.width+232>window.innerWidth-margin;
    for(const arrow of menu.querySelectorAll('.card-menu-arrow'))arrow.textContent=opensLeft?'‹':'›';
   }
-  let top=submenu?rect.top:rect.bottom+6;
-  if(top+bounds.height>window.innerHeight-margin)top=submenu?window.innerHeight-margin-bounds.height:rect.top-bounds.height-6;
+  let top=submenu?rect.top:atPointer?rect.top:rect.bottom+6;
+  if(atPointer&&top+bounds.height>window.innerHeight-margin)top=top-bounds.height;
+  else if(top+bounds.height>window.innerHeight-margin)top=submenu?window.innerHeight-margin-bounds.height:rect.top-bounds.height-6;
   menu.style.left=Math.max(margin,Math.min(left,window.innerWidth-margin-bounds.width))+'px';menu.style.top=Math.max(margin,Math.min(top,window.innerHeight-margin-bounds.height))+'px';
  }
  function activate(action){
@@ -164,8 +166,9 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',canFloat=true,a
   };
   wordCountFrame = requestAnimationFrame(countSlice);
  }
- function open({anchor:entrance,record:value,resolveAnchor:resolve}){
-  if(main&&anchor===entrance)return close({focus:true});close();if(!entrance?.isConnected||!value)return;
+ function open({anchor:entrance,record:value,resolveAnchor:resolve,point}){
+  if(main&&anchor===entrance&&!point)return close({focus:true});close();if(!entrance?.isConnected||!value)return;
+  const openingPoint=point&&Number.isFinite(point.x)&&Number.isFinite(point.y)?{x:point.x,y:point.y}:null;
   ({t,lang}=menuLanguage());
   anchor=entrance;resolveAnchor=resolve;owner=stamp(getIdentity());record=structuredClone(value);main=document.createElement('div');main.className='card-menu';main.dataset.recordId=record.id;main.dataset.version=record.version;main.role='menu';main.hidden=true;main.setAttribute('aria-label',t('card.actions'));main.addEventListener('keydown',keydown);
   if(record.macSheet)main.dataset.macSheet="";
@@ -179,7 +182,7 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',canFloat=true,a
   else if(!record.macSheet)showCount(countWords(text));
   meta.append(count);
   const changed=record.updatedAt||record.updated_at||record.createdAt||record.created_at||record.captured_at;const date=new Date(changed);if(Number.isFinite(date.valueOf())){const when=document.createElement('time');when.dateTime=date.toISOString();when.textContent=t('card.updated',{date:new Intl.DateTimeFormat(dateLocale(lang),{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(date)});meta.append(when);}
-  if(!record.macSheet)main.append(meta);document.body.append(main);scrollAnchors=new Map();for(let node=anchor;node;node=node.parentElement)scrollAnchors.set(node,[node.scrollTop,node.scrollLeft]);scrollAnchors.set(document,[document.scrollingElement.scrollTop,document.scrollingElement.scrollLeft]);const opening=main;void style().then(()=>{if(main!==opening||!current()||!anchor?.isConnected)return;main.hidden=false;position(main,anchor.getBoundingClientRect());anchor.setAttribute('aria-haspopup','menu');anchor.setAttribute('aria-expanded','true');items(main)[0]?.focus({preventScroll:true});if(deferCount)countAfterOpening(text,opening,showCount);},()=>{if(main===opening)close();});
+  if(!record.macSheet)main.append(meta);document.body.append(main);scrollAnchors=new Map();for(let node=anchor;node;node=node.parentElement)scrollAnchors.set(node,[node.scrollTop,node.scrollLeft]);scrollAnchors.set(document,[document.scrollingElement.scrollTop,document.scrollingElement.scrollLeft]);const opening=main;void style().then(()=>{if(main!==opening||!current()||!anchor?.isConnected)return;main.hidden=false;position(main,openingPoint?{left:openingPoint.x,top:openingPoint.y}:anchor.getBoundingClientRect(),false,!!openingPoint);anchor.setAttribute('aria-haspopup','menu');anchor.setAttribute('aria-expanded','true');items(main)[0]?.focus({preventScroll:true});if(deferCount)countAfterOpening(text,opening,showCount);},()=>{if(main===opening)close();});
   timer=setInterval(()=>{if(!current())return close();if(!anchor?.isConnected){const next=resolveAnchor?.();if(!next?.isConnected)return close();anchor=next;anchor.setAttribute('aria-expanded','true');position(main,anchor.getBoundingClientRect());}},100);
  }
  const outside=event=>{if(main&&!main.contains(event.target)&&!sub?.contains(event.target)&&!anchor?.contains(event.target))close();};

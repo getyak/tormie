@@ -545,6 +545,50 @@ test('arrow keys move through Notes and enter the next loaded page',async t=>{
  assert.ok(await feed.locator('[data-record]').count()>=13);
 });
 
+test('right-click and ContextMenu open note actions at the pointer and keep native text menus',async t=>{
+ const {page,records}=await current(t,{count:2});
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ const card=feed.locator('[data-record="'+records[0].id+'"]');
+ await card.waitFor();
+ const box=await card.boundingBox();
+ const x=Math.round(box.x+box.width/2),y=Math.round(box.y+60);
+ await page.mouse.move(x,y);
+ await page.mouse.click(x,y,{button:'right'});
+ const menu=page.locator('.card-menu:not([hidden])');
+ await menu.waitFor({state:'visible'});
+ const rect=await menu.boundingBox();
+ assert.ok(Math.abs(rect.x-x)<2&&Math.abs(rect.y-y)<2,JSON.stringify({rect,x,y}));
+ assert.ok(rect.x+rect.width<=1440&&rect.y+rect.height<=960);
+ await menu.getByRole('menuitem',{name:'Edit',exact:true}).click();
+ await page.waitForSelector('.note-card.is-editing');
+ await page.getByRole('button',{name:'Cancel editing',exact:true}).click();
+ await page.waitForTimeout(100);
+ const body=card.locator('.record-body');
+ await body.evaluate(node=>{const range=document.createRange();range.selectNodeContents(node);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);});
+ const bodyBox=await body.boundingBox();
+ await page.mouse.click(Math.round(bodyBox.x+30),Math.round(bodyBox.y+20),{button:'right'});
+ await page.waitForTimeout(100);
+ assert.equal(await page.locator('.card-menu').count(),0);
+ await page.evaluate(()=>getSelection().removeAllRanges());
+ await card.focus();
+ await page.keyboard.press('Shift+F10');
+ await menu.waitFor({state:'visible'});
+ assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Share');
+ await page.keyboard.press('ArrowDown');
+ assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Edit');
+ await page.keyboard.press('Enter');
+ await page.waitForSelector('.note-card.is-editing');
+ await page.getByRole('button',{name:'Cancel editing',exact:true}).click();
+ await page.waitForTimeout(100);
+ await card.focus();
+ await card.evaluate(node=>node.dispatchEvent(new KeyboardEvent('keydown',{key:'ContextMenu',bubbles:true,cancelable:true})));
+ await menu.waitFor({state:'visible'});
+ await page.keyboard.press('Escape');
+ await page.waitForTimeout(100);
+ assert.equal(await page.locator('.card-menu').count(),0);
+ assert.ok(await card.locator('[data-desktop-menu]').evaluate(node=>node===document.activeElement));
+});
+
 test('typing after a save opens the next note without losing characters',async t=>{
  const {page,records}=await current(t,{count:1});
  const rest=page.locator('[data-capture-rest]');

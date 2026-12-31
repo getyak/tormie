@@ -1338,6 +1338,14 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(index>=0)focusResult(index+1);
  }
  feedRegion.addEventListener('keydown',event=>{
+  const contextTarget=event.target;
+  if(current()&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&
+     (event.key==='ContextMenu'||event.key==='F10'&&event.shiftKey)&&!list.inert&&
+     contextTarget.matches?.('[data-record]:not(.is-editing)')){
+   const note=record(contextTarget.dataset.record),button=contextTarget.querySelector('[data-desktop-menu]');
+   if(note&&button){event.preventDefault();event.stopPropagation();openCardMenu(note,button);}
+   return;
+  }
   if(current()&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey){
    const target=event.target;
    const arrows=event.key==='ArrowDown'||event.key==='ArrowUp';
@@ -1533,7 +1541,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(!button)return;
   event.stopPropagation();void explore(record(button.dataset.noteMap),button);
  });
- const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))menu.open({anchor:button,record:{...note,macSheet:mac&&!!host.platformActions?.openRecordWindow,referenceDraft:host.capabilities?.()?.focused_card_discussions===true&&!!root.ownerDocument.querySelector('[data-chat-page] textarea[name=message]')?.value.trim(),pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canEditPlaces:!note.pendingSync&&!note.pendingEdit&&host.capabilities?.()?.note_places===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note),{explore:canExplore(note)});else onOriginal(source(note),button);};
+ function openCardMenu(note,button,point){
+  if(!current()||!note||!button)return;
+  menu.open({anchor:button,point,record:{...note,macSheet:mac&&!!host.platformActions?.openRecordWindow,referenceDraft:host.capabilities?.()?.focused_card_discussions===true&&!!root.ownerDocument.querySelector('[data-chat-page] textarea[name=message]')?.value.trim(),pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canEditPlaces:!note.pendingSync&&!note.pendingEdit&&host.capabilities?.()?.note_places===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});
+ }
+ const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))return openCardMenu(note,button);else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note),{explore:canExplore(note)});else onOriginal(source(note),button);};
 
  const referenceSwipeStart = '.card-record-header,.note-markdown > :is(p,h1,h2,h3,h4,h5,h6)';
  const swipeEvents = new AbortController();
@@ -1599,6 +1611,17 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  list.addEventListener('pointercancel', cancelReferencePointer);
  list.addEventListener('lostpointercapture', cancelReferencePointer);
  list.addEventListener('contextmenu', clearReferenceSwipe);
+ list.addEventListener('contextmenu',event=>{
+  if(!current()||event.defaultPrevented||!event.target.closest)return;
+  const card=event.target.closest('[data-record]');
+  if(!card||!list.contains(card)||card.classList.contains('is-editing'))return;
+  if(event.target.closest('a[href],input,textarea,select,[contenteditable],audio,video,dialog'))return;
+  if(globalThis.getSelection?.()?.isCollapsed===false)return;
+  const note=record(card.dataset.record),button=card.querySelector('[data-desktop-menu]');
+  if(!note||!button)return;
+  event.preventDefault();
+  openCardMenu(note,button,{x:event.clientX,y:event.clientY});
+ });
  root.addEventListener('click',click);
  root.addEventListener('click',event=>{
   const button=event.target.closest('[data-remove-saved-image]');
