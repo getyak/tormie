@@ -294,15 +294,21 @@ Evidence: `tests/tooling/retrieval-time.test.mjs` 4/4 covers numeric, Chinese-nu
 
 ### iOS local cached search terms and attachment filenames
 
-`RecordSearchHit.local` now falls back from a literal phrase match to requiring every whitespace-separated query token across note text, transcript, tags and attachment filenames, preserving single-token literal behavior and tag/kind filters. `RecordSearchHit` preview matching also finds the earliest token for multi-term excerpts. This aligns offline iOS cached search with the server's keyword-style multi-term behavior without changing server requests.
+`RecordSearchHit.local` now falls back from a literal phrase match to requiring every whitespace-separated query token across note text, transcript, tags, attachment filenames and capture place metadata (`place_text`, selected place label/detail/category/aliases, city/district), preserving single-token literal behavior and tag/kind filters. `RecordSearchHit` preview matching also finds the earliest token for multi-term excerpts and shows matched place text when no note field matches. This aligns offline iOS cached search with the server's keyword-style multi-term and place behavior without changing server requests.
 
-Evidence: `xcrun swiftc` compiled `InterfaceLanguage.swift`, `InterfaceCatalog.swift`, `LiveCore.swift`, `ChatMedia.swift`, `ServiceClient.swift`, `RecordFeed.swift`, `RecordTags.swift`, `RecordSearch.swift` and `Tests/RecordSearchTests.swift`; the record-search test executable passed (`PASS note search excerpts, CJK and transcripts, filter scope, cursor safety and bounded history`), including new multi-term, negative, excerpt and attachment-filename assertions. Full iOS app build, simulator interaction and device acceptance were not run.
+Evidence: `xcrun swiftc` compiled `InterfaceLanguage.swift`, `InterfaceCatalog.swift`, `LiveCore.swift`, `ChatMedia.swift`, `ServiceClient.swift`, `RecordFeed.swift`, `RecordTags.swift`, `RecordSearch.swift` and `Tests/RecordSearchTests.swift`; the record-search test executable passed (`PASS note search excerpts, CJK and transcripts, filter scope, cursor safety and bounded history`), including new multi-term, negative, excerpt, attachment-filename and capture-place assertions (`老码头 见闻`, selected detail/category, negative token and place excerpt). Full iOS app build, simulator interaction and device acceptance were not run.
 
 ### Explicit date content fallback
 
 When an explicit date or year-month clue (`2026-12-25`, `2026年12月`) finds no records captured in that calendar range, keyword search retries in that response with the original date phrase as content and reports `time_clue_fallback: "content_date"`. This covers the service list search, Agent `tormie_notes_search` auto/hybrid and the Mac offline model; primary capture-range hits always win, while explicit filters, absolute bounds, literal mode and conflicting time clues stay unchanged. This addresses notes that mention an event date while captured on another day.
 
 Evidence: `tests/tooling/retrieval-time.test.mjs` 4/4 marks explicit date/month clues; `tests/server/note-search-time.test.mjs` 5/5 covers list and card explicit-date fallback, primary capture priority and negative/literal behavior; `tests/web/mac-note-search-dates.test.mjs` plus `note-cache-search`/`shared-domain` passed 14/14; card/list/time regression passed 97/97 (`card-retrieval-quality`, `card-tools`, `note-search`, `note-search-time`). `retrieval-holdout.mjs` and `experience-replay.mjs` baselines remain unchanged (notes auto/hybrid 19/19, list keyword 11/11, Mac offline 21/21; exact 5/14, auto 13/14 with 0 extra). Full `npm test`, browser and device acceptance were not run.
+
+### MCP local timezone defaults
+
+Both MCP distributions now attach the local IANA timezone when a retrieval tool call omits one: Notes search/related use `filters.timezone` (preserving existing filters), `tormie_notes_on_date` uses top-level `timezone`, and conversation search plus Library search/recall use top-level `timezone`. Explicit caller timezones are left untouched, so relative date clues such as `昨天` or `最近7天` resolve in the user's machine timezone instead of UTC by default.
+
+Evidence: `tests/server/public-mcp-scopes.test.mjs` covers the helper across Notes, conversation, Library recall and date tools plus scoped MCP request body injection with no-timezone vs explicit-timezone cases; `public-mcp-scopes` plus `card-tool-adapters` passed 42/42, and `tests/integration/public-cli.test.mjs` passed 3/3. Full `npm test`, browser and device acceptance were not run.
 
 ### Place metadata in the list full-text index
 
