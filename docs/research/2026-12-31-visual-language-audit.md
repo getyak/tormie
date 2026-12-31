@@ -210,6 +210,11 @@ A second pass covered the secondary flows left open above.
 - **Film form coverage.** Add film, Log film and Edit entry forms were scanned at 1440px in light and dark with seven synthetic films: 0 low-contrast text, 0 horizontal overflow, no page errors. Only the Remove entry text had failed before the change.
 - **Verification.** The design-theme test now also asserts Remove entry resolves to `rgb(150, 69, 62)` in light and `rgb(239, 176, 168)` in dark with contrast above 4.5:1 alongside the star checks. Local captures of all three forms were reviewed.
 
+## Twenty-eighth pass: Capability dialog first-open styling
+
+- **First-open style flash.** The shared Plugins / Connections & Skills dialog created its dialog element and called `showModal()` before its lazily appended `capability-settings.css` had loaded. On first open in dark appearance (for example from Agents → Tools), the sheet appeared briefly with generic light fallback styling (translucent white background, dark ink, 520px width) before snapping to the final dark 720px surface. `open()` now waits for the capability stylesheet link to load or fail before showing the dialog, and re-checks disposal, identity and open state afterwards.
+- **Verification.** A dark-mode timing probe of Agents → Tools sampled the dialog on open: before the fix it showed `rgba(255,255,255,0.94)` / `rgb(41,41,41)` at 520×110 through 700ms, then `rgb(32,40,33)` / `rgb(238,242,234)` at 720×912; after the fix the dialog is absent at 0ms and already the final dark surface at 150ms. `tests/web/capability-settings.test.cjs` adds a regression test that delays the stylesheet response and asserts no dialog is rendered until the sheet is released, after which it opens with the Tormie notes list. Root-mode rendering stays synchronous once the stylesheet is loaded, the full `tests/web/capability-settings.test.cjs` suite passes 45/45, and `npm run check` passes.
+
 ## Coverage confirmations
 
 Additional browser passes with the shared contrast scanner found no new low-contrast text, missing dark surfaces or horizontal overflow:

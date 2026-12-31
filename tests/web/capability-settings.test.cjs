@@ -5,19 +5,19 @@ const {readFile}=require('node:fs/promises');
 const {join}=require('node:path');
 const {chromium,webkit}=require('playwright');
 
-async function fixture(t,{local=false}={}){
+async function fixture(t,{local=false,deferOpen=false}={}){
  const server=createServer(async(req,res)=>{if(req.url==='/')return res.end('<!doctype html><html lang="en"><title>Synthetic unified setup</title><body></body></html>');try{if(/^\/assets\/plugins\/[a-z-]+\.png$/.test(req.url)){
   res.setHeader('Content-Type','image/png');
   return res.end(await readFile(join(__dirname,'../../apps/ios/Resources/ConnectApps',req.url.split('/').pop())));
  }res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(await readFile(join(__dirname,'../../apps/web',req.url)));}catch{res.writeHead(404).end();}});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const browser=await chromium.launch();const page=await browser.newPage();page.setDefaultTimeout(1500);t.after(async()=>{await browser.close();await new Promise(resolve=>server.close(resolve));});await page.goto('http://127.0.0.1:'+server.address().port,{timeout:10000});
- await page.evaluate(async(addLocal)=>{
+ await page.evaluate(async({local:addLocal,deferOpen})=>{
   window.calls=[];window.owner='synthetic-owner';window.setup={connections:[],skills:[],links:[]};
   const library=window.library={agents:[{id:'tormie',name:'Tormie'},{id:'contact',name:'Synthetic Pi',location:'mac'}],connections:[{id:'tormie-cards',name:'Tormie notes',status:'connected',kind:'cards',generation:1,tools:[{name:'tormie_notes_stats',schemaHash:'synthetic-stats-schema',description:'Count notes',inputSchema:{type:'object'}},{name:'tormie_notes_read',schemaHash:'synthetic-read-schema',description:'Read an original',inputSchema:{type:'object'}}]}],skills:[{id:'method',version:1,name:'Synthetic method',description:'Read a source',instructions:'Read the synthetic original.',requires:['tormie-cards'],resources:[]}]};
   if(addLocal)library.connections.push({id:'synthetic-host',name:'Synthetic local service',location:'host',hostStatus:'online',status:'unavailable',catalogHash:'synthetic-local-catalog',hostCatalogHash:'synthetic-host-catalog',hostCatalogRevision:2,tools:[{name:'echo',schemaHash:'synthetic-local-schema',description:'Synthetic local echo',inputSchema:{type:'object'}}]});
   const {createCapabilitySettings}=await import('/capability-settings.mjs');
-  window.manager=createCapabilitySettings({getIdentity:()=>owner,...(addLocal?{manageLocal:()=>{window.localOpened=(window.localOpened||0)+1;}}:{}),request:async(path,options={})=>{calls.push({path,...options});if(window.unsupported)throw Object.assign(Error('Unavailable on this service'),{status:window.failureStatus||404});if(path==='/capability-library')return {library};if(path==='/workspace-setup'){if(options.method)window.setup=options.body.setup;return {revision:window.workspaceRevision||3,setup:structuredClone(setup)};}if(path.endsWith('/capabilities')){if(window.agentSelectionGate)await window.agentSelectionGate;return window.agentSelection||{revision:1,mode:'custom',setup:{connections:[],skills:[],links:[]}};}if(path.endsWith('/space'))return {space:window.migrationSpace};if(path.startsWith('/capability-migrations/'))return {selected:false,legacyUnchanged:true};if(path==='/link-import/preview')return {preview:window.linkPreview};if(path==='/skills/import')return {skill:window.importedSkill||{id:'imported-skill',version:1,name:'Synthetic imported skill'}};if(path.startsWith('/skills/')&&!options.method)return {skill:window.skillVersion};if(path==='/skills'||path.startsWith('/skills/'))return {skill:window.savedSkill||library.skills[0]};if(path==='/connection-catalog')return {presets:window.presets};if(path==='/connections'&&!options.method&&window.presets)return {connections:window.accountConnections||[]};if(path.startsWith('/connections/'))return window.connectionResponse||{connection:library.connections[0]};if(path==='/connections')return window.connectionResponse||{connection:library.connections[0]};throw Error('Unexpected route '+path);}});await manager.open();
- },local);await page.locator('summary').filter({hasText:'Tormie notes'}).click();return page;
+  window.manager=createCapabilitySettings({getIdentity:()=>owner,...(addLocal?{manageLocal:()=>{window.localOpened=(window.localOpened||0)+1;}}:{}),request:async(path,options={})=>{calls.push({path,...options});if(window.unsupported)throw Object.assign(Error('Unavailable on this service'),{status:window.failureStatus||404});if(path==='/capability-library')return {library};if(path==='/workspace-setup'){if(options.method)window.setup=options.body.setup;return {revision:window.workspaceRevision||3,setup:structuredClone(setup)};}if(path.endsWith('/capabilities')){if(window.agentSelectionGate)await window.agentSelectionGate;return window.agentSelection||{revision:1,mode:'custom',setup:{connections:[],skills:[],links:[]}};}if(path.endsWith('/space'))return {space:window.migrationSpace};if(path.startsWith('/capability-migrations/'))return {selected:false,legacyUnchanged:true};if(path==='/link-import/preview')return {preview:window.linkPreview};if(path==='/skills/import')return {skill:window.importedSkill||{id:'imported-skill',version:1,name:'Synthetic imported skill'}};if(path.startsWith('/skills/')&&!options.method)return {skill:window.skillVersion};if(path==='/skills'||path.startsWith('/skills/'))return {skill:window.savedSkill||library.skills[0]};if(path==='/connection-catalog')return {presets:window.presets};if(path==='/connections'&&!options.method&&window.presets)return {connections:window.accountConnections||[]};if(path.startsWith('/connections/'))return window.connectionResponse||{connection:library.connections[0]};if(path==='/connections')return window.connectionResponse||{connection:library.connections[0]};throw Error('Unexpected route '+path);}});if(!deferOpen)await manager.open();
+ },{local,deferOpen});if(!deferOpen)await page.locator('summary').filter({hasText:'Tormie notes'}).click();return page;
 }
 
 async function reveal(page,key) {
@@ -29,6 +29,20 @@ async function reviewAccess(page) {
  await reveal(page,'review-access');
  await page.getByLabel('I reviewed the access and selected Agents').check();
 }
+
+test('the shared dialog waits for its stylesheet before opening', async t => {
+ const page = await fixture(t, { deferOpen: true });
+ let release;
+ const gate = new Promise(resolve => { release = resolve; });
+ await page.route('**/capability-settings.css', async route => { await gate; await route.continue(); });
+ await page.evaluate(() => { window.pendingOpen = window.manager.open(); });
+ await page.waitForTimeout(200);
+ assert.equal(await page.locator('dialog.unified-capability-settings').count(), 0, 'no dialog appears before its stylesheet loads');
+ assert.equal(await page.evaluate(() => Boolean(document.querySelector('link[data-unified-capability-style]'))), true, 'the stylesheet request starts first');
+ release();
+ await page.locator('dialog.unified-capability-settings[open]').waitFor({ timeout: 5000 });
+ await page.locator('dialog.unified-capability-settings summary').filter({ hasText: 'Tormie notes' }).waitFor({ timeout: 5000 });
+});
 
 test('one workspace setup selects note scope and Skills then explicitly applies to an Agent',async t=>{
  const page=await fixture(t);await page.getByLabel('Count notes',{exact:true}).check();await page.getByLabel('Read an original',{exact:true}).check();await page.getByLabel('Note access').selectOption('library');await page.getByRole('button',{name:'Skills',exact:true}).click();await page.getByLabel('Synthetic method', {exact:true}).check();await reviewAccess(page);await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();
