@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Store } from '../../server/store.mjs';
+import { Library } from '../../server/library.mjs';
+import { AccountPrivacy } from '../../server/privacy.mjs';
+import { configuration } from '../../server/config.mjs';
+
+function fixture(t, organize) {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-library-simplified-'));
+  const config = configuration({
+    TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: 'deepseek',
+    DEEPSEEK_API_KEY: 'synthetic-key', DEEPSEEK_BASE_URL: 'https://model.example.invalid',
+  });
+  const store = new Store(directory);
+  const privacy = new AccountPrivacy({ store, config });
+  const library = new Library(store, { organize, privacy });
+  store.library = library;
+  const user = store.createUser('library-simplified@example.invalid', 'synthetic-password').id;
+  const disclosure_version = library.privacy.disclosure().version;
+  library.privacy.update(user, { ai_processing: true, voice_transcription: false, disclosure_version });
+  library.setSettings(user, { enabled: true, disclosure_version });
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  return { library, user };
+}
+
+test('Library search and recall fold traditional and simplified Chinese without changing stored keys', async t => {
+  const organize = async ({ text }) => {
+    const name = text.includes('預算') ? '年度預算表' : '年度预算表';
+    return {
+      entries: [{
+        type: 'book.reading', primary: { type: 'book', name },
+        evidence_kind: 'direct_experience', summary: text, quote: text, fields: { title: name },
+      }],
+      collections: [],
+    };
+  };
+  const { library, user } = fixture(t, organize);
+  const traditionalText = '年度預算表與記憶卡備份。';
+  const simplifiedText = '年度预算表与记忆卡备份。';
+  library.capture(user, { text: traditionalText }, 'trad');
+  assert.equal(await library.processNext(), true);
+  library.capture(user, { text: simplifiedText }, 'simp');
+  assert.equal(await library.processNext(), true);
+
+  const summaries = query => library.search(user, { query }).entries.map(entry => entry.summary).sort();
+  assert.deepEqual(summaries('预算'), [traditionalText, simplifiedText].sort());
+  assert.deepEqual(summaries('記憶卡'), [traditionalText, simplifiedText].sort());
+
+  const rawTraditional = '整理記憶卡備份。';
+  const rawSimplified = '整理记忆卡备份。';
+  library.capture(user, { text: rawTraditional }, 'raw-trad');
+  library.capture(user, { text: rawSimplified }, 'raw-simp');
+  const recalled = library.recall(user, { question: '记忆卡' });
+  const originals = recalled.evidence.filter(item => item.evidence_kind === 'original_note');
+  assert.deepEqual(originals.map(item => item.source.quote).sort(), [rawTraditional, rawSimplified].sort());
+  assert.equal(library.validateEvidence(user, originals), true);
+
+  library.collections.settings(user, { mode: 'read' });
+  const blank = { alias: '', tags: [], relationship: '', company: '', email: '', phone: '', notes: '' };
+  library.contacts.decide(user, 'save', { profile: { ...blank, name: '陳明', alias: '陳總', notes: '喜歡攝影。' } }, randomUUID());
+  assert.deepEqual(library.contacts.search(user, { query: '陈明' }).items.map(item => item.profile.name), ['陳明']);
+  assert.deepEqual(library.contacts.search(user, { query: '陈总' }).items.map(item => item.profile.name), ['陳明']);
+});

@@ -9,6 +9,7 @@ import { fail } from './store.mjs';
 import { LIBRARY_TEXT_LIMIT, libraryNameKey, libraryTypes, validateLibraryCandidates } from './library-types.mjs';
 import { aliasQueryPlan } from './card-search.mjs';
 import { aliasPattern, conceptQuery, conceptTextMatches } from '../apps/web/retrieval-concepts.mjs';
+import { foldCardText } from '../apps/web/note-filter-terms.mjs';
 
 const LEASE_MS = 30_000;
 const REVIEW_MS = 24 * 60 * 60 * 1000;
@@ -31,19 +32,26 @@ function containsName(text, name) {
     : new RegExp(`(?<![\\p{L}\\p{N}])${escapePattern(name)}(?![\\p{L}\\p{N}])`,'u').test(text);
 }
 
+const searchTextKey = value => foldCardText(libraryNameKey(value));
+function sourceOffset(text, folded, index) {
+  if (!Number.isFinite(index) || index < 0) return 0;
+  if (folded.length === text.length) return index;
+  const sourceChars = [...text], foldedChars = [...folded];
+  if (sourceChars.length !== foldedChars.length) return 0;
+  return sourceChars.slice(0, [...folded.slice(0, index)].length).join('').length;
+}
 function conceptEvidenceIndex(text, concept) {
-  const source = String(text ?? '');
+  const source = String(text ?? ''), folded = foldCardText(source);
   let earliest = -1;
   for (const aliases of concept.groups) for (const alias of aliases) {
-    const match = aliasPattern(alias, 'iu').exec(source);
+    const match = aliasPattern(foldCardText(alias), 'iu').exec(folded);
     if (match && (earliest < 0 || match.index < earliest)) earliest = match.index;
   }
-  const lower = source.toLowerCase();
   for (const term of concept.primary) {
-    const index = lower.indexOf(String(term).toLowerCase());
+    const index = folded.indexOf(foldCardText(String(term)));
     if (index >= 0 && (earliest < 0 || index < earliest)) earliest = index;
   }
-  return earliest < 0 ? 0 : earliest;
+  return earliest < 0 ? 0 : sourceOffset(source, folded, earliest);
 }
 
 function createSchema(db) {
@@ -552,11 +560,11 @@ export class Library {
       const terms = value => {
         const raw = String(value ?? '').trim();
         if (!raw) return [];
-        const words = [...new Set(raw.split(/\s+/u).map(libraryNameKey).filter(Boolean))].slice(0, 20);
-        return words.length ? words : [libraryNameKey(raw)];
+        const words = [...new Set(raw.split(/\s+/u).map(searchTextKey).filter(Boolean))].slice(0, 20);
+        return words.length ? words : [searchTextKey(raw)];
       };
       const groups = [terms(input.query), ...(aliasQuery ? [terms(aliasQuery)] : [])].filter(group => group.length);
-      const term = value => `(instr(lower(e.summary),?)>0 OR EXISTS(SELECT 1 FROM json_each(e.fields) WHERE instr(lower(CAST(value AS TEXT)),?)>0) OR ${linked("instr(n.name_key,?)>0 OR (n.qualifier_key!='' AND instr(n.qualifier_key,?)>0)")})`;
+      const term = value => `(instr(tormie_search_fold(e.summary),?)>0 OR EXISTS(SELECT 1 FROM json_each(e.fields) WHERE instr(tormie_search_fold(CAST(value AS TEXT)),?)>0) OR ${linked("instr(tormie_search_fold(n.name_key),?)>0 OR (n.qualifier_key!='' AND instr(tormie_search_fold(n.qualifier_key),?)>0)")})`;
       if (groups.length) {
         const clause = groups.length === 1 ? `(${groups[0].map(term).join(' AND ')})` :
           `(${groups.map(group => '(' + group.map(term).join(' AND ') + ')').join(' OR ')})`;
@@ -621,26 +629,27 @@ export class Library {
   }
 
   questionEntities(user, question) {
-    const value = libraryNameKey(question);
+    const value = searchTextKey(question);
     const matches = this.db.prepare(`SELECT n.* FROM library_entities n WHERE n.user_id=?
-      AND length(n.name_key)>1 AND instr(?,n.name_key)>0 AND ${this.entityExistsSQL()}
+      AND length(n.name_key)>1 AND instr(?,tormie_search_fold(n.name_key))>0 AND ${this.entityExistsSQL()}
       ORDER BY length(n.name_key) DESC,n.name_key,n.qualifier_key,n.id LIMIT 24`).all(user,value)
-      .filter(entity => containsName(value,entity.name_key));
+      .filter(entity => containsName(value,foldCardText(entity.name_key)));
     const groups = Map.groupBy(matches,entity => json([entity.type,entity.name_key]));
     return [...groups.values()].flatMap(group => {
-      const qualified = group.filter(entity => entity.qualifier_key && containsName(value,entity.qualifier_key));
+      const qualified = group.filter(entity => entity.qualifier_key && containsName(value,foldCardText(entity.qualifier_key)));
       return qualified.length ? qualified : group;
     });
   }
 
   rawEvidence(user, input, terms, occupied) {
     if (!terms.length) return [];
+    const needles = terms.map(foldCardText);
     const clauses = [
       ACTIVE_SOURCE, "r.kind='text'", "coalesce(json_extract(r.meta,'$.text_layer'),'')!='derived_transcript'",
       `NOT EXISTS(SELECT 1 FROM library_entries e WHERE e.user_id=r.user_id AND e.record_id=r.id AND e.version=r.version)`,
-      `(${terms.map(() => 'instr(lower(r.text),?)>0').join(' OR ')})`,
+      `(${needles.map(() => 'instr(tormie_search_fold(r.text),?)>0').join(' OR ')})`,
     ];
-    const args = [...terms];
+    const args = [...needles];
     if (input.occurred_from) { clauses.push('r.captured_at>=?'); args.push(iso(input.occurred_from)); }
     if (input.occurred_until) { clauses.push('r.captured_at<?'); args.push(iso(input.occurred_until)); }
     if (input.known_before) {
@@ -655,9 +664,9 @@ export class Library {
       JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id AND v.version=r.version
       WHERE r.user_id=? AND ${clauses.join(' AND ')} ORDER BY r.captured_at DESC,r.id DESC LIMIT 5`).all(user,...args);
     return rows.map(row => {
-      const text = row.text.toLowerCase();
-      const hit = Math.min(...terms.map(term => text.indexOf(term)).filter(index => index >= 0));
-      let start = Math.max(0,hit-80), end = Math.min(row.text.length,start+260);
+      const folded = foldCardText(row.text);
+      const hit = Math.min(...needles.map(term => folded.indexOf(term)).filter(index => index >= 0));
+      let start = Math.max(0,sourceOffset(row.text,folded,hit)-80), end = Math.min(row.text.length,start+260);
       if (/^[\uDC00-\uDFFF]$/u.test(row.text.charAt(start))) start--;
       if (/^[\uDC00-\uDFFF]$/u.test(row.text.charAt(end))) end++;
       const quote = row.text.slice(start,end);
@@ -746,12 +755,12 @@ export class Library {
     let raw = [];
     if (includeOriginals && !selections.length) {
       // The caller chooses search terms. Never infer titles or intent from punctuation or a vocabulary.
-      const requested = input.terms?.length ? input.terms.map(libraryNameKey) : null;
+      const requested = input.terms?.length ? input.terms.map(searchTextKey) : null;
       const terms = requested ? [...new Set(requested.flatMap(term => {
           const alias = directory.length ? aliasQueryPlan(term, directory)?.alternate : null;
-          return alias ? [term, libraryNameKey(alias)] : [term];
+          return alias ? [term, searchTextKey(alias)] : [term];
         }))]
-        : named.length ? [...new Set(named.map(entity => entity.name_key))] : [libraryNameKey(question)];
+        : named.length ? [...new Set(named.map(entity => foldCardText(entity.name_key)))] : [searchTextKey(question)];
       raw = this.rawEvidence(user,input,terms,evidence.map(item => item.source.record_id));
       if (!raw.length && !evidence.length && !requested && !named.length && !typed.length) {
         const concept = conceptQuery(question);
