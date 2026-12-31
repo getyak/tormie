@@ -14,10 +14,11 @@ const checkbox=(name,title,checked=false)=>`<label class="pm-check"><input type=
 const review=row=>!['owner','stated'].includes(row.basis);
 const match=(rule,row)=>rule.id===row.id&&(rule.revision===row.revision||rule.follow&&row.basis==='owner');
 
-export function mountPersonalMemory({root,call,sections,identity,current,onOriginal}){
+export function mountPersonalMemory({root,call,sections,identity,current,onOriginal,initial}){
   const controller=new AbortController();
   const {signal}=controller;
-  let state,mode='',selected,history,merged=[],similar=[],past,query='',timer,busy=false,serial=0,error=false;
+  let state,mode='',selected,history,merged=[],similar=[],past,query=typeof initial?.query==='string'?initial.query:'',timer,busy=false,serial=0,error=false;
+  let pendingScroll=Number.isSafeInteger(initial?.scroll)&&initial.scroll>0?initial.scroll:0;
   let credential;
   const live=()=>current()&&!signal.aborted;
   const textMatches=(...values)=>{
@@ -203,6 +204,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
         ${!state.items.length&&!retiredAll.length&&!mode?`<section class="pm-empty"><span class="pm-empty-mark" aria-hidden="true">${icon('insight',24)}</span><h2>${t('empty')}</h2><p>${t(state.last?.status==='skipped'?'skipped':'hint')}</p></section>`:
           noMatches&&!mode?`<section class="pm-empty"><span class="pm-empty-mark" aria-hidden="true">${icon('search',24)}</span><h2>${t('searchEmpty')}</h2><p>${t('searchEmptyHint')}</p></section>`:''}
       `}</div></div>`;
+    if(pendingScroll&&state){const y=pendingScroll;pendingScroll=0;root.scrollTop=y;}
     if(error)showError();
     root.querySelector('textarea[autofocus]')?.focus();
   }
@@ -403,5 +405,5 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     render();
   },{signal});
   render();void refresh();
-  return {refresh,canLeave:()=>!busy,moved(){},dispose(){reset();clearTimeout(timer);controller.abort();root.replaceChildren();}};
+  return {refresh,canLeave:()=>!busy,snapshot(){return {query};},moved(){},dispose(){reset();clearTimeout(timer);controller.abort();root.replaceChildren();}};
 }
