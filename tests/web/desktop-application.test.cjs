@@ -472,6 +472,22 @@ test('touch Notes controls keep a 44px target through search and writing',async 
  assert.deepEqual(await small('#captureForm button,#captureForm summary,.mac-composer-close'),[]);
 });
 
+test('touch drawer calendar keeps 44px targets for days and month controls',async t=>{
+ const {page}=await current(t,{count:2,hasTouch:true,viewport:{width:360,height:780}});
+ await page.locator('#sidebar-toggle').tap();
+ await page.locator('.shell[data-sidebar-state="open"] > .sidebar').waitFor();
+ await page.locator('.month-grid button').first().waitFor();
+ const small=await page.evaluate(()=>[...document.querySelectorAll('#workspace-sidebar button,#workspace-sidebar summary')]
+  .filter(el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden')
+  .map(el=>{const r=el.getBoundingClientRect();return {name:el.getAttribute('aria-label')||el.textContent.trim(),w:r.width,h:r.height};})
+  .filter(box=>box.w<44||box.h<44));
+ assert.deepEqual(small,[]);
+ const day=await page.locator('.month-grid button').first().boundingBox();
+ assert.ok(day.width>=44&&day.height>=44,JSON.stringify(day));
+ const title=await page.locator('.month-title button:not([data-action-key="browse"])').evaluateAll(buttons=>buttons.map(button=>{const r=button.getBoundingClientRect();return {w:r.width,h:r.height};}));
+ assert.ok(title.length>=4&&title.every(box=>box.w>=44&&box.h>=44),JSON.stringify(title));
+});
+
 test('keyboard search opens a saved original and restores focus to the draft on Escape',async t=>{
  const {page,calls,records}=await current(t,{count:3});
  await page.locator('[data-capture-rest]').click();

@@ -1609,6 +1609,16 @@
   :root :is(#app,#application).common-desktop-root .mac-note-composer:has(.mac-composer-float) [data-capture-editor] { padding-inline-end:102px; }
   :root :is(#app,#application).common-desktop-root .capture .capture-save { height:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .capture .capture-save[data-save-icon] { min-width:44px; min-height:44px; height:44px; }
+  :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"][data-sidebar-state="open"] > .sidebar { width:min(352px,calc(100vw - 24px)); padding-inline:8px; }
+  :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"] .sidebar .note-month { margin-inline:0; }
+  :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"] .sidebar .note-month .month-grid { column-gap:1px; }
+  :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"] .sidebar .nav .note-month .month-grid button { min-height:44px; height:44px; }
+  :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"] .sidebar .nav .note-month .month-title button:not([data-action-key="browse"]) { width:44px; min-width:44px; min-height:44px; margin:0; }
+  :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"] .sidebar .nav .note-month .month-title button[data-action-key="browse"] { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"] .sidebar .nav .note-month .month-agenda button { min-height:44px; height:auto; }
+  :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"] .sidebar .note-month .month-meta [data-month-schedule] { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"] .sidebar .web-support-trigger,
+  :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"] .sidebar .account-row { min-height:44px; }
   :root :is(#app,#application).common-desktop-root .note-card .record-actions > button { width:44px; height:44px; min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .inline-edit-footer :is([data-inline-cancel],[data-inline-save]) { min-height:44px; }
   :root :is(#app,#application).common-desktop-root .inline-edit-footer [data-inline-save][data-save-icon] { min-height:44px; }
