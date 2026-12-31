@@ -216,9 +216,15 @@
 
 @media(max-width:680px) {
  .account-settings .as-layout {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);}
- .account-settings .as-nav {flex-direction:row;gap:4px;overflow:auto;min-width:0;padding:10px 12px;border-right:0;border-bottom:1px solid var(--as-line);scrollbar-width:thin;}
+ .account-settings .as-nav {
+  flex-direction:row;gap:4px;overflow:auto;min-width:0;padding:10px 26px 10px 12px;border-right:0;border-bottom:1px solid var(--as-line);
+  scrollbar-width:none;scroll-snap-type:x proximity;overscroll-behavior-x:contain;
+  -webkit-mask-image:linear-gradient(to right,#000 calc(100% - 22px),transparent);
+  mask-image:linear-gradient(to right,#000 calc(100% - 22px),transparent);
+ }
+ .account-settings .as-nav::-webkit-scrollbar {display:none;}
  .account-settings .as-nav svg {display:none;}
- .account-settings .as-nav button {white-space:nowrap;flex:none;min-height:35px;padding:8px 12px;}
+ .account-settings .as-nav button {white-space:nowrap;flex:none;min-height:35px;padding:8px 12px;scroll-snap-align:start;}
  .account-settings .as-panel {padding:25px 24px;}
  .account-settings .as-header {margin-bottom:26px;}
  .account-settings .as-row button,.account-settings :is(.as-value,.as-auto-heading) select {min-height:44px;}
