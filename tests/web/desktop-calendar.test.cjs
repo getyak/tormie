@@ -359,3 +359,20 @@ test('Calendar month and year grids keep 44px touch cells on narrow and tablet s
   assert.equal(await root.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'calendar year has no horizontal overflow at ' + width);
  }
 });
+test('narrow phone sidebar month keeps 44px day targets and closes from the topbar', async t => {
+ const { page } = await fixture(t, { viewport: { width: 320, height: 844 }, hasTouch: true });
+ await page.locator('#sidebar-toggle').click();
+ const sidebar = page.locator('#workspace-sidebar');
+ await sidebar.locator('.month-grid button').first().waitFor();
+ const small = await sidebar.locator('.month-grid button').evaluateAll(nodes => nodes.filter(node => {
+  const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+  return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+ }).map(node => {
+  const rect = node.getBoundingClientRect();
+  return { label: (node.getAttribute('aria-label') || node.textContent || '').trim().slice(0, 26), width: Math.round(rect.width), height: Math.round(rect.height) };
+ }).filter(item => item.width < 44 || item.height < 44));
+ assert.deepEqual(small, [], 'sidebar month day buttons are 44px at 320');
+ assert.equal(await sidebar.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'sidebar has no horizontal overflow at 320');
+ await page.locator('#sidebar-toggle').click();
+ assert.equal(await page.evaluate(() => document.querySelector('.shell').dataset.sidebarState), 'closed', 'topbar toggle closes the full-width drawer');
+});
