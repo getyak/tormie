@@ -797,6 +797,67 @@ test('grant reads record last access time and released revision for owner inspec
   view=await req('/personal-memory');
   assert.equal(view.grants.length,0);
 });
+test('retired memories stay visible, can be restored, and can be forgotten individually',async t=>{
+  const {setup,req,change,memory,user,choose,store}=await fixture(t);
+  await setup();
+  const quote='From now on, reply to me in English.';
+  choose(()=>[{value:'Reply in English.',quote,basis:'stated',section:'ongoing',topic:'reply.language'}]);
+  await req('/records',{body:{text:quote,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  const [first]=memory.rows(user);
+  assert.ok(first);
+  const done='I will reply in Chinese from now on.';
+  choose(({previous})=>{
+    assert.ok(previous.some(item=>item.id===first.id));
+    return [{tool:'tormie_memory_retire',id:first.id,quote:done}];
+  });
+  await req('/records',{body:{text:done,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  let view=await req('/personal-memory');
+  assert.equal(view.items.length,0);
+  assert.equal(view.retired.length,1);
+  assert.equal(view.retired[0].id,first.id);
+  assert.equal(view.retired[0].value,'Reply in English.');
+  assert.ok(view.retired[0].retired_at);
+
+  const restored=await change({action:'reopen',id:view.retired[0].id,revision:view.retired[0].revision});
+  assert.equal(restored.status,200,JSON.stringify(restored));
+  assert.equal(restored.retired.length,0);
+  assert.equal(restored.items.length,1);
+  assert.equal(restored.items[0].value,'Reply in English.');
+  assert.equal(restored.items[0].basis,'owner');
+  assert.equal(restored.items[0].revision,view.retired[0].revision+1);
+  assert.equal(restored.items[0].retired_at,undefined);
+  const detail=await req('/personal-memory/'+restored.items[0].id);
+  assert.equal(detail.history[0].source.quote,quote);
+
+  const secondQuote='For travel stories I prefer the route first.';
+  choose(()=>[{...claim(secondQuote,'Travel stories start with the route.'),scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:secondQuote,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  const second=memory.rows(user).find(item=>item.value==='Travel stories start with the route.');
+  const secondDone='I no longer need route-first travel stories.';
+  choose(()=>[{tool:'tormie_memory_retire',id:second.id,quote:secondDone}]);
+  await req('/records',{body:{text:secondDone,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  view=await req('/personal-memory');
+  const retired=view.retired.find(item=>item.id===second.id);
+  assert.ok(retired);
+  assert.equal(retired.scope,'travel stories');
+  const forgotten=await change({action:'forget',id:retired.id,revision:retired.revision,prevent_again:true});
+  assert.equal(forgotten.status,200,JSON.stringify(forgotten));
+  assert.ok(!forgotten.retired.some(item=>item.id===second.id));
+  const stored=store.db.prepare('SELECT value,status,retired_at FROM personal_items WHERE user_id=? AND id=?').get(user,second.id);
+  assert.equal(stored.value,null);
+  assert.equal(stored.status,'forgotten');
+  assert.equal(stored.retired_at,null);
+
+  choose(()=>[{...claim(secondQuote,'Travel stories start with the route.'),scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:secondQuote,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  assert.ok(!memory.rows(user).some(item=>item.value==='Travel stories start with the route.'));
+});
+
 
 
 

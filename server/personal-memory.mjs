@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS personal_jobs(
 CREATE INDEX IF NOT EXISTS personal_pending ON personal_jobs(status,ready);
 CREATE TABLE IF NOT EXISTS personal_items(
  id TEXT PRIMARY KEY,user_id TEXT NOT NULL,revision INTEGER,section TEXT,basis TEXT,
- value TEXT,until TEXT,updated TEXT,job TEXT,start INTEGER,end INTEGER,prior TEXT,status TEXT);
+ value TEXT,until TEXT,updated TEXT,job TEXT,start INTEGER,end INTEGER,prior TEXT,status TEXT,retired_at TEXT);
 CREATE INDEX IF NOT EXISTS personal_owner ON personal_items(user_id,status);
 CREATE TABLE IF NOT EXISTS personal_grants(user_id TEXT NOT NULL,hash TEXT PRIMARY KEY,selection TEXT,last_read_at TEXT,last_revision TEXT);
 CREATE TABLE IF NOT EXISTS personal_suppressions(
@@ -76,7 +76,7 @@ export class PersonalMemory {
     this.provider=ai.provider;
     this.db.exec(schema);
     const columns=new Set(this.db.prepare("SELECT name FROM pragma_table_info('personal_items')").all().map(c=>c.name));
-    for(const [name,type] of [['scope','TEXT'],['topic','TEXT'],['merged_into','TEXT']])
+    for(const [name,type] of [['scope','TEXT'],['topic','TEXT'],['merged_into','TEXT'],['retired_at','TEXT']])
       if(!columns.has(name))this.db.exec(`ALTER TABLE personal_items ADD COLUMN ${name} ${type}`);
     const jobColumns=new Set(this.db.prepare("SELECT name FROM pragma_table_info('personal_jobs')").all().map(c=>c.name));
     if(!jobColumns.has('origin'))this.db.exec("ALTER TABLE personal_jobs ADD COLUMN origin TEXT DEFAULT 'capture'");
@@ -237,6 +237,12 @@ export class PersonalMemory {
       .map(({value,section,until,basis,scope})=>({value,section,until,basis,...(scope?{scope}:{})}));
   }
 
+  retired(user){
+    return this.db.prepare(`SELECT id,revision,section,basis,value,updated,scope,retired_at FROM personal_items
+      WHERE user_id=? AND status='replaced' AND retired_at IS NOT NULL AND value IS NOT NULL
+      ORDER BY retired_at DESC,rowid DESC LIMIT 50`).all(user);
+  }
+
   conflicts(user){
     const now=new Date().toISOString();
     const rows=this.db.prepare(`SELECT * FROM personal_items
@@ -269,7 +275,7 @@ export class PersonalMemory {
       WHERE user_id=? AND kind='topic' ORDER BY created DESC,value`).all(user);
     return {settings:this.settings(user),provider:this.provider,configured:!!this.agent,
       ai_allowed:this.store.privacy.read(user).ai_processing,paused:!!this.store.proactive?.paused(user),
-      items:this.rows(user),conflicts:this.conflicts(user),jobs:Object.fromEntries(jobs.map(x=>[x.status,x.n])),
+      items:this.rows(user),conflicts:this.conflicts(user),retired:this.retired(user),jobs:Object.fromEntries(jobs.map(x=>[x.status,x.n])),
       history,stopped,
       last:recent?{...recent,actions:JSON.parse(recent.actions||'[]')}:null,
       grants:grants.map(({selection,...grant})=>({...grant,selection:JSON.parse(selection)}))};
@@ -324,8 +330,10 @@ export class PersonalMemory {
   }
 
   edit(user,input){
-    const previous=input.id&&this.db.prepare("SELECT * FROM personal_items WHERE user_id=? AND id=? AND status='active'").get(user,input.id);
-    if(input.id&&(!previous||previous.revision!==input.revision))fail(409,'memory_changed','Refresh Memory before changing this item.');
+    const previous=input.id&&this.db.prepare("SELECT * FROM personal_items WHERE user_id=? AND id=? AND status IN ('active','replaced')").get(user,input.id);
+    const retiredForget=input.action==='forget'&&previous?.status==='replaced'&&previous.retired_at&&previous.value;
+    const allowed=previous?.status==='active'||retiredForget;
+    if(input.id&&(!allowed||previous.revision!==input.revision))fail(409,'memory_changed','Refresh Memory before changing this item.');
     if(input.action==='forget'){
       const rows=[],queue=[previous.id],seen=new Set();
       while(queue.length){
@@ -346,7 +354,7 @@ export class PersonalMemory {
         if(input.prevent_again&&row.topic)this.suppress(user,'topic',normalize(row.topic));
       }
       for(const id of seen){
-        this.db.prepare(`UPDATE personal_items SET status='forgotten',value=NULL,scope=NULL,topic=NULL,merged_into=NULL
+        this.db.prepare(`UPDATE personal_items SET status='forgotten',value=NULL,scope=NULL,topic=NULL,merged_into=NULL,retired_at=NULL
           WHERE user_id=? AND id=?`).run(user,id);
         this.db.prepare(`UPDATE personal_items SET status='withdrawn',value=NULL,scope=NULL,topic=NULL,merged_into=NULL
           WHERE user_id=? AND status='conflict' AND prior=?`).run(user,id);
@@ -366,6 +374,17 @@ export class PersonalMemory {
     this.db.prepare("UPDATE personal_items SET status='replaced',updated=? WHERE user_id=? AND id=?").run(previous.updated,user,prior);
     this.db.prepare(`UPDATE personal_items SET value=?,revision=revision+1,basis='owner',section=?,scope=?,until=?,updated=?,prior=? WHERE user_id=? AND id=?`)
       .run(input.value,input.section,scope,input.until?new Date(input.until).toISOString():null,new Date().toISOString(),prior,user,previous.id);
+  }
+
+  reopen(user,input){
+    const row=this.db.prepare(`SELECT * FROM personal_items
+      WHERE user_id=? AND id=? AND status='replaced' AND retired_at IS NOT NULL`).get(user,input.id);
+    if(!row||row.revision!==input.revision||!row.value)fail(409,'memory_changed','Refresh Memory before restoring this item.');
+    const now=new Date().toISOString();
+    if(row.section==='now'&&(!row.until||row.until<=now))
+      fail(400,'invalid_expiry','This closed item has expired and cannot be restored.');
+    this.db.prepare(`UPDATE personal_items SET status='active',basis='owner',topic=NULL,retired_at=NULL,revision=revision+1,updated=?
+      WHERE user_id=? AND id=? AND status='replaced' AND retired_at IS NOT NULL`).run(now,user,row.id);
   }
 
   resolve(user,input){
@@ -533,7 +552,8 @@ export class PersonalMemory {
       if(target){
         changed.add(target);
         for(const [key,row] of byTopic)if(row.id===target)byTopic.delete(key);
-        this.db.prepare("UPDATE personal_items SET status='replaced' WHERE id=? AND user_id=? AND status='active'").run(target,user);
+        if(item.value)this.db.prepare("UPDATE personal_items SET status='replaced' WHERE id=? AND user_id=? AND status='active'").run(target,user);
+        else this.db.prepare("UPDATE personal_items SET status='replaced',retired_at=? WHERE id=? AND user_id=? AND status='active'").run(new Date().toISOString(),target,user);
       }
       if(item.value){
         const id=this.add(user,item,job.id,target);

@@ -62,6 +62,9 @@ enum InterfaceMessage: CaseIterable {
   case personalStoppedHint
   case personalAllowTopic
   case personalValidUntil
+  case personalArchived
+  case personalRetiredAt
+  case personalRestore
   case personalPreview
   case personalNeverRead
   case personalLastRead
@@ -6276,6 +6279,9 @@ enum InterfaceMessage: CaseIterable {
     case .personalStoppedHint: return ["Future notes about these topics will not update Memory automatically. Forgotten wording and evidence stay blocked when you restore one.","以后关于这些主题的笔记不会自动更新记忆。恢复后，已经忘记的原文和说法仍保持屏蔽。","以後關於這些主題的筆記不會自動更新記憶。恢復後，已經忘記的原文和說法仍保持封鎖。","今後これらのトピックのノートは記憶を自動更新しません。再開しても、忘れた原文と表現は引き続きブロックされます。"]
     case .personalAllowTopic: return ["Allow again","恢复自动学习","恢復自動學習","自動学習を再開"]
     case .personalValidUntil: return ["Valid until","有效期至","有效期至","有効期限"]
+    case .personalArchived: return ["Closed items","已结束的条目","已結束的項目","終了した項目"]
+    case .personalRetiredAt: return ["Closed {time}","结束于 {time}","結束於 {time}","{time} に終了"]
+    case .personalRestore: return ["Restore","恢复","恢復","復元"]
     case .personalPreview: return ["Preview","预览","預覽","プレビュー"]
     case .personalNeverRead: return ["Not read yet","尚未读取","尚未讀取","まだ読まれていません"]
     case .personalLastRead: return ["Last read {time}","最近读取：{time}","最近讀取：{time}","最終閲覧：{time}"]

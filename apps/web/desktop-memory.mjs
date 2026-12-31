@@ -160,8 +160,17 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     const controls=`<div class="library-tools"><button class="library-create" type="button" data-mem="add" aria-label="${t('add')}">${icon('plus',16)}<span>${t('add')}</span></button></div>`;
     const searchable=!mode||mode==='read';
     const searchBox=searchable?`<div class="pm-search"><input type="search" data-mem-query placeholder="${t('searchHint')}" aria-label="${t('search')}" value="${esc(query)}">${query?`<button type="button" data-mem="clear-query">${t('clearSearch')}</button>`:''}</div>`:'';
+    const retiredAll=state?.retired||[];
+    const retired=retiredAll.filter(row=>textMatches(row.value,row.scope));
     const noMatches=!!query.trim()&&state&&!state.items.some(row=>textMatches(row.value,row.scope))
-      &&!(state.conflicts||[]).some(row=>textMatches(row.value,row.scope,row.current?.value,row.current?.scope,row.source?.quote));
+      &&!(state.conflicts||[]).some(row=>textMatches(row.value,row.scope,row.current?.value,row.current?.scope,row.source?.quote))
+      &&!retiredAll.some(row=>textMatches(row.value,row.scope));
+    const retiredHTML=retired.length?`<section class="pm-list pm-retired"><h2>${t('archived')}</h2>${retired.map(row=>`<article data-retired-id="${row.id}">
+      <div class="pm-retired-row"><span>${esc(row.value)}${row.scope?` <span class="pm-scope">${esc(row.scope)}</span>`:''}
+        <small>${row.retired_at?t('retiredAt',{time:date(row.retired_at,true)}):date(row.updated)}</small></span>
+        <div class="pm-actions"><button type="button" data-mem="reopen" data-id="${row.id}" data-revision="${row.revision}">${t('restore')}</button>
+        <button type="button" data-mem="forget-retired" data-id="${row.id}" data-revision="${row.revision}">${t('forget')}</button></div></div>
+    </article>`).join('')}</section>`:'';
     root.innerHTML=`<div class="library-content personal-memory">
       <header class="library-title library-heading"><h1 tabindex="-1">${esc(activeTranslator()('nav.library'))}</h1>${state?controls:''}</header>
       ${sections}<div class="pm-body"><div role="alert" data-pm-error></div>
@@ -173,7 +182,8 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
         ${state.jobs.failed?button('retry'):''}
         ${conflicts()}
         ${section('now')}${section('ongoing')}
-        ${!state.items.length&&!mode?`<section class="pm-empty"><h2>${t('empty')}</h2><p>${t(state.last?.status==='skipped'?'skipped':'hint')}</p></section>`:
+        ${retiredHTML}
+        ${!state.items.length&&!retiredAll.length&&!mode?`<section class="pm-empty"><h2>${t('empty')}</h2><p>${t(state.last?.status==='skipped'?'skipped':'hint')}</p></section>`:
           noMatches&&!mode?`<section class="pm-empty"><h2>${t('searchEmpty')}</h2><p>${t('searchEmptyHint')}</p></section>`:''}
       `}</div></div>`;
     if(error)showError();
@@ -317,6 +327,8 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
       const source=history[Number(control.dataset.index)].source;
       return onOriginal({record_id:source.id,version:source.version,quote:source.quote,coordinate:'original_text'});
     }
+    if(action==='reopen')return submit({action:'reopen',id:control.dataset.id,revision:Number(control.dataset.revision)});
+    if(action==='forget-retired')return submit({action:'forget',id:control.dataset.id,revision:Number(control.dataset.revision)});
     if(action==='preview-grant')return void previewGrant(control);
     if(action==='clear-query'){query='';render();root.querySelector('[data-mem-query]')?.focus();return;}
     if(action==='allow-topic')return void allowTopic(control.dataset.topic);
