@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer"><title>Connect iPhone · Tormie</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f5f6f0;color:#1f312a;font:16px/1.55 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;display:grid;place-items:center;min-height:100svh;padding:24px}
@@ -7,8 +7,9 @@ main{max-width:720px;width:100%}header{display:flex;align-items:center;justify-c
 strong{font-size:26px;letter-spacing:-1.2px}small,time,p,footer{color:#586e63}article{background:white;border-radius:32px;box-shadow:0 20px 60px #142c2509;padding:36px}
 h1{font-size:clamp(26px,4vw,34px);line-height:1.2;letter-spacing:-.035em;margin:0 0 10px}p{margin:4px 0 20px}section{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);align-items:center;gap:34px}img{width:100%;display:block}
 dl{margin:0}dt{font-size:14px;color:#63756a}dd{margin:4px 0 20px;overflow-wrap:anywhere;font-weight:560}#digits{font-size:32px;font-variant-numeric:tabular-nums;line-height:1.2;letter-spacing:.1em}
-button{font:inherit;color:#335d4c;background:#edf4ee;border:0;border-radius:12px;padding:10px 16px;cursor:pointer}button:hover{background:#e1ede5}footer{font-size:14px;margin:16px 0;text-align:center}time{font-variant-numeric:tabular-nums}#message{margin:0}*[hidden]{display:none}
+button{font:inherit;color:#335d4c;background:#edf4ee;border:0;border-radius:12px;min-width:44px;min-height:44px;padding:10px 16px;cursor:pointer}button:hover{background:#e1ede5}footer{font-size:14px;margin:16px 0;text-align:center}time{font-variant-numeric:tabular-nums}#message{margin:0}*[hidden]{display:none}
 @media(max-width:590px){article{padding:24px}section{grid-template-columns:1fr;gap:8px}img{max-width:240px;margin:auto}dd{margin-bottom:12px}}
+@media (prefers-color-scheme: dark){body{background:#151a16;color:#eef2ea}small,time,p,footer,dt{color:#aab6aa}article{background:#202821;box-shadow:0 20px 60px #00000066}button{background:#26382e;color:#9cc9a8}button:hover{background:#30463a}}
 </style></head>
 <body><main><header><strong>Tormie</strong><time></time></header><article>
 <h1>Connect iPhone</h1><p id="message" role="status"></p>

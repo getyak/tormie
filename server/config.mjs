@@ -94,7 +94,25 @@ export function configuration(values = environment()) {
       throw new Error('Install the pinned DSH SDK and create a writable isolated scratch directory before enabling DSH.');
     }
   }
+  let embeddings = null;
+  if (values.TORMIE_EMBEDDING_URL) {
+    try {
+      const url = new URL(values.TORMIE_EMBEDDING_URL);
+      const loopback = url.hostname === '127.0.0.1' || url.hostname === '[::1]' || url.hostname === 'localhost';
+      const model = String(values.TORMIE_EMBEDDING_MODEL || '').trim();
+      if (!['http:', 'https:'].includes(url.protocol) || !loopback || url.username || url.password || url.search || url.hash || !model || model.length > 128) throw new Error();
+      const minSimilarity = Number(values.TORMIE_EMBEDDING_MIN_SIMILARITY ?? 0.55);
+      const contextSimilarity = Number(values.TORMIE_EMBEDDING_CONTEXT_MIN_SIMILARITY ?? 0.45);
+      if (!Number.isFinite(minSimilarity) || minSimilarity < 0 || minSimilarity > 1 || !Number.isFinite(contextSimilarity) || contextSimilarity < 0 || contextSimilarity > 1) throw new Error();
+      embeddings = { url: url.href, model,
+        timeout_ms: number('TORMIE_EMBEDDING_TIMEOUT_MS', 30000, 200, 120000),
+        batch_size: number('TORMIE_EMBEDDING_BATCH_SIZE', 32, 1, 128),
+        sync_limit: number('TORMIE_EMBEDDING_SYNC_LIMIT', 128, 1, 1024),
+        min_similarity: minSimilarity, context_min_similarity: contextSimilarity };
+    } catch { throw new Error('TORMIE_EMBEDDING_URL requires a loopback HTTP(S) endpoint, TORMIE_EMBEDDING_MODEL and valid numeric bounds.'); }
+  }
   return {
+    embeddings,
     page_script_hashes: (values.TORMIE_PAGE_SCRIPT_HASHES || '').split(',').filter(hash=>/^[a-f0-9]{64}$/.test(hash)),
     chat: chatModels(values,{...ai,dsh}),
     liveCalls: values.TORMIE_LIVE_CALLS==='1' ? {
