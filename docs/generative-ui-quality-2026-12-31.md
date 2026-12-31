@@ -1,6 +1,6 @@
 # Interactive answer quality pass — 31 December 2026
 
-Status: implemented on the Web/Mac renderer, server catalog and native iPhone source. Full iOS system typecheck and simulator app build pass; a simulator run is unavailable on this machine because no iOS simulator runtime is installed. A two-reviewer blind internal comparison found the composed reading view not yet clearly better than prose (mean 72.5 vs 73); real end-user ratings and real-model repair behaviour remain open.
+Status: implemented on the Web/Mac renderer, server catalog and native iPhone source. Full iOS system typecheck and simulator app build pass; a simulator run is unavailable on this machine because no iOS simulator runtime is installed. After the 1 January reading fixes, a second two-reviewer blind internal comparison rated the composed view 84 vs prose 73 and both reviewers preferred the composed view; real end-user ratings, real-model repair behaviour and a simulator run remain open.
 
 ## Why this pass exists
 
@@ -384,3 +384,33 @@ What reviewers credited in the composed view: the assistant's opening sentence i
 - **Source labels:** reviewers missed explicit Draft/Rehearsal labels on the passage cards and rated trust inconsistently (58 vs 70 for prose/card from one reviewer; 82 vs 64 for prose/card from the other).
 
 These are concrete next-pass targets for answer-view composition guidance and layout review (duplicate passage detection, labelled groups, clearer collapsed-summary wording). Real-model repair behaviour and larger reader samples remain open.
+
+
+## Thirtieth pass — Visible source labels, no duplicate notes, and higher blind rating
+
+The blind review's four findings were addressed across the catalog, Web/Mac renderer, iPhone renderer and shared reading fixture:
+
+- `Passage` accepts an optional short `label`, shown above the date and quote on Web/Mac and iPhone. `PassageList` and `Timeline` keep every group's label visible above its notes instead of flattening groups into an unlabelled stack; Web also deduplicates repeated refs within a group.
+- `ui_present` layout review warns when a cited passage appears in more than one quote component (`s1: shown in 2 places. Show a cited passage once...`); Chart counts stay exempt because they summarize records rather than repeat quotes. Model guidance asks for labelled short lists/themes, one place per cited passage, and a closed Disclosure whose label predicts its content.
+- The shared reading fixture was recomposed: the intro says "Two notes", Draft and Rehearsal Passages sit in a two-column comparison, the three themes sit under a level-3 `Themes` heading, the estimate section stays open with its slider and result, and `Original context` is the last block containing real explanation text. The duplicate PassageList/Choice pair was removed from this fixture; `tests/fixtures/answer-view.json` continues to cover Choice filtering and PassageList group labels.
+- iPhone `AnswerView` mirrors the passage/group labels and deduplicates refs within a group; `ChatTimelineTests` checks that a Passage label survives decoding (**44 checks, 0 failures**).
+
+Second blind review (same rubric and swapped A/B labels, two fresh reviewer agents who saw only the four images; synthetic fixture at 720px and 390px):
+
+| Reply | Reviewer 3 overall | Reviewer 4 overall | Mean |
+| --- | --- | --- | --- |
+| Composed answer view | 84 | 84 | 84 |
+| Prose-only reply | 70 | 76 | 73 |
+
+Both reviewers preferred the composed view and both composed scores reached the 80+ target, up from 72.5 mean in the previous round (72.5 vs 73, split preference). Credited: separated opening sentence, labelled source cards, prominent "8 evenings" estimate panel with slider, clean phone stacking. Remaining friction: small low-contrast labels, the estimate caveat hidden in collapsed "Original context", the three-item Themes list taking vertical space, and the generic "2 sources" footer. This is a two-reviewer internal comparison of a synthetic fixture, not end-user research.
+
+Evidence: [card desktop](../design/2027-01-01-reading-v2/card-desktop.png), [card phone](../design/2027-01-01-reading-v2/card-phone.png), [prose desktop](../design/2027-01-01-reading-v2/prose-desktop.png), [prose phone](../design/2027-01-01-reading-v2/prose-phone.png).
+
+Checks run for this pass:
+
+- `node --test tests/server/answer-view.test.mjs` — 13 passed (including duplicate-reference warning and reading fixture labels).
+- Answer-view browser tests in `tests/web/account-conversation.test.cjs` (reading page, json-render group labels/filter, checklist, metric/table) — 4 passed.
+- `apps/ios` `ChatTimelineTests` — 44 checks, 0 failures.
+- `bash apps/ios/check-system-types.sh` — completed in 4m33.310s, `System app layer, widgets/Live Activity and Share extension types passed.`
+- `bash apps/ios/build.sh` — completed in 2m29.343s and rebuilt `apps/ios/build/Tormie.app`.
+- `npm run check` — passed.

@@ -48,9 +48,10 @@ export function renderAnswerView(message,{onSource,onDraft,onOption,answered=fal
       const keys=p.ref?[p.ref]:p.groups?groups(p).flatMap(g=>g.refs):(node.children??[]).flatMap(handles);
       return [...new Set(keys)];
     }
-    function passage(k){
+    function passage(k,label=''){
       const ref=source(k);
       const card=button('',()=>onSource(ref,card),'av-note');
+      if(label)card.append(make('span','av-passage-label',label));
       const info=[time(k)?date.format(time(k)):null,ref.coordinate==='derived_transcript'?t('transcript'):null].filter(Boolean);
       if(info.length)card.append(make('span','av-date',info.join(' · ')));
       card.append(make('span','av-quote',ref.quote));
@@ -81,7 +82,7 @@ export function renderAnswerView(message,{onSource,onDraft,onOption,answered=fal
           el.append(body);break;
         }
         case 'Text': case 'Heading': el.textContent=p.text;break;
-        case 'Passage': el.append(passage(p.ref));break;
+        case 'Passage': el.append(passage(p.ref,p.label));break;
         case 'Timeline': case 'PassageList': case 'Chart': {
           let previous;
           updates.push(()=>{
@@ -99,9 +100,19 @@ export function renderAnswerView(message,{onSource,onDraft,onOption,answered=fal
               }
               el.append(make('span','av-hint',t('basis')));
             }else{
-              const keys=handles(id);
-              if(type==='Timeline')keys.sort((a,b)=>(time(a)||Infinity)-(time(b)||Infinity));
-              el.replaceChildren(...keys.map(passage));
+              const seenKeys=new Set(),sections=[];
+              for(const group of groups(p)){
+                const keys=[...new Set(group.refs)].filter(k=>!seenKeys.has(k));
+                keys.forEach(k=>seenKeys.add(k));
+                if(type==='Timeline')keys.sort((a,b)=>(time(a)||Infinity)-(time(b)||Infinity));
+                if(!keys.length)continue;
+                const section=make('div','av-group');
+                section.append(make('span','av-group-label',group.label));
+                const notes=make('div','av-group-notes');
+                for(const k of keys)notes.append(passage(k));
+                section.append(notes);sections.push(section);
+              }
+              el.replaceChildren(...sections);
             }
           });break;
         }

@@ -19,6 +19,10 @@ The six editable chat cards now share one action contract instead of per-card gl
 
 The contract keeps the existing privacy boundary: owner-only session projection, hidden with `evidence_withheld`, API tokens never receive cards, and reminders stay device-local.
 
+### Reading quality follow-up — 1 January 2027
+
+`Passage` accepts an optional short source label, and `PassageList`/`Timeline` keep each group's label visible above its notes on Web/Mac and iPhone. `ui_present` layout review warns when a cited passage is repeated across quote components (Chart counts are exempt), and the model guide asks for labelled short lists, one display per cited passage and closed Disclosure labels that predict their contents. The shared reading fixture was recomposed to avoid duplicated notes. A second two-reviewer blind internal comparison rated the composed view 84 vs 73 for prose with both reviewers preferring the composed view; this is a small synthetic internal review, not end-user research. See the [quality record](../../generative-ui-quality-2026-12-31.md).
+
 ### What ships in the first implementation
 
 The hosted built-in Agent can choose ordinary text, inspect the component catalog and eligible passage handles, replace a complete candidate, or clear it. It can link multiple components through message-local state. The server uses `@json-render/core` for its schema, catalog and tree validation, with strict Zod props. The [Web and Mac renderer](../../../apps/web/answer-view.mjs) reuses the host's citation and composer paths, including the alternate assistant-ui thread. The [iPhone renderer](../../../apps/ios/AnswerView.swift) uses native SwiftUI controls and the existing service JSON decoder. Both clients consume the same flat spec. Neither runs generated scripts.
