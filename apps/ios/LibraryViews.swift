@@ -853,12 +853,14 @@ private struct PersonalMemoryPage: View {
       selection.contains { $0.id == item.id && ($0.revision == item.revision || ($0.follow && item.basis == "owner")) }
     }
   }
+  struct History: Decodable { let queued, processing: Int }
   struct Snapshot: Decodable {
     let settings: Settings
     let items: [Item]
     let configured, aiAllowed, paused: Bool
     let provider: String
     let jobs: [String: Int]
+    let history: History?
     let grants: [Grant]
     let conflicts: [Conflict]?
     let retired: [Retired]?
@@ -883,6 +885,13 @@ private struct PersonalMemoryPage: View {
     struct Entry: Decodable { let section, value: String; let scope, validUntil: String? }
     let revision: String
     let items: [Entry]
+  }
+  struct Past: Decodable {
+    struct Range: Decodable { let from, to: String }
+    struct Sample: Decodable { let capturedAt, preview: String }
+    let eligible, batch: Int
+    let range: Range?
+    let sample: [Sample]?
   }
   struct Token: Decodable { let token: String }
   enum Panel: String, Identifiable {
@@ -911,6 +920,7 @@ private struct PersonalMemoryPage: View {
   @State private var secret: String?
   @State private var query = ""
   @State private var sharedPreview: SharePreview?
+  @State private var past: Past?
   @State private var generation = UUID()
 
   private func stamp(_ time: String) -> String {
@@ -968,7 +978,7 @@ private struct PersonalMemoryPage: View {
           rows(state, "ongoing")
           retiredSection(state)
           Section {
-            Button(language.text(.personalControls)) { settings = state.settings; panel = .learning }
+            Button(language.text(.personalControls)) { settings = state.settings; past = nil; panel = .learning }
             Button(language.text(.personalAccess)) { panel = .access }
           }
         } else if !failed { ProgressView() }
@@ -989,7 +999,7 @@ private struct PersonalMemoryPage: View {
           }
         }
         .sheet(item: $panel, onDismiss: {
-          secret = nil; shared.removeAll(); following.removeAll(); recipient = ""; proof = nil; sharedPreview = nil
+          secret = nil; shared.removeAll(); following.removeAll(); recipient = ""; proof = nil; sharedPreview = nil; past = nil
           Task { await load() }
         }) { presented in
           if access.isCurrent { editor(presented).interactiveDismissDisabled(saving) }
@@ -1098,6 +1108,7 @@ private struct PersonalMemoryPage: View {
             }
           } footer: { Text(language.text(.personalExplain)) }
           .disabled(!state.configured || !state.aiAllowed)
+          pastNotes(state)
           if let stopped = state.stopped, !stopped.isEmpty {
             Section {
               Text(language.text(.personalStoppedHint)).font(.footnote).foregroundStyle(.secondary)
@@ -1123,6 +1134,18 @@ private struct PersonalMemoryPage: View {
             Button(language.text(.personalClose)) { panel = nil }.disabled(saving)
           }
         }
+    }
+    .task(id: presented.rawValue) {
+      guard presented == .learning else { return }
+      while !Task.isCancelled && access.isCurrent {
+        do { try await Task.sleep(for: .seconds(4)) } catch { break }
+        guard panel == .learning, !saving, let client = access.client else { continue }
+        do {
+          let latest: Snapshot = try await client.request("personal-memory")
+          try access.checkCurrent()
+          if panel == .learning, !saving { snapshot = latest }
+        } catch { }
+      }
     }
   }
 
@@ -1279,6 +1302,76 @@ private struct PersonalMemoryPage: View {
     }
   }
 
+  private func day(_ time: String) -> String {
+    RecordTimestamp.date(time)?.formatted(date: .abbreviated, time: .omitted) ?? time
+  }
+
+  private func historyFound(_ past: Past) -> String {
+    language.text(.personalHistoryFound)
+      .replacingOccurrences(of: "{count}", with: String(past.eligible))
+      .replacingOccurrences(of: "{from}", with: past.range.map { day($0.from) } ?? "")
+      .replacingOccurrences(of: "{to}", with: past.range.map { day($0.to) } ?? "")
+      .replacingOccurrences(of: "{batch}", with: String(past.batch))
+  }
+
+  @ViewBuilder private func pastNotes(_ state: Snapshot) -> some View {
+    if state.configured, state.aiAllowed, state.settings.notes, !state.paused {
+      let work = (state.history?.queued ?? 0) + (state.history?.processing ?? 0)
+      Section {
+        Text(language.text(.personalHistoryHint)
+          .replacingOccurrences(of: "{provider}", with: state.provider.isEmpty ? "AI" : state.provider)
+          .replacingOccurrences(of: "{count}", with: "20"))
+          .font(.footnote).foregroundStyle(.secondary)
+        if work > 0 {
+          HStack(spacing: 8) {
+            ProgressView()
+            Text(language.text(.personalHistoryProgress).replacingOccurrences(of: "{count}", with: String(work)))
+          }
+          Button(language.text(.personalHistoryStop), role: .destructive) {
+            past = nil
+            submit(["action": "cancel_history"])
+          }
+        } else {
+          Button(language.text(.personalHistoryReview)) { loadPast() }
+          if let preview = past {
+            if preview.eligible == 0 {
+              Text(language.text(.personalHistoryNone)).font(.footnote).foregroundStyle(.secondary)
+            } else {
+              Text(historyFound(preview)).font(.footnote)
+              if let sample = preview.sample, !sample.isEmpty {
+                Text(language.text(.personalHistorySamples)).font(.caption).foregroundStyle(.secondary)
+                ForEach(Array(sample.enumerated()), id: \.offset) { _, item in
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(item.preview).font(.footnote)
+                    Text(day(item.capturedAt)).font(.caption2).foregroundStyle(.secondary)
+                  }
+                }
+              }
+              Button(language.text(.personalHistoryStart)) {
+                past = nil
+                submit(["action": "backfill"])
+              }
+            }
+          }
+        }
+      } header: { Text(language.text(.personalHistory)) }
+    }
+  }
+
+  private func loadPast() {
+    guard !saving, let client = access.client else { return }
+    saving = true
+    Task { @MainActor in
+      defer { saving = false }
+      do {
+        let data = try client.json(["action": "history_preview"])
+        let result: Past = try await client.request("personal-memory", method: "POST", body: data)
+        try access.checkCurrent()
+        past = result; failed = false
+      } catch { if !Task.isCancelled && access.isCurrent { failed = true } }
+    }
+  }
+
   private func load() async {
     guard let client = access.client else { return }
     let request = UUID()
@@ -1306,7 +1399,9 @@ private struct PersonalMemoryPage: View {
           let result: Snapshot = try await client.request("personal-memory", method: "POST", body: data)
           try access.checkCurrent()
           snapshot = result
-          if payload["action"] as? String != "allow_topic" { panel = nil }
+          let action = payload["action"] as? String
+          if ["backfill", "cancel_history"].contains(action ?? "") { past = nil }
+          if !["allow_topic", "backfill", "cancel_history"].contains(action ?? "") { panel = nil }
         }
         failed = false
       } catch { if !Task.isCancelled && access.isCurrent { failed = true } }
