@@ -3202,6 +3202,17 @@ test('json-render conversation keeps notes quiet, filters locally and only appen
   await root.locator('.av-reset').click();
   assert.equal(await root.locator('.av-bar').count(),2);
   assert.equal(await root.locator('output').innerText(),'8 evenings');
+  await root.getByText('Rehearsal',{exact:true}).first().click();
+  await root.locator('input[type=range]').press('ArrowRight');
+  assert.equal(await root.locator('.av-note').count(),1);
+  assert.equal(await root.locator('output').innerText(),'6 evenings');
+  await page.evaluate(async()=>{
+    syntheticMessages[0]={...syntheticMessages[0],text:syntheticMessages[0].text+' '};
+    await chat.refresh();
+  });
+  await root.waitFor({timeout:5000});
+  assert.equal(await root.locator('.av-note').count(),1);
+  assert.equal(await root.locator('output').innerText(),'6 evenings');
   assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages'||c.path==='/card-tools/call')),false);
   assert.deepEqual(errors,[]);
 });

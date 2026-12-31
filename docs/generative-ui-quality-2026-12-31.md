@@ -325,3 +325,10 @@ Checks: `ServiceClient` compiles with `ChatTimelineTests` (**42 checks, 0 failur
 `renderPlaceCard` previously rebuilt its rows on every projection update, so a background message refresh collapsed any expanded place and lost the reader's position. The card now keeps its current data, records open place IDs before redrawing, restores matching `open` rows, exposes `updateCard`, and `account-conversation` reuses mounted place cards across message refreshes like the other card types. No server data or network behavior changed.
 
 Checks: the browser place test now expands a place, opens a note, then mutates an existing message and pushes a synthetic assistant message to force a row rebuild before `chat.refresh()`; it asserts the expanded `details.place-row[open]` and both note buttons remain. It passes in the main workspace and PR worktree (about 1 s).
+
+
+## Twenty-sixth pass — Answer views keep local state across row rebuilds
+
+Interactive answer views previously reset local Choice filters, Range values and Checklist ticks whenever their message row rebuilt for an unrelated signature change. The conversation now stores the answer-view payload, citation-source signature and answered flag on the mounted panel and reuses it when all three match; otherwise it renders as before. This keeps presentation-only local state stable without persisting any values or widening writes.
+
+Checks: the json-render browser test now sets a topic filter and range after Reset, forces a row rebuild by changing message text and calling `chat.refresh()`, and asserts one cited note and `6 evenings` remain. It passes (about 1 s).

@@ -2180,21 +2180,28 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       }
       if(message.answer_view){
         const owner=copy(bound),token=epoch;
-        const panel=renderAnswerView(message,{
-          lang:interfaceLang,translate:translateUI,
-          answered:message.role==='assistant'&&messageIndex<lastUserIndex,
-          onSource:(source,anchor)=>{
-            if(current(owner,token))Promise.resolve(onOriginal({...copy(source),identity:copy(owner)},anchor))
-              .catch(error=>{if(current(owner,token))announce(error.message,true);});
-          },
-          onDraft:target?.researchHistory?undefined:text=>{
-            if(!current(owner,token)||!opened||sending||ui.input.disabled)return;
-            ui.input.value+=(ui.input.value?'\n':'')+text;
-            ui.input.dispatchEvent(new Event('input',{bubbles:true}));
-            ui.input.focus();
-          },
-          onOption:target?.researchHistory||research?undefined:text=>replyWithOption(text)
-        });
+        const answered=message.role==='assistant'&&messageIndex<lastUserIndex;
+        const viewKey=JSON.stringify([message.answer_view,message.citation_sources||message.sources||[]]);
+        const existing=retained?.row.querySelector(':scope > .answer-view');
+        let panel=existing?.dataset.viewKey===viewKey&&existing.dataset.answered===String(answered)?existing:null;
+        if(!panel){
+          panel=renderAnswerView(message,{
+            lang:interfaceLang,translate:translateUI,
+            answered,
+            onSource:(source,anchor)=>{
+              if(current(owner,token))Promise.resolve(onOriginal({...copy(source),identity:copy(owner)},anchor))
+                .catch(error=>{if(current(owner,token))announce(error.message,true);});
+            },
+            onDraft:target?.researchHistory?undefined:text=>{
+              if(!current(owner,token)||!opened||sending||ui.input.disabled)return;
+              ui.input.value+=(ui.input.value?'\n':'')+text;
+              ui.input.dispatchEvent(new Event('input',{bubbles:true}));
+              ui.input.focus();
+            },
+            onOption:target?.researchHistory||research?undefined:text=>replyWithOption(text)
+          });
+          if(panel){panel.dataset.viewKey=viewKey;panel.dataset.answered=String(answered);}
+        }
         if(panel)row.append(panel);
       }
       const action=message.transcript_action;
