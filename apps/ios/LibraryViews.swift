@@ -1185,7 +1185,7 @@ private struct PersonalMemoryPage: View {
         Text(language.text(.personalNow)).tag(true)
       }.pickerStyle(.segmented)
       if temporary { DatePicker(language.text(.personalUntil), selection: $end, in: Date()...) }
-      Button(language.text(.personalSave)) {
+      Button(language.text(selected?.needsReview == true ? .personalConfirm : .personalSave)) {
         var data: [String: Any] = ["action": "save", "value": text, "scope": scope.trimmingCharacters(in: .whitespacesAndNewlines),
           "section": temporary ? "now" : "ongoing"]
         if let selected { data["id"] = selected.id; data["revision"] = selected.revision }
