@@ -792,3 +792,26 @@ test('Web inspector overview preserves an open profile edit across a save confli
  await page.waitForFunction(()=>calls.filter(call=>call.method==='PUT').length===2);
  assert.equal(await page.evaluate(()=>calls.filter(call=>call.method==='PUT')[1].body.expected_version),2);
 });
+
+test('dark appearance keeps agent notices and schedule links readable', async t => {
+ const {page}=await fixture(t);
+ await page.addStyleTag({url:'/agent-workspace.css'});
+ const heading=await page.locator('.agent-workspace h1').evaluate(node=>{const s=getComputedStyle(node);return {font:s.fontFamily,size:s.fontSize,weight:s.fontWeight};});
+ assert.match(heading.font,/ui-serif|Georgia|serif/i);
+ assert.equal(heading.size,'30px');
+ assert.equal(heading.weight,'560');
+ await page.emulateMedia({colorScheme:'dark'});
+ await page.evaluate(()=>{document.documentElement.style.colorScheme='dark';document.querySelector('#root').innerHTML='<section class="agent-workspace"><section class="proactive-mode"><p class="as-note">Automatic reviews paused</p></section><button type="button" class="aw-schedule-link">Automations<small>View tasks</small></button></section>';});
+ const colors=await page.evaluate(()=>{const root=document.querySelector('.agent-workspace');const style=selector=>{const s=getComputedStyle(root.querySelector(selector));return {color:s.color,border:s.borderColor};};return {note:style('.proactive-mode .as-note'),link:style('.aw-schedule-link'),small:style('.aw-schedule-link small')};});
+ assert.equal(colors.note.color,'rgb(170, 182, 170)');
+ assert.equal(colors.small.color,'rgb(170, 182, 170)');
+ assert.equal(colors.link.border,'rgb(52, 63, 55)');
+ await page.evaluate(()=>{document.querySelector('#root').innerHTML='<section class="agent-workspace"><section class="proactive-mode"><label><span>Proactive Mode</span><input type="checkbox" role="switch" data-mode="enabled" checked></label></section></section>';});
+ const toggle=await page.locator('.proactive-mode input[role=switch]').evaluate(node=>{const s=getComputedStyle(node);const p=getComputedStyle(node,'::before');return {appearance:s.appearance,width:s.width,height:s.height,background:s.backgroundColor,knob:p.backgroundColor,transform:p.transform};});
+ assert.equal(toggle.appearance,'none');
+ assert.equal(toggle.width,'38px');
+ assert.equal(toggle.height,'22px');
+ assert.equal(toggle.background,'rgb(127, 184, 148)');
+ assert.equal(toggle.knob,'rgb(16, 36, 26)');
+ assert.match(toggle.transform,/matrix\(1, 0, 0, 1, 16, 0\)/);
+});

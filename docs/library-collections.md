@@ -16,6 +16,8 @@ Enable AI processing and **Settings → Library → Organize new text notes with
 
 The Agent may make zero or more tool calls. For example, a synthetic note saying “今天去看了复仇者联盟” can produce a Films entry with status **Watched**. Titles need no special punctuation. The Agent decides whether a note expresses an intention, describes an experience or supports neither. It may record several observations about the same occasion.
 
+Automatic People entries need a name, a stable nickname or an unambiguous family role in the quoted evidence. For example, “my friend” alone cannot identify someone across notes. In “my friend Lin”, use “Lin”. Include the preceding sentence in the quote if it identifies the person. An anonymous companion can be omitted while keeping the film or book. This check applies to new automatic entries and leaves manual entries and originals intact.
+
 ## What changed
 
 | Former behavior | Current owner |
@@ -51,7 +53,7 @@ An entry template overrides the category template. The renderer copies supported
 
 ## Agent and API
 
-Check `/api/v1/config` for `capabilities.library_collections`. Interactive chat access starts off. The owner can select **Read** or **Read and edit**. Each run checks its original grant and the current grant. A subsequent permission increase requires a new run. External API credentials require both `records:read` and `library:read`. Writes also require `library:write` and the owner's edit setting. The separate public read-only CLI grant does not grant these permissions.
+Check `/api/v1/config` for `capabilities.library_collections`. New accounts start with read and edit access. Existing choices persist. The owner can select **Read** or **Read and edit**. Each run checks its original grant and the current grant. A subsequent permission increase requires a new run. External API credentials require both `records:read` and `library:read`. Writes also require `library:write` and the owner's edit setting. The separate public read-only CLI grant does not grant these permissions.
 
 Use JSON POST requests under `/api/v1/library/collections/`. The authenticated owner alone can post `{"mode":"off"}` to `settings`. The other actions map directly to `tormie_collection_<action>` in the workspace MCP server and Tormie Agent.
 
@@ -79,3 +81,21 @@ The organizer can call `tormie_library_record` for built-in experiences and peop
 The active workspace keeps loaded views in memory and refreshes them in the background. Mac also persists first screens for Spaces, Collections and Words under the signed-in service origin and account ID. The private file is bounded to 512 KiB. It excludes search results, Words source previews and Space bodies. Cached content may be stale until refresh. A cache never grants permission to edit or to start an Agent action.
 
 For regression coverage, see [service and tools](../tests/integration/agent-collections.test.mjs), [desktop rendering and delayed requests](../tests/web/collections.test.cjs) and [Mac account isolation](../apps/macos-prototype/tests/library-home-cache.test.mjs).
+
+## Contact review
+
+In a signed-in Tormie chat, ask to add or update a contact. The Agent searches private People first, including aliases, Memory and tags. A proposal can select only a match from that search. A name shared by multiple people needs clarification or a distinct nickname. Generic descriptions cannot be saved as names. No system address book is imported.
+
+The assistant returns an editable card. Edit Memory directly on the card, even when the field starts empty. Record personal details, how you know each other and shared experiences. Existing contact notes appear here. The Agent appends new details to the same person’s Memory by default. You can compare the previous text, correct it or clear it. Open Edit details to change name, alias, relationship, company, phone, email or tags. Save to confirm or dismiss to leave People unchanged. An update starts from the prior fields and checks the revision again at confirmation. A saved profile appears above the original observations. To rename someone with a linked timeline, use an alias to preserve the grouping. Profiles and original observations can be managed separately.
+
+Automatic note organization only proposes observations supported by the quoted passage. Mentioning a person in a note never saves a contact profile.
+
+Every saved contact profile records a snapshot with its revision, save time, source (chat or People) and fields. On the person page, **Previous versions** shows earlier Memory wording and key fields. A profile saved before version history existed records its prior wording as an earlier version on its next save. Choose **Restore** on an earlier version to save it as a new revision; the current wording stays in history. History stays with the profile through a single-person rename and is removed with the entry or account.
+
+## Mentions in notes
+
+On a person page in **Library → Collections → People**, **More notes mentioning {name}** lists up to eight saved notes that mention the person's name or an unambiguous saved alias but are not yet linked to that person's timeline. Excluded or trashed notes and notes already represented by a person observation are omitted. An alias shared by two people or colliding with another name is not used for matching. A matching derived transcript is labelled and opens in its transcript layer; it is not offered for timeline insertion.
+
+Choose a mention to open the original note, or choose **Add to timeline** to append a person observation with that exact excerpt and note version. The new entry appears under **From your notes** and on the timeline with **Open note**. The original note stays unchanged. Repeated requests with the same idempotency key, or for a note already linked at that version, return the existing entry. The owner-session endpoints are `POST /library/contacts/notes` with `{title}` and `POST /library/contacts/notes/add` with `{title,record_id,version,quote}`; scoped API tokens and Agents do not receive these mention results.
+
+**People mentioned together** lists up to five saved people who appear in the same notes as this person, including notes already added to the timeline. Each row shows the number of shared notes, the latest date and an excerpt; choosing it opens that person's page. Deleted or excluded notes, other accounts and ambiguous aliases are not counted. `POST /library/contacts/notes` returns the same list as `related`. In a signed-in chat, after `tormie_contacts_search` returns a target, the read-only `tormie_contacts_related` tool exposes the same list to the Agent; these rows are possible co-mentions to check against the cited note, not proof of a relationship.

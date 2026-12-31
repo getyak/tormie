@@ -8,9 +8,20 @@ const action=z.discriminatedUnion('action',[
     notes:z.boolean(),messages:z.boolean(),chat:z.boolean(),timezone:z.string().min(1).max(80)
   })}),
   z.strictObject({action:z.literal('save'),id:id.optional(),revision:z.number().int().positive().optional(),
-    section:z.enum(['now','ongoing']),value:z.string().trim().min(1).max(500),until:z.string().datetime({offset:true}).optional()}),
-  z.strictObject({action:z.literal('forget'),id,revision:z.number().int().positive()}),
+    section:z.enum(['now','ongoing']),value:z.string().trim().min(1).max(500),scope:z.string().trim().max(80).optional(),
+    until:z.string().datetime({offset:true}).optional()}),
+  z.strictObject({action:z.literal('forget'),id,revision:z.number().int().positive(),prevent_again:z.boolean().optional()}),
+  z.strictObject({action:z.literal('allow_topic'),topic:z.string().trim().regex(/^[a-z][a-z0-9_.-]{0,63}$/)}),
+  z.strictObject({action:z.literal('resolve'),id,revision:z.number().int().positive(),resolution:z.enum(['replace','keep','discard'])}),
+  z.strictObject({action:z.literal('merge'),id,revision:z.number().int().positive(),
+    into:id,into_revision:z.number().int().positive()}),
+  z.strictObject({action:z.literal('split'),id,revision:z.number().int().positive()}),
+  z.strictObject({action:z.literal('reopen'),id,revision:z.number().int().positive()}),
   z.strictObject({action:z.literal('retry')}),
+  z.strictObject({action:z.literal('history_preview')}),
+  z.strictObject({action:z.literal('backfill'),limit:z.number().int().min(1).max(20).optional()}),
+  z.strictObject({action:z.literal('cancel_history')}),
+  z.strictObject({action:z.literal('preview_grant'),selection:z.array(selection).min(1)}),
   z.strictObject({action:z.literal('grant'),name:z.string().trim().min(1).max(100),days:z.number().int().min(1).max(90),
     selection:z.array(selection).min(1)}),
   z.strictObject({action:z.literal('revoke'),id:z.string().regex(/^[\da-f]{24}$/)})
@@ -42,7 +53,16 @@ export async function personalMemoryRoute(memory,request,response,{session,path,
     switch(input.action){
       case 'settings': memory.configure(user,input.settings);break;
       case 'save': case 'forget': memory.edit(user,input);break;
+      case 'allow_topic': memory.allowTopic(user,input.topic);break;
+      case 'resolve': memory.resolve(user,input);break;
+      case 'merge': memory.merge(user,input);break;
+      case 'split': memory.split(user,input);break;
+      case 'reopen': memory.reopen(user,input);break;
+      case 'history_preview': return memory.historyPreview(user);
+      case 'backfill': memory.backfill(user,input.limit);break;
+      case 'cancel_history': memory.cancelHistory(user);break;
       case 'retry':memory.retry(user);break;
+      case 'preview_grant': return memory.previewShare(user,input.selection);
       case 'grant':return memory.issue(user,input);
       case 'revoke':
         memory.db.prepare(`DELETE FROM sessions WHERE user_id=? AND substr(hash,1,24)=?

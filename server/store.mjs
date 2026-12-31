@@ -1,11 +1,15 @@
 import {privateAnswerView} from './answer-view.mjs';
 import { capturePlaceContext, replaceCapturePlace } from '../apps/web/note-location.mjs';
-import { installNoteIndex, noteFeedTextFilter } from './note-index.mjs';
+import { installNoteIndex, noteFeedAliasPlan, noteFeedConceptFilter, noteFeedTextFilter } from './note-index.mjs';
+import { conceptQuery } from '../apps/web/retrieval-concepts.mjs';
+import { parseRelativeTimeQuery, validTimeZone, localTimeZone } from '../apps/web/retrieval-time.mjs';
 import { installPlaces, recordPlaceFilter } from './record-places.mjs';
+import { extractAttachmentText } from './attachment-text.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import { noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
 import { supportsSpellingTolerance } from './card-search.mjs';
+import { mediaCondition, mediaQueryKind, mixedMediaQuery } from './media-query.mjs';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, chmodSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -293,6 +297,7 @@ export class Store {
         const existing = this.db.prepare('SELECT * FROM users WHERE email=?').get(normalized);
         if (existing) fail(409, 'explicit_link_required', 'Sign in to your existing account, then explicitly link this provider. An email match does not merge accounts.');
         const id = randomUUID(); this.db.prepare('INSERT INTO users(id,email,email_verified,created_at) VALUES(?,?,1,?)').run(id, normalized, now()); user = this.publicUser(id);
+        this.initializeAccount?.(id);
       }
       this.db.prepare('INSERT INTO identities VALUES(?,?,?,?,?)').run(provider, subject, realm, user.id, normalized);
       return this.publicUser(user.id);
@@ -608,10 +613,25 @@ export class Store {
     const place = filter.includePlaces ? recordPlaceFilter(user, q) : null;
     if (match === 'keywords') {
       const text = noteFeedTextFilter(this, user, q, { spelling: !exact });
-      if (place && text.where.length) where.push(`((${text.where.join(' AND ')}) OR (${place.sql}))`);
-      else where.push(...text.where);
-      args.push(...text.parameters, ...(place && text.where.length ? place.parameters : []));
-      filter.spelling = text.spelling;
+      const mediaKind = mediaQueryKind(q), mediaSql = mediaKind ? mediaCondition(mediaKind, 'records.assets') : null;
+      const mixed = mixedMediaQuery(q);
+      const branches = text.where.length ? ['(' + text.where.join(' AND ') + ')'] : [];
+      if (place && text.where.length) branches.push('(' + place.sql + ')');
+      if (mediaSql && text.where.length) branches.push('(' + mediaSql + ')');
+      const parameters = [...text.parameters, ...(place && text.where.length ? place.parameters : [])];
+      let spelling = text.spelling;
+      if (mixed) {
+        const mixedText = noteFeedTextFilter(this, user, mixed.terms.join(' '), { spelling: !exact });
+        const mixedMedia = mediaCondition(mixed.mediaKind, 'records.assets');
+        if (mixedMedia && mixedText.where.length) {
+          branches.push('((' + mixedText.where.join(' AND ') + ') AND ' + mixedMedia + ')');
+          parameters.push(...mixedText.parameters);
+        }
+        spelling = spelling || mixedText.spelling;
+      }
+      if (branches.length) where.push(branches.length === 1 ? branches[0] : '(' + branches.join(' OR ') + ')');
+      args.push(...parameters);
+      filter.spelling = spelling;
     } else {
       const literal = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
       const text = "text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\'";
@@ -635,9 +655,22 @@ export class Store {
     }
     return {sql:`SELECT id,version FROM records WHERE ${where.join(' AND ')}`,args};
   }
-  listRecords(user, { limit = 60, cursor = null, match = '', sort = 'newest', if_revision, search_order, ...scope } = {}, { agent = false, revisionEpoch, canContinue } = {}) {
+  listRecords(user, { limit = 60, cursor = null, match = '', sort = 'newest', if_revision, search_order, timezone, ...scope } = {}, { agent = false, revisionEpoch, canContinue, now: nowMs = Date.now() } = {}) {
+    if (timezone !== undefined && !validTimeZone(timezone)) fail(400, 'invalid_record_timezone', 'Use an IANA timezone.');
+    const clue = match === 'keywords' && typeof scope.q === 'string' && scope.q.trim() &&
+      scope.captured_from === undefined && scope.captured_before === undefined
+      ? parseRelativeTimeQuery(scope.q, { acceptedAt: nowMs, timeZone: timezone ?? localTimeZone() })
+      : null;
+    if (clue) scope = { ...scope, q: clue.query, captured_from: clue.gte, captured_before: clue.lt };
     const filter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
     const { where, args, q, responseScope } = filter;
+    const feedAlias = match === 'keywords' && q.trim() ? noteFeedAliasPlan(this, user, q) : null;
+    const keywordMedia = match === 'keywords' && q.trim() ? mediaQueryKind(q) : null;
+    const keywordMixed = match === 'keywords' && q.trim() ? mixedMediaQuery(q) : null;
+    const concept = match === 'keywords' && q.trim()
+      ? (keywordMixed ? conceptQuery(keywordMixed.terms.join(' ')) : keywordMedia ? null : conceptQuery(q))
+      : null;
+    const conceptMedia = keywordMixed?.mediaKind ?? null;
     const direction = sort === 'oldest' ? 'ASC' : 'DESC';
     const comparison = sort === 'oldest' ? '>' : '<';
     limit = Math.min(100, Math.max(1, Number(limit) || 60));
@@ -650,10 +683,11 @@ export class Store {
       // Chat and run activity do not change Notes. Record events also cover
       // derived voice-job state returned on the record, without a version edit.
       const { seq } = this.db.prepare("SELECT max(seq) AS seq FROM (SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record' UNION ALL SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record_place')").get(user, user);
-      notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope, ...(progressive ? ['exact_first'] : [])]));
+      notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope, ...(progressive ? ['exact_first'] : []), ...(feedAlias ? ['alias', feedAlias.alternate] : []), ...(concept ? ['concept'] : [])]));
       if (!cursor && if_revision === notesRevision) return { unchanged: true, notes_revision: notesRevision, server_time: now(), ...responseScope };
     }
     let cursorSQL = '';
+    let cursorPosition = null;
     const cursorArgs = [];
     const phasedCursor = (stage, row) => Buffer.from(json([row?.captured_at || '', row?.id || '', stage, searchKey])).toString('base64url');
     if (cursor) {
@@ -663,14 +697,20 @@ export class Store {
       if (progressive) {
         const [captured, id, stage, key] = position;
         if (position.length !== 4 || key !== searchKey || (captured === '') !== (id === '') ||
-            (stage !== 'exact' && stage !== 'spelling') || (stage === 'exact' && !captured) || (stage === 'spelling' && !hasSpelling))
+            !['exact', 'spelling', 'concept'].includes(stage) ||
+            (stage === 'exact' && !captured) || (stage === 'spelling' && !hasSpelling) ||
+            (stage === 'concept' && (!concept || !captured)))
           fail(400, 'invalid_cursor', 'Invalid cursor for this search.');
         if (stage === 'spelling') return this.spellingRecordPage(user, filter, {
-          position: captured ? [captured, id] : null, comparison, direction, limit, notesRevision, phasedCursor, canContinue,
+          position: captured ? [captured, id] : null, comparison, direction, limit, notesRevision, phasedCursor, canContinue, concept, mediaKind: conceptMedia,
+        });
+        if (stage === 'concept') return this.conceptRecordPage(user, filter, {
+          concept, mediaKind: conceptMedia, position: [captured, id], comparison, direction, limit, notesRevision, phasedCursor, canContinue, progressive: true, sort,
         });
       } else if (![2, 3].includes(position.length) || (position[2] ?? 'newest') !== sort) {
         fail(400, 'invalid_cursor', 'Invalid record cursor for this order.');
       }
+      cursorPosition = [position[0], position[1]];
       cursorSQL = `(captured_at,id) ${comparison} (?,?)`;
       cursorArgs.push(position[0], position[1]);
     }
@@ -696,6 +736,12 @@ export class Store {
       rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...args, ...cursorArgs, limit + 1);
     }
     const has = rows.length > limit; const records = rows.slice(0, limit).map(row => this.record(row)); const last = records.at(-1);
+    if (concept && total === 0 && (!progressive || (!cursor && !hasSpelling))) {
+      const conceptFilter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
+      return this.conceptRecordPage(user, conceptFilter, {
+        concept, mediaKind: conceptMedia, position: progressive ? null : cursorPosition, comparison, direction, limit, notesRevision, phasedCursor, canContinue, progressive, sort,
+      });
+    }
     const nextStage = has ? 'exact' : hasSpelling ? 'spelling' : null;
     const nextCursor = progressive
       ? nextStage && phasedCursor(nextStage, has ? last : null)
@@ -704,8 +750,9 @@ export class Store {
       ...(progressive ? { search_stage:'exact', next_search_stage:nextStage } : {}),
       ...(notesRevision ? { notes_revision: notesRevision } : {}) };
   }
-  async spellingRecordPage(user, filter, { position, comparison, direction, limit, notesRevision, phasedCursor, canContinue = () => true }) {
+  async spellingRecordPage(user, filter, { position, comparison, direction, limit, notesRevision, phasedCursor, canContinue = () => true, concept = null, mediaKind = null }) {
     const { q, where, args, responseScope } = filter;
+    const initialPosition = position;
     const fuzzy = noteFeedTextFilter(this, user, q, { indexed:false });
     const exact = noteFeedTextFilter(this, user, q, { spelling:false, indexed:false });
     const place = filter.includePlaces ? recordPlaceFilter(user, q) : null;
@@ -728,6 +775,13 @@ export class Store {
       await yieldToRequests();
     }
     if (!canContinue()) return null;
+    if (!initialPosition && !found.length && concept) {
+      const exactSQL = `(${exact.where.join(' AND ')})${place ? ' OR (' + place.sql + ')' : ''}`;
+      const hasExact = Boolean(this.db.prepare(`SELECT 1 FROM records WHERE ${sameScope} AND (${exactSQL}) LIMIT 1`).get(...args, ...exact.parameters, ...(place?.parameters || [])));
+      if (!hasExact) return this.conceptRecordPage(user, filter, {
+        concept, mediaKind, position: null, comparison, direction, limit, notesRevision, phasedCursor, progressive: true,
+      });
+    }
     const ids = found.slice(0,limit).map(row=>row.id);
     const rows = ids.length ? this.db.prepare(`SELECT * FROM records WHERE user_id=? AND deleted_at IS NULL AND id IN (${ids.map(()=>'?').join(',')})`).all(user,...ids) : [];
     const byId = new Map(rows.map(row=>[row.id,row]));
@@ -736,6 +790,28 @@ export class Store {
       next_cursor:hasMore ? phasedCursor('spelling',found[limit-1]) : null, server_time:now(), ...responseScope,
       search_stage:'spelling',next_search_stage:hasMore ? 'spelling' : null,
       ...(notesRevision ? { notes_revision:notesRevision } : {}) };
+  }
+  conceptRecordPage(user, filter, { concept, mediaKind = null, position, comparison, direction, limit, notesRevision, phasedCursor, progressive = false, sort = 'newest' }) {
+    if (!concept) return null;
+    const { where, args, responseScope } = filter;
+    const condition = noteFeedConceptFilter(concept);
+    const mediaSql = mediaKind ? mediaCondition(mediaKind, 'records.assets') : null;
+    const matchWhere = [...where, condition.where, ...(mediaSql ? [mediaSql] : [])];
+    const values = [...args, ...condition.parameters];
+    const cursorSQL = position ? ` AND (captured_at,id) ${comparison} (?,?)` : '';
+    const rows = this.db.prepare(`SELECT * FROM records WHERE ${matchWhere.join(' AND ')}${cursorSQL} ORDER BY captured_at ${direction},id ${direction} LIMIT ?`)
+      .all(...values, ...(position || []), limit + 1);
+    const records = rows.slice(0, limit).map(row => this.record(row));
+    const has = rows.length > limit;
+    const total = progressive ? null : this.db.prepare(`SELECT count(*) AS n FROM records WHERE ${matchWhere.join(' AND ')}`).get(...values).n;
+    const last = records.at(-1);
+    const nextCursor = has
+      ? progressive ? phasedCursor('concept', last)
+        : Buffer.from(json([last.captured_at, last.id, ...(sort === 'oldest' ? [sort] : [])])).toString('base64url')
+      : null;
+    return { records, total, next_cursor: nextCursor, server_time: now(), ...responseScope,
+      ...(progressive ? { search_stage: 'concept', next_search_stage: has ? 'concept' : null } : {}),
+      ...(notesRevision ? { notes_revision: notesRevision } : {}) };
   }
   recordRevised(user, record, {voiceCompletion=false}={}) {
     this.cardContexts?.advanceCard(user,record);
@@ -1073,13 +1149,53 @@ export class Store {
     });
   }
   asset(user, id) { const row = this.db.prepare('SELECT * FROM assets WHERE id=? AND user_id=?').get(id, user); if (!row) fail(404, 'not_found', 'Asset not found.'); return { ...row, url: '/api/v1/assets/' + row.id }; }
+  refreshAssetTextNotes(user, assetId) {
+    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='note_fulltext_pending'").get()) return;
+    const affected = this.db.prepare(`SELECT DISTINCT r.id FROM records r, json_each(r.assets) a
+      WHERE r.user_id=? AND r.deleted_at IS NULL
+        AND (CASE WHEN json_type(a.value)='object' THEN json_extract(a.value,'$.id') ELSE a.value END)=?`).all(user, assetId);
+    for (const row of affected) {
+      this.db.prepare(`DELETE FROM note_fulltext WHERE note_fulltext MATCH 'record_id : "'||?||'"' AND record_id=? AND user_id=?`).run(row.id, row.id, user);
+      this.db.prepare('INSERT OR IGNORE INTO note_fulltext_pending(record_id,user_id) VALUES(?,?)').run(row.id, user);
+    }
+  }
+  saveAssetText(user, assetId, provider, text) {
+    const asset = this.asset(user, assetId);
+    const prior = this.db.prepare('SELECT provider,text FROM asset_texts WHERE asset_id=? AND user_id=?').get(asset.id, user);
+    this.db.prepare(`INSERT INTO asset_texts(asset_id,user_id,provider,text,updated_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(asset_id) DO UPDATE SET provider=excluded.provider,text=excluded.text,updated_at=excluded.updated_at`)
+      .run(asset.id, user, provider, text, now());
+    this.refreshAssetTextNotes(user, asset.id);
+    if (!prior || prior.provider !== provider || prior.text !== text) {
+      this.event(user, 'asset_text', asset.id, { asset_id: asset.id, user_id: user, provider, text });
+    }
+    return { asset_id: asset.id, provider, characters: [...text].length };
+  }
+  deleteAssetText(user, assetId) {
+    const asset = this.asset(user, assetId);
+    const result = this.db.prepare('DELETE FROM asset_texts WHERE asset_id=? AND user_id=?').run(asset.id, user);
+    if (result.changes) {
+      this.refreshAssetTextNotes(user, asset.id);
+      this.event(user, 'asset_text', asset.id, { asset_id: asset.id, user_id: user }, 'delete');
+    }
+    return result.changes > 0;
+  }
+  captureAssetText(user, id, bytes) {
+    try {
+      const asset = this.asset(user, id);
+      const extracted = extractAttachmentText({ filename: asset.filename, mimeType: asset.mime_type, bytes });
+      if (!extracted) return null;
+      this.saveAssetText(user, id, extracted.provider, extracted.text);
+      return extracted;
+    } catch { return null; }
+  }
   createAsset(user, { filename, mimeType = 'application/octet-stream', bytes } = {}) {
     if (typeof filename !== 'string' || !filename || filename.length > 512 || /[\r\n\0]/.test(filename)) fail(400, 'invalid_filename', 'Use a short original filename.');
     if (!Buffer.isBuffer(bytes) || !bytes.length) fail(400, 'empty_asset', 'The original file is empty.');
     const mime = String(mimeType).split(';')[0].trim().slice(0, 120) || 'application/octet-stream';
     const hash = sha(bytes);
     const find = this.db.prepare('SELECT id FROM assets WHERE user_id=? AND sha256=? AND filename=?');
-    const finish = asset => { this.recordTrash?.holdUpload?.(user, asset.id); return asset; };
+    const finish = asset => { this.captureAssetText(user, asset.id, bytes); this.recordTrash?.holdUpload?.(user, asset.id); return asset; };
     const existing = find.get(user, hash, filename);
     if (existing) return finish(this.asset(user, existing.id));
     const directory = join(this.directory, 'assets', user); mkdirSync(directory, { recursive: true, mode: 0o700 });

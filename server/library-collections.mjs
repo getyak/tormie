@@ -1,4 +1,7 @@
 import {randomUUID} from 'node:crypto';
+import {noteFilterTerms} from '../apps/web/note-filter-terms.mjs';
+import {simplifyChinese} from '../apps/web/retrieval-simplified.mjs';
+import {aliasQueryPlan, conceptQuery, matchConceptLayer} from './card-search.mjs';
 import {fail} from './store.mjs';
 import {collectionTools,artwork as filmArtwork,filmStatus} from '../packages/knowledge/collection-tools.mjs';
 
@@ -10,6 +13,16 @@ const defaults=[
   {id:'book',name:'Books',layout:'gallery',fields:[text('status','Status'),text('impression','Impression')]}
 ].map(item=>({...item,revision:1,template:'',organize:true,instructions:'',builtin:true}));
 const normalize=value=>value.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase();
+const searchFold=value=>simplifyChinese(normalize(value??''));
+const searchFillers=new Set(['那个','这个','那位','这位','哪位','哪个','谁','认识','一下','朋友','好友','某人','关于','信息','资料','联系','方式','记得','帮我','找到']);
+// Fallback only when no collection entry matches the literal query. Every
+// remaining descriptive term must occur somewhere in one entry's text.
+function expandedSearchTerms(query){
+  const terms=noteFilterTerms(query);
+  const filtered=terms.filter(term=>!searchFillers.has(term));
+  const kept=filtered.length?filtered:terms;
+  return kept.length&&(kept.length>=2||kept.length!==terms.length)?kept:null;
+}
 
 // Only project visible entries. A text-only update can still use a previous
 // photo, without attributing that photo or a past rating to the new entry.
@@ -149,7 +162,7 @@ export class LibraryCollections {
       fail(403,'owner_required','Only the owner can change background organization.');
     const type={id:old?.id||randomUUID(),name:input.name,builtin:Boolean(old?.builtin),revision:(old?.revision||0)+1,
       fields:input.fields,layout:input.layout,organize,instructions,template:input.template||''};
-    if(old)for(const row of this.db.prepare('SELECT fields FROM collection_events WHERE user_id=? AND category=?').iterate(user,type.id)){
+    if(old)for(const row of this.db.prepare('SELECT fields FROM collection_events WHERE user_id=? AND category=? AND actor<>\'contact\'').iterate(user,type.id)){
       if(!validFields(JSON.parse(row.fields),type))invalid('Keep fields used by existing entries. New required fields need values first.');
     }
     this.db.prepare('INSERT OR REPLACE INTO collection_types VALUES(?,?,?,?)').run(user,type.id,normalize(type.name),json(type));
@@ -168,6 +181,7 @@ export class LibraryCollections {
         WHERE e.id=? AND e.user_id=? AND ${visible}`).get(input.id,user);
       if(!old)missing();
     }
+    if(old?.actor==='contact' && (actor!=='owner'||action!=='remove'))invalid('Use the contact card to change a profile.');
     if(old?.revision!==input.expected_revision)conflict();
     if(action==='remove'){
       this.db.prepare('DELETE FROM collection_events WHERE user_id=? AND id=?').run(user,input.id);
@@ -210,10 +224,10 @@ export class LibraryCollections {
     return this.browse(user,input,types,actor);
   }
   browse(user,{category,title,query,status,sort,offset=0,limit=20},types,actor){
-    const search=normalize(query||''),target=title&&normalize(title);
+    const search=searchFold(query||''),target=title&&searchFold(title);
     const groups=new Map(),seen=new Set();
     const add=row=>{
-      if(category&&category!==row.category||target&&target!==row.title_key)return;
+      if(category&&category!==row.category||target&&target!==searchFold(row.title_key))return;
       const groupKey=json([row.category,row.title_key]);
       if(row.record_id){
         const key=json([groupKey,row.record_id]);
@@ -225,7 +239,7 @@ export class LibraryCollections {
     };
     const clauses=[],params=[user];
     if(category){clauses.push('e.category=?');params.push(category);}
-    if(target){clauses.push('e.title_key=?');params.push(target);}
+    if(target){clauses.push('tormie_search_fold(e.title_key)=?');params.push(target);}
     const rows=this.db.prepare(`SELECT e.*,json_extract(r.assets,'$[0].id') asset_id,json_extract(r.assets,'$[0].mime_type') mime
       FROM collection_events e LEFT JOIN records r ON r.id=e.record_id AND r.user_id=e.user_id
       WHERE e.user_id=? AND ${visible} ${clauses.map(c=>'AND '+c).join(' ')} ORDER BY e.occurred_at DESC,e.rowid DESC`);
@@ -249,17 +263,35 @@ export class LibraryCollections {
     }
     const project=row=>({
       id:row.id,title:row.title,category:row.category,summary:row.summary,fields:JSON.parse(row.fields),
-      actor:row.actor,revision:row.revision,occurred_at:row.occurred_at,
+      actor:row.actor==='contact'?'owner':row.actor,revision:row.revision,
+      ...(row.actor==='contact'?{contact:JSON.parse(row.fields),count:groups.get(json([row.category,row.title_key])).events.length}:{} ),occurred_at:row.occurred_at,
       ...(row.legacy_id?{legacy_id:row.legacy_id}:{}),
       ...(row.template?{template:row.template}:{}),
       ...(row.record_id?{source:{record_id:row.record_id,version:row.version,...(row.quote?{quote:row.quote}:{})}}:{}),
       ...(row.mime?.startsWith('image/')?{image_id:row.asset_id}:{})
     });
+    const directory=search&&this.settings(user)?.mode!=='off'&&this.library?.contacts?this.library.contacts.identities(user):[];
+    const aliasPlan=search&&directory.length?aliasQueryPlan(query,directory):null;
+    const aliasQuery=aliasPlan?.query?searchFold(aliasPlan.query):'';
+    const literalHit=group=>{
+      const title=searchFold(group.title),body=searchFold(group.events.map(e=>e.summary+' '+e.fields).join(' '));
+      return title.includes(search)||body.includes(search)||(aliasQuery!==''&&(title.includes(aliasQuery)||body.includes(aliasQuery)));
+    };
+    const fallback=search&&![...groups.values()].some(literalHit)?expandedSearchTerms(aliasPlan?.query||query):null;
+    const haystack=group=>searchFold([group.title,...group.events.map(e=>e.summary+' '+e.fields)].join(' '));
+    const rawHaystack=group=>[group.title,...group.events.map(e=>e.summary+' '+e.fields)].join('\n');
+    const fallbackHit=group=>Boolean(fallback&&fallback.every(term=>haystack(group).includes(searchFold(term))));
+    const directMatch=group=>!search||literalHit(group)||fallbackHit(group);
+    const hasDirect=search?[...groups.values()].some(directMatch):true;
+    const concept=search?conceptQuery(aliasPlan?.query||query):null;
     const counts=new Map(),matches=[],filmCounts={all:0,'Want to watch':0,Watching:0,Watched:0};
     for(const group of groups.values()){
       counts.set(group.category,(counts.get(group.category)||0)+1);
-      if(search&&!normalize(group.title).includes(search)&&!group.events.some(e=>normalize(e.summary+' '+e.fields).includes(search)))continue;
-      group.events.sort((a,b)=>b.occurred_at.localeCompare(a.occurred_at));
+      const direct=directMatch(group);
+      const conceptMatch=!direct&&!hasDirect&&concept?matchConceptLayer(rawHaystack(group),[],concept):null;
+      if(!direct&&!conceptMatch)continue;
+      if(conceptMatch)group.match_kind='concept';
+      group.events.sort((a,b)=>Number(b.actor==='contact')-Number(a.actor==='contact')||b.occurred_at.localeCompare(a.occurred_at));
       if(group.category==='film'){
         group.film=filmOverview(group.events);
         filmCounts.all++;
@@ -276,7 +308,7 @@ export class LibraryCollections {
     const items=[];
     let bytes=0;
     for(const item of list.slice(offset,offset+limit)){
-      const data=title?project(item):{...project(item.events[0]),count:item.events.length,...(item.film?{film:item.film}:{})};
+      const data=title?project(item):{...project(item.events[0]),count:item.events.length,...(item.film?{film:item.film}:{}),...(item.match_kind?{match_kind:item.match_kind}:{})};
       bytes+=Buffer.byteLength(json(data));
       if(actor!=='owner'&&items.length&&bytes>22000)break;
       items.push(data);
@@ -285,6 +317,6 @@ export class LibraryCollections {
       ...(category==='film'?(title?{film:matches[0]?.film}:{film_counts:filmCounts}):{}),
       ...(!title?{categories:types.map(t=>({id:t.id,name:t.name,layout:t.layout,builtin:t.builtin,revision:t.revision,
         count:counts.get(t.id)||0,...(actor==='owner'?{template:t.template,fields:t.fields}:{} )}))}:{}),
-      ...(actor==='owner'?{settings:{...this.settings(user),organizing:this.library.settings(user).enabled}}:{})};
+      ...(actor==='owner'?{settings:{...this.settings(user),contact_cards:true,organizing:this.library.settings(user).enabled}}:{})};
   }
 }

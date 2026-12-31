@@ -374,7 +374,8 @@ export class AgentWorkspace {
     const legacy = isMac ? { ...emptySpace(), profile: { ...emptySpace().profile, name: resolved.name }, ...seed } : this.agents.spaces.get(user, agent);
     const existing = this.db.prepare('SELECT 1 FROM agent_workspace_legacy WHERE user_id=? AND agent_id=?').get(user, agent);
     const bootstrap = existing || isMac ? { status: 'complete', migrated: true } : { status: 'pending' };
-    const state = { revision: 0, paths: {}, legacy_version: legacy.version, bootstrap, settings: DEFAULT_SETTINGS };
+    const state = { revision: 0, paths: {}, legacy_version: legacy.version, bootstrap, settings: this.store.hasAgentDefaults?.(user)
+      ? { ...DEFAULT_SETTINGS, auto_journal:true, allow_offline:true } : DEFAULT_SETTINGS };
     const changes = new Map(WORKSPACE_ROOTS.map(path => [path, { content: path === BOOTSTRAP ? DEFAULT_BOOTSTRAP : '' }]));
     changes.set('AGENTS.md', { content: legacy.prompt || '' });
     changes.set('SOUL.md', { content: legacy.soul || '' });

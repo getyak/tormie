@@ -1,3 +1,5 @@
+import {ContactCards} from './contact-cards.mjs';
+import {CollectionCards} from './collection-cards.mjs';
 import { RunFailure } from './run-failure.mjs';
 import { LibraryCollections } from './library-collections.mjs';
 import { LibraryPages } from './library-pages.mjs';
@@ -5,6 +7,10 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import { fail } from './store.mjs';
 import { LIBRARY_TEXT_LIMIT, libraryNameKey, libraryTypes, validateLibraryCandidates } from './library-types.mjs';
+import { aliasQueryPlan } from './card-search.mjs';
+import { aliasPattern, conceptQuery, conceptTextMatches } from '../apps/web/retrieval-concepts.mjs';
+import { foldCardText } from '../apps/web/note-filter-terms.mjs';
+import { parseRelativeTimeQuery, validTimeZone, localTimeZone } from '../apps/web/retrieval-time.mjs';
 
 const LEASE_MS = 30_000;
 const REVIEW_MS = 24 * 60 * 60 * 1000;
@@ -13,6 +19,7 @@ const ACTIVE_SOURCE = `r.deleted_at IS NULL AND NOT EXISTS(
   SELECT 1 FROM library_exclusions x WHERE x.user_id=r.user_id AND x.record_id=r.id)`;
 const ENTRY_SOURCE = `JOIN records r ON r.user_id=e.user_id AND r.id=e.record_id AND r.version=e.version
   JOIN revisions v ON v.user_id=e.user_id AND v.record_id=e.record_id AND v.version=e.version`;
+const ENTRY_CONCEPT_TEXT = `COALESCE(e.summary,'') || char(10) || COALESCE((SELECT group_concat(CAST(f.value AS TEXT), char(10)) FROM json_each(e.fields) f),'') || char(10) || COALESCE((SELECT group_concat(cn.name || ' ' || cn.qualifier, char(10)) FROM library_links cl JOIN library_entities cn ON cn.user_id=cl.user_id AND cn.id=cl.entity_id WHERE cl.user_id=e.user_id AND cl.entry_id=e.id),'')`;
 const iso = value => new Date(value).toISOString();
 const json = JSON.stringify;
 const parse = JSON.parse;
@@ -24,6 +31,28 @@ const escapePattern = value => value.replace(/[.*+?^$\x7b\x7d()|[\]\\]/g,'\\$&')
 function containsName(text, name) {
   return /\p{Script=Han}/u.test(name) ? text.includes(name)
     : new RegExp(`(?<![\\p{L}\\p{N}])${escapePattern(name)}(?![\\p{L}\\p{N}])`,'u').test(text);
+}
+
+const searchTextKey = value => foldCardText(libraryNameKey(value));
+function sourceOffset(text, folded, index) {
+  if (!Number.isFinite(index) || index < 0) return 0;
+  if (folded.length === text.length) return index;
+  const sourceChars = [...text], foldedChars = [...folded];
+  if (sourceChars.length !== foldedChars.length) return 0;
+  return sourceChars.slice(0, [...folded.slice(0, index)].length).join('').length;
+}
+function conceptEvidenceIndex(text, concept) {
+  const source = String(text ?? ''), folded = foldCardText(source);
+  let earliest = -1;
+  for (const aliases of concept.groups) for (const alias of aliases) {
+    const match = aliasPattern(foldCardText(alias), 'iu').exec(folded);
+    if (match && (earliest < 0 || match.index < earliest)) earliest = match.index;
+  }
+  for (const term of concept.primary) {
+    const index = folded.indexOf(foldCardText(String(term)));
+    if (index >= 0 && (earliest < 0 || index < earliest)) earliest = index;
+  }
+  return earliest < 0 ? 0 : sourceOffset(source, folded, earliest);
 }
 
 function createSchema(db) {
@@ -140,8 +169,14 @@ export class Library {
     Object.assign(this, { store, db:store.db, organize, types, clock, privacy });
     this.active = new Map();
     store.transaction(() => createSchema(this.db));
+    this.db.function('tormie_library_concept', { deterministic: true }, (value, encoded) => {
+      try { return Number(conceptTextMatches(String(value ?? ''), [], JSON.parse(encoded))); } catch { return 0; }
+    });
     this.pages = new LibraryPages(store);
+    this.pages.library = this;
     this.collections = new LibraryCollections(this);
+    this.contacts = new ContactCards(this);
+    this.collectionCards = new CollectionCards(this.collections);
     this.cursorKey = this.db.prepare('SELECT key FROM library_cursor_key').get().key;
   }
 
@@ -502,7 +537,7 @@ export class Library {
     };
   }
 
-  filters(input, { requirePrimary = true } = {}) {
+  filters(input, { requirePrimary = true, aliasQuery = null, concept = null } = {}) {
     const clauses = [], args = [];
     const add = (clause,...values) => { clauses.push(clause); args.push(...values); };
     const linked = expression => `EXISTS(SELECT 1 FROM library_links l
@@ -520,24 +555,56 @@ export class Library {
       const cutoff = iso(input.known_before);
       add("r.created_at<? AND json_extract(v.snapshot,'$.updated_at')<? AND (e.corrected_at IS NULL OR e.corrected_at<?)",cutoff,cutoff,cutoff);
     }
-    if (input.query) {
-      const needle = libraryNameKey(input.query);
-      add(`(instr(lower(e.summary),?)>0 OR ${linked("instr(n.name_key,?)>0 OR (n.qualifier_key!='' AND instr(n.qualifier_key,?)>0)")})`,needle,needle,needle);
+    if (concept) {
+      add(`tormie_library_concept(${ENTRY_CONCEPT_TEXT}, ?)`, json(concept));
+    } else if (input.query) {
+      const terms = value => {
+        const raw = String(value ?? '').trim();
+        if (!raw) return [];
+        const words = [...new Set(raw.split(/\s+/u).map(searchTextKey).filter(Boolean))].slice(0, 20);
+        return words.length ? words : [searchTextKey(raw)];
+      };
+      const groups = [terms(input.query), ...(aliasQuery ? [terms(aliasQuery)] : [])].filter(group => group.length);
+      const term = value => `(instr(tormie_search_fold(e.summary),?)>0 OR EXISTS(SELECT 1 FROM json_each(e.fields) WHERE instr(tormie_search_fold(CAST(value AS TEXT)),?)>0) OR ${linked("instr(tormie_search_fold(n.name_key),?)>0 OR (n.qualifier_key!='' AND instr(tormie_search_fold(n.qualifier_key),?)>0)")})`;
+      if (groups.length) {
+        const clause = groups.length === 1 ? `(${groups[0].map(term).join(' AND ')})` :
+          `(${groups.map(group => '(' + group.map(term).join(' AND ') + ')').join(' OR ')})`;
+        add(clause, ...groups.flatMap(group => group.flatMap(value => [value, value, value, value])));
+      }
     }
     return { clauses,args,add };
   }
 
   search(user, { cursor, limit = 20, ...input } = {}) {
     limit = Math.min(20,Math.max(1,limit));
-    const page = this.pagination(user,cursor,input);
-    const { clauses,args,add } = this.filters(input);
+    if (input.timezone !== undefined && !validTimeZone(input.timezone)) fail(400, 'invalid_library_time', 'Use an IANA timezone.');
+    if (input.query && !input.occurred_from && !input.occurred_until) {
+      const timeClue = parseRelativeTimeQuery(input.query, { timeZone: input.timezone ?? localTimeZone() });
+      if (timeClue) {
+        input.query = timeClue.query;
+        input.occurred_from = timeClue.gte;
+        input.occurred_until = timeClue.lt;
+        input.timezone = timeClue.timeZone;
+      }
+    }
+    const alias = input.query ? this.queryAlias(user,input.query) : { plan:null };
+    const concept = input.query ? conceptQuery(input.query) : null;
+    const page = this.pagination(user,cursor,{ ...input, ...(alias.plan ? { aliasQuery: alias.plan.alternate } : {}) });
+    const { clauses,args,add } = this.filters(input, { aliasQuery: alias.plan?.alternate ?? null });
     if (page.position) add('(e.occurred_at<? OR (e.occurred_at=? AND e.id<?))',page.position[0],...page.position);
-    const rows = this.entryRows(user,clauses,args,limit+1);
+    let rows = this.entryRows(user,clauses,args,limit+1);
+    let matchKind = null;
+    if (!rows.length && concept) {
+      const fallback = this.filters(input, { concept });
+      if (page.position) fallback.add('(e.occurred_at<? OR (e.occurred_at=? AND e.id<?))',page.position[0],...page.position);
+      const matches = this.entryRows(user,fallback.clauses,fallback.args,limit+1);
+      if (matches.length) { rows = matches; matchKind = 'concept'; }
+    }
     const matching = entity => (!input.entity_type || entity.type === input.entity_type) && (!input.entity_id || entity.id === input.entity_id);
     let response = { entities:[], entries:[], next_cursor:null };
     const related = new Map();
     for (const row of rows.slice(0,limit)) {
-      const entry = this.entryView(row);
+      const entry = { ...this.entryView(row), ...(matchKind ? { match_kind: matchKind } : {}) };
       for (const {role,...entity} of entry.entities.filter(matching)) related.set(entity.id,entity);
       const result = { entities:[...related.values()].slice(0,20), entries:[...response.entries,entry], next_cursor:page.next(row) };
       if (response.entries.length && bytes(result) > 22000) break;
@@ -573,26 +640,27 @@ export class Library {
   }
 
   questionEntities(user, question) {
-    const value = libraryNameKey(question);
+    const value = searchTextKey(question);
     const matches = this.db.prepare(`SELECT n.* FROM library_entities n WHERE n.user_id=?
-      AND length(n.name_key)>1 AND instr(?,n.name_key)>0 AND ${this.entityExistsSQL()}
+      AND length(n.name_key)>1 AND instr(?,tormie_search_fold(n.name_key))>0 AND ${this.entityExistsSQL()}
       ORDER BY length(n.name_key) DESC,n.name_key,n.qualifier_key,n.id LIMIT 24`).all(user,value)
-      .filter(entity => containsName(value,entity.name_key));
+      .filter(entity => containsName(value,foldCardText(entity.name_key)));
     const groups = Map.groupBy(matches,entity => json([entity.type,entity.name_key]));
     return [...groups.values()].flatMap(group => {
-      const qualified = group.filter(entity => entity.qualifier_key && containsName(value,entity.qualifier_key));
+      const qualified = group.filter(entity => entity.qualifier_key && containsName(value,foldCardText(entity.qualifier_key)));
       return qualified.length ? qualified : group;
     });
   }
 
   rawEvidence(user, input, terms, occupied) {
     if (!terms.length) return [];
+    const needles = terms.map(foldCardText);
     const clauses = [
       ACTIVE_SOURCE, "r.kind='text'", "coalesce(json_extract(r.meta,'$.text_layer'),'')!='derived_transcript'",
       `NOT EXISTS(SELECT 1 FROM library_entries e WHERE e.user_id=r.user_id AND e.record_id=r.id AND e.version=r.version)`,
-      `(${terms.map(() => 'instr(lower(r.text),?)>0').join(' OR ')})`,
+      `(${needles.map(() => 'instr(tormie_search_fold(r.text),?)>0').join(' OR ')})`,
     ];
-    const args = [...terms];
+    const args = [...needles];
     if (input.occurred_from) { clauses.push('r.captured_at>=?'); args.push(iso(input.occurred_from)); }
     if (input.occurred_until) { clauses.push('r.captured_at<?'); args.push(iso(input.occurred_until)); }
     if (input.known_before) {
@@ -607,9 +675,9 @@ export class Library {
       JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id AND v.version=r.version
       WHERE r.user_id=? AND ${clauses.join(' AND ')} ORDER BY r.captured_at DESC,r.id DESC LIMIT 5`).all(user,...args);
     return rows.map(row => {
-      const text = row.text.toLowerCase();
-      const hit = Math.min(...terms.map(term => text.indexOf(term)).filter(index => index >= 0));
-      let start = Math.max(0,hit-80), end = Math.min(row.text.length,start+260);
+      const folded = foldCardText(row.text);
+      const hit = Math.min(...needles.map(term => folded.indexOf(term)).filter(index => index >= 0));
+      let start = Math.max(0,sourceOffset(row.text,folded,hit)-80), end = Math.min(row.text.length,start+260);
       if (/^[\uDC00-\uDFFF]$/u.test(row.text.charAt(start))) start--;
       if (/^[\uDC00-\uDFFF]$/u.test(row.text.charAt(end))) end++;
       const quote = row.text.slice(start,end);
@@ -619,10 +687,56 @@ export class Library {
     });
   }
 
+  rawConceptEvidence(user, input, concept, occupied) {
+    const clauses = [
+      ACTIVE_SOURCE, "r.kind='text'", "coalesce(json_extract(r.meta,'$.text_layer'),'')!='derived_transcript'",
+      `NOT EXISTS(SELECT 1 FROM library_entries e WHERE e.user_id=r.user_id AND e.record_id=r.id AND e.version=r.version)`,
+      "tormie_search_concept(COALESCE(r.text,''), ?)",
+    ];
+    const args = [json(concept)];
+    if (input.occurred_from) { clauses.push('r.captured_at>=?'); args.push(iso(input.occurred_from)); }
+    if (input.occurred_until) { clauses.push('r.captured_at<?'); args.push(iso(input.occurred_until)); }
+    if (input.known_before) {
+      clauses.push("r.created_at<? AND json_extract(v.snapshot,'$.updated_at')<?");
+      args.push(iso(input.known_before),iso(input.known_before));
+    }
+    if (occupied.length) {
+      clauses.push(`r.id NOT IN (${placeholders(occupied)})`);
+      args.push(...occupied);
+    }
+    const rows = this.db.prepare(`SELECT r.id,r.version,r.text,r.captured_at,v.hash FROM records r
+      JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id AND v.version=r.version
+      WHERE r.user_id=? AND ${clauses.join(' AND ')} ORDER BY r.captured_at DESC,r.id DESC LIMIT 5`).all(user,...args);
+    return rows.map(row => {
+      let start = Math.max(0, conceptEvidenceIndex(row.text, concept) - 80), end = Math.min(row.text.length, start + 260);
+      if (/^[\uDC00-\uDFFF]$/u.test(row.text.charAt(start))) start--;
+      if (/^[\uDC00-\uDFFF]$/u.test(row.text.charAt(end))) end++;
+      const quote = row.text.slice(start,end);
+      return { evidence_kind:'original_note', captured_at:row.captured_at, source:{
+        record_id:row.id, version:row.version, coordinate:'original_text', source_hash:row.hash, quote, span:span(start,end),
+      } };
+    });
+  }
+
+  queryAlias(user, value) {
+    if (this.collections.settings(user).mode === 'off') return { plan: null, directory: [] };
+    const directory = this.contacts.identities(user);
+    return { plan: aliasQueryPlan(value, directory), directory };
+  }
+  questionAlias(user, value) {
+    const { plan, directory } = this.queryAlias(user, value);
+    return { question: plan?.alternate ?? value, directory };
+  }
   recall(user, input, { includeOriginals = true } = {}) {
+    if (input.timezone !== undefined && !validTimeZone(input.timezone)) fail(400, 'invalid_library_time', 'Use an IANA timezone.');
+    if (input.question && !input.occurred_from && !input.occurred_until) {
+      const timeClue = parseRelativeTimeQuery(input.question, { timeZone: input.timezone ?? localTimeZone() });
+      if (timeClue) input = { ...input, question: timeClue.query, occurred_from: timeClue.gte, occurred_until: timeClue.lt, timezone: timeClue.timeZone };
+    }
     const budget = Math.min(4000,Math.max(512,input.byte_budget || 4000));
     const selections = input.entity_ids || [];
-    const named = selections.length ? selections.map(id => this.entityRow(user,id)).filter(Boolean) : this.questionEntities(user,input.question);
+    const { question, directory } = this.questionAlias(user, input.question);
+    const named = selections.length ? selections.map(id => this.entityRow(user,id)).filter(Boolean) : this.questionEntities(user,question);
     const byName = Map.groupBy(named,entity => json([entity.type,entity.name_key]));
     const ambiguous = selections.length ? [] : [...byName.values()].filter(group => group.length > 1)
       .map(group => ({ type:group[0].type, name:group[0].name, candidates:group.map(entityView) }));
@@ -657,9 +771,17 @@ export class Library {
     let raw = [];
     if (includeOriginals && !selections.length) {
       // The caller chooses search terms. Never infer titles or intent from punctuation or a vocabulary.
-      const terms = input.terms?.length ? input.terms.map(libraryNameKey)
-        : named.length ? [...new Set(named.map(entity => entity.name_key))] : [libraryNameKey(input.question)];
+      const requested = input.terms?.length ? input.terms.map(searchTextKey) : null;
+      const terms = requested ? [...new Set(requested.flatMap(term => {
+          const alias = directory.length ? aliasQueryPlan(term, directory)?.alternate : null;
+          return alias ? [term, searchTextKey(alias)] : [term];
+        }))]
+        : named.length ? [...new Set(named.map(entity => foldCardText(entity.name_key)))] : [searchTextKey(question)];
       raw = this.rawEvidence(user,input,terms,evidence.map(item => item.source.record_id));
+      if (!raw.length && !evidence.length && !requested && !named.length && !typed.length) {
+        const concept = conceptQuery(question);
+        if (concept) raw = this.rawConceptEvidence(user,input,concept,evidence.map(item => item.source.record_id));
+      }
     }
     const result = { evidence:[], coverage, known_gaps:gaps };
     if (!evidence.length) gaps.push('No organized evidence matched. Coverage is limited to this workspace.');

@@ -158,6 +158,29 @@ test('Notes research defaults to hybrid and preserves an explicit search mode', 
   assert.deepEqual(explicit.items, []);
 });
 
+test('conversation timezone defaults Agent relative-time note search', async t => {
+  const f = fixture(t);
+  grant(f, { scope: { kind: 'library' } });
+  const recent = f.store.createRecord(f.user.id, { text: '合成 海边散步。', captured_at: new Date().toISOString() }, 'recent-time');
+  const session = f.store.issueSession(f.user.id);
+  const service = new RunService({ store: f.store, agents: f.agents, connections: { searchTools: async () => [] }, cardTools: f.cards,
+    config: { ai: { enabled: false, input_budget: 36000 } } });
+  const message = f.store.createMessage(f.user.id, { text: '最近7天 合成' }, 'time-question');
+  const run = service.insert(f.user.id, { kind: 'conversation', message_id: message.id, tools_authorized: true,
+    tool_session_hash: sha(session.token), dshClient: { timeZone: 'Asia/Shanghai' } });
+  f.store.db.prepare("UPDATE runs SET status='running',lease='synthetic-time-lease' WHERE id=?").run(run.id);
+  const row = service.owned(f.user.id, run.id), runtime = new RunTools(service, row, JSON.parse(row.input));
+  assert.equal(JSON.parse(row.input).dsh_timezone, 'Asia/Shanghai');
+  const signal = new AbortController().signal;
+  const call = (name, args) => [{ id: randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } }];
+  runtime.checkBudget({ messages: [{ role: 'user', content: '最近7天 合成' }] });
+  await runtime.accept(call('search_tools', { query: 'notes search' }), '', signal);
+  await runtime.accept(call('tormie_notes_search', { query: '最近7天 合成' }), '', signal);
+  const [result] = runtime.state.requests.map(request => request.result);
+  assert.equal(result.resolved_bounds.timezone, 'Asia/Shanghai');
+  assert.ok(result.items.some(item => item.ref.record_id === recent.id));
+});
+
 test('selected-current-source grants freeze the current authored exact references only', t => {
   const f = fixture(t);
   grant(f, { scope: { kind: 'selected', refs: [] } });

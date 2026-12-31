@@ -21,7 +21,7 @@ export function privacyMarkup({data,draft,loading=false,error='',busy=false,dirt
   ${reviewRequired?`<p class="as-review-notice" role="status">${t('prefs.reviewPrivacy')}</p>`:''}
   <form data-privacy-form data-disclosure-version="${esc(disclosure.version)}">
    <section class="as-group as-permissions" aria-label="${t('prefs.processingPermissions')}">
-    ${permission(t,{name:'ai',label:t('prefs.allowAiProcessing'),title:t('prefs.aiReplies'),provider:disclosure.ai.provider,description:disclosure.ai.image_tools?t('prefs.aiImageScope'):t('prefs.aiTextScope'),checked:draft?.ai??data.ai_processing,busy:busy||loading})}
+    ${permission(t,{name:'ai',label:t('prefs.allowAiProcessing'),title:t('prefs.aiReplies'),provider:disclosure.ai.provider,description:(disclosure.ai.image_tools?t('prefs.aiImageScope'):t('prefs.aiTextScope'))+(data.agent_defaults?' '+t('prefs.agentDefaults'):''),checked:draft?.ai??data.ai_processing,busy:busy||loading})}
     ${disclosure.ai.chat_models?.length?`<div class="as-permission-row"><div class="as-copy"><label for="as-chat-model">${t('prefs.chatModel')}</label><p>${t('prefs.modelScope')}</p>
      <select id="as-chat-model" name="chat_model" ${busy||loading?'disabled':''}>${disclosure.ai.chat_models.map(m=>`<option value="${esc(m.id)}" ${m.id===(draft?.model??data.chat_model)?'selected':''}>${esc(m.label)}</option>`).join('')}</select></div></div>`:''}
     ${permission(t,{name:'voice',label:t('prefs.allowAudioTranscription'),title:t('prefs.audioTranscription'),provider:disclosure.voice.provider,description:t('prefs.voiceScope'),checked:draft?.voice??data.voice_transcription,busy:busy||loading})}

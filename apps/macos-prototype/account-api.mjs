@@ -16,12 +16,18 @@ const placeSearch = {
   discover: value => value === '1',
   saved: value => value === '1',
 };
+function validateDerivedTextWrite(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['provider', 'text'].includes(key))) throw fail(400, 'invalid_derived_text', 'Provide derived text and a provider label.');
+  if (typeof body.provider !== 'string' || !/^[a-z0-9-]{1,40}$/u.test(body.provider.trim())) throw fail(400, 'invalid_derived_text', 'Use a short provider label.');
+  if (typeof body.text !== 'string' || !body.text.trim() || [...body.text].length > 120000) throw fail(400, 'invalid_derived_text', 'Use bounded non-empty derived text.');
+}
 const routes = [
   ['GET|POST', /^reading-links$/],
   ['POST', /^reading-links\/revoke$/],
   ['GET|POST', /^personal-memory$/],
   ['GET', new RegExp(`^personal-memory/${uuid}$`, 'i')],
   ['POST', /^library\/collections\/(?:browse|films|log_film|read|schema|define|put|remove|settings)$/],
+  ['POST', /^library\/contacts\/(?:search|save|dismiss)$/],
   ['GET|POST', /^library\/words$/],
   ['GET|POST', /^library\/pages\/access$/],
   ['POST', /^library\/pages\/read$/, ['full','view'], { values:{full:value=>value==='1',view:value=>value==='1'} }],
@@ -66,6 +72,7 @@ const routes = [
   ['PUT', /^agenda$/],
   ['GET', /^sync$/, page],
   ['GET', /^assets$/, [...page, 'unattached']],
+  ['PUT', new RegExp(`^assets/${uuid}/derived-text$`, 'i'), [], { checkBody: validateDerivedTextWrite }],
   ['GET', /^conversations$/, [...page, 'q', 'view', 'archived', 'activity', 'directory_scope'], {
     values: {directory_scope: value => ['chat', 'notes'].includes(value)}, error: 'Choose chats or note discussions.',
   }],
@@ -80,7 +87,7 @@ const routes = [
   ['GET', /^conversations\/card-context$/, ['record_id', 'version', 'coordinate', 'agent_id', 'space_version', 'reuse_across_agents']],
   ['GET|PATCH', new RegExp(`^conversations/${uuid}(?:/context)?$`, 'i')],
   ['GET', new RegExp(`^messages/${uuid}/(?:inspection|memory|note-edit)$`, 'i')],
-  ['GET', /^records$/, [...page, 'q', 'tag', 'match', 'search_order', 'captured_from', 'captured_before', 'sort', 'include_replies', 'if_revision'], {
+  ['GET', /^records$/, [...page, 'q', 'tag', 'match', 'search_order', 'timezone', 'captured_from', 'captured_before', 'sort', 'include_replies', 'if_revision'], {
     values: { if_revision: value => /^[a-f0-9]{64}$/u.test(value) }, error: 'Use a confirmed Notes revision.',
     checkQuery: params => {
       if (params.has('search_order') && params.get('search_order') !== 'exact_first') throw fail('Choose a supported Notes search order.');

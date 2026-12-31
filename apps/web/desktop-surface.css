@@ -7,7 +7,7 @@
 /* The native select remains the form control and the high-contrast fallback.
    Reserve the same trailing gutter even when a view resets the background
    shorthand. The chat filter is an invisible overlay on an icon button. */
-:root select:not([multiple], [size]:not([size="0"], [size="1"]), .side-chats-controls select) {
+:root select:not([multiple], [size]:not([size="0"], [size="1"]), .side-chats-controls select, .conversation-responder) {
   box-sizing:border-box;
   min-width:0;
   text-overflow:ellipsis;
@@ -45,29 +45,40 @@
 :root :is(.record-trash-select,.aw-model-choice,.local-chat-harness) > svg { display:none; }
 
 /* One desktop visual vocabulary. Runtime bindings own authority, never style copies. */
-:is(.desktop-surface,#application.desktop-surface) { --desktop-paper:#fff; --desktop-canvas:#f1f4ed; --desktop-ink:#30372c; --desktop-muted:#7e8876; color:var(--desktop-ink); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
-:is(.desktop-surface,#application.desktop-surface) .sidebar { background:#f7f8f4; border:0; color:#5f6b55; }
-:is(.desktop-surface,#application.desktop-surface) .sidebar-section { margin:0 0 24px; }
-:is(.desktop-surface,#application.desktop-surface) .sidebar-title { margin:0 12px 10px; font-size:11px; line-height:1.5; color:#8b9482; font-weight:550; }
-:is(.desktop-surface,#application.desktop-surface) .nav { display:grid; gap:4px; }
-:is(.desktop-surface,#application.desktop-surface) .nav>button { display:flex; align-items:center; gap:11px; width:100%; min-height:40px; padding:10px 12px; border:0; border-radius:9px; color:#626e59; background:transparent; font:inherit; font-size:13px; line-height:1.4; text-align:left; cursor:pointer; }
-:is(.desktop-surface,#application.desktop-surface) .nav>button>svg { width:18px; height:18px; flex-shrink:0; color:#819075; }
-:is(.desktop-surface,#application.desktop-surface) .nav>button:hover { background:#edf1e7; }
-:is(.desktop-surface,#application.desktop-surface) .nav>button.selected { background:#e5eddd; color:#34452c; font-weight:600; }
-:is(.desktop-surface,#application.desktop-surface) .nav-count { margin-left:auto; color:#8b9582; font-size:11px; font-weight:400; font-variant-numeric:tabular-nums; }
-:is(.desktop-surface,#application.desktop-surface) .agent-group { display:grid; gap:3px; margin:0; }
-:is(.desktop-surface,#application.desktop-surface) .agent-nav { display:flex; align-items:center; gap:11px; min-width:0; padding:9px 12px; border:0; border-radius:9px; background:none; text-align:left; color:#627057; font:inherit; font-size:13px; }
-:is(.desktop-surface,#application.desktop-surface) .agent-nav:hover { background:#eaf0e3; }
-:is(.desktop-surface,#application.desktop-surface) .agent-nav-avatar { width:28px; height:28px; flex-shrink:0; display:grid; place-items:center; border-radius:10px; background:#e2ead9; color:#627e4d; }
-:is(.desktop-surface,#application.desktop-surface) .sidebar-bottom { background:#eef2e7; border:0; border-radius:13px; padding:8px; display:grid; gap:4px; }
-:is(.desktop-surface,#application.desktop-surface) .account-row { display:flex; align-items:center; gap:10px; min-width:0; width:100%; margin:0; padding:9px 8px; border:0; background:transparent; border-radius:9px; text-align:left; color:#3c4931; font:inherit; }
-:is(.desktop-surface,#application.desktop-surface) .account-avatar { display:grid; place-items:center; flex-shrink:0; width:32px; height:32px; border-radius:11px; background:#dfe9d4; color:#637f4f; font-size:13px; font-weight:600; }
-:is(.desktop-surface,#application.desktop-surface) .account-row-copy { display:grid; gap:3px; min-width:0; flex:1; }
-:is(.desktop-surface,#application.desktop-surface) .account-row-copy strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; line-height:1.5; font-weight:550; }
-:is(.desktop-surface,#application.desktop-surface) .account-row-copy>span { font-size:10px; line-height:1.4; color:#87947b; display:flex; align-items:center; gap:5px; }
-:is(.desktop-surface,#application.desktop-surface) .account-status-dot { width:4px; height:4px; border-radius:50%; background:#91a684; }
-:is(.desktop-surface,#application.desktop-surface) .account-caret { font-size:12px; color:#96a08c; }
-:is(.desktop-surface,#application.desktop-surface) .records-pane { background:var(--desktop-canvas); min-width:0; }
+:is(.desktop-surface,#application.desktop-surface) {
+  --desktop-paper: var(--mac-paper);
+  --desktop-canvas: var(--mac-notes-canvas);
+  --desktop-ink: var(--mac-ink);
+  --desktop-muted: var(--mac-secondary);
+  color: var(--desktop-ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+:is(.desktop-surface,#application.desktop-surface) .sidebar { background: var(--mac-sidebar); border: 0; color: var(--mac-secondary); }
+:is(.desktop-surface,#application.desktop-surface) .sidebar-section { margin: 0 0 22px; }
+:is(.desktop-surface,#application.desktop-surface) .sidebar-title { margin: 0 12px 8px; font-size: 11px; line-height: 1.5; color: var(--mac-secondary); font-weight: 550; letter-spacing: .01em; }
+:is(.desktop-surface,#application.desktop-surface) .nav { display: grid; gap: 3px; }
+:is(.desktop-surface,#application.desktop-surface) .nav>button { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 40px; padding: 9px 12px; border: 0; border-radius: 10px; color: var(--mac-secondary); background: transparent; font: inherit; font-size: 14px; line-height: 1.4; text-align: left; cursor: pointer; transition: background-color 130ms ease-out, color 130ms ease-out; }
+:is(.desktop-surface,#application.desktop-surface) .nav>button>svg { width: 18px; height: 18px; flex-shrink: 0; color: currentColor; opacity: .78; }
+:is(.desktop-surface,#application.desktop-surface) .nav>button:hover { background: var(--mac-hover); color: var(--mac-ink); }
+:is(.desktop-surface,#application.desktop-surface) .nav>button.selected { background: var(--mac-accent-wash); color: var(--mac-accent-ink); font-weight: 600; }
+:is(.desktop-surface,#application.desktop-surface) .nav>button.selected>svg { opacity: 1; color: var(--mac-accent); }
+:is(.desktop-surface,#application.desktop-surface) .nav-count { margin-left: auto; color: var(--mac-secondary); font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; }
+:is(.desktop-surface,#application.desktop-surface) .agent-group { display: grid; gap: 3px; margin: 0; }
+:is(.desktop-surface,#application.desktop-surface) .agent-nav { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 9px 12px; border: 0; border-radius: 10px; background: none; text-align: left; color: var(--mac-secondary); font: inherit; font-size: 14px; transition: background-color 130ms ease-out, color 130ms ease-out; }
+:is(.desktop-surface,#application.desktop-surface) .agent-nav:hover { background: var(--mac-hover); color: var(--mac-ink); }
+:is(.desktop-surface,#application.desktop-surface) .agent-nav-avatar { width: 28px; height: 28px; flex-shrink: 0; display: grid; place-items: center; border-radius: 9px; background: var(--mac-accent-wash); color: var(--mac-accent-ink); }
+:is(.desktop-surface,#application.desktop-surface) .sidebar-bottom { background: color-mix(in srgb, var(--mac-control) 78%, transparent); border: 0; border-radius: 14px; padding: 7px; display: grid; gap: 3px; }
+:is(.desktop-surface,#application.desktop-surface) .account-row { display: flex; align-items: center; gap: 10px; min-width: 0; width: 100%; margin: 0; padding: 8px 8px; border: 0; background: transparent; border-radius: 10px; text-align: left; color: var(--mac-ink); font: inherit; }
+:is(.desktop-surface,#application.desktop-surface) .account-avatar { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; border-radius: 10px; background: var(--mac-accent-wash); color: var(--mac-accent-ink); font-size: 13px; font-weight: 600; }
+:is(.desktop-surface,#application.desktop-surface) .account-row-copy { display: grid; gap: 2px; min-width: 0; flex: 1; }
+:is(.desktop-surface,#application.desktop-surface) .account-row-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1.5; font-weight: 550; }
+:is(.desktop-surface,#application.desktop-surface) .account-row-copy>span { font-size: 11px; line-height: 1.4; color: var(--mac-secondary); display: flex; align-items: center; gap: 5px; }
+:is(.desktop-surface,#application.desktop-surface) .account-status-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--mac-accent); }
+:is(.desktop-surface,#application.desktop-surface) .account-caret { font-size: 12px; color: var(--mac-secondary); }
+:is(.desktop-surface,#application.desktop-surface) .records-pane { background: var(--desktop-canvas); min-width: 0; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.desktop-surface,#application.desktop-surface) :is(.nav>button,.agent-nav) { transition: none; }
+}
 /* Notes cards share their frame, reading column and writing rhythm across desktop hosts. */
 :root {
   --note-card-column-width: 768px;
@@ -75,8 +86,8 @@
   --note-card-type-leading: 1.65;
 }
 :is(#app,#application) [data-note-card-list] {
-  --note-card-line: color-mix(in srgb, var(--mac-line) 58%, var(--mac-paper));
-  --note-card-lift: 0 1px 2px #17192205;
+  --note-card-line: color-mix(in srgb, var(--mac-line) 62%, var(--mac-paper));
+  --note-card-lift: var(--mac-lift, 0 1px 2px #1b2a1f08, 0 6px 20px #1b2a1f06);
   display: grid;
   grid-template-columns: minmax(0,1fr);
   gap: 12px;
@@ -94,7 +105,7 @@
   min-width: 0;
   width: 100%;
   margin: 0;
-  padding: 9px clamp(12px,3cqi,20px) 15px;
+  padding: 10px clamp(14px,3cqi,20px) 17px;
   border: 1px solid var(--note-card-line,var(--hairline,#dedee3));
   border-radius: 14px;
   background: var(--note-card-paper,var(--paper,#fff));
@@ -113,7 +124,7 @@
   align-items: center;
   gap: 8px;
   min-height: 28px;
-  margin-bottom: 3px;
+  margin-bottom: 4px;
   color: var(--note-card-secondary,var(--secondary,#61636c));
 }
 :is(#app,#application,.agent-note-surface) .note-card .card-record-time {
@@ -121,6 +132,7 @@
   font-weight: 400;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
+  letter-spacing: .005em;
   color: inherit;
 }
 .card-record-time .card-record-clock { margin-inline-start: .28em; font-weight: 550; }
@@ -135,6 +147,7 @@
   width: 32px;
   height: 32px;
   min-height: 32px;
+  color: color-mix(in srgb, var(--note-card-secondary,var(--secondary,#59655b)) 86%, transparent);
 }
 @media (pointer:coarse) {
   :is(#app,#application,.agent-note-surface) .note-card .record-actions > button { width: 40px; height: 40px; }
@@ -472,7 +485,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:root :is(#app.common-desktop-root,#application.common-desktop-root,#mac-shortcut-capture) [data-place-remove] {
+:root :is(#app.common-desktop-root,#application.common-desktop-root,#mac-shortcut-capture) .icon-button[data-place-remove] {
   flex: none;
   width: 26px;
   height: 26px;
@@ -599,20 +612,22 @@
 /* The account Notes pane uses the same dock, reading column and editing
    controls on both hosts. Native window chrome stays in the Mac shell. */
 :where(:root) {
-  --mac-paper: #fff;
-  --mac-canvas: #fdfdfc;
-  --mac-notes-canvas: #f6f7f6;
-  --mac-ink: #222327;
-  --mac-secondary: #61636c;
-  --mac-line: #dedee3;
-  --mac-control: #e9e9ee;
-  --mac-hover: #2c314010;
-  --mac-press: #2c31401a;
-  --mac-accent: #3e674e;
-  --mac-accent-wash: #e6eee8;
-  --mac-accent-ink: #2e553e;
-  --mac-focus: #587b64;
-  --mac-lift: 0 1px 2px #1719220b, 0 4px 14px #17192205;
+  --tormie-font-display: ui-serif, "New York", "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --mac-paper: #fffefa;
+  --mac-canvas: #f5f6f1;
+  --mac-notes-canvas: #f2f4ef;
+  --mac-sidebar: #f8f8f4;
+  --mac-ink: #232b25;
+  --mac-secondary: #59655b;
+  --mac-line: #e2e6de;
+  --mac-control: #ecefe8;
+  --mac-hover: #2733280d;
+  --mac-press: #2733281a;
+  --mac-accent: #3e6650;
+  --mac-accent-wash: #e7efe5;
+  --mac-accent-ink: #2f523f;
+  --mac-focus: #4c7a60;
+  --mac-lift: 0 1px 2px #1b2a1f08, 0 6px 20px #1b2a1f06;
   --mac-surface-ring: transparent;
   --note-card-paper: var(--mac-paper);
   --note-card-ink: var(--mac-ink);
@@ -620,6 +635,33 @@
   --note-card-line: var(--mac-line);
   --note-card-lift: var(--mac-lift);
   --note-card-focus: var(--mac-focus);
+}
+@media (prefers-color-scheme: dark) {
+  :root:has(.common-desktop-root) {
+    color-scheme: dark;
+    --mac-paper: #202821;
+    --mac-canvas: #151a16;
+    --mac-notes-canvas: #171d18;
+    --mac-sidebar: #1a201b;
+    --mac-ink: #eef2ea;
+    --mac-secondary: #aab6aa;
+    --mac-line: #343f37;
+    --mac-control: #2a352c;
+    --mac-hover: #ffffff0d;
+    --mac-press: #ffffff1a;
+    --mac-accent: #9cc9a8;
+    --mac-accent-wash: #26382e;
+    --mac-accent-ink: #c0e1c9;
+    --mac-focus: #a6cfb3;
+    --mac-lift: 0 1px 2px #0000002e, 0 8px 24px #00000024;
+    --mac-surface-ring: transparent;
+    --mac-scheme: dark;
+    --mac-float: 0 3px 8px #00000040, 0 16px 32px #0000004d;
+    --mac-failed-send-bg: #3a2725;
+    --mac-failed-send-border: #b87770;
+    --mac-failed-send-action: #ffc4bd;
+    --mac-pi-avatar: #b6c1b6;
+  }
 }
 :root #application.common-desktop-root [data-mac-notes] {
   --paper: var(--mac-paper);
@@ -985,6 +1027,7 @@
 }
 :root :is(#app,#application).common-desktop-root .capture textarea::placeholder,
 :root :is(#app,#application).common-desktop-root .capture-live .vditor-reset[data-writing-empty]::before { color: var(--mac-secondary); }
+:root:has(.common-desktop-root) :is(input, textarea)::placeholder { color: var(--mac-secondary, #59655b); opacity: 1; }
 /* Reserve the action group first. The remaining width belongs to note-tools.mjs. */
 :root :is(#app,#application).common-desktop-root :is(.capture-footer,.inline-edit-footer):has(.capture-tools) {
   flex-wrap: nowrap;

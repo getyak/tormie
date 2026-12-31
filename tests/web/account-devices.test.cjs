@@ -4,6 +4,16 @@ const {mkdirSync}=require('node:fs');
 const {chromium,webkit}=require('playwright');
 const {settingsFixture}=require('./helpers/quiet-settings.cjs');
 
+function contrast(foreground, background) {
+  const channels = color => color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => {
+    const channel = value / 255;
+    return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+  });
+  const luminance = color => channels(color).reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
+  const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+  return (values[0] + .05) / (values[1] + .05);
+}
+
 async function fixture(t,engine){
  const f=await settingsFixture(t,engine,{device:true,timeout:15000});
  await f.page.evaluate(()=>{
@@ -93,4 +103,45 @@ for(const engine of [chromium,webkit]){
   await page.getByRole('button',{name:'Sign out device',exact:true}).click();await page.getByRole('status').filter({hasText:'Sign-out was not confirmed.'}).waitFor();
   assert.equal(await page.locator('.ad-confirm[open]').count(),0);assert.equal(await page.evaluate(()=>deviceMutations.length),0);
  });
+ test(`${engine.name()}: dark appearance keeps device rows and actions readable`,async t=>{
+  const {page}=await fixture(t,engine);
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.account-settings')).backgroundColor==='rgb(32, 40, 33)');
+  const colors=await page.evaluate(()=>{
+   const color=selector=>getComputedStyle(document.querySelector(selector)).color;
+   return {paper:getComputedStyle(document.querySelector('.account-settings')).backgroundColor,title:color('.ad-device-title strong'),intro:color('.ad-intro'),refresh:color('.ad-refresh'),online:color('.ad-online'),others:color('.ad-other-sessions button')};
+  });
+  assert.equal(colors.paper,'rgb(32, 40, 33)');
+  for(const [name,value] of Object.entries(colors).filter(([name])=>name!=='paper'))assert.ok(contrast(value,colors.paper)>4.5,`${name} contrast in dark appearance`);
+ });
 }
+
+test('chromium: Devices follows dark appearance for rows and sign-out confirmation', async t => {
+ const {page}=await fixture(t,chromium);
+ await page.emulateMedia({colorScheme:'dark'});
+ await page.waitForFunction(()=>getComputedStyle(document.querySelectorAll('.ad-icon')[1]).backgroundColor==='rgb(38, 48, 41)');
+ const styles=await page.evaluate(()=>{
+  const cs=s=>getComputedStyle(document.querySelector(s));
+  const icons=document.querySelectorAll('.ad-icon');
+  return {iconBg:getComputedStyle(icons[1]).backgroundColor,iconInk:getComputedStyle(icons[1]).color,
+   currentBg:cs('.ad-current-label').backgroundColor,currentInk:cs('.ad-current-label').color,
+   title:cs('.ad-device-title strong').color,intro:cs('.ad-intro').color,border:cs('.ad-device').borderBottomColor,signout:cs('.account-settings .ad-signout').color};
+ });
+ assert.equal(styles.iconBg,'rgb(38, 48, 41)');
+ assert.equal(styles.iconInk,'rgb(156, 201, 168)');
+ assert.equal(styles.currentBg,'rgb(47, 68, 55)');
+ assert.equal(styles.currentInk,'rgb(185, 220, 194)');
+ assert.equal(styles.title,'rgb(238, 242, 234)');
+ assert.equal(styles.intro,'rgb(170, 182, 170)');
+ assert.equal(styles.border,'rgb(52, 63, 55)');
+ assert.equal(styles.signout,'rgb(185, 220, 194)');
+ await page.getByRole('button',{name:'Sign out Tormie for iPhone',exact:true}).click();
+ const confirm=page.getByRole('dialog',{name:'Sign out Tormie for iPhone?',exact:true});
+ await confirm.waitFor();
+ const dialog=await confirm.evaluate(el=>({bg:getComputedStyle(el).backgroundColor,ink:getComputedStyle(el).color,description:getComputedStyle(el.querySelector('p')).color}));
+ assert.equal(dialog.bg,'rgb(32, 40, 33)');
+ assert.equal(dialog.ink,'rgb(238, 242, 234)');
+ assert.equal(dialog.description,'rgb(170, 182, 170)');
+ await page.emulateMedia({colorScheme:'light'});
+ await page.waitForFunction(()=>getComputedStyle(document.querySelectorAll('.ad-icon')[1]).backgroundColor==='rgb(245, 247, 245)');
+});

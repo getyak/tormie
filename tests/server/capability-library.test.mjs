@@ -90,3 +90,12 @@ test('one synchronous history page shares account schemas but observes connectio
  item();item();
  assert.equal(build.mock.callCount(),count+2);
 });
+
+test('previous conversation search schema hashes refresh without a new review', t => {
+ const {library,user}=fixture(t);
+ const oldHash='5842a7f01a744bb1038e48efcb0b6e4e5d3f9bca6e1f2ed3b41dd00a607b5e96';
+ const current=library.catalog(user).find(item=>item.id==='account-conversations').tools.find(tool=>tool.name==='tormie_conversations_search').schemaHash;
+ assert.notEqual(current,oldHash);
+ const setup={connections:[{id:'account-conversations',tools:['tormie_conversations_search'],autoApprovedTools:[],schemaHashes:{tormie_conversations_search:oldHash}}],skills:[],links:[]};
+ assert.equal(library.publicSetup(setup).connections[0].schemaHashes.tormie_conversations_search,current);
+});

@@ -1,3 +1,4 @@
+import {renderContact} from './contact-card.mjs';
 import { libraryHeader, toggleLibrarySearch } from './desktop-library-header.mjs';
 import {escapeHTML as esc} from './api.mjs';
 import {artworkPicker,covers,filmBar,filmCard,filmRow,filmDetail,poster,stars,statuses,statusLabel} from './desktop-films.mjs';
@@ -9,6 +10,7 @@ const button=(label,action,extra='')=>`<button type="button" data-collection="${
 const primary='class="cl-primary"';
 const options=(list,value)=>list.map(([k,v])=>`<option value="${esc(k)}" ${value===k?'selected':''}>${esc(v)}</option>`).join('');
 const date=v=>new Date(v).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+const dateTime=v=>new Date(v).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
 const display=v=>v==null?'':typeof v==='object'?JSON.stringify(v):String(v);
 const layouts=()=>[['list',tr('capture.list')],['gallery',tr('collections.gallery')],['timeline',tr('library.timeline')]];
 const kinds=()=>[['text',tr('library.formatText')],['number',tr('collections.number')],['boolean',tr('collections.yesNo')],['date',tr('collections.date')],['json','JSON']];
@@ -47,7 +49,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
   container.className='library-content';root.replaceChildren(container);
   const get=s=>container.querySelector(s);
   const request=(action,body={},idempotencyKey)=>call('/library/collections/'+action,{method:'POST',body,signal,idempotencyKey});
-  let category='',title='',query='',offset=0,types=[],items=[],settings={},seq=0,editing=false,saving=false;
+  let category='',title='',query='',offset=0,types=[],items=[],settings={},mentions=null,profileHistory=[],seq=0,editing=false,saving=false;
   let formType,entry,draftKey,dirty=false,previousOffset=0,previousScroll=0;
   let filmStatus='',filmSort='recent',filmView='',lastShelf;
   const selected=()=>types.find(t=>t.id===category);
@@ -80,6 +82,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       </span><small class="cl-count">${esc(item.count===1?tr('collections.entryOne',{count:item.count}):tr('collections.entryMany',{count:item.count}))} ${icon('right',13)}</small></button>`;
   }
   function timeline(item,i){
+    if(item.contact)return '<div data-profile="'+i+'"></div>';
     const custom=item.template||selected()?.template;
     const film=category==='film'&&!custom;
     const fields=Object.entries(item.fields).filter(([k,v])=>
@@ -98,6 +101,8 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
   }
   function paint(data){
     items=data.items;
+    mentions=title&&category==='person'?data.mentions||null:null;
+    profileHistory=title&&category==='person'&&Array.isArray(mentions?.history)?mentions.history:[];
     if(data.categories)types=data.categories;
     settings=data.settings||settings;
     const active=selected(),films=category==='film',shelf=films&&!title;
@@ -107,14 +112,36 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     const observations=title&&category==='person'?items.filter(row=>row.fields.observation):[];
     const traits=observations.length?`<section class="cl-traits"><h2>${esc(tr('library.wordsFromNotes'))}</h2>
       ${observations.map(item=>button(esc(display(item.fields.observation))+`<small>${date(item.occurred_at)}</small>`,item.source?'source':'edit-entry',`data-i="${items.indexOf(item)}"`)).join('')}</section>`:'';
+    const mentionItems=title&&category==='person'&&Array.isArray(mentions?.items)?mentions.items:[];
+    const mentionSection=mentionItems.length?`<section class="cl-mentions"><h2>${esc(tr('collections.moreMentions',{name:title}))}</h2>
+      <p>${esc(tr('collections.moreMentionsHint'))}</p>
+      ${mentionItems.map((item,index)=>`<article class="cl-mention">
+        <button type="button" class="cl-mention-open" data-collection="mention" data-i="${index}">
+          <small>${date(item.captured_at)}</small><span>${esc(item.preview)}</span>
+        </button>
+        ${item.ref.coordinate==='original_text'?`<button type="button" class="cl-mention-add" data-collection="add-mention" data-i="${index}">${esc(tr('collections.addToTimeline'))}</button>`:''}
+      </article>`).join('')}</section>`:'';
+    const relatedPeople=title&&category==='person'&&Array.isArray(mentions?.related)?mentions.related:[];
+    const relatedSection=relatedPeople.length?`<section class="cl-mentions cl-related"><h2>${esc(tr('collections.mentionedTogether'))}</h2>
+      <p>${esc(tr('collections.mentionedTogetherHint',{name:title}))}</p>
+      ${relatedPeople.map((item,index)=>`<article class="cl-mention cl-related-person">
+        <button type="button" class="cl-mention-open" data-collection="person-link" data-title="${esc(item.title)}">
+          <span><strong>${esc(item.title)}</strong></span>
+          <small>${esc(tr('collections.sharedNotes',{count:item.count}))}${item.latest?.captured_at?' · '+esc(date(item.latest.captured_at)):''}</small>
+          ${item.latest?.preview?`<span>${esc(item.latest.preview)}</span>`:''}
+        </button>
+        ${item.latest?.ref?`<button type="button" class="cl-mention-add" data-collection="related-note" data-i="${index}" aria-label="${esc(tr('collections.openNote'))} · ${esc(item.title)}">${esc(tr('collections.openNote'))}</button>`:''}
+      </article>`).join('')}</section>`:'';
     const detail=title&&category!=='film'?`${button(icon('left',16)+esc(tr('library.collections')),'back','class="library-back"')}
       <header class="cl-profile">${items.length?art(items[0]):''}<div><small>${esc(active?.name||'')} · ${esc(data.total===1?tr('collections.entryOne',{count:data.total}):tr('collections.entryMany',{count:data.total}))}</small>
-      <h1>${esc(title)}</h1></div>${button(esc(tr('library.addEntry')),'new-entry',primary)}</header>${traits}`:'';
+      <h1>${esc(title)}</h1></div>${button(esc(tr('library.addEntry')),'new-entry',primary)}</header>
+      ${category==='person'&&settings.contact_cards&&!offset&&items.length&&!items[0].contact?button(esc(tr('contact.create')),'contact','data-i="0"'):''}${traits}${relatedSection}${mentionSection}`:'';
     const tools=`<div class="cl-tools">
       <nav class="cl-tabs library-filters" aria-label="${esc(tr('collections.categories'))}">
         ${tabs.map(t=>button((t.id?glyph(t.id):'')+esc(t.name)+(t.count?`<small>${t.count}</small>`:''),'category',`data-key="${esc(t.id)}" aria-pressed="${category===t.id}"`)).join('')}
       </nav>
       <div class="cl-actions">
+        ${category==='person'&&settings.contact_cards?button(icon('plus',16)+esc(tr('contact.create')),'contact',primary):''}
         ${active?button(icon('settings',15)+esc(tr('share.customize')),'customize'):button(esc(tr('agent.reviewSources')),'legacy')}
         ${button(icon('plus',16)+esc(tr('collections.newCategory')),'new-category')}
       </div></div>`;
@@ -129,6 +156,34 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       (title?detail:tools)+(shelf?filmBar(data.film_counts,filmStatus,filmSort,layout):'')+
       `<div class="cl-items cl-${title?'detail':layout}${shelf?' film-shelf':''}">${entries}</div>`;
     draw(content+`<div class="cl-actions cl-pager">${offset?button(esc(tr('share.previous')),'prev'):''}${data.next_offset!=null?button(esc(tr('share.next')),'next',`data-offset="${data.next_offset}"`):''}</div>`,title?'':header());
+    const profileSummary=profile=>[profile?.relationship,profile?.company,profile?.alias,profile?.phone,profile?.email,...(profile?.tags||[])].filter(Boolean).join(' · ');
+    for(const el of container.querySelectorAll('[data-profile]')){
+      const item=items[el.dataset.profile];
+      el.append(renderContact({profile:item.contact,state:'saved'},call));
+      const previous=profileHistory.filter(entry=>Number(entry.revision)<Number(item?.revision??Infinity));
+      if(previous.length){
+        el.insertAdjacentHTML('beforeend',`<details class="cl-history"><summary>${esc(tr('contact.history',{count:previous.length}))}</summary>${previous.map(entry=>{
+          const label=entry.saved_at?`${dateTime(entry.saved_at)} · ${tr(entry.source==='chat'?'contact.savedChat':'contact.savedPeople')}`:tr('contact.earlier');
+          const extra=profileSummary(entry.profile);
+          return `<div class="cl-history-entry"><small>${esc(label)}</small><p>${esc(display(entry.profile?.notes)||'—')}</p>${extra?`<small>${esc(extra)}</small>`:''}<button type="button" class="cl-history-restore" data-collection="restore-contact" data-i="${el.dataset.profile}" data-revision="${entry.revision}">${esc(tr('contact.restore'))}</button></div>`;
+        }).join('')}</details>`);
+      }
+      el.insertAdjacentHTML('beforeend','<div class="cl-actions">'+button(esc(tr('contact.edit')),'contact','data-i="'+el.dataset.profile+'"')+
+        button(esc(tr('collections.removeEntry')),'remove-contact','data-i="'+el.dataset.profile+'"')+'</div>');
+    }
+  }
+  function contactEditor(item){
+    beginForm();mode='contact';
+    const target=item?{id:item.id,title:item.title,revision:item.revision}:null;
+    const card=renderContact({state:'pending',profile:item?.contact||{name:item?.title||""},target},async(path,options)=>{
+      saving=true;
+      try{return await call(path,{...options,signal});}finally{saving=false;}
+    },{editing:true,cancel:()=>{if(mayLeave())void load();},saved:result=>{
+      if(!valid())return;
+      invalidate();editing=false;dirty=false;title=result.profile.name;query='';offset=0;
+      container.dataset.previous='person';void load();
+    }});
+    draw('');get('.cl').prepend(card);root.scrollTop=0;card.querySelector('input').focus();
   }
   const key=()=>!category&&!title&&!query&&!offset?'collections':'collection:'+JSON.stringify([category,title,query,offset,...(category==='film'&&!title?[filmStatus,filmSort]:[])]);
   const invalidate=()=>{for(const k of cache.keys())if(k.startsWith('collection'))cache.delete(k);};
@@ -141,10 +196,15 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       root.scrollTop=restore;
     }
     try{
+      const mentionPromise=title&&category==='person'
+        ?call('/library/contacts/notes',{method:'POST',body:{title},signal}).catch(()=>null)
+        :Promise.resolve(null);
       const data=category==='film'&&!title?
         await request('films',{sort:filmSort,...(filmStatus?{status:filmStatus}:{}),...(query?{query}:{}),offset}):
         await request(title?'read':'browse',{...(category?{category}:{}),...(title?{title}:query?{query}:{}),offset});
+      const personMentions=await mentionPromise;
       if(!valid()||active!==seq||editing)return;
+      if(personMentions)data.mentions=personMentions;
       if(cache.size>64)cache.delete(cache.keys().next().value);
       if((quiet||saved)&&get('[data-search] input')&&(get('[data-search] input').value!==query||get('[data-search] input')===document.activeElement))return;
       cache.set(k,data);
@@ -384,6 +444,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
   listen('input',async e=>{
     if(!editing)return;
     dirty=true;draftKey=crypto.randomUUID();
+    if(mode==='contact')return;
     if(e.target.name==='category'){
       const turn=++formSeq;
       editCategory=e.target.value;
@@ -406,6 +467,24 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     const {collection:action,i,key}=control.dataset;
     switch(action){
       case 'find':return toggleSearch();
+      case 'contact':return contactEditor(items[i]);
+      case 'restore-contact':{
+        const item=items[Number(i)],entry=profileHistory.find(value=>value.revision===Number(control.dataset.revision));
+        if(!item?.contact||!entry||!confirm(tr('contact.restoreConfirm')))return;
+        control.disabled=true;
+        try{
+          await call('/library/contacts/save',{method:'POST',body:{target:{id:item.id,revision:item.revision,title:item.title},profile:entry.profile},idempotencyKey:crypto.randomUUID(),signal});
+          if(!valid())return;
+          invalidate();await load();
+        }catch(error){control.disabled=false;showError(error);}
+        return;
+      }
+      case 'remove-contact':
+        if(confirm(tr('collections.removeConfirm'))){
+          await request('remove',{id:items[i].id,expected_revision:items[i].revision},crypto.randomUUID());
+          if(valid()){invalidate();title='';offset=0;return load();}
+        }
+        return;
       case 'new-category':return design();
       case 'customize':return design(category);
       case 'preferences':return preferences();
@@ -443,6 +522,32 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         return load();
       }
       case 'source':return onOriginal(items[i].source);
+      case 'person-link':{
+        title=control.dataset.title;category='person';offset=0;formType=null;
+        return load();
+      }
+      case 'related-note':{
+        const item=mentions?.related?.[Number(control.dataset.i)]?.latest;
+        if(item?.ref)return onOriginal({...item.ref,quote:item.preview});
+        return;
+      }
+      case 'mention':{
+        const item=mentions?.items?.[Number(i)];
+        if(item)return onOriginal({...item.ref,quote:item.preview});
+        return;
+      }
+      case 'add-mention':{
+        const item=mentions?.items?.[Number(i)];
+        if(!item)return;
+        control.disabled=true;
+        try{
+          await call('/library/contacts/notes/add',{method:'POST',body:{title,record_id:item.ref.record_id,
+            version:item.ref.version,quote:item.preview},idempotencyKey:crypto.randomUUID(),signal});
+          if(!valid())return;
+          invalidate();await load();
+        }catch(error){control.disabled=false;showError(error);}
+        return;
+      }
       case 'back':title='';category=container.dataset.previous||'';offset=previousOffset;return load({restore:previousScroll});
       case 'next':offset=Number(control.dataset.offset);return load();
       case 'prev':offset=Math.max(0,offset-20);return load();

@@ -87,3 +87,44 @@ test('Settings restores a saved Chat permission to Ask every time without invoki
  assert.equal(fixture.calls,1);
  assert.deepEqual(errors,[]);
 });
+
+test('Chat presents an editable contact before saving and restores its receipt',async t=>{
+ const {chatToolsFixture}=await import('../../apps/ios/Tests/chat-tools-fixture.mjs');
+ const fixture=await chatToolsFixture(({body,results,call})=>{
+   if(!results.length){
+     assert.ok(body.tools.some(t=>t.function.name==='tormie_contacts_search'));
+     return call('tormie_contacts_search',{query:'Jules'});
+   }
+   if(results.length===1)return call('tormie_contact_propose',{search_id:JSON.parse(results[0].content).result.search_id,
+     changes:{name:'Jules',relationship:'Friend',tags:['Running'],memory:'We met at the river trail.'}});
+   return {content:'Please review the contact.'};
+ });
+ const browser=await chromium.launch();
+ t.after(async()=>{await browser.close();await fixture.close()});
+ const context=await browser.newContext({viewport:{width:1220,height:880},serviceWorkers:'block'});
+ const signed=await context.request.post(fixture.origin+'/api/v1/auth/email/register',{data:{email:'synthetic-contacts@example.invalid',password:'synthetic-password',client:'web'}});
+ const {user}=await signed.json();
+ (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(fixture.app,user);
+ const page=await context.newPage();
+ page.setDefaultTimeout(12000);
+ await page.goto(fixture.origin+'/?view=chat');
+ const chat=page.locator('.account-conversation');
+ await chat.getByRole('textbox',{name:'Message',exact:true}).fill('Add my friend Jules as a contact. Tag Running. We met at the river trail.');
+ await chat.getByRole('button',{name:'Send',exact:true}).click();
+ const card=chat.locator('.people-card');
+ await card.waitFor();
+ const search=()=>fixture.app.library.contacts.search(user.id,{query:'Jules'}).items;
+ assert.equal(search().length,0);
+ if(process.env.TORMIE_COLLECTION_SHOTS)await page.screenshot({path:resolve(process.env.TORMIE_COLLECTION_SHOTS,'chat-contact.png')});
+ const memory=card.getByRole('textbox',{name:'Memory'});
+ assert.equal(await memory.inputValue(),'We met at the river trail.');
+ const revised='We met at the river trail.\nWe run together on Fridays.';
+ await memory.fill(revised);
+ await card.locator('[type=submit]').click();
+ await chat.locator('[data-contact-state=saved]').waitFor();
+ assert.equal(search()[0].profile.notes,revised);
+ await page.reload();
+ await chat.locator('[data-contact-state=saved]').waitFor();
+ assert.equal(await card.locator('button').count(),0);
+ assert.ok((await card.textContent()).includes(revised));
+});

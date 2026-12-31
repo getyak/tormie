@@ -46,22 +46,47 @@ struct PageArgs {
     limit: u8,
 }
 
+fn local_timezone() -> Option<String> {
+    std::env::var("TZ")
+        .ok()
+        .or_else(|| iana_time_zone::get_timezone().ok())
+        .filter(|zone| zone.parse::<chrono_tz::Tz>().is_ok())
+}
+
 impl PageArgs {
     fn execute(&self, api: &Api, q: Option<&str>) -> Result<Value, Failure> {
         api.check_scope(RECORDS_READ_SCOPE)?;
         let limit = self.limit.to_string();
-        api.get("/records", &self.query(q, &limit))
+        let timezone = local_timezone();
+        api.get(
+            "/records",
+            &self.query_with_timezone(q, &limit, timezone.as_deref()),
+        )
     }
 
     fn query<'a>(&'a self, q: Option<&'a str>, limit: &'a str) -> Vec<(&'static str, &'a str)> {
-        [
-            q.map(|q| ("q", q)),
-            Some(("limit", limit)),
-            self.cursor.as_deref().map(|cursor| ("cursor", cursor)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
+        self.query_with_timezone(q, limit, None)
+    }
+
+    fn query_with_timezone<'a>(
+        &'a self,
+        q: Option<&'a str>,
+        limit: &'a str,
+        timezone: Option<&'a str>,
+    ) -> Vec<(&'static str, &'a str)> {
+        let mut query = Vec::new();
+        if let Some(q) = q {
+            query.push(("q", q));
+            query.push(("match", "keywords"));
+            if let Some(timezone) = timezone {
+                query.push(("timezone", timezone));
+            }
+        }
+        query.push(("limit", limit));
+        if let Some(cursor) = self.cursor.as_deref() {
+            query.push(("cursor", cursor));
+        }
+        query
     }
 }
 
@@ -148,6 +173,7 @@ mod tests {
             args.page.query(args.q.as_deref(), &limit),
             [
                 ("q", "  合同 + C#  "),
+                ("match", "keywords"),
                 ("limit", "1"),
                 ("cursor", "next+/=&")
             ]
@@ -176,8 +202,30 @@ mod tests {
             args.page.query(Some(&args.q), &limit),
             [
                 ("q", "周报 & C++"),
+                ("match", "keywords"),
                 ("limit", "100"),
                 ("cursor", "second-page")
+            ]
+        );
+    }
+
+    #[test]
+    fn search_sends_timezone_with_keyword_query() {
+        let Command::Search(args) =
+            Cli::parse_from(["notes", "search", "--q", "上周 海边"]).command
+        else {
+            panic!("expected notes search");
+        };
+
+        let limit = args.page.limit.to_string();
+        assert_eq!(
+            args.page
+                .query_with_timezone(Some(&args.q), &limit, Some("Asia/Shanghai")),
+            [
+                ("q", "上周 海边"),
+                ("match", "keywords"),
+                ("timezone", "Asia/Shanghai"),
+                ("limit", "60")
             ]
         );
     }

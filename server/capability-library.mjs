@@ -13,17 +13,32 @@ function noteChoice(setup) {
  const binding=setup.connections.find(c=>c.id==='tormie-cards');
  return binding?.tools.length?canonicalJSON({tools:[...new Set(binding.tools)].sort(),scope:binding.scope??'selected',allowCollectionSave:binding.allowCollectionSave===true}):null;
 }
-// This first-party search update changes documentation only. Its accepted
-// argument shape and source authority remain identical to the reviewed schema.
-const previousNoteSearchSchema = '24ed892cfff10d603d974f283403b9728f9a1a97540776cf43293c4511ce274c';
+// First-party search schema updates change documentation only. Accepted
+// arguments and source authority remain identical to each reviewed schema.
+const previousNoteSearchSchemas = new Set([
+ '24ed892cfff10d603d974f283403b9728f9a1a97540776cf43293c4511ce274c',
+ 'fc801dff095d50eaadd21f6d0d53d1e3ff090c92dabe8affee5898e61f30d1b5',
+ '184574ac27b064d93ba871daac43a33266d7b12e62cc601556461f524ddcd5dc',
+ '941cf48ce1f1e81e49424594e787e677265972eb4a123c05498dafa66fbf25a4',
+ '14b81a053c4622c4ceca1152a89fb759f1b66a6c6ebba250491dac0b9193af3c',
+ 'c31fe3bf2135a0a00ac28e3bfe678c9d9964b005f5aea8fd2f2ef934b1c7b907',
+]);
 const currentNoteSearchSchema = hash(cardToolDefinitions.find(tool => tool.name === 'tormie_notes_search'));
 function refreshNoteSearchSchema(setup) {
  const card = setup.connections.find(connection => connection.id === 'tormie-cards');
- if(currentNoteSearchSchema === 'fc801dff095d50eaadd21f6d0d53d1e3ff090c92dabe8affee5898e61f30d1b5' &&
-   card?.schemaHashes?.tormie_notes_search === previousNoteSearchSchema)
+ if(card?.schemaHashes?.tormie_notes_search && previousNoteSearchSchemas.has(card.schemaHashes.tormie_notes_search))
   card.schemaHashes.tormie_notes_search = currentNoteSearchSchema;
  return setup;
 }
+const previousConversationSearchSchemas = new Set(['5842a7f01a744bb1038e48efcb0b6e4e5d3f9bca6e1f2ed3b41dd00a607b5e96']);
+const currentConversationSearchSchema = hash(conversationDefinitions.find(tool => tool.name === 'tormie_conversations_search'));
+function refreshConversationSearchSchema(setup) {
+ const history = setup.connections.find(connection => connection.id === 'account-conversations');
+ if(history?.schemaHashes?.tormie_conversations_search && previousConversationSearchSchemas.has(history.schemaHashes.tormie_conversations_search))
+  history.schemaHashes.tormie_conversations_search = currentConversationSearchSchema;
+ return setup;
+}
+const refreshSchemas = setup => refreshConversationSearchSchema(refreshNoteSearchSchema(setup));
 const builtin=(id,name,kind,definitions)=>({id,name,kind,location:'account',generation:1,status:'connected',tools:definitions.map(d=>({...d,schemaHash:hash(d),requiresConfirmation:d.name==='tormie_collection_save'}))});
 /** Portable configuration projects into existing enforcement tables in the same transaction. */
 export class CapabilityLibrary {
@@ -35,7 +50,7 @@ export class CapabilityLibrary {
  accountConnections(user){const connections=[builtin('tormie-cards','Tormie notes','cards',cardToolDefinitions),builtin('account-conversations','Account conversations','conversations',conversationDefinitions)];for(const row of this.db.prepare('SELECT id,name,preset_id,generation,status,auth_type,error,tools,account_library,url FROM agent_connections WHERE user_id=? ORDER BY id').all(user))connections.push({id:row.id,name:row.name,kind:row.preset_id==='gmail'?'gmail':'mcp',location:'account',generation:row.generation,status:row.status,auth_type:row.auth_type,...(row.error?{error:String(row.error).slice(0,500)}:{}),tools:JSON.parse(row.tools).filter(t=>usableTool(t,row)).map(t=>({...t,schemaHash:toolIdentity(row,t).schema_hash,requiresConfirmation:presetConfirmation(row,t)}))});return connections;}
  library(user){this.remoteContacts?.(user);return {migration:this.migrations.inventory(user),connections:this.catalog(user),skills:this.skills.list(user),links:this.db.prepare('SELECT id,label,url FROM capability_reference_links WHERE user_id=? ORDER BY rowid').all(user),agents:[...this.agents.list(user).map(a=>({id:a.id,name:a.name,location:'account',mode:a.id==='tormie'?this.rawAgent(user,a.id).mode:this.db.prepare('SELECT mode FROM agent_capability_selection WHERE user_id=? AND agent_id=?').get(user,a.id)?.mode??'custom'})),...this.db.prepare('SELECT id,name,installation_id,local_agent_id FROM remote_agent_contacts WHERE user_id=?').all(user).map(a=>({...a,location:'mac',mode:this.db.prepare('SELECT mode FROM agent_capability_selection WHERE user_id=? AND agent_id=?').get(user,a.id)?.mode??'custom'}))]};}
  getWorkspace(user){const row=this.db.prepare('SELECT * FROM workspace_capability_setup WHERE user_id=?').get(user);return row?{revision:row.revision,setup:this.publicSetup(JSON.parse(row.setup))}:{revision:0,setup:empty()};}
- publicSetup(setup){return refreshNoteSearchSchema(structuredClone(setup));}
+ publicSetup(setup){return refreshSchemas(structuredClone(setup));}
  normalize(user,setup,{allowLegacySchemas=false}={}){if(!object(setup)||!Array.isArray(setup.connections)||setup.connections.length>64||!Array.isArray(setup.skills)||setup.skills.length>40||!Array.isArray(setup.links)||setup.links.length>40)fail(400,'invalid_capability_setup','Choose bounded connections, Skills and reference links.');const catalog=this.catalog(user),seen=new Set();const connections=setup.connections.map(c=>{const found=catalog.find(d=>d.id===c?.id);if(!found||seen.has(c.id))fail(400,'invalid_capability_setup','Select an owned connection once.');seen.add(c.id);if(!Array.isArray(c.tools)||c.tools.length>Math.max(100,found.tools.length)||c.tools.some(n=>!found.tools.some(t=>t.name===n))||!Array.isArray(c.autoApprovedTools??[])||(c.autoApprovedTools??[]).some(n=>!c.tools.includes(n))||c.scope!==undefined&&!['library','selected'].includes(c.scope)||c.allowCollectionSave!==undefined&&typeof c.allowCollectionSave!=='boolean')fail(400,'invalid_capability_setup','Select exact available tools and automatic-call choices.');const tools=[...new Set(c.tools)];if(tools.length&&!allowLegacySchemas&&!object(c.schemaHashes))fail(400,'invalid_capability_setup','Review exact tool schema hashes before saving access.');if(c.schemaHashes!==undefined&&(!object(c.schemaHashes)||Object.keys(c.schemaHashes).some(n=>!tools.includes(n))||tools.some(n=>c.schemaHashes[n]!==found.tools.find(t=>t.name===n).schemaHash)))fail(409,'connection_tool_changed','A reviewed tool schema changed. Reload the catalog before saving.');const host=found.location==='host';if(c.allowHostLocal!==undefined&&typeof c.allowHostLocal!=='boolean'||!host&&c.allowHostLocal===true)fail(400,'invalid_capability_setup','Only a host connection can receive explicit host-local permission.');if(host&&(tools.length||c.allowHostLocal===true)&&(c.catalogHash!==found.catalogHash||c.hostCatalogHash!==found.hostCatalogHash||c.hostCatalogRevision!==(found.hostCatalogRevision??found.generation)))fail(409,'host_catalog_changed','The reviewed host catalog changed. Review its exact hash and revision before saving.');return {id:c.id,tools,...(host?{allowHostLocal:c.allowHostLocal===true,catalogHash:found.catalogHash,hostCatalogHash:found.hostCatalogHash,hostCatalogRevision:found.hostCatalogRevision??found.generation}:{}),autoApprovedTools:[...new Set(host?[]:c.id==='tormie-cards'?tools.filter(n=>n!=='tormie_collection_save'):c.autoApprovedTools??[])].filter(n=>!found.tools.find(t=>t.name===n)?.requiresConfirmation),...(c.id==='tormie-cards'?{scope:c.scope??'selected',allowCollectionSave:c.allowCollectionSave===true}:{}),schemaHashes:Object.fromEntries(tools.map(n=>[n,found.tools.find(t=>t.name===n).schemaHash]))};});const skillSeen=new Set();const skills=setup.skills.map(s=>{if(!object(s)||!Number.isSafeInteger(s.version)||s.version<1||skillSeen.has(s.id))fail(400,'invalid_capability_setup','Select an exact Skill version once.');skillSeen.add(s.id);this.skills.get(user,s.id,s.version);return {id:s.id,version:s.version};});const linkSeen=new Set();const links=setup.links.map(l=>{let url;try{url=referenceURL(l?.url);}catch{}if(!object(l)||typeof l.id!=='string'||l.id.length>120||!l.id||linkSeen.has(l.id)||typeof l.label!=='string'||l.label.length>240||!url)fail(400,'invalid_reference_link','Use a labeled HTTPS reference without credentials.');linkSeen.add(l.id);return {id:l.id,label:l.label,url};});return {connections,skills,links};}
  legacySetup(user,agent){const setup=empty(),cards=this.cardTools.snapshot(user,agent),history=this.conversationTools.snapshot(user,agent);if(cards.enabled)setup.connections.push({id:'tormie-cards',tools:cards.tools,autoApprovedTools:cards.tools.filter(n=>n!=='tormie_collection_save'),scope:cards.scope.kind,allowCollectionSave:cards.allow_collection_save});if(history.enabled)setup.connections.push({id:'account-conversations',tools:history.tools,autoApprovedTools:history.auto_approved_tools});for(const row of this.db.prepare('SELECT c.*,g.tools grant_tools,g.auto_approved_tools grant_auto,g.legacy_full FROM agent_connections c JOIN connection_grants g ON c.id=g.connection_id WHERE c.user_id=? AND g.user_id=? AND g.agent_id=? AND g.enabled=1').all(user,user,agent))setup.connections.push({id:row.id,tools:row.account_library===0&&row.agent_id===agent&&row.legacy_full?JSON.parse(row.tools).filter(t=>usableTool(t,row)).map(t=>t.name):JSON.parse(row.grant_tools).map(t=>typeof t==='string'?t:t.name),autoApprovedTools:JSON.parse(row.grant_auto),schemaHashes:Object.fromEntries(JSON.parse(row.grant_tools).filter(t=>object(t)&&usableTool(t,row)).map(t=>[t.name,toolIdentity(row,t).schema_hash]))});const catalog=this.catalog(user);for(const binding of setup.connections){const connection=catalog.find(c=>c.id===binding.id);binding.schemaHashes=Object.fromEntries(binding.tools.flatMap(name=>{const schemaHash=binding.schemaHashes?.[name]??connection?.tools.find(t=>t.name===name)?.schemaHash;return schemaHash?[[name,schemaHash]]:[];}));}return setup;}
  hasSelection(user,agent){return !!this.db.prepare('SELECT 1 FROM agent_capability_selection WHERE user_id=? AND agent_id=?').get(user,agent);}
@@ -47,7 +62,7 @@ export class CapabilityLibrary {
   const source=row.mode==='workspace'
    ? this.db.prepare('SELECT setup FROM workspace_capability_setup WHERE user_id=?').get(user)
    : row;
-  const setup=source?refreshNoteSearchSchema(JSON.parse(source.setup)):empty();
+  const setup=source?refreshSchemas(JSON.parse(source.setup)):empty();
   if(agent!=='tormie'||!this.cardTools.policyState(user,agent).usesBuiltInDefault)return {...row,setup};
   const defaults=this.legacySetup(user,agent).connections.find(c=>c.id==='tormie-cards');
   setup.connections=setup.connections.filter(c=>c.id!=='tormie-cards');

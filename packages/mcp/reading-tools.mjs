@@ -3,12 +3,13 @@ import {z} from 'zod';
 import {ApiError} from '../cli/client.mjs';
 import {adaptivePage} from './budget.mjs';
 import {id} from './knowledge-tools.mjs';
+import {historyQueryPlan,historyTextMatch} from '../conversation-tools/contract.mjs';
+import {conceptQuery,conceptTextMatches} from '../../apps/web/retrieval-concepts.mjs';
 
 const agent = z.union([z.literal('tormie'), id]).default('tormie');
 const paging = {agent, limit: z.number().int().min(1).max(20).default(8), cursor: z.string().max(2048).optional()};
 const offset = z.number().int().nonnegative().safe().default(0);
 const fingerprint = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const fold = text => text.normalize('NFKC').toLowerCase();
 
 // Match the CLI's account-, agent-, selection- and revision-bound Memory cursor.
 // Never include Space instructions, profile data or unselected Memory in MCP output.
@@ -23,7 +24,7 @@ function cursorOffset(cursor, signature, count) {
   return saved.offset;
 }
 
-async function memory(client, mode, input) {
+async function memory(client, mode, input, capabilities = {}) {
   const {agent} = input;
   const {space} = await client.request(`/agents/${agent}/space`);
   if (!Array.isArray(space?.memory) || !Number.isSafeInteger(space.version)) throw new ApiError(503, 'memory_unavailable');
@@ -47,22 +48,37 @@ async function memory(client, mode, input) {
       total_chars: points.length, next_offset: end < points.length ? end : null, text_truncated: end < points.length,
     }), {limit: input.length}, 6000);
   }
-  const terms = fold(input.query ?? '').split(/\s+/u).filter(Boolean);
-  const matches = eligible.filter(item => {
-    const value = fold(`${item.title}\n${item.text}`);
-    return terms.every(term => value.includes(term));
-  });
+  const query = input.query ?? '';
+  const plan = historyQueryPlan(query);
+  let matches;
+  if (mode === 'search' && capabilities.memory_search_aliases === true) {
+    if (!eligible.length) {
+      matches = [];
+    } else {
+      const result = await client.request(`/agents/${encodeURIComponent(agent)}/space/memory/search`, {
+        method: 'POST', body: { query },
+      });
+      if (!Array.isArray(result?.matched_ids)) throw new ApiError(502, 'memory_search_unavailable');
+      const order = new Map(result.matched_ids.filter(id => typeof id === 'string').map((id, index) => [id, index]));
+      matches = eligible.filter(item => order.has(item.id)).sort((left, right) => order.get(left.id) - order.get(right.id));
+    }
+  } else {
+    matches = eligible.filter(item => Boolean(historyTextMatch(`${item.title}\n${item.text}`, plan)));
+    const concept = query ? conceptQuery(query) : null;
+    if (!matches.length && concept) {
+      matches = eligible.filter(item => conceptTextMatches(`${item.title}\n${item.text}`, [], concept));
+    }
+  }
   const signature = fingerprint([client.expectedUserId, agent, space.version,
-    eligible.map(item => [item.id, item.revision]), mode, terms]);
+    eligible.map(item => [item.id, item.revision]), mode, plan.literal, plan.terms,
+    ...(mode === 'search' && capabilities.memory_search_aliases === true ? [matches.map(item => item.id)] : [])]);
   const start = cursorOffset(input.cursor, signature, matches.length);
   const items = matches.slice(start, start + input.limit).map(item => {
     const view = summary(item);
     if (mode === 'search') {
       const points = Array.from(item.text);
-      const normalized = fold(item.text);
-      // Match the native CLI. Only reuse an index when normalization preserved the text layout.
-      const match = normalized === item.text.toLowerCase() ? normalized.indexOf(terms[0]) : -1;
-      const from = match < 0 ? 0 : Math.max(0, Array.from(item.text.slice(0, match)).length - 60);
+      const hit = historyTextMatch(item.text, plan);
+      const from = hit ? Math.max(0, hit.position - 60) : 0;
       const to = Math.min(from + 240, points.length);
       view.preview = points.slice(from, to).join('');
       view.range_codepoints = [from, to];
@@ -107,8 +123,8 @@ export function registerReadingTools({tool, client, capabilities}) {
     const scopes = ['space:read', 'records:read'];
     tool('tormie_memory_list', scopes, 'List available curated interpretations. Use read_args for a revision-pinned read.',
       paging, args => memory(client, 'list', args), true, 'agent_space');
-    tool('tormie_memory_search', scopes, 'Search normalized literal terms in curated Memory. Previews are interpretations, not evidence.',
-      {...paging, query: z.string().trim().min(1).max(500)}, args => memory(client, 'search', args), true, 'agent_space');
+    tool('tormie_memory_search', scopes, 'Search curated Memory by literal phrase or meaningful query terms, including segmented Chinese words, with unambiguous saved People alias or relationship resolution when the service supports it and a bounded local concept fallback when direct matching finds nothing. Previews are interpretations, not evidence.',
+      {...paging, query: z.string().trim().min(1).max(500)}, args => memory(client, 'search', args, capabilities), true, 'agent_space');
     tool('tormie_memory_read', scopes, 'Use exact read_args. Follow next_offset for more. Inspect sources with tormie_notes_read before citing originals.',
       {agent, id: z.string().min(1).max(240), revision: z.string().regex(/^[a-f0-9]{64}$/), offset,
         length: z.number().int().min(1).max(6000).default(1600)}, args => memory(client, 'read', args), true, 'agent_space');

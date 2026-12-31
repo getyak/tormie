@@ -116,3 +116,11 @@ test('colloquial counting and note-recall requests still select their tools', t 
   assert.ok(f.names('我记过什么').length > 0);
   assert.deepEqual(f.names('帮我发个消息'), []);
 });
+
+test('saved collection retrieval tools are discoverable only with saved-collection intent', t => {
+  const f = fixture(t);
+  for (const query of ['之前保存的合集', '之前整理的合集', '已保存的合集'])
+    assert.ok(f.wide(query).includes('tormie_saved_collections_search'), query);
+  assert.ok(f.wide('read the saved collection').includes('tormie_saved_collections_read'));
+  assert.ok(!f.wide('read every conversation').includes('tormie_saved_collections_read'));
+});

@@ -31,7 +31,7 @@ export function createMacLibraryReader({ getIdentity }) {
 
 function noteListParams({query='',tag='',from='',before='',sort='newest'}={}) {
  const params=new URLSearchParams({sort});
- if(query){params.set('q',query);params.set('match','keywords');}
+ if(query){params.set('q',query);params.set('match','keywords');params.set('timezone',Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC');}
  if(tag)params.set('tag',tag);
  if(from)params.set('captured_from',from);
  if(before)params.set('captured_before',before);

@@ -1,6 +1,6 @@
 'use strict';
 const{test}=require('node:test');const assert=require('node:assert/strict');const{createServer}=require('node:http');const{mkdtemp,rm}=require('node:fs/promises');const{tmpdir}=require('node:os');const{join}=require('node:path');const{chromium,webkit}=require('playwright');
-async function fixture(t,{firstVisit=false,syntheticAI=false,provider}={}){
+async function fixture(t,{firstVisit=false,syntheticAI=false,provider,hasTouch=false}={}){
  const[{createApplication},{configuration},{createPreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
  const directory=await mkdtemp(join(tmpdir(),'tormie-primary-guide-'));
  const serviceConfig=configuration({TORMIE_DATA_DIR:directory,...(syntheticAI?{DEEPSEEK_API_KEY:'synthetic'}:{TORMIE_AI_PROVIDER:'none'})});
@@ -11,7 +11,7 @@ async function fixture(t,{firstVisit=false,syntheticAI=false,provider}={}){
  })}:{})});
  const preview=createPreviewServer({application:app});const requests=[];
  const server=createServer((req,res)=>{if(req.url.startsWith('/api/v1/'))requests.push({path:new URL(req.url,'http://synthetic').pathname,method:req.method,owner:req.headers['x-tormie-user-id']});preview.emit('request',req,res);});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const origin='http://127.0.0.1:'+server.address().port;const browser=await(process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launch({headless:true});const context=await browser.newContext({viewport:{width:1280,height:1000},serviceWorkers:'block'});const registered=await context.request.post(origin+'/api/v1/auth/email/register',{data:{email:'synthetic-primary-guide@example.invalid',password:'synthetic-password',client:'web'}});assert.equal(registered.status(),201);const user=(await registered.json()).user;
+ const origin='http://127.0.0.1:'+server.address().port;const browser=await(process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launch({headless:true});const context=await browser.newContext({viewport:{width:1280,height:1000},hasTouch,serviceWorkers:'block'});const registered=await context.request.post(origin+'/api/v1/auth/email/register',{data:{email:'synthetic-primary-guide@example.invalid',password:'synthetic-password',client:'web'}});assert.equal(registered.status(),201);const user=(await registered.json()).user;
  const page=await context.newPage();page.setDefaultTimeout(12000);const errors=[];page.on('pageerror',error=>errors.push(error.message));t.after(async()=>{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await app.close();await rm(directory,{recursive:true,force:true});assert.deepEqual(errors,[]);});
  const progress=async()=>{const response=await context.request.get(origin+'/api/v1/onboarding',{headers:{'X-Tormie-User-ID':user.id}});assert.equal(response.status(),200);return(await response.json()).onboarding;};
  await page.goto(origin);if(!firstVisit)await openGuideFromAccount(page);const config=await(await context.request.get(origin+'/api/v1/config')).json();assert.equal(config.capabilities.shared_workspace,true);assert.equal(config.capabilities.ai,syntheticAI);const session=await(await context.request.get(origin+'/api/v1/auth/session')).json();assert.equal(session.user.id,user.id);
@@ -43,6 +43,31 @@ async function openTormie(page){
  await toggle.waitFor();
  return toggle;
 }
+
+function guideContrast(fg,bg){const lum=c=>c.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);const a=lum(fg),b=lum(bg);return(Math.max(a,b)+.05)/(Math.min(a,b)+.05);}
+
+test('first-visit welcome guide keeps muted copy readable on the feed canvas in both appearances',async t=>{
+ const {page}=await fixture(t,{firstVisit:true});
+ const guide=page.locator('.feed-column>.account-guide');
+ await guide.waitFor();
+ const read=()=>page.evaluate(()=>{
+  const guide=document.querySelector('.feed-column>.account-guide');
+  const copy=guide.querySelector(':scope>p:not([role=status])');
+  const skip=guide.querySelector('[data-guide=skip]');
+  const canvas=document.querySelector('.records-pane');
+  return {copy:getComputedStyle(copy).color,skip:getComputedStyle(skip).color,canvas:getComputedStyle(canvas).backgroundColor};
+ });
+ const light=await read();
+ assert.equal(light.copy,'rgb(89, 101, 91)');
+ assert.equal(light.skip,'rgb(89, 101, 91)');
+ assert.ok(guideContrast(light.copy,light.canvas)>4.5,'light welcome copy contrast');
+ await page.emulateMedia({colorScheme:'dark'});
+ await page.waitForTimeout(250);
+ const dark=await read();
+ assert.equal(dark.copy,'rgb(170, 182, 170)');
+ assert.equal(dark.skip,'rgb(170, 182, 170)');
+ assert.ok(guideContrast(dark.copy,dark.canvas)>4.5,'dark welcome copy contrast');
+});
 
 test('welcome and Tormie share one switch, preserve hidden preferences and keep Account clear',async t=>{
  const {page,progress,app,user,requests}=await fixture(t,{firstVisit:true});
@@ -112,6 +137,37 @@ test('schedule presents the appointment independently of the Agent check and sav
  await page.locator('.agent-workspace [data-tab=tasks]').click();
  await page.locator('[data-agenda]').click();
  await dialog.locator('.tm-plan').filter({hasText:'Updated trial'}).waitFor();
+});
+
+test('schedule dialog follows dark appearance in list and editor states', async t => {
+ const {app,page,user}=await fixture(t,{firstVisit:true});
+ const owner=user.id,{randomUUID}=require('node:crypto'),mode=app.store.proactive;
+ const record=app.store.createRecord(owner,{text:'Synthetic dark schedule',meta:{source:'web'}},randomUUID());
+ const start=new Date(Date.now()+86400000);start.setHours(15,0,0,0);
+ app.store.transaction(()=>{
+  mode.enroll(owner,record,0);
+  mode.agenda.put(owner,{record_id:record.id,version:1},{title:'Synthetic dark schedule',start:start.toISOString(),end:null},false);
+ });
+ await page.emulateMedia({colorScheme:'dark'});
+ await page.evaluate(()=>{document.documentElement.style.colorScheme='dark';});
+ await page.locator('[data-month-schedule]').click();
+ const dialog=page.locator('dialog.tm-agenda');
+ await dialog.locator('.tm-plan').click();
+ await dialog.locator('[data-title]').waitFor();
+ const colors=await dialog.evaluate(node=>{
+  const style=selector=>{const s=getComputedStyle(node.querySelector(selector));return {bg:s.backgroundColor,ink:s.color};};
+  return {dialog:{bg:getComputedStyle(node).backgroundColor,ink:getComputedStyle(node).color},source:style('.tm-source'),input:style('[data-title]'),exportButton:style('[data-export] button'),save:style('.tm-save')};
+ });
+ assert.equal(colors.dialog.bg,'rgb(32, 40, 33)');
+ assert.equal(colors.dialog.ink,'rgb(238, 242, 234)');
+ assert.equal(colors.source.bg,'rgb(26, 33, 27)');
+ assert.equal(colors.source.ink,'rgb(170, 182, 170)');
+ assert.equal(colors.input.bg,'rgb(26, 33, 27)');
+ assert.equal(colors.input.ink,'rgb(238, 242, 234)');
+ assert.equal(colors.exportButton.bg,'rgb(156, 201, 168)');
+ assert.equal(colors.exportButton.ink,'rgb(16, 36, 26)');
+ assert.equal(colors.save.bg,'rgb(127, 184, 148)');
+ assert.equal(colors.save.ink,'rgb(16, 36, 26)');
 });
 
 test('Tormie overview opens the editable proactive instructions in the real AGENTS.md',async t=>{
@@ -460,4 +516,24 @@ test('a large journal pauses between confirmed batches and resumes without sendi
  await page.getByText('Imported 101 · Already saved 0').waitFor();
  assert.deepEqual(batches,[100,1]);
  noAutomaticProcessing(app,user,requests);
+});
+
+test('schedule dialog keeps 44px touch controls on a narrow phone', async t => {
+ const {app,page,user}=await fixture(t,{firstVisit:true,hasTouch:true});
+ await page.waitForFunction(()=>document.querySelector('[data-mode=enabled]')?.disabled===false);
+ const owner=user.id,{randomUUID}=require('node:crypto'),mode=app.store.proactive;
+ const record=app.store.createRecord(owner,{text:'Synthetic touch schedule',meta:{source:'web'}},randomUUID());
+ const start=new Date(Date.now()+86400000);start.setHours(15,0,0,0);
+ app.store.transaction(()=>{mode.enroll(owner,record,0);mode.agenda.put(owner,{record_id:record.id,version:1},{title:'Synthetic touch schedule',start:start.toISOString(),end:null},false);});
+ await page.setViewportSize({width:390,height:844});
+ if(!(await page.locator('[data-month-schedule]').isVisible())){await page.locator('#sidebar-toggle').click();await page.waitForTimeout(250);}
+ await page.locator('[data-month-schedule]').click();
+ const dialog=page.locator('dialog.tm-agenda');
+ await dialog.locator('.tm-plan').click();
+ await dialog.locator('[data-title]').waitFor();
+ const small=await dialog.evaluate(node=>[...node.querySelectorAll('button, summary, input:not([type=checkbox]):not([type=radio]), select, textarea')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'&&!e.disabled&&(r.width<44||r.height<44);}).map(e=>({label:(e.getAttribute('aria-label')||e.textContent||'').trim().slice(0,20),width:Math.round(e.getBoundingClientRect().width),height:Math.round(e.getBoundingClientRect().height)})));
+ assert.deepEqual(small,[]);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ const close=await dialog.locator('[data-close]').boundingBox();
+ assert.ok(close.width>=44&&close.height>=44,'close target is 44px: '+JSON.stringify(close));
 });

@@ -1,3 +1,4 @@
+import {renderContact} from './contact-card.mjs';
 import {openLiveCall} from './live-call.mjs';
 import {renderAnswerView} from './answer-view.mjs';
 import {reviewTranscript} from './transcript-review.mjs';
@@ -2092,6 +2093,15 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       if(message.role==='assistant' && !message.evidence_withheld)appendCommentary(row,run);
       if(!userVoice||writtenText.trim())row.append(body);
       renderVoiceReplies(row,message);
+      if(message.role==='assistant' && Array.isArray(message.contact_cards) && !message.evidence_withheld){
+        const owner=copy(bound),token=epoch;
+        for(const card of message.contact_cards){
+          const existing=retained?.row.querySelector('[data-contact-id="'+CSS.escape(card.id)+'"]');
+          const panel=existing?.dataset.contactState===card.state?existing:renderContact(card,(path,opts)=>call(path,opts,owner,token));
+          panel.dataset.contactId=card.id;panel.dataset.contactState=card.state;
+          row.append(panel);
+        }
+      }
       if(message.answer_view){
         const owner=copy(bound),token=epoch;
         const panel=renderAnswerView(message,{

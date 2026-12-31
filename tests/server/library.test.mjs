@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -400,6 +401,161 @@ test('literal relative days override a mistaken offset and broad dates keep capt
     assert.equal(fields.occurred_on??null,day);
     assert.equal(fields.date_precision,day?'day':'capture');
   }
+});
+
+test('collection and People search falls back to segmented descriptive terms only when no literal phrase matches', t => {
+  const { library,user,peer } = fixture(t,{enroll:false});
+  library.collections.settings(user,{mode:'read'});
+  const save = profile => library.contacts.decide(user,'save',{profile:{alias:'',tags:[],relationship:'',company:'',email:'',phone:'',notes:'',...profile}},randomUUID());
+  save({name:'林知秋',alias:'小秋',relationship:'跑友',notes:'喜欢桂花茶，周末常去桥头茶馆。'});
+  save({name:'陈默',alias:'Xiao Qiu',relationship:'同事',notes:'喜欢摄影，上次一起去青岛拍渡轮。'});
+  save({name:'周予安',relationship:'邻居',notes:'帮我照看猫，搬家时送过陶瓷盖子。'});
+  const names = query => library.contacts.search(user,{query}).items.map(item=>item.profile.name);
+  assert.deepEqual(names('小秋'),['林知秋']);
+  assert.deepEqual(names('桂花茶'),['林知秋']);
+  assert.deepEqual(names('喜欢桂花茶的跑友'),['林知秋']);
+  assert.deepEqual(names('那个喜欢桂花茶的朋友'),['林知秋']);
+  assert.deepEqual(names('摄影 同事'),['陈默']);
+  assert.deepEqual(names('邻居 猫'),['周予安']);
+  assert.deepEqual(names('咖啡'),[]);
+  assert.deepEqual(library.contacts.search(peer,{query:'桂花茶'}).items,[]);
+});
+
+test('Library recall resolves unambiguous People aliases in questions and explicit terms when collections are readable', async t => {
+  const { library,user } = fixture(t,{organize:async({text})=>({
+    entries:[{type:'person.observation',primary:{type:'person',name:'林知秋'},evidence_kind:'self_report',
+      summary:'喜欢桂花茶',quote:text,fields:{subject:'林知秋',observation:'喜欢桂花茶'}}],collections:[]
+  })});
+  const blank = {alias:'',tags:[],relationship:'',company:'',email:'',phone:'',notes:''};
+  library.collections.settings(user,{mode:'read'});
+  library.contacts.decide(user,'save',{profile:{...blank,name:'林知秋',alias:'小秋'}},randomUUID());
+  library.contacts.decide(user,'save',{profile:{...blank,name:'陈默',alias:'阿默'}},randomUUID());
+  library.capture(user,{text:'林知秋喜欢桂花茶。'},'organized-alias');
+  await library.processNext();
+  const structured = library.recall(user,{question:'小秋喜欢什么？'});
+  assert.equal(structured.evidence.length,1);
+  assert.equal(structured.evidence[0].entry_type,'person.observation');
+  const rawNote = library.store.createRecord(user,{text:'陈默喜欢摄影。'},'raw-alias');
+  const raw = library.recall(user,{question:'阿默喜欢什么？',terms:['阿默']});
+  assert.equal(raw.evidence.length,1);
+  assert.equal(raw.evidence[0].evidence_kind,'original_note');
+  assert.equal(raw.evidence[0].source.record_id,rawNote.id);
+  library.collections.settings(user,{mode:'off'});
+  assert.equal(library.recall(user,{question:'小秋喜欢什么？',terms:['小秋']}).evidence.length,0);
+  library.collections.settings(user,{mode:'read'});
+  library.contacts.decide(user,'save',{profile:{...blank,name:'林秋',alias:'小秋'}},randomUUID());
+  assert.equal(library.recall(user,{question:'小秋喜欢什么？',terms:['小秋']}).evidence.length,0);
+});
+
+test('Library search matches multi-term queries across summary and structured field values', async t => {
+  const { library, user } = fixture(t,{organize:async({text})=>({
+    entries:[{type:'film.watch',primary:{type:'film',name:'夜王'},evidence_kind:'direct_experience',
+      summary:'今晚看了夜王',quote:text,fields:{title:'夜王',impression:'难忘的结尾'}}],collections:[]
+  })});
+  library.capture(user,{text:'今晚看了夜王，难忘的结尾。'},'fields-search');
+  await library.processNext();
+  assert.equal(library.search(user,{query:'结尾'}).entries.length,1);
+  assert.equal(library.search(user,{query:'夜王 结尾'}).entries.length,1);
+  assert.equal(library.search(user,{query:'夜王 咖啡'}).entries.length,0);
+});
+
+test('Library search resolves saved People aliases and respects collection access', async t => {
+  const { library, user } = fixture(t);
+  await organize(library,user,juliet,'juliet-alias');
+  library.collections.settings(user,{mode:'read'});
+  library.contacts.decide(user,'save',{
+    profile:{name:'Juliet',alias:'Jules',tags:[],relationship:'',company:'',email:'',phone:'',notes:''}
+  },randomUUID());
+  assert.equal(library.search(user,{query:'Jules mint'}).entries.length,1);
+  assert.equal(library.search(user,{query:'Jules'}).entries.length,1);
+  assert.equal(library.search(user,{query:'Jules coffee'}).entries.length,0);
+  library.collections.settings(user,{mode:'off'});
+  assert.equal(library.search(user,{query:'Jules mint'}).entries.length,0);
+});
+
+test('Library recall uses local concepts for unfiltered questions without widening literal terms', t => {
+  const { library, user, peer } = fixture(t);
+  const raw = library.store.createRecord(user, { text: '最近晚上总是失眠，白天也没有精神。' }, 'raw-sleep-concept');
+  const recall = library.recall(user, { question: 'sleep quality' });
+  assert.equal(recall.evidence.length, 1);
+  assert.equal(recall.evidence[0].evidence_kind, 'original_note');
+  assert.equal(recall.evidence[0].source.record_id, raw.id);
+  assert.match(recall.evidence[0].source.quote, /失眠/);
+  assert.equal(library.validateEvidence(user, recall.evidence), true);
+  assert.equal(library.recall(user, { question: 'sleep quality coffee' }).evidence.length, 0);
+  assert.equal(library.recall(user, { question: 'sleep quality', terms: ['sleep quality'] }).evidence.length, 0);
+  assert.equal(library.recall(user, { question: 'sleep quality', entry_types: ['person.observation'] }).evidence.length, 0);
+  assert.equal(library.recall(peer, { question: 'sleep quality' }).evidence.length, 0);
+});
+
+test('Library search falls back once to shared concepts without widening direct or alias results', async t => {
+  const organize = async ({ text }) => {
+    const entry = (type, primary, evidence_kind, summary, fields) => ({ entries:[{ type, primary, evidence_kind, summary, quote:text, fields }], collections:[] });
+    if (text.includes('夜王')) return entry('film.watch', { type:'film', name:'夜王' }, 'direct_experience', '今晚看了夜王', { title:'夜王', impression:'难忘的结尾' });
+    if (text.includes('失眠')) return entry('person.observation', { type:'person', name:'林知秋' }, 'self_report', '最近总是失眠', { subject:'林知秋', observation:'晚上睡不好，想调整作息' });
+    if (text.includes('跳槽')) return entry('person.observation', { type:'person', name:'周予安' }, 'self_report', '准备跳槽换方向', { subject:'周予安', observation:'准备跳槽换方向' });
+    if (text.includes('换工作')) return entry('person.observation', { type:'person', name:'陈默' }, 'self_report', '已经换工作', { subject:'陈默', observation:'已经换工作' });
+    return { entries:[], collections:[] };
+  };
+  const { library, user, peer } = fixture(t, { organize });
+  for (const [text, key] of [
+    ['今晚看了夜王，难忘的结尾。', 'lib-concept-film'],
+    ['林知秋最近总是失眠，晚上睡不好，想调整作息。', 'lib-concept-sleep'],
+    ['周予安最近准备跳槽换方向。', 'lib-concept-career-a'],
+    ['陈默已经换工作，重新开始。', 'lib-concept-career-b'],
+  ]) {
+    library.capture(user, { text }, key);
+    assert.equal(await library.processNext(), true);
+  }
+  const search = (query, extra = {}) => library.search(user, { query, ...extra });
+  assert.deepEqual(search('结尾').entries.map(entry => entry.summary), ['今晚看了夜王']);
+  assert.equal(search('结尾').entries[0].match_kind, undefined);
+  const concept = search('sleep quality');
+  assert.deepEqual(concept.entries.map(entry => entry.summary), ['最近总是失眠']);
+  assert.equal(concept.entries[0].match_kind, 'concept');
+  assert.deepEqual(search('sleep quality coffee').entries, []);
+  const direct = search('换工作');
+  assert.deepEqual(direct.entries.map(entry => entry.summary), ['已经换工作']);
+  assert.equal(direct.entries[0].match_kind, undefined);
+  const both = search('job search');
+  assert.deepEqual(both.entries.map(entry => entry.summary).sort(), ['准备跳槽换方向', '已经换工作'].sort());
+  assert.ok(both.entries.every(entry => entry.match_kind === 'concept'));
+  const first = search('job search', { limit: 1 });
+  assert.equal(first.entries.length, 1);
+  assert.ok(first.next_cursor);
+  const second = search('job search', { limit: 1, cursor: first.next_cursor });
+  assert.equal(second.entries.length, 1);
+  assert.equal(second.next_cursor, null);
+  assert.deepEqual([first.entries[0].summary, second.entries[0].summary].sort(), ['准备跳槽换方向', '已经换工作'].sort());
+  assert.ok([first.entries[0], second.entries[0]].every(entry => entry.match_kind === 'concept'));
+  library.collections.settings(user, { mode: 'off' });
+  assert.equal(search('job search').entries.length, 2);
+  assert.deepEqual(library.search(peer, { query: 'sleep quality' }).entries, []);
+});
+
+test('structured collection entries resolve saved People aliases and relationships', t => {
+  const { library, user } = fixture(t);
+  library.collections.settings(user,{mode:'read'});
+  library.contacts.decide(user,'save',{
+    profile:{name:'林知秋',alias:'小秋',tags:[],relationship:'跑友',company:'',email:'',phone:'',notes:''}
+  },randomUUID());
+  library.collections.write(user,'put',{
+    category:'film',title:'桂花茶之夜',summary:'林知秋推荐的电影',fields_json:JSON.stringify({status:'Want to watch'})
+  },'owner');
+  const browse=query=>library.collections.browse(user,{query,category:'film'},library.collections.types(user),'owner').items;
+  assert.deepEqual(browse('小秋').map(item=>item.title),['桂花茶之夜']);
+  assert.deepEqual(browse('跑友').map(item=>item.title),['桂花茶之夜']);
+  assert.equal(browse('小秋 咖啡').length,0);
+  assert.deepEqual(browse('林知秋').map(item=>item.title),['桂花茶之夜']);
+  library.collections.write(user,'put',{
+    category:'book',title:'生日备忘',summary:'生日准备的伴手礼',fields_json:JSON.stringify({status:'Reading'})
+  },'owner');
+  const books=library.collections.browse(user,{query:'birthday souvenir',category:'book'},library.collections.types(user),'owner').items;
+  assert.deepEqual(books.map(item=>item.title),['生日备忘']);
+  assert.equal(books[0].match_kind,'concept');
+  library.collections.settings(user,{mode:'off'});
+  assert.equal(browse('小秋').length,0);
+  assert.deepEqual(browse('林知秋').map(item=>item.title),['桂花茶之夜']);
 });
 
 test('non-retryable organization refusals stop without resubmitting the note', async t => {

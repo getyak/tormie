@@ -206,6 +206,21 @@ test('built-in Library discovery observes one account setting and Conversation o
   assert.equal(matches(chatOnly,'tormie_library_recall'),false);
 });
 
+test('Agent Library recall defaults relative time clues to the conversation timezone', async t => {
+  const { app, account, connect } = await fixture(t);
+  const owner = connect(account);
+  await owner.request('/library/settings',{method:'PATCH',body:{agent_read_enabled:true}});
+  const calls = [];
+  app.library.recall = (user, input, options) => { calls.push(input); return { evidence: [], coverage: { entries: 0 } }; };
+  const runtime = new RunTools(app.runs, { user_id: account.id, kind: 'conversation' },
+    { dsh_timezone: 'Asia/Shanghai', capability_manifest: { mode: 'custom', skills: [] } });
+  const call = id => [{ id, function: { name: 'tormie_library_recall' } }];
+  runtime.recordLibraryRecall(call('synthetic-time'), '', { question: '昨天 电影' });
+  assert.equal(calls[0].timezone, 'Asia/Shanghai');
+  runtime.recordLibraryRecall(call('synthetic-explicit'), '', { question: '昨天 电影', timezone: 'UTC' });
+  assert.equal(calls[1].timezone, 'UTC');
+});
+
 test('Library history is shared across eligible Agents and stops replaying through dependent replies', async t => {
   const { app, account, connect } = await fixture(t);
   const owner = connect(account);

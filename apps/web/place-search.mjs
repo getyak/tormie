@@ -1,5 +1,6 @@
 import {capturePlaceContext, capturePlaceSelection, noteLocation} from './note-location.mjs';
 import {activeTranslator} from './interface-language.mjs';
+import {simplifyChinese} from './retrieval-simplified.mjs';
 const say=(key,args)=>activeTranslator()(key,args);
 
 // Cancel the old request as soon as the query or scope changes, including
@@ -73,8 +74,8 @@ export function notesAtPlace(place) {
 // Search only records already visible to this workspace. Never carry a previous
 // one-shot GPS fix, timestamp, record ID or session token into a new note.
 export function recentPlaces(records, query) {
-  const fold = text => text.normalize('NFKC').toLowerCase().normalize('NFD')
-    .replace(/(\p{Script=Latin})\p{M}+/gu, '$1').trim();
+  const fold = text => simplifyChinese(text.normalize('NFKC').toLowerCase().normalize('NFD')
+    .replace(/(\p{Script=Latin})\p{M}+/gu, '$1').trim());
   const key = fold(query);
   const matches = new Map();
   for (const record of records.slice(0, 500)) {

@@ -134,7 +134,8 @@ export class AccountPrivacy {
    chat={chat_model:model,...(thinking?{chat_thinking:thinking.depth,
     chat_thinking_options:Object.keys(route.thinking.levels),chat_thinking_efforts:{...route.thinking.levels}}:{})};
   }
-  return {...chat,user_id:user,ai_processing:current&&!!row.ai_processing,voice_transcription:!!voiceCurrent&&!!row?.voice_transcription,updated_at:row?.updated_at||null,disclosure};
+  const defaults=this.store.hasAgentDefaults?.(user);
+  return {...chat,...(defaults?{agent_defaults:true}:{}),user_id:user,ai_processing:current&&!!row.ai_processing,voice_transcription:!!voiceCurrent&&!!row?.voice_transcription,updated_at:row?.updated_at||null,disclosure};
  }
  update(user,input){
   // Compare and write under the same SQLite lock. Revocation handlers may
@@ -197,6 +198,7 @@ export class AccountPrivacy {
     this.store.db.prepare('INSERT INTO chat_preferences(user_id,model,thinking) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET model=excluded.model,thinking=excluded.thinking').run(user,model,thinking);
    if(input.model_only===true || input.thinking_only===true)return;
    this.store.db.prepare('INSERT INTO account_privacy VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET ai_processing=excluded.ai_processing,voice_transcription=excluded.voice_transcription,disclosure_version=excluded.disclosure_version,updated_at=excluded.updated_at').run(user,input.ai_processing?1:0,input.voice_transcription?1:0,this.consentScope(disclosure),new Date().toISOString());
+   if(input.ai_processing)this.store.activateAgentDefaults?.(user);
   };
   write();
   return {modelChanged:change,ai:previous.ai_processing&&!input.ai_processing,voice:previous.voice_transcription&&!input.voice_transcription};

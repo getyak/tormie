@@ -88,6 +88,7 @@ struct ServiceConfig: Decodable, Sendable {
     }
     var voiceWaveforms: Bool? = nil
     var sharedLibrary: Bool? = nil
+    var contactCards: Bool? = nil
     var readingLinks: Bool? = nil
     var personalContextV1: Bool? = nil
     var recordActivity: Bool? = nil
@@ -842,6 +843,32 @@ struct MessageReaction: Codable, Equatable, Sendable {
   var updatedAt: String
 }
 struct MessageReactionResponse: Decodable, Sendable { var message: ServiceMessage }
+struct PersonProfile: Codable, Equatable, Sendable {
+  var name = "", alias = "", relationship = "", company = "", phone = "", email = "", notes = ""
+  var tags: [String] = []
+}
+struct PersonTarget: Codable, Equatable, Sendable {
+  var id: String
+  var revision: Int
+  var title: String
+}
+struct PersonCard: Codable, Equatable, Identifiable, Sendable {
+  var id: String
+  var state: String
+  var profile: PersonProfile?
+  var previous: PersonProfile?
+  var target: PersonTarget?
+}
+struct PersonDirectory: Decodable, Sendable {
+  struct Item: Decodable, Identifiable, Sendable {
+    var profile: PersonProfile
+    var target: PersonTarget
+    var observation: String?
+    var id: String { target.id }
+  }
+  var items: [Item]
+  var nextOffset: Int?
+}
 struct ChatScheduleCard: Codable, Equatable, Identifiable, Sendable {
   var id: String
   var title: String
@@ -872,6 +899,7 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
     var quote: String
   }
   var replyTo: Reply? = nil
+  var contactCards: [PersonCard]? = nil
   var scheduleCards: [ChatScheduleCard]? = nil
   var answerView: MCPJSON? = nil
   var noteEditProposal: Bool? = nil
@@ -881,7 +909,7 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
     case id
     case conversationID = "conversationId"
     case agentID = "agentId"
-    case role, text, sources, answerView, scheduleCards, memorySources, citationSources, agentName, spaceVersion, reactions, reactionVersion, replyTo, noteEditProposal, createdAt, status
+    case role, text, sources, answerView, contactCards, scheduleCards, memorySources, citationSources, agentName, spaceVersion, reactions, reactionVersion, replyTo, noteEditProposal, createdAt, status
   }
 }
 // Shared conversation identities must remain available to lightweight client
@@ -1284,6 +1312,7 @@ struct ServiceClient: Sendable {
     }
     if chatTools && path == "messages" && method == "POST" {
       req.setValue("1", forHTTPHeaderField: "X-Tormie-Answer-View")
+      req.setValue("1", forHTTPHeaderField: "X-Tormie-Contact-Cards")
       req.setValue("1", forHTTPHeaderField: "X-Tormie-Schedule-Cards")
     }
     if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
@@ -1361,7 +1390,12 @@ struct ServiceClient: Sendable {
     if oldestFirst { items.append(URLQueryItem(name: "sort", value: "oldest")) }
     if includeReplies { items.append(URLQueryItem(name: "include_replies", value: "true")) }
     if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
-    if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
+    if !query.isEmpty {
+      items.append(URLQueryItem(name: "q", value: query))
+      items.append(URLQueryItem(name: "match", value: "keywords"))
+      let timeZone = TimeZone.current.identifier
+      if !timeZone.isEmpty { items.append(URLQueryItem(name: "timezone", value: timeZone)) }
+    }
     if let tag, !tag.isEmpty { items.append(URLQueryItem(name: "tag", value: tag)) }
     if let day {
       items.append(URLQueryItem(name: "captured_from", value: day.start.ISO8601Format()))
@@ -1600,6 +1634,22 @@ struct ServiceClient: Sendable {
     return result
   }
 
+  func searchPeople(_ query: String, offset: Int = 0) async throws -> PersonDirectory {
+    try await request("library/contacts/search", method: "POST", body: json(["query":query,"offset":offset]), timeout: 20)
+  }
+  func reviewPerson(_ card: PersonCard, profile: PersonProfile?, key: UUID) async throws -> PersonCard {
+    var data: [String:Any] = [:]
+    if !card.id.isEmpty { data["card_id"] = card.id }
+    else if let target = card.target {
+      data["target"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(target))
+    }
+    if let profile { data["profile"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)) }
+    let result: PersonCard = try await request("library/contacts/" + (profile == nil ? "dismiss" : "save"),
+      method: "POST", body: json(data), idempotency: key.uuidString, timeout: 20)
+    guard card.id.isEmpty || result.id == card.id, result.state == (profile == nil ? "dismissed" : "saved")
+      else { throw WorkspaceError.invalidResponse }
+    return result
+  }
   func librarySettings() async throws -> LibrarySettings {
     try await request("library/settings", timeout: 20)
   }
@@ -2491,6 +2541,7 @@ struct ProcessingPrivacy: Decodable, Sendable {
     struct Provider: Decodable, Sendable { var provider: String; var model: String?; var description: String; var chatModels: [ChatModel]? = nil }
     var version: String; var ai: Provider; var voice: Provider; var terms: String; var policyUrl: String
   }
+  var agentDefaults: Bool? = nil
   var userId: UUID; var aiProcessing: Bool; var voiceTranscription: Bool; var disclosure: Disclosure
   func validate(owner: UUID) throws { guard userId == owner, !disclosure.version.isEmpty else { throw WorkspaceError.invalidResponse } }
 }

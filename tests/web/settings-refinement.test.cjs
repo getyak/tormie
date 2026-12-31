@@ -159,6 +159,48 @@ for(const engine of [chromium,webkit]){
  });
 }
 
+
+test('delete account dialog keeps disabled and enabled actions readable in both appearances', async t => {
+ const { page } = await settingsFixture(t, chromium, { privacy: true });
+ const contrast = (a, b) => {
+  const lum = value => value.match(/[\d.]+/g).slice(0, 3).map(Number).map(channel => channel / 255).map(channel => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4).reduce((sum, channel, index) => sum + channel * [.2126, .7152, .0722][index], 0);
+  const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m);
+  return (x + .05) / (y + .05);
+ };
+ await page.getByRole('button', { name: 'Delete account…', exact: true }).click();
+ const dialog = page.getByRole('dialog', { name: 'Delete your account?', exact: true });
+ await dialog.waitFor();
+ const submit = dialog.getByRole('button', { name: 'Delete account', exact: true });
+ const confirmation = dialog.getByLabel('Type DELETE to confirm', { exact: true });
+ const colors = () => submit.evaluate(node => { const style = getComputedStyle(node); return { bg: style.backgroundColor, ink: style.color }; });
+ const lightDisabled = await colors();
+ assert.equal(lightDisabled.bg, 'rgb(238, 233, 230)');
+ assert.equal(lightDisabled.ink, 'rgb(107, 95, 88)');
+ assert.ok(contrast(lightDisabled.ink, lightDisabled.bg) > 4.5, 'light disabled action contrast');
+ await confirmation.fill('DELETE');
+ assert.equal(await submit.isEnabled(), true);
+ await page.waitForTimeout(200);
+ const lightEnabled = await colors();
+ assert.equal(lightEnabled.bg, 'rgb(158, 60, 54)');
+ assert.equal(lightEnabled.ink, 'rgb(255, 255, 255)');
+ assert.ok(contrast(lightEnabled.ink, lightEnabled.bg) > 4.5, 'light enabled action contrast');
+ await confirmation.fill('');
+ assert.equal(await submit.isDisabled(), true);
+ await page.emulateMedia({ colorScheme: 'dark' });
+ await page.waitForTimeout(250);
+ const darkDisabled = await colors();
+ assert.equal(darkDisabled.bg, 'rgb(42, 53, 44)', 'disabled destructive action uses the dark disabled surface');
+ assert.equal(darkDisabled.ink, 'rgb(166, 179, 166)');
+ assert.ok(contrast(darkDisabled.ink, darkDisabled.bg) > 4.5, 'dark disabled action contrast');
+ await confirmation.fill('DELETE');
+ assert.equal(await submit.isEnabled(), true);
+ await page.waitForTimeout(200);
+ const darkEnabled = await colors();
+ assert.equal(darkEnabled.bg, 'rgb(239, 176, 168)', 'enabled destructive action uses the dark danger fill');
+ assert.equal(darkEnabled.ink, 'rgb(16, 36, 26)', 'enabled destructive action uses dark ink');
+ assert.ok(contrast(darkEnabled.ink, darkEnabled.bg) > 4.5, 'dark enabled action contrast');
+});
+
 test('a retired account clears a pending deletion and privacy choice before late completion',async t=>{
  const {page}=await settingsFixture(t,chromium,{privacy:true});
  await page.getByRole('button',{name:'Privacy',exact:true}).click();
@@ -195,4 +237,37 @@ test('a late DELETE acknowledgement cannot sign out the replacement account',asy
  await page.evaluate(()=>{identity={...identity,userId:'20000000-0000-4000-8000-000000000002',generation:2};releaseDeletion();});
  await page.waitForFunction(()=>!document.querySelector('[data-account-delete-form]'));
  assert.equal(await page.evaluate(()=>signedOut),0);
+});
+
+test('touch Settings keep every section control at 44px on a narrow screen', async t => {
+ const {page}=await settingsFixture(t,chromium,{privacy:true,device:true,hasTouch:true});
+ await page.setViewportSize({width:390,height:844});
+ await page.evaluate(()=>{
+  const row={id:'20000000-0000-4000-8000-000000000001',client:'macos',platform:'macOS',browser:null,current:true,status:'online',sign_in_method:'email',created_at:'2026-11-11T01:12:00Z',last_seen_at:'2026-11-12T02:23:00Z',ended_at:null,expires_at:'2027-12-11T01:12:00Z'};
+  window.deviceData={user_id:identity.userId,server_time:'2026-11-12T02:23:30Z',devices:[row],recent_sign_ins:[row]};
+  window.devicesRequest=async()=>structuredClone(window.deviceData);
+ });
+ const small=()=>page.evaluate(()=>{
+  const root=document.querySelector('.desktop-workspace-dialog[open]'); if(!root)return ['no dialog'];
+  return [...root.querySelectorAll('button,summary,select,textarea,input:not([type=checkbox]):not([type=radio])')].map(node=>{
+   const rect=node.getBoundingClientRect(); if(rect.width<=0||rect.height<=0)return null;
+   const style=getComputedStyle(node); if(style.display==='none'||style.visibility==='hidden'||node.disabled)return null;
+   return rect.width<44||rect.height<44?{label:(node.getAttribute('aria-label')||node.textContent||node.tagName).trim().slice(0,22),width:Math.round(rect.width),height:Math.round(rect.height)}:null;
+  }).filter(Boolean);
+ });
+  await page.locator('.account-settings button').filter({hasText:/^Edit profile$/}).first().click();
+ await page.locator('.ac-editor[open]').waitFor();
+ await page.waitForFunction(()=>document.querySelector('.ac-editor .ac-palette button')?.getBoundingClientRect().width>=44);
+ const palette=await page.locator('.ac-editor .ac-palette button').evaluateAll(nodes=>nodes.map(node=>{const rect=node.getBoundingClientRect();return [Math.round(rect.width),Math.round(rect.height)];}));
+ assert.ok(palette.length>=5&&palette.every(([width,height])=>width>=44&&height>=44),'profile tone choices stay 44px: '+JSON.stringify(palette));
+ await page.locator('.ac-editor button').filter({hasText:/^Cancel$/}).click();
+ for(const name of ['Account','General','Security','Automations','Devices','Privacy','Saved permissions','Library','Developer access','Advanced']){
+  const button=page.locator('.desktop-workspace-dialog[open] button').filter({hasText:new RegExp('^'+name+'$')}).first();
+  if(await button.count()){await button.click();await page.waitForTimeout(250);}
+  assert.deepEqual(await small(),[],'Settings '+name+' keeps 44px touch controls');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no horizontal overflow in '+name);
+ }
+ await page.locator('.desktop-workspace-dialog[open] button').filter({hasText:/^Privacy$/}).first().click();
+ const switches=await page.locator('.account-settings .as-switch-control').evaluateAll(nodes=>nodes.map(node=>{const rect=node.getBoundingClientRect();return [Math.round(rect.width),Math.round(rect.height)];}));
+ assert.ok(switches.length>0 && switches.every(([width,height])=>width>=44&&height>=44),'switch labels stay 44px targets: '+JSON.stringify(switches));
 });

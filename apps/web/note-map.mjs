@@ -336,8 +336,8 @@ export function openNoteMap({note,api,current,opener,onOriginal,onClose,caption=
     const k=Math.min(148/(b.w+200),82/(b.h+180));
     const px=x=>83+(x-b.x)*k,py=y=>50+(y-b.y)*k;
     miniView={...b,k};mini.hidden=visible.length<3;
-    miniGraph.innerHTML=links.map(e=>`<line x1="${px(e.a.x)}" x2="${px(e.b.x)}" y1="${py(e.a.y)}" y2="${py(e.b.y)}" stroke="${walking.has(e.key)?'#337957':'#b5c8b9'}" stroke-width="1.1"/>`).join('')+
-      visible.map(p=>`<rect x="${px(p.x)-6}" y="${py(p.y)-3.5}" width="12" height="7" rx="2" fill="${p===here()?'#225d40':p.el.classList.contains('nm-visited')?'#78a284':'#bfcec0'}"/>`).join('');
+    miniGraph.innerHTML=links.map(e=>`<line class="nm-mini-line${walking.has(e.key)?' nm-mini-walked':''}" x1="${px(e.a.x)}" x2="${px(e.b.x)}" y1="${py(e.a.y)}" y2="${py(e.b.y)}" stroke-width="1.1"/>`).join('')+
+      visible.map(p=>`<rect class="nm-mini-node${p===here()?' nm-mini-here':p.el.classList.contains('nm-visited')?' nm-mini-visited':''}" x="${px(p.x)-6}" y="${py(p.y)-3.5}" width="12" height="7" rx="2"/>`).join('');
     links.forEach((e,i)=>e.mini=miniGraph.children[i]);
     visible.forEach((p,i)=>p.mini=miniGraph.children[links.length+i]);
   }

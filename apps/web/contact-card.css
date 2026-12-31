@@ -1,0 +1,34 @@
+.people-card {
+  box-sizing:border-box; width:min(100%,440px); margin:12px 0;
+  border:1px solid color-mix(in srgb,currentColor 15%,transparent); border-radius:16px;
+  background:color-mix(in srgb,Canvas 96%,#558265);color:CanvasText;
+  font:normal 14px/1.45 system-ui,sans-serif;overflow-wrap:anywhere;text-align:left;
+}
+.people-card form {margin:0;padding:16px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.people-card header,.people-card footer {display:flex;gap:10px;align-items:center}
+.people-card header>span {display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:50%;font-size:20px;background:color-mix(in srgb,#639779 16%,transparent);color:inherit}
+.people-card header strong {font-size:18px;line-height:1.3;display:block}
+.people-card small,.people-card dt {font-size:12px;opacity:.75;display:block}
+.people-card dl,.people-card dd,.people-card p {margin:0;white-space:pre-wrap}
+.people-card dl>div {display:grid;grid-template-columns: minmax(70px,26%) 1fr;gap:8px;align-items:baseline;padding:5px 0}
+.people-card dl:empty,.people-card p:empty {display:none}
+.people-card label {display:grid;gap:4px;font-size:13px}
+.people-card details label {margin-top:8px}
+.people-card summary {cursor:pointer;font-weight:500}
+.people-card input,.people-card textarea {padding:8px 10px;background:Canvas;color:inherit;border-radius:8px;box-sizing:border-box;width:100%;font:inherit;font-size:15px;border:1px solid color-mix(in srgb,currentColor 19%, transparent)}
+.people-card footer {gap:6px;flex-wrap:wrap;justify-content:flex-end;border-top:1px solid color-mix(in srgb,currentColor 10%,transparent);padding-top:12px}
+.people-card footer button {font:inherit;font-weight:500;font-size:13px;color:inherit;min-height:36px;border:0;background:transparent;padding:6px 9px;cursor:pointer;border-radius:9px}
+.people-card footer button:first-child {margin-right:auto}
+.people-card footer button.people-primary {background:#295740;color:white;padding-inline:14px}
+.people-card footer button:hover {box-shadow:inset 0 0 0 1px currentColor}
+.people-card p {color:light-dark(#9e3522,#ffbaaa);font-size:13px}
+.cl>.people-card {margin:18px auto}
+:root :has(.common-desktop-root) .people-card {background:color-mix(in srgb,var(--paper,#fffefa) 96%,#558265);color:var(--ink,#232b25)}
+:root :has(.common-desktop-root) .people-card input,
+:root :has(.common-desktop-root) .people-card textarea {background:var(--paper,#fffefa);color:var(--ink,#232b25)}
+@media(pointer:coarse){.people-card footer button{min-height:44px}}
+.people-memory textarea {min-height:5.6em;max-height:18em;field-sizing:content;resize:vertical;line-height:1.5}
+.people-memory textarea:focus {outline:2px solid #548968;outline-offset:1px}
+.people-memory details {margin-top:6px;font-size:13px;white-space:pre-wrap}
+.people-memory details div {margin-top:4px;opacity:.8}
+@media(min-width:760px){.people-card:has(.people-memory){width:440px;max-width:100%}}

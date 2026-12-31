@@ -405,6 +405,11 @@ test('desktop search exposes its full query and suppresses empty results during 
  release();
  await feed.getByRole('status').filter({hasText:'No notes match “'+query+'”.'}).waitFor();
  assert.equal(await feed.getAttribute('aria-busy'),'false');
+ const emptyVisual=await feed.locator('.no-records').evaluate(node=>{const title=node.querySelector('[role=status]'),mark=node.querySelector('.no-records-mark');const t=getComputedStyle(title),m=getComputedStyle(mark);return{font:t.fontFamily,size:t.fontSize,mark:m.width,markBg:m.backgroundColor};});
+ assert.match(emptyVisual.font,/ui-serif|Georgia|serif/i);
+ assert.equal(emptyVisual.size,'24px');
+ assert.equal(emptyVisual.mark,'43px');
+ assert.notEqual(emptyVisual.markBg,'rgba(0, 0, 0, 0)');
  await search.press('Escape');
  await feed.getByText('Synthetic imported note 1.',{exact:true}).waitFor();
  assert.equal(await search.inputValue(),'');
@@ -441,9 +446,65 @@ test('touch Notes keeps quick actions, search feedback and inline Save reachable
  const save=card.getByRole('button',{name:'Save changes'});
  await save.waitFor();
  const [left,right]=await Promise.all([cancel.boundingBox(),save.boundingBox()]);
- assert.ok(Math.abs(left.y-right.y)<2&&left.x+left.width<=right.x);
+ assert.ok(Math.abs(left.y-right.y)<2&&left.x+left.width<=right.x&&left.height>=44&&right.height>=44);
  await cancel.tap();
  await card.locator('.record-body').waitFor();
+});
+
+test('touch Notes controls keep a 44px target through search and writing',async t=>{
+ const {page}=await current(t,{count:2,hasTouch:true,viewport:{width:390,height:780}});
+ await page.locator('[data-capture-ready]').waitFor({state:'attached'});
+ const small=selector=>page.evaluate(selector=>[...document.querySelectorAll(selector)]
+  .filter(el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden')
+  .map(el=>{const r=el.getBoundingClientRect();return {name:el.getAttribute('aria-label')||el.textContent.trim()||el.type,w:Math.round(r.width),h:Math.round(r.height)};})
+  .filter(box=>box.w<44||box.h<44),selector);
+ const header='.desktop-app-titlebar button,.feed-heading button,.feed-heading input,.feed-heading summary,.feed-heading .notes-ask-actions button,[data-clear-search],.mac-capture-rest button';
+ assert.deepEqual(await small(header),[]);
+ assert.deepEqual(await small('#saved-notes [data-record] .record-actions > button'),[]);
+ const field=page.locator('.desktop-notes-search .desktop-search-field');
+ await field.tap();
+ await page.locator('.desktop-notes-search input').fill('note');
+ await page.locator('.desktop-notes-search input').press('Enter');
+ const clear=page.locator('[data-clear-search]');
+ await clear.waitFor();
+ assert.equal(await page.locator('[data-desktop-note-heading]').isVisible(),false);
+ assert.deepEqual(await small(header),[]);
+ assert.equal(await page.locator('.desktop-notes-tools').evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+ await clear.tap();
+ await page.locator('[data-desktop-note-heading]').waitFor({state:'visible'});
+ await page.locator('[data-capture-rest]').tap();
+ await page.locator('#captureForm').waitFor({state:'visible'});
+ assert.deepEqual(await small('#captureForm button,#captureForm summary,.mac-composer-close'),[]);
+});
+
+test('touch drawer calendar keeps 44px targets for days and month controls',async t=>{
+ const {page}=await current(t,{count:2,hasTouch:true,viewport:{width:360,height:780}});
+ await page.locator('#sidebar-toggle').tap();
+ await page.locator('.shell[data-sidebar-state="open"] > .sidebar').waitFor();
+ await page.locator('.month-grid button').first().waitFor();
+ const small=await page.evaluate(()=>[...document.querySelectorAll('#workspace-sidebar button,#workspace-sidebar summary')]
+  .filter(el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden')
+  .map(el=>{const r=el.getBoundingClientRect();return {name:el.getAttribute('aria-label')||el.textContent.trim(),w:r.width,h:r.height};})
+  .filter(box=>box.w<44||box.h<44));
+ assert.deepEqual(small,[]);
+ const day=await page.locator('.month-grid button').first().boundingBox();
+ assert.ok(day.width>=44&&day.height>=44,JSON.stringify(day));
+ const title=await page.locator('.month-title button:not([data-action-key="browse"])').evaluateAll(buttons=>buttons.map(button=>{const r=button.getBoundingClientRect();return {w:r.width,h:r.height};}));
+ assert.ok(title.length>=4&&title.every(box=>box.w>=44&&box.h>=44),JSON.stringify(title));
+});
+
+test('touch Calendar keeps month controls and day cells at 44px',async t=>{
+ const {page}=await current(t,{count:2,hasTouch:true,viewport:{width:360,height:780}});
+ await page.locator('#sidebar-toggle').tap();
+ await page.locator('#sidebar-nav-calendar-page').tap();
+ await page.locator('.desktop-calendar .cal-month button').first().waitFor();
+ const small=await page.evaluate(()=>[...document.querySelectorAll('.desktop-calendar button')]
+  .filter(el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden')
+  .map(el=>{const r=el.getBoundingClientRect();return {name:el.getAttribute('aria-label')||el.textContent.trim(),w:r.width,h:r.height};})
+  .filter(box=>box.w<44||box.h<44));
+ assert.deepEqual(small,[]);
+ const day=await page.locator('.desktop-calendar .cal-month button').first().boundingBox();
+ assert.ok(day.width>=44&&day.height>=44,JSON.stringify(day));
 });
 
 test('keyboard search opens a saved original and restores focus to the draft on Escape',async t=>{
@@ -521,6 +582,137 @@ test('Notes keyboard results reveal a deep match and return through the query to
  await page.locator('[data-capture-rest]').click();
  assert.equal(await editor.evaluate(n=>n.value??n.textContent),'Keep this unfinished thought.');
  assert.equal(calls.some(c=>c.method==='POST'&&['/records','/messages'].includes(c.endpoint)),false);
+});
+
+test('arrow keys move through Notes and enter the next loaded page',async t=>{
+ const {page,records}=await current(t,{count:15});
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ await feed.locator('[data-record]').first().waitFor();
+ const focused=()=>page.evaluate(()=>document.activeElement?.dataset?.record);
+ await feed.focus();
+ await page.keyboard.press('ArrowDown');
+ assert.equal(await focused(),records[0].id);
+ await page.keyboard.press('ArrowDown');
+ assert.equal(await focused(),records[1].id);
+ await page.keyboard.press('ArrowUp');
+ assert.equal(await focused(),records[0].id);
+ await page.keyboard.press('ArrowUp');
+ assert.equal(await focused(),records[0].id);
+ for(let i=1;i<12;i++)await page.keyboard.press('ArrowDown');
+ assert.equal(await focused(),records[11].id);
+ await page.keyboard.press('ArrowDown');
+ await page.waitForFunction(id=>document.activeElement?.dataset?.record===id,records[12].id);
+ assert.equal(await focused(),records[12].id);
+ assert.ok(await feed.locator('[data-record]').count()>=13);
+});
+
+test('Notes keeps hidden quick actions in the menu instead of the Tab order',async t=>{
+ const {page,records}=await current(t,{count:2});
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ const card=feed.locator('[data-record="'+records[0].id+'"]');
+ await card.waitFor();
+ assert.equal(await card.getByRole('button',{name:'Share card',exact:true}).getAttribute('tabindex'),'-1');
+ assert.equal(await card.getByRole('button',{name:'Explore connections',exact:true}).getAttribute('tabindex'),'-1');
+ const stops=await card.evaluate(node=>[...node.querySelectorAll('a[href],button,input,select,textarea,[tabindex]')]
+  .filter(el=>!el.disabled&&el.tabIndex>=0&&el.getClientRects().length).map(el=>el.getAttribute('aria-label')||el.textContent.trim()));
+ assert.deepEqual(stops,['Discuss with AI','Note actions']);
+ await card.focus();
+ await page.keyboard.press('Tab');
+ assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Discuss with AI');
+ await page.keyboard.press('Tab');
+ assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Note actions');
+ await page.keyboard.press('Tab');
+ assert.equal(await page.evaluate(()=>document.activeElement?.dataset?.record),records[1].id);
+ await card.getByRole('button',{name:'Note actions',exact:true}).click();
+ const menu=page.getByRole('menu',{name:'Note actions'});
+ await menu.waitFor();
+ assert.equal(await menu.getByRole('menuitem',{name:'Share',exact:true}).count(),1);
+ assert.equal(await menu.getByRole('menuitem',{name:'Explore connections',exact:true}).count(),1);
+ await page.keyboard.press('Escape');
+});
+
+test('IME start and direct text input open the next note from the focused writer',async t=>{
+ const {page}=await current(t,{count:1});
+ const rest=page.locator('[data-capture-rest]');
+ await rest.click();
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ await editor.fill('IME first note');
+ await editor.press('Control+Enter');
+ await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-capture-rest'));
+ await page.keyboard.insertText('中');
+ await page.waitForFunction(()=>document.querySelector('#captureForm')?.innerText.includes('中'));
+ assert.equal(await page.evaluate(()=>!!document.activeElement.closest('#captureForm')),true);
+ await page.keyboard.press('Control+Enter');
+ await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-capture-rest'));
+ await rest.evaluate(node=>node.dispatchEvent(new KeyboardEvent('keydown',{key:'Process',bubbles:true,cancelable:true})));
+ await page.waitForFunction(()=>document.querySelector('.records-pane')?.hasAttribute('data-composer-open'));
+ assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'New record');
+});
+
+test('right-click and ContextMenu open note actions at the pointer and keep native text menus',async t=>{
+ const {page,records}=await current(t,{count:2});
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ const card=feed.locator('[data-record="'+records[0].id+'"]');
+ await card.waitFor();
+ const box=await card.boundingBox();
+ const x=Math.round(box.x+box.width/2),y=Math.round(box.y+60);
+ await page.mouse.move(x,y);
+ await page.mouse.click(x,y,{button:'right'});
+ const menu=page.locator('.card-menu:not([hidden])');
+ await menu.waitFor({state:'visible'});
+ const rect=await menu.boundingBox();
+ assert.ok(Math.abs(rect.x-x)<2&&Math.abs(rect.y-y)<2,JSON.stringify({rect,x,y}));
+ assert.ok(rect.x+rect.width<=1440&&rect.y+rect.height<=960);
+ await menu.getByRole('menuitem',{name:'Edit',exact:true}).click();
+ await page.waitForSelector('.note-card.is-editing');
+ await page.getByRole('button',{name:'Cancel editing',exact:true}).click();
+ await page.waitForTimeout(100);
+ const body=card.locator('.record-body');
+ await body.evaluate(node=>{const range=document.createRange();range.selectNodeContents(node);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);});
+ const bodyBox=await body.boundingBox();
+ await page.mouse.click(Math.round(bodyBox.x+30),Math.round(bodyBox.y+20),{button:'right'});
+ await page.waitForTimeout(100);
+ assert.equal(await page.locator('.card-menu').count(),0);
+ await page.evaluate(()=>getSelection().removeAllRanges());
+ await card.focus();
+ await page.keyboard.press('Shift+F10');
+ await menu.waitFor({state:'visible'});
+ assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Share');
+ await page.keyboard.press('ArrowDown');
+ assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Edit');
+ await page.keyboard.press('Enter');
+ await page.waitForSelector('.note-card.is-editing');
+ await page.getByRole('button',{name:'Cancel editing',exact:true}).click();
+ await page.waitForTimeout(100);
+ await card.focus();
+ await card.evaluate(node=>node.dispatchEvent(new KeyboardEvent('keydown',{key:'ContextMenu',bubbles:true,cancelable:true})));
+ await menu.waitFor({state:'visible'});
+ await page.keyboard.press('Escape');
+ await page.waitForTimeout(100);
+ assert.equal(await page.locator('.card-menu').count(),0);
+ assert.ok(await card.locator('[data-desktop-menu]').evaluate(node=>node===document.activeElement));
+});
+
+test('typing after a save opens the next note without losing characters',async t=>{
+ const {page,records}=await current(t,{count:1});
+ const rest=page.locator('[data-capture-rest]');
+ await rest.click();
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ await editor.fill('First synthetic note');
+ await editor.press('Control+Enter');
+ await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
+ await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-capture-rest'));
+ await page.keyboard.type('Second quick note');
+ await page.waitForFunction(()=>document.querySelector('#captureForm')?.innerText.includes('Second quick note'));
+ assert.equal(await page.evaluate(()=>!!document.activeElement.closest('#captureForm')),true);
+ assert.equal(records.some(record=>record.text.trim()==='Second quick note'),false);
+ const saved=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/records'&&response.request().method()==='POST');
+ await page.keyboard.press('Control+Enter');
+ await saved;
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ await feed.getByText('First synthetic note',{exact:true}).waitFor();
+ await feed.getByText('Second quick note',{exact:true}).waitFor();
+ assert.equal(records.filter(record=>record.text.trim()==='Second quick note').length,1);
 });
 
 test('leaving a Notes result restores the exact draft insertion point and selection',async t=>{

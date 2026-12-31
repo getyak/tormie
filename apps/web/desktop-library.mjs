@@ -197,7 +197,7 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
       }
       let data;
       if (selected.kind === 'browse') {
-        data = await call('/library/search', { method: 'POST', body: { limit: PAGE_SIZE, ...(query ? { query } : {}), ...(type ? { entity_type: type } : {}), ...(page ? { cursor: selected.data.next_cursor } : {}) }, signal: controller.signal });
+        data = await call('/library/search', { method: 'POST', body: { limit: PAGE_SIZE, ...(query ? { query, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' } : {}), ...(type ? { entity_type: type } : {}), ...(page ? { cursor: selected.data.next_cursor } : {}) }, signal: controller.signal });
       } else {
         const params = new URLSearchParams({ limit: PAGE_SIZE });
         if (page) params.set('cursor', selected.data.next_cursor);
@@ -498,7 +498,7 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
       if (!query) return;
       edit.query = query;
       void run(async valid => {
-        const response = await call('/library/search', { method: 'POST', body: { query, limit: PAGE_SIZE } });
+        const response = await call('/library/search', { method: 'POST', body: { query, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', limit: PAGE_SIZE } });
         if (valid()) {
           const candidates = { 'film.watch': ['film', 'person'], 'book.reading': ['book', 'person'], 'person.observation': ['person'] }[view.entry.type] || [];
           edit.results = (response.entities || []).filter(entity => candidates.includes(entity.type) && !view.entry.entities?.some(link => entityID(link) === entity.id));

@@ -1081,11 +1081,15 @@ impl ProfileCommand {
                     .split_whitespace()
                     .collect::<Vec<_>>()
                     .join(" ");
+                let scope = row["scope"]
+                    .as_str()
+                    .map(|v| format!(" (for {v})"))
+                    .unwrap_or_default();
                 let end = row["valid_until"]
                     .as_str()
                     .map(|v| format!(" (until {v})"))
                     .unwrap_or_default();
-                writeln!(out, "- {text}{end}").map_err(|_| output_failure())?;
+                writeln!(out, "- {text}{scope}{end}").map_err(|_| output_failure())?;
             }
         }
         Ok(())

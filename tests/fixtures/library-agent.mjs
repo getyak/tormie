@@ -19,7 +19,7 @@ const nonmatches = 'I watched a trailer for The Quiet Harbour. I watched the sun
 const fixtures = new Map([
   [viewing, [
     film('夜王','今晚和小林看了《夜王》',{ day_offset:0,date:'今晚', participants:[{ type:'person', name:'小林' }] }),
-    person('小林','更喜欢开心果冰淇淋','散场后他说更喜欢开心果冰淇淋。')
+    person('小林','更喜欢开心果冰淇淋',viewing)
   ]],
   [reading, [{
     type:'book.reading', primary:{ type:'book', name:'The Silent Garden' },

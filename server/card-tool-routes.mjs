@@ -213,6 +213,8 @@ export class CardToolRoutes {
       if(definition.name==='tormie_groups_preview'&&(/\b(?:group(?:s|ing)?|cluster(?:s|ing)?)\b/u.test(intent)||(allCards&&/分组|归类|分类|聚类/u.test(intent))))score+=3;
       if(definition.name==='tormie_context_build'&&(/\b(?:context|pack)\b/u.test(intent)||(allCards&&/上下文|打包|整理成/u.test(intent))))score+=3;
       if(definition.name==='tormie_collection_save'&&(/\b(?:collections?)\b/u.test(intent)||(allCards&&/合集|收藏/u.test(intent))))score+=3;
+      if((definition.name==='tormie_saved_collections_search'||definition.name==='tormie_saved_collections_read')&&(/\b(?:saved|archived?)\s+collections?\b|\bcollection (?:history|archive)\b|保存.{0,4}(?:合集|收藏)|之前.{0,6}(?:保存|整理).{0,8}(?:合集|收藏)|(?:合集|收藏).{0,4}(?:历史|列表)|整理过的/u.test(intent)))
+        score+=5+(definition.name==='tormie_saved_collections_read'&&/\b(?:read|open|detail|contents?)\b|详情|内容|查看|打开/u.test(intent)?2:0);
       // A card noun alone offers every card tool at a low score. The grouping
       // tool is the exception when the request also names an Agent: there it
       // waits for a grouping word rather than arriving on that fallback.
@@ -229,14 +231,14 @@ export class CardToolRoutes {
     if (scope.kind !== 'selected' || scope.refs.some(ref => !granted.refs.some(allowed => allowed.record_id === ref.record_id && allowed.version === ref.version))) fail(403, 'card_scope_denied', 'A call can only narrow the Agent’s saved card scope.');
     return scope;
   }
-  async invokeTool({ user, agent = 'tormie', name, arguments: args = {}, frozen, expected_generation, expected_schema_hash, scope, key, runId, approved = false, signal, resultBudget, excludedSources = [], noteResearchScope, proactiveRun, inlineSearch=false }) {
+  async invokeTool({ user, agent = 'tormie', name, arguments: args = {}, frozen, expected_generation, expected_schema_hash, scope, key, runId, approved = false, signal, resultBudget, excludedSources = [], noteResearchScope, proactiveRun, inlineSearch=false, contextTimeZone }) {
     const policy = this.toolPolicy(user, agent, name, frozen);
     if (expected_generation !== undefined && expected_generation !== policy.generation || expected_schema_hash !== undefined && expected_schema_hash !== policy.schema_hash) fail(409, 'tool_permission_changed', 'The card tool grant or schema changed.');
     if (name === WRITE_TOOL && approved !== true) fail(403, 'card_approval_required', 'Review this exact collection save before approving it.');
     const authorizedScope = { ...this.narrowedScope(user, policy.scope, scope,{validateSources:name!=='tormie_notes_stats'}), agent_id: agent, policy_generation: policy.generation };
     const inline=inlineSearch && ['tormie_notes_search','tormie_notes_related'].includes(name);
     if(inline)this.toolPolicy(user,agent,'tormie_notes_read',frozen);
-    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, inlineSearch:inline, budget: Math.min(resultBudget ?? cardToolBudget(name), inline?hostedSearchBudget:cardToolBudget(name)), key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true, signal, excludedSources, noteResearchScope, proactiveRun });
+    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, inlineSearch:inline, budget: Math.min(resultBudget ?? cardToolBudget(name), inline?hostedSearchBudget:cardToolBudget(name)), key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true, signal, excludedSources, noteResearchScope, proactiveRun, contextTimeZone });
     this.toolPolicy(user, agent, name, frozen);
     return result;
   }

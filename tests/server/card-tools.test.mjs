@@ -35,7 +35,7 @@ test('card tools deny absent scope and isolate every owned query', t => {
   assert.equal(found.coverage.indexed_revisions, 1);
   assert.equal(JSON.stringify(found).includes(alien.id), false);
   assert.throws(() => run('tormie_notes_read', { ...ref(alien) }), { status: 404 });
-  assert.equal(CARD_TOOL_NAMES.length, 15);
+  assert.equal(CARD_TOOL_NAMES.length, 17);
   assert.deepEqual(cardToolDefinitions.map(item => item.name), CARD_TOOL_NAMES);
 });
 
@@ -423,7 +423,7 @@ test('collection evidence rejects fabricated quotes and stale hashes without sav
 test('literal tag queries match tag content rather than serialized JSON punctuation', t => {
   const { add, run } = fixture(t);
   const original = add('Synthetic tag source.', { tags: ['Research'] });
-  assert.equal(run('tormie_notes_search', { query: '"Research"' }).items.length, 0);
+  assert.equal(run('tormie_notes_search', { query: '"Research"', mode: 'literal' }).items.length, 0);
   assert.deepEqual(run('tormie_notes_search', { query: 'Research' }).items.map(item => item.ref.record_id), [original.id]);
 });
 
@@ -515,4 +515,119 @@ test('search shares space across mixed lengths and keeps the matching revision a
   const split=response.items.find(i=>i.ref.record_id===long.id);
   assert.ok(split.opening.text.startsWith('开头') && split.ending.text.endsWith('结尾'));
   assert.ok(size(response)<=18000);
+});
+
+test('saved derived collections are searchable, readable and hide unavailable sources', t => {
+  const { store, user, other, tools, add, run } = fixture(t);
+  const firstText='Synthetic camping checklist: tent and stove.';
+  const secondText='Synthetic camping food: noodles and tea.';
+  const first=add(firstText), second=add(secondText);
+  const evidence=(record,text)=>({ref:ref(record),preview:text,range_codepoints:[0,[...text].length]});
+  const draft={task:'整理周末露营装备清单',refs:[ref(first),ref(second)],
+    groups:[{title:'露营装备',members:[ref(first)],rationale:'帐篷和炉具'}],
+    evidence:[evidence(first,firstText),evidence(second,secondText)]};
+  const saved=run('tormie_collection_save',{title:'周末露营合集',draft,reviewed:true,expected_revision:0},{allowCollectionSave:true,key:'saved-collections-save'});
+  const id=saved.collection.id;
+  const byTitle=run('tormie_saved_collections_search',{query:'露营'});
+  assert.equal(byTitle.total,1);
+  assert.equal(byTitle.items[0].collection_id,id);
+  assert.equal(byTitle.items[0].source_count,2);
+  assert.equal(run('tormie_saved_collections_search',{query:'炉具'}).items[0].collection_id,id);
+  assert.equal(run('tormie_saved_collections_search',{query:'不存在关键词'}).total,0);
+  const read=run('tormie_saved_collections_read',{collection_id:id});
+  assert.equal(read.collection.id,id);
+  assert.equal(read.task,'整理周末露营装备清单');
+  assert.equal(read.sources.length,2);
+  assert.equal(read.groups[0].title,'露营装备');
+  assert.equal(read.evidence.length,2);
+  assert.equal(read.sources_changed,false);
+  assert.equal(byTitle.items[0].sources_changed,false);
+  store.updateRecord(user.id,first.id,{expected_version:first.version,text:'Synthetic camping checklist updated: tent, stove and lantern.'},'saved-source-edit');
+  const changed=run('tormie_saved_collections_read',{collection_id:id});
+  assert.equal(changed.sources_changed,true);
+  assert.equal(changed.changed_source_count,1);
+  assert.equal(changed.evidence.length,2);
+  assert.equal(changed.evidence[0].preview,firstText);
+  const changedSearch=run('tormie_saved_collections_search',{query:'露营'}).items[0];
+  assert.equal(changedSearch.sources_changed,true);
+  assert.equal(changedSearch.changed_source_count,1);
+  const page=run('tormie_saved_collections_read',{collection_id:id,limit:1});
+  assert.equal(page.evidence.length,1);
+  assert.equal(page.next_evidence_offset,1);
+  const next=run('tormie_saved_collections_read',{collection_id:id,limit:1,evidence_offset:page.next_evidence_offset});
+  assert.equal(next.evidence[0].ref.record_id,second.id);
+  assert.throws(()=>tools.execute(user.id,'tormie_saved_collections_read',{collection_id:id},{scope:{kind:'selected',refs:[ref(first)]}}),{status:404});
+  const partial=tools.execute(user.id,'tormie_saved_collections_read',{collection_id:id},{scope:{kind:'selected',refs:[ref(first),ref(second)]}});
+  assert.equal(partial.collection.id,id);
+  assert.throws(()=>tools.execute(other.id,'tormie_saved_collections_read',{collection_id:id},{scope:library}),{status:404});
+  assert.equal(tools.execute(other.id,'tormie_saved_collections_search',{query:'露营'},{scope:library}).total,0);
+  store.deleteRecord(user.id,second.id,{},'saved-source-delete');
+  assert.equal(run('tormie_saved_collections_search',{query:'露营'}).total,0);
+  assert.throws(()=>run('tormie_saved_collections_read',{collection_id:id}),{status:404});
+});
+
+test('saved collection search falls back to local concepts when literal and alias queries are empty', t => {
+  const { add, run } = fixture(t);
+  const source=add('Synthetic travel packing note.');
+  const draft={task:'出行装备整理',refs:[ref(source)],groups:[],evidence:[]};
+  const saved=run('tormie_collection_save',{title:'出行清单',draft,reviewed:true,expected_revision:0},{allowCollectionSave:true,key:'concept-collection'});
+  const found=run('tormie_saved_collections_search',{query:'trip 装备'});
+  assert.equal(found.items[0].collection_id,saved.collection.id);
+  assert.equal(found.items[0].match_kind,'concept');
+  assert.equal(run('tormie_saved_collections_search',{query:'trip 咖啡'}).total,0);
+});
+
+test('mixed media and content queries require the media kind and match the remaining clue', t => {
+  const { add, run } = fixture(t);
+  const audio=add('随手记',{kind:'audio',meta:{text_layer:'original_text',transcript:{text:'早上买咖啡，收据放在桌上。',derived:true,provider:'doubao'}}});
+  const image=add('收据归档',{kind:'image'});
+  const text=add('咖啡清单',{});
+  const voice=run('tormie_notes_search',{query:'语音 咖啡',mode:'auto'});
+  assert.ok(voice.items.some(item=>item.ref.record_id===audio.id));
+  assert.equal(voice.items.some(item=>item.ref.record_id===text.id),false);
+  assert.equal(voice.query_info.media_filter,'audio');
+  const photo=run('tormie_notes_search',{query:'照片 收据',mode:'auto'});
+  assert.deepEqual(photo.items.map(item=>item.ref.record_id),[image.id]);
+  const cross=run('tormie_notes_search',{query:'语音 收据',mode:'auto'});
+  assert.ok(cross.items.some(item=>item.ref.record_id===audio.id));
+  assert.equal(cross.items.some(item=>item.ref.record_id===image.id),false);
+  assert.equal(run('tormie_notes_search',{query:'语音 咖啡 不存在的词',mode:'auto'}).items.length,0);
+  assert.equal(run('tormie_notes_search',{query:'语音 咖啡',mode:'literal'}).items.length,0);
+  const pure=run('tormie_notes_search',{query:'语音',mode:'auto'});
+  assert.ok(pure.items.some(item=>item.ref.record_id===audio.id));
+  assert.equal(pure.items.some(item=>item.ref.record_id===text.id),false);
+});
+
+test('default auto search falls back to local concepts only after literal results are empty', t => {
+  const { add, run } = fixture(t);
+  const first=add('最近晚上总是失眠，凌晨三点还睡不着。');
+  const second=add('连续几天睡不好，白天没精神。');
+  const auto=run('tormie_notes_search',{query:'翻来覆去睡不着',limit:1});
+  assert.equal(auto.fallback_from,'auto');
+  assert.equal(auto.effective_mode,'hybrid');
+  assert.equal(auto.items[0].match_kind,'concept');
+  assert.ok(auto.next_cursor);
+  const next=run('tormie_notes_search',{query:'翻来覆去睡不着',limit:1,cursor:auto.next_cursor});
+  assert.ok(next.items.length);
+  assert.notEqual(next.items[0].ref.record_id,auto.items[0].ref.record_id);
+  assert.deepEqual(new Set([auto.items[0].ref.record_id,next.items[0].ref.record_id]),new Set([first.id,second.id]));
+  assert.equal(run('tormie_notes_search',{query:'翻来覆去睡不着',mode:'literal'}).items.length,0);
+  const literal=run('tormie_notes_search',{query:'失眠'});
+  assert.equal(literal.fallback_from,undefined);
+  assert.equal(literal.effective_mode,'auto');
+  assert.ok(literal.items.some(item=>item.ref.record_id===first.id));
+});
+
+test('note search matches text attachment content but excludes it when attachments are not in scope', t => {
+  const { store, user, tools, add, run } = fixture(t);
+  const memo=store.createAsset(user.id,{filename:'memo.txt',mimeType:'text/plain',bytes:Buffer.from('Synthetic 蓝莓 酸奶 备忘录')});
+  const note=add('附件归档',{kind:'file',assets:[memo]});
+  const found=run('tormie_notes_search',{query:'蓝莓',mode:'auto'});
+  const item=found.items.find(entry=>entry.ref.record_id===note.id);
+  assert.ok(item);
+  assert.equal(item.match_kind,'attachment');
+  assert.match(item.attachment_excerpt,/蓝莓/);
+  assert.equal(item.attachment_excerpt_truncated,false);
+  const excluded=tools.execute(user.id,'tormie_notes_search',{query:'蓝莓'},{scope:{kind:'library',includeAttachments:false}});
+  assert.equal(excluded.items.some(entry=>entry.ref.record_id===note.id),false);
 });

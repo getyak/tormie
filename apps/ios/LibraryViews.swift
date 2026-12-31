@@ -131,6 +131,13 @@ private struct LibraryFeed: View {
 
   private var results: some View {
     List {
+      if entity == nil, scope.query.isEmpty, access.store.config?.capabilities.contactCards == true {
+        NavigationLink {
+          PeopleDirectoryView(access: access)
+        } label: {
+          Label(language.text(.contactPeople), systemImage: "person.crop.rectangle.stack")
+        }.accessibilityIdentifier("library-contacts")
+      }
       if entity == nil, scope.query.isEmpty, access.store.config?.capabilities.personalContextV1 == true {
         NavigationLink {
           PersonalMemoryPage(access: access)
@@ -813,9 +820,25 @@ private struct PersonalMemoryPage: View {
   struct Item: Identifiable, Decodable {
     let id, section, value, basis, updated: String
     let revision: Int
-    let until: String?
+    let until, scope, topic: String?
     var needsReview: Bool { !["owner", "stated"].contains(basis) }
   }
+  struct Conflict: Identifiable, Decodable {
+    struct Side: Decodable { let value: String; let scope: String? }
+    struct Source: Decodable { let type, time, quote: String; let id: String?; let version: Int? }
+    let id: String
+    let revision: Int
+    let value: String
+    let scope: String?
+    let source: Source
+    let current: Side
+  }
+  struct Retired: Identifiable, Decodable {
+    let id, section, basis, value, updated: String
+    let revision: Int
+    let scope, retiredAt, until: String?
+  }
+  struct Stopped: Decodable { let topic: String }
   struct Settings: Decodable {
     var notes = false
     var messages = false
@@ -824,26 +847,55 @@ private struct PersonalMemoryPage: View {
   struct Grant: Decodable, Identifiable {
     struct Rule: Decodable { let id: String; let revision: Int; let follow: Bool }
     let id, name, expiresAt: String
+    let lastReadAt: String?
     let selection: [Rule]
     func includes(_ item: Item) -> Bool {
       selection.contains { $0.id == item.id && ($0.revision == item.revision || ($0.follow && item.basis == "owner")) }
     }
   }
+  struct History: Decodable { let queued, processing: Int }
+  struct Last: Decodable { let status: String }
   struct Snapshot: Decodable {
     let settings: Settings
     let items: [Item]
     let configured, aiAllowed, paused: Bool
     let provider: String
     let jobs: [String: Int]
+    let history: History?
+    let last: Last?
     let grants: [Grant]
+    let conflicts: [Conflict]?
+    let retired: [Retired]?
+    let stopped: [Stopped]?
   }
   struct Proof: Decodable {
     struct Revision: Decodable {
-      struct Source: Decodable { let type, quote, time: String }
+      struct Source: Decodable { let type, quote, time: String; let id: String?; let version: Int? }
       let value, updated: String
       let source: Source?
     }
+    struct Candidate: Identifiable, Decodable {
+      struct Source: Decodable { let type, quote, time: String }
+      let id: String
+      let revision: Int
+      let value: String
+      let scope: String?
+      let source: Source?
+    }
     let history: [Revision]
+    let merged, similar: [Candidate]?
+  }
+  struct SharePreview: Decodable {
+    struct Entry: Decodable { let section, value: String; let scope, validUntil: String? }
+    let revision: String
+    let items: [Entry]
+  }
+  struct Past: Decodable {
+    struct Range: Decodable { let from, to: String }
+    struct Sample: Decodable { let capturedAt, preview: String }
+    let eligible, batch: Int
+    let range: Range?
+    let sample: [Sample]?
   }
   struct Token: Decodable { let token: String }
   enum Panel: String, Identifiable {
@@ -858,6 +910,8 @@ private struct PersonalMemoryPage: View {
   @State private var panel: Panel?
   @State private var proof: Proof?
   @State private var text = ""
+  @State private var scope = ""
+  @State private var forgettingRetired: Retired?
   @State private var temporary = false
   @State private var end = Date()
   @State private var failed = false
@@ -868,14 +922,27 @@ private struct PersonalMemoryPage: View {
   @State private var shared = Set<String>()
   @State private var following = Set<String>()
   @State private var secret: String?
+  @State private var query = ""
+  @State private var sharedPreview: SharePreview?
+  @State private var past: Past?
   @State private var generation = UUID()
 
   private func stamp(_ time: String) -> String {
     RecordTimestamp.date(time)?.formatted(date: .abbreviated, time: .shortened) ?? time
   }
+  private func label(_ value: String, _ scope: String?) -> String {
+    [value, scope].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+  }
+  private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private func matches(_ values: String?...) -> Bool {
+    let q = trimmedQuery
+    if q.isEmpty { return true }
+    return values.contains { ($0 ?? "").localizedCaseInsensitiveContains(q) }
+  }
   private func edit(_ item: Item?) {
     selected = item
     text = item?.value ?? ""
+    scope = item?.scope ?? ""
     temporary = item?.section == "now"
     end = item?.until.flatMap { RecordTimestamp.date($0) } ?? Date().addingTimeInterval(86400)
     proof = nil
@@ -894,20 +961,34 @@ private struct PersonalMemoryPage: View {
           if state.jobs["processing"] != nil || state.jobs["queued"] != nil {
             ProgressView(language.text(.personalProcessing))
           }
-          if state.items.isEmpty {
+          let noMatches = !trimmedQuery.isEmpty
+            && !state.items.contains { matches($0.value, $0.scope) }
+            && !(state.conflicts ?? []).contains { matches($0.value, $0.scope, $0.current.value, $0.current.scope, $0.source.quote) }
+            && !(state.retired ?? []).contains { matches($0.value, $0.scope) }
+          if state.items.isEmpty, state.retired?.isEmpty != false, trimmedQuery.isEmpty {
             Section {
               Text(language.text(.personalEmpty)).font(.headline)
-              Text(language.text(.personalHint)).foregroundStyle(.secondary)
+              Text(language.text(state.last?.status == "skipped" ? .personalSkipped : .personalHint)).foregroundStyle(.secondary)
             }
           }
+          if noMatches {
+            Section {
+              Text(language.text(.personalSearchEmpty)).font(.headline)
+              Text(language.text(.personalSearchEmptyHint)).foregroundStyle(.secondary)
+            }
+          }
+          conflictsSection(state)
           rows(state, "now")
           rows(state, "ongoing")
+          reviewSection(state)
+          retiredSection(state)
           Section {
-            Button(language.text(.personalControls)) { settings = state.settings; panel = .learning }
+            Button(language.text(.personalControls)) { settings = state.settings; past = nil; panel = .learning }
             Button(language.text(.personalAccess)) { panel = .access }
           }
         } else if !failed { ProgressView() }
       }.navigationTitle(language.text(.personalTitle))
+        .searchable(text: $query, prompt: language.text(.personalSearchHint))
         .toolbar {
           ToolbarItem(placement: .primaryAction) {
             Button { edit(nil) } label: { Label(language.text(.personalAdd), systemImage: "plus") }
@@ -923,7 +1004,7 @@ private struct PersonalMemoryPage: View {
           }
         }
         .sheet(item: $panel, onDismiss: {
-          secret = nil; shared.removeAll(); following.removeAll(); recipient = ""; proof = nil
+          secret = nil; shared.removeAll(); following.removeAll(); recipient = ""; proof = nil; sharedPreview = nil; past = nil
           Task { await load() }
         }) { presented in
           if access.isCurrent { editor(presented).interactiveDismissDisabled(saving) }
@@ -931,22 +1012,105 @@ private struct PersonalMemoryPage: View {
     }
   }
 
+  @ViewBuilder private func itemRow(_ item: Item, _ state: Snapshot, reviewCaption: Bool = true) -> some View {
+    let timing = item.until.map { language.text(.personalUntil) + " " + stamp($0) } ?? stamp(item.updated)
+    let owner: String? = item.basis == "owner" ? language.text(.personalOwner) : nil
+    Button { edit(item) } label: {
+      VStack(alignment: .leading, spacing: 5) {
+        Text(item.value).foregroundStyle(.primary)
+        Text([item.scope, timing, owner].compactMap { $0 }.joined(separator: " · "))
+          .font(.caption).foregroundStyle(.secondary)
+        if reviewCaption && item.needsReview { Text(language.text(.personalPrivate)).font(.caption) }
+        ForEach(state.grants.filter { $0.includes(item) }) { grant in
+          Text(language.text(.personalSharing) + " " + grant.name).font(.caption)
+        }
+      }
+    }.buttonStyle(.plain)
+  }
+
   @ViewBuilder private func rows(_ state: Snapshot, _ section: String) -> some View {
-    let items = state.items.filter { $0.section == section }
+    let items = state.items.filter { $0.section == section && !$0.needsReview && matches($0.value, $0.scope) }
     if !items.isEmpty {
       Section(language.text(section == "now" ? .personalNow : .personalOngoing)) {
-        ForEach(items) { item in
-          Button { edit(item) } label: {
-            VStack(alignment: .leading, spacing: 5) {
-              Text(item.value).foregroundStyle(.primary)
-              Text(item.until.map { language.text(.personalUntil) + " " + stamp($0) } ?? stamp(item.updated))
-                .font(.caption).foregroundStyle(.secondary)
-              if item.needsReview { Text(language.text(.personalPrivate)).font(.caption) }
-              ForEach(state.grants.filter { $0.includes(item) }) { grant in
-                Text(language.text(.personalSharing) + " " + grant.name).font(.caption)
-              }
+        ForEach(items) { item in itemRow(item, state) }
+      }
+    }
+  }
+
+  @ViewBuilder private func reviewSection(_ state: Snapshot) -> some View {
+    let items = state.items.filter { $0.needsReview && matches($0.value, $0.scope) }
+    if !items.isEmpty {
+      Section(language.text(.personalPrivate)) {
+        ForEach(items) { item in itemRow(item, state, reviewCaption: false) }
+      }
+    }
+  }
+
+  @ViewBuilder private func conflictsSection(_ state: Snapshot) -> some View {
+    let conflicts = (state.conflicts ?? []).filter { matches($0.value, $0.scope, $0.current.value, $0.current.scope, $0.source.quote) }
+    if !conflicts.isEmpty {
+      Section {
+        Text(language.text(.personalConflictExplain)).font(.footnote).foregroundStyle(.secondary)
+        ForEach(conflicts) { conflict in
+          VStack(alignment: .leading, spacing: 6) {
+            Text(language.text(.personalCurrent) + ": " + label(conflict.current.value, conflict.current.scope)).font(.subheadline)
+            Text(language.text(.personalProposed) + ": " + label(conflict.value, conflict.scope)).font(.subheadline)
+            Text(conflict.source.quote).font(.footnote).foregroundStyle(.secondary)
+            if conflict.source.type == "notes", let id = conflict.source.id, let version = conflict.source.version {
+              NavigationLink {
+                LibrarySourceDetail(access: access,
+                  source: LibrarySource(recordID: id, version: version, coordinate: "original_text", sourceHash: "", quote: conflict.source.quote))
+              } label: {
+                Label(language.text(.personalOriginal), systemImage: "doc.text")
+              }.font(.footnote)
             }
-          }.buttonStyle(.plain)
+            HStack {
+              Button(language.text(.personalUseNew)) {
+                submit(["action": "resolve", "id": conflict.id, "revision": conflict.revision, "resolution": "replace"])
+              }
+              Button(language.text(.personalKeepBoth)) {
+                submit(["action": "resolve", "id": conflict.id, "revision": conflict.revision, "resolution": "keep"])
+              }
+              Button(language.text(.personalDiscard), role: .destructive) {
+                submit(["action": "resolve", "id": conflict.id, "revision": conflict.revision, "resolution": "discard"])
+              }
+            }.font(.footnote).buttonStyle(.borderless)
+          }
+        }
+      } header: { Text(language.text(.personalConflicts)) }.disabled(saving)
+    }
+  }
+  @ViewBuilder private func retiredSection(_ state: Snapshot) -> some View {
+    let retired = (state.retired ?? []).filter { matches($0.value, $0.scope) }
+    if !retired.isEmpty {
+      Section(language.text(.personalArchived)) {
+        ForEach(retired) { item in
+          let closed = item.retiredAt.map { language.text(.personalRetiredAt).replacingOccurrences(of: "{time}", with: stamp($0)) } ?? stamp(item.updated)
+          let deadline = item.until.map { language.text(.personalUntil) + " " + stamp($0) }
+          let expired = item.section == "now" && item.until.flatMap { RecordTimestamp.date($0) }.map { $0 <= Date() } == true
+          VStack(alignment: .leading, spacing: 6) {
+            Text(item.value).foregroundStyle(.secondary)
+            Text([item.scope, deadline, closed].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+            HStack {
+              if !expired {
+                Button(language.text(.personalRestore)) {
+                  submit(["action": "reopen", "id": item.id, "revision": item.revision])
+                }
+              }
+              Button(language.text(.personalForget), role: .destructive) { forgettingRetired = item }
+            }.font(.footnote).buttonStyle(.borderless)
+          }
+        }
+      }.disabled(saving)
+      .confirmationDialog(language.text(.personalForgetAsk), isPresented: Binding(
+        get: { forgettingRetired != nil },
+        set: { if !$0 { forgettingRetired = nil } }
+      ), titleVisibility: .visible) {
+        Button(language.text(.personalForget), role: .destructive) {
+          if let item = forgettingRetired {
+            forgettingRetired = nil
+            submit(["action": "forget", "id": item.id, "revision": item.revision])
+          }
         }
       }
     }
@@ -973,6 +1137,21 @@ private struct PersonalMemoryPage: View {
             }
           } footer: { Text(language.text(.personalExplain)) }
           .disabled(!state.configured || !state.aiAllowed)
+          pastNotes(state)
+          if let stopped = state.stopped, !stopped.isEmpty {
+            Section {
+              Text(language.text(.personalStoppedHint)).font(.footnote).foregroundStyle(.secondary)
+              ForEach(stopped, id: \.topic) { entry in
+                HStack {
+                  Text(entry.topic).font(.footnote.monospaced())
+                  Spacer()
+                  Button(language.text(.personalAllowTopic)) {
+                    submit(["action": "allow_topic", "topic": entry.topic])
+                  }
+                }
+              }
+            } header: { Text(language.text(.personalStopped)) }
+          }
         } else if presented == .edit {
           editFields
         } else if let state = snapshot { sharing(state) }
@@ -985,18 +1164,32 @@ private struct PersonalMemoryPage: View {
           }
         }
     }
+    .task(id: presented.rawValue) {
+      guard presented == .learning else { return }
+      while !Task.isCancelled && access.isCurrent {
+        do { try await Task.sleep(for: .seconds(4)) } catch { break }
+        guard panel == .learning, !saving, let client = access.client else { continue }
+        do {
+          let latest: Snapshot = try await client.request("personal-memory")
+          try access.checkCurrent()
+          if panel == .learning, !saving { snapshot = latest }
+        } catch { }
+      }
+    }
   }
 
   @ViewBuilder private var editFields: some View {
     Section {
       TextField(language.text(.personalValue), text: $text, axis: .vertical)
+      TextField(language.text(.personalScope), text: $scope)
       Picker(language.text(.personalTitle), selection: $temporary) {
         Text(language.text(.personalOngoing)).tag(false)
         Text(language.text(.personalNow)).tag(true)
       }.pickerStyle(.segmented)
       if temporary { DatePicker(language.text(.personalUntil), selection: $end, in: Date()...) }
-      Button(language.text(.personalSave)) {
-        var data: [String: Any] = ["action": "save", "value": text, "section": temporary ? "now" : "ongoing"]
+      Button(language.text(selected?.needsReview == true ? .personalConfirm : .personalSave)) {
+        var data: [String: Any] = ["action": "save", "value": text, "scope": scope.trimmingCharacters(in: .whitespacesAndNewlines),
+          "section": temporary ? "now" : "ongoing"]
         if let selected { data["id"] = selected.id; data["revision"] = selected.revision }
         if temporary { data["until"] = ISO8601DateFormatter().string(from: end) }
         submit(data)
@@ -1012,6 +1205,14 @@ private struct PersonalMemoryPage: View {
                 Text(language.text(source.type == "notes" ? .personalNotes : .personalMessages) + " · " + stamp(source.time))
                   .font(.footnote).foregroundStyle(.secondary)
                 Text(source.quote).textSelection(.enabled)
+                if source.type == "notes", let id = source.id, let version = source.version {
+                  NavigationLink {
+                    LibrarySourceDetail(access: access,
+                      source: LibrarySource(recordID: id, version: version, coordinate: "original_text", sourceHash: "", quote: source.quote))
+                  } label: {
+                    Label(language.text(.personalOriginal), systemImage: "doc.text")
+                  }.font(.footnote)
+                }
               } else { Text(language.text(.personalOwner) + " · " + stamp(revision.updated)) }
             }
           }
@@ -1024,10 +1225,52 @@ private struct PersonalMemoryPage: View {
           proof = result
         } catch { if !Task.isCancelled && access.isCurrent { failed = true } }
       }
+      if let proof {
+        if let merged = proof.merged, !merged.isEmpty {
+          Section(language.text(.personalMerged)) {
+            ForEach(merged) { item in
+              VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                  Text(label(item.value, item.scope))
+                  Spacer()
+                  Button(language.text(.personalSplit)) {
+                    submit(["action": "split", "id": item.id, "revision": item.revision])
+                  }
+                }.buttonStyle(.borderless)
+                if let source = item.source {
+                  Text(language.text(source.type == "notes" ? .personalNotes : .personalMessages) + " · " + stamp(source.time))
+                    .font(.caption).foregroundStyle(.secondary)
+                  Text(source.quote).font(.footnote).foregroundStyle(.secondary)
+                }
+              }
+            }
+          }.disabled(saving)
+        }
+        if let similar = proof.similar, !similar.isEmpty {
+          Section {
+            ForEach(similar) { item in
+              HStack {
+                Text(label(item.value, item.scope))
+                Spacer()
+                Button(language.text(.personalMerge)) {
+                  submit(["action": "merge", "id": item.id, "revision": item.revision,
+                    "into": selected.id, "into_revision": selected.revision])
+                }
+              }.buttonStyle(.borderless)
+            }
+            Text(language.text(.personalMergeHelp)).font(.footnote).foregroundStyle(.secondary)
+          } header: { Text(language.text(.personalSimilar)) }.disabled(saving)
+        }
+      }
       Button(language.text(.personalForget), role: .destructive) { forget = true }
         .confirmationDialog(language.text(.personalForgetAsk), isPresented: $forget, titleVisibility: .visible) {
           Button(language.text(.personalForget), role: .destructive) {
             submit(["action": "forget", "id": selected.id, "revision": selected.revision])
+          }
+          if selected.topic != nil {
+            Button(language.text(.personalForgetAgain), role: .destructive) {
+              submit(["action": "forget", "id": selected.id, "revision": selected.revision, "prevent_again": true])
+            }
           }
         }
     }
@@ -1036,6 +1279,7 @@ private struct PersonalMemoryPage: View {
   private func binding(_ id: String, _ ids: Binding<Set<String>>) -> Binding<Bool> {
     Binding(get: { ids.wrappedValue.contains(id) }, set: { on in
       if on { ids.wrappedValue.insert(id) } else { ids.wrappedValue.remove(id) }
+      sharedPreview = nil
     })
   }
 
@@ -1049,27 +1293,160 @@ private struct PersonalMemoryPage: View {
       ForEach(state.grants) { grant in
         Section(grant.name) {
           Text(stamp(grant.expiresAt)).font(.footnote)
-          ForEach(state.items.filter { grant.includes($0) }) { item in Text(item.value) }
+          Text(grant.lastReadAt.map { language.text(.personalLastRead).replacingOccurrences(of: "{time}", with: stamp($0)) } ?? language.text(.personalNeverRead))
+            .font(.caption).foregroundStyle(.secondary)
+          ForEach(state.items.filter { grant.includes($0) }) { item in Text(label(item.value, item.scope)) }
           Button(language.text(.personalRevoke), role: .destructive) { submit(["action": "revoke", "id": grant.id]) }
         }
       }
       Section {
         Text(language.text(.personalChoose))
         ForEach(state.items.filter { !$0.needsReview }) { item in
-          Toggle(item.value, isOn: binding(item.id, $shared))
+          Toggle(label(item.value, item.scope), isOn: binding(item.id, $shared))
           if shared.contains(item.id) {
             Toggle(language.text(.personalFollow), isOn: binding(item.id, $following)).font(.footnote)
           }
         }
         TextField(language.text(.personalRecipient), text: $recipient)
         Stepper(language.text(.personalDays) + " · \(days)", value: $days, in: 1...90)
+        Button(language.text(.personalPreview)) { loadPreview(state) }.disabled(shareable(state).isEmpty)
         Button(language.text(.personalGrant)) {
-          let selection = state.items.filter { shared.contains($0.id) }.map { item -> [String: Any] in
+          let selection = shareable(state).map { item -> [String: Any] in
             ["id": item.id, "revision": item.revision, "follow": following.contains(item.id)]
           }
           submit(["action": "grant", "selection": selection, "name": recipient, "days": days])
-        }.disabled(shared.isEmpty || recipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }.disabled(shareable(state).isEmpty || recipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
+      let chosen = shareable(state)
+      if !chosen.isEmpty {
+        Section {
+          ShareLink(item: exportMarkdown(chosen)) {
+            Label(language.text(.personalExport), systemImage: "square.and.arrow.up")
+          }
+        }
+      }
+      if let preview = sharedPreview {
+        Section(language.text(.personalSharePreview)) {
+          ForEach(Array(preview.items.enumerated()), id: \.offset) { _, entry in
+            VStack(alignment: .leading, spacing: 3) {
+              Text(label(entry.value, entry.scope))
+              if let until = entry.validUntil {
+                Text(language.text(.personalValidUntil) + " · " + stamp(until)).font(.caption).foregroundStyle(.secondary)
+              }
+            }
+          }
+          Text(language.text(.personalSharePreviewNote)).font(.footnote).foregroundStyle(.secondary)
+        }
+      }
+    }
+  }
+
+  private func shareable(_ state: Snapshot) -> [Item] {
+    state.items.filter { shared.contains($0.id) && !$0.needsReview }
+  }
+
+  private func exportMarkdown(_ items: [Item]) -> String {
+    var blocks = ["# About me"]
+    for (section, title) in [("now", language.text(.personalNow)), ("ongoing", language.text(.personalOngoing))] {
+      let rows = items.filter { $0.section == section }
+      guard !rows.isEmpty else { continue }
+      let lines = rows.map { item -> String in
+        var line = "- " + item.value.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        if let scope = item.scope, !scope.isEmpty { line += " [" + scope + "]" }
+        if let until = item.until, !until.isEmpty { line += " (" + until + ")" }
+        return line
+      }.joined(separator: "\n")
+      blocks.append("## " + title)
+      blocks.append(lines)
+    }
+    return blocks.joined(separator: "\n\n")
+  }
+
+  private func loadPreview(_ state: Snapshot) {
+    guard !saving, let client = access.client else { return }
+    let selection = shareable(state).map { item -> [String: Any] in
+      ["id": item.id, "revision": item.revision]
+    }
+    guard !selection.isEmpty else { return }
+    saving = true
+    Task { @MainActor in
+      defer { saving = false }
+      do {
+        let data = try client.json(["action": "preview_grant", "selection": selection])
+        let result: SharePreview = try await client.request("personal-memory", method: "POST", body: data)
+        try access.checkCurrent()
+        sharedPreview = result; failed = false
+      } catch { if !Task.isCancelled && access.isCurrent { failed = true } }
+    }
+  }
+
+  private func day(_ time: String) -> String {
+    RecordTimestamp.date(time)?.formatted(date: .abbreviated, time: .omitted) ?? time
+  }
+
+  private func historyFound(_ past: Past) -> String {
+    language.text(.personalHistoryFound)
+      .replacingOccurrences(of: "{count}", with: String(past.eligible))
+      .replacingOccurrences(of: "{from}", with: past.range.map { day($0.from) } ?? "")
+      .replacingOccurrences(of: "{to}", with: past.range.map { day($0.to) } ?? "")
+      .replacingOccurrences(of: "{batch}", with: String(past.batch))
+  }
+
+  @ViewBuilder private func pastNotes(_ state: Snapshot) -> some View {
+    if state.configured, state.aiAllowed, state.settings.notes, !state.paused {
+      let work = (state.history?.queued ?? 0) + (state.history?.processing ?? 0)
+      Section {
+        Text(language.text(.personalHistoryHint)
+          .replacingOccurrences(of: "{provider}", with: state.provider.isEmpty ? "AI" : state.provider)
+          .replacingOccurrences(of: "{count}", with: "20"))
+          .font(.footnote).foregroundStyle(.secondary)
+        if work > 0 {
+          HStack(spacing: 8) {
+            ProgressView()
+            Text(language.text(.personalHistoryProgress).replacingOccurrences(of: "{count}", with: String(work)))
+          }
+          Button(language.text(.personalHistoryStop), role: .destructive) {
+            past = nil
+            submit(["action": "cancel_history"])
+          }
+        } else {
+          Button(language.text(.personalHistoryReview)) { loadPast() }
+          if let preview = past {
+            if preview.eligible == 0 {
+              Text(language.text(.personalHistoryNone)).font(.footnote).foregroundStyle(.secondary)
+            } else {
+              Text(historyFound(preview)).font(.footnote)
+              if let sample = preview.sample, !sample.isEmpty {
+                Text(language.text(.personalHistorySamples)).font(.caption).foregroundStyle(.secondary)
+                ForEach(Array(sample.enumerated()), id: \.offset) { _, item in
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(item.preview).font(.footnote)
+                    Text(day(item.capturedAt)).font(.caption2).foregroundStyle(.secondary)
+                  }
+                }
+              }
+              Button(language.text(.personalHistoryStart)) {
+                past = nil
+                submit(["action": "backfill"])
+              }
+            }
+          }
+        }
+      } header: { Text(language.text(.personalPastNotes)) }
+    }
+  }
+
+  private func loadPast() {
+    guard !saving, let client = access.client else { return }
+    saving = true
+    Task { @MainActor in
+      defer { saving = false }
+      do {
+        let data = try client.json(["action": "history_preview"])
+        let result: Past = try await client.request("personal-memory", method: "POST", body: data)
+        try access.checkCurrent()
+        past = result; failed = false
+      } catch { if !Task.isCancelled && access.isCurrent { failed = true } }
     }
   }
 
@@ -1099,10 +1476,257 @@ private struct PersonalMemoryPage: View {
         } else {
           let result: Snapshot = try await client.request("personal-memory", method: "POST", body: data)
           try access.checkCurrent()
-          snapshot = result; panel = nil
+          snapshot = result
+          let action = payload["action"] as? String
+          if ["backfill", "cancel_history"].contains(action ?? "") { past = nil }
+          if !["allow_topic", "backfill", "cancel_history"].contains(action ?? "") { panel = nil }
         }
         failed = false
       } catch { if !Task.isCancelled && access.isCurrent { failed = true } }
     }
+  }
+}
+
+private struct PersonHeader: View {
+  let profile: PersonProfile
+  let status: String
+  @Environment(\.interfaceLanguage) private var language
+  var body: some View {
+    HStack(spacing: 12) {
+      Text(profile.name.first.map { String($0).uppercased() } ?? "＋")
+        .font(.title3.weight(.medium)).foregroundStyle(liveGreen)
+        .frame(width: 46, height: 46).background(liveGreen.opacity(0.1), in: Circle())
+      VStack(alignment: .leading, spacing: 3) {
+        if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary) }
+        Text(profile.name.isEmpty ? language.text(.contactName) : profile.name).font(.headline)
+        let subtitle = [profile.relationship, profile.company, profile.alias].filter { !$0.isEmpty }.joined(separator: " · ")
+        if !subtitle.isEmpty { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
+      }
+      Spacer(minLength: 0)
+    }
+  }
+}
+
+private struct PersonMemoryField: View {
+  @Binding var text: String
+  let previous: String?
+  @Environment(\.interfaceLanguage) private var language
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(language.text(.contactMemory)).font(.subheadline.weight(.medium))
+      TextField(language.text(.contactMemoryHint), text: $text, axis: .vertical)
+        .lineLimit(3...9).font(.body).padding(10)
+        .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.secondary.opacity(0.25)))
+        .accessibilityLabel(language.text(.contactMemory)).accessibilityIdentifier("contact-memory")
+      if text.utf16.count > 8000 { Text(language.text(.contactMemoryFull)).font(.footnote).foregroundStyle(.red) }
+      if let previous, !previous.isEmpty, previous != text {
+        DisclosureGroup(language.text(.contactOldMemory)) {
+          Text(previous).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+        }.font(.footnote)
+      }
+    }
+  }
+}
+
+struct ChatPersonCard: View {
+  let store: WorkspaceStore
+  let card: PersonCard
+  @Environment(\.interfaceLanguage) private var language
+  @State private var receipt: PersonCard?
+  @State private var editing = false
+  @State private var memory: String
+  @State private var busy = false
+  @State private var failure: String?
+  @State private var key = UUID()
+  init(store: WorkspaceStore, card: PersonCard) {
+    self.store = store
+    self.card = card
+    _memory = State(initialValue: card.profile?.notes ?? "")
+  }
+  private var draft: PersonCard {
+    var copy = card
+    copy.profile?.notes = memory
+    return copy
+  }
+  var body: some View {
+    let current = receipt ?? card
+    if let profile = current.profile {
+      let pending = current.state == "pending"
+      let details = [profile.phone, profile.email, profile.tags.joined(separator: " · ")]
+      VStack(alignment: .leading, spacing: 9) {
+        PersonHeader(profile: profile, status: language.text(pending ? (current.target == nil ? .contactCreate : .contactUpdate) : .contactSaved))
+        ForEach(details.indices, id: \.self) { i in
+          if !details[i].isEmpty { Text(details[i]).font(.subheadline).lineLimit(3) }
+        }
+        if pending {
+          PersonMemoryField(text: $memory, previous: card.previous?.notes)
+          if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
+          ViewThatFits(in: .horizontal) {
+            HStack { actions(profile) }
+            VStack { actions(profile) }
+          }
+        } else if !profile.notes.isEmpty {
+          Text(language.text(.contactMemory)).font(.caption).foregroundStyle(.secondary)
+          Text(profile.notes).textSelection(.enabled)
+        }
+      }
+      .disabled(busy).tint(liveGreen)
+      .onChange(of: memory) { key = UUID() }
+      .padding(14).background(liveGreen.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+      .sheet(isPresented: $editing) {
+        if let epoch = store.connectionOwnerEpoch {
+          PersonEditor(access: LibraryAccess(store: store, epoch: epoch), card: draft) { receipt = $0 }
+        }
+      }
+    } else if current.state == "dismissed" {
+      Text(language.text(.contactDismissed)).font(.caption).foregroundStyle(.secondary)
+    }
+  }
+  @ViewBuilder private func actions(_ profile: PersonProfile) -> some View {
+    Button(language.text(.contactEdit)) { editing = true }
+      .buttonStyle(.bordered).accessibilityIdentifier("contact-review")
+    Button(language.text(.contactSave)) { Task { await save() } }
+      .buttonStyle(.borderedProminent).accessibilityIdentifier("contact-save")
+      .disabled(profile.name.isEmpty || memory.utf16.count > 8000)
+  }
+  private func save() async {
+    guard !busy, let epoch = store.connectionOwnerEpoch, let profile = draft.profile else { return }
+    let access = LibraryAccess(store: store, epoch: epoch)
+    guard let client = access.client else { return }
+    busy = true
+    failure = nil
+    defer { busy = false }
+    do {
+      let result = try await client.reviewPerson(card, profile: profile, key: key)
+      try access.checkCurrent()
+      receipt = result
+    } catch { failure = error.localizedDescription }
+  }
+}
+
+private struct PersonEditor: View {
+  let access: LibraryAccess
+  let card: PersonCard
+  let applied: (PersonCard) -> Void
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dismiss) private var dismiss
+  @State private var profile: PersonProfile
+  @State private var tags: String
+  @State private var busy = false
+  @State private var failure: String?
+  @State private var key = UUID()
+  init(access: LibraryAccess, card: PersonCard, applied: @escaping (PersonCard) -> Void) {
+    self.access = access; self.card = card; self.applied = applied
+    _profile = State(initialValue: card.profile ?? PersonProfile())
+    _tags = State(initialValue: card.profile?.tags.joined(separator: ", ") ?? "")
+  }
+  @ViewBuilder private func field(_ label: InterfaceMessage, _ binding: Binding<String>, _ old: String?) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(language.text(label)).font(.caption).foregroundStyle(.secondary)
+      TextField("", text: binding).accessibilityLabel(language.text(label))
+      if let old, !old.isEmpty, old != binding.wrappedValue {
+        Text(language.text(.contactPrevious).replacingOccurrences(of: "{value}", with: old))
+          .font(.footnote).foregroundStyle(.secondary)
+      }
+    }
+  }
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          field(.contactName, $profile.name, card.previous?.name)
+          field(.contactAlias, $profile.alias, card.previous?.alias)
+          field(.contactRelationship, $profile.relationship, card.previous?.relationship)
+          field(.contactCompany, $profile.company, card.previous?.company)
+        }
+        Section { PersonMemoryField(text: $profile.notes, previous: card.previous?.notes) }
+        Section {
+          field(.contactPhone, $profile.phone, card.previous?.phone).keyboardType(.phonePad)
+          field(.contactEmail, $profile.email, card.previous?.email).keyboardType(.emailAddress).textInputAutocapitalization(.never)
+          field(.contactTags, $tags, card.previous?.tags.joined(separator: ", "))
+        }
+        if let failure { Text(failure).foregroundStyle(.red) }
+        if !card.id.isEmpty {
+          Button(language.text(.contactDismiss), role: .destructive) { Task { await submit(false) } }
+        }
+      }.disabled(busy)
+        .navigationTitle(language.text(card.target == nil ? .contactCreate : .contactUpdate))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button(language.text(.iosCancel)) { dismiss() }.disabled(busy) }
+          ToolbarItem(placement: .confirmationAction) {
+            Button(language.text(.iosNoteAccessSave)) { Task { await submit(true) } }
+              .disabled(busy || profile.notes.utf16.count > 8000 || profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          }
+        }
+    }.interactiveDismissDisabled(busy).tint(liveGreen)
+      .onChange(of: profile) { key = UUID() }.onChange(of: tags) { key = UUID() }
+      .onChange(of: access.isCurrent) { if !access.isCurrent { dismiss() } }
+  }
+  private func submit(_ save: Bool) async {
+    guard !busy, let client = access.client else { return }
+    busy = true; failure = nil
+    defer { busy = false }
+    var data = profile
+    data.tags = tags.components(separatedBy: CharacterSet(charactersIn: ",，、")).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    do {
+      let result = try await client.reviewPerson(card, profile: save ? data : nil, key: save ? key : UUID())
+      try access.checkCurrent()
+      applied(result); dismiss()
+    } catch { failure = error.localizedDescription }
+  }
+}
+
+private struct PeopleDirectoryView: View {
+  let access: LibraryAccess
+  @Environment(\.interfaceLanguage) private var language
+  @State private var query = ""
+  @State private var list: [PersonDirectory.Item] = []
+  @State private var next: Int?
+  @State private var draft: PersonCard?
+  @State private var busy = false
+  @State private var failure: String?
+  @State private var request = UUID()
+  var body: some View {
+    List {
+      ForEach(list) { item in
+        Button {
+          draft = PersonCard(id:"",state:"pending",profile:item.profile,previous:item.profile,target:item.target)
+        } label: {
+          PersonHeader(profile:item.profile,status:item.observation ?? item.profile.tags.joined(separator:" · "))
+        }.foregroundStyle(.primary)
+      }
+      if busy { ProgressView() }
+      if let failure { Text(failure) }
+      if let next, !busy {
+        Button(language.text(.shareNext)) { Task { await load(next) } }
+      }
+      if list.isEmpty && !busy && failure == nil { Text(language.text(.contactEmpty)).foregroundStyle(.secondary) }
+    }
+    .navigationTitle(language.text(.contactPeople))
+    .searchable(text: $query, prompt: language.text(.contactFind))
+    .toolbar {
+      Button(language.text(.contactCreate), systemImage:"plus") {
+        draft = PersonCard(id:"",state:"pending",profile:PersonProfile())
+      }
+    }
+    .task(id: query) { await load(0) }
+    .sheet(item: $draft) { item in
+      PersonEditor(access:access,card:item) { _ in Task { await load(0) } }
+    }
+  }
+  private func load(_ offset: Int) async {
+    guard let client = access.client else { return }
+    let token = UUID(); request = token; busy = true; failure = nil
+    if offset == 0 { list = []; next = nil }
+    defer { if token == request { busy = false } }
+    do {
+      if !query.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
+      let page = try await client.searchPeople(query,offset:offset)
+      try access.checkCurrent()
+      guard token == request else { return }
+      list += page.items; next = page.nextOffset
+    } catch { if !Task.isCancelled && token == request { failure = error.localizedDescription } }
   }
 }

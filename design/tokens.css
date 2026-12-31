@@ -1,27 +1,29 @@
-/* Tormie light baseline, 2026-10-30.
- * Agent-selected working defaults; see ../DESIGN.md.
- * Dark mode in the local specimen is exploratory and is not exported here.
+/* Tormie design tokens, 2026-12-31.
+ * Shared light and dark palettes. See ../DESIGN.md.
+ * Six-digit color roles are read by scripts/render-brand.mjs.
  */
 :root {
+  color-scheme: light;
   --tormie-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --tormie-font-display: ui-serif, "New York", "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
   --tormie-font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
 
-  --tormie-canvas: #ffffff;
-  --tormie-surface: #f5f7f5;
-  --tormie-surface-raised: #ffffff;
-  --tormie-text: #252a28;
-  --tormie-muted: #66736b;
-  --tormie-line: #e3e8e3;
-  --tormie-action: #375a4b;
-  --tormie-action-hover: #2d4a3e;
-  --tormie-action-surface: #eef3ef;
-  --tormie-brand: #4e6d5b;
-  --tormie-focus: #4e6d5b;
+  --tormie-canvas: #f4f4ef;
+  --tormie-surface: #f7f8f4;
+  --tormie-surface-raised: #fffefa;
+  --tormie-text: #232b25;
+  --tormie-muted: #5b675d;
+  --tormie-line: #e2e6de;
+  --tormie-action: #3e6650;
+  --tormie-action-hover: #2f513f;
+  --tormie-action-surface: #e7efe5;
+  --tormie-brand: #476c56;
+  --tormie-focus: #4c7a60;
   --tormie-source-highlight: #e1ecdd;
-  --tormie-success: #375a4b;
-  --tormie-error: #8c413b;
+  --tormie-success: #3e6650;
+  --tormie-error: #96453e;
   --tormie-error-surface: #fbf1ef;
-  --tormie-warning: #7b592d;
+  --tormie-warning: #7d5d2c;
   --tormie-warning-surface: #faf5eb;
 
   --tormie-text-meta: 0.75rem;
@@ -40,14 +42,38 @@
   --tormie-space-8: 32px;
   --tormie-space-12: 48px;
 
-  --tormie-radius-small: 4px;
-  --tormie-radius-medium: 8px;
+  --tormie-radius-small: 6px;
+  --tormie-radius-medium: 10px;
+  --tormie-radius-card: 14px;
   --tormie-radius-menu: 12px;
-  --tormie-radius-dialog: 16px;
-  --tormie-shadow-floating: 0 12px 44px rgb(35 51 44 / 10%), 0 1px 5px rgb(35 51 44 / 4%);
+  --tormie-radius-dialog: 18px;
+  --tormie-shadow-floating: 0 16px 40px rgb(31 45 34 / 10%), 0 2px 8px rgb(31 45 34 / 5%);
   --tormie-workspace-max: 1500px;
   --tormie-reading-max: 68ch;
   --tormie-duration-feedback: 130ms;
   --tormie-duration-short: 200ms;
   --tormie-ease-out: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:has(.common-desktop-root), .auth-screen {
+    --tormie-canvas: #151a16;
+    --tormie-surface: #1b221c;
+    --tormie-surface-raised: #202821;
+    --tormie-text: #eef2ea;
+    --tormie-muted: #aab6aa;
+    --tormie-line: #343f37;
+    --tormie-action: #9cc9a8;
+    --tormie-action-hover: #b9dcc2;
+    --tormie-action-surface: #26382e;
+    --tormie-brand: #a4cfb1;
+    --tormie-focus: #a6cfb3;
+    --tormie-source-highlight: #334a3c;
+    --tormie-success: #9cc9a8;
+    --tormie-error: #efb0a8;
+    --tormie-error-surface: #3a2725;
+    --tormie-warning: #e0ba84;
+    --tormie-warning-surface: #352d20;
+    --tormie-shadow-floating: 0 18px 48px rgb(0 0 0 / 38%), 0 2px 10px rgb(0 0 0 / 22%);
+  }
 }

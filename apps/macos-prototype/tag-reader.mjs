@@ -3,7 +3,10 @@ import {orderedRecords} from './card-state.mjs';
 import {existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 // The native bundle packages the shared parser beside its browser resources.
-const {extractTags,normalizeTag,mergeTags}=await import(existsSync(new URL('./web/record-tags.mjs',import.meta.url))?'./web/record-tags.mjs':'../web/record-tags.mjs');
+const webModule = name => existsSync(new URL('./web/'+name,import.meta.url)) ? './web/'+name : '../web/'+name;
+const {extractTags,normalizeTag,mergeTags}=await import(webModule('record-tags.mjs'));
+const {searchRecords}=await import(webModule('mac-note-search-model.mjs'));
+const {parseRelativeTimeQuery,validTimeZone,localTimeZone}=await import(webModule('retrieval-time.mjs'));
 const localCursorPrefix='local-tag:';
 const fail=(message,status=502)=>Object.assign(new Error(message),{status});
 const cacheStamp=store=>JSON.stringify([store.data.cloudSync?.cursor,store.recordsRevision,store.data.records.map(record=>[record.id,record.version,record.cloudSeq,record.remoteDeleted,record.pendingEdit?.status])]);
@@ -18,16 +21,26 @@ export function cachedRecordHasTag(record, tag) {
 }
 function archiveRows({account,store,epoch}) {
   if(account.status!=='local_archive'||account.session||account.store||store.data.owner||!account.current(epoch))throw fail('The workspace changed before these tags opened.',409);
-  return orderedRecords(store).map(record=>({record,tags:extractTags(record.text,record.tags || [])}));
+  return orderedRecords(store).map(record=>({record,tags:mergeTags(record.tags || [],extractTags(record.text,record.tags || []))}));
 }
 function validatePage(tag,query,cursor) {
   if(!pathOK(tag)||typeof query!=='string'||query.length>500||cursor!==null&&(typeof cursor!=='string'||cursor.length>2000))throw fail('Choose a valid tag and search.',400);
 }
+function keywordSearch(context) {
+  if(context.match!=='keywords')return null;
+  const timeZone=context.timeZone&&validTimeZone(context.timeZone)?context.timeZone:localTimeZone();
+  const query=String(context.query??'');
+  const clue=query.trim()?parseRelativeTimeQuery(query,{timeZone}):null;
+  return {timeZone,clue};
+}
 function archivePage(context) {
   const {tag,query='',cursor=null,store}=context;validatePage(tag,query,cursor);
-  const rows=archiveRows(context),needle=query.trim().toLocaleLowerCase();
-  const records=rows.filter(({record,tags})=>tags.some(path=>path===tag||path.startsWith(tag+'/'))&&(!needle||record.text.toLocaleLowerCase().includes(needle))).map(({record})=>record);
-  const stamp=createHash('sha256').update(JSON.stringify([tag,query,cacheStamp(store),rows.map(({record})=>record.id)])).digest('hex');
+  const rows=archiveRows(context),needle=query.trim().toLocaleLowerCase(),keyword=keywordSearch(context);
+  const tagged=rows.filter(({tags})=>tags.some(path=>path===tag||path.startsWith(tag+'/')));
+  const records=keyword
+    ?searchRecords(tagged.map(({record})=>record),{query,timeZone:keyword.timeZone})
+    :tagged.filter(({record})=>!needle||record.text.toLocaleLowerCase().includes(needle)).map(({record})=>record);
+  const stamp=createHash('sha256').update(JSON.stringify([tag,query,keyword?[keyword.timeZone,keyword.clue?.gte??'',keyword.clue?.lt??'']:null,cacheStamp(store),rows.map(({record})=>record.id)])).digest('hex');
   let start=0;
   if(cursor){
     let value;try{value=JSON.parse(Buffer.from(cursor,'base64url').toString('utf8'));}catch{throw fail('Refresh tagged notes before continuing.',409);}
@@ -64,9 +77,12 @@ function localTagCatalog(store){
 function localTagPage(context){
   const {tag,query='',cursor=null,store}=context;
   validatePage(tag,query,cursor);
-  const needle=query.trim().toLocaleLowerCase();
-  const matches=orderedRecords(store).filter(record=>cachedRecordHasTag(record,tag)&&(!needle||[record.text,...(record.tags||[]),record.meta?.transcript?.text].some(value=>typeof value==='string'&&value.toLocaleLowerCase().includes(needle))));
-  const stamp=createHash('sha256').update(JSON.stringify([tag,query,cacheStamp(store)])).digest('hex');
+  const needle=query.trim().toLocaleLowerCase(),keyword=keywordSearch(context);
+  const tagged=orderedRecords(store).filter(record=>cachedRecordHasTag(record,tag));
+  const matches=keyword
+    ?searchRecords(tagged,{query,timeZone:keyword.timeZone})
+    :tagged.filter(record=>!needle||[record.text,...(record.tags||[]),record.meta?.transcript?.text].some(value=>typeof value==='string'&&value.toLocaleLowerCase().includes(needle)));
+  const stamp=createHash('sha256').update(JSON.stringify([tag,query,keyword?[keyword.timeZone,keyword.clue?.gte??'',keyword.clue?.lt??'']:null,cacheStamp(store)])).digest('hex');
   let start=0;
   if(cursor){
     let value;try{value=JSON.parse(Buffer.from(cursor.slice(localCursorPrefix.length),'base64url').toString('utf8'));}catch{throw fail('Refresh tagged notes before continuing.',409);}
@@ -102,11 +118,14 @@ export async function readTagPage(context) {
   if(context.account.status==='local_archive')return archivePage(context);
   const ensure=guard(context),{tag,query='',cursor=null,account,store,epoch}=context;
   validatePage(tag,query,cursor);
+  const keyword=keywordSearch(context);
   if(cursor?.startsWith(localCursorPrefix)){
     if(!(Date.parse(account.session.expiresAt)>Date.now()))throw fail('Sign in again to open your saved tags.',401);
     return localTagPage(context);
   }
-  const params=new URLSearchParams({tag,q:query,limit:'60'});if(cursor)params.set('cursor',cursor);
+  const params=new URLSearchParams({tag,q:query,limit:'60'});
+  if(keyword&&query.trim()){params.set('match','keywords');params.set('timezone',keyword.timeZone);}
+  if(cursor)params.set('cursor',cursor);
   const before=cacheStamp(store);
   let result;
   try{ result=await account.signedInRequest('records?'+params,{timeout:45000},epoch); }

@@ -7,9 +7,9 @@
 .card-menu-icon{width:18px;height:18px;display:grid;place-items:center;flex-shrink:0;color:#73736f}
 .card-menu-icon svg{width:17px;height:17px}
 .card-menu-danger .card-menu-icon{color:inherit}
-.card-menu-arrow{margin-left:auto;color:#8b8b85;font-size:19px;line-height:1}
+.card-menu-arrow{margin-left:auto;color:var(--mac-secondary,#59655b);font-size:19px;line-height:1}
 .card-menu [role=separator]{height:1px;margin:5px 3px;background:#ebebe7}
-.card-menu-meta{display:flex;flex-direction:column;gap:5px;margin:6px -6px -6px;padding:11px 16px;border-top:1px solid #e9e9e5;color:#8a8a84;font-size:11px;line-height:1.4;background:#fcfcfb}
+.card-menu-meta{display:flex;flex-direction:column;gap:5px;margin:6px -6px -6px;padding:11px 16px;border-top:1px solid #e9e9e5;color:var(--mac-secondary,#59655b);font-size:11px;line-height:1.4;background:#fcfcfb}
 .card-menu-sub{width:228px;z-index:10021}
 .record-pinned{display:inline-flex;align-items:center;gap:5px;color:#73736f;font-size:11px}
 .record-pinned svg{width:12px;height:12px}
@@ -29,4 +29,25 @@
 .card-menu[data-mac-sheet] [role=separator] { margin:4px 7px; background:#161d251c }
 .card-menu[data-mac-sheet] .card-menu-icon svg { width:16px; height:16px }
 .card-menu[data-mac-sheet].card-menu-sub { width:232px }
-@media (prefers-reduced-transparency:reduce){.card-menu[data-mac-sheet]{background:white}}
+@media (prefers-reduced-transparency:reduce){.card-menu[data-mac-sheet]{background:var(--mac-paper,#fffefa)}}
+@media (prefers-color-scheme: dark) {
+  :root .card-menu:not([data-mac-sheet]) {
+    background: var(--mac-paper, #202821);
+    color: var(--mac-ink, #eef2ea);
+    border-color: var(--mac-line, #343f37);
+    box-shadow: 0 14px 40px #00000070, 0 2px 8px #0000003d;
+  }
+  :root .card-menu:not([data-mac-sheet]) button:hover,
+  :root .card-menu:not([data-mac-sheet]) button:focus-visible { background: var(--mac-hover, #ffffff0d); }
+  :root .card-menu:not([data-mac-sheet]) button:disabled { color: #8d9a8d; }
+  :root .card-menu:not([data-mac-sheet]) button.card-menu-danger { color: #efb0a8; }
+  :root .card-menu:not([data-mac-sheet]) button.card-menu-danger:disabled { color: #9a7772; }
+  :root .card-menu:not([data-mac-sheet]) .card-menu-icon { color: var(--mac-secondary, #aab6aa); }
+  :root .card-menu:not([data-mac-sheet]) .card-menu-arrow { color: var(--mac-secondary, #aab6aa); }
+  :root .card-menu:not([data-mac-sheet]) [role=separator] { background: var(--mac-line, #343f37); }
+  :root .card-menu:not([data-mac-sheet]) .card-menu-meta {
+    background: #1a211b;
+    border-top-color: var(--mac-line, #343f37);
+    color: var(--mac-secondary, #aab6aa);
+  }
+}

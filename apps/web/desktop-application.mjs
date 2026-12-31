@@ -276,21 +276,61 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   await capture.setCollapsed(true);
   if(current())hideComposer();
  }
- async function focusCapture(){
-  if(document.querySelector('dialog:modal'))return;
-  if(notesPane.hidden)await navigate('notes');
-  await capture.ready;
-  if(!current()||notesPane.hidden||document.querySelector('dialog:modal'))return;
+ function openComposer(){
+  if(!current()||notesPane.hidden||document.querySelector('dialog:modal'))return false;
   layout.dismiss();
   setComposerOpen(true);
   capture.focus();
   void capture.setCollapsed(false).catch(report);
+  return true;
+ }
+ async function focusCapture(){
+  if(document.querySelector('dialog:modal'))return;
+  if(notesPane.hidden)await navigate('notes');
+  await capture.ready;
+  openComposer();
  }
  {
   restButton.addEventListener('click',()=>void focusCapture().catch(report),eventOptions);
+  // Keep the next note one thought away: typing on the focused compact
+  // writer opens it and keeps every character typed while it expands.
+  let typed='',openingTyped=false,captureReady=false;
+  const composeTyped=async()=>{
+   if(openingTyped)return;
+   openingTyped=true;
+   try{
+    await focusCapture();
+    const value=typed;typed='';
+    if(value&&current()&&notesPane.hasAttribute('data-composer-open')&&!composePanel.inert)capture.insertText(value);
+   }catch(error){typed='';report(error);}
+   finally{openingTyped=false;if(typed)void composeTyped();}
+  };
+  const closedComposer=()=>notesPane.hidden||notesPane.hasAttribute('data-composer-open')||document.querySelector('dialog:modal');
+  const beginTyped=text=>{
+   if(captureReady&&openComposer()){capture.insertText(text);return;}
+   typed+=text;
+   void composeTyped();
+  };
+  restButton.addEventListener('keydown',event=>{
+   if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||closedComposer())return;
+   // Start IME composition in the editor, not on the compact button.
+   if(event.isComposing||event.keyCode===229||event.key==='Process'){
+    if(captureReady)openComposer();else void focusCapture().catch(report);
+    return;
+   }
+   if(event.key.length!==1||event.key===' ')return;
+   event.preventDefault();
+   beginTyped(event.key);
+  },eventOptions);
+  restButton.addEventListener('beforeinput',event=>{
+   if(typeof event.data!=='string'||!event.data||closedComposer())return;
+   event.preventDefault();
+   beginTyped(event.data);
+  },eventOptions);
   const voice=notesPane.querySelector('[data-capture-voice]');
   voice.disabled=true;
   void capture.ready.then(()=>{
+   captureReady=true;
    if(!current())return;
    voice.disabled=!capture.canRestart();
    const {text,attachmentCount,hasLocation,pending,collapsedByUser}=capture.draftSummary();

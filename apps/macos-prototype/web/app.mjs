@@ -38,6 +38,7 @@ import { cardInsightTarget } from './card-insight.mjs';
 import { createChatKeyboard } from '/chat-keyboard.mjs';
 import { isStopReplyCommand } from '/workspace-chat-tools.mjs';
 import { replyActivityCharacter } from '/account-conversation.mjs';
+import { createMacImageOcr, OCR_PROVIDER } from './image-ocr.mjs';
 import { loadWorkspaceStyles } from '/desktop-workspace.mjs';
 import {createCapabilitySettings} from '/capability-settings.mjs';
 import {createDeviceCapabilities} from './device-capabilities.mjs';
@@ -121,6 +122,14 @@ const capabilityDrafts = new Map(); let capabilitySequence = 0; let capabilityMo
 app.libraryView = {tab:'skills',search:''}; app.capabilityBusy = false;
 let composing = false; let compositionSession = null; let deferredRender = false;
 const native = new URLSearchParams(location.search).get('native') === '1';
+const imageOcr = createMacImageOcr({
+  getState: () => app.state,
+  nativeRequest: native ? (kind, payload) => nativeRequest(kind, payload) : undefined,
+  fetchAsset: (asset, account) => fetch('/api/account/assets/' + encodeURIComponent(asset.id) + (account?.status === 'signed_in' ? '?workspace=' + encodeURIComponent(account.workspaceKey) + '&epoch=' + encodeURIComponent(account.generation ?? 0) : ''), { credentials: 'same-origin' }),
+  saveDerivedText: (asset, text, account) => account?.status === 'local_archive'
+    ? api('account/assets/' + encodeURIComponent(asset.id) + '/derived-text', { provider: OCR_PROVIDER, text }, 'PUT')
+    : accountWorkspace().voiceRequest('/assets/' + encodeURIComponent(asset.id) + '/derived-text', { method: 'PUT', body: { provider: OCR_PROVIDER, text } })
+});
 let macUpdate = null;
 function syncMacUpdateButton() {
   if (!native) return;
@@ -412,6 +421,7 @@ function macNoteSearch() {
       },
       async remotePage(filter,cursor,signal) {
         const params = new URLSearchParams({q:filter.query,tag:filter.tag,limit:'60',sort:filter.sort||'newest'});
+        if(filter.query){params.set('match','keywords');params.set('timezone',Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC');}
         if(filter.from)params.set('captured_from',filter.from);
         if(filter.before)params.set('captured_before',filter.before);
         if (cursor) params.set('cursor',cursor);
@@ -2426,6 +2436,7 @@ function updateState(next) {
   const changed = recordsRevision !== next.recordsRevision;
   recordsRevision = next.recordsRevision; app.state = next;
   applyAccountStatus();
+  imageOcr.scan();
   const visual = JSON.stringify({...next, account:{...next.account,lastSyncedAt:undefined}});
   if(changed)tagNavigation.dirty();
   if (changed && !tagNavigation.state.scope && (app.search || app.reviewMode || app.olderRecords?.length || app.selectedRecord)) void refreshView();
@@ -2479,7 +2490,7 @@ async function adoptWorkspace(account) {
   if(!opened)throw new Error('The workspace is still opening. Reopen Tormie to retry.');
   if(app.state.account.status==='signed_in'&&!app.capture){try{const saved=await accountWorkspace().restoreWritingDraft();if(saved&&!app.capture){app.capture=saved.text||'';if(saved.envelope)app.captureEnvelope=saved.envelope;}}catch(error){toast(error.message);}}
   if(!app.capture&&app.state.reinstallDraft?.text){app.capture=app.state.reinstallDraft.text;app.captureEnvelope=app.state.reinstallDraft.envelope||app.captureEnvelope;}
-  connectEvents();render();
+  connectEvents();render();imageOcr.scan();
   const readyAccount=app.state.account;
   if(readyAccount.status==='signed_in'&&readyAccount.hasLocalNotes){
     const owner=cardOwner();
@@ -2494,7 +2505,9 @@ async function searchRecords(more = false) {
   const request = ++searchGeneration; const query = app.search; const key = app.state.workspaceKey;
   const offset = more ? (query ? app.searchNext || 0 : app.olderOffset || 80) : 0;
   if (!query && !more) { app.searchResult = null; render(); return; }
-  const result = await api('records/page?q=' + encodeURIComponent(query) + '&offset=' + offset);
+  const queryParams = new URLSearchParams({ q: query, offset: String(offset) });
+  if (query) { queryParams.set('match', 'keywords'); queryParams.set('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'); }
+  const result = await api('records/page?' + queryParams);
   if (request !== searchGeneration || view !== viewRequest || revision !== app.state.recordsRevision || key !== app.state.workspaceKey || app.search !== query) return;
   if (result.revision !== app.state.recordsRevision) { void refreshView(); return; }
   if(result.nextOffset!==null&&(!Number.isInteger(result.nextOffset)||result.nextOffset<=offset))throw new Error('The next page could not be verified. Try again.');

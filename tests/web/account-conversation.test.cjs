@@ -3010,6 +3010,10 @@ test('json-render conversation keeps notes quiet, filters locally and only appen
   },sample);
   const root=page.locator('.answer-view');
   await root.waitFor({timeout:5000});
+  assert.equal(await root.evaluate(el=>getComputedStyle(el).animationName),'answer-view-arrive');
+  assert.equal(await root.evaluate(el=>getComputedStyle(el).borderRadius),'18px');
+  assert.equal(await root.evaluate(el=>getComputedStyle(el).borderTopWidth),'1px');
+  assert.equal(await root.locator('summary').evaluate(el=>getComputedStyle(el).display),'flex');
   assert.equal(await root.locator('.av-note').count(),2);
   assert.doesNotMatch(await root.innerText(),/view source|version|\bv[23]\b/i);
   assert.ok(await root.evaluate(el=>el.clientWidth>240&&el.scrollWidth<=el.clientWidth));

@@ -185,12 +185,12 @@ button.web-support-trigger {
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #4b6053;
+  color: var(--tormie-muted, var(--mac-secondary, #59655b));
   font: inherit;
   font-size: 13px;
   text-align: left;
 }
-button.web-support-trigger:hover { background: #e7eee6; color: #243f32; }
+button.web-support-trigger:hover { background: var(--tormie-action-surface, var(--mac-hover)); color: var(--tormie-text, var(--mac-ink, #232b25)); }
 .web-support-trigger svg { flex: none; }
 .shell[data-sidebar-state="rail"] .web-support-trigger { justify-content: center; }
 .shell[data-sidebar-state="rail"] .web-support-trigger span { display: none; }
@@ -201,8 +201,9 @@ button.web-support-corner {
   min-width: 44px;
   min-height: 44px;
   justify-content: center;
-  background: #fff;
-  border: 1px solid #dfe5dc;
+  background: var(--tormie-surface-raised, var(--mac-paper, #fffefa));
+  border: 1px solid var(--tormie-line, var(--mac-line, #e2e6de));
+  color: var(--tormie-muted, var(--mac-ink, #232b25));
   box-shadow: 0 3px 10px #243f3214;
 }
 .connected-workspace .web-support-corner span { display: none; }
@@ -216,11 +217,33 @@ button.web-support-corner {
 }
 #accountDialog:has(.web-support-content)::backdrop { background: #203e2d14; backdrop-filter: none; -webkit-backdrop-filter: none; }
 #accountDialog:has(.web-support-content) .dialog-heading h2 { font-size: 19px; margin: 0; }
-.web-support-content p { margin: 0 0 15px; color: #4b5a50; font-size: 14px; line-height: 1.55; }
+.web-support-content p { margin: 0 0 15px; color: var(--tormie-muted); font-size: 14px; line-height: 1.55; }
 .web-support-content details { border-top: 1px solid #e4eae3; }
 .web-support-content summary { padding: 12px 0; color: #29392d; cursor: pointer; }
 .web-support-links { border-top: 1px solid #e4eae3; padding-top: 10px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .web-support-links a { display: inline-flex; align-items: center; gap: 4px; min-height: 38px; color: #345b45; text-underline-offset: 3px; }
+@media (prefers-color-scheme: dark) {
+  #accountDialog:has(.web-support-content) {
+    background: #202821;
+    color: #eef2ea;
+    border-color: #343f37;
+    box-shadow: 0 24px 80px #00000070;
+  }
+  #accountDialog:has(.web-support-content)::backdrop { background: #00000070; }
+  #accountDialog:has(.web-support-content) .dialog-heading h2 { color: #eef2ea; }
+  #accountDialog:has(.web-support-content) #closeDialog { color: #aab6aa; }
+  #accountDialog:has(.web-support-content) #closeDialog:hover { background: #263029; color: #eef2ea; }
+  .web-support-content p { color: #aab6aa; }
+  .web-support-content details { border-top-color: #343f37; }
+  .web-support-content summary { color: #eef2ea; }
+  .web-support-links { border-top-color: #343f37; }
+  #accountDialog .web-support-links a { color: #9cc9a8; border-bottom-color: #343f37; }
+}
 @media (max-width: 699px) {
   .auth-screen .web-support-corner span { display: none; }
+}
+
+@media (pointer: coarse) {
+  #accountDialog #closeDialog { min-width: 44px; min-height: 44px; }
+  #accountDialog .web-support-links a { min-height: 44px; }
 }

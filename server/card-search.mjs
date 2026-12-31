@@ -1,5 +1,7 @@
 import { foldCardText, noteFilterTerms, segmentNoteQuery } from '../apps/web/note-filter-terms.mjs';
-export { foldCardText, noteFilterTerms };
+import { latinAlias, aliasPattern, conceptQuery } from '../apps/web/retrieval-concepts.mjs';
+import { simplifyChinese } from '../apps/web/retrieval-simplified.mjs';
+export { foldCardText, noteFilterTerms, conceptQuery };
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const words = new Intl.Segmenter('zh', { granularity: 'word' });
 const stopwords = new Set(['我', '想', '的', '了', '在', '和', '与', '关于', '请', '帮', '帮我', '找', '一下', '笔记', '卡片']);
@@ -29,7 +31,27 @@ function view(text) {
     for (let i = 0; i < char.toLowerCase().length; i++) { lowerStarts.push(starts[index]); lowerEnds.push(ends[index + char.length - 1]); }
     index += char.length;
   }
-  return { normalized: normalized.toLowerCase(), starts: lowerStarts, ends: lowerEnds };
+  const lowered = normalized.toLowerCase();
+  const simplified = simplifyChinese(lowered);
+  if (simplified === lowered) return { normalized: lowered, starts: lowerStarts, ends: lowerEnds };
+  const sourceCharStarts = [], sourceCharEnds = [];
+  for (let offset = 0; offset < lowered.length;) {
+    const length = lowered.codePointAt(offset) > 0xffff ? 2 : 1;
+    sourceCharStarts.push(lowerStarts[offset]);
+    sourceCharEnds.push(lowerEnds[offset + length - 1]);
+    offset += length;
+  }
+  const outputChars = Array.from(simplified);
+  if (outputChars.length !== sourceCharStarts.length) return { normalized: simplified, starts: [], ends: [] };
+  const simplifiedStarts = [], simplifiedEnds = [];
+  for (let position = 0; position < outputChars.length; position++) {
+    const length = outputChars[position].codePointAt(0) > 0xffff ? 2 : 1;
+    for (let unit = 0; unit < length; unit++) {
+      simplifiedStarts.push(sourceCharStarts[position]);
+      simplifiedEnds.push(sourceCharEnds[position]);
+    }
+  }
+  return { normalized: simplified, starts: simplifiedStarts, ends: simplifiedEnds };
 }
 export function prepareCardQuery(query, mode = 'auto') {
   const literal = [...new Set(foldCardText(query).trim().split(/\s+/u).filter(Boolean))];
@@ -94,9 +116,9 @@ function matchTerm(text, term, field, fuzzy, tag, wholeWord = false) {
   const at = find(normalized);
   if (at >= 0) {
     let range;
-    if (text.normalize('NFKC') === text && normalized.length === text.length) {
-      const start = [...text.slice(0, at)].length;
-      range = [start, start + [...text.slice(at, at + term.length)].length];
+    if (text.normalize('NFKC') === text && [...normalized].length === [...text].length) {
+      const start = [...normalized.slice(0, at)].length;
+      range = [start, start + [...normalized.slice(at, at + term.length)].length];
     } else {
       const mapped = view(text), start = find(mapped.normalized);
       if (start < 0) return null;
@@ -145,51 +167,6 @@ export function cardExcerpt(text, matches = [], length = 280) {
   return { preview: chars.slice(start, end).join(''), range_codepoints: [start, end], text_truncated: start > 0 || end < chars.length };
 }
 
-// Product-language concepts provide a small, local semantic vocabulary for
-// paraphrases and cross-language recall. Matched aliases remain exact spans.
-const concepts = [
-  ['career change', 'job search', 'new role', 'switch jobs', '换工作', '找工作', '跳槽', '求职', '转行', '职业转换'],
-  ['burnout', 'work exhaustion', 'occupational stress', '职业倦怠', '工作倦怠', '工作耗竭'],
-  ['exercise', 'workout', 'physical activity', '健身', '锻炼', '运动训练'],
-  ['sleep quality', 'insomnia', 'trouble sleeping', '失眠', '睡眠质量', '睡不好'],
-  ['travel', 'trip', 'vacation', '旅程', '旅行', '旅游', '度假'],
-  ['ferry', 'ferries', '渡轮', '轮渡', '船班', '渡船'],
-  ['delayed', 'delay', 'postponed', '晚点', '误点', '延误', '延期', '推迟'],
-  ['moving house', 'relocation', 'move home', '搬家', '迁居', '搬迁'],
-  ['budgeting', 'spending plan', 'expense tracking', '记账', '预算', '开支管理'],
-  ['release', 'deployment', 'rollout', '发布上线', '部署', '上线'],
-  ['research', 'literature review', 'study findings', '调研', '文献综述', '研究发现'],
-  ['retrospective', 'lessons learned', 'postmortem', '复盘', '经验教训', '事后回顾'],
-  ['language learning', 'language practice', '语言学习', '外语练习', '学外语'],
-  ['meeting notes', 'meeting minutes', 'meeting recap', '会议纪要', '开会记录', '会议记录'],
-];
-
-const latinAlias = /^[a-z ]+$/u;
-const conceptQuestionWords = new Set(['安排', '总结', '内容', '我的', '里', '里面', '想知道', '提到', '复习', '回顾', '提过', '说过', '说',
-  '知道', '有关', '做', '过', '时', '过什么', '那', '次', '做了', '有', '吗', '情况', '总结一下',
-  'do', 'say', 'said', 'think', 'thought', 'thoughts', 'recall', 'remember', 'summarize', 'mention', 'mentioned']);
-
-function aliasPattern(alias, flags) {
-  return new RegExp(latinAlias.test(alias) ? `(?<![\\p{L}\\p{N}])${alias}(?![\\p{L}\\p{N}])` : alias, flags);
-}
-
-export function conceptQuery(query) {
-  const normalized = foldCardText(query);
-  const discovered = concepts.map(aliases => ({ aliases, input: aliases.filter(alias => aliasPattern(alias, 'u').test(normalized)) }))
-    .filter(group => group.input.length);
-  if (!discovered.length) return null;
-  let remainder = normalized;
-  for (const { input } of discovered) for (const alias of input) remainder = remainder.replace(aliasPattern(alias, 'gu'), ' ');
-  const significant = text => segmentNoteQuery(text).filter(term => !conceptQuestionWords.has(term));
-  const quoted = [...remainder.matchAll(/“([^”]+)”|「([^」]+)」|"([^"]+)"|《([^》]+)》/gu)]
-    .flatMap(match => significant(match.slice(1).find(Boolean)));
-  const anchors = [...new Set([...quoted, ...significant(remainder)])].slice(0, 12);
-  const timed = /^(?:[0-9]+(?:[年月日]|[-/]\d+)*|[年月日]|去年|今年|明年|昨天|今天|tomorrow|today|yesterday)$/u;
-  const primary = (quoted.length ? quoted : anchors).filter(term => !timed.test(term));
-  return { groups: discovered.map(group => group.aliases), anchors, primary: primary.length ? primary : anchors };
-
-}
-
 export function matchConceptLayer(text, tags, concept) {
   if (!concept) return null;
   const matches = [];
@@ -211,6 +188,84 @@ export function matchConceptLayer(text, tags, concept) {
   // entity or other meaningful detail when the question provides one.
   if (concept.primary.length && !anchorHits.some(hit => concept.primary.includes(hit.query))) return null;
   return { kind: 'concept', matches: [...matches, ...anchorHits], score: 3000 + matches.length * 100 + anchorHits.length * 150 };
+}
+
+const aliasBoundary = new Intl.Segmenter('zh', { granularity: 'word' });
+function normalizedAliasText(value) {
+  return foldCardText(value).replace(/\s+/gu, ' ').trim();
+}
+// Substitute owner-saved People aliases only on whole word-segment boundaries.
+// Ambiguous aliases (shared by two people or colliding with a name) are left
+// alone so search never silently chooses the wrong person.
+const genericRelations = new Set(['朋友','好友','同事','同学','家人','亲人','亲戚','客户','联系人','老板','领导','上级','下属','老师','学生','熟人','伴侣','对象','爱人','老公','老婆','丈夫','妻子','爸爸','妈妈','父母','哥哥','姐姐','弟弟','妹妹','儿子','女儿','男朋友','女朋友','friend','friends','colleague','colleagues','coworker','coworkers','classmate','classmates','family','relative','relatives','client','clients','boss','manager','teacher','student','partner']);
+export function aliasQueryPlan(query, directory = []) {
+  const text = normalizedAliasText(query);
+  if (!text) return null;
+  const surfaces = new Map(), aliases = new Map(), relations = new Map(), people = [];
+  const addSurface = (key, name) => {
+    if (!surfaces.has(key)) surfaces.set(key, new Set());
+    surfaces.get(key).add(name);
+  };
+  for (const entry of directory) {
+    const name = String(entry?.name ?? '').trim(), canonical = normalizedAliasText(name);
+    if (!canonical) continue;
+    addSurface(canonical, name);
+    const rawAlias = String(entry?.alias ?? '').trim(), alias = normalizedAliasText(rawAlias);
+    const person = { name, canonical, alias: alias && alias !== canonical ? rawAlias : null, aliasKey: alias && alias !== canonical ? alias : null };
+    people.push(person);
+    const rawRelationship = String(entry?.relationship ?? '').trim(), relationship = normalizedAliasText(rawRelationship);
+    if (relationship && relationship !== canonical && !genericRelations.has(relationship)) {
+      if (!relations.has(relationship)) relations.set(relationship, { display: rawRelationship, names: new Set() });
+      relations.get(relationship).names.add(name);
+    }
+    if (!person.aliasKey) continue;
+    addSurface(person.aliasKey, name);
+    if (!aliases.has(person.aliasKey)) aliases.set(person.aliasKey, { display: rawAlias, names: new Set() });
+    aliases.get(person.aliasKey).names.add(name);
+  }
+  const candidates = [];
+  for (const [key, entry] of aliases) if (entry.names.size === 1 && surfaces.get(key)?.size === 1)
+    candidates.push({ key, name: [...entry.names][0], display: entry.display || key });
+  // A unique saved alias also expands the canonical name in the other
+  // direction, so a note that only uses the nickname remains reachable.
+  for (const person of people) if (person.aliasKey && surfaces.get(person.canonical)?.size === 1 && surfaces.get(person.aliasKey)?.size === 1)
+    candidates.push({ key: person.canonical, name: person.alias, display: person.name });
+  // A distinctive owner-confirmed relationship expands toward the person's name.
+  // Generic or ambiguous relationship words stay ordinary query terms.
+  for (const [key, entry] of relations) if (entry.names.size === 1 && !surfaces.has(key))
+    candidates.push({ key, name: [...entry.names][0], display: entry.display || key });
+  candidates.sort((a, b) => b.key.length - a.key.length || a.key.localeCompare(b.key));
+  if (!candidates.length) return null;
+  const boundaries = new Set([0]);
+  for (const { index, segment } of aliasBoundary.segment(text)) boundaries.add(index + segment.length);
+  const replacements = [];
+  for (const candidate of candidates) {
+    const latinEdge = /[a-z0-9]/iu.test(candidate.key);
+    for (let from = 0; ;) {
+      const start = text.indexOf(candidate.key, from);
+      if (start < 0) break;
+      const end = start + candidate.key.length;
+      from = Math.max(start + 1, end);
+      if (!boundaries.has(start) || !boundaries.has(end)) continue;
+      const before = start > 0 ? text[start - 1] : '', after = end < text.length ? text[end] : '';
+      if (latinEdge && (/[\p{L}\p{N}]/u.test(before) || /[\p{L}\p{N}]/u.test(after))) continue;
+      if (replacements.some(range => start < range.end && end > range.start)) continue;
+      replacements.push({ start, end, name: candidate.name, term: candidate.display });
+    }
+  }
+  if (!replacements.length) return null;
+  replacements.sort((a, b) => a.start - b.start);
+  let alternate = '', position = 0;
+  for (const replacement of replacements) {
+    alternate += text.slice(position, replacement.start) + replacement.name;
+    position = replacement.end;
+  }
+  alternate += text.slice(position);
+  if (alternate === text) return null;
+  const literal = [...new Set(alternate.trim().split(/\s+/u).filter(Boolean))];
+  const terms = noteFilterTerms(alternate);
+  const resolved = [...new Map(replacements.map(({ term, name }) => [term + '\u0000' + name, { term, name }])).values()];
+  return { query: alternate, alternate, literal: literal.length ? literal : terms, terms: terms.length ? terms : literal, fuzzy: false, segmented: true, resolved };
 }
 
 export function rankCardMatch(match, plan, text) {

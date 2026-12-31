@@ -216,6 +216,7 @@ struct PrivacyAccountSettings: View {
             Text(language.text(.iosChatModelNote)).font(.caption).foregroundStyle(.secondary)
           }
           Text(value.disclosure.ai.description).font(.subheadline)
+          if value.agentDefaults == true { Text(language.text(.prefsAgentDefaults)).font(.footnote).foregroundStyle(.secondary) }
           Toggle(language.text(.iosAllowAiProcessing), isOn: Binding(get:{ value.aiProcessing },set:{ permission("ai",enabled:$0) })).disabled(busy)
             .accessibilityIdentifier("privacy-ai-processing")
         }

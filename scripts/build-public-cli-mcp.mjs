@@ -12,6 +12,7 @@ const allowedInputs = new Set([
   'packages/knowledge/collection-tools.mjs',
   'packages/knowledge/library-tools.mjs',
   'packages/knowledge/page-tools.mjs',
+  'packages/conversation-tools/contract.mjs',
   'packages/mcp/budget.mjs',
   'packages/mcp/knowledge-tools.mjs',
   'packages/mcp/reading-tools.mjs',

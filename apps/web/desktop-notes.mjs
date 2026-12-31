@@ -462,7 +462,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(host.readNotes)return host.readNotes({query,tag,from,before,sort,cursor,signal,identity,knownRevision});
   const size=host.openingPageSize && !query && !tag && !from && !before && sort==='newest' ? host.openingPageSize : 50;
   const params=new URLSearchParams({limit:String(size),sort});
-  if(query){params.set('q',query);params.set('match','keywords');params.set('search_order','exact_first');}
+  if(query){params.set('q',query);params.set('match','keywords');params.set('timezone',Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC');params.set('search_order','exact_first');}
   if(from)params.set('captured_from',from);
   if(before)params.set('captured_before',before);
   if(tag)params.set('tag',tag);
@@ -623,6 +623,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    if(action==='place')return onEditPlaces(note,context.opener);
    if(action==='original')return onOriginal(source(note));
    if(action==='related')return onRelated({source:source(note),nearby:()=>feed.snapshot().records,explore:button=>explore(note,button)});
+   if(action==='explore')return explore(note,context.opener);
    if(action==='annotate')return onAnnotate(source(note));
    if(action==='agenda')return (await import('./agenda.mjs')).openAgenda({request:host.request,getIdentity:host.getIdentity,record:note.id,openCalendar:host.platformActions?.openCalendar});
    if(action==='reminder')return onReminder(source(note),context.opener);
@@ -912,8 +913,8 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   // Only an unread suggestion keeps it visible before the card is hovered.
   const unread=unreadWriting.has(note.id),explore=canExplore(note);
   const insight=desktopInsightButton(note.id,{unread,hint:unread?t('writing.unread'):explore?t('reflection.open'):undefined});
-  const connections=note.pendingSync||note.library_organization?.excluded?'':`<button type="button" data-note-map="${id}" aria-label="${esc(t('map.explore'))}" title="${esc(t('map.explore'))}" aria-haspopup="dialog">${icon('network',17)}</button>`;
-  const actions=outbox?pendingEditAction:insight+connections+desktopShareButton(note.id)+
+  const connections=note.pendingSync||note.library_organization?.excluded?'':`<button type="button" data-note-map="${id}" tabindex="-1" aria-label="${esc(t('map.explore'))}" title="${esc(t('map.explore'))}" aria-haspopup="dialog">${icon('network',17)}</button>`;
+  const actions=outbox?pendingEditAction:insight+connections+desktopShareButton(note.id,{tabIndex:-1})+
    `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="${esc(t('card.actions'))}" title="${esc(t('card.actions'))}">${icon('more',16)}</button>`;
   const pendingMedia=note.pendingAttachments?`<p>${esc(t(note.pendingAttachments===1?'notes.pendingAttachmentOne':'notes.pendingAttachmentOther',{count:note.pendingAttachments}))}</p>`:'';
   const attachments=editing?mediaMarkup(note,true)+voiceRecordMarkup(note,{matchLocalOriginals:true}):readingMediaMarkup(preview);
@@ -1164,7 +1165,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const emptyTag=state.tag&&!state.query&&!state.from&&!state.before?t('notes.noTag',{tag:state.tag}):null;
   const drafts=edits(),editing=id=>recoveryOpen!==id&&inline.isEditing(id);
   const emptyMarkup=state.loading||state.error||state.nextSearchStage==='spelling'?'':state.query.trim()
-   ?`<div class="no-records"><p role="status">${esc(t('notes.noMatch',{query:state.query.trim()}))}</p><p>${esc(t('notes.retry'))}</p><button type="button" data-empty-clear aria-label="${esc(t('notes.clearThis'))}">${esc(t('notes.clear'))}</button></div>`
+   ?`<div class="no-records"><span class="no-records-mark" aria-hidden="true">${icon('search',24)}</span><p role="status">${esc(t('notes.noMatch',{query:state.query.trim()}))}</p><p>${esc(t('notes.retry'))}</p><button type="button" data-empty-clear aria-label="${esc(t('notes.clearThis'))}">${esc(t('notes.clear'))}</button></div>`
    :'<p class="no-records">'+esc(emptyTag||(!isUnfilteredDesktopScope(state)?t('notes.empty'):t('notes.first')))+'</p>';
   // A reveal request wins, then a new note that belongs at the very top, then the
   // position this scope had before its cards were rebuilt.
@@ -1333,25 +1334,40 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const generation=feed.scopeGeneration;
   await feed.next();
   if(!current()||generation!==feed.scopeGeneration||target!==document.activeElement||
-     !searchQuery||feed.summary().query!==searchQuery||list.inert)return;
+     searchQuery&&feed.summary().query!==searchQuery||list.inert)return;
   const index=windowRecords.findIndex(note=>note.id===target.dataset.record);
   if(index>=0)focusResult(index+1);
  }
  feedRegion.addEventListener('keydown',event=>{
+  const contextTarget=event.target;
+  if(current()&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&
+     (event.key==='ContextMenu'||event.key==='F10'&&event.shiftKey)&&!list.inert&&
+     contextTarget.matches?.('[data-record]:not(.is-editing)')){
+   const note=record(contextTarget.dataset.record),button=contextTarget.querySelector('[data-desktop-menu]');
+   if(note&&button){event.preventDefault();event.stopPropagation();openCardMenu(note,button);}
+   return;
+  }
   if(current()&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey){
    const target=event.target;
-   if((event.key==='ArrowDown'||event.key==='ArrowUp')&&target.matches('[data-record]:not(.is-editing)')&&
-      searchQuery&&!list.inert&&feed.summary().query===searchQuery){
+   const arrows=event.key==='ArrowDown'||event.key==='ArrowUp';
+   const scopeReady=!searchQuery||feed.summary().query===searchQuery;
+   if(arrows&&target.matches('[data-record]:not(.is-editing)')&&!list.inert&&scopeReady){
     const index=windowRecords.findIndex(note=>note.id===target.dataset.record);
     if(index<0)return;
     const next=index+(event.key==='ArrowDown'?1:-1);
-    event.preventDefault();
     if(next<0){
+     event.preventDefault();
+     if(!searchQuery)return;
      const opener=searchOpener;
      search.focus({preventScroll:true});
      searchOpener=opener;
-    }else if(next<windowRecords.length)focusResult(next);
-    else void focusAfterPage(target);
+    }else if(next<windowRecords.length){
+     event.preventDefault();
+     focusResult(next);
+    }else{
+     event.preventDefault();
+     void focusAfterPage(target);
+    }
     return;
    }
    if(event.key==='Escape'&&(search.value||searchOpener)&&!target.closest('input,textarea,select,[contenteditable]')){
@@ -1362,7 +1378,12 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
     if(note?.version>0&&!note.pendingSync){event.preventDefault();event.stopPropagation();onOriginal(source(note),target);return;}
    }
   }
-  if(event.target!==feedRegion||event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!current())return;
+  if(event.target!==feedRegion||event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!current()||list.inert)return;
+  if(event.key==='ArrowDown'&&(!searchQuery||feed.summary().query===searchQuery)){
+   event.preventDefault();
+   if(windowRecords.length)focusResult(0);
+   return;
+  }
   if(event.key!=='PageDown'&&event.key!=='PageUp')return;
   event.preventDefault();
   const page=Math.max(1,scroller.clientHeight-32);
@@ -1521,7 +1542,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(!button)return;
   event.stopPropagation();void explore(record(button.dataset.noteMap),button);
  });
- const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))menu.open({anchor:button,record:{...note,macSheet:mac&&!!host.platformActions?.openRecordWindow,referenceDraft:host.capabilities?.()?.focused_card_discussions===true&&!!root.ownerDocument.querySelector('[data-chat-page] textarea[name=message]')?.value.trim(),pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canEditPlaces:!note.pendingSync&&!note.pendingEdit&&host.capabilities?.()?.note_places===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note),{explore:canExplore(note)});else onOriginal(source(note),button);};
+ function openCardMenu(note,button,point){
+  if(!current()||!note||!button)return;
+  menu.open({anchor:button,point,record:{...note,macSheet:mac&&!!host.platformActions?.openRecordWindow,referenceDraft:host.capabilities?.()?.focused_card_discussions===true&&!!root.ownerDocument.querySelector('[data-chat-page] textarea[name=message]')?.value.trim(),pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canEditPlaces:!note.pendingSync&&!note.pendingEdit&&host.capabilities?.()?.note_places===true,canDeleteFromAccount:host.capabilities()?.record_trash===true,exploreConnections:!note.pendingSync&&!note.library_organization?.excluded&&note.version>0}});
+ }
+ const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))return openCardMenu(note,button);else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note),{explore:canExplore(note)});else onOriginal(source(note),button);};
 
  const referenceSwipeStart = '.card-record-header,.note-markdown > :is(p,h1,h2,h3,h4,h5,h6)';
  const swipeEvents = new AbortController();
@@ -1587,6 +1612,17 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  list.addEventListener('pointercancel', cancelReferencePointer);
  list.addEventListener('lostpointercapture', cancelReferencePointer);
  list.addEventListener('contextmenu', clearReferenceSwipe);
+ list.addEventListener('contextmenu',event=>{
+  if(!current()||event.defaultPrevented||!event.target.closest)return;
+  const card=event.target.closest('[data-record]');
+  if(!card||!list.contains(card)||card.classList.contains('is-editing'))return;
+  if(event.target.closest('a[href],input,textarea,select,[contenteditable],audio,video,dialog'))return;
+  if(globalThis.getSelection?.()?.isCollapsed===false)return;
+  const note=record(card.dataset.record),button=card.querySelector('[data-desktop-menu]');
+  if(!note||!button)return;
+  event.preventDefault();
+  openCardMenu(note,button,{x:event.clientX,y:event.clientY});
+ });
  root.addEventListener('click',click);
  root.addEventListener('click',event=>{
   const button=event.target.closest('[data-remove-saved-image]');

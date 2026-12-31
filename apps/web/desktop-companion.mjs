@@ -21,7 +21,7 @@ export function discussionClose(t,onClose,mode){
 
 // Layout belongs to the Notes workspace. Keep the same dialog, editor and
 // conversation mounted when the available width changes.
-const splitAt = 800, minPane = 320, maxPane = 520, minNotes = 420;
+const splitAt = 740, minPane = 320, maxPane = 520, minNotes = 420;
 const motion = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function mountCompanion({slot, dialog, options, close, preferred}) {

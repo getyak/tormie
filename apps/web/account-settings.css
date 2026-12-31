@@ -4,7 +4,7 @@
 
 .account-settings {
  --as-ink:#292e29;--as-muted:#6d746b;--as-line:#e8ebe5;--as-field:#f7f8f5;--as-accent:#45694c;--as-danger:#9e3c36;
- box-sizing:border-box;width:100%;max-width:920px;margin:0 auto;background:#fff;color:var(--as-ink);
+ box-sizing:border-box;width:100%;max-width:920px;margin:0 auto;background:var(--mac-paper,#fffefa);color:var(--as-ink);
  font:1rem/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:0;overflow-wrap:anywhere;
 }
 .account-settings * {box-sizing:border-box;}
@@ -13,6 +13,7 @@
 .account-settings button:hover {background:#f4f6f1;border-color:#cbd4c5;}
 .account-settings button:active {background:#edf1e9;}
 .account-settings button:is(:disabled,[aria-disabled="true"]) {background:#f1f3ee;color:#697264;border-color:#e7eae2;cursor:default;opacity:1;}
+.account-settings input::placeholder, .account-settings textarea::placeholder {color:var(--as-muted,#6d746b);opacity:1;}
 .account-settings .as-primary {background:var(--as-accent);color:#fff;border-color:var(--as-accent);}
 .account-settings .as-primary:hover {background:#38593e;border-color:#38593e;}
 .account-settings .as-primary:disabled {background:#e7ece3;color:#5d6d56;border-color:#e7ece3;}
@@ -32,7 +33,7 @@
 .account-settings .as-nav button[aria-current=page] {background:#e8ede1;color:#3c5736;font-weight:600;}
 .account-settings .as-panel {min-width:0;min-height:0;padding:22px clamp(20px,3vw,34px) 25px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#cdd5c6 transparent;}
 .account-settings .as-header {margin:0 0 22px;padding:0;}
-.account-settings .as-header h2 {font-size:calc(19 / 14 * 1rem);line-height:1.25;font-weight:600;letter-spacing:-.02em;margin:0;color:var(--as-ink);}
+.account-settings .as-header h2 {font-family:var(--tormie-font-display, ui-serif, Georgia, serif); font-size:calc(25 / 14 * 1rem); line-height:1.18; font-weight:560; letter-spacing:-.02em; margin:0; color:var(--as-ink);}
 .account-settings .as-header>p {font-size:calc(13 / 14 * 1rem);line-height:1.6;margin:7px 0 0;color:var(--as-muted);}
 .account-settings #as-nav-account {margin-bottom:12px;padding:9px 10px;gap:10px;border-radius:10px;}
 .account-settings #as-nav-account .ac-portrait {width:34px;height:34px;font-size:1.05rem;box-shadow:0 0 0 1px #fff9;}
@@ -209,14 +210,20 @@
 .account-settings .as-delete-dialog .as-form-actions {margin-top:20px;}
 .account-settings .as-destructive {background:var(--as-danger);border-color:var(--as-danger);color:#fff;}
 .account-settings .as-destructive:hover {background:#852f2b;border-color:#852f2b;}
-.account-settings .as-destructive:disabled {background:#eee9e6;border-color:#eee9e6;color:#776a63;}
+.account-settings .as-destructive:disabled {background:#eee9e6;border-color:#eee9e6;color:#6b5f58;}
 .account-settings .ad-intro {margin-top:-17px;font-size:calc(13 / 14 * 1rem);color:var(--as-muted);}
 .account-settings .ad-current-label {font-size:calc(11 / 14 * 1rem);}
 .account-settings .ad-device-title strong {color:var(--as-ink);}
 
 @media(max-width:680px) {
  .account-settings .as-layout {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);}
- .account-settings .as-nav {flex-direction:row;gap:4px;overflow:auto;min-width:0;padding:10px 12px;border-right:0;border-bottom:1px solid var(--as-line);scrollbar-width:thin;}
+ .account-settings .as-nav {
+  flex-direction:row;gap:4px;overflow:auto;min-width:0;padding:10px 26px 10px 12px;border-right:0;border-bottom:1px solid var(--as-line);
+  scrollbar-width:none;overscroll-behavior-x:contain;
+  -webkit-mask-image:linear-gradient(to right,#000 calc(100% - 22px),transparent);
+  mask-image:linear-gradient(to right,#000 calc(100% - 22px),transparent);
+ }
+ .account-settings .as-nav::-webkit-scrollbar {display:none;}
  .account-settings .as-nav svg {display:none;}
  .account-settings .as-nav button {white-space:nowrap;flex:none;min-height:35px;padding:8px 12px;}
  .account-settings .as-panel {padding:25px 24px;}
@@ -355,8 +362,88 @@
 .account-settings.account-guide .proactive-mode > label {font-size:1.1rem}
 .account-settings.account-guide button {margin:0 8px 8px 0}
 .account-settings.account-guide [data-guide=skip] {border-color:transparent;color:var(--as-muted)}
+.account-settings.account-guide:not(.note-import) {
+  max-width: 560px; width: 100%; margin: 0 auto; align-self: auto;
+  padding: clamp(24px, 5vh, 40px) clamp(22px, 5vw, 44px) 32px;
+  overflow: visible; background: transparent; color: var(--as-ink);
+}
+.account-settings.account-guide:not(.note-import)::before {
+  content: ""; display: block; width: 88px; height: 88px; margin: 0 0 18px -6px;
+  background: url('/design/assets/tormie/wave.png') center / contain no-repeat;
+}
+.account-settings.account-guide:not(.note-import) h2 {
+  margin: 0 0 10px;
+  font-family: var(--tormie-font-display, ui-serif, "New York", Georgia, serif);
+  font-size: clamp(31px, 4.4vw, 38px); font-weight: 540; line-height: 1.1; letter-spacing: -.025em;
+  color: var(--as-ink);
+}
+.account-settings.account-guide:not(.note-import) > p:not([role=status]) {
+  max-width: 44ch; margin: 0 0 24px; color: var(--as-muted); font-size: 16px; line-height: 1.62;
+}
+.account-settings.account-guide:not(.note-import) > p:not([role=status]):empty { display: none; }
+.account-settings.account-guide:not(.note-import) > button {
+  min-height: 46px; margin: 0 10px 10px 0; padding: 10px 18px;
+  border: 1px solid var(--as-line); border-radius: 12px;
+  background: var(--as-field); color: var(--as-ink);
+  font-size: 14.5px; font-weight: 550; line-height: 1.4;
+  transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+.account-settings.account-guide:not(.note-import) > button.as-primary {
+  border-color: var(--as-accent);
+  background: var(--as-accent);
+  color: var(--as-on-accent, #fffefa);
+}
+.account-settings.account-guide:not(.note-import) > button.as-primary:hover {
+  border-color: var(--as-accent); background: var(--as-accent); filter: brightness(1.06);
+}
+.account-settings.account-guide:not(.note-import) .guide-live {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px;
+  width: 100%; margin: 0 0 4px; color: var(--as-muted); font-size: 13px; line-height: 1.5;
+}
+.account-settings.account-guide:not(.note-import) .guide-live button {
+  min-height: 40px; margin: 0; padding: 8px 13px; border-radius: 10px;
+  border: 1px solid var(--as-line); background: transparent; color: var(--as-muted);
+  font-size: 13px; font-weight: 500;
+}
+.account-settings.account-guide:not(.note-import) .guide-live button:hover {
+  background: var(--as-field); color: var(--as-ink);
+}
+.account-settings.account-guide:not(.note-import) .proactive-mode {
+  width: 100%; margin: 10px 0 18px; padding: 14px 16px 13px;
+  border: 1px solid var(--as-line); border-radius: 16px; background: var(--as-field);
+}
+.account-settings.account-guide:not(.note-import) .proactive-mode > label {
+  min-height: 34px; margin: 0; font-size: 16px; font-weight: 560; color: var(--as-ink);
+}
+.account-settings.account-guide:not(.note-import) .proactive-mode .as-note {
+  margin: 5px 0 0; color: var(--as-muted); font-size: 13.5px; line-height: 1.55;
+}
+.account-settings.account-guide:not(.note-import) [data-guide=skip] {
+  min-height: 40px; margin: 0; padding: 8px 10px; border-color: transparent;
+  background: transparent; color: var(--as-muted); font-size: 13.5px; font-weight: 500;
+}
+.account-settings.account-guide:not(.note-import) [data-guide=skip]:hover {
+  background: var(--as-field); color: var(--as-ink);
+}
+.account-settings.account-guide:not(.note-import) > p[role=status]:empty { display: none; }
+.account-settings.account-guide:not(.note-import) > p[role=status] {
+  margin: 10px 0 0; color: var(--as-muted); font-size: 13px; line-height: 1.55;
+}
+@media (max-width: 560px) {
+  .account-settings.account-guide:not(.note-import) { padding: 22px 20px 26px; }
+  .account-settings.account-guide:not(.note-import)::before { width: 76px; height: 76px; margin-bottom: 14px; }
+  .account-settings.account-guide:not(.note-import) h2 { font-size: 30px; }
+  .account-settings.account-guide:not(.note-import) > p:not([role=status]) { margin-bottom: 20px; font-size: 15px; }
+  .account-settings.account-guide:not(.note-import) > button { width: 100%; margin: 0 0 10px; }
+  .account-settings.account-guide:not(.note-import) .guide-live { margin: 2px 0 14px; align-items: flex-start; }
+  .account-settings.account-guide:not(.note-import) .guide-live button { width: auto; }
+  .account-settings.account-guide:not(.note-import) .proactive-mode { margin: 2px 0 14px; padding: 13px 14px; }
+}
 .feed-column>.account-guide {max-width:none;border-radius:16px;padding:24px clamp(18px,3vw,32px);margin:4px auto 18px}
 .feed-column:has(>.account-guide) .no-records {display:none}
+@media (prefers-color-scheme: light) {
+  .feed-column>.account-guide { --as-muted: #59655b; }
+}
 #sidebar-nav-records[data-proactive-notice]::after {
   content:"";display:block;width:6px;height:6px;background:#40835c;border-radius:50%;margin-inline-start:auto;
 }
@@ -436,3 +523,119 @@ dialog.tm-agenda [data-checks]:empty {display:none}
 .account-guide .ni-list label{border-top:1px solid var(--as-line)}
 .account-guide .ni-list span{min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;flex:1}
 .account-guide.note-import input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;accent-color:var(--as-accent)}
+
+@media (prefers-color-scheme: dark) {
+  .account-settings {
+    --as-ink: var(--mac-ink, #eef2ea);
+    --as-muted: var(--mac-secondary, #aab6aa);
+    --as-line: var(--mac-line, #343f37);
+    --as-field: #1a211b;
+    --as-accent: #9cc9a8;
+    --as-danger: #efb0a8;
+    --as-on-accent: #10241a;
+    background: var(--mac-paper, #202821);
+    color: var(--as-ink);
+  }
+  .account-settings button { background: var(--as-field); color: var(--as-ink); border-color: var(--as-line); }
+  .account-settings button:hover { background: #243029; border-color: #46554a; }
+  .account-settings button:active { background: #2b372e; }
+  .account-settings button:is(:disabled, [aria-disabled="true"]) { background: #1a211b; color: #8d9a8d; border-color: #2c372e; }
+  .account-settings .as-primary { background: var(--as-accent); color: var(--as-on-accent); border-color: var(--as-accent); }
+  .account-settings .as-primary:hover { background: #b4dcc0; border-color: #b4dcc0; }
+  .account-settings .as-primary:disabled { background: #2a352c; color: #a6b3a6; border-color: #2a352c; }
+  .account-settings .as-text-danger { background: transparent; color: var(--as-danger); border-color: transparent; }
+  .account-settings .as-text-danger:hover { background: #3a2725; border-color: transparent; }
+  .account-settings .as-destructive { background: var(--as-danger); border-color: var(--as-danger); color: var(--as-on-accent, #10241a); }
+  .account-settings .as-destructive:hover { background: #f5c6bf; border-color: #f5c6bf; }
+  .account-settings .as-destructive:disabled { background: #2a352c; border-color: #2a352c; color: #a6b3a6; }
+  .account-settings a { color: var(--mac-accent-ink, #c0e1c9); text-decoration-color: #5d7a68; }
+  .account-settings a:hover { color: var(--mac-accent-ink, #c0e1c9); }
+  .account-settings :focus-visible { outline-color: var(--mac-focus, #a6cfb3); }
+  .account-settings .as-nav { background: var(--mac-sidebar, #1a201b); border-right-color: var(--as-line); }
+  .account-settings .as-nav button { background: transparent; color: var(--as-muted); }
+  .account-settings .as-nav button:hover { background: var(--mac-hover, #ffffff0d); color: var(--as-ink); }
+  .account-settings .as-nav button[aria-current=page] { background: var(--mac-accent-wash, #26382e); color: var(--mac-accent-ink, #c0e1c9); }
+  .account-settings .as-panel { scrollbar-color: #4a584d transparent; }
+  .account-settings .as-profile { background: color-mix(in srgb, var(--ac-stock) 22%, var(--mac-paper, #202821)); border-color: var(--as-line); }
+  .account-settings .as-value { color: var(--as-muted); }
+  .account-settings .as-group .as-row, .account-settings .as-group .as-item { border-color: var(--as-line); }
+  .account-settings .as-value, .account-settings .as-help-links span { color: var(--as-muted); }
+  .account-settings .as-password-form label, .account-settings .as-field { color: var(--as-ink); }
+  .account-settings .as-password-form input, .account-settings .as-field input {
+    background: var(--mac-paper, #202821);
+    color: var(--as-ink);
+    border-color: var(--as-line);
+  }
+  .account-settings .as-permission-row .as-provider { color: var(--mac-accent-ink, #c0e1c9); }
+  .account-settings .as-switch { background: #334036; border-color: #4e5e52; }
+  .account-settings .as-switch::before { background: #eef2ea; box-shadow: none; }
+  .account-settings :is(.as-switch:checked, [aria-checked=true] > .as-switch) { background: #7fb894; border-color: #7fb894; }
+  .account-settings .as-disclosure > summary { color: var(--as-ink); background: var(--as-field); border-color: var(--as-line); }
+  .account-settings .as-disclosure > div { background: #1c231d; border-color: var(--as-line); }
+  .account-settings .as-disclosure h3 { color: var(--as-ink); }
+  .account-settings .as-disclosure p { color: var(--as-muted); }
+  .account-settings .as-status { color: var(--mac-accent-ink, #c0e1c9); }
+  .account-settings .as-inline-error, .account-settings .as-review-notice { background: var(--tormie-error-surface, #3a2725); }
+  .account-settings .as-review-notice { color: var(--tormie-warning, #e0ba84); background: #332b1e; }
+  .account-settings .as-loading span { background: #2a352c; }
+  .account-settings .as-delete-dialog { background: var(--mac-paper, #202821); border-color: var(--as-line); color: var(--as-ink); }
+  .account-settings .as-delete-mark { background: #3a2725; }
+  .account-settings .ad-devices, .account-settings .ad-device, .account-settings .ad-history-row, .account-settings .ad-other-sessions { border-color: var(--as-line); }
+  .account-settings :is(.as-grant-workspace span,.as-grant-workspace code,.as-grant-guide,.as-grant-date,.as-grant-row dl) { color: var(--as-muted); }
+  .account-settings .as-grant-guide code { color: var(--as-accent); }
+  .account-settings .as-grant-mark { background: #26382e; color: #c0e1c9; }
+  .account-settings .as-grant-history .as-grant-mark { background: var(--as-field); color: var(--as-muted); }
+  .account-settings .as-grant-short { color: var(--as-muted); }
+  .account-settings .as-grant-scope { background: #26382e; color: #c0e1c9; }
+  .account-settings :is(.as-grant-history,.as-grant-create)>summary { color: var(--as-ink); }
+  .account-settings .as-grant-soon { color: #e0ba84; }
+  .account-settings .as-developer-notice { border-color: var(--as-line); background: var(--as-field); }
+  .account-settings .as-credential-dialog { background: var(--mac-paper, #202821); border-color: var(--as-line); color: var(--as-ink); box-shadow: 0 24px 75px #00000070; }
+  .account-settings .as-credential-dialog::backdrop { background: #00000066; }
+  .account-settings .as-credential-form select { background: var(--as-field); color: var(--as-ink); border-color: var(--as-line); }
+  .account-settings .as-capability-group legend { color: var(--as-muted); }
+  .account-settings .as-capability-option { background: var(--as-field); }
+  .account-settings .as-capability-option:has(input:checked) { background: #26382e; border-color: var(--as-accent); }
+  .account-settings .as-tag { background: #332b1e; color: #e0ba84; }
+  .account-settings .as-credential-hint { color: var(--as-muted); }
+  .account-settings .as-panel:has(.as-grants)>[data-settings-status]:not(:empty) { background: #26382e; color: #c0e1c9; }
+  .account-settings .as-panel:has(.as-grants)>[data-settings-status].as-error { background: #3a2725; color: #efb0a8; }
+  .account-settings .ac-editor { background: var(--mac-paper, #202821); border-color: var(--as-line); color: var(--as-ink); }
+  .account-settings .ac-editor::backdrop { background: #00000066; }
+  .account-settings .ac-name input { background: var(--as-field); color: var(--as-ink); border-color: var(--as-line); }
+  .account-settings .as-connected::before { background: #8ec2a0; }
+  .account-guide.note-import small { color: var(--as-muted); }
+  dialog.tm-agenda { background: var(--mac-paper, #202821); color: var(--mac-ink, #eef2ea); border-color: var(--mac-line, #343f37); box-shadow: 0 22px 72px #00000073; }
+  .tm-agenda::backdrop { background: #000a; }
+  .tm-agenda button { background: #263029; color: var(--mac-ink, #eef2ea); }
+  .tm-agenda button:hover { background: #2f3a33; }
+  .tm-agenda .tm-save { background: #7fb894; color: #10241a; }
+  .tm-agenda input:not([type=checkbox]) { background: #1a211b; color: var(--mac-ink, #eef2ea); border-color: var(--mac-line, #343f37); }
+  .tm-agenda input[type=checkbox] { accent-color: #9cc9a8; }
+  .tm-agenda [data-checks] { border-color: var(--mac-line, #343f37); }
+  dialog.tm-agenda .tm-source { background: #1a211b; color: var(--mac-secondary, #aab6aa); }
+  dialog.tm-agenda [data-close] { background: transparent; color: var(--mac-secondary, #aab6aa); }
+  dialog.tm-agenda [data-export] button { background: #9cc9a8; color: #10241a; }
+}
+
+/* Coarse pointers keep Settings navigation, forms and actions at 44px. */
+@media (pointer: coarse) {
+  .desktop-workspace-dialog[data-workspace-kind=settings] .desktop-workspace-heading button { min-height:44px; }
+  .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings button,
+  .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings summary,
+  .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings select,
+  .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings textarea,
+  .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings input:not([type=checkbox]):not([type=radio]) { min-height:44px; }
+  .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings .as-nav button { min-height:44px; }
+  .ad-confirm button { min-height:44px; }
+}
+@media (pointer: coarse) {
+  .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings .ac-palette button { width: 44px; height: 44px; }
+}
+
+/* Coarse pointers keep the Schedule dialog close, fields and actions at 44px. */
+@media (pointer: coarse) {
+  dialog.tm-agenda :is(button, summary, input:not([type=checkbox]):not([type=radio]), select, textarea) { min-height: 44px; }
+  dialog.tm-agenda [data-close] { min-width: 44px; min-height: 44px; padding: 0; }
+  dialog.tm-agenda label { min-height: 44px; }
+}

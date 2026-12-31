@@ -45,6 +45,47 @@ enum InterfaceMessage: CaseIterable {
   case personalExport
   case personalSharing
   case personalSkipped
+  case personalPastNotes
+  case personalHistoryHint
+  case personalHistoryReview
+  case personalHistoryNone
+  case personalHistoryFound
+  case personalHistorySamples
+  case personalHistoryStart
+  case personalHistoryProgress
+  case personalHistoryStop
+  case personalSearch
+  case personalSearchHint
+  case personalClearSearch
+  case personalSearchEmpty
+  case personalSearchEmptyHint
+  case personalStopped
+  case personalStoppedHint
+  case personalAllowTopic
+  case personalValidUntil
+  case personalArchived
+  case personalRetiredAt
+  case personalRestore
+  case personalPreview
+  case personalNeverRead
+  case personalLastRead
+  case personalSharePreview
+  case personalSharePreviewNote
+  case personalScope
+  case personalScopeHint
+  case personalConflicts
+  case personalConflictExplain
+  case personalCurrent
+  case personalProposed
+  case personalUseNew
+  case personalKeepBoth
+  case personalDiscard
+  case personalSimilar
+  case personalMerge
+  case personalMergeHelp
+  case personalMerged
+  case personalSplit
+  case personalForgetAgain
   case agendaTitle
   case agendaEmpty
   case agendaEvent
@@ -890,6 +931,7 @@ enum InterfaceMessage: CaseIterable {
   case prefsLoadingPrivacySettings
   case prefsReviewPrivacy
   case prefsProcessingPermissions
+  case prefsAgentDefaults
   case prefsAllowAiProcessing
   case prefsAiReplies
   case prefsAiImageScope
@@ -5301,6 +5343,40 @@ enum InterfaceMessage: CaseIterable {
   case switcherWaitingFor
   case switcherToolDeclined
   case switcherChatWith
+  case contactPeople
+  case contactCreate
+  case contactUpdate
+  case contactSaved
+  case contactDismissed
+  case contactDismiss
+  case contactSave
+  case contactName
+  case contactAlias
+  case contactRelationship
+  case contactCompany
+  case contactPhone
+  case contactEmail
+  case contactTags
+  case contactMemory
+  case contactMemoryHint
+  case contactOldMemory
+  case contactHistory
+  case contactRestore
+  case contactRestoreConfirm
+  case contactEarlier
+  case contactSavedChat
+  case contactSavedPeople
+  case contactMemoryFull
+  case contactNotes
+  case contactMore
+  case contactTagHint
+  case contactPrevious
+  case contactReview
+  case contactEdit
+  case contactError
+  case contactConflict
+  case contactFind
+  case contactEmpty
   case collectionsGallery
   case collectionsNumber
   case collectionsYesNo
@@ -5358,6 +5434,12 @@ enum InterfaceMessage: CaseIterable {
   case collectionsEditEntry
   case collectionsCategoryLabel
   case collectionsEntryLabel
+  case collectionsMoreMentions
+  case collectionsMoreMentionsHint
+  case collectionsMentionedTogether
+  case collectionsMentionedTogetherHint
+  case collectionsSharedNotes
+  case collectionsAddToTimeline
   case collectionsOriginalsUnchanged
   case collectionsRemoveEntry
   case collectionsSettingsOn
@@ -6147,7 +6229,7 @@ enum InterfaceMessage: CaseIterable {
     case .personalAdd: return ["Add memory","添加记忆","新增記憶","記憶を追加"]
     case .personalControls: return ["Learning","学习设置","學習設定","学習設定"]
     case .personalAccess: return ["Share","授权分享","授權分享","共有"]
-    case .personalEnable: return ["Choose what {provider} can learn from. Only new entries are processed. Imports, edits and save-only notes are skipped.","选择允许 {provider} 处理的内容。只处理开启后新增的内容，跳过导入、编辑和仅保存的笔记。","選擇允許 {provider} 處理的內容。只處理開啟後新增的內容，略過匯入、編輯及僅儲存的筆記。","{provider} に許可する内容を選択してください。インポート、編集、保存のみのノートは除外されます。"]
+    case .personalEnable: return ["Choose what {provider} can learn from. New entries are processed automatically; use Past notes to review older ones. Imports, edits and save-only notes are skipped.","选择允许 {provider} 处理的内容。开启后新增的内容会自动处理；旧笔记可在“过去的笔记”中手动回顾。跳过导入、编辑和仅保存的笔记。","選擇允許 {provider} 處理的內容。開啟後新增的內容會自動處理；舊筆記可在「過去的筆記」中手動回顧。略過匯入、編輯及僅儲存的筆記。","{provider} に許可する内容を選択してください。新しい記録は自動で処理され、古いノートは「過去のノート」から確認できます。インポート、編集、保存のみのノートは除外されます。"]
     case .personalLearnNotes: return ["Learn from new text notes","从新文字笔记中学习","從新文字筆記中學習","新しいテキストノートから学ぶ"]
     case .personalLearnMessages: return ["Learn from my messages to Tormie","从我发给 Tormie 的消息中学习","從我傳給 Tormie 的訊息中學習","自分が Tormie に送ったメッセージから学ぶ"]
     case .personalUseChat: return ["Use confirmed and directly stated memories in Tormie chat","在 Tormie 对话中使用本人明确表达或确认的记忆","在 Tormie 對話中使用本人明確表達或確認的記憶","明示した内容と確認済みの記憶を Tormie との会話で使う"]
@@ -6162,7 +6244,7 @@ enum InterfaceMessage: CaseIterable {
     case .personalNotes: return ["Note","笔记","筆記","ノート"]
     case .personalMessages: return ["Message","对话","對話","会話"]
     case .personalPrivate: return ["For your review only","仅自己可见 · 待确认","僅自己可見 · 待確認","自分のみ・未確認"]
-    case .personalConfirm: return ["Review","核对","核對","確認"]
+    case .personalConfirm: return ["Confirm","确认","確認","確認"]
     case .personalEdit: return ["Correct","改正","修正","修正"]
     case .personalForget: return ["Forget","忘记","忘記","忘れる"]
     case .personalForgetAsk: return ["Forget this memory and its previous versions? The original stays intact. Existing copies cannot be recalled.","忘记这条记忆和它的旧版本？原始记录会保留，已经分享的副本无法收回。","忘記這條記憶和它的舊版本？原始記錄會保留，已分享的副本無法收回。","この記憶と以前の版を削除しますか？原文は残り、共有済みのコピーは取り消せません。"]
@@ -6186,6 +6268,47 @@ enum InterfaceMessage: CaseIterable {
     case .personalExport: return ["Export selected Markdown","导出所选 Markdown","匯出所選 Markdown","選択項目を Markdown で書き出す"]
     case .personalSharing: return ["Shared with","已授权给","已授權給","共有先"]
     case .personalSkipped: return ["No lasting memory found in the last entry.","上次新增的内容里没有需要长期保留的信息。","上次新增的內容裡沒有需要長期保留的資訊。","前回の記録には保持する情報がありませんでした。"]
+    case .personalPastNotes: return ["Past notes","过去的笔记","過去的筆記","過去のノート"]
+    case .personalHistoryHint: return ["Review older text notes saved before learning was on. Only original text notes are included; imports, attachments and save-only notes are skipped. {provider} reads them oldest first, {count} at a time.","从开启学习前保存的旧文字笔记中提炼。只包含原创文字笔记，跳过导入、附件和仅保存的笔记；{provider} 会从最早开始，每次处理 {count} 条。","從開啟學習前儲存的舊文字筆記中提煉。只包含原創文字筆記，略過匯入、附件和僅儲存的筆記；{provider} 會從最早開始，每次處理 {count} 筆。","学習を有効にする前に保存した古いテキストノートを確認します。元のテキストノートのみで、インポート・添付・保存のみのノートは除きます。{provider} が古い順に {count} 件ずつ処理します。"]
+    case .personalHistoryReview: return ["Review past notes","查看过去的笔记","查看過去的筆記","過去のノートを確認"]
+    case .personalHistoryNone: return ["No eligible past notes are waiting.","没有等待提炼的旧笔记。","沒有等待提煉的舊筆記。","確認待ちの古いノートはありません。"]
+    case .personalHistoryFound: return ["Eligible past notes: {count}, from {from} to {to}. The next batch starts with the oldest {batch}.","可提炼的旧笔记：{count} 条，时间从 {from} 到 {to}。下一批先处理最早的 {batch} 条。","可提煉的舊筆記：{count} 筆，時間從 {from} 到 {to}。下一批先處理最早的 {batch} 筆。","確認できる古いノート：{count} 件（{from}〜{to}）。次のバッチは古い順に {batch} 件です。"]
+    case .personalHistorySamples: return ["Examples","示例","範例","例"]
+    case .personalHistoryStart: return ["Learn from these notes","从这些旧笔记中学习","從這些舊筆記中學習","これらのノートから学ぶ"]
+    case .personalHistoryProgress: return ["Reviewing past notes… {count} left in this batch.","正在提炼旧笔记…本批还剩 {count} 条。","正在提煉舊筆記…本批還剩 {count} 筆。","過去のノートを確認中…このバッチは残り {count} 件。"]
+    case .personalHistoryStop: return ["Stop reviewing past notes","停止提炼旧笔记","停止提煉舊筆記","過去のノートの確認を停止"]
+    case .personalSearch: return ["Search Memory","搜索记忆","搜尋記憶","記憶を検索"]
+    case .personalSearchHint: return ["Search memories and scopes","搜索记忆内容或适用范围","搜尋記憶內容或適用範圍","記憶や適用範囲を検索"]
+    case .personalClearSearch: return ["Clear","清除","清除","クリア"]
+    case .personalSearchEmpty: return ["No matching memories","没有匹配的记忆","沒有符合的記憶","一致する記憶はありません"]
+    case .personalSearchEmptyHint: return ["Try another word, or clear the search to see every memory.","换个词试试，或清除搜索查看全部记忆。","換個詞試試，或清除搜尋查看全部記憶。","別の言葉を試すか、検索をクリアしてすべての記憶を表示してください。"]
+    case .personalStopped: return ["Stopped topics","已停止自动学习的主题","已停止自動學習的主題","自動学習を止めたトピック"]
+    case .personalStoppedHint: return ["Future notes about these topics will not update Memory automatically. Forgotten wording and evidence stay blocked when you restore one.","以后关于这些主题的笔记不会自动更新记忆。恢复后，已经忘记的原文和说法仍保持屏蔽。","以後關於這些主題的筆記不會自動更新記憶。恢復後，已經忘記的原文和說法仍保持封鎖。","今後これらのトピックのノートは記憶を自動更新しません。再開しても、忘れた原文と表現は引き続きブロックされます。"]
+    case .personalAllowTopic: return ["Allow again","恢复自动学习","恢復自動學習","自動学習を再開"]
+    case .personalValidUntil: return ["Valid until","有效期至","有效期至","有効期限"]
+    case .personalArchived: return ["Closed items","已结束的条目","已結束的項目","終了した項目"]
+    case .personalRetiredAt: return ["Closed {time}","结束于 {time}","結束於 {time}","{time} に終了"]
+    case .personalRestore: return ["Restore","恢复","恢復","復元"]
+    case .personalPreview: return ["Preview","预览","預覽","プレビュー"]
+    case .personalNeverRead: return ["Not read yet","尚未读取","尚未讀取","まだ読まれていません"]
+    case .personalLastRead: return ["Last read {time}","最近读取：{time}","最近讀取：{time}","最終閲覧：{time}"]
+    case .personalSharePreview: return ["Recipient preview","接收方预览","接收方預覽","共有相手のプレビュー"]
+    case .personalSharePreviewNote: return ["This is exactly what the recipient reads from Memory. Source notes, messages and unselected memories are excluded.","这就是接收方从记忆接口读到的内容，不含笔记原文、消息和未选中的记忆。","這就是接收方從記憶介面讀到的內容，不含筆記原文、訊息和未選中的記憶。","共有相手が記憶から読む内容そのものです。原文ノート、メッセージ、選択していない記憶は含まれません。"]
+    case .personalScope: return ["Applies to","适用于","適用於","対象"]
+    case .personalScopeHint: return ["Optional, e.g. travel stories","可选，例如：写游记时","可選，例如：寫遊記時","任意。例：旅行記を書くとき"]
+    case .personalConflicts: return ["Possible changes","待确认的变化","待確認的變化","確認待ちの変化"]
+    case .personalConflictExplain: return ["A new note may change an existing memory. Nothing changes in chat or shared views until you choose.","新笔记可能改变一条已有记忆。在你选择前，它不会进入聊天上下文或分享内容。","新筆記可能改變一則既有記憶。在你選擇前，它不會進入聊天上下文或分享內容。","新しい記録が既存の記憶を変えるかもしれません。選ぶまでチャットや共有には反映されません。"]
+    case .personalCurrent: return ["Current","现在","現在","現在"]
+    case .personalProposed: return ["From this note","这条新笔记","這則新筆記","この記録から"]
+    case .personalUseNew: return ["Use new","改用新的","改用新的","新しい内容にする"]
+    case .personalKeepBoth: return ["Keep both","都保留","都保留","両方残す"]
+    case .personalDiscard: return ["Discard","忽略","忽略","破棄"]
+    case .personalSimilar: return ["Possible duplicates","可能重复","可能重複","重複の候補"]
+    case .personalMerge: return ["Merge","合并","合併","まとめる"]
+    case .personalMergeHelp: return ["Merge into this memory? Its original sources stay inspectable, and you can split it again.","合并到这条记忆？原来的来源仍可查看，之后也能再拆开。","合併到這則記憶？原本的來源仍可查看，之後也能再拆開。","この記憶にまとめますか？元の出典は確認でき、後で分け直せます。"]
+    case .personalMerged: return ["Merged here","已合并到此处","已合併於此","ここにまとめました"]
+    case .personalSplit: return ["Split","拆分","拆分","分ける"]
+    case .personalForgetAgain: return ["Don't learn this topic again","以后不再学习这个主题","以後不再學習這個主題","この話題を今後覚えない"]
     case .agendaTitle: return ["Schedule","日程","行程","予定"]
     case .agendaEmpty: return ["No upcoming plans","暂无日程","暫無行程","予定はありません"]
     case .agendaEvent: return ["Calendar event","日历事件","行事曆事件","カレンダーの予定"]
@@ -7031,6 +7154,7 @@ enum InterfaceMessage: CaseIterable {
     case .prefsLoadingPrivacySettings: return ["Loading privacy settings…","正在加载隐私设置…","正在載入隱私設定…","プライバシー設定を読み込み中…"]
     case .prefsReviewPrivacy: return ["Privacy information changed. Review the updated details before saving.","隐私说明已更新，请查看后再保存。","隱私說明已更新，請查看後再儲存。","プライバシー情報が更新されました。内容を確認してから保存してください。"]
     case .prefsProcessingPermissions: return ["Processing permissions","数据处理权限","資料處理權限","データ処理の権限"]
+    case .prefsAgentDefaults: return ["Agents start with access to notes, chat history, collections and pages. Allowing AI also enables automatic organization, memory and proactive suggestions for new activity. You can change these in Settings.","智能体默认能访问笔记、聊天记录、合集和页面。首次允许 AI 处理后，新内容会开启自动整理、记忆和主动建议。你可以在设置中分别关闭。","代理程式預設能存取筆記、聊天紀錄、合集和頁面。首次允許 AI 處理後，新內容會開啟自動整理、記憶和主動建議。可在設定中分別關閉。","エージェントは初期設定でノート、会話履歴、コレクション、ページにアクセスできます。AI 処理を許可すると、新しい内容の自動整理、メモリ、提案も有効になります。設定で変更できます。"]
     case .prefsAllowAiProcessing: return ["Allow AI processing","允许 AI 处理数据","允許 AI 處理資料","AI による処理を許可"]
     case .prefsAiReplies: return ["AI replies","AI 回复","AI 回覆","AI の返信"]
     case .prefsAiImageScope: return ["Your message and selected sources. The Agent can inspect photos in this note and current attachments as needed.","Tormie 会发送你的消息和所选资料。需要时，智能体还可查看这条笔记中的照片和当前附件。","Tormie 會傳送你的訊息和所選資料。需要時，代理程式還可查看這則筆記中的照片和目前附件。","メッセージと選択した資料を送信します。必要に応じて、エージェントはこのノートの写真と現在の添付ファイルを確認できます。"]
@@ -11442,6 +11566,40 @@ enum InterfaceMessage: CaseIterable {
     case .switcherWaitingFor: return ["Waiting for {name}…","正在等待 {name}…","正在等待 {name}…","{name} を待っています…"]
     case .switcherToolDeclined: return ["A tool request was declined. This chat only supports text.","工具请求被拒绝。此对话仅支持文本。","工具請求被拒絕。此對話僅支援文字。","ツールのリクエストが拒否されました。このチャットはテキストのみに対応しています。"]
     case .switcherChatWith: return ["{name} chat","{name} 对话","{name} 對話","{name} チャット"]
+    case .contactPeople: return ["Contacts","联系人","聯絡人","連絡先"]
+    case .contactCreate: return ["New contact","新建联系人","新增聯絡人","連絡先を作成"]
+    case .contactUpdate: return ["Update contact","更新联系人","更新聯絡人","連絡先を更新"]
+    case .contactSaved: return ["Saved in People","已保存到人物","已儲存到人物","人物に保存しました"]
+    case .contactDismissed: return ["Not saved","未保存","未儲存","保存しませんでした"]
+    case .contactDismiss: return ["Dismiss","忽略","略過","閉じる"]
+    case .contactSave: return ["Save contact","保存联系人","儲存聯絡人","連絡先を保存"]
+    case .contactName: return ["Name or nickname","姓名或昵称","姓名或暱稱","名前またはニックネーム"]
+    case .contactAlias: return ["Also known as","别名","別名","別名"]
+    case .contactRelationship: return ["Relationship","关系","關係","関係"]
+    case .contactCompany: return ["Organization","公司或组织","公司或組織","所属"]
+    case .contactPhone: return ["Phone","电话","電話","電話番号"]
+    case .contactEmail: return ["Email","邮箱","電郵","メール"]
+    case .contactTags: return ["Tags","标签","標籤","タグ"]
+    case .contactMemory: return ["Memory","记忆","記憶","メモリー"]
+    case .contactMemoryHint: return ["What would you like to remember about them or your time together?","想记住对方的哪些事？也可以写下你们的共同经历。","想記住對方的哪些事？也可以寫下你們的共同經歷。","相手のことや、一緒に過ごした時間について覚えておきたいこと"]
+    case .contactOldMemory: return ["Previous memory","查看原记忆","查看原記憶","変更前のメモリー"]
+    case .contactHistory: return ["Previous versions ({count})","以前的版本（{count}）","以前的版本（{count}）","過去の版（{count}）"]
+    case .contactRestore: return ["Restore","恢复到此版本","恢復到此版本","この版に戻す"]
+    case .contactRestoreConfirm: return ["Restore this earlier version? A new version will be saved and the current wording stays in history.","恢复到这个旧版本？会保存为一个新版本，当前内容仍保留在历史里。","恢復到這個舊版本？會儲存為新版本，目前內容仍保留在歷史裡。","この以前の版に戻しますか？新しい版として保存され、現在の内容も履歴に残ります。"]
+    case .contactEarlier: return ["Earlier version","更早的版本","更早的版本","以前の版"]
+    case .contactSavedChat: return ["Saved from chat","在对话中保存","在對話中儲存","チャットから保存"]
+    case .contactSavedPeople: return ["Saved in People","在 People 中保存","在 People 中儲存","People で保存"]
+    case .contactMemoryFull: return ["Shorten this memory to 8,000 characters to save.","请将记忆缩短到 8,000 字符以内再保存。","請將記憶縮短至 8,000 字元以內再儲存。","8,000 文字以内にしてください。"]
+    case .contactNotes: return ["Notes","备注","備註","メモ"]
+    case .contactMore: return ["More details","更多资料","更多資料","詳細"]
+    case .contactTagHint: return ["Separate tags with commas","多个标签用逗号分隔","用逗號分隔標籤","カンマ区切りで入力"]
+    case .contactPrevious: return ["Previously {value}","原为「{value}」","原為「{value}」","変更前は「{value}」"]
+    case .contactReview: return ["Review contact","核对联系人","確認聯絡人","連絡先を確認"]
+    case .contactEdit: return ["Edit details","编辑资料","編輯資料","詳細を編集"]
+    case .contactError: return ["Check the name and details, then try again.","请检查姓名和资料后重试。","請檢查姓名和資料後再試。","名前と内容を確認してください。"]
+    case .contactConflict: return ["Check People for an existing contact or a newer version.","请在人物中核对同名联系人或最新资料。","請在人物中核對同名聯絡人或最新資料。","同名の連絡先や更新内容を確認してください。"]
+    case .contactFind: return ["Search contacts","搜索联系人","搜尋聯絡人","連絡先を検索"]
+    case .contactEmpty: return ["No contacts found","没有找到联系人","找不到聯絡人","連絡先が見つかりません"]
     case .collectionsGallery: return ["Gallery","画廊","畫廊","ギャラリー"]
     case .collectionsNumber: return ["Number","数字","數字","数値"]
     case .collectionsYesNo: return ["Yes / no","是 / 否","是 / 否","はい / いいえ"]
@@ -11499,6 +11657,12 @@ enum InterfaceMessage: CaseIterable {
     case .collectionsEditEntry: return ["Edit entry","编辑条目","編輯項目","項目を編集"]
     case .collectionsCategoryLabel: return ["Category","分类","分類","カテゴリ"]
     case .collectionsEntryLabel: return ["Entry","条目","項目","項目"]
+    case .collectionsMoreMentions: return ["More notes mentioning {name}","更多提到 {name} 的笔记","更多提到 {name} 的筆記","{name} に言及した他のノート"]
+    case .collectionsMoreMentionsHint: return ["Found in your saved notes but not in this timeline yet. Open one, or add it with its original source.","这些笔记提到了这个人，但还没有进入时间线。可以打开原笔记，或连同原文来源加入。","這些筆記提到了這個人，但還沒有進入時間軸。可以開啟原筆記，或連同原文來源加入。","保存したノートに見つかりましたが、まだタイムラインにはありません。開いて確認するか、元の出典付きで追加できます。"]
+    case .collectionsMentionedTogether: return ["People mentioned together","一起出现在笔记里的人","一起出現在筆記裡的人","同じノートに登場する人"]
+    case .collectionsMentionedTogetherHint: return ["Saved people who appear in the same notes as {name}. Open one to review that connection.","与 {name} 出现在同一篇笔记里的已保存人物。打开即可查看这段联系。","與 {name} 出現在同一篇筆記裡的已儲存人物。開啟即可查看這段連結。","「{name}」と同じノートに登場する保存済みの人物です。開いてつながりを確認できます。"]
+    case .collectionsSharedNotes: return ["Shared notes: {count}","共同笔记：{count}","共同筆記：{count}","共通のノート：{count} 件"]
+    case .collectionsAddToTimeline: return ["Add to timeline","加入时间线","加入時間軸","タイムラインに追加"]
     case .collectionsOriginalsUnchanged: return ["The original note and its saved version stay unchanged.","原始笔记及其已保存版本保持不变。","原始筆記及其已儲存版本保持不變。","元のノートと保存済みバージョンは変更されません。"]
     case .collectionsRemoveEntry: return ["Remove entry","移除条目","移除項目","項目を削除"]
     case .collectionsSettingsOn: return ["Library organization is on. Choose which categories Tormie can add to in Customize.","资料库整理已开启。可在自定义中选择 Tormie 可以添加到的分类。","資料庫整理已開啟。可在自訂中選擇 Tormie 可以新增到的分類。","ライブラリ整理はオンです。カスタマイズで Tormie が追加できるカテゴリを選んでください。"]

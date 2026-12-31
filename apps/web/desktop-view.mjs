@@ -33,9 +33,9 @@ export function desktopInsightButton(id,{local=false,hint,unread=false}={}){
  const label=hint||activeTranslator()('desktop.discussWithAI');
  return `<button type="button" class="record-insight" ${unread?'data-unread ':''}${local?'data-action="card-insight" data-id':'data-desktop-discuss'}="${esc(id)}" aria-label="${esc(label)}" title="${esc(label)}">${icon('insight',16)}</button>`;
 }
-export function desktopShareButton(id,{local=false}={}){
+export function desktopShareButton(id,{local=false,tabIndex=0}={}){
  const label=esc(activeTranslator()('desktop.shareCard'));
- return `<button type="button" class="record-share" ${local?'data-action="share-note" data-id':'data-desktop-share'}="${esc(id)}" aria-label="${label}" title="${label}" aria-haspopup="dialog">${icon('share',16)}</button>`;
+ return `<button type="button" class="record-share" ${local?'data-action="share-note" data-id':'data-desktop-share'}="${esc(id)}"${tabIndex<0?' tabindex="-1"':''} aria-label="${label}" title="${label}" aria-haspopup="dialog">${icon('share',16)}</button>`;
 }
 export function desktopCaptureFooter({format='',tools='',search='',routing='',recipient='',save=''}){
  return `<div class="capture-footer">${format}<div class="capture-tools" role="toolbar" aria-label="${esc(activeTranslator()('desktop.noteTools'))}">${tools}</div>${search}${routing}${recipient}${save}</div>`;

@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../../server/store.mjs';
-import { CardTools, cardToolDefinitions } from '../../server/card-tools.mjs';
+import { CardTools, cardToolDefinitions, resolveRelativeRange } from '../../server/card-tools.mjs';
+import { Library } from '../../server/library.mjs';
 import { z } from 'zod';
 
 const ref = record => ({ record_id: record.id, version: record.version });
@@ -242,6 +244,201 @@ test('Chinese feed filters combine literal keyword intersections, hierarchical t
   assert.equal(f.store.listRecords(f.user.id, options).total, 0);
 });
 
+test('auto and hybrid find notes by media kind and attachment type while literal stays text-only', t => {
+  const f = fixture(t);
+  const audio = f.add('周六录音', { kind: 'audio' });
+  const image = f.add('周末散步', { kind: 'image' });
+  const pdf = f.store.createAsset(f.user.id, { filename: '归档.bin', mimeType: 'application/pdf', bytes: Buffer.from('pdf') });
+  const fileNote = f.add('材料', { kind: 'file', assets: [pdf] });
+  const textNote = f.add('关于语音的笔记。');
+  const peerAudio = f.add('周末录音', { kind: 'audio' }, f.other.id);
+  const found = f.run('tormie_notes_search', { query: '语音', mode: 'hybrid' }, { budget: 10000 });
+  assert.deepEqual(new Set(found.items.map(item => item.ref.record_id)), new Set([audio.id, textNote.id]));
+  assert.equal(found.items.find(item => item.ref.record_id === audio.id).match_kind, 'media');
+  assert.equal(found.items.find(item => item.ref.record_id === textNote.id).match_kind, 'literal');
+  assert.equal(found.items.some(item => item.ref.record_id === peerAudio.id), false);
+  const photos = f.run('tormie_notes_search', { query: '我的照片', mode: 'hybrid' }, { budget: 10000 });
+  assert.deepEqual(photos.items.map(item => item.ref.record_id), [image.id]);
+  const attachments = f.run('tormie_notes_search', { query: '附件', mode: 'hybrid' }, { budget: 10000 });
+  assert.deepEqual(attachments.items.map(item => item.ref.record_id), [fileNote.id]);
+  assert.equal(attachments.items[0].match_kind, 'media');
+  assert.deepEqual(f.run('tormie_notes_search', { query: '语音', mode: 'literal' }, { budget: 10000 }).items.map(item => item.ref.record_id), [textNote.id]);
+  assert.equal(f.run('tormie_notes_search', { query: '语音 咖啡', mode: 'hybrid' }, { budget: 10000 }).items.length, 0);
+});
+
+test('auto and hybrid search match saved place associations without widening literal search or accounts', t => {
+  const f = fixture(t);
+  const placeOnly = f.add('今天散步很舒服。');
+  const textNote = f.add('银沙滩晨跑。');
+  const peerNote = f.add('今天散步也很舒服。', {}, f.other.id);
+  const placeRow = (owner, record) => f.store.db.prepare('INSERT INTO record_places VALUES(?,?,?,?,?,?)')
+    .run(owner, record.id, 'captured', 'osm:node/1', JSON.stringify({ id: 'osm:node/1', label: '银沙滩', aliases: ['银沙滩'] }), JSON.stringify(['银沙滩', 'yinshatan']));
+  placeRow(f.user.id, placeOnly);
+  placeRow(f.other.id, peerNote);
+  const found = f.run('tormie_notes_search', { query: '银沙滩', mode: 'hybrid' }, { budget: 10000 });
+  assert.deepEqual(found.items.map(item => [item.ref.record_id, item.match_kind]), [[textNote.id, 'literal'], [placeOnly.id, 'place']]);
+  assert.equal(found.items.some(item => item.ref.record_id === peerNote.id), false);
+  const auto = f.run('tormie_notes_search', { query: '银沙滩' }, { budget: 10000 });
+  assert.deepEqual(new Set(auto.items.map(item => item.ref.record_id)), new Set([textNote.id, placeOnly.id]));
+  assert.equal(f.run('tormie_notes_search', { query: '银沙滩', mode: 'literal' }, { budget: 10000 }).items.length, 1);
+  const later = f.add('未写地名的新记录。');
+  f.run('tormie_notes_search', { query: '银沙滩', mode: 'hybrid' }, { budget: 10000 });
+  placeRow(f.user.id, later);
+  f.store.event(f.user.id, 'record_place', later.id, { id: later.id });
+  const refreshed = f.run('tormie_notes_search', { query: '银沙滩', mode: 'hybrid' }, { budget: 10000 });
+  assert.ok(refreshed.items.some(item => item.ref.record_id === later.id && item.match_kind === 'place'));
+});
+
+test('relative capture ranges resolve deterministic local calendar windows and reject ambiguous combinations', t => {
+  const f = fixture(t);
+  const at = Date.parse('2026-12-31T12:00:00Z');
+  assert.deepEqual(resolveRelativeRange('today', 'UTC', at), { gte: '2026-12-31T00:00:00.000Z', lt: '2027-01-01T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('yesterday', 'UTC', at), { gte: '2026-12-30T00:00:00.000Z', lt: '2026-12-31T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('last_7_days', 'UTC', at), { gte: '2026-12-25T00:00:00.000Z', lt: '2027-01-01T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('last_30_days', 'UTC', at), { gte: '2026-12-02T00:00:00.000Z', lt: '2027-01-01T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('this_week', 'UTC', at), { gte: '2026-12-28T00:00:00.000Z', lt: '2027-01-04T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('last_week', 'UTC', at), { gte: '2026-12-21T00:00:00.000Z', lt: '2026-12-28T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('this_month', 'UTC', at), { gte: '2026-12-01T00:00:00.000Z', lt: '2027-01-01T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('last_month', 'UTC', at), { gte: '2026-11-01T00:00:00.000Z', lt: '2026-12-01T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('this_year', 'UTC', at), { gte: '2026-01-01T00:00:00.000Z', lt: '2027-01-01T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('last_year', 'UTC', at), { gte: '2025-01-01T00:00:00.000Z', lt: '2026-01-01T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('today', 'Asia/Shanghai', at), { gte: '2026-12-30T16:00:00.000Z', lt: '2026-12-31T16:00:00.000Z' });
+  const realNow = Date.now;
+  Date.now = () => at;
+  try {
+    const inside = f.add('Synthetic recent note.', { captured_at: '2026-12-30T12:00:00Z' });
+    f.add('Synthetic older note.', { captured_at: '2026-12-20T12:00:00Z' });
+    const found = f.run('tormie_notes_search', { query: 'Synthetic', filters: { relative: { range: 'last_7_days' }, timezone: 'UTC' } });
+    assert.deepEqual(found.items.map(item => item.ref.record_id), [inside.id]);
+    assert.deepEqual(found.resolved_bounds, { field: 'captured_at', timezone: 'UTC', gte: '2026-12-25T00:00:00.000Z', lt: '2027-01-01T00:00:00.000Z' });
+    assert.throws(() => f.run('tormie_notes_search', { query: 'Synthetic', filters: { relative: { range: 'today' }, captured_at: { gte: '2026-12-01T00:00:00Z' } } }), { code: 'invalid_card_filter' });
+    assert.throws(() => f.run('tormie_notes_search', { query: 'Synthetic', filters: { relative: { range: 'today', timezone: 'UTC' }, timezone: 'Asia/Shanghai' } }), { code: 'invalid_card_filter' });
+    assert.throws(() => f.run('tormie_notes_search', { query: 'Synthetic', filters: { relative: { range: 'bogus' } } }), { code: 'invalid_card_filter' });
+    const search = z.fromJSONSchema(cardToolDefinitions.find(item => item.name === 'tormie_notes_search').inputSchema);
+    assert.equal(search.safeParse({ query: '工作', filters: { relative: { range: 'last_month', timezone: 'Asia/Shanghai' } } }).success, true);
+    assert.equal(search.safeParse({ query: '工作', filters: { relative: { range: 'never' } } }).success, false);
+  } finally { Date.now = realNow; }
+});
+
+test('related notes connect shared People names and aliases across notes without widening selected scopes', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-related-people-'));
+  const store = new Store(directory), library = new Library(store);
+  store.library = library;
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const owner = store.createUser('related-people@example.invalid', 'synthetic-password').id;
+  const tools = new CardTools(store);
+  const seed = store.createRecord(owner, { text: '林知秋第一次和我在松柏桥晨跑。' }, randomUUID());
+  const tea = store.createRecord(owner, { text: '林知秋喜欢桂花茶，跑完常去桥头那家茶馆。' }, randomUUID());
+  const aliasOnly = store.createRecord(owner, { text: '小秋约我周末去喝茶。' }, randomUUID());
+  const unrelated = store.createRecord(owner, { text: '今天天气不错。' }, randomUUID());
+  library.collections.settings(owner, { mode: 'read' });
+  library.contacts.decide(owner, 'save', {
+    profile: { name: '林知秋', alias: '小秋', tags: [], relationship: '', company: '', email: '', phone: '', notes: '' }
+  }, randomUUID());
+  const run = (options = {}) => tools.execute(owner, 'tormie_notes_related',
+    { seeds: [{ record_id: seed.id, version: 1 }], limit: 10 }, { scope: { kind: 'library' }, budget: 10000, ...options });
+  const found = run();
+  assert.deepEqual(new Set(found.items.map(item => item.ref.record_id)), new Set([tea.id, aliasOnly.id]));
+  assert.equal(found.items.some(item => item.ref.record_id === unrelated.id), false);
+  const selected = { kind: 'selected', refs: [seed, tea, aliasOnly].map(record => ({ record_id: record.id, version: 1 })) };
+  assert.equal(run({ scope: selected }).items.length, 0);
+  library.collections.settings(owner, { mode: 'off' });
+  assert.equal(run().items.length, 0);
+});
+
+test('auto and hybrid resolve saved People aliases in both directions while literal stays strict', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-alias-bidirectional-'));
+  const store = new Store(directory), library = new Library(store);
+  store.library = library;
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const owner = store.createUser('alias-both@example.invalid', 'synthetic-password').id;
+  const tools = new CardTools(store);
+  const run = (args, options = {}) => tools.execute(owner, 'tormie_notes_search', { limit: 10, ...args }, { scope: { kind: 'library' }, budget: 10000, ...options });
+  const savePerson = (name, alias) => library.contacts.decide(owner, 'save', {
+    profile: { name, alias, tags: [], relationship: '', company: '', email: '', phone: '', notes: '' }
+  }, randomUUID());
+  const canonical = store.createRecord(owner, { text: '林知秋喜欢桂花茶。' }, randomUUID());
+  const aliasOnly = store.createRecord(owner, { text: '小秋约我周末去喝茶。' }, randomUUID());
+  library.collections.settings(owner, { mode: 'read' });
+  savePerson('林知秋', '小秋');
+  for (const args of [{ query: '小秋', mode: 'hybrid' }, { query: '小秋' }, { query: '林知秋', mode: 'hybrid' }, { query: '林知秋' }]) {
+    const found = run(args);
+    assert.deepEqual(new Set(found.items.map(item => item.ref.record_id)), new Set([canonical.id, aliasOnly.id]), JSON.stringify(args));
+  }
+  assert.deepEqual(run({ query: '小秋', mode: 'literal' }).items.map(item => item.ref.record_id), [aliasOnly.id]);
+  assert.deepEqual(run({ query: '林知秋', mode: 'literal' }).items.map(item => item.ref.record_id), [canonical.id]);
+  savePerson('林秋', '小秋');
+  assert.deepEqual(run({ query: '林知秋', mode: 'hybrid' }).items.map(item => item.ref.record_id), [canonical.id]);
+});
+
+test('local bilingual concepts recall everyday paraphrases without widening literal or constrained queries', t => {
+  const f = fixture(t);
+  const cases = [
+    [f.add('最近晚上总是失眠，凌晨三点还睡不着。'), '翻来覆去睡不着'],
+    [f.add('房东说下个月房租涨了，要重新记账。'), '租房预算'],
+    [f.add('明天去诊所挂号，牙有点疼。'), '去医院看牙'],
+    [f.add('朋友生日我准备了伴手礼。'), '生日礼物'],
+    [f.add('小猫今天不吃饭，宠物医院说可能感冒。'), '狗狗生病了'],
+    [f.add('明天有个工作面试，要准备自我介绍。'), '面试准备'],
+  ];
+  for (const [note, query] of cases) {
+    const found = f.run('tormie_notes_search', { query, mode: 'hybrid' });
+    assert.equal(found.items[0]?.ref.record_id, note.id, query);
+    assert.equal(found.items[0].match_kind, 'concept', query);
+    assert.equal(f.run('tormie_notes_search', { query, mode: 'literal' }).items.length, 0, query);
+  }
+  assert.equal(f.run('tormie_notes_search', { query: '看病 咖啡 合同', mode: 'hybrid' }).items.length, 0);
+});
+
+test('search finds notes by attachment filename while respecting attachment metadata scope', t => {
+  const f = fixture(t);
+  const asset = f.store.createAsset(f.user.id, { filename: '2026年发票-扫描.pdf', mimeType: 'application/pdf', bytes: Buffer.from('Synthetic PDF') });
+  const note = f.add('这是一张带有附件的记录。', { assets: [asset] });
+  const found = f.run('tormie_notes_search', { query: '发票 扫描', mode: 'hybrid' });
+  assert.equal(found.items[0].ref.record_id, note.id);
+  assert.equal(found.items[0].match_kind, 'attachment');
+  assert.equal(found.items[0].metadata.attachments[0].filename, '2026年发票-扫描.pdf');
+  assert.deepEqual(f.store.listRecords(f.user.id, { q: '发票', match: 'keywords' }).records.map(record => record.id), [note.id]);
+  const hidden = f.run('tormie_notes_search', { query: '发票 扫描', mode: 'hybrid' }, { scope: { kind: 'library', includeAttachments: false } });
+  assert.equal(hidden.items.length, 0);
+  const literal = f.run('tormie_notes_search', { query: '扫描.pdf', mode: 'literal' });
+  assert.equal(literal.items[0].ref.record_id, note.id);
+  const expanded = f.run('tormie_notes_search', { query: '报销材料', mode: 'hybrid', expansions: ['扫描.pdf'] });
+  assert.equal(expanded.items[0].ref.record_id, note.id);
+  assert.equal(expanded.items[0].matched_expansion, '扫描.pdf');
+  const receipt = f.store.createAsset(f.user.id, { filename: '报销单.pdf', mimeType: 'application/pdf', bytes: Buffer.from('Synthetic receipt') });
+  f.store.updateRecord(f.user.id, note.id, { expected_version: 1, append_asset_ids: [receipt.id] }, 'append-receipt');
+  const appended = f.run('tormie_notes_search', { query: '报销单', mode: 'hybrid' });
+  assert.equal(appended.items[0].ref.record_id, note.id);
+  assert.equal(appended.items[0].ref.version, 2);
+  assert.equal(appended.items[0].match_kind, 'attachment');
+});
+
+test('explicit expansions merge independent clue matches after original results and mark their source', t => {
+  const f = fixture(t);
+  const filmPlan = f.add('想看《千与千寻》，小林推荐的。');
+  const filmView = f.add('Spirited Away 看过了，配乐很喜欢。');
+  const otherFilm = f.add('Spirited Away from another account.', {}, f.other.id);
+  const plain = f.run('tormie_notes_search', { query: '千与千寻', mode: 'hybrid' });
+  assert.deepEqual(plain.items.map(item => item.ref.record_id), [filmPlan.id]);
+  const withExpansion = f.run('tormie_notes_search', { query: '千与千寻', mode: 'hybrid', expansions: ['Spirited Away'] });
+  assert.deepEqual(new Set(withExpansion.items.map(item => item.ref.record_id)), new Set([filmPlan.id, filmView.id]));
+  assert.deepEqual(withExpansion.expanded_queries, ['Spirited Away']);
+  assert.equal(withExpansion.items.some(item => item.ref.record_id === otherFilm.id), false);
+  assert.equal(withExpansion.items.find(item => item.ref.record_id === filmView.id).matched_expansion, 'Spirited Away');
+  assert.ok(withExpansion.items.findIndex(item => item.ref.record_id === filmPlan.id) <
+    withExpansion.items.findIndex(item => item.ref.record_id === filmView.id));
+  const expense = f.add('弄坏了陶瓷盖子，花了三百五。');
+  const paraphrase = f.run('tormie_notes_search', { query: '替换餐具的开销', mode: 'hybrid', expansions: ['陶瓷盖子 三百五'] });
+  const expenseItem = paraphrase.items.find(item => item.ref.record_id === expense.id);
+  assert.equal(expenseItem.match_kind, 'concept');
+  assert.equal(expenseItem.matched_expansion, undefined);
+  assert.throws(() => f.run('tormie_notes_search', { query: '千与千寻', expansions: 'Spirited Away' }), { code: 'invalid_card_arguments' });
+  assert.throws(() => f.run('tormie_notes_search', { query: '千与千寻', expansions: Array.from({ length: 11 }, (_, i) => 'clue ' + i) }), { code: 'invalid_card_arguments' });
+  assert.throws(() => f.run('tormie_notes_search', { query: '千与千寻', expansions: [''] }), { code: 'invalid_card_arguments' });
+  assert.throws(() => f.run('tormie_notes_search', { query: '千与千寻', expansions: ['x'.repeat(101)] }), { code: 'invalid_card_arguments' });
+});
+
 test('hybrid reranks exact wording before bilingual concepts and returns exact spans', t => {
   const f = fixture(t);
   const precise = f.add('A synthetic note about career change.');
@@ -264,6 +461,62 @@ test('hybrid reranks exact wording before bilingual concepts and returns exact s
     assert.deepEqual(f.run('tormie_notes_search', { query, mode: 'hybrid' }).items.map(item => item.ref.record_id), [rollout.id]);
   const long = 'Could you please search everything that I might have written at various moments over a number of years and find what I need about career change?';
   assert.doesNotThrow(() => f.run('tormie_notes_search', { query: long, mode: 'hybrid' }));
+});
+
+test('hybrid resolves saved People aliases by word segment without widening scope or guessing namesakes', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-alias-search-'));
+  const store = new Store(directory), library = new Library(store);
+  store.library = library;
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const owner = store.createUser('alias-owner@example.invalid', 'synthetic-password').id;
+  const peer = store.createUser('alias-peer@example.invalid', 'synthetic-password').id;
+  const tools = new CardTools(store);
+  const add = (text, extra = {}, user = owner) => store.createRecord(user, { text, ...extra }, randomUUID());
+  const run = (args, options = {}) => tools.execute(owner, 'tormie_notes_search', { limit: 10, ...args }, { scope: { kind: 'library' }, budget: 10000, ...options });
+  const savePerson = (name, alias) => library.contacts.decide(owner, 'save', {
+    profile: { name, alias, tags: [], relationship: '', company: '', email: '', phone: '', notes: '' }
+  }, randomUUID());
+  const runNote = add('林知秋第一次和我在松柏桥晨跑。');
+  const tea = add('林知秋喜欢桂花茶，跑完常去桥头那家茶馆。');
+  const voice = add('周六录音', { kind: 'audio', meta: { text_layer: 'original_text', transcript: { text: '下次给林知秋带合照，记得洗两张。', derived: true, provider: 'doubao' } } });
+  const other = add('林秋喜欢红茶，不喜欢桂花茶。');
+  const decoy = add('林知秋千的笔记。');
+  add('林知秋 隔壁账号', {}, peer);
+  // Without People access an alias is only an ordinary literal term.
+  assert.equal(run({ query: '小秋', mode: 'hybrid' }).items.length, 0);
+  library.collections.settings(owner, { mode: 'read' });
+  savePerson('林知秋', '小秋');
+  const found = run({ query: '小秋', mode: 'hybrid' });
+  assert.deepEqual(new Set(found.items.map(item => item.ref.record_id)), new Set([runNote.id, tea.id, voice.id, decoy.id]));
+  assert.equal(found.effective_mode, 'hybrid');
+  assert.deepEqual(found.resolved_aliases, [{ term: '小秋', name: '林知秋' }]);
+  assert.ok(found.items.every(item => item.match_kind === 'alias'));
+  assert.equal(found.items.find(item => item.ref.record_id === voice.id).coordinate, 'derived_transcript');
+  assert.equal(found.items.some(item => item.ref.record_id === other.id), false);
+  // Literal mode stays exact and selected scopes do not consult People.
+  assert.equal(run({ query: '小秋', mode: 'literal' }).items.length, 0);
+  const selected = { kind: 'selected', refs: [{ record_id: tea.id, version: 1 }] };
+  assert.equal(run({ query: '小秋', mode: 'hybrid' }, { scope: selected }).items.length, 0);
+  // Other terms still require a match, and aliases also resolve inside a phrase.
+  assert.deepEqual(run({ query: '小秋 桂花茶', mode: 'hybrid' }).items.map(item => item.ref.record_id), [tea.id]);
+  assert.deepEqual(run({ query: '小秋的桂花茶', mode: 'hybrid' }).items.map(item => item.ref.record_id), [tea.id]);
+  assert.equal(run({ query: '小秋 咖啡', mode: 'hybrid' }).items.length, 0);
+  // An alias prefix inside an unrelated longer word is not substituted.
+  assert.equal(run({ query: '小秋千', mode: 'hybrid' }).items.length, 0);
+  // Latin multi-word aliases resolve on token boundaries.
+  savePerson('陈默', 'Xiao Qiu');
+  const latinNote = add('陈默 sent photos from the trip.');
+  const latin = run({ query: 'Xiao Qiu photos', mode: 'hybrid' });
+  assert.deepEqual(latin.items.map(item => item.ref.record_id), [latinNote.id]);
+  assert.deepEqual(latin.resolved_aliases, [{ term: 'Xiao Qiu', name: '陈默' }]);
+  // Turning People access off removes expansion; cached results follow the setting.
+  library.collections.settings(owner, { mode: 'off' });
+  assert.equal(run({ query: '小秋', mode: 'hybrid' }).items.length, 0);
+  library.collections.settings(owner, { mode: 'read' });
+  assert.equal(run({ query: '小秋', mode: 'hybrid' }).items.length, 4);
+  // A second person sharing the alias makes it ambiguous; search never guesses.
+  savePerson('林秋', '小秋');
+  assert.equal(run({ query: '小秋', mode: 'hybrid' }).items.length, 0);
 });
 
 test('Chinese why questions retrieve both dated approval decisions with exact sources', t => {
@@ -382,4 +635,101 @@ test('hybrid retrieval keeps the named place and both concepts when searching a 
     assert.equal(response.items[0].preview,target.text);
   }
   assert.equal(run('tormie_notes_search',{mode:'literal',query:'青岛轮渡晚点'}).items.length,0);
+});
+
+test('a unique distinctive relationship resolves to a saved person while generic, ambiguous and literal cases do not', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-relationship-search-'));
+  const store = new Store(directory), library = new Library(store);
+  store.library = library;
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const owner = store.createUser('relationship-owner@example.invalid', 'synthetic-password').id;
+  const tools = new CardTools(store);
+  const add = text => store.createRecord(owner, { text }, randomUUID());
+  const run = (args, options = {}) => tools.execute(owner, 'tormie_notes_search', { limit: 10, ...args }, { scope: { kind: 'library' }, budget: 10000, ...options });
+  const savePerson = (name, alias, relationship) => library.contacts.decide(owner, 'save', {
+    profile: { name, alias, tags: [], relationship, company: '', email: '', phone: '', notes: '' }
+  }, randomUUID());
+  library.collections.settings(owner, { mode: 'read' });
+  savePerson('林知秋', '小秋', '跑友');
+  savePerson('陈默', '', '同事');
+  savePerson('周予安', '', '邻居');
+  const tea = add('林知秋喜欢桂花茶。');
+  add('周予安送了我陶瓷盖子。');
+  const found = run({ query: '跑友 桂花茶', mode: 'hybrid' });
+  assert.deepEqual(found.items.map(item => item.ref.record_id), [tea.id]);
+  assert.deepEqual(found.resolved_aliases, [{ term: '跑友', name: '林知秋' }]);
+  assert.ok(found.items.every(item => item.match_kind === 'alias'));
+  assert.deepEqual(run({ query: '跑友', mode: 'hybrid' }).items.map(item => item.ref.record_id), [tea.id]);
+  assert.equal(run({ query: '同事 陶瓷盖子', mode: 'hybrid' }).items.length, 0);
+  assert.equal(run({ query: '跑友 桂花茶', mode: 'literal' }).items.length, 0);
+  savePerson('另一位邻居', '', '邻居');
+  assert.equal(run({ query: '邻居 陶瓷盖子', mode: 'hybrid' }).items.length, 0);
+  library.collections.settings(owner, { mode: 'off' });
+  assert.equal(run({ query: '跑友 桂花茶', mode: 'hybrid' }).items.length, 0);
+});
+
+test('saved place associations combine with content clues and natural place phrasing', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-place-clue-search-'));
+  const store = new Store(directory), library = new Library(store);
+  store.library = library;
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const owner = store.createUser('place-clue@example.invalid', 'synthetic-password').id;
+  const peer = store.createUser('place-clue-peer@example.invalid', 'synthetic-password').id;
+  const tools = new CardTools(store);
+  const add = (text, extra = {}, user = owner) => store.createRecord(user, { text, ...extra }, randomUUID());
+  const run = (args, options = {}) => tools.execute(owner, 'tormie_notes_search', { limit: 10, ...args }, { scope: { kind: 'library' }, budget: 10000, ...options });
+  const placeOnly = add('今天散步很舒服。'), other = add('银沙滩附近新开了咖啡店。'), peerNote = add('今天散步很舒服。', {}, peer);
+  const placeRow = (record, user) => store.db.prepare('INSERT INTO record_places VALUES(?,?,?,?,?,?)')
+    .run(user, record.id, 'captured', 'osm:node/1', JSON.stringify({ id: 'osm:node/1', label: '银沙滩', aliases: ['银沙滩'] }), JSON.stringify(['银沙滩', 'yinshatan']));
+  placeRow(placeOnly, owner); placeRow(other, owner); placeRow(peerNote, peer);
+  const exact = run({ query: '银沙滩', mode: 'hybrid' });
+  assert.deepEqual(new Set(exact.items.map(item => item.ref.record_id)), new Set([placeOnly.id, other.id]));
+  const mixed = run({ query: '银沙滩 散步', mode: 'hybrid' });
+  assert.ok(mixed.items.some(item => item.ref.record_id === placeOnly.id));
+  assert.equal(mixed.items.some(item => item.ref.record_id === other.id), false);
+  assert.equal(mixed.items.some(item => item.ref.record_id === peerNote.id), false);
+  assert.equal(mixed.query_info.place_filter, '银沙滩');
+  assert.ok(run({ query: '在银沙滩散步', mode: 'hybrid' }).items.some(item => item.ref.record_id === placeOnly.id));
+  const phrase = run({ query: '在银沙滩', mode: 'hybrid' });
+  assert.deepEqual(new Set(phrase.items.map(item => item.ref.record_id)), new Set([placeOnly.id, other.id]));
+  assert.ok(phrase.items.every(item => item.match_kind === 'place'));
+  assert.equal(run({ query: '银沙滩 散步', mode: 'literal' }).items.length, 0);
+  assert.equal(run({ query: '银沙滩 咖啡', mode: 'hybrid' }).items.some(item => item.ref.record_id === placeOnly.id), false);
+});
+
+test('combined place and media constraints find place-linked media without text clues', t => {
+  const { store, user, add, run } = fixture(t);
+  const imageAt = add('黄昏海边', { kind: 'image' });
+  const imageElsewhere = add('海边日落', { kind: 'image' });
+  const textAt = add('今天散步很舒服。');
+  const placeRow = record => store.db.prepare('INSERT INTO record_places VALUES(?,?,?,?,?,?)')
+    .run(user.id, record.id, 'captured', 'osm:node/1', JSON.stringify({ id: 'osm:node/1', label: '银沙滩', aliases: ['银沙滩'] }), JSON.stringify(['银沙滩', 'yinshatan']));
+  placeRow(imageAt); placeRow(textAt);
+  const noClue = run('tormie_notes_search', { query: '银沙滩 照片', mode: 'hybrid' });
+  assert.deepEqual(new Set(noClue.items.map(item => item.ref.record_id)), new Set([imageAt.id]));
+  assert.deepEqual(noClue.query_info.combined_filter, { media: 'image', place: '银沙滩' });
+  const withClue = run('tormie_notes_search', { query: '银沙滩 照片 海边', mode: 'hybrid' });
+  assert.deepEqual(new Set(withClue.items.map(item => item.ref.record_id)), new Set([imageAt.id]));
+  assert.equal(withClue.items.some(item => item.ref.record_id === imageElsewhere.id), false);
+  const natural = run('tormie_notes_search', { query: '银沙滩的照片', mode: 'hybrid' });
+  assert.deepEqual(new Set(natural.items.map(item => item.ref.record_id)), new Set([imageAt.id]));
+  assert.equal(run('tormie_notes_search', { query: '银沙滩 照片', mode: 'literal' }).items.length, 0);
+});
+
+test('shared client concept matcher agrees with the service concept layer', async () => {
+  const { conceptQuery, matchConceptLayer } = await import('../../server/card-search.mjs');
+  const { conceptTextMatches } = await import('../../apps/web/retrieval-concepts.mjs');
+  const samples = [
+    ['budgeting', '整理房租、预算和押金清单。', true],
+    ['budgeting coffee', '整理房租、预算和押金清单。', false],
+    ['lessons learned', '季度复盘计划', true],
+    ['换工作', '我准备跳槽了。', true],
+    ['替换餐具的开销', '陶瓷盖子摔坏了，花了三百五。', true],
+    ['opaqueidentifier', '整理房租、预算和押金清单。', false],
+  ];
+  for (const [query, text, expected] of samples) {
+    const concept = conceptQuery(query);
+    assert.equal(Boolean(matchConceptLayer(text, [], concept)), expected, query);
+    assert.equal(conceptTextMatches(text, [], concept), expected, query);
+  }
 });

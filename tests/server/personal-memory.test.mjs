@@ -303,6 +303,7 @@ test('account deletion removes Memory work, history and all grants without affec
   await setup();
   const peer=store.createUser('peer@example.invalid','synthetic-test-pass').id;
   memory.add(peer,{section:'ongoing',basis:'owner',value:'Peer only.'});
+  memory.suppress(user,'topic','demo.topic');
   await req('/records',{body:note});
   await memory.processNext();
   const [row]=memory.rows(user);
@@ -311,7 +312,7 @@ test('account deletion removes Memory work, history and all grants without affec
   assert.equal(memory.inspect(user).jobs.queued,1);
   const erase=await req('/auth/account',{method:'DELETE',body:{confirmation:'DELETE'}});
   assert.equal(erase.deleted,true,JSON.stringify(erase));
-  for(const table of ['personal_jobs','personal_items','personal_grants','personal_settings']){
+  for(const table of ['personal_jobs','personal_items','personal_grants','personal_settings','personal_suppressions']){
     assert.equal(store.db.prepare('SELECT count(*) AS n FROM '+table+' WHERE user_id=?').get(user).n,0);
   }
   assert.equal(await memory.processNext(),false);
@@ -395,3 +396,540 @@ test('an undated focus cannot replace an explicit deadline, even with a matching
   await memory.processNext();
   assert.deepEqual(memory.rows(user).map(row=>[row.id,row.until]),[[original.id,until]]);
 });
+test('scoped topics hold conflicting statements for owner review and keep chat and sharing in step',async t=>{
+  const {setup,req,change,memory,user,choose}=await fixture(t);
+  await setup();
+  const first='For travel stories I prefer the route first.';
+  choose(()=>[{value:'Travel stories start with the route.',quote:first,basis:'stated',section:'ongoing',scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:first,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  const [original]=memory.rows(user);
+  assert.equal(original.scope,'travel stories');
+  assert.equal(original.topic,'travelogue.opening');
+  assert.deepEqual(memory.chat(user)[0],{value:original.value,section:'ongoing',until:null,basis:'stated',scope:'travel stories'});
+  const exact=await change({action:'grant',name:'Writer',days:2,selection:[{id:original.id,revision:1}]});
+  const follow=await change({action:'grant',name:'Editor',days:2,selection:[{id:original.id,revision:1,follow:true}]});
+  assert.deepEqual((await req('/profile',exact)).items,[{section:'ongoing',value:original.value,scope:'travel stories'}]);
+
+  const next='For travel stories, open with a scene instead.';
+  choose(()=>[{value:'Travel stories open with a scene.',quote:next,basis:'stated',section:'ongoing',scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:next,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  let view=await req('/personal-memory');
+  assert.equal(view.items.length,1);
+  assert.equal(view.conflicts.length,1);
+  const pending=view.conflicts[0];
+  assert.equal(pending.current.value,original.value);
+  assert.equal(pending.value,'Travel stories open with a scene.');
+  assert.equal(pending.source.quote,next);
+  assert.equal(pending.scope,'travel stories');
+  assert.equal(memory.chat(user)[0].value,original.value);
+  assert.equal((await req('/profile',exact)).items[0].value,original.value);
+  assert.equal((await req('/profile',follow)).items[0].value,original.value);
+
+  const replaced=await change({action:'resolve',id:pending.id,revision:pending.revision,resolution:'replace'});
+  assert.equal(replaced.status,200,JSON.stringify(replaced));
+  assert.equal(replaced.conflicts.length,0);
+  assert.equal(replaced.items.length,1);
+  const [updated]=replaced.items;
+  assert.equal(updated.id,original.id);
+  assert.equal(updated.revision,2);
+  assert.equal(updated.value,'Travel stories open with a scene.');
+  assert.equal(updated.basis,'owner');
+  assert.equal(updated.scope,'travel stories');
+  assert.equal(updated.topic,'travelogue.opening');
+  assert.deepEqual((await req('/profile',exact)).items,[]);
+  assert.equal((await req('/profile',follow)).items[0].value,updated.value);
+  const detail=await req('/personal-memory/'+updated.id);
+  assert.equal(detail.history.length,2);
+  assert.equal(detail.history[0].source.quote,next);
+  assert.equal(detail.history[0].scope,'travel stories');
+  assert.equal(detail.history[1].source.quote,first);
+
+  const third='For travel stories, finish with a map.';
+  choose(()=>[{value:'Travel stories close with a map.',quote:third,basis:'stated',section:'ongoing',scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:third,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  view=await req('/personal-memory');
+  assert.equal(view.conflicts.length,1);
+  assert.equal(view.conflicts[0].current.value,updated.value);
+  const kept=await change({action:'resolve',id:view.conflicts[0].id,revision:view.conflicts[0].revision,resolution:'keep'});
+  assert.equal(kept.status,200,JSON.stringify(kept));
+  assert.equal(kept.items.length,2);
+  assert.equal(kept.conflicts.length,0);
+  assert.ok(kept.items.every(item=>item.topic===null));
+
+  const work='For work travel I prefer the route first too.';
+  choose(()=>[{value:'Work travel starts with the route.',quote:work,basis:'stated',section:'ongoing',scope:'work travel',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:work,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  view=await req('/personal-memory');
+  assert.equal(view.items.length,3);
+  assert.equal(view.conflicts.length,0);
+  assert.ok(view.items.some(item=>item.scope==='work travel'));
+
+  const media='For family trips I want short videos.';
+  choose(()=>[{value:'Family trips keep short videos.',quote:media,basis:'stated',section:'ongoing',scope:'family trips',topic:'travelogue.media'}]);
+  await req('/records',{body:{text:media,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  const tagged=memory.rows(user).find(item=>item.topic==='travelogue.media');
+  assert.ok(tagged);
+  const changed='For family trips use long videos instead.';
+  choose(()=>[{value:'Family trips use long videos.',quote:changed,basis:'stated',section:'ongoing',scope:'family trips',topic:'travelogue.media'}]);
+  await req('/records',{body:{text:changed,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  const pendingDiscard=(await req('/personal-memory')).conflicts;
+  assert.equal(pendingDiscard.length,1);
+  const discarded=await change({action:'resolve',id:pendingDiscard[0].id,revision:pendingDiscard[0].revision,resolution:'discard'});
+  assert.equal(discarded.conflicts.length,0);
+  assert.equal(memory.rows(user).find(item=>item.id===tagged.id).value,tagged.value);
+});
+
+test('extraction rejects a scope that is not copied from the quoted words',async t=>{
+  const {setup,req,memory,user,choose}=await fixture(t);
+  await setup();
+  const text='For travel stories I prefer the route first.';
+  choose(()=>[{...claim(text,'Travel stories start with the route.'),scope:'work'}]);
+  await req('/records',{body:{text,kind:'text',meta:{source:'web'}}});
+  assert.equal(await memory.processNext(),true);
+  assert.equal(memory.inspect(user).jobs.failed,1);
+  assert.equal(memory.rows(user).length,0);
+  await memory.retry(user);
+  choose(()=>[{...claim(text,'Travel stories start with the route.'),scope:'travel stories',topic:'travelogue.opening'}]);
+  assert.equal(await memory.processNext(),true);
+  assert.equal(memory.rows(user).length,1);
+  assert.equal(memory.rows(user)[0].scope,'travel stories');
+});
+
+test('forgetting blocks the same evidence and an optional topic from later captures',async t=>{
+  const {setup,req,change,memory,user,choose,store}=await fixture(t);
+  await setup();
+  const firstText='For travel stories I prefer the route first.';
+  choose(()=>[{value:'Travel stories start with the route.',quote:firstText,basis:'stated',section:'ongoing',scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:firstText,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  const [first]=memory.rows(user);
+  await change({action:'forget',id:first.id,revision:1});
+  assert.deepEqual(memory.rows(user),[]);
+
+  // The same quote cannot return with different wording.
+  choose(()=>[{value:'Travel stories could start with a map.',quote:firstText,basis:'stated',section:'ongoing',scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:firstText,kind:'text',meta:{source:'web'}}});
+  assert.ok(await memory.processNext());
+  assert.deepEqual(memory.rows(user),[]);
+  assert.equal(memory.inspect(user).last.status,'skipped');
+
+  // Without topic suppression, a fresh statement on the same topic is learned.
+  const secondText='For travel stories, maybe start with the route.';
+  choose(()=>[{value:'Travel stories can start with the route.',quote:secondText,basis:'stated',section:'ongoing',scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:secondText,kind:'text',meta:{source:'web'}}});
+  assert.ok(await memory.processNext());
+  const [second]=memory.rows(user);
+  assert.ok(second);
+  await change({action:'forget',id:second.id,revision:1,prevent_again:true});
+  assert.deepEqual(memory.rows(user),[]);
+
+  const thirdText='For travel stories, open with a scene from now on.';
+  choose(()=>[{value:'Travel stories open with a scene.',quote:thirdText,basis:'stated',section:'ongoing',scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:thirdText,kind:'text',meta:{source:'web'}}});
+  assert.ok(await memory.processNext());
+  assert.deepEqual(memory.rows(user),[]);
+
+  const language='From now on, reply to me in English.';
+  choose(()=>[{value:'Reply in English.',quote:language,basis:'stated',section:'ongoing',topic:'reply.language'}]);
+  await req('/records',{body:{text:language,kind:'text',meta:{source:'web'}}});
+  assert.ok(await memory.processNext());
+  assert.deepEqual(memory.rows(user).map(item=>item.value),['Reply in English.']);
+  const kept=store.db.prepare('SELECT kind,value FROM personal_suppressions WHERE user_id=?').all(user);
+  assert.ok(kept.length>=2);
+  assert.ok(kept.every(row=>row.value.length===64||row.kind==='topic'));
+  assert.ok(!kept.some(row=>row.value.includes('travel stories')||row.value.includes(firstText)));
+});
+
+test('merging duplicate memories keeps every source, splits cleanly and forgets merged items together',async t=>{
+  const {setup,req,change,memory,user,choose}=await fixture(t);
+  await setup();
+  const firstText='I like travel stories that start with the route.';
+  choose(()=>[{value:'Travel stories start with the route.',quote:firstText,basis:'stated',section:'ongoing'}]);
+  await req('/records',{body:{text:firstText,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  const secondText='Start travel stories with the route.';
+  choose(()=>[{value:'Start travel stories with the route.',quote:secondText,basis:'stated',section:'ongoing'}]);
+  await req('/records',{body:{text:secondText,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  const rows=memory.rows(user);
+  assert.equal(rows.length,2);
+  const target=rows.find(row=>row.value==='Travel stories start with the route.');
+  const source=rows.find(row=>row.value==='Start travel stories with the route.');
+  const page=await req('/personal-memory/'+target.id);
+  assert.equal(page.similar.length,1);
+  assert.equal(page.similar[0].id,source.id);
+  const merged=await change({action:'merge',id:source.id,revision:1,into:target.id,into_revision:1});
+  assert.equal(merged.status,200,JSON.stringify(merged));
+  assert.equal(merged.items.length,1);
+  const detail=await req('/personal-memory/'+target.id);
+  assert.equal(detail.merged.length,1);
+  assert.equal(detail.merged[0].id,source.id);
+  assert.equal(detail.merged[0].source.quote,secondText);
+  assert.equal((await req('/personal-memory/'+source.id)).status,404);
+  const split=await change({action:'split',id:source.id,revision:detail.merged[0].revision});
+  assert.equal(split.status,200,JSON.stringify(split));
+  assert.equal(split.items.length,2);
+  assert.equal((await req('/personal-memory/'+target.id)).merged.length,0);
+
+  const scoped=await change({action:'save',section:'ongoing',value:'Scoped route preference.',scope:'travel stories'});
+  const scopedRow=scoped.items.find(item=>item.scope==='travel stories');
+  const incompatible=await change({action:'merge',id:source.id,revision:1,into:scopedRow.id,into_revision:scopedRow.revision});
+  assert.equal(incompatible.status,409);
+  assert.equal(incompatible.error.code,'memory_incompatible');
+
+  const again=await change({action:'merge',id:source.id,revision:1,into:target.id,into_revision:1});
+  assert.equal(again.status,200,JSON.stringify(again));
+  await change({action:'forget',id:target.id,revision:1});
+  assert.ok(!memory.rows(user).some(item=>item.id===target.id||item.id===source.id));
+  assert.equal((await req('/personal-memory/'+target.id)).status,404);
+  assert.equal((await req('/personal-memory/'+source.id)).status,404);
+  assert.ok(memory.rows(user).some(item=>item.id===scopedRow.id));
+});
+test('history review previews eligible old notes and backfills them oldest first only on request',async t=>{
+  const {setup,req,change,memory,user,store,choose,calls}=await fixture(t);
+  await setup();
+  const add=(text,date,extra={})=>store.createRecord(user,{text,kind:'text',meta:{source:'web'},captured_at:date,...extra},crypto.randomUUID());
+  const old=add('For travel stories I prefer the route first.','2026-01-01T01:00:00Z');
+  const later=add('From now on, reply to me in English.','2026-01-05T01:00:00Z');
+  add('Save-only travel stories note.','2026-01-02T01:00:00Z',{meta:{source:'web',capture_mode:'save_only'}});
+  add('Imported travel stories note.','2026-01-03T01:00:00Z',{meta:{source:'flomo',source_id:'demo-1'}});
+  add('Audio travel stories note.','2026-01-04T01:00:00Z',{kind:'audio'});
+  add('password: never learn this travel story','2026-01-06T01:00:00Z');
+  const gone=add('Travel stories in the trash.','2026-01-07T01:00:00Z');
+  store.deleteRecord(user,gone.id,{expected_version:1},crypto.randomUUID());
+  choose(()=>[]);
+  store.createRecord(user,{text:'An already processed note.','kind':'text',meta:{source:'web'},captured_at:'2026-01-08T01:00:00Z'},'history-processed',{interactive:true});
+  assert.equal(await memory.processNext(),true);
+  const callsBefore=calls.length;
+
+  const preview=await change({action:'history_preview'});
+  assert.equal(preview.status,200,JSON.stringify(preview));
+  assert.equal(preview.eligible,2);
+  assert.equal(preview.batch,2);
+  assert.equal(preview.batch_limit,20);
+  assert.equal(preview.range.from,old.captured_at);
+  assert.equal(preview.range.to,later.captured_at);
+  assert.deepEqual(preview.sample.map(item=>item.preview),['For travel stories I prefer the route first.','From now on, reply to me in English.']);
+  assert.equal(calls.length,callsBefore);
+  assert.deepEqual(memory.inspect(user).history,{queued:0,processing:0});
+
+  choose(({text})=>{
+    if(text.includes('travel stories'))return [{...claim(text,'Travel stories start with the route.'),scope:'travel stories',topic:'travelogue.opening'}];
+    if(text.includes('English'))return [{value:'Reply in English.',quote:text,basis:'stated',section:'ongoing',topic:'reply.language'}];
+    return [];
+  });
+  const started=await change({action:'backfill',limit:1});
+  assert.equal(started.status,200,JSON.stringify(started));
+  assert.equal(started.history.queued,1);
+  assert.equal(calls.length,callsBefore);
+  assert.equal(await memory.processNext(),true);
+  assert.equal(calls.length,callsBefore+1);
+  assert.equal(calls.at(-1).source.text,'For travel stories I prefer the route first.');
+  assert.equal(calls.at(-1).source.time,old.captured_at);
+  assert.equal(memory.rows(user)[0].value,'Travel stories start with the route.');
+  assert.deepEqual({...store.db.prepare('SELECT origin,status FROM personal_jobs WHERE source_id=?').get(old.id)},{origin:'history',status:'complete'});
+
+  const middle=await change({action:'history_preview'});
+  assert.equal(middle.eligible,1);
+  assert.equal(middle.range.from,later.captured_at);
+  const rest=await change({action:'backfill',limit:5});
+  assert.equal(rest.history.queued,1);
+  assert.equal(await memory.processNext(),true);
+  assert.equal(calls.at(-1).source.text,'From now on, reply to me in English.');
+  assert.ok(calls.at(-1).source.previous.some(item=>item.value==='Travel stories start with the route.'
+    &&item.scope==='travel stories'&&item.topic==='travelogue.opening'));
+  assert.ok(memory.rows(user).some(item=>item.value==='Reply in English.'));
+  const none=await change({action:'history_preview'});
+  assert.equal(none.eligible,0);
+  assert.equal(none.batch,0);
+  assert.equal(none.range,null);
+  assert.deepEqual(none.sample,[]);
+
+  const waiting=add('For travel stories, finish with a map.','2026-01-09T01:00:00Z');
+  assert.ok(waiting);
+  assert.equal((await change({action:'settings',settings:{...settings,notes:false}})).status,200);
+  const disabled=await change({action:'history_preview'});
+  assert.equal(disabled.status,409);
+  assert.equal(disabled.error.code,'history_not_enrolled');
+  assert.equal((await change({action:'backfill'})).status,409);
+  assert.equal((await change({action:'settings',settings})).status,200);
+  assert.equal((await change({action:'history_preview'})).eligible,1);
+});
+
+test('owner can stop a history batch without disabling new-note learning',async t=>{
+  const {setup,change,memory,user,store}=await fixture(t);
+  await setup();
+  const note=store.createRecord(user,{text:'For travel stories I prefer the route first.',kind:'text',
+    meta:{source:'web'},captured_at:'2026-02-01T01:00:00Z'},'history-cancel');
+  assert.ok(note);
+  assert.equal((await change({action:'history_preview'})).eligible,1);
+  let started;
+  const entered=new Promise(resolve=>{started=resolve;});
+  memory.agent=async(_source,_job,{signal})=>new Promise((resolve,reject)=>{
+    started();
+    signal.addEventListener('abort',()=>reject(new Error('aborted')),{once:true});
+  });
+  const queued=await change({action:'backfill'});
+  assert.equal(queued.history.queued,1);
+  const running=memory.processNext();
+  await entered;
+  const stopped=await change({action:'cancel_history'});
+  assert.equal(stopped.status,200,JSON.stringify(stopped));
+  assert.deepEqual(stopped.history,{queued:0,processing:0});
+  await running;
+  assert.deepEqual(memory.rows(user),[]);
+  assert.equal(await memory.processNext(),false);
+  assert.equal((await change({action:'history_preview'})).eligible,1);
+  assert.equal(memory.settings(user).notes,true);
+});
+test('stopped topics can be restored without unblocking forgotten evidence',async t=>{
+  const {setup,req,change,memory,user,choose}=await fixture(t);
+  await setup();
+  const first='For travel stories I prefer the route first.';
+  choose(()=>[{...claim(first,'Travel stories start with the route.'),scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:first,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  const [row]=memory.rows(user);
+  const forgot=await change({action:'forget',id:row.id,revision:1,prevent_again:true});
+  assert.equal(forgot.status,200,JSON.stringify(forgot));
+  assert.deepEqual(forgot.stopped.map(item=>item.topic),['travelogue.opening']);
+  assert.equal(forgot.stopped[0].created.length>0,true);
+  assert.equal((await change({action:'allow_topic',topic:'Bad Topic'})).status,400);
+
+  choose(()=>[{...claim(first,'Travel stories start with the map.'),scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:first,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  assert.deepEqual(memory.rows(user),[]);
+
+  const restored=await change({action:'allow_topic',topic:'travelogue.opening'});
+  assert.equal(restored.status,200,JSON.stringify(restored));
+  assert.deepEqual(restored.stopped,[]);
+  const missing=await change({action:'allow_topic',topic:'travelogue.opening'});
+  assert.equal(missing.status,404);
+  assert.equal(missing.error.code,'topic_not_stopped');
+
+  choose(()=>[{...claim(first,'Travel stories start with the route again.'),scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:first,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  assert.deepEqual(memory.rows(user),[]);
+
+  const fresh='For travel stories, sketch a small map before the story.';
+  choose(()=>[{...claim(fresh,'Travel stories open with a sketch map.'),scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:fresh,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  assert.equal(memory.rows(user).length,1);
+  assert.equal(memory.rows(user)[0].value,'Travel stories open with a sketch map.');
+});
+test('share preview matches the recipient profile and never issues a grant',async t=>{
+  const {setup,req,change,memory,user,choose}=await fixture(t);
+  await setup();
+  choose(()=>[{...claim(),scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:note});
+  await memory.processNext();
+  const [ongoing]=memory.rows(user);
+  const saved=await change({action:'save',section:'now',value:'Finish the atlas.',until:new Date(Date.now()+86400000).toISOString()});
+  const deadline=saved.items.find(item=>item.section==='now');
+  memory.add(user,{section:'ongoing',basis:'tentative',value:'Maybe learn ceramics.'});
+  const selection=[{id:ongoing.id,revision:ongoing.revision},{id:deadline.id,revision:deadline.revision}];
+  const before=memory.inspect(user).grants.length;
+  const preview=await change({action:'preview_grant',selection});
+  assert.equal(preview.status,200,JSON.stringify(preview));
+  assert.equal(preview.schema,'profile.v1');
+  assert.equal(preview.items.length,2);
+  assert.deepEqual(preview.items.find(item=>item.section==='ongoing'),{section:'ongoing',value:ongoing.value,scope:'travel stories'});
+  assert.equal(preview.items.find(item=>item.section==='now').valid_until,deadline.until);
+  assert.equal(memory.inspect(user).grants.length,before);
+  assert.equal(await memory.processNext(),false);
+
+  const grant=await change({action:'grant',name:'Writer',days:1,selection});
+  assert.ok(grant.token);
+  const profile=await req('/profile',grant);
+  assert.equal(profile.revision,preview.revision);
+  assert.deepEqual(profile.items,preview.items);
+  const follow=await change({action:'preview_grant',selection:[{id:ongoing.id,revision:ongoing.revision,follow:true}]});
+  assert.deepEqual(follow.items,[{section:'ongoing',value:ongoing.value,scope:'travel stories'}]);
+
+  const stale=await change({action:'preview_grant',selection:[{id:ongoing.id,revision:99}]});
+  assert.equal(stale.status,409);
+  assert.equal(stale.error.code,'memory_changed');
+  const tentative=memory.rows(user).find(item=>item.basis==='tentative');
+  const privateOnly=await change({action:'preview_grant',selection:[{id:tentative.id,revision:tentative.revision}]});
+  assert.equal(privateOnly.status,409);
+});
+test('grant reads record last access time and released revision for owner inspection',async t=>{
+  const {setup,req,change,memory,user}=await fixture(t);
+  await setup();
+  await change({action:'save',section:'ongoing',value:'Start with a route.'});
+  const [row]=memory.rows(user);
+  const grant=await change({action:'grant',name:'Reader',days:2,selection:[{id:row.id,revision:1}]});
+  let view=await req('/personal-memory');
+  assert.equal(view.grants.length,1);
+  assert.equal(view.grants[0].last_read_at,null);
+  assert.equal(view.grants[0].last_revision,null);
+
+  const profile=await req('/profile',grant);
+  assert.equal(profile.status,200);
+  view=await req('/personal-memory');
+  assert.ok(view.grants[0].last_read_at);
+  assert.match(view.grants[0].last_read_at,/^\d{4}-/);
+  assert.equal(view.grants[0].last_revision,profile.revision);
+  const firstRead=view.grants[0].last_read_at;
+
+  await new Promise(resolve=>setTimeout(resolve,5));
+  const unchanged=await req('/profile?if_revision='+profile.revision,grant);
+  assert.equal(unchanged.unchanged,true);
+  view=await req('/personal-memory');
+  assert.equal(view.grants[0].last_revision,profile.revision);
+  assert.ok(view.grants[0].last_read_at>=firstRead);
+
+  const invalid=await req('/profile',{token:'invalid-token-synthetic'});
+  assert.equal(invalid.status,401);
+  view=await req('/personal-memory');
+  assert.ok(view.grants[0].last_read_at>=firstRead);
+
+  await change({action:'revoke',id:grant.id});
+  view=await req('/personal-memory');
+  assert.equal(view.grants.length,0);
+});
+test('retired memories stay visible, can be restored, and can be forgotten individually',async t=>{
+  const {setup,req,change,memory,user,choose,store}=await fixture(t);
+  await setup();
+  const quote='From now on, reply to me in English.';
+  choose(()=>[{value:'Reply in English.',quote,basis:'stated',section:'ongoing',topic:'reply.language'}]);
+  await req('/records',{body:{text:quote,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  const [first]=memory.rows(user);
+  assert.ok(first);
+  const done='I will reply in Chinese from now on.';
+  choose(({previous})=>{
+    assert.ok(previous.some(item=>item.id===first.id));
+    return [{tool:'tormie_memory_retire',id:first.id,quote:done}];
+  });
+  await req('/records',{body:{text:done,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  let view=await req('/personal-memory');
+  assert.equal(view.items.length,0);
+  assert.equal(view.retired.length,1);
+  assert.equal(view.retired[0].id,first.id);
+  assert.equal(view.retired[0].value,'Reply in English.');
+  assert.ok(view.retired[0].retired_at);
+
+  const restored=await change({action:'reopen',id:view.retired[0].id,revision:view.retired[0].revision});
+  assert.equal(restored.status,200,JSON.stringify(restored));
+  assert.equal(restored.retired.length,0);
+  assert.equal(restored.items.length,1);
+  assert.equal(restored.items[0].value,'Reply in English.');
+  assert.equal(restored.items[0].basis,'owner');
+  assert.equal(restored.items[0].revision,view.retired[0].revision+1);
+  assert.equal(restored.items[0].retired_at,undefined);
+  const detail=await req('/personal-memory/'+restored.items[0].id);
+  assert.equal(detail.history[0].source.quote,quote);
+
+  const secondQuote='For travel stories I prefer the route first.';
+  choose(()=>[{...claim(secondQuote,'Travel stories start with the route.'),scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:secondQuote,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  const second=memory.rows(user).find(item=>item.value==='Travel stories start with the route.');
+  const secondDone='I no longer need route-first travel stories.';
+  choose(()=>[{tool:'tormie_memory_retire',id:second.id,quote:secondDone}]);
+  await req('/records',{body:{text:secondDone,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  view=await req('/personal-memory');
+  const retired=view.retired.find(item=>item.id===second.id);
+  assert.ok(retired);
+  assert.equal(retired.scope,'travel stories');
+  const forgotten=await change({action:'forget',id:retired.id,revision:retired.revision,prevent_again:true});
+  assert.equal(forgotten.status,200,JSON.stringify(forgotten));
+  assert.ok(!forgotten.retired.some(item=>item.id===second.id));
+  const stored=store.db.prepare('SELECT value,status,retired_at FROM personal_items WHERE user_id=? AND id=?').get(user,second.id);
+  assert.equal(stored.value,null);
+  assert.equal(stored.status,'forgotten');
+  assert.equal(stored.retired_at,null);
+
+  choose(()=>[{...claim(secondQuote,'Travel stories start with the route.'),scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:secondQuote,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  assert.ok(!memory.rows(user).some(item=>item.value==='Travel stories start with the route.'));
+});
+
+test('confirming a preserved wording promotes it without duplicating history',async t=>{
+  const {setup,req,change,memory,user,choose}=await fixture(t);
+  await setup();
+  choose(()=>[{...claim(),basis:'tentative'}]);
+  await req('/records',{body:note});
+  await memory.processNext();
+  const [pending]=memory.rows(user);
+  assert.equal(pending.basis,'tentative');
+  const confirmed=await change({action:'save',id:pending.id,revision:pending.revision,
+    section:pending.section,value:pending.value,scope:pending.scope||''});
+  assert.equal(confirmed.status,200,JSON.stringify(confirmed));
+  const [item]=confirmed.items;
+  assert.equal(item.basis,'owner');
+  assert.equal(item.revision,pending.revision+1);
+  assert.equal(memory.detail(user,pending.id).history.length,1);
+  assert.equal(memory.detail(user,pending.id).history[0].source.quote,note.text);
+  assert.ok(memory.chat(user).some(row=>row.value===pending.value));
+  const again=await change({action:'save',id:item.id,revision:item.revision,
+    section:item.section,value:item.value,scope:item.scope||''});
+  assert.equal(again.status,200,JSON.stringify(again));
+  assert.equal(again.items[0].revision,item.revision);
+});
+
+test('duplicate suggestions and merges stay within the same review state',async t=>{
+  const {setup,change,memory,user}=await fixture(t);
+  await setup();
+  const owner=memory.add(user,{section:'ongoing',basis:'owner',value:'Start travel stories with the route.'});
+  const stated=memory.add(user,{section:'ongoing',basis:'stated',value:'Travel stories start with the route.'});
+  const draft=memory.add(user,{section:'ongoing',basis:'tentative',value:'Start travel stories with the route.'});
+  const page=await memory.detail(user,stated);
+  assert.deepEqual(page.similar.map(row=>row.id),[owner]);
+  assert.deepEqual(memory.similar(user,memory.rows(user).find(row=>row.id===draft)),[]);
+  const refused=await change({action:'merge',id:draft,revision:1,into:owner,into_revision:1});
+  assert.equal(refused.status,409);
+  assert.equal(refused.error.code,'memory_incompatible');
+  assert.equal(memory.rows(user).filter(row=>['owner','stated'].includes(row.basis)).length,2);
+  assert.ok(memory.rows(user).some(row=>row.id===draft));
+  const merged=await change({action:'merge',id:stated,revision:1,into:owner,into_revision:1});
+  assert.equal(merged.status,200,JSON.stringify(merged));
+  assert.ok(memory.rows(user).some(row=>row.id===draft));
+});
+
+test('retired current items keep their deadline and refuse reopening after expiry',async t=>{
+  const {setup,req,change,memory,user,choose}=await fixture(t);
+  await setup();
+  const until=new Date(Date.now()+60000).toISOString();
+  const quote='Finish the atlas by tomorrow.';
+  choose(()=>[{value:'Finish the atlas.',quote,basis:'stated',section:'now',until,date_phrase:'tomorrow'}]);
+  await req('/records',{body:{text:quote,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  const [first]=memory.rows(user);
+  assert.ok(first);
+  const done='I finished the atlas.';
+  choose(()=>[{tool:'tormie_memory_retire',id:first.id,quote:done}]);
+  await req('/records',{body:{text:done,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  let view=await req('/personal-memory');
+  assert.equal(view.retired.length,1);
+  assert.equal(view.retired[0].until,until);
+  const pastDue=new Date(Date.now()-60000).toISOString();
+  memory.db.prepare('UPDATE personal_items SET until=? WHERE user_id=? AND id=?').run(pastDue,user,first.id);
+  view=await req('/personal-memory');
+  assert.equal(view.retired[0].until,pastDue);
+  const refused=await change({action:'reopen',id:view.retired[0].id,revision:view.retired[0].revision});
+  assert.equal(refused.status,400);
+  assert.equal(refused.error.code,'invalid_expiry');
+  assert.equal(memory.rows(user).length,0);
+  assert.equal(memory.inspect(user).retired.length,1);
+});
+
+
+
+
+
+

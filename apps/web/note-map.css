@@ -160,7 +160,8 @@ dialog.note-map {
 }
 @media (max-width:759px) {
   .nm-top,.nm-foot {gap:7px;padding:0 12px;height:62px;background:#f6f8f4}
-  .nm-top button,.nm-legend button,.nm-camera button {min-width:38px;min-height:40px}
+  .nm-top button,.nm-legend button,.nm-camera button,.nm-sheet header button {min-width:44px;min-height:44px}
+  .nm-sheet button[data-nm=original] {min-height:44px}
   .nm-name {font-size:14px;gap:6px}
   .nm-direction {padding:0}
   .nm-direction::before,.nm-path {display:none}
@@ -181,13 +182,17 @@ dialog.note-map {
   .nm-top {gap:3px;padding:0 8px}
   .nm-legend button {padding:5px;gap:4px}
   .nm-legend button:not(:first-child):before {width:12px}
-  .nm-camera button {min-width:32px}
-  .nm-camera button:last-child {width:32px}
+  .nm-camera button {min-width:44px}
+  .nm-camera button:last-child {width:44px}
+}
+@media (max-width:380px) {
+  .nm-legend button:not(:first-child):before {display:none}
 }
 @media (max-width:365px) {
-  .nm-name,.nm-legend button:not(:first-child):before {display:none}
+  .nm-name {display:none}
   .nm-legend button {padding-inline:4px}
   .nm-foot {padding:0 4px}
+  .nm-camera button[data-nm=fit] {display:none}
 }
 @media (prefers-reduced-motion:reduce) {
   .note-map * {transition:none!important;animation:none!important}
@@ -201,4 +206,82 @@ dialog.note-map {
 .nm-far .nm-nodes .nm-paper.nm-focus {border-width:3px}
 @media (max-width:1220px) and (min-width:760px) {
   .nm-overview {width:115px;height:70px;right:14px;bottom:72px}
+}
+
+/* Related notes follows the shared paper appearance, including the dark workspace. */
+.nm-mini-line {stroke:#b5c8b9}
+.nm-mini-walked {stroke:#337957}
+.nm-mini-node {fill:#bfcec0}
+.nm-mini-visited {fill:#78a284}
+.nm-mini-here {fill:#225d40}
+@media (prefers-color-scheme: dark) {
+  dialog.note-map {
+    --ink:#eef2ea; --quiet:#aab6aa; --green:#9cc9a8; --border:#343f37;
+    color:var(--ink); background:#151a16;
+  }
+  .note-map::backdrop {background:#151a16}
+  .note-map button:focus-visible {outline-color:#a6cfb3}
+  .nm-shell {background:radial-gradient(ellipse at center,#243229a6,transparent 70%)}
+  .nm-top {background:linear-gradient(#151a16 30%,#151a16be,transparent)}
+  .nm-direction::before {border-left-color:#343f37}
+  .nm-top button:not(:disabled):hover,.nm-camera button:not(:disabled):hover,.nm-pages button:not(:disabled):hover,.nm-sheet header button:hover {background:#26382e;color:var(--green)}
+  .nm-path {color:var(--quiet)}
+  .nm-path svg {color:#708573}
+  .nm-top button[data-nm=link] {background:#9cc9a8;color:#111b14}
+  .nm-top button[data-nm=link]:not(:disabled):hover {background:#b9dcc2;color:#111b14}
+  .nm-top button[data-nm=close] {background:#202821cc}
+  .nm-space {background-image:radial-gradient(circle,#8fb79b3d .84px,transparent 1.15px)}
+  .nm-wire {color:#405a49}
+  .nm-wire circle {fill:#202821}
+  .nm-wire.nm-dash {color:#475d50}
+  .nm-wire.nm-near {color:#6f9f81}
+  .nm-wire.nm-near.nm-dash {color:#587566}
+  .nm-wire.nm-walked {color:#8ec3a1}
+  .nm-wire.nm-walked circle {fill:#8ec3a1}
+  .nm-wire.nm-lit {color:#9cc9a8}
+  .nm-wire.nm-lit circle {fill:#9cc9a8;stroke:#151a16}
+  .nm-wire circle.nm-runner {fill:#9cc9a8;stroke:#151a16;filter:drop-shadow(0 0 4px #9cc9a8)}
+  .nm-overview {background:#202821f2!important;border-color:#343f37!important;box-shadow:0 4px 16px #00000040}
+  .nm-overview .nm-viewport {stroke:#9cc9a8;fill:#9cc9a82e}
+  .nm-mini-line {stroke:#4b6254}
+  .nm-mini-walked {stroke:#9cc9a8}
+  .nm-mini-node {fill:#5b7762}
+  .nm-mini-visited {fill:#7da58a}
+  .nm-mini-here {fill:#9cc9a8}
+  .nm-nodes .nm-paper {border-color:#343f37;color:var(--ink);background:#202821;box-shadow:0 2px 4px #00000020,0 6px 17px #00000030}
+  .nm-paper .card-record-header,.nm-paper .nm-ver {color:#aab6aa}
+  .nm-paper .record-body {color:var(--ink)}
+  .nm-reason {color:#9cc9a8}
+  .nm-paper:not(.nm-focus,.nm-neighbor) .nm-reason {color:#93a195}
+  .nm-nodes .nm-paper.nm-lit,.nm-nodes .nm-paper:hover {border-color:#5f8a70;box-shadow:0 4px 6px #00000030,0 12px 32px #00000045}
+  .nm-paper.nm-visited {border-color:#4f6f59}
+  .nm-nodes .nm-paper.nm-focus {border-color:#9cc9a8;box-shadow:0 0 0 6px #9cc9a826,0 19px 46px -9px #00000055,0 3px 6px #00000030}
+  .nm-nodes .nm-focus .card-record-header {color:var(--green)}
+  .nm-focus .card-record-header::before {background:#9cc9a8}
+  .nm-focus .nm-reason {color:#b9dcc2}
+  .nm-nodes .nm-paper.nm-drag {box-shadow:0 13px 42px #00000066}
+  .nm-step {background:#202821;border-color:#6f9f81;color:#b9dcc2}
+  .nm-focus .nm-step {background:#9cc9a8;color:#111b14;border-color:#9cc9a8}
+  .nm-message {background:#26382e;color:#d6e4d8;box-shadow:0 3px 14px #00000030}
+  .nm-foot {color:var(--quiet);background:linear-gradient(transparent,#151a16de)}
+  .nm-legend button:not(:first-child):before {border-top-color:#6f9f81}
+  .nm-legend button:last-child:before {border-top-color:#658174}
+  .nm-legend button:hover,.nm-legend button[aria-pressed=true] {background:#202821;color:#b9dcc2;border-color:#343f37}
+  .nm-camera,.nm-pages {background:#202821;border-color:#343f37;box-shadow:0 2px 6px #00000040}
+  .nm-camera button:last-child {border-left-color:#343f37}
+  .nm-caption {color:#8d9e90}
+  .nm-sheet {background:#202821;color:var(--ink);border-color:#343f37;box-shadow:0 18px 66px #00000080}
+  .nm-sheet::backdrop {background:#0a0f0b99}
+  .nm-sheet label {background:#1b221c}
+  .nm-sheet button[data-nm=original] {background:#26382e;color:var(--green)}
+  .nm-results button:hover {background:#26382e}
+  .nm-trail li::before {background:#343f37}
+  .nm-trail li::after {background:#202821;border-color:#6f9f81}
+  .nm-trail li:has([aria-current])::after {background:#9cc9a8;box-shadow:0 0 0 4px #26382e}
+  .nm-trail button:hover {background:#26382e}
+  .nm-trail button[aria-current] {background:#26382e}
+  .nm-trail time {color:var(--green)}
+}
+@media (prefers-color-scheme: dark) and (max-width:759px) {
+  .note-map .nm-top,.note-map .nm-foot {background:#151a16}
 }

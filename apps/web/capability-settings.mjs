@@ -17,6 +17,20 @@ const safePath=path=>typeof path==='string'&&path.length<=240&&!/[:%\\\x00-\x1f\
 const privateContent=text=>/\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~-]{16,})|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*["']?[^\s"']{12,}|\/(?:Users|home)\/[^\s/]+\/|[A-Z]:\\Users\\/i.test(text);
 
 /** One account-bound setup surface shared by Web and the Mac host. */
+function loadCapabilityStyle(){
+ const existing=document.querySelector('link[data-unified-capability-style]');
+ if(existing?.sheet)return null;
+ return new Promise(resolve=>{
+  let style=existing;
+  const done=()=>{style.dataset.capabilityStyleReady='1';resolve();};
+  if(!style){
+   style=document.createElement('link');style.rel='stylesheet';style.href=new URL('./capability-settings.css',import.meta.url).href;
+   style.dataset.unifiedCapabilityStyle='1';document.head.append(style);
+  }else if(style.dataset.capabilityStyleReady==='1'){resolve();return;}
+  style.addEventListener('load',done,{once:true});style.addEventListener('error',done,{once:true});
+ });
+}
+
 export function createCapabilitySettings({request,getIdentity=()=>true,getServiceOrigin=()=>getIdentity()?.origin||location.origin,onChanged=()=>{},manageLocal,openExternal,root,pluginPreview={}}){
  let dialog,owner,library,workspace,target='workspace',selection,mode='custom',draft=empty(),busy=false,ready=false,revision=0,notice='',tab='connections',generation=0,disposed=false,watcher,conflict=false,editor=newEditor(),inspecting,preview,migrationReview;
  let linkImport=null,linkImportUrl='',linkImportLabel='',linkImportName='';
@@ -1010,6 +1024,12 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
    if(dialog?.open){dialog.focus();return;}
    clear();
    if(!getIdentity())return;
+   const styleReady=loadCapabilityStyle();
+   if(styleReady){
+    await styleReady;
+    if(disposed||!getIdentity())return;
+    if(dialog?.open){dialog.focus();return;}
+   }
    owner=JSON.stringify(getIdentity());
    if(pluginPreview.owner!==owner)pluginPreview.entries=null;
    methodQuery='';target=agentId||'workspace';mode='custom';
@@ -1018,10 +1038,6 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
    if(root)dialog.classList.add('unified-capability-page');
    else dialog.setAttribute('aria-label',tr('prefs.connectionsSkills'));
    (root||document.body).append(dialog);
-   if(!document.querySelector('link[data-unified-capability-style]')){
-    const style=document.createElement('link');style.rel='stylesheet';style.href=new URL('./capability-settings.css',import.meta.url).href;
-    style.dataset.unifiedCapabilityStyle='1';document.head.append(style);
-   }
    if(!root){
     dialog.addEventListener('close',()=>{clearInterval(watcher);watcher=null;});
     dialog.showModal();watcher=setInterval(()=>{current();},150);

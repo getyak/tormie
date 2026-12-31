@@ -25,6 +25,11 @@ function verifySyncPage(page, cursor, ownerID) {
     if (change.entity === 'record' && (!validUUID(change.id) ||
         (change.data?.id !== undefined && change.data.id !== change.id) ||
         (change.data?.user_id !== undefined && change.data.user_id !== ownerID))) throw invalid();
+    if (change.entity === 'asset_text' && (!validUUID(change.id) ||
+        change.data?.asset_id !== change.id ||
+        (change.data?.user_id !== undefined && change.data.user_id !== ownerID) ||
+        (change.operation !== 'upsert' && change.operation !== 'delete') ||
+        (change.operation === 'upsert' && (typeof change.data?.text !== 'string' || !change.data.text.trim() || [...change.data.text].length > 120000)))) throw invalid();
     last = change.seq;
   }
   if (String(last) !== String(page.cursor) || (!page.changes.length && page.has_more)) throw invalid();
@@ -60,10 +65,31 @@ function observeRecordSeq(store,id,seq){
   if(!Number.isSafeInteger(seq)||seq<0)return;
   const state=store.data.cardState ||= {pins:{},deleted:{},deleteReceipts:{}};state.observedSeq ||= {};state.observedSeq[id]=Math.max(state.observedSeq[id]||0,seq);
 }
+function applyAssetText(store, change) {
+  const assetId = change.id;
+  const text = change.operation === 'upsert' && typeof change.data?.text === 'string' ? change.data.text : '';
+  if (!text) {
+    if (store.data.assetTexts) delete store.data.assetTexts[assetId];
+    for (const record of store.data.records || []) for (const asset of record.assets || []) {
+      if (asset?.id === assetId) { delete asset.derived_text; delete asset.derivedText; }
+    }
+    return;
+  }
+  store.data.assetTexts ||= {};
+  store.data.assetTexts[assetId] = { provider: typeof change.data?.provider === 'string' ? change.data.provider : '', text };
+  for (const record of store.data.records || []) for (const asset of record.assets || []) {
+    if (asset?.id === assetId) asset.derived_text = text;
+  }
+}
+
 export function mergeRemoteRecord(store, remote, seq = null, {authoritative=false}={}) {
   if (!remote || !validUUID(remote.id)) return;
   if (store.data.owner?.id && remote.user_id !== store.data.owner.id) throw failure('A record could not be verified for this workspace.', 502);
   let incoming = normalizeRecord(remote);
+  for (const asset of incoming.assets || []) {
+    const saved = store.data.assetTexts?.[asset?.id];
+    if (saved?.text) asset.derived_text = saved.text;
+  }
   const barrier=store.data.cardState?.mutationSeq?.[remote.id];
   if(!authoritative&&seq!==null&&Number.isSafeInteger(barrier)&&seq<=barrier)return;
   const marker=store.data.cardState?.deleted?.[remote.id];
@@ -332,6 +358,7 @@ export class AccountSync {
         if (store.data.cloudSync.ready && !page.has_more && !(page.changes || []).length
           && String(page.cursor) === store.data.cloudSync.cursor) break;
         for (let change of page.changes || []) {
+          if (change.entity === 'asset_text') { applyAssetText(store, change); continue; }
           if (change.entity !== 'record') continue;
           const generation=store.data.cardState?.mutationGeneration?.[change.id]||0;
           const barrier=store.data.cardState?.mutationSeq?.[change.id];

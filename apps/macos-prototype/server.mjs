@@ -70,12 +70,14 @@ const commonFiles = macDesktopFiles(desktopRoot);
 const desktopURL = pathToFileURL(desktopRoot + '/');
 const { compareRecordOrder } = await import(new URL('record-order.mjs', desktopURL));
 const { captureLocationSnapshot, capturePlaceContext } = await import(new URL('note-location.mjs', desktopURL));
-const { recordDate, searchQuery, searchRecords, foldCardText, noteFilterTerms } =
+const { recordDate, searchQuery, searchRecords, foldCardText, noteFilterTerms, mediaQueryKind, matchesMedia, mixedMediaQuery, conceptQuery, conceptTextMatches, recordAssetTexts, recordPlaceTexts, parseRelativeTimeQuery, validTimeZone, localTimeZone } =
   await import(new URL('mac-note-search-model.mjs', desktopURL));
 const { searchableNoteBody, searchableNoteTranscript } =
   await import(new URL('record-text-layer.mjs', desktopURL));
 
 function recordSort(query){const sort=query.get('sort')??'newest';if(!['newest','oldest'].includes(sort))throw error('Choose newest or oldest record order.');return sort;}
+
+function requestTimeZone(query){const value=query.get('timezone');if(value===null)return localTimeZone();if(!validTimeZone(value))throw error('Use an IANA timezone.',400);return value;}
 
 function recordCaptureRange(query){
   const range={from:query.get('captured_from'),before:query.get('captured_before')};
@@ -774,6 +776,22 @@ async function route(method, path, input, query, context) {
       return result;
     }
   }
+  const localDerivedText = method === 'PUT' && path.match(/^\/api\/account\/assets\/([a-f\d-]{36})\/derived-text$/i);
+  if (localDerivedText) {
+    if (account.status !== 'local_archive') throw error('Sign in to save derived text.', 403);
+    const provider = typeof input?.provider === 'string' ? input.provider.trim() : '';
+    if (!/^[a-z0-9-]{1,40}$/u.test(provider)) throw error('Use a short provider label.', 400);
+    const text = typeof input?.text === 'string' ? input.text : '';
+    if (!text.trim() || [...text].length > 120000) throw error('Use bounded non-empty derived text.', 400);
+    const record = store.data.records.find(item => recordVisible(store, item.id) && item.assets?.some(asset => asset?.id === localDerivedText[1]));
+    const asset = record?.assets?.find(item => item?.id === localDerivedText[1]);
+    if (!asset) throw error('Original unavailable.', 404);
+    asset.derived_text = text;
+    asset.derived_provider = provider;
+    store.save();
+    publish();
+    return { asset_id: asset.id, provider, characters: [...text].length };
+  }
   if (method === 'GET' && path === '/api/account/status') return { account: account.public(), host };
   if (method === 'POST' && path === '/api/account/moving-day/return') return {movingDay:movingDay.acknowledgeReturn()};
   if (method === 'POST' && path === '/api/account/moving-day') return {movingDay:movingDay.complete(input.reason)};
@@ -919,8 +937,9 @@ async function route(method, path, input, query, context) {
   const decisionMatch = path.match(/^\/api\/runs\/([^/]+)\/tools\/([^/]+)\/decision$/);
   if (decisionMatch && method === 'POST') { const run=store.require('runs',decisionMatch[1]); if(store.require('agents',run.agentId).kind==='tormie')await sharedTormie.decide(run,store,context.epoch,decisionMatch[2],input.approved,input.confirmation);else capabilityRuntime.decide(store, decisionMatch[1], decisionMatch[2], input.approved, input.confirmation, input.permission); return snapshot(); }
   if (method === 'GET' && path === '/api/records/tags') return readTagCatalog({account,store,epoch:context.epoch});
-  if (method === 'GET' && path === '/api/records/tag-page') {const revision=store.recordsRevision;const page=await readTagPage({account,store,epoch:context.epoch,tag:query.get('tag'),query:query.get('q')||'',cursor:query.get('cursor')});if(revision!==store.recordsRevision)publish();return page;}
+  if (method === 'GET' && path === '/api/records/tag-page') {const revision=store.recordsRevision;const page=await readTagPage({account,store,epoch:context.epoch,tag:query.get('tag'),query:query.get('q')||'',cursor:query.get('cursor'),match:query.get('match')||'',timeZone:requestTimeZone(query)});if(revision!==store.recordsRevision)publish();return page;}
   if (method === 'GET' && path === '/api/records/search') {
+    const timeZone=requestTimeZone(query);
     const id = query.get('id');
     const project = ({id,version,text,kind,createdAt,captured_at,capturedAt,tags,assets,meta,derivedTranscript,syncState}) =>
       ({id,version,text,kind,createdAt,captured_at,capturedAt,tags,assets,meta,derivedTranscript,syncState});
@@ -939,7 +958,7 @@ async function route(method, path, input, query, context) {
     if (offset && query.get('revision')!==String(store.recordsRevision)) throw error('Cached notes changed. Search again.',409);
     const visible = store.data.records.filter(record=>recordVisible(store,record.id));
     const sort=recordSort(query);
-    const matches = searchRecords(visible,{query:q,tag,kind,cutoff,...range}).sort((a,b)=>compareRecordOrder(a,b,sort));
+    const matches = searchRecords(visible,{query:q,tag,kind,cutoff,...range,timeZone}).sort((a,b)=>compareRecordOrder(a,b,sort));
     return {sort_scope:sort,records:matches.slice(offset,offset+60).map(project),next_offset:offset+60<matches.length?offset+60:null,revision:store.recordsRevision,...(range.from||range.before?{capture_scope:range}:{})};
   }
   const localArchive = account.status === 'local_archive' && !account.session &&
@@ -964,16 +983,35 @@ async function route(method, path, input, query, context) {
   if (method === 'GET' && path === '/api/records/page') {
     if(account.status==='signed_in'&&!(Date.parse(account.session?.expiresAt)>Date.now()))throw error('Sign in to open your saved notes.',401);
     const offset = Math.max(0, Number(query.get('offset')) || 0); const text = (query.get('q') || '').toLowerCase();
-    const tag=query.get('tag'),{from,before}=recordCaptureRange(query),sort=recordSort(query);
-    const terms=query.get('match')==='keywords'?noteFilterTerms((query.get('q')||'').slice(0,500)):null;
-    const list=orderedRecords(store).filter(record=>{
+    const tag=query.get('tag'),{from:rangeFrom,before:rangeBefore}=recordCaptureRange(query),sort=recordSort(query);
+    const timeZone=requestTimeZone(query);
+    const searchText=(query.get('q')||'').slice(0,500);
+    const keywords=query.get('match')==='keywords';
+    let timeClue=null;
+    if(keywords&&searchText.trim()&&!rangeFrom&&!rangeBefore){try{timeClue=parseRelativeTimeQuery(searchText,{timeZone});}catch{timeClue=null;}}
+    const contentText=timeClue?timeClue.query:searchText;
+    const from=timeClue?timeClue.gte:rangeFrom, before=timeClue?timeClue.lt:rangeBefore;
+    const terms=keywords?noteFilterTerms(contentText):null;
+    const mediaKind=terms?mediaQueryKind(contentText):null;
+    const mixed=terms?mixedMediaQuery(contentText):null;
+    const eligible=orderedRecords(store).filter(record=>{
       const captured=Date.parse(recordDate(record));
       if(from&&!(captured>=Date.parse(from))||before&&!(captured<Date.parse(before)))return false;
       if(tag&&!cachedRecordHasTag(record,tag))return false;
-      if(!terms)return record.text.toLowerCase().includes(text);
-      const fields=[record.pendingEdit?.status==='pending'?record.pendingEdit.text:record.text,record.meta?.transcript?.text,searchableNoteBody(record),searchableNoteTranscript(record),...(record.tags||[])].map(value=>foldCardText(value??''));
-      return terms.every(term=>fields.some(field=>field.includes(term)));
+      return true;
     });
+    const fieldsFor=record=>[record.pendingEdit?.status==='pending'?record.pendingEdit.text:record.text,record.meta?.transcript?.text,searchableNoteBody(record),searchableNoteTranscript(record),...(record.tags||[]),...recordAssetTexts(record),...recordPlaceTexts(record)].map(value=>foldCardText(value??''));
+    let list;
+    if(!terms)list=eligible.filter(record=>record.text.toLowerCase().includes(text));
+    else{
+      const direct=eligible.filter(record=>{
+        const fields=fieldsFor(record);
+        if(!mixed&&terms.every(term=>fields.some(field=>field.includes(term)))||Boolean(mediaKind&&matchesMedia(record.kind,record.assets||[],mediaKind)))return true;
+        return Boolean(mixed&&matchesMedia(record.kind,record.assets||[],mixed.mediaKind)&&mixed.terms.every(term=>fields.some(field=>field.includes(term))));
+      });
+      const concept=direct.length?null:conceptQuery(mixed?mixed.terms.join(' '):contentText);
+      list=concept?eligible.filter(record=>(!mixed||matchesMedia(record.kind,record.assets||[],mixed.mediaKind))&&conceptTextMatches(fieldsFor(record).join('\n'),[],concept)):direct;
+    }
     if(sort==='oldest')list.sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned))||compareRecordOrder(a,b,sort));
     return { sort_scope:sort, revision: store.recordsRevision, records: list.slice(offset, offset + 60), nextOffset: offset + 60 < list.length ? offset + 60 : null, total: list.length,
       ...(from||before?{capture_scope:{from,before}}:{}) };

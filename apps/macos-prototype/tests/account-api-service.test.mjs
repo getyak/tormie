@@ -59,6 +59,12 @@ test('native adapter round-trips real service originals, metadata, versions, exa
  assert.ok((await request('/messages')).messages.some(message=>message.id===sent.message.id));
  for(const path of ['/agents','/agents/tormie/space','/agents/tormie/tasks','/onboarding','/auth/session','/config'])assert.ok(await request(path));
  await account.synchronize();const local=account.store.data.records.find(record=>record.id===id);assert.deepEqual(local.meta,history.record.meta);assert.equal(local.version,2);assert.equal(local.assets[0].sha256,hash);
+ const derived=await request('/assets/'+asset.id+'/derived-text','PUT',{provider:'macos-vision',text:'Synthetic image 蓝莓提醒'});
+ assert.equal(derived.asset_id,asset.id);assert.equal(derived.provider,'macos-vision');assert.ok(derived.characters>0);
+ await account.synchronize();
+ const cached=account.store.data.records.find(record=>record.id===id);
+ assert.equal(cached.assets.find(item=>item.id===asset.id).derived_text,'Synthetic image 蓝莓提醒');
+ assert.equal(account.store.data.assetTexts[asset.id].text,'Synthetic image 蓝莓提醒');
  const restorePath='/records/'+id+'/text-restoration', restoreBody={restore_text_from_version:1,expected_version:2};
  assert.equal((await request('/config')).capabilities.record_text_restoration,true);
  const restoration=await request(restorePath,'POST',restoreBody,{'idempotency-key':'synthetic-restore'});

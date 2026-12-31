@@ -1,12 +1,12 @@
 /* Notes, selected messages and Library excerpts use the same proof and actions. */
 .share-studio {
-  --line: #e1e5df;
-  --muted: #5b6a60;
-  --action: #315641;
+  --line: var(--tormie-line, #e2e6de);
+  --muted: var(--tormie-muted, #5b675d);
+  --action: var(--tormie-action, #3e6650);
   --proof-height: min(560px, max(160px, 100dvh - 278px));
   width: min(972px, calc(100vw - 36px)); max-width: none;
   max-height: calc(100dvh - 38px); padding: 0; border: 0; border-radius: 18px;
-  background: #fcfcfa; color: #242d27; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: var(--tormie-surface-raised, #fffefa); color: var(--tormie-text, #232b25); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   box-shadow: 0 18px 72px rgb(28 40 30 / 16%);
 }
 .share-studio *, .share-studio *::before, .share-studio *::after { box-sizing: border-box; }
@@ -84,7 +84,7 @@
 
 .share-settings {
   min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 24px;
-  background: #fcfcfa; border-inline-start: 1px solid var(--line); font-size: 13px;
+  background: var(--tormie-surface-raised, #fffefa); border-inline-start: 1px solid var(--line); font-size: 13px;
 }
 .share-settings fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .share-settings .share-theme-label { padding: 0; margin-bottom: 12px; font-size: 13px; font-weight: 600; }
@@ -264,8 +264,8 @@
 .edition-voice input { display:block; width:78px; min-height:40px; padding:6px; border:1px solid var(--line); background:white; color:inherit; border-radius:6px; }
 .edition-voice [data-do=movie] { background:#e6ede6; width:100%; }
 .share-studio [data-risks] .edition-row { font-size:13px; padding-block:6px; }
-.share-studio .share-styles { display:flex; overflow:auto; scroll-snap-type:x proximity; padding:3px; }
-.share-studio .share-style { flex:0 0 calc((100% - 34px)/3); min-width:0; scroll-snap-align:start; }
+.share-studio .share-styles { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px 10px; overflow:visible; padding:3px; }
+.share-studio .share-style { min-width:0; }
 .share-studio .share-export-menu { max-height:60dvh; overflow:auto; }
 .edition-reader {
   max-width:94vw; width:420px; max-height:90dvh; border:0; border-radius:16px; padding:14px;
@@ -288,3 +288,90 @@
 .edition-links [data-created] { margin-block:10px; }
 .edition-links input { padding:8px; border:1px solid var(--line); min-width:0; }
 .edition-links [data-active] .edition-row { font-size:12px; border-top:1px solid var(--line); }
+
+@media (prefers-color-scheme: dark) {
+  .share-studio {
+    --line: var(--tormie-line, #343f37);
+    --muted: var(--tormie-muted, #aab6aa);
+    --action: var(--tormie-action, #9cc9a8);
+    background: var(--tormie-surface-raised, #202821);
+    color: var(--tormie-text, #eef2ea);
+    box-shadow: 0 20px 76px rgb(0 0 0 / 55%);
+  }
+  .share-studio::backdrop { background: rgb(0 0 0 / 52%); }
+  .share-studio .solid-button { color: #10241a; background: var(--action); }
+  .share-studio .solid-button:hover:not(:disabled) { background: #b7dfc3; }
+  .share-studio .quiet-button:hover:not(:disabled) { background: var(--tormie-hover, #ffffff0d); }
+  .share-studio :focus-visible { outline-color: var(--tormie-focus, #a6cfb3); }
+  .share-modes { background: #1a211b; }
+  .share-modes button { color: var(--muted); }
+  .share-modes [aria-pressed=true] { background: #26382e; color: #c0e1c9; box-shadow: none; }
+  .share-workspace, .share-text-proof { background: #141a16; }
+  .share-settings { background: var(--tormie-surface-raised, #202821); }
+  .share-style:hover .share-style-sample { border-color: #7f9583; }
+  .share-style[aria-pressed=true] .share-style-sample { outline-color: #a6cfb3; }
+  .share-settings select, .share-settings [type=text] {
+    background: #1a211b;
+    color: #eef2ea;
+    border-color: var(--line);
+  }
+  .share-setting-row select { background: transparent; color: var(--action); }
+  .share-tag-options label { background: #1a211b; color: #cdd8cc; border-color: var(--line); }
+  .share-tag-options label:has(:checked) { background: #26382e; border-color: #557060; }
+  .share-tag-options input { accent-color: #9cc9a8; }
+  .share-photo-feedback li { background: #1a211b; color: #c9d6c8; border-color: #3f4d42; }
+  .share-photos button { background: #2a352c; }
+  .share-export-menu { background: var(--tormie-surface-raised, #202821); border-color: var(--line); box-shadow: 0 10px 34px #00000070; }
+  .share-message-actions button { color: #c0e1c9; }
+  .share-selection-row { border-color: var(--line); }
+  .share-pages [data-all] { border-color: #46554a; }
+  .share-studio .share-canvas-frame.is-scrollable::after { background: rgb(190 210 195 / 38%); }
+  .edition-links input { background: #1a211b; color: #eef2ea; border-color: var(--line); }
+  .edition-links pre { color: #282d29; }
+  .share-studio .edition-part textarea {
+    background: #1a211b;
+    color: #eef2ea;
+    border-color: var(--line);
+  }
+  .share-studio .edition-part textarea::placeholder { color: var(--muted); opacity: .82; }
+  .edition-voice input { background: #1a211b; border-color: var(--line); color: #eef2ea; }
+  .edition-voice [data-do=movie] { background: #26382e; color: #c0e1c9; }
+  .edition-reader { background: #202821; color: #eef2ea; border: 1px solid var(--line); }
+  .edition-reader .edition-row { background: #202821; }
+  .edition-reader::backdrop { background: #00000085; }
+  .edition-warning { color: var(--tormie-warning, #e0ba84); }
+}
+/* Touch keeps the sharing controls easy to hit on a phone. */
+@media (pointer: coarse) {
+  .share-studio .share-modes button { display:inline-flex; align-items:center; justify-content:center; min-height:44px; }
+  .share-studio .quiet-button,
+  .share-studio .solid-button,
+  .share-studio :is(.edition-head,.edition-row) .quiet-button { min-width:44px; min-height:44px; }
+  .share-studio .share-settings select,
+  .share-studio .share-settings [type=text],
+  .share-studio .share-settings input[type=range],
+  .share-studio .share-setting-row select { min-height:44px; }
+  .share-studio .share-settings summary,
+  .share-studio .share-export-options summary { min-height:44px; }
+  .share-studio .share-toggle { min-height:44px; }
+  .share-studio .share-pages .quiet-button,
+  .share-studio .share-preview-tools .quiet-button { min-height:44px; }
+  .share-studio .edition-reader select { min-height:44px; }
+}
+
+/* Narrow phones keep the edition selector legible and the footer labels whole. */
+@media (max-width: 380px) {
+  .share-studio .share-settings .edition-head { flex-wrap: wrap; gap: 4px 5px; }
+  .share-studio .share-settings .edition-head select { flex: 1 1 112px; min-width: 112px; }
+  .share-studio .share-settings .edition-head > .quiet-button:last-child { margin-inline-start: auto; }
+  .share-studio .share-actions,
+  .share-studio .share-text-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 8px 12px;
+    padding: 10px 14px;
+  }
+  .share-studio .share-actions :is(button, summary),
+  .share-studio .share-text-actions button { white-space: nowrap; }
+  .share-studio .share-current { margin-inline-start: auto; }
+}

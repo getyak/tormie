@@ -239,7 +239,7 @@ export class RemoteAgentTools{
   if(readNames.has(payload.name))this.runs.requireAllowed(context.input,this.cardTools.retainedSources(user,payload.arguments),context.input.conversation_sources);
   this.store.db.prepare("INSERT INTO remote_agent_tool_calls(user_id,task_id,call_id,name,input_hash,status,result,created_at) VALUES(?,?,?,?,?,'executing',NULL,?)").run(user,id,payload.call_id,payload.name,hash,new Date().toISOString());
   try{
-   const result=payload.name==='tormie_agents_list'?{agents:this.agentTools.list(user,row.agent_id)}:await this.cardTools.invokeTool({user,agent:row.agent_id,name:payload.name,arguments:payload.arguments,frozen:grant,expected_generation:policy.generation,expected_schema_hash:policy.schema_hash,key:'remote:'+id+':'+payload.call_id,runId:row.run_id,approved:false,excludedSources:context.input.excluded_sources||[],noteResearchScope:context.input.note_research_scope});
+   const result=payload.name==='tormie_agents_list'?{agents:this.agentTools.list(user,row.agent_id)}:await this.cardTools.invokeTool({user,agent:row.agent_id,name:payload.name,arguments:payload.arguments,frozen:grant,expected_generation:policy.generation,expected_schema_hash:policy.schema_hash,key:'remote:'+id+':'+payload.call_id,runId:row.run_id,approved:false,excludedSources:context.input.excluded_sources||[],noteResearchScope:context.input.note_research_scope,contextTimeZone:context.input.dsh_timezone});
    context=this.authorize(user,session,hostID,id,payload,['lease_id','call_id','name','arguments','defer_dispatch']);
    if(readNames.has(payload.name)){this.cardTools.validateEvidence(user,row.agent_id,grant,result);this.runs.requireAllowed(context.input,references(result),context.input.conversation_sources);}
    if(Buffer.byteLength(JSON.stringify(result))>24000)fail(413,'remote_tool_result_limit','This tool result exceeds the remote handoff budget. Narrow the request.');
@@ -302,7 +302,7 @@ export class RemoteAgentTools{
    this.policy(context,tool);const input=JSON.parse(this.runs.owned(user,context.row.run_id).input);this.runs.admitConversationResult(context.run,input,result,tool.original_name);this.store.db.prepare('UPDATE runs SET input=? WHERE user_id=? AND id=?').run(JSON.stringify(input),user,context.row.run_id);return result;
   }
   this.runs.requireAllowed(context.input,this.cardTools.retainedSources(user,args),context.input.conversation_sources);
-  try{return await this.cardTools.invokeTool({user,agent:context.row.agent_id,name:tool.original_name,arguments:args,frozen:context.grant,key,runId:context.row.run_id,approved,excludedSources:context.input.excluded_sources||[]});}
+  try{return await this.cardTools.invokeTool({user,agent:context.row.agent_id,name:tool.original_name,arguments:args,frozen:context.grant,key,runId:context.row.run_id,approved,excludedSources:context.input.excluded_sources||[],contextTimeZone:context.input.dsh_timezone});}
   catch(error){if(this.cardTools.hasCommittedSave(user,tool.original_name,key,args)){const result=this.store.lookupReceipt(user,'card:collection:save',key,args);onConfirmed?.(result);}throw error;}
  }
  releaseResult(context,result,checked){checked();if(result?.withheld===true||Buffer.byteLength(JSON.stringify(result))>24000)fail(413,'remote_tool_result_limit','This confirmed result exceeds the remote handoff budget and remains withheld.');return result;}

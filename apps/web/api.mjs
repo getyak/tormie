@@ -38,6 +38,7 @@ export class TormieAPI {
     if (path === '/config') options.priority = 'low';
     options.headers = new Headers(options.headers);
     if (method === 'POST' && path === '/messages') options.headers.set('X-Tormie-Answer-View', '1');
+    if (method === 'POST' && path === '/messages') options.headers.set('X-Tormie-Contact-Cards', '1');
     if (path === '/messages/message-only') options.headers.delete('X-Tormie-Chat-Tools');
     if (!publicRequest) options.headers.set('X-Tormie-User-ID', userID);
     if (body !== undefined) options.body = multipart || binary ? body : JSON.stringify(body);

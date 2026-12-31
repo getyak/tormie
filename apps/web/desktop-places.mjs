@@ -41,7 +41,8 @@ function browsePlaces(places) {
 export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, onOriginal, onSaved, onNotes, openExternal }) {
   const owner = identityKey(workspaceIdentity(getIdentity()));
   let active = false, disposed = false, map, editor, load, selected = null;
-  let snapshot = emptySnapshot, matches = null, style = 'paper', noteLimit = 60, filterPending = false;
+  const darkQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
+  let snapshot = emptySnapshot, matches = null, style = darkQuery?.matches ? 'night' : 'paper', styleChosen = false, noteLimit = 60, filterPending = false;
   const owned = () => !disposed && owner === identityKey(workspaceIdentity(getIdentity()));
   const current = () => active && owned();
 
@@ -82,6 +83,14 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
   const status = find('.places-load');
   const retry = find('[data-places-retry]');
   const styleButtons = [...root.querySelectorAll('[data-map-style]')];
+  styleButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mapStyle === style)));
+  function followSystemStyle(event) {
+    if (styleChosen) return;
+    style = event.matches ? 'night' : 'paper';
+    styleButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mapStyle === style)));
+    map?.setStyle(style);
+  }
+  darkQuery?.addEventListener?.('change', followSystemStyle);
   function relabelShell() {
     root.setAttribute('aria-label', say('nav.places'));
     heading.textContent = say('nav.places');
@@ -326,6 +335,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
     button.addEventListener('click', () => map?.zoom(button.dataset.mapZoom === 'in' ? 1 : -1));
   }
   for (const button of styleButtons) button.addEventListener('click', () => {
+    styleChosen = true;
     style = button.dataset.mapStyle;
     styleButtons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
     map?.setStyle(style);
@@ -366,6 +376,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
     close();
     editor?.close({ restoreFocus: false });
     resize.disconnect();
+    darkQuery?.removeEventListener?.('change', followSystemStyle);
     window.removeEventListener('tormie-interface-change', relabel);
   } };
 }

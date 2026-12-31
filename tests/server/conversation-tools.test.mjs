@@ -155,3 +155,65 @@ test('nested reads preserve the original citation tool and the current admission
  assert.deepEqual(input.conversation_sources.find(r=>r.message_id===original.id),{...inherited,admission_tool_name:read});
  assert.equal(input.conversation_sources.find(r=>r.message_id===answer.id).tool_name,read);
 });
+
+test('search falls back to all meaningful terms when no literal phrase matches',t=>{
+ const {send,call,owner,service}=fixture(t);
+ const message=send('我们下周讨论预算方案和发布时间。');
+ send('无关的测试记录。');
+ for(const query of ['预算 发布','预算方案？','上次说的 预算 发布']){
+  assert.ok(call('search',{query}).matches.some(row=>row.message_id===message.id),query);
+ }
+ assert.equal(call('search',{query:'预算 咖啡'}).matches.length,0);
+ assert.equal(call('search',{query:'小秋'}).matches.length,0);
+ const titled=service.agents.contexts.topic(owner,'tormie',{title:'季度复盘计划'});
+ const titleHit=call('search',{query:'季度 复盘'}).matches;
+ assert.ok(titleHit.some(row=>row.conversation_id===titled.id&&row.title_hash&&row.message_id===undefined));
+});
+
+test('chat search resolves an unambiguous People alias and respects Collections access',t=>{
+ const {service,send,call}=fixture(t);
+ const canonical=send('林知秋周五会带桂花茶和相册。');
+ const aliasMessage=send('小秋说明天顺路取书。');
+ send('无关的测试记录。');
+ service.conversationTools.library={
+  collections:{settings:()=>({mode:'read'})},
+  contacts:{identities:()=>[{name:'林知秋',alias:'小秋'}]}
+ };
+ assert.ok(call('search',{query:'小秋 桂花茶'}).matches.some(row=>row.message_id===canonical.id));
+ assert.ok(call('search',{query:'林知秋 取书'}).matches.some(row=>row.message_id===aliasMessage.id));
+ assert.equal(call('search',{query:'小秋 咖啡'}).matches.length,0);
+ service.conversationTools.library.collections.settings=()=>({mode:'off'});
+ assert.equal(call('search',{query:'小秋 桂花茶'}).matches.length,0);
+ assert.ok(call('search',{query:'林知秋 桂花茶'}).matches.some(row=>row.message_id===canonical.id));
+});
+
+test('conversation search falls back to local concepts when literal and alias matching find no message',t=>{
+ const {send,call}=fixture(t);
+ const matched=send('我们下周讨论预算金额和上线安排。');
+ send('今天天气不错。');
+ const found=call('search',{query:'budgeting release'});
+ assert.ok(found.matches.some(row=>row.message_id===matched.id));
+ assert.equal(found.matches.some(row=>row.message_id!==matched.id),false);
+});
+
+test('conversation search bounds messages by an ISO time window and supports range-only search',t=>{
+ const {store,send,call}=fixture(t);
+ const old=send('Synthetic January planning note.'), recent=send('Synthetic February planning note.');
+ store.db.prepare('UPDATE messages SET created_at=? WHERE id=?').run('2026-01-15T12:00:00Z',old.id);
+ store.db.prepare('UPDATE messages SET created_at=? WHERE id=?').run('2026-02-15T12:00:00Z',recent.id);
+ const january={since:'2026-01-01T00:00:00Z',until:'2026-02-01T00:00:00Z'};
+ const matched=call('search',{query:'planning',...january}).matches;
+ assert.ok(matched.some(row=>row.message_id===old.id));
+ assert.ok(!matched.some(row=>row.message_id===recent.id));
+ const only=call('search',january).matches;
+ assert.ok(only.some(row=>row.message_id===old.id));
+ assert.ok(!only.some(row=>row.message_id===recent.id));
+ assert.ok(only.every(row=>!row.title_hash));
+ assert.ok(call('search',{query:'planning',since:'2026-02-01T00:00:00Z'}).matches.some(row=>row.message_id===recent.id));
+ assert.equal(call('search',{query:'planning',until:'2026-01-01T00:00:00Z'}).matches.length,0);
+ assert.ok(call('search',{query:'planning',since:'2026-01-15T12:00:00Z',until:'2026-01-15T12:00:01Z'}).matches.some(row=>row.message_id===old.id));
+ assert.equal(call('search',{query:'planning',since:'2026-01-01T00:00:00Z',until:'2026-01-15T12:00:00Z'}).matches.length,0);
+ assert.throws(()=>call('search',{query:'planning',since:'2026-01-01'}),{code:'invalid_history_arguments'});
+ assert.throws(()=>call('search',{since:'2026-02-01T00:00:00Z',until:'2026-01-01T00:00:00Z'}),{code:'invalid_history_arguments'});
+ assert.throws(()=>call('search',{}),{code:'invalid_history_arguments'});
+});

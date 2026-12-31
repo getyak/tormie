@@ -26,7 +26,9 @@ export function createTagNavigation({request,getOwner,getQuery,onChange,icon,esc
     try{
       let cursor=more?state.cursor:null,records=[],result;const seen=new Set(cursor?[cursor]:[]);
       do{
-        const params=new URLSearchParams({tag:scope,q:query});if(cursor)params.set('cursor',cursor);
+        const params=new URLSearchParams({tag:scope,q:query});
+        if(query){params.set('match','keywords');params.set('timezone',Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC');}
+        if(cursor)params.set('cursor',cursor);
         result=await request('records/tag-page?'+params);if(!current())return;
         if(result.tag_scope!==scope)throw new Error(say('tags.scopeUnverified'));
         records.push(...result.records);cursor=result.next_cursor||null;

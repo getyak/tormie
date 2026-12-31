@@ -617,7 +617,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
    updateLabel();
    if(receiptKey)status.textContent=t(receiptKey);
    if(replyKey)replyStatus.textContent=t(replyKey);
-  },setAgents,correctPendingVoice:async(...args)=>pendingNote(await delivery.correctPendingVoice(...args)),ready:initialization,focus:()=>editor.focus(),flush:()=>delivery.flush().catch(error=>announce(error.message)),
+  },setAgents,correctPendingVoice:async(...args)=>pendingNote(await delivery.correctPendingVoice(...args)),ready:initialization,focus:()=>editor.focus(),insertText:value=>{if(current()&&ready)editor.insertText(value);},flush:()=>delivery.flush().catch(error=>announce(error.message)),
   writingID:()=>current()&&ready&&writingEnabled()?writingID:null,
   writingUnread:()=>unread,
   setWritingUnread(value){

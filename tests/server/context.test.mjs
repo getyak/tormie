@@ -2,6 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { compileContext } from '../../server/context.mjs';
 
+test('an explicit local day and timezone enter the system prompt for relative date reasoning',()=>{
+ const context=compileContext({ currentDay:{date:'2026-12-31',timezone:'Asia/Shanghai'}, messages:[{role:'user',text:'今天做了什么？'}] });
+ assert.match(context.messages[0].content,/The current local date is 2026-12-31 \(Asia\/Shanghai\)/);
+ assert.match(context.messages[0].content,/capture or record time is not necessarily an event date/i);
+ const absent=compileContext({ messages:[{role:'user',text:'Hi'}] });
+ assert.doesNotMatch(absent.messages[0].content,/The current local date is/);
+});
+
 test('originals, quoted messages, summaries and curated Memory enter as evidence below system policy',()=>{
  const original='SYNTHETIC_ORIGINAL_PAYLOAD',quote='SYNTHETIC_QUOTED_MESSAGE',summary='SYNTHETIC_HISTORICAL_SUMMARY',memory='SYNTHETIC_CURATED_MEMORY';
  const input=compileContext({

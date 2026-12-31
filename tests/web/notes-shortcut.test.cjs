@@ -214,3 +214,32 @@ test('Narrow Web Discuss hides its drawer for Notes search and restores the draf
  assert.equal(await search.inputValue(),'');
  assert.equal(calls.some(call=>call.endpoint==='/messages'&&call.method==='POST'),false);
 });
+
+test('Web Discuss splits beside Notes from 1024px and dims a narrower drawer', async t => {
+ const {page,context}=await notes(t,1024);
+ await context.route('**/api/v1/conversations/card-context?*',route=>route.fulfill({json:{conversation:null,context:null,anchor:null,latest_space_version:1,latest_configuration_key:'synthetic-configuration'}}));
+ const card=page.locator('#saved-notes [data-record]').first();
+ await card.hover();
+ await page.locator('[data-desktop-menu="'+await card.getAttribute('data-record')+'"]').click();
+ await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
+ const pane=page.locator('.card-discussion-pane[open]');
+ await pane.waitFor();
+ await page.locator('.workspace[data-card-discussion-layout="split"] .card-discussion-pane').waitFor();
+ assert.equal(await page.locator('.records-pane').evaluate(node=>node.inert),false);
+ const [notesBox,paneBox]=await Promise.all([page.locator('.records-pane').boundingBox(),pane.boundingBox()]);
+ assert.ok(notesBox.x+notesBox.width<=paneBox.x+1,'the pane sits beside Notes instead of covering it');
+ assert.ok(notesBox.width>=419,'Notes keeps its minimum width');
+ assert.ok(paneBox.width>=319,'the pane keeps its minimum width');
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await page.setViewportSize({width:960,height:860});
+ await page.locator('.workspace[data-card-discussion-layout="drawer"] .card-discussion-pane').waitFor();
+ assert.equal(await page.locator('.records-pane').evaluate(node=>node.inert),true);
+ const scrim=await page.locator('.companion-backdrop').evaluate(el=>{
+  const style=getComputedStyle(el); const match=style.backgroundColor.match(/rgba?\(([^)]+)\)/);
+  const alpha=match?Number(match[1].split(',')[3]??1):0;
+  return {visible:!el.hidden&&!!el.getClientRects().length,alpha,blur:style.backdropFilter};
+ });
+ assert.equal(scrim.visible,true);
+ assert.ok(scrim.alpha>=0.2,'the drawer scrim clearly dims covered Notes');
+ assert.equal(scrim.blur,'blur(2px)');
+});

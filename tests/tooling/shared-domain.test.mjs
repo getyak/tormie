@@ -27,8 +27,16 @@ const SHARED_DOMAIN = [
   'record-tags.mjs',
   'record-text-layer.mjs',
   'reply-excerpt.mjs',
+  'retrieval-concepts.mjs',
+  'retrieval-simplified.mjs',
+  'retrieval-time.mjs',
 ];
 const DOM_API = /\b(?:document|window|navigator|HTMLElement|localStorage|sessionStorage|indexedDB|MutationObserver|ResizeObserver|requestAnimationFrame|cancelAnimationFrame|getComputedStyle|matchMedia)\b/;
+// Comments and literal strings can mention DOM words (for example the media word "document") without using them.
+const sharedCode = source => source
+  .replace(/\/\*[\s\S]*?\*\//gu, ' ')
+  .replace(/\/\/[^\n]*/gu, ' ')
+  .replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/gu, "''");
 
 async function moduleFiles(directory) {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -56,13 +64,17 @@ test('service and package imports resolve only to pure shared domain modules', a
   for (const item of imports) {
     assert.ok(SHARED_DOMAIN.includes(item.module), item.file + ' imports non-shared or DOM-bearing ' + item.module);
   }
-  for (const name of ['card-citation-core.mjs', 'featured-places.mjs', 'note-filter-terms.mjs', 'note-location.mjs', 'record-link.mjs', 'record-tags.mjs', 'record-text-layer.mjs', 'reply-excerpt.mjs']) {
+  for (const name of ['card-citation-core.mjs', 'featured-places.mjs', 'note-filter-terms.mjs', 'note-location.mjs', 'record-link.mjs', 'record-tags.mjs', 'record-text-layer.mjs', 'reply-excerpt.mjs', 'retrieval-concepts.mjs', 'retrieval-time.mjs']) {
     assert.ok(imports.some(item => item.module === name), name + ' must remain the shared import');
   }
   for (const name of SHARED_DOMAIN) {
     const source = await readFile(web(name), 'utf8');
-    assert.doesNotMatch(source, DOM_API, name + ' must keep DOM work out of shared functions');
-    assert.doesNotMatch(source, /\bimport\s*\(|\bfrom\s+['"]|\bimport\s+['"]/, name + ' must stay a leaf shared module');
+    assert.doesNotMatch(sharedCode(source), DOM_API, name + ' must keep DOM work out of shared functions');
+    assert.doesNotMatch(source, /\bimport\s*\(|\bimport\s+['"]/, name + ' must use static shared imports only');
+    for (const match of source.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)) {
+      assert.match(match[1], /^\.\/[a-z0-9-]+\.mjs$/u, name + ' must import only sibling shared modules');
+      assert.ok(SHARED_DOMAIN.includes(match[1].slice(2)), name + ' imports unregistered shared module ' + match[1]);
+    }
   }
 });
 

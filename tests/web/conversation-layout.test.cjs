@@ -51,7 +51,7 @@ async function composeOnCard(page,id){
  await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
 }
 
-async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,mac=false,needCapture=true,beforeNavigation}={}){
+async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,mac=false,needCapture=true,hasTouch=false,beforeNavigation}={}){
  const [{createApplication},{configuration},{createPreviewServer,closePreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
  const directory=await mkdtemp(join(tmpdir(),'conversation-layout-'));
  const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'});
@@ -71,7 +71,7 @@ async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,ma
  const origin=host?.origin??serviceOrigin;
  // Real browser profiles retain picker-backed originals in WebKit IndexedDB.
  profile=await mkdtemp(join(tmpdir(),'conversation-profile-'));
- context=await engine.launchPersistentContext(profile,{headless:true,viewport:{width:1318,height:900},serviceWorkers:'block',...(engine===chromium?{args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream']}:{})});
+ context=await engine.launchPersistentContext(profile,{headless:true,viewport:{width:1318,height:900},hasTouch,serviceWorkers:'block',...(engine===chromium?{args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream']}:{})});
  if(!mac)await context.addCookies([{name:'tormie_session',value:app.store.issueSession(user.id).token,url:origin}]);
  if(enableAI)await context.route('**/api/v1/config',async route=>{
   const response=await route.fetch(),config=await response.json();
@@ -2192,4 +2192,99 @@ for(const stale of [false,true])test('Web inline edit '+(stale?'rejects changes 
  assert.equal(await page.locator('dialog.note-review').count(),0);
  assert.equal(await apply.count(),0);
  assert.equal(app.store.getCurrentRecord(user.id,note.id).text,stale?'Other device':initial+'\n\n```text\n简体介绍\n```');
+});
+
+test('narrow Chat headers keep the responder name on one line with icon-only history and Sources actions', async t => {
+  const { page } = await fixture(t, chromium, { needCapture: false });
+  await openAgent(page);
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.waitForFunction(width => { const heading = document.querySelector('[data-chat-page] .account-conversation-heading'); return innerWidth === width && heading && heading.getBoundingClientRect().width >= width - 30 && getComputedStyle(heading.querySelector('.chat-identity h2')).whiteSpace === 'nowrap'; }, width);
+    const layout = await page.evaluate(() => {
+      const heading = document.querySelector('[data-chat-page] .account-conversation-heading');
+      const title = heading.querySelector('.chat-identity h2');
+      const history = heading.querySelector('.side-chats-toggle');
+      const sources = heading.querySelector('.chat-header-icon');
+      const box = node => { const rect = node.getBoundingClientRect(); return { width: Math.round(rect.width), height: Math.round(rect.height) }; };
+      return {
+        heading: box(heading), title: box(title), history: box(history), sources: box(sources),
+        titleWrap: getComputedStyle(title).whiteSpace,
+        historyLabel: getComputedStyle(history.querySelector('span')).display,
+        historyIcon: getComputedStyle(history.querySelector('svg')).display,
+        sourcesLabel: getComputedStyle(sources.querySelector('span')).display,
+        sourcesIcon: getComputedStyle(sources.querySelector('svg')).display,
+        overflow: document.documentElement.scrollWidth > innerWidth
+      };
+    });
+    assert.equal(layout.overflow, false);
+    assert.equal(layout.titleWrap, 'nowrap');
+    assert.ok(layout.title.height <= 24, 'responder name stays on one line at ' + width);
+    assert.ok(layout.title.width >= 70, 'responder name keeps usable width at ' + width);
+    assert.ok(layout.heading.height <= 60, 'compact header stays one row at ' + width);
+    assert.equal(layout.historyLabel, 'none');
+    assert.equal(layout.historyIcon, 'block');
+    assert.equal(layout.sourcesLabel, 'none');
+    assert.equal(layout.sourcesIcon, 'block');
+    assert.ok(layout.history.width >= 36 && layout.history.height >= 36);
+    assert.ok(layout.sources.width >= 36 && layout.sources.height >= 36);
+    assert.equal(await page.locator('.account-conversation-heading').getByRole('button', { name: 'Chat history', exact: true }).isVisible(), true);
+    assert.equal(await page.locator('.account-conversation-heading').getByRole('button', { name: 'Sources', exact: true }).isVisible(), true);
+  }
+  await page.getByRole('button', { name: 'Chat history', exact: true }).click();
+  await page.locator('.conversation-directory').waitFor();
+  assert.equal(await page.locator('.side-chats-toggle').getAttribute('aria-expanded'), 'true');
+  await page.getByRole('button', { name: 'Sources', exact: true }).click();
+  await page.locator('.discussion-inspection[data-sources]').waitFor();
+  await page.locator('.conversation-directory').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('.discussion-inspection[data-sources]').isVisible(), true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-chat-page] .side-chats-toggle span')).display === 'block');
+  assert.equal(await page.locator('.account-conversation-heading').getByRole('button', { name: 'Sources', exact: true }).isVisible(), true);
+});
+
+test('coarse touch keeps 44px Chat controls while the narrow responder and agent name fit', async t => {
+  const { page } = await fixture(t, chromium, { needCapture: false, hasTouch: true });
+  await openAgent(page);
+  for (const width of [320, 360]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.waitForFunction(width => {
+      const heading = document.querySelector('[data-chat-page] .account-conversation-heading');
+      return innerWidth === width && heading && heading.getBoundingClientRect().width >= width - 20;
+    }, width);
+    const layout = await page.evaluate(() => {
+      const heading = document.querySelector('[data-chat-page] .account-conversation-heading');
+      const title = heading.querySelector('.chat-identity h2');
+      const avatar = heading.querySelector('.conversation-agent-avatar');
+      const responder = document.querySelector('select.conversation-responder');
+      const style = getComputedStyle(responder);
+      const box = node => { const rect = node.getBoundingClientRect(); return { width: Math.round(rect.width), height: Math.round(rect.height) }; };
+      return {
+        heading: box(heading), title: box(title), gap: getComputedStyle(heading).gap,
+        avatar: getComputedStyle(avatar).display,
+        controls: [...heading.querySelectorAll('.conversation-back,.conversation-header-tools button,.conversation-header-tools summary')].map(box),
+        responder: box(responder),
+        responderPadding: [parseFloat(style.paddingLeft), parseFloat(style.paddingRight)],
+        responderMark: getComputedStyle(document.querySelector('.conversation-responder-mark')).display,
+        responderArrow: style.backgroundImage,
+        overflow: document.documentElement.scrollWidth > innerWidth
+      };
+    });
+    assert.equal(layout.overflow, false);
+    assert.equal(layout.title.height <= 24, true);
+    assert.ok(layout.controls.length >= 4 && layout.controls.every(control => control.width >= 44 && control.height >= 44), 'header controls stay 44px touch targets at ' + width);
+    const content = layout.responder.width - layout.responderPadding[0] - layout.responderPadding[1];
+    assert.ok(content >= 40, 'responder text keeps room for the agent name at ' + width + ': ' + content);
+    assert.equal(layout.responderArrow, 'none', 'the responder keeps its own avatar and chevron instead of the global select gutter');
+    if (width === 320) {
+      assert.ok(layout.title.width >= 106, 'With Tormie stays readable at 320: ' + layout.title.width);
+      assert.equal(layout.avatar, 'none');
+      assert.equal(layout.gap, '2px');
+      assert.equal(layout.responderMark, 'none');
+    } else {
+      assert.ok(layout.title.width >= 92, 'With Tormie stays readable at 360: ' + layout.title.width);
+      assert.equal(layout.avatar, 'grid');
+      assert.equal(layout.gap, '4px');
+      assert.equal(layout.responderMark, 'grid');
+    }
+  }
 });

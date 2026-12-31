@@ -2,6 +2,7 @@ import {readingLinks} from './reading-links.mjs';
 import {createNoteLinks} from './note-links.mjs';
 import {withHistoryReads} from './history-reads.mjs';
 import {visibleAnswerView} from './answer-view.mjs';
+import { searchCuratedMemory } from './memory-search.mjs';
 import { createTranscriptReview } from './transcript-review.mjs';
 import {seedReflectionGuide} from './proactive-guide.mjs';
 import {searchBinding} from './notes-research.mjs';
@@ -46,6 +47,7 @@ import {createLiveCalls} from './live-calls.mjs';
 import { createVoiceBridge, LIVE_LEAD_FRAMES } from './voice-stream.mjs';
 import { acquireInstance } from './instance.mjs';
 import { sharedSignIn } from './shared-sign-in.mjs';
+import { installAccountDefaults } from './account-defaults.mjs';
 import { OnboardingStore } from './onboarding.mjs';
 import { createConnectionRoutes } from './connections.mjs';
 import { ConversationTools } from './conversation-tools.mjs';
@@ -153,7 +155,7 @@ function assembleApplication({
   const onboarding = new OnboardingStore(store);
   const cardTools = new CardToolRoutes({ store, agents, defaultTormieAccess: config.default_tormie_note_access !== false });
   library.words = cardTools.executor;
-  const conversationTools=new ConversationTools(store,agents);
+  const conversationTools=new ConversationTools(store,agents,library);
   const capabilities = new CapabilityLibrary({store,agents,connections,cardTools,conversationTools});
   capabilities.linkImport=createLinkImport({config,fetchImpl,skills:capabilities.skills,previewMCP:url=>connections.previewTools(url)});
   const sqlTools=createSqlTools({store,capabilities,directory:config.directory,roots:config.sql_source_roots});
@@ -183,6 +185,7 @@ function assembleApplication({
   remoteChat.tools=remoteAgentTools;
   runs.remoteTools=remoteAgentTools;
   const tasks = new AgentTaskService({store,runs});
+  installAccountDefaults(store);
   const workspace = config.agent_markdown_workspace === false ? null : new AgentWorkspace({store,agents});
   const workspaceRoutes = workspace && new AgentWorkspaceRoutes({store,workspace,tasks,capabilities,remoteChat});
   if (workspace) {
@@ -366,6 +369,8 @@ function assembleApplication({
     if(session.kind==='session' && value?.role==='assistant'){
       const answer_view=visibleAnswerView(store,session.user_id,value);
       if(answer_view)value={...value,answer_view};
+      const contacts=value.evidence_withheld?[]:library.contacts.cards(session.user_id,value.id);
+      if(contacts.length)value={...value,contact_cards:contacts};
       const spaces=library.pages.attachments(session.user_id,value.id);
       const cards=tasks.messageCards(session.user_id,value.id);
       if(spaces.length||cards.length)return {...value,...(spaces.length?{spaces}:{}),...(cards.length?{schedule_cards:cards}:{})};
@@ -471,7 +476,7 @@ function assembleApplication({
         dsh_interactions:!!config.ai.dsh, memory_history:true, terminal_dsh:!!config.ai.dsh,
         library_pages:true, library_collections:true, main_writing_draft:true,
         ...(phone ? { phone_code_v1: true } : {}),
-        answer_view_v1:true, chat_timeline:true, chat_run_events:true, card_reflection:true, proactive_mode:true, agenda:true, agent_task_triggers:true, note_words:true,
+        contact_cards:true, answer_view_v1:true, chat_timeline:true, chat_run_events:true, card_reflection:true, proactive_mode:true, agenda:true, agent_task_triggers:true, note_words:true,
         note_voice_edits: true, transcript_review: true, transcript_chat: true, writing_companion:true, writing_sessions:true, note_import:true,
         connector_credentials_v1:true,
         voice_caption_edits: true, record_layer_restoration: true, voice_attachment_transcripts: true, reading_links:true,
@@ -479,6 +484,7 @@ function assembleApplication({
         ...(liveCalls.openai && mayCall(owner) ? {live_calls:true} : {}),
         ...(liveCalls.seed && mayCall(owner) ? {live_seeduplex:true} : {}),
         ...(liveCalls.seed && owner && mayCall(owner) && config.ai.enabled ? {live_seeduplex_tools:true} : {}),
+        memory_search_aliases: true,
       },
     };
   }
@@ -503,6 +509,7 @@ function assembleApplication({
     const find = store.db.prepare('SELECT id FROM assets WHERE user_id=? AND sha256=? AND filename=?');
     const owned = () => { const row = find.get(user, hash, filename); return row && store.asset(user, row.id); };
     const finish = asset => {
+      store.captureAssetText(user, asset.id, bytes);
       store.recordTrash.holdUpload(user, asset.id);
       delete asset.path;
       return asset;
@@ -698,7 +705,11 @@ function assembleApplication({
     if (method === 'POST' && ['/auth/email/login', '/auth/email/register'].includes(path)) {
       limitRate(request, 'password', 20); const input = await data(request);
       if (!['web', 'native', 'cli', undefined].includes(input.client)) fail(400, 'invalid_client', 'Unknown sign-in client.');
-      const user = path.endsWith('register') ? store.createUser(input.email, input.password) : store.login(input.email, input.password);
+      const user = path.endsWith('register') ? store.transaction(() => {
+        const created = store.createUser(input.email, input.password);
+        store.initializeAccount(created.id);
+        return created;
+      }) : store.login(input.email, input.password);
       const token = store.issueSession(user.id,{device:{...deviceMetadata(request.headers,input.client),sign_in_method:'email'}}); setCookie(response, origin, token.token, token.expires_at);
       return json(response, path.endsWith('register') ? 201 : 200, sessionResult(user, token, origin, input.client));
     }
@@ -965,6 +976,21 @@ function assembleApplication({
       }
       const input=await data(request,16000);
       return json(response,200,spaces.changeMemory(user,agentID,itemID,input,key(request)));
+    }
+    if (path === '/agent-space/memory/search' && method === 'POST') {
+      scope(session, 'space:read');
+      scope(session, 'records:read');
+      const input = await data(request, 16000);
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => key !== 'query') ||
+          typeof input.query !== 'string' || !input.query.trim() || input.query.length > 500)
+        fail(400, 'invalid_memory_query', 'Provide one bounded Memory search query.');
+      const document = agents.readSpace(user, agentID);
+      const eligible = memoryItemsView(session, document.memory).filter(item => item.enabled === true && item.source_available === true);
+      const aliasDirectory = library?.contacts && library.collections?.settings?.(user)?.mode !== 'off'
+        ? library.contacts.identities(user) : [];
+      const matched = searchCuratedMemory(eligible, input.query.trim(), { aliasDirectory });
+      return json(response, 200, { schema_version: 1, layer: 'curated_memory', derived: true,
+        agent_id: agentID, space_version: document.version, matched_ids: matched.map(item => item.id) });
     }
     if (path === '/agent-space' && method === 'GET') {
       scope(session, 'space:read');
@@ -1400,6 +1426,21 @@ function assembleApplication({
       request.assertActive?.();
       return sendImagePreview(request, response, preview);
     }
+    const assetTextPath = path.match(/^\/assets\/([0-9a-f-]+)\/derived-text$/i);
+    if (assetTextPath && ['PUT', 'DELETE'].includes(method)) {
+      scope(session, 'records:write');
+      const assetId = readAssetID(assetTextPath[1]);
+      store.asset(user, assetId);
+      if (method === 'DELETE') return json(response, 200, { asset_id: assetId, deleted: store.deleteAssetText(user, assetId) });
+      const input = await data(request);
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !['provider', 'text'].includes(key))) fail(400, 'invalid_derived_text', 'Provide derived text and a provider label.');
+      const provider = typeof input.provider === 'string' ? input.provider.trim() : '';
+      if (!/^[a-z0-9-]{1,40}$/u.test(provider)) fail(400, 'invalid_derived_text', 'Use a short provider label.');
+      if (typeof input.text !== 'string' || !input.text.trim() || [...input.text].length > 120000) fail(400, 'invalid_derived_text', 'Use bounded non-empty derived text.');
+      const text = input.text.replace(/\0/gu, ' ').replace(/\s+/gu, ' ').trim();
+      if (!text) fail(400, 'invalid_derived_text', 'Use bounded non-empty derived text.');
+      return json(response, 200, store.saveAssetText(user, assetId, provider, text));
+    }
     if (/^\/assets\/[0-9a-f-]+$/i.test(path) && ['GET', 'HEAD'].includes(method)) {
       scope(session, 'records:read');
       return await sendAsset(request, response, store.asset(user, readAssetID(path.split('/')[2])));
@@ -1810,6 +1851,7 @@ function assembleApplication({
         const canReadSources=signedIn||session.scopes.includes('records:read');
         const run=useAI?runs.insert(user,{
           dshClient:{goal:/^\/goal\s+\S/u.test(input.text||'')&&!input.note_research&&!input.writing_draft,timeZone:input.context_timezone,interactive:signedIn&&!agentRoomBinding&&input.dsh_interactive===true,
+            contacts:signedIn&&!agentRoomBinding&&request.headers['x-tormie-contact-cards']==='1',
             answerView:signedIn&&!agentRoomBinding&&request.headers['x-tormie-answer-view']==='1',
             schedule:signedIn&&!agentRoomBinding&&request.headers['x-tormie-schedule-cards']==='1'},
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,chatSequence,card_reflection:reflection,
