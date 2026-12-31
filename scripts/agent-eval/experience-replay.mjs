@@ -239,7 +239,9 @@ try {
     return {keys,hit:expectedRecall.filter(key => keys.includes(key)).length,total:expectedRecall.length,
       extra:[...new Set(keys)].filter(key => !expectedRecall.includes(key)).length};
   };
-  const libraryRecall = {alias:recallLane(['小秋']),literal:recallLane(['林知秋'])};
+  const conceptKeys=recallKeys(store.library.recall(owner,{question:'sleep quality'}));
+  const libraryRecall = {alias:recallLane(['小秋']),literal:recallLane(['林知秋']),
+    concept:{keys:conceptKeys,hit:conceptKeys.includes('sleep')?1:0,total:1,extra:conceptKeys.filter(key=>key!=='sleep').length}};
   store.library.collections.write(owner,'put',{category:'film',title:'桂花茶之夜',summary:'林知秋推荐的生日礼物电影',fields_json:JSON.stringify({status:'Want to watch'})},'owner');
   const collectionCases=[
     ['原名','林知秋',['collection']],

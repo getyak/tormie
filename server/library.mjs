@@ -8,7 +8,7 @@ import { setImmediate } from 'node:timers/promises';
 import { fail } from './store.mjs';
 import { LIBRARY_TEXT_LIMIT, libraryNameKey, libraryTypes, validateLibraryCandidates } from './library-types.mjs';
 import { aliasQueryPlan } from './card-search.mjs';
-import { conceptQuery, conceptTextMatches } from '../apps/web/retrieval-concepts.mjs';
+import { aliasPattern, conceptQuery, conceptTextMatches } from '../apps/web/retrieval-concepts.mjs';
 
 const LEASE_MS = 30_000;
 const REVIEW_MS = 24 * 60 * 60 * 1000;
@@ -29,6 +29,21 @@ const escapePattern = value => value.replace(/[.*+?^$\x7b\x7d()|[\]\\]/g,'\\$&')
 function containsName(text, name) {
   return /\p{Script=Han}/u.test(name) ? text.includes(name)
     : new RegExp(`(?<![\\p{L}\\p{N}])${escapePattern(name)}(?![\\p{L}\\p{N}])`,'u').test(text);
+}
+
+function conceptEvidenceIndex(text, concept) {
+  const source = String(text ?? '');
+  let earliest = -1;
+  for (const aliases of concept.groups) for (const alias of aliases) {
+    const match = aliasPattern(alias, 'iu').exec(source);
+    if (match && (earliest < 0 || match.index < earliest)) earliest = match.index;
+  }
+  const lower = source.toLowerCase();
+  for (const term of concept.primary) {
+    const index = lower.indexOf(String(term).toLowerCase());
+    if (index >= 0 && (earliest < 0 || index < earliest)) earliest = index;
+  }
+  return earliest < 0 ? 0 : earliest;
 }
 
 function createSchema(db) {
@@ -652,6 +667,37 @@ export class Library {
     });
   }
 
+  rawConceptEvidence(user, input, concept, occupied) {
+    const clauses = [
+      ACTIVE_SOURCE, "r.kind='text'", "coalesce(json_extract(r.meta,'$.text_layer'),'')!='derived_transcript'",
+      `NOT EXISTS(SELECT 1 FROM library_entries e WHERE e.user_id=r.user_id AND e.record_id=r.id AND e.version=r.version)`,
+      "tormie_search_concept(COALESCE(r.text,''), ?)",
+    ];
+    const args = [json(concept)];
+    if (input.occurred_from) { clauses.push('r.captured_at>=?'); args.push(iso(input.occurred_from)); }
+    if (input.occurred_until) { clauses.push('r.captured_at<?'); args.push(iso(input.occurred_until)); }
+    if (input.known_before) {
+      clauses.push("r.created_at<? AND json_extract(v.snapshot,'$.updated_at')<?");
+      args.push(iso(input.known_before),iso(input.known_before));
+    }
+    if (occupied.length) {
+      clauses.push(`r.id NOT IN (${placeholders(occupied)})`);
+      args.push(...occupied);
+    }
+    const rows = this.db.prepare(`SELECT r.id,r.version,r.text,r.captured_at,v.hash FROM records r
+      JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id AND v.version=r.version
+      WHERE r.user_id=? AND ${clauses.join(' AND ')} ORDER BY r.captured_at DESC,r.id DESC LIMIT 5`).all(user,...args);
+    return rows.map(row => {
+      let start = Math.max(0, conceptEvidenceIndex(row.text, concept) - 80), end = Math.min(row.text.length, start + 260);
+      if (/^[\uDC00-\uDFFF]$/u.test(row.text.charAt(start))) start--;
+      if (/^[\uDC00-\uDFFF]$/u.test(row.text.charAt(end))) end++;
+      const quote = row.text.slice(start,end);
+      return { evidence_kind:'original_note', captured_at:row.captured_at, source:{
+        record_id:row.id, version:row.version, coordinate:'original_text', source_hash:row.hash, quote, span:span(start,end),
+      } };
+    });
+  }
+
   queryAlias(user, value) {
     if (this.collections.settings(user).mode === 'off') return { plan: null, directory: [] };
     const directory = this.contacts.identities(user);
@@ -707,6 +753,10 @@ export class Library {
         }))]
         : named.length ? [...new Set(named.map(entity => entity.name_key))] : [libraryNameKey(question)];
       raw = this.rawEvidence(user,input,terms,evidence.map(item => item.source.record_id));
+      if (!raw.length && !evidence.length && !requested && !named.length && !typed.length) {
+        const concept = conceptQuery(question);
+        if (concept) raw = this.rawConceptEvidence(user,input,concept,evidence.map(item => item.source.record_id));
+      }
     }
     const result = { evidence:[], coverage, known_gaps:gaps };
     if (!evidence.length) gaps.push('No organized evidence matched. Coverage is limited to this workspace.');

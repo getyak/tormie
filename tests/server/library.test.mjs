@@ -473,6 +473,21 @@ test('Library search resolves saved People aliases and respects collection acces
   assert.equal(library.search(user,{query:'Jules mint'}).entries.length,0);
 });
 
+test('Library recall uses local concepts for unfiltered questions without widening literal terms', t => {
+  const { library, user, peer } = fixture(t);
+  const raw = library.store.createRecord(user, { text: '最近晚上总是失眠，白天也没有精神。' }, 'raw-sleep-concept');
+  const recall = library.recall(user, { question: 'sleep quality' });
+  assert.equal(recall.evidence.length, 1);
+  assert.equal(recall.evidence[0].evidence_kind, 'original_note');
+  assert.equal(recall.evidence[0].source.record_id, raw.id);
+  assert.match(recall.evidence[0].source.quote, /失眠/);
+  assert.equal(library.validateEvidence(user, recall.evidence), true);
+  assert.equal(library.recall(user, { question: 'sleep quality coffee' }).evidence.length, 0);
+  assert.equal(library.recall(user, { question: 'sleep quality', terms: ['sleep quality'] }).evidence.length, 0);
+  assert.equal(library.recall(user, { question: 'sleep quality', entry_types: ['person.observation'] }).evidence.length, 0);
+  assert.equal(library.recall(peer, { question: 'sleep quality' }).evidence.length, 0);
+});
+
 test('Library search falls back once to shared concepts without widening direct or alias results', async t => {
   const organize = async ({ text }) => {
     const entry = (type, primary, evidence_kind, summary, fields) => ({ entries:[{ type, primary, evidence_kind, summary, quote:text, fields }], collections:[] });
