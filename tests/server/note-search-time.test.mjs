@@ -148,3 +148,38 @@ test('Agent card search falls back to explicit date text when no note was captur
   assert.deepEqual(literal.items.map(item => item.ref.record_id), [planned.id]);
   assert.equal(literal.time_clue_fallback, undefined);
 });
+
+for (const search_order of [undefined, 'exact_first']) test('event date fallback pages keep the original keyword query in '+(search_order||'normal')+' order', async t=>{
+  const f=fixture(t);
+  const q='2026-11-11 露营';
+  const expected=[1,2,3].map(day=>f.add('计划在 '+q+' 第'+day+'次', {captured_at:'2026-12-0'+day+'T10:00:00Z'}).id).reverse();
+  const params={q,match:'keywords',search_order,timezone:'UTC',limit:1};
+  let cursor;
+  for(const id of expected){
+    const page=await f.store.listRecords(f.user.id,{...params,cursor});
+    assert.equal(page.time_clue_fallback,'content_date');
+    assert.deepEqual(page.records.map(row=>row.id),[id]);
+    cursor=page.next_cursor;
+    if(id!==expected.at(-1))assert.ok(cursor);
+  }
+  const first=f.store.listRecords(f.user.id,params);
+  assert.throws(()=>f.store.listRecords(f.user.id,{...params,q:'2026-11-12 露营',cursor:first.next_cursor}),{code:'invalid_cursor'});
+});
+
+for(const mode of ['auto','hybrid']) test('event date card cursors retain the fallback mode and scope for '+mode,t=>{
+  const f=fixture(t);
+  const query='2026-11-11 露营',args={query,mode,limit:1,filters:{timezone:'UTC'}};
+  const expected=[1,2,3].map(day=>f.add('计划在 '+query+' 第'+day+'次',{captured_at:'2026-12-0'+day+'T10:00:00Z'}).id);
+  const seen=[];
+  let cursor;
+  do {
+    const page=f.run('tormie_notes_search',{...args,cursor});
+    assert.equal(page.time_clue_fallback,'content_date');
+    assert.equal(page.items.length,1);
+    seen.push(page.items[0].ref.record_id);
+    assert.ok(seen.length<=expected.length);
+    cursor=page.next_cursor;
+    if(cursor)assert.throws(()=>f.run('tormie_notes_search',{...args,cursor,query:'2026-11-12 露营'}),{code:'invalid_card_cursor'});
+  }while(cursor);
+  assert.deepEqual(seen.sort(),expected.sort());
+});
