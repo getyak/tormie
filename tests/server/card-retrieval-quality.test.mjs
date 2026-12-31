@@ -667,3 +667,32 @@ test('a unique distinctive relationship resolves to a saved person while generic
   library.collections.settings(owner, { mode: 'off' });
   assert.equal(run({ query: '跑友 桂花茶', mode: 'hybrid' }).items.length, 0);
 });
+
+test('saved place associations combine with content clues and natural place phrasing', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-place-clue-search-'));
+  const store = new Store(directory), library = new Library(store);
+  store.library = library;
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const owner = store.createUser('place-clue@example.invalid', 'synthetic-password').id;
+  const peer = store.createUser('place-clue-peer@example.invalid', 'synthetic-password').id;
+  const tools = new CardTools(store);
+  const add = (text, extra = {}, user = owner) => store.createRecord(user, { text, ...extra }, randomUUID());
+  const run = (args, options = {}) => tools.execute(owner, 'tormie_notes_search', { limit: 10, ...args }, { scope: { kind: 'library' }, budget: 10000, ...options });
+  const placeOnly = add('今天散步很舒服。'), other = add('银沙滩附近新开了咖啡店。'), peerNote = add('今天散步很舒服。', {}, peer);
+  const placeRow = (record, user) => store.db.prepare('INSERT INTO record_places VALUES(?,?,?,?,?,?)')
+    .run(user, record.id, 'captured', 'osm:node/1', JSON.stringify({ id: 'osm:node/1', label: '银沙滩', aliases: ['银沙滩'] }), JSON.stringify(['银沙滩', 'yinshatan']));
+  placeRow(placeOnly, owner); placeRow(other, owner); placeRow(peerNote, peer);
+  const exact = run({ query: '银沙滩', mode: 'hybrid' });
+  assert.deepEqual(new Set(exact.items.map(item => item.ref.record_id)), new Set([placeOnly.id, other.id]));
+  const mixed = run({ query: '银沙滩 散步', mode: 'hybrid' });
+  assert.ok(mixed.items.some(item => item.ref.record_id === placeOnly.id));
+  assert.equal(mixed.items.some(item => item.ref.record_id === other.id), false);
+  assert.equal(mixed.items.some(item => item.ref.record_id === peerNote.id), false);
+  assert.equal(mixed.query_info.place_filter, '银沙滩');
+  assert.ok(run({ query: '在银沙滩散步', mode: 'hybrid' }).items.some(item => item.ref.record_id === placeOnly.id));
+  const phrase = run({ query: '在银沙滩', mode: 'hybrid' });
+  assert.deepEqual(new Set(phrase.items.map(item => item.ref.record_id)), new Set([placeOnly.id, other.id]));
+  assert.ok(phrase.items.every(item => item.match_kind === 'place'));
+  assert.equal(run({ query: '银沙滩 散步', mode: 'literal' }).items.length, 0);
+  assert.equal(run({ query: '银沙滩 咖啡', mode: 'hybrid' }).items.some(item => item.ref.record_id === placeOnly.id), false);
+});

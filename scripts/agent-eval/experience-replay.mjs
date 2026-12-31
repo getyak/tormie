@@ -212,7 +212,9 @@ try {
   };
   const libraryRecall = {alias:recallLane(['小秋']),literal:recallLane(['林知秋'])};
   const placeCases=[
-    ['地点','银沙滩',['place-only']]
+    ['地点','银沙滩',['place-only']],
+    ['地点线索','银沙滩 散步',['place-only']],
+    ['地点短语','在银沙滩散步',['place-only']]
   ];
   const placeResults=placeCases.map(([type,query,expected])=>{
     const found=run('search',{query,mode:'hybrid',limit:5}).map(row=>({key:row.key,kind:row.kind}));
