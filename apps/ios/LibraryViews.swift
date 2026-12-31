@@ -976,6 +976,7 @@ private struct PersonalMemoryPage: View {
           conflictsSection(state)
           rows(state, "now")
           rows(state, "ongoing")
+          reviewSection(state)
           retiredSection(state)
           Section {
             Button(language.text(.personalControls)) { settings = state.settings; past = nil; panel = .learning }
@@ -1007,24 +1008,35 @@ private struct PersonalMemoryPage: View {
     }
   }
 
+  @ViewBuilder private func itemRow(_ item: Item, _ state: Snapshot, reviewCaption: Bool = true) -> some View {
+    let timing = item.until.map { language.text(.personalUntil) + " " + stamp($0) } ?? stamp(item.updated)
+    Button { edit(item) } label: {
+      VStack(alignment: .leading, spacing: 5) {
+        Text(item.value).foregroundStyle(.primary)
+        Text([item.scope, timing].compactMap { $0 }.joined(separator: " · "))
+          .font(.caption).foregroundStyle(.secondary)
+        if reviewCaption && item.needsReview { Text(language.text(.personalPrivate)).font(.caption) }
+        ForEach(state.grants.filter { $0.includes(item) }) { grant in
+          Text(language.text(.personalSharing) + " " + grant.name).font(.caption)
+        }
+      }
+    }.buttonStyle(.plain)
+  }
+
   @ViewBuilder private func rows(_ state: Snapshot, _ section: String) -> some View {
-    let items = state.items.filter { $0.section == section && matches($0.value, $0.scope) }
+    let items = state.items.filter { $0.section == section && !$0.needsReview && matches($0.value, $0.scope) }
     if !items.isEmpty {
       Section(language.text(section == "now" ? .personalNow : .personalOngoing)) {
-        ForEach(items) { item in
-          let timing = item.until.map { language.text(.personalUntil) + " " + stamp($0) } ?? stamp(item.updated)
-          Button { edit(item) } label: {
-            VStack(alignment: .leading, spacing: 5) {
-              Text(item.value).foregroundStyle(.primary)
-              Text([item.scope, timing].compactMap { $0 }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(.secondary)
-              if item.needsReview { Text(language.text(.personalPrivate)).font(.caption) }
-              ForEach(state.grants.filter { $0.includes(item) }) { grant in
-                Text(language.text(.personalSharing) + " " + grant.name).font(.caption)
-              }
-            }
-          }.buttonStyle(.plain)
-        }
+        ForEach(items) { item in itemRow(item, state) }
+      }
+    }
+  }
+
+  @ViewBuilder private func reviewSection(_ state: Snapshot) -> some View {
+    let items = state.items.filter { $0.needsReview && matches($0.value, $0.scope) }
+    if !items.isEmpty {
+      Section(language.text(.personalPrivate)) {
+        ForEach(items) { item in itemRow(item, state, reviewCaption: false) }
       }
     }
   }

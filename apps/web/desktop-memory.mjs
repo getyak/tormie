@@ -139,21 +139,28 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
         </div>
       </article>`).join('')}</section>`;
   }
+  function rowHTML(row,hideReviewCaption=false){
+    const open=selected?.id===row.id;
+    const owners=state.grants.filter(g=>g.selection.some(rule=>match(rule,row))).map(g=>esc(g.name));
+    const caption=[row.scope?esc(row.scope):'',row.until?t('until')+' · '+date(row.until,true):date(row.updated),
+      !hideReviewCaption&&review(row)?t('private'):row.basis==='owner'?t('owner'):'',
+      owners.length?t('sharing')+' '+owners.join(', '):''].filter(Boolean).join(' · ');
+    const forgetPanel=`<div class="pm-panel"><p>${t('forgetAsk')}</p>
+      ${row.topic?`<label class="pm-check"><input type="checkbox" name="preventAgain"> ${t('forgetAgain')}</label>`:''}
+      <div class="pm-actions">${button('remove','forget')}${button('cancel')}</div></div>`;
+    return `<article data-id="${row.id}"><button class="pm-row" type="button" data-mem="read" aria-expanded="${open}">
+      <span>${esc(row.value)}<small>${caption}</small></span><span aria-hidden="true">›</span></button>
+      ${open?mode==='edit'?form():mode==='forget'?forgetPanel:evidence():''}</article>`;
+  }
   function section(key){
-    const rows=state.items.filter(row=>row.section===key&&textMatches(row.value,row.scope));
+    const rows=state.items.filter(row=>!review(row)&&row.section===key&&textMatches(row.value,row.scope));
     if(!rows.length)return '';
-    return `<section class="pm-list"><h2>${t(key)}</h2>${rows.map(row=>{
-      const open=selected?.id===row.id;
-      const owners=state.grants.filter(g=>g.selection.some(rule=>match(rule,row))).map(g=>esc(g.name));
-      const caption=[row.scope?esc(row.scope):'',row.until?t('until')+' · '+date(row.until,true):date(row.updated),review(row)?t('private'):row.basis==='owner'?t('owner'):'',
-        owners.length?t('sharing')+' '+owners.join(', '):''].filter(Boolean).join(' · ');
-      const forgetPanel=`<div class="pm-panel"><p>${t('forgetAsk')}</p>
-        ${row.topic?`<label class="pm-check"><input type="checkbox" name="preventAgain"> ${t('forgetAgain')}</label>`:''}
-        <div class="pm-actions">${button('remove','forget')}${button('cancel')}</div></div>`;
-      return `<article data-id="${row.id}"><button class="pm-row" type="button" data-mem="read" aria-expanded="${open}">
-        <span>${esc(row.value)}<small>${caption}</small></span><span aria-hidden="true">›</span></button>
-        ${open?mode==='edit'?form():mode==='forget'?forgetPanel:evidence():''}</article>`;
-    }).join('')}</section>`;
+    return `<section class="pm-list"><h2>${t(key)}</h2>${rows.map(row=>rowHTML(row)).join('')}</section>`;
+  }
+  function reviewSection(){
+    const rows=state.items.filter(row=>review(row)&&textMatches(row.value,row.scope));
+    if(!rows.length)return '';
+    return `<section class="pm-list pm-review"><h2>${t('private')}</h2>${rows.map(row=>rowHTML(row,true)).join('')}</section>`;
   }
   function render(){
     if(!live())return;
@@ -182,6 +189,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
         ${state.jobs.failed?button('retry'):''}
         ${conflicts()}
         ${section('now')}${section('ongoing')}
+        ${reviewSection()}
         ${retiredHTML}
         ${!state.items.length&&!retiredAll.length&&!mode?`<section class="pm-empty"><h2>${t('empty')}</h2><p>${t(state.last?.status==='skipped'?'skipped':'hint')}</p></section>`:
           noMatches&&!mode?`<section class="pm-empty"><h2>${t('searchEmpty')}</h2><p>${t('searchEmptyHint')}</p></section>`:''}

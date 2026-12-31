@@ -649,6 +649,8 @@
 .pm-body small,.pm-body p { display:block; font-size:13px; line-height:1.55; color:var(--library-muted); margin:6px 0; }
 .pm-body pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
 .pm-list { padding:20px 0 12px; border-top:1px solid var(--library-rule); }
+.pm-review { border-top-style:dashed; }
+.pm-review h2 { color:var(--library-muted); }
 .pm-list article + article { border-top:1px solid var(--library-rule); }
 .pm-body .pm-row { display:flex; align-items:center; text-align:start; font-size:16px; color:inherit; width:100%; justify-content:space-between; gap:18px; padding:12px 0; }
 .pm-body .pm-row:hover { text-decoration:none; color:var(--library-accent); }

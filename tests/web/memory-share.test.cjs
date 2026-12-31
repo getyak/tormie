@@ -35,6 +35,12 @@ test('Memory sharing previews the exact recipient view and shows scopes on grant
 
   await p.goto(origin+'/?view=library',{waitUntil:'domcontentloaded'});
   await p.locator('[data-library-action=memory]').click();
+  await p.locator('.pm-review').waitFor();
+  assert.match(await p.locator('.pm-review').innerText(),/For your review only/);
+  assert.match(await p.locator('.pm-review').innerText(),/Maybe learn ceramics\./);
+  const ongoing=await p.locator('.pm-list').filter({hasText:'Over time'}).innerText();
+  assert.match(ongoing,/Travel stories start with the route\./);
+  assert.doesNotMatch(ongoing,/Maybe learn ceramics/);
   await p.locator('[data-mem=access]').click();
   await p.locator('.pm-panel').waitFor();
   assert.equal(await p.locator('.pm-pick').count(),2);
