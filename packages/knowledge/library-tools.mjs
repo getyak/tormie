@@ -8,7 +8,10 @@ const cursor = z.string().min(1).max(4096);
 const positive = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 export const LIBRARY_CONNECTION_ID = 'tormie-library';
 const key = z.string().regex(/^[\x21-\x7e]{1,200}$/).describe('A stable ID for this intentional operation. Retry the exact input with the same key.');
-const dates = { occurred_from: stamp.optional(), occurred_until: stamp.optional() };
+const dates = {
+  occurred_from: stamp.optional(), occurred_until: stamp.optional(),
+  timezone: z.string().trim().min(1).max(100).describe('IANA timezone for relative time phrases in query or question; requests without it use the local timezone.').optional(),
+};
 export const libraryReadScopes = ['records:read', 'library:read'];
 export const libraryWriteScopes = ['records:write', 'library:write'];
 

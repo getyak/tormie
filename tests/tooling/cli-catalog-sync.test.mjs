@@ -20,4 +20,7 @@ test('CLI knowledge catalog stays in sync with current retrieval tool schemas', 
   assert.ok(search.input_schema.properties.filters.properties.relative);
   const related = catalog.commands.find(command => command.command === 'related');
   assert.ok(related.input_schema.properties.expansions);
+  for (const name of ['library search', 'library recall']) {
+    assert.ok(catalog.commands.find(command => command.command === name).input_schema.properties.timezone, name);
+  }
 });

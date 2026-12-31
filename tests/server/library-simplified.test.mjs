@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../../server/store.mjs';
 import { Library } from '../../server/library.mjs';
+import { librarySearchInput, libraryRecallInput } from '../../packages/knowledge/library-tools.mjs';
 import { AccountPrivacy } from '../../server/privacy.mjs';
 import { configuration } from '../../server/config.mjs';
 
@@ -126,4 +127,11 @@ test('Library recall resolves relative time clues from the question', async t =>
   });
   assert.deepEqual(explicit.evidence, []);
   assert.throws(() => library.recall(user, { question: '最近7天', timezone: 'Mars/Olympus' }), { status: 400, code: 'invalid_library_time' });
+});
+
+test('Library search and recall tool schemas accept a bounded timezone', () => {
+  assert.equal(librarySearchInput.parse({ query: '最近7天 预算', timezone: 'Asia/Shanghai' }).timezone, 'Asia/Shanghai');
+  assert.equal(libraryRecallInput.parse({ question: '上周 预算', timezone: 'UTC' }).timezone, 'UTC');
+  assert.throws(() => librarySearchInput.parse({ query: '预算', timezone: '' }));
+  assert.throws(() => libraryRecallInput.parse({ question: '预算', timezone: 'x'.repeat(101) }));
 });
