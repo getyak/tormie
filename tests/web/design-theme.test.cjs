@@ -128,6 +128,38 @@ test('Related notes follows dark appearance for the map and its reading sheet', 
   assert.equal(light, 'rgb(246, 248, 244)');
 });
 
+test('Note map controls keep 44px touch targets and fit narrow phones', async t => {
+  for (const width of [320, 390]) {
+    const { page } = await desktop(t, { count: 2, viewport: { width, height: 844 }, hasTouch: true });
+    const card = page.locator('.note-card').first();
+    await card.locator('[aria-label="Explore connections"]').click({ force: true });
+    await page.locator('dialog.note-map[open]').waitFor();
+    const surface = await page.evaluate(() => {
+      const map = document.querySelector('dialog.note-map');
+      const visible = [...map.querySelectorAll('button')].filter(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && getComputedStyle(el).display !== 'none';
+      });
+      const small = visible.map(el => {
+        const rect = el.getBoundingClientRect();
+        return { label: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 24), width: Math.round(rect.width), height: Math.round(rect.height) };
+      }).filter(item => item.width < 44 || item.height < 44);
+      return { small, count: visible.length, overflow: document.documentElement.scrollWidth > innerWidth };
+    });
+    assert.equal(surface.overflow, false);
+    assert.deepEqual(surface.small, [], 'every visible Note map control is at least 44px at ' + width);
+    assert.ok(surface.count >= 9);
+    assert.equal(await page.locator('.nm-camera button[data-nm=fit]').isVisible(), width !== 320);
+    await page.locator('dialog.note-map .nm-paper').first().click({ force: true });
+    await page.locator('dialog.nm-sheet[open]').waitFor();
+    const sheetSmall = await page.evaluate(() => [...document.querySelectorAll('dialog.nm-sheet[open] button')].filter(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && (rect.width < 44 || rect.height < 44);
+    }).length);
+    assert.equal(sheetSmall, 0, 'the Note map sheet keeps 44px controls at ' + width);
+  }
+});
+
 test('Places map follows system appearance until the reader picks a style', async t => {
   const fixture = await desktop(t, { count: 2, capabilities: { note_places: true } });
   await fixture.context.route('https://tiles.openfreemap.org/**', route => route.abort());
