@@ -643,7 +643,7 @@ test('phone overlays keep 44px touch targets for filters, references, drafts, ta
   const closeDrawer = async () => {
     const scrim = page.locator('#sidebar-scrim');
     if (await scrim.isVisible()) {
-      await page.mouse.click(width - 6, 30);
+      await scrim.press('Enter');
       await scrim.waitFor({ state: 'hidden' });
     }
   };
