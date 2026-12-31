@@ -38,3 +38,4 @@
   .account-settings .ad-confirm-action { background:#efb0a8; color:#241513; }
   .account-settings .ad-other-sessions button { color:#efb0a8; }
 }
+@media (pointer: coarse) { .ad-confirm button { min-height:44px; } }

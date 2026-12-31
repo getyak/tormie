@@ -600,3 +600,15 @@ dialog.tm-agenda [data-checks]:empty {display:none}
   .account-settings .as-connected::before { background: #8ec2a0; }
   .account-guide.note-import small { color: var(--as-muted); }
 }
+
+/* Coarse pointers keep Settings navigation, forms and actions at 44px. */
+@media (pointer: coarse) {
+  .desktop-workspace-dialog[data-workspace-kind=settings] .desktop-workspace-heading button { min-height:44px; }
+  .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings button,
+  .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings summary,
+  .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings select,
+  .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings textarea,
+  .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings input:not([type=checkbox]):not([type=radio]) { min-height:44px; }
+  .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings .as-nav button { min-height:44px; }
+  .ad-confirm button { min-height:44px; }
+}
