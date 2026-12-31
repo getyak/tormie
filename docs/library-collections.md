@@ -90,6 +90,8 @@ The assistant returns an editable card. Edit Memory directly on the card, even w
 
 Automatic note organization only proposes observations supported by the quoted passage. Mentioning a person in a note never saves a contact profile.
 
+Every saved contact profile records a snapshot with its revision, save time, source (chat or People) and fields. On the person page, **Previous versions** shows earlier Memory wording and key fields. A profile saved before version history existed records its prior wording as an earlier version on its next save. History stays with the profile through a single-person rename and is removed with the entry or account.
+
 ## Mentions in notes
 
 On a person page in **Library → Collections → People**, **More notes mentioning {name}** lists up to eight saved notes that mention the person's name or an unambiguous saved alias but are not yet linked to that person's timeline. Excluded or trashed notes and notes already represented by a person observation are omitted. An alias shared by two people or colliding with another name is not used for matching. A matching derived transcript is labelled and opens in its transcript layer; it is not offered for timeline insertion.

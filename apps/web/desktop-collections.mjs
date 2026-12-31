@@ -10,6 +10,7 @@ const button=(label,action,extra='')=>`<button type="button" data-collection="${
 const primary='class="cl-primary"';
 const options=(list,value)=>list.map(([k,v])=>`<option value="${esc(k)}" ${value===k?'selected':''}>${esc(v)}</option>`).join('');
 const date=v=>new Date(v).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+const dateTime=v=>new Date(v).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
 const display=v=>v==null?'':typeof v==='object'?JSON.stringify(v):String(v);
 const layouts=()=>[['list',tr('capture.list')],['gallery',tr('collections.gallery')],['timeline',tr('library.timeline')]];
 const kinds=()=>[['text',tr('library.formatText')],['number',tr('collections.number')],['boolean',tr('collections.yesNo')],['date',tr('collections.date')],['json','JSON']];
@@ -143,9 +144,19 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       (title?detail:tools)+(shelf?filmBar(data.film_counts,filmStatus,filmSort,layout):'')+
       `<div class="cl-items cl-${title?'detail':layout}${shelf?' film-shelf':''}">${entries}</div>`;
     draw(content+`<div class="cl-actions cl-pager">${offset?button(esc(tr('share.previous')),'prev'):''}${data.next_offset!=null?button(esc(tr('share.next')),'next',`data-offset="${data.next_offset}"`):''}</div>`,title?'':header());
+    const profileHistory=title&&category==='person'&&Array.isArray(mentions?.history)?mentions.history:[];
+    const profileSummary=profile=>[profile?.relationship,profile?.company,profile?.alias,profile?.phone,profile?.email,...(profile?.tags||[])].filter(Boolean).join(' · ');
     for(const el of container.querySelectorAll('[data-profile]')){
       const item=items[el.dataset.profile];
       el.append(renderContact({profile:item.contact,state:'saved'},call));
+      const previous=profileHistory.filter(entry=>Number(entry.revision)<Number(item?.revision??Infinity));
+      if(previous.length){
+        el.insertAdjacentHTML('beforeend',`<details class="cl-history"><summary>${esc(tr('contact.history',{count:previous.length}))}</summary>${previous.map(entry=>{
+          const label=entry.saved_at?`${dateTime(entry.saved_at)} · ${tr(entry.source==='chat'?'contact.savedChat':'contact.savedPeople')}`:tr('contact.earlier');
+          const extra=profileSummary(entry.profile);
+          return `<div class="cl-history-entry"><small>${esc(label)}</small><p>${esc(display(entry.profile?.notes)||'—')}</p>${extra?`<small>${esc(extra)}</small>`:''}</div>`;
+        }).join('')}</details>`);
+      }
       el.insertAdjacentHTML('beforeend','<div class="cl-actions">'+button(esc(tr('contact.edit')),'contact','data-i="'+el.dataset.profile+'"')+
         button(esc(tr('collections.removeEntry')),'remove-contact','data-i="'+el.dataset.profile+'"')+'</div>');
     }

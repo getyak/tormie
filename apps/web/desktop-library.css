@@ -411,6 +411,13 @@
 .cl .cl-traits button { width:100%; text-align:start; justify-content:space-between; padding:7px 0; color:inherit; font-size:16px; overflow-wrap:anywhere; }
 .cl .cl-traits button:hover { text-decoration:underline; }
 .cl .cl-traits small { white-space:nowrap; }
+.cl .cl-history { margin-top:12px; padding-top:10px; border-top:1px solid var(--library-rule); }
+.cl .cl-history summary { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--library-muted); }
+.cl .cl-history summary::before { content:'›'; display:inline-block; transition:transform .15s; }
+.cl .cl-history[open] summary::before { transform:rotate(90deg); }
+.cl .cl-history-entry { padding:10px 0 0; margin-top:8px; border-top:1px solid var(--library-rule); }
+.cl .cl-history-entry p { margin:4px 0; font-size:14px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+.cl .cl-history-entry small { display:block; font-size:12px; color:var(--library-muted); }
 .cl .cl-mentions { margin:0 0 30px; padding:18px 20px; border-radius:14px; border:1px solid var(--library-rule); }
 .cl .cl-mentions h2 { margin:0 0 3px; font-size:13px; color:var(--library-muted); }
 .cl .cl-mentions>p { margin:0 0 10px; font-size:13px; color:var(--library-muted); }

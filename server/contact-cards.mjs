@@ -53,6 +53,12 @@ export class ContactCards {
         message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
         data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS contact_message ON contact_cards(user_id,message_id);
+      CREATE TABLE IF NOT EXISTS contact_history(
+        id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        contact_id TEXT NOT NULL REFERENCES collection_events(id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL,
+        UNIQUE(user_id,contact_id,revision));
+      CREATE INDEX IF NOT EXISTS contact_history_person ON contact_history(user_id,contact_id,revision DESC);
     `);
   }
   people(user,input){
@@ -63,11 +69,23 @@ export class ContactCards {
     return this.db.prepare("SELECT title AS name,json_extract(fields,'$.alias') AS alias FROM collection_events WHERE user_id=? AND category='person' AND actor='contact' ORDER BY title_key,id").all(user);
   }
   personIdentity(user,title){
-    const row=this.db.prepare(`SELECT title,fields FROM collection_events
+    const row=this.db.prepare(`SELECT id,title,fields FROM collection_events
       WHERE user_id=? AND category='person' AND actor='contact' AND title_key=? ORDER BY rowid DESC LIMIT 1`)
       .get(user,libraryNameKey(title));
     const profile=row?JSON.parse(row.fields):null;
-    return {title:(row?.title||title).trim(),alias:typeof profile?.alias==='string'?profile.alias.trim():''};
+    return {id:row?.id??null,title:(row?.title||title).trim(),alias:typeof profile?.alias==='string'?profile.alias.trim():''};
+  }
+  profileHistory(user,identity){
+    if(!identity?.id)return [];
+    return this.db.prepare(`SELECT revision,data FROM contact_history
+      WHERE user_id=? AND contact_id=? ORDER BY revision DESC,created_at DESC`).all(user,identity.id)
+      .map(row=>{const data=JSON.parse(row.data);return {revision:row.revision,title:data.title||'',
+        saved_at:data.saved_at||null,source:data.source||'people',profile:data.profile||{}};});
+  }
+  recordHistory(user,contactId,revision,title,profile,source,savedAt=new Date().toISOString()){
+    if(!contactId||!Number.isInteger(revision))return;
+    this.db.prepare('INSERT OR IGNORE INTO contact_history VALUES(?,?,?,?,?,?)')
+      .run(randomUUID(),user,contactId,revision,JSON.stringify({title,profile,saved_at:savedAt,source}),new Date().toISOString());
   }
   notes(user,input){
     const parsed=notesQuery.safeParse(input);
@@ -75,7 +93,7 @@ export class ContactCards {
     const identity=this.personIdentity(user,parsed.data.title);
     const result={title:identity.title,terms:[],items:[],total:0};
     const words=this.library.words;
-    if(!words)return result;
+    if(!words)return {...result,history:this.profileHistory(user,identity)};
     const base=identity.title.split(' · ')[0].trim();
     let aliasSafe=false;
     const canonicalKey=libraryNameKey(identity.title),aliasKey=libraryNameKey(identity.alias||'');
@@ -114,7 +132,7 @@ export class ContactCards {
       ||String(a.ref.record_id).localeCompare(String(b.ref.record_id)));
     result.total=result.items.length;
     result.items=result.items.slice(0,8);
-    return result;
+    return {...result,history:this.profileHistory(user,identity)};
   }
   addMention(user,input,key){
     const parsed=noteAdd.safeParse(input);
@@ -224,6 +242,7 @@ export class ContactCards {
         if(old&&(!old.contact||old.count>1)&&libraryNameKey(p.name)!==libraryNameKey(old.title))
           fail(409,'contact_group','Keep the timeline name and add another name under Alias.');
         if(old?.contact){
+          this.recordHistory(user,old.id,old.revision,old.title,old.contact,'earlier',null);
           const updated=this.db.prepare("UPDATE collection_events SET title=?,title_key=?,summary=?,fields=?,revision=revision+1 WHERE user_id=? AND id=? AND revision=? AND actor='contact'")
             .run(p.name,libraryNameKey(p.name),summary(p),JSON.stringify(p),user,old.id,old.revision);
           if(!updated.changes)changed();
@@ -231,6 +250,7 @@ export class ContactCards {
           this.library.collections.insert(user,{category:'person',title:p.name,fields:p,summary:summary(p)},'contact');
         }
         const saved=this.current(user,p.name);
+        if(saved)this.recordHistory(user,saved.id,saved.revision,saved.title,p,card?'chat':'people');
         result={id:input.card_id||saved.id,state:'saved',profile:p,target:identity(saved)};
       }
       if(row)this.db.prepare('UPDATE contact_cards SET data=? WHERE user_id=? AND id=?').run(JSON.stringify(result),user,row.id);

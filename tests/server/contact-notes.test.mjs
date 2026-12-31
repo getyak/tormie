@@ -106,3 +106,46 @@ test('owner can add a mentioned note to a person timeline with its original sour
   assert.equal((await req('/library/contacts/notes/add',{body:{title:'林知秋',record_id:note.id,version:note.version,quote:'不是原文'}})).status,400);
   assert.equal((await req('/library/contacts/notes/add',{body:{title:'林知秋',record_id:voice.id,version:voice.version,quote:'林知秋带了两张合照。'}})).status,400);
 });
+test('People Memory keeps previous versions across edits and renames, and removes them with the profile',async t=>{
+  const {library,store,owner,req}=await fixture(t);
+  const base={name:'林知秋',alias:'',relationship:'',company:'',email:'',phone:'',tags:[],notes:'Likes jasmine tea.'};
+  const created=library.contacts.decide(owner,'save',{profile:base},crypto.randomUUID());
+  assert.equal(created.state,'saved');
+  let view=await req('/library/contacts/notes',{body:{title:'林知秋'}});
+  assert.equal(view.status,200);
+  assert.equal(view.history.length,1);
+  assert.equal(view.history[0].revision,1);
+  assert.equal(view.history[0].profile.notes,'Likes jasmine tea.');
+  assert.equal(view.history[0].source,'people');
+  assert.match(view.history[0].saved_at,/^\d{4}-/);
+
+  const updated=library.contacts.decide(owner,'save',{target:created.target,
+    profile:{...base,notes:'Prefers roasted oolong now.'}},crypto.randomUUID());
+  assert.equal(updated.target.revision,2);
+  view=await req('/library/contacts/notes',{body:{title:'林知秋'}});
+  assert.deepEqual(view.history.map(entry=>entry.revision),[2,1]);
+  assert.deepEqual(view.history.map(entry=>entry.profile.notes),['Prefers roasted oolong now.','Likes jasmine tea.']);
+
+  const renamed=library.contacts.decide(owner,'save',{target:updated.target,
+    profile:{...base,name:'林秋',notes:'Prefers roasted oolong now.'}},crypto.randomUUID());
+  assert.equal(renamed.state,'saved');
+  assert.equal(renamed.target.title,'林秋');
+  view=await req('/library/contacts/notes',{body:{title:'林秋'}});
+  assert.deepEqual(view.history.map(entry=>entry.title),['林秋','林知秋','林知秋']);
+
+  const legacyProfile={...base,name:'周明',notes:'Old note.'};
+  const legacy=library.collections.insert(owner,{category:'person',title:'周明',fields:legacyProfile,summary:'Old note.'},'contact');
+  let legacyView=await req('/library/contacts/notes',{body:{title:'周明'}});
+  assert.deepEqual(legacyView.history,[]);
+  const legacyUpdated=library.contacts.decide(owner,'save',{target:{id:legacy.id,revision:1,title:'周明'},
+    profile:{...legacyProfile,notes:'New note.'}},crypto.randomUUID());
+  legacyView=await req('/library/contacts/notes',{body:{title:'周明'}});
+  assert.deepEqual(legacyView.history.map(entry=>entry.revision),[2,1]);
+  assert.equal(legacyView.history[1].profile.notes,'Old note.');
+  assert.equal(legacyView.history[1].saved_at,null);
+  assert.equal(legacyView.history[1].source,'earlier');
+  assert.equal(legacyView.history[0].profile.notes,'New note.');
+  library.collections.write(owner,'remove',{id:legacyUpdated.target.id,expected_revision:legacyUpdated.target.revision},'owner');
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM contact_history WHERE user_id=? AND contact_id=?').get(owner,legacy.id).n,0);
+});
+
