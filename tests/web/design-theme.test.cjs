@@ -800,3 +800,31 @@ test('active Notes filter chip keeps a 44px touch target on phones', async t => 
     assert.equal(await page.locator('.desktop-filter-chip:not([hidden])').count(), 0, 'tapping the chip clears the date filter at ' + width);
   }
 });
+test('pending save disclosure and actions keep 44px touch targets', async t => {
+  for (const width of [320, 390]) {
+    const fixture = await desktop(t, { count: 1, viewport: { width, height: 844 }, hasTouch: true });
+    const { page } = fixture;
+    if (await page.locator('[data-capture-rest]').isVisible().catch(() => false)) { await page.locator('[data-capture-rest]').click(); await page.waitForTimeout(250); }
+    const editor = page.getByRole('textbox', { name: 'New record', exact: true });
+    await editor.waitFor();
+    await editor.click();
+    await page.keyboard.type('Synthetic pending queue note');
+    fixture.failNextSave();
+    await page.locator('.capture-save').first().click();
+    const queue = page.locator('.desktop-pending-delivery');
+    await queue.waitFor({ state: 'visible', timeout: 5000 });
+    const summary = queue.locator('> summary');
+    const summaryBox = await summary.boundingBox();
+    assert.ok(summaryBox && summaryBox.height >= 44, 'pending summary is 44px at ' + width + ': ' + JSON.stringify(summaryBox));
+    await summary.click();
+    await page.waitForTimeout(250);
+    const buttons = await queue.locator('article button').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => {
+      const rect = node.getBoundingClientRect();
+      return { label: (node.textContent || '').trim(), width: Math.round(rect.width), height: Math.round(rect.height) };
+    }));
+    assert.ok(buttons.length >= 2 && buttons.every(item => item.width >= 44 && item.height >= 44), 'pending queue actions are 44px at ' + width + ': ' + JSON.stringify(buttons));
+    assert.ok(buttons.some(item => /Retry unchanged save/i.test(item.label)), 'retry action is present');
+    assert.ok(buttons.some(item => /Download original text/i.test(item.label)), 'download action is present');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, 'pending queue has no horizontal overflow at ' + width);
+  }
+});
