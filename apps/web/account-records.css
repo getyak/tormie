@@ -105,3 +105,11 @@ dialog[data-note-info] .ar-original table { display:block; max-width:100%; overf
   dialog[data-quick-reminder] .quick-times button:is(:hover,[aria-pressed=true]) { background:#2f4437; }
   dialog[data-quick-reminder] [data-reminder] button[type=submit] { background:#9cc9a8; color:#111b14; }
 }
+
+/* Coarse pointers keep saved-origin controls at 44px. */
+@media (pointer: coarse) {
+  .account-records button, .ar-media-viewer button { min-height: 44px; }
+  .account-records summary { min-height: 44px; padding-block: 10px; }
+  .account-records input, .account-records textarea, .account-records select { min-height: 44px; }
+  .ar-media-viewer label { min-height: 44px; }
+}

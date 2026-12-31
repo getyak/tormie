@@ -354,3 +354,32 @@ test('Help popover and annotation writer follow dark appearance without light is
   assert.equal(writer.status, 'rgb(170, 182, 170)', 'dark annotation status muted');
   assert.deepEqual(writer.islands, [], 'no light islands inside the dark annotation dialog');
 });
+
+test('narrow touch dialogs keep 44px controls for originals and annotations', async t => {
+  const { page } = await desktop(t, { count: 2, viewport: { width: 390, height: 844 }, hasTouch: true });
+  const smallControls = selector => page.evaluate(selector => {
+    const root = document.querySelector(selector);
+    if (!root) return [{ label: 'missing root', width: 0, height: 0 }];
+    return [...root.querySelectorAll('button, summary, input, select, textarea')].map(node => {
+      const rect = node.getBoundingClientRect();
+      return { label: (node.getAttribute('aria-label') || node.textContent || node.tagName).trim().slice(0, 24), width: Math.round(rect.width), height: Math.round(rect.height) };
+    }).filter(item => item.width > 0 && item.height > 0 && (item.width < 44 || item.height < 44));
+  }, selector);
+
+  await page.locator('.note-card').first().focus();
+  await page.keyboard.press('Enter');
+  await page.locator('.desktop-workspace-dialog[open] .account-records').waitFor();
+  assert.deepEqual(await smallControls('.account-records'), [], 'saved-originals controls stay 44px on touch');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.keyboard.press('Escape');
+  await page.locator('.account-records').waitFor({ state: 'detached' });
+
+  const card = page.locator('.note-card').first();
+  await card.locator('[data-desktop-menu]').click();
+  await page.locator('[role=menuitem]').filter({ hasText: 'Add annotation' }).click();
+  await page.locator('.desktop-workspace-dialog[data-workspace-kind=annotation][open] .capture-workspace').waitFor();
+  assert.deepEqual(await smallControls('.capture-workspace'), [], 'annotation editor controls stay 44px on touch');
+  const icon = await page.locator('.capture-workspace .capture-workspace-actions .icon-button').first().boundingBox();
+  assert.ok(icon.width >= 44 && icon.height >= 44, 'annotation media buttons are 44px');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});

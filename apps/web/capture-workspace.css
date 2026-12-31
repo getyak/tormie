@@ -73,3 +73,11 @@
   .capture-workspace-status, .capture-workspace-pending { color: #aab6aa; }
   .capture-workspace .capture-media-originals li { background: #263029; }
 }
+
+/* Coarse pointers keep the annotation writer's tools and save reachable at 44px. */
+@media (pointer: coarse) {
+  .capture-workspace button, .capture-workspace summary { min-height: 44px; }
+  .capture-workspace .capture-workspace-actions .icon-button { width: 44px; height: 44px; }
+  .capture-workspace-actions .capture-media-tools { gap: 2px; }
+  .capture-workspace .capture-workspace-actions label { min-height: 44px; }
+}
