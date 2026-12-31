@@ -67,6 +67,9 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     if(typeof initial.filmSort==='string')filmSort=initial.filmSort;
     if(typeof initial.filmView==='string')filmView=initial.filmView;
     if(Number.isSafeInteger(initial.offset)&&initial.offset>0)offset=initial.offset;
+    if(title)container.dataset.previous=typeof initial.previousCategory==='string'?initial.previousCategory:category;
+    if(Number.isSafeInteger(initial.previousOffset)&&initial.previousOffset>=0)previousOffset=initial.previousOffset;
+    if(Number.isSafeInteger(initial.previousScroll)&&initial.previousScroll>=0)previousScroll=initial.previousScroll;
   }
   const selected=()=>types.find(t=>t.id===category);
   const status=message=>{if(valid()&&get('[role=status]'))get('[role=status]').textContent=message;};
@@ -215,9 +218,14 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       const mentionPromise=title&&category==='person'
         ?call('/library/contacts/notes',{method:'POST',body:{title},signal}).catch(()=>null)
         :Promise.resolve(null);
-      const data=category==='film'&&!title?
+      const categoryPromise=(title||category)&&!types.length?request('browse',{}).catch(()=>null):Promise.resolve(null);
+      let data=category==='film'&&!title?
         await request('films',{sort:filmSort,...(filmStatus?{status:filmStatus}:{}),...(query?{query}:{}),offset}):
         await request(title?'read':'browse',{...(category?{category}:{}),...(title?{title}:query?{query}:{}),offset});
+      const categoryData=await categoryPromise;
+      if(categoryData&&!data.categories&&Array.isArray(categoryData.categories)){
+        data={...data,categories:categoryData.categories,...(categoryData.settings?{settings:{...categoryData.settings,...(data.settings||{})}}:{})};
+      }
       const personMentions=await mentionPromise;
       if(!valid()||active!==seq||editing)return;
       if(personMentions)data.mentions=personMentions;
@@ -571,6 +579,6 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     }
   });
   void load({restore:Number.isSafeInteger(initial?.scroll)&&initial.scroll>0?initial.scroll:0});
-  return {canLeave:mayLeave,snapshot(){return {category,title,query,offset,filmStatus,filmSort,filmView};},dispose(){seq++;ctrl.abort();container.remove();},
+  return {canLeave:mayLeave,snapshot(){return {category,title,query,offset,filmStatus,filmSort,filmView,previousCategory:container.dataset.previous||'',previousOffset,previousScroll};},dispose(){seq++;ctrl.abort();container.remove();},
     refresh(){if(!editing&&!saving&&!document.hidden&&!get('[data-search] input:focus'))void load({quiet:true});}};
 }
