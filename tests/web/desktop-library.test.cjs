@@ -5,12 +5,12 @@ const { join } = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { workspace } = require('./helpers/workspace.cjs');
 
-async function libraryWorkspace(t, viewport, setup) {
-  const fixture = await workspace(t, { count: 1, viewport });
+async function libraryWorkspace(t, viewport, setup, options = {}) {
+  const fixture = await workspace(t, { count: 1, viewport, ...(options.hasTouch ? { hasTouch: true } : {}) });
   const { context, page } = fixture;
   await context.route('**/api/v1/config', route => route.fulfill({ json: {
     auth: { providers: { email: true }, identity_policy: 'email-scoped-v1' },
-    capabilities: { desktop_application: true, shared_workspace: true, shared_library: true, record_tags: true, ai: false }
+    capabilities: { desktop_application: true, shared_workspace: true, shared_library: true, record_tags: true, ai: false, ...(options.capabilities || {}) }
   } }));
   await context.route('**/api/v1/conversation-agents', route => route.fulfill({ json: { agents: [] } }));
   await context.route('**/api/v1/record-work?*', route => route.fulfill({ json: { work: [] } }));
@@ -22,6 +22,54 @@ async function libraryWorkspace(t, viewport, setup) {
 
 function screenshot(page, name) {
   return process.env.TORMIE_UI_EVIDENCE_DIR ? page.screenshot({ path: join(process.env.TORMIE_UI_EVIDENCE_DIR, (process.env.TORMIE_TEST_BROWSER || 'chromium') + '-' + name + '.png'), animations: 'disabled' }) : Promise.resolve();
+}
+
+
+async function librarySmallControls(page) {
+  return page.evaluate(() => {
+    const root = document.querySelector('.desktop-library');
+    const visible = node => {
+      if (!node || !node.isConnected) return false;
+      let current = node;
+      while (current && current !== document.body) {
+        const style = getComputedStyle(current);
+        if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) === 0) return false;
+        if (current.tagName === 'DETAILS' && !current.open) {
+          const summary = current.querySelector(':scope > summary');
+          if (!(summary && summary.contains(node))) return false;
+        }
+        current = current.parentElement;
+      }
+      const box = node.getBoundingClientRect();
+      return box.width > 0 && box.height > 0;
+    };
+    const small = [];
+    for (const node of root.querySelectorAll('button, summary, input, select, textarea, label')) {
+      if (node.tagName === 'LABEL') {
+        const input = node.querySelector('input');
+        if (!input || !['checkbox', 'radio', 'file'].includes(input.type)) continue;
+      } else if (node.tagName === 'INPUT') {
+        if (['checkbox', 'radio', 'file'].includes(node.type)) continue;
+      }
+      if (!visible(node)) continue;
+      const box = node.getBoundingClientRect();
+      if (box.width < 43.99 || box.height < 43.99) small.push({
+        tag: node.tagName,
+        name: node.getAttribute('aria-label') || (node.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 30) || node.type,
+        width: Math.round(box.width), height: Math.round(box.height)
+      });
+    }
+    return small;
+  });
+}
+
+async function libraryBox(page, selector) {
+  return page.evaluate(sel => {
+    const node = document.querySelector(sel);
+    if (!node) return null;
+    const box = node.getBoundingClientRect();
+    return { width: box.width, height: box.height };
+  }, selector);
 }
 
 async function openLibrary(page) {
@@ -303,3 +351,106 @@ test('the owner can choose a qualified match and separately stop Agent access to
   await page.locator('[data-record-text]').waitFor();
   assert.equal(await page.locator('[data-record-text]').textContent(), 'Synthetic imported note 1.');
 });
+
+test('coarse-pointer Library keeps visible controls at least 44px on a 390px phone', async t => {
+  const categories = [
+    { id: 'person', name: 'People', layout: 'timeline', builtin: true, revision: 1, count: 0, template: '', fields: [{ key: 'observation', label: 'Observation', type: 'text' }, { key: 'event', label: 'Together', type: 'text' }] }
+  ];
+  const words = { as_of: '2026-10-30T12:00:00Z', timezone: 'UTC', coverage: { visible: 1, analyzed: 1, transcripts: 0, recent: 1, prior: 0 }, discovery_day: '2026-10-30', items: [], total: 0, next_offset: null, revision: 'synthetic', scope: 'library', filtered: false, change_token: 'synthetic', stats: { hits: 0, notes: 0, days: 0, active_months: 0, months: {} } };
+  const memory = { settings: { notes: false, messages: false, chat: false, timezone: 'UTC' }, provider: 'none', configured: false, ai_allowed: false, paused: false, items: [], conflicts: [], retired: [], jobs: {}, history: { queued: 0, processing: 0 }, stopped: [], last: null, grants: [] };
+  const { page } = await libraryWorkspace(t, { width: 390, height: 844 }, async ({ context }) => {
+    await context.route('**/api/v1/library/pages/list*', route => route.fulfill({ json: { items: [], next_offset: null } }));
+    await context.route('**/api/v1/library/pages/access', route => route.fulfill({ json: { mode: 'edit', agents: [] } }));
+    await context.route('**/api/v1/library/words*', route => route.fulfill({ json: words }));
+    await context.route('**/api/v1/library/search', route => route.fulfill({ json: { entities: [], entries: [], next_cursor: null } }));
+    await context.route('**/api/v1/library/collections/browse', route => route.fulfill({ json: { items: [], total: 0, next_offset: null, categories, settings: { mode: 'edit', contact_cards: true, organizing: false } } }));
+    await context.route('**/api/v1/library/collections/schema', route => route.fulfill({ json: { ...categories[0], organize: true, instructions: '' } }));
+    await context.route('**/api/v1/personal-memory*', route => route.fulfill({ json: memory }));
+  }, { hasTouch: true, capabilities: { library_pages: true, library_collections: true, personal_context_v1: true, note_words: true } });
+  page.on('dialog', dialog => dialog.accept());
+  const assertTouchTargets = async state => {
+    const small = await librarySmallControls(page);
+    assert.deepEqual(small, [], state + ' should have no visible control below 44px');
+    const overflow = await page.evaluate(() => Math.max(
+      document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      document.querySelector('.desktop-library').scrollWidth - document.querySelector('.desktop-library').clientWidth
+    ));
+    assert.equal(overflow, 0, state + ' should not overflow horizontally');
+  };
+  await openLibrary(page);
+  await page.locator('.desktop-library .space-grid').waitFor();
+  await assertTouchTargets('Spaces grid');
+
+  await page.locator('.desktop-library .space-open').first().click();
+  await page.locator('.desktop-library .word-space details > summary').waitFor();
+  await assertTouchTargets('Spaces Words view');
+  const pin = await libraryBox(page, '.desktop-library .pg .space-icon');
+  assert.ok(pin && pin.width >= 44 && pin.height >= 44, 'Words pin target is 44px');
+  const how = await libraryBox(page, '.desktop-library .word-space details > summary');
+  assert.ok(how && how.height >= 44, 'Words explanation summary is 44px');
+  await page.locator('.desktop-library .library-back').first().click();
+
+  await page.locator('.desktop-library .library-create').first().click();
+  await page.locator('.desktop-library .pg-editor').waitFor();
+  await assertTouchTargets('Spaces editor');
+  const importFile = await libraryBox(page, '.desktop-library .pg-editor label');
+  assert.ok(importFile && importFile.height >= 44, 'Import file target is 44px');
+  await page.locator('.desktop-library .library-back').first().click();
+
+  await page.locator('.desktop-library [data-library-action="browse"]').click();
+  await page.locator('.desktop-library .cl').waitFor();
+  await assertTouchTargets('Collections root');
+  await page.getByRole('button', { name: 'New category', exact: true }).click();
+  await page.locator('.desktop-library [data-collection="add-field"]').waitFor();
+  await page.locator('.desktop-library [data-collection="add-field"]').click();
+  await page.locator('.desktop-library .cl-field').waitFor();
+  await assertTouchTargets('Collections new category field row');
+  const required = await libraryBox(page, '.desktop-library .cl-designer .cl-field label:has(input[type=checkbox])');
+  assert.ok(required && required.height >= 44, 'Required checkbox label is 44px');
+  const removeField = await libraryBox(page, '.desktop-library .cl-designer .cl-field button');
+  assert.ok(removeField && removeField.width >= 44 && removeField.height >= 44, 'Remove field target is 44px');
+  await page.locator('.desktop-library [data-collection="cancel"]').first().click();
+  await page.locator('.desktop-library .cl-tabs').waitFor();
+
+  await page.getByRole('button', { name: 'Add entry', exact: true }).first().click();
+  await page.locator('.desktop-library .cl-form').waitFor();
+  await assertTouchTargets('Collections add entry');
+  await page.locator('.desktop-library .library-back').first().click();
+  await page.locator('.desktop-library .cl-tabs').waitFor();
+
+  await page.locator('.desktop-library .cl-tabs button').filter({ hasText: 'People' }).click();
+  await page.getByRole('button', { name: 'New contact', exact: true }).click();
+  await page.locator('.desktop-library .people-card').waitFor();
+  await assertTouchTargets('Collections new contact');
+  const more = await libraryBox(page, '.desktop-library .people-card details > summary');
+  assert.ok(more && more.height >= 44, 'More details summary is 44px');
+  await page.locator('.desktop-library [data-contact="dismiss"]').click();
+  await page.locator('.desktop-library .cl-tabs').waitFor();
+  await page.getByRole('button', { name: 'Customize', exact: true }).click();
+  await page.locator('.desktop-library .cl-designer').waitFor();
+  await assertTouchTargets('Collections customize with fields');
+  await page.locator('.desktop-library [data-collection="cancel"]').first().click();
+  await page.locator('.desktop-library .cl-tabs').waitFor();
+  await page.locator('.desktop-library .cl-tabs button').filter({ hasText: /^All$/ }).click();
+  await page.getByRole('button', { name: 'Review sources', exact: true }).click();
+  await page.locator('.desktop-library [data-library-action="notes"]').waitFor();
+  await assertTouchTargets('Review sources Library view');
+  const filter = await libraryBox(page, '.desktop-library .library-filters button');
+  assert.ok(filter && filter.width >= 44 && filter.height >= 44, 'Library filter chip is 44px');
+
+  await page.reload();
+  await page.locator('[data-desktop-application]').waitFor();
+  await openLibrary(page);
+  await page.locator('.desktop-library [data-library-action="memory"]').click();
+  await page.locator('.desktop-library [data-mem="add"]').waitFor();
+  await assertTouchTargets('Memory root');
+  for (const panel of ['add', 'controls', 'access']) {
+    await page.locator('.desktop-library [data-mem="' + panel + '"]').first().click();
+    await page.locator('.desktop-library [data-mem="cancel"]').waitFor();
+    await assertTouchTargets('Memory ' + panel + ' panel');
+    const cancel = await libraryBox(page, '.desktop-library [data-mem="cancel"]');
+    assert.ok(cancel && cancel.width >= 44 && cancel.height >= 44, 'Memory ' + panel + ' cancel is 44px');
+    await page.locator('.desktop-library [data-mem="cancel"]').first().click();
+  }
+});
+

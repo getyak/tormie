@@ -1686,6 +1686,18 @@
   :root :is(#app,#application).common-desktop-root .note-card .record-actions > button { width:44px; height:44px; min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .inline-edit-footer :is([data-inline-cancel],[data-inline-save]) { min-height:44px; }
   :root :is(#app,#application).common-desktop-root .inline-edit-footer [data-inline-save][data-save-icon] { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .library-content button,
+  :root :is(#app,#application).common-desktop-root .desktop-library .library-content summary { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .library-content .library-filters button { min-width:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .pg .pg-editor label { min-height:44px; padding-block:0; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .pg .space-icon,
+  :root :is(#app,#application).common-desktop-root .desktop-library .pg .space-menu summary { width:44px; height:44px; min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .space-card { --action-size:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .word-space details > summary,
+  :root :is(#app,#application).common-desktop-root .desktop-library .people-card details > summary,
+  :root :is(#app,#application).common-desktop-root .desktop-library .cl .cl-history > summary { display:flex; align-items:center; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .cl-designer .cl-field label:has(input[type=checkbox]) { min-height:44px; padding-bottom:0; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .cl-designer .cl-field button { min-width:44px; min-height:44px; }
 }
 @media (max-width:600px) {
   :root :is(#app,#application).common-desktop-root .feed-heading:has(.desktop-notes-search[data-search-active]) [data-desktop-note-heading]:not(:has(.desktop-filter-status:not([hidden]))) { display:none; }
