@@ -13,7 +13,11 @@ export const searchQuery = value => value.trim().slice(0,500).replace(/[\uD800-\
 const searchPattern = query => new RegExp(query.replace(/[.*+?^{}()|[\]\\$]/g,'\\$&'),'iu');
 const tagsFor = record => record.tags || [];
 const mediaTypes = {photo:'image/',audio:'audio/',video:'video/'};
-const searchFieldTexts = record => [record.text, attachedTranscript(record), ...tagsFor(record)];
+export const recordAssetTexts = record => (Array.isArray(record.assets) ? record.assets : []).flatMap(asset =>
+  asset && typeof asset === 'object'
+    ? [asset.filename, asset.derived_text, asset.derivedText, asset.text].filter(value => typeof value === 'string' && value)
+    : []);
+const searchFieldTexts = record => [record.text, attachedTranscript(record), ...tagsFor(record), ...recordAssetTexts(record)];
 const conceptHighlightPatterns = concept => concept ? [
   ...concept.groups.flat().map(alias => [alias, aliasPattern(alias, 'iu')]),
   ...concept.primary.map(term => [term, searchPattern(term)]),
@@ -22,7 +26,8 @@ const queryPatterns = query => {
   const mixed = query ? mixedMediaQuery(query) : null;
   const direct = [query, ...(mixed ? [mixed.terms.join(' ')] : [])]
     .filter((value, index, list) => value && list.indexOf(value) === index).map(searchPattern);
-  return [...direct, ...conceptHighlightPatterns(query ? conceptQuery(query) : null)];
+  const concept = query ? conceptQuery(mixed ? mixed.terms.join(' ') : query) : null;
+  return [...direct, ...conceptHighlightPatterns(concept)];
 };
 
 export function noteKind(record) {
@@ -62,9 +67,11 @@ export function searchRecords(records,{query='',kind='',tag='',cutoff=null,from=
     return Boolean(mixedPattern && matchesMedia(record.kind, record.assets || [], mixed.mediaKind) && searchable.some(text=>mixedPattern.test(text || '')));
   });
   if (direct.length) return direct;
-  const concept = conceptQuery(query);
+  const concept = conceptQuery(mixed ? mixed.terms.join(' ') : query);
   if (!concept) return [];
-  return eligible.filter(record=>conceptTextMatches(searchFieldTexts(record).join('\n'), [], concept));
+  return eligible.filter(record=>
+    (!mixed || matchesMedia(record.kind, record.assets || [], mixed.mediaKind)) &&
+    conceptTextMatches(searchFieldTexts(record).join('\n'), [], concept));
 }
 
 export function searchHit(record,query) {
@@ -74,7 +81,8 @@ export function searchHit(record,query) {
   if (!query) return {title};
   const patterns=queryPatterns(query);
   const transcript = attachedTranscript(record);
-  for (const pattern of patterns) for (const [text,isTranscript] of [[record.text,transcriptBody(record)],[transcript,true]]) {
+  const assetFields = recordAssetTexts(record).map(value => [value, false]);
+  for (const pattern of patterns) for (const [text,isTranscript] of [[record.text,transcriptBody(record)],[transcript,true],...assetFields]) {
     pattern.lastIndex=0;
     const match = pattern.exec(text || '');
     if (!match) continue;

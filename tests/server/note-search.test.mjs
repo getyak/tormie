@@ -233,3 +233,17 @@ test('progressive Notes search enters concept only after exact and spelling miss
  assert.equal(second.next_cursor, null);
  assert.equal(second.next_search_stage, null);
 });
+
+test('list keyword concept fallback keeps media and mixed-media constraints', t => {
+ const { store, user } = fixture(t);
+ const audio = store.createRecord(user, {
+  text: '随手记', kind: 'audio',
+  meta: { text_layer: 'original_text', transcript: { text: '季度预算复盘', derived: true, provider: 'doubao' } },
+ }, 'concept-media-audio');
+ const plain = store.createRecord(user, { text: '整理预算清单。' }, 'concept-media-plain');
+ const keyword = q => store.listRecords(user, { q, match: 'keywords' }).records.map(record => record.id).sort();
+ assert.deepEqual(keyword('budgeting'), [audio.id, plain.id].sort());
+ assert.deepEqual(keyword('语音 budgeting'), [audio.id]);
+ assert.deepEqual(keyword('语音 budgeting coffee'), []);
+ assert.deepEqual(keyword('照片 budgeting'), []);
+});

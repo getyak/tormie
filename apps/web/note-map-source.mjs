@@ -93,6 +93,7 @@ export function noteMapSource(host, nearby) {
     api.preview = async (focus,signal) => (await api.load(focus,signal,true)).items;
     api.search = async (text,cursor,signal) => {
       const query = new URLSearchParams({q:text,limit:24});
+      if(text) query.set('match','keywords');
       if (cursor) query.set('cursor',cursor);
       const page = await call('/records?'+query,signal);
       return {items:page.records.filter(visible).map(node),cursor:page.next_cursor};

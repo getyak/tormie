@@ -30,6 +30,25 @@ test('Mac search combines a media kind with remaining clues and keeps literal ma
  assert.deepEqual(searchRecords(records,{query:'语音 咖啡',kind:'audio'}).map(record=>record.id),['audio']);
 });
 
+test('Mac search matches attachment filenames, optional derived text and keeps mixed media constraints',()=>{
+ const records=[
+  {id:'file',text:'材料',assets:[{filename:'预算报告.pdf'},{filename:'旅行清单.txt',derived_text:'海滩照片备注'}]},
+  {id:'image',text:'周末',kind:'image',assets:[{filename:'发票照片.jpg'}]},
+  {id:'audio',text:'随手记',kind:'audio',meta:{text_layer:'original_text',transcript:{text:'季度预算复盘',derived:true,provider:'doubao'}}},
+  {id:'plain',text:'整理预算清单。'},
+ ];
+ assert.deepEqual(searchRecords(records,{query:'预算报告'}).map(record=>record.id),['file']);
+ assert.deepEqual(searchRecords(records,{query:'budgeting'}).map(record=>record.id).sort(),['audio','file','plain'].sort());
+ assert.deepEqual(searchRecords(records,{query:'trip'}).map(record=>record.id),['file']);
+ assert.deepEqual(searchRecords(records,{query:'照片 发票'}).map(record=>record.id),['image']);
+ assert.deepEqual(searchRecords(records,{query:'语音 budgeting'}).map(record=>record.id),['audio']);
+ assert.deepEqual(searchRecords(records,{query:'语音 budgeting coffee'}),[]);
+ assert.deepEqual(searchRecords(records,{query:'照片 预算'}),[]);
+ const hit=searchHit(records[0],'预算报告');
+ assert.equal(hit.title,'材料');
+ assert.match(hit.excerpt,/预算报告/);
+});
+
 test('Mac search falls back to shared concepts only when direct and mixed matches miss',()=>{
  const records=[
   {id:'budget',text:'整理房租、预算和押金清单。'},

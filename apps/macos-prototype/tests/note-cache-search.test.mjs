@@ -111,6 +111,8 @@ test('Mac cached keyword search follows displayed automatic speech and keeps raw
   assert.deepEqual((await ids('语音')).sort(), [derived.id, edited.id, corrected.id, attached.id].sort());
   assert.deepEqual(await ids('照片'), [photo.id]);
   assert.deepEqual((await ids('附件')).sort(), [file.id, photo.id].sort());
+  assert.deepEqual(await ids('report'), [file.id]);
+  assert.deepEqual(await ids('report.pdf'), [file.id]);
   assert.deepEqual(await ids('语音 咖啡'), []);
   assert.deepEqual(await ids('budgeting'), [budget.id]);
   assert.deepEqual(await ids('spending plan'), [budget.id]);
@@ -118,6 +120,8 @@ test('Mac cached keyword search follows displayed automatic speech and keeps raw
   assert.deepEqual((await page({ q: '语音' })).records.map(record => record.id), []);
   const overlay = await (await fetch(ready.url + '/api/records/search?' + new URLSearchParams({ q: 'budgeting' }), { headers })).json();
   assert.deepEqual(overlay.records.map(record => record.id), [budget.id]);
+  const overlayFile = await (await fetch(ready.url + '/api/records/search?' + new URLSearchParams({ q: 'report' }), { headers })).json();
+  assert.deepEqual(overlayFile.records.map(record => record.id), [file.id]);
   const direct = await (await fetch(ready.url + '/api/records/search?' + new URLSearchParams({ q: '语音' }), { headers })).json();
   assert.deepEqual(direct.records.map(record => record.id).sort(), [derived.id, edited.id, corrected.id, attached.id].sort());
   const state = await (await fetch(ready.url + '/api/state', { headers })).json();

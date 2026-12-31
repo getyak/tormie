@@ -70,7 +70,7 @@ const commonFiles = macDesktopFiles(desktopRoot);
 const desktopURL = pathToFileURL(desktopRoot + '/');
 const { compareRecordOrder } = await import(new URL('record-order.mjs', desktopURL));
 const { captureLocationSnapshot, capturePlaceContext } = await import(new URL('note-location.mjs', desktopURL));
-const { recordDate, searchQuery, searchRecords, foldCardText, noteFilterTerms, mediaQueryKind, matchesMedia, mixedMediaQuery, conceptQuery, conceptTextMatches } =
+const { recordDate, searchQuery, searchRecords, foldCardText, noteFilterTerms, mediaQueryKind, matchesMedia, mixedMediaQuery, conceptQuery, conceptTextMatches, recordAssetTexts } =
   await import(new URL('mac-note-search-model.mjs', desktopURL));
 const { searchableNoteBody, searchableNoteTranscript } =
   await import(new URL('record-text-layer.mjs', desktopURL));
@@ -975,7 +975,7 @@ async function route(method, path, input, query, context) {
       if(tag&&!cachedRecordHasTag(record,tag))return false;
       return true;
     });
-    const fieldsFor=record=>[record.pendingEdit?.status==='pending'?record.pendingEdit.text:record.text,record.meta?.transcript?.text,searchableNoteBody(record),searchableNoteTranscript(record),...(record.tags||[])].map(value=>foldCardText(value??''));
+    const fieldsFor=record=>[record.pendingEdit?.status==='pending'?record.pendingEdit.text:record.text,record.meta?.transcript?.text,searchableNoteBody(record),searchableNoteTranscript(record),...(record.tags||[]),...recordAssetTexts(record)].map(value=>foldCardText(value??''));
     let list;
     if(!terms)list=eligible.filter(record=>record.text.toLowerCase().includes(text));
     else{

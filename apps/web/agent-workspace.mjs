@@ -170,6 +170,7 @@ export function createAgentWorkspace({root,onAutomations,onTaskChange,openCalend
    if(!live(sequence))return;
    const number=++sequence;
    const params=new URLSearchParams({q:query.value.trim(),limit:'10'});
+   if(params.get('q'))params.set('match','keywords');
    if(cursor)params.set('cursor',cursor);
    if(!cursor)results.replaceChildren();
    const loading=documentNode('p',tr('agent.searching'));loading.setAttribute('role','status');results.append(loading);

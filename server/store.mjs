@@ -658,7 +658,12 @@ export class Store {
     const filter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
     const { where, args, q, responseScope } = filter;
     const feedAlias = match === 'keywords' && q.trim() ? noteFeedAliasPlan(this, user, q) : null;
-    const concept = match === 'keywords' && q.trim() ? conceptQuery(q) : null;
+    const keywordMedia = match === 'keywords' && q.trim() ? mediaQueryKind(q) : null;
+    const keywordMixed = match === 'keywords' && q.trim() ? mixedMediaQuery(q) : null;
+    const concept = match === 'keywords' && q.trim()
+      ? (keywordMixed ? conceptQuery(keywordMixed.terms.join(' ')) : keywordMedia ? null : conceptQuery(q))
+      : null;
+    const conceptMedia = keywordMixed?.mediaKind ?? null;
     const direction = sort === 'oldest' ? 'ASC' : 'DESC';
     const comparison = sort === 'oldest' ? '>' : '<';
     limit = Math.min(100, Math.max(1, Number(limit) || 60));
@@ -690,10 +695,10 @@ export class Store {
             (stage === 'concept' && (!concept || !captured)))
           fail(400, 'invalid_cursor', 'Invalid cursor for this search.');
         if (stage === 'spelling') return this.spellingRecordPage(user, filter, {
-          position: captured ? [captured, id] : null, comparison, direction, limit, notesRevision, phasedCursor, canContinue, concept,
+          position: captured ? [captured, id] : null, comparison, direction, limit, notesRevision, phasedCursor, canContinue, concept, mediaKind: conceptMedia,
         });
         if (stage === 'concept') return this.conceptRecordPage(user, filter, {
-          concept, position: [captured, id], comparison, direction, limit, notesRevision, phasedCursor, canContinue, progressive: true, sort,
+          concept, mediaKind: conceptMedia, position: [captured, id], comparison, direction, limit, notesRevision, phasedCursor, canContinue, progressive: true, sort,
         });
       } else if (![2, 3].includes(position.length) || (position[2] ?? 'newest') !== sort) {
         fail(400, 'invalid_cursor', 'Invalid record cursor for this order.');
@@ -727,7 +732,7 @@ export class Store {
     if (concept && total === 0 && (!progressive || (!cursor && !hasSpelling))) {
       const conceptFilter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
       return this.conceptRecordPage(user, conceptFilter, {
-        concept, position: progressive ? null : cursorPosition, comparison, direction, limit, notesRevision, phasedCursor, canContinue, progressive, sort,
+        concept, mediaKind: conceptMedia, position: progressive ? null : cursorPosition, comparison, direction, limit, notesRevision, phasedCursor, canContinue, progressive, sort,
       });
     }
     const nextStage = has ? 'exact' : hasSpelling ? 'spelling' : null;
@@ -738,7 +743,7 @@ export class Store {
       ...(progressive ? { search_stage:'exact', next_search_stage:nextStage } : {}),
       ...(notesRevision ? { notes_revision: notesRevision } : {}) };
   }
-  async spellingRecordPage(user, filter, { position, comparison, direction, limit, notesRevision, phasedCursor, canContinue = () => true, concept = null }) {
+  async spellingRecordPage(user, filter, { position, comparison, direction, limit, notesRevision, phasedCursor, canContinue = () => true, concept = null, mediaKind = null }) {
     const { q, where, args, responseScope } = filter;
     const initialPosition = position;
     const fuzzy = noteFeedTextFilter(this, user, q, { indexed:false });
@@ -767,7 +772,7 @@ export class Store {
       const exactSQL = `(${exact.where.join(' AND ')})${place ? ' OR (' + place.sql + ')' : ''}`;
       const hasExact = Boolean(this.db.prepare(`SELECT 1 FROM records WHERE ${sameScope} AND (${exactSQL}) LIMIT 1`).get(...args, ...exact.parameters, ...(place?.parameters || [])));
       if (!hasExact) return this.conceptRecordPage(user, filter, {
-        concept, position: null, comparison, direction, limit, notesRevision, phasedCursor, progressive: true,
+        concept, mediaKind, position: null, comparison, direction, limit, notesRevision, phasedCursor, progressive: true,
       });
     }
     const ids = found.slice(0,limit).map(row=>row.id);
@@ -779,11 +784,12 @@ export class Store {
       search_stage:'spelling',next_search_stage:hasMore ? 'spelling' : null,
       ...(notesRevision ? { notes_revision:notesRevision } : {}) };
   }
-  conceptRecordPage(user, filter, { concept, position, comparison, direction, limit, notesRevision, phasedCursor, progressive = false, sort = 'newest' }) {
+  conceptRecordPage(user, filter, { concept, mediaKind = null, position, comparison, direction, limit, notesRevision, phasedCursor, progressive = false, sort = 'newest' }) {
     if (!concept) return null;
     const { where, args, responseScope } = filter;
     const condition = noteFeedConceptFilter(concept);
-    const matchWhere = [...where, condition.where];
+    const mediaSql = mediaKind ? mediaCondition(mediaKind, 'records.assets') : null;
+    const matchWhere = [...where, condition.where, ...(mediaSql ? [mediaSql] : [])];
     const values = [...args, ...condition.parameters];
     const cursorSQL = position ? ` AND (captured_at,id) ${comparison} (?,?)` : '';
     const rows = this.db.prepare(`SELECT * FROM records WHERE ${matchWhere.join(' AND ')}${cursorSQL} ORDER BY captured_at ${direction},id ${direction} LIMIT ?`)
