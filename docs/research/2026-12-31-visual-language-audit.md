@@ -182,6 +182,11 @@ A second pass covered the secondary flows left open above.
 - **People card surface.** The shared People card relied on CSS system colors (`Canvas`/`CanvasText`), which rendered as neutral `#151615` with pure white ink inside the warm desktop dark theme and as cool white in light. Inside the shared desktop root the card now maps to `color-mix(in srgb, var(--paper) 96%, #558265)` with `var(--ink)`, and its inputs/textareas use `var(--paper)`/`var(--ink)`, matching the warm paper tokens in both appearances. Standalone and legacy contexts keep the system-color fallback.
 - **Verification.** `tests/web/design-theme.test.cjs` adds a dark People card test asserting ink `rgb(238, 242, 234)` and input paper `rgb(32, 40, 33)`. Local 1440px light/dark captures of an injected People card were reviewed with 0 contrast offenders.
 
+## Twenty-third pass: Chat MCP review dialog
+
+- **MCP review dialog surface.** `.chat-mcp-review` was appended to `document.body` but used `color: inherit; background: Canvas`, inheriting outside the desktop root and risking a system-colored sheet in dark appearance. It now resolves `--tormie-text`, `--tormie-surface-raised` and `--tormie-line` tokens, with tokenized input/select fields, a stronger dark shadow/backdrop, label line-height 1.5 and 4px spacing before inputs so labels no longer touch the field border.
+- **Verification.** `tests/web/design-theme.test.cjs` adds a dark MCP dialog test asserting paper `rgb(32, 40, 33)`, ink `rgb(238, 242, 234)` and field surface `rgb(27, 34, 28)`; local 1440px light/dark captures of the injected dialog were reviewed with 0 contrast offenders.
+
 ## Coverage confirmations
 
 Additional browser passes with the shared contrast scanner found no new low-contrast text, missing dark surfaces or horizontal overflow:
