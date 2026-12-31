@@ -1141,6 +1141,29 @@
   [data-chat-page] .account-conversation-actions .conversation-header-tools [data-context-action] > button { padding-inline: 5px; font-size: 12px; }
   [data-chat-page] .account-conversation .conversation-back { color: var(--popover-muted); }
 }
+@container chat-heading (max-width: 420px) {
+  [data-chat-page] .account-conversation-actions .conversation-header-tools [data-context-action] > :is(.side-chats-toggle,.chat-header-icon) {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    gap: 0;
+  }
+  [data-chat-page] .account-conversation-actions .conversation-header-tools :is(.side-chats-toggle,.chat-header-icon) svg { display: block; }
+  [data-chat-page] .account-conversation-actions .conversation-header-tools :is(.side-chats-toggle,.chat-header-icon) span { display: none; }
+  [data-chat-page] .account-conversation-actions .conversation-header-tools details > summary {
+    width: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+  }
+  [data-chat-page] .account-conversation .conversation-back { width: 36px; height: 36px; padding: 6px; }
+  [data-chat-page] .chat-identity h2 { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 340px) {
+  .discussion-workspace[data-chat-page] .account-conversation-heading { gap: 2px; padding-inline: 6px; }
+}
 .card-discussion-pane .discussion-workspace[data-chat-page] {
   --chat-header-height: 54px;
   --chat-gutter: 14px;
