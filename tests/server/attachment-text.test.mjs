@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deflateSync } from 'node:zlib';
+import { deflateSync, deflateRawSync } from 'node:zlib';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,6 +27,46 @@ test('extractAttachmentText reads text-like files, Flate PDFs and CID ToUnicode 
   const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Length ' + Buffer.byteLength(content) + ' >>\nstream\n' + content + '\nendstream\nendobj\n2 0 obj\n<< /Length ' + Buffer.byteLength(cmap) + ' >>\nstream\n' + cmap + '\nendstream\nendobj\n%%EOF');
   assert.deepEqual(extractAttachmentText({ filename: 'cid.pdf', mimeType: 'application/pdf', bytes: pdf }), { provider: 'pdf-text', text: '青柠' });
   assert.deepEqual(extractAttachmentText({ filename: 'empty.pdf', mimeType: 'application/pdf', bytes: pdfWithContent('BT ( ) Tj ET') }), null);
+});
+
+
+function makeZip(entries) {
+  const locals = [], centrals = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(entries)) {
+    const nameBytes = Buffer.from(name), data = Buffer.from(text), compressed = deflateRawSync(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0, 6); local.writeUInt16LE(8, 8);
+    local.writeUInt16LE(0, 10); local.writeUInt16LE(0, 12); local.writeUInt32LE(0, 14);
+    local.writeUInt32LE(compressed.length, 18); local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBytes.length, 26); local.writeUInt16LE(0, 28);
+    locals.push(local, nameBytes, compressed);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0, 8); central.writeUInt16LE(8, 10); central.writeUInt16LE(0, 12); central.writeUInt16LE(0, 14);
+    central.writeUInt32LE(0, 16); central.writeUInt32LE(compressed.length, 20); central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBytes.length, 28); central.writeUInt16LE(0, 30); central.writeUInt16LE(0, 32);
+    central.writeUInt16LE(0, 34); central.writeUInt16LE(0, 36); central.writeUInt32LE(0, 38); central.writeUInt32LE(offset, 42);
+    centrals.push(central, nameBytes);
+    offset += 30 + nameBytes.length + compressed.length;
+  }
+  const centralSize = centrals.reduce((sum, item) => sum + item.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(0, 4); eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(Object.keys(entries).length, 8); eocd.writeUInt16LE(Object.keys(entries).length, 10);
+  eocd.writeUInt32LE(centralSize, 12); eocd.writeUInt32LE(offset, 16); eocd.writeUInt16LE(0, 20);
+  return Buffer.concat([...locals, ...centrals, eocd]);
+}
+
+test('extractAttachmentText reads Office Open XML documents', () => {
+  const docx = makeZip({ 'word/document.xml': '<?xml version="1.0"?><w:document><w:body><w:p><w:r><w:t>青柠罗勒</w:t></w:r></w:p><w:p><w:r><w:t>意面 &amp; 酸奶</w:t></w:r></w:p></w:body></w:document>' });
+  assert.deepEqual(extractAttachmentText({ filename: 'plan.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docx }), { provider: 'office-xml', text: '青柠罗勒 意面 & 酸奶' });
+  const xlsx = makeZip({ 'xl/sharedStrings.xml': '<sst><si><t>蓝莓</t></si><si><t>预算表</t></si></sst>', 'xl/worksheets/sheet1.xml': '<worksheet><sheetData><row><c><is><t>酸奶</t></is></c></row></sheetData></worksheet>' });
+  const sheet = extractAttachmentText({ filename: 'book.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes: xlsx });
+  assert.equal(sheet.provider, 'office-xml');
+  assert.match(sheet.text, /蓝莓/); assert.match(sheet.text, /预算表/); assert.match(sheet.text, /酸奶/);
+  const pptx = makeZip({ 'ppt/slides/slide1.xml': '<p:sld><a:t>发布会提纲</a:t></p:sld>' });
+  assert.deepEqual(extractAttachmentText({ filename: 'deck.pptx', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptx }), { provider: 'office-xml', text: '发布会提纲' });
 });
 
 test('PDF attachment text is searchable and scoped like other attachments', t => {

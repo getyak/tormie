@@ -161,6 +161,78 @@ function extractPdfText(bytes) {
   return out.replace(/\s+/gu, ' ').trim();
 }
 
+const officeTypes = new Set([
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+]);
+const officeExtension = /\.(?:docx|xlsx|pptx)$/iu;
+const officeEntry = /^(?:word\/(?:document|header\d*|footer\d*|footnotes|endnotes)\.xml|ppt\/(?:slides\/slide\d+|notesSlides\/notesSlide\d+)\.xml|xl\/(?:sharedStrings|worksheets\/sheet\d+)\.xml)$/iu;
+const xmlEntities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+function decodeXmlEntities(value) {
+  return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/giu, (match, code) => {
+    if (code[0] === '#') {
+      const point = code[1]?.toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+      return Number.isFinite(point) && point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : ' ';
+    }
+    return xmlEntities[code.toLowerCase()] ?? ' ';
+  });
+}
+
+function xmlToText(xml) {
+  return decodeXmlEntities(xml.replace(/<\?xml[\s\S]*?\?>/gu, ' ').replace(/<!--[\s\S]*?-->/gu, ' ').replace(/<[^>]+>/gu, ' '));
+}
+
+function unzipTextEntries(bytes, matcher) {
+  if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) return [];
+  let eocd = -1;
+  for (let index = bytes.length - 22; index >= Math.max(0, bytes.length - 65557); index--) {
+    if (bytes.readUInt32LE(index) === 0x06054b50) { eocd = index; break; }
+  }
+  if (eocd < 0) return [];
+  const count = bytes.readUInt16LE(eocd + 10), directory = bytes.readUInt32LE(eocd + 16);
+  if (count > 512 || directory >= bytes.length) return [];
+  let position = directory, total = 0;
+  const entries = [];
+  for (let index = 0; index < count && position + 46 <= bytes.length; index++) {
+    if (bytes.readUInt32LE(position) !== 0x02014b50) break;
+    const flags = bytes.readUInt16LE(position + 8), method = bytes.readUInt16LE(position + 10);
+    const compressedSize = bytes.readUInt32LE(position + 20), uncompressedSize = bytes.readUInt32LE(position + 24);
+    const nameLength = bytes.readUInt16LE(position + 28), extraLength = bytes.readUInt16LE(position + 30), commentLength = bytes.readUInt16LE(position + 32);
+    const localOffset = bytes.readUInt32LE(position + 42);
+    const name = bytes.subarray(position + 46, position + 46 + nameLength).toString('utf8').replaceAll('\\', '/');
+    position += 46 + nameLength + extraLength + commentLength;
+    if ((flags & 1) || !matcher.test(name)) continue;
+    if (uncompressedSize > 2_000_000 || compressedSize > 2_000_000) continue;
+    if (localOffset + 30 > bytes.length || bytes.readUInt32LE(localOffset) !== 0x04034b50) continue;
+    const localName = bytes.readUInt16LE(localOffset + 26), localExtra = bytes.readUInt16LE(localOffset + 28);
+    const start = localOffset + 30 + localName + localExtra;
+    if (start + compressedSize > bytes.length) continue;
+    let data;
+    if (method === 0) data = bytes.subarray(start, start + compressedSize);
+    else if (method === 8) {
+      try { data = inflateRawSync(bytes.subarray(start, start + compressedSize), { maxOutputLength: 2_000_000 }); }
+      catch { continue; }
+    } else continue;
+    total += data.length;
+    if (total > 8_000_000) break;
+    entries.push({ name, data });
+  }
+  return entries;
+}
+
+function extractOfficeText(bytes) {
+  const entries = unzipTextEntries(bytes, officeEntry);
+  if (!entries.length) return '';
+  const parts = [];
+  for (const entry of entries) {
+    const text = xmlToText(entry.data.toString('utf8')).replace(/\s+/gu, ' ').trim();
+    if (text) parts.push(text);
+  }
+  return parts.join(' ').replace(/\s+/gu, ' ').trim();
+}
+
 export function extractAttachmentText({ filename, mimeType, bytes } = {}) {
   if (!Buffer.isBuffer(bytes) || !bytes.length) return null;
   const mime = String(mimeType ?? '').split(';')[0].trim().toLowerCase();
@@ -168,6 +240,11 @@ export function extractAttachmentText({ filename, mimeType, bytes } = {}) {
   if (mime === 'application/pdf' || /\.pdf$/iu.test(name)) {
     const text = extractPdfText(bytes);
     return text ? { provider: 'pdf-text', text: [...text].slice(0, MAX_CHARS).join('') } : null;
+  }
+  if (officeTypes.has(mime) || officeExtension.test(name)) {
+    if (bytes.length > MAX_PDF_BYTES) return null;
+    const text = extractOfficeText(bytes);
+    return text ? { provider: 'office-xml', text: [...text].slice(0, MAX_CHARS).join('') } : null;
   }
   if (!textTypes.has(mime) && !textExtension.test(name)) return null;
   let text;
