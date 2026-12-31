@@ -1390,7 +1390,10 @@ struct ServiceClient: Sendable {
     if oldestFirst { items.append(URLQueryItem(name: "sort", value: "oldest")) }
     if includeReplies { items.append(URLQueryItem(name: "include_replies", value: "true")) }
     if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
-    if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
+    if !query.isEmpty {
+      items.append(URLQueryItem(name: "q", value: query))
+      items.append(URLQueryItem(name: "match", value: "keywords"))
+    }
     if let tag, !tag.isEmpty { items.append(URLQueryItem(name: "tag", value: tag)) }
     if let day {
       items.append(URLQueryItem(name: "captured_from", value: day.start.ISO8601Format()))

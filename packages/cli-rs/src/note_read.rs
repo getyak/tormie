@@ -54,14 +54,16 @@ impl PageArgs {
     }
 
     fn query<'a>(&'a self, q: Option<&'a str>, limit: &'a str) -> Vec<(&'static str, &'a str)> {
-        [
-            q.map(|q| ("q", q)),
-            Some(("limit", limit)),
-            self.cursor.as_deref().map(|cursor| ("cursor", cursor)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
+        let mut query = Vec::new();
+        if let Some(q) = q {
+            query.push(("q", q));
+            query.push(("match", "keywords"));
+        }
+        query.push(("limit", limit));
+        if let Some(cursor) = self.cursor.as_deref() {
+            query.push(("cursor", cursor));
+        }
+        query
     }
 }
 
@@ -148,6 +150,7 @@ mod tests {
             args.page.query(args.q.as_deref(), &limit),
             [
                 ("q", "  合同 + C#  "),
+                ("match", "keywords"),
                 ("limit", "1"),
                 ("cursor", "next+/=&")
             ]
@@ -176,6 +179,7 @@ mod tests {
             args.page.query(Some(&args.q), &limit),
             [
                 ("q", "周报 & C++"),
+                ("match", "keywords"),
                 ("limit", "100"),
                 ("cursor", "second-page")
             ]
