@@ -1666,6 +1666,9 @@
   :root body .desktop-workspace-dialog .chat-history-row,
   :root body .desktop-workspace-dialog [data-chat-page] .conversation-directory[open] .side-chats-results button.chat-history-row { min-height:44px; }
   :root body .desktop-workspace-dialog .chat-popover-close { min-width:44px; min-height:44px; }
+  :root body .desktop-workspace-dialog [data-chat-page] .message[data-message-id] .conversation-message-menu > summary { width:44px; min-width:44px; height:44px; min-height:44px; }
+  :root body .desktop-workspace-dialog .account-conversation .discussion-source-link,
+  :root body .desktop-workspace-dialog .discussion-source-link { min-width:44px; min-height:44px; }
 }
 
 /* Keep narrow Notes headers calm: search is a compact 44px target until opened. */
