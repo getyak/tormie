@@ -108,3 +108,22 @@ test('Library search resolves relative time clues in the supplied timezone', asy
   assert.deepEqual(explicit.entries, []);
   assert.throws(() => library.search(user, { query: '最近7天', timezone: 'Mars/Olympus' }), { status: 400, code: 'invalid_library_time' });
 });
+
+test('Library recall resolves relative time clues from the question', async t => {
+  const organize = async () => ({ entries: [], collections: [] });
+  const { library, user } = fixture(t, organize);
+  const now = Date.now();
+  library.capture(user, { text: '整理記憶卡備份。', captured_at: new Date(now - 3600_000).toISOString() }, 'recent');
+  library.capture(user, { text: '早期記憶卡備份。', captured_at: new Date(now - 15 * 86400000).toISOString() }, 'old');
+
+  const recent = library.recall(user, { question: '最近7天 记忆卡', timezone: 'UTC' });
+  const originals = recent.evidence.filter(item => item.evidence_kind === 'original_note');
+  assert.deepEqual(originals.map(item => item.source.quote).sort(), ['整理記憶卡備份。']);
+  assert.equal(library.validateEvidence(user, originals), true);
+  assert.ok(recent.coverage.occurred_from && recent.coverage.occurred_until);
+  const explicit = library.recall(user, {
+    question: '最近7天 记忆卡', occurred_from: new Date(now - 30 * 86400000).toISOString(), occurred_until: new Date(now).toISOString(),
+  });
+  assert.deepEqual(explicit.evidence, []);
+  assert.throws(() => library.recall(user, { question: '最近7天', timezone: 'Mars/Olympus' }), { status: 400, code: 'invalid_library_time' });
+});

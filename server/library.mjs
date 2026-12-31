@@ -728,6 +728,11 @@ export class Library {
     return { question: plan?.alternate ?? value, directory };
   }
   recall(user, input, { includeOriginals = true } = {}) {
+    if (input.timezone !== undefined && !validTimeZone(input.timezone)) fail(400, 'invalid_library_time', 'Use an IANA timezone.');
+    if (input.question && !input.occurred_from && !input.occurred_until) {
+      const timeClue = parseRelativeTimeQuery(input.question, { timeZone: input.timezone ?? localTimeZone() });
+      if (timeClue) input = { ...input, question: timeClue.query, occurred_from: timeClue.gte, occurred_until: timeClue.lt, timezone: timeClue.timeZone };
+    }
     const budget = Math.min(4000,Math.max(512,input.byte_budget || 4000));
     const selections = input.entity_ids || [];
     const { question, directory } = this.questionAlias(user, input.question);
