@@ -183,3 +183,13 @@ for(const mode of ['auto','hybrid']) test('event date card cursors retain the fa
   }while(cursor);
   assert.deepEqual(seen.sort(),expected.sort());
 });
+
+test('disconnecting during a fallback spelling page preserves cancellation',async t=>{
+  const f=fixture(t),q='2026-11-11 budget';
+  f.add(q,{captured_at:'2026-12-01T10:00:00Z'});
+  const params={q,match:'keywords',search_order:'exact_first',timezone:'UTC',limit:1};
+  const first=f.store.listRecords(f.user.id,params);
+  assert.equal(first.next_search_stage,'spelling');
+  const next=await f.store.listRecords(f.user.id,{...params,cursor:first.next_cursor},{canContinue:()=>false});
+  assert.equal(next,null);
+});

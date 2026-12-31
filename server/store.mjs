@@ -670,9 +670,11 @@ export class Store {
     const contentPage = (inner, empty) => {
       const page = this.listRecords(user, { limit, cursor: inner, match, sort, search_order, timezone, ...baseScope },
         { agent, revisionEpoch, canContinue, now: nowMs, skipTimeClue: true });
-      const mark = result => empty && !result.records?.length ? empty : {
-        ...result, time_clue_fallback: 'content_date',
-        next_cursor: result.next_cursor ? contentPrefix + result.next_cursor : null,
+      const mark = result => {
+        if (!result) return result;
+        if (empty && !result.records?.length) return empty;
+        return { ...result, time_clue_fallback: 'content_date',
+          next_cursor: result.next_cursor ? contentPrefix + result.next_cursor : null };
       };
       return page instanceof Promise ? page.then(mark) : mark(page);
     };
