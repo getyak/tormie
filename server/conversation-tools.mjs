@@ -1,5 +1,5 @@
 import {conversationDefinitions,digest,historyQueryPlan,historyTextMatch,historyRangeBounds,messagePreview,pageContext,preview,withinHistoryRange} from '../packages/conversation-tools/contract.mjs';
-import {aliasQueryPlan} from './card-search.mjs';
+import {aliasQueryPlan,conceptQuery,matchConceptLayer} from './card-search.mjs';
 import {ConversationEvidence,historyScopes,messageReference,contextAllows} from './conversation-evidence.mjs';
 import {fail,validateID} from './store.mjs';
 
@@ -95,7 +95,16 @@ export class ConversationTools {
   catch(e){fail(e.status,e.code,e.message);}
   const {op,result,append,after}=page;
   const plans=this.historyQueryPlans(user,args.query||'');
-  const matchQuery=text=>this.historyQueryMatch(text,plans);
+  const concept=args.query?conceptQuery(args.query):null;
+  const matchQuery=text=>{
+   const match=this.historyQueryMatch(text,plans);
+   if(match)return match;
+   if(!concept)return null;
+   const conceptMatch=matchConceptLayer(String(text??''),[],concept);
+   if(!conceptMatch)return null;
+   const position=conceptMatch.matches?.[0]?.range_codepoints?.[0];
+   return {position:Number.isInteger(position)?position:0,kind:'concept'};
+  };
   const bounds=historyRangeBounds(args), dated=bounds.since!==null||bounds.until!==null;
   const inRange=timestamp=>withinHistoryRange(timestamp,bounds);
   // Advance over rejected rows too so a sparse archive cannot monopolize a request.

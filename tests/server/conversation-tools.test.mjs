@@ -187,6 +187,15 @@ test('chat search resolves an unambiguous People alias and respects Collections 
  assert.ok(call('search',{query:'林知秋 桂花茶'}).matches.some(row=>row.message_id===canonical.id));
 });
 
+test('conversation search falls back to local concepts when literal and alias matching find no message',t=>{
+ const {send,call}=fixture(t);
+ const matched=send('我们下周讨论预算金额和上线安排。');
+ send('今天天气不错。');
+ const found=call('search',{query:'budgeting release'});
+ assert.ok(found.matches.some(row=>row.message_id===matched.id));
+ assert.equal(found.matches.some(row=>row.message_id!==matched.id),false);
+});
+
 test('conversation search bounds messages by an ISO time window and supports range-only search',t=>{
  const {store,send,call}=fixture(t);
  const old=send('Synthetic January planning note.'), recent=send('Synthetic February planning note.');

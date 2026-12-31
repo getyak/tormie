@@ -418,6 +418,7 @@ try {
     ['时间范围','露营',['old-message'],{since:'2026-01-01T00:00:00Z',until:'2026-02-01T00:00:00Z'}],
     ['时间范围外','露营',[],{since:'2026-02-01T00:00:00Z',until:'2026-03-01T00:00:00Z'}],
     ['仅时间范围',undefined,['old-message'],{since:'2026-01-01T00:00:00Z',until:'2026-02-01T00:00:00Z'}],
+    ['概念','budgeting',['message']],
     ['无此记录','预算 咖啡',[]]
   ];
   const conversationResults=conversationCases.map(([type,query,expected,options={}])=>{
