@@ -181,12 +181,9 @@ dialog.note-map {
   .nm-name svg {display:none}
   .nm-top {gap:3px;padding:0 8px}
   .nm-legend button {padding:5px;gap:4px}
-  .nm-legend button:not(:first-child):before {width:12px}
+  .nm-legend button:not(:first-child):before {display:none}
   .nm-camera button {min-width:44px}
   .nm-camera button:last-child {width:44px}
-}
-@media (max-width:380px) {
-  .nm-legend button:not(:first-child):before {display:none}
 }
 @media (max-width:365px) {
   .nm-name {display:none}
