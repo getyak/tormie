@@ -2948,3 +2948,19 @@ test('a browser note edited twice offline keeps one pending draft and syncs the 
  assert.equal(note.version,2);
 });
 
+test('Tags returns to Notes with an open directory and query from another view', async t => {
+ const {page,context}=await current(t,{count:1,capabilities:{shared_library:true}});
+ await context.route('**/api/v1/tags',route=>route.fulfill({json:{tags:[]}}));
+ await page.locator('#sidebar-nav-tags').click();
+ const directory=page.locator('[data-desktop-tag-directory]');
+ await directory.locator('#tag-query').waitFor();
+ await directory.locator('#tag-query').fill('work');
+ await page.locator('#sidebar-nav-calendar-page').click();
+ await page.locator('#sidebar-nav-tags').click();
+ await directory.locator('#tag-query').waitFor();
+ assert.equal(await directory.locator('#tag-query').inputValue(),'work');
+ assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
+ await page.locator('#sidebar-nav-tags').click();
+ await page.locator('[data-desktop-tag-directory] #tag-query').waitFor({state:'detached'});
+});
+
