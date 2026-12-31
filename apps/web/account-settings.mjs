@@ -7,6 +7,7 @@ import {noteCount,syncText,accountSettingsMarkup,settingsSections} from './accou
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 import {deviceName,validateDevices} from './account-devices.mjs';
 import {createCapabilitySettings} from './capability-settings.mjs';
+import {openProductFeedbackDialog} from './product-feedback.mjs';
 
 const DEVELOPER_SCOPE = 'knowledge:read';
 const DEVELOPER_DAYS = 90;
@@ -427,6 +428,10 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
       if (updated.user?.id !== identity.userId) throw new Error('The linked account identity was not confirmed.');
       session = updated; status('Sign-in methods refreshed from the service.');
     }));
+    bind('[data-product-feedback]', 'click', (_,node) => {
+      const captured = options();
+      openProductFeedbackDialog({ owner: identity.userId, trigger: node, request: (path, extra = {}) => request(path, { ...extra, ...captured }) });
+    });
     bind('[data-guide-import]', 'click', () => onNavigate('onboarding',{importNotes:true}));
     bind('[data-guide-continue]', 'click', () => { onNavigate('onboarding'); });
     bind('[data-guide-restart]', 'click', () => act(token => updateGuide({ restart: true }, token)));

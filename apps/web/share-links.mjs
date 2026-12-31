@@ -31,7 +31,7 @@ export function installReadingLinks({dialog,signal,controls,request,origin,alive
     <p role="status"></p><div data-active></div>`;
   dialog.append(sheet);
   const $=selector=>sheet.querySelector(selector);
-  let generation=0,created,busy=false;
+  let generation=0,created,busy=false,pendingCreate=null;
   function connectivity(){
     const offline=navigator.onLine===false;
     entry.textContent=label(offline?'publicLinksUnavailable':'links');
@@ -56,7 +56,7 @@ export function installReadingLinks({dialog,signal,controls,request,origin,alive
       if(active(stamp)){busy=false;connectivity();}
     }
   };
-  const post=(path,body)=>request(path,{method:'POST',body,idempotencyKey:crypto.randomUUID()});
+  const post=(path,body,idempotencyKey=crypto.randomUUID())=>request(path,{method:'POST',body,idempotencyKey});
   async function list(stamp){
     if(!active(stamp))return;
     const {links}=await request('/reading-links');
@@ -83,13 +83,21 @@ export function installReadingLinks({dialog,signal,controls,request,origin,alive
   };
   $('[data-exit]').onclick=()=>sheet.close();
   sheet.oncancel=e=>e.stopPropagation();
-  sheet.onclose=()=>{generation++;busy=false;created=null;$('[data-created]').hidden=true;$('input').value='';$('pre').textContent='';$('[data-active]').replaceChildren();};
+  sheet.onclose=()=>{generation++;busy=false;created=null;pendingCreate=null;$('[data-created]').hidden=true;$('input').value='';$('pre').textContent='';$('[data-active]').replaceChildren();};
   $('[data-create]').onclick=()=>run(async stamp=>{
-    const hours=Number($('select').value);
-    const {ciphertext,key}=await sealText($('pre').textContent);
-    if(!active(stamp)||navigator.onLine===false)return;
-    const result=await post('/reading-links',{ciphertext,hours});
+    const hours=Number($('select').value),text=$('pre').textContent;
+    // Keep one sealed payload and idempotency key until the service answers,
+    // so a lost response or retry returns the same link instead of making two.
+    if(!pendingCreate||pendingCreate.text!==text||pendingCreate.hours!==hours){
+      const {ciphertext,key}=await sealText(text);
+      if(!active(stamp))return;
+      pendingCreate={text,hours,ciphertext,key,idempotencyKey:crypto.randomUUID()};
+    }
+    if(navigator.onLine===false)return;
+    const {ciphertext,key,idempotencyKey}=pendingCreate;
+    const result=await post('/reading-links',{ciphertext,hours},idempotencyKey);
     if(!active(stamp))return;
+    pendingCreate=null;
     created=result.id;
     $('input').value=new URL('/api/v1/reading/'+encodeURIComponent(result.id)+'#'+key,origin).href;
     $('[data-created]').hidden=false;

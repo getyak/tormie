@@ -661,15 +661,17 @@ test('reading links accept only sealed text from an interactive owner and enforc
   assert.equal((await request('/reading-links',null)).response.status,401);
   assert.equal((await request('/reading-links',{...create,hours:100},token)).response.status,400);
   assert.equal((await request('/reading-links',{...create,ciphertext:'raw text'},token)).response.status,400);
-  const first=await request('/reading-links',create,token);
+  const first=await request('/reading-links',create,token,'reading-link-first');
   assert.equal(first.response.status,201);
   const {id,expires,created}=first.data;
   assert.equal(expires-created,3600000);
   const url=origin+'/api/v1/reading/'+id;
   const response=await fetch(url);
   assert.equal(response.status,200);
+  assert.match(response.headers.get('content-type'),/^text\/html/);
   assert.match(response.headers.get('content-security-policy'),/default-src 'none'/);
   assert.match(response.headers.get('cache-control'),/no-store/);
+  assert.match(response.headers.get('x-robots-tag'),/noindex/);
   const page=await response.text();
   assert.ok(page.includes(ciphertext)&&!page.includes(key)&&!page.includes('Synthetic')&&!page.includes(user.id));
   assert.deepEqual((await request('/reading-links',null,token)).data.links,[first.data]);
@@ -679,10 +681,74 @@ test('reading links accept only sealed text from an interactive owner and enforc
   await request('/reading-links/revoke',{id},peer.token);
   assert.equal((await fetch(url)).status,200);
   assert.equal((await request('/reading-links/revoke',{id},token)).response.status,200);
-  assert.equal((await fetch(url)).status,404);
-  const second=await request('/reading-links',create,token);
+  const revoked=await fetch(url);
+  assert.equal(revoked.status,404);
+  assert.match(revoked.headers.get('content-type'),/^text\/html/);
+  const revokedPage=await revoked.text();
+  assert.match(revokedPage,/This reading link is no longer available/);
+  assert.doesNotMatch(revokedPage,/\{"error":|"code":"unavailable"|request_id/);
+  assert.ok(!revokedPage.includes(id) && !revokedPage.includes(ciphertext));
+  const second=await request('/reading-links',create,token,'reading-link-second');
   app.store.db.prepare('UPDATE reading_links SET expires=0 WHERE id=?').run(second.data.id);
-  assert.equal((await fetch(origin+'/api/v1/reading/'+second.data.id)).status,404);
+  const expired=await fetch(origin+'/api/v1/reading/'+second.data.id);
+  assert.equal(expired.status,404);
+  assert.match(expired.headers.get('content-type'),/^text\/html/);
+  assert.match(await expired.text(),/This reading link is no longer available/);
+  for(const bad of ['not-a-link','00000000-0000-4000-8000-000000000000','']){
+    const unavailable=await fetch(origin+'/api/v1/reading/'+bad);
+    assert.equal(unavailable.status,404);
+    assert.match(unavailable.headers.get('content-type'),/^text\/html/);
+    assert.match(await unavailable.text(),/This reading link is no longer available/);
+  }
+  for(const [acceptLanguage,lang,heading] of [
+    ['zh-CN,en;q=0.8','zh-Hans','此阅读链接已失效'],
+    ['zh-TW','zh-Hant','此閱讀連結已失效'],
+    ['ja-JP','ja','このリンクは利用できなくなりました'],
+  ]){
+    const localized=await fetch(origin+'/api/v1/reading/not-a-link',{headers:{'Accept-Language':acceptLanguage}});
+    assert.equal(localized.status,404);
+    assert.match(localized.headers.get('content-type'),/^text\/html/);
+    const pageText=await localized.text();
+    assert.ok(pageText.includes('<html lang="'+lang+'">'));
+    assert.ok(pageText.includes(heading));
+  }
+});
+
+test('reading link creation reuses an idempotent retry and refuses a changed payload for the same key',async t=>{
+  const {request,token}=await fixture(t);
+  const {sealText}=await import('../../apps/web/share-links.mjs');
+  const firstSeal=await sealText('Synthetic idempotent link');
+  const key='synthetic-reading-retry';
+  const first=await request('/reading-links',{ciphertext:firstSeal.ciphertext,hours:24},token,key);
+  const replay=await request('/reading-links',{ciphertext:firstSeal.ciphertext,hours:24},token,key);
+  assert.equal(first.response.status,201);
+  assert.deepEqual(replay.data,first.data);
+  const changed=await sealText('Synthetic changed link');
+  const mismatch=await request('/reading-links',{ciphertext:changed.ciphertext,hours:24},token,key);
+  assert.equal(mismatch.response.status,409);
+  assert.equal(mismatch.data.error.code,'idempotency_mismatch');
+  assert.deepEqual((await request('/reading-links',null,token)).data.links,[first.data]);
+  const distinct=await request('/reading-links',{ciphertext:firstSeal.ciphertext,hours:24},token,'synthetic-reading-distinct');
+  assert.equal(distinct.response.status,201);
+  assert.notEqual(distinct.data.id,first.data.id);
+});
+
+test('changing a password signs out other interactive sessions and keeps the current session and API credentials',async t=>{
+  const {request,app,token,user}=await fixture(t);
+  const peer=await request('/auth/email/login',{email:user.email,password:'synthetic-pass',client:'native'});
+  assert.equal(peer.response.status,200);
+  const api=app.store.issueSession(user.id,{kind:'api',scopes:['records:read']});
+  const changed=await request('/auth/email/password',{password:'synthetic-new-pass'},token);
+  assert.equal(changed.response.status,200);
+  assert.equal(changed.data.user.id,user.id);
+  assert.equal(changed.data.sessions_revoked,1);
+  assert.equal((await request('/auth/session',null,peer.data.access_token)).data.user,null);
+  assert.equal((await request('/auth/session',null,token)).data.user.id,user.id);
+  assert.equal((await request('/records',null,api.token)).response.status,200);
+  assert.equal((await request('/auth/email/login',{email:user.email,password:'synthetic-pass',client:'cli'})).response.status,401);
+  assert.equal((await request('/auth/email/login',{email:user.email,password:'synthetic-new-pass',client:'cli'})).response.status,200);
+  const devices=await request('/auth/devices',null,token);
+  assert.ok(devices.data.recent_sign_ins.some(device=>device.status==='signed_out'));
 });
 
 test('derived attachment text can be supplied by a client and removed through the owner API', async t => {

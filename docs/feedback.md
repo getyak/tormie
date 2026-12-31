@@ -21,7 +21,7 @@ A source reference has the form `tormie:record:<UUID>:v<version>`. The service c
 
 Agent tokens need `feedback:write` for draft/file and `feedback:read` for check. Existing record/agent scopes do not grant feedback access. Source-linked drafts and their filing additionally require `records:read` in the token and MCP local allowlist. Interactive direct filing is unavailable to API tokens. Reads/checks return no other reporters, private context or summary variants.
 
-The Web account dialog has **Send feedback**. It sends the visible sentence directly, preserves failed/pending input in the current tab under its account, and reuses its key on retry. It attaches no record or conversation automatically. Native clients can use the same API; no native UI or TestFlight release is included in this change.
+Shared Web and Mac account settings (Account → Help & support) have **Send feedback**. The topic accepts an ordinary phrase instead of an internal slug: ASCII phrases normalize to lowercase-hyphen slugs (for example `Search after clear` becomes `search-after-clear`); other scripts use a deterministic `topic-` or `praise-` group id so the same phrase shares an issue. It sends the visible sentence directly, preserves failed/pending input under its account, restores focus after closing, and reuses its key on retry. It attaches no record or conversation automatically. Native clients can use the same API; no native UI or TestFlight release is included in this change.
 
 ## Linear behavior
 
