@@ -1627,6 +1627,11 @@
   :root :is(#app,#application).common-desktop-root .desktop-library .personal-memory .pm-actions button { min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .desktop-library .personal-memory .pm-search input { min-height:44px; }
   :root :is(#app,#application).common-desktop-root .desktop-library .personal-memory .pm-search button { min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .library-back,
+  :root :is(#app,#application).common-desktop-root .desktop-library .cl-design-bar [data-collection="cancel"] { min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .cl :is(input:not([type=checkbox]):not([type=radio]),select,textarea) { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .personal-memory :is(input:not([type=checkbox]):not([type=radio]),textarea,select) { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .personal-memory .pm-check { min-height:44px; align-items:center; margin-block:4px; }
   :root :is(#app,#application).common-desktop-root .note-card .record-actions > button { width:44px; height:44px; min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .inline-edit-footer :is([data-inline-cancel],[data-inline-save]) { min-height:44px; }
   :root :is(#app,#application).common-desktop-root .inline-edit-footer [data-inline-save][data-save-icon] { min-height:44px; }
