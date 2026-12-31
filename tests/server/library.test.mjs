@@ -447,6 +447,32 @@ test('Library recall resolves unambiguous People aliases in questions and explic
   assert.equal(library.recall(user,{question:'小秋喜欢什么？',terms:['小秋']}).evidence.length,0);
 });
 
+test('Library search matches multi-term queries across summary and structured field values', async t => {
+  const { library, user } = fixture(t,{organize:async({text})=>({
+    entries:[{type:'film.watch',primary:{type:'film',name:'夜王'},evidence_kind:'direct_experience',
+      summary:'今晚看了夜王',quote:text,fields:{title:'夜王',impression:'难忘的结尾'}}],collections:[]
+  })});
+  library.capture(user,{text:'今晚看了夜王，难忘的结尾。'},'fields-search');
+  await library.processNext();
+  assert.equal(library.search(user,{query:'结尾'}).entries.length,1);
+  assert.equal(library.search(user,{query:'夜王 结尾'}).entries.length,1);
+  assert.equal(library.search(user,{query:'夜王 咖啡'}).entries.length,0);
+});
+
+test('Library search resolves saved People aliases and respects collection access', async t => {
+  const { library, user } = fixture(t);
+  await organize(library,user,juliet,'juliet-alias');
+  library.collections.settings(user,{mode:'read'});
+  library.contacts.decide(user,'save',{
+    profile:{name:'Juliet',alias:'Jules',tags:[],relationship:'',company:'',email:'',phone:'',notes:''}
+  },randomUUID());
+  assert.equal(library.search(user,{query:'Jules mint'}).entries.length,1);
+  assert.equal(library.search(user,{query:'Jules'}).entries.length,1);
+  assert.equal(library.search(user,{query:'Jules coffee'}).entries.length,0);
+  library.collections.settings(user,{mode:'off'});
+  assert.equal(library.search(user,{query:'Jules mint'}).entries.length,0);
+});
+
 test('non-retryable organization refusals stop without resubmitting the note', async t => {
   let calls=0;
   const {library,user}=fixture(t,{organize:async()=>{

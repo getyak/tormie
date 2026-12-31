@@ -102,6 +102,8 @@ The same fixture runs eight People lookup queries (seven positive queries coveri
 
 Library recall with an explicit alias term (`terms: ["小秋"]`) resolves to the canonical name when collection access is enabled and returns the same two expected original notes as the canonical-name query (2/2, 0 extra). Recalled evidence keeps exact source versions. The script records the current behavior; the smaller before counts were observed immediately before enabling the fallback and alias paths.
 
+Library entry search is checked separately by tests: whitespace-separated query terms must all match across entry summaries, structured field values or linked entity names/qualifiers, and unambiguous People aliases resolve when collection access is enabled. A film entry whose `结尾` appears only in a structured field matches `夜王 结尾`; a contact alias `Jules` finds the `Juliet` entry for `Jules mint` and `Jules`, does not match `Jules coffee`, and stops resolving when collection access is off. Previously search matched one literal substring against summary and entity names only.
+
 ### Conversation search
 
 Conversation search checks six queries (five positive expectations for one message or title, one negative query): exact phrase, spaced terms, punctuation, framed speech (`上次说的 预算 发布`), a title term split across words, and an absent term. Literal substring matching previously found only the exact phrase (1/5 expected); the current plan matching finds all five with 0 extra. Literal phrases still take precedence, every remaining meaningful term must occur, question fillers are ignored, and a short Chinese name is not split into independent characters. The account executor and local desktop reader use the same matching helpers from the shared conversation contract.

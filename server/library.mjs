@@ -1,4 +1,5 @@
 import {ContactCards} from './contact-cards.mjs';
+import {CollectionCards} from './collection-cards.mjs';
 import { RunFailure } from './run-failure.mjs';
 import { LibraryCollections } from './library-collections.mjs';
 import { LibraryPages } from './library-pages.mjs';
@@ -145,6 +146,7 @@ export class Library {
     this.pages = new LibraryPages(store);
     this.collections = new LibraryCollections(this);
     this.contacts = new ContactCards(this);
+    this.collectionCards = new CollectionCards(this.collections);
     this.cursorKey = this.db.prepare('SELECT key FROM library_cursor_key').get().key;
   }
 
@@ -505,7 +507,7 @@ export class Library {
     };
   }
 
-  filters(input, { requirePrimary = true } = {}) {
+  filters(input, { requirePrimary = true, aliasQuery = null } = {}) {
     const clauses = [], args = [];
     const add = (clause,...values) => { clauses.push(clause); args.push(...values); };
     const linked = expression => `EXISTS(SELECT 1 FROM library_links l
@@ -524,16 +526,28 @@ export class Library {
       add("r.created_at<? AND json_extract(v.snapshot,'$.updated_at')<? AND (e.corrected_at IS NULL OR e.corrected_at<?)",cutoff,cutoff,cutoff);
     }
     if (input.query) {
-      const needle = libraryNameKey(input.query);
-      add(`(instr(lower(e.summary),?)>0 OR ${linked("instr(n.name_key,?)>0 OR (n.qualifier_key!='' AND instr(n.qualifier_key,?)>0)")})`,needle,needle,needle);
+      const terms = value => {
+        const raw = String(value ?? '').trim();
+        if (!raw) return [];
+        const words = [...new Set(raw.split(/\s+/u).map(libraryNameKey).filter(Boolean))].slice(0, 20);
+        return words.length ? words : [libraryNameKey(raw)];
+      };
+      const groups = [terms(input.query), ...(aliasQuery ? [terms(aliasQuery)] : [])].filter(group => group.length);
+      const term = value => `(instr(lower(e.summary),?)>0 OR EXISTS(SELECT 1 FROM json_each(e.fields) WHERE instr(lower(CAST(value AS TEXT)),?)>0) OR ${linked("instr(n.name_key,?)>0 OR (n.qualifier_key!='' AND instr(n.qualifier_key,?)>0)")})`;
+      if (groups.length) {
+        const clause = groups.length === 1 ? `(${groups[0].map(term).join(' AND ')})` :
+          `(${groups.map(group => '(' + group.map(term).join(' AND ') + ')').join(' OR ')})`;
+        add(clause, ...groups.flatMap(group => group.flatMap(value => [value, value, value, value])));
+      }
     }
     return { clauses,args,add };
   }
 
   search(user, { cursor, limit = 20, ...input } = {}) {
     limit = Math.min(20,Math.max(1,limit));
-    const page = this.pagination(user,cursor,input);
-    const { clauses,args,add } = this.filters(input);
+    const alias = input.query ? this.queryAlias(user,input.query) : { plan:null };
+    const page = this.pagination(user,cursor,{ ...input, ...(alias.plan ? { aliasQuery: alias.plan.alternate } : {}) });
+    const { clauses,args,add } = this.filters(input, { aliasQuery: alias.plan?.alternate ?? null });
     if (page.position) add('(e.occurred_at<? OR (e.occurred_at=? AND e.id<?))',page.position[0],...page.position);
     const rows = this.entryRows(user,clauses,args,limit+1);
     const matching = entity => (!input.entity_type || entity.type === input.entity_type) && (!input.entity_id || entity.id === input.entity_id);
@@ -622,10 +636,14 @@ export class Library {
     });
   }
 
-  questionAlias(user, value) {
-    if (this.collections.settings(user).mode === 'off') return { question: value, directory: [] };
+  queryAlias(user, value) {
+    if (this.collections.settings(user).mode === 'off') return { plan: null, directory: [] };
     const directory = this.contacts.identities(user);
-    return { question: aliasQueryPlan(value, directory)?.alternate ?? value, directory };
+    return { plan: aliasQueryPlan(value, directory), directory };
+  }
+  questionAlias(user, value) {
+    const { plan, directory } = this.queryAlias(user, value);
+    return { question: plan?.alternate ?? value, directory };
   }
   recall(user, input, { includeOriginals = true } = {}) {
     const budget = Math.min(4000,Math.max(512,input.byte_budget || 4000));
