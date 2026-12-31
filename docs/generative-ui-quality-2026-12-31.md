@@ -303,7 +303,7 @@ Checks run for this pass:
 
 Saved contact cards on iPhone previously ended at the saved profile, and the editor exposed a Dismiss action that the server rejects for saved cards. A saved card now shows **Edit details**, opening the existing `PersonEditor` against the saved profile; saving uses the existing card save route and replaces the receipt. When a save replaces an earlier profile, **Undo** appears and calls `/library/contacts/undo`, checks the owner epoch, updates the profile and Memory, and reports version conflicts with the existing localized message. `PersonEditor` hides Dismiss unless the card is pending. No server change was needed on this branch; Web/Mac behavior is unchanged.
 
-Checks: `tests/fixtures/chat-contact-cards.json` decodes through `ServiceMessage`; the compiled decoder test prints **40 chat timeline checks, 0 failures**, including the saved target revision and previous wording retained for Undo. Web contact E2E and server contact tests passed earlier. Simulator UI verification and a completed full app typecheck remain open.
+Checks: `tests/fixtures/chat-contact-cards.json` decodes through `ServiceMessage`; the compiled decoder test prints **40 chat timeline checks, 0 failures**, including the saved target revision and previous wording retained for Undo. The `ChatPersonCard` and `PersonEditor` views (extracted verbatim, 259 lines) typechecked cleanly in isolation against stub models with the iOS 26 simulator SDK in **1.9 s**. Web contact E2E and server contact tests passed earlier. Simulator UI verification and a completed full app typecheck remain open.
 
 
 ## Twenty-third pass — local reminder card states reach the next turn
