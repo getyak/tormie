@@ -2980,6 +2980,23 @@ test('Settings opened from Library or Places returns to the same view and state'
  assert.equal(await page.locator('.desktop-places input[type=search]').inputValue(),'Synthetic');
 });
 
+test('Write a note opened from Library returns to Library after closing', async t => {
+ const {page,context}=await current(t,{count:1,capabilities:{shared_library:true,library_pages:true}});
+ await context.route('**/api/v1/library/pages/list*',route=>route.fulfill({json:{items:[],next_offset:null}}));
+ await context.route('**/api/v1/library/pages/access',route=>route.fulfill({json:{mode:'edit',agents:[]}}));
+ await page.locator('#sidebar-nav-library').click();
+ await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+ await page.locator('[data-desktop-library] .space-grid').waitFor();
+ if(!(await page.locator('#sidebar-more-toggle').isVisible().catch(()=>false)))await page.locator('#sidebar-toggle').click();
+ await page.locator('#sidebar-more-toggle').click();
+ await page.getByRole('menuitem',{name:'Write a note',exact:true}).click();
+ await page.getByRole('dialog',{name:'New note',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Close workspace',exact:true}).click();
+ await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+ assert.equal(await page.locator('#sidebar-nav-library').getAttribute('aria-current'),'page');
+ assert.equal(await page.locator('.records-pane').isVisible(),false);
+});
+
 test('Agent space reopens on the last selected tab', async t => {
  const {page}=await current(t,{count:1});
  if(!(await page.locator('#sidebar-more-toggle').isVisible().catch(()=>false)))await page.locator('#sidebar-toggle').click();
