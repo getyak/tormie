@@ -815,3 +815,22 @@ test('dark appearance keeps agent notices and schedule links readable', async t 
  assert.equal(toggle.knob,'rgb(16, 36, 26)');
  assert.match(toggle.transform,/matrix\(1, 0, 0, 1, 16, 0\)/);
 });
+
+test('new task editor draft survives closing and reopening the workspace', async t => {
+ const { page } = await fixture(t);
+ await page.evaluate(async()=>{window.runtime=false;await workspace.refresh();});
+ await page.getByRole('button',{name:'Tasks',exact:true}).click();
+ await page.getByRole('button',{name:'New task',exact:true}).click();
+ await page.getByLabel('Task title').fill('Synthetic task draft title');
+ await page.getByLabel('Task prompt').fill('Synthetic task draft prompt');
+ await page.waitForFunction(()=>document.querySelector('[data-space-status]')?.textContent.includes('Draft saved'));
+ await page.evaluate(async()=>{
+  workspace.dispose();
+  const {createAgentWorkspace}=await import('/agent-workspace.mjs');
+  window.workspace=createAgentWorkspace({root:document.querySelector('#root'),getIdentity:()=>identity,drafts,request});
+  await workspace.open({tab:'tasks'});
+ });
+ await page.waitForFunction(()=>document.querySelector('input[name="title"]')?.value==='Synthetic task draft title');
+ assert.equal(await page.getByLabel('Task title').inputValue(),'Synthetic task draft title');
+ assert.equal(await page.getByLabel('Task prompt').inputValue(),'Synthetic task draft prompt');
+});
