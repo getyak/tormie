@@ -270,6 +270,39 @@ test('Places editor follows dark appearance and keeps Remove fully readable', as
   assert.ok(bounds.x + bounds.width <= frame.x + frame.width - 24, 'Remove stays inside the dialog padding');
 });
 
+test('Capture mention picker floats above notes and follows dark appearance', async t => {
+  const { page } = await desktop(t, { count: 2 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.getByRole('button', { name: 'Write a note', exact: true }).click();
+  const editor = page.locator('.capture-editor .vditor-reset[contenteditable="true"]:visible').last();
+  await editor.waitFor();
+  await editor.click();
+  await page.keyboard.type('@');
+  await page.locator('.mention-picker:visible').waitFor();
+  const surface = await page.evaluate(() => {
+    const picker = document.querySelector('.mention-picker');
+    const option = picker.querySelector('.mention-option');
+    const heading = picker.querySelector('.mention-picker-heading');
+    const footer = picker.querySelector('.mention-picker-footer');
+    const rect = picker.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.x + 60, rect.y + 90);
+    return {
+      optionColor: getComputedStyle(option).color,
+      headingBg: getComputedStyle(heading).backgroundColor,
+      headingColor: getComputedStyle(heading).color,
+      footerBg: getComputedStyle(footer).backgroundColor,
+      footerColor: getComputedStyle(footer).color,
+      inside: Boolean(hit?.closest('.mention-picker')),
+    };
+  });
+  assert.equal(surface.optionColor, 'rgb(238, 242, 234)');
+  assert.equal(surface.headingBg, 'rgb(32, 40, 33)');
+  assert.equal(surface.headingColor, 'rgb(170, 182, 170)');
+  assert.equal(surface.footerBg, 'rgb(32, 40, 33)');
+  assert.equal(surface.footerColor, 'rgb(170, 182, 170)');
+  assert.equal(surface.inside, true, 'mention picker is not clipped behind the note list');
+});
+
 test('Help popover and annotation writer follow dark appearance without light islands', async t => {
   const { page } = await desktop(t, { count: 2 });
   await page.emulateMedia({ colorScheme: 'dark' });
