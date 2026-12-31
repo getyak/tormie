@@ -761,13 +761,16 @@ export class CardTools {
       if (!placeTerm || !placeMatched) return null;
       return { kind: 'place', matches: [{ query: queryText.trim(), matched_text: placeTerm, field: 'place', kind: 'literal' }], score: 6500 };
     };
-    const matchPlaceClues = (text, tags, placeText) => {
-      if (!['auto', 'hybrid'].includes(mode) || !placeText || extra.words || extra.seedRefs || mediaKind || requiredMedia || mixedMedia || mixedPlace || combined) return null;
+    const matchPlaceClues = (text, tags, placeText, mixedMatched = false) => {
+      if (!['auto', 'hybrid'].includes(mode) || !placeText || extra.words || extra.seedRefs || mediaKind || mixedPlace || combined) return null;
+      if (mixedMedia && !mixedMatched) return null;
       const place = fold(placeText);
       if (!place) return null;
       const haystack = [fold(text), ...tags.map(tag => fold(tag)), place].join('\n');
       const termsMatch = terms => terms?.length && terms.every(term => haystack.includes(term));
-      const terms = termsMatch(plan.literal) ? plan.literal : plan.segmented && termsMatch(plan.terms) ? plan.terms : null;
+      const terms = mixedMedia
+        ? termsMatch(mixedMedia.terms) ? mixedMedia.terms : null
+        : termsMatch(plan.literal) ? plan.literal : plan.segmented && termsMatch(plan.terms) ? plan.terms : null;
       if (!terms) return null;
       const placeTerm = terms.find(term => place.includes(term));
       if (!placeTerm) return null;
@@ -833,7 +836,7 @@ export class CardTools {
       }
       const primary = lexical || alias || expanded || (acceptable ? { ...partial, kind: 'partial', score: 1600 + partial.matches.length * 100 } : null);
       const expandedMatch = primary ? null : (expansionStrategies.length ? matchExpansions(text, tags) : null);
-      const matched = primary || expandedMatch || matchPlaces(placeMatched) || matchPlaceClues(text, tags, placeText) || matchAttachments(assetText) || matchMedia(mediaMatched) || (combinedMatched ? matchCombined(text, tags, assetText) : null) || (mixedMatched ? matchMixed(text, tags, assetText) : null) || (mixedPlaceMatched ? matchPlaceClue(text, tags, assetText) : null);
+      const matched = primary || expandedMatch || matchPlaces(placeMatched) || matchAttachments(assetText) || matchMedia(mediaMatched) || (combinedMatched ? matchCombined(text, tags, assetText) : null) || (mixedMatched ? matchMixed(text, tags, assetText) : null) || (mixedPlaceMatched ? matchPlaceClue(text, tags, assetText) : null) || matchPlaceClues(text, tags, placeText, mixedMatched);
       return rankCardMatch(matched, plan, text);
     };
     const lexicalPlans = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];

@@ -313,6 +313,8 @@ test('auto and hybrid search match capture place metadata and place-plus-content
   const selected = f.add('傍晚沿着堤岸散步。', { meta: { capture_context: { selected_place: { id: 'osm:node/77', label: '云栖公园', detail: '湖畔步道', category: 'park', aliases: ['云栖绿地'], latitude: 31.2, longitude: 121.4, precision: 'place' } } } });
   const city = f.add('临时出差行程。', { meta: { capture_context: { place: { city: '杭州', district: '西湖区' } } } });
   const peer = f.add('随手记录见闻。', { meta: { capture_context: { place_text: '老码头' } } }, f.other.id);
+  const photo = f.add('随手拍摄。', { kind: 'image', meta: { capture_context: { place_text: '老码头' } } });
+  const audio = f.add('周会记录。', { kind: 'audio', meta: { capture_context: { selected_place: { id: 'osm:node/78', label: '云栖公园', detail: '湖畔步道', category: 'park', aliases: ['云栖绿地'], latitude: 31.2, longitude: 121.4, precision: 'place' } } } });
   const found = (query, mode = 'auto') => f.run('tormie_notes_search', { query, mode }, { budget: 10000 }).items.map(item => item.ref.record_id);
   assert.ok(found('老码头').includes(typed.id));
   assert.ok(found('老码头 见闻').includes(typed.id));
@@ -321,6 +323,9 @@ test('auto and hybrid search match capture place metadata and place-plus-content
   assert.ok(found('park').includes(selected.id));
   assert.ok(found('杭州 出差').includes(city.id));
   assert.ok(found('云栖绿地 散步', 'hybrid').includes(selected.id));
+  assert.ok(found('老码头 照片').includes(photo.id));
+  assert.equal(found('老码头 照片').includes(typed.id), false);
+  assert.ok(found('云栖公园 语音').includes(audio.id));
   assert.equal(found('老码头', 'literal').length, 0);
 });
 
