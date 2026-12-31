@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { selectTools } from '../../server/connection-catalog.mjs';
 import { WebSearchTools } from '../../server/web-search.mjs';
 import { queryTerms } from '../../server/tool-query.mjs';
+import { localMatches } from '../../server/tool-exposure.mjs';
 
 const schema = { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false };
 const row = (id, name, tools) => ({ id, name, generation: 1, preset_id: null, auto_approved_tools: '[]', tools: JSON.stringify(tools) });
@@ -114,4 +115,44 @@ test('the broker can page past the public search limit and reach every operation
   assert.equal(selectTools(rows,'Archive').length,5);
   assert.equal(selectTools(rows,'Archive',5,{catalog:true}).length,12);
   assert.equal(selectTools(rows,'read_11',5,{catalog:true})[0].name,'read_11');
+});
+
+test('film and book requests promote the collections tool family', () => {
+  for (const query of [
+    'i watched spirited away. four stars, and i loved the score.',
+    'log this film in my film diary',
+    '把《千与千寻》记到电影里',
+    '想读这本书，放进书单',
+    'add book to my reading list',
+  ]) assert.ok(localMatches('tormie_collection_log_film', null, query), query);
+  assert.ok(localMatches('tormie_contact_propose', null, 'add my friend jules as a contact'));
+  assert.ok(localMatches('tormie_contacts_related', null, 'people mentioned together'));
+  assert.equal(localMatches('tormie_collection_log_film', null, 'summarize my notes'), false);
+});
+
+
+test('place questions promote the Places summary tool family and stay scoped', () => {
+  for (const query of [
+    'where have i saved places in my notes?',
+    'which locations did i visit last year?',
+    '我去过哪些地方',
+    '把这张照片的地点记下来',
+  ]) assert.ok(localMatches('tormie_places_summary', null, query), query);
+  assert.ok(localMatches('tormie_places_summary', 'places'));
+  assert.ok(localMatches('tormie_places_summary', 'places', 'where did I visit?'));
+  assert.equal(localMatches('tormie_places_summary', 'collections', 'where did I visit?'), false);
+  assert.equal(localMatches('tormie_places_summary', null, 'summarize my notes'), false);
+});
+
+test('reminder requests promote the Reminder proposal tool and stay scoped', () => {
+  for (const query of [
+    'remind me about my Kyoto note tomorrow morning',
+    'set a reminder for this note',
+    '明天提醒我再看这条笔记',
+    '到点告诉我',
+  ]) assert.ok(localMatches('tormie_reminder_propose', null, query), query);
+  assert.ok(localMatches('tormie_reminder_propose', 'reminders'));
+  assert.ok(localMatches('tormie_reminder_propose', 'reminders', 'remind me tomorrow'));
+  assert.equal(localMatches('tormie_reminder_propose', 'places', 'remind me tomorrow'), false);
+  assert.equal(localMatches('tormie_reminder_propose', null, 'summarize my notes'), false);
 });

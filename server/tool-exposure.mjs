@@ -29,7 +29,10 @@ export function exposure(input) {
 // Local definitions, unlike connector operations, are routed by name. Keep
 // their current schemas in the runner instead of persisting a second grant.
 export function localCategory(name){
-  if(name==='tormie_contacts_search'||name==='tormie_contact_propose')return 'contacts';
+  if(name==='tormie_contacts_search'||name==='tormie_contacts_related'||name==='tormie_contact_propose')return 'contacts';
+  if(name==='tormie_personal_memory_propose')return 'personal';
+  if(name==='tormie_places_summary')return 'places';
+  if(name==='tormie_reminder_propose')return 'reminders';
   if(name==='tormie_help')return 'product';
   if(name.startsWith('tormie_connection'))return 'setup';
   if(name.startsWith('tormie_page_'))return 'pages';
@@ -44,7 +47,10 @@ const aliases = {
   setup:/\b(?:mcp|connect|connector|connections?|setup|set up|install)\b|连接|配置|接入/iu,
   pages:/\b(?:pages?|spaces?|documents?)\b|文档|页面/iu,
   contacts:/\b(?:contacts?|address book|people|phone number|business card)\b|联系人|聯絡人|通讯录|通訊錄|记住.{0,15}(?:朋友|同事|喜欢|关系)|人脉|名片|人物|連絡先|备注|備註/iu,
-  collections:/\bcollections?\b|收藏|合集/iu,
+  collections:/\b(?:collections?|films?|movies?|books?|watchlist|reading list|film diary|book diary|watched|watching)\b|收藏|合集|电影|影片|书籍|书影音|书单|片单|想看|看过|读过|在读|想读|观影|读书|追剧/iu,
+  personal:/\b(?:remember (?:that|this|to|my)|keep in mind|personal memory|for later)\b|记住|记一下我|帮我记住|记得我|以后都|别再忘/iu,
+  places:/\b(?:places?|locations?|where (?:did|have|was|were) i|visited)\b|地点|地點|位置|去过|在哪些地方|去过哪/iu,
+  reminders:/\b(?:remind|reminders?|notify me|nudge me)\b|提醒|通知我|叫我|到点告诉我/iu,
   workspace:/workspace|工作空间|工作区/iu,
   library:/library|资料库|知识库/iu
 };

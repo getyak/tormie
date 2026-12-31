@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createApplication} from '../../server/http.mjs';
 import {configuration} from '../../server/config.mjs';
+import {contactTools} from '../../server/contact-cards.mjs';
 
 async function fixture(t){
   const dir=mkdtempSync(join(tmpdir(),'contact-notes-'));
@@ -194,5 +195,18 @@ test('People details surface saved people mentioned in the same notes',async t=>
   const reverse=await req('/library/contacts/notes',{body:{title:'周明'}});
   assert.ok(reverse.related.some(item=>item.title==='林知秋'&&item.count===3));
   assert.ok(!reverse.related.some(item=>item.title==='小秋'));
+
+  const state={};
+  const tool=name=>contactTools.find(item=>item.name===name);
+  const search=library.contacts.tool(owner,state,tool('tormie_contacts_search'),{query:'林知秋'});
+  const target=search.items.find(item=>item.target.title==='林知秋');
+  assert.ok(target);
+  const relatedResult=library.contacts.tool(owner,state,tool('tormie_contacts_related'),
+    {search_id:search.search_id,target_id:target.target.id});
+  assert.deepEqual(relatedResult.related.map(item=>item.title),['周明','陈阿姨']);
+  assert.equal(relatedResult.target.id,target.target.id);
+  const absent=library.contacts.tool(owner,state,tool('tormie_contacts_related'),
+    {search_id:crypto.randomUUID(),target_id:target.target.id});
+  assert.match(absent.error,/Search People first/);
 });
 
