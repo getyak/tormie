@@ -109,3 +109,9 @@ A second pass covered the secondary flows left open above.
 
 - **Search no-result state.** With a query and no matches, Notes showed a compact 15px sans title, muted guidance and Clear search, while Library, Places and Trash already shared an icon tile and display serif title. The no-match block now includes a 43px search icon tile using `--accent-light`/`--accent` in both themes, a 24px serif title, 13.5px guidance and the unchanged Clear search action. The no-query empty feed text stays untouched.
 - **Verification.** The desktop search test now asserts the serif title, 24px size and 43px icon tile; local 1440px light and dark captures report 0 horizontal overflow and were reviewed.
+
+## Eleventh pass: Capture mention picker
+
+- **Picker visibility.** In the pinned Notes composer, typing `@` created the agent picker inside `.capture-document` and `.capture-dock`, which both scroll with the draft and clipped the popover below the composer card, leaving note cards painted on top. While the picker is open, the capture document and pinned dock now release their overflow and lift to `z-index: 20`, so the full option row, heading and keyboard footer float above the feed.
+- **Dark appearance.** The picker had no dark rules: option text stayed `#252a28` on the dark highlighted row, and the sticky heading and footer remained near-white `#fffffdf7` bars. Dark overrides now use dark paper for the heading and footer, ink for option titles, secondary ink for descriptions, availability, locations, kbd hints and empty copy, accent for the current selection, and token colors for recipient chips, selected dispatch style and focus rings.
+- **Verification.** `design-theme.test.cjs` adds a regression test asserting the picker is the topmost element over the note list and uses the dark heading/footer/ink tokens; local 1440px light and dark captures were reviewed.

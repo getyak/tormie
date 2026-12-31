@@ -43,6 +43,10 @@
 .reply-composer textarea{min-height:56px}
 .reply-composer .send{flex:none}
 .mention-anchor{position:relative;z-index:12;height:0}
+/* The picker floats over the note list; the scrolling capture surfaces must not clip it. */
+.capture-document:has(.mention-picker), [data-capture-position="pinned"] .capture-dock:has(.mention-picker) { overflow: visible; }
+:root :is(#app,#application).common-desktop-root .shell:not(.quick-note) [data-mac-notes-capture] .capture-document:has(.mention-picker) { overflow: visible; }
+.capture:has(.mention-picker), [data-capture-position="pinned"] .capture-dock:has(.mention-picker) { z-index: 20; }
 .mention-picker{position:absolute;top:9px;left:0;right:0;min-width:0;max-height:400px;overflow:auto;overscroll-behavior:contain;padding:6px;border:1px solid #dce2d9;border-radius:15px;background:#fffffdfc;box-shadow:0 18px 40px -12px #2533212b,0 4px 10px -4px #25332116;scroll-padding:44px 0 36px;isolation:isolate}
 .mention-anchor[data-placement=above] .mention-picker{top:auto;bottom:12px}
 .mention-picker-heading{position:sticky;top:-6px;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-6px -6px 4px;padding:12px 15px 9px;background:#fffffdf7;color:#566250;font-size:11px;font-weight:550;border-radius:15px 15px 0 0}
@@ -72,6 +76,31 @@
 .mention-empty strong{font-weight:500;color:#3d483b}
 .mention-recipients button:focus-visible,.mention-option:focus-visible{outline:2px solid #4e6d5b;outline-offset:2px}
 @media(prefers-reduced-motion:reduce){.mention-option{transition:none}}
+@media (prefers-color-scheme: dark) {
+  .mention-recipient { border-color: var(--mac-line, #343f37); background: var(--mac-accent-wash, #26382e); color: var(--mac-ink, #eef2ea); }
+  .mention-recipient-main:hover { background: #2f4437; }
+  .mention-chevron { color: var(--mac-secondary, #aab6aa); }
+  .mention-recipient-remove { color: var(--mac-secondary, #aab6aa) !important; }
+  .mention-recipient-remove:hover { background: #33483a; color: var(--mac-ink, #eef2ea) !important; }
+  .mention-recipient.is-unavailable { background: #332b1e; border-color: #5a4a2e; color: #e0ba84; }
+  .mention-source, .mention-save-only { color: var(--mac-secondary, #aab6aa); }
+  .mention-separate { color: #c0e1c9; border-color: #4e6959; }
+  .mention-separate.selected { background: #26382e; border-color: #7f997f; }
+  .mention-picker-heading, .mention-picker-footer { background: var(--mac-paper, #202821); color: var(--mac-secondary, #aab6aa); }
+  .mention-picker-heading > span + span { color: var(--mac-secondary, #aab6aa); }
+  .mention-option { color: var(--mac-ink, #eef2ea); }
+  .mention-location, .mention-description, .mention-availability, .mention-empty { color: var(--mac-secondary, #aab6aa); }
+  .mention-status-dot { background: #7fb894; }
+  .mention-option[data-availability=attention] .mention-status-dot { background: #e0ba84; }
+  .mention-current { color: #9cc9a8; }
+  .mention-enter { color: var(--mac-secondary, #aab6aa); }
+  .mention-picker-footer { border-top-color: var(--mac-line, #343f37); }
+  .mention-picker-footer kbd { border-color: var(--mac-line, #343f37); color: var(--mac-secondary, #aab6aa); }
+  .mention-empty strong { color: var(--mac-ink, #eef2ea); }
+  .mention-recipients button:focus-visible, .mention-option:focus-visible { outline-color: var(--mac-focus, #a6cfb3); }
+}
+
+
 .cap-result{font-size:12px;line-height:1.6;margin-top:8px;overflow-wrap:anywhere}
 .cap-result pre{max-height:240px;overflow:auto;white-space:pre-wrap;font-size:11px}
 .cap-source-link{display:block;border:0;background:#eef3ef;color:#375a4b;border-radius:6px;padding:7px 9px;margin:6px 0;text-align:left;font-size:12px;cursor:pointer;width:100%;overflow-wrap:anywhere}
